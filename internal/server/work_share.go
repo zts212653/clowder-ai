@@ -380,7 +380,6 @@ func (s *Server) stageFriendSendWorkRefs(
 			return nil, resolvedTopicID, cleanup, http.StatusInternalServerError, terr
 		}
 		resolvedTopicID = tp.ID
-		_ = s.remoteState.friends.BindFriendTopic(f.DeviceID, tp.ID)
 	}
 	var stageDir string
 	if needApproval {
@@ -531,7 +530,6 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 			return
 		}
 		topicID = tp.ID
-		_ = s.remoteState.friends.BindFriendTopic(f.DeviceID, tp.ID)
 	}
 	stageDir := stagingDir
 	if needApproval {

@@ -68,14 +68,13 @@ type Actor struct {
 	ProjectIssue string `json:"-"`
 }
 type Event struct {
-	Kind          string `json:"kind,omitempty"`
-	TopicID       string `json:"topicId,omitempty"`
-	AgentID       string `json:"agentId,omitempty"`
-	Project       string `json:"project,omitempty"`
-	Channel       string `json:"channel,omitempty"`
-	MessageID     string `json:"messageId,omitempty"`
-	UserText      string `json:"userText,omitempty"`
-	AssistantText string `json:"assistantText,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	TopicID   string `json:"topicId,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Channel   string `json:"channel,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
+	UserText  string `json:"userText,omitempty"`
 }
 type Input struct {
 	Text  string `json:"text"`

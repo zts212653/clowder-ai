@@ -35,7 +35,7 @@ func TestHotReloadPreservesRunningSession(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "clowder.db")
 	fakeHome := filepath.Join(tmpDir, "home")
 	_ = os.MkdirAll(fakeHome, 0o755)
-	isolatedEnv := append(os.Environ(), "HOME="+fakeHome, "CLOWDER_HOST_HOME=")
+	isolatedEnv := append(os.Environ(), "HOME="+fakeHome)
 
 	// Start old server on an ephemeral loopback port.
 	oldCmd := exec.Command(binOld, "serve", "--addr", "127.0.0.1:0", "--data", dbPath)
@@ -233,7 +233,7 @@ func TestHotReloadChainedPreservesRunningSession(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "clowder.db")
 	fakeHome := filepath.Join(tmpDir, "home")
 	_ = os.MkdirAll(fakeHome, 0o755)
-	isolatedEnv := append(os.Environ(), "HOME="+fakeHome, "CLOWDER_HOST_HOME=")
+	isolatedEnv := append(os.Environ(), "HOME="+fakeHome)
 
 	v1Cmd := exec.Command(binV1, "serve", "--addr", "127.0.0.1:0", "--data", dbPath)
 	v1Cmd.Env = append(append([]string(nil), isolatedEnv...), "CLOWDER_MOCK_DELAY_MS=2200")

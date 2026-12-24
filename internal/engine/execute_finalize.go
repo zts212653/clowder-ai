@@ -719,7 +719,7 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 						tr.tp.Title, task.topicID, tr.agent.DisplayName, tr.agent.ID, replyBody,
 					)
 				}
-				_, _ = e.trySteerActive(replyTopicID, task.replyToAgentID, replySteer, backMsg.ID, nil)
+				_, _ = e.trySteerActive(replyTopicID, task.replyToAgentID, replySteer, backMsg.ID, false)
 			}
 		}
 		return
@@ -738,6 +738,6 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 				tr.agent.DisplayName, tr.agent.ID, replyBody,
 			)
 		}
-		_, _ = e.trySteerActive(task.topicID, task.replyToAgentID, replySteer, msg.ID, nil)
+		_, _ = e.trySteerActive(task.topicID, task.replyToAgentID, replySteer, msg.ID, false)
 	}
 }

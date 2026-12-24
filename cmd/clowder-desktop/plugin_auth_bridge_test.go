@@ -104,11 +104,10 @@ func TestDesktopBridgePluginAuthCaptureRoute(t *testing.T) {
 		t.Fatalf("expected 400 for unknown sourceId, got %d", resp.StatusCode)
 	}
 
-	// 5. Feedback auth capture saves 0600 feedback session & syncs same-host sibling source session.
+	// 5. Feedback auth capture saves 0600 feedback session & shares it with plugin source session.
 	fbProv := plugins.ActiveFeedbackProvider{
-		PluginID:         "corp-ext",
-		PluginsDir:       pluginsDir,
-		SiblingAuthPaths: []string{src.AuthSessionPath()},
+		PluginID:   "corp-ext",
+		PluginsDir: pluginsDir,
 		Spec: plugins.HostFeedbackSpec{
 			Provider: "GitForge",
 			Auth: &plugins.HostAppUpdateAuthSpec{

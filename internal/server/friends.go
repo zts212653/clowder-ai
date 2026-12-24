@@ -81,10 +81,6 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 				removeFriendAttachments(prepared)
 				return friends.IncomingResult{}, err
 			}
-			// Keep dedicated friend topic pointer in sync if message landed in it.
-			if tp, gerr := s.store.GetTopic(ctx, out.TopicID); gerr == nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
-				_ = mgr.BindFriendTopic(msg.Friend.DeviceID, tp.ID)
-			}
 			return friends.IncomingResult{
 				LocalTopicID: out.TopicID,
 				LocalAgentID: out.AgentID,
@@ -473,7 +469,6 @@ func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	_ = s.remoteState.friends.BindFriendTopic(f.DeviceID, tp.ID)
 	writeJSON(w, http.StatusOK, tp)
 }
 

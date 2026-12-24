@@ -18,7 +18,6 @@ func IsolateTestHome() func() {
 
 	setVars := [][2]string{
 		{"HOME", home},
-		{HostHomeEnv, home},
 		{"USERPROFILE", home},
 		{"APPDATA", filepath.Join(home, "AppData", "Roaming")},
 		{"LOCALAPPDATA", filepath.Join(home, "AppData", "Local")},

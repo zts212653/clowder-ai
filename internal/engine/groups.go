@@ -376,16 +376,12 @@ func (e *Engine) WakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 
 	steerPrompt := formatGroupMessagePrompt(trigger, groupName, loc)
 	routingNote := formatGroupRoutingNote(fromLabel, loc)
-	steerMeta := &steerContext{
-		senderName: fromLabel,
-		preview:    summarizeSteerPreview(trigger.Content, trigger.Attachments),
-	}
 	for _, aid := range wakeAgentIDs {
 		ag, ok := byID[aid]
 		if !ok {
 			continue
 		}
-		if ok, _ := e.trySteerActive(topicID, ag.ID, steerPrompt, trigger.ID, steerMeta); ok {
+		if ok, _ := e.trySteerActive(topicID, ag.ID, steerPrompt, trigger.ID, true); ok {
 			continue
 		}
 		_ = e.enqueue(queuedTask{

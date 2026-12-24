@@ -77,7 +77,9 @@ func TestFactoryResetRejects(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "data.db")
 	file(t, db)
-	t.Setenv(procutil.HostHomeEnv, t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if _, err := WriteFactoryReset(filepath.Join(procutil.HostHomeDir(), ".clowder-l", "db")); !errors.Is(err, ErrUnsafe) {
 		t.Fatal(err)
 	}

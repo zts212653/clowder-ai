@@ -8,7 +8,8 @@ import (
 
 func TestIsolateTestHomeRedirectsAndRestores(t *testing.T) {
 	origHost := filepath.Join(t.TempDir(), "orig-host")
-	t.Setenv(HostHomeEnv, origHost)
+	t.Setenv("HOME", origHost)
+	t.Setenv("USERPROFILE", origHost)
 	t.Setenv("CODEX_HOME", filepath.Join(origHost, ".codex"))
 
 	cleanup := IsolateTestHome()

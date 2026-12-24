@@ -645,8 +645,8 @@ func TestGetAgentTemplatesAPIAndADR019ProfileBoundary(t *testing.T) {
 	if catalog.Style != store.UIStyleCatCafe || catalog.Locale != i18n.LocaleEn {
 		t.Fatalf("unexpected style/locale: %+v", catalog)
 	}
-	if len(catalog.Roles) != 5 || catalog.Presets == nil || len(catalog.Presets) != 0 {
-		t.Fatalf("unexpected catalog counts: roles=%d presets=%d", len(catalog.Roles), len(catalog.Presets))
+	if len(catalog.Roles) != 5 {
+		t.Fatalf("unexpected catalog role count: roles=%d", len(catalog.Roles))
 	}
 
 	// Reject invalid query params.

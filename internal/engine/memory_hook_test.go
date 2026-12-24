@@ -67,9 +67,9 @@ func TestTurnRecorderCallbackAndClear(t *testing.T) {
 	select {
 	case ev := <-ch:
 		// The record captures the persisted local user message itself: no agent identity,
-		// empty assistant text, user message ID and original text, project path of the topic.
+		// user message ID and original text, project path of the topic.
 		memTestMust(t, ev.Kind == "turn" && ev.TopicID == tp.ID && ev.AgentID == "" && ev.MessageID == res.Message.ID &&
-			ev.UserText == "@claude 请记录本轮结论" && ev.AssistantText == "" && ev.Project == tp.Projects[0].Path && ev.Channel == "public",
+			ev.UserText == "@claude 请记录本轮结论" && ev.Project == tp.Projects[0].Path && ev.Channel == "public",
 			"unexpected event: %+v", ev)
 	case <-time.After(time.Second):
 		t.Fatal("turn event missing")
@@ -162,7 +162,7 @@ func TestTurnRecordFiresOncePerPersistedLocalUserMessageAcrossTargets(t *testing
 			eng.Wait()
 			memTestMust(t, int(replies.Load()) == tc.want, "expected %d agent replies, got %d", tc.want, replies.Load())
 			rec := waitRecord(t, records, "local user message")
-			memTestMust(t, rec.MessageID == res.Message.ID && rec.UserText == tc.content && rec.AgentID == "" && rec.AssistantText == "",
+			memTestMust(t, rec.MessageID == res.Message.ID && rec.UserText == tc.content && rec.AgentID == "",
 				"unexpected record %+v", rec)
 			expectNoRecord(t, records, "one persisted message must notify exactly once")
 		})
@@ -205,7 +205,7 @@ func TestTurnRecordFiresOnceWhenSequentialDispatch(t *testing.T) {
 		"expected serial routing to both agents, got %+v", res.Routing)
 
 	rec := waitRecord(t, records, "sequentially dispatched message")
-	memTestMust(t, rec.MessageID == res.Message.ID && rec.UserText == content && rec.AgentID == "" && rec.AssistantText == "",
+	memTestMust(t, rec.MessageID == res.Message.ID && rec.UserText == content && rec.AgentID == "",
 		"unexpected record %+v", rec)
 
 	// Serial dispatch must run claude to completion before codex even starts.

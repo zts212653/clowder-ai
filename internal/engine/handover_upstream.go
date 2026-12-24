@@ -461,7 +461,7 @@ func (e *Engine) hasRemoteSlot(topicID, agentID string) bool {
 	return false
 }
 
-func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, steerMeta *steerContext, attachments ...runtime.Attachment) (bool, error) {
+func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
 	key := slotKey{topicID: topicID, agentID: agentID}
 	e.mu.Lock()
 	list := e.remoteSlots[key]
@@ -489,12 +489,6 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 		})
 	}
 
-	var steerSender, steerPreview string
-	if steerMeta != nil {
-		steerSender = steerMeta.senderName
-		steerPreview = steerMeta.preview
-	}
-
 	var lastErr error = runtime.ErrSteerClosed
 	for _, bc := range clients {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -503,8 +497,7 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 			AgentID:      agentID,
 			Text:         steerText,
 			SeenMsgID:    seenMsgID,
-			SteerSender:  steerSender,
-			SteerPreview: steerPreview,
+			SplitSegment: splitSegment,
 			Attachments:  reqAtts,
 		})
 		cancel()

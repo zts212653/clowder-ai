@@ -116,15 +116,6 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 	// Explicit actions.
 	if reply.Action != nil {
 		switch reply.Action.Action {
-		case "done":
-			if e.maybeReturnSingleHandoff(topicID, speaker, reply, agents, returnToAgentID, suppressReturn) {
-				return
-			}
-			if e.continueEndlessIfActive(topicID, speaker.ID, &reply) {
-				return
-			}
-			e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply, true)
-			return
 		case "handoff":
 			if len(reply.Action.Targets) == 0 {
 				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply, true)

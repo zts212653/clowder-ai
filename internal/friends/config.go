@@ -117,7 +117,6 @@ type Friend struct {
 	LANAddrs       []string    `json:"lanAddrs,omitempty"`
 	ManualLANAddrs []string    `json:"manualLanAddrs,omitempty"`
 	Cats           []FriendCat `json:"cats,omitempty"`
-	TopicID        string      `json:"topicId,omitempty"`
 	AddedAt        string      `json:"addedAt"`
 	LastContactAt  string      `json:"lastContactAt,omitempty"`
 
@@ -153,7 +152,6 @@ type ThreadRoute struct {
 	FriendCatName  string `json:"friendCatName,omitempty"`
 	Origin         bool   `json:"origin,omitempty"`      // true if this host started the thread from a work topic
 	DirectHuman    bool   `json:"directHuman,omitempty"` // true if latest outbound turn in a friend topic was sent directly by human
-	LastHop        int    `json:"lastHop,omitempty"`
 	UpdatedAt      string `json:"updatedAt"`
 }
 
@@ -501,9 +499,6 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 			if f.AddedAt == "" {
 				f.AddedAt = existing.AddedAt
 			}
-			if f.TopicID == "" {
-				f.TopicID = existing.TopicID
-			}
 			if len(f.ManualLANAddrs) == 0 && len(existing.ManualLANAddrs) > 0 {
 				f.ManualLANAddrs = existing.ManualLANAddrs
 			}
@@ -529,7 +524,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 	return fs.saveLocked()
 }
 
-func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, topicID, replyPolicy, shareNote *string, exposedCatIDs *[]string) (Friend, bool, error) {
+func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string) (Friend, bool, error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	for i := range fs.state.Friends {
@@ -544,9 +539,6 @@ func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAd
 		}
 		if manualLANAddrs != nil {
 			fs.state.Friends[i].ManualLANAddrs = cleanAddrList(*manualLANAddrs)
-		}
-		if topicID != nil {
-			fs.state.Friends[i].TopicID = strings.TrimSpace(*topicID)
 		}
 		if replyPolicy != nil {
 			fs.state.Friends[i].ReplyPolicy = *replyPolicy

@@ -320,7 +320,7 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 			return AddFriendResult{}, err
 		}
 		if wasFriend && cleanAlias != "" && cleanAlias != existing.Name {
-			if _, _, err := m.store.updateFriendMeta(card.DeviceID, &cleanAlias, nil, nil, nil, nil, nil); err != nil {
+			if _, _, err := m.store.updateFriendMeta(card.DeviceID, &cleanAlias, nil, nil, nil, nil); err != nil {
 				return AddFriendResult{}, err
 			}
 			friend.Name = cleanAlias
@@ -569,7 +569,7 @@ func (m *Manager) AcceptRequest(ctx context.Context, query, alias string) (Frien
 		return FriendView{}, false, err
 	}
 	if wasFriend && cleanAlias != "" && cleanAlias != existing.Name {
-		if _, _, err := m.store.updateFriendMeta(req.DeviceID, &cleanAlias, nil, nil, nil, nil, nil); err != nil {
+		if _, _, err := m.store.updateFriendMeta(req.DeviceID, &cleanAlias, nil, nil, nil, nil); err != nil {
 			return FriendView{}, false, err
 		}
 		friend.Name = cleanAlias

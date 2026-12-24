@@ -203,7 +203,6 @@ func (s *Server) requestFriendApprovalWithCleanup(w http.ResponseWriter, r *http
 			return
 		}
 		topicID = tp.ID
-		_ = s.remoteState.friends.BindFriendTopic(f.DeviceID, tp.ID)
 	}
 	payload, err := json.Marshal(p)
 	if err != nil {

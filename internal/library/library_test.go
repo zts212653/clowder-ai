@@ -628,46 +628,6 @@ func TestViewJSONNeverEmitsNullSlices(t *testing.T) {
 	}
 }
 
-func TestManagerPrefersClowderHostHomeOverIsolatedHome(t *testing.T) {
-	isoHome := filepath.Join(t.TempDir(), "isolated-profile")
-	hostHome := filepath.Join(t.TempDir(), "real-host")
-	if err := os.MkdirAll(isoHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(hostHome, ".codex"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("HOME", isoHome)
-	t.Setenv("USERPROFILE", isoHome)
-	t.Setenv("CLOWDER_HOST_HOME", hostHome)
-	t.Setenv("CODEX_HOME", "")
-
-	if got, want := DefaultDirForDB(""), filepath.Join(hostHome, ".clowder-l", "library"); got != want {
-		t.Fatalf("DefaultDirForDB: got %q, want %q", got, want)
-	}
-
-	mgr := NewManager(filepath.Join(hostHome, ".clowder-l", "library"), Options{DisablePATH: true})
-	if _, err := mgr.SetInstructionAgents([]string{"codex"}); err != nil {
-		t.Fatal(err)
-	}
-	ruleText := "Host Home Rule"
-	if _, err := mgr.UpdateInstructionSet(DefaultSetID, UpdateInstrSetInput{Text: &ruleText}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mgr.Sync(); err != nil {
-		t.Fatalf("Sync failed: %v", err)
-	}
-
-	hostAgentsMD, err := os.ReadFile(filepath.Join(hostHome, ".codex", "AGENTS.md"))
-	if err != nil || !strings.Contains(string(hostAgentsMD), "Host Home Rule") {
-		t.Fatalf("expected Host Home Rule in host ~/.codex/AGENTS.md, err=%v\n%s", err, string(hostAgentsMD))
-	}
-	if _, err := os.Stat(filepath.Join(isoHome, ".codex")); !os.IsNotExist(err) {
-		t.Fatalf("isolated HOME must not be polluted with .codex, stat err=%v", err)
-	}
-}
-
 func TestFollowInstalledTargets(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, "library")

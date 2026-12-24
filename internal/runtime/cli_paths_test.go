@@ -63,7 +63,8 @@ func TestKimiHomeDirPrefersKimiCodeHomeOverLegacy(t *testing.T) {
 	// Default host resolution prefers ~/.kimi-code when it contains credentials
 	host := filepath.Join(tmp, "host")
 	t.Setenv("KIMI_SHARE_DIR", "")
-	t.Setenv("CLOWDER_HOST_HOME", host)
+	t.Setenv("HOME", host)
+	t.Setenv("USERPROFILE", host)
 	if err := os.MkdirAll(filepath.Join(host, ".kimi-code"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,8 @@ func TestDefaultSessionScanDirsIncludesAccountProfilesAndHostHome(t *testing.T) 
 	if err := os.MkdirAll(agyProfileBrain, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CLOWDER_HOST_HOME", hostHome)
+	t.Setenv("HOME", hostHome)
+	t.Setenv("USERPROFILE", hostHome)
 	t.Setenv("CLOWDER_DATA_PATH", filepath.Join(dataDir, "clowder.db"))
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")

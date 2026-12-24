@@ -431,14 +431,6 @@ func (e *Engine) dispatchWakeEvent(
 		return EventResult{Accepted: true, TopicID: tp.ID, MessageID: eventMsg.ID, Action: "recorded", Reason: reason}, nil
 	}
 
-	if len(e.ActiveAgents(tp.ID)) == 0 && tp.DMCountUsed > 0 {
-		tp.DMCountUsed = 0
-		if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
-			tp = updated
-			e.publishTopicUpdated(tp)
-		}
-	}
-
 	action, err := e.deliverEventToTargets(ctx, tp, eventMsg, agents, targetIDs, routingMode, routingNote)
 	if err != nil {
 		finalizeReceipt("recorded", false)
@@ -471,14 +463,10 @@ func (e *Engine) deliverEventToTargets(
 
 	evLoc := e.resolvedLocale(ctx)
 	steerPayload := e.formatExternalEventPromptForLocale(eventMsg, evLoc)
-	steerMeta := &steerContext{
-		senderName: eventMsg.SenderName,
-		preview:    summarizeSteerPreview(eventMsg.Content, nil),
-	}
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, eventMsg.ID, steerMeta); ok {
+			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, eventMsg.ID, true); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}

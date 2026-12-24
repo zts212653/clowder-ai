@@ -284,14 +284,12 @@ func TestRelayMCPAndThreeLayerAutoReap(t *testing.T) {
 	}
 }
 
-func TestDefaultDirPrefersClowderHostHome(t *testing.T) {
-	isoHome := filepath.Join(t.TempDir(), "isolated")
-	hostHome := filepath.Join(t.TempDir(), "host")
-	t.Setenv("HOME", isoHome)
-	t.Setenv("USERPROFILE", isoHome)
-	t.Setenv("CLOWDER_HOST_HOME", hostHome)
+func TestDefaultDirUsesUserHomeDir(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "host")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
-	want := filepath.Join(hostHome, ExtensionFolder)
+	want := filepath.Join(home, ExtensionFolder)
 	if got := DefaultDir(); got != want {
 		t.Fatalf("DefaultDir(): got %q, want %q", got, want)
 	}

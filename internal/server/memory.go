@@ -20,7 +20,7 @@ import (
 
 const memoryCompleterTimeout = memory.DefaultExtractTimeout
 
-var memoryStripEnv = []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_FRIEND_THREAD_ID", "CLOWDER_FRIEND_DEVICE_ID", "CLOWDER_VISUAL_DIR", "ORCA_CHAT_SCRATCH_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"}
+var memoryStripEnv = []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_FRIEND_THREAD_ID", "CLOWDER_FRIEND_DEVICE_ID", "CLOWDER_VISUAL_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"}
 
 // SetMemoryDir overrides the directory used for the independent memory.db.
 func (s *Server) SetMemoryDir(dir string) {
@@ -163,14 +163,13 @@ func (s *Server) bindMemoryNotifier(ch chan<- memory.Event) {
 	s.engine.SetTurnRecorder(func(rec engine.TurnRecord) {
 		select {
 		case ch <- memory.Event{
-			Kind:          rec.Kind,
-			TopicID:       rec.TopicID,
-			AgentID:       rec.AgentID,
-			Project:       rec.Project,
-			Channel:       rec.Channel,
-			MessageID:     rec.MessageID,
-			UserText:      rec.UserText,
-			AssistantText: rec.AssistantText,
+			Kind:      rec.Kind,
+			TopicID:   rec.TopicID,
+			AgentID:   rec.AgentID,
+			Project:   rec.Project,
+			Channel:   rec.Channel,
+			MessageID: rec.MessageID,
+			UserText:  rec.UserText,
 		}:
 		default:
 		}

@@ -309,7 +309,6 @@ func (e *Engine) materializeQueueMessage(ctx context.Context, entry store.QueueE
 	if senderType == store.SenderUser {
 		tp, tErr := e.store.GetTopic(ctx, entry.TopicID)
 		if tErr == nil {
-			tp.DMCountUsed = 0
 			tp.NeedsReplyNote = ""
 			if tp.Archived {
 				tp.Archived = false
@@ -535,7 +534,7 @@ func handoffMetaFromTrigger(sourceType store.QueueSourceType, trigger store.Mess
 	return effortOverride, returnTo
 }
 
-func buildSteerArgsForLocale(senderLabel, content string, attachments []store.Attachment, loc i18n.Locale, referencedTopics ...ReferencedTopicHint) (string, []runtime.Attachment, *steerContext) {
+func buildSteerArgsForLocale(senderLabel, content string, attachments []store.Attachment, loc i18n.Locale, referencedTopics ...ReferencedTopicHint) (string, []runtime.Attachment) {
 	var steerBuilder strings.Builder
 	if i18n.IsEnglish(loc) {
 		fmt.Fprintf(&steerBuilder, "[Mid-turn update · from %s]", senderLabel)
@@ -555,10 +554,7 @@ func buildSteerArgsForLocale(senderLabel, content string, attachments []store.At
 	if _, refImgs := extractReferencedLocalPaths(content, "", nil, rtAttachments); len(refImgs) > 0 {
 		rtAttachments = append(rtAttachments, refImgs...)
 	}
-	return steerBuilder.String(), rtAttachments, &steerContext{
-		senderName: senderLabel,
-		preview:    summarizeSteerPreview(content, attachments),
-	}
+	return steerBuilder.String(), rtAttachments
 }
 
 // CancelRunningKeepQueue stops currently running agent slot(s) in the topic without deleting

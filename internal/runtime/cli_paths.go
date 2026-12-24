@@ -9,19 +9,13 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-// ResolveHostHomeDir returns the real host user home directory, preferring
-// CLOWDER_HOST_HOME when an isolated agent runtime (e.g. Antigravity) overrides HOME.
-func ResolveHostHomeDir() string {
-	return procutil.HostHomeDir()
-}
-
 // ClaudeConfigDir resolves the active Claude Code configuration directory
 // (CLAUDE_CONFIG_DIR or ~/.claude).
 func ClaudeConfigDir() string {
 	if v := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -33,7 +27,7 @@ func CodexHomeDir() string {
 	if v := strings.TrimSpace(os.Getenv("CODEX_HOME")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -42,7 +36,7 @@ func CodexHomeDir() string {
 
 // AgyTokenPath resolves the plaintext Antigravity OAuth token file path.
 func AgyTokenPath() string {
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -54,7 +48,7 @@ func GrokHomeDir() string {
 	if v := strings.TrimSpace(os.Getenv("GROK_HOME")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -71,7 +65,7 @@ func DevinCredPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
 		return filepath.Join(xdg, "devin", "credentials.toml")
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -87,7 +81,7 @@ func KimiHomeDir() string {
 	if v := strings.TrimSpace(os.Getenv("KIMI_SHARE_DIR")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -126,7 +120,7 @@ func GeminiConfigDir() string {
 		}
 		return nested
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -138,7 +132,7 @@ func DSHHomeDir() string {
 	if v := strings.TrimSpace(os.Getenv("DSH_HOME")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -150,7 +144,7 @@ func OpenCodeAuthPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
 		return filepath.Join(xdg, "opencode", "auth.json")
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -162,7 +156,7 @@ func PiAgentDir() string {
 	if v := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); v != "" {
 		return v
 	}
-	home := ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}

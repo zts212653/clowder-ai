@@ -278,7 +278,7 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 
 func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) {
 	// 1. If the proposing agent is actively running in this topic right now, push via Steer.
-	if ok, _ := e.trySteerActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, nil); ok {
+	if ok, _ := e.trySteerActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.

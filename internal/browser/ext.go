@@ -71,7 +71,7 @@ func ExtensionIDFromManifest() (string, error) {
 	return out.String(), nil
 }
 
-// DefaultDir returns ~/Clowder Browser Extension (preferring CLOWDER_HOST_HOME).
+// DefaultDir returns ~/Clowder Browser Extension.
 func DefaultDir() string {
 	home := procutil.HostHomeDir()
 	if home == "" {

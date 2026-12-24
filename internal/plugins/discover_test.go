@@ -692,3 +692,54 @@ func TestDiscoverCustomSourceTimeoutCapDoesNotBlockGitHub(t *testing.T) {
 		t.Fatalf("expected slow custom source capped near 200ms, took %v", elapsed)
 	}
 }
+
+func TestPluginSourcesFingerprintReflectsSharedPrimaryAuthChanges(t *testing.T) {
+	pluginsDir := t.TempDir()
+	src := ActivePluginSource{
+		PluginID:   "corp-ext",
+		PluginsDir: pluginsDir,
+		Spec: HostPluginSourceSpec{
+			ID:     "corp-src",
+			Name:   "Corp Source",
+			Repo:   "org/corp",
+			Source: "https://forge.example.com/org/corp.git",
+		},
+	}
+
+	fpBefore := pluginSourcesFingerprint([]ActivePluginSource{src})
+	if fpBefore == "" {
+		t.Fatal("expected non-empty initial fingerprint")
+	}
+
+	// Saving credentials via the shared primary auth path (e.g. app-update or feedback login)
+	// must invalidate pluginSourcesFingerprint even when the source-specific auth file was never written.
+	if err := SaveAppUpdateAuthSession(pluginsDir, "corp-ext", &AppUpdateAuthSession{
+		Cookies: []AppUpdateCookie{{Name: "sid", Value: "v1"}},
+	}); err != nil {
+		t.Fatalf("SaveAppUpdateAuthSession: %v", err)
+	}
+	fpAfterSave := pluginSourcesFingerprint([]ActivePluginSource{src})
+	if fpAfterSave == fpBefore {
+		t.Fatalf("expected fingerprint to change after writing shared primary auth file, stayed %q", fpAfterSave)
+	}
+
+	// Updating the shared primary auth file content/mtime must produce a distinct fingerprint.
+	if err := SaveAppUpdateAuthSession(pluginsDir, "corp-ext", &AppUpdateAuthSession{
+		Cookies: []AppUpdateCookie{{Name: "sid", Value: "v2-longer-token"}},
+	}); err != nil {
+		t.Fatalf("SaveAppUpdateAuthSession update: %v", err)
+	}
+	fpAfterUpdate := pluginSourcesFingerprint([]ActivePluginSource{src})
+	if fpAfterUpdate == fpAfterSave {
+		t.Fatalf("expected fingerprint to change after updating shared primary auth file, stayed %q", fpAfterUpdate)
+	}
+
+	// Clearing shared auth must change the fingerprint back to missing state.
+	if err := ClearAppUpdateAuthSession(pluginsDir, "corp-ext"); err != nil {
+		t.Fatalf("ClearAppUpdateAuthSession: %v", err)
+	}
+	fpAfterClear := pluginSourcesFingerprint([]ActivePluginSource{src})
+	if fpAfterClear != fpBefore {
+		t.Fatalf("expected fingerprint after clear to match initial missing state: got %q, want %q", fpAfterClear, fpBefore)
+	}
+}

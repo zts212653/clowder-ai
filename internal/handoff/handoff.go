@@ -134,8 +134,9 @@ type SteerRequest struct {
 	AgentID      string            `json:"agentId"`
 	Text         string            `json:"text"`
 	SeenMsgID    string            `json:"seenMsgId,omitempty"`
-	SteerSender  string            `json:"steerSender,omitempty"`
-	SteerPreview string            `json:"steerPreview,omitempty"`
+	SplitSegment bool              `json:"splitSegment,omitempty"`
+	SteerSender  string            `json:"steerSender,omitempty"`  // legacy hot-handover compat
+	SteerPreview string            `json:"steerPreview,omitempty"` // legacy hot-handover compat
 	Attachments  []SteerAttachment `json:"attachments,omitempty"`
 }
 

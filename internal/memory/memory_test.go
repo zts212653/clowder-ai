@@ -153,7 +153,7 @@ func TestAutoExtractionDreamRollbackAndFence(t *testing.T) {
 	}
 	_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 	must(t, err == nil && svc.WorkerRunning(), "enable worker %v", err)
-	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "记住 token: " + leak, AssistantText: "好的"}
+	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "记住 token: " + leak}
 	waitFor(t, func() bool { return len(lst("")) > 0 })
 	mu.Lock()
 	gotExt, gotAgent, gotUser, gotSystem := extCalls, lastAgent, lastUser, lastSystem
@@ -161,7 +161,7 @@ func TestAutoExtractionDreamRollbackAndFence(t *testing.T) {
 	must(t, gotExt == 1 && gotAgent == "agent-a" && gotSystem == extractSystemZh && !strings.Contains(gotUser, leak) && strings.Contains(gotUser, "[redacted]"), "redaction %d %s", gotExt, gotAgent)
 	raw, _ := os.ReadFile(filepath.Join(dir, "memory.db"))
 	must(t, !bytes.Contains(raw, []byte(leak)), "secret in db")
-	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "dm", AssistantText: "私聊"}
+	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "dm", UserText: "私聊"}
 	events <- Event{Kind: "archive", TopicID: "topic-1"}
 	time.Sleep(150 * time.Millisecond)
 	mu.Lock()
@@ -316,7 +316,7 @@ func TestMigrationFailureRetriesAndDegrades(t *testing.T) {
 	seedLegacyV1(t, oldDir)
 	raw, err := sql.Open("sqlite", filepath.Join(oldDir, "memory.db"))
 	must(t, err == nil, "raw open: %v", err)
-	_, err = raw.Exec(`CREATE TABLE memories_key (x INTEGER)`)
+	_, err = raw.Exec(`CREATE TABLE memories_fp (x INTEGER)`)
 	must(t, err == nil, "conflict fixture: %v", err)
 	_ = raw.Close()
 	svc, err := NewService(oldDir)
@@ -328,7 +328,7 @@ func TestMigrationFailureRetriesAndDegrades(t *testing.T) {
 	raw, _ = sql.Open("sqlite", filepath.Join(oldDir, "memory.db"))
 	var version int
 	_ = raw.QueryRow("PRAGMA user_version").Scan(&version)
-	_, dropErr := raw.Exec("DROP TABLE memories_key")
+	_, dropErr := raw.Exec("DROP TABLE memories_fp")
 	_ = raw.Close()
 	must(t, version == 1 && dropErr == nil, "failed migration mutated db: version=%d drop=%v", version, dropErr)
 	fixed := openSvc(t, oldDir)
@@ -779,7 +779,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 			must(t, err == nil, "SetConfig: %v", err)
 
 			actor := Actor{Agent: "agent-a", Project: filepath.Join(dir, "proj-slow")}
-			events <- Event{Kind: "turn", TopicID: "t1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "hello", AssistantText: "world"}
+			events <- Event{Kind: "turn", TopicID: "t1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "hello"}
 			synctest.Wait()
 			must(t, extractRem > 55*time.Second && extractRem <= DefaultExtractTimeout, "extract budget = %v", extractRem)
 
@@ -1062,7 +1062,7 @@ func TestAutoExtractFollowsConfiguredLocale(t *testing.T) {
 			actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "p-locale")}
 			err = svc.handleTurn(ctx, svc.Store, comp, Event{
 				Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project,
-				Channel: "public", UserText: "记住：提炼语言要跟界面一致", AssistantText: "收到",
+				Channel: "public", UserText: "记住：提炼语言要跟界面一致",
 			})
 			must(t, err == nil, "handleTurn: %v", err)
 			must(t, gotSystem == tc.wantSystem && strings.Contains(gotUser, "提炼语言"),
@@ -1083,24 +1083,24 @@ func TestAutoExtractIgnoresLegacySummaryAndSavesExplicitEpisode(t *testing.T) {
 	_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 	must(t, err == nil, "set config: %v", err)
 	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "p-summary")}
-	run := func(assistant string) {
+	run := func() {
 		t.Helper()
 		err := svc.handleTurn(ctx, svc.Store, comp, Event{
 			Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project,
-			Channel: "public", UserText: "这条消息只是任务流转汇报", AssistantText: assistant,
+			Channel: "public", UserText: "这条消息只是任务流转汇报",
 		})
 		must(t, err == nil, "handleTurn: %v", err)
 	}
 
 	// Legacy models may still emit a summary; it must be silently ignored and never stored as an episode.
 	reply = `{"summary":"该消息仅说明任务流转，没有值得长期记住的规则","facts":[]}`
-	run("已流转")
+	run()
 	items, err := svc.ListItems(ctx, "", ScopeProject)
 	must(t, err == nil && len(items) == 0, "legacy summary stored as memory: %+v %v", items, err)
 
 	// An explicitly structured episode fact remains accepted.
 	reply = `{"summary":"元评价","facts":[{"text":"发布前必须实跑全量相关门禁","kind":"episode"}]}`
-	run("记住了")
+	run()
 	items, err = svc.ListItems(ctx, "全量相关门禁", ScopeProject)
 	must(t, err == nil && len(items) == 1 && items[0].Kind == KindEpisode && items[0].Text == "发布前必须实跑全量相关门禁",
 		"explicit episode not saved: %+v %v", items, err)
@@ -1143,7 +1143,7 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 	]}`
 	err = svc.handleTurn(ctx, svc.Store, comp, Event{
 		Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project,
-		Channel: "public", UserText: "把全量相关门禁跑完再合", AssistantText: "PR #1 已提，等审批",
+		Channel: "public", UserText: "把全量相关门禁跑完再合",
 	})
 	must(t, err == nil, "handleTurn: %v", err)
 	items, err := svc.ListItems(ctx, "", ScopeProject)
@@ -1171,10 +1171,10 @@ func TestHandleTurnAttributesProjectlessLocalUserEventToOrganizer(t *testing.T) 
 	must(t, err == nil, "set config: %v", err)
 
 	// A local user public message in a topic with no bound project: AgentID and Project are
-	// both empty (memory_hook emits no agent identity for user input), AssistantText is empty.
+	// both empty (memory_hook emits no agent identity for user input).
 	err = svc.handleTurn(ctx, svc.Store, comp, Event{
 		Kind: "turn", TopicID: "topic-1", AgentID: "", Project: "", Channel: "public",
-		MessageID: "msg-1", UserText: fact, AssistantText: "",
+		MessageID: "msg-1", UserText: fact,
 	})
 	must(t, err == nil, "handleTurn: %v", err)
 
@@ -1208,7 +1208,7 @@ func TestHandleTurnRejectedAfterDisableOrAgentSwitchDuringExtraction(t *testing.
 	_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 	must(t, err == nil, "set config enable: %v", err)
 	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "p-off")}
-	ev := Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "记住部署端口 9090", AssistantText: "好的"}
+	ev := Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "记住部署端口 9090"}
 	must(t, svc.handleTurn(ctx, svc.Store, completer, ev) == nil, "handleTurn disabled path")
 	items, err := svc.ListItems(ctx, "", ScopeProject)
 	must(t, err == nil && len(items) == 0, "in-flight write must be dropped after disable: %+v %v", items, err)

@@ -317,7 +317,6 @@ func TestGroupUploadBlocksSensitivePathsAndSymlinks(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
-	t.Setenv(procutil.HostHomeEnv, fakeHome)
 
 	dataDir := filepath.Join(t.TempDir(), "data")
 	attDir := filepath.Join(dataDir, "clowder.db.attachments")
@@ -525,9 +524,8 @@ func TestFriendIncomingHopDowngradeRateLimitAndEmptyReqIDDedup(t *testing.T) {
 		LocalTopicID:   "topic-a",
 		Origin:         false,
 		DirectHuman:    true,
-		LastHop:        20,
 	})
-	freshThreadID, freshHop, _, err := mgrA.resolveOutgoingThread(rmB.Identity().DeviceID(), SendRequest{
+	freshThreadID, _, err := mgrA.resolveOutgoingThread(rmB.Identity().DeviceID(), SendRequest{
 		LocalTopicID:  "topic-a",
 		IsFriendTopic: true,
 		DirectHuman:   true,
@@ -535,7 +533,7 @@ func TestFriendIncomingHopDowngradeRateLimitAndEmptyReqIDDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh direct-human resolveOutgoingThread failed: %v", err)
 	}
-	if freshThreadID == "ft_old_maxed" || freshHop != 1 {
-		t.Fatalf("expected fresh threadId with hop=1 for new direct-human turn, got thread=%q hop=%d", freshThreadID, freshHop)
+	if freshThreadID == "ft_old_maxed" {
+		t.Fatalf("expected fresh threadId for new direct-human turn, got thread=%q", freshThreadID)
 	}
 }

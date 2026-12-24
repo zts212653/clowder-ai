@@ -46,7 +46,6 @@ export interface FriendView {
   shareNote?: string;
   exposedCatIds?: string[];
   cats: FriendCat[];
-  topicId?: string;
   addedAt: string;
   lastContactAt?: string;
   status: FriendTransportVia;

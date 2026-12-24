@@ -177,10 +177,9 @@ func (e *Engine) updateTopicOnUserPost(
 	isFirstMessage bool,
 	loc i18n.Locale,
 ) {
-	// Reset peer DM budget and active human-attention flags on every human message;
+	// Clear active human-attention flags on every human message;
 	// auto-unarchive if the user replies inside an archived topic;
 	// advance read watermark to this message and auto-title on first message.
-	tp.DMCountUsed = 0
 	tp.NeedsReplyNote = ""
 	if tp.Archived {
 		tp.Archived = false
@@ -290,9 +289,9 @@ func (e *Engine) deliverUserMessageToTargets(
 		senderLabel = i18n.Pick(loc, "用户", "User")
 	}
 	refTopics := e.resolveReferencedTopicHints(ctx, in.TopicID, content)
-	steerPayload, rtAttachments, steerMeta := buildSteerArgsForLocale(senderLabel, content, in.Attachments, loc, refTopics...)
+	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, content, in.Attachments, loc, refTopics...)
 
-	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, steerMeta, rtAttachments)
+	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
 	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing)
 
 	var queuedEntry *store.QueueEntry
@@ -341,7 +340,6 @@ func (e *Engine) planUserMessageDelivery(
 	delivery DeliveryMode,
 	agentAdapters map[string]string,
 	steerPayload, userMsgID string,
-	steerMeta *steerContext,
 	rtAttachments []runtime.Attachment,
 ) userDeliveryPlan {
 	plan := userDeliveryPlan{prioritizeTargets: map[string]bool{}}
@@ -358,14 +356,14 @@ func (e *Engine) planUserMessageDelivery(
 			case DeliverySteer:
 				// Explicit steer never silently escalates to a destructive interrupt;
 				// unsupported adapters fall back cleanly into the visible persistent queue.
-				if ok, _ := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, steerMeta, rtAttachments...); ok {
+				if ok, _ := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...); ok {
 					plan.steeredIDs = append(plan.steeredIDs, targetID)
 					continue
 				}
 				plan.persistentQueueTargets = append(plan.persistentQueueTargets, targetID)
 				continue
 			default: // DeliveryAuto
-				ok, steerErr := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, steerMeta, rtAttachments...)
+				ok, steerErr := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
 				if ok {
 					plan.steeredIDs = append(plan.steeredIDs, targetID)
 					continue

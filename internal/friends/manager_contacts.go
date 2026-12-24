@@ -66,7 +66,7 @@ func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name 
 		nextExposed = &clean
 	}
 
-	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, nil, replyPolicy, nextNote, nextExposed)
+	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, replyPolicy, nextNote, nextExposed)
 	if err != nil {
 		return SnapshotView{}, err
 	}

@@ -347,14 +347,27 @@ func authSessionStamp(path string) string {
 	return fmt.Sprintf("present:%d:%d", fi.Size(), fi.ModTime().UnixNano())
 }
 
+func authSessionsFingerprint(paths []string) string {
+	if len(paths) == 0 {
+		return "none"
+	}
+	stamps := make([]string, 0, len(paths))
+	for _, p := range paths {
+		stamps = append(stamps, filepath.Base(p)+"="+authSessionStamp(p))
+	}
+	sort.Strings(stamps)
+	return strings.Join(stamps, ",")
+}
+
 func pluginSourcesFingerprint(sources []ActivePluginSource) string {
 	if len(sources) == 0 {
 		return "github-only"
 	}
 	parts := make([]string, 0, len(sources))
 	for _, s := range sources {
+		authPaths := pluginAuthSessionPaths(s.PluginsDir, s.PluginID, s.AuthSessionPath())
 		parts = append(parts, fmt.Sprintf("%s:%s:%s:%s:%d:%s",
-			s.PluginID, s.Spec.ID, s.Spec.Repo, s.Spec.Source, s.Spec.Priority, authSessionStamp(s.AuthSessionPath())))
+			s.PluginID, s.Spec.ID, s.Spec.Repo, s.Spec.Source, s.Spec.Priority, authSessionsFingerprint(authPaths)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "|")

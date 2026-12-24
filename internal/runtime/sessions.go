@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 // SessionScanDirs locates native local CLI session directories.
@@ -85,7 +87,7 @@ type parsedSession struct {
 }
 
 func DefaultSessionScanDirs() SessionScanDirs {
-	hostHome := ResolveHostHomeDir()
+	hostHome := procutil.HostHomeDir()
 	claudeBase := ClaudeConfigDir()
 	codexBase := CodexHomeDir()
 	geminiBase := GeminiConfigDir()

@@ -158,7 +158,6 @@ func isolateLibraryProbeEnv(t *testing.T) (home string, binDir string) {
 	binDir = t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLOWDER_HOST_HOME", "")
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("PATH", binDir)

@@ -89,7 +89,7 @@ func TestRunTurnInjectsReferencedTopicContext(t *testing.T) {
 
 func TestBuildSteerArgsIncludesReferencedTopics(t *testing.T) {
 	t.Parallel()
-	payload, _, _ := buildSteerArgsForLocale("用户", "补充参考 clowder://topic/t-99", nil, i18n.LocaleZhCN, ReferencedTopicHint{
+	payload, _ := buildSteerArgsForLocale("用户", "补充参考 clowder://topic/t-99", nil, i18n.LocaleZhCN, ReferencedTopicHint{
 		TopicID:      "t-99",
 		Title:        "历史调研",
 		Status:       store.TopicIdle,

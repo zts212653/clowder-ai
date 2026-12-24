@@ -64,14 +64,6 @@ func effectiveAuthCookieURL(auth *HostAppUpdateAuthSpec) string {
 	return parsed.Scheme + "://" + parsed.Host + "/"
 }
 
-func effectiveAuthCookieHost(auth *HostAppUpdateAuthSpec) string {
-	u, err := url.Parse(effectiveAuthCookieURL(auth))
-	if err != nil || u == nil {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(u.Hostname()))
-}
-
 // FeedbackAuthSessionPath resolves the private 0600 auth session path for a feedback provider.
 func FeedbackAuthSessionPath(pluginsDir, pluginID string) string {
 	dir := strings.TrimSpace(pluginsDir)
@@ -97,22 +89,19 @@ func parseSessionCapturedAt(raw string) time.Time {
 
 // LoadAuthSession returns the merged browser session shared across this extension plugin.
 func (p ActiveFeedbackProvider) LoadAuthSession() (*AppUpdateAuthSession, error) {
-	extra := append([]string{p.AuthSessionPath()}, p.SiblingAuthPaths...)
-	return loadPluginSharedAuthSession(p.PluginsDir, p.PluginID, extra...)
+	return loadPluginSharedAuthSession(p.PluginsDir, p.PluginID, p.AuthSessionPath())
 }
 
 // SaveAuthSession atomically merges and persists captured browser credentials with mode 0600
 // across the extension plugin so users only sign in once per SSO domain.
 func (p ActiveFeedbackProvider) SaveAuthSession(sess *AppUpdateAuthSession) error {
-	extra := append([]string{p.AuthSessionPath()}, p.SiblingAuthPaths...)
-	return savePluginSharedAuthSession(p.PluginsDir, p.PluginID, sess, extra...)
+	return savePluginSharedAuthSession(p.PluginsDir, p.PluginID, sess, p.AuthSessionPath())
 }
 
 // ClearAuthSession removes stored browser credentials across this extension plugin
 // so an expired cookie cannot be re-read immediately.
 func (p ActiveFeedbackProvider) ClearAuthSession() error {
-	extra := append([]string{p.AuthSessionPath()}, p.SiblingAuthPaths...)
-	return clearPluginSharedAuthSession(p.PluginsDir, p.PluginID, extra...)
+	return clearPluginSharedAuthSession(p.PluginsDir, p.PluginID, p.AuthSessionPath())
 }
 
 // LoadActiveFeedbackProvider loads the active feedback provider from dataPath (plus bundled plugins).

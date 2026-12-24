@@ -54,15 +54,7 @@ func pathsOverlap(a, b string) bool {
 	return procutil.SamePath(ra, rb) || procutil.HasPathPrefix(ra, rb) || procutil.HasPathPrefix(rb, ra)
 }
 
-func ensureSymlinkIfMissing(src, dst string) {
-	_ = linkOrCopyIfMissing(src, dst, procutil.LinkPath)
-}
-
 func linkOrCopyIfMissing(src, dst string, symlinkFn func(oldname, newname string) error) error {
-	return linkOrCopyIfMissingWithMode(src, dst, symlinkFn, true)
-}
-
-func linkOrCopyIfMissingWithMode(src, dst string, symlinkFn func(oldname, newname string) error, allowDirCopy bool) error {
 	if src == "" || dst == "" {
 		return nil
 	}
@@ -101,7 +93,7 @@ func linkOrCopyIfMissingWithMode(src, dst string, symlinkFn func(oldname, newnam
 		} else {
 			// Copy-fallback targets (e.g. Windows without Developer Mode): refresh when host changed.
 			if info.IsDir() {
-				if !allowDirCopy || !dstInfo.IsDir() {
+				if !dstInfo.IsDir() {
 					return nil
 				}
 				return copyDirFallback(src, dst)
@@ -126,9 +118,6 @@ func linkOrCopyIfMissingWithMode(src, dst string, symlinkFn func(oldname, newnam
 	// Fall back to recursive copy when symlinks are unavailable (e.g. Windows
 	// without Developer Mode or administrator privileges).
 	if info.IsDir() {
-		if !allowDirCopy {
-			return nil
-		}
 		return copyDirFallback(src, dst)
 	}
 	return copyFileFallback(src, dst, info.Mode().Perm())

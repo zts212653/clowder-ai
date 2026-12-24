@@ -177,10 +177,10 @@ func directoryLink(t *testing.T, target, alias string) {
 
 func TestAliasedDataRootAndBackupReplacement(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("CLOWDER_HOST_HOME", base)
 	t.Setenv("LOCALAPPDATA", base)
 	t.Setenv("XDG_CACHE_HOME", base)
 	t.Setenv("HOME", base)
+	t.Setenv("USERPROFILE", base)
 	dir := filepath.Join(base, "data")
 	alias := filepath.Join(base, "alias")
 	backup := filepath.Join(dir, "library", "backups")
@@ -306,7 +306,8 @@ func TestCleanWorktreesPartialSnapshot(t *testing.T) {
 
 func TestAntigravityRoots(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CLOWDER_HOST_HOME", home)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("GEMINI_CLI_HOME", "")
 	dir := filepath.Join(home, ".gemini", "antigravity-cli")
 	file(t, filepath.Join(dir, "history"))

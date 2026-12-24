@@ -10,7 +10,7 @@ type ActionDispatch struct {
 
 // ActionIntent captures Layer 1 structured control actions emitted by an agent via CLI.
 type ActionIntent struct {
-	Action     string           `json:"action"` // handoff | parallel | done
+	Action     string           `json:"action"` // handoff | parallel
 	Targets    []string         `json:"targets,omitempty"`
 	Goal       string           `json:"goal,omitempty"`
 	Effort     string           `json:"effort,omitempty"`     // optional single-turn reasoning effort override
