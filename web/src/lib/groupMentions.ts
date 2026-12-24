@@ -9,7 +9,7 @@ export function isGroupRemoteCatAgent(agent: Pick<Agent, "id">): boolean {
 /**
  * Returns a collision-free @-mention owner tag for each member deviceId, mirroring backend
  * `store.ResolveCatGroupMemberOwnerTags`:
- * - Unambiguous display names stay clean (e.g. "刘政东").
+ * - Unambiguous display names stay clean (e.g. "小明").
  * - Duplicate display names across distinct devices (e.g. two hosts still named "我的猫咖")
  *   receive a deterministic 4-char device suffix ("我的猫咖-121d").
  */

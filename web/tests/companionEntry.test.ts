@@ -5,6 +5,8 @@ import {
   buildCompanionSidebarTooltip,
   buildCompanionTopbarTooltip,
   formatCompanionOrganizeError,
+  isProactiveRoutingNote,
+  parseProactiveRoutingNote,
   sanitizeCompanionReadinessReason,
 } from "../src/lib/companionDisplay.ts";
 import { parseTooltipContent } from "../src/lib/tooltip.ts";
@@ -156,4 +158,67 @@ test("companion unready guidance reflects main agent unavailability in sidebar s
     buildCompanionSidebarStatus({ mainAgentUnavailable: true, isEn: true }),
     "Main Cat not ready · auto-organize paused",
   );
+});
+
+test("parseProactiveRoutingNote resolves known loop/topic IDs and hides raw internal IDs", () => {
+  const lookup = {
+    loopTitles: new Map([["loop_d4a6e01f80ad", "搬家话题空转检查"]]),
+    topicTitles: new Map([["11111111-2222-3333-4444-555555555555", "搬家话题"]]),
+  };
+
+  assert.equal(isProactiveRoutingNote("proactive"), true);
+  assert.equal(isProactiveRoutingNote("proactive:头疼回访"), true);
+  assert.equal(isProactiveRoutingNote("proactive_other"), false);
+  assert.equal(isProactiveRoutingNote("无穷模式第 2 轮"), false);
+
+  assert.deepEqual(parseProactiveRoutingNote("proactive:loop_d4a6e01f80ad", lookup), {
+    isProactive: true,
+    cue: "搬家话题空转检查",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:loop_d4a6e01f80ad"), {
+    isProactive: true,
+    cue: "",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:clowder://loop/loop_d4a6e01f80ad", lookup), {
+    isProactive: true,
+    cue: "搬家话题空转检查",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:[搬家进度](clowder://loop/loop_missing)"), {
+    isProactive: true,
+    cue: "搬家进度",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:topic:11111111-2222-3333-4444-555555555555", lookup), {
+    isProactive: true,
+    cue: "搬家话题",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:11111111-2222-3333-4444-555555555555"), {
+    isProactive: true,
+    cue: "",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:mem_abcdef123456"), {
+    isProactive: true,
+    cue: "",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:头疼回访", lookup), {
+    isProactive: true,
+    cue: "头疼回访",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("proactive", lookup), {
+    isProactive: true,
+    cue: "",
+    plainNote: "",
+  });
+  assert.deepEqual(parseProactiveRoutingNote("无穷模式第 2 轮", lookup), {
+    isProactive: false,
+    cue: "",
+    plainNote: "无穷模式第 2 轮",
+  });
 });

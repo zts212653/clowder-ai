@@ -438,6 +438,9 @@ function useScheduleActions(params: {
       await onRefresh();
       await loadRuns(draft.id);
       if (res.triggered) {
+        if (res.checkResult?.status === "error") {
+          setCheckSectionOpen(true);
+        }
         setTestResult(res.checkResult ?? null);
         setTestResultFromRun(false);
         if (res.topicId && draft.topicMode === "reuse" && !draft.topicId) {

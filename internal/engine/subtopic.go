@@ -16,10 +16,9 @@ import (
 )
 
 const (
-	MaxAgentSpawnPerRound = 5
-	MaxAgentSpawnDepth    = 3
-	maxSourceMsgRunes     = 1200
-	maxLineageRelations   = 18
+	MaxAgentSpawnDepth  = 3
+	maxSourceMsgRunes   = 1200
+	maxLineageRelations = 18
 )
 
 // TopicLineageContext carries lightweight native parent/child provenance and family
@@ -59,31 +58,6 @@ type SpawnSubtopicResult struct {
 // ArchiveSubtreeResult reports topics archived together via native parent/child lineage.
 type ArchiveSubtreeResult struct {
 	ArchivedIDs []string `json:"archivedIds"`
-}
-
-func (e *Engine) resetSpawnQuota(topicID string) {
-	if topicID == "" {
-		return
-	}
-	e.spawnQuota.mu.Lock()
-	if e.spawnQuota.used != nil {
-		delete(e.spawnQuota.used, topicID)
-	}
-	e.spawnQuota.mu.Unlock()
-}
-
-func (e *Engine) consumeSpawnQuota(topicID string) (int, error) {
-	e.spawnQuota.mu.Lock()
-	defer e.spawnQuota.mu.Unlock()
-	if e.spawnQuota.used == nil {
-		e.spawnQuota.used = make(map[string]int)
-	}
-	used := e.spawnQuota.used[topicID]
-	if used >= MaxAgentSpawnPerRound {
-		return used, fmt.Errorf("本轮自动派生子话题已达上限（%d 个），请先收拢现有支线或等待人类下一轮指示", MaxAgentSpawnPerRound)
-	}
-	e.spawnQuota.used[topicID] = used + 1
-	return used + 1, nil
 }
 
 func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLineageContext {
@@ -204,13 +178,8 @@ func (e *Engine) SpawnSubtopic(ctx context.Context, req SpawnSubtopicRequest) (S
 	if !detached && !isCrossProject {
 		nextDepth = src.SpawnDepth + 1
 	}
-	if req.FromAgent {
-		if !detached && src.SpawnDepth >= MaxAgentSpawnDepth {
-			return SpawnSubtopicResult{}, fmt.Errorf("已达猫自主派生嵌套深度上限（%d 层），请勿继续递归拆分", MaxAgentSpawnDepth)
-		}
-		if _, qErr := e.consumeSpawnQuota(src.ID); qErr != nil {
-			return SpawnSubtopicResult{}, qErr
-		}
+	if req.FromAgent && !detached && src.SpawnDepth >= MaxAgentSpawnDepth {
+		return SpawnSubtopicResult{}, fmt.Errorf("已达猫自主派生嵌套深度上限（%d 层），请勿继续递归拆分", MaxAgentSpawnDepth)
 	}
 
 	topicSpec, pids := buildSpawnedTopicSpec(src, req, title, isAutoTitle, explicitPIDs, detached, nextDepth, returnTopicID, returnAgentID)

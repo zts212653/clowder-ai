@@ -558,6 +558,7 @@ func (s *Server) handleTestScheduleCheck(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	hasOverride := body.CheckCmd != nil || body.CheckTimeoutSec != nil || body.ProjectPaths != nil
 	if body.CheckCmd != nil {
 		target.CheckCmd = strings.TrimSpace(*body.CheckCmd)
 	}
@@ -580,7 +581,21 @@ func (s *Server) handleTestScheduleCheck(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	prevCheckStatus := target.LastCheckStatus
 	res := scheduler.RunCheck(r.Context(), target)
+	if id != "" && !hasOverride {
+		_ = s.store.UpdateScheduleCheckState(r.Context(), id, time.Now().UTC(), res.Status, res.Summary)
+		if res.Status != scheduler.CheckStatusError && prevCheckStatus == scheduler.CheckStatusError && s.engine != nil {
+			topicID := strings.TrimSpace(target.TopicID)
+			if topicID == "" {
+				topicID = strings.TrimSpace(target.LastTopicID)
+			}
+			if target.TopicMode == store.ScheduleTopicReuse && topicID != "" {
+				s.engine.ClearScheduleFailureStatus(r.Context(), topicID, target)
+			}
+		}
+		s.publishSchedulesChanged()
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

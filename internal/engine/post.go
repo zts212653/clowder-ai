@@ -177,10 +177,9 @@ func (e *Engine) updateTopicOnUserPost(
 	isFirstMessage bool,
 	loc i18n.Locale,
 ) {
-	// Reset peer DM budget, agent spawn quota, and active human-attention flags on every human message;
+	// Reset peer DM budget and active human-attention flags on every human message;
 	// auto-unarchive if the user replies inside an archived topic;
 	// advance read watermark to this message and auto-title on first message.
-	e.resetSpawnQuota(tp.ID)
 	tp.DMCountUsed = 0
 	tp.NeedsReplyNote = ""
 	if tp.Archived {

@@ -2197,4 +2197,67 @@ func TestOrganizerLoopSourceTitlesDedupedAndDeletedTopicCleared(t *testing.T) {
 	}
 }
 
+func TestPostProactiveMessageResolvesInternalCueIDs(t *testing.T) {
+	t.Parallel()
+	mgr, st, _, _, now := setupCompanionTest(t)
+	ctx := context.Background()
+	snap, err := mgr.EnsureReady(ctx)
+	if err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+	zero := 0
+	if _, err := mgr.UpdateConfig(ctx, UpdateConfigInput{
+		MaxProactivePerDay:     &zero,
+		ProactiveCooldownHours: &zero,
+	}); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+
+	lp, err := mgr.CreateLoop(ctx, CreateLoopInput{
+		Title: "搬家话题空转检查",
+		Desc:  "检查是否仍在空转",
+		DueAt: now.Add(24 * time.Hour).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreateLoop: %v", err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "搬家话题", Status: store.TopicIdle}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		cue      string
+		wantNote string
+	}{
+		{name: "raw existing loop id", cue: lp.ID, wantNote: "proactive:搬家话题空转检查"},
+		{name: "loop deep link", cue: "clowder://loop/" + lp.ID, wantNote: "proactive:搬家话题空转检查"},
+		{name: "unknown raw loop id stripped", cue: "loop_d4a6e01f80ad", wantNote: "proactive"},
+		{name: "markdown loop link fallback label", cue: "[搬家进度](clowder://loop/loop_deadbeef1234)", wantNote: "proactive:搬家进度"},
+		{name: "markdown loop link with raw id label stripped", cue: "[loop_deadbeef1234](clowder://loop/loop_deadbeef1234)", wantNote: "proactive"},
+		{name: "topic prefixed id", cue: "topic:" + tp.ID, wantNote: "proactive:搬家话题"},
+		{name: "raw existing topic uuid", cue: tp.ID, wantNote: "proactive:搬家话题"},
+		{name: "unknown topic uuid stripped", cue: "11111111-2222-3333-4444-555555555555", wantNote: "proactive"},
+		{name: "known memory key localized", cue: "projects", wantNote: "proactive:近期项目与看法"},
+		{name: "unknown raw mem id stripped", cue: "mem_abcdef123456", wantNote: "proactive"},
+		{name: "human readable label preserved", cue: "头疼回访", wantNote: "proactive:头疼回访"},
+	}
+
+	for _, tc := range cases {
+		res, err := mgr.PostProactiveMessage(ctx, "消息："+tc.name, tc.cue)
+		if err != nil || !res.Sent {
+			t.Fatalf("%s: PostProactiveMessage failed: res=%+v err=%v", tc.name, res, err)
+		}
+		msgs, err := st.ListMessages(ctx, snap.Config.TopicID, 0)
+		if err != nil || len(msgs) == 0 {
+			t.Fatalf("%s: ListMessages failed: len=%d err=%v", tc.name, len(msgs), err)
+		}
+		got := msgs[len(msgs)-1].RoutingNote
+		if got != tc.wantNote {
+			t.Fatalf("%s: RoutingNote = %q, want %q", tc.name, got, tc.wantNote)
+		}
+	}
+}
+
 func strPtr(s string) *string { return &s }

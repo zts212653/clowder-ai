@@ -8,8 +8,6 @@ import { galleryZipName, saveRelayWork } from "../../lib/saveWork";
 import { galleryMove, galleryView, initialGallery } from "../../lib/workGallery";
 import { observeHtmlThumbVisibility } from "../../lib/workThumbScale";
 import { useRelayMediaUrl } from "../../ui/RelayImage";
-import { WorkDownloadStatusBar } from "./WorkPreviewHeader";
-import type { useWorkPreviewData } from "./useWorkPreviewData";
 import { formatWorkSize } from "./workFormat";
 import "./WorkGallery.css";
 
@@ -18,8 +16,6 @@ interface Props {
   version: WorkVersion;
   items: WorkImageItem[];
   hostId?: string;
-  desktop: boolean;
-  download: Pick<ReturnType<typeof useWorkPreviewData>, "downloadState" | "startDownload" | "handleRevealClick">;
 }
 
 function Picture({ src, name, hostId, thumb = false, onRetry, attempt, onLoad, onFailure }: {
@@ -62,17 +58,14 @@ function Thumbnail({ src, name, hostId, active, select, grid, attempt, onFailure
   </button>;
 }
 
-function GalleryDownloads({ workId, version, items, desktop, hostId, index, download }: Props & { index: number }) {
+function GalleryDownloads({ workId, version, items, hostId, index }: Props & { index: number }) {
   const { L } = useI18n();
-  const { downloadState, startDownload, handleRevealClick } = download;
-  const target = downloadState?.target ?? downloadState?.saved?.target;
   const [remoteError, setRemoteError] = useState<{ message: string; oversized: boolean } | null>(null);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const filename = (t: WorkTarget) => t.bundle ? galleryZipName(version.fileName) : items[t.item - 1].name;
-  const save = async (t: WorkTarget) => {
-    if (busyRef.current || downloadState?.phase === "downloading") return;
-    if (!relayClient.isRemoteMode()) return startDownload(t);
+  const saveRemote = async (t: WorkTarget) => {
+    if (busyRef.current) return;
     setBusy(true);
     setRemoteError(null);
     try {
@@ -85,10 +78,10 @@ function GalleryDownloads({ workId, version, items, desktop, hostId, index, down
   };
   const action = (t: WorkTarget, label: string) => {
     const cls = "work-act-btn" + (t.bundle ? " is-primary" : "");
-    return desktop || relayClient.isRemoteMode()
-      ? <button className={cls} type="button" disabled={busy || downloadState?.phase === "downloading"}
-          onClick={() => void save(t)}>{label}</button>
-      : <a className={cls} href={workVersionRawUrl(workId, version.version, true, t)} download>{label}</a>;
+    return relayClient.isRemoteMode()
+      ? <button className={cls} type="button" disabled={busy}
+          onClick={() => void saveRemote(t)}>{label}</button>
+      : <a className={cls} href={workVersionRawUrl(workId, version.version, true, t)} download={filename(t)}>{label}</a>;
   };
   return <>
     <div className="work-gallery-actions">
@@ -99,8 +92,6 @@ function GalleryDownloads({ workId, version, items, desktop, hostId, index, down
       {L("整套压缩包超过跨机中继单次传输上限，请逐张下载。", "This ZIP exceeds the relay transfer limit. Download images individually.")}
       {action({ item: index + 1 }, L("下载当前图", "Download image"))}
     </> : remoteError.message}</div>}
-    {target && downloadState?.version === version.version && downloadState.workId === workId && <WorkDownloadStatusBar activeVer={{ ...version, fileName: filename(target) }}
-      activeDownload={downloadState} onDownloadClick={() => void save(target)} onRevealClick={handleRevealClick} />}
   </>;
 }
 

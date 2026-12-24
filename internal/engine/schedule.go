@@ -69,17 +69,24 @@ func ValidateScheduleProjectPaths(paths []string) ([]string, error) {
 	return out, nil
 }
 
+// ScheduleCheckFailure carries diagnostic details when a schedule's pre-flight
+// check script fails so the assigned agent(s) can inspect and repair it directly.
+type ScheduleCheckFailure struct {
+	ExitCode   int
+	TimedOut   bool
+	TimeoutSec int
+	Summary    string
+	Stdout     string
+	Stderr     string
+	WorkingDir string
+}
+
 // TriggerSchedule posts a first-party scheduled trigger message into the bound
 // (or newly created) topic and wakes or steers the configured agents.
 // If checkOutput is non-empty, {{check_output}} placeholders in sched.Prompt are
 // replaced inline; otherwise checkOutput is attached in ScheduleMeta.CheckOutput
 // so agents receive it automatically without cluttering the topic bubble.
 func (e *Engine) TriggerSchedule(ctx context.Context, sched store.Schedule, manual bool, triggerAt time.Time, checkOutput string) (store.Topic, store.Message, error) {
-	loc := e.resolvedLocale(ctx)
-	name := strings.TrimSpace(sched.Name)
-	if name == "" {
-		name = i18n.Pick(loc, "定时任务", "Scheduled Task")
-	}
 	prompt := strings.TrimSpace(sched.Prompt)
 	if prompt == "" {
 		return store.Topic{}, store.Message{}, errors.New("schedule prompt is required")
@@ -89,6 +96,36 @@ func (e *Engine) TriggerSchedule(ctx context.Context, sched store.Schedule, manu
 	if strings.Contains(prompt, "{{check_output}}") {
 		prompt = strings.ReplaceAll(prompt, "{{check_output}}", trimmedCheckOut)
 		attachedCheckOut = ""
+	}
+	return e.triggerScheduleInternal(ctx, sched, manual, triggerAt, prompt, attachedCheckOut, false)
+}
+
+// TriggerScheduleCheckRepair posts a scheduled diagnostic trigger into the schedule's
+// topic and wakes or steers the configured agents to inspect and fix a failing check script.
+func (e *Engine) TriggerScheduleCheckRepair(ctx context.Context, sched store.Schedule, manual bool, triggerAt time.Time, failure ScheduleCheckFailure) (store.Topic, store.Message, error) {
+	loc := e.resolvedLocale(ctx)
+	name := strings.TrimSpace(sched.Name)
+	if name == "" {
+		name = i18n.Pick(loc, "定时任务", "Scheduled Task")
+	}
+	prompt := buildScheduleCheckRepairPrompt(loc, sched, name, failure)
+	attachedCheckOut := formatScheduleCheckFailureOutput(failure)
+	return e.triggerScheduleInternal(ctx, sched, manual, triggerAt, prompt, attachedCheckOut, true)
+}
+
+func (e *Engine) triggerScheduleInternal(
+	ctx context.Context,
+	sched store.Schedule,
+	manual bool,
+	triggerAt time.Time,
+	prompt string,
+	attachedCheckOut string,
+	isRepair bool,
+) (store.Topic, store.Message, error) {
+	loc := e.resolvedLocale(ctx)
+	name := strings.TrimSpace(sched.Name)
+	if name == "" {
+		name = i18n.Pick(loc, "定时任务", "Scheduled Task")
 	}
 
 	agents, err := e.listResolvedAgents(ctx)
@@ -138,11 +175,62 @@ func (e *Engine) TriggerSchedule(ctx context.Context, sched store.Schedule, manu
 	e.publishTopicUpdated(tp)
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: schedMsg})
 
-	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, loc)
+	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, isRepair, loc)
 	if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil {
 		tp = fresh
 	}
 	return tp, schedMsg, err
+}
+
+func buildScheduleCheckRepairPrompt(loc i18n.Locale, sched store.Schedule, name string, failure ScheduleCheckFailure) string {
+	var b strings.Builder
+	if loc == i18n.LocaleEn {
+		fmt.Fprintf(&b, "The pre-flight check script for schedule %q (`%s`) failed. The scheduled task itself was not executed; please diagnose and fix the script.\n\n", name, sched.ID)
+	} else {
+		fmt.Fprintf(&b, "定时任务「%s」（ID: `%s`）的前置条件脚本执行失败，本次未执行原定任务，请排查并修复脚本问题。\n\n", name, sched.ID)
+	}
+
+	if failure.TimedOut {
+		if failure.TimeoutSec > 0 {
+			fmt.Fprintf(&b, "- %s: %d (%s)\n", i18n.Pick(loc, "退出码", "Exit code"), failure.ExitCode, i18n.Pick(loc, fmt.Sprintf("执行超时 %ds", failure.TimeoutSec), fmt.Sprintf("timed out after %ds", failure.TimeoutSec)))
+		} else {
+			fmt.Fprintf(&b, "- %s: %d (%s)\n", i18n.Pick(loc, "退出码", "Exit code"), failure.ExitCode, i18n.Pick(loc, "执行超时", "timed out"))
+		}
+	} else {
+		fmt.Fprintf(&b, "- %s: %d\n", i18n.Pick(loc, "退出码", "Exit code"), failure.ExitCode)
+	}
+	if s := strings.TrimSpace(failure.Summary); s != "" {
+		fmt.Fprintf(&b, "- %s: %s\n", i18n.Pick(loc, "错误摘要", "Summary"), s)
+	}
+	if wd := strings.TrimSpace(failure.WorkingDir); wd != "" {
+		fmt.Fprintf(&b, "- %s: `%s`\n", i18n.Pick(loc, "工作目录", "Working dir"), wd)
+	}
+	if cmd := strings.TrimSpace(sched.CheckCmd); cmd != "" {
+		fence := "```"
+		if strings.Contains(cmd, "```") {
+			fence = "````"
+		}
+		fmt.Fprintf(&b, "\n%s:\n%s\n%s\n%s\n", i18n.Pick(loc, "当前前置脚本", "Pre-flight check script"), fence, cmd, fence)
+	}
+	if loc == i18n.LocaleEn {
+		fmt.Fprintf(&b, "\nPlease handle as follows:\n1. If the check runs a local script file, inspect and fix it directly, then verify with `clowder schedule test %s`.\n2. If the schedule's inline check command or timeout needs updating, submit a proposal via `clowder schedule propose --update %s --check \"...\"`.\n3. Only notify the human (`clowder ping`) if human action is genuinely required (e.g., expired credentials, missing permissions, or pausing the schedule).", sched.ID, sched.ID)
+	} else {
+		fmt.Fprintf(&b, "\n处理要求：\n1. 若调用了本地脚本文件，请直接排查修复，并用 `clowder schedule test %s` 验证通过；\n2. 若需修改定时任务配置中的内联脚本或超时时间，请用 `clowder schedule propose --update %s --check \"...\"` 提交更新；\n3. 仅当属于需要人类介入的外部原因（如登录过期、缺权限或需确认暂停任务）时，再向人类说明或 `clowder ping`。", sched.ID, sched.ID)
+	}
+	return b.String()
+}
+
+func formatScheduleCheckFailureOutput(failure ScheduleCheckFailure) string {
+	stderr := strings.TrimSpace(failure.Stderr)
+	stdout := strings.TrimSpace(failure.Stdout)
+	switch {
+	case stderr != "" && stdout != "":
+		return "[stderr]\n" + stderr + "\n\n[stdout]\n" + stdout
+	case stderr != "":
+		return stderr
+	default:
+		return stdout
+	}
 }
 
 func (e *Engine) resolveScheduleTopic(
@@ -231,6 +319,7 @@ func (e *Engine) deliverScheduleMessage(
 	targetIDs []string,
 	agents []store.Agent,
 	manual bool,
+	isRepair bool,
 	loc i18n.Locale,
 ) (store.Message, error) {
 	agentNames := make(map[string]string, len(agents))
@@ -270,12 +359,20 @@ func (e *Engine) deliverScheduleMessage(
 			names = append(names, id)
 		}
 	}
-	routingNote := fmt.Sprintf("定时唤醒 %s", strings.Join(names, "、"))
-	if manual {
-		routingNote = fmt.Sprintf("手动触发 %s", strings.Join(names, "、"))
-	}
-	if len(steeredIDs) > 0 && len(queuedIDs) == 0 {
+	var routingNote string
+	switch {
+	case isRepair && len(steeredIDs) > 0 && len(queuedIDs) == 0:
+		routingNote = fmt.Sprintf("前置脚本异常，已实时注入给 %s 排查修复", strings.Join(names, "、"))
+	case isRepair && manual:
+		routingNote = fmt.Sprintf("手动触发：前置脚本异常，已唤醒 %s 排查修复", strings.Join(names, "、"))
+	case isRepair:
+		routingNote = fmt.Sprintf("前置脚本异常，已唤醒 %s 排查修复", strings.Join(names, "、"))
+	case len(steeredIDs) > 0 && len(queuedIDs) == 0:
 		routingNote = fmt.Sprintf("定时实时注入给 %s", strings.Join(names, "、"))
+	case manual:
+		routingNote = fmt.Sprintf("手动触发 %s", strings.Join(names, "、"))
+	default:
+		routingNote = fmt.Sprintf("定时唤醒 %s", strings.Join(names, "、"))
 	}
 	schedMsg.RoutingNote = routingNote
 	_ = e.store.UpdateMessage(context.Background(), schedMsg)

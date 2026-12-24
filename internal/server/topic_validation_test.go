@@ -688,3 +688,69 @@ func TestTopicAgentAndSourceReferenceValidation(t *testing.T) {
 		t.Fatalf("unexpected normalized standalone spawn topic: %+v", normSpawned.Topic)
 	}
 }
+
+func TestModelOptionLooseLookupAndExactPriority(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "model-lookup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+
+	srv.harnessState.cache = []runtime.DetectedHarness{
+		{
+			ID:            "custom-bare",
+			DefaultEffort: "medium",
+			ModelOptions: []runtime.ModelOption{
+				{ID: "alpha-pro-v1", EffortLevels: []string{"low", "high"}, DefaultEffort: "high"},
+			},
+		},
+		{
+			ID:            "custom-prefixed",
+			DefaultEffort: "medium",
+			ModelOptions: []runtime.ModelOption{
+				{ID: "vendor/alpha-pro-v1", EffortLevels: []string{"low", "xhigh"}, DefaultEffort: "xhigh"},
+			},
+		},
+		{
+			ID:            "custom-both",
+			DefaultEffort: "medium",
+			ModelOptions: []runtime.ModelOption{
+				{ID: "alpha-pro-v1", EffortLevels: []string{"low", "medium"}, DefaultEffort: "low"},
+				{ID: "vendor/alpha-pro-v1", EffortLevels: []string{"low", "high"}, DefaultEffort: "high"},
+			},
+		},
+	}
+
+	ctx := context.Background()
+	if got := srv.lookupDefaultEffort(ctx, "custom-bare", "vendor/alpha-pro-v1"); got != "high" {
+		t.Fatalf("prefixed model against bare options: want high, got %q", got)
+	}
+	if got := srv.lookupDefaultEffort(ctx, "custom-prefixed", "alpha-pro-v1"); got != "xhigh" {
+		t.Fatalf("bare model against prefixed options: want xhigh, got %q", got)
+	}
+	if got := srv.lookupDefaultEffort(ctx, "custom-both", "vendor/alpha-pro-v1"); got != "high" {
+		t.Fatalf("both present exact prefixed: want high, got %q", got)
+	}
+	if got := srv.lookupDefaultEffort(ctx, "custom-both", "alpha-pro-v1"); got != "low" {
+		t.Fatalf("both present exact bare: want low, got %q", got)
+	}
+
+	if got := srv.supportedAgentEffortLevels(store.Agent{Adapter: "custom-bare", Model: "vendor/alpha-pro-v1"}); !slices.Equal(got, []string{"low", "high"}) {
+		t.Fatalf("supportedAgentEffortLevels prefixed vs bare: got %v", got)
+	}
+	if got := srv.supportedAgentEffortLevels(store.Agent{Adapter: "custom-prefixed", Model: "alpha-pro-v1"}); !slices.Equal(got, []string{"low", "xhigh"}) {
+		t.Fatalf("supportedAgentEffortLevels bare vs prefixed: got %v", got)
+	}
+	if got := srv.groupEffort(store.Agent{Adapter: "custom-bare", Model: "vendor/alpha-pro-v1", ReasoningEffort: "high"}); got != "low" {
+		t.Fatalf("groupEffort prefixed vs bare: want low, got %q", got)
+	}
+	if got, err := srv.autoGroupEffort(ctx, store.Agent{Adapter: "custom-prefixed", Model: "alpha-pro-v1", ReasoningEffort: "xhigh"}); err != nil || got != "low" {
+		t.Fatalf("autoGroupEffort bare vs prefixed: want low/nil, got %q/%v", got, err)
+	}
+}

@@ -22,7 +22,7 @@ func runHandoffCLI(args []string, defaultDB string, stdin io.Reader, out io.Writ
 	topicID := fs.String("topic", os.Getenv("CLOWDER_TOPIC_ID"), "Topic ID")
 	fromAgent := fs.String("from", os.Getenv("CLOWDER_AGENT_ID"), "Sender agent ID")
 	effort := fs.String("effort", "", "Optional single-turn reasoning effort override (e.g. low, medium, high)")
-	thenNotify := fs.String("then", "", "After target(s) finish, notify/return to <agentId|human>")
+	thenNotify := fs.String("then", "", "After target(s) finish, return to <agentId|human> (parallel defaults to sender; pass human to stop for user review)")
 	title := fs.String("title", "", "Optional topic title update")
 	parallel := fs.Bool("parallel", false, "Dispatch target(s) in parallel mode")
 
@@ -65,10 +65,12 @@ func runHandoffCLI(args []string, defaultDB string, stdin io.Reader, out io.Writ
 	}
 
 	var res struct {
-		Action store.ActionIntent `json:"action"`
+		Action         store.ActionIntent `json:"action"`
+		AddedTargets   []string           `json:"addedTargets"`
+		UpdatedTargets []string           `json:"updatedTargets"`
 	}
 	_ = json.Unmarshal(body, &res)
-	writeHandoffSummary(out, res.Action, targets)
+	writeHandoffSummary(out, res.Action, res.AddedTargets, res.UpdatedTargets, targets, goal, strings.TrimSpace(*effort))
 	return nil
 }
 
@@ -101,29 +103,68 @@ func parseHandoffTargetsAndGoal(rest []string, stdin io.Reader) ([]string, strin
 	return targets, strings.TrimSpace(goal), nil
 }
 
-func writeHandoffSummary(out io.Writer, action store.ActionIntent, fallbackTargets []string) {
-	labels := make([]string, 0, len(action.Targets))
-	for _, id := range action.Targets {
+func formatHandoffTargetLabels(ids []string) string {
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
 		labels = append(labels, "@"+id)
 	}
-	if len(labels) == 0 {
-		for _, id := range fallbackTargets {
-			labels = append(labels, "@"+id)
+	return strings.Join(labels, "、")
+}
+
+func writeHandoffSummary(out io.Writer, action store.ActionIntent, added, updated, fallbackTargets []string, submittedGoal, submittedEffort string) {
+	allTargets := action.Targets
+	if len(allTargets) == 0 {
+		allTargets = fallbackTargets
+	}
+	allLabels := formatHandoffTargetLabels(allTargets)
+	isUpdate := len(updated) > 0
+	isAppend := len(added) > 0 && len(allTargets) > len(added)
+
+	switch {
+	case isUpdate && len(added) > 0:
+		fmt.Fprintf(out, "已追加 %s 并更新 %s 的交接内容（本轮共登记 %d 位并行目标：%s，回复结束后自动派发）",
+			formatHandoffTargetLabels(added), formatHandoffTargetLabels(updated), len(allTargets), allLabels)
+	case isUpdate && len(allTargets) > 1:
+		fmt.Fprintf(out, "已更新对 %s 的交接内容（本轮共登记 %d 位并行目标：%s，回复结束后自动派发）",
+			formatHandoffTargetLabels(updated), len(allTargets), allLabels)
+	case isUpdate:
+		fmt.Fprintf(out, "已更新对 %s 的交接内容（覆盖本轮先前的登记，回复结束后自动唤醒）",
+			formatHandoffTargetLabels(updated))
+	case isAppend:
+		fmt.Fprintf(out, "已追加交接给 %s（本轮共登记 %d 位并行目标：%s，回复结束后自动派发）",
+			formatHandoffTargetLabels(added), len(allTargets), allLabels)
+	case action.Action == "parallel":
+		fmt.Fprintf(out, "已登记并行交接给 %s（本轮回复结束后自动派发）", allLabels)
+	default:
+		fmt.Fprintf(out, "已登记交接给 %s（本轮回复结束后自动唤醒）", allLabels)
+	}
+
+	displayGoal, displayEffort := action.Goal, action.Effort
+	if len(action.Dispatches) > 0 {
+		displayGoal = submittedGoal
+		displayEffort = submittedEffort
+		probeID := ""
+		if len(added) > 0 {
+			probeID = added[0]
+		} else if len(updated) > 0 {
+			probeID = updated[0]
+		}
+		if probeID != "" {
+			if g, ef := action.DispatchFor(probeID); g != "" || ef != "" {
+				displayGoal, displayEffort = g, ef
+			}
 		}
 	}
-	if action.Action == "parallel" {
-		fmt.Fprintf(out, "已登记并行交接给 %s（本轮回复结束后自动派发）", strings.Join(labels, "、"))
-	} else {
-		fmt.Fprintf(out, "已登记交接给 %s（本轮回复结束后自动唤醒）", strings.Join(labels, "、"))
+	if displayEffort != "" {
+		fmt.Fprintf(out, " [档位: %s]", displayEffort)
 	}
-	if action.Effort != "" {
-		fmt.Fprintf(out, " [档位: %s]", action.Effort)
-	}
-	if action.ThenNotify != "" && action.ThenNotify != "human" {
+	if strings.EqualFold(action.ThenNotify, "human") {
+		fmt.Fprintf(out, " [完成后停给人类查看，不自动唤醒成员]")
+	} else if action.ThenNotify != "" {
 		fmt.Fprintf(out, " [完成后交回 @%s]", action.ThenNotify)
 	}
-	if action.Goal != "" {
-		fmt.Fprintf(out, "：%s", action.Goal)
+	if displayGoal != "" {
+		fmt.Fprintf(out, "：%s", displayGoal)
 	}
 	fmt.Fprintln(out)
 }

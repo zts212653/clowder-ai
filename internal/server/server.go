@@ -167,7 +167,6 @@ type serverOSHooks struct {
 	revealFile         func(path string) error
 	openFile           func(path string) error
 	openURL            func(rawURL string) error
-	workDownloads      func() (string, error)
 	workSnapshotRename func(oldPath, newPath string) error
 }
 
@@ -285,7 +284,6 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 			revealFile:         opener.RevealPath,
 			openFile:           opener.OpenFile,
 			openURL:            openExternalURLOS,
-			workDownloads:      defaultWorkDownloadsDir,
 		},
 	}
 

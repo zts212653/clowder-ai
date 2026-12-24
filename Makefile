@@ -20,7 +20,7 @@ test: health-check test-fmt test-web test-windows-compile
 	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
-	go test -race -parallel 4 ./...
+	go test -trimpath -race -parallel 4 ./...
 
 test-fmt:
 	@unformatted=$$(gofmt -l *.go ./cmd ./internal ./scripts); \
@@ -35,7 +35,7 @@ test-web:
 	cd web && pnpm lint && pnpm test && pnpm build
 
 test-windows-compile:
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath ./cmd/clowder ./cmd/clowder-desktop ./internal/...
 
 # Run native Windows `go test` (and optional build) on a remote Windows host via SSH.
 # Usage: make test-windows [PKGS="./internal/applog"] [FLAGS="-v -count=1"] [WIN_TEST_HOST=...] [WIN_TEST_JUMP=...]
@@ -55,7 +55,7 @@ build-web:
 
 build: build-web
 	mkdir -p bin
-	go build -ldflags "$(LDFLAGS)" -o bin/clowder ./cmd/clowder
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/clowder ./cmd/clowder
 
 install: build
 	mkdir -p "$(INSTALL_DIR)"

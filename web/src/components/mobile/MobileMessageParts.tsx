@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Agent, Approval, Attachment, Message, Work } from "../../lib/api";
+import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
 import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
@@ -31,6 +32,7 @@ import { MarkdownContent } from "../markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../../ui/MessageWorkCard";
 import { ProcessSteps } from "../ProcessSteps";
 import { RelayImage } from "../../ui/RelayImage";
+import { useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isRichSystemMessageContent, RichSystemNotice } from "../RichSystemNotice";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 
@@ -654,6 +656,8 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
     onResolveApproval, onOpenFile, onFillComposer, onOpenLightbox,
   } = props;
   const { L } = useI18n();
+  const topicLinkCtx = useTopicLinkContext();
+  const routing = parseProactiveRoutingNote(msg.routingNote, topicLinkCtx);
   const timelineBlocks = buildMessageTimeline(msg);
   const isWaitingFirstToken = msg.status === "streaming" && timelineBlocks.length === 0;
   const trailingBlock = timelineBlocks.length > 0 ? timelineBlocks[timelineBlocks.length - 1] : null;
@@ -688,7 +692,12 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
           )}
         </div>
       )}
-      {msg.routingNote && <div className="m-msg-route-note">{msg.routingNote}</div>}
+      {routing.plainNote && <div className="m-msg-route-note">{routing.plainNote}</div>}
+      {routing.isProactive && routing.cue && (
+        <div className="m-msg-route-note">
+          {L("来自：", "From: ")}{routing.cue}
+        </div>
+      )}
       {isWaitingFirstToken && (
         <div className="m-msg-thinking">
           <WorkingIndicator size={12} />

@@ -113,7 +113,9 @@ export function resolveTopicAttentionTargets(
     if (messages) {
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const m = messages[i];
-        if (m.channel !== "dm" && m.status === "error") push(m.id);
+        if (m.channel !== "dm" && (m.status === "error" || m.status === "interrupted")) {
+          push(m.id);
+        }
       }
     }
     return targets;

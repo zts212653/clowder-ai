@@ -1,0 +1,71 @@
+package procutil
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// IsolateTestHome redirects host home, XDG, Windows profile, and CLI config
+// override environment variables to a dedicated temporary directory for the
+// duration of a package's TestMain. This prevents unit tests from walking the
+// developer's real ~/.clowder-l, ~/.claude, ~/.gemini, ~/.codex, etc. — keeping
+// tests deterministic and preventing bloated/invalidated go-test cache logs.
+func IsolateTestHome() func() {
+	home, err := os.MkdirTemp("", "clowder-test-home-*")
+	if err != nil {
+		panic("procutil.IsolateTestHome: " + err.Error())
+	}
+
+	setVars := [][2]string{
+		{"HOME", home},
+		{HostHomeEnv, home},
+		{"USERPROFILE", home},
+		{"APPDATA", filepath.Join(home, "AppData", "Roaming")},
+		{"LOCALAPPDATA", filepath.Join(home, "AppData", "Local")},
+		{"XDG_CONFIG_HOME", filepath.Join(home, ".config")},
+		{"XDG_CACHE_HOME", filepath.Join(home, ".cache")},
+		{"XDG_DATA_HOME", filepath.Join(home, ".local", "share")},
+		{"XDG_STATE_HOME", filepath.Join(home, ".local", "state")},
+	}
+	clearVars := []string{
+		"CLAUDE_CONFIG_DIR",
+		"CODEX_HOME",
+		"GEMINI_CLI_HOME",
+		"DSH_HOME",
+		"DSH_DESKTOP_ROOT",
+		"GROK_HOME",
+		"KIMI_CODE_HOME",
+		"KIMI_SHARE_DIR",
+		"PI_CODING_AGENT_DIR",
+		"OPENCODE_CONFIG_DIR",
+	}
+
+	type savedEnv struct {
+		key string
+		val string
+		ok  bool
+	}
+	saved := make([]savedEnv, 0, len(setVars)+len(clearVars))
+
+	for _, kv := range setVars {
+		val, ok := os.LookupEnv(kv[0])
+		saved = append(saved, savedEnv{key: kv[0], val: val, ok: ok})
+		_ = os.Setenv(kv[0], kv[1])
+	}
+	for _, k := range clearVars {
+		val, ok := os.LookupEnv(k)
+		saved = append(saved, savedEnv{key: k, val: val, ok: ok})
+		_ = os.Unsetenv(k)
+	}
+
+	return func() {
+		for _, s := range saved {
+			if s.ok {
+				_ = os.Setenv(s.key, s.val)
+			} else {
+				_ = os.Unsetenv(s.key)
+			}
+		}
+		_ = RemoveAll(home)
+	}
+}

@@ -21,6 +21,10 @@ import { composerUrlRanges, tokenizeComposerHighlights, type FriendChipTarget } 
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
+  classifyInputEdit,
+  matchHistoryShortcut,
+} from "../../lib/editorHistory";
+import {
   domChipsMatch,
   findAdjacentChipRangeForDelete,
   findDomPointForOffset,
@@ -34,6 +38,7 @@ import {
   renderPillInner,
   type PillHost,
 } from "./RichComposerPills";
+import { useRichEditorHistory, type RichEditorHistoryOps } from "./useRichEditorHistory";
 
 export interface RichComposerHandle {
   focus: () => void;
@@ -42,6 +47,7 @@ export interface RichComposerHandle {
   getSelection: () => { start: number; end: number };
   setSelectionRange: (start: number, end: number, options?: { focus?: boolean }) => void;
   insertTextAtSelection: (text: string, range?: { start: number; end: number }) => void;
+  clearHistory: () => void;
 }
 
 interface PendingSelection {
@@ -175,6 +181,7 @@ function useRichEditorImperativeHandle(
     lastSelectionRef,
     readLiveSelection,
     replaceTextRange,
+    clearHistory,
     onSelectionChange,
     bumpCaretTick,
   }: {
@@ -185,6 +192,7 @@ function useRichEditorImperativeHandle(
     lastSelectionRef: MutableRefObject<{ start: number; end: number }>;
     readLiveSelection: () => { start: number; end: number };
     replaceTextRange: (start: number, end: number, insertText: string) => void;
+    clearHistory: () => void;
     onSelectionChange: (sel: { start: number; end: number }) => void;
     bumpCaretTick: () => void;
   },
@@ -228,6 +236,7 @@ function useRichEditorImperativeHandle(
         const sel = range ?? readLiveSelection();
         replaceTextRange(sel.start, sel.end, insertText);
       },
+      clearHistory,
     }),
     [
       editorRef,
@@ -237,6 +246,7 @@ function useRichEditorImperativeHandle(
       lastSelectionRef,
       readLiveSelection,
       replaceTextRange,
+      clearHistory,
       onSelectionChange,
       bumpCaretTick,
     ],
@@ -255,6 +265,7 @@ interface RichEditorEventArgs {
   readLiveSelection: () => { start: number; end: number };
   syncSelectionNow: () => void;
   replaceTextRange: (start: number, end: number, insertText: string) => void;
+  history: RichEditorHistoryOps;
   bumpCaretTick: () => void;
   setPillHosts: Dispatch<SetStateAction<PillHost[]>>;
   onChange: (nextText: string) => void;
@@ -267,6 +278,13 @@ interface RichEditorEventArgs {
 
 function handleRichEditorKeyDown(e: KeyboardEvent<HTMLDivElement>, a: RichEditorEventArgs) {
   if (isImeComposing(e, a.composingRef.current, a.justEndedRef.current)) return;
+  const historyAction = matchHistoryShortcut(e);
+  if (historyAction) {
+    e.preventDefault();
+    if (historyAction === "undo") a.history.undo();
+    else a.history.redo();
+    return;
+  }
   if (e.key === "Backspace" || e.key === "Delete") {
     const root = a.editorRef.current;
     const chipRange = root
@@ -288,20 +306,32 @@ function handleRichEditorKeyDown(e: KeyboardEvent<HTMLDivElement>, a: RichEditor
 }
 
 function buildRichEditorHandlers(a: RichEditorEventArgs) {
-  const handleInput = () => {
+  const handleInput = (fromCompositionEnd = false) => {
     const root = a.editorRef.current;
     if (!root) return;
     if (root.childNodes.length === 1 && root.firstChild?.nodeName === "BR" && !a.composingRef.current) {
       root.replaceChildren();
       a.setPillHosts([]);
     }
+    const prevText = a.valueRef.current;
+    const prevSel = a.lastSelectionRef.current;
     const nextText = serializeEditorDom(root);
     const offsets = getTextOffsetsFromSelection(root);
+    const afterSel = offsets ?? { start: nextText.length, end: nextText.length };
     if (offsets) {
       a.lastSelectionRef.current = offsets;
       a.onSelectionChange(offsets);
     }
-    if (nextText !== a.valueRef.current) a.onChange(nextText);
+    if (fromCompositionEnd) {
+      a.history.finishComposition({ text: nextText, start: afterSel.start, end: afterSel.end });
+    } else if (a.composingRef.current) {
+      a.history.markValueSynced(nextText);
+    } else if (nextText !== prevText) {
+      const beforeSnap = { text: prevText, start: prevSel.start, end: prevSel.end };
+      const afterSnap = { text: nextText, start: afterSel.start, end: afterSel.end };
+      a.history.recordEdit(beforeSnap, afterSnap, classifyInputEdit(beforeSnap, afterSnap));
+    }
+    if (nextText !== prevText) a.onChange(nextText);
     else a.bumpCaretTick();
   };
 
@@ -327,6 +357,8 @@ function buildRichEditorHandlers(a: RichEditorEventArgs) {
       a.bumpCaretTick();
     },
     onCompositionStart: () => {
+      const sel = a.readLiveSelection();
+      a.history.beginComposition({ text: a.valueRef.current, start: sel.start, end: sel.end });
       a.focusedRef.current = true;
       a.composingRef.current = true;
       globalThis.CSS?.highlights?.delete(a.urlHighlight);
@@ -345,9 +377,9 @@ function buildRichEditorHandlers(a: RichEditorEventArgs) {
         a.onCompositionStateChange(false, false);
       }, 0);
       a.onCompositionStateChange(false, true);
-      handleInput();
+      handleInput(true);
     },
-    onInput: handleInput,
+    onInput: () => handleInput(false),
     onClick: () => {
       a.focusedRef.current = true;
       a.onFocusChange(true);
@@ -363,7 +395,7 @@ function buildRichEditorHandlers(a: RichEditorEventArgs) {
       e.preventDefault();
       if (plain) {
         const sel = a.readLiveSelection();
-        a.replaceTextRange(sel.start, sel.end, plain.replace(/\r\n/g, "\n"));
+        a.replaceTextRange(sel.start, sel.end, plain.replace(/\r\n?/g, "\n"));
       }
     },
     onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => handleRichEditorKeyDown(e, a),
@@ -372,18 +404,12 @@ function buildRichEditorHandlers(a: RichEditorEventArgs) {
 
 function useRichEditorSelectionOps({
   editorRef,
-  valueRef,
-  pendingSelectionRef,
   lastSelectionRef,
-  onChange,
   onSelectionChange,
   setCaretTick,
 }: {
   editorRef: RefObject<HTMLDivElement | null>;
-  valueRef: MutableRefObject<string>;
-  pendingSelectionRef: MutableRefObject<PendingSelection | null>;
   lastSelectionRef: MutableRefObject<{ start: number; end: number }>;
-  onChange: (nextText: string) => void;
   onSelectionChange: (sel: { start: number; end: number }) => void;
   setCaretTick: Dispatch<SetStateAction<number>>;
 }) {
@@ -412,25 +438,11 @@ function useRichEditorSelectionOps({
     bumpCaretTick();
   }, [editorRef, lastSelectionRef, onSelectionChange, bumpCaretTick]);
 
-  const replaceTextRange = useCallback(
-    (start: number, end: number, insertText: string) => {
-      const cur = valueRef.current;
-      const clampedStart = Math.max(0, Math.min(start, cur.length));
-      const clampedEnd = Math.max(clampedStart, Math.min(end, cur.length));
-      const nextText = `${cur.slice(0, clampedStart)}${insertText}${cur.slice(clampedEnd)}`;
-      const nextCaret = clampedStart + insertText.length;
-      pendingSelectionRef.current = { start: nextCaret, end: nextCaret, focus: true };
-      lastSelectionRef.current = { start: nextCaret, end: nextCaret };
-      onChange(nextText);
-      onSelectionChange({ start: nextCaret, end: nextCaret });
-    },
-    [valueRef, pendingSelectionRef, lastSelectionRef, onChange, onSelectionChange],
-  );
-
-  return { bumpCaretTick, readLiveSelection, syncSelectionNow, replaceTextRange };
+  return { bumpCaretTick, readLiveSelection, syncSelectionNow };
 }
 
 interface RichComposerInputProps {
+  historyKey?: string;
   value: string;
   placeholder: string;
   placeholderContent?: ReactNode;
@@ -480,7 +492,7 @@ function useRichEditorInternalRefs(value: string, autoFocus: boolean) {
 export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInputProps>(
   function RichComposerInput(props, ref) {
     const {
-      value, placeholder, placeholderContent, className, autoFocus = false,
+      historyKey, value, placeholder, placeholderContent, className, autoFocus = false,
       agents, presets, works = [], topicTitles, loopTitles, friendTargets, onChange, onSelectionChange,
       onFocusChange, onCompositionStateChange, onPasteFilesOrLongText, onKeyDown,
     } = props;
@@ -491,15 +503,43 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
     const refs = useRichEditorInternalRefs(value, autoFocus);
 
     const selOps = useRichEditorSelectionOps({
-      editorRef: refs.editorRef, valueRef: refs.valueRef,
-      pendingSelectionRef: refs.pendingSelectionRef, lastSelectionRef: refs.lastSelectionRef,
-      onChange, onSelectionChange, setCaretTick,
+      editorRef: refs.editorRef, lastSelectionRef: refs.lastSelectionRef,
+      onSelectionChange, setCaretTick,
     });
+
+    const history = useRichEditorHistory({
+      historyKey, value, editorRef: refs.editorRef, valueRef: refs.valueRef,
+      composingRef: refs.composingRef, pendingSelectionRef: refs.pendingSelectionRef,
+      lastSelectionRef: refs.lastSelectionRef, readLiveSelection: selOps.readLiveSelection,
+      onChange, onSelectionChange,
+    });
+
+    const replaceTextRange = useCallback(
+      (start: number, end: number, insertText: string) => {
+        const cur = refs.valueRef.current;
+        const clampedStart = Math.max(0, Math.min(start, cur.length));
+        const clampedEnd = Math.max(clampedStart, Math.min(end, cur.length));
+        const nextText = `${cur.slice(0, clampedStart)}${insertText}${cur.slice(clampedEnd)}`;
+        const nextCaret = clampedStart + insertText.length;
+        if (nextText !== cur) {
+          history.recordEdit(
+            { text: cur, start: clampedStart, end: clampedEnd },
+            { text: nextText, start: nextCaret, end: nextCaret },
+            "discrete",
+          );
+        }
+        refs.pendingSelectionRef.current = { start: nextCaret, end: nextCaret, focus: true };
+        refs.lastSelectionRef.current = { start: nextCaret, end: nextCaret };
+        onChange(nextText);
+        onSelectionChange({ start: nextCaret, end: nextCaret });
+      },
+      [refs.valueRef, refs.pendingSelectionRef, refs.lastSelectionRef, history, onChange, onSelectionChange],
+    );
 
     useRichEditorImperativeHandle(ref, {
       editorRef: refs.editorRef, valueRef: refs.valueRef, focusedRef: refs.focusedRef,
       pendingSelectionRef: refs.pendingSelectionRef, lastSelectionRef: refs.lastSelectionRef,
-      onSelectionChange, ...selOps,
+      onSelectionChange, replaceTextRange, clearHistory: history.clearHistory, ...selOps,
     });
 
     useRichEditorDomSync({
@@ -511,7 +551,8 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
 
     const handlers = buildRichEditorHandlers({
       ...refs, urlHighlight, setPillHosts, onChange, onSelectionChange,
-      onFocusChange, onCompositionStateChange, onPasteFilesOrLongText, onKeyDown, ...selOps,
+      onFocusChange, onCompositionStateChange, onPasteFilesOrLongText, onKeyDown,
+      replaceTextRange, history, ...selOps,
     });
 
     const hasRichPlaceholder = Boolean(placeholderContent);

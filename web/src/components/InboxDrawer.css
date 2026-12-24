@@ -181,16 +181,17 @@
   position: absolute;
   right: 10px;
   bottom: 9px;
-  opacity: 0;
+  opacity: 0.85;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 5px;
-  border: none;
+  border: 1px solid var(--hairline);
   background: var(--paper);
   color: var(--ink-2);
   font-size: 0.78571rem;
   flex-shrink: 0;
   cursor: pointer;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
 .inbox-item:hover .inbox-item-dismiss,

@@ -746,66 +746,6 @@
   .work-detail.is-embedded .work-detail-head { padding-inline: 5px; }
 }
 
-.work-download-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 7px 16px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--scene-bg);
-  flex-shrink: 0;
-  font-size: 0.85714rem;
-  color: var(--ink-2);
-}
-
-.work-download-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.work-download-row.is-saved {
-  color: var(--ink);
-}
-
-.work-download-row.is-error {
-  color: var(--danger);
-}
-
-.work-download-ico {
-  flex-shrink: 0;
-}
-
-.work-download-row.is-saved .work-download-ico {
-  color: var(--green);
-}
-
-.work-download-text {
-  min-width: 0;
-  flex: 1 1 240px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.work-download-text.is-error {
-  color: var(--danger);
-  flex-basis: 100%;
-}
-
-.work-download-path {
-  font-family: var(--font-code);
-  font-size: 0.82143rem;
-  color: var(--ink-strong);
-  overflow-wrap: anywhere;
-  word-break: break-all;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
-}
-
 .work-act-btn {
   height: 28px;
   padding: 0 10px;

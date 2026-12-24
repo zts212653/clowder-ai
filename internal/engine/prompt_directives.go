@@ -113,7 +113,11 @@ func formatHistoryStatusLabel(m store.Message, loc i18n.Locale) string {
 // anchor for public turns so long threads, multi-agent discussions, and resumed CLI sessions
 // without native per-turn system channels stay grounded without polluting KV cache prefixes.
 func formatTurnIdentityAnchorForLocale(self store.Agent, topic store.Topic, trigger store.Message, loc i18n.Locale) string {
-	if trigger.Channel == store.ChannelDM {
+	return formatTurnIdentityAnchorForTurn(self, topic, trigger.Channel == store.ChannelDM, loc)
+}
+
+func formatTurnIdentityAnchorForTurn(self store.Agent, topic store.Topic, isDM bool, loc i18n.Locale) string {
+	if isDM {
 		return ""
 	}
 	name := strings.TrimSpace(self.DisplayName)
@@ -252,7 +256,11 @@ func formatEndlessGoalPrefix(topic store.Topic, self store.Agent, trigger store.
 }
 
 func formatEndlessGoalPrefixForLocale(topic store.Topic, self store.Agent, trigger store.Message, loc i18n.Locale) string {
-	if !topic.EndlessMode || trigger.Channel == store.ChannelDM {
+	return formatEndlessGoalPrefixForTurn(topic, self, trigger.Channel == store.ChannelDM, loc)
+}
+
+func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bool, loc i18n.Locale) string {
+	if !topic.EndlessMode || isDM {
 		return ""
 	}
 	c := turnCopyForLocale(loc)
@@ -276,7 +284,11 @@ func formatTopicTitleHint(topic store.Topic, trigger store.Message) string {
 }
 
 func formatTopicTitleHintForLocale(topic store.Topic, trigger store.Message, loc i18n.Locale) string {
-	if trigger.Channel == store.ChannelDM || topic.TitleSource == store.TitleSourceManual {
+	return formatTopicTitleHintForTurn(topic, trigger.Channel == store.ChannelDM, loc)
+}
+
+func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) string {
+	if isDM || topic.TitleSource == store.TitleSourceManual {
 		return ""
 	}
 	c := turnCopyForLocale(loc)

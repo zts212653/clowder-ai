@@ -19,6 +19,7 @@ import type {
   WorkCardRef,
 } from "../lib/api";
 import type { FriendChipTarget } from "../lib/composerHighlight";
+import { isProactiveRoutingNote, parseProactiveRoutingNote } from "../lib/companionDisplay";
 import { useI18n } from "../lib/i18n";
 import { parseFriendEventTopicKey } from "../lib/friendDm";
 import { humanizeCron } from "../lib/scheduleCron";
@@ -42,6 +43,7 @@ import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { InlineApprovalCard } from "./InlineApprovalCard";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../ui/MessageWorkCard";
+import { useTopicLinkContext } from "../ui/TopicLinkContext";
 import { ProcessSteps } from "./ProcessSteps";
 import { isRichSystemMessageContent, RichSystemNotice } from "./RichSystemNotice";
 
@@ -84,7 +86,7 @@ export function AgentMessageHeader({
           !isWaitingFirstToken &&
           !hasLiveTrailingSteps &&
           silentHint && <span className="msg-meta msg-silent-meta">{silentHint}</span>}
-        {m.routingNote?.startsWith("proactive") && (
+        {isProactiveRoutingNote(m.routingNote) && (
           <span className="msg-proactive-pill">{L("主动", "Proactive")}</span>
         )}
         {m.status === "interrupted" && (
@@ -462,6 +464,7 @@ export function AgentMessageAttachmentsAndErrors(props: AgentMessageExtrasProps)
       {m.action && (
         <HandoffNotice
           action={m.action}
+          messageStatus={m.status}
           agentMap={props.agentMap}
           topicId={props.topicId}
           agents={props.mentionAgents ?? props.agents}
@@ -503,6 +506,8 @@ export function AgentMessageReplyAndNotes({
   onJumpToMessage: (targetId: string) => void;
 }) {
   const { L } = useI18n();
+  const topicLinkCtx = useTopicLinkContext();
+  const routing = parseProactiveRoutingNote(m.routingNote, topicLinkCtx);
   return (
     <>
       {showReplyRef && triggerMsg && (
@@ -516,15 +521,14 @@ export function AgentMessageReplyAndNotes({
           <span className="msg-reply-ref-text">{replyRefLabel}</span>
         </button>
       )}
-      {m.routingNote && !m.routingNote.startsWith("proactive") && (
-        <div className="msg-route-note">{m.routingNote}</div>
+      {routing.plainNote && (
+        <div className="msg-route-note">{routing.plainNote}</div>
       )}
-      {m.routingNote?.startsWith("proactive:") &&
-        m.routingNote.slice("proactive:".length).trim() && (
-          <div className="msg-proactive-cue">
-            {L("来自：", "From: ")}{m.routingNote.slice("proactive:".length).trim()}
-          </div>
-        )}
+      {routing.isProactive && routing.cue && (
+        <div className="msg-proactive-cue">
+          {L("来自：", "From: ")}{routing.cue}
+        </div>
+      )}
     </>
   );
 }

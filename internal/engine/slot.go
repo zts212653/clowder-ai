@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -87,6 +88,7 @@ type agentSlot struct {
 	handle               runtime.RunHandle
 	handleReady          chan struct{}
 	activeChannel        store.MessageChannel
+	activeCrossTopicDM   bool
 	activeAdapter        string
 	activeAccountID      string
 	activeMsgID          string
@@ -98,6 +100,7 @@ type agentSlot struct {
 	dmSentTargets        map[slotKey]bool
 	pingReason           string
 	pendingAction        *store.ActionIntent
+	pendingThenExplicit  bool
 	proposedApproval     bool
 	cancelReason         string
 	cancelTopicNote      string
@@ -193,11 +196,35 @@ func (e *Engine) dispatchTargetsWithOptions(
 	thenNotify string,
 	prioritizeIDs map[string]bool,
 ) error {
+	return e.dispatchTargetsWithDispatches(topicID, targets, mode, trigger, critique, handoffGoal, effortOverride, routingNote, hopDepth, thenNotify, prioritizeIDs, nil)
+}
+
+func (e *Engine) dispatchTargetsWithDispatches(
+	topicID string,
+	targets []string,
+	mode RoutingMode,
+	trigger store.Message,
+	critique bool,
+	handoffGoal string,
+	effortOverride string,
+	routingNote string,
+	hopDepth int,
+	thenNotify string,
+	prioritizeIDs map[string]bool,
+	dispatches []store.ActionDispatch,
+) error {
 	if len(targets) == 0 {
 		return nil
 	}
 
 	effortOverride = strings.TrimSpace(effortOverride)
+	var dispatchByTarget map[string]store.ActionDispatch
+	if len(dispatches) > 0 {
+		dispatchByTarget = make(map[string]store.ActionDispatch, len(dispatches))
+		for _, d := range dispatches {
+			dispatchByTarget[d.Target] = d
+		}
+	}
 	loc := e.resolvedLocale(context.Background())
 	e.updateTopicStatus(
 		topicID,
@@ -217,7 +244,7 @@ func (e *Engine) dispatchTargetsWithOptions(
 	if len(targets) > 1 && thenNotify != "" {
 		unique := dedupeTargetIDs(targets)
 		if len(unique) > 1 {
-			e.dispatchParallelGroupTargets(topicID, unique, trigger, critique, handoffGoal, effortOverride, routingNote, hopDepth, thenNotify, prioritizeIDs)
+			e.dispatchParallelGroupTargets(topicID, unique, trigger, critique, handoffGoal, effortOverride, routingNote, hopDepth, thenNotify, prioritizeIDs, dispatchByTarget)
 			return nil
 		}
 		targets = unique
@@ -228,13 +255,18 @@ func (e *Engine) dispatchTargetsWithOptions(
 		singleReturnTo = thenNotify
 	}
 	for _, agentID := range targets {
+		goal, effort := handoffGoal, effortOverride
+		if d, ok := dispatchByTarget[agentID]; ok {
+			goal = d.Goal
+			effort = strings.TrimSpace(d.Effort)
+		}
 		if err := e.enqueue(queuedTask{
 			topicID:         topicID,
 			agentID:         agentID,
 			trigger:         trigger,
 			critique:        critique,
-			handoffGoal:     handoffGoal,
-			effortOverride:  effortOverride,
+			handoffGoal:     goal,
+			effortOverride:  effort,
 			returnToAgentID: singleReturnTo,
 			routingNote:     routingNote,
 			hopDepth:        hopDepth,
@@ -301,6 +333,7 @@ func (e *Engine) dispatchParallelGroupTargets(
 	hopDepth int,
 	thenNotify string,
 	prioritizeIDs map[string]bool,
+	dispatchByTarget map[string]store.ActionDispatch,
 ) {
 	e.mu.Lock()
 	g := &parallelGroup{
@@ -313,13 +346,18 @@ func (e *Engine) dispatchParallelGroupTargets(
 	}
 	e.mu.Unlock()
 	for _, id := range targets {
+		goal, effort := handoffGoal, effortOverride
+		if d, ok := dispatchByTarget[id]; ok {
+			goal = d.Goal
+			effort = strings.TrimSpace(d.Effort)
+		}
 		task := queuedTask{
 			topicID:        topicID,
 			agentID:        id,
 			trigger:        trigger,
 			critique:       critique,
-			handoffGoal:    handoffGoal,
-			effortOverride: effortOverride,
+			handoffGoal:    goal,
+			effortOverride: effort,
 			routingNote:    routingNote,
 			hopDepth:       hopDepth,
 			prioritize:     prioritizeIDs[id],
@@ -375,20 +413,49 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	if err != nil || tp.Archived {
 		return
 	}
-	target := g.thenNotify
-	if target == "human" || g.suppressReturn {
+	rawThen := strings.TrimSpace(g.thenNotify)
+	target := rawThen
+	var skipNotice string
+	returnOutcome := "none"
+	switch {
+	case strings.EqualFold(target, "human"):
 		target = ""
-	} else if ag, err := e.getResolvedAgent(ctx, target); err != nil || !ag.IsCallable() {
+		returnOutcome = "human"
+	case target == "":
+		returnOutcome = "none"
+	case g.suppressReturn:
 		target = ""
+		returnOutcome = "suppressed"
+	default:
+		ag, err := e.getResolvedAgent(ctx, target)
+		if err != nil || !ag.IsCallable() {
+			target = ""
+			returnOutcome = "unavailable"
+		} else if ag.QuotaExhausted {
+			reason := strings.TrimSpace(ag.QuotaExhaustedReason)
+			if reason == "" {
+				reason = "额度已耗尽"
+			}
+			skipNotice = fmt.Sprintf("@%s 当前%s，已跳过自动汇总回传。", ag.DisplayName, reason)
+			target = ""
+			returnOutcome = "quota_exhausted"
+		} else {
+			returnOutcome = "agent"
+		}
 	}
 	statuses := make([]store.MessageStatus, len(g.targets))
 	for i, id := range g.targets {
 		statuses[i] = g.outcomes[id]
 	}
 	content, hop := formatParallelSummary(g.targets, statuses), g.hopDepth
-	if target != "" {
+	switch {
+	case target != "":
 		content = fmt.Sprintf("%s。交由 @%s 汇总收口。", content, target)
 		hop++
+	case skipNotice != "":
+		content = fmt.Sprintf("%s。%s", content, skipNotice)
+	case returnOutcome == "human":
+		content = fmt.Sprintf("%s。各方已回复完毕，待人类查看。", content)
 	}
 	e.mu.Lock()
 	stopped := e.handover.shuttingDown || e.handover.draining || e.slotCoord.topicStopEpoch[topicID] != g.stopEpoch
@@ -396,6 +463,13 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	if stopped {
 		return
 	}
+	applog.Info("engine", "parallel.finish",
+		"topic", applog.ShortID(topicID),
+		"targets", strings.Join(g.targets, ","),
+		"then", rawThen,
+		"returnTo", target,
+		"outcome", returnOutcome,
+	)
 	msg, err := e.store.CreateMessage(ctx, store.Message{TopicID: topicID, SenderType: store.SenderSystem, Content: content, Status: store.StatusComplete, HopDepth: hop})
 	if err != nil || msg.ID == "" {
 		return
@@ -517,6 +591,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	if len(s.queue) == 0 {
 		s.busy = false
 		s.active = nil
+		s.activeCrossTopicDM = false
 		s.activeAdapter = ""
 		s.activeAccountID = ""
 		lastMsgID := s.activeMsgID
@@ -549,6 +624,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	s.handle = nil
 	s.handleReady = make(chan struct{})
 	s.activeChannel = task.replyChannel
+	s.activeCrossTopicDM = task.replyChannel == store.ChannelDM && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
 	s.activeAdapter = ""
 	s.activeAccountID = ""
 	s.activeMsgID = ""
@@ -559,6 +635,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	s.dmSentTargets = map[slotKey]bool{}
 	s.pingReason = ""
 	s.pendingAction = nil
+	s.pendingThenExplicit = false
 	s.proposedApproval = false
 	s.cancelReason = ""
 	s.cancelTopicNote = ""
@@ -601,6 +678,7 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	e.finishLocked(task, status, suppress)
 	s.active = nil
 	s.activeParallel = nil
+	s.activeCrossTopicDM = false
 	s.handle = nil
 	s.activeReturnTo = ""
 	s.activeFriendDeviceID = ""
@@ -608,6 +686,7 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	s.dmSentTargets = nil
 	s.pingReason = ""
 	s.pendingAction = nil
+	s.pendingThenExplicit = false
 	s.proposedApproval = false
 	s.lastEventAt = time.Time{}
 	s.lastActivity = ""

@@ -56,8 +56,8 @@ function ScheduleCheckResultBox({
               : testResult.status === "skipped"
                 ? L("未命中条件（静默跳过）", "Not matched (skipped silently)")
                 : testResult.timedOut
-                  ? L("检查超时（不唤醒）", "Check timed out (not triggered)")
-                  : L("脚本异常（不唤醒）", "Script error (not triggered)")}
+                  ? L("检查超时（将交成员排查）", "Check timed out (will wake member to repair)")
+                  : L("脚本异常（将交成员排查）", "Script error (will wake member to repair)")}
           </span>
           <span className="sched-check-result-meta">
             exit {testResult.exitCode} · {testResult.durationMs}ms
@@ -115,8 +115,8 @@ export function ScheduleCheckCard({
             <span>{L("前置条件脚本", "Pre-flight Check Script")}</span>
             <span className="sched-inset-hint">
               {L(
-                "退出码 0 唤醒并附输出 · 1 静默跳过 · 其他报错",
-                "Exit 0 to trigger with output · 1 to skip silently · other = error",
+                "退出码 0 唤醒并附输出 · 1 静默跳过 · 其他交成员排查",
+                "Exit 0 to trigger with output · 1 to skip silently · other = wake member to fix",
               )}
             </span>
           </span>

@@ -399,6 +399,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
 
       <RichComposerInput
         ref={c.editorRef}
+        historyKey={props.draftKey}
         autoFocus={props.autoFocus ?? false}
         className="composer-editor"
         value={draft.text}
@@ -480,6 +481,7 @@ function useComposerSubmitState({
   loopTitles,
   effectiveRoutingPreview,
   sending,
+  editorRef,
   setSelection,
 }: {
   props: ComposerProps;
@@ -490,6 +492,7 @@ function useComposerSubmitState({
   loopTitles?: ReadonlyMap<string, string>;
   effectiveRoutingPreview: RoutingDecision | null;
   sending: boolean;
+  editorRef: React.RefObject<RichComposerHandle | null>;
   setSelection: (range: { start: number; end: number }) => void;
 }) {
   const { uiStyle } = useUIStyle();
@@ -542,6 +545,7 @@ function useComposerSubmitState({
   const handleSubmit = async (explicitDelivery?: DeliveryMode) => {
     if (!canSend) return;
     setSelection({ start: 0, end: 0 });
+    editorRef.current?.clearHistory();
     if (activeDirectTarget && onDirectSend) {
       await sendDraft(props.draftKey, draft, () =>
         onDirectSend(activeDirectTarget, directInspection.outboundText, draft),
@@ -650,7 +654,7 @@ function useComposerController(props: ComposerProps) {
   const submitState = useComposerSubmitState({
     props, draft: ed.draft, availAgents, presets, effectiveTopicTitles,
     loopTitles: topicLinkCtx.loopTitles, effectiveRoutingPreview, sending: ed.sending,
-    setSelection: ed.setSelection,
+    editorRef: ed.editorRef, setSelection: ed.setSelection,
   });
 
   return {

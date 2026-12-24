@@ -143,15 +143,6 @@
   filter: brightness(0.95);
 }
 
-.status-tag-dismiss {
-  opacity: 0.6;
-  margin-left: 1px;
-}
-
-.status-tag.is-dismissible:hover .status-tag-dismiss {
-  opacity: 1;
-}
-
 .status-tag.is-split {
   padding: 0;
   gap: 0;
@@ -163,14 +154,18 @@
   filter: none;
 }
 
-.status-tag-jump {
+.status-tag-jump,
+.status-tag-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-height: 24px;
-  padding: 0 5px 0 9px;
+  padding: 0 7px 0 9px;
   color: inherit;
   font: inherit;
+}
+
+.status-tag-jump {
   cursor: pointer;
   transition: background 0.12s ease;
 }
@@ -183,11 +178,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
+  gap: 2px;
   min-height: 24px;
-  padding: 0 6px 0 3px;
+  padding: 0 7px 0 6px;
+  border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   color: inherit;
-  opacity: 0.62;
+  font: inherit;
+  font-size: 0.78571rem;
+  opacity: 0.84;
   cursor: pointer;
   transition: opacity 0.12s ease, background 0.12s ease;
 }

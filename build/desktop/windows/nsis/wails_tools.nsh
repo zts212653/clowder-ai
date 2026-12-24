@@ -12,7 +12,7 @@
     !define INFO_PRODUCTNAME "Clowder AI"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "2.0.51"
+    !define INFO_PRODUCTVERSION "2.1.0"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "Copyright © 2026 Clowder AI"
