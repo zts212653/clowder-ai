@@ -34,10 +34,12 @@ type acpRunSession struct {
 	lastObservedResponseModel string
 	observedActiveModel       string
 
-	usageBaseline acpTokenTotals
-	usageModel    string
-	resolvedModel string
-	toolObserver  acpToolObserver
+	usageBaseline  acpTokenTotals
+	usageModel     string
+	resolvedModel  string
+	resolvedEffort string
+	effortMismatch bool
+	toolObserver   acpToolObserver
 }
 
 func (r *ACPRunner) prepareRunEnv(req RunRequest, launchEnv map[string]string) (string, []string) {
@@ -221,7 +223,7 @@ func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunR
 		}
 	}
 	cfgCtx, cfgCancel := context.WithTimeout(s.ctx, 10*time.Second)
-	normalizedModel, modelErr := applyACPSessionOptions(cfgCtx, conn, meta, s.runner.Mode, reqModel, req.ReasoningEffort, s.runner.RequireModelOptionSuccess, s.runner.ConfigOptions)
+	applied, modelErr := applyACPSessionOptions(cfgCtx, conn, &meta, s.runner.Mode, reqModel, req.ReasoningEffort, s.runner.RequireModelOptionSuccess, s.runner.ConfigOptions)
 	cfgCancel()
 	if s.ctx.Err() != nil {
 		return s.ctx.Err()
@@ -230,7 +232,7 @@ func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunR
 	if modelErr != nil {
 		return fmt.Errorf("model switch failed: %w", modelErr)
 	}
-	resolvedModel := normalizedModel
+	resolvedModel := applied.model
 	if resolvedModel == "" && meta.Models != nil {
 		resolvedModel = strings.TrimSpace(meta.Models.CurrentModelID)
 	}
@@ -240,6 +242,8 @@ func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunR
 		}
 	}
 	s.resolvedModel = resolvedModel
+	s.resolvedEffort = applied.effort
+	s.effortMismatch = applied.effortMismatch
 	s.parser.defaultModel = resolvedModel
 
 	if s.runner.TurnUsage != nil {
