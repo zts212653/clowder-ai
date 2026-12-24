@@ -199,27 +199,25 @@ Before merging:
 
 1. The issue is accepted and the change stays within its approved scope.
 2. The author and their agents complete self-checks and supply verification evidence.
-3. A different eligible maintainer reviews the latest commit and submits formal **Approve** using
-   their own GitHub account. An agent's comment does not satisfy this requirement; another agent
-   using the author's account cannot approve the author's PR.
+3. The change goes through a PR. Nobody pushes to `main` directly.
 4. The five required checks are green: `arch-guard`, `go-test (ubuntu-latest)`,
    `go-test (windows-latest)`, `web-test (ubuntu-latest)` and `web-test (windows-latest)`. The branch
    is up to date with `main`, blocking findings are addressed, and review conversations are resolved.
-   Recheck approval after each new commit.
-5. Changes to the files kept by the repository owner (listed below) also need approval from
-   `zts212653`.
+5. Changes to the files kept by the repository owner (listed below) need approval from `zts212653`.
+   GitHub does not enforce this, so the person merging must check it.
+
+A maintainer with Write or higher access may then merge, including their own PR. Approval from another
+maintainer is optional. Contributors without Write access need a maintainer to review and merge their PR.
+Use **Squash and merge** or **Rebase and merge**, because `main` keeps a linear history.
 
 The nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
 `whutzefengxie-ops`, `EdgarR1170`, `YukinaXSer`, `bkkzz`, `zlzfun`, `liu-zhengdong` and `LeslieKuo`.
-An account must have current Write or higher access before its approval counts.
 `LeslieKuo` currently has Read access and remains on the roster, but is not an eligible code owner;
 CODEOWNERS lists the other eight accounts.
 
-[CODEOWNERS](CODEOWNERS) names who to ask for each path. v2 architecture, database schema, health
-ratchets and `.github/` go to `liu-zhengdong` or `whutzefengxie-ops`. On `main`, GitHub requires one
-non-author approval and the required checks. It does not check that the approval comes from a code
-owner, so the person merging must check this. After the applicable approval and checks, a maintainer
-with Write or higher access may merge, including the author.
+[CODEOWNERS](CODEOWNERS) names who to ask when a change needs a second look. v2 architecture, database
+schema, health ratchets and `.github/` go to `liu-zhengdong` or `whutzefengxie-ops`. When a review is
+given, the reviewer uses their own GitHub account. An agent using the author's account does not count.
 
 **The repository owner keeps only the ownership and contribution rules:** CODEOWNERS in any supported
 location, MAINTAINERS.md, CONTRIBUTING.md and SECURITY.md. Everything else in v2 is reviewed and owned
@@ -231,7 +229,7 @@ section of README.md and SECURITY.md in the same PR.
 
 Releases follow [docs/RELEASE.md](docs/RELEASE.md). Version changes go through a PR first; the release
 script then pushes only the tag. Existing repository rulesets and the owner's documented PR-only
-bypass remain in force. The team's normal merge path uses independent approval and required checks.
+bypass remain in force. The team's normal merge path is a PR with the required checks green.
 
 ### 4.4 When Direction Is Right but Quality Isn't
 
@@ -509,22 +507,22 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 
 1. issue 已接受，改动没有超出已批准范围。
 2. 作者和自己的猫完成自检，并提供验证证据。
-3. 另一位有资格的维护者审查最新提交，使用自己的 GitHub 账号正式 **Approve**。
-   猫的评论不能替代批准，另一只猫使用作者账号也不能自批。
+3. 改动走 PR，任何人都不直推 `main`。
 4. 五项必过检查全绿：`arch-guard`、`go-test (ubuntu-latest)`、`go-test (windows-latest)`、
    `web-test (ubuntu-latest)`、`web-test (windows-latest)`。分支已跟上最新 `main`，阻塞意见已处理，
-   review 讨论全部解决。每次新增提交后须重新核对批准。
-5. 改动仓库所有者保留的文件（见下）时，还要取得 `zts212653` 批准。
+   review 讨论全部解决。
+5. 改动仓库所有者保留的文件（见下）时，要取得 `zts212653` 批准。GitHub 不会强制这一条，合入的人要自己核对。
+
+满足以上条件后，有 Write 或以上权限的维护者即可合入，包括合入自己的 PR，不强制另一位维护者批准。
+没有 Write 权限的贡献者，由维护者审查并合入。`main` 保持线性历史，
+请用 **Squash and merge** 或 **Rebase and merge**。
 
 九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
 `YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong` 和 `LeslieKuo`。
-账号须有当前有效的 Write 或以上权限，批准才算数。
 `LeslieKuo` 当前只有 Read 权限，仍保留在团队名单中，暂不具备代码负责人资格；CODEOWNERS 列出其余八个账号。
 
-[CODEOWNERS](CODEOWNERS) 写明每个路径该找谁审。v2 架构、数据库结构、健康棘轮和 `.github/` 找
-`liu-zhengdong` 或 `whutzefengxie-ops`。`main` 由 GitHub 强制一位非作者批准和必过检查，
-但不检查批准人是不是代码负责人，合入的人要自己核对。适用批准和检查满足后，
-当前有 Write 或以上权限的维护者即可合入，包括已经取得独立批准的作者本人。
+[CODEOWNERS](CODEOWNERS) 写明改动需要别人再看一眼时该找谁。v2 架构、数据库结构、健康棘轮和 `.github/` 找
+`liu-zhengdong` 或 `whutzefengxie-ops`。审查的人用自己的 GitHub 账号，猫用作者账号审的不算。
 
 **仓库所有者只保留名单和贡献规则：** 所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md
 和 SECURITY.md。v2 的其余内容都由维护者团队审查并负责。v1 那份更长的保留清单（提示词、技能和插件协议文件）
@@ -533,7 +531,7 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 如果改动会改变 Clowder AI 默认连接谁、默认发送什么，请在同一个 PR 里更新 README.md 的网络与隐私一节和 SECURITY.md。
 
 发版按 [docs/RELEASE.md](docs/RELEASE.md) 执行：版本改动先走 PR，发版脚本随后只推标签。
-仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；团队日常合入使用独立批准和必过检查。
+仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；团队日常合入走 PR，必过检查全绿即可。
 
 ### 4.4 方向对但质量不够
 
