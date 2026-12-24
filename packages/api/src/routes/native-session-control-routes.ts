@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type CatId, catRegistry, type NativeSessionBinding } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
+import { freezeExecutionWorkspace } from '../domains/cats/services/agents/invocation/execution-workspace.js';
 import {
   captureInvocationL0Input,
   type OpeningIdentityReader,
@@ -216,9 +217,21 @@ async function resolveNativeCompactionTarget(
   }
   if (request.body?.sessionId && request.body.sessionId !== session.cliSessionId)
     return reply.status(409).send({ error: 'Native session changed', code: 'NATIVE_SESSION_CHANGED' });
+  const { directory, failure } = await resolveCompactionDirectory(options, session, userId);
+  // Nowhere is proven to load the session: stop before the provider instead of
+  // guessing a directory. The client shows a fixed notice for this code, so the
+  // reason is both logged and returned.
+  if (failure) {
+    request.log.warn({ threadId, catId, reason: failure }, 'Native compaction working directory unavailable');
+    return reply.status(409).send({
+      error: 'Native session unavailable',
+      code: 'NATIVE_SESSION_UNAVAILABLE',
+      message: failure,
+    });
+  }
   return {
     recordId: session.id,
-    workingDirectory: session.workingDirectory,
+    workingDirectory: directory,
     policyRevision: session.appliedPolicy?.revision ?? 'native-control',
     userId,
     threadId,
@@ -228,6 +241,30 @@ async function resolveNativeCompactionTarget(
     scope: nativeControlScope(session, thread.projectPath),
     ...(session.nativeSessionBinding ? { nativeSessionBinding: session.nativeSessionBinding } : {}),
   };
+}
+
+/**
+ * The directory a compact must load the session in. An ACP carrier never
+ * stores one on its session record: a turn resolves it from the thread, so the
+ * compact resolves it the same way instead of using the service root. A
+ * recorded directory is exact and needs no thread lookup.
+ */
+async function resolveCompactionDirectory(
+  options: NativeSessionControlRouteOptions,
+  session: { readonly threadId: string; readonly workingDirectory?: string },
+  userId: string,
+): Promise<{ readonly directory?: string; readonly failure?: string }> {
+  if (session.workingDirectory) return { directory: session.workingDirectory };
+  try {
+    const workspace = await freezeExecutionWorkspace({
+      threadStore: options.threadStore,
+      threadId: session.threadId,
+      userId,
+    });
+    return { directory: workspace.workingDirectory };
+  } catch (error) {
+    return { failure: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function isNativeSessionUnavailable(error: unknown): boolean {
