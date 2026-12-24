@@ -385,7 +385,7 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 	if err := validateTopicFields(t); err != nil {
 		return Topic{}, err
 	}
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if strings.TrimSpace(t.ID) == "" {
 		t.ID = uuid.NewString()
 	}
@@ -468,7 +468,7 @@ func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {
 		}
 	}
 	t.CreatedAt = existing.CreatedAt
-	t.UpdatedAt = time.Now().UTC()
+	t.UpdatedAt = s.nowUTC()
 	if t.Status == "" {
 		t.Status = existing.Status
 	}

@@ -99,7 +99,7 @@ func (s *Store) PublishWork(
 	if err := normalizePublishWorkParams(&p); err != nil {
 		return Work{}, WorkVersion{}, err
 	}
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	nowStr := formatSortableTimestamp(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -547,7 +547,7 @@ func (s *Store) UpdateWorkTitle(ctx context.Context, id, title string) (Work, er
 	if err := CheckMaxRunes("title", title, MaxTitleRunes); err != nil {
 		return Work{}, err
 	}
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `UPDATE works SET title = ?, updated_at = ? WHERE id = ?`, title, now, id)
 	if err != nil {
 		return Work{}, err
