@@ -93,7 +93,6 @@ func BuildPluginReleaseNotes(rel *updater.Release, history []plugins.AppUpdateRe
 }
 
 // NewPluginAssetDownloader creates a shared updater.AssetDownloadFunc backed by a plugin provider.
-// When onAuthRequired is non-nil, an auth-required error triggers one interactive auth capture and retry.
 func NewPluginAssetDownloader(
 	prov plugins.ActiveAppUpdateProvider,
 	runtimeKind, goos, goarch string,
@@ -102,33 +101,14 @@ func NewPluginAssetDownloader(
 	return func(rel *updater.Release, asset *updater.Asset, destPath string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		req := plugins.AppUpdateDownloadRequest{
+		res, err := prov.DownloadWithAuth(ctx, plugins.AppUpdateDownloadRequest{
 			Release:     ConvertUpdaterReleaseToPlugin(rel),
 			Asset:       ConvertUpdaterAssetToPlugin(asset),
 			DestPath:    destPath,
 			RuntimeKind: runtimeKind,
 			GOOS:        goos,
 			GOARCH:      goarch,
-		}
-		res, err := prov.Download(ctx, req)
-		var authErr *plugins.ErrAppUpdateAuthRequired
-		if onAuthRequired != nil && errors.As(err, &authErr) {
-			sess, capErr := onAuthRequired(ctx, prov)
-			if capErr != nil {
-				if errors.Is(capErr, plugins.ErrAppUpdateAuthCancelled) {
-					_ = prov.ClearAuthSession()
-					return "", authErr
-				}
-				return "", capErr
-			}
-			if saveErr := prov.SaveAuthSession(sess); saveErr != nil {
-				return "", saveErr
-			}
-			res, err = prov.Download(ctx, req)
-		}
-		if errors.As(err, &authErr) {
-			_ = prov.ClearAuthSession()
-		}
+		}, onAuthRequired)
 		if err != nil {
 			return "", err
 		}

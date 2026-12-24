@@ -226,16 +226,17 @@ Collaboration & Tooling Subcommands:
 `), formatVersionString())
 }
 
-func buildServeOptions(addr, dataPath, startExe string) localserver.Options {
+func buildServeOptions(addr, dataPath, startExe string, managedByDesktop bool) localserver.Options {
 	return localserver.Options{
-		Addr:           addr,
-		DataPath:       dataPath,
-		Version:        version,
-		BuildDate:      buildDate,
-		SeedCwdProject: false,
+		Addr:             addr,
+		DataPath:         dataPath,
+		Version:          version,
+		BuildDate:        buildDate,
+		SeedCwdProject:   false,
+		ManagedByDesktop: managedByDesktop,
 		Handover: &localserver.HandoverHooks{
 			LaunchSuccessor: func(exeOverride, listenAddr, dbPath string) error {
-				return spawnSuccessorServer(startExe, exeOverride, listenAddr, dbPath)
+				return spawnSuccessorServer(startExe, exeOverride, listenAddr, dbPath, managedByDesktop)
 			},
 		},
 	}
@@ -245,6 +246,7 @@ func runServer(args []string, defaultDB string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", defaultListenAddr, "HTTP listen address")
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
+	managedByDesktop := fs.Bool("managed-by-desktop", false, "Mark server as launched and managed by clowder-desktop")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -258,7 +260,7 @@ func runServer(args []string, defaultDB string) error {
 	startExe, _ := resolveExecutablePath()
 	startExe = strings.TrimSuffix(startExe, " (deleted)")
 
-	inst, err := localserver.Start(context.Background(), buildServeOptions(*addr, *dataPath, startExe))
+	inst, err := localserver.Start(context.Background(), buildServeOptions(*addr, *dataPath, startExe, *managedByDesktop))
 	if err != nil {
 		return err
 	}
@@ -291,9 +293,15 @@ func awaitServerInstance(inst *localserver.Instance, stop <-chan os.Signal) erro
 		case <-inst.Drained():
 			log.Println("hot handover drain finished; exiting cleanly")
 			return nil
+		case <-inst.ShutdownRequested():
+			log.Println("graceful local shutdown requested; closing...")
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = inst.Close(shutdownCtx)
+			return nil
 		case <-stop:
 			log.Println("shutting down...")
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = inst.Close(shutdownCtx)
 			return nil

@@ -135,17 +135,19 @@ export function FriendGlassBoxRow({
       </div>
       {m.content && (
         <div className="friend-glass-body">
-          {isIncoming ? <span className="friend-incoming-text">{m.content}</span> : <MarkdownContent
+          <MarkdownContent
             content={m.content}
             topicId={topicId}
             agents={agents}
             friendTargets={friendTargets}
             streaming={m.status === "streaming"}
             compact
+            untrusted={isIncoming}
             onOpenFile={onOpenFile}
             onOpenWork={onOpenWork}
+            onOpenLightbox={onOpenLightbox}
             onFillComposer={onFillComposer}
-          />}
+          />
         </div>
       )}
       {m.attachments && m.attachments.length > 0 && (

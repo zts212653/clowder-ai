@@ -185,6 +185,7 @@ function MobileGroupMessage({
       agents={agents}
       works={worksList}
       compact={!isCat}
+      untrusted
       onOpenFile={onOpenFile}
       onOpenWork={openWork}
       onOpenLightbox={onOpenLightbox}
@@ -429,6 +430,7 @@ function MobileDmEntryCard({
             agents={agents}
             streaming={dm.status === "streaming"}
             compact
+            untrusted={isFriendDM && dm.peerDirection === "in"}
             onOpenFile={onOpenFile}
             onFillComposer={onFillComposer}
           />

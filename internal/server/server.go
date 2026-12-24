@@ -22,6 +22,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 	"github.com/meow-club/clowder-ai-air/internal/mcprouter"
 	"github.com/meow-club/clowder-ai-air/internal/memory"
@@ -150,6 +151,10 @@ type serverLifecycle struct {
 	clearPlannedRestartFn func(ctx context.Context) error
 	deferRestartFn        func(ctx context.Context, req DeferRestartRequest) (DeferRestartResult, error)
 	coldRestartFn         func(ctx context.Context, reason string) error
+	shutdownFn            func(ctx context.Context, req ShutdownRequest) error
+	beginFactoryResetFn   func(ctx context.Context, dataPath string) (BeginFactoryResetResult, error)
+	resumeFactoryResetFn  func(ctx context.Context) error
+	managedByDesktop      atomic.Bool
 	restartInFlight       atomic.Bool
 	idleRestartPending    atomic.Bool
 	startedAt             time.Time
@@ -200,58 +205,19 @@ type Server struct {
 	osHooks      serverOSHooks
 }
 
-// HandoverRequest configures an in-place hot handover triggered via POST /api/v1/local/handover.
-type HandoverRequest struct {
-	ExePath string `json:"exePath,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-}
-
-// HandoverResult reports the outcome of a completed hot handover handshake.
-type HandoverResult struct {
-	Status          string   `json:"status"`
-	OldPID          int      `json:"oldPid"`
-	OldVersion      string   `json:"oldVersion"`
-	NewPID          int      `json:"newPid"`
-	NewVersion      string   `json:"newVersion"`
-	Addr            string   `json:"addr"`
-	DrainingTopics  []string `json:"drainingTopics,omitempty"`
-	DesktopEmbedded bool     `json:"desktopEmbedded,omitempty"`
-}
-
-// PlannedRestartRequest configures a planned cold restart handover triggered via
-// POST /api/v1/local/planned-restart right before stopping the running server.
-type PlannedRestartRequest struct {
-	Reason       string `json:"reason,omitempty"`
-	CancelActive bool   `json:"cancelActive,omitempty"`
-}
-
-// PlannedRestartResult reports how many active public turns were captured for auto-resume.
-type PlannedRestartResult struct {
-	Status        string   `json:"status"`
-	Reason        string   `json:"reason,omitempty"`
-	CapturedTurns int      `json:"capturedTurns"`
-	TopicIDs      []string `json:"topicIds,omitempty"`
-}
-
-// DeferRestartRequest arms an automatic idle-triggered restart (used on platforms without
-// live TCP socket handover, such as Windows) via POST /api/v1/local/defer-restart.
-type DeferRestartRequest struct {
-	TargetVersion  string `json:"targetVersion,omitempty"`
-	CLIBinPath     string `json:"cliBinPath,omitempty"`
-	BackupBinPath  string `json:"backupBinPath,omitempty"`
-	DesktopPath    string `json:"desktopPath,omitempty"`
-	RestartDesktop bool   `json:"restartDesktop,omitempty"`
-	Reason         string `json:"reason,omitempty"`
-}
-
-// DeferRestartResult reports whether the running server or desktop host armed an automatic
-// idle-triggered restart watcher.
-type DeferRestartResult struct {
-	Armed         bool     `json:"armed"`
-	Mode          string   `json:"mode,omitempty"` // "desktop" | "server"
-	TargetVersion string   `json:"targetVersion,omitempty"`
-	WorkingTopics []string `json:"workingTopics,omitempty"`
-}
+// Local control DTO aliases shared with internal/localclient (single source of truth).
+type (
+	HandoverRequest          = handoff.HandoverRequest
+	HandoverResult           = handoff.HandoverResult
+	PlannedRestartRequest    = handoff.PlannedRestartRequest
+	PlannedRestartResult     = handoff.PlannedRestartResult
+	DeferRestartRequest      = handoff.DeferRestartRequest
+	DeferRestartResult       = handoff.DeferRestartResult
+	ResetTopic               = handoff.ResetTopic
+	BeginFactoryResetRequest = handoff.BeginFactoryResetRequest
+	BeginFactoryResetResult  = handoff.BeginFactoryResetResult
+	ShutdownRequest          = handoff.ShutdownRequest
+)
 
 func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server {
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
@@ -486,6 +452,33 @@ func (s *Server) SetDeferRestartHandler(fn func(ctx context.Context, req DeferRe
 func (s *Server) SetColdRestartHandler(fn func(ctx context.Context, reason string) error) {
 	s.lifecycle.handoverMu.Lock()
 	s.lifecycle.coldRestartFn = fn
+	s.lifecycle.handoverMu.Unlock()
+}
+
+// SetManagedByDesktop records whether this server instance was launched and is
+// owned by clowder-desktop (controls desktop shutdown/factory-reset endpoints
+// and GET /api/v1/system/runtime reporting).
+func (s *Server) SetManagedByDesktop(managed bool) {
+	s.lifecycle.managedByDesktop.Store(managed)
+}
+
+// SetShutdownHandler registers the callback invoked by POST /api/v1/local/shutdown
+// when a desktop host explicitly quits a desktop-managed `clowder serve` process.
+func (s *Server) SetShutdownHandler(fn func(ctx context.Context, req ShutdownRequest) error) {
+	s.lifecycle.handoverMu.Lock()
+	s.lifecycle.shutdownFn = fn
+	s.lifecycle.handoverMu.Unlock()
+}
+
+// SetFactoryResetHandlers registers the loopback callbacks invoked by the thin
+// desktop shell before writing a factory-reset marker.
+func (s *Server) SetFactoryResetHandlers(
+	begin func(ctx context.Context, dataPath string) (BeginFactoryResetResult, error),
+	resume func(ctx context.Context) error,
+) {
+	s.lifecycle.handoverMu.Lock()
+	s.lifecycle.beginFactoryResetFn = begin
+	s.lifecycle.resumeFactoryResetFn = resume
 	s.lifecycle.handoverMu.Unlock()
 }
 

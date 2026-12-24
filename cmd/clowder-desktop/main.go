@@ -16,10 +16,9 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -40,21 +39,23 @@ var trayIcon []byte
 var (
 	hidePredecessorFromDockFn    = hidePredecessorFromDock
 	checkPlatformTrayAvailableFn = platformTrayAvailable
+	resolveCLIBinaryFn           = resolveCLIBinary
+	spawnServeFn                 = handoff.SpawnServe
 )
 
 type backendTarget struct {
 	URL      string
 	Attached bool
-	Instance *localserver.Instance
+	PID      int
 }
 
 type desktopShell struct {
-	quitting     atomic.Bool
-	handedOver   atomic.Bool
-	uiReady      atomic.Bool
-	navCompleted atomic.Bool
-	dataPath     string
-	startHidden  bool
+	quitting          atomic.Bool
+	keepBackendOnQuit atomic.Bool
+	uiReady           atomic.Bool
+	navCompleted      atomic.Bool
+	dataPath          string
+	startHidden       bool
 
 	uiMu         sync.Mutex
 	app          *application.App
@@ -91,7 +92,7 @@ func main() {
 		log.Print("factory reset in progress")
 		return
 	}
-	if closeLog, logErr := applog.InitFile(localserver.LogPath(dataPath)); logErr == nil {
+	if closeLog, logErr := applog.InitFile(handoff.LogPath(dataPath)); logErr == nil {
 		defer closeLog()
 	}
 
@@ -99,7 +100,7 @@ func main() {
 	shell := newDesktopShell()
 	shell.dataPath = dataPath
 	shell.startHidden = quietRestart && quietHidden
-	takingOver := localserver.HasHandoverOffer(dataPath)
+	takingOver := handoff.HasHandoverOffer(dataPath)
 	applog.Info("desktop", "start", "version", version, "pid", os.Getpid(), "takingOver", takingOver, "quietHidden", shell.startHidden)
 	if !useWailsSingleInstance() && !takingOver {
 		if !acquireDesktopInstanceWithWait(dataPath, 1500*time.Millisecond) {
@@ -108,20 +109,18 @@ func main() {
 		}
 	}
 
-	handoverHooks := shell.buildHandoverHooks()
-	backend, err := resolveOrStartBackend(addr, dataPath, version, handoverHooks)
+	backend, err := resolveOrStartBackend(addr, dataPath, version)
 	if err != nil {
 		applog.Error("desktop", "startup.failed", "err", err)
 		log.Fatalf("clowder desktop startup failed: %v", err)
 	}
-	applog.Info("desktop", "backend.ready", "url", backend.URL, "attached", backend.Attached)
+	applog.Info("desktop", "backend.ready", "url", backend.URL, "attached", backend.Attached, "pid", backend.PID)
 	syncInitialDesktopLocale(backend.URL)
 
-	shell.backendCtrl = newDesktopBackendController(backend, addr, dataPath, version, handoverHooks, &shell.quitting)
+	shell.backendCtrl = newDesktopBackendController(backend, addr, dataPath, version, &shell.quitting)
 	if !useWailsSingleInstance() && takingOver {
 		_ = acquireDesktopInstanceWithWait(dataPath, 5*time.Second)
 	}
-	shell.scheduleRetiredMacAppCleanup(backend)
 
 	safeNotifier := shell.initBridge(backend.URL)
 	if fresh && shell.bridge != nil {
@@ -156,8 +155,8 @@ func main() {
 
 func parseDesktopFlags(args []string) (string, string) {
 	fs := flag.NewFlagSet("clowder-desktop", flag.ContinueOnError)
-	addr := fs.String("addr", localserver.DefaultListenAddr, "HTTP listen address")
-	dataPath := fs.String("data", localserver.DefaultDBPath(), "SQLite database path")
+	addr := fs.String("addr", handoff.DefaultListenAddr, "HTTP listen address")
+	dataPath := fs.String("data", handoff.DefaultDBPath(), "SQLite database path")
 	// Ignore OS-injected launcher args (e.g. macOS -psn_0_...) without failing startup.
 	_ = fs.Parse(filterDesktopArgs(args))
 	return *addr, filepath.Clean(*dataPath)
@@ -165,7 +164,7 @@ func parseDesktopFlags(args []string) (string, string) {
 
 func newDesktopShell() *desktopShell {
 	// Capture executable & bundle path before any in-place update retires the bundle aside.
-	startExe, _ := localserver.ResolveExecutablePath()
+	startExe, _ := handoff.ResolveExecutablePath()
 	startExe = strings.TrimSuffix(startExe, " (deleted)")
 	startDesktopInst, _ := updater.DetectCurrentDesktopInstall()
 	if startDesktopInst != nil {
@@ -198,79 +197,8 @@ func (s *desktopShell) stopWatchdog() {
 }
 
 func (s *desktopShell) currentBackendURL() string {
-	curURL, _, _ := s.backendCtrl.Current()
+	curURL, _ := s.backendCtrl.Current()
 	return curURL
-}
-
-func (s *desktopShell) scheduleRetiredMacAppCleanup(backend *backendTarget) {
-	if backend.Instance == nil || !backend.Instance.TookOver() || backend.Instance.PredecessorPID() <= 0 ||
-		s.startDesktopInst == nil || s.startDesktopInst.Kind != updater.DesktopKindMacApp {
-		return
-	}
-	predPID := backend.Instance.PredecessorPID()
-	appBundle := s.startDesktopInst.Path
-	go func() {
-		if waitForPredecessorExit(predPID, 35*time.Minute) {
-			updater.RemoveRetiredMacApps(appBundle)
-		}
-	}()
-}
-
-func (s *desktopShell) buildHandoverHooks() *localserver.HandoverHooks {
-	return &localserver.HandoverHooks{
-		DesktopEmbedded: true,
-		LaunchSuccessor: func(_, listenAddr, dbPath string) error {
-			return launchDesktopSuccessor(s.startDesktopInst, s.startExe, listenAddr, dbPath)
-		},
-		BeforeGive: releaseDesktopInstance,
-		OnRollback: retakeDesktopInstance,
-		OnHandedOver: func(res server.HandoverResult) {
-			s.handleHandedOver(res)
-		},
-		OnDrained: func() {
-			s.quitting.Store(true)
-			releaseDesktopInstance()
-			s.uiMu.Lock()
-			a := s.app
-			s.uiMu.Unlock()
-			if a != nil {
-				application.InvokeAsync(func() {
-					a.Quit()
-				})
-			}
-		},
-	}
-}
-
-func (s *desktopShell) handleHandedOver(res server.HandoverResult) {
-	s.handedOver.Store(true)
-	log.Printf("desktop hot handover: successor pid=%d (%s) is serving %s; hiding predecessor UI while draining %d topic(s)",
-		res.NewPID, res.NewVersion, res.Addr, len(res.DrainingTopics))
-	s.uiMu.Lock()
-	a, w, t, br, bc, qb := s.app, s.mainWin, s.tray, s.bridge, s.badgeCtrl, s.quickBrowser
-	s.uiMu.Unlock()
-	if qb != nil {
-		qb.Close()
-	}
-	if bc != nil {
-		bc.Close()
-	}
-	if br != nil {
-		_ = br.Close()
-	}
-	var invoke func(func())
-	if a != nil {
-		invoke = application.InvokeAsync
-	}
-	var hideWin func()
-	if w != nil {
-		hideWin = func() { w.Hide() }
-	}
-	var destroyTray func()
-	if t != nil {
-		destroyTray = t.Destroy
-	}
-	hideHandedOverDesktopUI(invoke, hideWin, destroyTray)
 }
 
 func (s *desktopShell) cleanup() {
@@ -292,94 +220,116 @@ func (s *desktopShell) cleanup() {
 	if curBridge != nil {
 		_ = curBridge.Close()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = s.backendCtrl.CloseEmbedded(ctx)
+	if !s.keepBackendOnQuit.Load() && s.backendCtrl != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := s.backendCtrl.ShutdownManaged(ctx, "desktop quit"); err != nil {
+			applog.Warn("desktop", "backend.shutdown_failed", "err", err)
+		}
+	}
 }
 
-func resolveOrStartBackend(addr, dataPath, ver string, handover *localserver.HandoverHooks) (*backendTarget, error) {
-	// 0. If a predecessor is actively offering a hot handover socket for this dataPath,
-	// take over immediately instead of attaching to the draining predecessor.
-	if !localserver.HasHandoverOffer(dataPath) {
-		// 1. Reuse an already-running Clowder server recorded in server.json if healthy.
-		if st, err := localserver.ReadState(dataPath); err == nil && strings.TrimSpace(st.Addr) != "" {
-			if _, ok := localserver.QueryHealth(st.Addr); ok {
+func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
+	// 0. If a predecessor (including legacy v2.1.0 embedded desktop) is actively
+	//    offering a hot handover socket, spawn the companion CLI immediately so it
+	//    takes over the listening FD instead of re-attaching to the exiting predecessor.
+	if handoff.HasHandoverOffer(dataPath) {
+		return spawnCompanionBackend(addr, dataPath)
+	}
+
+	// 1. Reuse an already-running Clowder server recorded in server.json if healthy.
+	//    When the previous desktop shell crashed, its detached `--managed-by-desktop`
+	//    server stays alive and is re-attached here with Attached=false so active
+	//    agents keep running and explicit quit still cleans it up.
+	if st, err := handoff.ReadState(dataPath); err == nil && st != nil {
+		if strings.TrimSpace(st.Addr) != "" {
+			if _, ok := handoff.QueryHealth(st.Addr); ok {
+				managed := st.ManagedByDesktop
+				pid := st.PID
+				rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+				if rt, rtErr := handoff.QueryRuntime(rtCtx, st.Addr); rtErr == nil {
+					managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
+					if rt.PID > 0 {
+						pid = rt.PID
+					}
+				}
+				rtCancel()
 				return &backendTarget{
-					URL:      localserver.NormalizeLoopbackURL(st.Addr),
-					Attached: true,
+					URL:      handoff.NormalizeLoopbackURL(st.Addr),
+					Attached: !managed,
+					PID:      pid,
 				}, nil
 			}
 		}
-		// 2. Non-Windows may reuse a server listening on the requested address.
-		// Windows only trusts the server.json identity record above.
-		if runtime.GOOS != "windows" {
-			if _, ok := localserver.QueryHealth(addr); ok {
-				return &backendTarget{URL: localserver.NormalizeLoopbackURL(addr), Attached: true}, nil
+		// Never launch a second engine against the same database while the recorded
+		// server process is still alive (e.g. transiently stalled under heavy load).
+		if st.PID > 0 && handoff.IsProcessAlive(st.PID) {
+			return nil, fmt.Errorf("existing clowder server (pid=%d) is still running for %s but did not answer /api/v1/health", st.PID, dataPath)
+		}
+	}
+	// 2. Non-Windows may reuse an independent server listening on the requested address.
+	//    Windows only trusts the server.json identity record above.
+	//    Never claim desktop-managed ownership over a server whose DataDir belongs to
+	//    a different data directory.
+	if runtime.GOOS != "windows" {
+		if _, ok := handoff.QueryHealth(addr); ok {
+			managed := false
+			pid := 0
+			rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			if rt, rtErr := handoff.QueryRuntime(rtCtx, addr); rtErr == nil {
+				managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
+				pid = rt.PID
 			}
+			rtCancel()
+			return &backendTarget{
+				URL:      handoff.NormalizeLoopbackURL(addr),
+				Attached: !managed,
+				PID:      pid,
+			}, nil
 		}
 	}
 
-	cliBin := resolveCLIBinary()
-	opts := localserver.Options{
-		Addr:           addr,
-		DataPath:       dataPath,
-		Version:        ver,
-		BuildDate:      buildDate,
-		CLIBinPath:     cliBin,
-		SeedCwdProject: false,
-		Handover:       handover,
+	return spawnCompanionBackend(addr, dataPath)
+}
+
+func spawnCompanionBackend(addr, dataPath string) (*backendTarget, error) {
+	cliBin := resolveCLIBinaryFn()
+	if cliBin == "" {
+		binName := "clowder"
+		if runtime.GOOS == "windows" {
+			binName = "clowder.exe"
+		}
+		return nil, fmt.Errorf(
+			"companion %s executable not found beside clowder-desktop or in PATH; please reinstall or extract the full Clowder AI package",
+			binName,
+		)
 	}
-	inst, err := localserver.Start(context.Background(), opts)
-	if err != nil && addr != "127.0.0.1:0" {
-		// Port may be occupied by an unrelated local app; fall back to an ephemeral loopback port.
-		log.Printf("warn: listen %s failed (%v); falling back to ephemeral port", addr, err)
-		opts.Addr = "127.0.0.1:0"
-		inst, err = localserver.Start(context.Background(), opts)
-	}
+	spawned, err := spawnServeFn(context.Background(), handoff.SpawnOptions{
+		CLIBinPath:       cliBin,
+		Addr:             addr,
+		DataPath:         dataPath,
+		ManagedByDesktop: true,
+		ReadyTimeout:     20 * time.Second,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("start embedded server: %w", err)
+		return nil, fmt.Errorf("start companion clowder server: %w", err)
 	}
 	return &backendTarget{
-		URL:      inst.URL(),
+		URL:      spawned.URL,
 		Attached: false,
-		Instance: inst,
+		PID:      spawned.PID,
 	}, nil
 }
 
-func launchDesktopSuccessor(inst *updater.DesktopInstall, fallbackExe, addr, dataPath string) error {
-	var extraArgs []string
-	if addr != "" && addr != localserver.DefaultListenAddr {
-		extraArgs = append(extraArgs, "--addr", addr)
-	}
-	if dataPath != "" && dataPath != localserver.DefaultDBPath() {
-		extraArgs = append(extraArgs, "--data", dataPath)
-	}
-	if inst != nil {
-		return updater.LaunchDesktopBeside(inst, extraArgs...)
-	}
-	if fallbackExe == "" {
-		return fmt.Errorf("desktop executable path is unknown")
-	}
-	cmd := exec.Command(fallbackExe, extraArgs...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	_ = cmd.Process.Release()
-	return nil
-}
-
-// resolveCLIBinary locates the companion `clowder` CLI executable used by Agents
-// for `clowder ping/peer/work/db` and MCP stdio bridges.
+// resolveCLIBinary locates the companion `clowder` CLI executable used both as
+// the local backend engine (`clowder serve`) and by Agents for `clowder ping/peer/work/db`.
 func resolveCLIBinary() string {
 	binName := "clowder"
 	if runtime.GOOS == "windows" {
 		binName = "clowder.exe"
 	}
 
-	if exe, err := localserver.ResolveExecutablePath(); err == nil && exe != "" {
+	if exe, err := handoff.ResolveExecutablePath(); err == nil && exe != "" {
 		exeDir := filepath.Dir(exe)
 		candidates := []string{
 			// Bundled next to the desktop binary (Windows / Linux)
@@ -407,32 +357,12 @@ func resolveCLIBinary() string {
 			return localBin
 		}
 	}
-	exe, _ := localserver.ResolveExecutablePath()
-	return exe
+	return ""
 }
 
 func isExecutableFile(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && !fi.IsDir()
-}
-
-func hideHandedOverDesktopUI(invoke func(func()), hideWindow func(), destroyTray func()) {
-	hide := func() {
-		if hideWindow != nil {
-			hideWindow()
-		}
-		if destroyTray != nil {
-			destroyTray()
-		}
-		if hidePredecessorFromDockFn != nil {
-			hidePredecessorFromDockFn()
-		}
-	}
-	if invoke != nil {
-		invoke(hide)
-		return
-	}
-	hide()
 }
 
 func filterDesktopArgs(args []string) []string {
