@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { useAppPreferences } from "./useAppPreferences";
 import type { useCompanionAndExtras } from "./useCompanionAndExtras";
 import type { useTopicWorktrees } from "./useTopicWorktrees";
 import type { useWorkspaceData } from "./useWorkspaceData";
-import { subscribeGlobalEvents, type WorkOpenEvent } from "../lib/api";
+import { subscribeGlobalEvents, type Topic, type WorkOpenEvent } from "../lib/api";
 import { deleteTopicDraft } from "../lib/draftStore";
 import { resolveTopicPrimaryAttentionMessageId } from "../lib/inbox";
 import {
@@ -16,10 +16,8 @@ import {
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
 import {
   isTopicSnapshotStale,
-  mergeTopicSnapshot,
   mergeTopicsReorder,
   syncKnownTopicsSortOrder,
-  upsertActiveTopic,
 } from "../lib/topicFilter";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
 
@@ -110,13 +108,20 @@ function useNotificationDispatcherLifecycle(params: {
   return dispatcherRef;
 }
 
-function handleTopicUpdatedEvent(
-  updated: Parameters<NonNullable<Parameters<typeof subscribeGlobalEvents>[0]["onTopicUpdated"]>>[0],
+export function handleTopicUpdatedEvent(
+  updated: Topic,
   ctx: {
-    workspace: ReturnType<typeof useWorkspaceData>;
-    prefs: ReturnType<typeof useAppPreferences>;
-    worktrees: ReturnType<typeof useTopicWorktrees>;
-    dispatcherRef: React.RefObject<NotificationDispatcher | null>;
+    workspace: Pick<
+      ReturnType<typeof useWorkspaceData>,
+      | "knownTopicsRef"
+      | "initialTopicsSeededRef"
+      | "suppressedStopUntilRef"
+      | "lastPingNoteByTopicRef"
+      | "updateKnownTopic"
+    >;
+    prefs: Pick<ReturnType<typeof useAppPreferences>, "notificationPrefsRef">;
+    worktrees: Pick<ReturnType<typeof useTopicWorktrees>, "worktreeTopicRef" | "scheduleWorktreeRefresh">;
+    dispatcherRef: React.RefObject<Pick<NotificationDispatcher, "dispatch"> | null>;
     getCurrentFocusContext: () => FocusContext;
   },
 ) {
@@ -138,18 +143,7 @@ function handleTopicUpdatedEvent(
       dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
     }
   }
-  workspace.knownTopicsRef.current.set(updated.id, updated);
-  workspace.syncArchivedTopicUpdated(prev, updated);
-
-  if (updated.archived) {
-    workspace.setTopics((prevTopics) => prevTopics.filter((t) => t.id !== updated.id));
-    workspace.setExternalTopic((prevExt) =>
-      prevExt?.id === updated.id ? mergeTopicSnapshot(prevExt, updated) : prevExt,
-    );
-  } else {
-    workspace.setTopics((prevTopics) => upsertActiveTopic(prevTopics, updated));
-    workspace.setExternalTopic((prevExt) => (prevExt?.id === updated.id ? null : prevExt));
-  }
+  workspace.updateKnownTopic(updated);
   if (worktrees.worktreeTopicRef.current) {
     worktrees.scheduleWorktreeRefresh(worktrees.worktreeTopicRef.current);
   }
@@ -359,4 +353,17 @@ export function useGlobalEventStream({
     getCurrentFocusContext,
     dispatcherRef,
   ]);
+
+  const onTopicUpdated = useCallback((updated: Topic) => {
+    const cur = latestRef.current;
+    handleTopicUpdatedEvent(updated, {
+      workspace: cur.workspace,
+      prefs: cur.prefs,
+      worktrees: cur.worktrees,
+      dispatcherRef,
+      getCurrentFocusContext: cur.getCurrentFocusContext,
+    });
+  }, [dispatcherRef]);
+
+  return { onTopicUpdated };
 }

@@ -21,7 +21,6 @@ import {
   reconcilePagedSnapshot,
 } from "../lib/historyWindow";
 import { tr } from "../lib/i18n";
-import { isTopicSnapshotStale, mergeTopicSnapshot, upsertActiveTopic } from "../lib/topicFilter";
 import {
   applyTopicStreamEvent,
   reconcileTopicMessagesSnapshot,
@@ -69,6 +68,7 @@ export interface UseTopicStreamOptions {
   markReadIfVisible: (topicId: string, upToSeq?: number) => void;
   refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
+  onTopicUpdated: (updated: Topic) => void;
 }
 
 interface CachedTopicData {
@@ -380,6 +380,7 @@ interface TopicEventHandlersParams {
   markReadIfVisible: (topicId: string, upToSeq?: number) => void;
   refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
+  onTopicUpdated: (updated: Topic) => void;
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   setExternalTopic: React.Dispatch<React.SetStateAction<Topic | null>>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -389,23 +390,15 @@ interface TopicEventHandlersParams {
   setLoginRequest: React.Dispatch<React.SetStateAction<HarnessLoginRequest | null>>;
 }
 
-function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
+export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
   const {
     topicId, topicCacheKey, isCancelled, creatingNewTopicRef, promptedAuthMsgIdsRef,
-    fsTreeListenerRef, scheduleWorktreeRefresh, setTopics, setExternalTopic,
+    fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, setTopics, setExternalTopic,
     setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
   } = params;
 
   return {
-    onTopicUpdated: (updated: Topic) => {
-      if (updated.archived) {
-        setTopics((prev) => prev.filter((t) => t.id !== updated.id || isTopicSnapshotStale(t, updated)));
-        setExternalTopic((prev) => (prev?.id === updated.id ? mergeTopicSnapshot(prev, updated) : prev));
-      } else {
-        setTopics((prev) => upsertActiveTopic(prev, updated));
-        setExternalTopic((prev) => (prev?.id === updated.id && !isTopicSnapshotStale(prev, updated) ? null : prev));
-      }
-    },
+    onTopicUpdated,
     onTopicDeleted: ({ topicId: deletedId }: { topicId: string }) => {
       purgeDeletedTopicLocalCaches(deletedId);
       setTopics((prev) => {
@@ -619,6 +612,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
     externalTopicRef, activeViewedTopicId, topics, setTopics, setExternalTopic,
     setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
+    onTopicUpdated,
   } = options;
   const [topicMessages, setTopicMessages] = useState<TopicMessagesState>({
     topicId: null, items: [], loaded: false, hasMore: false, oldestSeq: 0, loadingOlder: false,
@@ -740,7 +734,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
         topicId, topicCacheKey, isCancelled: () => cancelled,
         syncMessagesSnapshot, dispatchStreamEvent,
         creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
-        markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
+        markReadIfVisible, refreshTopics, scheduleWorktreeRefresh, onTopicUpdated,
         setTopics, setExternalTopic, setActiveTopicId, setTopicActive,
         setTopicQueue, setFsReconnectTick, setLoginRequest,
       }),
@@ -755,7 +749,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     };
   }, [
     activeTopicId, watchClientId, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
-    activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
+    onTopicUpdated, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
     setTopics, setExternalTopic, setActiveTopicId, setLoginRequest,
   ]);
 

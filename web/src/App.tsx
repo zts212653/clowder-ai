@@ -258,9 +258,15 @@ function useAppTopicCoordination(params: {
   openTopicById: (id: string) => void;
 }) {
   const { nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat, openTopicById } = params;
-  const scheduleWorktreeRefreshRef = useRef<(topicId: string | null) => void>(() => {});
+  const streamCallbacksRef = useRef<{
+    scheduleWorktreeRefresh: (topicId: string | null) => void;
+    onTopicUpdated: (updated: Topic) => void;
+  }>({ scheduleWorktreeRefresh: () => {}, onTopicUpdated: () => {} });
   const scheduleWorktreeRefreshProxy = useCallback((topicId: string | null) => {
-    scheduleWorktreeRefreshRef.current(topicId);
+    streamCallbacksRef.current.scheduleWorktreeRefresh(topicId);
+  }, []);
+  const handleTopicUpdatedProxy = useCallback((updated: Topic) => {
+    streamCallbacksRef.current.onTopicUpdated(updated);
   }, []);
 
   const stream = useTopicStream({
@@ -270,14 +276,14 @@ function useAppTopicCoordination(params: {
     topics: workspace.topics, setTopics: workspace.setTopics, setExternalTopic: workspace.setExternalTopic,
     setActiveTopicId: nav.setActiveTopicId, setLoginRequest: modals.setLoginRequest,
     markReadIfVisible: workspace.markReadIfVisible, refreshTopics: workspace.refreshTopics,
-    scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy,
+    scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy, onTopicUpdated: handleTopicUpdatedProxy,
   });
 
   const worktrees = useTopicWorktrees({
     activeTopic, activeTopicId: nav.activeTopicId,
     creatingNewTopic: nav.creatingNewTopic, fsReconnectTick: stream.fsReconnectTick,
   });
-  scheduleWorktreeRefreshRef.current = worktrees.scheduleWorktreeRefresh;
+  streamCallbacksRef.current.scheduleWorktreeRefresh = worktrees.scheduleWorktreeRefresh;
 
   const approvalsById = useMemo(() => {
     const map = new Map<string, Approval>();
@@ -316,7 +322,7 @@ function useAppTopicCoordination(params: {
     onCloseInboxAndSettings: handleCloseInboxAndSettings,
   });
 
-  useGlobalEventStream({
+  const globalStream = useGlobalEventStream({
     activeTopicId: nav.activeTopicId, viewingActiveChat, openTopicById,
     onFocusMessage: workbench.requestFocusMessage,
     openWorkLibrary: nav.openWorkLibrary, setSceneExpanded: workbench.setSceneExpanded,
@@ -336,6 +342,7 @@ function useAppTopicCoordination(params: {
       void extras.refreshCommonsCount(true);
     },
   });
+  streamCallbacksRef.current.onTopicUpdated = globalStream.onTopicUpdated;
 
   return { stream, worktrees, approvalsById, workbench, actions };
 }
