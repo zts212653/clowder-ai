@@ -243,3 +243,127 @@ func BenchmarkUpdateStreamingProgress(b *testing.B) {
 		}
 	})
 }
+
+// BenchmarkRoutingHistoryLargeTopic compares routing's slim projection against the legacy
+// full-message load (31 columns + JSON decoding of thinking/tool_events/attachments) on a
+// 700-message topic with heavy tool payloads, mirroring the reported slow preview path.
+func BenchmarkRoutingHistoryLargeTopic(b *testing.B) {
+	ctx := context.Background()
+	fx := seedStoreBenchFixture(b, 1, 700, 700)
+
+	b.Run("FullListMessages", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			msgs, err := fx.st.ListMessages(ctx, fx.hotTopicID, 0)
+			if err != nil || len(msgs) != 701 {
+				b.Fatalf("ListMessages: len=%d err=%v", len(msgs), err)
+			}
+		}
+	})
+
+	b.Run("SlimListRoutingHistory", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			rows, err := fx.st.ListRoutingHistory(ctx, fx.hotTopicID)
+			if err != nil || len(rows) != 701 {
+				b.Fatalf("ListRoutingHistory: len=%d err=%v", len(rows), err)
+			}
+		}
+	})
+}
+
+// BenchmarkLatestPublicMessagesByTopic compares the legacy ROW_NUMBER() window query against
+// the indexed per-topic rowid seek on a 300-topic corpus. Both sides run the same full row
+// pipeline (queryMessageRows column projection, scanMessage JSON decoding, map build) so the
+// measured difference is purely the SQL query plan.
+func BenchmarkLatestPublicMessagesByTopic(b *testing.B) {
+	ctx := context.Background()
+	fx := seedStoreBenchFixture(b, 300, 10, 900)
+
+	b.Run("LegacyRowNumberWindow", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			rows, err := fx.st.queryMessageRows(ctx, fx.st.db, func(cols string) string {
+				return `SELECT ` + cols + `
+				FROM (
+					SELECT *, ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY seq DESC) AS rn
+					FROM messages
+					WHERE (channel = '' OR channel = 'public')
+					  AND status != 'streaming'
+					  AND TRIM(content) != ''
+				)
+				WHERE rn = 1`
+			})
+			if err != nil {
+				b.Fatalf("legacy query: %v", err)
+			}
+			out := make(map[string]Message)
+			for rows.Next() {
+				m, err := scanMessage(rows)
+				if err != nil {
+					_ = rows.Close()
+					b.Fatalf("legacy scan: %v", err)
+				}
+				out[m.TopicID] = m
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				b.Fatalf("legacy rows: %v", err)
+			}
+			_ = rows.Close()
+			if len(out) == 0 {
+				b.Fatalf("legacy query returned no rows")
+			}
+		}
+	})
+
+	b.Run("IndexedPerTopicSeek", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			latest, err := fx.st.LatestPublicMessagesByTopic(ctx)
+			if err != nil || len(latest) == 0 {
+				b.Fatalf("LatestPublicMessagesByTopic: len=%d err=%v", len(latest), err)
+			}
+		}
+	})
+}
+
+// BenchmarkWorktreeHistoryWindow measures the bounded ListRecentMessages window that
+// mergeHistoricalWorktreeSignals now uses instead of loading full topic history.
+func BenchmarkWorktreeHistoryWindow(b *testing.B) {
+	ctx := context.Background()
+	fx := seedStoreBenchFixture(b, 1, 700, 700)
+
+	b.Run("LegacyFullThenSlice16", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			msgs, err := fx.st.ListMessages(ctx, fx.hotTopicID, 0)
+			if err != nil {
+				b.Fatalf("ListMessages: %v", err)
+			}
+			start := len(msgs) - 16
+			if start < 0 {
+				start = 0
+			}
+			if len(msgs[start:]) != 16 {
+				b.Fatalf("unexpected tail len")
+			}
+		}
+	})
+
+	b.Run("BoundedListRecentMessages", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			msgs, err := fx.st.ListRecentMessages(ctx, fx.hotTopicID, 16)
+			if err != nil || len(msgs) != 16 {
+				b.Fatalf("ListRecentMessages: len=%d err=%v", len(msgs), err)
+			}
+		}
+	})
+}

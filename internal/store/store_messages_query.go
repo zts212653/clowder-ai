@@ -162,19 +162,75 @@ func (s *Store) ListRecentMessages(ctx context.Context, topicID string, limit in
 	return out, nil
 }
 
+// RoutingHistoryMessage is the slim routing projection of a topic's message history:
+// routing decisions only need channel / sender / agent / status, and the raw content is
+// loaded solely for non-DM user messages (for `@` mention fallback). Thinking, tool events,
+// attachments and all other JSON columns are never read.
+type RoutingHistoryMessage struct {
+	ID         string
+	TopicID    string
+	Seq        int64
+	Channel    MessageChannel
+	SenderType SenderType
+	AgentID    string
+	Content    string
+	Status     MessageStatus
+}
+
+// ListRoutingHistory returns a topic's routing-relevant message columns in ascending seq order.
+// Legacy DBs without stream_rev are supported because stream_rev is not selected.
+func (s *Store) ListRoutingHistory(ctx context.Context, topicID string) ([]RoutingHistoryMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, topic_id, seq, channel, sender_type, agent_id, status,
+		       CASE WHEN sender_type = 'user' AND channel != 'dm' THEN content ELSE '' END
+		FROM messages
+		WHERE topic_id = ?
+		ORDER BY seq ASC`, topicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []RoutingHistoryMessage{}
+	for rows.Next() {
+		var m RoutingHistoryMessage
+		var channelRaw, senderRaw, statusRaw string
+		if err := rows.Scan(&m.ID, &m.TopicID, &m.Seq, &channelRaw, &senderRaw, &m.AgentID, &statusRaw, &m.Content); err != nil {
+			return nil, err
+		}
+		if channelRaw == "" {
+			m.Channel = ChannelPublic
+		} else {
+			m.Channel = MessageChannel(channelRaw)
+		}
+		m.SenderType = SenderType(senderRaw)
+		m.Status = MessageStatus(statusRaw)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // LatestPublicMessagesByTopic returns the latest non-empty completed public message per topic.
 func (s *Store) LatestPublicMessagesByTopic(ctx context.Context) (map[string]Message, error) {
 	rows, err := s.queryMessageRows(ctx, s.db, func(cols string) string {
-		return `
-		SELECT ` + cols + `
-		FROM (
-			SELECT *, ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY seq DESC) AS rn
-			FROM messages
-			WHERE (channel = '' OR channel = 'public')
-			  AND status != 'streaming'
-			  AND TRIM(content) != ''
-		)
-		WHERE rn = 1`
+		// Seek per topic: topics drive an indexed DESC scan on idx_messages_topic_seq
+		// to pick the latest eligible rowid, then fetch that row by INTEGER PRIMARY KEY.
+		// This avoids both the full-table ROW_NUMBER() window sort and per-topic full scans.
+		return `SELECT ` + cols + `
+		FROM messages m
+		WHERE m.rowid IN (
+			SELECT (
+				SELECT m2.rowid
+				FROM messages m2
+				WHERE m2.topic_id = t.id
+				  AND (m2.channel = '' OR m2.channel = 'public')
+				  AND m2.status != 'streaming'
+				  AND TRIM(m2.content) != ''
+				ORDER BY m2.seq DESC
+				LIMIT 1
+			)
+			FROM topics t
+		)`
 	})
 	if err != nil {
 		return nil, err

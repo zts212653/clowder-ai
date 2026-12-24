@@ -13,6 +13,7 @@ import {
 } from "../lib/api";
 import type { FocusContext } from "../lib/notifications";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
+import { createTopicRefreshCoalescer } from "../lib/topicRefreshCoalescer";
 import {
   applyArchivedTopicDeleted,
   applyArchivedTopicUpdated,
@@ -488,7 +489,11 @@ export function useWorkspaceData({
     setProjects(await api.listProjects());
   }, []);
 
-  const refreshTopics = useCallback(async (onFailure?: (error: unknown) => void) => {
+  // Single-flight coalescer for refreshTopics: concurrent triggers (e.g. message_created bursts
+  // across many topics) share one in-flight listTopicsWithMeta request, and any trigger during
+  // that flight schedules exactly one follow-up refresh after it settles. Each caller's
+  // onFailure callback is preserved and invoked when the refresh it joined fails.
+  const runRefreshTopicsOnce = useCallback(async (onFailures: Array<((error: unknown) => void) | undefined>): Promise<void> => {
     const before = new Map(knownTopicsRef.current);
     try {
       const { topics: list, archivedCount } = await api.listTopicsWithMeta();
@@ -506,10 +511,15 @@ export function useWorkspaceData({
         void refreshArchivedTopics();
       }
     } catch (error) {
-      onFailure?.(error);
+      for (const onFailure of onFailures) onFailure?.(error);
       // Keep topicsLoaded unchanged on transient startup/restart errors.
     }
   }, [archivedTopicsLoadedRef, creatingNewTopicRef, refreshArchivedTopics, setActiveTopicId, setArchivedCount]);
+
+  const refreshTopics = useMemo(
+    () => createTopicRefreshCoalescer(runRefreshTopicsOnce),
+    [runRefreshTopicsOnce],
+  );
 
   const updateKnownTopic = useCallback((updated: Topic) => {
     applyKnownTopicUpdate({
