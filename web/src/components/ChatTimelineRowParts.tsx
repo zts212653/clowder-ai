@@ -496,7 +496,6 @@ export function UserMessageRow(props: UserMessageRowProps) {
           <HumanAvatar
             name={selfName}
             avatar={userProfile.avatar}
-            seed="me"
             size={AVATAR_SIZE.message}
             className="msg-user-avatar"
             title={selfName}

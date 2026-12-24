@@ -391,13 +391,3 @@ func targetMap(targets []*Target) map[string]*Target {
 	}
 	return m
 }
-
-func installedTargets(targets []*Target) []*Target {
-	var out []*Target
-	for _, t := range targets {
-		if t.Installed {
-			out = append(out, t)
-		}
-	}
-	return out
-}

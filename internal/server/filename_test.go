@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -66,7 +67,7 @@ func TestSanitizeCrossPlatformFileNameParity(t *testing.T) {
 		if gotAttach != tc.wantAttach {
 			t.Errorf("sanitizeAttachmentName(%q) = %q, want %q", tc.raw, gotAttach, tc.wantAttach)
 		}
-		if err := validateWorkDownloadFileName(gotAttach); err != nil {
+		if err := procutil.ValidateFSSegment(gotAttach); err != nil {
 			t.Errorf("sanitizeAttachmentName(%q) -> %q failed validation: %v", tc.raw, gotAttach, err)
 		}
 
@@ -74,7 +75,7 @@ func TestSanitizeCrossPlatformFileNameParity(t *testing.T) {
 		if gotWork != tc.wantWork {
 			t.Errorf("sanitizeWorkFileName(%q) = %q, want %q", tc.raw, gotWork, tc.wantWork)
 		}
-		if err := validateWorkDownloadFileName(gotWork); err != nil {
+		if err := procutil.ValidateFSSegment(gotWork); err != nil {
 			t.Errorf("sanitizeWorkFileName(%q) -> %q failed validation: %v", tc.raw, gotWork, err)
 		}
 	}
@@ -88,7 +89,7 @@ func TestSanitizeCrossPlatformFileNameParity(t *testing.T) {
 	}
 	for _, raw := range longInputs {
 		for _, out := range []string{sanitizeAttachmentName(raw), sanitizeWorkFileName(raw)} {
-			if err := validateWorkDownloadFileName(out); err != nil {
+			if err := procutil.ValidateFSSegment(out); err != nil {
 				t.Errorf("sanitized long name %q -> %q failed validation: %v", raw, out, err)
 			}
 		}
@@ -126,7 +127,7 @@ func TestAttachmentUploadCrossPlatformNamesAndRoundTrip(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &att); err != nil {
 				t.Fatalf("decode attachment: %v", err)
 			}
-			if err := validateWorkDownloadFileName(att.Name); err != nil {
+			if err := procutil.ValidateFSSegment(att.Name); err != nil {
 				t.Fatalf("uploaded attachment name %q failed validation: %v", att.Name, err)
 			}
 			if strings.ContainsAny(att.Name, `<>:"|?*/\`) {
@@ -198,7 +199,7 @@ func TestWorkPublishCrossPlatformNamesDownloadAndRoundTrip(t *testing.T) {
 				t.Fatalf("decode publish response: %v", err)
 			}
 			work, ver := pub.Work, pub.Version
-			if err := validateWorkDownloadFileName(ver.FileName); err != nil {
+			if err := procutil.ValidateFSSegment(ver.FileName); err != nil {
 				t.Fatalf("published work filename %q failed validation: %v", ver.FileName, err)
 			}
 			if ver.SizeBytes != int64(len(tc.payload)) {

@@ -240,7 +240,6 @@ function MyProfileHero({
           <HumanAvatarPicker
             name={displayName}
             avatar={avatar}
-            seed="me"
             size={AVATAR_SIZE.hero}
             onChangeAvatar={onChangeAvatar}
             onError={onAvatarError}

@@ -6,6 +6,11 @@ import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
 import { ApiError, api, type Agent, type TopicFilePreview } from "../lib/api";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
+import {
+  formatCodeSelectionFileRef,
+  resolveCodeLineRange,
+  type QuoteSource,
+} from "../lib/selectionQuote";
 import type { DocumentTab } from "../lib/workbenchTabs";
 import { DiffTabContent } from "./CenterDiffTabContent";
 import {
@@ -22,6 +27,7 @@ import { useFileActions } from "../ui/FileContextMenu";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
+import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import "./CenterTabViewer.css";
 
 export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab } from "../lib/workbenchTabs";
@@ -58,6 +64,7 @@ interface CenterTabViewerProps {
   agents: Agent[];
   onOpenFile: (fileRef: string) => void;
   onQuoteFile: (refText: string) => void;
+  onQuoteSelection?: (quoteBlock: string) => void;
   onOpenWork?: (workId: string, version?: number) => void;
 }
 
@@ -67,6 +74,7 @@ export function CenterTabViewer({
   agents,
   onOpenFile,
   onQuoteFile,
+  onQuoteSelection,
   onOpenWork,
 }: CenterTabViewerProps) {
   const [softWrap, setSoftWrap] = useState<boolean>(readInitialWrap);
@@ -105,6 +113,7 @@ export function CenterTabViewer({
       onToggleWrap={toggleWrap}
       onOpenFile={onOpenFile}
       onQuoteFile={onQuoteFile}
+      onQuoteSelection={onQuoteSelection}
       onOpenWork={onOpenWork}
     />
   );
@@ -350,6 +359,7 @@ interface FileTabContentProps {
   onToggleWrap: () => void;
   onOpenFile: (fileRef: string) => void;
   onQuoteFile: (refText: string) => void;
+  onQuoteSelection?: (quoteBlock: string) => void;
   onOpenWork?: (workId: string, version?: number) => void;
 }
 
@@ -449,10 +459,19 @@ function useCenterViewerFullscreen(resetKey: string) {
   return { windowExpanded, desktopTopInset, toggleWindowExpanded: () => setWindowExpanded((v) => !v) };
 }
 
+function readCodeLineNumber(node: Node): number | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  const lineEl = el?.closest<HTMLElement>("[data-line-no]");
+  if (!lineEl) return null;
+  const parsed = Number.parseInt(lineEl.dataset.lineNo ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 function FileTabContent(props: FileTabContentProps) {
-  const { topicId, tab, softWrap, onToggleWrap, onOpenFile, onQuoteFile, onOpenWork } = props;
+  const { topicId, tab, softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork } = props;
   const { L } = useI18n();
   const focusRowRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const state = useFileTabData(topicId, tab.fileRef);
   const { data, loading, errorInfo, richMode, setRichMode, lightboxOpen, setLightboxOpen } = state;
   const fs = useCenterViewerFullscreen(`${topicId}:${tab.fileRef}`);
@@ -493,6 +512,43 @@ function FileTabContent(props: FileTabContentProps) {
         Boolean(provider)),
   );
 
+  const baseFileRef = data?.relPath || parsedTabRef.displayPath || tab.fileRef;
+  const canSelectionQuote = Boolean(
+    onQuoteSelection &&
+      data &&
+      !data.isBinary &&
+      !data.isDir &&
+      !provider &&
+      (modes.showRenderedMd || modes.isCodeView),
+  );
+  const resolveFileQuoteSource = useCallback(
+    (range: Range): QuoteSource | null => {
+      if (modes.isCodeView) {
+        const startEl =
+          range.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.startContainer as Element)
+            : range.startContainer.parentElement;
+        const endEl =
+          range.endContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.endContainer as Element)
+            : range.endContainer.parentElement;
+        if (startEl?.closest(".md-file-ln") && endEl?.closest(".md-file-ln")) {
+          return null;
+        }
+        const lineRange = resolveCodeLineRange(
+          readCodeLineNumber(range.startContainer),
+          readCodeLineNumber(range.endContainer),
+        );
+        return { kind: "file", fileRef: formatCodeSelectionFileRef(baseFileRef, lineRange) };
+      }
+      if (modes.showRenderedMd) {
+        return { kind: "file", fileRef: baseFileRef };
+      }
+      return null;
+    },
+    [modes.isCodeView, modes.showRenderedMd, baseFileRef],
+  );
+
   const viewerNode = (
     <div
       className={`center-viewer${fs.windowExpanded ? " is-window-fullscreen" : ""}`}
@@ -525,7 +581,7 @@ function FileTabContent(props: FileTabContentProps) {
         onQuoteFile={onQuoteFile}
         onCopyPath={ix.handleCopyPath}
       />
-      <div className={`center-viewer-body${modes.showRenderedMd ? " is-doc" : ""}`}>
+      <div ref={bodyRef} className={`center-viewer-body${modes.showRenderedMd ? " is-doc" : ""}`}>
         <FileTabPreviewBody
           topicId={topicId}
           tab={tab}
@@ -551,6 +607,13 @@ function FileTabContent(props: FileTabContentProps) {
           onLineClick={ix.handleLineClick}
         />
       </div>
+      {canSelectionQuote && onQuoteSelection && (
+        <SelectionQuotePopover
+          containerRef={bodyRef}
+          resolveSource={resolveFileQuoteSource}
+          onQuote={onQuoteSelection}
+        />
+      )}
       {lightboxOpen && data?.isImage && data.rawUrl && (
         <ImageLightbox src={data.rawUrl} alt={data.name} fileRef={actionPath} onClose={() => setLightboxOpen(false)} />
       )}

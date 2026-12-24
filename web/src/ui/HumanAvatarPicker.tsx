@@ -8,7 +8,6 @@ import { HumanAvatar } from "./HumanAvatar";
 export interface HumanAvatarPickerProps {
   name?: string;
   avatar?: string;
-  seed?: string;
   size?: number;
   disabled?: boolean;
   onChangeAvatar: (nextAvatar: string) => Promise<void> | void;
@@ -18,7 +17,6 @@ export interface HumanAvatarPickerProps {
 export function HumanAvatarPicker({
   name,
   avatar,
-  seed,
   size = AVATAR_SIZE.hero,
   disabled = false,
   onChangeAvatar,
@@ -79,7 +77,7 @@ export function HumanAvatarPicker({
         }
         onClick={() => fileInputRef.current?.click()}
       >
-        <HumanAvatar name={name} avatar={avatar} seed={seed} size={size} />
+        <HumanAvatar name={name} avatar={avatar} size={size} />
         <span className="human-avatar-hover" aria-hidden="true">
           <Camera size={15} strokeWidth={2} />
         </span>

@@ -57,35 +57,9 @@ func activeFeedbackTarget() *FeedbackTarget {
 	return &cp
 }
 
-// BuildSystemPrompt composes the agent's L0 identity, attached projects, teammate roster,
-// explicit Layer 1 action contract (ADR 003), and optional local CLI hints.
-func BuildSystemPrompt(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string) string {
-	return buildSystemPromptForOS(self, topic, allAgents, cliEnabled, commonsSchema, "", TopicLineageContext{}, goruntime.GOOS)
-}
-
-// BuildSystemPromptWithFallbackInstructions is like BuildSystemPrompt and additionally
-// appends unsynced active library instructions so fresh installations work out of the box.
-func BuildSystemPromptWithFallbackInstructions(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string) string {
-	return buildSystemPromptForOS(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, TopicLineageContext{}, goruntime.GOOS)
-}
-
-// BuildSystemPromptWithLineage includes multi-level tag relations and optional spawn message
-// provenance in the L0 prompt without copying full parent history.
-func BuildSystemPromptWithLineage(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext) string {
-	return BuildSystemPromptWithLineageAndLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, i18n.LocaleZhCN)
-}
-
 // BuildSystemPromptWithLineageAndLocale renders the L0 system prompt in the requested locale.
 func BuildSystemPromptWithLineageAndLocale(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, loc i18n.Locale) string {
 	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goruntime.GOOS, loc)
-}
-
-func buildSystemPromptForOS(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
-	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleZhCN)
-}
-
-func buildSystemPromptForOSEn(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
-	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleEn)
 }
 
 func cliCommandForOS(goos string) string {
@@ -515,10 +489,6 @@ func formatBytesShort(n int64) string {
 	}
 }
 
-func formatAttachmentBrief(atts []store.Attachment) string {
-	return formatAttachmentBriefForLocale(atts, i18n.LocaleZhCN)
-}
-
 func formatAttachmentBriefForLocale(atts []store.Attachment, loc i18n.Locale) string {
 	if len(atts) == 0 {
 		return ""
@@ -546,10 +516,6 @@ func formatAttachmentBriefForLocale(atts []store.Attachment, loc i18n.Locale) st
 		}
 	}
 	return c.attBriefPrefix + strings.Join(parts, "; ") + "]"
-}
-
-func formatAttachmentBlock(atts []store.Attachment) string {
-	return formatAttachmentBlockForLocale(atts, i18n.LocaleZhCN)
 }
 
 func formatAttachmentBlockForLocale(atts []store.Attachment, loc i18n.Locale) string {

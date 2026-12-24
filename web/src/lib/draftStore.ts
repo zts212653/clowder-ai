@@ -4,6 +4,7 @@ import { ApiError, isBackendReachabilityError } from "./api/client.ts";
 import { isUncertainSendError } from "./mobileSheet.ts";
 import type { Attachment } from "./api.ts";
 import { appendInlineTokensToDraftText } from "./composerHighlight.ts";
+import { appendQuoteBlockToDraftText } from "./selectionQuote.ts";
 
 export interface DraftAttachment {
   localId: string;
@@ -44,6 +45,7 @@ const updatedAtByKey = new Map<string, number>();
 const dirtyKeys = new Set<string>();
 const listenersByKey = new Map<string, Set<() => void>>();
 const inlineInsertersByKey = new Map<string, (tokens: readonly string[]) => void>();
+const quoteInsertersByKey = new Map<string, (quoteBlock: string) => void>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let windowListenersInstalled = false;
 
@@ -365,6 +367,42 @@ export function insertDraftInlineTokens(key: string, tokens: readonly string[]):
   return false;
 }
 
+/**
+ * Registers a live Composer's quote-block inserter for `key` so selection quotes
+ * record an atomic undo step, fold inline chips, and place the caret right after
+ * the inserted blockquote.
+ */
+export function registerDraftQuoteInserter(
+  key: string,
+  inserter: (quoteBlock: string) => void,
+): () => void {
+  if (!key) return () => {};
+  quoteInsertersByKey.set(key, inserter);
+  return () => {
+    if (quoteInsertersByKey.get(key) === inserter) {
+      quoteInsertersByKey.delete(key);
+    }
+  };
+}
+
+/**
+ * Appends a formatted Markdown quote block to the target draft. Returns true when
+ * handled synchronously by a mounted Composer.
+ */
+export function insertDraftQuoteBlock(key: string, quoteBlock: string): boolean {
+  if (!key || !quoteBlock) return false;
+  const activeInserter = quoteInsertersByKey.get(key);
+  if (activeInserter) {
+    activeInserter(quoteBlock);
+    return true;
+  }
+  updateTopicDraft(key, (prev) => ({
+    ...prev,
+    text: appendQuoteBlockToDraftText(prev.text, quoteBlock),
+  }));
+  return false;
+}
+
 export function deleteTopicDraft(key: string): void {
   if (sends.delete(key)) notifyKey(key);
   if (!key) return;
@@ -435,6 +473,7 @@ export function resetDraftStoreForTest(): void {
   dirtyKeys.clear();
   listenersByKey.clear();
   inlineInsertersByKey.clear();
+  quoteInsertersByKey.clear();
 }
 
 interface SendState {

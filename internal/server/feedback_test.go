@@ -780,7 +780,7 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 	}
 
 	// Verify system prompt automatically picked up GitForge target via SetPluginsManager.
-	prompt := engine.BuildSystemPrompt(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, nil)
+	prompt := engine.BuildSystemPromptWithLineageAndLocale(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, nil, "", engine.TopicLineageContext{}, i18n.LocaleZhCN)
 	if !strings.Contains(prompt, "GitForge") || !strings.Contains(prompt, "forge-cli issue create") {
 		t.Fatalf("expected system prompt to use plugin feedback target:\n%s", prompt)
 	}

@@ -18,11 +18,6 @@ import (
 // ErrRoomFileDigestMismatch is returned when an uploaded encrypted blob does not match its signed SHA-256 digest.
 var ErrRoomFileDigestMismatch = errors.New("uploaded digest mismatch")
 
-// PutFile streams an opaque encrypted file blob to disk under per-file and per-room LRU quotas.
-func (rs *RoomStore) PutFile(ctx context.Context, roomID, uploaderDeviceID string, body io.Reader) (RoomFileMeta, error) {
-	return rs.PutFileWithDigest(ctx, roomID, uploaderDeviceID, body, "")
-}
-
 func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expectedSHA256 string) (string, int64, string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", 0, "", err

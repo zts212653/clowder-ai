@@ -54,10 +54,6 @@ func escapeExternalEventBody(body string) string {
 	return reExternalEventBoundaryTag.ReplaceAllString(body, "&lt;${1}${2}${3}&gt;")
 }
 
-func formatExternalEventPrompt(m store.Message) string {
-	return formatExternalEventPromptForLocale(m, i18n.LocaleZhCN)
-}
-
 func composeEventMessageContent(title, body string) string {
 	title = strings.TrimSpace(title)
 	body = strings.TrimSpace(body)

@@ -237,25 +237,6 @@ func (p *acpEventParser) appendAssistantText(text string) {
 	p.turnTailDrop = true
 }
 
-func (p *acpEventParser) takeTurnAssistantText() string {
-	p.turnTextMu.Lock()
-	defer p.turnTextMu.Unlock()
-	if len(p.pendingWarn) > 0 {
-		// Direct callers of takeTurnAssistantText (e.g. unit tests) still see buffered tail.
-		p.turnTail = append(p.turnTail, p.pendingWarn...)
-		p.pendingWarn = p.pendingWarn[:0]
-	}
-	p.notAtLineStart = false
-	if len(p.turnTail) == 0 {
-		p.turnTailDrop = false
-		return ""
-	}
-	out := string(p.turnTail)
-	p.turnTail = p.turnTail[:0]
-	p.turnTailDrop = false
-	return out
-}
-
 // handleAssistantText streams normal assistant text immediately while holding
 // a trailing line-start "⚠..." candidate until either more content arrives
 // (flushed verbatim) or the turn completes (converted to an error without

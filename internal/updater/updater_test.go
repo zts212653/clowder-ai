@@ -418,7 +418,7 @@ func TestFetchReleaseFallsBackToWebOnRateLimit(t *testing.T) {
 }
 
 func TestWindowsRelaunchScriptWaitsForPIDAndEscapesPath(t *testing.T) {
-	script := windowsRelaunchScript(12345, 2, `C:\Users\O'Brien\Clowder AI\clowder-desktop.exe`)
+	script := WindowsRelaunchScriptWithArgs(12345, 2, `C:\Users\O'Brien\Clowder AI\clowder-desktop.exe`, "", nil)
 	if !bytes.Contains([]byte(script), []byte("Get-Process -Id 12345")) {
 		t.Fatalf("script missing PID wait: %s", script)
 	}

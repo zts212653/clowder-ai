@@ -26,7 +26,6 @@ type acpRunSession struct {
 	readyForUpdates atomic.Bool
 	sawError        atomic.Bool
 	sawTokenUsage   atomic.Bool
-	sawPromptDone   atomic.Bool
 	connRef         atomic.Pointer[jsonrpcConn]
 
 	obsMu                     sync.Mutex
@@ -362,7 +361,6 @@ func (s *acpRunSession) watchTurnLifecycle(conn *jsonrpcConn, sessionID string) 
 
 	select {
 	case <-s.handle.allDone:
-		s.sawPromptDone.Store(true)
 		conn.Close()
 		if !conn.WaitReaderTimeout(500 * time.Millisecond) {
 			s.procCancel()
@@ -422,7 +420,6 @@ func (s *acpRunSession) watchTurnLifecycle(conn *jsonrpcConn, sessionID string) 
 		case <-cancelGrace.C:
 		}
 
-		s.sawPromptDone.Store(true)
 		s.abortConn(conn)
 		if s.toolObserver != nil {
 			s.toolObserver.Finish(true, s.emitFinal)

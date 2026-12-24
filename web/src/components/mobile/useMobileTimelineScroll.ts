@@ -87,9 +87,6 @@ function useTimelineViewportObservers({
   hasMoreMessages: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => Promise<void>;
-  focusMessageId?: string | null;
-  focusMessageSeq?: number;
-  onFocusMessageHandled?: (seq?: number) => void;
 }) {
   useEffect(() => {
     const root = timelineRef.current;

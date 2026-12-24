@@ -32,7 +32,7 @@ function AgentProfileSyncNotice({
   onOrganizeNow?: () => void;
   onEnableAutoOrganize?: () => void;
 }) {
-  const { L, isEn } = useI18n();
+  const { L } = useI18n();
   const [copiedDiag, setCopiedDiag] = useState(false);
 
   if (!autoUpdate) return null;
@@ -62,7 +62,7 @@ function AgentProfileSyncNotice({
     );
   }
   if (lastOrganizeError) {
-    const formatted = formatCompanionOrganizeError(lastOrganizeError, lastOrganizeErrorDetail, isEn);
+    const formatted = formatCompanionOrganizeError(lastOrganizeError, lastOrganizeErrorDetail);
     const handleCopy = async () => {
       if (!formatted.diagnostic) return;
       try {

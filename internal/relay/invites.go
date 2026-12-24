@@ -1,14 +1,11 @@
 package relay
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -31,14 +28,7 @@ const (
 	maxRateBucketIPs = 2048
 )
 
-var (
-	// ErrInviteNotFound indicates the blind invite envelope does not exist or has expired on the relay.
-	ErrInviteNotFound = errors.New("invite not found or expired")
-	// ErrInviteRateLimited indicates too many invite requests from this IP.
-	ErrInviteRateLimited = errors.New("too many invite requests, try again shortly")
-
-	reBlindInviteID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
-)
+var reBlindInviteID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 type blindInviteEntry struct {
 	blob       string
@@ -104,7 +94,7 @@ func (s *blindInviteStore) put(ip, id, blob, deleteHash string, ttl time.Duratio
 	defer s.mu.Unlock()
 
 	if !s.allowRateLocked(s.putRate, ip, invitePutPerMin, now) {
-		return time.Time{}, http.StatusTooManyRequests, ErrInviteRateLimited
+		return time.Time{}, http.StatusTooManyRequests, errors.New("too many invite requests, try again shortly")
 	}
 	s.pruneExpiredLocked(now)
 
@@ -143,14 +133,14 @@ func (s *blindInviteStore) get(ip, id string, now time.Time) (blindInviteEntry, 
 	defer s.mu.Unlock()
 
 	if !s.allowRateLocked(s.getRate, ip, inviteGetPerMin, now) {
-		return blindInviteEntry{}, http.StatusTooManyRequests, ErrInviteRateLimited
+		return blindInviteEntry{}, http.StatusTooManyRequests, errors.New("too many invite requests, try again shortly")
 	}
 	e, ok := s.entries[id]
 	if !ok || !e.expiresAt.After(now) {
 		if ok {
 			delete(s.entries, id)
 		}
-		return blindInviteEntry{}, http.StatusNotFound, ErrInviteNotFound
+		return blindInviteEntry{}, http.StatusNotFound, errors.New("invite not found or expired")
 	}
 	return e, http.StatusOK, nil
 }
@@ -297,126 +287,4 @@ func (h *Hub) handleDeleteBlindInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-}
-
-// PutBlindInvite stores an end-to-end encrypted invite envelope on the configured relay.
-// The relay never receives the short invite code or encryption key.
-func (m *Manager) PutBlindInvite(ctx context.Context, id, blob, deleteHash string, ttl time.Duration) error {
-	base, token := m.effectiveRelayHTTPAuth()
-	if base == "" {
-		return ErrInvalidRelayURL
-	}
-	body, err := json.Marshal(map[string]any{
-		"blob":       blob,
-		"deleteHash": deleteHash,
-		"ttlSec":     int(ttl.Seconds()),
-	})
-	if err != nil {
-		return err
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPut, base+"/relay/invites/"+id, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return ErrInviteRateLimited
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("relay put invite (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	return nil
-}
-
-// GetBlindInvite retrieves a blind encrypted invite envelope from the configured relay.
-func (m *Manager) GetBlindInvite(ctx context.Context, id string) (string, error) {
-	base, token := m.effectiveRelayHTTPAuth()
-	if base == "" {
-		return "", ErrInvalidRelayURL
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/relay/invites/"+id, nil)
-	if err != nil {
-		return "", err
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := &http.Client{Timeout: 7 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return "", ErrInviteNotFound
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return "", ErrInviteRateLimited
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("relay get invite (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	var out struct {
-		Blob string `json:"blob"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBlindInviteBodyBytes)).Decode(&out); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(out.Blob) == "" {
-		return "", ErrInviteNotFound
-	}
-	return strings.TrimSpace(out.Blob), nil
-}
-
-// DeleteBlindInvite best-effort removes an invite envelope from the relay once consumed or rotated.
-func (m *Manager) DeleteBlindInvite(ctx context.Context, id, deleteToken string) error {
-	if strings.TrimSpace(id) == "" || strings.TrimSpace(deleteToken) == "" {
-		return nil
-	}
-	base, token := m.effectiveRelayHTTPAuth()
-	if base == "" {
-		return nil
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodDelete, base+"/relay/invites/"+id, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("X-Invite-Delete-Token", strings.TrimSpace(deleteToken))
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	return nil
-}
-
-func (m *Manager) effectiveRelayHTTPAuth() (string, string) {
-	cfg, _ := m.store.snapshot()
-	base := effectiveRelayURLWithPolicy(cfg.RelayURL, m.Policy())
-	tok := ""
-	if base != "" && IsCustomRelayURL(cfg.RelayURL) {
-		tok = strings.TrimSpace(cfg.Token)
-	}
-	return base, tok
 }

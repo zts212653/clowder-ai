@@ -150,7 +150,6 @@ function MobileGroupMessage({
             <HumanAvatar
               name={group.ownerName}
               avatar={group.ownerAvatar}
-              seed={group.ownerSeed}
               size={AVATAR_SIZE.compact}
               title={group.ownerName}
             />

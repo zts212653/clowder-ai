@@ -62,3 +62,14 @@ func TestCodexLoginStatus(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCodexLoginStatusFailure(t *testing.T) {
+	if got := parseCodexLoginStatus([]byte("Not logged in"), false); got.State != AuthStateLoggedOut {
+		t.Fatal(got)
+	}
+	for _, out := range []string{`Error loading configuration: CODEX_HOME points to "C:\\missing", but that path does not exist`, "Logged in using ChatGPT"} {
+		if got := parseCodexLoginStatus([]byte(out), false); got.State != AuthStateUnknown {
+			t.Errorf("%q: %+v", out, got)
+		}
+	}
+}

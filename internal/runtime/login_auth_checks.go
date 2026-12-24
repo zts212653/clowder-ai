@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	goruntime "runtime"
 	"sort"
 	"strings"
 	"time"
@@ -62,13 +61,9 @@ func checkGrokAuth(_ context.Context, _ string) AuthStatus {
 	if strings.TrimSpace(os.Getenv("XAI_API_KEY")) != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "XAI_API_KEY"}
 	}
-	grokHome := strings.TrimSpace(os.Getenv("GROK_HOME"))
+	grokHome := GrokHomeDir()
 	if grokHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return AuthStatus{State: AuthStateUnknown}
-		}
-		grokHome = filepath.Join(home, ".grok")
+		return AuthStatus{State: AuthStateUnknown}
 	}
 	raw, err := os.ReadFile(filepath.Join(grokHome, "auth.json"))
 	if err != nil {
@@ -140,10 +135,10 @@ func checkCodexAuth(ctx context.Context, binPath string) AuthStatus {
 func parseCodexLoginStatus(out []byte, ok bool) AuthStatus {
 	txt := strings.TrimSpace(ansiEscapeRe.ReplaceAllString(string(out), ""))
 	lower := strings.ToLower(txt)
-	if strings.Contains(lower, "not logged in") || (!ok && txt != "") {
+	if strings.Contains(lower, "not logged in") {
 		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 	}
-	if strings.Contains(lower, "logged in") {
+	if ok && strings.Contains(lower, "logged in") {
 		acct := strings.TrimSpace(strings.TrimPrefix(txt, "Logged in using "))
 		if acct == txt {
 			acct = ""
@@ -154,7 +149,7 @@ func parseCodexLoginStatus(out []byte, ok bool) AuthStatus {
 }
 
 func checkDevinAuth(ctx context.Context, binPath string) AuthStatus {
-	credPath := devinCredentialsPath()
+	credPath := DevinCredPath()
 	if credPath == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
@@ -179,22 +174,6 @@ func checkDevinAuth(ctx context.Context, binPath string) AuthStatus {
 		}
 	}
 	return AuthStatus{State: AuthStateLoggedIn, Account: "Devin"}
-}
-
-func devinCredentialsPath() string {
-	if goruntime.GOOS == "windows" {
-		if app := strings.TrimSpace(os.Getenv("APPDATA")); app != "" {
-			return filepath.Join(app, "devin", "credentials.toml")
-		}
-	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		return filepath.Join(xdg, "devin", "credentials.toml")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".local", "share", "devin", "credentials.toml")
 }
 
 func parseDevinAuthStatusOutput(raw string, ok bool) (AuthStatus, bool) {
@@ -270,26 +249,25 @@ func parseAntigravityAuthOutput(raw string, ok bool) AuthStatus {
 	if strings.Contains(lower, "unknown flag") || strings.Contains(lower, "unknown command") || strings.Contains(lower, "unrecognized") {
 		return AuthStatus{State: AuthStateUnknown}
 	}
+	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged in") || strings.Contains(lower, "no credentials") {
+		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
+	}
+	if !ok {
+		return AuthStatus{State: AuthStateUnknown}
+	}
 	if m := agySignedInRe.FindStringSubmatch(txt); len(m) == 2 {
 		return AuthStatus{State: AuthStateLoggedIn, Account: strings.TrimRight(m[1], ".,;:")}
 	}
-	if ok && (strings.Contains(lower, "signed in") || strings.Contains(lower, "logged in")) {
+	if strings.Contains(lower, "signed in") || strings.Contains(lower, "logged in") {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "Antigravity"}
-	}
-	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged in") || strings.Contains(lower, "no credentials") || (!ok && txt != "") {
-		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 	}
 	return AuthStatus{State: AuthStateUnknown}
 }
 
 func checkPiAuth(_ context.Context, _ string) AuthStatus {
-	agentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR"))
+	agentDir := PiAgentDir()
 	if agentDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return AuthStatus{State: AuthStateUnknown}
-		}
-		agentDir = filepath.Join(home, ".pi", "agent")
+		return AuthStatus{State: AuthStateUnknown}
 	}
 	var ready []string
 	seen := map[string]bool{}

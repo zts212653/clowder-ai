@@ -26,13 +26,12 @@ var (
 )
 
 type authBrowserRequest struct {
-	Title            string
-	LoginURL         string
-	CookieURL        string
-	StorageKeys      []string
-	ReadyStorageKey  string
-	ReadyCookieName  string
-	StaleCookieValue string
+	Title           string
+	LoginURL        string
+	CookieURL       string
+	StorageKeys     []string
+	ReadyStorageKey string
+	ReadyCookieName string
 }
 
 type authProbeResult struct {
@@ -83,13 +82,12 @@ func normalizeAuthBrowserRequest(req authBrowserRequest) (authBrowserRequest, st
 	}
 
 	out := authBrowserRequest{
-		Title:            strings.TrimSpace(req.Title),
-		LoginURL:         loginURL,
-		CookieURL:        cookieURL,
-		StorageKeys:      keys,
-		ReadyStorageKey:  readyKey,
-		ReadyCookieName:  strings.TrimSpace(req.ReadyCookieName),
-		StaleCookieValue: strings.TrimSpace(req.StaleCookieValue),
+		Title:           strings.TrimSpace(req.Title),
+		LoginURL:        loginURL,
+		CookieURL:       cookieURL,
+		StorageKeys:     keys,
+		ReadyStorageKey: readyKey,
+		ReadyCookieName: strings.TrimSpace(req.ReadyCookieName),
 	}
 	if out.Title == "" {
 		out.Title = dt("登录更新源 · Clowder AI", "Sign In to Update Source · Clowder AI")
@@ -125,38 +123,16 @@ func buildAuthProbeJS(targetOrigin string, storageKeys []string, readyStorageKey
 }
 
 func hasRequiredAuthCookie(cookies []plugins.AppUpdateCookie, requiredName string) bool {
-	return hasFreshRequiredAuthCookie(cookies, requiredName, "")
-}
-
-func hasFreshRequiredAuthCookie(cookies []plugins.AppUpdateCookie, requiredName, staleValue string) bool {
 	want := strings.TrimSpace(requiredName)
 	if want == "" {
 		return len(cookies) > 0
 	}
-	stale := strings.TrimSpace(staleValue)
 	for _, c := range cookies {
-		val := strings.TrimSpace(c.Value)
-		if strings.EqualFold(strings.TrimSpace(c.Name), want) && val != "" {
-			if stale != "" && val == stale {
-				continue
-			}
+		if strings.EqualFold(strings.TrimSpace(c.Name), want) && strings.TrimSpace(c.Value) != "" {
 			return true
 		}
 	}
 	return false
-}
-
-func extractAuthCookieValue(sess *plugins.AppUpdateAuthSession, cookieName string) string {
-	want := strings.TrimSpace(cookieName)
-	if sess == nil || want == "" {
-		return ""
-	}
-	for _, c := range sess.Cookies {
-		if strings.EqualFold(strings.TrimSpace(c.Name), want) && strings.TrimSpace(c.Value) != "" {
-			return strings.TrimSpace(c.Value)
-		}
-	}
-	return ""
 }
 
 func cookieMatchesHost(cookieDomain, targetHost string) bool {
@@ -168,37 +144,31 @@ func cookieMatchesHost(cookieDomain, targetHost string) bool {
 	return h == d || strings.HasSuffix(h, "."+d)
 }
 
-// captureAppUpdateAuth opens the desktop built-in browser to perform interactive login
+// captureAppUpdateAuth opens an isolated built-in browser to perform interactive login
 // and returns the captured cookies and localStorage values for prov.
 func captureAppUpdateAuth(ctx context.Context, prov plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {
 	if prov.Spec.Auth == nil {
 		return nil, errors.New("当前更新源未配置浏览器登录方式")
 	}
-	prev, _ := prov.LoadAuthSession()
-	stale := extractAuthCookieValue(prev, prov.Spec.Auth.ReadyCookieName)
-	return captureHostBrowserAuth(ctx, prov.EffectiveSourceName(), prov.Spec.Auth, prov.EffectiveCookieURL(), stale)
+	return captureHostBrowserAuth(ctx, prov.EffectiveSourceName(), prov.Spec.Auth, prov.EffectiveCookieURL())
 }
 
-// capturePluginSourceAuth opens the desktop built-in browser to perform interactive login
+// capturePluginSourceAuth opens an isolated built-in browser to perform interactive login
 // and returns the captured cookies and localStorage values for src.
 func capturePluginSourceAuth(ctx context.Context, src plugins.ActivePluginSource) (*plugins.AppUpdateAuthSession, error) {
 	if src.Spec.Auth == nil {
 		return nil, errors.New("当前插件源未配置浏览器登录方式")
 	}
-	prev, _ := src.LoadAuthSession()
-	stale := extractAuthCookieValue(prev, src.Spec.Auth.ReadyCookieName)
-	return captureHostBrowserAuth(ctx, src.Spec.Name, src.Spec.Auth, src.EffectiveCookieURL(), stale)
+	return captureHostBrowserAuth(ctx, src.Spec.Name, src.Spec.Auth, src.EffectiveCookieURL())
 }
 
-// captureFeedbackAuth opens the desktop built-in browser to perform interactive login
+// captureFeedbackAuth opens an isolated built-in browser to perform interactive login
 // and returns the captured cookies and localStorage values for prov.
 func captureFeedbackAuth(ctx context.Context, prov plugins.ActiveFeedbackProvider) (*plugins.AppUpdateAuthSession, error) {
 	if prov.Spec.Auth == nil {
 		return nil, errors.New("当前反馈通道未配置浏览器登录方式")
 	}
-	prev, _ := prov.LoadAuthSession()
-	stale := extractAuthCookieValue(prev, prov.Spec.Auth.ReadyCookieName)
-	return captureHostBrowserAuth(ctx, prov.Spec.Provider, prov.Spec.Auth, prov.EffectiveCookieURL(), stale)
+	return captureHostBrowserAuth(ctx, prov.Spec.Provider, prov.Spec.Auth, prov.EffectiveCookieURL())
 }
 
 func captureHostBrowserAuth(
@@ -206,7 +176,6 @@ func captureHostBrowserAuth(
 	sourceName string,
 	auth *plugins.HostAppUpdateAuthSpec,
 	cookieURL string,
-	staleCookieValue string,
 ) (*plugins.AppUpdateAuthSession, error) {
 	if ctx == nil {
 		var cancel context.CancelFunc
@@ -219,13 +188,12 @@ func captureHostBrowserAuth(
 		title = dt("登录 · "+name, "Sign In · "+name)
 	}
 	req := authBrowserRequest{
-		Title:            title,
-		LoginURL:         auth.LoginURL,
-		CookieURL:        cookieURL,
-		StorageKeys:      auth.StorageKeys,
-		ReadyStorageKey:  auth.ReadyStorageKey,
-		ReadyCookieName:  auth.ReadyCookieName,
-		StaleCookieValue: staleCookieValue,
+		Title:           title,
+		LoginURL:        auth.LoginURL,
+		CookieURL:       cookieURL,
+		StorageKeys:     auth.StorageKeys,
+		ReadyStorageKey: auth.ReadyStorageKey,
+		ReadyCookieName: auth.ReadyCookieName,
 	}
 	return captureAuthSessionNative(ctx, req)
 }

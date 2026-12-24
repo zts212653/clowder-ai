@@ -73,7 +73,7 @@ func TestLAN403CollisionFallsBackToRelayDelivery(t *testing.T) {
 	defer collidingClowder.Close()
 
 	lanAddrs := []string{collidingClowder.Listener.Addr().String()}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &lanAddrs); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &lanAddrs, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

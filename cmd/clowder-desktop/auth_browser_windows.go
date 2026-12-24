@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	w "github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
@@ -90,9 +92,10 @@ type winAuthBrowserResult struct {
 }
 
 type winAuthBrowserSession struct {
-	req          authBrowserRequest
-	targetOrigin string
-	probeJS      string
+	req            authBrowserRequest
+	targetOrigin   string
+	probeJS        string
+	tempProfileDir string
 
 	hwnd       uintptr
 	env        *wvObject
@@ -149,6 +152,18 @@ func (s *winAuthBrowserSession) releaseWebViewOnUI() {
 	if s.env != nil {
 		s.env.release()
 		s.env = nil
+	}
+	if s.tempProfileDir != "" {
+		dir := s.tempProfileDir
+		s.tempProfileDir = ""
+		go func() {
+			for i := 0; i < 10; i++ {
+				time.Sleep(300 * time.Millisecond)
+				if err := procutil.RemoveAll(dir); err == nil {
+					return
+				}
+			}
+		}()
 	}
 }
 
@@ -254,7 +269,7 @@ func (s *winAuthBrowserSession) captureCookies(storage map[string]string) {
 			return
 		}
 		cookies := extractWebView2Cookies(list)
-		if !hasFreshRequiredAuthCookie(cookies, s.req.ReadyCookieName, s.req.StaleCookieValue) {
+		if !hasRequiredAuthCookie(cookies, s.req.ReadyCookieName) {
 			return
 		}
 		sess := &plugins.AppUpdateAuthSession{
@@ -461,12 +476,15 @@ func (s *winAuthBrowserSession) startOnUI() {
 		}
 	}
 
-	if browser != nil && browser.env != nil {
-		syscall.SyscallN(browser.env.table[1], word(browser.env)) // AddRef shared persistent environment
-		attachEnv(browser.env, nil)
+	tmpDir, tmpErr := os.MkdirTemp("", "clowder-auth-profile-*")
+	if tmpErr != nil {
+		applog.Warn("desktop", "auth_browser.isolated_dir_failed", "err", tmpErr)
+		s.finish(nil, fmt.Errorf("创建独立登录目录失败: %w", tmpErr))
+		s.requestClose()
 		return
 	}
-	if envErr := createBrowserEnvironment(func(env *wvObject, _ bool, err error) {
+	s.tempProfileDir = tmpDir
+	if envErr := createBrowserEnvironmentWithDir(tmpDir, func(env *wvObject, _ bool, err error) {
 		attachEnv(env, err)
 	}); envErr != nil {
 		applog.Warn("desktop", "auth_browser.start_failed", "err", envErr)

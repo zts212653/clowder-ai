@@ -944,14 +944,11 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		// Friend management mutations stay local-only; only the mobile owner-channel
 		// friend endpoints above are allowlisted.
 		{http.MethodPost, "/api/v1/friends/profile/topic"},
-		{http.MethodPost, "/api/v1/friends/invite/topic"},
 		{http.MethodPost, "/api/v1/friends/add/topic"},
 		{http.MethodPost, "/api/v1/friends/send/topic"},
 		{http.MethodPost, "/api/v1/friends/probe/topic"},
-		{http.MethodPost, "/api/v1/friends/invite"},
 		{http.MethodPost, "/api/v1/friends/add"},
 		{http.MethodPost, "/api/v1/friends/send"},
-		{http.MethodPatch, "/api/v1/friends/invite"},
 		{http.MethodPatch, "/api/v1/friends/add"},
 		{http.MethodPost, "/api/v1/friends/f1/probe"},
 		{http.MethodDelete, "/api/v1/friends/f1"},

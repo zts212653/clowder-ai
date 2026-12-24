@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -363,7 +364,7 @@ func TestLeadAgentContextPromptInjection(t *testing.T) {
 	}
 	topic := store.Topic{Title: "方案设计", LeadAgentID: "claude"}
 
-	leadPrompt := BuildSystemPrompt(agents[0], topic, agents, true, nil)
+	leadPrompt := testBuildSystemPrompt(agents[0], topic, agents, true, nil)
 	if strings.Contains(leadPrompt, "专长/备注") || strings.Contains(leadPrompt, "个性与风格") || strings.Contains(leadPrompt, "| 说明 |") {
 		t.Fatalf("did not expect role/persona columns or lines in system prompt, got:\n%s", leadPrompt)
 	}
@@ -374,7 +375,7 @@ func TestLeadAgentContextPromptInjection(t *testing.T) {
 		t.Fatalf("expected peer DM hint when peerEnabled=true, got:\n%s", leadPrompt)
 	}
 
-	peerPrompt := BuildSystemPrompt(agents[1], topic, agents, false, nil)
+	peerPrompt := testBuildSystemPrompt(agents[1], topic, agents, false, nil)
 	if !strings.Contains(peerPrompt, "统筹**是 **林深（`claude`）") || !strings.Contains(peerPrompt, "明确提出异议") {
 		t.Fatalf("expected peer collaboration & objection rules in peer prompt, got:\n%s", peerPrompt)
 	}
@@ -582,13 +583,15 @@ func TestPeerDMFallbackQueueQuotaAndPrivacy(t *testing.T) {
 
 	// 2. Verify privacy: codex (uninvolved third agent) must NOT see claude<->gemini DMs in its turn prompt.
 	unseen, _ := st.ListMessages(ctx, tp.ID, 0)
-	codexPrompt := BuildTurnPrompt(
+	codexPrompt := testBuildTurnPrompt(
 		store.Agent{ID: "codex", DisplayName: "Codex"},
 		map[string]string{"claude": "Claude", "gemini": "Gemini", "codex": "Codex"},
 		unseen,
+		nil,
+		true,
 		store.Message{SenderType: store.SenderUser, Content: "查下状态"},
-		false, "",
-	)
+		false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil,
+	).Prompt
 	if strings.Contains(codexPrompt, "按钮圆角多少") {
 		t.Fatalf("third-party agent leaked peer DM content:\n%s", codexPrompt)
 	}
@@ -688,7 +691,7 @@ func TestFormatCommonsSchema(t *testing.T) {
 func TestSharedWorkspacePromptAndEnv(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "solo", Available: true}
-	prompt := BuildSystemPrompt(self, store.Topic{}, []store.Agent{self}, true, nil)
+	prompt := testBuildSystemPrompt(self, store.Topic{}, []store.Agent{self}, true, nil)
 	wantDB := `"$CLOWDER_BIN" db`
 	if goruntime.GOOS == "windows" {
 		wantDB = `& "$env:CLOWDER_BIN" db`
@@ -1379,7 +1382,7 @@ func TestTurnPromptRuneBudgetAndExplicitTruncationNotice(t *testing.T) {
 	}
 	trig := store.Message{ID: "m4", Seq: 4, SenderType: store.SenderUser, Content: "@codex 看一下"}
 
-	res := buildTurnPromptWithLimit(self, agentNames, msgs, nil, true, trig, false, "", 2500, 1200)
+	res := testBuildTurnPrompt(self, agentNames, msgs, nil, true, trig, false, "", 2500, 1200, i18n.LocaleZhCN, nil)
 	if res.OmittedHistoryCount != 1 {
 		t.Fatalf("expected exactly 1 omitted message under 2500-rune budget, got %d", res.OmittedHistoryCount)
 	}
@@ -1400,7 +1403,7 @@ func TestTurnPromptRuneBudgetAndExplicitTruncationNotice(t *testing.T) {
 	oversized := []store.Message{
 		{ID: "m-big", Seq: 1, SenderType: store.SenderAgent, AgentID: "claude", Content: longCN("文", 500), Status: store.StatusComplete},
 	}
-	resBig := buildTurnPromptWithLimit(self, agentNames, oversized, nil, true, trig, false, "", 2500, 100)
+	resBig := testBuildTurnPrompt(self, agentNames, oversized, nil, true, trig, false, "", 2500, 100, i18n.LocaleZhCN, nil)
 	if !strings.Contains(resBig.Prompt, "中间省略 400 字") {
 		t.Fatalf("expected per-message dropped rune count notice, got:\n%s", resBig.Prompt)
 	}
@@ -1450,7 +1453,7 @@ func TestTurnPromptHistoryFormatting(t *testing.T) {
 
 	// m1 was already seen in an earlier turn, but m3's reply relation to #1 should still resolve.
 	seen := map[string]bool{"m1": true}
-	res := BuildTurnPromptDetailed(self, agentNames, msgs, seen, true, trig, false, "")
+	res := testBuildTurnPrompt(self, agentNames, msgs, seen, true, trig, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	p := res.Prompt
 
 	if !strings.Contains(p, "[对话历史 - 自你上次发言后的 2 条消息]") {
@@ -1467,7 +1470,7 @@ func TestTurnPromptHistoryFormatting(t *testing.T) {
 	}
 
 	// Cross-day message shows MM-DD HH:MM when included (cold session).
-	cold := BuildTurnPromptDetailed(self, agentNames, msgs, nil, false, trig, false, "")
+	cold := testBuildTurnPrompt(self, agentNames, msgs, nil, false, trig, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	wantM1Header := fmt.Sprintf("[#1 · %s · 用户]", prevDay.Local().Format("01-02 15:04"))
 	if !strings.Contains(cold.Prompt, "[对话历史 - 本话题此前 3 条消息]\n"+wantM1Header) {
 		t.Fatalf("expected cross-day date prefix in cold session header, got:\n%s", cold.Prompt)
@@ -2997,7 +3000,7 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 	self := store.Agent{ID: "claude", Name: "claude", DisplayName: "宪宪"}
 	agentNames := map[string]string{"claude": "宪宪", "codex": "砚砚"}
 	trig := store.Message{ID: "m-next", Seq: 2, SenderType: store.SenderUser, Content: "点评下", CreatedAt: time.Now().UTC()}
-	res := BuildTurnPromptDetailed(self, agentNames, []store.Message{workMsg}, nil, false, trig, false, "")
+	res := testBuildTurnPrompt(self, agentNames, []store.Message{workMsg}, nil, false, trig, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	if !strings.Contains(res.Prompt, "[发布作品：原型 A（slug=proto-a, v1）]") ||
 		!strings.Contains(res.Prompt, "[发布作品：原型 B（slug=proto-b, v2）]") {
 		t.Fatalf("expected history prompt to include all WorkRefs lines, got:\n%s", res.Prompt)
@@ -3005,7 +3008,7 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 
 	// 3. When the work-only message itself IS the trigger (excluded from history), writeTurnTriggerSection
 	// must still format all WorkRefs instead of emitting only "[系统]".
-	directRes := BuildTurnPromptDetailed(self, agentNames, []store.Message{workMsg}, nil, false, gotTrig, false, "")
+	directRes := testBuildTurnPrompt(self, agentNames, []store.Message{workMsg}, nil, false, gotTrig, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	if !strings.Contains(directRes.Prompt, "[发布作品：原型 A（slug=proto-a, v1）]") ||
 		!strings.Contains(directRes.Prompt, "[发布作品：原型 B（slug=proto-b, v2）]") {
 		t.Fatalf("expected direct trigger prompt to include all WorkRefs lines, got:\n%s", directRes.Prompt)

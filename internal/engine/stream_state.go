@@ -453,16 +453,6 @@ func (sb *streamBuffer) updateToolProgress(toolID, chunk string, replace bool) (
 	return sb.rev, next, true
 }
 
-func (sb *streamBuffer) hasProgress() bool {
-	if sb == nil {
-		return false
-	}
-	sb.mu.Lock()
-	ok := sb.content.Len() > 0 || sb.thinking.Len() > 0 || len(sb.toolEvents) > 0
-	sb.mu.Unlock()
-	return ok
-}
-
 func (sb *streamBuffer) snapshot() (content, thinking string, toolEvents []store.ToolEvent, rev int64) {
 	sb.mu.Lock()
 	sb.syncActiveThinkingOutputLocked()

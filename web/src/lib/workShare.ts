@@ -14,7 +14,6 @@ export interface WorkShareTarget {
   id: string;
   name: string;
   avatar?: string;
-  seed: string;
   subtitle: string;
   online: boolean;
   /** True when sending to a friend routes via a 2-person cat group (offline-tolerant). */
@@ -66,7 +65,6 @@ export function buildWorkShareTargets(
       id: f.deviceId,
       name: f.name,
       avatar: f.avatar,
-      seed: f.deviceId,
       subtitle,
       online,
       offlineTolerant,
@@ -80,7 +78,6 @@ export function buildWorkShareTargets(
       kind: "group",
       id: g.id,
       name: g.name,
-      seed: g.id,
       subtitle: String(g.members.length),
       online: g.members.some((m) => m.deviceId !== myDeviceId && m.online),
       offlineTolerant: true,

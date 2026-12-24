@@ -34,7 +34,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 	src := Sources{DataPath: db}
 
 	// 1. First scan writes storage-cache.json without live CleanTargetID.
-	m1 := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m1 := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		return src.Scan(ctx, emit)
 	}, func(Snapshot) {})
 	m1.SetCachePath(func() string { return db })
@@ -86,7 +86,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 	var dataPath atomic.Value
 	dataPath.Store("")
 	var scanCalls atomic.Int32
-	m2 := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m2 := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		scanCalls.Add(1)
 		return src.Scan(ctx, emit)
 	}, func(Snapshot) {})
@@ -130,7 +130,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 			t.Fatalf("timed out waiting for scan completion")
 		}
 	}
-	m2.StartScanAuto("", false, true)
+	m2.StartScanWithOptions(ScanOptions{Auto: true}, false)
 	waitIdle()
 	fresh := m2.Snapshot()
 	if fresh.Status != "done" || fresh.Cached || scanCalls.Load() != 1 {
@@ -143,16 +143,16 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 
 	// 5. Auto-scan within 60s cooldown reuses fresh snapshot; manual & priority bypass cooldown.
 	m2.now = func() time.Time { return base.Add(30 * time.Second) }
-	if s := m2.StartScanAuto("", false, true); s.Status != "done" || scanCalls.Load() != 1 {
+	if s := m2.StartScanWithOptions(ScanOptions{Auto: true}, false); s.Status != "done" || scanCalls.Load() != 1 {
 		t.Fatalf("expected 60s cooldown hit, got status=%s calls=%d", s.Status, scanCalls.Load())
 	}
-	m2.StartScanAuto(db, false, true)
+	m2.StartScanWithOptions(ScanOptions{PriorityPath: db, Auto: true}, false)
 	waitIdle()
 	if scanCalls.Load() != 2 {
 		t.Fatalf("priority scan should bypass cooldown, calls=%d", scanCalls.Load())
 	}
 	m2.now = func() time.Time { return base.Add(91 * time.Second) }
-	m2.StartScanAuto("", false, true)
+	m2.StartScanWithOptions(ScanOptions{Auto: true}, false)
 	waitIdle()
 	if scanCalls.Load() != 3 {
 		t.Fatalf("auto scan after 60s should run, calls=%d", scanCalls.Load())
@@ -161,7 +161,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 	m2.mu.Lock()
 	m2.current.Status = "error"
 	m2.mu.Unlock()
-	m2.StartScanAuto("", false, true)
+	m2.StartScanWithOptions(ScanOptions{Auto: true}, false)
 	waitIdle()
 	if scanCalls.Load() != 4 {
 		t.Fatalf("auto scan should bypass cooldown when current status is error, calls=%d", scanCalls.Load())
@@ -186,7 +186,7 @@ func TestStorageCacheCorruptIgnoredAndCleanupNoResurrection(t *testing.T) {
 	src := Sources{DataPath: db}
 
 	// Corrupt cache silently degrades to idle.
-	m := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		return src.Scan(ctx, emit)
 	}, func(Snapshot) {})
 	m.SetCachePath(func() string { return db })
@@ -218,7 +218,7 @@ func TestStorageCacheCorruptIgnoredAndCleanupNoResurrection(t *testing.T) {
 	}
 	m.Close()
 
-	mReload := New(func(context.Context, string, bool, func(Snapshot)) (Snapshot, error) {
+	mReload := New(func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error) {
 		t.Fatal("unexpected scan")
 		return Snapshot{}, nil
 	}, func(Snapshot) {})
@@ -247,7 +247,7 @@ func TestStorageCacheAndCleanupRawTempDirPath(t *testing.T) {
 	file(t, db)
 	src := Sources{DataPath: db}
 
-	m := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		return src.Scan(ctx, emit)
 	}, func(Snapshot) {})
 	m.SetCachePath(func() string { return db })
@@ -286,7 +286,7 @@ func TestStorageCacheAndCleanupRawTempDirPath(t *testing.T) {
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 		t.Fatalf("expected rotated log deleted, stat err=%v", err)
 	}
-	mReload := New(func(context.Context, string, bool, func(Snapshot)) (Snapshot, error) {
+	mReload := New(func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error) {
 		t.Fatal("unexpected scan")
 		return Snapshot{}, nil
 	}, func(Snapshot) {})
@@ -306,7 +306,7 @@ func TestStorageCacheRefreshKeepsPreviousAndLightweightProgress(t *testing.T) {
 	events := make(chan Snapshot, 8)
 	var first atomic.Bool
 	first.Store(true)
-	m := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		if first.Swap(false) {
 			return Snapshot{Status: "done", Counts: Counts{Bytes: 100, Files: 2}, Entries: []Entry{{Path: "old"}}}, nil
 		}

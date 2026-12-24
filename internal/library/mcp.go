@@ -655,34 +655,6 @@ func firstString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-func toStringSlice(v any) []string {
-	arr, ok := v.([]any)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, item := range arr {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func toStringMap(v any) map[string]string {
-	mp, ok := v.(map[string]any)
-	if !ok {
-		return nil
-	}
-	out := make(map[string]string, len(mp))
-	for k, val := range mp {
-		if s, ok := val.(string); ok {
-			out[k] = s
-		}
-	}
-	return out
-}
-
 // stripJSONComments strips // and /* */ comments while preserving string literals (for JSONC like Gemini settings.json).
 func stripJSONComments(src []byte) []byte {
 	var out []byte

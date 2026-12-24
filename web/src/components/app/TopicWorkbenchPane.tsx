@@ -344,6 +344,7 @@ function TopicSceneSlot({
           quoteInlineInChat={workbench.quoteInlineInChat}
           quoteInlineInChatRef={workbench.quoteInlineInChatRef}
           quoteInChat={workbench.quoteInChat}
+          quoteBlockInChat={workbench.quoteBlockInChat}
           shareContext={{
             friends: extras.friendsSnapshot?.friends ?? [],
             catGroups: extras.groupsSnapshot?.groups ?? [],

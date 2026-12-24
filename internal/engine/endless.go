@@ -102,16 +102,6 @@ func (e *Engine) OnEndlessDisabled(topicID string) {
 	e.settleWorkingTopicIfIdle(topicID)
 }
 
-// isEndlessHardFatal reports errors that cannot recover via backoff retries (auth/model/permission/quota).
-func isEndlessHardFatal(cls ClassifiedError) bool {
-	switch cls.Kind {
-	case ErrorKindAuth, ErrorKindPermission, ErrorKindInvalidModel, ErrorKindQuotaExhausted:
-		return true
-	default:
-		return false
-	}
-}
-
 func isEndlessFatalStatusNote(note string) bool {
 	trimmed := strings.TrimSpace(note)
 	if trimmed == "" {
@@ -206,17 +196,6 @@ func (e *Engine) StartEndlessTopic(ctx context.Context, topicID string) (bool, e
 		return false, err
 	}
 	return true, nil
-}
-
-// RecoverEndlessTopics resumes all non-archived endless topics on cold start (excluding topics
-// already draining via hot handover or halted by non-recoverable auth/model/permission errors).
-func (e *Engine) RecoverEndlessTopics(ctx context.Context) int {
-	return len(e.RecoverEndlessTopicsDetailed(ctx))
-}
-
-// RecoverEndlessTopicsDetailed resumes eligible endless topics without a restart manifest.
-func (e *Engine) RecoverEndlessTopicsDetailed(ctx context.Context) []string {
-	return e.RecoverStartupTopics(ctx, nil)
 }
 
 // RecoverStartupTopics gives interrupted parallel work priority over a fresh

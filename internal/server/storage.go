@@ -168,14 +168,11 @@ func (s *Server) registerStorage() {
 		}
 		return src.Scan(ctx, progress)
 	}
-	s.storage = storage.New(func(ctx context.Context, priority string, local bool, progress func(storage.Snapshot)) (storage.Snapshot, error) {
-		return runScan(ctx, storage.ScanOptions{PriorityPath: priority}, local, progress)
-	}, func(v storage.Snapshot) {
+	s.storage = storage.New(runScan, func(v storage.Snapshot) {
 		if s.engine != nil {
 			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "storage_scan_updated", Data: v})
 		}
 	})
-	s.storage.SetScanWithOptions(runScan)
 	s.storage.SetCachePath(s.commonsDataPath)
 	s.mux.HandleFunc("GET /api/v1/storage/snapshot", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.storage.Snapshot()) })
 	s.mux.HandleFunc("POST /api/v1/storage/scan", func(w http.ResponseWriter, r *http.Request) {

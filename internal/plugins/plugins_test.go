@@ -621,6 +621,51 @@ func TestLocalContentAndUnsupportedUpdates(t *testing.T) {
 	}
 }
 
+func TestBundledPluginCheckAndUpdate(t *testing.T) {
+	ctx := context.Background()
+	pluginsDir := t.TempDir()
+	bundledRoot := t.TempDir()
+	bundledDir := filepath.Join(bundledRoot, "app-bundled")
+	if err := os.MkdirAll(bundledDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundledDir, ManifestFileName), []byte(`{
+		"schemaVersion": 1,
+		"id": "app-bundled",
+		"name": "App Bundled",
+		"version": "1.2.0",
+		"kind": "extension"
+	}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(pluginsDir, nil)
+	mgr.SetBundledDirs(bundledRoot)
+	// Even if a stale registry entry exists from a removed override, bundled still wins as sourceType=bundled.
+	if err := mgr.writeRegistryLocked(RegistryFile{
+		Plugins: map[string]RegistryEntry{
+			"app-bundled": {ID: "app-bundled", Enabled: true, SourceType: "git", Source: "https://example.invalid/repo.git"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Reload()
+
+	got := mgr.CheckUpdates(ctx, "")
+	if len(got) != 1 || got[0].ID != "app-bundled" || got[0].SourceType != "bundled" || got[0].Checkable || got[0].UpdateAvailable || got[0].Error != "" {
+		t.Fatalf("unexpected bundled check result: %+v", got)
+	}
+
+	updated, errs, results := mgr.UpdateAll(ctx)
+	if len(updated) != 0 || len(errs) != 0 || len(results) != 0 {
+		t.Fatalf("expected UpdateAll to skip bundled silently, got updated=%+v errs=%v results=%+v", updated, errs, results)
+	}
+
+	if _, _, err := mgr.Update(ctx, "app-bundled"); err == nil || !strings.Contains(err.Error(), "随安装包更新") || strings.Contains(err.Error(), "重新安装") {
+		t.Fatalf("expected bundled update error to explain app-bundled update, got: %v", err)
+	}
+}
+
 func TestConcurrentInstallPreservesAllPluginsAndRegistrySync(t *testing.T) {
 	ctx := context.Background()
 	pluginsDir := t.TempDir()

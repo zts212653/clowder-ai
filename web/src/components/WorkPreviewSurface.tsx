@@ -1,5 +1,5 @@
 import { ChevronLeft, FileText, Music } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   workHTMLPreviewUrl,
@@ -32,6 +32,8 @@ import {
 } from "./works/workFormat";
 import { WorkGallery } from "./works/WorkGallery";
 import { WorkPreviewHeader } from "./works/WorkPreviewHeader";
+import { workQuote } from "../lib/works";
+import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import type { WorkShareContextProps } from "./works/WorkSharePopover";
 
 export {
@@ -60,6 +62,7 @@ interface WorkPreviewSurfaceProps {
   onReturn?: () => void;
   onFeedback?: () => void;
   onQuoteWork?: (work: Work, version: WorkVersion) => void;
+  onQuoteSelection?: (quoteBlock: string) => void;
   onWorkUpdated?: (work: Work) => void;
   onWorkDeleted?: (workId: string) => void;
   onOpenWork?: (workId: string, version?: number) => void;
@@ -437,6 +440,7 @@ interface WorkPreviewSurfaceFrameProps {
   onBack?: () => void;
   onJumpToTopic?: (topicId: string, messageId?: string) => void;
   onQuoteWork?: (work: Work, version: WorkVersion) => void;
+  onQuoteSelection?: (quoteBlock: string) => void;
   onOpenLibrary?: (workId: string, version: number) => void;
   onOpenPreviewPlugins?: (fileName: string) => void;
   onOpenWork?: (workId: string, version?: number) => void;
@@ -448,6 +452,16 @@ interface WorkPreviewSurfaceFrameProps {
 function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
   const { L } = useI18n();
   const { work, activeVer, versions, rawUrl, htmlMode, imageZoomOpen, allowWindowFullscreen, data, fit, meta } = p;
+  const canSelectionQuote = Boolean(
+    p.onQuoteSelection &&
+      ((data.docKind === "markdown" || data.docKind === "text") && !data.textLoading ||
+        (meta.activeKind === "html" && htmlMode === "source" && !data.textLoading)),
+  );
+  const workQuoteToken = useMemo(() => workQuote(work, activeVer.version), [work, activeVer.version]);
+  const resolveWorkQuoteSource = useCallback(
+    () => ({ kind: "work" as const, workToken: workQuoteToken }),
+    [workQuoteToken],
+  );
   return (
     <section
       className={meta.surfaceClassName}
@@ -512,6 +526,13 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
             onOpenImageZoom={p.onOpenImageZoom}
           />
         </div>
+        {canSelectionQuote && p.onQuoteSelection && (
+          <SelectionQuotePopover
+            containerRef={fit.stageRef}
+            resolveSource={resolveWorkQuoteSource}
+            onQuote={p.onQuoteSelection}
+          />
+        )}
         {allowWindowFullscreen && meta.isHtmlPreview && !fit.fitHintDismissed && (
           <WorkFitHintBar
             showQuietHint={fit.htmlFit.showQuietHint}
@@ -615,6 +636,7 @@ export function WorkPreviewSurface(props: WorkPreviewSurfaceProps) {
       onBack={props.onBack}
       onJumpToTopic={props.onJumpToTopic}
       onQuoteWork={props.onQuoteWork}
+      onQuoteSelection={props.onQuoteSelection}
       onOpenLibrary={props.onOpenLibrary}
       onOpenPreviewPlugins={props.onOpenPreviewPlugins}
       onOpenWork={props.onOpenWork}

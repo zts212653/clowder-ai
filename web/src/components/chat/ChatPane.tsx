@@ -570,6 +570,7 @@ function ChatPaneTimelineSlot({
       onUserScrollIntent={scroll.handleUserScrollIntent}
       onLoadEarlier={scroll.handleLoadEarlier}
       onJumpToBottom={scroll.handleJumpToBottom}
+      onQuoteSelection={dragCopy.handleQuoteBlock}
       timelineActions={timelineActions}
       onMigrationStarted={props.onMigrationStarted}
       onOpenMemberSettings={props.onOpenMemberSettings}

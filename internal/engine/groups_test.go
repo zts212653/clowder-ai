@@ -93,7 +93,7 @@ func TestGroupMessageBoundaryTagEscaping(t *testing.T) {
 
 	// 3) Unified turn prompt rendering must wrap with exactly one <group_message> boundary
 	//    and NEVER double-wrap inside <external_event>.
-	res := buildTurnPromptWithLimitAndLocaleOpts(
+	res := testBuildTurnPrompt(
 		store.Agent{ID: "cat1"},
 		nil, nil, nil, false,
 		queued.trigger,

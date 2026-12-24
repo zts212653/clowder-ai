@@ -129,18 +129,3 @@
 .nav-rail-btn.is-selected .nav-rail-working {
   background: var(--paper);
 }
-
-.nav-rail-dot.is-breathing {
-  animation: nav-rail-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes nav-rail-pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.42;
-    transform: scale(0.84);
-  }
-}

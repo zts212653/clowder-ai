@@ -12,18 +12,15 @@ html[data-desktop-chrome="windows"] {
   .msg-body.is-streaming > .md-root > h5:last-child::after,
   .msg-body.is-streaming > .md-root > h6:last-child::after,
   .cli-progress-fill.is-indeterminate,
-  .comp-topbar-dot.is-busy,
   .lead-pill-av.is-endless-ring::after,
   .mention-steer-dot,
   .m-dot.is-working,
-  .nav-rail-dot.is-breathing,
   .sched-dot.is-running,
   .sb-companion-dot.is-breathing,
   .working-routing-dots i,
   .wt-agent-working-dot,
   .timeline-switch-beam::after,
   .dot.is-breathing,
-  .is-spinning,
   .spin {
     animation: none;
   }
@@ -31,8 +28,6 @@ html[data-desktop-chrome="windows"] {
   .mention-steer-dot,
   .dot.is-breathing,
   .sb-companion-dot.is-breathing,
-  .nav-rail-dot.is-breathing,
-  .comp-topbar-dot.is-busy,
   .wt-agent-working-dot,
   .sched-dot.is-running,
   .m-dot.is-working {
@@ -40,8 +35,7 @@ html[data-desktop-chrome="windows"] {
     outline-offset: 1px;
   }
 
-  .mention-steer-dot,
-  .nav-rail-dot.is-green.is-breathing {
+  .mention-steer-dot {
     outline-color: color-mix(in srgb, var(--green) 19%, transparent);
   }
 
@@ -75,11 +69,9 @@ html[data-desktop-chrome="windows"] {
   .msg-body.is-streaming > .md-root > h5:last-child::after,
   .msg-body.is-streaming > .md-root > h6:last-child::after,
   .cli-progress-fill.is-indeterminate,
-  .comp-topbar-dot.is-busy,
   .lead-pill-av.is-endless-ring::after,
   .mention-steer-dot,
   .m-dot.is-working,
-  .nav-rail-dot.is-breathing,
   .sched-dot.is-running,
   .sb-companion-dot.is-breathing,
   .working-routing-dots i,
@@ -88,7 +80,6 @@ html[data-desktop-chrome="windows"] {
   .dot.is-breathing,
   .working-paw-pad,
   .working-paw-toe,
-  .is-spinning,
   .spin {
     animation: none;
   }

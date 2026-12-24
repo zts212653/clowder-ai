@@ -627,3 +627,14 @@ func TestIngestACPChunkIgnoresNoiseAndExtractsShimURL(t *testing.T) {
 		t.Fatalf("expected shim URL with BrowserLaunched=false, got %+v", snap)
 	}
 }
+
+func TestAntigravityProbeFailures(t *testing.T) {
+	if got := parseAntigravityAuthOutput("Not signed in.", true); got.State != AuthStateLoggedOut {
+		t.Fatal(got)
+	}
+	for _, out := range []string{"", "context deadline exceeded", "Signed in as alice@example.com", `Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": dial tcp 127.0.0.1:1: connect: connection refused`} {
+		if got := parseAntigravityAuthOutput(out, false); got.State != AuthStateUnknown {
+			t.Errorf("%q: %+v", out, got)
+		}
+	}
+}

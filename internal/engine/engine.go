@@ -507,7 +507,7 @@ func (e *Engine) WaitContext(ctx context.Context) error {
 
 // CancelAll stops all running local agent slots, clears pending queues, and cancels
 // pending endless-mode cooldown timers without altering persisted topic endless settings
-// (so RecoverEndlessTopics can resume them after restart).
+// (so RecoverStartupTopics can resume them after restart).
 func (e *Engine) CancelAll() {
 	e.cancelAllWithReason(false, "")
 }

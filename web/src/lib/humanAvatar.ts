@@ -40,7 +40,6 @@ export type ParsedHumanAvatar =
 export function parseHumanAvatar(
   avatar?: string,
   name?: string,
-  _seed?: string,
   fallbackInitial?: string,
 ): ParsedHumanAvatar {
   const raw = (avatar ?? "").trim();
