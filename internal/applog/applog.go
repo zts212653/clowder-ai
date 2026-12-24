@@ -64,17 +64,33 @@ type Options struct {
 	Level      *Level
 }
 
+type writerBox struct {
+	w io.Writer
+}
+
 var (
 	minLevel atomic.Int32
 
-	outMu      sync.Mutex
-	outWriter  io.Writer = os.Stderr
+	// outWriter is read lock-free on the hot logging paths (emit and stdLogBridge.Write)
+	// so stdLogBridge.Write—which runs while Go's std log mutex is held—never acquires
+	// any applog lock. Lock order is strictly: cfgMu -> std log mutex -> RotatingWriter.mu.
+	outWriter atomic.Pointer[writerBox]
+
+	cfgMu      sync.Mutex
 	activeRot  *RotatingWriter
 	activePath string
 )
 
 func init() {
 	minLevel.Store(int32(ParseLevel(os.Getenv("CLOWDER_LOG_LEVEL"))))
+	outWriter.Store(&writerBox{w: os.Stderr})
+}
+
+func currentWriter() io.Writer {
+	if box := outWriter.Load(); box != nil {
+		return box.w
+	}
+	return os.Stderr
 }
 
 // SetLevel updates the global minimum log level.
@@ -111,15 +127,15 @@ func Init(opts Options) (func() error, error) {
 		path = abs
 	}
 
-	outMu.Lock()
-	defer outMu.Unlock()
-
+	cfgMu.Lock()
 	if activeRot != nil && procutil.SamePath(activePath, path) {
+		cfgMu.Unlock()
 		return func() error { return nil }, nil
 	}
 
 	rw, err := NewRotatingWriter(path, opts.MaxBytes, opts.MaxBackups)
 	if err != nil {
+		cfgMu.Unlock()
 		return nil, err
 	}
 
@@ -127,55 +143,59 @@ func Init(opts Options) (func() error, error) {
 	activeRot = rw
 	activePath = path
 
+	var sink io.Writer = rw
 	if shouldMirrorStderr(path) {
-		outWriter = io.MultiWriter(rw, os.Stderr)
-	} else {
-		outWriter = rw
+		sink = io.MultiWriter(rw, os.Stderr)
 	}
+	outWriter.Store(&writerBox{w: sink})
 
 	log.SetFlags(0)
 	log.SetPrefix("")
 	log.SetOutput(stdLogBridge{})
+	cfgMu.Unlock()
 
 	if prev != nil {
 		_ = prev.Close()
 	}
 
 	return func() error {
-		outMu.Lock()
-		defer outMu.Unlock()
+		cfgMu.Lock()
 		if activeRot == rw {
 			activeRot = nil
 			activePath = ""
-			outWriter = os.Stderr
+			outWriter.Store(&writerBox{w: os.Stderr})
 		}
+		cfgMu.Unlock()
 		return rw.Close()
 	}, nil
 }
 
 // SetOutputForTest swaps the log sink for deterministic assertions in tests.
 func SetOutputForTest(w io.Writer) func() {
-	outMu.Lock()
-	prevOut := outWriter
+	cfgMu.Lock()
+	prevBox := outWriter.Load()
 	prevFlags := log.Flags()
 	prevPrefix := log.Prefix()
 	prevLogOut := log.Writer()
 	if w == nil {
 		w = io.Discard
 	}
-	outWriter = w
+	outWriter.Store(&writerBox{w: w})
 	log.SetFlags(0)
 	log.SetPrefix("")
 	log.SetOutput(stdLogBridge{})
-	outMu.Unlock()
+	cfgMu.Unlock()
 
 	return func() {
-		outMu.Lock()
-		outWriter = prevOut
+		cfgMu.Lock()
+		if prevBox == nil {
+			prevBox = &writerBox{w: os.Stderr}
+		}
+		outWriter.Store(prevBox)
 		log.SetFlags(prevFlags)
 		log.SetPrefix(prevPrefix)
 		log.SetOutput(prevLogOut)
-		outMu.Unlock()
+		cfgMu.Unlock()
 	}
 }
 
@@ -236,10 +256,7 @@ func emit(level Level, component, event string, kv ...any) {
 	appendKV(&buf, kv)
 	buf.WriteByte('\n')
 
-	outMu.Lock()
-	w := outWriter
-	outMu.Unlock()
-	if w != nil {
+	if w := currentWriter(); w != nil {
 		_, _ = w.Write(buf.Bytes())
 	}
 }
@@ -421,10 +438,7 @@ func (stdLogBridge) Write(p []byte) (int, error) {
 	buf.WriteString(scrubSecrets(msg))
 	buf.WriteByte('\n')
 
-	outMu.Lock()
-	w := outWriter
-	outMu.Unlock()
-	if w != nil {
+	if w := currentWriter(); w != nil {
 		_, _ = w.Write(buf.Bytes())
 	}
 	return len(p), nil

@@ -201,7 +201,7 @@ func (s *Store) CreateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 	if err := validateScheduleFields(sched); err != nil {
 		return Schedule{}, err
 	}
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if strings.TrimSpace(sched.ID) == "" {
 		sched.ID = uuid.NewString()
 	}
@@ -268,7 +268,7 @@ func (s *Store) UpdateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 	}
 	normalizeScheduleDefaults(&sched)
 	sched.CreatedAt = existing.CreatedAt
-	sched.UpdatedAt = time.Now().UTC()
+	sched.UpdatedAt = s.nowUTC()
 
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE schedules SET
@@ -296,7 +296,7 @@ func (s *Store) UpdateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 // ClaimScheduleTick atomically advances next_run_at from prevNextRun to newNextRun
 // when enabled = 1 so duplicate ticks never fire the same slot twice.
 func (s *Store) ClaimScheduleTick(ctx context.Context, id string, prevNextRun, newNextRun time.Time) (bool, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE schedules
 		SET next_run_at = ?, updated_at = ?
@@ -312,7 +312,7 @@ func (s *Store) ClaimScheduleTick(ctx context.Context, id string, prevNextRun, n
 }
 
 func (s *Store) UpdateScheduleRunState(ctx context.Context, id string, lastRunAt *time.Time, lastStatus, lastError, lastTopicID, boundTopicID string) error {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	if lastRunAt != nil {
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE schedules
@@ -345,7 +345,7 @@ func (s *Store) SettleRunningScheduleByTopic(ctx context.Context, topicID string
 	if topicID == "" {
 		return 0, nil
 	}
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE schedules
 		SET last_status = CASE
@@ -400,7 +400,7 @@ func (s *Store) SettleUnboundRunningSchedule(ctx context.Context, id string) (in
 	if id == "" {
 		return 0, nil
 	}
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE schedules
 		SET last_status = 'ok', last_error = '', updated_at = ?
@@ -416,7 +416,7 @@ func (s *Store) SettleUnboundRunningSchedule(ctx context.Context, id string) (in
 }
 
 func (s *Store) UpdateScheduleCheckState(ctx context.Context, id string, checkAt time.Time, status, summary string) error {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	t := checkAt.UTC()
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE schedules

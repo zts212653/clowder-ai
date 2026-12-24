@@ -66,7 +66,7 @@ func (s *Store) querySingleMessage(ctx context.Context, qr queryRunner, buildQue
 }
 
 func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if strings.TrimSpace(m.ID) == "" {
 		m.ID = uuid.NewString()
 	}
@@ -243,7 +243,7 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 		m.Attachments = []Attachment{}
 	}
 	if m.Status != StatusStreaming {
-		nowStr := formatSortableTimestamp(time.Now())
+		nowStr := formatSortableTimestamp(s.nowUTC())
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE messages SET
 				content = ?, attachments_json = ?, thinking = ?, tool_events_json = ?, action_json = ?,
@@ -315,7 +315,7 @@ func (s *Store) SetMessagePingReason(ctx context.Context, messageID, reason stri
 // PromoteMessageToTail moves a still-empty streaming message to MAX(seq)+1 and refreshes
 // its created_at so it sits after any messages posted while it was silent.
 func (s *Store) PromoteMessageToTail(ctx context.Context, messageID string) (Message, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Message{}, err
@@ -350,7 +350,7 @@ func (s *Store) PromoteMessageToTail(ctx context.Context, messageID string) (Mes
 // SealMessageSegment finalizes a completed segment strictly in place without changing
 // its seq or created_at, keeping prior work chronologically anchored above later interjections.
 func (s *Store) SealMessageSegment(ctx context.Context, m Message) (Message, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if m.ToolEvents == nil {
 		m.ToolEvents = []ToolEvent{}
 	}
@@ -423,7 +423,7 @@ func mergeStoredWorkRefs(workRefsRaw string, next []WorkCardRef) []WorkCardRef {
 // silent starts do not strand empty bubbles in the past while preserving unread accounting.
 // Messages that already produced output at their seq stay anchored at their original position.
 func (s *Store) FinalizeMessage(ctx context.Context, m Message) (Message, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	usageJSON, actionJSON, _, _ := marshalMessageMetaColumns(m)
 	if m.ToolEvents == nil {
 		m.ToolEvents = []ToolEvent{}
