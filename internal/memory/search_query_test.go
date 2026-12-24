@@ -44,12 +44,16 @@ func TestSearchQueryOnlyBigramRecall(t *testing.T) {
 	got := searchIDs(t, svc, actor, Query{Query: "记忆召回率", Limit: 10})
 	must(t, len(got) == 1 && got[0] == want.ID, "bigram recall %v", got)
 
-	// Glued Han and digits split into 于/13860210/启用 and find the spaced fact.
+	// Glued Han and digits split into 已于/13860210/启用, and stored memories
+	// that glue Han directly to the number are still recalled.
 	got = searchIDs(t, svc, actor, Query{Query: "已于13860210启用", Limit: 10})
 	must(t, len(got) == 0, "no unrelated hits %v", got)
 	spaced := save(t, svc, actor, Input{Text: "该规则已于 13860210 启用", Scope: ScopeProject})
+	glued := save(t, svc, actor, Input{Text: "规则已于13860210启用", Scope: ScopeProject})
 	got = searchIDs(t, svc, actor, Query{Query: "已于13860210启用", Limit: 10})
-	must(t, len(got) == 1 && got[0] == spaced.ID, "glued query split %v", got)
+	must(t, len(got) == 2 && got[0] == glued.ID && containsID(got, spaced.ID), "glued query split %v", got)
+	got = searchIDs(t, svc, actor, Query{Query: "13860210", Limit: 10})
+	must(t, len(got) == 2 && containsID(got, spaced.ID) && containsID(got, glued.ID), "glued stored number %v", got)
 
 	// Zero lexical overlap is allowed to return empty (query-only boundary).
 	got = searchIDs(t, svc, actor, Query{Query: "量子纠缠", Limit: 10})
@@ -62,27 +66,38 @@ func TestSearchQueryOnlyWordBoundariesAndLiterals(t *testing.T) {
 	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "pa")}
 
 	utf := save(t, svc, actor, Input{Text: "后端统一输出 UTF-8 无 BOM 文本", Scope: ScopeProject})
+	gluedUTF := save(t, svc, actor, Input{Text: "统一UTF-8编码规范", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "4080 SUPER 显卡评测", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "UTF-80 编码试验", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "统一UTF-80编码试验", Scope: ScopeProject})
 	got := searchIDs(t, svc, actor, Query{Query: "UTF-8", Limit: 10})
-	must(t, len(got) == 1 && got[0] == utf.ID, "UTF-8 only exact %v", got)
+	must(t, len(got) == 2 && containsID(got, utf.ID) && containsID(got, gluedUTF.ID), "UTF-8 only exact %v", got)
 
 	pr := save(t, svc, actor, Input{Text: "提交 PR 前先跑单测", Scope: ScopeProject})
+	gluedPR := save(t, svc, actor, Input{Text: "提交PR之前请先跑单测", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "project prompt 说明", Scope: ScopeProject})
 	got = searchIDs(t, svc, actor, Query{Query: "PR", Limit: 10})
-	must(t, len(got) == 1 && got[0] == pr.ID, "PR whole-word boundary %v", got)
+	must(t, len(got) == 2 && containsID(got, pr.ID) && containsID(got, gluedPR.ID), "PR whole-word boundary %v", got)
 	got = searchIDs(t, svc, actor, Query{Query: "PR.", Limit: 10})
-	must(t, len(got) == 1 && got[0] == pr.ID, "trailing dot is punctuation %v", got)
+	must(t, len(got) == 2 && containsID(got, pr.ID) && containsID(got, gluedPR.ID), "trailing dot is punctuation %v", got)
+
+	// Stable keys share the same ASCII word boundary rules as text.
+	keyedProject := save(t, svc, actor, Input{Text: "普通记录甲", Kind: KindRule, Scope: ScopeProject, Key: "project"})
+	keyedPR := save(t, svc, actor, Input{Text: "普通记录乙", Kind: KindRule, Scope: ScopeProject, Key: "pr.rule"})
+	got = searchIDs(t, svc, actor, Query{Query: "PR", Limit: 10})
+	must(t, len(got) == 3 && containsID(got, keyedPR.ID) && !containsID(got, keyedProject.ID), "PR key boundary %v", got)
 
 	num := save(t, svc, actor, Input{Text: "Ruleset 13860210 已授权", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "Ruleset 138602100 已授权", Scope: ScopeProject})
+	keyedNum := save(t, svc, actor, Input{Text: "普通记录丙", Kind: KindRule, Scope: ScopeProject, Key: "138602100"})
 	got = searchIDs(t, svc, actor, Query{Query: "13860210", Limit: 10})
-	must(t, len(got) == 1 && got[0] == num.ID, "13860210 whole number %v", got)
+	must(t, len(got) == 1 && got[0] == num.ID && !containsID(got, keyedNum.ID), "13860210 whole number %v", got)
 
 	eff := save(t, svc, actor, Input{Text: "派单使用 --effort high 参数", Scope: ScopeProject})
+	gluedEff := save(t, svc, actor, Input{Text: "设置--effort参数后生效", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "effort 成本评估记录", Scope: ScopeProject})
 	got = searchIDs(t, svc, actor, Query{Query: "--effort", Limit: 10})
-	must(t, len(got) == 1 && got[0] == eff.ID, "--effort literal %v", got)
+	must(t, len(got) == 2 && containsID(got, eff.ID) && containsID(got, gluedEff.ID), "--effort literal %v", got)
 }
 
 func TestSearchQueryOnlyVisibilityArchiveIsolation(t *testing.T) {
@@ -147,6 +162,8 @@ func BenchmarkSearchMemory10k(b *testing.B) {
 				text = fmt.Sprintf("第%d条工程记录：仅在数据库迁移时检查 SQLite 表结构，UTF-8 编码无 BOM。", i)
 			case 2:
 				text = fmt.Sprintf("第%d条工程记录：记忆系统的召回质量依赖索引与排序，避免重复条目。", i)
+			case 3:
+				text = fmt.Sprintf("第%d条工程记录：提交 PR 前先跑单测与静态门禁，GitHub 评审记录。", i)
 			default:
 				text = fmt.Sprintf("第%d条工程记录：配置管理与发布流程说明，团队协作与主题复盘记录，代码审查通过后合入。", i)
 			}
@@ -167,6 +184,7 @@ func BenchmarkSearchMemory10k(b *testing.B) {
 		{"Mixed", "Windows 静默"},
 		{"LongHan", "记忆召回率"},
 		{"UTF8", "UTF-8"},
+		{"PRWide", "PR"},
 		{"Miss", "量子纠缠"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
