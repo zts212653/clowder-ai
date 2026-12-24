@@ -22,7 +22,7 @@ interface McpTabProps {
   busy: boolean;
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
   onOpenMemorySettings: () => void;
   onOpenMemory?: () => void;
@@ -254,7 +254,7 @@ interface McpTabMainContentProps {
   onOpenMemory?: () => void;
   onOpenWorks: () => void;
   onOpenCLITools: () => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
 }
 
@@ -363,7 +363,7 @@ export function McpTab({
     setNotice(null);
     try {
       const res = await api.refreshLibraryMCPRouter();
-      applyView(res.view, false);
+      applyView(res.view);
       setNotice({ kind: "ok", text: L("已刷新聚合路由工具目录", "Refreshed MCP router tool catalog") });
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });

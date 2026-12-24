@@ -1,95 +1,96 @@
 import { ChevronRight, FileText } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type LibraryInstrSet, type LibraryViewData } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AgentBrandIcon, groupTwinTargets, type TargetGroup } from "./LibraryAgentIcons";
 import { tildePath, type LibraryNotice, type RunLibraryMutation } from "./helpers";
 import { AddInstrSetControl, InstrSetRow } from "./InstructionsSetCards";
+import {
+  clearInstrOverrides,
+  getDirtyInstrSets,
+  getInstrSetDraft,
+  reconcileInstrOverrides,
+  updateInstrOverride,
+  type InstrDraft,
+  type InstrOverrideMap,
+} from "./libraryDrafts";
 
 interface InstructionsTabProps {
   data: LibraryViewData;
   busy: boolean;
-  draftResetSeq: number;
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
-}
-
-type InstrDraftMap = Record<string, { name: string; text: string }>;
-
-function buildInstrDrafts(instrSets: LibraryInstrSet[]): InstrDraftMap {
-  const next: InstrDraftMap = {};
-  for (const s of instrSets) next[s.id] = { name: s.name, text: s.text };
-  return next;
 }
 
 function useInstructionDrafts({
   data,
   busy,
-  draftResetSeq,
   setBusy,
   setNotice,
   applyView,
-}: Pick<InstructionsTabProps, "data" | "busy" | "draftResetSeq" | "setBusy" | "setNotice" | "applyView">) {
+}: Pick<InstructionsTabProps, "data" | "busy" | "setBusy" | "setNotice" | "applyView">) {
   const { L } = useI18n();
-  const [setDrafts, setSetDrafts] = useState<InstrDraftMap>(() => buildInstrDrafts(data.instrSets));
+  const [overrides, setOverrides] = useState<InstrOverrideMap>({});
 
   useEffect(() => {
-    setSetDrafts((prev) => {
-      const next: InstrDraftMap = { ...prev };
-      for (const s of data.instrSets) {
-        if (!(s.id in next)) next[s.id] = { name: s.name, text: s.text };
-      }
-      return next;
-    });
+    setOverrides((prev) => reconcileInstrOverrides(prev, data.instrSets));
   }, [data.instrSets]);
 
-  useEffect(() => {
-    if (draftResetSeq === 0) return;
-    setSetDrafts(buildInstrDrafts(data.instrSets));
-  }, [draftResetSeq, data.instrSets]);
-
   const dirtyInstrSets = useMemo(
-    () =>
-      data.instrSets.filter((s) => {
-        const d = setDrafts[s.id];
-        return Boolean(d && (d.text !== s.text || d.name !== s.name));
-      }),
-    [data, setDrafts],
+    () => getDirtyInstrSets(data.instrSets, overrides),
+    [data.instrSets, overrides],
   );
+
+  const handleChangeDraft = useCallback((set: LibraryInstrSet, next: InstrDraft) => {
+    setOverrides((prev) => updateInstrOverride(prev, set, next));
+  }, []);
+
+  const handleClearOverride = useCallback((id: string) => {
+    setOverrides((prev) => clearInstrOverrides(prev, [id]));
+  }, []);
 
   const handleSaveDirtyInstructions = useCallback(async () => {
     if (dirtyInstrSets.length === 0 || busy) return;
     setBusy(true);
     setNotice(null);
+    const savedIds: string[] = [];
+    let lastView: LibraryViewData | null = null;
+    let probCount = 0;
     try {
-      let lastView: LibraryViewData | null = null;
-      let probCount = 0;
       for (const s of dirtyInstrSets) {
-        const d = setDrafts[s.id];
+        const d = overrides[s.id];
         if (!d) continue;
         const res = await api.updateLibraryInstrSet(s.id, {
           name: s.id === "default" ? undefined : d.name,
           text: d.text,
         });
+        savedIds.push(s.id);
         lastView = res.view;
         probCount = res.view.problems?.length ?? res.sync?.problems?.length ?? 0;
       }
-      if (lastView) applyView(lastView, true);
+      if (lastView) {
+        setOverrides((prev) => clearInstrOverrides(prev, savedIds));
+        applyView(lastView);
+      }
       if (probCount === 0) {
         setNotice({ kind: "ok", text: L("指令集已保存并同步", "Instruction sets saved and synced") });
       }
     } catch (e) {
+      if (lastView) {
+        setOverrides((prev) => clearInstrOverrides(prev, savedIds));
+        applyView(lastView);
+      }
       setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
-  }, [applyView, busy, dirtyInstrSets, L, setBusy, setDrafts, setNotice]);
+  }, [applyView, busy, dirtyInstrSets, L, overrides, setBusy, setNotice]);
 
   const handleDiscardDirtyInstructions = useCallback(() => {
-    setSetDrafts(buildInstrDrafts(data.instrSets));
-  }, [data]);
+    setOverrides({});
+  }, []);
 
   useEffect(() => {
     if (dirtyInstrSets.length === 0) return;
@@ -104,9 +105,10 @@ function useInstructionDrafts({
   }, [dirtyInstrSets.length, handleSaveDirtyInstructions]);
 
   return {
-    setDrafts,
-    setSetDrafts,
+    overrides,
     dirtyInstrSets,
+    handleChangeDraft,
+    handleClearOverride,
     handleSaveDirtyInstructions,
     handleDiscardDirtyInstructions,
   };
@@ -318,8 +320,9 @@ function InstructionsSaveBar({
 
 interface InstructionsSetsCardProps {
   data: LibraryViewData;
-  setDrafts: InstrDraftMap;
-  setSetDrafts: Dispatch<SetStateAction<InstrDraftMap>>;
+  overrides: InstrOverrideMap;
+  onChangeDraft: (set: LibraryInstrSet, next: InstrDraft) => void;
+  onClearOverride: (id: string) => void;
   enabledInstrTargets: LibraryViewData["targets"];
   missingBuiltinTemplates: NonNullable<LibraryViewData["builtinInstrTemplates"]>;
   busy: boolean;
@@ -328,8 +331,9 @@ interface InstructionsSetsCardProps {
 
 function InstructionsSetsCard({
   data,
-  setDrafts,
-  setSetDrafts,
+  overrides,
+  onChangeDraft,
+  onClearOverride,
   enabledInstrTargets,
   missingBuiltinTemplates,
   busy,
@@ -360,7 +364,7 @@ function InstructionsSetsCard({
         <InstrSetRow
           key={s.id}
           set={s}
-          draft={setDrafts[s.id] ?? { name: s.name, text: s.text }}
+          draft={getInstrSetDraft(s, overrides)}
           isOpen={openSetId === s.id}
           busy={busy}
           builtinSummary={builtinSummaries.get(s.id)}
@@ -372,9 +376,10 @@ function InstructionsSetsCard({
             setConfirmRemoveSetId(null);
             setConfirmResetSetId(null);
           }}
-          onChangeDraft={(next) => setSetDrafts((prev) => ({ ...prev, [s.id]: next }))}
+          onChangeDraft={(next) => onChangeDraft(s, next)}
           onSetConfirmRemove={(val) => setConfirmRemoveSetId(val ? s.id : null)}
           onSetConfirmReset={(val) => setConfirmResetSetId(val ? s.id : null)}
+          onRestored={() => onClearOverride(s.id)}
           onDeleted={() => {
             setConfirmRemoveSetId(null);
             setConfirmResetSetId(null);
@@ -401,7 +406,6 @@ function InstructionsSetsCard({
 export function InstructionsTab({
   data,
   busy,
-  draftResetSeq,
   setBusy,
   setNotice,
   applyView,
@@ -411,12 +415,13 @@ export function InstructionsTab({
   const [openAgentKey, setOpenAgentKey] = useState<string | null>(null);
 
   const {
-    setDrafts,
-    setSetDrafts,
+    overrides,
     dirtyInstrSets,
+    handleChangeDraft,
+    handleClearOverride,
     handleSaveDirtyInstructions,
     handleDiscardDirtyInstructions,
-  } = useInstructionDrafts({ data, busy, draftResetSeq, setBusy, setNotice, applyView });
+  } = useInstructionDrafts({ data, busy, setBusy, setNotice, applyView });
 
   const { enabledInstrTargets, instrAgentGroups, activeSetNames, missingBuiltinTemplates } =
     useInstructionsTabDerived(data, L("默认全局指令", "Default Global Instructions"));
@@ -442,8 +447,9 @@ export function InstructionsTab({
 
       <InstructionsSetsCard
         data={data}
-        setDrafts={setDrafts}
-        setSetDrafts={setSetDrafts}
+        overrides={overrides}
+        onChangeDraft={handleChangeDraft}
+        onClearOverride={handleClearOverride}
         enabledInstrTargets={enabledInstrTargets}
         missingBuiltinTemplates={missingBuiltinTemplates}
         busy={busy}

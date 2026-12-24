@@ -35,7 +35,7 @@ interface LibrarySyncBannerProps {
   onDismiss: () => void;
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (view: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (view: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
 }
 

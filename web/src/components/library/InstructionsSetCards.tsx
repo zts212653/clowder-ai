@@ -17,6 +17,7 @@ interface InstrSetFooterActionsProps {
   confirmReset: boolean;
   onSetConfirmRemove: (val: boolean) => void;
   onSetConfirmReset: (val: boolean) => void;
+  onRestored: () => void;
   onDeleted: () => void;
   runMutation: RunLibraryMutation;
 }
@@ -28,6 +29,7 @@ function InstrSetFooterActions({
   confirmReset,
   onSetConfirmRemove,
   onSetConfirmReset,
+  onRestored,
   onDeleted,
   runMutation,
 }: InstrSetFooterActionsProps) {
@@ -41,13 +43,13 @@ function InstrSetFooterActions({
               type="button"
               className="btn primary btn-sm"
               disabled={busy}
-              onClick={() => {
+              onClick={async () => {
                 onSetConfirmReset(false);
-                void runMutation(
+                const res = await runMutation(
                   () => api.restoreLibraryBuiltinInstrSet(s.id),
                   L(`已恢复「${s.name}」为默认模板`, `Restored "${s.name}" to default template`),
-                  { resetDrafts: true },
                 );
+                if (res) onRestored();
               }}
             >
               {L("确认恢复默认模板", "Confirm restore template")}
@@ -81,7 +83,6 @@ function InstrSetFooterActions({
               void runMutation(
                 () => api.deleteLibraryInstrSet(s.id),
                 L(`已删除指令集「${s.name}」`, `Deleted instruction set "${s.name}"`),
-                { resetDrafts: true },
               );
             }}
           >
@@ -121,6 +122,7 @@ export interface InstrSetRowProps {
   onChangeDraft: (next: { name: string; text: string }) => void;
   onSetConfirmRemove: (val: boolean) => void;
   onSetConfirmReset: (val: boolean) => void;
+  onRestored: () => void;
   onDeleted: () => void;
   runMutation: RunLibraryMutation;
 }
@@ -139,6 +141,7 @@ interface InstrSetDetailProps {
   onUpdateAgents: (next: string[], allSelected?: boolean) => void;
   onSetConfirmRemove: (val: boolean) => void;
   onSetConfirmReset: (val: boolean) => void;
+  onRestored: () => void;
   onDeleted: () => void;
   runMutation: RunLibraryMutation;
 }
@@ -157,6 +160,7 @@ function InstrSetDetail({
   onUpdateAgents,
   onSetConfirmRemove,
   onSetConfirmReset,
+  onRestored,
   onDeleted,
   runMutation,
 }: InstrSetDetailProps) {
@@ -214,6 +218,7 @@ function InstrSetDetail({
           confirmReset={confirmReset}
           onSetConfirmRemove={onSetConfirmRemove}
           onSetConfirmReset={onSetConfirmReset}
+          onRestored={onRestored}
           onDeleted={onDeleted}
           runMutation={runMutation}
         />
@@ -412,7 +417,6 @@ export function AddInstrSetControl({
                   const res = await runMutation(
                     () => api.restoreLibraryBuiltinInstrSet(tpl.id),
                     L(`已添加内置指令集「${tplName}」`, `Added built-in instruction set "${tplName}"`),
-                    { resetDrafts: true },
                   );
                   if (res) onCreated(tpl.id);
                 }}

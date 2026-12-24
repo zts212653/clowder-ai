@@ -40,7 +40,7 @@ interface SkillsTabProps {
   busy: boolean;
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (view: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (view: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
 }
 
@@ -50,7 +50,7 @@ async function submitSkillImport(
   deps: {
     setBusy: (busy: boolean) => void;
     setNotice: (notice: LibraryNotice | null) => void;
-    applyView: (view: LibraryViewData, resetDrafts?: boolean) => void;
+    applyView: (view: LibraryViewData) => void;
     setPendingReplace: (v: { source: string; existing: string[] } | null) => void;
     setSkillSource: (v: string) => void;
     setAddingSkill: (v: boolean) => void;
@@ -231,7 +231,7 @@ function SkillRow({
   busy: boolean;
   setBusy: (b: boolean) => void;
   setNotice: (n: LibraryNotice | null) => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
   onPreview: (name: string) => void;
   onRetrySync: () => void;
   onDelete: (name: string) => void;
@@ -390,7 +390,7 @@ function SkillListSection({
   busy: boolean;
   setBusy: (b: boolean) => void;
   setNotice: (n: LibraryNotice | null) => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
   onPreview: (name: string) => void;
   onRetrySync: (name: string) => void;
   onDelete: (name: string) => void;
