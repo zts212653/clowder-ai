@@ -496,7 +496,7 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	_, statErr := os.Stat(dirPath)
 	m.mu.RUnlock()
 
-	if loaded && lp != nil && lp.Bundled && statErr != nil {
+	if loaded && lp != nil && lp.Bundled {
 		return fmt.Errorf("预装插件 %q 不支持直接卸载，可在插件列表中停用", id)
 	}
 	if !loaded && statErr != nil {

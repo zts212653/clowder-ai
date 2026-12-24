@@ -263,14 +263,22 @@ func (m *Manager) EffectiveHostRelayPolicy() HostRelayPolicy {
 	return policy
 }
 
-type scannedPluginDir struct {
-	path    string
-	bundled bool
+type scannedPluginCandidates struct {
+	bundledPaths []string
+	userPath     string
 }
 
 func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (map[string]*loadedPlugin, []string, pluginRegistryBundle) {
 	builtins := builtinIDSet()
-	discoveredDirs := map[string]scannedPluginDir{}
+	discovered := map[string]*scannedPluginCandidates{}
+	ensureCand := func(id string) *scannedPluginCandidates {
+		c := discovered[id]
+		if c == nil {
+			c = &scannedPluginCandidates{}
+			discovered[id] = c
+		}
+		return c
+	}
 	scanDir := func(root string, bundled bool) {
 		if strings.TrimSpace(root) == "" {
 			return
@@ -284,7 +292,13 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 				continue
 			}
 			if id := strings.ToLower(strings.TrimSpace(e.Name())); id != "" {
-				discoveredDirs[id] = scannedPluginDir{path: filepath.Join(root, e.Name()), bundled: bundled}
+				c := ensureCand(id)
+				p := filepath.Join(root, e.Name())
+				if bundled {
+					c.bundledPaths = append(c.bundledPaths, p)
+				} else {
+					c.userPath = p
+				}
 			}
 		}
 	}
@@ -293,8 +307,8 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	}
 	scanDir(dir, false)
 
-	ids := make([]string, 0, len(discoveredDirs))
-	for id := range discoveredDirs {
+	ids := make([]string, 0, len(discovered))
+	for id := range discovered {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -304,8 +318,8 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	bundle := pluginRegistryBundle{}
 
 	for _, dirID := range ids {
-		item := discoveredDirs[dirID]
-		lp := loadSingleInstalledPlugin(dirID, item.path, item.bundled, reg, builtins)
+		cand := discovered[dirID]
+		lp := selectBestInstalledPlugin(dirID, cand, reg, builtins)
 		if lp.Err == "" && len(lp.Manifest.Settings) > 0 {
 			lp.Settings = readStoredSettingsFromDir(dir, dirID)
 		}
@@ -334,15 +348,13 @@ func loadSingleInstalledPlugin(dirID, dirPath string, bundled bool, reg Registry
 	enabled := true
 	if hasEntry {
 		enabled = entry.Enabled
-	} else {
-		srcType := "manual"
-		if bundled {
-			srcType = "bundled"
-		}
-		entry = RegistryEntry{ID: dirID, Enabled: true, SourceType: srcType}
 	}
-	if bundled && (entry.SourceType == "" || entry.SourceType == "manual") {
-		entry.SourceType = "bundled"
+	if bundled {
+		// Keep only the persisted enabled toggle for bundled plugins so stale provenance
+		// (source/commit/sourceType) from a shadowed older user copy never leaks into updates/UI.
+		entry = RegistryEntry{ID: dirID, Enabled: enabled, SourceType: "bundled"}
+	} else if !hasEntry {
+		entry = RegistryEntry{ID: dirID, Enabled: true, SourceType: "manual"}
 	}
 	lp := &loadedPlugin{ID: dirID, Dir: dirPath, Entry: entry, Enabled: enabled, Bundled: bundled}
 	mf, err := ParseManifest(dirPath)
