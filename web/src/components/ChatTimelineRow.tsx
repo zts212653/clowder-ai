@@ -437,6 +437,7 @@ function GroupSpeakerRow({
       friendTargets={env.friendTargets}
       works={env.works}
       compact={!isCat}
+      untrusted
       onOpenFile={actions.onOpenFile}
       onOpenWork={actions.onOpenWork}
       onOpenLightbox={actions.onOpenLightbox}

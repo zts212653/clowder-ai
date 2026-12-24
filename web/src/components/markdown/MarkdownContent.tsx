@@ -58,6 +58,8 @@ export interface MarkdownContentProps {
   streaming?: boolean;
   compact?: boolean;
   disableMentions?: boolean;
+  /** External/untrusted content (friends, groups, remote events): render safe Markdown without local host links, local media, or HTML preview iframes. */
+  untrusted?: boolean;
   onOpenFile?: (fileRef: string) => void;
   onOpenWork?: OpenWork;
   onFillComposer?: (text: string) => void;
@@ -183,6 +185,7 @@ function createMarkdownComponents(
               code={extractText(child.props.children)}
               topicId={ctx.topicId}
               streaming={ctx.streaming && segmentUnclosedFence}
+              disableHtmlPreview={ctx.untrusted}
               onFillComposer={ctx.onFillComposer}
               onSendPrompt={ctx.onSendPrompt}
             />
@@ -297,6 +300,7 @@ function useMarkdownRenderContext({
   works,
   streaming,
   disableMentions,
+  untrusted,
   onOpenFile,
   onOpenWork,
   onFillComposer,
@@ -307,6 +311,7 @@ function useMarkdownRenderContext({
 }: MarkdownContentProps & {
   streaming: boolean;
   disableMentions: boolean;
+  untrusted: boolean;
   setLightboxImg: React.Dispatch<React.SetStateAction<LightboxImageItem | null>>;
   rootRef: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -328,33 +333,35 @@ function useMarkdownRenderContext({
   }, [works]);
 
   useEffect(() => {
+    if (untrusted) return;
     const ensure = topicLinkCtx.onEnsureTopicTitles;
     if (!ensure || !content) return;
     const ids = extractReferencedTopicIdsFromText(content);
     const missing = ids.filter((id) => !topicLinkCtx.topicTitles.has(id));
     if (missing.length > 0) ensure(missing);
-  }, [content, topicLinkCtx.topicTitles, topicLinkCtx.onEnsureTopicTitles]);
+  }, [untrusted, content, topicLinkCtx.topicTitles, topicLinkCtx.onEnsureTopicTitles]);
 
   const currentCtx: MarkdownRenderContext = {
-    topicId,
-    basePath,
+    topicId: untrusted ? undefined : topicId,
+    basePath: untrusted ? undefined : basePath,
     streaming,
     disableMentions,
+    untrusted,
     isEn,
     L,
     mentionAliasTable,
     friendTargets,
     worksBySlug,
     topicTitles: topicLinkCtx.topicTitles,
-    onSelectTopic: topicLinkCtx.onSelectTopic,
+    onSelectTopic: untrusted ? undefined : topicLinkCtx.onSelectTopic,
     loopTitles: topicLinkCtx.loopTitles,
-    onSelectLoop: topicLinkCtx.onSelectLoop,
-    onOpenMemberSettings: topicLinkCtx.onOpenMemberSettings,
+    onSelectLoop: untrusted ? undefined : topicLinkCtx.onSelectLoop,
+    onOpenMemberSettings: untrusted ? undefined : topicLinkCtx.onOpenMemberSettings,
     knownMemberIds: topicLinkCtx.knownMemberIds,
-    onOpenFile,
-    onOpenWork,
-    onFillComposer,
-    onSendPrompt,
+    onOpenFile: untrusted ? undefined : onOpenFile,
+    onOpenWork: untrusted ? undefined : onOpenWork,
+    onFillComposer: untrusted ? undefined : onFillComposer,
+    onSendPrompt: untrusted ? undefined : onSendPrompt,
     fileActions,
     onOpenLightbox,
     setLightboxImg,
@@ -370,6 +377,7 @@ function useMarkdownRenderContext({
       basePath,
       streaming,
       disableMentions,
+      untrusted,
       resolvedLocale,
       mentionAliasTable,
       friendTargets,
@@ -485,6 +493,7 @@ function MarkdownContentInner(props: MarkdownContentProps) {
     streaming = false,
     compact = false,
     disableMentions = false,
+    untrusted = false,
     onOpenFile,
     onFillComposer,
     onSendPrompt,
@@ -493,14 +502,15 @@ function MarkdownContentInner(props: MarkdownContentProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const renderContent = useThrottledStreamingContent(content, streaming);
   const preprocessed = useMemo(
-    () => preprocessMarkdown(renderContent, streaming),
-    [renderContent, streaming],
+    () => preprocessMarkdown(renderContent, streaming, { disableVisuals: untrusted }),
+    [renderContent, streaming, untrusted],
   );
   const { components, renderContextToken } = useMarkdownRenderContext({
     ...props,
     content: renderContent,
     streaming,
     disableMentions,
+    untrusted,
     setLightboxImg,
     rootRef,
   });
@@ -541,7 +551,7 @@ function MarkdownContentInner(props: MarkdownContentProps) {
           src={lightboxImg.src}
           alt={lightboxImg.alt}
           fileRef={lightboxImg.fileRef}
-          onOpenFile={onOpenFile}
+          onOpenFile={untrusted ? undefined : onOpenFile}
           onClose={() => setLightboxImg(null)}
         />
       )}

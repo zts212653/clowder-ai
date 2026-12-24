@@ -171,6 +171,7 @@ function TimelineDmItem({
             works={works}
             streaming={dm.status === "streaming"}
             compact
+            untrusted={Boolean(isFriendDM && dm.peerDirection === "in")}
             onOpenFile={onOpenFile}
             onOpenWork={onOpenWork}
             onFillComposer={onFillComposer}

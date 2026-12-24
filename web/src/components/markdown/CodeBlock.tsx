@@ -35,6 +35,7 @@ interface CodeBlockProps {
   code: string;
   topicId?: string;
   streaming?: boolean;
+  disableHtmlPreview?: boolean;
   onFillComposer?: (text: string) => void;
   onSendPrompt?: (text: string) => void;
 }
@@ -309,6 +310,7 @@ function CodeBlockSourceView({
   lang,
   isHtml,
   isPreviewHint,
+  disableHtmlPreview,
   streaming,
   copied,
   isCollapsible,
@@ -322,6 +324,7 @@ function CodeBlockSourceView({
   lang: string;
   isHtml: boolean;
   isPreviewHint: boolean;
+  disableHtmlPreview: boolean;
   streaming: boolean;
   copied: boolean;
   isCollapsible: boolean;
@@ -338,10 +341,10 @@ function CodeBlockSourceView({
       <div className="md-block-head">
         <span className="md-block-lang">
           {lang || "text"}
-          {isHtml && isPreviewHint && streaming ? L(" · 生成交互视图中…", " · Generating preview…") : ""}
+          {!disableHtmlPreview && isHtml && isPreviewHint && streaming ? L(" · 生成交互视图中…", " · Generating preview…") : ""}
         </span>
         <div className="md-block-actions">
-          {isHtml && !streaming && (
+          {!disableHtmlPreview && isHtml && !streaming && (
             <button
               type="button"
               className="md-head-btn"
@@ -383,12 +386,15 @@ export const CodeBlock = memo(function CodeBlock({
   code,
   topicId,
   streaming = false,
+  disableHtmlPreview = false,
   onFillComposer,
   onSendPrompt,
 }: CodeBlockProps) {
   const { L } = useI18n();
   const { lang, isPreviewHint } = parseLanguage(className, meta);
-  const [htmlPreviewMode, setHtmlPreviewMode] = useState<boolean>(isPreviewHint);
+  const [htmlPreviewMode, setHtmlPreviewMode] = useState<boolean>(
+    !disableHtmlPreview && isPreviewHint,
+  );
   const [copied, setCopied] = useState(false);
 
   const normalized = code.replace(/\n$/, "");
@@ -396,11 +402,12 @@ export const CodeBlock = memo(function CodeBlock({
   const [expanded, setExpanded] = useState(lineCount <= COLLAPSE_LINE_THRESHOLD);
 
   useEffect(() => {
-    if (isPreviewHint) setHtmlPreviewMode(true);
-  }, [isPreviewHint]);
+    if (disableHtmlPreview) setHtmlPreviewMode(false);
+    else if (isPreviewHint) setHtmlPreviewMode(true);
+  }, [disableHtmlPreview, isPreviewHint]);
 
   const isHtml = lang === "html" || lang === "htm";
-  const showHtmlPreview = isHtml && htmlPreviewMode && !streaming;
+  const showHtmlPreview = !disableHtmlPreview && isHtml && htmlPreviewMode && !streaming;
   const isSpecialBlock =
     lang === "mermaid" ||
     lang === "svg" ||
@@ -443,6 +450,7 @@ export const CodeBlock = memo(function CodeBlock({
       lang={lang}
       isHtml={isHtml}
       isPreviewHint={isPreviewHint}
+      disableHtmlPreview={disableHtmlPreview}
       streaming={streaming}
       copied={copied}
       isCollapsible={lineCount > COLLAPSE_LINE_THRESHOLD}

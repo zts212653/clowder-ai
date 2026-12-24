@@ -261,6 +261,7 @@ export function MobileEventMessage({
             agents={agents}
             works={worksList}
             compact
+            untrusted={!msg.eventMeta?.local}
             onOpenFile={onOpenFile}
             onOpenWork={openWork}
             onFillComposer={onFillComposer}

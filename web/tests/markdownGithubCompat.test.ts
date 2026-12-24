@@ -121,6 +121,16 @@ test("resolveImageSrcSet resolves local relative paths, preserves descriptors & 
     undefined,
   );
   assert.equal(
+    resolveImageSrcSet(
+      "assets/dark.png 1x, https://example.com/remote.png 2x",
+      "topic-1",
+      "docs",
+      false,
+      false,
+    ),
+    "https://example.com/remote.png 2x",
+  );
+  assert.equal(
     resolveImageSrcSet("https://example.com/dark.png", "topic-1", "docs", true),
     "https://example.com/dark.png",
   );

@@ -1,5 +1,5 @@
 import { topicFileRawUrl, type Message } from "./api.ts";
-import { parseLocalFileRef, resolveRelativeFileRef } from "./fileRef.ts";
+import { isSafeDataImageUrl, parseLocalFileRef, resolveRelativeFileRef } from "./fileRef.ts";
 import { tr } from "./i18n.ts";
 
 export interface LightboxImageItem {
@@ -21,17 +21,19 @@ export function resolveMarkdownImageSrc(
   src: string | undefined,
   topicId?: string,
   basePath?: string,
+  options?: { allowLocal?: boolean },
 ): { url: string; localFileRef?: string } | null {
   if (!src) return null;
   const s = src.trim();
   if (!s) return null;
-  if (
-    s.startsWith("http://") ||
-    s.startsWith("https://") ||
-    s.startsWith("data:") ||
-    s.startsWith("blob:") ||
-    s.startsWith("/api/")
-  ) {
+  const allowLocal = options?.allowLocal ?? true;
+  if (s.startsWith("http://") || s.startsWith("https://")) {
+    return { url: s };
+  }
+  if (!allowLocal) {
+    return isSafeDataImageUrl(s) ? { url: s } : null;
+  }
+  if (s.startsWith("data:") || s.startsWith("blob:") || s.startsWith("/api/")) {
     return { url: s };
   }
   if (topicId) {
@@ -74,6 +76,7 @@ export function extractMarkdownImages(
   content: string | undefined,
   topicId?: string,
   basePath?: string,
+  options?: { allowLocal?: boolean },
 ): LightboxImageItem[] {
   if (!content || !content.includes("![")) return [];
   const cleaned = stripFencedCodeBlocks(content);
@@ -84,7 +87,7 @@ export function extractMarkdownImages(
     const altRaw = match[1]?.trim() ?? "";
     const parsed = parseMarkdownImageTarget(match[2] ?? "");
     if (!parsed) continue;
-    const resolved = resolveMarkdownImageSrc(parsed.src, topicId, basePath);
+    const resolved = resolveMarkdownImageSrc(parsed.src, topicId, basePath, options);
     if (!resolved) continue;
     const fallbackLabel = resolved.localFileRef
       ? parseLocalFileRef(resolved.localFileRef).basename
@@ -151,7 +154,8 @@ export function collectTopicImages(messages: readonly Message[], topicId?: strin
     }
 
     if (m.content) {
-      for (const img of extractMarkdownImages(m.content, topicId)) {
+      const allowLocal = !(m.senderType === "event" && !m.eventMeta?.local);
+      for (const img of extractMarkdownImages(m.content, topicId, undefined, { allowLocal })) {
         pushUnique(img);
       }
     }
