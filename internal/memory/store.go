@@ -189,7 +189,7 @@ func forgottenFence(ctx context.Context, tx *sql.Tx, scope, owner, text string) 
 	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM memories WHERE scope=? AND owner=? AND archived='forgotten' AND (text=? OR fingerprint=?)", scope, owner, text, fingerprint(text)).Scan(&n)
 	return n > 0, err
 }
-func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory) (Memory, error) {
+func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extracted bool) (Memory, error) {
 	m.Text, m.Key = strings.TrimSpace(m.Text), strings.TrimSpace(m.Key)
 	if m.Kind == "" {
 		m.Kind = KindFact
@@ -212,7 +212,17 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory) (Memo
 		return Memory{}, err
 	}
 	m.Owner = owner
-	if m.Scope != ScopeGlobal {
+	if extracted && m.Scope == ScopeGlobal && a.Project != "" {
+		// Older extractions stored even general rules under the originating project.
+		blocked, err := forgottenFence(ctx, tx, ScopeProject, a.Project, m.Text)
+		if err != nil {
+			return Memory{}, err
+		}
+		if blocked {
+			return Memory{}, ErrInvalid
+		}
+	}
+	if extracted || m.Scope != ScopeGlobal {
 		blocked, err := forgottenFence(ctx, tx, m.Scope, m.Owner, m.Text)
 		if err != nil {
 			return Memory{}, err
@@ -249,7 +259,7 @@ func (s *Store) Save(ctx context.Context, a Actor, in Input) (Memory, error) {
 	var out Memory
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		var e error
-		out, e = s.saveTx(ctx, tx, a, Memory{Scope: in.Scope, Kind: in.Kind, Text: in.Text, Key: in.Key})
+		out, e = s.saveTx(ctx, tx, a, Memory{Scope: in.Scope, Kind: in.Kind, Text: in.Text, Key: in.Key}, false)
 		return e
 	})
 	return out, err
