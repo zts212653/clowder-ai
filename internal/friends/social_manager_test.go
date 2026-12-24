@@ -3,6 +3,7 @@ package friends
 import (
 	"context"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 )
 
 func TestManagerEndToEndAndBlocking(t *testing.T) {
+	t.Parallel()
 	hub := relay.NewHub("", nil, "test")
 	if err := hub.EnableRooms(t.TempDir()); err != nil {
 		t.Fatalf("enable rooms: %v", err)
@@ -55,17 +57,20 @@ func TestManagerEndToEndAndBlocking(t *testing.T) {
 	}
 
 	// Publish Alice profile and post.
-	profA, err := mgrA.PublishProfile(ctx, relay.CommunityProfileInput{
+	profA, localWarn, err := mgrA.PublishProfile(ctx, relay.CommunityProfileInput{
 		DisplayName: "无限",
 		Bio:         "极简原生机制构建者",
 		NowText:     "在做猫猫社交一期",
 		LookingFor:  "找做 RSI 的同行",
 		Tags:        []string{"RSI", "Go"},
 		Circles:     []string{"rsi", "ui-design"},
-		GateMode:    "cat_screen",
+		GateMode:    "open",
 	})
 	if err != nil {
 		t.Fatalf("publish profile: %v", err)
+	}
+	if localWarn != "" {
+		t.Fatalf("unexpected localWarn: %q", localWarn)
 	}
 	if profA.DeviceID == "" || !mgrA.Config().Published {
 		t.Fatalf("expected local published state updated")
@@ -125,6 +130,7 @@ func TestManagerEndToEndAndBlocking(t *testing.T) {
 }
 
 func TestSocialEmptyListsSurviveConfigUpdates(t *testing.T) {
+	t.Parallel()
 	m, err := NewSocialManager(filepath.Join(t.TempDir(), "social.json"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -149,5 +155,87 @@ func TestSocialEmptyListsSurviveConfigUpdates(t *testing.T) {
 		if len(cfg.JoinedCircles) != 0 {
 			t.Fatal("leaving the last circle must persist across unrelated updates")
 		}
+	}
+}
+
+func TestSocialLocalSaveFailureWarnsAndRemoteReconciles(t *testing.T) {
+	t.Parallel()
+	hub := relay.NewHub("", nil, "test")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	if err := hub.EnableCommunity(t.TempDir()); err != nil {
+		t.Fatalf("enable community: %v", err)
+	}
+	defer hub.Close()
+	ts := httptest.NewServer(hub.Handler())
+	defer ts.Close()
+
+	dir := t.TempDir()
+	relayMgr, err := relay.NewManager(filepath.Join(dir, "relay.json"), nil, "test")
+	if err != nil {
+		t.Fatalf("relay mgr: %v", err)
+	}
+	hubURL := ts.URL
+	if _, err := relayMgr.UpdateConfig(nil, &hubURL, nil, nil); err != nil {
+		t.Fatalf("config relay: %v", err)
+	}
+	badCfgPath := filepath.Join(dir, "blocked-parent", "social.json")
+	mgr, err := NewSocialManager(badCfgPath, relayMgr)
+	if err != nil {
+		t.Fatalf("new mgr: %v", err)
+	}
+	// Create a regular file where parent dir is expected to simulate local write failure cleanly across OSes.
+	if err := os.WriteFile(filepath.Join(dir, "blocked-parent"), []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatalf("create blocker file: %v", err)
+	}
+	ctx := context.Background()
+	prof, localWarn, err := mgr.PublishProfile(ctx, relay.CommunityProfileInput{
+		DisplayName: "真发布",
+		Bio:         "测试落盘告警",
+		Circles:     []string{"rsi"},
+		GateMode:    "open",
+	})
+	if err != nil {
+		t.Fatalf("remote publish should succeed: %v", err)
+	}
+	if prof.DeviceID == "" || localWarn == "" {
+		t.Fatalf("expected non-empty localWarn on save failure, got prof=%+v warn=%q", prof, localWarn)
+	}
+
+	// Simulate fresh restart with clean local file: remote fetch (200) must reconcile published=true!
+	freshPath := filepath.Join(dir, "fresh-social.json")
+	mgrReloaded, err := NewSocialManager(freshPath, relayMgr)
+	if err != nil {
+		t.Fatalf("reload mgr: %v", err)
+	}
+	if mgrReloaded.Config().Published {
+		t.Fatalf("expected unpublished before remote sync")
+	}
+	st := mgrReloaded.State(ctx, true)
+	if !st.Config.Published || st.RemoteProfile == nil || st.RemoteProfile.DisplayName != "真发布" {
+		t.Fatalf("expected remote 200 to reconcile published=true, got %+v", st)
+	}
+
+	// Unpublish remotely -> fresh state(remote=true) reconciles 404 to published=false!
+	if _, err := mgrReloaded.UnpublishProfile(ctx); err != nil {
+		t.Fatalf("unpublish: %v", err)
+	}
+	stAfter := mgrReloaded.State(ctx, true)
+	if stAfter.Config.Published || stAfter.RemoteProfile != nil || stAfter.RemoteSyncError != "" {
+		t.Fatalf("expected remote 404 to reconcile published=false cleanly, got %+v", stAfter)
+	}
+
+	// Network error must NOT erase local published state and must surface RemoteSyncError.
+	if _, _, err := mgrReloaded.PublishProfile(ctx, relay.CommunityProfileInput{
+		DisplayName: "离线保持",
+		Circles:     []string{"rsi"},
+	}); err != nil {
+		t.Fatalf("re-publish: %v", err)
+	}
+	ts.Close()
+	stOffline := mgrReloaded.State(ctx, true)
+	if !stOffline.Config.Published || stOffline.RemoteSyncError == "" {
+		t.Fatalf("expected network error to preserve published=true and set RemoteSyncError, got %+v", stOffline)
 	}
 }

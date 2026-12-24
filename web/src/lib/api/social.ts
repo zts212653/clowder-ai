@@ -116,6 +116,8 @@ export interface SocialStateView {
   deviceId?: string;
   config: SocialLocalConfig;
   remoteProfile?: CommunityProfile | null;
+  remoteSyncError?: string;
+  localSyncWarning?: string;
 }
 
 export interface SocialUpdatedEvent {
@@ -150,15 +152,21 @@ export const socialApi = {
     }),
 
   publishSocialProfile: (input: CommunityProfileInput) =>
-    req<{ profile: CommunityProfile; state: SocialStateView }>("/api/v1/social/profile", {
-      method: "PUT",
-      body: JSON.stringify(input),
-    }),
+    req<{ profile: CommunityProfile; state: SocialStateView; localSyncWarning?: string }>(
+      "/api/v1/social/profile",
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    ),
 
   unpublishSocialProfile: () =>
-    req<{ ok: boolean; state: SocialStateView }>("/api/v1/social/profile", {
-      method: "DELETE",
-    }),
+    req<{ ok: boolean; state: SocialStateView; localSyncWarning?: string }>(
+      "/api/v1/social/profile",
+      {
+        method: "DELETE",
+      },
+    ),
 
   proposeSocialProfile: (payload: {
     topicId?: string;

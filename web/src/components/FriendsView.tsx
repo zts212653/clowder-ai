@@ -420,7 +420,7 @@ export function FriendsView({
 }: FriendsViewProps) {
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
-  const [searchQuery, setSearchQuery] = useState("");
+  const [railQuery, setRailQuery] = useState("");
   const modals = useFriendsViewModalsState();
 
   const flashNotice = useCallback((text: string, isError = false) => {
@@ -461,9 +461,9 @@ export function FriendsView({
           socialState={socialState}
           circles={resolvedCircles}
           selection={sel.socialSelection}
-          query={searchQuery}
+          query={railQuery}
           loadingCard={actions.loadingCard}
-          onQueryChange={setSearchQuery}
+          onQueryChange={setRailQuery}
           onSelect={(next) => {
             sel.setSocialSelection(next);
             if (next.kind === "friend") sel.setSelectedId(next.deviceId);
@@ -509,7 +509,6 @@ export function FriendsView({
             selectedFriend={sel.selectedFriend}
             resolvedCircles={resolvedCircles}
             activeCircle={sel.activeCircle}
-            searchQuery={searchQuery}
             myDeviceId={myDeviceId}
             defaultDisplayName={defaultDisplayName}
             defaultAvatar={defaultAvatar}

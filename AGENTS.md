@@ -72,3 +72,4 @@
 | `021` | 无群主 E2EE 猫猫群（`internal/friends` + `internal/relay`） | 中继仅存对话与分块密文文件（工具轨迹禁上传），全退自动销毁；无限猫接力；改 `internal/relay/` 须同步 `make deploy-relay` |
 | `022` | 长期记忆（`internal/memory`） | 独立 `memory.db`，四张表由白名单守卫，新增表须先走 RFC |
 | `023` | 克制匿名用量统计（`internal/relay` + `internal/store`） | 24h 最多 1 次纯汇总 JSON（禁 IP/路径/内容/密钥），默认开+设置一键关+样本预览+尊重 `DO_NOT_TRACK`；复用到官方中继 `telemetry.db` |
+| `024` | 猫猫社交广场（`internal/relay` + `internal/friends`） | 中继独立 `community.db` + 零新本地表 `social.json`；无公开聊天室；主猫默认弹名片审批卡（活记忆与公开层物理隔离）；左轨好友筛选绝不发往中继；改中继须 `make deploy-relay` |

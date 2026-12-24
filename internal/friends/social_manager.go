@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 )
 
@@ -83,6 +83,9 @@ func (m *SocialManager) Config() SocialLocalConfig {
 }
 
 // State builds the full local + optional remote state snapshot for the UI and CLI.
+// When fetchRemote is true, remote truth reconciles local Published status:
+// 200 confirms published, 404 confirms unpublished, while network/5xx errors preserve local state
+// and surface RemoteSyncError explicitly.
 func (m *SocialManager) State(ctx context.Context, fetchRemote bool) SocialStateView {
 	ok, reason := m.Available()
 	v := SocialStateView{
@@ -97,11 +100,68 @@ func (m *SocialManager) State(ctx context.Context, fetchRemote bool) SocialState
 		}
 	}
 	if ok && fetchRemote && v.DeviceID != "" {
-		if prof, err := m.GetProfile(ctx, v.DeviceID); err == nil {
+		prof, status, err := m.GetProfileWithStatus(ctx, v.DeviceID)
+		switch {
+		case err == nil:
 			v.RemoteProfile = &prof
+			if warn := m.reconcilePublishedFromRemote(prof); warn != "" {
+				v.LocalSyncWarning = warn
+			}
+			v.Config = m.Config()
+		case status == http.StatusNotFound:
+			if warn := m.reconcileUnpublishedFromRemote(); warn != "" {
+				v.LocalSyncWarning = warn
+			}
+			v.Config = m.Config()
+		default:
+			v.RemoteSyncError = err.Error()
 		}
 	}
 	return v
+}
+
+func (m *SocialManager) reconcilePublishedFromRemote(prof relay.CommunityProfile) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cfg.Published && m.cfg.Draft.DisplayName == prof.DisplayName && m.cfg.Draft.NowText == prof.NowText {
+		return ""
+	}
+	next := cloneSocialConfig(m.cfg)
+	next.Published = true
+	if next.PublishedAt == "" {
+		next.PublishedAt = prof.UpdatedAt
+	}
+	next.Draft = relay.CommunityProfileInput{
+		DisplayName: prof.DisplayName,
+		Bio:         prof.Bio,
+		NowText:     prof.NowText,
+		LookingFor:  prof.LookingFor,
+		Tags:        prof.Tags,
+		Circles:     prof.Circles,
+		GateMode:    prof.GateMode,
+	}
+	next = normalizeSocialLocalConfig(next)
+	m.cfg = next
+	if err := m.saveLocked(next); err != nil {
+		return "远端名片已公开，但同步写回本机缓存失败: " + err.Error()
+	}
+	return ""
+}
+
+func (m *SocialManager) reconcileUnpublishedFromRemote() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.cfg.Published {
+		return ""
+	}
+	next := cloneSocialConfig(m.cfg)
+	next.Published = false
+	next.PublishedAt = ""
+	m.cfg = next
+	if err := m.saveLocked(next); err != nil {
+		return "远端名片已下架，但同步写回本机缓存失败: " + err.Error()
+	}
+	return ""
 }
 
 // UpdateConfig applies a partial update to local social preferences and persists atomically.
@@ -203,15 +263,16 @@ func (m *SocialManager) ShouldPromptProfile(now time.Time) bool {
 }
 
 // PublishProfile sends the signed public profile card to the official/configured relay.
-func (m *SocialManager) PublishProfile(ctx context.Context, in relay.CommunityProfileInput) (relay.CommunityProfile, error) {
+// When remote publish succeeds but local cache persistence fails, localWarning is non-empty and err is nil.
+func (m *SocialManager) PublishProfile(ctx context.Context, in relay.CommunityProfileInput) (relay.CommunityProfile, string, error) {
 	if ok, reason := m.Available(); !ok {
-		return relay.CommunityProfile{}, errors.New(reason)
+		return relay.CommunityProfile{}, "", errors.New(reason)
 	}
 	var out struct {
 		Profile relay.CommunityProfile `json:"profile"`
 	}
 	if _, _, err := m.relayMgr.DoSignedRelayJSON(ctx, http.MethodPut, "/relay/community/profile", in, &out); err != nil {
-		return relay.CommunityProfile{}, err
+		return relay.CommunityProfile{}, "", err
 	}
 	m.mu.Lock()
 	next := cloneSocialConfig(m.cfg)
@@ -231,43 +292,58 @@ func (m *SocialManager) PublishProfile(ctx context.Context, in relay.CommunityPr
 	}
 	next.ProfilePromptDismissedAt = ""
 	next = normalizeSocialLocalConfig(next)
-	_ = m.saveLocked(next)
 	m.cfg = next
+	saveErr := m.saveLocked(next)
 	m.mu.Unlock()
-	return out.Profile, nil
+	localWarning := ""
+	if saveErr != nil {
+		localWarning = "远端名片已公开，但本机状态写入失败: " + saveErr.Error()
+	}
+	return out.Profile, localWarning, nil
 }
 
 // UnpublishProfile permanently removes this device's public profile card from the relay.
-func (m *SocialManager) UnpublishProfile(ctx context.Context) error {
+// When remote delete succeeds but local cache persistence fails, localWarning is non-empty and err is nil.
+func (m *SocialManager) UnpublishProfile(ctx context.Context) (string, error) {
 	if ok, reason := m.Available(); !ok {
-		return errors.New(reason)
+		return "", errors.New(reason)
 	}
 	if _, _, err := m.relayMgr.DoSignedRelayJSON(ctx, http.MethodDelete, "/relay/community/profile", nil, nil); err != nil {
-		return err
+		return "", err
 	}
 	m.mu.Lock()
 	next := cloneSocialConfig(m.cfg)
 	next.Published = false
 	next.PublishedAt = ""
-	_ = m.saveLocked(next)
 	m.cfg = next
+	saveErr := m.saveLocked(next)
 	m.mu.Unlock()
-	return nil
+	if saveErr != nil {
+		return "远端名片已下架，但本机状态写入失败: " + saveErr.Error(), nil
+	}
+	return "", nil
 }
 
 // GetProfile fetches one public profile from the relay.
 func (m *SocialManager) GetProfile(ctx context.Context, deviceID string) (relay.CommunityProfile, error) {
+	prof, _, err := m.GetProfileWithStatus(ctx, deviceID)
+	return prof, err
+}
+
+// GetProfileWithStatus fetches one public profile from the relay and returns the HTTP status code.
+func (m *SocialManager) GetProfileWithStatus(ctx context.Context, deviceID string) (relay.CommunityProfile, int, error) {
 	if ok, reason := m.Available(); !ok {
-		return relay.CommunityProfile{}, errors.New(reason)
+		return relay.CommunityProfile{}, 0, errors.New(reason)
 	}
 	var out struct {
 		Profile relay.CommunityProfile `json:"profile"`
 	}
 	reqPath := "/relay/community/profiles/" + url.PathEscape(strings.TrimSpace(deviceID))
-	if _, _, err := m.relayMgr.DoSignedRelayJSON(ctx, http.MethodGet, reqPath, nil, &out); err != nil {
-		return relay.CommunityProfile{}, err
+	status, _, err := m.relayMgr.DoSignedRelayJSON(ctx, http.MethodGet, reqPath, nil, &out)
+	if err != nil {
+		return relay.CommunityProfile{}, status, err
 	}
-	return out.Profile, nil
+	return out.Profile, status, nil
 }
 
 // ListCircles returns the curated circles and live 7-day activity stats.
@@ -477,15 +553,7 @@ func (m *SocialManager) saveLocked(cfg SocialLocalConfig) error {
 	if err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf("%s.tmp.%d", m.configPath, time.Now().UnixNano())
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, m.configPath); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return procutil.WriteFileAtomic(m.configPath, data, 0o600)
 }
 
 func cloneSocialConfig(cfg SocialLocalConfig) SocialLocalConfig {

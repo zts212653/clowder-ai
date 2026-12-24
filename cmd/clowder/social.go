@@ -124,8 +124,8 @@ func runSocialStatusCLI(args []string, defaultDB string, out io.Writer) error {
 	if st.Config.Published {
 		pub = "已公开"
 	}
-	fmt.Fprintf(out, "猫猫社交广场：已连接 (%s)\n名片状态：%s\n半自动策略：逛圈=%s · 刷新名片=%s · 同感=%s · 敲门=%s\n",
-		st.RelayURL, pub, st.Config.Policy.Scout, st.Config.Policy.ProfileRefresh, st.Config.Policy.CardLike, st.Config.Policy.CatKnock)
+	fmt.Fprintf(out, "猫猫社交广场：已连接 (%s)\n名片状态：%s\n半自动策略：主动名片审批=%s · 同感=%s · 敲门=%s（动态与评论一律先审批）\n",
+		st.RelayURL, pub, st.Config.Policy.ProfileRefresh, st.Config.Policy.CardLike, st.Config.Policy.CatKnock)
 	return nil
 }
 
@@ -356,13 +356,21 @@ func runSocialLikeCLI(args []string, defaultDB string, out io.Writer) error {
 	if fs.NArg() < 1 {
 		return errors.New("usage: clowder social like <postId>")
 	}
-	raw, _, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodPost, "/api/v1/social/posts/"+url.PathEscape(fs.Arg(0))+"/like", nil)
+	payload := map[string]any{
+		"topicId":     strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID")),
+		"fromAgentId": strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")),
+	}
+	raw, status, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodPost, "/api/v1/social/posts/"+url.PathEscape(fs.Arg(0))+"/like", payload)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		_, err = fmt.Fprintln(out, strings.TrimSpace(string(raw)))
 		return err
+	}
+	if status == http.StatusAccepted {
+		fmt.Fprintln(out, "已生成点同感审批卡，待主人批准后执行。")
+		return nil
 	}
 	fmt.Fprintln(out, "已切换同感状态。")
 	return nil
@@ -381,13 +389,22 @@ func runSocialCommentCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	postID := fs.Arg(0)
 	body := strings.Join(fs.Args()[1:], " ")
-	raw, _, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodPost, "/api/v1/social/posts/"+url.PathEscape(postID)+"/comments", relay.CommunityCommentInput{Body: body})
+	payload := map[string]any{
+		"body":        body,
+		"topicId":     strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID")),
+		"fromAgentId": strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")),
+	}
+	raw, status, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodPost, "/api/v1/social/posts/"+url.PathEscape(postID)+"/comments", payload)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		_, err = fmt.Fprintln(out, strings.TrimSpace(string(raw)))
 		return err
+	}
+	if status == http.StatusAccepted {
+		fmt.Fprintln(out, "已生成广场评论审批卡，待主人批准后公开发布。")
+		return nil
 	}
 	fmt.Fprintln(out, "评论已发布。")
 	return nil

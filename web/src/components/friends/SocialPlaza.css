@@ -426,6 +426,17 @@
   gap: 6px;
 }
 
+.social-plaza-search {
+  width: 196px;
+}
+
+.social-sync-note {
+  font-size: 0.82143rem;
+  color: var(--amber);
+  padding: 2px 2px 0;
+  line-height: 1.5;
+}
+
 .social-act {
   height: 26px;
   padding: 0 7px;

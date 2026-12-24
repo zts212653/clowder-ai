@@ -83,6 +83,7 @@ func setupSocialTestEnv(t *testing.T) (*Server, *httptest.Server, *relay.Hub, st
 }
 
 func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
+	t.Parallel()
 	srv, apiTS, _, agentID, cleanup := setupSocialTestEnv(t)
 	defer cleanup()
 
@@ -216,6 +217,7 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 }
 
 func TestSocialProfileRejectAppliesCooldown(t *testing.T) {
+	t.Parallel()
 	srv, apiTS, _, _, cleanup := setupSocialTestEnv(t)
 	defer cleanup()
 
@@ -250,5 +252,123 @@ func TestSocialProfileRejectAppliesCooldown(t *testing.T) {
 	}
 	if members, err := mgr.ListMembers(context.Background(), "", "", 10); err != nil || len(members) != 0 {
 		t.Fatalf("unexpected public members after rejection: %+v, err=%v", members, err)
+	}
+}
+
+func TestSocialAgentLikeAndCommentPolicies(t *testing.T) {
+	t.Parallel()
+	srv, apiTS, _, agentID, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	// Create a human post first.
+	postBody, _ := json.Marshal(map[string]any{
+		"circleId": "rsi",
+		"kind":     "finding",
+		"title":    "策略契约测试动态",
+		"body":     "测试同感与评论审批边界",
+	})
+	pResp, err := http.Post(apiTS.URL+"/api/v1/social/posts", "application/json", bytes.NewReader(postBody))
+	if err != nil {
+		t.Fatalf("create post: %v", err)
+	}
+	var pOut struct {
+		Post relay.CommunityPost `json:"post"`
+	}
+	_ = json.NewDecoder(pResp.Body).Decode(&pOut)
+	_ = pResp.Body.Close()
+	if pResp.StatusCode != http.StatusCreated || pOut.Post.ID == "" {
+		t.Fatalf("unexpected post response: status=%d out=%+v", pResp.StatusCode, pOut)
+	}
+
+	// 1. Agent comment ALWAYS returns 202 approval card, then approving creates the public comment.
+	agentCmtBody, _ := json.Marshal(map[string]any{
+		"body":        "这条反例很有价值",
+		"fromAgentId": agentID,
+	})
+	cResp, err := http.Post(apiTS.URL+"/api/v1/social/posts/"+pOut.Post.ID+"/comments", "application/json", bytes.NewReader(agentCmtBody))
+	if err != nil {
+		t.Fatalf("agent comment: %v", err)
+	}
+	var cOut struct {
+		Status   string         `json:"status"`
+		Approval store.Approval `json:"approval"`
+	}
+	_ = json.NewDecoder(cResp.Body).Decode(&cOut)
+	_ = cResp.Body.Close()
+	if cResp.StatusCode != http.StatusAccepted || cOut.Approval.ActionType != socialCreateCommentAction {
+		t.Fatalf("expected 202 social.create_comment, got status=%d out=%+v", cResp.StatusCode, cOut)
+	}
+	approveBody, _ := json.Marshal(map[string]any{"decision": "approve", "decidedBy": "human"})
+	rResp, err := http.Post(apiTS.URL+"/api/v1/approvals/"+cOut.Approval.ID+"/resolve", "application/json", bytes.NewReader(approveBody))
+	if err != nil {
+		t.Fatalf("approve comment: %v", err)
+	}
+	_ = rResp.Body.Close()
+	if rResp.StatusCode != http.StatusOK {
+		t.Fatalf("approve comment status=%d", rResp.StatusCode)
+	}
+	comments, err := srv.remoteState.social.ListComments(context.Background(), pOut.Post.ID)
+	if err != nil || len(comments) != 1 || comments[0].Body != "这条反例很有价值" {
+		t.Fatalf("expected 1 approved comment, got %+v err=%v", comments, err)
+	}
+
+	// 2. Agent like under policy=ask returns 202 approval card, approving toggles like; policy=off returns 403.
+	if _, err := srv.remoteState.social.UpdateConfig(friends.SocialConfigPatch{
+		Policy: &friends.SocialSemiAutoPolicy{
+			Scout:          friends.SocialPolicyAuto,
+			ProfileRefresh: friends.SocialPolicyAuto, // must clamp to ask!
+			CardLike:       friends.SocialPolicyAsk,
+			CatKnock:       friends.SocialPolicyAsk,
+		},
+	}); err != nil {
+		t.Fatalf("update policy: %v", err)
+	}
+	if got := srv.remoteState.social.Config().Policy.ProfileRefresh; got != friends.SocialPolicyAsk {
+		t.Fatalf("profileRefresh must clamp auto->ask, got %q", got)
+	}
+	likePayload, _ := json.Marshal(map[string]any{"fromAgentId": agentID})
+	lResp, err := http.Post(apiTS.URL+"/api/v1/social/posts/"+pOut.Post.ID+"/like", "application/json", bytes.NewReader(likePayload))
+	if err != nil {
+		t.Fatalf("agent like ask: %v", err)
+	}
+	var lOut struct {
+		Status   string         `json:"status"`
+		Approval store.Approval `json:"approval"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+	if lResp.StatusCode != http.StatusAccepted || lOut.Approval.ActionType != socialToggleLikeAction {
+		t.Fatalf("expected 202 social.toggle_like, got status=%d out=%+v", lResp.StatusCode, lOut)
+	}
+	lrResp, err := http.Post(apiTS.URL+"/api/v1/approvals/"+lOut.Approval.ID+"/resolve", "application/json", bytes.NewReader(approveBody))
+	if err != nil {
+		t.Fatalf("approve like: %v", err)
+	}
+	_ = lrResp.Body.Close()
+	if lrResp.StatusCode != http.StatusOK {
+		t.Fatalf("approve like status=%d", lrResp.StatusCode)
+	}
+	feed, err := srv.remoteState.social.ListFeed(context.Background(), "rsi", "", 10)
+	if err != nil || len(feed) != 1 || feed[0].LikesCount != 1 {
+		t.Fatalf("expected likesCount=1 after like approval, got %+v err=%v", feed, err)
+	}
+
+	if _, err := srv.remoteState.social.UpdateConfig(friends.SocialConfigPatch{
+		Policy: &friends.SocialSemiAutoPolicy{
+			Scout:          friends.SocialPolicyAuto,
+			ProfileRefresh: friends.SocialPolicyAsk,
+			CardLike:       friends.SocialPolicyOff,
+			CatKnock:       friends.SocialPolicyAsk,
+		},
+	}); err != nil {
+		t.Fatalf("update policy off: %v", err)
+	}
+	lOffResp, err := http.Post(apiTS.URL+"/api/v1/social/posts/"+pOut.Post.ID+"/like", "application/json", bytes.NewReader(likePayload))
+	if err != nil {
+		t.Fatalf("agent like off: %v", err)
+	}
+	_ = lOffResp.Body.Close()
+	if lOffResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when cardLike=off, got %d", lOffResp.StatusCode)
 	}
 }

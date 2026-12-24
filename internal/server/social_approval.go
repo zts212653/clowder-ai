@@ -17,8 +17,19 @@ import (
 const (
 	socialPublishProfileAction = "social.publish_profile"
 	socialCreatePostAction     = "social.create_post"
+	socialCreateCommentAction  = "social.create_comment"
+	socialToggleLikeAction     = "social.toggle_like"
 	socialKnockAction          = "social.knock"
 )
+
+type socialCommentApprovalPayload struct {
+	PostID string `json:"postId"`
+	Body   string `json:"body"`
+}
+
+type socialToggleLikeApprovalPayload struct {
+	PostID string `json:"postId"`
+}
 
 type socialKnockPayload struct {
 	DeviceID    string `json:"deviceId"`
@@ -38,12 +49,10 @@ func circleDisplayName(id string) string {
 
 func gateDisplayName(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "open":
-		return "直接推我审批"
 	case "closed":
-		return "仅展示名片"
+		return "仅展示名片（不接陌生人敲门）"
 	default:
-		return "对方带具体来意敲门 → 主猫初筛再推给我"
+		return "开放敲门（需附来意并经你同意）"
 	}
 }
 
@@ -137,12 +146,16 @@ func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approv
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
-	prof, err := h.s.remoteState.social.PublishProfile(ctx, in)
+	prof, localWarn, err := h.s.remoteState.social.PublishProfile(ctx, in)
 	if err != nil {
 		return nil, "", err
 	}
 	h.s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": true}})
-	return map[string]any{"profile": prof}, fmt.Sprintf("公开猫猫名片「%s」已发布到官方广场。", prof.DisplayName), nil
+	summary := fmt.Sprintf("公开猫猫名片「%s」已发布到官方广场。", prof.DisplayName)
+	if localWarn != "" {
+		summary += " 注意：" + localWarn
+	}
+	return map[string]any{"profile": prof, "localSyncWarning": localWarn}, summary, nil
 }
 
 type socialCreatePostHandler struct{ s *Server }
@@ -257,4 +270,101 @@ func (h socialKnockHandler) Execute(ctx context.Context, a store.Approval) (any,
 		target = friends.FormatFriendID(in.DeviceID)
 	}
 	return res, fmt.Sprintf("已向「%s」发出敲门申请（状态：%s）。", target, res.Status), nil
+}
+
+type socialCreateCommentHandler struct{ s *Server }
+
+func (socialCreateCommentHandler) ActionType() string  { return socialCreateCommentAction }
+func (socialCreateCommentHandler) ActionLabel() string { return "发布广场评论" }
+func (socialCreateCommentHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeOnReject
+}
+
+func (h socialCreateCommentHandler) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var in socialCommentApprovalPayload
+	var res engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return res, err
+	}
+	in.PostID = strings.TrimSpace(in.PostID)
+	in.Body = strings.TrimSpace(in.Body)
+	if in.PostID == "" {
+		return res, errors.New("postId 不能为空")
+	}
+	if in.Body == "" || utf8.RuneCountInString(in.Body) > relay.CommunityMaxCommentBodyRunes {
+		return res, fmt.Errorf("评论不能为空且不超过 %d 字", relay.CommunityMaxCommentBodyRunes)
+	}
+	res.Title = "在广场动态下发表公开评论"
+	res.Summary = "确认无敏感信息后将公开发布。"
+	res.Preview = []store.ApprovalPreviewRow{
+		{Label: "目标动态", Value: in.PostID, Mono: true},
+		{Label: "评论正文", Value: in.Body},
+	}
+	res.OverrideMetadata = true
+	var err error
+	res.NormalizedPayload, err = json.Marshal(in)
+	return res, err
+}
+
+func (h socialCreateCommentHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	if h.s.remoteState.social == nil {
+		return nil, "", errors.New("social manager unavailable")
+	}
+	var in socialCommentApprovalPayload
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
+		return nil, "", err
+	}
+	comment, err := h.s.remoteState.social.CreateComment(ctx, in.PostID, in.Body)
+	if err != nil {
+		return nil, "", err
+	}
+	return map[string]any{"comment": comment}, "已发布广场评论。", nil
+}
+
+type socialToggleLikeHandler struct{ s *Server }
+
+func (socialToggleLikeHandler) ActionType() string  { return socialToggleLikeAction }
+func (socialToggleLikeHandler) ActionLabel() string { return "广场动态点同感" }
+func (socialToggleLikeHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeNever
+}
+
+func (h socialToggleLikeHandler) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var in socialToggleLikeApprovalPayload
+	var res engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return res, err
+	}
+	in.PostID = strings.TrimSpace(in.PostID)
+	if in.PostID == "" {
+		return res, errors.New("postId 不能为空")
+	}
+	res.Title = "为广场动态点「同感」"
+	res.Summary = "当前策略设为「问我」，批准后将切换该动态的同感状态。"
+	res.Preview = []store.ApprovalPreviewRow{
+		{Label: "目标动态", Value: in.PostID, Mono: true},
+	}
+	res.OverrideMetadata = true
+	var err error
+	res.NormalizedPayload, err = json.Marshal(in)
+	return res, err
+}
+
+func (h socialToggleLikeHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	if h.s.remoteState.social == nil {
+		return nil, "", errors.New("social manager unavailable")
+	}
+	var in socialToggleLikeApprovalPayload
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
+		return nil, "", err
+	}
+	liked, count, err := h.s.remoteState.social.ToggleLike(ctx, in.PostID)
+	if err != nil {
+		return nil, "", err
+	}
+	stateText := "已取消同感"
+	if liked {
+		stateText = "已点同感"
+	}
+	return map[string]any{"liked": liked, "likesCount": count}, fmt.Sprintf("%s（当前 %d）。", stateText, count), nil
 }

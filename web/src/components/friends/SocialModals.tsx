@@ -540,7 +540,7 @@ export function SocialProfileEditModal({
     base.circles?.length ? base.circles : socialState.config.joinedCircles,
   );
   const [gateMode, setGateMode] = useState<SocialGateMode>(
-    (base.gateMode as SocialGateMode) || "cat_screen",
+    base.gateMode === "closed" ? "closed" : "open",
   );
   const [saving, setSaving] = useState(false);
 
@@ -567,7 +567,11 @@ export function SocialProfileEditModal({
     try {
       const res = await api.publishSocialProfile(formInput);
       onPublished(res.state);
-      onFlashNotice(L("公开猫猫名片已发布到广场", "Public card published"));
+      if (res.localSyncWarning) {
+        onFlashNotice(res.localSyncWarning, true);
+      } else {
+        onFlashNotice(L("公开猫猫名片已发布到广场", "Public card published"));
+      }
       onClose();
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("发布失败", "Publish failed"), true);

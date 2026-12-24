@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,15 +86,21 @@ func (s *Server) handlePublishSocialProfile(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	prof, err := mgr.PublishProfile(r.Context(), in)
+	prof, localWarn, err := mgr.PublishProfile(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": true}})
+	st := mgr.State(r.Context(), false)
+	if localWarn != "" {
+		st.LocalSyncWarning = localWarn
+		log.Printf("warn: social publish local cache write failed: %s", localWarn)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile": prof,
-		"state":   mgr.State(r.Context(), false),
+		"profile":          prof,
+		"state":            st,
+		"localSyncWarning": localWarn,
 	})
 }
 
@@ -102,14 +109,21 @@ func (s *Server) handleUnpublishSocialProfile(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if err := mgr.UnpublishProfile(r.Context()); err != nil {
+	localWarn, err := mgr.UnpublishProfile(r.Context())
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": false}})
+	st := mgr.State(r.Context(), false)
+	if localWarn != "" {
+		st.LocalSyncWarning = localWarn
+		log.Printf("warn: social unpublish local cache write failed: %s", localWarn)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":    true,
-		"state": mgr.State(r.Context(), false),
+		"ok":               true,
+		"state":            st,
+		"localSyncWarning": localWarn,
 	})
 }
 
@@ -190,8 +204,12 @@ func (s *Server) handleProposeSocialProfile(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	_ = mgr.MarkProfileProposed(req.Profile, time.Now().UTC())
-	writeJSON(w, http.StatusCreated, map[string]any{"status": "proposed", "approval": apr})
+	localWarn := ""
+	if err := mgr.MarkProfileProposed(req.Profile, time.Now().UTC()); err != nil {
+		localWarn = "审批卡已创建，但记录本机提案状态失败: " + err.Error()
+		log.Printf("warn: %s", localWarn)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"status": "proposed", "approval": apr, "localSyncWarning": localWarn})
 }
 
 func (s *Server) handleListSocialCircles(w http.ResponseWriter, r *http.Request) {
@@ -306,18 +324,59 @@ func (s *Server) handleDeleteSocialPost(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+type socialAgentOptionalRequest struct {
+	TopicID     string `json:"topicId,omitempty"`
+	FromAgentID string `json:"fromAgentId,omitempty"`
+}
+
 func (s *Server) handleToggleSocialLike(w http.ResponseWriter, r *http.Request) {
 	mgr, ok := s.requireSocialManager(w)
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("X-Clowder-Agent-Id")) != "" {
-		if mgr.Config().Policy.CardLike == friends.SocialPolicyOff {
-			writeErr(w, http.StatusForbidden, errors.New("用户已关闭猫猫自动点同感"))
+	var opt socialAgentOptionalRequest
+	if err := decodeOptionalJSON(r, &opt); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	fromAgent := strings.TrimSpace(opt.FromAgentID)
+	if fromAgent == "" {
+		fromAgent = strings.TrimSpace(r.Header.Get("X-Clowder-Agent-Id"))
+	}
+	postID := strings.TrimSpace(r.PathValue("id"))
+	if fromAgent != "" {
+		pol := mgr.Config().Policy.CardLike
+		if pol == friends.SocialPolicyOff {
+			writeErr(w, http.StatusForbidden, errors.New("用户已关闭猫猫点同感"))
+			return
+		}
+		if pol == friends.SocialPolicyAsk {
+			topicID, err := s.resolveSocialApprovalTopic(r.Context(), opt.TopicID)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			raw, err := json.Marshal(socialToggleLikeApprovalPayload{PostID: postID})
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			apr, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
+				TopicID:     topicID,
+				FromAgentID: fromAgent,
+				Kind:        store.ApprovalKindAction,
+				ActionType:  socialToggleLikeAction,
+				Payload:     raw,
+			})
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"status": "approval_required", "approval": apr})
 			return
 		}
 	}
-	liked, count, err := mgr.ToggleLike(r.Context(), r.PathValue("id"))
+	liked, count, err := mgr.ToggleLike(r.Context(), postID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -338,17 +397,54 @@ func (s *Server) handleListSocialComments(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"comments": comments})
 }
 
+type createSocialCommentRequest struct {
+	Body        string `json:"body"`
+	TopicID     string `json:"topicId,omitempty"`
+	FromAgentID string `json:"fromAgentId,omitempty"`
+}
+
 func (s *Server) handleCreateSocialComment(w http.ResponseWriter, r *http.Request) {
 	mgr, ok := s.requireSocialManager(w)
 	if !ok {
 		return
 	}
-	var req relay.CommunityCommentInput
+	var req createSocialCommentRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	comment, err := mgr.CreateComment(r.Context(), r.PathValue("id"), req.Body)
+	postID := strings.TrimSpace(r.PathValue("id"))
+	fromAgent := strings.TrimSpace(req.FromAgentID)
+	if fromAgent == "" {
+		fromAgent = strings.TrimSpace(r.Header.Get("X-Clowder-Agent-Id"))
+	}
+	// Agent-originated public comments always require an approval card (same boundary as public posts).
+	if fromAgent != "" {
+		topicID, err := s.resolveSocialApprovalTopic(r.Context(), req.TopicID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		raw, err := json.Marshal(socialCommentApprovalPayload{PostID: postID, Body: req.Body})
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		apr, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
+			TopicID:     topicID,
+			FromAgentID: fromAgent,
+			Kind:        store.ApprovalKindAction,
+			ActionType:  socialCreateCommentAction,
+			Payload:     raw,
+		})
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "approval_required", "approval": apr})
+		return
+	}
+	comment, err := mgr.CreateComment(r.Context(), postID, req.Body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

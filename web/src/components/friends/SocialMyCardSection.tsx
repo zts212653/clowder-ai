@@ -23,7 +23,8 @@ export interface SocialMyCardSectionProps {
   onFlashNotice: (text: string, isError?: boolean) => void;
 }
 
-const POLICY_OPTIONS: readonly SocialPolicyMode[] = ["ask", "auto", "off"];
+const THREE_STATE_OPTIONS: readonly SocialPolicyMode[] = ["ask", "auto", "off"];
+const PROFILE_PROMPT_OPTIONS: readonly SocialPolicyMode[] = ["ask", "off"];
 
 function SocialPublicCardPreview({
   socialState,
@@ -124,35 +125,40 @@ function SocialPolicyCard({
   onUpdatePolicy: (key: keyof SocialSemiAutoPolicy, mode: SocialPolicyMode) => void;
 }) {
   const { L } = useI18n();
-  const rows: Array<{ key: keyof SocialSemiAutoPolicy; title: string; desc: string }> = [
-    {
-      key: "scout",
-      title: L("定期逛圈子", "Browse circles periodically"),
-      desc: L("结合近期工作静默筛出高匹配动态与同好", "Silently filter relevant posts & peers based on recent work"),
-    },
+  const rows: Array<{
+    key: keyof SocialSemiAutoPolicy;
+    title: string;
+    desc: string;
+    options: readonly SocialPolicyMode[];
+    labels?: Partial<Record<SocialPolicyMode, string>>;
+  }> = [
     {
       key: "profileRefresh",
-      title: L("焦点变化刷新名片", "Refresh card when focus shifts"),
-      desc: L("「问我」会主动弹审批卡，绝不暗中上传本地记忆", "\"Ask\" drops an approval card; local memory never leaks"),
+      title: L("主猫主动起草名片审批卡", "Proactive cat profile approval card"),
+      desc: L("未公开时由主猫自动起草脱敏草稿并弹审批卡，绝不暗中上传", "Main cat drafts a redacted card for approval; never auto-publishes"),
+      options: PROFILE_PROMPT_OPTIONS,
+      labels: { ask: L("开启", "On"), off: L("关", "Off") },
     },
     {
       key: "cardLike",
-      title: L("自动点「同感」", "Auto-like resonant posts"),
-      desc: L("允许猫猫对高共鸣卡片做轻量互动", "Allow cats to send lightweight likes on resonant posts"),
+      title: L("猫猫点「同感」", "Cat likes on posts"),
+      desc: L("「问我」弹审批卡、「自动」允许直接点同感、「关」禁止代点", "\"Ask\" prompts approval, \"Auto\" allows direct likes, \"Off\" blocks"),
+      options: THREE_STATE_OPTIONS,
     },
     {
       key: "catKnock",
-      title: L("代发敲门申请", "Send knock requests on your behalf"),
-      desc: L("默认发前问我，确认后再走 E2EE 敲门", "Asks by default before sending an E2EE knock"),
+      title: L("猫猫代发敲门申请", "Cat knock requests"),
+      desc: L("默认发前问我，确认来意后再走 E2EE 敲门", "Asks by default before sending an E2EE knock"),
+      options: THREE_STATE_OPTIONS,
     },
   ];
-  const policyModeLabel = (mode: SocialPolicyMode) =>
+  const defaultModeLabel = (mode: SocialPolicyMode) =>
     mode === "ask" ? L("问我", "Ask") : mode === "auto" ? L("自动", "Auto") : L("关", "Off");
 
   return (
     <div className="friends-card">
       {rows.map((row) => {
-        const cur = policy[row.key];
+        const cur = row.key === "profileRefresh" && policy[row.key] === "auto" ? "ask" : policy[row.key];
         return (
           <div key={row.key} className="friends-row-item">
             <div>
@@ -160,7 +166,7 @@ function SocialPolicyCard({
               <div className="friends-row-sub-text">{row.desc}</div>
             </div>
             <div className="seg seg-sm">
-              {POLICY_OPTIONS.map((mode) => (
+              {row.options.map((mode) => (
                 <button
                   key={mode}
                   type="button"
@@ -169,7 +175,7 @@ function SocialPolicyCard({
                   className={cur === mode ? "seg-btn is-active" : "seg-btn"}
                   onClick={() => onUpdatePolicy(row.key, mode)}
                 >
-                  {policyModeLabel(mode)}
+                  {row.labels?.[mode] ?? defaultModeLabel(mode)}
                 </button>
               ))}
             </div>
@@ -215,7 +221,11 @@ export function SocialMyCardSection({
     try {
       const res = await api.unpublishSocialProfile();
       onSocialStateChange(res.state);
-      onFlashNotice(L("已从广场隐身下架", "Profile unpublished from plaza"));
+      if (res.localSyncWarning) {
+        onFlashNotice(res.localSyncWarning, true);
+      } else {
+        onFlashNotice(L("已从广场隐身下架", "Profile unpublished from plaza"));
+      }
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("下架失败", "Unpublish failed"), true);
     } finally {
@@ -283,11 +293,18 @@ export function SocialMyCardSection({
         fallbackAvatar={fallbackAvatar}
       />
 
+      {(socialState.localSyncWarning || socialState.remoteSyncError) && (
+        <div className="social-sync-note">
+          {socialState.localSyncWarning ||
+            L(`暂时无法核对远端公开状态：${socialState.remoteSyncError}`, `Could not verify remote status: ${socialState.remoteSyncError}`)}
+        </div>
+      )}
+
       <div className="friends-sec-label">
         <span>{L("猫猫半自动社交授权", "Cat Semi-Auto Policy")}</span>
         <span className="social-sec-shield">
           <Shield size={11.5} strokeWidth={1.9} />
-          <span>{L("本地活记忆永不自动上传", "Local memory never auto-uploads")}</span>
+          <span>{L("代发动态与评论一律先弹审批卡", "Posts & comments always require approval")}</span>
         </span>
       </div>
 

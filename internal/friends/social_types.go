@@ -49,12 +49,14 @@ type SocialConfigPatch struct {
 
 // SocialStateView is returned by GET /api/v1/social/state.
 type SocialStateView struct {
-	Enabled        bool                    `json:"enabled"`
-	DisabledReason string                  `json:"disabledReason,omitempty"`
-	RelayURL       string                  `json:"relayUrl,omitempty"`
-	DeviceID       string                  `json:"deviceId,omitempty"`
-	Config         SocialLocalConfig       `json:"config"`
-	RemoteProfile  *relay.CommunityProfile `json:"remoteProfile,omitempty"`
+	Enabled          bool                    `json:"enabled"`
+	DisabledReason   string                  `json:"disabledReason,omitempty"`
+	RelayURL         string                  `json:"relayUrl,omitempty"`
+	DeviceID         string                  `json:"deviceId,omitempty"`
+	Config           SocialLocalConfig       `json:"config"`
+	RemoteProfile    *relay.CommunityProfile `json:"remoteProfile,omitempty"`
+	RemoteSyncError  string                  `json:"remoteSyncError,omitempty"`
+	LocalSyncWarning string                  `json:"localSyncWarning,omitempty"`
 }
 
 // DefaultSocialConfigPathForDB places social.json beside clowder.db (same pattern as friends.json).
@@ -73,7 +75,7 @@ func DefaultSocialConfig() SocialLocalConfig {
 		Draft: relay.CommunityProfileInput{
 			Tags:     []string{},
 			Circles:  []string{"rsi", "clowder-eco", "ui-design"},
-			GateMode: "cat_screen",
+			GateMode: "open",
 		},
 		JoinedCircles: []string{"rsi", "clowder-eco", "ui-design"},
 		Policy: SocialSemiAutoPolicy{
@@ -101,10 +103,12 @@ func normalizeSocialPolicyMode(m, fallback SocialPolicyMode) SocialPolicyMode {
 
 func normalizeSocialGateMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "open", "cat_screen", "closed":
-		return strings.ToLower(strings.TrimSpace(raw))
+	case "closed":
+		return "closed"
+	case "open", "cat_screen":
+		return "open"
 	default:
-		return "cat_screen"
+		return "open"
 	}
 }
 
@@ -112,6 +116,10 @@ func normalizeSocialLocalConfig(cfg SocialLocalConfig) SocialLocalConfig {
 	def := DefaultSocialConfig()
 	cfg.Policy.Scout = normalizeSocialPolicyMode(cfg.Policy.Scout, def.Policy.Scout)
 	cfg.Policy.ProfileRefresh = normalizeSocialPolicyMode(cfg.Policy.ProfileRefresh, def.Policy.ProfileRefresh)
+	// Public profile cards never auto-publish without human approval; clamp "auto" to "ask".
+	if cfg.Policy.ProfileRefresh == SocialPolicyAuto {
+		cfg.Policy.ProfileRefresh = SocialPolicyAsk
+	}
 	cfg.Policy.CardLike = normalizeSocialPolicyMode(cfg.Policy.CardLike, def.Policy.CardLike)
 	cfg.Policy.CatKnock = normalizeSocialPolicyMode(cfg.Policy.CatKnock, def.Policy.CatKnock)
 	cfg.Draft.GateMode = normalizeSocialGateMode(cfg.Draft.GateMode)

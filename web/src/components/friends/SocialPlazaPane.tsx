@@ -10,7 +10,9 @@ import {
   type SocialStateView,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { isImeComposing } from "../../lib/ime";
 import { buildCatScoutPrompt } from "../../lib/socialPlaza";
+import { SearchField } from "../../ui/SearchField";
 import {
   SocialMemberCard,
   SocialPostCard,
@@ -33,7 +35,6 @@ export interface SocialPlazaPaneProps {
   socialState: SocialStateView;
   circles: CommunityCircle[];
   activeCircle: CommunityCircle | null;
-  searchQuery: string;
   myDeviceId: string;
   friends: FriendView[];
   refreshTick: number;
@@ -105,11 +106,8 @@ function useSocialPlazaFeed({
   }, [circleId, searchQuery, L]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadData();
-    }, searchQuery.trim() ? 220 : 0);
-    return () => window.clearTimeout(timer);
-  }, [loadData, refreshTick, searchQuery]);
+    void loadData();
+  }, [loadData, refreshTick]);
 
   const adjustCommentCount = useCallback((postId: string, delta: number) => {
     setPosts((prev) =>
@@ -213,6 +211,10 @@ function SocialPlazaHeader({
   loading,
   joiningCircle,
   isJoined,
+  plazaSearchDraft,
+  onPlazaSearchDraftChange,
+  onSubmitPlazaSearch,
+  onClearPlazaSearch,
   onSelectSubTab,
   onRefresh,
   onToggleJoin,
@@ -226,6 +228,10 @@ function SocialPlazaHeader({
   loading: boolean;
   joiningCircle: boolean;
   isJoined: boolean;
+  plazaSearchDraft: string;
+  onPlazaSearchDraftChange: (v: string) => void;
+  onSubmitPlazaSearch: () => void;
+  onClearPlazaSearch: () => void;
   onSelectSubTab: (tab: PlazaSubTab) => void;
   onRefresh: () => void;
   onToggleJoin: () => void;
@@ -295,6 +301,27 @@ function SocialPlazaHeader({
         </div>
 
         <div className="social-inline-acts">
+          <div className="social-plaza-search">
+            <SearchField
+              variant="card"
+              size="sm"
+              value={plazaSearchDraft}
+              onChange={(v) => {
+                onPlazaSearchDraftChange(v);
+                if (!v.trim()) onClearPlazaSearch();
+              }}
+              onClear={onClearPlazaSearch}
+              enterKeyHint="search"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !isImeComposing(e)) {
+                  e.preventDefault();
+                  onSubmitPlazaSearch();
+                }
+              }}
+              placeholder={L("搜广场，回车查询…", "Search plaza (Enter)…")}
+              ariaLabel={L("搜索广场动态与名片（回车提交）", "Search plaza posts and profiles (press Enter)")}
+            />
+          </div>
           <button
             type="button"
             className="btn ghost btn-sm"
@@ -324,7 +351,6 @@ export function SocialPlazaPane({
   socialState,
   circles,
   activeCircle,
-  searchQuery,
   myDeviceId,
   friends,
   refreshTick,
@@ -339,10 +365,12 @@ export function SocialPlazaPane({
 }: SocialPlazaPaneProps) {
   const { L, resolvedLocale } = useI18n();
   const [subTab, setSubTab] = useState<PlazaSubTab>("feed");
+  const [plazaSearchDraft, setPlazaSearchDraft] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const st = useSocialPlazaFeed({
     socialState,
     activeCircle,
-    searchQuery,
+    searchQuery: submittedQuery,
     refreshTick,
     onSocialStateChange,
     onFlashNotice,
@@ -382,6 +410,13 @@ export function SocialPlazaPane({
         loading={st.loading}
         joiningCircle={st.joiningCircle}
         isJoined={st.isJoined}
+        plazaSearchDraft={plazaSearchDraft}
+        onPlazaSearchDraftChange={setPlazaSearchDraft}
+        onSubmitPlazaSearch={() => setSubmittedQuery(plazaSearchDraft.trim())}
+        onClearPlazaSearch={() => {
+          setPlazaSearchDraft("");
+          setSubmittedQuery("");
+        }}
         onSelectSubTab={setSubTab}
         onRefresh={() => void st.loadData()}
         onToggleJoin={() => void st.handleToggleJoin()}
@@ -406,7 +441,7 @@ export function SocialPlazaPane({
         st.posts.length === 0 ? (
           <div className="social-empty-card">
             <div>
-              {searchQuery.trim()
+              {submittedQuery.trim()
                 ? L("没有搜到相关动态", "No matching posts found")
                 : L("这个圈子还没有动态，发第一条分享你最近在啃的问题吧。", "No posts yet. Share what you are working on.")}
             </div>
@@ -440,7 +475,7 @@ export function SocialPlazaPane({
       ) : st.members.length === 0 ? (
         <div className="social-empty-card">
           <div>
-            {searchQuery.trim()
+            {submittedQuery.trim()
               ? L("没有搜到相关名片", "No matching profiles found")
               : L("这个圈子还没有公开名片，去「我的名片」发布第一张吧。", "No public cards here yet.")}
           </div>

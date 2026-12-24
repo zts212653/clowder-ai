@@ -146,7 +146,6 @@ export interface FriendsDetailContentProps {
   selectedFriend: FriendView | null;
   resolvedCircles: CommunityCircle[];
   activeCircle: CommunityCircle | null;
-  searchQuery: string;
   myDeviceId: string;
   defaultDisplayName: string;
   defaultAvatar: string;
@@ -194,7 +193,6 @@ export function FriendsDetailContent({
   selectedFriend,
   resolvedCircles,
   activeCircle,
-  searchQuery,
   myDeviceId,
   defaultDisplayName,
   defaultAvatar,
@@ -240,7 +238,6 @@ export function FriendsDetailContent({
           socialState={socialState}
           circles={resolvedCircles}
           activeCircle={activeCircle}
-          searchQuery={searchQuery}
           myDeviceId={myDeviceId}
           friends={snapshot?.friends ?? []}
           refreshTick={refreshTick}

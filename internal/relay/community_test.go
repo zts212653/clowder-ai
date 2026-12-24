@@ -45,6 +45,7 @@ func signedCommunityReq(t *testing.T, id *IdentityKey, method, fullURL string, b
 }
 
 func TestCommunityStoreAndHTTPFlow(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test")
 	if err := hub.EnableRooms(t.TempDir()); err != nil {
 		t.Fatalf("enable rooms: %v", err)
@@ -244,6 +245,7 @@ func TestCommunityStoreAndHTTPFlow(t *testing.T) {
 }
 
 func TestCommunityDisabledReturns501(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test")
 	defer hub.Close()
 	ts := httptest.NewServer(hub.Handler())

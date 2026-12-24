@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(&scheduleDeleteApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(socialPublishProfileHandler{s})
 	s.engine.RegisterApprovalHandler(socialCreatePostHandler{s})
+	s.engine.RegisterApprovalHandler(socialCreateCommentHandler{s})
+	s.engine.RegisterApprovalHandler(socialToggleLikeHandler{s})
 	s.engine.RegisterApprovalHandler(socialKnockHandler{s})
 }
 
@@ -160,7 +163,9 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if settled.ActionType == socialPublishProfileAction && settled.Status == store.ApprovalRejected && s.remoteState.social != nil {
-		_ = s.remoteState.social.MarkProfileDismissed(time.Now().UTC())
+		if err := s.remoteState.social.MarkProfileDismissed(time.Now().UTC()); err != nil {
+			log.Printf("warn: mark social profile dismissed failed: %v", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, settled)
 }

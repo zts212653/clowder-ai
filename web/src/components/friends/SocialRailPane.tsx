@@ -87,8 +87,8 @@ export function SocialRailPane({
           fullWidth
           value={query}
           onChange={onQueryChange}
-          placeholder={L("搜人、动态或圈子…", "Search peers, posts, circles…")}
-          ariaLabel={L("搜索广场与好友", "Search plaza and friends")}
+          placeholder={L("筛圈子或好友…", "Filter circles or friends…")}
+          ariaLabel={L("仅在本机筛选圈子与好友", "Filter circles and friends locally")}
         />
       </div>
 

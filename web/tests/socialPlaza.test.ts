@@ -191,6 +191,7 @@ test("labels and knock placeholder localize cleanly", () => {
   assert.equal(getPostKindLabel("help", "zh"), "求助");
   assert.equal(getPostKindLabel("skill", "en"), "Skill");
   assert.equal(getGateModeLabel("open", "en"), "Open knocks");
+  assert.equal(getGateModeLabel("cat_screen", "zh"), "开放敲门");
   assert.equal(getGateModeLabel("closed", "zh"), "仅展示名片");
   assert.match(buildKnockIntroPlaceholder("Lin", ["RSI", "Eval"], "en"), /RSI \/ Eval/);
   assert.match(buildKnockIntroPlaceholder("林牧", [], "zh"), /林牧/);

@@ -32,7 +32,7 @@ export const SOCIAL_LIMITS = {
 
 export const SOCIAL_POST_KINDS: readonly SocialPostKind[] = ["finding", "help", "skill", "work"];
 
-export const SOCIAL_GATE_MODES: readonly SocialGateMode[] = ["cat_screen", "open", "closed"];
+export const SOCIAL_GATE_MODES: readonly SocialGateMode[] = ["open", "closed"];
 
 export function getSeedCirclesFallback(locale: Locale): CommunityCircle[] {
   const isEn = locale === "en";
@@ -204,12 +204,10 @@ export function getPostKindLabel(kind: string, locale: Locale): string {
 export function getGateModeLabel(mode: string | undefined, locale: Locale): string {
   const isEn = locale === "en";
   switch (mode) {
-    case "open":
-      return isEn ? "Open knocks" : "开放敲门";
     case "closed":
       return isEn ? "Card only" : "仅展示名片";
     default:
-      return isEn ? "Cat screens first" : "猫先初筛";
+      return isEn ? "Open knocks" : "开放敲门";
   }
 }
 
