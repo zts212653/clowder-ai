@@ -35,6 +35,8 @@ type Hub struct {
 	rooms          *RoomStore
 	telemetry      *TelemetryStore
 	telemetryLimit *telemetryLimiter
+	community      *CommunityStore
+	communityLimit *telemetryLimiter
 
 	roomReplayMu sync.Mutex
 	roomReplays  map[string]time.Time
@@ -140,6 +142,7 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		mailbox:        newPeerMailboxStore(),
 		roomReplays:    make(map[string]time.Time),
 		telemetryLimit: newTelemetryLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
+		communityLimit: newTelemetryLimiter(communityWriteRateMax, communityWriteRateWindow),
 	}
 }
 
@@ -187,6 +190,7 @@ func (h *Hub) Close() {
 		_ = rs.Close()
 	}
 	h.closeTelemetry()
+	h.closeCommunity()
 }
 
 // Handler returns the HTTP handler for `clowder relay`.
@@ -205,6 +209,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("POST /relay/telemetry", h.handleTelemetryIngest)
 	h.registerPeerMailboxRoutes(mux)
 	h.registerRoomRoutes(mux)
+	h.registerCommunityRoutes(mux)
 	if h.webFS != nil {
 		staticHandler := h.staticWebHandler()
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -246,6 +251,7 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 	activeClients := len(h.clients)
 	activeSessions := len(h.sessions)
 	telemetryEnabled := h.telemetry != nil
+	communityEnabled := h.community != nil
 	h.mu.RUnlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -260,6 +266,7 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"uptimeSec":        int64(time.Since(h.startedAt).Seconds()),
 		"tokenRequired":    h.token != "",
 		"telemetryEnabled": telemetryEnabled,
+		"communityEnabled": communityEnabled,
 		"protocolUrl":      "/relay/protocol",
 	})
 }

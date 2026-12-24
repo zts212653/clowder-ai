@@ -547,6 +547,14 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	// (pending lists, closed-loop context and per-loop sections all render stored titles).
 	promptLoops := m.promptSafeLoops(ctx, st.loops, st.cfg.LastOrganizedAt)
 	sysPrompt, userPrompt := buildOrganizerPrompts(m.nowFn(), loc, st.cfg, st.mems, promptLoops, allAgents, deltaMsgs, loopTopicMsgs, lessonsSnap)
+	m.mu.Lock()
+	socialHook := m.socialPromptFn
+	m.mu.Unlock()
+	if socialHook != nil {
+		if extra := strings.TrimSpace(socialHook(ctx, loc)); extra != "" {
+			userPrompt += "\n\n" + extra
+		}
+	}
 	userPrompt = organizerContext(loc, st.version, st.startedAt, st.cfg.LastOrganizedAt, promptLoops) + userPrompt
 
 	runCtx, cancel := context.WithTimeout(ctx, organizerTimeout)

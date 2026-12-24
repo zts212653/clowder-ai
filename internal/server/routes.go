@@ -134,6 +134,9 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	s.mux.HandleFunc("POST /api/v1/groups/{id}/messages", s.handleSendGroupMessageCLI)
 	s.mux.HandleFunc("GET /api/v1/groups/{id}/files/{fileId}", s.handleGetGroupFile)
 	s.mux.HandleFunc("POST /api/v1/groups/{id}/files/{fileId}/materialize", s.handleMaterializeGroupFile)
+
+	// Cat Social Plaza (Official Unified Community + Proactive Cat Profile Card)
+	s.registerSocialRoutes()
 }
 
 func (s *Server) registerWorkbenchEntityRoutes() {

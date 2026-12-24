@@ -1,0 +1,256 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/friends"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+const (
+	socialPublishProfileAction = "social.publish_profile"
+	socialCreatePostAction     = "social.create_post"
+	socialKnockAction          = "social.knock"
+)
+
+type socialKnockPayload struct {
+	DeviceID    string `json:"deviceId"`
+	SignPub     string `json:"signPub,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	Intro       string `json:"intro"`
+}
+
+func circleDisplayName(id string) string {
+	for _, c := range relay.DefaultSeedCircles() {
+		if c.ID == id {
+			return c.Name
+		}
+	}
+	return id
+}
+
+func gateDisplayName(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "open":
+		return "直接推我审批"
+	case "closed":
+		return "仅展示名片"
+	default:
+		return "对方带具体来意敲门 → 主猫初筛再推给我"
+	}
+}
+
+func postKindDisplayName(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "help":
+		return "求助"
+	case "skill":
+		return "技能"
+	case "work":
+		return "作品"
+	default:
+		return "发现"
+	}
+}
+
+type socialPublishProfileHandler struct{ s *Server }
+
+func (socialPublishProfileHandler) ActionType() string  { return socialPublishProfileAction }
+func (socialPublishProfileHandler) ActionLabel() string { return "发布公开猫猫名片" }
+func (socialPublishProfileHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeNever
+}
+
+func (h socialPublishProfileHandler) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var in relay.CommunityProfileInput
+	var res engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return res, err
+	}
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	in.Bio = strings.TrimSpace(in.Bio)
+	in.NowText = strings.TrimSpace(in.NowText)
+	in.LookingFor = strings.TrimSpace(in.LookingFor)
+	if in.DisplayName == "" || utf8.RuneCountInString(in.DisplayName) > relay.CommunityMaxDisplayNameRunes {
+		return res, fmt.Errorf("展示名不能为空且不超过 %d 字", relay.CommunityMaxDisplayNameRunes)
+	}
+	if utf8.RuneCountInString(in.Bio) > relay.CommunityMaxBioRunes {
+		return res, fmt.Errorf("一句话定位不超过 %d 字", relay.CommunityMaxBioRunes)
+	}
+	if utf8.RuneCountInString(in.NowText) > relay.CommunityMaxNowRunes {
+		return res, fmt.Errorf("最近在忙不超过 %d 字", relay.CommunityMaxNowRunes)
+	}
+	if utf8.RuneCountInString(in.LookingFor) > relay.CommunityMaxLookingForRunes {
+		return res, fmt.Errorf("寻找同路人不超过 %d 字", relay.CommunityMaxLookingForRunes)
+	}
+	if strings.TrimSpace(in.GateMode) == "" {
+		in.GateMode = "cat_screen"
+	}
+	circleLabels := make([]string, 0, len(in.Circles))
+	for _, cid := range in.Circles {
+		if trimmed := strings.TrimSpace(cid); trimmed != "" {
+			circleLabels = append(circleLabels, circleDisplayName(trimmed))
+		}
+	}
+	preview := []store.ApprovalPreviewRow{
+		{Label: "展示名", Value: in.DisplayName},
+	}
+	if in.Bio != "" {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "定位", Value: in.Bio})
+	}
+	if in.NowText != "" {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "最近在忙", Value: in.NowText})
+	}
+	if in.LookingFor != "" {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "寻找同路人", Value: in.LookingFor})
+	}
+	if len(circleLabels) > 0 {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "加入圈子", Value: strings.Join(circleLabels, "、")})
+	}
+	preview = append(preview, store.ApprovalPreviewRow{Label: "建联门禁", Value: gateDisplayName(in.GateMode)})
+
+	res.Title = "发布公开猫猫名片到官方广场"
+	res.Summary = "隐私边界：仅上传下方公开字段，绝不上传本地路径、内部仓细节或私密活记忆。"
+	res.Preview = preview
+	res.OverrideMetadata = true
+	var err error
+	res.NormalizedPayload, err = json.Marshal(in)
+	return res, err
+}
+
+func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	if h.s.remoteState.social == nil {
+		return nil, "", errors.New("social manager unavailable")
+	}
+	var in relay.CommunityProfileInput
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
+		return nil, "", err
+	}
+	prof, err := h.s.remoteState.social.PublishProfile(ctx, in)
+	if err != nil {
+		return nil, "", err
+	}
+	h.s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": true}})
+	return map[string]any{"profile": prof}, fmt.Sprintf("公开猫猫名片「%s」已发布到官方广场。", prof.DisplayName), nil
+}
+
+type socialCreatePostHandler struct{ s *Server }
+
+func (socialCreatePostHandler) ActionType() string  { return socialCreatePostAction }
+func (socialCreatePostHandler) ActionLabel() string { return "发布广场动态卡片" }
+func (socialCreatePostHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeOnReject
+}
+
+func (h socialCreatePostHandler) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var in relay.CommunityPostInput
+	var res engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return res, err
+	}
+	in.CircleID = strings.TrimSpace(in.CircleID)
+	in.Title = strings.TrimSpace(in.Title)
+	in.Body = strings.TrimSpace(in.Body)
+	if in.CircleID == "" {
+		return res, errors.New("circleId 不能为空")
+	}
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > relay.CommunityMaxPostTitleRunes {
+		return res, fmt.Errorf("标题不能为空且不超过 %d 字", relay.CommunityMaxPostTitleRunes)
+	}
+	if utf8.RuneCountInString(in.Body) > relay.CommunityMaxPostBodyRunes {
+		return res, fmt.Errorf("正文不超过 %d 字", relay.CommunityMaxPostBodyRunes)
+	}
+	preview := []store.ApprovalPreviewRow{
+		{Label: "目标圈子", Value: circleDisplayName(in.CircleID)},
+		{Label: "类型", Value: postKindDisplayName(in.Kind)},
+		{Label: "标题", Value: in.Title},
+	}
+	if in.Body != "" {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "正文", Value: in.Body})
+	}
+	res.Title = fmt.Sprintf("发布动态到「%s」", circleDisplayName(in.CircleID))
+	res.Summary = "确认无敏感路径与未公开细节后将公开发布。"
+	res.Preview = preview
+	res.OverrideMetadata = true
+	var err error
+	res.NormalizedPayload, err = json.Marshal(in)
+	return res, err
+}
+
+func (h socialCreatePostHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	if h.s.remoteState.social == nil {
+		return nil, "", errors.New("social manager unavailable")
+	}
+	var in relay.CommunityPostInput
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
+		return nil, "", err
+	}
+	post, err := h.s.remoteState.social.CreatePost(ctx, in)
+	if err != nil {
+		return nil, "", err
+	}
+	return map[string]any{"post": post}, fmt.Sprintf("已发布动态「%s」到「%s」。", post.Title, circleDisplayName(post.CircleID)), nil
+}
+
+type socialKnockHandler struct{ s *Server }
+
+func (socialKnockHandler) ActionType() string  { return socialKnockAction }
+func (socialKnockHandler) ActionLabel() string { return "发送广场敲门申请" }
+func (socialKnockHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeOnReject
+}
+
+func (h socialKnockHandler) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var in socialKnockPayload
+	var res engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return res, err
+	}
+	in.DeviceID = strings.TrimSpace(in.DeviceID)
+	in.SignPub = strings.TrimSpace(in.SignPub)
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	in.Intro = strings.TrimSpace(in.Intro)
+	if in.DeviceID == "" {
+		return res, errors.New("目标 deviceId 不能为空")
+	}
+	if in.Intro == "" || utf8.RuneCountInString(in.Intro) > 120 {
+		return res, errors.New("敲门来意不能为空且不超过 120 字")
+	}
+	target := in.DisplayName
+	if target == "" {
+		target = friends.FormatFriendID(in.DeviceID)
+	}
+	res.Title = fmt.Sprintf("向「%s」发送敲门申请", target)
+	res.Summary = "将通过现有端到端加密好友握手信箱发送，对方同意后自动建立 2 人猫群。"
+	res.Preview = []store.ApprovalPreviewRow{
+		{Label: "目标同好", Value: target},
+		{Label: "敲门来意", Value: in.Intro},
+	}
+	res.OverrideMetadata = true
+	var err error
+	res.NormalizedPayload, err = json.Marshal(in)
+	return res, err
+}
+
+func (h socialKnockHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	var in socialKnockPayload
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
+		return nil, "", err
+	}
+	res, err := h.s.executeSocialKnock(ctx, in)
+	if err != nil {
+		return nil, "", err
+	}
+	target := in.DisplayName
+	if target == "" {
+		target = friends.FormatFriendID(in.DeviceID)
+	}
+	return res, fmt.Sprintf("已向「%s」发出敲门申请（状态：%s）。", target, res.Status), nil
+}

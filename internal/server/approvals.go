@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -21,6 +22,9 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(&scheduleCreateApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleUpdateApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleDeleteApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(socialPublishProfileHandler{s})
+	s.engine.RegisterApprovalHandler(socialCreatePostHandler{s})
+	s.engine.RegisterApprovalHandler(socialKnockHandler{s})
 }
 
 // --- HTTP Handlers ---
@@ -154,6 +158,9 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
+	}
+	if settled.ActionType == socialPublishProfileAction && settled.Status == store.ApprovalRejected && s.remoteState.social != nil {
+		_ = s.remoteState.social.MarkProfileDismissed(time.Now().UTC())
 	}
 	writeJSON(w, http.StatusOK, settled)
 }
