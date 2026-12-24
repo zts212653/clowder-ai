@@ -317,6 +317,8 @@ func runPluginCheckCLI(args []string, defaultDB string, out io.Writer) error {
 		state := "已是最新"
 		if it.Error != "" {
 			state = "检查失败: " + it.Error
+		} else if it.SourceType == "bundled" {
+			state = "随安装包更新"
 		} else if !it.Checkable {
 			state = "无法自动检查，请重新安装"
 		} else if it.ChangeType == "content" {
