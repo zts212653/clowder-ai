@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -508,5 +509,53 @@ func TestDesktopDoesNotClaimManagedOwnershipAcrossDifferentDataDirs(t *testing.T
 	_, attached := ctrlB.Current()
 	if !attached {
 		t.Fatal("expected foreign dataDir server to be downgraded to Attached=true")
+	}
+}
+
+func TestDesktopCleanupSkipsShutdownManagedWhenKeepBackendMarkerPresent(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	if err := updater.WriteDesktopState(dbPath, os.Getpid(), "v2.1.0"); err != nil {
+		t.Fatalf("WriteDesktopState: %v", err)
+	}
+	if err := updater.MarkKeepBackendOnQuit(dir); err != nil {
+		t.Fatalf("MarkKeepBackendOnQuit: %v", err)
+	}
+
+	var shutdownCalled atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","version":"v2.1.0"}`))
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":6262,"managedByDesktop":true,"dataDir":` + strconv.Quote(dir) + `}`))
+		case "/api/v1/local/shutdown":
+			shutdownCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	shell := &desktopShell{
+		dataPath:     dbPath,
+		watchdogStop: make(chan struct{}),
+	}
+	shell.backendCtrl = newDesktopBackendController(&backendTarget{URL: srv.URL, Attached: false, PID: 6262}, "127.0.0.1:0", dbPath, "v2.1.0", &shell.quitting)
+
+	shell.cleanup()
+
+	if shutdownCalled.Load() {
+		t.Fatal("desktop cleanup must NOT shut down managed backend when keep-backend-on-quit marker is present")
+	}
+	if updater.IsKeepBackendOnQuitActive(dir) {
+		t.Fatal("expected cleanup to consume keep-backend-on-quit marker")
+	}
+	if _, err := updater.ReadDesktopState(dbPath); !os.IsNotExist(err) {
+		t.Fatalf("expected cleanup to remove its own desktop.json, got err=%v", err)
 	}
 }

@@ -676,8 +676,17 @@ func (s *Server) runServerSelfUpdate(mgr *serverUpdateManager, exePath, curVer, 
 	mgr.mu.Unlock()
 	s.publishUpdateState(snapRestart)
 
-	if desktopUpdated && desktopInst != nil && updater.IsDesktopRunning() {
-		_ = updater.RestartDesktopApp(desktopInst)
+	dataPath := ""
+	if s.store != nil {
+		if p := strings.TrimSpace(s.store.Path()); p != "" && p != ":memory:" {
+			dataPath = p
+		}
+	}
+	if desktopUpdated && desktopInst != nil && updater.IsDesktopRunningForData(dataPath) {
+		_ = updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
+			DataPath:    dataPath,
+			KeepBackend: true,
+		})
 	}
 	s.finishSelfUpdateHandover(mgr, exePath, tag)
 }

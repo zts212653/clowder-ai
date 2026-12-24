@@ -760,7 +760,7 @@ var (
 	desktopGracefulWait   = 3 * time.Second
 	desktopTermWait       = 3 * time.Second
 	desktopKillWait       = 1500 * time.Millisecond
-	desktopStartWait      = 3 * time.Second
+	desktopStartWait      = 5 * time.Second
 )
 
 // IsDesktopRunning reports whether a clowder-desktop process appears to be running.
@@ -852,22 +852,7 @@ func StopRunningDesktop() {
 // installed desktop app, and verifies that it actually came up (retrying once if
 // the OS launcher swallowed the first open during process teardown).
 func RestartDesktopApp(install *DesktopInstall) error {
-	if install == nil {
-		return errors.New("desktop install target is nil")
-	}
-	StopRunningDesktop()
-	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := desktopLaunchFn(install); err != nil {
-			lastErr = err
-			continue
-		}
-		if waitDesktopState(true, desktopStartWait) {
-			return nil
-		}
-		lastErr = errors.New("桌面端进程未能保持运行")
-	}
-	return lastErr
+	return RestartDesktopAppWithOptions(install, RestartDesktopOptions{})
 }
 
 // ScheduleDesktopRelaunch starts a detached helper that waits for the current
@@ -881,9 +866,10 @@ func ScheduleDesktopRelaunch(install *DesktopInstall, delay time.Duration) error
 	if sec < 1 {
 		sec = 1
 	}
+	selfPID := os.Getpid()
 	switch install.Kind {
 	case DesktopKindMacApp:
-		script := fmt.Sprintf("sleep %d; i=0; while pgrep -x clowder-desktop >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; app=$1; shift; open -a \"$app\" --args \"$@\"", sec)
+		script := fmt.Sprintf("sleep %d; i=0; while kill -0 %d >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; app=$1; shift; open -n -a \"$app\" --args \"$@\"", sec, selfPID)
 		cmd := exec.Command("/bin/sh", append([]string{"-c", script, "relaunch", install.Path}, os.Args[1:]...)...)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -893,7 +879,7 @@ func ScheduleDesktopRelaunch(install *DesktopInstall, delay time.Duration) error
 	case DesktopKindWinDir:
 		_ = EnsureWindowsInstallIntegrity(install.Path, install.CLIBinPath)
 		backupPath := LatestRetiredWindowsBinary(install.Path)
-		script := WindowsRelaunchScriptWithArgs(os.Getpid(), sec, install.Path, backupPath, os.Args[1:])
+		script := WindowsRelaunchScriptWithArgs(selfPID, sec, install.Path, backupPath, os.Args[1:])
 		cmd := exec.Command(resolveWindowsPowerShell(), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 		procutil.HideWindow(cmd)
 		if err := cmd.Start(); err != nil {
@@ -902,7 +888,7 @@ func ScheduleDesktopRelaunch(install *DesktopInstall, delay time.Duration) error
 		_ = cmd.Process.Release()
 		return nil
 	default:
-		script := fmt.Sprintf("sleep %d; i=0; while pgrep -x clowder-desktop >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; \"$@\" >/dev/null 2>&1 &", sec)
+		script := fmt.Sprintf("sleep %d; i=0; while kill -0 %d >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; \"$@\" >/dev/null 2>&1 &", sec, selfPID)
 		cmd := exec.Command("/bin/sh", append([]string{"-c", script, "relaunch", install.Path}, os.Args[1:]...)...)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -983,13 +969,15 @@ func LaunchDesktopApp(install *DesktopInstall) error {
 func launchDesktopAppOS(install *DesktopInstall) error {
 	switch install.Kind {
 	case DesktopKindMacApp:
-		out, err := exec.Command("open", "-a", install.Path).CombinedOutput()
+		// Use -n so macOS always launches the freshly updated app bundle instead of
+		// routing the open request to a hidden draining legacy instance sharing the bundle ID.
+		out, err := exec.Command("open", "-n", "-a", install.Path).CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))
 			if msg != "" {
-				return fmt.Errorf("open -a %q: %w (%s)", install.Path, err, msg)
+				return fmt.Errorf("open -n -a %q: %w (%s)", install.Path, err, msg)
 			}
-			return fmt.Errorf("open -a %q: %w", install.Path, err)
+			return fmt.Errorf("open -n -a %q: %w", install.Path, err)
 		}
 		return nil
 	case DesktopKindWinDir:

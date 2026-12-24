@@ -115,8 +115,11 @@ func main() {
 	syncInitialDesktopLocale(backend.URL)
 
 	shell.backendCtrl = newDesktopBackendController(backend, addr, dataPath, version, &shell.quitting)
-	if !useWailsSingleInstance() && takingOver {
-		_ = acquireDesktopInstanceWithWait(dataPath, 5*time.Second)
+	if !useWailsSingleInstance() {
+		if takingOver {
+			_ = acquireDesktopInstanceWithWait(dataPath, 5*time.Second)
+		}
+		_ = updater.WriteDesktopState(dataPath, os.Getpid(), version)
 	}
 
 	safeNotifier := shell.initBridge(backend.URL)
@@ -201,6 +204,7 @@ func (s *desktopShell) currentBackendURL() string {
 func (s *desktopShell) cleanup() {
 	s.quitting.Store(true)
 	s.stopWatchdog()
+	updater.RemoveDesktopStateIfOwner(s.dataPath, os.Getpid())
 	releaseDesktopInstance()
 	s.uiMu.Lock()
 	curBridge, curBadge, curSys := s.bridge, s.badgeCtrl, s.sysCtrl
@@ -214,7 +218,11 @@ func (s *desktopShell) cleanup() {
 	if curBridge != nil {
 		_ = curBridge.Close()
 	}
-	if !s.keepBackendOnQuit.Load() && s.backendCtrl != nil {
+	keepBackend := s.keepBackendOnQuit.Load()
+	if !keepBackend && strings.TrimSpace(s.dataPath) != "" {
+		keepBackend = updater.TakeKeepBackendOnQuit(filepath.Dir(s.dataPath))
+	}
+	if !keepBackend && s.backendCtrl != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := s.backendCtrl.ShutdownManaged(ctx, "desktop quit"); err != nil {
