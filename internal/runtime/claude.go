@@ -148,10 +148,6 @@ func isSupportedInlineImageMIME(mimeType string) bool {
 	}
 }
 
-func marshalClaudeUserFrame(text string, attachments []Attachment) ([]byte, error) {
-	return marshalClaudeUserFrameWithUUID("", text, attachments)
-}
-
 func marshalClaudeUserFrameWithUUID(uuid, text string, attachments []Attachment) ([]byte, error) {
 	var blocks []map[string]any
 	for _, att := range attachments {

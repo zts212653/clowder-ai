@@ -14,7 +14,6 @@ type claudeStreamParser struct {
 	activeParentTools     map[string]bool
 	subagentSteps         map[string][]string
 	model                 string
-	defaultErrMsg         string
 	lastSyntheticAPIError string
 	emittedSessionInit    bool
 	lastResultIsError     bool
@@ -139,20 +138,12 @@ type claudeStreamRateLimit struct {
 }
 
 func newClaudeStreamParser() *claudeStreamParser {
-	return newClaudeStreamParserWithDefaultErr("claude execution failed")
-}
-
-func newClaudeStreamParserWithDefaultErr(defaultErrMsg string) *claudeStreamParser {
-	if strings.TrimSpace(defaultErrMsg) == "" {
-		defaultErrMsg = "claude execution failed"
-	}
 	return &claudeStreamParser{
 		streamedMsgIDs:    map[string]bool{},
 		streamedThinkIDs:  map[string]bool{},
 		toolNames:         map[string]string{},
 		activeParentTools: map[string]bool{},
 		subagentSteps:     map[string][]string{},
-		defaultErrMsg:     defaultErrMsg,
 	}
 }
 
@@ -171,11 +162,6 @@ func normalizeStreamModel(model string) string {
 		return ""
 	}
 	return m
-}
-
-func parseClaudeLine(line []byte, emit func(Event)) {
-	p := newClaudeStreamParser()
-	p.HandleLine(line, emit)
 }
 
 func extractClaudeToolResultContent(raw json.RawMessage) (string, []ToolImage) {
@@ -544,10 +530,7 @@ func (p *claudeStreamParser) handleResultEvent(env *claudeStreamEnvelope, emit f
 			msg = p.lastSyntheticAPIError
 		}
 		if msg == "" {
-			msg = p.defaultErrMsg
-			if msg == "" {
-				msg = "claude execution failed"
-			}
+			msg = "claude execution failed"
 		}
 		emit(Event{Kind: EventError, Err: msg})
 	}

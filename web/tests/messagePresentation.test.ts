@@ -139,7 +139,7 @@ test("classifyTimelineMessage routes user, agent, event, schedule, system, frien
   assert.equal(groupHuman.kind, "group_human");
   if (groupHuman.kind === "group_human") {
     assert.equal(groupHuman.group.ownerName, "林溪");
-    assert.equal(groupHuman.group.ownerSeed, "dev-linxi");
+    assert.equal(groupHuman.group.deviceId, "dev-linxi");
   }
 
   const groupCat = classifyTimelineMessage(
@@ -194,7 +194,6 @@ test("normalizeGroupMessage resolves live groupMembers avatars/names and falls b
   assert.equal(matchedHuman.kind, "human");
   assert.equal(matchedHuman.ownerName, "王大拿");
   assert.equal(matchedHuman.ownerAvatar, "emoji:🦊");
-  assert.equal(matchedHuman.ownerSeed, "dev-wang");
 
   // Matched group cat prefers live cat avatar/color/adapter/id (case-insensitive name match)
   const matchedCat = normalizeGroupMessage(
@@ -228,7 +227,6 @@ test("normalizeGroupMessage resolves live groupMembers avatars/names and falls b
   assert.equal(fallbackHuman.kind, "human");
   assert.equal(fallbackHuman.ownerName, "Member");
   assert.equal(fallbackHuman.ownerAvatar, undefined);
-  assert.equal(fallbackHuman.ownerSeed, "Member");
 
   const fallbackCat = normalizeGroupMessage(
     makeMsg({ senderType: "event", senderName: "", eventMeta: { eventType: "group_message", title: "kind=cat" } }),

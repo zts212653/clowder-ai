@@ -13,6 +13,50 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func testExternalEventPrompt(m store.Message, loc i18n.Locale) string {
+	return formatExternalEventPromptForLocaleWithOpts(m, loc, "", "")
+}
+
+func testBuildSystemPrompt(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string) string {
+	return BuildSystemPromptWithLineageAndLocale(self, topic, allAgents, cliEnabled, commonsSchema, "", TopicLineageContext{}, i18n.LocaleZhCN)
+}
+
+func buildSystemPromptForOS(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
+	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleZhCN)
+}
+
+func buildSystemPromptForOSEn(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
+	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleEn)
+}
+
+func testBuildTurnPrompt(
+	self store.Agent,
+	agentNames map[string]string,
+	allMessages []store.Message,
+	seenIDs map[string]bool,
+	hasSession bool,
+	trigger store.Message,
+	critique bool,
+	handoffGoal string,
+	historyBudgetRunes int,
+	perMsgBudgetRunes int,
+	loc i18n.Locale,
+	renderEvent func(store.Message, i18n.Locale) string,
+	concurrentPeers ...ConcurrentPeerHint,
+) TurnPromptResult {
+	replyCh := normalizeChannel(trigger.Channel)
+	if replyCh == store.ChannelDM && trigger.Action != nil && (trigger.Action.Action == "handoff" || trigger.Action.Action == "parallel") {
+		replyCh = store.ChannelPublic
+	}
+	if renderEvent == nil {
+		renderEvent = testExternalEventPrompt
+	}
+	return buildTurnPromptForChannel(
+		self, agentNames, allMessages, seenIDs, hasSession, trigger,
+		replyCh, critique, handoffGoal, historyBudgetRunes, perMsgBudgetRunes, loc, renderEvent, concurrentPeers...,
+	)
+}
+
 func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "codex", Name: "codex", DisplayName: "砚砚", Adapter: "codex", Available: true}
@@ -132,18 +176,18 @@ func TestBuildSystemPromptWithFallbackInstructions(t *testing.T) {
 	self := store.Agent{ID: "codex", Name: "codex", DisplayName: "砚砚", Adapter: "codex", Available: true}
 	topic := store.Topic{ID: "t1"}
 
-	empty := BuildSystemPromptWithFallbackInstructions(self, topic, []store.Agent{self}, true, nil, "   \n")
+	empty := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, "   \n", TopicLineageContext{}, i18n.LocaleZhCN)
 	if strings.Contains(empty, "# 资源库共享指令") {
 		t.Fatalf("whitespace fallback instructions should not inject section:\n%s", empty)
 	}
 
-	withInstr := BuildSystemPromptWithFallbackInstructions(self, topic, []store.Agent{self}, true, nil, "# 用户画像\n偏好中文")
+	withInstr := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, "# 用户画像\n偏好中文", TopicLineageContext{}, i18n.LocaleZhCN)
 	if !strings.Contains(withInstr, "# 资源库共享指令") || !strings.Contains(withInstr, "# 用户画像\n偏好中文") {
 		t.Fatalf("expected fallback instructions in system prompt:\n%s", withInstr)
 	}
 
 	huge := strings.Repeat("甲", maxFallbackInstructionsRunes+500)
-	truncated := BuildSystemPromptWithFallbackInstructions(self, topic, []store.Agent{self}, true, nil, huge)
+	truncated := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, huge, TopicLineageContext{}, i18n.LocaleZhCN)
 	if !strings.Contains(truncated, "其余内容过长已截断") {
 		t.Fatalf("expected truncation notice for oversized fallback instructions")
 	}
@@ -482,12 +526,12 @@ func historyTestSelf() store.Agent {
 
 func zhHistoryPrompt(t *testing.T, msgs []store.Message, trigger store.Message, hasSession bool, seen map[string]bool, budget, perMsg int) TurnPromptResult {
 	t.Helper()
-	return buildTurnPromptWithLimit(historyTestSelf(), historyTestNames(), msgs, seen, hasSession, trigger, false, "", budget, perMsg)
+	return testBuildTurnPrompt(historyTestSelf(), historyTestNames(), msgs, seen, hasSession, trigger, false, "", budget, perMsg, i18n.LocaleZhCN, nil)
 }
 
 func enHistoryPrompt(t *testing.T, msgs []store.Message, trigger store.Message, hasSession bool, seen map[string]bool, budget, perMsg int) TurnPromptResult {
 	t.Helper()
-	return buildTurnPromptWithLimitAndLocale(historyTestSelf(), historyTestNames(), msgs, seen, hasSession, trigger, false, "", budget, perMsg, i18n.LocaleEn)
+	return testBuildTurnPrompt(historyTestSelf(), historyTestNames(), msgs, seen, hasSession, trigger, false, "", budget, perMsg, i18n.LocaleEn, nil)
 }
 
 func historyHeaderLine(t *testing.T, prompt string, seq int) string {

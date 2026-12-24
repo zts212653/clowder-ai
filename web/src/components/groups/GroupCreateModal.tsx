@@ -58,7 +58,6 @@ function GroupFriendPickList({
             <HumanAvatar
               name={f.name}
               avatar={f.avatar}
-              seed={f.deviceId || f.name}
               size={24}
               badge={<span className={`grp-h-dot${f.status !== "offline" ? " is-online" : ""}`} />}
             />

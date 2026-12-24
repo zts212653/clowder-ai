@@ -258,19 +258,19 @@ func TestACPParserBoundedTailExecutorError(t *testing.T) {
 		p.appendAssistantText(longLine)
 	}
 	p.appendAssistantText("⚠ agent executor error: upstream rate limit\n")
-	if got := extractACPExecutorError(p.takeTurnAssistantText()); got != "agent executor error: upstream rate limit" {
+	if got := p.finishTurn(nil); got != "agent executor error: upstream rate limit" {
 		t.Fatalf("expected trailing executor error after long reply, got %q", got)
 	}
 
 	// 2. Single unbroken >4KB line containing error text in the middle must not false-positive.
 	p.appendAssistantText(strings.Repeat("a", 5000) + "agent executor error: fake")
-	if got := extractACPExecutorError(p.takeTurnAssistantText()); got != "" {
+	if got := p.finishTurn(nil); got != "" {
 		t.Fatalf("expected no false positive on unbroken long line, got %q", got)
 	}
 
 	// 3. Direct short executor error without newlines still matches.
 	p.appendAssistantText("agent executor error: direct fail")
-	if got := extractACPExecutorError(p.takeTurnAssistantText()); got != "agent executor error: direct fail" {
+	if got := p.finishTurn(nil); got != "agent executor error: direct fail" {
 		t.Fatalf("expected direct short executor error, got %q", got)
 	}
 }
@@ -286,7 +286,7 @@ func BenchmarkACPParserLongReply(b *testing.B) {
 		for _, fr := range frames {
 			p.HandleUpdate(fr, "sess-bench", func(Event) { emitted++ })
 		}
-		_ = p.takeTurnAssistantText()
+		_ = p.finishTurn(nil)
 	}
 	if emitted == 0 {
 		b.Fatal("expected parsed ACP events")

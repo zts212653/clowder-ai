@@ -438,10 +438,10 @@ func TestLookupIDFirstAndAmbiguityRejection(t *testing.T) {
 
 	// 7) Ambiguous name rejection for friends and requests.
 	sameName := "重名好友"
-	if _, err := fmB.UpdateFriend(ctx, devA, &sameName, nil); err != nil {
+	if _, err := fmB.UpdateFriendFields(ctx, devA, &sameName, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmB.UpdateFriend(ctx, devC, &sameName, nil); err != nil {
+	if _, err := fmB.UpdateFriendFields(ctx, devC, &sameName, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fmB.ResolveFriend(sameName); !errors.Is(err, ErrAmbiguousFriend) {
@@ -639,7 +639,7 @@ func TestReAddExistingFriendPreservesLocalAliasAndRefreshesMetadata(t *testing.T
 		t.Fatalf("B accept A: synced=%v err=%v", synced, err)
 	}
 	alias := "老王"
-	if _, err := fmA.UpdateFriend(ctx, devB, &alias, nil); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, devB, &alias, nil, nil, nil, nil); err != nil {
 		t.Fatalf("A rename B to 老王: %v", err)
 	}
 

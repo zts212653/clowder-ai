@@ -30,16 +30,12 @@ function tickerFixture(reduced = false) {
       },
     },
   });
-  const node = () => ({ style: { transform: "" }, isConnected: true });
   const tick = () => timers.forEach((fn) => fn());
-  return { subscribe, node, timers, tick, doc, motion };
+  return { subscribe, timers, tick, doc, motion };
 }
 
 test("mixed indicators share phase and release inline styles on pause and completion", () => {
-  const { subscribe, node, timers, tick, doc, motion } = tickerFixture();
-  const ring = node();
-  const stopRing = subscribe(ring);
-  tick();
+  const { subscribe, timers, tick, doc, motion } = tickerFixture();
   const element = (tagName = "I") =>
     ({
       tagName,
@@ -50,6 +46,7 @@ test("mixed indicators share phase and release inline styles on pause and comple
   const hint = element("SPAN");
   const dots = [element(), element(), element()];
   const stopDots = subscribe(dots[0], dotsPainter([...dots, hint]));
+  tick();
   const knownProgress = subscribe(fill, progressPainter(fill));
   assert.equal(timers.size, 1);
   const initial = fill.style.transform;
@@ -80,7 +77,6 @@ test("mixed indicators share phase and release inline styles on pause and comple
   stopDots();
   tick();
   reset();
-  stopRing();
   assert.equal(timers.size, 0);
   assert.equal(getEventListeners(doc, "visibilitychange").length, 0);
   assert.equal(getEventListeners(motion, "change").length, 0);

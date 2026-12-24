@@ -107,10 +107,9 @@ func TestEngineDrainBridgeSteerAndSSEMirroring(t *testing.T) {
 	sseCh, unsub := engNew.Broker().Subscribe(tp.ID)
 	defer unsub()
 
-	bc := handoff.NewBridgeClient(sock)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	engNew.AttachPredecessor(ctx, slots, bc)
+	engNew.AttachUpstreams(ctx, []handoff.UpstreamBridge{{BridgeSock: sock, ActiveSlots: slots}})
 
 	// New engine should report the draining agent as active.
 	if active := engNew.ActiveAgents(tp.ID); len(active) != 1 || active[0] != ag.ID {
@@ -602,7 +601,7 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 
 	ctxNew, cancelNew := context.WithCancel(context.Background())
 	defer cancelNew()
-	engNew.AttachPredecessor(ctxNew, slots, handoff.NewBridgeClient(bs.SockPath()))
+	engNew.AttachUpstreams(ctxNew, []handoff.UpstreamBridge{{BridgeSock: bs.SockPath(), ActiveSlots: slots}})
 
 	// Successor should see remote public active message ID for work card attachment.
 	msgID, ch, active := engNew.ActiveTurnInfo(tp.ID, cat1.ID)
@@ -680,7 +679,7 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 	if len(dmSlots) != 1 || dmSlots[0].Channel != string(store.ChannelDM) {
 		t.Fatalf("expected draining DM slot, got %+v", dmSlots)
 	}
-	engNew.AttachPredecessor(ctxNew, dmSlots, handoff.NewBridgeClient(bsDM.SockPath()))
+	engNew.AttachUpstreams(ctxNew, []handoff.UpstreamBridge{{BridgeSock: bsDM.SockPath(), ActiveSlots: dmSlots}})
 
 	dmMsgID, dmCh, dmActive := engNew.ActiveTurnInfo(tp.ID, cat1.ID)
 	if !dmActive || dmCh != store.ChannelDM || dmMsgID == "" {

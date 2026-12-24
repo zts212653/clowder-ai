@@ -185,7 +185,7 @@ func TestFriendsEndToEndRelayLANOfflineRevocationAndHops(t *testing.T) {
 		t.Fatalf("enable LAN on B failed: snap=%+v err=%v", snapB, err)
 	}
 	manualLAN := []string{filepath.ToSlash("127.0.0.1:" + itoa(snapB.EffectivePort))}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &manualLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
 		t.Fatalf("update manual lan addr: %v", err)
 	}
 
@@ -253,7 +253,7 @@ func TestFriendsEndToEndRelayLANOfflineRevocationAndHops(t *testing.T) {
 	}
 	snapB2 := fmB.Snapshot(ctx)
 	manualLAN2 := []string{"127.0.0.1:" + itoa(snapB2.EffectivePort)}
-	_, _ = fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &manualLAN2)
+	_, _ = fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN2, nil, nil, nil)
 	if _, err := fmA.SendMessage(ctx, SendRequest{
 		FriendQuery: "泽丰",
 		Text:        "被删后不应通过",
@@ -333,7 +333,7 @@ func TestFriendsDeliveryHardeningDedupLANPolicyAndHandoverPort(t *testing.T) {
 	defer fake200.Close()
 	fakeAddr := fake200.Listener.Addr().String()
 	addrs := []string{fakeAddr}
-	if _, err := fmA.UpdateFriend(ctx, f.DeviceID, nil, &addrs); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, f.DeviceID, nil, &addrs, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -351,7 +351,7 @@ func TestFriendsDeliveryHardeningDedupLANPolicyAndHandoverPort(t *testing.T) {
 	fake404 := httptest.NewServer(http.NotFoundHandler())
 	defer fake404.Close()
 	addrs404 := []string{fake404.Listener.Addr().String()}
-	if _, err := fmA.UpdateFriend(ctx, f.DeviceID, nil, &addrs404); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, f.DeviceID, nil, &addrs404, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	res404, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: f.DeviceID, LocalTopicID: "work-4", Text: "hi404"})
@@ -379,7 +379,7 @@ func TestFriendsDeliveryHardeningDedupLANPolicyAndHandoverPort(t *testing.T) {
 	}
 	defer s2.Close()
 	twoLAN := []string{"127.0.0.1:" + itoa(s1.port), "127.0.0.1:" + itoa(s2.port)}
-	if _, err := fmA.UpdateFriend(ctx, f.DeviceID, nil, &twoLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, f.DeviceID, nil, &twoLAN, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	resTwo, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: f.DeviceID, LocalTopicID: "work-5", Text: "once"})
@@ -405,7 +405,7 @@ func TestFriendsDeliveryHardeningDedupLANPolicyAndHandoverPort(t *testing.T) {
 	if _, err := fmA.UpdateProfile(ctx, nil, nil, nil, nil, &lanOn, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmA.UpdateFriend(ctx, f.DeviceID, nil, &addrs); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, f.DeviceID, nil, &addrs, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rmB.Close()

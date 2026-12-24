@@ -77,7 +77,7 @@ func TestSpawnSubtopicInheritanceAutoTagAndGuardrails(t *testing.T) {
 	// 2. Verify L0 lineage injection includes parent, source excerpt, and native family.
 	lineage := eng.buildTopicLineage(ctx, res.Topic)
 	self := store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true}
-	sys := BuildSystemPromptWithLineage(self, res.Topic, []store.Agent{self}, true, nil, "", lineage)
+	sys := BuildSystemPromptWithLineageAndLocale(self, res.Topic, []store.Agent{self}, true, nil, "", lineage, i18n.LocaleZhCN)
 	for _, want := range []string{
 		"# 话题父子关联",
 		"我们把后端同步拆出去并行做",

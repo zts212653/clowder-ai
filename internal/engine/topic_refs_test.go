@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -88,7 +89,7 @@ func TestRunTurnInjectsReferencedTopicContext(t *testing.T) {
 
 func TestBuildSteerArgsIncludesReferencedTopics(t *testing.T) {
 	t.Parallel()
-	payload, _, _ := buildSteerArgs("用户", "补充参考 clowder://topic/t-99", nil, ReferencedTopicHint{
+	payload, _, _ := buildSteerArgsForLocale("用户", "补充参考 clowder://topic/t-99", nil, i18n.LocaleZhCN, ReferencedTopicHint{
 		TopicID:      "t-99",
 		Title:        "历史调研",
 		Status:       store.TopicIdle,

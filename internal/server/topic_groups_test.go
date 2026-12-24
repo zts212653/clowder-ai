@@ -397,14 +397,36 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	reg.Register("mock", mock)
 	srv := New(st, engine.New(st, reg), reg)
 	defer srv.Close()
-	run := func(ctx context.Context, status int) {
+	callSuggest := func(method, path, body string) (int, suggestResult) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/api/v1/projects/"+p.ID+"/topic-groups/suggest", strings.NewReader(`{"agentId":"tester"}`)).WithContext(ctx)
+		r := httptest.NewRequest(method, "/api/v1/projects/"+p.ID+"/topic-groups/suggest/"+path, strings.NewReader(body))
 		w := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(w, r)
-		if w.Code != status {
+		var v suggestResult
+		if w.Code < 300 && json.Unmarshal(w.Body.Bytes(), &v) != nil {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
+		return w.Code, v
+	}
+	run := func(body, wantStatus string) suggestResult {
+		t.Helper()
+		code, _ := callSuggest("POST", "start", body)
+		if code != 202 {
+			t.Fatalf("start status=%d", code)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			_, v := callSuggest("GET", "status", "")
+			if v.Status != "running" {
+				if v.Status != wantStatus {
+					t.Fatalf("status=%q want=%q (%+v)", v.Status, wantStatus, v)
+				}
+				return v
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("suggestion task did not settle")
+		return suggestResult{}
 	}
 	mock.Handler = func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		for _, key := range []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_VISUAL_DIR", "ORCA_CHAT_SCRATCH_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"} {
@@ -423,7 +445,7 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"assignments":[{"topicId":"` + topic.ID + `","groupName":"Release"}]}`})
 	}
-	run(ctx, 200)
+	run(`{"agentId":"tester"}`, "done")
 	bindingErr := errors.New("account unavailable")
 	srv.engine.SetBeforeRunHook(func(context.Context, store.Agent) (engine.TurnAccountBinding, error) {
 		return engine.TurnAccountBinding{}, bindingErr
@@ -431,7 +453,7 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	mock.Handler = func(context.Context, runtime.RunRequest, func(runtime.Event)) {
 		t.Error("started runner after account failure")
 	}
-	run(ctx, 502)
+	run(`{"agentId":"tester"}`, "error")
 	srv.engine.SetBeforeRunHook(nil)
 	v, err := st.GetTopic(ctx, topic.ID)
 	if err != nil || v.GroupName != "" || len(v.Projects[0].TopicGroups) > 0 {
@@ -440,7 +462,7 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "bad"})
 	}
-	run(ctx, 502)
+	run(`{"agentId":"tester"}`, "error")
 	_, err = st.ChangeGroups(ctx, p.ID, store.GroupOperation{GroupChanges: store.GroupChanges{Add: []string{"A"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -448,22 +470,24 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"assignments":[]}`})
 	}
-	r := httptest.NewRequest("POST", "/api/v1/projects/"+p.ID+"/topic-groups/suggest", strings.NewReader(`{"mode":"existing_only"}`))
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, r)
-	var empty struct{ Assignments []store.Assignment }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &empty) != nil || empty.Assignments == nil || len(empty.Assignments) != 0 {
-		t.Fatal(w.Code, w.Body)
+	empty := run(`{"mode":"existing_only"}`, "done")
+	if empty.Rows == nil || len(empty.Rows) != 0 {
+		t.Fatal(empty)
 	}
-	c, cancel := context.WithCancel(ctx)
-	defer cancel()
+	started := make(chan struct{}, 1)
 	done := make(chan struct{})
 	mock.Handler = func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) {
-		cancel()
+		started <- struct{}{}
 		<-ctx.Done()
 		close(done)
 	}
-	run(c, 504)
+	if code, _ := callSuggest("POST", "start", `{"agentId":"tester"}`); code != 202 {
+		t.Fatalf("cancel start status=%d", code)
+	}
+	<-started
+	if code, _ := callSuggest("POST", "cancel", ""); code != 200 {
+		t.Fatalf("cancel status=%d", code)
+	}
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

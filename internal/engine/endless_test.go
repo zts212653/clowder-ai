@@ -225,7 +225,7 @@ func TestEndlessModePromptHidesPingAndInjectsIronRules(t *testing.T) {
 	peer := store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "codex", Available: true}
 	tp := store.Topic{ID: "t1", LeadAgentID: "claude", EndlessMode: true, EndlessRounds: 4}
 
-	sysLead := BuildSystemPrompt(lead, tp, []store.Agent{lead, peer}, true, nil)
+	sysLead := testBuildSystemPrompt(lead, tp, []store.Agent{lead, peer}, true, nil)
 	if strings.Contains(sysLead, "主动 @ 人类") || strings.Contains(sysLead, `"$CLOWDER_BIN" ping`) {
 		t.Fatalf("expected ping protocol hidden in endless mode system prompt, got:\n%s", sysLead)
 	}
@@ -233,7 +233,7 @@ func TestEndlessModePromptHidesPingAndInjectsIronRules(t *testing.T) {
 		t.Fatalf("expected endless iron rules in coordinator prompt")
 	}
 
-	sysPeer := BuildSystemPrompt(peer, tp, []store.Agent{lead, peer}, true, nil)
+	sysPeer := testBuildSystemPrompt(peer, tp, []store.Agent{lead, peer}, true, nil)
 	if strings.Contains(sysPeer, `"$CLOWDER_BIN" ping`) {
 		t.Fatalf("expected peer prompt in endless mode to also hide ping command")
 	}
@@ -308,7 +308,7 @@ func TestRecoverEndlessTopicsOnColdStart(t *testing.T) {
 	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
 
-	count := eng.RecoverEndlessTopics(ctx)
+	count := len(eng.RecoverStartupTopics(ctx, nil))
 	if count != 1 {
 		t.Fatalf("expected exactly 1 endless topic recovered, got %d", count)
 	}

@@ -1010,11 +1010,6 @@
   background: var(--amber);
 }
 
-.comp-topbar-dot.is-busy {
-  background: var(--blue);
-  animation: sb-nav-pulse 1.4s ease-in-out infinite;
-}
-
 .comp-maincat-pop {
   position: absolute;
   top: calc(100% + 6px);
