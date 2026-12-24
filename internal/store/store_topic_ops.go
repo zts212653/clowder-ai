@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 )
 
 // ConsumeTopicReturnHook atomically reads and clears the one-shot spawn return
@@ -59,7 +58,7 @@ func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, s
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ? AND endless_goal = '' AND endless_goal_source = ''`,
-		goal, source, formatSortableTimestamp(time.Now()), topicID,
+		goal, source, formatSortableTimestamp(s.nowUTC()), topicID,
 	)
 	if err != nil {
 		return Topic{}, false, err
@@ -77,7 +76,7 @@ func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, s
 func (s *Store) IncrementTopicEndlessRound(ctx context.Context, topicID string) (Topic, bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE topics SET endless_rounds = endless_rounds + 1, updated_at = ? WHERE id = ? AND endless_mode = 1 AND archived_at = ''`,
-		formatSortableTimestamp(time.Now()), topicID,
+		formatSortableTimestamp(s.nowUTC()), topicID,
 	)
 	if err != nil {
 		return Topic{}, false, err
@@ -98,7 +97,7 @@ func (s *Store) UpdateTopicStatus(ctx context.Context, topicID string, status To
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE topics SET status = ?, status_note = ?, needs_reply_note = ?, updated_at = ? WHERE id = ?`,
-		string(status), statusNote, needsReplyNote, formatSortableTimestamp(time.Now()), topicID,
+		string(status), statusNote, needsReplyNote, formatSortableTimestamp(s.nowUTC()), topicID,
 	); err != nil {
 		return Topic{}, err
 	}
@@ -128,7 +127,7 @@ func (s *Store) UpdateTopicStatusIfEndless(ctx context.Context, topicID string, 
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE topics SET status = ?, status_note = ?, needs_reply_note = '', updated_at = ? WHERE id = ? AND endless_mode = 1 AND archived_at = ''`,
-		string(status), statusNote, formatSortableTimestamp(time.Now()), topicID,
+		string(status), statusNote, formatSortableTimestamp(s.nowUTC()), topicID,
 	)
 	if err != nil {
 		return Topic{}, false, err
@@ -149,7 +148,7 @@ func (s *Store) ListActiveEndlessTopics(ctx context.Context) ([]Topic, error) {
 // TouchTopicActivity bumps a topic's last_activity_at (and updated_at) on real human/public
 // interactions that do not immediately insert a message row (e.g. deferred queued submission).
 func (s *Store) TouchTopicActivity(ctx context.Context, topicID string) (Topic, error) {
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if _, err := s.db.ExecContext(
 		ctx,
 		`UPDATE topics SET updated_at = ?, last_activity_at = ? WHERE id = ?`,
@@ -380,7 +379,7 @@ func (s *Store) SetTopicProjects(ctx context.Context, topicID string, projectIDs
 	if _, err := s.GetTopic(ctx, topicID); err != nil {
 		return Topic{}, err
 	}
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Topic{}, err

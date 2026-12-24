@@ -244,6 +244,7 @@ func TestMemoryCLIEndToEndWithServerContextValidation(t *testing.T) {
 }
 
 func TestMemoryCLIQueryFlagFormsAndConflicts(t *testing.T) {
+	t.Parallel()
 	var gotQuery atomic.Value
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
