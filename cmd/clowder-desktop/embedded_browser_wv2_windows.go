@@ -186,6 +186,14 @@ func createBrowserEnvironment(done func(*wvObject, bool, error)) error {
 	if err != nil {
 		return err
 	}
+	return createBrowserEnvironmentWithDir(dir, done)
+}
+
+func createBrowserEnvironmentWithDir(dir string, done func(*wvObject, bool, error)) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
 	var module windows.Handle
 	// Wails has already loaded the installed runtime. Use its entry point and
 	// explicit profile parameter, without changing process environment variables.
