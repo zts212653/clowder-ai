@@ -15,7 +15,7 @@ import type { RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
 import {
   describeFilePreviewError,
-  PR1_MAX_WORK_VIDEO_BYTES,
+  MAX_WORK_VIDEO_BYTES,
   REMOTE_TUNNEL_MAX_VIDEO_BYTES,
 } from "../lib/fileRef";
 import { relayClient } from "../lib/relayClient";
@@ -181,15 +181,16 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
         /\.(html?|pdf|md|markdown)$/i.test(data.name)),
   );
 
+  const fileActions = useFileActions();
   const saveWorkDisabledReason = isRemoteOversizedVideo
     ? L(
         "当前远程连接暂不支持处理大视频，请在本机打开。",
         "This remote connection cannot handle large videos right now. Open it on the host machine.",
       )
-    : data && previewKind === "video" && data.size > PR1_MAX_WORK_VIDEO_BYTES
+    : data && previewKind === "video" && data.size > MAX_WORK_VIDEO_BYTES
       ? L(
-          "当前版本暂不支持将超过 64 MB 的视频存为作品，仍可本机播放和下载。",
-          "Saving videos larger than 64 MB as works is not supported yet. Local playback and download remain available.",
+          "视频超过 1 GiB 作品上限，仍可本机播放和下载。",
+          "Videos larger than 1 GiB cannot be saved as works. Local playback and download remain available.",
         )
       : undefined;
 
@@ -201,7 +202,14 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
           label
           className="center-viewer-btn"
           disabledReason={saveWorkDisabledReason}
-          source={{ src: data.downloadUrl || topicFileDownloadUrl(topicId, data.path), name: data.name }}
+          source={{
+            src: data.downloadUrl || topicFileDownloadUrl(topicId, data.path),
+            name: data.name,
+            localPath: data.path,
+            onRevealFolder: fileActions
+              ? () => void fileActions.revealInFileManager(actionPath)
+              : undefined,
+          }}
         />
       )}
       {props.canWindowFullscreen && props.onToggleWindowExpanded && (

@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	maxWorkHTMLBytes  = 20 * 1024 * 1024 // 20 MiB (aligned with friend/group single-file transfer)
-	maxWorkFileBytes  = 32 * 1024 * 1024 // 32 MB for images & documents
-	maxWorkMediaBytes = 64 * 1024 * 1024 // 64 MB for audio & video
+	maxWorkHTMLBytes  = 20 * 1024 * 1024   // 20 MiB (aligned with friend/group single-file transfer)
+	maxWorkFileBytes  = 32 * 1024 * 1024   // 32 MB for images & documents
+	maxWorkMediaBytes = 64 * 1024 * 1024   // 64 MB for audio
+	maxWorkVideoBytes = 1024 * 1024 * 1024 // 1 GiB for video works
 	workSVGSandboxCSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 )
 
@@ -37,6 +38,8 @@ var workAudioVideoMIMEs = map[string]string{
 	".mp4":  "video/mp4",
 	".webm": "video/webm",
 	".mov":  "video/quicktime",
+	".m4v":  "video/x-m4v",
+	".ogv":  "video/ogg",
 }
 
 func workMediaType(value string) string {
@@ -53,6 +56,9 @@ func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int
 		return store.WorkKindImage, m, maxWorkFileBytes
 	}
 	if m, ok := workAudioVideoMIMEs[ext]; ok {
+		if strings.HasPrefix(m, "video/") {
+			return store.WorkKindMedia, m, maxWorkVideoBytes
+		}
 		return store.WorkKindMedia, m, maxWorkMediaBytes
 	}
 	if ext == ".pdf" {
@@ -86,7 +92,10 @@ func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int
 	if strings.HasPrefix(detected, "image/") {
 		return store.WorkKindImage, detected, maxWorkFileBytes
 	}
-	if strings.HasPrefix(detected, "audio/") || strings.HasPrefix(detected, "video/") {
+	if strings.HasPrefix(detected, "video/") {
+		return store.WorkKindMedia, detected, maxWorkVideoBytes
+	}
+	if strings.HasPrefix(detected, "audio/") {
 		return store.WorkKindMedia, detected, maxWorkMediaBytes
 	}
 	if ext != "" {
@@ -203,12 +212,17 @@ func (s *Server) handlePublishWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	galleryMode := r.URL.Query().Get("gallery") == "1" || strings.EqualFold(r.URL.Query().Get("gallery"), "true")
-	maxUploadBody := int64(maxWorkMediaBytes + 512*1024)
+	maxUploadBody := int64(maxWorkVideoBytes + 512*1024)
 	if galleryMode {
 		maxUploadBody = maxWorkGalleryBytes + workGalleryMultipartSlack
 	}
 	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxUploadBody)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("upload exceeds maximum allowed size"))
+			return
+		}
 		if hasHostPathError(err) {
 			writeErr(w, http.StatusInternalServerError, errors.New("failed to parse multipart upload"))
 			return

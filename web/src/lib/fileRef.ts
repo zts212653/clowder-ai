@@ -590,7 +590,8 @@ export function getRevealActionLabel(os?: string): string {
 
 // Keep in sync with internal/relay/ws_transport.go (MaxTunnelRawMediaBytes).
 export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = 8 * 1024 * 1024;
-export const PR1_MAX_WORK_VIDEO_BYTES = 64 * 1024 * 1024;
+// Keep in sync with internal/server/works.go (maxWorkVideoBytes).
+export const MAX_WORK_VIDEO_BYTES = 1024 * 1024 * 1024;
 
 export function describeFilePreviewError(
   errorInfo: { code?: string; message: string },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canSaveSource, previewFileName, publishError } from "../src/lib/saveWork.ts";
+import { canSaveSource, parsePublishErrorCode, previewFileName, publishError } from "../src/lib/saveWork.ts";
 
 test("save action accepts local previews and excludes works and remote images", () => {
   const origin = "http://localhost:3030";
@@ -21,4 +21,9 @@ test("publication failures keep HTTP status and useful server details", () => {
   assert.equal(publishError(413, "too large"), "HTTP 413 too large");
   assert.equal(publishError(502, "<html>bad gateway</html>"), "HTTP 502");
   assert.equal(publishError(400, JSON.stringify({error:"invalid file"})), "HTTP 400 invalid file");
+  assert.equal(parsePublishErrorCode(JSON.stringify({ code: "not_found" })), "not_found");
+  assert.match(publishError(507, JSON.stringify({ code: "insufficient_storage" })), /磁盘|space/i);
+  assert.match(publishError(404, JSON.stringify({ code: "not_found" })), /不存在|not found/i);
+  assert.match(publishError(403, JSON.stringify({ code: "permission_denied" })), /权限|permission/i);
+  assert.match(publishError(413, JSON.stringify({ code: "file_too_large" })), /容量|limit/i);
 });
