@@ -93,7 +93,7 @@ func (s *Store) EnqueueTopicEntry(ctx context.Context, entry QueueEntry) (QueueE
 		entry.Mode = "execute"
 	}
 	if entry.CreatedAt.IsZero() {
-		entry.CreatedAt = time.Now().UTC()
+		entry.CreatedAt = s.nowUTC()
 	}
 
 	attsJSON, err := json.Marshal(entry.Attachments)
