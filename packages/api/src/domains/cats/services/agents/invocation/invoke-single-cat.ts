@@ -346,6 +346,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { awaitHostEffortWrite } from '../session-contract/host-effort-write.js';
 import { HostProviderLaunchRejected } from '../session-contract/types.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
@@ -367,7 +368,6 @@ import {
   isTransientCliExitCode1,
   preflightRace,
 } from './invoke-helpers.js';
-import { awaitHostEffortWrite } from '../session-contract/host-effort-write.js';
 import { MEMBER_TIMEOUT_REASON, MemberOutputTimeout, type MemberTimeoutEvent } from './member-output-timeout.js';
 import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './TaskProgressStore.js';
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';

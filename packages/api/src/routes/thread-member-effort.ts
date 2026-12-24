@@ -32,6 +32,15 @@ function getParticipantIds(thread: Pick<Thread, 'participants'>): Set<string> {
   return new Set(thread.participants.map(String));
 }
 
+/** An ACP member's sessions can only offer what its client advertises, so the capability is judged
+ * against the launch the Host will really use (MiniMax Code offers thinking effort; Trae or
+ * CodeBuddy running the same model does not). */
+function resolveAcpLaunchForEffort(catId: string, config: { clientId: string }) {
+  return config.clientId === 'acp'
+    ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })
+    : undefined;
+}
+
 function resolveEffectiveModelForEffort(catId: string): string {
   const config = catRegistry.tryGet(catId)?.config;
   if (config?.agyProfile?.carrier === 'native' || config?.agyProfile?.carrier === 'acp') {
@@ -50,14 +59,7 @@ function buildEffortRow(
   if (!config || !isCatAvailable(catId)) return null;
 
   const effectiveModel = resolveEffectiveModelForEffort(catId);
-  // An ACP member's sessions can only offer what its client advertises, so the capability is judged
-  // against the launch the Host will really use (MiniMax Code offers thinking effort; Trae or
-  // CodeBuddy running the same model does not).
-  const acpLaunch =
-    config.clientId === 'acp'
-      ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })
-      : undefined;
-  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel, acpLaunch);
+  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel, resolveAcpLaunchForEffort(catId, config));
   if (!options) return null;
 
   const rawInherited = getCatEffort(catId, undefined, config.clientId, effectiveModel);
@@ -141,7 +143,9 @@ export const threadMemberEffortRoutes: FastifyPluginAsync<ThreadMemberEffortRout
       const catId = createCatId(String(catResult.data));
       const config = catRegistry.tryGet(catId)?.config;
       const effectiveModel = config ? resolveEffectiveModelForEffort(catId) : null;
-      const options = config ? getCliEffortOptionsForProvider(config.clientId, effectiveModel) : null;
+      const options = config
+        ? getCliEffortOptionsForProvider(config.clientId, effectiveModel, resolveAcpLaunchForEffort(catId, config))
+        : null;
       if (!config || !isCatAvailable(catId) || !options) {
         reply.status(400);
         return { error: 'Cat does not support effort overrides' };
