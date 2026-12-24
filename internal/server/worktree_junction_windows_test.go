@@ -250,8 +250,8 @@ func TestWorktreeJunctionSymlinkTags(t *testing.T) {
 	}
 }
 
+// serial: measures process-wide Windows handle counts via GetProcessHandleCount
 func TestWorktreeJunctionPNPM(t *testing.T) {
-	t.Parallel()
 	requireWindowsSymlinkPrivilege(t)
 	repo, tree, w := junctionFixture(t)
 	dir := filepath.Join(tree, "bin", "node_modules")
