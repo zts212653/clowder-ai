@@ -181,7 +181,10 @@ type searchHit struct {
 // Han segment (a long Han run only counts when at least two distinct bigrams
 // match, so one coincidental bigram cannot pull in unrelated memories).
 func (p searchPlan) hit(text, key string) (bool, float64) {
-	lt, lk := strings.ToLower(text), strings.ToLower(key)
+	return p.hitLower(strings.ToLower(text), strings.ToLower(key))
+}
+
+func (p searchPlan) hitLower(lt, lk string) (bool, float64) {
 	// Whole-query weighting reuses the same ASCII word boundaries as segment
 	// matching, so GitHub project cannot claim a full hit for GitHub PR.
 	full := literalInText(lt, p.lowered) || (lk != "" && literalInText(lk, p.lowered))

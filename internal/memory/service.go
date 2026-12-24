@@ -169,25 +169,53 @@ func (s *Service) SetConfig(ctx context.Context, c Config) (Config, error) {
 	}
 	return cfg, nil
 }
-func (s *Service) dreamScope(ctx context.Context, cfg Config, comp Completer, scope, owner, reason string) (DreamRunView, error) {
-	items, err := s.loadScopeMemories(ctx, scope, owner, 128)
-	if err != nil {
-		return DreamRunView{}, err
+func (s *Service) dreamScope(ctx context.Context, cfg Config, comp Completer, scope, owner, reason string) (DreamRunView, bool, error) {
+	batch, err := s.loadDreamBatch(ctx, scope, owner)
+	if err != nil || !batch.hasBatch {
+		return DreamRunView{}, false, err
 	}
-	hints, err := dreamWith(ctx, comp, cfg.AgentID, items)
-	if err != nil {
-		return DreamRunView{}, err
+	var edits []dreamChange
+	if len(batch.items) > 0 {
+		hints, err := dreamWith(ctx, comp, cfg.AgentID, batch.items)
+		if err != nil {
+			return DreamRunView{}, false, err
+		}
+		edits = consolidate(batch.items, hints, batch.anchorSet, batch.allowedPairs)
 	}
-	edits := consolidate(items, hints)
 	var run DreamRunView
+	committed := false
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := checkDreamSnapshot(ctx, tx, edits); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run, err = s.dreamTx(ctx, tx, scope, owner, reason, edits)
-		return err
+		curCfg, err := readConfigFrom(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if curCfg.AgentID != cfg.AgentID || (reason == "idle" && !curCfg.DreamEnabled) {
+			return nil
+		}
+		if err := checkDreamSnapshot(ctx, tx, batch.anchors, edits); err != nil {
+			return err
+		}
+		if len(batch.items) == 0 {
+			run, err = s.recordDream(ctx, tx, scope, owner, reason, "无需整理", nil)
+		} else {
+			run, err = s.dreamTx(ctx, tx, scope, owner, reason, edits)
+		}
+		if err != nil {
+			return err
+		}
+		if err := saveDreamCursor(ctx, tx, scope, owner, batch.nextCursor); err != nil {
+			return err
+		}
+		committed = true
+		return nil
 	})
-	return run, err
+	if err != nil || !committed {
+		return DreamRunView{}, false, err
+	}
+	return run, true, nil
 }
 
 func withBudget(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
@@ -242,11 +270,13 @@ func (s *Service) Dream(ctx context.Context) ([]DreamRunView, error) {
 		if err := dreamCtx.Err(); err != nil {
 			return runs, classifyDreamError(ctx, dreamCtx, err)
 		}
-		run, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "manual")
+		run, ran, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "manual")
 		if err != nil {
 			return runs, classifyDreamError(ctx, dreamCtx, err)
 		}
-		runs = append(runs, run)
+		if ran {
+			runs = append(runs, run)
+		}
 	}
 	if len(runs) == 0 {
 		var run DreamRunView
