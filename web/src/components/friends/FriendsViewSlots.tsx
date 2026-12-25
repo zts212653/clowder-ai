@@ -11,7 +11,6 @@ import type { SocialSelection } from "../../lib/socialPlaza";
 import { AddFriendModal } from "./AddFriendModal";
 import { FriendCardModal } from "./FriendCardModal";
 import { FriendDetailPane } from "./FriendDetailPane";
-import { ME_SELECTION } from "./friendsUtils";
 import { MyProfilePane } from "./MyProfilePane";
 import { SocialKnocksPane } from "./SocialKnocksPane";
 import {
@@ -142,7 +141,6 @@ export interface FriendsDetailContentProps {
   plazaAvailable: boolean;
   socialState: SocialStateView | null;
   socialSelection: SocialSelection;
-  selectedId: string;
   selectedFriend: FriendView | null;
   resolvedCircles: CommunityCircle[];
   activeCircle: CommunityCircle | null;
@@ -172,7 +170,6 @@ export interface FriendsDetailContentProps {
   onOpenTopic: (deviceId: string) => void;
   onSocialStateChange: (next: SocialStateView) => void;
   onSelectSocial: (next: SocialSelection) => void;
-  onSelectId: (id: string) => void;
   onSelectFriend: (deviceId: string) => void;
   onGoToMyProfile: (friendId: string) => void;
   onReturnToFriend: () => void;
@@ -189,7 +186,6 @@ export function FriendsDetailContent({
   plazaAvailable,
   socialState,
   socialSelection,
-  selectedId,
   selectedFriend,
   resolvedCircles,
   activeCircle,
@@ -219,7 +215,6 @@ export function FriendsDetailContent({
   onOpenTopic,
   onSocialStateChange,
   onSelectSocial,
-  onSelectId,
   onSelectFriend,
   onGoToMyProfile,
   onReturnToFriend,
@@ -231,45 +226,41 @@ export function FriendsDetailContent({
   onScoutInCompanion,
   onFlashNotice,
 }: FriendsDetailContentProps) {
-  if (plazaAvailable && socialState) {
-    if (socialSelection.kind === "all" || socialSelection.kind === "circle") {
-      return (
-        <SocialPlazaPane
-          socialState={socialState}
-          circles={resolvedCircles}
-          activeCircle={activeCircle}
-          myDeviceId={myDeviceId}
-          friends={snapshot?.friends ?? []}
-          refreshTick={refreshTick}
-          onSocialStateChange={onSocialStateChange}
-          onOpenCompose={onOpenCompose}
-          onPeekMember={onPeekMember}
-          onOpenReport={onOpenReport}
-          onOpenFriend={onSelectFriend}
-          onGoToMe={() => onSelectSocial({ kind: "me" })}
-          onScoutInCompanion={onScoutInCompanion}
-          onFlashNotice={onFlashNotice}
-        />
-      );
-    }
-    if (socialSelection.kind === "knocks") {
-      return (
-        <SocialKnocksPane
-          snapshot={snapshot}
-          busyRequestId={busyRequestId}
-          onAcceptRequest={onAcceptRequest}
-          onRejectRequest={onRejectRequest}
-          onCancelRequest={onCancelRequest}
-        />
-      );
-    }
+  if (plazaAvailable && socialState && (socialSelection.kind === "all" || socialSelection.kind === "circle")) {
+    return (
+      <SocialPlazaPane
+        socialState={socialState}
+        circles={resolvedCircles}
+        activeCircle={activeCircle}
+        myDeviceId={myDeviceId}
+        friends={snapshot?.friends ?? []}
+        refreshTick={refreshTick}
+        onSocialStateChange={onSocialStateChange}
+        onOpenCompose={onOpenCompose}
+        onPeekMember={onPeekMember}
+        onOpenReport={onOpenReport}
+        onOpenFriend={onSelectFriend}
+        onGoToMe={() => onSelectSocial({ kind: "me" })}
+        onScoutInCompanion={onScoutInCompanion}
+        onFlashNotice={onFlashNotice}
+      />
+    );
   }
 
-  const showMyProfile = plazaAvailable
-    ? socialSelection.kind === "me" || !selectedFriend
-    : selectedId === ME_SELECTION || !selectedFriend;
+  if (socialSelection.kind === "knocks") {
+    return (
+      <SocialKnocksPane
+        plazaAvailable={plazaAvailable}
+        snapshot={snapshot}
+        busyRequestId={busyRequestId}
+        onAcceptRequest={onAcceptRequest}
+        onRejectRequest={onRejectRequest}
+        onCancelRequest={onCancelRequest}
+      />
+    );
+  }
 
-  if (showMyProfile || !selectedFriend) {
+  if (socialSelection.kind === "me" || !selectedFriend) {
     return (
       <>
         {plazaAvailable && socialState && (
@@ -320,8 +311,13 @@ export function FriendsDetailContent({
       onSnapshotChange={onSnapshotChange}
       onAfterRemove={(next) => {
         onSnapshotChange(next);
-        if (plazaAvailable) onSelectSocial({ kind: "all" });
-        else onSelectId(next.friends[0]?.deviceId ?? ME_SELECTION);
+        onSelectSocial(
+          plazaAvailable
+            ? { kind: "all" }
+            : next.friends[0]
+              ? { kind: "friend", deviceId: next.friends[0].deviceId }
+              : { kind: "me" },
+        );
       }}
       onFlashNotice={onFlashNotice}
     />

@@ -5,6 +5,7 @@ import { formatRelativeWorkTime } from "../../lib/workFormat";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 
 export interface SocialKnocksPaneProps {
+  plazaAvailable?: boolean;
   snapshot: FriendsSnapshot | null;
   busyRequestId: string | null;
   onAcceptRequest: (deviceId: string) => void;
@@ -13,6 +14,7 @@ export interface SocialKnocksPaneProps {
 }
 
 export function SocialKnocksPane({
+  plazaAvailable = true,
   snapshot,
   busyRequestId,
   onAcceptRequest,
@@ -28,7 +30,9 @@ export function SocialKnocksPane({
       <div className="social-page-head">
         <div>
           <div className="social-page-title-row">
-            <h2 className="social-page-title">{L("新的敲门", "New Knocks")}</h2>
+            <h2 className="social-page-title">
+              {plazaAvailable ? L("新的敲门", "New Knocks") : L("新的好友", "Friend Requests")}
+            </h2>
             {incoming.length > 0 && (
               <span className="social-page-meta">
                 {L(`${incoming.length} 条待处理`, `${incoming.length} pending`)}
@@ -36,17 +40,24 @@ export function SocialKnocksPane({
             )}
           </div>
           <p className="social-page-desc">
-            {L(
-              "来自广场敲门或猫咖号的好友请求，同意后自动建立 E2EE 2 人猫群。",
-              "Requests from plaza knocks or Friend IDs. Accepting starts an E2EE 2-person cat group.",
-            )}
+            {plazaAvailable
+              ? L(
+                  "来自广场敲门或猫咖号的好友请求，同意后自动建立 E2EE 2 人猫群。",
+                  "Requests from plaza knocks or Friend IDs. Accepting starts an E2EE 2-person cat group.",
+                )
+              : L(
+                  "来自猫咖号或局域网名片的好友请求，同意后即可建立端到端加密连接。",
+                  "Requests from Friend IDs or LAN cards. Accepting establishes an E2EE link.",
+                )}
           </p>
         </div>
       </div>
 
       {incoming.length === 0 && outgoing.length === 0 ? (
         <div className="social-empty-card">
-          {L("暂无新的敲门或好友申请", "No pending knocks or friend requests")}
+          {plazaAvailable
+            ? L("暂无新的敲门或好友申请", "No pending knocks or friend requests")
+            : L("暂无待处理的好友申请", "No pending friend requests")}
         </div>
       ) : (
         <>
@@ -67,7 +78,7 @@ export function SocialKnocksPane({
                   </div>
                   <span className="social-tag is-blue">
                     <Sparkles size={11} strokeWidth={2} />
-                    <span>{L("敲门申请", "Knock")}</span>
+                    <span>{plazaAvailable ? L("敲门申请", "Knock") : L("好友申请", "Request")}</span>
                   </span>
                 </div>
 
@@ -102,7 +113,9 @@ export function SocialKnocksPane({
                       onClick={() => onAcceptRequest(req.deviceId)}
                     >
                       <Check size={13} strokeWidth={2.2} />
-                      <span>{L("同意并建 2 人猫群", "Accept & Open Chat")}</span>
+                      <span>
+                        {plazaAvailable ? L("同意并建 2 人猫群", "Accept & Open Chat") : L("同意", "Accept")}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -113,7 +126,7 @@ export function SocialKnocksPane({
           {outgoing.length > 0 && (
             <>
               <div className="friends-sec-label">
-                <span>{L("我发出的敲门", "Sent Knocks")}</span>
+                <span>{plazaAvailable ? L("我发出的敲门", "Sent Knocks") : L("我发出的申请", "Sent Requests")}</span>
                 <span>{outgoing.length}</span>
               </div>
               {outgoing.map((req) => {
