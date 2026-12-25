@@ -583,14 +583,11 @@
   },
   "eef7d240f2d668bdba00e7c75cdbe657924c3d10": {
     "runId": 51753511120,
-    "runAttempt": 2,
-    "conclusion": "failure",
-    "failedJobs": [
-      "go-test (ubuntu-latest)"
-    ],
-    "goSec": 308,
+    "runAttempt": 3,
+    "conclusion": "success",
+    "goSec": 355,
     "webSec": 76,
-    "totalSec": 384,
-    "at": "2026-12-25T08:50:25Z"
+    "totalSec": 431,
+    "at": "2026-12-25T08:59:21Z"
   }
 }
