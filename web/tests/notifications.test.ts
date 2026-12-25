@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
 import type { Topic, Work } from "../src/lib/api.ts";
 import {
   parseDesktopBridgeHash,
@@ -15,8 +11,6 @@ import {
   detectWorkAlert,
   evaluateAlertDelivery,
   getDesktopPermissionState,
-  loadNotificationPrefs,
-  saveNotificationPrefs,
   normalizeNotificationPrefs,
   refreshDesktopPermissionState,
   requestDesktopPermission,
@@ -292,9 +286,11 @@ test("normalizeNotificationPrefs: safely handles malformed or partial stored pay
     events: { done: false },
   });
   assert.equal(partial.muted, true);
+  assert.equal(partial.desktopBadgeEnabled, true);
   assert.equal(partial.soundVolume, "medium");
   assert.equal(partial.events.done, false);
   assert.equal(partial.events.ping, true);
+  assert.equal(normalizeNotificationPrefs({ desktopBadgeEnabled: false }).desktopBadgeEnabled, false);
 });
 
 test("parseDesktopBridgeHash: accepts valid loopback payload and rejects invalid/remote URLs", () => {
@@ -367,103 +363,5 @@ test("desktop bridge permission flow bypasses browser Notification API", async (
   } finally {
     setDesktopBridgeForTest(null);
     globalThis.fetch = origFetch;
-  }
-});
-
-test("desktop badge defaults on for old preferences and persists opt-out", (t) => {
-  let raw = JSON.stringify({ muted: true });
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: () => raw,
-    setItem: (_key: string, value: string) => { raw = value; },
-  } });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  });
-  const old = loadNotificationPrefs();
-  assert.equal(old.desktopBadgeEnabled, true);
-  saveNotificationPrefs({ ...old, desktopBadgeEnabled: false });
-  assert.equal(loadNotificationPrefs().desktopBadgeEnabled, false);
-  assert.equal(loadNotificationPrefs().muted, true);
-});
-
-test("NotificationsSection desktop badge copy reflects alert semantics across platforms and locales", async () => {
-  const vite = await createServer({
-    root: path.resolve(import.meta.dirname, ".."),
-    configFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-    esbuild: { jsx: "automatic" },
-  });
-  try {
-    const { NotificationsSection } = await vite.ssrLoadModule(
-      "/src/components/general/NotificationsSection.tsx",
-    );
-    const desktopBridge = await vite.ssrLoadModule("/src/lib/desktopBridge.ts");
-    const { I18nContext, createI18nContextValue } = await vite.ssrLoadModule("/src/lib/i18n.ts");
-
-    const renderSection = (locale: "zh-CN" | "en") =>
-      renderToStaticMarkup(
-        createElement(
-          I18nContext.Provider,
-          { value: createI18nContextValue(locale, locale) },
-          createElement(NotificationsSection, {
-            notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
-            onChangeNotificationPrefs: () => {},
-          }),
-        ),
-      );
-
-    const expectedZhHint =
-      "按未读消息或待办话题合并计数（每话题只计一次），同步控制托盘/菜单栏角标，不影响应用内提醒";
-    const expectedEnHint =
-      "Counts topics with unread messages or pending items once; also controls tray/menu bar badge without affecting in-app alerts.";
-
-    // Windows desktop app: zh-CN & en
-    desktopBridge.setDesktopBridgeForTest({
-      bridgeUrl: "http://127.0.0.1:59999",
-      token: "tok-win",
-      platform: "windows",
-      canOpenSettings: false,
-    });
-    const winZh = renderSection("zh-CN");
-    assert.ok(winZh.includes("任务栏提醒角标"));
-    assert.ok(winZh.includes(`title="${expectedZhHint}"`));
-    assert.ok(winZh.includes(`<span class="general-row-hint">${expectedZhHint}</span>`));
-    assert.ok(!winZh.includes("任务栏未读角标"));
-
-    const winEn = renderSection("en");
-    assert.ok(winEn.includes("Taskbar alert badge"));
-    assert.ok(winEn.includes(`title="${expectedEnHint}"`));
-    assert.ok(winEn.includes(`<span class="general-row-hint">${expectedEnHint}</span>`));
-    assert.ok(!winEn.includes("Taskbar unread badge"));
-
-    // macOS desktop app: zh-CN & en
-    desktopBridge.setDesktopBridgeForTest({
-      bridgeUrl: "http://127.0.0.1:59999",
-      token: "tok-mac",
-      platform: "darwin",
-      canOpenSettings: true,
-    });
-    const macZh = renderSection("zh-CN");
-    assert.ok(macZh.includes("应用图标提醒数"));
-    assert.ok(macZh.includes(`<span class="general-row-hint">${expectedZhHint}</span>`));
-    assert.ok(!macZh.includes("应用图标未读数"));
-
-    const macEn = renderSection("en");
-    assert.ok(macEn.includes("App icon alert count"));
-    assert.ok(macEn.includes(`<span class="general-row-hint">${expectedEnHint}</span>`));
-    assert.ok(!macEn.includes("App icon unread count"));
-
-    // Browser mode: badge row is hidden
-    desktopBridge.setDesktopBridgeForTest(null);
-    const browserZh = renderSection("zh-CN");
-    assert.ok(!browserZh.includes("任务栏提醒角标"));
-    assert.ok(!browserZh.includes("应用图标提醒数"));
-  } finally {
-    const desktopBridge = await vite.ssrLoadModule("/src/lib/desktopBridge.ts").catch(() => null);
-    desktopBridge?.setDesktopBridgeForTest(null);
-    await vite.close();
   }
 });

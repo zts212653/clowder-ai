@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { classifyBrowserError } from "../src/lib/browserViewport.ts";
 import {
   createBrowserRevLedger,
   isStaleBrowserRev,
@@ -7,7 +8,14 @@ import {
   type BrowserFrontEvent,
   type BrowserState,
 } from "../src/lib/desktopBrowserBridge.ts";
-import { setDesktopBridgeForTest, subscribeBrowser } from "../src/lib/desktopBridge.ts";
+import {
+  BrowserCommandError,
+  browserCommand,
+  retryLimitedPage,
+  setDesktopBridgeForTest,
+  subscribeBrowser,
+} from "../src/lib/desktopBridge.ts";
+import { FakeEventSource, installGlobals } from "./_helpers.ts";
 
 function tab(tabId: string, owner?: string, title = tabId, rev?: number): BrowserState {
   return {
@@ -134,17 +142,8 @@ test("single-source BrowserRevLedger blocks late state after reconnect SSE and l
 });
 
 test("desktopBridge SSE drops stale browser_state while delivering standalone browser_front events", async (t) => {
-  const listeners = new Map<string, Array<(ev: Event) => void>>();
-  class FakeEventSource {
-    addEventListener(name: string, fn: (ev: Event) => void) {
-      const list = listeners.get(name) ?? [];
-      list.push(fn);
-      listeners.set(name, list);
-    }
-    close() {}
-  }
-  const origES = globalThis.EventSource;
-  (globalThis as unknown as { EventSource: typeof FakeEventSource }).EventSource = FakeEventSource;
+  FakeEventSource.reset();
+  t.after(installGlobals({ EventSource: FakeEventSource }));
   setDesktopBridgeForTest({
     bridgeUrl: "http://127.0.0.1:19993",
     token: "tok",
@@ -152,27 +151,21 @@ test("desktopBridge SSE drops stale browser_state while delivering standalone br
     canOpenSettings: false,
     supportsEmbeddedBrowser: true,
   });
-  t.after(() => {
-    setDesktopBridgeForTest(null);
-    (globalThis as unknown as { EventSource: typeof EventSource }).EventSource = origES;
-  });
+  t.after(() => setDesktopBridgeForTest(null));
 
   const states: BrowserState[] = [];
   const fronts: BrowserFrontEvent[] = [];
-  const off = subscribeBrowser({
-    browser_state: (s) => states.push(s),
-    browser_front: (f) => fronts.push(f),
-  });
-  t.after(off);
+  t.after(
+    subscribeBrowser({
+      browser_state: (s) => states.push(s),
+      browser_front: (f) => fronts.push(f),
+    }),
+  );
 
-  const emit = (name: string, payload?: unknown) => {
-    const ev = { data: JSON.stringify(payload) } as MessageEvent<string>;
-    for (const fn of listeners.get(name) ?? []) fn(ev);
-  };
-
-  emit("browser_state", { ...tab("b", "s1", "new", 12), operation: "browser_navigate" });
-  emit("browser_state", { ...tab("b", "s1", "old", 11), operation: "" });
-  emit("browser_front", { tabId: "b", topicId: "t1", rev: 11 });
+  const es = FakeEventSource.instances[0];
+  es.emit("browser_state", { ...tab("b", "s1", "new", 12), operation: "browser_navigate" });
+  es.emit("browser_state", { ...tab("b", "s1", "old", 11), operation: "" });
+  es.emit("browser_front", { tabId: "b", topicId: "t1", rev: 11 });
 
   assert.equal(states.length, 1);
   assert.equal(states[0].rev, 12);
@@ -180,8 +173,75 @@ test("desktopBridge SSE drops stale browser_state while delivering standalone br
   assert.deepEqual(fronts, [{ tabId: "b", topicId: "t1", rev: 11 }]);
 
   for (let i = 0; i < 500; i++) {
-    emit("browser_closed", { tabId: `closed-${i}`, rev: 20 + i });
+    es.emit("browser_closed", { tabId: `closed-${i}`, rev: 20 + i });
   }
-  emit("browser_state", tab("c", "s1", "alive", 600));
+  es.emit("browser_state", tab("c", "s1", "alive", 600));
   assert.equal(states.at(-1)?.tabId, "c");
+});
+
+test("classifyBrowserError, retryLimitedPage, and BrowserCommandError status contracts", async (t) => {
+  const errorCases: Array<[string, string]> = [
+    ["WebView2 (WebErrorStatus 3)", "cert"],
+    ["WebView2 (WebErrorStatus 7)", "timeout"],
+    ["WebView2 (WebErrorStatus 11)", "offline"],
+    ["WebView2 (WebErrorStatus 13)", "not_found"],
+    ["WKWebView (NSURLError -1202)", "cert"],
+    ["WKWebView (NSURLError -1001)", "timeout"],
+    ["WKWebView (NSURLError -1005)", "interrupted"],
+    ["WKWebView (NSURLError -1009)", "offline"],
+    ["WKWebView (NSURLError -1003)", "not_found"],
+    ["WKWebView (NSURLError -1004)", "connect"],
+    ["blocked host origin", "blocked_origin"],
+    ["unknown", "unknown"],
+  ];
+  for (const [msg, expected] of errorCases) {
+    assert.equal(classifyBrowserError(msg), expected, msg);
+  }
+
+  setDesktopBridgeForTest({
+    bridgeUrl: "http://127.0.0.1:1234",
+    token: "test",
+    platform: "darwin",
+    canOpenSettings: false,
+    supportsEmbeddedBrowser: true,
+  });
+  t.after(() => setDesktopBridgeForTest(null));
+
+  const commands: unknown[] = [];
+  let mode: "ok" | "bad_request" | "unavailable" | "network" = "ok";
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    if (mode === "network") throw new Error("ECONNREFUSED");
+    if (mode === "unavailable") return Response.json({ error: "unavailable" }, { status: 503 });
+    if (mode === "bad_request") return Response.json({ error: "blocked host origin" }, { status: 400 });
+    commands.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  });
+
+  const url = "https://example.org/d";
+  const off = retryLimitedPage(
+    { tabId: "D", url, title: "", navigationId: 0, loading: false, canBack: false, canForward: false, limit: [{ tabId: "A", title: "A", pinned: false }] },
+    (next) => {
+      assert.equal(next.limit, undefined);
+      void browserCommand("create", next.tabId, { url: next.url });
+    },
+  );
+  t.after(() => off?.());
+  await browserCommand("destroy", "B");
+  assert.deepEqual(commands, [{ action: "destroy", tabId: "B" }, { action: "create", tabId: "D", url }]);
+
+  mode = "bad_request";
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "http://127.0.0.1:3030/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === 400 && !err.disconnected,
+  );
+  mode = "unavailable";
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "https://example.org/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === 503 && err.disconnected,
+  );
+  mode = "network";
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "https://example.org/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === undefined && err.disconnected,
+  );
 });

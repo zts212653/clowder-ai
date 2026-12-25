@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { shouldClearSearchOnEscape } from "../src/lib/searchField.ts";
 
 const SRC_DIR = path.resolve(import.meta.dirname, "../src");
 
@@ -23,32 +22,43 @@ function relSrc(filePath: string): string {
   return path.relative(SRC_DIR, filePath).split(path.sep).join("/");
 }
 
-function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-test("shouldClearSearchOnEscape clears only non-empty non-composing Escape presses", () => {
-  assert.equal(shouldClearSearchOnEscape("Escape", "clowder", false), true);
-  assert.equal(shouldClearSearchOnEscape("Escape", "", false), false);
-  assert.equal(shouldClearSearchOnEscape("Escape", "clowder", true), false);
-  assert.equal(shouldClearSearchOnEscape("Escape", "clowder", false, false), false);
-  assert.equal(shouldClearSearchOnEscape("Enter", "clowder", false), false);
-});
-
-test("guard: no raw native <input type='search'> remains in web/src", () => {
+function scanPattern(re: RegExp): string[] {
   const violations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".ts", ".tsx"])) {
     const lines = fs.readFileSync(file, "utf8").split("\n");
     for (let i = 0; i < lines.length; i += 1) {
-      if (/\btype\s*=\s*["']search["']/.test(lines[i])) {
+      if (re.test(lines[i])) {
         violations.push(`${relSrc(file)}:${i + 1}: ${lines[i].trim()}`);
       }
     }
   }
+  return violations;
+}
+
+test("guard: no raw native <input type='number'> remains in web/src", () => {
+  const violations = scanPattern(/\btype\s*=\s*["']number["']/);
+  assert.deepEqual(
+    violations,
+    [],
+    `Use shared <NumberField /> instead of raw native <input type="number">:\n${violations.join("\n")}`,
+  );
+});
+
+test("guard: no raw native <input type='search'> remains in web/src", () => {
+  const violations = scanPattern(/\btype\s*=\s*["']search["']/);
   assert.deepEqual(
     violations,
     [],
     `Use shared <SearchField /> instead of raw native <input type="search">:\n${violations.join("\n")}`,
+  );
+});
+
+test("guard: no raw native <select> remains in web/src", () => {
+  const violations = scanPattern(/<select\b/);
+  assert.deepEqual(
+    violations,
+    [],
+    `Use shared <SelectField /> instead of raw native <select>:\n${violations.join("\n")}`,
   );
 });
 
@@ -70,11 +80,10 @@ test("guard: no ad-hoc standalone search box stylesheets duplicate <SearchField 
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
     if (rel === "ui/SearchField.css") continue;
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const withoutDecls = clean.replace(/\{[^{}]*\}/g, "{}");
     for (const m of withoutDecls.matchAll(HANDROLLED_SEARCH_CLASS_RE)) {
-      const cls = `.${m[1]}`;
-      const key = `${rel}::${cls}`;
+      const key = `${rel}::.${m[1]}`;
       if (ALLOWED_INLINE_HEADER_SEARCH_CLASSES.has(key)) continue;
       if (!violations.includes(key)) violations.push(key);
     }

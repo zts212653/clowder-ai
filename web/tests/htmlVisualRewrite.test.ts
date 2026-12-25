@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rewriteLocalAssetUrls } from "../src/components/markdown/htmlVisualRewrite.ts";
+import { scopeSvgIds } from "../src/components/markdown/svgNormalize.ts";
 
 const ORIGIN = "http://127.0.0.1:4096";
 const TOPIC_ID = "topic-123";
@@ -110,4 +111,23 @@ test("rewriteLocalAssetUrls skips comments, textarea, template placeholders, and
   assert.match(out, /<img src="\$\{dynUrl\}" \/>/);
   assert.match(out, /<img src="http:\/\/127\.0\.0\.1:4096\/api\/v1\/topics\/topic-123\/visuals\/real\.png" \/>/);
   assert.match(out, /const s = `<img src="\$\{unclosed\}" \/>`;$/);
+});
+
+test("scopeSvgIds rewrites root/defs IDs, url(#...), href, and <style> selectors without touching hex colors", () => {
+  const svg = [
+    '<svg id="clowder-mmd-1" viewBox="0 0 400 200">',
+    "<style>#clowder-mmd-1{fill:#fff;}#clowder-mmd-1 .node rect{stroke:#1f1e1b;}</style>",
+    '<defs><marker id="clowder-mmd-1_arrow"><path d="M0,0"/></marker><linearGradient id="g1"/></defs>',
+    '<path marker-end="url(#clowder-mmd-1_arrow)" fill="url(\'#g1\')" />',
+    '<use xlink:href="#clowder-mmd-1_arrow" href="#g1" />',
+    "</svg>",
+  ].join("");
+
+  const scoped = scopeSvgIds(svg, "-zoom");
+  assert.match(scoped, /id="clowder-mmd-1-zoom"/);
+  assert.match(scoped, /#clowder-mmd-1-zoom\{fill:#fff;\}/);
+  assert.match(scoped, /#clowder-mmd-1-zoom \.node rect\{stroke:#1f1e1b;\}/);
+  assert.match(scoped, /marker-end="url\(#clowder-mmd-1_arrow-zoom\)"/);
+  assert.match(scoped, /fill="url\('#g1-zoom'\)"/);
+  assert.match(scoped, /\bhref="#g1-zoom"/);
 });

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { computeQuotaPace, inferWindowSpanMs, quotaNotStarted } from "../src/lib/quotaPace.ts";
 import { buildQuotaTrendModel, trendReading, mergeQuotasPreservingHistory } from "../src/lib/quotaTrend.ts";
 import type { UsageQuotaWindow } from "../src/lib/api.ts";
 
@@ -144,4 +145,34 @@ test("a delayed same-time success cannot erase a retained failure on accounts, k
   const replay = mergeQuotasPreservingHistory(usage("offline"), usage(""));
   assert.equal(replay.cards[0].error, "offline");
   assert.equal(mergeQuotasPreservingHistory(replay, usage("", iso(1))).cards[0].error, "");
+});
+
+test("computeQuotaPace math, inferWindowSpanMs fallback, clock-skew clamp, and quotaNotStarted", () => {
+  const t0 = Date.parse("2026-12-16T08:00:00Z");
+  const fast = computeQuotaPace({ name: "7 天", usedPercent: 96, spanSeconds: 7 * 86_400, resetsAt: new Date(t0 + 3.5 * 86_400_000).toISOString() }, true, t0);
+  assert.equal(fast?.status, "fast");
+  assert.ok(Math.abs((fast?.markerPct ?? 0) - 50) < 0.01);
+
+  const slowWin = { name: "5 小时", usedPercent: 10, spanSeconds: 18_000, resetsAt: new Date(t0 + 3_600_000).toISOString() };
+  assert.ok(Math.abs((computeQuotaPace(slowWin, true, t0)?.markerPct ?? 0) - 20) < 0.01);
+  assert.ok(Math.abs((computeQuotaPace(slowWin, false, t0)?.markerPct ?? 0) - 80) < 0.01);
+
+  assert.equal(computeQuotaPace({ name: "5 小时", usedPercent: 50.3, spanSeconds: 18_000, resetsAt: new Date(t0 + 2.5 * 3_600_000).toISOString() }, true, t0)?.status, "even");
+  assert.equal(inferWindowSpanMs({ name: "5 小时" }), 5 * 3_600_000);
+  assert.equal(inferWindowSpanMs({ name: "Weekly" }), 7 * 86_400_000);
+  assert.equal(inferWindowSpanMs({ name: "MCP · 月度" }), 30 * 86_400_000);
+  assert.equal(inferWindowSpanMs({ name: "ACU 额度" }), 0);
+
+  // Display-only, missing/expired/far-future reset return null; small 10s skew clamps to 0%.
+  assert.equal(computeQuotaPace({ name: "限额", usedPercent: 0, display: "按量计费", resetsAt: new Date(t0 + 3_600_000).toISOString() }, true, t0), null);
+  assert.equal(computeQuotaPace({ name: "5 小时", usedPercent: 10, spanSeconds: 18_000, resetsAt: new Date(t0 - 1000).toISOString() }, true, t0), null);
+  assert.equal(computeQuotaPace({ name: "5 小时", usedPercent: 0, spanSeconds: 18_000, resetsAt: new Date(t0 + 6 * 3_600_000).toISOString() }, true, t0), null);
+  assert.equal(computeQuotaPace({ name: "5 小时", usedPercent: 0.1, spanSeconds: 18_000, resetsAt: new Date(t0 + 18_010_000).toISOString() }, false, t0)?.elapsedPct, 0);
+
+  const idleWin = { usedPercent: 0, spanSeconds: 18000, resetsAt: new Date(now + 17880000).toISOString() };
+  assert.equal(quotaNotStarted(idleWin, now), true);
+  assert.equal(computeQuotaPace(idleWin, true, now), null);
+  assert.equal(quotaNotStarted(idleWin, now + 1), false);
+  assert.equal(quotaNotStarted({ ...idleWin, usedPercent: 1 }, now), false);
+  assert.equal(quotaNotStarted({ usedPercent: 0, display: "$0" }), false);
 });

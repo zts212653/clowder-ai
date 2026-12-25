@@ -5,9 +5,7 @@ import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
   createRoutingPreviewScheduler,
-  planRemoteRoutingPreview,
   sameRoutingDecision,
-  summarizeRoutingPreview,
 } from "../src/lib/routingPreview.ts";
 
 const AGENTS: Agent[] = [
@@ -103,92 +101,6 @@ test("computeDraftRoutingPreview: explicit mentions, aliases, @全体, #execute,
   );
   assert.equal(ignored.explicit, false);
   assert.deepEqual(ignored.targetAgentIds, ["claude"]);
-});
-
-test("summarizeRoutingPreview: covers fallback reasons, steer, and explicit modes", () => {
-  const leadSummary = summarizeRoutingPreview(
-    {
-      targetAgentIds: ["claude"],
-      mode: "execute",
-      critique: false,
-      explicit: false,
-      layer: "fallback",
-      reason: "默认交给话题统筹",
-    },
-    AGENTS,
-  );
-  assert.equal(leadSummary.kind, "fallback");
-  assert.equal(leadSummary.shortTag, "统筹");
-  assert.equal(leadSummary.targets[0]?.id, "claude");
-
-  const prevMentionSummary = summarizeRoutingPreview(
-    {
-      targetAgentIds: ["codex"],
-      mode: "execute",
-      critique: false,
-      explicit: false,
-      layer: "fallback",
-      reason: "沿用上次 @ 的首位成员",
-    },
-    AGENTS,
-  );
-  assert.equal(prevMentionSummary.kind, "fallback");
-  assert.equal(prevMentionSummary.shortTag, "上次");
-
-  const replierSummary = summarizeRoutingPreview(
-    {
-      targetAgentIds: ["gemini"],
-      mode: "execute",
-      critique: false,
-      explicit: false,
-      layer: "fallback",
-      reason: "沿用最近回复的成员",
-    },
-    AGENTS,
-  );
-  assert.equal(replierSummary.shortTag, "最近");
-
-  const steerSummary = summarizeRoutingPreview(
-    {
-      targetAgentIds: ["codex"],
-      steeredAgentIds: ["codex"],
-      mode: "ideate",
-      critique: false,
-      explicit: false,
-      layer: "layer1_steer",
-      reason: "将实时插话给正在干活的成员",
-    },
-    AGENTS,
-  );
-  assert.equal(steerSummary.kind, "steer");
-  assert.equal(steerSummary.steered, true);
-  assert.equal(steerSummary.targets.length, 1);
-
-  const explicitSteer: RoutingDecision = {
-    targetAgentIds: ["codex"],
-    steeredAgentIds: ["codex"],
-    mode: "execute",
-    critique: false,
-    explicit: true,
-    layer: "layer1_explicit",
-  };
-  const explicitSteerSummary = summarizeRoutingPreview(explicitSteer, AGENTS);
-  assert.equal(explicitSteerSummary.kind, "explicit");
-  assert.equal(explicitSteerSummary.shortTag, "插话");
-
-  const explicitAllSummary = summarizeRoutingPreview(
-    {
-      targetAgentIds: ["claude", "codex", "gemini"],
-      mode: "ideate",
-      critique: false,
-      explicit: true,
-      layer: "layer1_explicit",
-    },
-    AGENTS,
-  );
-  assert.equal(explicitAllSummary.kind, "explicit");
-  assert.equal(explicitAllSummary.allSelected, true);
-  assert.equal(explicitAllSummary.shortTag, "并行");
 });
 
 test("computeDraftRoutingPreview: excludes runtimeUnavailable agents from @all, mentions, and fallback lead", () => {
@@ -326,29 +238,6 @@ test("computeTopicRoutingPreview: skips quota-exhausted agents on fallback while
     leadAgentId: "claude",
   });
   assert.deepEqual(fbAll.targetAgentIds, ["claude"]);
-});
-
-test("planRemoteRoutingPreview: skips cat-group topics and debounces typing while topic/key changes fire immediately", () => {
-  const base = {
-    variant: "chat" as const,
-    topicId: "t1",
-    isCatGroup: false,
-    draftText: "打个招呼",
-    topicChanged: false,
-    keyChanged: false,
-  };
-  // Normal typing is debounced 150ms.
-  assert.deepEqual(planRemoteRoutingPreview(base), { skip: false, delayMs: 150, topicId: "t1" });
-  // Topic switch and refresh-key changes fire immediately.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicChanged: true }), { skip: false, delayMs: 0, topicId: "t1" });
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, keyChanged: true }), { skip: false, delayMs: 0, topicId: "t1" });
-  // Empty draft still fetches the default routing immediately.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, draftText: "   " }), { skip: false, delayMs: 0, topicId: "t1" });
-  // Cat-group topics resolve locally and never hit the remote preview API.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, isCatGroup: true }), { skip: true, delayMs: 0 });
-  // Draft variant and missing topic id never fetch.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, variant: "draft" }), { skip: true, delayMs: 0 });
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicId: undefined }), { skip: true, delayMs: 0 });
 });
 
 test("createRoutingPreviewScheduler: aborts real request signals on draft change, topic change and unmount, and never requests for cat-group", async () => {

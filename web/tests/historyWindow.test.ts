@@ -6,6 +6,7 @@ import {
   createInitialWindowAnchor,
   expandStartIndexForTarget,
   findTimelineItemIndex,
+  focusWindowStartIndex,
   makeWindowAnchorAtIndex,
   resolveWindowStartIndex,
   type WindowableItem,
@@ -46,6 +47,17 @@ test("expandStartIndexForTarget expands only when target is hidden above current
 
   // Hidden near index 3 -> clamps context start to 0
   assert.equal(expandStartIndexForTarget(246, 3), 0);
+
+  // Redirected search expands top-anchored history before consuming the focus request.
+  const items = Array.from({ length: 90 }, (_, i) => ({ kind: "message" as const, message: { id: String(i) } }));
+  const redirects = new Map([["work", "4"]]);
+  const first = focusWindowStartIndex(items, 50, "work", redirects);
+  assert.equal(first.target, "4");
+  assert.equal(first.nextStartIndex, 0);
+  assert.deepEqual(focusWindowStartIndex(items, first.nextStartIndex, "work", redirects), {
+    target: "4",
+    nextStartIndex: null,
+  });
 });
 
 test("top-anchored window stays fixed across tail appends, short-topic growth, and background prepends", () => {

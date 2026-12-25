@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { installDesktopExternalLinkInterceptor } from "../src/lib/externalLink.ts";
+import {
+  installDesktopExternalLinkInterceptor,
+  shouldInterceptDesktopAnchorClick,
+  shouldRouteClickToQuickBrowser,
+} from "../src/lib/externalLink.ts";
 import test from "node:test";
 import { setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
-import { onExternalLinkFailure, openWebLink, openExternalLink, downloadHrefFor, openTarget, type Target } from "../src/lib/openRouter.ts";
+import {
+  canOpenInEmbeddedBrowser,
+  downloadHrefFor,
+  isBlockedEmbeddedBrowserOrigin,
+  onExternalLinkFailure,
+  openExternalLink,
+  openQuickBrowserLink,
+  openTarget,
+  openWebLink,
+  registerEmbeddedBrowser,
+  type Target,
+} from "../src/lib/openRouter.ts";
+import { installGlobals } from "./_helpers.ts";
 
 const file = { kind: "file", topicId: "topic/1", fileRef: "docs/a b.md" } as const;
 const link = { kind: "url", url: "https://example.org/?one=1&two=2#topic" } as const;
@@ -21,7 +37,14 @@ test("desktop links validate first, use the bridge, then fall back to the local 
     if (!available && url.startsWith("http:")) throw new Error("offline");
     return Response.json({ ok: true });
   });
-  for (const url of ["javascript:alert(1)", "file:///tmp/a", "https://example.org/\t", "tel:", "mailto:?subject=x"]) {
+  for (const url of [
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///tmp/a",
+    "https://example.org/\t",
+    "tel:",
+    "mailto:?subject=x",
+  ]) {
     assert.equal(await openTarget({ kind: "url", url }, "external"), false);
   }
   assert.deepEqual(requests, []);
@@ -174,4 +197,65 @@ test("desktop anchors support a custom web route and default to external opening
   }
   assert.equal(await openWebLink("/api/v1/attachments/att-img-1", { allowLocalPath: true }), true);
   assert.equal(external.at(-1), origin + "/api/v1/attachments/att-img-1");
+});
+
+test("anchor interception, browser noopener fallback, and Quick Browser origin isolation", async (t) => {
+  const origin = "http://127.0.0.1:3030";
+  assert.equal(shouldInterceptDesktopAnchorClick("https://example.com/page", { currentOrigin: origin }), true);
+  assert.equal(shouldInterceptDesktopAnchorClick("mailto:hi@example.com", { currentOrigin: origin }), true);
+  assert.equal(shouldInterceptDesktopAnchorClick("/api/v1/topics/1/visuals/chart.html", { target: "_blank", currentOrigin: origin }), true);
+  assert.equal(shouldInterceptDesktopAnchorClick("https://example.com/file.png", { hasDownload: true, target: "_blank", currentOrigin: origin }), false);
+  assert.equal(shouldInterceptDesktopAnchorClick("http://127.0.0.1:3030/api/v1/topics/1/file", { currentOrigin: origin }), false);
+  assert.equal(shouldInterceptDesktopAnchorClick("#section", { currentOrigin: origin }), false);
+  assert.equal(shouldInterceptDesktopAnchorClick("javascript:alert(1)", { target: "_blank", currentOrigin: origin }), false);
+  assert.equal(shouldInterceptDesktopAnchorClick("//evil.example/x", { target: "_blank", currentOrigin: origin }), false);
+
+  assert.equal(shouldRouteClickToQuickBrowser("https://github.com/org/repo", { quickBrowserSupported: true }), true);
+  assert.equal(shouldRouteClickToQuickBrowser("https://github.com/org/repo", { metaKey: true, quickBrowserSupported: true }), false);
+  assert.equal(shouldRouteClickToQuickBrowser("https://github.com/org/repo", { ctrlKey: true, quickBrowserSupported: true }), false);
+  assert.equal(shouldRouteClickToQuickBrowser("mailto:hi@example.com", { quickBrowserSupported: true }), false);
+  assert.equal(shouldRouteClickToQuickBrowser("https://github.com/org/repo", { quickBrowserSupported: false }), false);
+
+  // Browser mode opens with noopener,noreferrer and rejects unsafe schemes.
+  const calls: Array<[string, string, string]> = [];
+  t.after(installGlobals({ window: { location: { origin }, open: (u: string, n: string, f: string) => { calls.push([u, n, f]); return null; } } }));
+  setDesktopBridgeForTest(null);
+  assert.equal(await openExternalLink(link.url), true);
+  assert.deepEqual(calls, [[link.url, "_blank", "noopener,noreferrer"]]);
+  assert.equal(await openExternalLink("javascript:alert(1)"), false);
+
+  // Embedded browser routes safe URLs, skips host/bridge origins, and falls back to /open-url.
+  setDesktopBridgeForTest({
+    bridgeUrl: "http://127.0.0.1:4141",
+    token: "tok",
+    platform: "darwin",
+    canOpenSettings: false,
+    supportsEmbeddedBrowser: true,
+  });
+  t.after(() => setDesktopBridgeForTest(null));
+  const embedded: string[] = [];
+  let accept = true;
+  t.after(registerEmbeddedBrowser((url) => { embedded.push(url); return accept; }));
+  const bridged: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    bridged.push(JSON.parse(String(init.body)).url);
+    return Response.json({ ok: true });
+  });
+
+  assert.equal(await openQuickBrowserLink("http://localhost:5173/app"), true);
+  assert.equal(await openQuickBrowserLink("javascript:alert(1)"), false);
+  for (const blocked of [
+    "http://127.0.0.1:3030/api/v1/works/wk_1/versions/5/raw?csp=2",
+    "http://localhost:3030/api/v1/topics/1/visuals/chart.html",
+    "http://[::1]:3030/",
+    "http://127.0.0.1:4141/events",
+  ]) {
+    assert.equal(isBlockedEmbeddedBrowserOrigin(blocked), true, blocked);
+    assert.equal(canOpenInEmbeddedBrowser(blocked), false, blocked);
+    assert.equal(await openQuickBrowserLink(blocked), true, blocked);
+  }
+  accept = false;
+  assert.equal(await openQuickBrowserLink("https://example.com/docs"), true);
+  assert.deepEqual(embedded, ["http://localhost:5173/app", "https://example.com/docs"]);
+  assert.equal(bridged.length, 5);
 });

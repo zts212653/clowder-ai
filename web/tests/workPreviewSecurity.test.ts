@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CatGroupView, FriendView, Work } from "../src/lib/api.ts";
+import { workVersionRawUrl } from "../src/lib/api/works.ts";
+import {
+  getVideoSaveWorkLimitKind,
+  LAN_MAX_VIDEO_DOWNLOAD_BYTES,
+  MAX_WORK_VIDEO_BYTES,
+  REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+} from "../src/lib/fileRef.ts";
+import { canSaveSource } from "../src/lib/saveWork.ts";
+import { SerialTaskQueue } from "../src/lib/workCardCover.ts";
+import { resolveWorkFileKind, resolveWorkVersionKind } from "../src/lib/workFileKind.ts";
+import {
+  buildWorkPreviewSrcDoc,
+  mergeDetectedWideWidth,
+  parseWorkPreviewMetrics,
+  resolveWorkOpenExternalUrl,
+} from "../src/lib/workPreviewFit.ts";
+import { resolveWorkLiveSyncState } from "../src/lib/workPreviewSync.ts";
+import { buildWorkShareTargets } from "../src/lib/workShare.ts";
+
+const OFFICE = "application/vnd.openxmlformats-officedocument.";
+
+test("work preview CSP sandbox, base tag, metrics frameId guard, and external URL safety (ADR 008)", () => {
+  const html = "<!doctype html><html><head><title>Demo</title></head><body><div>Hi</div></body></html>";
+  const doc = buildWorkPreviewSrcDoc(html, "frame-1", "http://127.0.0.1:4190");
+  assert.match(doc, /Content-Security-Policy/);
+  assert.match(doc, /connect-src 'none'/);
+  assert.match(doc, /<base href="http:\/\/127\.0\.0\.1:4190\/">/);
+  assert.match(doc, /"frame-1"/);
+
+  const withBase = '<html><head><base href="https://example.com/"></head><body></body></html>';
+  assert.equal((buildWorkPreviewSrcDoc(withBase, "frame-2", "http://127.0.0.1:4190").match(/<base\b/gi) ?? []).length, 1);
+
+  assert.equal(
+    resolveWorkOpenExternalUrl("/api/v1/works/wk_1/versions/1/raw?csp=2", "http://127.0.0.1:4190"),
+    "http://127.0.0.1:4190/api/v1/works/wk_1/versions/1/raw?csp=2",
+  );
+  for (const bad of ["blob:http://localhost/abc", "javascript:alert(1)", ""]) {
+    assert.equal(resolveWorkOpenExternalUrl(bad, "http://localhost:4190"), null, bad);
+  }
+
+  assert.equal(parseWorkPreviewMetrics(null, "f1"), null);
+  assert.equal(parseWorkPreviewMetrics({ __clowderWorkMetrics: true, id: "other", viewportWidth: 680, naturalWidth: 1200 }, "f1"), null);
+  assert.equal(parseWorkPreviewMetrics({ __clowderWorkMetrics: true, id: "f1", viewportWidth: -1, naturalWidth: 1200 }, "f1"), null);
+  assert.equal(
+    parseWorkPreviewMetrics({ __clowderWorkMetrics: true, id: "f1", viewportWidth: 680, naturalWidth: 1220, naturalHeight: 780, overflow: true, squished: false, suggestedWidth: 1244 }, "f1")?.suggestedWidth,
+    1244,
+  );
+
+  // Sticky wide width avoids oscillation after scaling removes overflow.
+  const first = mergeDetectedWideWidth(null, { viewportWidth: 680, naturalWidth: 680, naturalHeight: 900, overflow: false, squished: true, suggestedWidth: 1280 }, false);
+  assert.equal(first, 1280);
+  assert.equal(
+    mergeDetectedWideWidth(first, { viewportWidth: 1280, naturalWidth: 1280, naturalHeight: 740, overflow: false, squished: false, suggestedWidth: null }, true),
+    1280,
+  );
+});
+
+test("work file/version kind blocks active-content spoofing and binary text fallback", () => {
+  const binaryCases: Array<[string, string, string]> = [
+    ["周报.docx", `${OFFICE}wordprocessingml.document`, "unsupported"],
+    ["明细.xlsx", `${OFFICE}spreadsheetml.sheet`, "unsupported"],
+    ["资料.zip", "application/zip", "unsupported"],
+    ["report.docx", "text/plain", "unsupported"],
+    ["报告.pdf", "", "pdf"],
+    ["file.txt", "application/pdf", "pdf"],
+    ["docs/README.MD", "", "markdown"],
+    ["C:\\work\\report.JSON", "", "text"],
+    ["README", "text/plain; charset=utf-8", "text"],
+    ["README", "", "unsupported"],
+  ];
+  for (const [name, mime, want] of binaryCases) {
+    assert.equal(resolveWorkFileKind(name, mime, false), want, name);
+  }
+  assert.equal(resolveWorkFileKind("周报.docx", `${OFFICE}wordprocessingml.document`, true), "content_provider");
+  assert.equal(resolveWorkFileKind("报告.pdf", "application/pdf", true), "content_provider");
+
+  // Active-content spoofing cannot inherit mutable work.kind === "html".
+  for (const [name, mime] of [
+    ["evil.xhtml", "application/xhtml+xml"],
+    ["evil.xhtml", "text/html"],
+    ["feed.xml", "text/xml"],
+    ["style.xsl", "application/xslt+xml"],
+    ["page.shtml", "text/html"],
+    ["vector.svgz", "image/svg+xml"],
+    ["board.html", "application/xhtml+xml"],
+    ["notes.md", "text/markdown"],
+    ["blob.bin", "application/octet-stream"],
+  ] as const) {
+    assert.equal(resolveWorkVersionKind(name, mime, "html"), "doc", `${name} (${mime})`);
+  }
+  assert.equal(resolveWorkVersionKind("evil.svg", "image/svg+xml", "html"), "image");
+  assert.equal(resolveWorkVersionKind("demo.mp4", "video/mp4", "html"), "media");
+  assert.equal(resolveWorkVersionKind("board.html", "text/html; charset=utf-8", "doc"), "html");
+  assert.equal(resolveWorkVersionKind("board.htm", "", "image"), "html");
+});
+
+test("canSaveSource excludes remote/re-save URLs and video save limits enforce LAN/local/remote caps", () => {
+  const origin = "http://localhost:3030";
+  for (const src of ["/api/v1/topics/t/file", "data:image/png;base64,AA==", `blob:${origin}/id`]) {
+    assert.equal(canSaveSource(src, origin), true, src);
+  }
+  for (const src of ["https://example.org/test.jpg", "//remote/img", "/api/v1/works/id/versions/1/raw"]) {
+    assert.equal(canSaveSource(src, origin), false, src);
+  }
+
+  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES + 1, false, false), "lan_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", MAX_WORK_VIDEO_BYTES + 1, false, true), "work_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES + 1, true, false), "remote_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("image", MAX_WORK_VIDEO_BYTES + 1, false, false), null);
+});
+
+test("work live sync preserves dirty title draft, offline share respects hub, and gallery download keeps selector", () => {
+  const prevWork: Work = {
+    id: "wk-1",
+    slug: "wk-1",
+    title: "初版标题",
+    kind: "html",
+    latestVersion: 1,
+    versions: [{ version: 1 } as never],
+    createdAt: "2026-12-20T00:00:00Z",
+    updatedAt: "2026-12-20T00:00:00Z",
+  };
+  const nextWork: Work = {
+    ...prevWork,
+    title: "服务端更新标题",
+    latestVersion: 2,
+    versions: [{ version: 2 } as never, { version: 1 } as never],
+  };
+  const live = resolveWorkLiveSyncState({
+    isScopeChange: false,
+    prevWork,
+    nextWork,
+    curSelectedVersion: 1,
+    curTitleDraft: "用户正在编辑的标题",
+  });
+  assert.equal(live.nextTitleDraft, "用户正在编辑的标题");
+  assert.equal(live.nextSelectedVersion, 2);
+
+  const hist = resolveWorkLiveSyncState({
+    isScopeChange: false,
+    prevWork: nextWork,
+    nextWork: { ...nextWork, latestVersion: 3, versions: [{ version: 3 } as never, { version: 2 } as never, { version: 1 } as never] },
+    curSelectedVersion: 1,
+    curTitleDraft: nextWork.title,
+  });
+  assert.equal(hist.nextSelectedVersion, 1);
+
+  // Offline friend without relay hub or direct group must not be marked offlineTolerant.
+  const friends: FriendView[] = [
+    { deviceId: "dev_b", friendId: "B", fingerprint: "fp", name: "泽丰", lanAddrs: [], manualLanAddrs: [], cats: [], addedAt: "", status: "lan" },
+    { deviceId: "dev_c", friendId: "C", fingerprint: "fp", name: "小王", lanAddrs: [], manualLanAddrs: [], cats: [], addedAt: "", status: "offline" },
+  ];
+  const groups: CatGroupView[] = [
+    {
+      id: "grp_direct",
+      topicId: "tp_1",
+      hubUrl: "",
+      name: "直连",
+      epoch: 1,
+      lastSyncedSeq: 0,
+      myCatIds: [],
+      wakePolicy: "all",
+      members: [
+        { groupId: "grp_direct", deviceId: "dev_me", displayName: "Me", cats: [], online: true, joinedAt: "" },
+        { groupId: "grp_direct", deviceId: "dev_b", displayName: "泽丰", cats: [], online: true, joinedAt: "" },
+      ],
+      createdAt: "",
+      updatedAt: "",
+    },
+  ];
+  const lanOnly = buildWorkShareTargets(friends, groups, "dev_me", false);
+  assert.equal(lanOnly.friends[1].offlineTolerant, false);
+  assert.equal(lanOnly.friends[1].subtitle, "offline");
+  assert.equal(buildWorkShareTargets(friends, groups, "dev_me", true).friends[1].offlineTolerant, true);
+
+  // Gallery raw/download URL preserves item/archive selector alongside download=1.
+  assert.equal(workVersionRawUrl("wk/1", 2, true, { item: 3 }), "/api/v1/works/wk%2F1/versions/2/raw?download=1&item=3");
+  assert.equal(workVersionRawUrl("wk/1", 2, true, { bundle: "zip" }), "/api/v1/works/wk%2F1/versions/2/raw?download=1&bundle=zip");
+});
+
+test("SerialTaskQueue runs max 1 task and cancels queued or running tasks immediately", async () => {
+  const queue = new SerialTaskQueue();
+  let active = 0;
+  let maxActive = 0;
+  const order: string[] = [];
+
+  const t1 = queue.enqueue(
+    (ctx) =>
+      new Promise<void>((resolve) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        order.push("t1-start");
+        const timer = setTimeout(() => {
+          order.push("t1-timeout");
+          active -= 1;
+          resolve();
+        }, 5000);
+        ctx.onCancel(() => {
+          clearTimeout(timer);
+          order.push("t1-cancelled");
+          active -= 1;
+          resolve();
+        });
+      }),
+  );
+  const t2 = queue.enqueue(async () => { order.push("t2-should-not-run"); });
+  const t3 = queue.enqueue(async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    order.push("t3-start");
+    await new Promise((r) => setTimeout(r, 10));
+    order.push("t3-end");
+    active -= 1;
+  });
+
+  t2.cancel();
+  const started = Date.now();
+  await new Promise((r) => setTimeout(r, 5));
+  t1.cancel();
+  await Promise.all([t1.promise, t2.promise, t3.promise]);
+  assert.ok(Date.now() - started < 1000, "cancel should settle running task immediately");
+  assert.equal(maxActive, 1);
+  assert.deepEqual(order, ["t1-start", "t1-cancelled", "t3-start", "t3-end"]);
+});

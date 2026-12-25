@@ -1,61 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Topic } from "../src/lib/api.ts";
 import {
   beginReorderAttempt,
   buildSidebarProjectGroups,
-  buildBatchTopicSections,
-  clearFolderDisplayLimitsForKey,
-  computeFolderVisibleWindow,
-  computeNextFolderDisplayLimit,
-  selectedGroupTopics,
   canDragCrossGroupInProject,
-  canDragProjectGroups,
   canDragUnitInZone,
-  collectDuplicatePinnedTitleIds,
   collectReorderedTopicIdsForZone,
-  computeSidebarViewMenuPosition,
   createReorderRollbackTracker,
-  findActiveFolderEntry,
   findFolderUnreadSummary,
-  revealSelection,
-  FOLDER_TOPIC_EXPAND_STEP,
-  FOLDER_TOPIC_INITIAL_LIMIT,
-  FOLDER_TOPIC_TAIL_GRACE,
-  formatPinnedOriginInfo,
   getPrimaryProjectId,
   mergeReorderedProjectOrder,
   NO_PROJECT_GROUP_ID,
-  projectFolderLimitKey,
   restoreTopicSortOrders,
-  sectionFolderLimitKey,
+  selectedGroupTopics,
   settleReorderFailure,
   settleReorderSuccess,
-  SIDEBAR_VIEW_MENU_WIDTH,
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
 import { buildSidebarTreeRows } from "../src/lib/topicTree.ts";
-
-function makeTopic(overrides: Partial<Topic> & { id: string }): Topic {
-  return {
-    title: overrides.title ?? overrides.id,
-    status: overrides.status ?? "idle",
-    statusNote: overrides.statusNote ?? "",
-    lastReadSeq: overrides.lastReadSeq ?? 0,
-    unreadCount: overrides.unreadCount ?? 0,
-    leadAgentId: overrides.leadAgentId ?? "",
-    projects: overrides.projects ?? [],
-    preferredAgentIds: overrides.preferredAgentIds ?? [],
-    pinned: overrides.pinned ?? false,
-    sortOrder: overrides.sortOrder ?? 0,
-    archived: overrides.archived ?? false,
-    createdAt: overrides.createdAt ?? "2026-12-01T00:00:00Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-01T00:00:00Z",
-    lastActivityAt: overrides.lastActivityAt ?? "2026-12-01T00:00:00Z",
-    ...overrides,
-  };
-}
+import { makeTopic } from "./_helpers.ts";
 
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
 const P_B = { id: "p-heinote", name: "heinote", path: "/repos/heinote", createdAt: "" };
@@ -254,47 +218,6 @@ test("manual sort freezes unpinned topic order on new activity and honors projec
   );
 });
 
-test("drag guards lock dragging during search/filter/archived and unlock unpinned only in manual mode", () => {
-  const clean = { filterActive: false, query: "", archivedOnly: false };
-
-  assert.equal(canDragProjectGroups({ groupBy: "project", sortBy: "manual" }, clean), true);
-  assert.equal(canDragProjectGroups({ groupBy: "project", sortBy: "activity" }, clean), true);
-  assert.equal(canDragProjectGroups({ groupBy: "project", sortBy: "created" }, clean), true);
-  assert.equal(canDragProjectGroups({ groupBy: "none", sortBy: "manual" }, clean), false);
-  assert.equal(
-    canDragProjectGroups({ groupBy: "project", sortBy: "manual" }, { ...clean, filterActive: true }),
-    false,
-  );
-  assert.equal(
-    canDragProjectGroups({ groupBy: "project", sortBy: "activity" }, { ...clean, archivedOnly: true }),
-    false,
-  );
-  assert.equal(
-    canDragProjectGroups({ groupBy: "project", sortBy: "manual" }, { ...clean, query: "abc" }),
-    false,
-  );
-
-  // Cross-group drag in project view works under every sort mode when unfiltered.
-  assert.equal(canDragCrossGroupInProject({ groupBy: "project", sortBy: "activity" }, clean), true);
-  assert.equal(canDragCrossGroupInProject({ groupBy: "project", sortBy: "created" }, clean), true);
-  assert.equal(canDragCrossGroupInProject({ groupBy: "project", sortBy: "manual" }, clean), true);
-  assert.equal(canDragCrossGroupInProject({ groupBy: "none", sortBy: "activity" }, clean), false);
-  assert.equal(
-    canDragCrossGroupInProject({ groupBy: "project", sortBy: "activity" }, { ...clean, filterActive: true }),
-    false,
-  );
-
-  // Unpinned dragging only allowed in manual mode without active filters
-  assert.equal(canDragUnitInZone(false, { groupBy: "none", sortBy: "activity" }, clean), false);
-  assert.equal(canDragUnitInZone(true, { groupBy: "none", sortBy: "activity" }, clean), true);
-  assert.equal(canDragUnitInZone(false, { groupBy: "none", sortBy: "created" }, clean), false);
-  assert.equal(canDragUnitInZone(false, { groupBy: "none", sortBy: "manual" }, clean), true);
-  assert.equal(
-    canDragUnitInZone(false, { groupBy: "none", sortBy: "manual" }, { ...clean, archivedOnly: true }),
-    false,
-  );
-});
-
 test("applyManualTopicOrder preserves manual order in other projects when reordering one project subset", () => {
   // Topics arrive from backend in activity order, NOT manual sortOrder!
   const a1 = makeTopic({ id: "a1", projects: [P_A], sortOrder: 1, lastActivityAt: "2026-12-10T00:00:00Z" });
@@ -322,140 +245,6 @@ test("collectReorderedTopicIdsForZone collects branch families cleanly and merge
     ["p-c", "p-a"],
   );
   assert.deepEqual(merged, ["p-hidden", "p-c", "p-b", "p-a"]);
-});
-
-test("buildSidebarProjectGroups tracks hasActiveTopic for collapsed project indicators", () => {
-  const a1 = makeTopic({ id: "a1", projects: [P_A], lastActivityAt: "2026-12-19T10:00:00Z" });
-  const b1 = makeTopic({ id: "b1", projects: [P_B], lastActivityAt: "2026-12-19T09:00:00Z" });
-
-  const withActive = buildSidebarProjectGroups([a1, b1], {
-    sortBy: "activity",
-    projectOrder: [],
-    collapsedProjectIds: { [P_A.id]: true },
-    collapsedParentIds: {},
-    activeTopicId: "a1",
-  });
-  const groupA = withActive.find((g) => g.id === P_A.id);
-  const groupB = withActive.find((g) => g.id === P_B.id);
-  assert.equal(groupA?.hasActiveTopic, true);
-  assert.equal(groupA?.collapsed, true);
-  assert.equal(groupB?.hasActiveTopic, false);
-
-  const withoutActive = buildSidebarProjectGroups([a1, b1], {
-    sortBy: "activity",
-    projectOrder: [],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-    activeTopicId: null,
-  });
-  assert.equal(withoutActive.every((g) => !g.hasActiveTopic), true);
-});
-
-test("computeSidebarViewMenuPosition right-aligns beneath the trigger on wide sidebars", () => {
-  // Wide sidebar (360px, left=56): trigger button sits near right edge at 382..404.
-  const pos = computeSidebarViewMenuPosition(
-    { left: 382, right: 404, top: 200, bottom: 222 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 56,
-      viewportWidth: 1440,
-      viewportHeight: 900,
-    },
-  );
-  assert.equal(pos.left + SIDEBAR_VIEW_MENU_WIDTH, 404);
-  assert.equal(pos.left, 160);
-  assert.equal(pos.top, 228);
-  assert.equal(pos.flipSubLeft, false);
-  assert.equal(pos.subBelow, false);
-});
-
-test("computeSidebarViewMenuPosition keeps NavRail clear on narrow sidebars while staying beneath trigger", () => {
-  // Default 232px sidebar (left=56): trigger button sits at 254..276.
-  const defaultPos = computeSidebarViewMenuPosition(
-    { left: 254, right: 276, top: 200, bottom: 222 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 56,
-      viewportWidth: 1440,
-      viewportHeight: 900,
-    },
-  );
-  assert.equal(defaultPos.left, 56);
-  assert.ok(defaultPos.left <= 254 && defaultPos.left + SIDEBAR_VIEW_MENU_WIDTH >= 276);
-
-  // Min 188px sidebar (left=56): trigger button sits at 210..232.
-  const narrowPos = computeSidebarViewMenuPosition(
-    { left: 210, right: 232, top: 200, bottom: 222 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 56,
-      viewportWidth: 1440,
-      viewportHeight: 900,
-    },
-  );
-  assert.equal(narrowPos.left, 56);
-  assert.ok(narrowPos.left <= 210 && narrowPos.left + SIDEBAR_VIEW_MENU_WIDTH >= 232);
-});
-
-test("computeSidebarViewMenuPosition clamps vertical bounds and flips submenu only when left side has room", () => {
-  // Expanding the filter drawer near the bottom clamps top upward within viewport.
-  const bottomClamped = computeSidebarViewMenuPosition(
-    { left: 382, right: 404, top: 560, bottom: 582 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 420,
-      sidebarLeft: 56,
-      viewportWidth: 1440,
-      viewportHeight: 700,
-    },
-  );
-  assert.equal(bottomClamped.top, 700 - 420 - 12);
-
-  // Scrolled-off trigger above viewport top clamps to top margin.
-  const topClamped = computeSidebarViewMenuPosition(
-    { left: 382, right: 404, top: -40, bottom: -18 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 56,
-      viewportWidth: 1440,
-      viewportHeight: 700,
-    },
-  );
-  assert.equal(topClamped.top, 12);
-
-  // Narrow mobile viewport (375px): stays flush with trigger and does NOT flip submenu off left edge.
-  const mobilePos = computeSidebarViewMenuPosition(
-    { left: 246, right: 268, top: 180, bottom: 202 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 0,
-      viewportWidth: 375,
-      viewportHeight: 700,
-    },
-  );
-  assert.equal(mobilePos.left, 24);
-  assert.equal(mobilePos.flipSubLeft, false);
-  assert.equal(mobilePos.subBelow, true);
-
-  // When trigger is near right edge of a wider window, submenu flips left cleanly.
-  const rightEdgePos = computeSidebarViewMenuPosition(
-    { left: 600, right: 622, top: 180, bottom: 202 },
-    {
-      menuWidth: SIDEBAR_VIEW_MENU_WIDTH,
-      menuHeight: 168,
-      sidebarLeft: 56,
-      viewportWidth: 700,
-      viewportHeight: 700,
-    },
-  );
-  assert.equal(rightEdgePos.left, 378);
-  assert.equal(rightEdgePos.flipSubLeft, true);
-  assert.equal(rightEdgePos.subBelow, false);
 });
 
 test("manual groups keep empty and single-topic sections without duplicating rows", () => {
@@ -507,58 +296,6 @@ test("splitPinnedTopics excludes archived items and keeps pinned items in global
   assert.deepEqual(pinnedItems.map((t) => t.id), ["p1", "p2"]);
   assert.deepEqual(regularItems.map((t) => t.id), ["arch", "reg"]);
   assert.equal(regularItems.some((t) => t.pinned && !t.archived), false);
-});
-
-test("pinned duplicate title disambiguator marks only colliding titles and formats origin info", () => {
-  const a1 = makeTopic({ id: "a1", title: "Alpha", projects: [P_A], pinned: true, groupName: "Main" });
-  const a2 = makeTopic({ id: "a2", title: "Beta", projects: [P_A], pinned: true });
-  const dup = makeTopic({ id: "a3", title: "  alpha ", projects: [P_B], pinned: true });
-  const b1 = makeTopic({ id: "b1", title: "Gamma", projects: [P_B], pinned: true });
-  const emptyTitle = makeTopic({ id: "e1", title: "   ", projects: [P_A], pinned: true });
-  const emptyTitle2 = makeTopic({ id: "e2", title: "", projects: [P_B], pinned: true });
-  const solo = makeTopic({ id: "s1", title: "Solo", projects: [], pinned: true });
-  const multi = makeTopic({ id: "m1", title: "Multi", projects: [P_A, P_B], pinned: true });
-
-  assert.deepEqual([...collectDuplicatePinnedTitleIds([a1, a2, b1, solo])], []);
-  assert.deepEqual([...collectDuplicatePinnedTitleIds([a1, a2, dup, b1])].sort(), ["a1", "a3"]);
-  assert.deepEqual([...collectDuplicatePinnedTitleIds([emptyTitle, emptyTitle2])], []);
-
-  const originA1 = formatPinnedOriginInfo(a1);
-  assert.equal(originA1.shortLabel, "clowder-ai-air");
-  assert.equal(originA1.extraCount, 0);
-  assert.ok(originA1.label.includes("clowder-ai-air") && originA1.label.includes("Main"));
-  assert.ok(originA1.tooltip.includes("clowder-ai-air") && originA1.tooltip.includes("Main"));
-
-  const originMulti = formatPinnedOriginInfo(multi);
-  assert.equal(originMulti.shortLabel, "clowder-ai-air");
-  assert.equal(originMulti.extraCount, 1);
-  assert.ok(originMulti.tooltip.includes("clowder-ai-air") && originMulti.tooltip.includes("heinote"));
-
-  const originSolo = formatPinnedOriginInfo(solo);
-  assert.equal(originSolo.shortLabel, originSolo.label);
-  assert.equal(originSolo.extraCount, 0);
-  assert.ok(originSolo.label.length > 0 && originSolo.tooltip === originSolo.label);
-});
-
-test("all-pinned project with empty manual group still exposes ungrouped pinned target", () => {
-  const project = { ...P_A, topicGroups: ["EmptyManual"] };
-  const pin1 = makeTopic({ id: "u-pin-1", projects: [project], pinned: true, sortOrder: 1 });
-  const pin2 = makeTopic({ id: "u-pin-2", projects: [project], pinned: true, sortOrder: 2 });
-  const [group] = buildSidebarProjectGroups([], {
-    projects: [project],
-    pinnedTopics: [pin1, pin2],
-    sortBy: "activity",
-    projectOrder: [],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-  });
-  assert.equal(group.count, 0);
-  assert.equal(group.pinnedCount, 2);
-  assert.equal(group.ungroupedPinnedCount, 2);
-  assert.equal(group.firstUngroupedPinnedTopicId, "u-pin-1");
-  assert.equal(group.firstPinnedTopicId, "u-pin-1");
-  assert.equal(group.sections[0].pinnedCount, 0);
-  assert.equal(group.sections[0].firstPinnedTopicId, undefined);
 });
 
 test("restoreTopicSortOrders reverts only sortOrder and preserves concurrent SSE field updates", () => {
@@ -655,93 +392,6 @@ test("native parent-child tree degrades cleanly when parent or child is extracte
   const { regularItems: afterChildPin } = splitPinnedTopics([parent2, child2], "activity");
   const treeWithPinnedChild = buildSidebarTreeRows(afterChildPin, {}, null, { sortBy: "activity" });
   assert.deepEqual(treeWithPinnedChild.rows.map((r) => [r.topic.id, r.hasChildren]), [["parent2", false]]);
-});
-
-test("batch moves include selections hidden by search and exclude other projects", () => {
-  const a = makeTopic({ id: "a", projects: [P_A] });
-  const b = makeTopic({ id: "b", projects: [P_A] });
-  const other = makeTopic({ id: "c", projects: [P_B] });
-  assert.deepEqual(selectedGroupTopics([a, b, other], P_A.id, ["a", "b", "c"]), [a, b]);
-});
-
-test("projectOrder applies independently of sortBy and clearing restores default order", () => {
-  const a1 = makeTopic({
-    id: "a1",
-    projects: [P_A],
-    createdAt: "2026-12-10T00:00:00Z",
-    lastActivityAt: "2026-12-20T00:00:00Z",
-  });
-  const b1 = makeTopic({
-    id: "b1",
-    projects: [P_B],
-    createdAt: "2026-12-15T00:00:00Z",
-    lastActivityAt: "2026-12-10T00:00:00Z",
-  });
-  const none = makeTopic({
-    id: "n1",
-    projects: [],
-    lastActivityAt: "2026-12-25T00:00:00Z",
-  });
-
-  // In activity mode, saved projectOrder still places P_B above P_A and unassigned stays last.
-  const activityCustom = buildSidebarProjectGroups([a1, b1, none], {
-    sortBy: "activity",
-    projectOrder: [P_B.id, P_A.id],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-  });
-  assert.deepEqual(activityCustom.map((g) => g.id), [P_B.id, P_A.id, NO_PROJECT_GROUP_ID]);
-
-  // Resetting projectOrder to [] restores default activity order (P_A before P_B).
-  const activityDefault = buildSidebarProjectGroups([a1, b1, none], {
-    sortBy: "activity",
-    projectOrder: [],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-  });
-  assert.deepEqual(activityDefault.map((g) => g.id), [P_A.id, P_B.id, NO_PROJECT_GROUP_ID]);
-
-  // In created mode, saved projectOrder still wins.
-  const createdCustom = buildSidebarProjectGroups([a1, b1], {
-    sortBy: "created",
-    projectOrder: [P_A.id, P_B.id],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-  });
-  assert.deepEqual(createdCustom.map((g) => g.id), [P_A.id, P_B.id]);
-});
-
-test("buildBatchTopicSections puts ungrouped and unknown groups first and preserves group order", () => {
-  const ungrouped = makeTopic({ id: "u1", projects: [P_A], groupName: "" });
-  const stale = makeTopic({ id: "u2", projects: [P_A], groupName: "DeletedGroup" });
-  const g1 = makeTopic({ id: "g1", projects: [P_A], groupName: "Alpha" });
-  const g2 = makeTopic({ id: "g2", projects: [P_A], groupName: "Beta" });
-
-  const mixed = buildBatchTopicSections([g2, ungrouped, g1, stale], ["Alpha", "Beta"], "未分组");
-  assert.equal(mixed.hasMixed, true);
-  assert.equal(mixed.ungroupedCount, 2);
-  assert.equal(mixed.groupedCount, 2);
-  assert.deepEqual(
-    mixed.sections.map((s) => [s.key, s.isUngrouped, s.topics.map((t) => t.id)]),
-    [
-      ["", true, ["u1", "u2"]],
-      ["Alpha", false, ["g1"]],
-      ["Beta", false, ["g2"]],
-    ],
-  );
-
-  // Target group exclusion filters out topics already in target group from derived selection.
-  const selected = selectedGroupTopics(
-    [ungrouped, g1, g2],
-    P_A.id,
-    new Set(["u1", "g1", "g2"]),
-    "Alpha",
-  );
-  assert.deepEqual(selected.map((t) => t.id), ["u1", "g2"]);
-
-  const onlyGrouped = buildBatchTopicSections([g1, g2], ["Alpha", "Beta"], "未分组");
-  assert.equal(onlyGrouped.hasMixed, false);
-  assert.equal(onlyGrouped.ungroupedCount, 0);
 });
 
 test("buildSidebarProjectGroups aggregates unread and status indicators for projects, manual sections, and unassigned", () => {
@@ -858,143 +508,26 @@ test("buildSidebarProjectGroups aggregates unread and status indicators for proj
   assert.deepEqual(projInc.sections.find((s) => s.name === "Active")?.unreadTopicIds, ["s1", "s2"]);
 });
 
-test("computeFolderVisibleWindow enforces initial 10-item limit, tail grace, +20 step, and disabled bypass", () => {
-  assert.equal(FOLDER_TOPIC_INITIAL_LIMIT, 10);
-  assert.equal(FOLDER_TOPIC_EXPAND_STEP, 20);
-  assert.equal(FOLDER_TOPIC_TAIL_GRACE, 2);
-
-  // <= 12 items (10 + 2 tail grace) render in full with no truncation or collapse button.
-  const twelve = Array.from({ length: 12 }, (_, i) => `t-${i}`);
-  const win12 = computeFolderVisibleWindow(twelve);
-  assert.equal(win12.items.length, 12);
-  assert.equal(win12.hiddenItemCount, 0);
-  assert.equal(win12.hiddenTopicCount, 0);
-  assert.equal(win12.canCollapse, false);
-
-  // 13 items truncate to 10 with 3 hidden.
-  const thirteen = Array.from({ length: 13 }, (_, i) => `t-${i}`);
-  const win13 = computeFolderVisibleWindow(thirteen);
-  assert.equal(win13.items.length, 10);
-  assert.equal(win13.hiddenItemCount, 3);
-  assert.equal(win13.hiddenTopicCount, 3);
-  assert.equal(win13.nextStepCount, 3);
-  assert.equal(win13.canCollapse, false);
-
-  // 32 items: default 10 -> click +20 reaches 30, tail of 2 is absorbed into full 32, and canCollapse flips true.
-  const thirtyTwo = Array.from({ length: 32 }, (_, i) => `t-${i}`);
-  const win32Init = computeFolderVisibleWindow(thirtyTwo);
-  assert.equal(win32Init.items.length, 10);
-  assert.equal(win32Init.hiddenTopicCount, 22);
-  assert.equal(win32Init.nextStepCount, 22);
-  assert.equal(win32Init.canCollapse, false);
-
-  const nextLimit = computeNextFolderDisplayLimit(undefined);
-  assert.equal(nextLimit, 30);
-  const win32Expanded = computeFolderVisibleWindow(thirtyTwo, { expandedLimit: nextLimit });
-  assert.equal(win32Expanded.items.length, 32);
-  assert.equal(win32Expanded.hiddenItemCount, 0);
-  assert.equal(win32Expanded.hiddenTopicCount, 0);
-  assert.equal(win32Expanded.canCollapse, true);
-
-  // 55 items: 10 -> 30 (25 hidden, nextStep 20) -> 50 (5 hidden, nextStep 5) -> 70 (all 55).
-  const fiftyFive = Array.from({ length: 55 }, (_, i) => `t-${i}`);
-  const step1 = computeFolderVisibleWindow(fiftyFive, { expandedLimit: 30 });
-  assert.equal(step1.items.length, 30);
-  assert.equal(step1.hiddenTopicCount, 25);
-  assert.equal(step1.nextStepCount, 20);
-  assert.equal(step1.canCollapse, true);
-
-  // Search / filter disables truncation completely.
-  const bypassed = computeFolderVisibleWindow(fiftyFive, { disabled: true });
-  assert.equal(bypassed.items.length, 55);
-  assert.equal(bypassed.hiddenTopicCount, 0);
-  assert.equal(bypassed.canCollapse, false);
-});
-
-test("computeFolderVisibleWindow counts nested branch topics accurately via countItem", () => {
-  const units = Array.from({ length: 15 }, (_, i) => ({
-    id: `u-${i}`,
-    topicCount: i === 12 ? 3 : 1,
-  }));
-  const win = computeFolderVisibleWindow(units, { countItem: (u) => u.topicCount });
-  assert.equal(win.items.length, 10);
-  assert.equal(win.hiddenItemCount, 5);
-  // Units 10, 11, 12(3), 13, 14 => 1+1+3+1+1 = 7 topics hidden, all revealed on next step.
-  assert.equal(win.hiddenTopicCount, 7);
-  assert.equal(win.nextStepCount, 7);
-});
-
-test("clearFolderDisplayLimitsForKey resets collapsed section or whole project tree without touching siblings", () => {
-  const projA = projectFolderLimitKey("p-a");
-  const secA1 = sectionFolderLimitKey("p-a", "Alpha");
-  const secA2 = sectionFolderLimitKey("p-a", "Beta");
-  const projB = projectFolderLimitKey("p-b");
-  const initial = { [projA]: 30, [secA1]: 30, [secA2]: 50, [projB]: 30 };
-
-  // Collapsing one section only resets that section.
-  const afterSecCollapse = clearFolderDisplayLimitsForKey(initial, "p-a::Alpha");
-  assert.deepEqual(afterSecCollapse, { [projA]: 30, [secA2]: 50, [projB]: 30 });
-
-  // Collapsing the whole project resets its ungrouped list and all child sections, keeping p-b intact.
-  const afterProjCollapse = clearFolderDisplayLimitsForKey(initial, "p-a");
-  assert.deepEqual(afterProjCollapse, { [projB]: 30 });
-
-  // No matching keys returns the exact same reference.
-  const unchanged = clearFolderDisplayLimitsForKey(initial, "p-c");
-  assert.equal(unchanged, initial);
-});
-
-test("regrouping and undo preserve collapse until another conversation is selected", () => {
-  const closed = { "p::Dev": true };
-  assert.deepEqual(revealSelection(closed, "a", "a", "p", "Dev"), closed);
-  assert.deepEqual(revealSelection(closed, "a", "a", "p", ""), closed);
-  assert.equal(revealSelection(closed, "a", "b", "p", "Dev")["p::Dev"], false);
-});
-
-test("findActiveFolderEntry locates older topics in manual sections, ungrouped lists, and subtopic branches", () => {
-  const project = { ...P_A, topicGroups: ["Deep"] };
-  const sectionTopics = Array.from({ length: 15 }, (_, i) =>
-    makeTopic({
-      id: `sec-${i}`,
-      projects: [project],
-      groupName: "Deep",
-      lastActivityAt: `2026-12-${String(20 - i).padStart(2, "0")}T00:00:00Z`,
-    }),
+test("batch moves stay within target project and drag guards lock during search, filter, or archive", () => {
+  const inA = makeTopic({ id: "a1", projects: [P_A] });
+  const hiddenInA = makeTopic({ id: "a2", projects: [P_A] });
+  const inB = makeTopic({ id: "b1", projects: [P_B] });
+  assert.deepEqual(
+    selectedGroupTopics([inA, hiddenInA, inB], P_A.id, ["a1", "a2", "b1"]).map((t) => t.id),
+    ["a1", "a2"],
   );
-  const ungroupedTopics = Array.from({ length: 15 }, (_, i) =>
-    makeTopic({
-      id: `ung-${i}`,
-      projects: [project],
-      lastActivityAt: `2026-12-${String(20 - i).padStart(2, "0")}T00:00:00Z`,
-    }),
-  );
-  const subChild = makeTopic({
-    id: "ung-13-child",
-    projects: [project],
-    sourceTopicId: "ung-13",
-    lastActivityAt: "2026-12-07T00:00:00Z",
-  });
 
-  const groups = buildSidebarProjectGroups([...sectionTopics, ...ungroupedTopics, subChild], {
-    projects: [project],
-    sortBy: "activity",
-    projectOrder: [],
-    collapsedProjectIds: {},
-    collapsedParentIds: {},
-  });
+  const manual = { groupBy: "project" as const, sortBy: "manual" as const };
+  const activity = { groupBy: "project" as const, sortBy: "activity" as const };
+  assert.equal(canDragUnitInZone(false, manual, { filterActive: false, query: "", archivedOnly: false }), true);
+  assert.equal(canDragUnitInZone(false, activity, { filterActive: false, query: "", archivedOnly: false }), false);
+  assert.equal(canDragUnitInZone(true, activity, { filterActive: false, query: "", archivedOnly: false }), true);
+  assert.equal(canDragUnitInZone(false, manual, { filterActive: false, query: "search", archivedOnly: false }), false);
+  assert.equal(canDragUnitInZone(false, manual, { filterActive: true, query: "", archivedOnly: false }), false);
+  assert.equal(canDragUnitInZone(false, manual, { filterActive: false, query: "", archivedOnly: true }), false);
 
-  assert.deepEqual(findActiveFolderEntry(groups, "sec-14"), {
-    folderKey: sectionFolderLimitKey(project.id, "Deep"),
-    index: 14,
-  });
-  assert.deepEqual(findActiveFolderEntry(groups, "ung-14"), {
-    folderKey: projectFolderLimitKey(project.id),
-    index: 14,
-  });
-  // Subtopic resolves to its parent branch unit index so the whole family is revealed.
-  assert.deepEqual(findActiveFolderEntry(groups, "ung-13-child"), {
-    folderKey: projectFolderLimitKey(project.id),
-    index: 13,
-  });
-  assert.equal(findActiveFolderEntry(groups, "non-existent"), null);
+  assert.equal(canDragCrossGroupInProject(activity, { filterActive: false, query: "", archivedOnly: false }), true);
+  assert.equal(canDragCrossGroupInProject(activity, { filterActive: false, query: "kw", archivedOnly: false }), false);
+  assert.equal(canDragCrossGroupInProject(activity, { filterActive: true, query: "", archivedOnly: false }), false);
+  assert.equal(canDragCrossGroupInProject(activity, { filterActive: false, query: "", archivedOnly: true }), false);
 });

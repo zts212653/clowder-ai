@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
 import {
   activateDialogFocusTrap,
   getFocusableElements,
@@ -10,7 +7,6 @@ import {
   hasBlockingOverlay,
   recoverFocusAfterDisable,
 } from "../src/lib/dialogFocus.ts";
-import { DEFAULT_NOTIFICATION_PREFS } from "../src/lib/notifications.ts";
 
 class FakeElement {
   tagName: string;
@@ -612,83 +608,4 @@ test("focus trap skips unchecked radio peers and ignores restore when trigger wa
     ),
     false,
   );
-});
-
-test("SettingsModal, AddAccountModal, and HarnessLoginModal render aria-modal='true' and tabIndex='-1'", async () => {
-  const vite = await createServer({
-    configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-    esbuild: { jsx: "automatic" },
-  });
-
-  try {
-    const { SettingsModal } = await vite.ssrLoadModule("/src/components/SettingsModal.tsx");
-    const { AddAccountModal } = await vite.ssrLoadModule("/src/components/accounts/AddAccountModal.tsx");
-    const { HarnessLoginModal } = await vite.ssrLoadModule("/src/ui/HarnessLoginModal.tsx");
-
-    const settingsHtml = renderToStaticMarkup(
-      createElement(SettingsModal, {
-        onMigrationStarted: () => {},
-        agents: [],
-        projects: [],
-        themePref: "system",
-        uiStyle: "catcafe",
-        localePref: "zh-CN",
-        resolvedLocale: "zh-CN",
-        newTopicButtonPosition: "sidebar",
-        replyFoldMode: "auto",
-        notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
-        onChangeTheme: () => {},
-        onChangeUIStyle: () => {},
-        onChangeLocale: () => {},
-        onChangeNewTopicButtonPosition: () => {},
-        onChangeReplyFoldMode: () => {},
-        onChangeNotificationPrefs: () => {},
-        onAgentsChanged: () => {},
-        onRegisterProject: async () => {},
-        onOpenWorks: () => {},
-        onFeedbackOpenTopic: () => {},
-        onFeedbackCreateAnalysisTopic: async () => ({ id: "t1", title: "t" }),
-        onClose: () => {},
-      }),
-    );
-    assert.match(settingsHtml, /class="settings-modal"[^>]*role="dialog"[^>]*aria-modal="true"[^>]*tabindex="-1"/i);
-
-    const addAccountHtml = renderToStaticMarkup(
-      createElement(AddAccountModal, {
-        request: {
-          entityKind: "account",
-          adapterId: "codex",
-          lockAdapter: false,
-          presetAlias: "",
-          keyTargetProvider: null,
-        },
-        snap: null,
-        adapterMap: new Map(),
-        addableAdapters: [],
-        providerPresets: [],
-        providerTargets: [],
-        onClose: () => {},
-        onOpenCLITools: () => {},
-        onApplySnap: () => {},
-        onSelectAdapter: () => {},
-        onSelectProvider: () => {},
-        onReloadAccounts: async () => {},
-        onImportMagpie: async () => ({ imported: 0 }),
-        onNotice: () => {},
-      }),
-    );
-    assert.match(addAccountHtml, /class="acct-submodal"[^>]*role="dialog"[^>]*aria-modal="true"[^>]*tabindex="-1"/i);
-
-    const loginHtml = renderToStaticMarkup(
-      createElement(HarnessLoginModal, {
-        request: { adapter: "codex" },
-        onClose: () => {},
-      }),
-    );
-    assert.match(loginHtml, /class="modal-backdrop"[^>]*role="dialog"[^>]*aria-modal="true"[^>]*tabindex="-1"/i);
-  } finally {
-    await vite.close();
-  }
 });

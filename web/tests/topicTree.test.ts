@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   COMPANION_TOPIC_EXTERNAL_KEY,
   isCompanionDailyTopic,
-  type Topic,
 } from "../src/lib/api/topicsTypes.ts";
 import {
   ancestorTopicIdsForTopic,
@@ -12,26 +11,7 @@ import {
   MAX_VISUAL_TREE_DEPTH,
   resolveLineageSpawnTarget,
 } from "../src/lib/topicTree.ts";
-
-function makeTopic(overrides: Partial<Topic> & { id: string }): Topic {
-  return {
-    title: overrides.title ?? overrides.id,
-    status: overrides.status ?? "idle",
-    statusNote: overrides.statusNote ?? "",
-    lastReadSeq: overrides.lastReadSeq ?? 0,
-    unreadCount: overrides.unreadCount ?? 0,
-    leadAgentId: overrides.leadAgentId ?? "",
-    projects: overrides.projects ?? [],
-    preferredAgentIds: overrides.preferredAgentIds ?? [],
-    pinned: overrides.pinned ?? false,
-    sortOrder: overrides.sortOrder ?? 0,
-    archived: overrides.archived ?? false,
-    createdAt: overrides.createdAt ?? "2026-12-01T00:00:00Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-01T00:00:00Z",
-    lastActivityAt: overrides.lastActivityAt ?? "2026-12-01T00:00:00Z",
-    ...overrides,
-  };
-}
+import { makeTopic } from "./_helpers.ts";
 
 test("same-titled subtopics nest directly under parent with zero virtual folder rows", () => {
   const parent = makeTopic({

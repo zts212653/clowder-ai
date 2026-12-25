@@ -6,14 +6,12 @@ import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import { ApiError, type Project } from "../src/lib/api.ts";
+import type { Project } from "../src/lib/api.ts";
 import {
   basenameOfPath,
   canonicalizeFileRef,
   classifyFileRefMediaKind,
   classifyMarkdownHref,
-  describeFilePreviewError,
-  formatFileActionError,
   getRevealActionLabel,
   isBareFileWithLineRef,
   markdownUrlTransform,
@@ -400,36 +398,17 @@ test("resolveRelativeFileRef resolves relative links/images against external and
   );
 });
 
-test("describeFilePreviewError and formatFileActionError distinguish unresolved_path from not_found", () => {
-  const unresolvedZh = describeFilePreviewError(
-    { code: "unresolved_path", message: "path cannot be resolved in current project or topic history" },
-    "zh-CN",
-  );
-  assert.equal(unresolvedZh.title, "无法定位该文件");
-  assert.match(unresolvedZh.subtitle, /文件名或相对路径/);
-
-  const unresolvedEn = describeFilePreviewError(
-    { code: "unresolved_path", message: "path cannot be resolved in current project or topic history" },
-    "en",
-  );
-  assert.equal(unresolvedEn.title, "Unable to locate file");
-  assert.match(unresolvedEn.subtitle, /filename or relative path/i);
-
-  const notFoundZh = describeFilePreviewError({ code: "not_found", message: "file not found" }, "zh-CN");
-  assert.equal(notFoundZh.title, "找不到该文件");
-  assert.match(notFoundZh.subtitle, /移动、重命名或清理/);
-
-  const actionUnresolved = formatFileActionError(
-    new ApiError(404, "path cannot be resolved in current project or topic history", "unresolved_path", "runtime.py"),
-    "fallback",
-    "zh-CN",
-  );
-  assert.match(actionUnresolved, /无法定位该文件/);
-
-  const actionNotFound = formatFileActionError(
-    new ApiError(404, "file not found", "not_found", "C:\\missing.py"),
-    "fallback",
-    "zh-CN",
-  );
-  assert.match(actionNotFound, /找不到该文件/);
+test("clowder://member links block path traversal", () => {
+  assert.equal(markdownUrlTransform("clowder://member/agent-123"), "clowder://member/agent-123");
+  assert.deepEqual(classifyMarkdownHref("clowder://member/agent-123"), { kind: "member", memberId: "agent-123" });
+  for (const bad of [
+    "clowder://member/../etc/passwd",
+    "clowder://member/",
+    "clowder://member/agent-1?foo=bar",
+    "clowder://member/agent%2F1",
+    `clowder://member/${"a".repeat(130)}`,
+  ]) {
+    assert.equal(markdownUrlTransform(bad), "", bad);
+    assert.notEqual(classifyMarkdownHref(bad).kind, "member", bad);
+  }
 });

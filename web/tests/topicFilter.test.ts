@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Topic } from "../src/lib/api.ts";
 import {
+  applyArchivedTopicDeleted,
+  applyArchivedTopicUpdated,
   applyMainTopicOrder,
   collectFilterProjects,
   compareActivityTimestampsAsc,
@@ -525,4 +527,34 @@ test("archive/unarchive stale guards, reorder cache sync, and mobile multi-add o
   const newerIdle = makeTopic({ id: "t-mob", status: "idle", updatedAt: "2026-12-24T10:01:00Z" });
   const staleEffortResp = makeTopic({ id: "t-mob", status: "working", updatedAt: "2026-12-24T10:00:59Z" });
   assert.equal(mergeTopicSnapshot(newerIdle, staleEffortResp), newerIdle);
+});
+
+test("archived cache transitions keep counts accurate both before and after lazy load", () => {
+  const activeT = makeTopic({ id: "t1", title: "活跃话题", archived: false });
+  const archivedT = makeTopic({ id: "t1", title: "活跃话题", archived: true });
+  const renamedArchivedT = makeTopic({ id: "t1", title: "改名后的归档", archived: true });
+  const existingArchived = makeTopic({ id: "t2", title: "旧归档", archived: true });
+
+  assert.equal(computeTopicStatusCounts([activeT], [], 14).archived, 14);
+
+  let state = { archivedTopics: [] as Topic[], archivedCount: 5, archivedLoaded: false };
+  state = applyArchivedTopicUpdated(state, activeT, archivedT);
+  assert.deepEqual([state.archivedTopics.length, state.archivedCount], [0, 6]);
+  state = applyArchivedTopicUpdated(state, archivedT, renamedArchivedT);
+  assert.equal(state.archivedCount, 6);
+  state = applyArchivedTopicUpdated(state, renamedArchivedT, activeT);
+  assert.equal(state.archivedCount, 5);
+  state = applyArchivedTopicDeleted(state, existingArchived, existingArchived.id);
+  assert.equal(state.archivedCount, 4);
+  assert.equal(applyArchivedTopicDeleted({ archivedTopics: [], archivedCount: 0, archivedLoaded: false }, existingArchived, existingArchived.id).archivedCount, 0);
+
+  let loaded = { archivedTopics: [existingArchived], archivedCount: 1, archivedLoaded: true };
+  loaded = applyArchivedTopicUpdated(loaded, activeT, archivedT);
+  assert.deepEqual(loaded.archivedTopics.map((t) => t.id), ["t1", "t2"]);
+  loaded = applyArchivedTopicUpdated(loaded, archivedT, renamedArchivedT);
+  assert.equal(loaded.archivedTopics[0].title, "改名后的归档");
+  loaded = applyArchivedTopicUpdated(loaded, renamedArchivedT, activeT);
+  assert.deepEqual(loaded.archivedTopics.map((t) => t.id), ["t2"]);
+  loaded = applyArchivedTopicDeleted(loaded, existingArchived, existingArchived.id);
+  assert.deepEqual([loaded.archivedTopics.length, loaded.archivedCount], [0, 0]);
 });
