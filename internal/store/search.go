@@ -523,6 +523,16 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 }
 
 func (s *Store) buildMessageSearchPredicates(ctx context.Context, terms []string, opts SearchOptions, hasAttCol, hasArchived bool) ([]string, []any) {
+	where, args := s.buildMessageTermPredicates(ctx, terms, hasAttCol)
+	if hasAttCol {
+		where = append(where, `(m.content != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
+	} else {
+		where = append(where, `m.content != ''`)
+	}
+	return s.appendMessageSearchFilters(ctx, where, args, opts, hasArchived)
+}
+
+func (s *Store) buildMessageTermPredicates(ctx context.Context, terms []string, hasAttCol bool) ([]string, []any) {
 	var ftsTerms, likeTerms []string
 	for _, t := range terms {
 		if utf8.RuneCountInString(t) >= 3 {
@@ -549,8 +559,6 @@ func (s *Store) buildMessageSearchPredicates(ctx context.Context, terms []string
 		}
 	}
 
-	var where []string
-	var args []any
 	if hasAttCol {
 		attConds := []string{`m.attachments_json != '' AND m.attachments_json != '[]'`}
 		var attArgs []any
@@ -558,16 +566,10 @@ func (s *Store) buildMessageSearchPredicates(ctx context.Context, terms []string
 			attConds = append(attConds, `LOWER(m.attachments_json) LIKE ? ESCAPE '\'`)
 			attArgs = append(attArgs, "%"+escapeLike(strings.ToLower(t))+"%")
 		}
-		where = append(where, "(("+strings.Join(contentConds, " AND ")+") OR ("+strings.Join(attConds, " AND ")+"))")
-		args = append(args, contentArgs...)
-		args = append(args, attArgs...)
-		where = append(where, `(m.content != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
-	} else {
-		where = append(where, contentConds...)
-		args = append(args, contentArgs...)
-		where = append(where, `m.content != ''`)
+		args := append(contentArgs, attArgs...)
+		return []string{"((" + strings.Join(contentConds, " AND ") + ") OR (" + strings.Join(attConds, " AND ") + "))"}, args
 	}
-	return s.appendMessageSearchFilters(ctx, where, args, opts, hasArchived)
+	return contentConds, contentArgs
 }
 
 func (s *Store) appendMessageSearchFilters(ctx context.Context, where []string, args []any, opts SearchOptions, hasArchived bool) ([]string, []any) {
