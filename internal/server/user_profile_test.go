@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +66,8 @@ func TestUserProfileUnifiedSourceAndFriendsSync(t *testing.T) {
 	}
 
 	// 2. PUT /api/v1/user-profile updates both settings store and friends.json ("My Card").
-	tinyPNG := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	// Valid 1x1 transparent PNG.
+	tinyPNG := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
 	body, _ := json.Marshal(map[string]string{
 		"name":   "刘政东",
 		"avatar": tinyPNG,

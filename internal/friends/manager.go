@@ -415,7 +415,9 @@ func (m *Manager) localLANAddrs() []string {
 
 // LocalExposedCats resolves the local cats visible to friends (always including the default reception cat).
 func (m *Manager) LocalExposedCats(ctx context.Context) ([]FriendCat, string) {
-	return m.localExposedCats(ctx, nil)
+	cats, defID := m.localExposedCats(ctx, nil)
+	capFriendCatAvatarBudget(cats)
+	return cats, defID
 }
 
 func (m *Manager) localExposedCats(ctx context.Context, callable map[string]bool) ([]FriendCat, string) {
@@ -524,6 +526,7 @@ func (m *Manager) ExposedCatsForConfirmedFriend(ctx context.Context, deviceID st
 		cat.IsDefault = false
 		cats = append(cats, cat)
 	}
+	capFriendCatAvatarBudget(cats)
 	return f, cats, true
 }
 
@@ -548,10 +551,12 @@ func (m *Manager) exposedCatsForFriend(ctx context.Context, deviceID string, cal
 		cats = append(cats, cat)
 	}
 	if first < 0 {
+		capFriendCatAvatarBudget(cats)
 		return cats, ""
 	}
 	cats[0], cats[first] = cats[first], cats[0]
 	cats[0].IsDefault = true
+	capFriendCatAvatarBudget(cats)
 	return cats, cats[0].ID
 }
 

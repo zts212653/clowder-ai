@@ -294,7 +294,7 @@ func (m *GroupManager) localProfile(ctx context.Context) (string, string, []stor
 	if strings.TrimSpace(name) == "" {
 		name = "我的猫咖"
 	}
-	return strings.TrimSpace(name), store.SanitizeUserAvatarLenient(avatar), sanitizeGroupCats(cats)
+	return strings.TrimSpace(name), store.SanitizeUserAvatarLenient(avatar), sanitizeGroupCatsWithBudget(cats, false)
 }
 
 func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) []store.CatGroupCat {
@@ -312,7 +312,7 @@ func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) [
 			out = append(out, c)
 		}
 	}
-	return out
+	return sanitizeGroupCats(out)
 }
 
 func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath string, reqBody any, out any) error {
