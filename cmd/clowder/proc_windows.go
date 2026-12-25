@@ -50,20 +50,17 @@ func stopServerProcess(pid int, force bool) error {
 	if !isProcessAlive(pid) {
 		return nil
 	}
-	pidStr := strconv.Itoa(pid)
 	if !force {
-		if err := runHiddenTaskkill("/T", "/PID", pidStr); err == nil {
+		if err := runHiddenTaskkill("/PID", strconv.Itoa(pid)); err == nil {
 			if waitForProcessExit(pid, 8*time.Second) {
 				return nil
 			}
 		}
 	}
-	// Detached headless processes on Windows reject WM_CLOSE from non-forced taskkill;
-	// force-terminate the process tree (working-topic guard has already been checked).
-	if err := runHiddenTaskkill("/F", "/T", "/PID", pidStr); err != nil {
-		if proc, findErr := os.FindProcess(pid); findErr == nil {
-			_ = proc.Kill()
-		}
+	// Terminate only the target server PID (never /T): deferred restarts run as a child
+	// of the outgoing `clowder serve`, so tree-killing would self-terminate before relaunch.
+	if proc, findErr := os.FindProcess(pid); findErr == nil {
+		_ = proc.Kill()
 	}
 	if !waitForProcessExit(pid, 5*time.Second) {
 		return fmt.Errorf("等待进程 pid=%d 退出超时", pid)

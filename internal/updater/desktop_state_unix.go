@@ -10,14 +10,6 @@ import (
 	"syscall"
 )
 
-func isDesktopPIDAliveOS(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
 func termDesktopPIDOS(pid int) {
 	if pid > 0 {
 		_ = syscall.Kill(pid, syscall.SIGTERM)

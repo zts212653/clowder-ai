@@ -3,12 +3,16 @@ package updater
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -22,10 +26,12 @@ const (
 // so external updaters and CLI commands can target only that shell process without
 // disturbing draining legacy predecessors or unrelated data directories.
 type DesktopState struct {
-	PID       int    `json:"pid"`
-	DataPath  string `json:"dataPath"`
-	Version   string `json:"version,omitempty"`
-	StartedAt string `json:"startedAt,omitempty"`
+	PID         int    `json:"pid"`
+	DataPath    string `json:"dataPath"`
+	Version     string `json:"version,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	ControlPort int    `json:"controlPort,omitempty"`
+	QuitToken   string `json:"quitToken,omitempty"`
 }
 
 type keepBackendMarker struct {
@@ -42,10 +48,14 @@ type RestartDesktopOptions struct {
 	// so it does not shut down the companion `clowder serve` backend (e.g. right after
 	// hot handover or an already-completed backend restart).
 	KeepBackend bool
+	// RestartBackend runs after the outgoing shell exits (and keep-backend marker is
+	// cleared) and before launching the replacement shell, preventing the old shell's
+	// watchdog from racing for server.lock during slow backend restarts.
+	RestartBackend func() error
 }
 
 var (
-	desktopPIDAliveFn = isDesktopPIDAliveOS
+	desktopPIDAliveFn = handoff.IsProcessAlive
 	desktopTermPIDFn  = termDesktopPIDOS
 	desktopKillPIDFn  = killDesktopPIDOS
 	desktopLockHeldFn = isDesktopLockHeldOS
@@ -66,6 +76,12 @@ func DesktopStatePath(dataPath string) string {
 
 // WriteDesktopState atomically persists the active desktop shell's PID next to dataPath.
 func WriteDesktopState(dataPath string, pid int, version string) error {
+	return WriteDesktopStateWithControl(dataPath, pid, version, 0, "")
+}
+
+// WriteDesktopStateWithControl persists the active desktop shell's PID and scoped
+// loopback quit endpoint (127.0.0.1:<controlPort>) next to dataPath (0600).
+func WriteDesktopStateWithControl(dataPath string, pid int, version string, controlPort int, quitToken string) error {
 	p := DesktopStatePath(dataPath)
 	if p == "" || pid <= 0 {
 		return nil
@@ -78,10 +94,12 @@ func WriteDesktopState(dataPath string, pid int, version string) error {
 		absData = strings.TrimSpace(dataPath)
 	}
 	raw, err := json.MarshalIndent(DesktopState{
-		PID:       pid,
-		DataPath:  absData,
-		Version:   strings.TrimSpace(version),
-		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		PID:         pid,
+		DataPath:    absData,
+		Version:     strings.TrimSpace(version),
+		StartedAt:   time.Now().UTC().Format(time.RFC3339),
+		ControlPort: controlPort,
+		QuitToken:   strings.TrimSpace(quitToken),
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -210,69 +228,105 @@ func waitUntilCondition(cond func() bool, timeout time.Duration) bool {
 	return cond()
 }
 
+func readOwnedDesktopState(dataPath string) *DesktopState {
+	st, err := ReadDesktopState(dataPath)
+	if err != nil || st == nil || st.PID <= 0 {
+		return nil
+	}
+	if strings.TrimSpace(st.DataPath) != "" && !procutil.SamePath(st.DataPath, dataPath) {
+		return nil
+	}
+	return st
+}
+
 // IsDesktopRunningForData reports whether the active foreground desktop shell for
 // dataPath is currently running, ignoring draining legacy predecessors or other data dirs.
 func IsDesktopRunningForData(dataPath string) bool {
-	if strings.TrimSpace(dataPath) == "" {
+	trimmed := strings.TrimSpace(dataPath)
+	if trimmed == "" {
 		return IsDesktopRunning()
 	}
-	if st, err := ReadDesktopState(dataPath); err == nil && st != nil && st.PID > 0 {
+	if st := readOwnedDesktopState(trimmed); st != nil {
 		return desktopPIDAliveFn(st.PID)
 	}
-	if held, known := desktopLockHeldFn(dataPath); known {
+	if held, known := desktopLockHeldFn(trimmed); known {
 		return held
 	}
-	return IsDesktopRunning()
+	return false
+}
+
+func requestDesktopGracefulQuit(st *DesktopState) bool {
+	if st == nil || st.ControlPort <= 0 || st.ControlPort > 65535 {
+		return false
+	}
+	token := strings.TrimSpace(st.QuitToken)
+	if token == "" {
+		return false
+	}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/system/quit", st.ControlPort), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("X-Clowder-Desktop-Token", token)
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func stopDesktopState(st *DesktopState) {
+	if st == nil || st.PID <= 0 || !desktopPIDAliveFn(st.PID) {
+		return
+	}
+	pid := st.PID
+	if requestDesktopGracefulQuit(st) {
+		if waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopGracefulWait) {
+			return
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		desktopGracefulQuitFn()
+		if waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopGracefulWait) {
+			return
+		}
+	}
+	desktopTermPIDFn(pid)
+	if waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopTermWait) {
+		return
+	}
+	desktopKillPIDFn(pid)
+	_ = waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopKillWait)
 }
 
 // StopRunningDesktopForData stops only the active foreground desktop shell associated
-// with dataPath, never blindly killing draining legacy predecessors by process name.
+// with dataPath, never blindly killing draining legacy predecessors or other data dirs.
 func StopRunningDesktopForData(dataPath string) {
 	trimmed := strings.TrimSpace(dataPath)
 	if trimmed == "" {
 		StopRunningDesktop()
 		return
 	}
-
-	// 1. Exact PID targeting from desktop.json: never touch any other clowder-desktop process.
-	if st, err := ReadDesktopState(trimmed); err == nil && st != nil && st.PID > 0 {
-		pid := st.PID
-		if !desktopPIDAliveFn(pid) {
-			return
-		}
-		if runtime.GOOS == "darwin" {
-			desktopGracefulQuitFn()
-			if waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopGracefulWait) {
-				return
-			}
-		}
-		desktopTermPIDFn(pid)
-		if waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopTermWait) {
-			return
-		}
-		desktopKillPIDFn(pid)
-		_ = waitUntilCondition(func() bool { return !desktopPIDAliveFn(pid) }, desktopKillWait)
+	if st := readOwnedDesktopState(trimmed); st != nil {
+		stopDesktopState(st)
 		return
 	}
-
-	// 2. Pre-desktop.json transition on Unix: desktop.lock is held exclusively by the
-	//    active foreground shell (draining legacy predecessors release it on handover).
-	//    Use graceful quit + lock release wait and NEVER escalate to process-name pkill
-	//    so draining predecessors cannot be killed.
-	if held, known := desktopLockHeldFn(trimmed); known {
-		if !held {
-			return
-		}
+	if held, known := desktopLockHeldFn(trimmed); known && held {
 		desktopGracefulQuitFn()
 		_ = waitUntilCondition(func() bool {
 			stillHeld, ok := desktopLockHeldFn(trimmed)
 			return ok && !stillHeld
 		}, desktopGracefulWait)
-		return
 	}
-
-	// 3. Fallback (e.g. Windows without desktop.json yet): legacy stop path.
-	StopRunningDesktop()
 }
 
 func isReplacementDesktopRunning(dataPath string, oldPID int) bool {
@@ -280,10 +334,8 @@ func isReplacementDesktopRunning(dataPath string, oldPID int) bool {
 	if trimmed == "" {
 		return desktopRunningFn()
 	}
-	if st, err := ReadDesktopState(trimmed); err == nil && st != nil && st.PID > 0 {
-		if st.PID != oldPID && desktopPIDAliveFn(st.PID) {
-			return true
-		}
+	if st := readOwnedDesktopState(trimmed); st != nil && st.PID != oldPID && desktopPIDAliveFn(st.PID) {
+		return true
 	}
 	if held, known := desktopLockHeldFn(trimmed); known {
 		return held
@@ -295,8 +347,8 @@ func isReplacementDesktopRunning(dataPath string, oldPID int) bool {
 }
 
 // RestartDesktopAppWithOptions stops the targeted desktop shell (optionally preserving
-// its managed backend via keep-backend-on-quit), launches the installed desktop app, and
-// verifies that the replacement desktop instance came up.
+// its managed backend via keep-backend-on-quit), optionally restarts the backend while
+// the old shell is down, launches the installed desktop app, and verifies replacement.
 func RestartDesktopAppWithOptions(install *DesktopInstall, opts RestartDesktopOptions) error {
 	if install == nil {
 		return errors.New("desktop install target is nil")
@@ -310,36 +362,56 @@ func RestartDesktopAppWithOptions(install *DesktopInstall, opts RestartDesktopOp
 		dataDir = filepath.Dir(dataPath)
 	}
 
+	var prevState *DesktopState
 	oldPID := 0
 	if dataPath != "" {
-		if st, err := ReadDesktopState(dataPath); err == nil && st != nil && st.PID > 0 {
-			oldPID = st.PID
+		prevState = readOwnedDesktopState(dataPath)
+		if prevState != nil {
+			oldPID = prevState.PID
 		}
 	}
 
 	if opts.KeepBackend && dataDir != "" {
-		_ = MarkKeepBackendOnQuit(dataDir)
+		if err := MarkKeepBackendOnQuit(dataDir); err != nil {
+			return err
+		}
 		defer ClearKeepBackendOnQuit(dataDir)
 	}
 
-	StopRunningDesktopForData(dataPath)
+	if prevState != nil {
+		stopDesktopState(prevState)
+	} else {
+		StopRunningDesktopForData(dataPath)
+	}
 
-	// Clear the marker immediately after the outgoing shell has exited so the newly
-	// launched shell starts cleanly and future user Quit actions stop the backend normally.
+	// Clear the marker immediately after the outgoing shell has exited so backend
+	// restart and future user Quit actions are not blocked by keep-backend-on-quit.
 	if opts.KeepBackend && dataDir != "" {
 		ClearKeepBackendOnQuit(dataDir)
 	}
+	if oldPID > 0 && desktopPIDAliveFn(oldPID) {
+		return fmt.Errorf("旧桌面端进程未能退出 (pid=%d)", oldPID)
+	}
 
+	var backendErr error
+	if opts.RestartBackend != nil {
+		backendErr = opts.RestartBackend()
+	}
+
+	var launchArgs []string
+	if dataPath != "" {
+		launchArgs = []string{"--data", dataPath}
+	}
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := desktopLaunchFn(install); err != nil {
+		if err := desktopLaunchFn(install, launchArgs...); err != nil {
 			lastErr = err
 			continue
 		}
 		if waitUntilCondition(func() bool { return isReplacementDesktopRunning(dataPath, oldPID) }, desktopStartWait) {
-			return nil
+			return backendErr
 		}
 		lastErr = errors.New("桌面端进程未能保持运行")
 	}
-	return lastErr
+	return errors.Join(backendErr, lastErr)
 }
