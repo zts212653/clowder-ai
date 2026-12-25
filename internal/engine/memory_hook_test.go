@@ -77,17 +77,26 @@ func TestTurnRecorderCallbackAndClear(t *testing.T) {
 	expectNoRecord(t, ch, "reply finalization must not emit a second record")
 	full := make(chan TurnRecord, 1)
 	full <- TurnRecord{Kind: "sentinel"}
+	called := make(chan struct{}, 1)
 	eng.SetTurnRecorder(func(rec TurnRecord) {
 		select {
 		case full <- rec:
 		default:
 		}
+		select {
+		case called <- struct{}{}:
+		default:
+		}
 	})
-	start := time.Now()
 	_, err = eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 再记一次"})
 	memTestMust(t, err == nil, "post: %v", err)
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("full channel callback did not run")
+	}
 	eng.Wait()
-	memTestMust(t, time.Since(start) < 2*time.Second && (<-full).Kind == "sentinel", "full channel blocked or dropped sentinel")
+	memTestMust(t, (<-full).Kind == "sentinel", "full channel dropped sentinel")
 	eng.SetTurnRecorder(nil)
 }
 
