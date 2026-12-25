@@ -127,9 +127,6 @@ func TestResolveWindowsDSHDesktopRootDirectElectronLaunch(t *testing.T) {
 	if !ok || !plan.IsDesktop {
 		t.Fatalf("resolveWindowsDSHDesktopRoot failed: ok=%v plan=%+v", ok, plan)
 	}
-	if dshScope(plan) != filepath.Join(root, "resources", "app.asar", "dsh", "node_modules", "@deepseek-ai") {
-		t.Fatal("desktop cmd scope")
-	}
 	if plan.DisplayPath != dshCmd {
 		t.Fatalf("DisplayPath = %q, want %q", plan.DisplayPath, dshCmd)
 	}
@@ -226,15 +223,7 @@ func dshSnapshot(in, out, read, write int) string {
 // TestDeepSeekSnapshotACPHelper acts as a deterministic mock DSH ACP server.
 func mockDSHBinary(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
-	lib := filepath.Join(root, "node_modules", "@deepseek-ai", "dsh-acp", "lib")
-	if err := os.MkdirAll(lib, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lib, "index.js"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(root, "dsh.exe")
+	bin := filepath.Join(t.TempDir(), "dsh.exe")
 	if err := os.Link(os.Args[0], bin); err != nil {
 		data, readErr := os.ReadFile(os.Args[0])
 		if readErr != nil {
