@@ -242,36 +242,41 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 	if !hasLineage && !hasReturnHook {
 		return
 	}
-	b.WriteString(c.lineageHeading)
-	if strings.TrimSpace(topic.SourceTopicID) != "" {
-		if strings.TrimSpace(lineage.SourceTopicTitle) != "" {
-			fmt.Fprintf(b, c.spawnWithTitleFmt, lineage.SourceTopicTitle, topic.SourceTopicID)
-		} else {
-			fmt.Fprintf(b, c.spawnNoTitleFmt, topic.SourceTopicID)
-		}
-		if strings.TrimSpace(lineage.SourceMessage) != "" {
-			author := strings.TrimSpace(lineage.SourceAuthor)
-			if author == "" {
-				author = c.sourceAuthorFallback
+	if hasLineage {
+		b.WriteString(c.lineageHeading)
+		if strings.TrimSpace(topic.SourceTopicID) != "" {
+			if strings.TrimSpace(lineage.SourceTopicTitle) != "" {
+				fmt.Fprintf(b, c.spawnWithTitleFmt, lineage.SourceTopicTitle, topic.SourceTopicID)
+			} else {
+				fmt.Fprintf(b, c.spawnNoTitleFmt, topic.SourceTopicID)
 			}
-			fmt.Fprintf(b, c.originExcerptFmt, author, strings.ReplaceAll(lineage.SourceMessage, "\n", "\n> "))
-		}
-	}
-	if len(lineage.Relations) > 0 {
-		b.WriteString(c.relationsHeading)
-		b.WriteString(c.relationsTableHead)
-		for _, rel := range lineage.Relations {
-			roleLabel := c.roleSibling
-			switch rel.Role {
-			case store.TopicRelParent:
-				roleLabel = c.roleParent
-			case store.TopicRelChild:
-				roleLabel = c.roleChild
+			if strings.TrimSpace(lineage.SourceMessage) != "" {
+				author := strings.TrimSpace(lineage.SourceAuthor)
+				if author == "" {
+					author = c.sourceAuthorFallback
+				}
+				fmt.Fprintf(b, c.originExcerptFmt, author, strings.ReplaceAll(lineage.SourceMessage, "\n", "\n> "))
 			}
-			fmt.Fprintf(b, "| %s | %s | `%s` | `%s` |\n", roleLabel, strings.ReplaceAll(rel.Topic.Title, "|", "\\|"), rel.Topic.ID, rel.Topic.Status)
+		}
+		if len(lineage.Relations) > 0 {
+			b.WriteString(c.relationsHeading)
+			b.WriteString(c.relationsTableHead)
+			for _, rel := range lineage.Relations {
+				roleLabel := c.roleSibling
+				switch rel.Role {
+				case store.TopicRelParent:
+					roleLabel = c.roleParent
+				case store.TopicRelChild:
+					roleLabel = c.roleChild
+				}
+				fmt.Fprintf(b, "| %s | %s | `%s` | `%s` |\n", roleLabel, strings.ReplaceAll(rel.Topic.Title, "|", "\\|"), rel.Topic.ID, rel.Topic.Status)
+			}
 		}
 	}
 	if hasReturnHook {
+		if !hasLineage {
+			b.WriteString(c.returnHookHeading)
+		}
 		b.WriteString(c.returnHookGuide)
 	}
 	if hasLineage && cliEnabled {

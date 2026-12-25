@@ -452,87 +452,120 @@ func (s *Store) ClaimQueueEntryTargets(
 	return entry, deleted, rev, nil
 }
 
-// ConsumeQueueEntriesBatch atomically removes a batch of unmaterialized single-target
-// system queue entries for the same target agent. Every entry is validated inside one
-// SQLite transaction; if any entry is missing or no longer matches, nothing is deleted.
-// queue_revision is bumped exactly once for the whole batch.
-func (s *Store) ConsumeQueueEntriesBatch(ctx context.Context, topicID string, entryIDs []string, targetAgentID string) (int64, error) {
+// MaterializeQueueBatch atomically validates a batch of unmaterialized single-target
+// execute-mode system queue entries for the same target agent, deletes them, bumps
+// queue_revision once, and inserts the combined message m in the same SQLite
+// transaction. Only the batch IDs are queried and deleted. On any conflict or storage
+// error the transaction rolls back so queue rows, revision, topic timestamps and the
+// public-visible sequence cache stay untouched.
+func (s *Store) MaterializeQueueBatch(ctx context.Context, topicID string, entryIDs []string, targetAgentID string, m Message) (Message, int64, error) {
 	if len(entryIDs) == 0 {
-		return 0, nil
+		return Message{}, 0, ErrQueueBatchConflict
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	wanted := make(map[string]struct{}, len(entryIDs))
 	for _, entryID := range entryIDs {
 		if entryID == "" {
-			return 0, ErrQueueBatchConflict
+			return Message{}, 0, ErrQueueBatchConflict
 		}
 		if _, dup := wanted[entryID]; dup {
-			return 0, ErrQueueBatchConflict
+			return Message{}, 0, ErrQueueBatchConflict
 		}
 		wanted[entryID] = struct{}{}
 	}
 
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, topic_id, source_type, source_message_id, sender_name,
-		       content, attachments_json, pending_targets_json, mode, critique,
-		       handoff_goal, routing_note, hop_depth, then_notify, priority,
-		       manual_position, created_at
-		FROM queue_entries
-		WHERE topic_id = ?`, topicID)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return Message{}, 0, err
 	}
-	validated := make(map[string]struct{}, len(entryIDs))
+	defer func() { _ = tx.Rollback() }()
+
+	placeholders := "?" + strings.Repeat(",?", len(entryIDs)-1)
+	args := make([]any, 0, len(entryIDs)+1)
+	args = append(args, topicID)
+	for _, entryID := range entryIDs {
+		args = append(args, entryID)
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, source_type, source_message_id, pending_targets_json, mode,
+		       critique, attachments_json, hop_depth, then_notify, priority
+		FROM queue_entries
+		WHERE topic_id = ? AND id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return Message{}, 0, err
+	}
+	validated := 0
 	for rows.Next() {
-		entry, scanErr := scanQueueEntry(rows.Scan)
-		if scanErr != nil {
+		var id, sourceType, sourceMessageID, targetsJSON, mode, attsJSON, thenNotify string
+		var critique, hopDepth, priority int
+		if scanErr := rows.Scan(&id, &sourceType, &sourceMessageID, &targetsJSON, &mode, &critique, &attsJSON, &hopDepth, &thenNotify, &priority); scanErr != nil {
 			rows.Close()
-			return 0, scanErr
+			return Message{}, 0, scanErr
 		}
-		if _, ok := wanted[entry.ID]; !ok {
-			continue
-		}
-		if entry.TopicID != topicID ||
-			entry.SourceType != QueueSourceSystem ||
-			entry.SourceMessageID != "" ||
-			len(entry.PendingTargets) != 1 ||
-			entry.PendingTargets[0] != targetAgentID {
+		var targets []string
+		if jsonErr := json.Unmarshal([]byte(targetsJSON), &targets); jsonErr != nil {
 			rows.Close()
-			return 0, ErrQueueBatchConflict
+			return Message{}, 0, ErrQueueBatchConflict
 		}
-		validated[entry.ID] = struct{}{}
+		var attachments []json.RawMessage
+		if attsJSON != "" && attsJSON != "[]" && attsJSON != "null" {
+			if jsonErr := json.Unmarshal([]byte(attsJSON), &attachments); jsonErr != nil {
+				rows.Close()
+				return Message{}, 0, ErrQueueBatchConflict
+			}
+		}
+		if sourceType != string(QueueSourceSystem) ||
+			sourceMessageID != "" ||
+			strings.TrimSpace(mode) != "execute" ||
+			critique != 0 ||
+			len(attachments) != 0 ||
+			len(targets) != 1 ||
+			targets[0] != targetAgentID ||
+			hopDepth != 0 ||
+			strings.TrimSpace(thenNotify) != "" ||
+			priority != 0 {
+			rows.Close()
+			return Message{}, 0, ErrQueueBatchConflict
+		}
+		validated++
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return Message{}, 0, err
 	}
 	rows.Close()
-	if len(validated) != len(wanted) {
-		return 0, ErrNotFound
+	if validated != len(wanted) {
+		return Message{}, 0, ErrNotFound
 	}
 
+	delArgs := make([]any, 0, len(entryIDs)+1)
+	delArgs = append(delArgs, topicID)
 	for _, entryID := range entryIDs {
-		res, delErr := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id = ?`, topicID, entryID)
-		if delErr != nil {
-			return 0, delErr
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return 0, ErrNotFound
-		}
+		delArgs = append(delArgs, entryID)
 	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id IN (`+placeholders+`)`, delArgs...)
+	if err != nil {
+		return Message{}, 0, err
+	}
+	if n, _ := res.RowsAffected(); n != int64(len(entryIDs)) {
+		return Message{}, 0, ErrQueueBatchConflict
+	}
+
 	rev, err := bumpQueueRevisionTx(ctx, tx, topicID)
 	if err != nil {
-		return 0, err
+		return Message{}, 0, err
+	}
+	m.TopicID = topicID
+	created, err := createMessageTx(ctx, tx, m, s.nowUTC())
+	if err != nil {
+		return Message{}, 0, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return Message{}, 0, err
 	}
-	return rev, nil
+	if created.Channel == ChannelPublic && created.Status != StatusStreaming {
+		s.NotifyVisiblePublicSeq(created.TopicID, created.Seq)
+	}
+	return created, rev, nil
 }
 
 // PausePendingQueuesOnCrash pauses every unpaused topic that still has pending queue rows

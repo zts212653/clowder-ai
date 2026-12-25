@@ -45,6 +45,7 @@ type systemPromptCopy struct {
 	roleParent               string
 	roleChild                string
 	onDemandSyncFmt          string
+	returnHookHeading        string
 	returnHookGuide          string
 	teammatesHeading         string
 	teammatesTableSum        string
@@ -226,6 +227,7 @@ var zhSystemCopy = systemPromptCopy{
 	roleParent:               "上级",
 	roleChild:                "下级",
 	onDemandSyncFmt:          "- **按需协同**：系统不硬拷贝父话题全量历史；需要上下文时按需调用 `%s session read clowder:<话题ID>` 或 `%s peer peek <话题ID>`，有阶段结论或需对齐时自主调用 `%s peer send <成员ID> --topic <话题ID> \"...\"`。\n",
+	returnHookHeading:        "\n# 子话题回传规则\n",
 	returnHookGuide:          "- **最终回传口径**：本子话题已开启 `--then` 自动回传，收口与异常结果由系统自动送回来源话题；`peer send` 仅用于中途协调或紧急阻塞，勿再用 `peer send` 重复发送最终回执。\n",
 	teammatesHeading:         "\n# 同伴成员\n",
 	teammatesTableSum:        "| ID | 名称 | 执行组合 | 一句话分工 |\n|---|---|---|---|\n",
@@ -358,6 +360,7 @@ var enSystemCopy = systemPromptCopy{
 	roleParent:               "Parent",
 	roleChild:                "Child",
 	onDemandSyncFmt:          "- **On-demand sync**: Parent history is not bulk-copied. Read context when needed via `%s session read clowder:<topicId>` or `%s peer peek <topicId>`, and coordinate across topics via `%s peer send <agentId> --topic <topicId> \"...\"`.\n",
+	returnHookHeading:        "\n# Subtopic Return Protocol\n",
 	returnHookGuide:          "- **Final return protocol**: This subtopic has `--then` auto-return enabled, so the system automatically reports final outcomes and errors back to the source topic; use `peer send` only for mid-course coordination or urgent blockers, and do not duplicate the final receipt via `peer send`.\n",
 	teammatesHeading:         "\n# Teammates\n",
 	teammatesTableSum:        "| ID | Name | Runtime | Role Summary |\n|---|---|---|---|\n",

@@ -36,16 +36,65 @@ func installBenchCommitHook() {
 	})
 }
 
-// BenchmarkSpawnReturnQueueBatch measures the queue-drain path for 1/4/9/100
-// pending subtopic system returns targeting the same idle agent. Setup (topic and
-// queue row creation) happens outside the timed region; the timed region covers
-// queue drain through one mock turn completion. sql-commits/op counts SQLite commit
-// hook callbacks during the timed region; turns/op counts launched agent turns.
+type benchReturnEntry struct {
+	agent   string
+	content string
+	goal    string
+}
+
+func makeBenchEntries(n int, agent string, content string, goal string) []benchReturnEntry {
+	entries := make([]benchReturnEntry, 0, n)
+	for i := 0; i < n; i++ {
+		entries = append(entries, benchReturnEntry{
+			agent:   agent,
+			content: fmt.Sprintf("%s-%d", content, i),
+			goal:    goal,
+		})
+	}
+	return entries
+}
+
+func makeMultiTargetBenchEntries(perAgent int, agents []string, content string) []benchReturnEntry {
+	var entries []benchReturnEntry
+	for _, agent := range agents {
+		for i := 0; i < perAgent; i++ {
+			entries = append(entries, benchReturnEntry{
+				agent:   agent,
+				content: fmt.Sprintf("%s-%s-%d", content, agent, i),
+			})
+		}
+	}
+	return entries
+}
+
+// BenchmarkSpawnReturnQueueBatch measures the queue-drain path for queued subtopic
+// system returns across small single-target batches, multi-target queues, real-length
+// (about 1.5KB content+goal) entries and budget-split batches. Setup happens outside
+// the timed region; the timed region covers queue drain through mock turn completion.
+// sql-commits/op counts SQLite commit hook callbacks during the timed region;
+// turns/op counts launched agent turns.
 func BenchmarkSpawnReturnQueueBatch(b *testing.B) {
 	installBenchCommitHook()
-	for _, n := range []int{1, 4, 9, 100} {
-		n := n
-		b.Run(fmt.Sprintf("returns=%d", n), func(b *testing.B) {
+	smallContent := "子话题 [bench](clowder://topic/bench) 已完成收口：\n\n" + strings.Repeat("x", 64)
+	realContent := "子话题 [bench](clowder://topic/bench) 已完成收口：\n\n" + strings.Repeat("x", 1360)
+	realGoal := strings.Repeat("g", 100)
+
+	cases := []struct {
+		name    string
+		entries []benchReturnEntry
+	}{
+		{"returns=1", makeBenchEntries(1, "claude", smallContent, "")},
+		{"returns=4", makeBenchEntries(4, "claude", smallContent, "")},
+		{"returns=9", makeBenchEntries(9, "claude", smallContent, "")},
+		{"returns=100", makeBenchEntries(100, "claude", smallContent, "")},
+		{"returns=9-multi3", makeMultiTargetBenchEntries(3, []string{"claude", "codex", "gemini"}, smallContent)},
+		{"returns=9-real1_5k", makeBenchEntries(9, "claude", realContent, realGoal)},
+		{"returns=100-real1_5k", makeBenchEntries(100, "claude", realContent, realGoal)},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		b.Run(tc.name, func(b *testing.B) {
 			st := openTestStore(b, "")
 			seedAgents(b, st, defaultTestAgents()...)
 			var turns atomic.Int64
@@ -56,25 +105,25 @@ func BenchmarkSpawnReturnQueueBatch(b *testing.B) {
 			defer eng.Wait()
 
 			base := time.Now().UTC()
-			sample := "子话题 [bench](clowder://topic/bench) 已完成收口：\n\n" + strings.Repeat("x", 64)
 			var totalCommits, totalTurns int64
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
-				tp, err := st.CreateTopic(context.Background(), store.Topic{Title: fmt.Sprintf("bench-%d-%d", n, i)}, nil)
+				tp, err := st.CreateTopic(context.Background(), store.Topic{Title: fmt.Sprintf("bench-%s-%d", tc.name, i)}, nil)
 				if err != nil {
 					b.Fatalf("create topic: %v", err)
 				}
-				for j := 0; j < n; j++ {
+				for j, spec := range tc.entries {
 					if _, _, err := st.EnqueueTopicEntry(context.Background(), store.QueueEntry{
 						TopicID:        tp.ID,
 						SourceType:     store.QueueSourceSystem,
 						SenderName:     "子话题回传",
-						Content:        fmt.Sprintf("%s-%d", sample, j),
-						PendingTargets: []string{"claude"},
+						Content:        spec.content,
+						HandoffGoal:    spec.goal,
+						PendingTargets: []string{spec.agent},
 						Mode:           string(ModeExecute),
-						CreatedAt:      base.Add(time.Duration(i*n+j) * time.Microsecond),
+						CreatedAt:      base.Add(time.Duration(i*len(tc.entries)+j) * time.Microsecond),
 					}); err != nil {
 						b.Fatalf("enqueue return %d: %v", j, err)
 					}

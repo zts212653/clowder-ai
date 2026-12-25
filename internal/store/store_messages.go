@@ -67,6 +67,29 @@ func (s *Store) querySingleMessage(ctx context.Context, qr queryRunner, buildQue
 
 func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	now := s.nowUTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	created, err := createMessageTx(ctx, tx, m, now)
+	if err != nil {
+		return Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	if created.Channel == ChannelPublic && created.Status != StatusStreaming {
+		s.NotifyVisiblePublicSeq(created.TopicID, created.Seq)
+	}
+	return created, nil
+}
+
+// createMessageTx inserts a message and touches topic timestamps inside an existing
+// transaction. Callers commit the transaction and then call NotifyVisiblePublicSeq
+// when the message is visible on the public timeline.
+func createMessageTx(ctx context.Context, tx *sql.Tx, m Message, now time.Time) (Message, error) {
 	if strings.TrimSpace(m.ID) == "" {
 		m.ID = uuid.NewString()
 	}
@@ -87,12 +110,6 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	}
 	m.CreatedAt = now
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Message{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	var nextSeq int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE topic_id = ?`, m.TopicID).Scan(&nextSeq); err != nil {
 		return Message{}, err
@@ -100,7 +117,7 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	m.Seq = nextSeq
 
 	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON := marshalMessageMetaColumns(m)
-	_, err = tx.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 		INSERT INTO messages (
 			id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
 			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
@@ -118,12 +135,6 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 
 	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, m.Channel == ChannelPublic); err != nil {
 		return Message{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Message{}, err
-	}
-	if m.Channel == ChannelPublic && m.Status != StatusStreaming {
-		s.NotifyVisiblePublicSeq(m.TopicID, m.Seq)
 	}
 	return m, nil
 }

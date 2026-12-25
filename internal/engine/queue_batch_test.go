@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
@@ -60,6 +61,36 @@ func waitQueueDrained(t *testing.T, eng *Engine, st *store.Store, topicID string
 		return err == nil && len(qs.Items) == 0 && len(eng.ActiveAgents(topicID)) == 0
 	}, "queue drained and agents idle")
 	eng.Wait()
+}
+
+func installMessageInsertFailTrigger(t *testing.T, st *store.Store, marker string) func() {
+	t.Helper()
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", st.Path()))
+	if err != nil {
+		t.Fatalf("open trigger connection: %v", err)
+	}
+	createSQL := fmt.Sprintf(`
+		CREATE TRIGGER inject_message_insert_fail
+		BEFORE INSERT ON messages
+		WHEN NEW.content LIKE '%%%s%%'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected message insert failure');
+		END`, marker)
+	if _, err := db.Exec(createSQL); err != nil {
+		_ = db.Close()
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	dropped := false
+	drop := func() {
+		if dropped {
+			return
+		}
+		dropped = true
+		_, _ = db.Exec(`DROP TRIGGER IF EXISTS inject_message_insert_fail`)
+		_ = db.Close()
+	}
+	t.Cleanup(drop)
+	return drop
 }
 
 func TestQueueBatchConsecutiveSystemReturnsIntoOneTurn(t *testing.T) {
@@ -368,6 +399,7 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 				enqueueBatchReturn(t, st, tp.ID, fmt.Sprintf("MARK-%d clowder://topic/t%d", i, i), "", "", []string{"claude"}, i+1)
 			}
 
+			deletedMarker := -1
 			var wg sync.WaitGroup
 			wg.Add(2)
 			go func() {
@@ -392,6 +424,12 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 				if snap, err := eng.GetTopicQueue(ctx, tp.ID); err == nil {
 					for _, item := range snap.Items {
 						if _, delErr := eng.DeleteTopicQueueEntry(ctx, tp.ID, item.ID, false); delErr == nil {
+							for i := 0; i < 6; i++ {
+								if strings.HasPrefix(item.Content, fmt.Sprintf("MARK-%d ", i)) {
+									deletedMarker = i
+									break
+								}
+							}
 							break
 						}
 					}
@@ -417,8 +455,19 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 			all := b.String()
 			for i := 0; i < 6; i++ {
 				marker := fmt.Sprintf("MARK-%d ", i)
-				if n := strings.Count(all, marker); n > 1 {
+				n := strings.Count(all, marker)
+				if n > 1 {
 					t.Fatalf("marker %d delivered %d times (double delivery):\n%s", i, n, all)
+				}
+				if withCancel {
+					continue
+				}
+				expected := 1
+				if i == deletedMarker {
+					expected = 0
+				}
+				if n != expected {
+					t.Fatalf("marker %d delivered %d times, want %d (deletedMarker=%d, 0 loss required):\n%s", i, n, expected, deletedMarker, all)
 				}
 			}
 			qs, err := st.GetTopicQueueState(ctx, tp.ID)
@@ -426,5 +475,142 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 				t.Fatalf("expected empty queue after concurrent controls, got %+v err=%v", qs, err)
 			}
 		})
+	}
+}
+
+func TestQueueBatchSplitsByHandoffGoalBudget(t *testing.T) {
+	t.Parallel()
+	rec := &agentPromptRecorder{}
+	eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	tp := mustTopicTitle(t, st, "目标预算分批")
+
+	goal := strings.Repeat("g", 4500)
+	for i := 0; i < 3; i++ {
+		content := fmt.Sprintf("SYSOBJ-%d clowder://topic/g%d", i, i)
+		enqueueBatchReturn(t, st, tp.ID, content, goal, "", []string{"claude"}, i+1)
+	}
+	eng.tryDrainTopic(tp.ID)
+	waitQueueDrained(t, eng, st, tp.ID)
+
+	prompts := rec.prompts("claude")
+	if len(prompts) != 2 {
+		t.Fatalf("expected handoff-goal budget split [0,1] + [2] => 2 turns, got %d", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "SYSOBJ-0") || !strings.Contains(prompts[0], "SYSOBJ-1") {
+		t.Fatalf("first goal-budget batch missing items: %q", prompts[0][:min(len(prompts[0]), 200)])
+	}
+	if strings.Contains(prompts[0], "SYSOBJ-2") {
+		t.Fatalf("first goal-budget batch must not include third item")
+	}
+	if !strings.Contains(prompts[1], "SYSOBJ-2") {
+		t.Fatalf("second goal-budget batch missing third item")
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 2 {
+		t.Fatalf("expected 2 goal-budget system messages, got %d", len(sysMsgs))
+	}
+}
+
+func TestQueueBatchMaterializeFailureNoTurnAndNoDirtyState(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rec := &agentPromptRecorder{}
+	eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	tp := mustTopicTitle(t, st, "合批失败无脏状态")
+
+	baseline, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
+		Content: "baseline", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create baseline message: %v", err)
+	}
+	topicBefore := mustGetTopic(t, st, tp.ID)
+	publicBefore := st.LatestVisiblePublicSeq(tp.ID)
+	a := enqueueBatchReturn(t, st, tp.ID, "SYS-A BATCH_INJECT_FAIL clowder://topic/a", "GA", "", []string{"claude"}, 1)
+	b := enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "GB", "", []string{"claude"}, 2)
+	beforeQs, _ := st.GetTopicQueueState(ctx, tp.ID)
+
+	drop := installMessageInsertFailTrigger(t, st, "BATCH_INJECT_FAIL")
+	eng.tryDrainTopic(tp.ID)
+
+	if got := rec.prompts("claude"); len(got) != 0 {
+		t.Fatalf("failed batch materialize must not start a turn, got %d prompts", len(got))
+	}
+	qs, err := st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil || len(qs.Items) != 2 || qs.Revision != beforeQs.Revision {
+		t.Fatalf("failed batch must keep queue rows and revision, got %+v err=%v", qs, err)
+	}
+	if qs.Items[0].ID != a.ID || qs.Items[1].ID != b.ID {
+		t.Fatalf("failed batch must preserve FIFO order, got %+v", qs.Items)
+	}
+	msgs := mustMessages(t, st, tp.ID)
+	if len(msgs) != 1 || msgs[0].ID != baseline.ID {
+		t.Fatalf("failed batch must not leave partial messages, got %+v", msgs)
+	}
+	if topicAfter := mustGetTopic(t, st, tp.ID); !topicAfter.LastActivityAt.Equal(topicBefore.LastActivityAt) {
+		t.Fatalf("failed batch must not touch last_activity_at: before=%s after=%s", topicBefore.LastActivityAt, topicAfter.LastActivityAt)
+	}
+	if got := st.LatestVisiblePublicSeq(tp.ID); got != publicBefore {
+		t.Fatalf("failed batch must not advance public max seq: before=%d after=%d", publicBefore, got)
+	}
+
+	drop()
+	eng.tryDrainTopic(tp.ID)
+	waitQueueDrained(t, eng, st, tp.ID)
+	prompts := rec.prompts("claude")
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "SYS-A") || !strings.Contains(prompts[0], "SYS-B") {
+		t.Fatalf("intact rows must still batch into one turn after failure is cleared, got %d prompts", len(prompts))
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 1 {
+		t.Fatalf("expected exactly one combined system message after recovery, got %+v", sysMsgs)
+	}
+}
+
+func TestQueueBatchMaterializeFailureBlocksSameTargetButKeepsOtherAgents(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rec := &agentPromptRecorder{}
+	eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	tp := mustTopicTitle(t, st, "合批失败同目标阻塞他猫继续")
+
+	a := enqueueBatchReturn(t, st, tp.ID, "SYS-A BATCH_INJECT_FAIL clowder://topic/a", "", "", []string{"claude"}, 1)
+	b := enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "", "", []string{"claude"}, 2)
+	enqueueBatchReturn(t, st, tp.ID, "SYS-C clowder://topic/c", "", "", []string{"codex"}, 3)
+
+	drop := installMessageInsertFailTrigger(t, st, "BATCH_INJECT_FAIL")
+	eng.tryDrainTopic(tp.ID)
+	waitUntil(t, 5*time.Second, func() bool {
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		return err == nil && len(qs.Items) == 2 && len(rec.prompts("codex")) == 1 && len(eng.ActiveAgents(tp.ID)) == 0
+	}, "codex delivered while claude batch stays blocked")
+
+	if got := rec.prompts("claude"); len(got) != 0 {
+		t.Fatalf("failed claude batch must block later claude entries, got %d turns", len(got))
+	}
+	codexPrompts := rec.prompts("codex")
+	if len(codexPrompts) != 1 || !strings.Contains(codexPrompts[0], "SYS-C") {
+		t.Fatalf("other agent must still drain normally, got %+v", codexPrompts)
+	}
+	qs, _ := st.GetTopicQueueState(ctx, tp.ID)
+	if len(qs.Items) != 2 || qs.Items[0].ID != a.ID || qs.Items[1].ID != b.ID {
+		t.Fatalf("failed batch must keep same-target FIFO order, got %+v", qs.Items)
+	}
+	sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)
+	if len(sysMsgs) != 1 || !strings.Contains(sysMsgs[0].Content, "SYS-C") || strings.Contains(sysMsgs[0].Content, "SYS-A") || strings.Contains(sysMsgs[0].Content, "BATCH_INJECT_FAIL") {
+		t.Fatalf("failed batch must not create a system message, got %+v", sysMsgs)
+	}
+
+	drop()
+	eng.tryDrainTopic(tp.ID)
+	waitQueueDrained(t, eng, st, tp.ID)
+	claudePrompts := rec.prompts("claude")
+	if len(claudePrompts) != 1 || !strings.Contains(claudePrompts[0], "SYS-A") || !strings.Contains(claudePrompts[0], "SYS-B") {
+		t.Fatalf("recovered batch must run both entries in FIFO order as one turn, got %d prompts", len(claudePrompts))
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 2 {
+		t.Fatalf("expected SYS-C plus one recovered combined batch message, got %+v", sysMsgs)
 	}
 }

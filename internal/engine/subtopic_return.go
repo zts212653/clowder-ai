@@ -299,7 +299,7 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		Status:      store.StatusComplete,
 	})
 	if mErr != nil {
-		applog.Warn("engine", "subtopic.return_live_steer_message_failed", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "err", mErr)
+		applog.Warn("engine", "subtopic.return_live_steer_persist_failed", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "detail", "steered but timeline persist failed", "err", mErr)
 		return true, ""
 	}
 	e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})

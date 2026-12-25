@@ -481,6 +481,9 @@ func TestSpawnReturnHookPromptGuidanceOnlyForThenSubtopics(t *testing.T) {
 	if !strings.Contains(zh, "最终回传口径") || !strings.Contains(zh, "--then") || !strings.Contains(zh, "peer send") || !strings.Contains(zh, "勿再用 `peer send` 重复发送最终回执") {
 		t.Fatalf("zh prompt missing then-return guidance:\n%s", zh)
 	}
+	if !strings.Contains(zh, "# 话题父子关联") || strings.Contains(zh, "# 子话题回传规则") {
+		t.Fatalf("lineage topic should keep lineage heading without standalone return heading:\n%s", zh)
+	}
 	en := BuildSystemPromptWithLineageAndLocale(self, withHook, []store.Agent{self}, true, nil, "", TopicLineageContext{}, i18n.LocaleEn)
 	if !strings.Contains(en, "Final return protocol") || !strings.Contains(en, "--then") || !strings.Contains(en, "do not duplicate the final receipt via `peer send`") {
 		t.Fatalf("en prompt missing then-return guidance:\n%s", en)
@@ -491,7 +494,12 @@ func TestSpawnReturnHookPromptGuidanceOnlyForThenSubtopics(t *testing.T) {
 	if got := BuildSystemPromptWithLineageAndLocale(self, incomplete, []store.Agent{self}, true, nil, "", TopicLineageContext{}, i18n.LocaleZhCN); strings.Contains(got, "最终回传口径") {
 		t.Fatalf("incomplete return hook must not receive guidance:\n%s", got)
 	}
-	if got := BuildSystemPromptWithLineageAndLocale(self, standaloneHook, []store.Agent{self}, true, nil, "", TopicLineageContext{}, i18n.LocaleEn); !strings.Contains(got, "Final return protocol") {
+	standaloneZh := BuildSystemPromptWithLineageAndLocale(self, standaloneHook, []store.Agent{self}, true, nil, "", TopicLineageContext{}, i18n.LocaleZhCN)
+	if !strings.Contains(standaloneZh, "# 子话题回传规则") || !strings.Contains(standaloneZh, "最终回传口径") || strings.Contains(standaloneZh, "# 话题父子关联") {
+		t.Fatalf("standalone --then topic must use its own heading without lineage heading:\n%s", standaloneZh)
+	}
+	got := BuildSystemPromptWithLineageAndLocale(self, standaloneHook, []store.Agent{self}, true, nil, "", TopicLineageContext{}, i18n.LocaleEn)
+	if !strings.Contains(got, "Final return protocol") || !strings.Contains(got, "# Subtopic Return Protocol") || strings.Contains(got, "# Topic Lineage") {
 		t.Fatalf("standalone --then topic with empty source must still receive guidance:\n%s", got)
 	}
 }
