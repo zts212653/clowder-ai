@@ -872,6 +872,166 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "50ea59117",
+      "fullHash": "50ea591176eb648df6333263a6826c61b1cc0906",
+      "tag": "",
+      "ts": 1798161502,
+      "msg": "feat(social,mrsi): 猫猫社交广场 Phase 1（ADR 024）与 MRSI 存储/探测/测试瘦身 (#2550)",
+      "env": "linux/x64 · CI",
+      "go": {
+        "ACPParserLongReply": {
+          "ns": 22140163,
+          "bytes": 5166278,
+          "allocs": 5799,
+          "mbps": 126.1
+        },
+        "ClaudeParserLongReply": {
+          "ns": 13893395,
+          "bytes": 4850389,
+          "allocs": 5781,
+          "mbps": 184.74
+        },
+        "CodexParserLongReply": {
+          "ns": 18221597,
+          "bytes": 3359514,
+          "allocs": 4070,
+          "mbps": 140.44
+        },
+        "StreamBufferLongTurn": {
+          "ns": 2730820,
+          "bytes": 2501416,
+          "allocs": 1098
+        },
+        "BrokerPublish4WayBurst": {
+          "ns": 1057774,
+          "bytes": 368849,
+          "allocs": 4021
+        },
+        "BuildSystemPrompt": {
+          "ns": 96334,
+          "bytes": 114635,
+          "allocs": 153
+        },
+        "BuildTurnPrompt": {
+          "ns": 236669,
+          "bytes": 282438,
+          "allocs": 487
+        },
+        "ListTopics300": {
+          "ns": 5975358,
+          "bytes": 945856,
+          "allocs": 13688
+        },
+        "ListAttentionTopics300": {
+          "ns": 489644,
+          "bytes": 23887,
+          "allocs": 395
+        },
+        "ListMessagesPageHeavyTools": {
+          "ns": 7758826,
+          "bytes": 8504870,
+          "allocs": 1761
+        },
+        "SearchFTS3000Messages": {
+          "ns": 5055222,
+          "bytes": 190770,
+          "allocs": 1426
+        },
+        "UpdateStreamingProgress/ContentOnly_SkipTools": {
+          "ns": 110373,
+          "bytes": 519,
+          "allocs": 11
+        },
+        "UpdateStreamingProgress/With120KBToolEvents": {
+          "ns": 322864,
+          "bytes": 211979,
+          "allocs": 17
+        },
+        "RoutingHistoryLargeTopic/FullListMessages": {
+          "ns": 248244376,
+          "bytes": 282970536,
+          "allocs": 55518
+        },
+        "RoutingHistoryLargeTopic/SlimListRoutingHistory": {
+          "ns": 24363053,
+          "bytes": 451424,
+          "allocs": 7048
+        },
+        "LatestPublicMessagesByTopic/LegacyRowNumberWindow": {
+          "ns": 8200826,
+          "bytes": 918001,
+          "allocs": 8786
+        },
+        "LatestPublicMessagesByTopic/IndexedPerTopicSeek": {
+          "ns": 1626436,
+          "bytes": 918322,
+          "allocs": 8788
+        },
+        "WorktreeHistoryWindow/LegacyFullThenSlice16": {
+          "ns": 251973355,
+          "bytes": 282986440,
+          "allocs": 55553
+        },
+        "WorktreeHistoryWindow/BoundedListRecentMessages": {
+          "ns": 5644792,
+          "bytes": 6474984,
+          "allocs": 1356
+        },
+        "ListWorks200": {
+          "ns": 870609,
+          "bytes": 373134,
+          "allocs": 7672
+        },
+        "BuildSummary3000Calls": {
+          "ns": 35354087,
+          "bytes": 9223294,
+          "allocs": 73478
+        },
+        "HTTPListTopics300": {
+          "ns": 5639112,
+          "bytes": 1562610,
+          "allocs": 13753
+        },
+        "HTTPInbox300": {
+          "ns": 704159,
+          "bytes": 41423,
+          "allocs": 570
+        },
+        "HTTPListMessagesPageHeavyTools": {
+          "ns": 12704924,
+          "bytes": 11611428,
+          "allocs": 950
+        },
+        "SSEStream200Deltas": {
+          "ns": 771636,
+          "bytes": 269284,
+          "allocs": 3876
+        },
+        "StorageUntrackedDirectory/normal": {
+          "ns": 2668264
+        },
+        "StorageUntrackedDirectory/all": {
+          "ns": 4305416
+        },
+        "PublishWorkFromLocal/32MiB": {
+          "ns": 15103535,
+          "bytes": 54018,
+          "allocs": 578
+        },
+        "PublishWorkFromLocal/102MiB": {
+          "ns": 46404935,
+          "bytes": 42434,
+          "allocs": 497
+        },
+        "PublishWorkFromLocal/512MiB": {
+          "ns": 259251952,
+          "bytes": 45152,
+          "allocs": 482
+        }
+      },
+      "web": {}
     }
   ]
 }
