@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
@@ -556,7 +557,31 @@ func (m *Manager) materializeRelayPeerFile(ctx context.Context, senderDeviceID, 
 	if resp.Header.Get(relay.HeaderPeerFileSender) != senderDeviceID || resp.Header.Get(relay.HeaderPeerFileRecipient) != id.DeviceID() {
 		return 0, ErrFriendFileForbidden
 	}
-	return decryptPeerFile(io.LimitReader(resp.Body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	written, err := decryptPeerFile(io.LimitReader(resp.Body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	if err != nil {
+		return 0, err
+	}
+	// Best-effort burn-after-download so the relay deletes the encrypted blob immediately after receipt.
+	m.deleteRelayPeerFileBestEffort(ctx, id, base, fileID)
+	return written, nil
+}
+
+func (m *Manager) deleteRelayPeerFileBestEffort(ctx context.Context, id *relay.IdentityKey, baseURL, fileID string) {
+	delCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(delCtx, http.MethodDelete, baseURL+"/relay/peer-files/"+url.PathEscape(fileID), nil)
+	if err != nil {
+		return
+	}
+	attachRelayHubAuth(m.relayMgr, req, baseURL)
+	if err := relay.SignRoomRequest(req, id, ""); err != nil {
+		return
+	}
+	client := newRelayHubHTTPClient(m.relayMgr, baseURL, 5*time.Second)
+	if resp, err := client.Do(req); err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}
 }
 
 func decryptPeerFile(src io.Reader, ref PeerFileRef, destPath string) (int64, error) {

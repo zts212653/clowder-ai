@@ -188,10 +188,12 @@ func writeRoomError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrRoomNotFound), errors.Is(err, ErrRoomFileNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, ErrRoomForbidden):
+	case errors.Is(err, ErrRoomForbidden), errors.Is(err, ErrRoomSingleMemberUpload), errors.Is(err, ErrPeerFileSelfUpload), errors.Is(err, ErrPeerFileRecipientUnknown):
 		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, ErrRoomFull):
 		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, ErrRoomLimitReached):
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, ErrRoomFileTooLarge):
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 	case errors.Is(err, ErrInvalidRoomID):
@@ -199,6 +201,53 @@ func writeRoomError(w http.ResponseWriter, err error) {
 	default:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	}
+}
+
+func (h *Hub) allowRoomCreate(ip, deviceID string) bool {
+	now := time.Now()
+	h.mu.RLock()
+	ipLim := h.roomCreateIPLimit
+	devLim := h.roomCreateDevLimit
+	h.mu.RUnlock()
+	if ipLim != nil && !ipLim.allow("ip:"+ip, now) {
+		return false
+	}
+	if devLim != nil && !devLim.allow("dev:"+deviceID, now) {
+		return false
+	}
+	return true
+}
+
+func (h *Hub) allowRoomMessage(deviceID string) bool {
+	h.mu.RLock()
+	lim := h.roomMsgDevLimit
+	h.mu.RUnlock()
+	return lim == nil || lim.allow("dev:"+deviceID, time.Now())
+}
+
+func (h *Hub) allowFileUploadStart(ip string, contentLen int64) bool {
+	now := time.Now()
+	h.mu.RLock()
+	cntLim := h.fileUploadCountLimit
+	byteLim := h.fileUploadBytesLimit
+	h.mu.RUnlock()
+	if cntLim != nil && !cntLim.allow("ip:"+ip, now) {
+		return false
+	}
+	if byteLim != nil && !byteLim.hasQuota("ip:"+ip, now) {
+		return false
+	}
+	if byteLim != nil && contentLen > 0 && contentLen > byteLim.limit {
+		return false
+	}
+	return true
+}
+
+func (h *Hub) consumeFileUploadBytes(ip string, written int64) bool {
+	h.mu.RLock()
+	byteLim := h.fileUploadBytesLimit
+	h.mu.RUnlock()
+	return byteLim == nil || byteLim.allowAmount("ip:"+ip, written, time.Now())
 }
 
 func (h *Hub) requireRooms(w http.ResponseWriter) *RoomStore {
@@ -221,6 +270,7 @@ func (h *Hub) registerRoomRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /relay/rooms/{id}/invite/ack", h.handleRoomInviteAck)
 	mux.HandleFunc("POST /relay/rooms/{id}/messages", h.handleRoomSendMessage)
 	mux.HandleFunc("GET /relay/rooms/{id}/messages", h.handleRoomSyncMessages)
+	mux.HandleFunc("POST /relay/rooms/{id}/ack", h.handleRoomAckMessages)
 	mux.HandleFunc("POST /relay/rooms/{id}/working", h.handleRoomWorking)
 	mux.HandleFunc("POST /relay/rooms/{id}/files", h.handleRoomUploadFile)
 	mux.HandleFunc("GET /relay/rooms/{id}/files/{fileId}", h.handleRoomDownloadFile)
@@ -285,6 +335,10 @@ func (h *Hub) handleRoomCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	devID, pub, raw, ok := h.readSignedJSONBody(w, r)
 	if !ok {
+		return
+	}
+	if !h.allowRoomCreate(extractClientIP(r), devID) {
+		http.Error(w, "room creation rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}
 	var req struct {
@@ -424,17 +478,22 @@ func (h *Hub) handleRoomSendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.allowRoomMessage(devID) {
+		http.Error(w, "message rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
 	roomID := strings.TrimSpace(r.PathValue("id"))
 	var req struct {
-		MsgID string `json:"msgId"`
-		Epoch int    `json:"epoch"`
-		Ct    string `json:"ct"`
+		MsgID      string `json:"msgId"`
+		Epoch      int    `json:"epoch"`
+		Ct         string `json:"ct"`
+		HideSender bool   `json:"hideSender,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	rec, members, created, err := rs.AppendMessage(r.Context(), roomID, devID, req.MsgID, req.Epoch, req.Ct)
+	rec, members, created, err := rs.AppendMessage(r.Context(), roomID, devID, req.MsgID, req.Epoch, req.Ct, req.HideSender)
 	if err != nil {
 		writeRoomError(w, err)
 		return
@@ -443,6 +502,33 @@ func (h *Hub) handleRoomSendMessage(w http.ResponseWriter, r *http.Request) {
 		h.pushRoomEvent(memberDeviceIDs(members), devID, "room_msg", rec)
 	}
 	writeRoomJSON(w, http.StatusOK, rec)
+}
+
+func (h *Hub) handleRoomAckMessages(w http.ResponseWriter, r *http.Request) {
+	rs := h.requireRooms(w)
+	if rs == nil {
+		return
+	}
+	devID, _, raw, ok := h.readSignedJSONBody(w, r)
+	if !ok {
+		return
+	}
+	roomID := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		Seq int64 `json:"seq"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &req); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+	}
+	syncedSeq, err := rs.AckMessages(r.Context(), roomID, devID, req.Seq)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	writeRoomJSON(w, http.StatusOK, map[string]any{"roomId": roomID, "syncedSeq": syncedSeq})
 }
 
 func (h *Hub) handleRoomSyncMessages(w http.ResponseWriter, r *http.Request) {
@@ -518,9 +604,19 @@ func (h *Hub) handleRoomUploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roomID := strings.TrimSpace(r.PathValue("id"))
+	clientIP := extractClientIP(r)
+	if !h.allowFileUploadStart(clientIP, r.ContentLength) {
+		http.Error(w, "upload rate or daily quota limit exceeded", http.StatusTooManyRequests)
+		return
+	}
 	meta, err := rs.PutFileWithDigest(r.Context(), roomID, devID, r.Body, bodyHash)
 	if err != nil {
 		writeRoomError(w, err)
+		return
+	}
+	if !h.consumeFileUploadBytes(clientIP, meta.SizeBytes) {
+		_ = rs.forceDeleteRoomFile(roomID, meta.FileID)
+		http.Error(w, "daily upload byte quota exceeded", http.StatusTooManyRequests)
 		return
 	}
 	writeRoomJSON(w, http.StatusCreated, meta)

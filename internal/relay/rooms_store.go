@@ -17,32 +17,42 @@ import (
 )
 
 const (
-	DefaultMaxRoomMembers   = 50
-	DefaultMaxRoomMessages  = 2000
-	DefaultMaxRoomFileBytes = 20 << 20  // 20 MiB per encrypted file
-	DefaultMaxRoomBlobQuota = 200 << 20 // 200 MiB total blob quota per room (LRU eviction)
-	DefaultRoomFileTTL      = 7 * 24 * time.Hour
-	DefaultRoomMessageTTL   = 30 * 24 * time.Hour
+	DefaultMaxRoomMembers    = 50
+	DefaultMaxRoomMessages   = 2000
+	DefaultMaxRoomFileBytes  = 20 << 20  // 20 MiB per encrypted file
+	DefaultMaxRoomBlobQuota  = 200 << 20 // 200 MiB total blob quota per room (LRU eviction)
+	DefaultMaxTotalBlobBytes = 2 << 30   // 2 GiB global encrypted blob cap across all rooms & peer files
+	DefaultMaxRoomsPerDevice = 50        // max active rooms a single device can belong to when creating
+	DefaultRoomFileTTL       = 7 * 24 * time.Hour
+	DefaultPeerFileTTL       = 24 * time.Hour
+	DefaultRoomMessageTTL    = 30 * 24 * time.Hour
 )
 
 var (
-	ErrRoomNotFound      = errors.New("room not found")
-	ErrRoomForbidden     = errors.New("not a member of this room")
-	ErrRoomFull          = errors.New("room member limit reached")
-	ErrRoomFileTooLarge  = errors.New("file exceeds room limit")
-	ErrRoomFileNotFound  = errors.New("room file not found")
-	ErrInvalidRoomID     = errors.New("invalid room identifier")
-	reSafeRoomIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
+	ErrRoomNotFound             = errors.New("room not found")
+	ErrRoomForbidden            = errors.New("not a member of this room")
+	ErrRoomFull                 = errors.New("room member limit reached")
+	ErrRoomLimitReached         = errors.New("device active room limit reached")
+	ErrRoomSingleMemberUpload   = errors.New("room requires at least two members before uploading files")
+	ErrPeerFileSelfUpload       = errors.New("cannot upload peer file addressed to self")
+	ErrPeerFileRecipientUnknown = errors.New("recipient device is not registered on relay")
+	ErrRoomFileTooLarge         = errors.New("file exceeds room limit")
+	ErrRoomFileNotFound         = errors.New("room file not found")
+	ErrInvalidRoomID            = errors.New("invalid room identifier")
+	reSafeRoomIdentifier        = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 )
 
 // RoomStoreOptions tunes retention and quota limits for a relay room store.
 type RoomStoreOptions struct {
-	MaxMembers   int
-	MaxMessages  int
-	MaxFileBytes int64
-	MaxBlobQuota int64
-	FileTTL      time.Duration
-	MessageTTL   time.Duration
+	MaxMembers        int
+	MaxMessages       int
+	MaxFileBytes      int64
+	MaxBlobQuota      int64
+	MaxTotalBlobBytes int64
+	MaxRoomsPerDevice int
+	FileTTL           time.Duration
+	PeerFileTTL       time.Duration
+	MessageTTL        time.Duration
 }
 
 // RoomMemberRecord describes one authenticated peer device inside a room.
@@ -128,12 +138,15 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 	db.SetMaxOpenConns(1)
 
 	opt := RoomStoreOptions{
-		MaxMembers:   DefaultMaxRoomMembers,
-		MaxMessages:  DefaultMaxRoomMessages,
-		MaxFileBytes: DefaultMaxRoomFileBytes,
-		MaxBlobQuota: DefaultMaxRoomBlobQuota,
-		FileTTL:      DefaultRoomFileTTL,
-		MessageTTL:   DefaultRoomMessageTTL,
+		MaxMembers:        DefaultMaxRoomMembers,
+		MaxMessages:       DefaultMaxRoomMessages,
+		MaxFileBytes:      DefaultMaxRoomFileBytes,
+		MaxBlobQuota:      DefaultMaxRoomBlobQuota,
+		MaxTotalBlobBytes: DefaultMaxTotalBlobBytes,
+		MaxRoomsPerDevice: DefaultMaxRoomsPerDevice,
+		FileTTL:           DefaultRoomFileTTL,
+		PeerFileTTL:       DefaultPeerFileTTL,
+		MessageTTL:        DefaultRoomMessageTTL,
 	}
 	if len(opts) > 0 {
 		o := opts[0]
@@ -149,8 +162,20 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		if o.MaxBlobQuota > 0 {
 			opt.MaxBlobQuota = o.MaxBlobQuota
 		}
+		if o.MaxTotalBlobBytes > 0 {
+			opt.MaxTotalBlobBytes = o.MaxTotalBlobBytes
+		}
+		if o.MaxRoomsPerDevice > 0 {
+			opt.MaxRoomsPerDevice = o.MaxRoomsPerDevice
+		}
 		if o.FileTTL > 0 {
 			opt.FileTTL = o.FileTTL
+			if o.PeerFileTTL <= 0 {
+				opt.PeerFileTTL = o.FileTTL
+			}
+		}
+		if o.PeerFileTTL > 0 {
+			opt.PeerFileTTL = o.PeerFileTTL
 		}
 		if o.MessageTTL > 0 {
 			opt.MessageTTL = o.MessageTTL
@@ -162,8 +187,22 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	rs.peerExpiry = time.AfterFunc(min(time.Hour, opt.FileTTL), rs.expirePeerFiles)
+	rs.peerExpiry = time.AfterFunc(rs.expiryInterval(), rs.expireAll)
 	return rs, nil
+}
+
+func (rs *RoomStore) expiryInterval() time.Duration {
+	d := time.Hour
+	if rs.opts.FileTTL > 0 && rs.opts.FileTTL < d {
+		d = rs.opts.FileTTL
+	}
+	if rs.opts.PeerFileTTL > 0 && rs.opts.PeerFileTTL < d {
+		d = rs.opts.PeerFileTTL
+	}
+	if d < 50*time.Millisecond {
+		d = 50 * time.Millisecond
+	}
+	return d
 }
 
 // Close closes the underlying SQLite database handle.
@@ -186,6 +225,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 	room_id TEXT PRIMARY KEY,
 	epoch INTEGER NOT NULL DEFAULT 1,
 	max_members INTEGER NOT NULL DEFAULT 50,
+	last_seq INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -195,6 +235,7 @@ CREATE TABLE IF NOT EXISTS room_members (
 	device_id TEXT NOT NULL,
 	sign_pub TEXT NOT NULL,
 	sealed_invite TEXT NOT NULL DEFAULT '',
+	synced_seq INTEGER NOT NULL DEFAULT 0,
 	joined_at TEXT NOT NULL,
 	PRIMARY KEY (room_id, device_id),
 	FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
@@ -264,12 +305,38 @@ CREATE INDEX IF NOT EXISTS idx_peer_files_uploader_created ON peer_files(uploade
 CREATE INDEX IF NOT EXISTS idx_peer_files_recipient ON peer_files(recipient_device_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_peer_files_expires ON peer_files(expires_at);
 `
-	_, err := rs.db.Exec(schema)
-	return err
+	if _, err := rs.db.Exec(schema); err != nil {
+		return err
+	}
+	// Backwards-compatible column migrations for existing relay databases.
+	for _, stmt := range []string{
+		`ALTER TABLE rooms ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE room_members ADD COLUMN synced_seq INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := rs.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return err
+		}
+	}
+	// Backfill monotonic room last_seq so pruning all acked messages never resets seq to 0.
+	if _, err := rs.db.Exec(`
+		UPDATE rooms
+		SET last_seq = MAX(last_seq, COALESCE((SELECT MAX(seq) FROM room_messages WHERE room_messages.room_id = rooms.room_id), 0))
+	`); err != nil {
+		return err
+	}
+	// Scrub historical plaintext hostnames from peer_directory for metadata minimization.
+	_, _ = rs.db.Exec(`UPDATE peer_directory SET device_name = '' WHERE device_name != ''`)
+	return nil
 }
 
 func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// nowUTCHour coarsens persisted relay metadata timestamps to UTC hour boundaries
+// (still valid RFC3339) so stored rows do not leak second-level activity timing.
+func nowUTCHour() string {
+	return time.Now().UTC().Truncate(time.Hour).Format(time.RFC3339)
 }
 
 func validateRoomID(id string) error {
@@ -301,21 +368,31 @@ func (rs *RoomStore) CreateRoom(ctx context.Context, roomID, creatorDeviceID, cr
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 
-	now := nowUTC()
+	now := nowUTCHour()
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RoomSummary{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if rs.opts.MaxRoomsPerDevice > 0 {
+		var devRooms int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE device_id = ?`, creatorDeviceID).Scan(&devRooms); err != nil {
+			return RoomSummary{}, err
+		}
+		if devRooms >= rs.opts.MaxRoomsPerDevice {
+			return RoomSummary{}, ErrRoomLimitReached
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO rooms (room_id, epoch, max_members, created_at, updated_at) VALUES (?, 1, ?, ?, ?)`,
+		`INSERT INTO rooms (room_id, epoch, max_members, last_seq, created_at, updated_at) VALUES (?, 1, ?, 0, ?, ?)`,
 		roomID, rs.opts.MaxMembers, now, now,
 	); err != nil {
 		return RoomSummary{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, joined_at) VALUES (?, ?, ?, '', ?)`,
+		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_at) VALUES (?, ?, ?, '', 0, ?)`,
 		roomID, creatorDeviceID, creatorSignPub, now,
 	); err != nil {
 		return RoomSummary{}, err
@@ -388,7 +465,7 @@ func (rs *RoomStore) AddMember(ctx context.Context, roomID, inviterDeviceID, tar
 	var already int
 	err = tx.QueryRowContext(ctx, `SELECT 1 FROM room_members WHERE room_id = ? AND device_id = ?`, roomID, targetDeviceID).Scan(&already)
 	added := false
-	now := nowUTC()
+	now := nowUTCHour()
 	if errors.Is(err, sql.ErrNoRows) {
 		var cnt int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE room_id = ?`, roomID).Scan(&cnt); err != nil {
@@ -398,7 +475,7 @@ func (rs *RoomStore) AddMember(ctx context.Context, roomID, inviterDeviceID, tar
 			return nil, false, ErrRoomFull
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, joined_at) VALUES (?, ?, ?, ?, ?)`,
+			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_at) VALUES (?, ?, ?, ?, 0, ?)`,
 			roomID, targetDeviceID, targetSignPub, strings.TrimSpace(sealedInvite), now,
 		); err != nil {
 			return nil, false, err
@@ -465,7 +542,8 @@ func (rs *RoomStore) LeaveRoom(ctx context.Context, roomID, deviceID string) (re
 		}
 		dissolved = true
 	} else {
-		_, _ = tx.ExecContext(ctx, `UPDATE rooms SET updated_at = ? WHERE room_id = ?`, nowUTC(), roomID)
+		_, _ = tx.ExecContext(ctx, `UPDATE rooms SET updated_at = ? WHERE room_id = ?`, nowUTCHour(), roomID)
+		rs.pruneAckedMessagesTx(ctx, tx, roomID)
 		remaining, err = rs.listMembersTx(ctx, tx, roomID)
 		if err != nil {
 			return nil, false, err
@@ -487,11 +565,11 @@ func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([
 
 	rows, err := rs.db.QueryContext(ctx, `
 		SELECT r.room_id, r.epoch, r.updated_at, m.sealed_invite,
-		       COALESCE((SELECT MAX(seq) FROM room_messages msg WHERE msg.room_id = r.room_id), 0)
+		       MAX(r.last_seq, COALESCE((SELECT MAX(seq) FROM room_messages msg WHERE msg.room_id = r.room_id), 0))
 		FROM rooms r
 		JOIN room_members m ON m.room_id = r.room_id
 		WHERE m.device_id = ?
-		ORDER BY r.updated_at DESC
+		ORDER BY r.updated_at DESC, r.rowid DESC
 	`, deviceID)
 	if err != nil {
 		return nil, err
@@ -570,145 +648,4 @@ func (rs *RoomStore) listMembersQuery(ctx context.Context, roomID string) ([]Roo
 		out = append(out, m)
 	}
 	return out, rows.Err()
-}
-
-// AppendMessage verifies membership, deduplicates by msgID, assigns the next monotonic seq,
-// and applies rolling message retention.
-func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, msgID string, epoch int, ciphertext string) (RoomMessageRecord, []RoomMemberRecord, bool, error) {
-	if err := validateRoomID(roomID); err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	msgID = strings.TrimSpace(msgID)
-	if msgID == "" || len(msgID) > 96 {
-		return RoomMessageRecord{}, nil, false, errors.New("invalid msgId")
-	}
-	ciphertext = strings.TrimSpace(ciphertext)
-	if ciphertext == "" || len(ciphertext) > 128<<10 {
-		return RoomMessageRecord{}, nil, false, errors.New("invalid ciphertext size")
-	}
-	if epoch <= 0 {
-		epoch = 1
-	}
-
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	tx, err := rs.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := rs.ensureMemberTx(ctx, tx, roomID, senderDeviceID); err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-
-	// Idempotent deduplication by (room_id, msg_id)
-	var existing RoomMessageRecord
-	err = tx.QueryRowContext(ctx,
-		`SELECT room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at FROM room_messages WHERE room_id = ? AND msg_id = ?`,
-		roomID, msgID,
-	).Scan(&existing.RoomID, &existing.Seq, &existing.MsgID, &existing.SenderDeviceID, &existing.Epoch, &existing.Ciphertext, &existing.CreatedAt)
-	if err == nil {
-		members, merr := rs.listMembersTx(ctx, tx, roomID)
-		if merr != nil {
-			return RoomMessageRecord{}, nil, false, merr
-		}
-		return existing, members, false, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return RoomMessageRecord{}, nil, false, err
-	}
-
-	var maxSeq int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM room_messages WHERE room_id = ?`, roomID).Scan(&maxSeq); err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	nextSeq := maxSeq + 1
-	now := nowUTC()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO room_messages (room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		roomID, nextSeq, msgID, senderDeviceID, epoch, ciphertext, now,
-	); err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	_, _ = tx.ExecContext(ctx, `UPDATE rooms SET updated_at = ? WHERE room_id = ?`, now, roomID)
-
-	// Rolling retention by max message count & TTL
-	if rs.opts.MaxMessages > 0 && nextSeq > int64(rs.opts.MaxMessages) {
-		cutoffSeq := nextSeq - int64(rs.opts.MaxMessages)
-		_, _ = tx.ExecContext(ctx, `DELETE FROM room_messages WHERE room_id = ? AND seq <= ?`, roomID, cutoffSeq)
-	}
-	if rs.opts.MessageTTL > 0 {
-		cutoffTime := time.Now().UTC().Add(-rs.opts.MessageTTL).Format(time.RFC3339)
-		_, _ = tx.ExecContext(ctx, `DELETE FROM room_messages WHERE room_id = ? AND created_at < ?`, roomID, cutoffTime)
-	}
-
-	members, err := rs.listMembersTx(ctx, tx, roomID)
-	if err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return RoomMessageRecord{}, nil, false, err
-	}
-	rec := RoomMessageRecord{
-		RoomID:         roomID,
-		Seq:            nextSeq,
-		MsgID:          msgID,
-		SenderDeviceID: senderDeviceID,
-		Epoch:          epoch,
-		Ciphertext:     ciphertext,
-		CreatedAt:      now,
-	}
-	return rec, members, true, nil
-}
-
-// SyncMessages returns messages strictly after afterSeq for an authenticated room member.
-func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID string, afterSeq int64, limit int) ([]RoomMessageRecord, []RoomMemberRecord, error) {
-	if err := validateRoomID(roomID); err != nil {
-		return nil, nil, err
-	}
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	tx, err := rs.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
-		return nil, nil, err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at
-		FROM room_messages
-		WHERE room_id = ? AND seq > ?
-		ORDER BY seq ASC
-		LIMIT ?
-	`, roomID, afterSeq, limit)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	msgs := make([]RoomMessageRecord, 0)
-	for rows.Next() {
-		var m RoomMessageRecord
-		if err := rows.Scan(&m.RoomID, &m.Seq, &m.MsgID, &m.SenderDeviceID, &m.Epoch, &m.Ciphertext, &m.CreatedAt); err != nil {
-			return nil, nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	members, err := rs.listMembersTx(ctx, tx, roomID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return msgs, members, nil
 }

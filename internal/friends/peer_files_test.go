@@ -250,8 +250,32 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 		t.Fatalf("relay decrypted payload.bin mismatch: err=%v len=%d", err, len(gotRelayBin))
 	}
 
-	// A relay reference is only valid for the sender of this message.
-	if _, err := fmB.MaterializeIncomingFile(ctx, "different-sender", gotMsgs[len(gotMsgs)-1].Files[0], filepath.Join(recvDir, "other")); !errors.Is(err, ErrFriendFileForbidden) {
+	// After successful receipt and decryption, the relay blob is immediately burned.
+	if _, err := fmB.MaterializeIncomingFile(ctx, rmA.Identity().DeviceID(), gotMsgs[len(gotMsgs)-1].Files[0], filepath.Join(recvDir, "redownload")); !errors.Is(err, ErrFriendFileNotFound) {
+		t.Errorf("expected burned peer file to return ErrFriendFileNotFound, got: %v", err)
+	}
+
+	// A fresh unburned relay reference must still reject a mismatched sender with ErrFriendFileForbidden.
+	encBuf := bytes.NewBuffer(nil)
+	encRes, encErr := EncryptFileStream(bytes.NewReader([]byte("sender-check")), encBuf)
+	if encErr != nil {
+		t.Fatal(encErr)
+	}
+	freshMeta, err := fmA.uploadPeerFileToRelay(ctx, rmA.Identity(), hubSrv.URL, rmB.Identity().DeviceID(), bytes.NewReader(encBuf.Bytes()), encRes.CipherSize, encRes.CipherHash)
+	if err != nil {
+		t.Fatalf("upload fresh peer file: %v", err)
+	}
+	freshRef := PeerFileRef{
+		FileID:     freshMeta.FileID,
+		Name:       "check.txt",
+		Transport:  PeerFileTransportRelay,
+		HubURL:     hubSrv.URL,
+		Size:       encRes.PlainSize,
+		SHA256:     encRes.PlainSHA256,
+		FileKeyB64: encRes.FileKeyB64,
+		NonceB64:   encRes.NonceB64,
+	}
+	if _, err := fmB.MaterializeIncomingFile(ctx, "different-sender", freshRef, filepath.Join(recvDir, "other")); !errors.Is(err, ErrFriendFileForbidden) {
 		t.Errorf("mismatched sender: %v", err)
 	}
 

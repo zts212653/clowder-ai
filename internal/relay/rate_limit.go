@@ -1,0 +1,108 @@
+package relay
+
+import (
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	defaultRateLimiterMaxEntries = 8192
+
+	// Relay anti-abuse defaults (purely in-memory, never persisted to disk or logs).
+	DefaultRoomCreateMaxPerIPHour  = 60
+	DefaultRoomCreateMaxPerDevHour = 30
+	DefaultRoomMsgMaxPerDevMin     = 180
+	DefaultFileUploadMaxPerIPMin   = 30
+	DefaultFileUploadBytesPerIPDay = 200 << 20 // 200 MiB / IP / 24h
+)
+
+type rateCounterBucket struct {
+	windowStart time.Time
+	used        int64
+}
+
+// rateCounterLimiter keeps bounded ephemeral in-memory counters (request counts or byte quotas)
+// solely to shed abuse and prevent disk/bandwidth exhaustion. Keys (e.g. IPs) are never logged or persisted.
+type rateCounterLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]rateCounterBucket
+	limit   int64
+	window  time.Duration
+}
+
+func newRateCounterLimiter(limit int64, window time.Duration) *rateCounterLimiter {
+	if limit <= 0 {
+		limit = telemetryRateMaxPerIP
+	}
+	if window <= 0 {
+		window = telemetryRateWindow
+	}
+	return &rateCounterLimiter{
+		buckets: make(map[string]rateCounterBucket),
+		limit:   limit,
+		window:  window,
+	}
+}
+
+func (l *rateCounterLimiter) allow(key string, now time.Time) bool {
+	return l.allowAmount(key, 1, now)
+}
+
+func (l *rateCounterLimiter) allowAmount(key string, amount int64, now time.Time) bool {
+	if l == nil || amount <= 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.buckets) >= defaultRateLimiterMaxEntries {
+		cutoff := now.Add(-l.window)
+		for k, b := range l.buckets {
+			if !b.windowStart.After(cutoff) {
+				delete(l.buckets, k)
+			}
+		}
+		if len(l.buckets) >= defaultRateLimiterMaxEntries {
+			// Hard cap memory even under distributed flood.
+			l.buckets = make(map[string]rateCounterBucket)
+		}
+	}
+	b, ok := l.buckets[key]
+	if !ok || now.Sub(b.windowStart) >= l.window {
+		if amount > l.limit {
+			return false
+		}
+		l.buckets[key] = rateCounterBucket{windowStart: now, used: amount}
+		return true
+	}
+	if b.used+amount > l.limit {
+		return false
+	}
+	b.used += amount
+	l.buckets[key] = b
+	return true
+}
+
+// remaining reports whether the key still has headroom before reading an unbounded upload body.
+func (l *rateCounterLimiter) hasQuota(key string, now time.Time) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok || now.Sub(b.windowStart) >= l.window {
+		return true
+	}
+	return b.used < l.limit
+}
+
+// redactLogDeviceID shortens a device ID before writing operational logs so logs never store
+// full persistent device identifiers alongside connection timestamps.
+func redactLogDeviceID(deviceID string) string {
+	id := strings.TrimSpace(deviceID)
+	if len(id) <= 4 {
+		return id
+	}
+	return id[:4] + "…"
+}

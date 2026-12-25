@@ -136,10 +136,9 @@ func (s *peerMailboxStore) allowSenderRateLocked(senderID string, now time.Time)
 	return allowRateWindowLocked(s.senderPutRate, senderID, peerMailboxPutPerMin, maxPeerMailboxRateSenders, peerMailboxRateWindow, now)
 }
 
-func (s *peerMailboxStore) UpsertPeerKey(ctx context.Context, deviceID, signPub, deviceName string) error {
+func (s *peerMailboxStore) UpsertPeerKey(ctx context.Context, deviceID, signPub, _ string) error {
 	deviceID = strings.ToLower(strings.TrimSpace(deviceID))
 	signPub = strings.TrimSpace(signPub)
-	deviceName = strings.TrimSpace(deviceName)
 	if !rePeerDeviceIDHex.MatchString(deviceID) || signPub == "" {
 		return nil
 	}
@@ -147,31 +146,27 @@ func (s *peerMailboxStore) UpsertPeerKey(ctx context.Context, deviceID, signPub,
 	if err != nil || len(pubRaw) != 65 || KeyIDFromPublicBytes(pubRaw) != deviceID {
 		return errors.New("invalid peer signPub binding")
 	}
-	now := nowUTC()
+	// Never persist plaintext hostnames in peer_directory; coarsen updated_at to UTC hour.
+	now := nowUTCHour()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
 		_, err := s.db.ExecContext(ctx,
 			`INSERT INTO peer_directory(device_id, sign_pub, device_name, updated_at)
-			 VALUES (?, ?, ?, ?)
+			 VALUES (?, ?, '', ?)
 			 ON CONFLICT(device_id) DO UPDATE SET
 			   sign_pub = excluded.sign_pub,
-			   device_name = CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE peer_directory.device_name END,
+			   device_name = '',
 			   updated_at = excluded.updated_at`,
-			deviceID, signPub, deviceName, now,
+			deviceID, signPub, now,
 		)
 		return err
 	}
-	existing := s.directory[deviceID]
-	if deviceName == "" {
-		deviceName = existing.DeviceName
-	}
 	s.directory[deviceID] = PeerDirectoryEntry{
-		DeviceID:   deviceID,
-		SignPub:    signPub,
-		DeviceName: deviceName,
-		UpdatedAt:  now,
+		DeviceID:  deviceID,
+		SignPub:   signPub,
+		UpdatedAt: now,
 	}
 	return nil
 }
@@ -186,9 +181,9 @@ func (s *peerMailboxStore) GetPeerKey(ctx context.Context, deviceID string) (Pee
 	if s.db != nil {
 		var entry PeerDirectoryEntry
 		err := s.db.QueryRowContext(ctx,
-			`SELECT device_id, sign_pub, device_name, updated_at FROM peer_directory WHERE device_id = ?`,
+			`SELECT device_id, sign_pub, updated_at FROM peer_directory WHERE device_id = ?`,
 			deviceID,
-		).Scan(&entry.DeviceID, &entry.SignPub, &entry.DeviceName, &entry.UpdatedAt)
+		).Scan(&entry.DeviceID, &entry.SignPub, &entry.UpdatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return PeerDirectoryEntry{}, ErrPeerKeyNotFound
 		}
@@ -198,6 +193,7 @@ func (s *peerMailboxStore) GetPeerKey(ctx context.Context, deviceID string) (Pee
 	if !ok {
 		return PeerDirectoryEntry{}, ErrPeerKeyNotFound
 	}
+	entry.DeviceName = ""
 	return entry, nil
 }
 
@@ -345,7 +341,7 @@ func (s *peerMailboxStore) List(ctx context.Context, toDeviceID string) ([]PeerM
 			`SELECT id, to_device_id, from_device_id, kind, payload, created_at, expires_at
 			 FROM peer_mailbox
 			 WHERE to_device_id = ? AND expires_at > ?
-			 ORDER BY created_at ASC`,
+			 ORDER BY rowid ASC`,
 			toDeviceID, nowCutoff,
 		)
 		if err != nil {

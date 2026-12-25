@@ -355,8 +355,64 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 			}
 		}
 		if len(resp.Messages) < pageLimit || g.LastSyncedSeq <= prevSeq {
+			if g.LastSyncedSeq > prevSeq {
+				m.ackGroupSyncSeq(ctx, g.HubURL, g.ID, g.LastSyncedSeq)
+			}
 			return nil
 		}
+	}
+}
+
+func (m *GroupManager) ackGroupSyncSeq(ctx context.Context, hubURL, groupID string, seq int64) {
+	if seq <= 0 || !IsSafeGroupIdentifier(groupID) {
+		return
+	}
+	ackCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_ = m.doHubJSON(ackCtx, hubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(groupID)+"/ack", map[string]any{"seq": seq}, nil)
+}
+
+func (m *GroupManager) lookupGroupSenderPub(ctx context.Context, groupID, deviceID string) ([]byte, bool) {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return nil, false
+	}
+	if m.relayMgr != nil && m.relayMgr.Identity() != nil && m.relayMgr.Identity().DeviceID() == deviceID {
+		return m.relayMgr.Identity().PublicBytes(), true
+	}
+	if members, err := m.store.ListCatGroupMembers(ctx, groupID); err == nil {
+		for _, mem := range members {
+			if strings.TrimSpace(mem.DeviceID) == deviceID && strings.TrimSpace(mem.SignPub) != "" {
+				if raw, derr := relay.DecodeB64U(strings.TrimSpace(mem.SignPub)); derr == nil && len(raw) == 65 {
+					return raw, true
+				}
+			}
+		}
+	}
+	m.mu.RLock()
+	friendPubFn := m.friendSignPubFn
+	m.mu.RUnlock()
+	if friendPubFn != nil {
+		if pubB64, ok := friendPubFn(deviceID); ok && strings.TrimSpace(pubB64) != "" {
+			if raw, derr := relay.DecodeB64U(strings.TrimSpace(pubB64)); derr == nil && len(raw) == 65 {
+				return raw, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (m *GroupManager) refreshGroupMembersFromHub(ctx context.Context, g *store.CatGroup) {
+	if g == nil || strings.TrimSpace(g.HubURL) == "" || !IsSafeGroupIdentifier(g.ID) {
+		return
+	}
+	var resp struct {
+		Members []relay.RoomMemberRecord `json:"members"`
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := m.doHubJSON(reqCtx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err == nil && len(resp.Members) > 0 {
+		m.reconcileRoster(ctx, g.ID, resp.Members)
 	}
 }
 
@@ -382,15 +438,27 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 	if err != nil {
 		return fmt.Errorf("%w: %v", errMalformedGroupRecord, err)
 	}
-	var wire WireMessage
-	if err := json.Unmarshal(plain, &wire); err != nil {
+	pubLookup := func(devID string) ([]byte, bool) {
+		return m.lookupGroupSenderPub(ctx, g.ID, devID)
+	}
+	senderDeviceID, effectiveCreatedAt, wire, err := OpenGroupWirePayload(
+		g.ID, rec.Epoch, rec.MsgID, plain, rec.SenderDeviceID, rec.CreatedAt, pubLookup,
+	)
+	if errors.Is(err, errUnknownGroupSenderPub) {
+		// Newly joined member may not yet be in local roster cache; refresh once and re-verify.
+		m.refreshGroupMembersFromHub(ctx, g)
+		senderDeviceID, effectiveCreatedAt, wire, err = OpenGroupWirePayload(
+			g.ID, rec.Epoch, rec.MsgID, plain, rec.SenderDeviceID, rec.CreatedAt, pubLookup,
+		)
+	}
+	if err != nil {
 		return fmt.Errorf("%w: %v", errMalformedGroupRecord, err)
 	}
 	// Update sender profile, avatar & exposed cats from every message.
-	if rec.SenderDeviceID != "" && (wire.SenderName != "" || wire.SenderAvatar != "" || len(wire.SenderCats) > 0 || wire.Kind == "profile") {
+	if senderDeviceID != "" && (wire.SenderName != "" || wire.SenderAvatar != "" || len(wire.SenderCats) > 0 || wire.Kind == "profile") {
 		if err := m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
 			GroupID:       g.ID,
-			DeviceID:      rec.SenderDeviceID,
+			DeviceID:      senderDeviceID,
 			DisplayName:   wire.SenderName,
 			Avatar:        store.SanitizeUserAvatarLenient(wire.SenderAvatar),
 			ReplaceAvatar: wire.Kind == "profile",
@@ -457,24 +525,24 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 			Members:        members,
 			Seq:            rec.Seq,
 			MsgID:          rec.MsgID,
-			SenderDeviceID: rec.SenderDeviceID,
-			FromMe:         rec.SenderDeviceID == m.myDeviceID(),
+			SenderDeviceID: senderDeviceID,
+			FromMe:         senderDeviceID == m.myDeviceID(),
 			Wire:           wire,
-			CreatedAt:      rec.CreatedAt,
+			CreatedAt:      effectiveCreatedAt,
 		}); err != nil {
 			return err
 		}
 	}
 
-	if wire.Kind == "chat" && wire.SenderKind == "cat" && strings.TrimSpace(rec.SenderDeviceID) != "" {
+	if wire.Kind == "chat" && wire.SenderKind == "cat" && strings.TrimSpace(senderDeviceID) != "" {
 		isRecent := true
-		if ts := strings.TrimSpace(rec.CreatedAt); ts != "" {
+		if ts := strings.TrimSpace(effectiveCreatedAt); ts != "" {
 			if createdAt, perr := time.Parse(time.RFC3339, ts); perr == nil && time.Since(createdAt) > m.workingTTLDuration() {
 				isRecent = false
 			}
 		}
 		if isRecent {
-			m.clearWorkingForCat(g.ID, rec.SenderDeviceID, wire.CatID, wire.CatName)
+			m.clearWorkingForCat(g.ID, senderDeviceID, wire.CatID, wire.CatName)
 		}
 	}
 
@@ -527,6 +595,9 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 				default:
 					if perr := m.processIncomingRecordState(ctx, &g, rec); errors.Is(perr, errMalformedGroupRecord) {
 						_ = m.store.UpdateCatGroupSyncSeq(ctx, g.ID, rec.Seq)
+						m.ackGroupSyncSeq(ctx, g.HubURL, g.ID, rec.Seq)
+					} else if perr == nil {
+						m.ackGroupSyncSeq(ctx, g.HubURL, g.ID, g.LastSyncedSeq)
 					}
 				}
 			}

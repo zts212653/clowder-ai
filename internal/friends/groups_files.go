@@ -68,7 +68,7 @@ func (m *GroupManager) UploadGroupFile(ctx context.Context, groupID, localPath, 
 	if err != nil {
 		return GroupFileRef{}, err
 	}
-	if encRes.CipherSize > relay.DefaultMaxRoomFileBytes {
+	if encRes.PlainSize > relay.DefaultMaxRoomFileBytes || encRes.CipherSize > relay.MaxPeerCipherBytes {
 		return GroupFileRef{}, relay.ErrRoomFileTooLarge
 	}
 	if _, err := tmpEnc.Seek(0, io.SeekStart); err != nil {

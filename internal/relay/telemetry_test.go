@@ -365,7 +365,7 @@ func TestHubTelemetryIngestHTTPGuards(t *testing.T) {
 		t.Fatalf("expected 413 for oversized payload, got %d", rec.Code)
 	}
 
-	hub.telemetryLimit = newTelemetryLimiter(2, time.Minute)
+	hub.telemetryLimit = newRateCounterLimiter(2, time.Minute)
 	for i := 0; i < 3; i++ {
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/relay/telemetry", bytes.NewReader(validBody))

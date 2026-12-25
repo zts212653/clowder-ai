@@ -31,6 +31,7 @@ func runRelayCLI(args []string, out io.Writer) error {
 		defaultRoomsDir = filepath.Join(home, ".clowder-relay", "rooms")
 	}
 	roomsDir := fs.String("rooms-dir", defaultRoomsDir, "directory for encrypted group room SQLite & blob store (empty to disable)")
+	maxTotalBlobBytes := fs.Int64("max-total-blob-bytes", 0, "global encrypted blob disk cap in bytes across all rooms and peer files (0 = 2 GiB default; or env CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES)")
 	telemetryDir := fs.String("telemetry-dir", "", "directory for anonymous usage telemetry SQLite store (default: sibling 'telemetry' dir beside rooms-dir; 'off' to disable)")
 	communityDir := fs.String("community-dir", "", "directory for Cat Social plaza SQLite store (default: sibling 'community' dir beside rooms-dir; 'off' to disable)")
 	if err := fs.Parse(args); err != nil {
@@ -66,7 +67,17 @@ func runRelayCLI(args []string, out io.Writer) error {
 	}
 	hub := relay.NewHub(tok, webFS, formatVersionString())
 	if rDir != "" {
-		if err := hub.EnableRooms(rDir); err != nil {
+		var roomOpts relay.RoomStoreOptions
+		maxBytes := *maxTotalBlobBytes
+		if maxBytes <= 0 {
+			if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES")); raw != "" {
+				_, _ = fmt.Sscanf(raw, "%d", &maxBytes)
+			}
+		}
+		if maxBytes > 0 {
+			roomOpts.MaxTotalBlobBytes = maxBytes
+		}
+		if err := hub.EnableRooms(rDir, roomOpts); err != nil {
 			return fmt.Errorf("enable relay rooms store (%s): %w", rDir, err)
 		}
 	}

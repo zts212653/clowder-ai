@@ -689,9 +689,16 @@ func TestServerGroupCLIUploadSensitiveBlocklist(t *testing.T) {
 	sandboxRoot := t.TempDir()
 	hubURL := newTestGroupHub(t, filepath.Join(sandboxRoot, "rooms"), nil)
 	srv, _, _, gm := setupGroupServerNode(t, hubURL, "banban", "斑斑·丰")
+	_, _, rmB, _ := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
 
 	var created friends.GroupView
 	postJSON(t, srv.Handler(), "/api/v1/groups", `{"name":"敏感路径测试群"}`, http.StatusCreated, &created)
+	if err := gm.InviteMember(context.Background(), created.ID, friends.InviteTarget{
+		DeviceID: rmB.Identity().DeviceID(), SignPub: relay.B64U(rmB.Identity().PublicBytes()),
+		DisplayName: "小橘主人", Cats: []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	regularFile := filepath.Join(sandboxRoot, "avatar.txt")
 	if err := os.WriteFile(regularFile, []byte("hello"), 0o600); err != nil {
