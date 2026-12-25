@@ -301,15 +301,7 @@ func runApproveResolveCLI(args []string, defaultDB string, out io.Writer) error 
 	reason := fs.String("reason", "", "Rejection reason or human note")
 	asJSON := fs.Bool("json", false, "Output JSON")
 
-	reordered := reorderFlagsFirst(args, map[string]bool{
-		"-api": true, "--api": true,
-		"-option": true, "--option": true,
-		"-reason": true, "--reason": true,
-	}, map[string]bool{
-		"-approve": true, "--approve": true,
-		"-reject": true, "--reject": true,
-		"-json": true, "--json": true,
-	})
+	reordered := reorderFlagsFirst(args, flagPairSet("api", "option", "reason"), flagPairSet("approve", "reject", "json"))
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
@@ -329,13 +321,19 @@ func runApproveResolveCLI(args []string, defaultDB string, out io.Writer) error 
 	if apiBase == "" {
 		return fmt.Errorf("cannot locate running Clowder server")
 	}
-	raw, _ := json.Marshal(map[string]any{
-		"decision": decision,
-		"option":   strings.TrimSpace(*option),
-		"reason":   strings.TrimSpace(*reason),
-	})
+	raw, _ := json.Marshal(map[string]any{"decision": decision, "option": strings.TrimSpace(*option), "reason": strings.TrimSpace(*reason)})
 	endpoint := strings.TrimRight(apiBase, "/") + "/api/v1/approvals/" + url.PathEscape(id) + "/resolve"
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(endpoint, "application/json", bytes.NewReader(raw))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Clowder-CLI", "1")
+	if agentID := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")); agentID != "" {
+		req.Header.Set("X-Clowder-Actor", "agent")
+		req.Header.Set("X-Clowder-Agent-Id", agentID)
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}

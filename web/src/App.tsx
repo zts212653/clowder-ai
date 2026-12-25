@@ -43,6 +43,7 @@ import { openQuickBrowserLink } from "./lib/openRouter";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "./lib/paneWidth";
 import { persistTopicSelection, readInitialTopicSelection } from "./lib/scrollMemory";
 import { UIStyleContext } from "./lib/uiStyle";
+import { prefetchSocialState } from "./lib/socialPlaza";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix } from "./lib/viewCache";
 import { makeWorkCenterTab } from "./lib/workbenchTabs";
 
@@ -417,6 +418,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   const openFriendsView = useCallback(() => {
     openSimpleView(nav.setFriendsOpen);
     void extras.refreshFriends();
+    void prefetchSocialState();
   }, [openSimpleView, nav.setFriendsOpen, extras.refreshFriends]);
 
   const { setMemoryFocusTick } = extras;

@@ -754,6 +754,10 @@ func TestClassifyRuntimeErrorSilentStopKinds(t *testing.T) {
 		{"codex interrupted", "codex 回合未正常完成 (status=interrupted)", ErrorKindTransient, true},
 		{"claude premature exit", "claude 进程未返回结果事件即提前退出", ErrorKindTransient, true},
 		{"pi premature exit", "Pi 进程未返回回合结束信号即提前退出", ErrorKindTransient, true},
+		{"acp premature exit with info stderr", "ACP 子进程未返回回合结束信号即提前退出 (stream closed): [info] sessionId=sess-1, parts=1, blocks=0", ErrorKindTransient, true},
+		{"acp premature exit with rate limit stderr", "ACP 子进程未返回回合结束信号即提前退出 (stream closed): HTTP 429 Too Many Requests", ErrorKindRateLimit, true},
+		{"acp premature exit with auth stderr stays fatal", "ACP 子进程未返回回合结束信号即提前退出 (stream closed): HTTP 401 Unauthorized", ErrorKindAuth, false},
+		{"acp premature exit with quota stderr stays fatal", "ACP 子进程未返回回合结束信号即提前退出 (stream closed): insufficient_quota", ErrorKindQuotaExhausted, false},
 		{"acp refusal fatal", "模型拒绝响应 (stopReason=refusal)", ErrorKindPermission, false},
 	}
 	for _, tc := range cases {

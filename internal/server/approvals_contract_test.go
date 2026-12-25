@@ -177,6 +177,17 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			expectLockedMetadata: true,
 			wantPreviewContains:  "收件人",
 		},
+		"evolution.apply": {
+			payload: map[string]any{
+				"targetType":  "profile",
+				"targetId":    "mock-cat",
+				"field":       "cautions",
+				"baseVersion": 0,
+				"afterText":   "契约测试注意条款",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标",
+		},
 		"migration.import_providers": {
 			payload:              map[string]any{"sourceDir": legacyRoot},
 			expectLockedMetadata: true,
