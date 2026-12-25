@@ -220,6 +220,36 @@ export function formatSocialTagsInput(tags: readonly string[]): string {
   return tags.join(", ");
 }
 
+function normalizeSocialLabel(value: string): string {
+  return value.replace(/\s+/g, "").toLowerCase();
+}
+
+export function dedupeSocialTagsAgainstCircles(
+  tags: readonly string[],
+  circles: readonly Pick<CommunityCircle, "id" | "name">[],
+  selectedCircleIds: readonly string[],
+): string[] {
+  if (tags.length === 0) return [];
+  const circleById = new Map(circles.map((c) => [c.id, c.name]));
+  const excluded = new Set<string>();
+  for (const cid of selectedCircleIds) {
+    excluded.add(normalizeSocialLabel(cid));
+    const name = circleById.get(cid);
+    if (name) excluded.add(normalizeSocialLabel(name));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const tag = raw.trim();
+    if (!tag) continue;
+    const norm = normalizeSocialLabel(tag);
+    if (excluded.has(norm) || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(tag);
+  }
+  return out;
+}
+
 export function validateProfileInput(
   input: CommunityProfileInput,
   locale: Locale,
