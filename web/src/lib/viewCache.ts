@@ -168,6 +168,9 @@ export const VIEW_CACHE_KEYS = {
   topicRoutingPreviewPrefix: "topic:routing-preview:",
   legacyMigrationDetect: "migration:legacy-detect",
   hostRelayPolicy: "host:relay-policy",
+  socialState: "social:state",
+  socialCircles: "social:circles",
+  socialPlazaPrefix: "social:plaza:",
 } as const;
 
 export interface HostRelayPolicyCache {
