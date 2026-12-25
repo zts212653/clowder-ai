@@ -366,7 +366,8 @@ func (s *Server) prepareAgentPatch(
 	patch.ID = existing.ID
 	// Member profile is updated independently via PATCH /api/v1/agents/{id}/profile so
 	// routine config saves never overwrite fresh background profile updates (ADR 019).
-	patch.Profile = existing.Profile
+	// UpdateAgent does not write profile_json at all; the response is reloaded after save.
+	patch.Profile = store.AgentProfile{}
 
 	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 		trimmed := strings.TrimSpace(*req.Name)
@@ -519,15 +520,69 @@ func (s *Server) handleUpdateAgentProfile(w http.ResponseWriter, r *http.Request
 	}
 	updated, err := s.store.UpdateAgentProfile(r.Context(), id, patch)
 	if err != nil {
-		if errors.Is(err, store.ErrAgentProfileLocked) {
-			writeErr(w, http.StatusLocked, err)
-			return
-		}
-		writeStoreErr(w, err)
+		s.writeAgentProfileError(w, err, updated)
 		return
 	}
 	if patch.ByAgent && !patch.Clear && s.companion != nil && (!hasBefore || agentProfileContentChanged(before.Profile, updated.Profile)) {
 		s.companion.RecordAgentProfileUpdated(updated.ID)
+	}
+	style, _ := s.store.GetUIStyle(r.Context())
+	s.publishAgentsChanged(r.Context(), nil)
+	writeJSON(w, http.StatusOK, s.resolveAgentWithReadiness(r.Context(), updated, style))
+}
+
+// writeAgentProfileError maps profile lock/conflict/validation errors to their
+// contract status codes. Conflicts include the current version and content.
+func (s *Server) writeAgentProfileError(w http.ResponseWriter, err error, current store.Agent) {
+	switch {
+	case errors.Is(err, store.ErrAgentProfileLocked):
+		writeErr(w, http.StatusLocked, err)
+	case errors.Is(err, store.ErrAgentProfileConflict):
+		fields := map[string]any{}
+		if current.ID != "" {
+			fields["currentVersion"] = current.Profile.Version
+			fields["currentProfile"] = current.Profile
+		}
+		writeErrWithFields(w, http.StatusConflict, err, fields)
+	case errors.Is(err, store.ErrAgentProfileBadRequest):
+		writeErr(w, http.StatusBadRequest, err)
+	default:
+		writeStoreErr(w, err)
+	}
+}
+
+// handleGetAgentProfileHistory returns the dedicated snapshot history for one agent.
+// Ordinary member lists and SSE never include history bodies.
+func (s *Server) handleGetAgentProfileHistory(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	view, err := s.store.GetAgentProfileHistory(r.Context(), id)
+	if err != nil {
+		writeErrOrNotFound(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// handleRestoreAgentProfile restores selected fields from a persisted snapshot.
+func (s *Server) handleRestoreAgentProfile(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req store.ProfileRestoreRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
+		req.ByAgent = true
+	}
+	updated, err := s.store.RestoreAgentProfile(r.Context(), id, req)
+	if err != nil {
+		if errors.Is(err, store.ErrAgentProfileConflict) {
+			if fresh, ferr := s.store.ReloadAgentProfile(r.Context(), id); ferr == nil {
+				updated = fresh
+			}
+		}
+		s.writeAgentProfileError(w, err, updated)
+		return
 	}
 	style, _ := s.store.GetUIStyle(r.Context())
 	s.publishAgentsChanged(r.Context(), nil)

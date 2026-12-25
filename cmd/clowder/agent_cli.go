@@ -47,7 +47,9 @@ func printAgentUsage(w io.Writer) {
   clowder agent rm <id|名称>... [--reason <text>] [--api <url>] [--json]
   clowder agent profile list [--json]
   clowder agent profile set <id|名称> [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--sources <a,b>] [--json]
-  clowder agent profile clear <id|名称> [--json]
+  clowder agent profile clear <id|名称> [--expected-version <version>] [--as-agent] [--json]
+  clowder agent profile history <id|名称> [--json]
+  clowder agent profile restore <id|名称> --snapshot <version> --expected-version <version> [--field <summary|strengths|cautions|personality|moments>] [--as-agent] [--json]
 `, `Usage:
   clowder agent list [--json]
   clowder agent create [--from <id|name>] [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--color <hex>] [--avatar <v>] [--account <id>] [--role <template>] [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
@@ -55,7 +57,9 @@ func printAgentUsage(w io.Writer) {
   clowder agent rm <id|name>... [--reason <text>] [--api <url>] [--json]
   clowder agent profile list [--json]
   clowder agent profile set <id|name> [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--sources <a,b>] [--json]
-  clowder agent profile clear <id|name> [--json]
+  clowder agent profile clear <id|name> [--expected-version <version>] [--as-agent] [--json]
+  clowder agent profile history <id|name> [--json]
+  clowder agent profile restore <id|name> --snapshot <version> --expected-version <version> [--field <summary|strengths|cautions|personality|moments>] [--as-agent] [--json]
 `))
 }
 
@@ -177,9 +181,13 @@ func runAgentProfileCLI(args []string, defaultDB string, out io.Writer) error {
 		return runAgentProfileSetCLI(args[1:], defaultDB, out)
 	case "clear":
 		return runAgentProfileClearCLI(args[1:], defaultDB, out)
+	case "history":
+		return runAgentProfileHistoryCLI(args[1:], defaultDB, out)
+	case "restore":
+		return runAgentProfileRestoreCLI(args[1:], defaultDB, out)
 	default:
 		printAgentUsage(out)
-		return fmt.Errorf("unknown agent profile subcommand %q (expected: list | set | clear)", args[0])
+		return fmt.Errorf("unknown agent profile subcommand %q (expected: list | set | clear | history | restore)", args[0])
 	}
 }
 
@@ -420,7 +428,7 @@ func runAgentProfileListCLI(args []string, defaultDB string, out io.Writer) erro
 		if a.Model != "" {
 			spec += " × " + a.Model
 		}
-		fmt.Fprintf(out, "- %s (`%s`, %s · %s)\n", a.DisplayName, a.ID, spec, lock)
+		fmt.Fprintf(out, "- %s (`%s`, %s · %s · v%d)\n", a.DisplayName, a.ID, spec, lock, a.Profile.Version)
 		if !a.Profile.HasContent() {
 			fmt.Fprintln(out, "  画像：（空）")
 			continue
@@ -457,6 +465,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	personality := fs.String("personality", "", "Personality and speaking vibe (<=120 chars)")
 	moments := fs.String("moments", "", "Shared moments / running jokes with the user (<=240 chars)")
 	sourcesRaw := fs.String("sources", "", "Comma-separated source topic titles")
+	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
 
@@ -468,6 +477,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		"-personality": true, "--personality": true,
 		"-moments": true, "--moments": true,
 		"-sources": true, "--sources": true,
+		"-expected-version": true, "--expected-version": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -496,6 +506,12 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 
 	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
 	patch := store.AgentProfilePatch{ByAgent: byAgent}
+	if visited["expected-version"] {
+		if *expectedVersion < 0 {
+			return fmt.Errorf("--expected-version must be >= 0")
+		}
+		patch.ExpectedVersion = expectedVersion
+	}
 	if visited["summary"] {
 		v := *summary
 		patch.Summary = &v
@@ -552,10 +568,12 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	fs := flag.NewFlagSet("agent profile clear", flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
+	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
+		"-expected-version": true, "--expected-version": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -567,6 +585,8 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	if fs.NArg() < 1 {
 		return fmt.Errorf("missing agent id (usage: clowder agent profile clear <id|名称>)")
 	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
 	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
@@ -579,6 +599,12 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 		headers["X-Clowder-Actor"] = "agent"
 	}
 	patch := store.AgentProfilePatch{Clear: true, ByAgent: byAgent}
+	if visited["expected-version"] {
+		if *expectedVersion < 0 {
+			return fmt.Errorf("--expected-version must be >= 0")
+		}
+		patch.ExpectedVersion = expectedVersion
+	}
 	var updated store.Agent
 	endpoint := base + "/api/v1/agents/" + url.PathEscape(agentID) + "/profile"
 	if err := companionDoJSON(http.MethodPatch, endpoint, patch, headers, &updated); err != nil {
@@ -589,4 +615,103 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	}
 	fmt.Fprintf(out, "已清空 %s（%s）的猫猫画像\n", updated.DisplayName, updated.ID)
 	return nil
+}
+
+func runAgentProfileHistoryCLI(args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("agent profile history", flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	reordered := reorderFlagsFirst(args, map[string]bool{
+		"-api": true, "--api": true,
+	}, map[string]bool{
+		"-json": true, "--json": true,
+		"-h": true, "--help": true,
+	})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("missing agent id (usage: clowder agent profile history <id|名称>)")
+	}
+	base := resolvePeerAPIURL(*apiFlag, defaultDB)
+	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	var view store.ProfileHistoryView
+	endpoint := base + "/api/v1/agents/" + url.PathEscape(agentID) + "/profile/history"
+	if err := companionDoJSON(http.MethodGet, endpoint, nil, nil, &view); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeIndentedJSON(out, view)
+	}
+	fmt.Fprintf(out, "当前版本 v%d（共 %d 条历史）\n", view.Version, len(view.History))
+	for _, s := range view.History {
+		fmt.Fprintf(out, "- v%d · %s · %s\n", s.Version, s.SavedAt, s.Reason)
+	}
+	return nil
+}
+
+func runAgentProfileRestoreCLI(args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("agent profile restore", flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	snapshot := fs.Int64("snapshot", 0, "History snapshot version to restore")
+	expected := fs.Int64("expected-version", 0, "Current profile version launch baseline")
+	field := fs.String("field", "", "Single field to restore (empty restores all)")
+	reason := fs.String("reason", "", "Optional audit reason")
+	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	reordered := reorderFlagsFirst(args,
+		flagPairSet("api", "snapshot", "expected-version", "field", "reason"),
+		flagPairSet("as-agent", "json", "h", "help"))
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("missing agent id (usage: clowder agent profile restore <id|名称> --snapshot <v> --expected-version <v>)")
+	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if !visited["snapshot"] || *snapshot < 0 || !visited["expected-version"] || *expected <= 0 {
+		return fmt.Errorf("--snapshot must be >= 0 and --expected-version must be positive; both are required")
+	}
+	base := resolvePeerAPIURL(*apiFlag, defaultDB)
+	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
+	headers := map[string]string{}
+	if byAgent {
+		headers["X-Clowder-Actor"] = "agent"
+	}
+	snapVersion := *snapshot
+	req := store.ProfileRestoreRequest{
+		SnapshotVersion: &snapVersion,
+		ExpectedVersion: *expected,
+		Field:           *field,
+		Reason:          *reason,
+		ByAgent:         byAgent,
+	}
+	var updated store.Agent
+	endpoint := base + "/api/v1/agents/" + url.PathEscape(agentID) + "/profile/restore"
+	if err := companionDoJSON(http.MethodPost, endpoint, req, headers, &updated); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeIndentedJSON(out, updated)
+	}
+	fmt.Fprintf(out, "已从 v%d 恢复 %s（%s）的猫猫画像，当前版本 v%d\n", *snapshot, updated.DisplayName, updated.ID, updated.Profile.Version)
+	return nil
+}
+
+func flagPairSet(names ...string) map[string]bool {
+	m := make(map[string]bool, len(names)*2)
+	for _, name := range names {
+		m["-"+name], m["--"+name] = true, true
+	}
+	return m
 }

@@ -186,6 +186,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"PUT /api/v1/agents/order":                               relayPolicyLocalOnly,
 	"PATCH /api/v1/agents/{id}":                              relayPolicyLocalOnly,
 	"PATCH /api/v1/agents/{id}/profile":                      relayPolicyLocalOnly,
+	"GET /api/v1/agents/{id}/profile/history":                relayPolicyLocalOnly,
+	"POST /api/v1/agents/{id}/profile/restore":               relayPolicyLocalOnly,
 	"DELETE /api/v1/agents/{id}":                             relayPolicyLocalOnly,
 	"GET /api/v1/projects":                                   relayPolicyAllowed,
 	"POST /api/v1/projects":                                  relayPolicyLocalOnly,

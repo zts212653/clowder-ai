@@ -189,32 +189,42 @@ const (
 	AgentProfilePersonalityMaxRunes = 120
 	AgentProfileMomentsMaxRunes     = 240
 	AgentProfileMaxSources          = 6
+	AgentProfileHistoryLimit        = 10
 )
+
+// ProfileFieldKeys are the five free-text fields that may be pinned against
+// automatic agent rewrites or cleared by compaction.
+var ProfileFieldKeys = []string{"summary", "strengths", "cautions", "personality", "moments"}
 
 // AgentProfile stores a member's evolving collaboration & personality profile ("猫猫画像").
 // All text fields start empty so agents never fabricate traits before real evidence.
 type AgentProfile struct {
-	Summary     string   `json:"summary"`
-	Strengths   string   `json:"strengths"`
-	Cautions    string   `json:"cautions"`
-	Personality string   `json:"personality,omitempty"`
-	Moments     string   `json:"moments,omitempty"`
-	AutoUpdate  bool     `json:"autoUpdate"`
-	Sources     []string `json:"sources"`
-	UpdatedAt   string   `json:"updatedAt,omitempty"`
+	Summary      string            `json:"summary"`
+	Strengths    string            `json:"strengths"`
+	Cautions     string            `json:"cautions"`
+	Personality  string            `json:"personality,omitempty"`
+	Moments      string            `json:"moments,omitempty"`
+	AutoUpdate   bool              `json:"autoUpdate"`
+	Sources      []string          `json:"sources"`
+	UpdatedAt    string            `json:"updatedAt,omitempty"`
+	Version      int64             `json:"version"`
+	PinnedFields []string          `json:"pinnedFields,omitempty"`
+	History      []ProfileSnapshot `json:"-"`
 }
 
 // AgentProfilePatch selectively updates a member's collaboration & personality profile.
 type AgentProfilePatch struct {
-	Summary     *string   `json:"summary,omitempty"`
-	Strengths   *string   `json:"strengths,omitempty"`
-	Cautions    *string   `json:"cautions,omitempty"`
-	Personality *string   `json:"personality,omitempty"`
-	Moments     *string   `json:"moments,omitempty"`
-	AutoUpdate  *bool     `json:"autoUpdate,omitempty"`
-	Sources     *[]string `json:"sources,omitempty"`
-	Clear       bool      `json:"clear,omitempty"`
-	ByAgent     bool      `json:"byAgent,omitempty"`
+	Summary         *string   `json:"summary,omitempty"`
+	Strengths       *string   `json:"strengths,omitempty"`
+	Cautions        *string   `json:"cautions,omitempty"`
+	Personality     *string   `json:"personality,omitempty"`
+	Moments         *string   `json:"moments,omitempty"`
+	AutoUpdate      *bool     `json:"autoUpdate,omitempty"`
+	Sources         *[]string `json:"sources,omitempty"`
+	PinnedFields    *[]string `json:"pinnedFields,omitempty"`
+	ExpectedVersion *int64    `json:"expectedVersion,omitempty"`
+	Clear           bool      `json:"clear,omitempty"`
+	ByAgent         bool      `json:"byAgent,omitempty"`
 }
 
 type Agent struct {

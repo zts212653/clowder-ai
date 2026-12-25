@@ -151,6 +151,8 @@ func (s *Server) registerWorkbenchEntityRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/agents/order", s.handleReorderAgents)
 	s.mux.HandleFunc("PATCH /api/v1/agents/{id}", s.handleUpdateAgent)
 	s.mux.HandleFunc("PATCH /api/v1/agents/{id}/profile", s.handleUpdateAgentProfile)
+	s.mux.HandleFunc("GET /api/v1/agents/{id}/profile/history", s.handleGetAgentProfileHistory)
+	s.mux.HandleFunc("POST /api/v1/agents/{id}/profile/restore", s.handleRestoreAgentProfile)
 	s.mux.HandleFunc("DELETE /api/v1/agents/{id}", s.handleDeleteAgent)
 
 	// Projects

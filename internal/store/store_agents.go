@@ -490,15 +490,16 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	if a.Aliases == nil {
 		a.Aliases = []string{}
 	}
-	if isZeroAgentProfile(a.Profile) {
-		a.Profile = existing.Profile
-	} else {
+	// Reject explicit oversized profiles before dropping profile_json from the SQL;
+	// profile_json itself is never written by ordinary member updates (ADR 019).
+	if !isZeroAgentProfile(a.Profile) {
 		if err := validateAgentProfile(a.Profile); err != nil {
 			return Agent{}, err
 		}
-		a.Profile = NormalizeAgentProfile(a.Profile)
 	}
-
+	// ADR 019: profile_json is owned exclusively by UpdateAgentProfile/RestoreAgentProfile.
+	// Ordinary member updates never include profile_json in the SQL SET list, so a
+	// concurrent profile update cannot be overwritten by a routine settings save.
 	a.AccountID = strings.TrimSpace(a.AccountID)
 	a.Model = strings.TrimSpace(a.Model)
 	a.ReasoningEffort = strings.TrimSpace(a.ReasoningEffort)
@@ -506,16 +507,20 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agents SET
 			name = ?, display_name = ?, custom_name = ?, avatar = ?, color = ?, adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?,
-			aliases_json = ?, profile_json = ?, available = ?, updated_at = ?
+			aliases_json = ?, available = ?, updated_at = ?
 		WHERE id = ?`,
 		a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier,
-		marshalJSON(a.Aliases, "[]"), marshalAgentProfile(a.Profile),
+		marshalJSON(a.Aliases, "[]"),
 		boolToInt(a.Available), formatSortableTimestamp(a.UpdatedAt), a.ID,
 	)
 	if err != nil {
 		return Agent{}, err
 	}
-	return a, nil
+	updated, err := s.GetAgent(ctx, a.ID)
+	if err == nil {
+		updated.UpdatedAt = a.UpdatedAt
+	}
+	return updated, err
 }
 
 // ReorderAgents persists a new explicit display/execution order for agents.
@@ -763,25 +768,4 @@ func (s *Store) MarkMessagesSeen(ctx context.Context, topicID, agentID string, m
 		}
 	}
 	return tx.Commit()
-}
-
-func scanAgent(r scanner) (Agent, error) {
-	var a Agent
-	var aliasesRaw, profileRaw, createdRaw, updatedRaw string
-	var customName, avail int
-	err := r.Scan(
-		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier,
-		&aliasesRaw, &profileRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
-	)
-	if err != nil {
-		return Agent{}, err
-	}
-	a.CustomName = customName != 0
-	a.Aliases = []string{}
-	unmarshalJSON(aliasesRaw, &a.Aliases)
-	a.Profile = unmarshalAgentProfile(profileRaw)
-	a.Available = avail != 0
-	a.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
-	a.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
-	return a, nil
 }
