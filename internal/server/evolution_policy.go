@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ var evolutionUnsafePattern = regexp.MustCompile(`(?im)` +
 	`\|\s*(?:sh|bash|pwsh|powershell)\b|` +
 	`(?:^|[;|&])\s*(?:sudo|curl|wget|chmod|powershell|pwsh)\s+[-./\w]`)
 
-func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Topic, record store.Approval) (engine.ApprovalCreateDecision, error) {
+func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Topic, record *store.Approval) (engine.ApprovalCreateDecision, error) {
 	payload, err := parseEvolutionPayload(record.PayloadJSON)
 	if err != nil {
 		return engine.ApprovalCreateCard, nil
@@ -37,7 +38,7 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 	if evolutionUnsafePattern.MatchString(payload.AfterText) || (payload.Move != nil && evolutionUnsafePattern.MatchString(payload.Move.Text)) {
 		return engine.ApprovalCreateCard, nil
 	}
-	if !s.evolutionEvidenceTrusted(ctx, tp, payload) {
+	if !s.evolutionEvidenceTrusted(ctx, tp, record, payload) {
 		return engine.ApprovalCreateCard, nil
 	}
 	return engine.ApprovalCreateSilent, nil
@@ -111,7 +112,7 @@ func (s *Server) evolutionEvidenceItemsValid(ctx context.Context, cache map[stri
 	return true
 }
 
-func (s *Server) evolutionEvidenceTrusted(ctx context.Context, tp store.Topic, p evolutionPayload) bool {
+func (s *Server) evolutionEvidenceTrusted(ctx context.Context, tp store.Topic, record *store.Approval, p evolutionPayload) bool {
 	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
 		return false
 	}
@@ -119,8 +120,8 @@ func (s *Server) evolutionEvidenceTrusted(ctx context.Context, tp store.Topic, p
 	now := time.Now().UTC()
 	if tp.ExternalKey == store.CompanionTopicExternalKey {
 		if mgr := s.companionMgr(); mgr != nil {
-			if topics, since, active := mgr.ActiveOrganizeScope(); active {
-				return len(topics) > 0 && s.evolutionEvidenceItemsValid(ctx, cache, p.Evidence, topics, since, now)
+			if msgIDs, since, active := mgr.ActiveOrganizeScope(); active {
+				return len(msgIDs) > 0 && s.evolutionOrganizeEvidenceValid(ctx, cache, p.Evidence, msgIDs, since, now)
 			}
 		}
 	}
@@ -128,18 +129,67 @@ func (s *Server) evolutionEvidenceTrusted(ctx context.Context, tp store.Topic, p
 	if len(p.Evidence) > 0 {
 		return s.evolutionEvidenceItemsValid(ctx, cache, p.Evidence, scope, time.Time{}, now)
 	}
-	page, err := s.store.ListMessagesPage(ctx, tp.ID, store.MessagePageOptions{Limit: 8, ExcludeDM: true})
+	ev, ok := s.evolutionTriggerEvidence(ctx, cache, tp, record.SourceMessageID, now)
+	if !ok {
+		return false
+	}
+	payload := p
+	payload.Evidence = []evolutionEvidence{ev}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return false
 	}
-	for i := len(page.Messages) - 1; i >= 0; i-- {
-		msg := page.Messages[i]
-		if msg.SenderType == store.SenderAgent {
-			continue
-		}
-		return s.evolutionMessageEvidenceValid(ctx, cache, msg, time.Time{}, now)
+	record.PayloadJSON = string(raw)
+	return true
+}
+
+func (s *Server) evolutionOrganizeEvidenceValid(ctx context.Context, cache map[string]store.Topic, items []evolutionEvidence, msgIDs map[string]bool, since, now time.Time) bool {
+	if len(items) == 0 || len(msgIDs) == 0 {
+		return false
 	}
-	return false
+	for _, ev := range items {
+		id := strings.TrimSpace(ev.MessageID)
+		if id == "" || !msgIDs[id] {
+			return false
+		}
+		msg, err := s.store.GetMessage(ctx, id)
+		if err != nil {
+			return false
+		}
+		if ev.TopicID != "" && ev.TopicID != msg.TopicID {
+			return false
+		}
+		if !s.evolutionMessageEvidenceValid(ctx, cache, msg, since, now) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string, now time.Time) (evolutionEvidence, bool) {
+	curID := strings.TrimSpace(sourceMsgID)
+	if curID == "" {
+		return evolutionEvidence{}, false
+	}
+	seen := map[string]bool{}
+	for hop := 0; hop <= 6; hop++ {
+		if curID == "" || seen[curID] {
+			return evolutionEvidence{}, false
+		}
+		seen[curID] = true
+		msg, err := s.store.GetMessage(ctx, curID)
+		if err != nil || msg.TopicID != tp.ID {
+			return evolutionEvidence{}, false
+		}
+		if msg.SenderType != store.SenderAgent {
+			if !s.evolutionMessageEvidenceValid(ctx, cache, msg, time.Time{}, now) {
+				return evolutionEvidence{}, false
+			}
+			return evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID}, true
+		}
+		curID = strings.TrimSpace(msg.TriggerMessageID)
+	}
+	return evolutionEvidence{}, false
 }
 
 func evolutionEvidenceMeaningful(text string) bool {

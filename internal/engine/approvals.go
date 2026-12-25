@@ -63,7 +63,7 @@ const (
 	ApprovalCreateSilent
 )
 
-type ApprovalCreatePolicy func(ctx context.Context, tp store.Topic, record store.Approval) (ApprovalCreateDecision, error)
+type ApprovalCreatePolicy func(ctx context.Context, tp store.Topic, record *store.Approval) (ApprovalCreateDecision, error)
 
 const EvolutionAutoDecider = "system:evolution-auto"
 
@@ -157,7 +157,7 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		return store.Approval{}, err
 	}
 	if record.ActionType == ActionEvolutionApply && e.approvalPolicy != nil {
-		decision, pErr := e.approvalPolicy(ctx, tp, record)
+		decision, pErr := e.approvalPolicy(ctx, tp, &record)
 		if pErr != nil {
 			return store.Approval{}, pErr
 		}

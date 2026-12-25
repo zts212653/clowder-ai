@@ -48,8 +48,13 @@ func autoApprovalPayloadImplicit(base int64, targetType, targetID, field, after 
 
 func (e *evolutionEnv) proposeInTopic(topicID string, payload map[string]any) (int, store.Approval, []byte) {
 	e.t.Helper()
+	return e.proposeInTopicFrom(topicID, "", payload)
+}
+
+func (e *evolutionEnv) proposeInTopicFrom(topicID, sourceMessageID string, payload map[string]any) (int, store.Approval, []byte) {
+	e.t.Helper()
 	code, body := e.do(http.MethodPost, "/api/v1/approvals", map[string]any{
-		"topicId": topicID, "fromAgentId": "proposer", "kind": store.ApprovalKindAction,
+		"topicId": topicID, "sourceMessageId": sourceMessageID, "fromAgentId": "proposer", "kind": store.ApprovalKindAction,
 		"actionType": engine.ActionEvolutionApply, "payload": payload,
 	}, nil)
 	var approval store.Approval
@@ -57,6 +62,38 @@ func (e *evolutionEnv) proposeInTopic(topicID string, payload map[string]any) (i
 		_ = json.Unmarshal(body, &approval)
 	}
 	return code, approval, body
+}
+
+func autoTestAgentTrigger(t *testing.T, env *evolutionEnv, topicID, triggerID string) store.Message {
+	t.Helper()
+	msg, err := env.st.CreateMessage(env.ctx, store.Message{
+		TopicID: topicID, Channel: store.ChannelPublic, SenderType: store.SenderAgent,
+		AgentID: "proposer", SenderName: "提案者", Content: "Agent 回复",
+		Status: store.StatusComplete, TriggerMessageID: triggerID,
+	})
+	if err != nil {
+		t.Fatalf("create agent trigger: %v", err)
+	}
+	return msg
+}
+
+func assertStoredEvidence(t *testing.T, env *evolutionEnv, approvalID, wantMessageID string) {
+	t.Helper()
+	rec, err := env.st.GetApproval(env.ctx, approvalID)
+	if err != nil {
+		t.Fatalf("GetApproval: %v", err)
+	}
+	var payload struct {
+		Evidence []struct {
+			MessageID string `json:"messageId"`
+		} `json:"evidence"`
+	}
+	if err := json.Unmarshal([]byte(rec.PayloadJSON), &payload); err != nil {
+		t.Fatalf("decode payload evidence: %v", err)
+	}
+	if len(payload.Evidence) != 1 || payload.Evidence[0].MessageID != wantMessageID {
+		t.Fatalf("persisted evidence mismatch: got=%+v want=%s payload=%s", payload.Evidence, wantMessageID, rec.PayloadJSON)
+	}
 }
 
 func assertAutoSilent(t *testing.T, env *evolutionEnv, approval store.Approval) store.Approval {
@@ -348,35 +385,39 @@ func TestEvolutionAutoDailyConversationAndProjectScope(t *testing.T) {
 	if dailyMsg.ID == "" {
 		t.Fatal("daily message missing")
 	}
-	code, created, body := env.proposeInTopic(comp.ID, autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "cautions", "自动日常偏好"))
+	dailyAgent := autoTestAgentTrigger(t, env, comp.ID, dailyMsg.ID)
+	code, created, body := env.proposeInTopicFrom(comp.ID, dailyAgent.ID, autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "cautions", "自动日常偏好"))
 	if code != http.StatusCreated {
 		t.Fatalf("main cat daily implicit propose: %d %s", code, body)
 	}
 	assertAutoSilent(t, env, created)
+	assertStoredEvidence(t, env, created.ID, dailyMsg.ID)
 	after, _ := env.st.GetAgent(env.ctx, "member-pe")
 	if after.Profile.Cautions != "自动日常偏好" {
 		t.Fatalf("main cat daily user request should apply silently: %+v", after.Profile)
 	}
 	// Latest "继续" or scheduled/event message in the same daily topic cannot auto-apply.
-	autoTestMessage(t, env, comp.ID, "继续", store.ChannelPublic, store.SenderUser, nil)
-	code, trivialCard, body := env.proposeInTopic(comp.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "strengths", "不应自动继续"))
+	trivialMsg := autoTestMessage(t, env, comp.ID, "继续", store.ChannelPublic, store.SenderUser, nil)
+	trivialAgent := autoTestAgentTrigger(t, env, comp.ID, trivialMsg.ID)
+	code, trivialCard, body := env.proposeInTopicFrom(comp.ID, trivialAgent.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "strengths", "不应自动继续"))
 	if code != http.StatusCreated {
 		t.Fatalf("daily trivial propose: %d %s", code, body)
 	}
 	assertAutoCard(t, env, trivialCard)
-	if _, err := env.st.CreateMessage(env.ctx, store.Message{
+	schedMsg, err := env.st.CreateMessage(env.ctx, store.Message{
 		TopicID: comp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "定时",
 		Content: "定时触发的用户长句内容", Status: store.StatusComplete, ScheduleMeta: &store.ScheduleMeta{ScheduleID: "daily-1"},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("create daily schedule message: %v", err)
 	}
-	code, schedCard, body := env.proposeInTopic(comp.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "personality", "不应自动定时"))
+	code, schedCard, body := env.proposeInTopicFrom(comp.ID, schedMsg.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "personality", "不应自动定时"))
 	if code != http.StatusCreated {
 		t.Fatalf("daily schedule propose: %d %s", code, body)
 	}
 	assertAutoCard(t, env, schedCard)
-	autoTestMessage(t, env, comp.ID, "外部事件带来的长句用户内容", store.ChannelPublic, store.SenderUser, &store.EventMeta{SourceID: "github"})
-	code, eventCard, body := env.proposeInTopic(comp.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "moments", "不应自动事件"))
+	eventMsg := autoTestMessage(t, env, comp.ID, "外部事件带来的长句用户内容", store.ChannelPublic, store.SenderUser, &store.EventMeta{SourceID: "github"})
+	code, eventCard, body := env.proposeInTopicFrom(comp.ID, eventMsg.ID, autoApprovalPayloadImplicit(after.Profile.Version, "profile", "member-pe", "moments", "不应自动事件"))
 	if code != http.StatusCreated {
 		t.Fatalf("daily event propose: %d %s", code, body)
 	}
@@ -384,11 +425,13 @@ func TestEvolutionAutoDailyConversationAndProjectScope(t *testing.T) {
 	// Ordinary project topic: latest user feedback applies silently; cross-topic evidence requires a card.
 	projectSeed := env.setProfileField("agent-b", "cautions", "项目人工旧值", nil)
 	projectMsg := autoTestMessage(t, env, env.topic.ID, "用户反馈：画像需要补充质量把关", store.ChannelPublic, store.SenderUser, nil)
-	code, projectCreated, body := env.proposeInTopic(env.topic.ID, autoApprovalPayloadImplicit(projectSeed.Profile.Version, "profile", "agent-b", "cautions", "项目反馈自动更新"))
+	projectAgent := autoTestAgentTrigger(t, env, env.topic.ID, projectMsg.ID)
+	code, projectCreated, body := env.proposeInTopicFrom(env.topic.ID, projectAgent.ID, autoApprovalPayloadImplicit(projectSeed.Profile.Version, "profile", "agent-b", "cautions", "项目反馈自动更新"))
 	if code != http.StatusCreated {
 		t.Fatalf("project implicit propose: %d %s", code, body)
 	}
 	assertAutoSilent(t, env, projectCreated)
+	assertStoredEvidence(t, env, projectCreated.ID, projectMsg.ID)
 	projectAfter, _ := env.st.GetAgent(env.ctx, "agent-b")
 	if projectAfter.Profile.Cautions != "项目反馈自动更新" {
 		t.Fatalf("project topic feedback should apply silently: %+v", projectAfter.Profile)
@@ -406,6 +449,45 @@ func TestEvolutionAutoDailyConversationAndProjectScope(t *testing.T) {
 	if projectMsg.ID == "" {
 		t.Fatal("project message missing")
 	}
+}
+
+func TestEvolutionImplicitEvidenceTriggerBinding(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	u1 := autoTestMessage(t, env, env.topic.ID, "继续", store.ChannelPublic, store.SenderUser, nil)
+	a1 := autoTestAgentTrigger(t, env, env.topic.ID, u1.ID)
+	u2 := autoTestMessage(t, env, env.topic.ID, "后来补充的有效长句要求不应被错用", store.ChannelPublic, store.SenderUser, nil)
+	cur := env.setProfileField("member-pe", "strengths", "人工旧值", nil)
+	code, card, body := env.proposeInTopicFrom(env.topic.ID, a1.ID, autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "strengths", "不应自动沿用后到消息"))
+	if code != http.StatusCreated {
+		t.Fatalf("continue trigger propose: %d %s", code, body)
+	}
+	assertAutoCard(t, env, card)
+	if rec, _ := env.st.GetApproval(env.ctx, card.ID); strings.Contains(rec.PayloadJSON, u2.ID) {
+		t.Fatalf("trigger chain must not use later message %s: %s", u2.ID, rec.PayloadJSON)
+	}
+	// A valid user trigger followed by another user message still binds to the trigger chain.
+	u3 := autoTestMessage(t, env, env.topic.ID, "请把成员注意更新为安全优先", store.ChannelPublic, store.SenderUser, nil)
+	a2 := autoTestAgentTrigger(t, env, env.topic.ID, u3.ID)
+	a3 := autoTestAgentTrigger(t, env, env.topic.ID, a2.ID)
+	u4 := autoTestMessage(t, env, env.topic.ID, "后来又补充的另一条有效长句要求", store.ChannelPublic, store.SenderUser, nil)
+	cur = env.setProfileField("member-pe", "cautions", "人工旧值", nil)
+	code, silent, body := env.proposeInTopicFrom(env.topic.ID, a3.ID, autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "cautions", "触发链安全优先"))
+	if code != http.StatusCreated {
+		t.Fatalf("valid trigger propose: %d %s", code, body)
+	}
+	assertAutoSilent(t, env, silent)
+	assertStoredEvidence(t, env, silent.ID, u3.ID)
+	if rec, _ := env.st.GetApproval(env.ctx, silent.ID); strings.Contains(rec.PayloadJSON, u4.ID) {
+		t.Fatalf("valid trigger must not use later message %s: %s", u4.ID, rec.PayloadJSON)
+	}
+	// Missing sourceMessageId must downgrade to a real approval card.
+	cur = env.setProfileField("member-pe", "personality", "人工旧值", nil)
+	code, noSource, body := env.proposeInTopic(env.topic.ID, autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "personality", "空来源不应自动"))
+	if code != http.StatusCreated {
+		t.Fatalf("empty source propose: %d %s", code, body)
+	}
+	assertAutoCard(t, env, noSource)
 }
 
 func TestEvolutionOrganizeScopeBinding(t *testing.T) {
@@ -454,12 +536,11 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAgent: %v", err)
 	}
-	var cardID, silentID string
+	var cardID, silentID, lateID string
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 		rawOutside, _ := json.Marshal(map[string]any{
 			"targetType": "profile", "targetId": "codex", "field": "strengths", "baseVersion": cur.Profile.Version,
 			"afterText": "范围外话题证据不应自动", "evidence": []map[string]any{{"topicId": outside.ID, "messageId": outsideMsg.ID}},
-			"scopeTopics": []string{inside.ID}, "evidenceSince": "2020-01-01T00:00:00Z",
 		})
 		a1, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
 			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
@@ -483,13 +564,39 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 			return
 		}
 		silentID = a2.ID
+		late, err := st.CreateMessage(ctx, store.Message{
+			TopicID: inside.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+			Content: "整理启动后新增的有效长句要求", Status: store.StatusComplete,
+		})
+		if err != nil {
+			t.Errorf("late message: %v", err)
+			return
+		}
+		fresh, gErr := st.GetAgent(ctx, "codex")
+		if gErr != nil {
+			t.Errorf("fresh codex: %v", gErr)
+			return
+		}
+		rawLate, _ := json.Marshal(map[string]any{
+			"targetType": "profile", "targetId": "codex", "field": "personality", "baseVersion": fresh.Profile.Version,
+			"afterText": "后到消息不应混入本轮", "evidence": []map[string]any{{"topicId": inside.ID, "messageId": late.ID}},
+		})
+		a3, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
+			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
+			ActionType: engine.ActionEvolutionApply, Payload: rawLate,
+		})
+		if err != nil {
+			t.Errorf("late approval: %v", err)
+			return
+		}
+		lateID = a3.ID
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
 	if _, err := mgr.OrganizeNow(ctx, true); err != nil {
 		t.Fatalf("second OrganizeNow: %v", err)
 	}
-	if cardID == "" || silentID == "" {
-		t.Fatalf("organizer proposals missing: card=%q silent=%q", cardID, silentID)
+	if cardID == "" || silentID == "" || lateID == "" {
+		t.Fatalf("organizer proposals missing: card=%q silent=%q late=%q", cardID, silentID, lateID)
 	}
 	cardRec, err := st.GetApproval(ctx, cardID)
 	if err != nil || cardRec.Status != store.ApprovalPending || cardRec.CardMessageID == "" {
@@ -498,6 +605,10 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	silentRec, err := st.GetApproval(ctx, silentID)
 	if err != nil || silentRec.Status != store.ApprovalApproved || silentRec.ExecStatus != store.ApprovalExecSucceeded || silentRec.DecidedBy != engine.EvolutionAutoDecider {
 		t.Fatalf("in-scope evidence should auto-apply: %+v err=%v", silentRec, err)
+	}
+	lateRec, err := st.GetApproval(ctx, lateID)
+	if err != nil || lateRec.Status != store.ApprovalPending || lateRec.CardMessageID == "" {
+		t.Fatalf("message added after organizer start must be rejected as card: %+v err=%v", lateRec, err)
 	}
 	if _, _, active := mgr.ActiveOrganizeScope(); active {
 		t.Fatalf("organizer scope must be cleared after run")

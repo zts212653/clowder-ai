@@ -34,18 +34,16 @@ type evolutionMove struct {
 	Owner string `json:"owner,omitempty"`
 }
 type evolutionPayload struct {
-	TargetType    string              `json:"targetType"`
-	TargetID      string              `json:"targetId"`
-	Field         string              `json:"field,omitempty"`
-	BaseVersion   int64               `json:"baseVersion"`
-	BaseText      string              `json:"baseText,omitempty"`
-	AfterText     string              `json:"afterText"`
-	Sources       []string            `json:"sources,omitempty"`
-	Delete        bool                `json:"delete,omitempty"`
-	ScopeTopics   []string            `json:"scopeTopics,omitempty"`
-	EvidenceSince string              `json:"evidenceSince,omitempty"`
-	Evidence      []evolutionEvidence `json:"evidence,omitempty"`
-	Move          *evolutionMove      `json:"move,omitempty"`
+	TargetType  string              `json:"targetType"`
+	TargetID    string              `json:"targetId"`
+	Field       string              `json:"field,omitempty"`
+	BaseVersion int64               `json:"baseVersion"`
+	BaseText    string              `json:"baseText,omitempty"`
+	AfterText   string              `json:"afterText"`
+	Sources     []string            `json:"sources,omitempty"`
+	Delete      bool                `json:"delete,omitempty"`
+	Evidence    []evolutionEvidence `json:"evidence,omitempty"`
+	Move        *evolutionMove      `json:"move,omitempty"`
 }
 type evolutionExecResult struct {
 	TargetType            string `json:"targetType"`
@@ -273,7 +271,7 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 			return evolutionPayload{}, evolutionTargetState{}, errors.New("仅支持删除活记忆（targetType=memory）")
 		}
 		return evolutionPayload{TargetType: "memory", TargetID: in.TargetID, BaseVersion: state.Version, BaseText: state.Text,
-			Delete: true, Evidence: evidence, ScopeTopics: normalizeScopeTopics(in.ScopeTopics), EvidenceSince: strings.TrimSpace(in.EvidenceSince)}, state, nil
+			Delete: true, Evidence: evidence}, state, nil
 	}
 	var afterText string
 	rawAfter, hasAfter := probe["afterText"]
@@ -297,10 +295,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("提案内容与当前正文一致，无需修改")
 	}
 	payload := evolutionPayload{TargetType: in.TargetType, TargetID: in.TargetID, Field: in.Field,
-		BaseVersion: state.Version, BaseText: state.Text, AfterText: afterText, Evidence: evidence,
-		ScopeTopics: normalizeScopeTopics(in.ScopeTopics), EvidenceSince: strings.TrimSpace(in.EvidenceSince)}
+		BaseVersion: state.Version, BaseText: state.Text, AfterText: afterText, Evidence: evidence}
 	if len(in.Sources) > 0 {
-		payload.Sources = normalizeScopeTopics(append(append([]string{}, state.Sources...), in.Sources...))
+		payload.Sources = normalizeStringList(append(append([]string{}, state.Sources...), in.Sources...))
 	}
 	if in.Move != nil {
 		text := strings.TrimSpace(in.Move.Text)
@@ -336,7 +333,7 @@ func normalizeEvolutionEvidence(in []evolutionEvidence) ([]evolutionEvidence, er
 	}
 	return out, nil
 }
-func normalizeScopeTopics(in []string) []string {
+func normalizeStringList(in []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
 	for _, raw := range in {

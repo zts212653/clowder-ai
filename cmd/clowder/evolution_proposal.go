@@ -23,7 +23,7 @@ type evolutionDraft struct {
 
 func evolutionProposalEnv() string { return strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) }
 
-func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSON bool) (store.Approval, error) {
+func createEvolutionProposal(apiBase string, d evolutionDraft) (store.Approval, error) {
 	topicID := strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID"))
 	if topicID == "" {
 		return store.Approval{}, fmt.Errorf("Agent 写入必须携带 CLOWDER_TOPIC_ID 以提交 evolution.apply 提案")
@@ -52,9 +52,18 @@ func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSO
 		payload["evidence"] = evidences
 	}
 	created, err := postApprovalRequest(apiBase, map[string]any{
-		"topicId": topicID, "fromAgentId": strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")),
-		"kind": store.ApprovalKindAction, "actionType": engine.ActionEvolutionApply, "payload": payload,
+		"topicId": topicID, "sourceMessageId": strings.TrimSpace(os.Getenv("CLOWDER_MESSAGE_ID")),
+		"fromAgentId": strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")),
+		"kind":        store.ApprovalKindAction, "actionType": engine.ActionEvolutionApply, "payload": payload,
 	})
+	if err != nil {
+		return store.Approval{}, err
+	}
+	return created, nil
+}
+
+func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSON bool) (store.Approval, error) {
+	created, err := createEvolutionProposal(apiBase, d)
 	if err != nil {
 		return store.Approval{}, err
 	}
@@ -218,17 +227,35 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 		return fmt.Errorf("usage: clowder companion memory rm <id>... [--api <url>] [--json]")
 	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	removed := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if evolutionProposalEnv() != "" {
+	if evolutionProposalEnv() != "" {
+		proposals := make([]store.Approval, 0, len(ids))
+		for _, id := range ids {
 			cur, err := fetchCompanionMemory(base, id)
 			if err != nil {
 				return err
 			}
-			if err := submitCompanionMemoryProposal(base, id, cur.Version, "", nil, true, evidenceFlags, *asJSON, out); err != nil {
+			created, err := createEvolutionProposal(base, evolutionDraft{
+				TargetType: "memory", TargetID: id, BaseVersion: cur.Version, Delete: true, Evidences: evidenceFlags,
+			})
+			if err != nil {
 				return err
 			}
-		} else if err := companionDoJSON(http.MethodDelete, base+"/api/v1/companion/memories/"+url.PathEscape(id), nil, nil, nil); err != nil {
+			proposals = append(proposals, created)
+		}
+		if *asJSON {
+			if len(proposals) == 1 {
+				return encodeIndentedJSON(out, proposals[0])
+			}
+			return encodeIndentedJSON(out, map[string]any{"proposals": proposals})
+		}
+		for _, created := range proposals {
+			fmt.Fprintln(out, formatApprovalProposalResult(created))
+		}
+		return nil
+	}
+	removed := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if err := companionDoJSON(http.MethodDelete, base+"/api/v1/companion/memories/"+url.PathEscape(id), nil, nil, nil); err != nil {
 			return err
 		}
 		removed = append(removed, id)

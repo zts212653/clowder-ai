@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -271,8 +270,7 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 			raw, _ := json.Marshal(map[string]any{
 				"targetType": "profile", "targetId": "codex", "field": field,
 				"baseVersion": 0, "afterText": after,
-				"evidence":    []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
-				"scopeTopics": []string{topic.ID}, "evidenceSince": msg.CreatedAt.Add(-time.Second).UTC().Format(time.RFC3339),
+				"evidence": []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
 			})
 			_, _ = eng.CreateApproval(ctx, engine.CreateApprovalInput{
 				TopicID: topic.ID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
@@ -298,8 +296,7 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{
 			"targetType": "profile", "targetId": "codex", "field": "strengths",
 			"baseVersion": 1, "afterText": "",
-			"evidence":    []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
-			"scopeTopics": []string{topic.ID}, "evidenceSince": msg.CreatedAt.Add(-time.Second).UTC().Format(time.RFC3339),
+			"evidence": []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
 		})
 		_, _ = eng.CreateApproval(ctx, engine.CreateApprovalInput{
 			TopicID: topic.ID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,

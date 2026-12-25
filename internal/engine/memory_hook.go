@@ -47,10 +47,6 @@ func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
 	return true
 }
 
-func IsLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
-	return isLocalPublicUserMessage(tp, msg)
-}
-
 func projectPathOfTopic(tp store.Topic) string {
 	if len(tp.Projects) == 0 {
 		return ""

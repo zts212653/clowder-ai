@@ -580,19 +580,21 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 			cleanup = binding.Cleanup
 		}
 	}
-	scopeTopics := map[string]bool{}
+	scopeMsgIDs := map[string]bool{}
 	earliest := time.Time{}
 	for _, dm := range deltaMsgs {
-		scopeTopics[dm.TopicID] = true
+		if dm.MessageID != "" {
+			scopeMsgIDs[dm.MessageID] = true
+		}
 		if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
 			earliest = eff
 		}
 	}
-	for tid, msgs := range loopTopicMsgs {
-		if len(msgs) > 0 {
-			scopeTopics[tid] = true
-		}
+	for _, msgs := range loopTopicMsgs {
 		for _, dm := range msgs {
+			if dm.MessageID != "" {
+				scopeMsgIDs[dm.MessageID] = true
+			}
 			if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
 				earliest = eff
 			}
@@ -603,14 +605,14 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		evidenceSince = earliest
 	}
 	m.mu.Lock()
-	m.organizeScopeTopics = scopeTopics
+	m.organizeScopeMsgIDs = scopeMsgIDs
 	m.organizeScopeSince = evidenceSince
 	m.organizeScopeActive = true
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		m.organizeScopeActive = false
-		m.organizeScopeTopics = nil
+		m.organizeScopeMsgIDs = nil
 		m.organizeScopeSince = time.Time{}
 		m.mu.Unlock()
 	}()

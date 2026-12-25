@@ -311,9 +311,32 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, "--json"}, "", &out); err != nil {
 		t.Fatalf("agent memory rm proposal: %v", err)
 	}
+	var rmJSON store.Approval
+	if err := json.Unmarshal(out.Bytes(), &rmJSON); err != nil || rmJSON.ID == "" {
+		t.Fatalf("agent memory rm --json must emit one approval JSON: err=%v out=%s", err, out.String())
+	}
+	if strings.Contains(out.String(), `"removed"`) {
+		t.Fatalf("agent memory rm --json must not claim removed: %s", out.String())
+	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "rm", locked.ID}, "", &out); err != nil {
 		t.Fatalf("agent locked memory rm proposal: %v", err)
+	}
+	if !strings.Contains(out.String(), "已提交审批提案") || !strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已删除记忆") {
+		t.Fatalf("agent memory rm text must await approval without false success: %s", out.String())
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, locked.ID, "--json"}, "", &out); err != nil {
+		t.Fatalf("agent multi memory rm proposal: %v", err)
+	}
+	var multi struct {
+		Proposals []store.Approval `json:"proposals"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &multi); err != nil || len(multi.Proposals) != 2 {
+		t.Fatalf("agent multi memory rm --json must emit proposals only: err=%v out=%s", err, out.String())
+	}
+	if strings.Contains(out.String(), `"removed"`) {
+		t.Fatalf("multi rm JSON must not claim removed: %s", out.String())
 	}
 	afterRmSnap, err := compMgr.Snapshot(ctx)
 	if err != nil {

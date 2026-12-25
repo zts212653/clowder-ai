@@ -55,7 +55,7 @@ func setupSilentEvolutionEngine(t *testing.T, closeOnExec bool) (*Engine, *store
 	eng := New(st, runtime.NewDefaultRegistry())
 	h := &silentEvolutionProbeHandler{st: st, closeOnExec: closeOnExec}
 	eng.RegisterApprovalHandler(h)
-	eng.SetApprovalCreatePolicy(func(_ context.Context, _ store.Topic, rec store.Approval) (ApprovalCreateDecision, error) {
+	eng.SetApprovalCreatePolicy(func(_ context.Context, _ store.Topic, rec *store.Approval) (ApprovalCreateDecision, error) {
 		if rec.ActionType == ActionEvolutionApply {
 			return ApprovalCreateSilent, nil
 		}
