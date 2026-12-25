@@ -321,6 +321,7 @@ func TestMemoryEndpointsRejectRemoteRelayAndKeepLocalWebAccess(t *testing.T) {
 	for _, tc := range []struct{ m, p, b string }{
 		{"POST", "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`}, {"GET", "/api/v1/memory/status", ""},
 		{"PUT", "/api/v1/memory/config", `{}`}, {"POST", "/api/v1/memory/items", `{"text":"x","scope":"global"}`},
+		{"POST", "/api/v1/memory/items/m1/archive", `{"version":1}`}, {"POST", "/api/v1/memory/items/m1/restore", `{"version":2}`},
 		{"DELETE", "/api/v1/memory/items/m1", ""}, {"POST", "/api/v1/memory/dreams/r1/rollback", ""},
 		{"GET", "/api/v1/%6demory/status", ""}, {"GET", "/api/v1/memory/access", ""}, {"GET", "/api/v1/memory/unknown", ""},
 	} {

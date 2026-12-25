@@ -344,7 +344,9 @@ func (s *Server) registerMemoryRoutes() {
 		"GET /api/v1/memory/status": s.memStatus, "PUT /api/v1/memory/config": s.memConfig,
 		"GET /api/v1/memory/items": s.memItems, "POST /api/v1/memory/items": s.memCreate,
 		"PUT /api/v1/memory/items/{id}": s.memUpdate, "DELETE /api/v1/memory/items/{id}": s.memDelete,
-		"GET /api/v1/memory/dreams": s.memDreams, "GET /api/v1/memory/dreams/{id}": s.memDreamDetail,
+		"POST /api/v1/memory/items/{id}/archive": memoryArchiveAction((*memory.Store).Archive),
+		"POST /api/v1/memory/items/{id}/restore": memoryArchiveAction((*memory.Store).Restore),
+		"GET /api/v1/memory/dreams":              s.memDreams, "GET /api/v1/memory/dreams/{id}": s.memDreamDetail,
 		"POST /api/v1/memory/dreams":               s.memDreamCreate,
 		"POST /api/v1/memory/dreams/{id}/rollback": s.memRollback,
 		"PUT /api/v1/memory/mcp":                   s.memSetMCP,
@@ -383,6 +385,9 @@ func writeMemoryError(w http.ResponseWriter, reqCtx context.Context, err error) 
 	case errors.Is(err, memory.ErrDreamBusy):
 		writeErrWithFields(w, http.StatusConflict, memory.ErrDreamBusy, map[string]any{"code": "memory_dream_busy"})
 		return
+	case errors.Is(err, memory.ErrVersionConflict):
+		writeErrWithFields(w, http.StatusConflict, memory.ErrVersionConflict, map[string]any{"code": "memory_version_conflict"})
+		return
 	case errors.Is(err, memory.ErrDreamConflict):
 		writeErrWithFields(w, http.StatusConflict, memory.ErrDreamConflict, map[string]any{"code": "memory_dream_conflict"})
 		return
@@ -414,10 +419,16 @@ func (s *Server) memConfig(r *http.Request, svc *memory.Service) (any, error) {
 func (s *Server) memItems(r *http.Request, svc *memory.Service) (any, error) {
 	q, scope := r.URL.Query().Get("q"), r.URL.Query().Get("scope")
 	actor := s.memoryActor(r)
+	archived := r.URL.Query().Get("archived") == "true"
 	var items []memory.ItemView
 	var err error
 	if strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" || actor.Agent != "" || actor.Project != "" {
+		if archived {
+			return nil, memory.ErrDenied
+		}
 		items, err = svc.ListVisibleItems(r.Context(), q, scope, actor)
+	} else if archived {
+		items, err = svc.ListArchived(r.Context(), q, scope)
 	} else {
 		items, err = svc.ListItems(r.Context(), q, scope)
 	}
@@ -469,6 +480,23 @@ func (s *Server) memUpdate(r *http.Request, svc *memory.Service) (any, error) {
 		return nil, memory.ErrInvalid
 	}
 	return nil, svc.UpdateItem(r.Context(), id, body.Text, body.Kind)
+}
+func memoryArchiveAction(action func(*memory.Store, context.Context, string, int64) error) func(*http.Request, *memory.Service) (any, error) {
+	return func(r *http.Request, svc *memory.Service) (any, error) {
+		if strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" || r.Header.Get(memory.HeaderAgentID) != "" || r.Header.Get(memory.HeaderTopicID) != "" {
+			return nil, memory.ErrDenied
+		}
+		var body struct {
+			Version int64 `json:"version"`
+		}
+		if err := decodeStrictJSON(r, &body); err != nil {
+			if _, ok := isRequestBodyTooLarge(err); ok {
+				return nil, err
+			}
+			return nil, memory.ErrInvalid
+		}
+		return nil, action(svc.Store, r.Context(), r.PathValue("id"), body.Version)
+	}
 }
 func (s *Server) memDelete(r *http.Request, svc *memory.Service) (any, error) {
 	id := strings.TrimSpace(r.PathValue("id"))

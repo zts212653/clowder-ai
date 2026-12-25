@@ -30,6 +30,7 @@ var (
 	ErrAgentRequired   = errors.New("memory agent not selected")
 	ErrContextRequired = errors.New("missing memory scope context")
 	ErrDreamTimeout    = errors.New("memory consolidation timed out")
+	ErrVersionConflict = errors.New("memory version conflict")
 	ErrDreamBusy       = errors.New("memory consolidation already in progress")
 	ErrDreamConflict   = errors.New("memory changed during consolidation")
 )
@@ -103,6 +104,7 @@ type Memory struct {
 	Archived  string `json:"archived,omitempty"`
 }
 type ItemView struct {
+	Version   int64  `json:"version"`
 	ID        string `json:"id"`
 	Scope     string `json:"scope"`
 	Kind      string `json:"kind"`
