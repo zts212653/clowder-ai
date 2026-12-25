@@ -9,6 +9,7 @@ import {
 import { useUserProfile } from "../../lib/uiStyle";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
+import { formatFriendStatusLabel } from "./friendsUtils";
 
 export interface SocialRailPaneProps {
   snapshot: FriendsSnapshot | null;
@@ -168,11 +169,13 @@ export function SocialRailPane({
         ) : (
           visibleFriends.map((friend) => {
             const active = selection.kind === "friend" && selection.deviceId === friend.deviceId;
+            const statusLabel = formatFriendStatusLabel(friend.status, friend.latencyMs, L);
             return (
               <button
                 key={friend.deviceId}
                 type="button"
                 className={`social-rail-row${active ? " is-selected" : ""}`}
+                title={`${friend.name} · ${statusLabel}`}
                 onClick={() => onSelect({ kind: "friend", deviceId: friend.deviceId })}
               >
                 <HumanAvatar

@@ -154,6 +154,15 @@
   line-height: 1.5;
 }
 
+.social-rail .friends-status-dot {
+  right: -1.5px;
+  bottom: -1.5px;
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
+  border-color: var(--paper);
+}
+
 /* Right canvas column & frameless header */
 .social-col {
   display: flex;
