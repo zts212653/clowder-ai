@@ -81,10 +81,58 @@ func TestRollbackDreamVersion(t *testing.T) {
 			} else if tc == "unchanged" {
 				want, skip = before.Text, 0
 			}
+			runs, err := svc.ListDreams(ctx)
+			must(t, err == nil && len(runs) == 1 && runs[0].RestorableCount == 1-skip, "list %+v %v", runs, err)
+			detail, err := svc.GetDreamDetail(ctx, run.ID)
+			must(t, err == nil && len(detail.Changes) == 1 && detail.Changes[0].Restorable == (skip == 0) && (skip == 0 || detail.Changes[0].Unavailable == "modified"), "detail %+v %v", detail, err)
 			res, err := svc.RollbackDream(ctx, run.ID)
 			must(t, err == nil && res.Skipped == skip && res.Restored == 1-skip, "rollback %+v %v", res, err)
 			items, err := svc.ListItems(ctx, "", "")
 			must(t, err == nil && len(items) == 1 && items[0].Text == want, "items %+v %v", items, err)
 		})
 	}
+}
+
+func TestProjectMixedDreamRollback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc := openSvc(t, t.TempDir())
+	actor := Actor{Project: t.TempDir()}
+	var changes []dreamChange
+	for _, text := range []string{"SQLite project", "Redis project"} {
+		m, err := svc.Save(ctx, actor, Input{Scope: ScopeProject, Kind: KindFact, Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes = append(changes, dreamChange{Before: m, After: m})
+	}
+	var run DreamRunView
+	err := svc.write(ctx, func(tx *sql.Tx) error {
+		for i := range changes {
+			after := &changes[i].After
+			after.Text += " condensed"
+			if err := svc.put(ctx, tx, after); err != nil {
+				return err
+			}
+		}
+		var e error
+		run, e = svc.recordDream(ctx, tx, ScopeProject, changes[0].Before.Owner, "manual", "", changes)
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateItem(ctx, changes[1].Before.ID, "Human Redis edit", KindFact); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := svc.ListDreams(ctx)
+	must(t, err == nil && len(runs) == 1 && runs[0].RestorableCount == 1, "mixed list %+v %v", runs, err)
+	res, err := svc.RollbackDream(ctx, run.ID)
+	must(t, err == nil && res.Restored == 1 && res.Skipped == 1, "mixed rollback %+v %v", res, err)
+	items, err := svc.ListVisibleItems(ctx, "", ScopeProject, actor)
+	got := map[string]string{}
+	for _, item := range items {
+		got[item.ID] = item.Text
+	}
+	must(t, err == nil && got[changes[0].Before.ID] == "SQLite project" && got[changes[1].Before.ID] == "Human Redis edit", "project %+v %v", items, err)
 }

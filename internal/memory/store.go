@@ -465,7 +465,7 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 			if err != nil {
 				return err
 			}
-			if ch.After.Version <= 0 || cur.Version != ch.After.Version {
+			if !ch.matchesVersion(cur.Version) {
 				res.Skipped++
 				continue
 			}

@@ -1082,3 +1082,70 @@ func TestMemoryAutoExtractUsesResolvedLocale(t *testing.T) {
 	check(i18n.PrefEn, "english extraction prompt fact", "请记住第一条")
 	check(i18n.PrefZhCN, "中文提炼界面语言事实", "请记住第二条")
 }
+
+func TestMemoryArchiveHTTP(t *testing.T) {
+	t.Parallel()
+	srv, _ := newTestSecurityServer(t)
+	srv.SetMemoryDir(t.TempDir())
+	h := srv.Handler()
+	const items = "/api/v1/memory/items"
+	const archived = items + "?archived=true"
+	request := func(method, path, body, header, value string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Host, req.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:54321"
+		req.Header.Set("Content-Type", "application/json")
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s %s got %d want %d: %s", method, path, header, rec.Code, status, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	list := func(path string, n int) []memory.ItemView {
+		t.Helper()
+		var v struct {
+			Items []memory.ItemView `json:"items"`
+		}
+		if err := json.Unmarshal(request("GET", path, "", "", "", 200), &v); err != nil || len(v.Items) != n {
+			t.Fatalf("list %s %+v %v", path, v, err)
+		}
+		return v.Items
+	}
+	request("POST", items, `{"scope":"global","kind":"fact","text":"SQLite archive contract"}`, "", "", 200)
+	m := list(items, 1)[0]
+	if m.Version <= 0 {
+		t.Fatal("missing version")
+	}
+	path := items + "/" + m.ID
+	body := func(v int64) string { b, _ := json.Marshal(map[string]int64{"version": v}); return string(b) }
+	for k, v := range map[string]string{"X-Clowder-CLI": "1", "X-Clowder-Actor": "agent", memory.HeaderAgentID: "cat", memory.HeaderTopicID: "missing-topic"} {
+		request("GET", archived, "", k, v, 403)
+		for _, url := range []string{path + "/archive", path + "/restore", "/api/v1/memory/dreams/run/rollback"} {
+			request("POST", url, body(m.Version), k, v, 403)
+		}
+	}
+	for _, invalid := range []string{"{}", body(0), body(-1)} {
+		request("POST", path+"/archive", invalid, "", "", 400)
+	}
+	request("POST", path+"/archive", body(m.Version), "", "", 200)
+	list(items, 0)
+	saved := list(archived, 1)[0]
+	if saved.ID != m.ID || saved.Version <= m.Version {
+		t.Fatalf("archived %+v", saved)
+	}
+	var conflict struct{ Code string }
+	if err := json.Unmarshal(request("POST", path+"/restore", body(m.Version), "", "", 409), &conflict); err != nil || conflict.Code != "memory_version_conflict" {
+		t.Fatalf("conflict %+v %v", conflict, err)
+	}
+	request("POST", path+"/restore", body(saved.Version), "", "", 200)
+	restored := list(items, 1)[0]
+	if restored.Text != m.Text || restored.Version <= saved.Version {
+		t.Fatalf("restored %+v", restored)
+	}
+	request("DELETE", path, "", "", "", 200)
+	request("POST", path+"/restore", body(restored.Version+1), "", "", 404)
+}

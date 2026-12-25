@@ -949,11 +949,11 @@ func TestDreamTransparencyRelatedRedactionAndRollback(t *testing.T) {
 	legacyAfter := oldRule
 	legacyAfter.Archived = "superseded"
 	rel := newRule
-	legacyChanges, _ := json.Marshal([]dreamChange{{Before: legacyOld, After: legacyAfter, Related: &rel, Action: "superseded"}})
 	must(t, svc.write(ctx, func(tx *sql.Tx) error {
 		if err := svc.put(ctx, tx, &legacyAfter); err != nil {
 			return err
 		}
+		legacyChanges, _ := json.Marshal([]dreamChange{{Before: legacyOld, After: legacyAfter, Related: &rel, Action: "superseded"}})
 		_, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES('leg-key','project',?,1700000000001,'correction','冲突消解 1 条',?,0)", actor.Project, string(legacyChanges))
 		return err
 	}) == nil, "seed legacy key correction run")
@@ -992,10 +992,10 @@ func TestDreamTransparencyRelatedRedactionAndRollback(t *testing.T) {
 		legacyOld := Memory{ID: "leg-old", Scope: ScopeGlobal, Kind: KindFact, Text: "早期规则正文内容", Version: 1, Updated: 1700000000000}
 		legacyAfter := legacyOld
 		legacyAfter.Archived = "superseded"
-		raw, _ := json.Marshal([]dreamChange{{Before: legacyOld, After: legacyAfter, Action: "superseded"}})
 		if err := svc.put(ctx, tx, &legacyAfter); err != nil {
 			return err
 		}
+		raw, _ := json.Marshal([]dreamChange{{Before: legacyOld, After: legacyAfter, Action: "superseded"}})
 		_, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES('leg-run','global','',1700000000001,'correction','冲突消解 1 条',?,0)", string(raw))
 		return err
 	}) == nil, "seed legacy run")

@@ -13,7 +13,8 @@ func (s *Store) Restore(ctx context.Context, id string, version int64) error {
 	return s.changeArchive(ctx, id, version, "archived", "")
 }
 func (s *Store) changeArchive(ctx context.Context, id string, version int64, from, to string) error {
-	if strings.TrimSpace(id) == "" || version <= 0 {
+	id = strings.TrimSpace(id)
+	if id == "" || version <= 0 {
 		return ErrInvalid
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {

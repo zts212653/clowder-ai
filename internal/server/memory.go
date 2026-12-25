@@ -416,13 +416,18 @@ func (s *Server) memConfig(r *http.Request, svc *memory.Service) (any, error) {
 	saved, err := svc.SetConfig(r.Context(), cfg)
 	return memory.Status{Config: saved}, err
 }
+func scopedMemoryRequest(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" ||
+		strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") ||
+		r.Header.Get(memory.HeaderAgentID) != "" || r.Header.Get(memory.HeaderTopicID) != ""
+}
 func (s *Server) memItems(r *http.Request, svc *memory.Service) (any, error) {
 	q, scope := r.URL.Query().Get("q"), r.URL.Query().Get("scope")
 	actor := s.memoryActor(r)
 	archived := r.URL.Query().Get("archived") == "true"
 	var items []memory.ItemView
 	var err error
-	if strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" || actor.Agent != "" || actor.Project != "" {
+	if scopedMemoryRequest(r) {
 		if archived {
 			return nil, memory.ErrDenied
 		}
@@ -483,7 +488,7 @@ func (s *Server) memUpdate(r *http.Request, svc *memory.Service) (any, error) {
 }
 func memoryArchiveAction(action func(*memory.Store, context.Context, string, int64) error) func(*http.Request, *memory.Service) (any, error) {
 	return func(r *http.Request, svc *memory.Service) (any, error) {
-		if strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" || r.Header.Get(memory.HeaderAgentID) != "" || r.Header.Get(memory.HeaderTopicID) != "" {
+		if scopedMemoryRequest(r) {
 			return nil, memory.ErrDenied
 		}
 		var body struct {
@@ -495,7 +500,7 @@ func memoryArchiveAction(action func(*memory.Store, context.Context, string, int
 			}
 			return nil, memory.ErrInvalid
 		}
-		return nil, action(svc.Store, r.Context(), r.PathValue("id"), body.Version)
+		return nil, action(svc.Store, r.Context(), strings.TrimSpace(r.PathValue("id")), body.Version)
 	}
 }
 func (s *Server) memDelete(r *http.Request, svc *memory.Service) (any, error) {
@@ -528,6 +533,9 @@ func (s *Server) memDreamCreate(r *http.Request, svc *memory.Service) (any, erro
 	return resp, nil
 }
 func (s *Server) memRollback(r *http.Request, svc *memory.Service) (any, error) {
+	if scopedMemoryRequest(r) {
+		return nil, memory.ErrDenied
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
 		return nil, memory.ErrInvalid
