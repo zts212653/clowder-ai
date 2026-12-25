@@ -71,7 +71,11 @@ func (m *Manager) ImportSkillsWithReplace(ctx context.Context, source string, ag
 			_ = removeAllForce(prepared[i].oldDir)
 		}
 	}
-	res := m.syncLocked(lib, m.targets())
+	importedNames := make([]string, 0, len(imported))
+	for _, sk := range imported {
+		importedNames = append(importedNames, sk.Name)
+	}
+	res := m.syncWithOptions(lib, m.targets(), syncSkillsScope(importedNames...))
 	if err := m.saveLocked(lib); err != nil {
 		return imported, res, err
 	}
@@ -336,7 +340,7 @@ func (m *Manager) TakeoverSkill(name string, agents []string) ([]SkillBackup, Sy
 	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
 		return backups, SyncResult{}, err
 	}
-	res := m.syncLocked(lib, targets)
+	res := m.syncWithOptions(lib, targets, syncGlobalSkills(name))
 	if len(takeoverProblems) > 0 {
 		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
 		m.problems = res.Problems

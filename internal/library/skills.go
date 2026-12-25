@@ -134,14 +134,21 @@ type skillDirGroup struct {
 	members []*Target
 }
 
-func (m *Manager) syncSkills(lib *Library, targets []*Target, res *SyncResult) {
+func (m *Manager) syncSkills(lib *Library, targets []*Target, skillFilter map[string]bool, res *SyncResult) map[string]bool {
 	if lib.Applied == nil {
 		lib.Applied = map[string]Applied{}
 	}
 	copyMode := lib.SkillMode == "copy"
+	var checkedScopes map[string]bool
 	for _, g := range groupSkillTargets(targets) {
-		m.syncSkillGroup(lib, g, copyMode, res)
+		if m.syncSkillGroup(lib, g, copyMode, skillFilter, res) {
+			if checkedScopes == nil {
+				checkedScopes = map[string]bool{}
+			}
+			checkedScopes[g.primary.ID] = true
+		}
 	}
+	return checkedScopes
 }
 
 func (g *skillDirGroup) memberIDs() []string {
@@ -172,10 +179,13 @@ func groupSkillTargets(targets []*Target) []*skillDirGroup {
 	return groups
 }
 
-func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, res *SyncResult) {
+func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, skillFilter map[string]bool, res *SyncResult) bool {
 	t := g.primary
 	desired := map[string]bool{}
 	for _, sk := range lib.Skills {
+		if skillFilter != nil && !skillFilter[sk.Name] {
+			continue
+		}
 		for _, member := range g.members {
 			if sk.AllAgents || slices.Contains(sk.Agents, member.ID) {
 				desired[sk.Name] = true
@@ -184,18 +194,25 @@ func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, 
 		}
 	}
 	owned := map[string]bool{}
+	var untouched []string
 	for _, member := range g.members {
 		for _, name := range lib.Applied[member.ID].Skills {
+			if skillFilter != nil && !skillFilter[name] {
+				untouched = append(untouched, name)
+				continue
+			}
 			owned[name] = true
 		}
 	}
 	if len(desired) == 0 && len(owned) == 0 {
-		return
+		return false
 	}
+	checkedDir := false
 	if len(desired) > 0 {
+		checkedDir = true
 		if err := ensureWritableSkillsDir(t.SkillsDir); err != nil {
 			res.Problems = append(res.Problems, Problem{Scope: t.ID, Kind: "skill", Item: t.SkillsDir, Error: err.Error()})
-			return
+			return checkedDir
 		}
 	}
 	var retained []string
@@ -214,14 +231,21 @@ func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, 
 		}
 	}
 	placed := m.placeDesiredSkills(g, desired, copyMode, res)
+	if len(untouched) > 0 {
+		placed = append(placed, untouched...)
+	}
 	if len(retained) > 0 {
-		placed = uniqueSortedStrings(append(placed, retained...))
+		placed = append(placed, retained...)
+	}
+	if len(untouched) > 0 || len(retained) > 0 {
+		placed = uniqueSortedStrings(placed)
 	}
 	for _, member := range g.members {
 		ap := lib.Applied[member.ID]
 		ap.Skills = append([]string(nil), placed...)
 		lib.Applied[member.ID] = ap
 	}
+	return checkedDir
 }
 
 func (m *Manager) placeDesiredSkills(g *skillDirGroup, desired map[string]bool, copyMode bool, res *SyncResult) []string {
@@ -526,14 +550,19 @@ func hashDir(root string) (string, error) {
 		return "", err
 	}
 	sort.Strings(files)
+	buf := make([]byte, 32*1024)
 	for _, p := range files {
 		rel, _ := filepath.Rel(root, p)
 		_, _ = io.WriteString(h, rel+"\x00")
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return "", rerr
+		f, oerr := os.Open(p)
+		if oerr != nil {
+			return "", oerr
 		}
-		h.Write(b)
+		_, cerr := io.CopyBuffer(h, f, buf)
+		_ = f.Close()
+		if cerr != nil {
+			return "", cerr
+		}
 		_, _ = io.WriteString(h, "\x00")
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8]), nil

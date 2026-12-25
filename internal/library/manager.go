@@ -227,7 +227,94 @@ func (m *Manager) syncLocked(lib *Library, targets []*Target) SyncResult {
 	return m.syncWithOptions(lib, targets, syncOptions{})
 }
 
-type syncOptions struct{ skipSkills, refresh bool }
+type syncOptions struct {
+	onlyGlobal   bool
+	onlyProjects bool
+	skipInstr    bool
+	skipMCP      bool
+	skipSkills   bool
+	skillNames   []string
+	projectDir   string
+	refresh      bool
+}
+
+var (
+	syncInstrOnly = syncOptions{onlyGlobal: true, skipMCP: true, skipSkills: true}
+	syncMCPOnly   = syncOptions{skipInstr: true, skipSkills: true}
+)
+
+func syncGlobalSkills(names ...string) syncOptions {
+	return syncOptions{onlyGlobal: true, skipInstr: true, skipMCP: true, skipSkills: len(names) == 0, skillNames: names}
+}
+
+func syncSkillsScope(names ...string) syncOptions {
+	return syncOptions{skipInstr: true, skipMCP: true, skipSkills: len(names) == 0, skillNames: names}
+}
+
+func (o syncOptions) isScoped() bool {
+	return o.onlyGlobal || o.onlyProjects || o.skipInstr || o.skipMCP || o.skipSkills || len(o.skillNames) > 0 || o.projectDir != ""
+}
+
+func (o syncOptions) skillFilter() map[string]bool {
+	if len(o.skillNames) == 0 {
+		return nil
+	}
+	filter := make(map[string]bool, len(o.skillNames))
+	for _, name := range o.skillNames {
+		if name != "" {
+			filter[name] = true
+		}
+	}
+	if len(filter) == 0 {
+		return nil
+	}
+	return filter
+}
+
+func (o syncOptions) replacesProblem(p Problem, skillFilter, checkedSkillScopes, touchedProjects map[string]bool) bool {
+	switch p.Kind {
+	case "instructions":
+		return !o.onlyProjects && !o.skipInstr
+	case "mcp":
+		return !o.onlyProjects && !o.skipMCP
+	case "skill":
+		if o.onlyProjects || o.skipSkills {
+			return false
+		}
+		if skillFilter == nil {
+			return true
+		}
+		if skillFilter[p.Item] {
+			return true
+		}
+		return checkedSkillScopes[p.Scope] && validateSkillName(p.Item) != nil
+	case "project":
+		if o.onlyGlobal {
+			return false
+		}
+		if o.projectDir != "" && !sameCanonicalProjectPath(p.Scope, o.projectDir) {
+			return false
+		}
+		if !touchedProjects[procutil.PathKey(p.Scope)] {
+			return false
+		}
+		switch p.projectPart {
+		case projectPartInstr:
+			return !o.skipInstr
+		case projectPartMCP:
+			return !o.skipMCP
+		case projectPartSkill:
+			if o.skipSkills {
+				return false
+			}
+			return skillFilter == nil || skillFilter[p.projectSkillName]
+		default:
+			return true
+		}
+	default:
+		return false
+	}
+}
 
 func (m *Manager) beginRoundHashes() func() {
 	if m.roundHashes != nil {
@@ -238,6 +325,7 @@ func (m *Manager) beginRoundHashes() func() {
 }
 
 func (m *Manager) syncWithOptions(lib *Library, targets []*Target, opts syncOptions) SyncResult {
+	skillFilter := opts.skillFilter()
 	if !opts.skipSkills {
 		defer m.beginRoundHashes()()
 	}
@@ -245,15 +333,25 @@ func (m *Manager) syncWithOptions(lib *Library, targets []*Target, opts syncOpti
 		clear(m.copyHashes)
 	}
 	res := SyncResult{SyncedAt: time.Now().UTC()}
-	m.syncInstructions(lib, targets, &res)
-	m.syncMCP(lib, targets, &res)
-	if !opts.skipSkills {
-		m.syncSkills(lib, targets, &res)
+	var checkedSkillScopes map[string]bool
+	if !opts.onlyProjects {
+		if !opts.skipInstr {
+			m.syncInstructions(lib, targets, &res)
+		}
+		if !opts.skipMCP {
+			m.syncMCP(lib, targets, &res)
+		}
+		if !opts.skipSkills {
+			checkedSkillScopes = m.syncSkills(lib, targets, skillFilter, &res)
+		}
 	}
-	m.syncProjects(lib, &res, opts)
-	if opts.skipSkills {
+	var touchedProjects map[string]bool
+	if !opts.onlyGlobal {
+		touchedProjects = m.syncProjects(lib, &res, opts, skillFilter)
+	}
+	if opts.isScoped() {
 		for _, p := range m.problems {
-			if p.Kind == "skill" || p.projectSkill {
+			if !opts.replacesProblem(p, skillFilter, checkedSkillScopes, touchedProjects) {
 				res.Problems = append(res.Problems, p)
 			}
 		}

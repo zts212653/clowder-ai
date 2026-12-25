@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -248,4 +249,152 @@ func TestManualSyncRevalidatesPreservedTimestamps(t *testing.T) {
 	recent := time.Now().Add(time.Second).Truncate(time.Second)
 	check("abc", recent, false)
 	check("def", recent, false)
+}
+
+func TestSingleSkillMutationsSkipUntouchedSkillsInCopyMode(t *testing.T) {
+	t.Parallel()
+	m, home := setupTestEnv(t)
+	must := func(r SyncResult, e error) SyncResult {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return r
+	}
+
+	// Prepare three skills: heavy (untouched), target (mutated), conflict (produces unmanaged conflict).
+	for _, name := range []string{"heavy", "target", "conflict"} {
+		src := filepath.Join(t.TempDir(), name)
+		writeTestSkillDir(t, src, "---\nname: "+name+"\ndescription: "+name+"\n---\n", map[string]string{"run": "original"})
+		if _, _, err := m.ImportSkills(context.Background(), src, []string{"claude", "codex"}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.SetSkillMode("copy"); err != nil {
+		t.Fatal(err)
+	}
+	// Replace claude's conflict copy with an unmanaged directory so Sync records a conflict problem.
+	conflictDst := filepath.Join(home, ".claude", "skills", "conflict")
+	if err := os.RemoveAll(conflictDst); err != nil {
+		t.Fatal(err)
+	}
+	writeTestSkillDir(t, conflictDst, "---\nname: conflict\ndescription: user\n---\n", nil)
+
+	project := t.TempDir()
+	must(m.SetProjectSkill(project, "heavy", []string{"claude"}))
+	must(m.SetProjectSkill(project, "target", []string{"claude"}))
+	must(m.SetInstructionAgents([]string{"claude"}))
+
+	initial := must(m.Sync())
+	hasConflict := func(probs []Problem) bool {
+		return slices.ContainsFunc(probs, func(p Problem) bool {
+			return p.Kind == "skill" && p.Item == "conflict" && p.Code == ProblemCodeSkillUnmanaged
+		})
+	}
+	if !hasConflict(initial.Problems) {
+		t.Fatalf("expected conflict problem after Sync, got %+v", initial.Problems)
+	}
+
+	// Simulate cold cache after restart + external edit to untouched skill + deleted instruction file.
+	m.mu.Lock()
+	clear(m.copyHashes)
+	m.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(m.skillPath("heavy"), "run"), []byte("edited"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	claudeMD := filepath.Join(home, ".claude", "CLAUDE.md")
+	if err := os.Remove(claudeMD); err != nil {
+		t.Fatal(err)
+	}
+	heavyKey := procutil.PathKey(resolveSkillDirPath(m.skillPath("heavy")))
+	assertHeavyUntouched := func(step string, probs []Problem) {
+		t.Helper()
+		m.mu.RLock()
+		_, hashed := m.copyHashes[heavyKey]
+		m.mu.RUnlock()
+		if hashed {
+			t.Fatalf("%s: untouched skill 'heavy' was unexpectedly hashed", step)
+		}
+		for _, dir := range []string{
+			filepath.Join(home, ".claude", "skills", "heavy"),
+			filepath.Join(home, ".codex", "skills", "heavy"),
+		} {
+			b, err := os.ReadFile(filepath.Join(dir, "run"))
+			if err != nil || string(b) != "original" {
+				t.Fatalf("%s: heavy copy %s changed: %q %v", step, dir, string(b), err)
+			}
+		}
+		if _, err := os.Stat(claudeMD); !os.IsNotExist(err) {
+			t.Fatalf("%s: unrelated instructions file was rewritten: %v", step, err)
+		}
+		if !hasConflict(probs) {
+			t.Fatalf("%s: unrelated conflict problem was lost: %+v", step, probs)
+		}
+	}
+
+	// 1. Toggle single skill off codex (keep on claude).
+	r1 := must(m.SetSkillAgents("target", []string{"claude"}, false))
+	assertHeavyUntouched("SetSkillAgents", r1.Problems)
+	if _, err := os.Stat(filepath.Join(home, ".codex", "skills", "target")); !os.IsNotExist(err) {
+		t.Fatalf("target not removed from codex: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "target", "run")); err != nil {
+		t.Fatalf("target missing on claude: %v", err)
+	}
+	lib, _, err := m.loadLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(lib.Applied["claude"].Skills, "heavy") || !slices.Contains(lib.Applied["claude"].Skills, "target") {
+		t.Fatalf("unexpected claude applied skills: %v", lib.Applied["claude"].Skills)
+	}
+	if !slices.Contains(lib.Applied["codex"].Skills, "heavy") || slices.Contains(lib.Applied["codex"].Skills, "target") {
+		t.Fatalf("unexpected codex applied skills: %v", lib.Applied["codex"].Skills)
+	}
+
+	// 2. Delete single skill: removes global + project copies with zero hashing.
+	m.mu.Lock()
+	clear(m.copyHashes)
+	m.mu.Unlock()
+	r2 := must(m.DeleteSkill("target", true))
+	assertHeavyUntouched("DeleteSkill", r2.Problems)
+	m.mu.RLock()
+	hashCount := len(m.copyHashes)
+	m.mu.RUnlock()
+	if hashCount != 0 {
+		t.Fatalf("DeleteSkill hashed %d skills, want 0", hashCount)
+	}
+	for _, dst := range []string{
+		filepath.Join(home, ".claude", "skills", "target"),
+		filepath.Join(project, ".claude", "skills", "target"),
+	} {
+		if _, err := os.Stat(dst); !os.IsNotExist(err) {
+			t.Fatalf("deleted target still present at %s: %v", dst, err)
+		}
+	}
+
+	// 3. Remove project skill: touches only that project skill, not global copies.
+	r3 := must(m.SetProjectSkill(project, "heavy", nil))
+	assertHeavyUntouched("SetProjectSkill", r3.Problems)
+	if _, err := os.Stat(filepath.Join(project, ".claude", "skills", "heavy")); !os.IsNotExist(err) {
+		t.Fatalf("project heavy skill not removed: %v", err)
+	}
+
+	// 4. Explicit Sync() reconciles everything again.
+	r4 := must(m.Sync())
+	if !hasConflict(r4.Problems) {
+		t.Fatalf("Sync lost conflict problem: %+v", r4.Problems)
+	}
+	for _, dir := range []string{
+		filepath.Join(home, ".claude", "skills", "heavy"),
+		filepath.Join(home, ".codex", "skills", "heavy"),
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, "run"))
+		if err != nil || string(b) != "edited" {
+			t.Fatalf("Sync did not refresh heavy copy %s: %q %v", dir, string(b), err)
+		}
+	}
+	if _, err := os.Stat(claudeMD); err != nil {
+		t.Fatalf("Sync did not restore CLAUDE.md: %v", err)
+	}
 }

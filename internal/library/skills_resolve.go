@@ -161,7 +161,16 @@ func (m *Manager) resolveTakeoverLocked(
 		})
 	}
 
-	res := m.syncLocked(lib, targets)
+	var taskNames []string
+	for _, task := range tasks {
+		taskNames = append(taskNames, task.name)
+	}
+	var res SyncResult
+	if len(taskNames) > 0 {
+		res = m.syncWithOptions(lib, targets, syncGlobalSkills(uniqueSortedStrings(taskNames)...))
+	} else {
+		res = SyncResult{Problems: slices.Clone(m.problems)}
+	}
 	if len(takeoverProblems) > 0 {
 		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
 		m.problems = res.Problems
@@ -198,6 +207,7 @@ func (m *Manager) resolveStopLocked(
 	}
 	allSkillTargetIDs := collectSkillTargetIDs(groups)
 	mutated := false
+	var mutatedNames []string
 	plannedIdx := make([]int, 0, len(tasks))
 
 	for _, task := range tasks {
@@ -229,6 +239,7 @@ func (m *Manager) resolveStopLocked(
 		sk.AllAgents = false
 		sk.Agents = uniqueSortedStrings(remaining)
 		mutated = true
+		mutatedNames = append(mutatedNames, task.name)
 		plannedIdx = append(plannedIdx, len(results))
 		results = append(results, SkillConflictResolution{
 			Name: task.name, Agents: task.agents, Status: SkillResolveStatusOK,
@@ -249,7 +260,7 @@ func (m *Manager) resolveStopLocked(
 			Results: results,
 		}
 	}
-	res := m.syncLocked(lib, targets)
+	res := m.syncWithOptions(lib, targets, syncGlobalSkills(uniqueSortedStrings(mutatedNames)...))
 	// Phase 2: persist updated applied state.
 	if err := m.saveLocked(lib); err != nil {
 		warn := Problem{Kind: "library", Item: "save", Error: err.Error()}
