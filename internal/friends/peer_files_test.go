@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -77,7 +78,13 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 		t.Fatalf("enable rooms: %v", err)
 	}
 	defer hub.Close()
-	hubSrv := httptest.NewServer(hub.Handler())
+	var peerKeyLookups atomic.Int32
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/relay/peers/") && strings.HasSuffix(r.URL.Path, "/key") {
+			peerKeyLookups.Add(1)
+		}
+		hub.Handler().ServeHTTP(w, r)
+	}))
 	defer hubSrv.Close()
 
 	cats := []store.Agent{{ID: "banban", Name: "斑斑", DisplayName: "斑斑", Available: true}}
@@ -132,6 +139,7 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	})
 
 	// 1) Single-request LAN streaming bundle push (text + 2 files).
+	peerKeyLookups.Store(0)
 	resLAN, err := fmA.SendMessage(ctx, SendRequest{
 		FriendDeviceID: rmB.Identity().DeviceID(),
 		LocalTopicID:   "topic-a",
@@ -140,6 +148,9 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("SendMessage LAN: %v", err)
+	}
+	if got := peerKeyLookups.Load(); got != 0 {
+		t.Fatalf("successful LAN file send must not query relay peer directory, got %d lookups", got)
 	}
 	if !resLAN.Delivered || resLAN.Via != ViaLAN || len(resLAN.Files) != 2 {
 		t.Fatalf("expected LAN delivery with 2 files, got %+v", resLAN)

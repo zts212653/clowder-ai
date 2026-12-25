@@ -403,7 +403,6 @@ func (m *GroupManager) lookupGroupSenderPub(ctx context.Context, groupID, device
 }
 
 func (m *GroupManager) reconcileRoster(ctx context.Context, groupID string, members []relay.RoomMemberRecord) {
-	m.recordGroupMemberProtos(groupID, members)
 	myID := m.myDeviceID()
 	roster := make([]store.CatGroupMember, 0, len(members))
 	for _, rm := range members {

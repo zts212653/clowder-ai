@@ -21,47 +21,18 @@ import (
 
 const fileTransferTimeout = 60 * time.Second
 
-func (m *GroupManager) recordGroupMemberProtos(groupID string, members []relay.RoomMemberRecord) {
-	if len(members) == 0 {
-		return
-	}
-	snap := make(map[string]int, len(members))
-	for _, rm := range members {
-		snap[strings.TrimSpace(rm.DeviceID)] = rm.ProtoVer
-	}
-	m.mu.Lock()
-	if m.memberProtoByGroup == nil {
-		m.memberProtoByGroup = make(map[string]map[string]int)
-	}
-	m.memberProtoByGroup[groupID] = snap
-	m.mu.Unlock()
-}
-
-// groupSupportsV2Files reports whether the hub and every current member in groupID advertise
-// protocol v2+ (safe to emit CGF2 fixed-block padded files and >20 MiB cipher envelopes).
+// Read current membership for each upload, including invitations issued by this device.
 func (m *GroupManager) groupSupportsV2Files(ctx context.Context, g store.CatGroup) bool {
-	m.mu.RLock()
-	snap := m.memberProtoByGroup[g.ID]
-	m.mu.RUnlock()
-	if len(snap) == 0 && strings.TrimSpace(g.HubURL) != "" && IsSafeGroupIdentifier(g.ID) {
-		var resp struct {
-			Members []relay.RoomMemberRecord `json:"members"`
-		}
-		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp)
-		cancel()
-		if err == nil && len(resp.Members) > 0 {
-			m.recordGroupMemberProtos(g.ID, resp.Members)
-			m.mu.RLock()
-			snap = m.memberProtoByGroup[g.ID]
-			m.mu.RUnlock()
-		}
+	var resp struct {
+		Members []relay.RoomMemberRecord `json:"members"`
 	}
-	if len(snap) == 0 {
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err != nil || len(resp.Members) < 2 {
 		return false
 	}
-	for _, pv := range snap {
-		if pv < relay.RelayProtoVersion {
+	for _, mem := range resp.Members {
+		if mem.ProtoVer < relay.RelayProtoVersion {
 			return false
 		}
 	}

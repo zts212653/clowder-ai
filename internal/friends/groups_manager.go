@@ -99,7 +99,6 @@ type GroupManager struct {
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
 	workingTimers       map[string]*time.Timer             // groupID -> next expiry sweep timer
 	workingTimerGen     map[string]uint64                  // groupID -> monotonic generation for timer callbacks
-	memberProtoByGroup  map[string]map[string]int          // groupID -> deviceID -> highest observed relay protoVer
 	fileIndexMu         sync.Mutex
 	syncMu              sync.Mutex
 }
@@ -117,17 +116,16 @@ func NewGroupManager(st *store.Store, relayMgr *relay.Manager, attachmentsDir st
 		}
 	}
 	return &GroupManager{
-		store:              st,
-		relayMgr:           relayMgr,
-		attachmentsDir:     attDir,
-		dataDir:            dataDir,
-		visualsDir:         visualsDir,
-		httpClient:         &http.Client{Timeout: httpRequestTimeout},
-		workingTTL:         defaultWorkingTTL,
-		workingByGroup:     make(map[string]map[string]workingEntry),
-		workingTimers:      make(map[string]*time.Timer),
-		workingTimerGen:    make(map[string]uint64),
-		memberProtoByGroup: make(map[string]map[string]int),
+		store:           st,
+		relayMgr:        relayMgr,
+		attachmentsDir:  attDir,
+		dataDir:         dataDir,
+		visualsDir:      visualsDir,
+		httpClient:      &http.Client{Timeout: httpRequestTimeout},
+		workingTTL:      defaultWorkingTTL,
+		workingByGroup:  make(map[string]map[string]workingEntry),
+		workingTimers:   make(map[string]*time.Timer),
+		workingTimerGen: make(map[string]uint64),
 	}
 }
 

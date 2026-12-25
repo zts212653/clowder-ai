@@ -678,3 +678,71 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 		t.Fatalf("legacy CGF1 decrypt failed: out=%q err=%v", legacyOut.String(), err)
 	}
 }
+
+func TestGroupFileFormatFreshMemberProtoCheck(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	hub := relay.NewHub("", nil, "test-1.0")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	// Seed a 2-member v2 room and a third legacy v1 peer.
+	idA, _ := relay.GenerateIdentityKey()
+	idB, _ := relay.GenerateIdentityKey()
+	idV1, _ := relay.GenerateIdentityKey()
+
+	stDir := t.TempDir()
+	stA, err := store.Open(filepath.Join(stDir, "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stA.Close()
+	rmA, err := relay.NewManager(filepath.Join(stDir, "relay.json"), http.NotFoundHandler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rmA.Close()
+	enabled, urlStr := false, hubSrv.URL
+	if _, err := rmA.UpdateConfig(&enabled, &urlStr, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = idA
+	gmA := NewGroupManager(stA, rmA, filepath.Join(stDir, ".attachments"))
+	defer gmA.Close()
+
+	// Create room via A (protoVer=2) and invite B (protoVer=2).
+	v, err := gmA.CreateGroup(ctx, "ProtoCheck", nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark B as v2 on the hub by making a signed v2 call after adding B, while leaving idV1 at default protoVer=1.
+	if err := gmA.InviteMember(ctx, v.ID, InviteTarget{DeviceID: idB.DeviceID(), SignPub: relay.B64U(idB.PublicBytes())}); err != nil {
+		t.Fatal(err)
+	}
+	reqB, _ := http.NewRequest(http.MethodGet, hubSrv.URL+"/relay/rooms/"+v.ID+"/messages?afterSeq=0", nil)
+	_ = relay.SignRoomRequest(reqB, idB, "")
+	if respB, err := http.DefaultClient.Do(reqB); err == nil {
+		respB.Body.Close()
+	}
+
+	g, err := stA.GetCatGroup(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gmA.groupSupportsV2Files(ctx, g) {
+		t.Fatalf("expected all-v2 room to support CGF2 files")
+	}
+
+	// Immediately invite legacy v1 member without calling SyncAll -> must drop to CGF1 immediately.
+	if err := gmA.InviteMember(ctx, v.ID, InviteTarget{DeviceID: idV1.DeviceID(), SignPub: relay.B64U(idV1.PublicBytes())}); err != nil {
+		t.Fatal(err)
+	}
+	if gmA.groupSupportsV2Files(ctx, g) {
+		t.Fatalf("expected mixed room with newly invited v1 member to fall back to CGF1 immediately")
+	}
+}
