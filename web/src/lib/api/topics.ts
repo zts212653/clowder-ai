@@ -35,6 +35,8 @@ import type {
   TopicAutoArchiveStatus,
   TopicAutoArchiveSweepResult,
   TopicFileSearchHit,
+  TopicMessageContextResult,
+  TopicMessageSearchResult,
   TopicQueueSnapshot,
   TopicRelation,
   TopicStatus,
@@ -527,6 +529,51 @@ export const topicsApi = {
     if (params.archived) qs.set("archived", params.archived);
     if (params.limit) qs.set("limit", String(params.limit));
     return req<SearchResult>(`/api/v1/search?${qs.toString()}`);
+  },
+
+  searchTopicMessages: (
+    topicId: string,
+    params: {
+      senderType?: "user" | "agent";
+      agentId?: string;
+      q?: string;
+      beforeSeq?: number;
+      limit?: number;
+    },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.senderType) qs.set("senderType", params.senderType);
+    if (params.agentId) qs.set("agentId", params.agentId);
+    if (params.q) qs.set("q", params.q);
+    if (params.beforeSeq && params.beforeSeq > 0) qs.set("beforeSeq", String(params.beforeSeq));
+    if (params.limit && params.limit > 0) qs.set("limit", String(params.limit));
+    const query = qs.toString();
+    return req<TopicMessageSearchResult>(
+      `/api/v1/topics/${encodeURIComponent(topicId)}/message-search${query ? `?${query}` : ""}`,
+    );
+  },
+
+  getTopicMessageContext: (
+    topicId: string,
+    params: {
+      aroundSeq?: number;
+      beforeSeq?: number;
+      afterSeq?: number;
+      window?: number;
+    },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.aroundSeq && params.aroundSeq > 0) {
+      qs.set("aroundSeq", String(params.aroundSeq));
+    } else {
+      qs.set("mode", "context");
+      if (params.beforeSeq && params.beforeSeq > 0) qs.set("beforeSeq", String(params.beforeSeq));
+      if (params.afterSeq && params.afterSeq > 0) qs.set("afterSeq", String(params.afterSeq));
+    }
+    if (params.window && params.window > 0) qs.set("window", String(params.window));
+    return req<TopicMessageContextResult>(
+      `/api/v1/topics/${encodeURIComponent(topicId)}/message-search?${qs.toString()}`,
+    );
   },
 };
 

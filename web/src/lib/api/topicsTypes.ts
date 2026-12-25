@@ -541,6 +541,54 @@ export interface SearchResult {
   messages: MessageSearchHit[];
 }
 
+export interface TopicMessageAttachmentSummary {
+  id?: string;
+  name: string;
+  kind: "image" | "file";
+  mimeType?: string;
+}
+
+export interface TopicSpeaker {
+  agentId: string;
+  senderName?: string;
+  lastSeq: number;
+}
+
+export interface TopicMessageSearchHit {
+  messageId: string;
+  seq: number;
+  senderType: "user" | "agent" | "system" | "event" | "schedule";
+  agentId?: string;
+  senderName?: string;
+  createdAt: string;
+  snippet: string;
+  attachments?: TopicMessageAttachmentSummary[];
+}
+
+export interface TopicMessageSearchResult {
+  hits: TopicMessageSearchHit[];
+  hasMore: boolean;
+  speakers?: TopicSpeaker[];
+}
+
+export interface TopicMessageContextItem {
+  messageId: string;
+  seq: number;
+  senderType: "user" | "agent" | "system" | "event" | "schedule";
+  agentId?: string;
+  senderName?: string;
+  createdAt: string;
+  content: string;
+  attachments?: TopicMessageAttachmentSummary[];
+}
+
+export interface TopicMessageContextResult {
+  messages: TopicMessageContextItem[];
+  targetSeq?: number;
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+
 export type DeliveryMode = "auto" | "queue" | "steer" | "interrupt";
 export type QueueSourceType = "user" | "event" | "schedule" | "handoff" | "system";
 export type DispatchTargetMode = "now" | "steer" | "interrupt" | "keep";
