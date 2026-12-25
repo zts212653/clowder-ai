@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyBrowserError, overlapsBrowser } from "../src/lib/browserViewport.ts";
 import { registerEmbeddedBrowser, tryQuickBrowser } from "../src/lib/openRouter.ts";
-import { browserCommand, retryLimitedPage, setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
+import { BrowserCommandError, browserCommand, retryLimitedPage, setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
 
 test("classifyBrowserError maps both WebView2 and macOS WKWebView error codes", () => {
   assert.equal(classifyBrowserError("WebView2 (WebErrorStatus 3)"), "cert");
@@ -15,6 +15,8 @@ test("classifyBrowserError maps both WebView2 and macOS WKWebView error codes", 
   assert.equal(classifyBrowserError("WKWebView (NSURLError -1009)"), "offline");
   assert.equal(classifyBrowserError("WKWebView (NSURLError -1003)"), "not_found");
   assert.equal(classifyBrowserError("WKWebView (NSURLError -1004)"), "connect");
+  assert.equal(classifyBrowserError("blocked host origin"), "blocked_origin");
+  assert.equal(classifyBrowserError("Blocked desktop origin"), "blocked_origin");
   assert.equal(classifyBrowserError("unknown"), "unknown");
 });
 
@@ -60,4 +62,37 @@ test("closing B releases the limit on D without closing suggested A", async t =>
   t.after(() => off?.());
   await browserCommand("destroy", "B");
   assert.deepEqual(commands, [{ action: "destroy", tabId: "B" }, { action: "create", tabId: "D", url }]);
+});
+
+test("browserCommand distinguishes 400 command rejections from bridge disconnects", async t => {
+  setDesktopBridgeForTest({
+    bridgeUrl: "http://127.0.0.1:1234",
+    token: "test",
+    platform: "darwin",
+    canOpenSettings: false,
+    supportsEmbeddedBrowser: true,
+  });
+  t.after(() => setDesktopBridgeForTest(null));
+
+  let mode: "bad_request" | "unavailable" | "network" = "bad_request";
+  t.mock.method(globalThis, "fetch", async () => {
+    if (mode === "network") throw new Error("ECONNREFUSED");
+    if (mode === "unavailable") return Response.json({ error: "unavailable" }, { status: 503 });
+    return Response.json({ error: "blocked host origin" }, { status: 400 });
+  });
+
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "http://127.0.0.1:3030/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === 400 && !err.disconnected && err.message === "blocked host origin",
+  );
+  mode = "unavailable";
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "https://example.org/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === 503 && err.disconnected,
+  );
+  mode = "network";
+  await assert.rejects(
+    browserCommand("create", "tab-1", { url: "https://example.org/" }),
+    (err: unknown) => err instanceof BrowserCommandError && err.status === undefined && err.disconnected,
+  );
 });

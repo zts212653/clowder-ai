@@ -23,6 +23,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { copyImageUrlToClipboard } from "../lib/messageCopy";
 import {
+  canOpenInEmbeddedBrowser,
   downloadHrefFor,
   openQuickBrowserLink,
   parseSafeExternalURL,
@@ -61,7 +62,7 @@ function LinkContextOpenGroup({
         </button>
       )}
 
-      {parsed && isWeb && supportsEmbeddedBrowser() && !target.imageSrc && (
+      {parsed && isWeb && canOpenInEmbeddedBrowser(parsed.url) && !target.imageSrc && (
         <button
           type="button"
           role="menuitem"
