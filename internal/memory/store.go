@@ -152,8 +152,17 @@ func (s *Store) setConfig(ctx context.Context, c Config) (Config, error) {
 		return Config{}, err
 	}
 	return c, s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES('config',?)", string(b))
-		return err
+		prev, err := readConfigFrom(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES('config',?)", string(b)); err != nil {
+			return err
+		}
+		if c.DreamEnabled && !prev.DreamEnabled {
+			return saveDreamAnchor(ctx, tx, s.now().UnixMilli())
+		}
+		return nil
 	})
 }
 func hydrate(m *Memory) {

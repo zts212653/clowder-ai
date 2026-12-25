@@ -18,6 +18,7 @@ const (
 	defaultExtractIdleWindow  = 10 * time.Minute
 	defaultExtractMaxChars    = 2000
 	defaultExtractMaxItems    = 12
+	defaultDreamRetryBackoff  = 15 * time.Minute
 )
 
 type extractEntry struct {
@@ -174,6 +175,23 @@ func extractFailureReason(err error) string {
 	}
 }
 
+func dreamFailureReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, ErrDreamTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrDreamConflict):
+		return "conflict"
+	case errors.Is(err, ErrAgentRequired):
+		return "agent_required"
+	case errors.Is(err, errBadOutput):
+		return "invalid_output"
+	default:
+		return "dream_failed"
+	}
+}
+
 func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, events <-chan Event, comp Completer, nowFn func() time.Time, tickInterval time.Duration) {
 	defer close(done)
 	if tickInterval <= 0 {
@@ -181,7 +199,7 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 	}
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
-	lastDream := nowFn()
+	var dreamRetryAfter time.Time
 	buckets := make(map[Actor]*extractBucket)
 	flushBucket := func(actor Actor) {
 		b := buckets[actor]
@@ -236,11 +254,22 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 				}
 			}
 			cfg, err := st.config(ctx)
-			if err != nil || !cfg.DreamEnabled || cfg.AgentID == "" || now.Sub(lastDream) < time.Duration(cfg.DreamIntervalMinutes)*time.Minute {
+			if err != nil || !cfg.DreamEnabled || cfg.AgentID == "" {
 				continue
 			}
-			lastDream = now
-			_ = s.autoDream(ctx, st, cfg, comp)
+			if !dreamRetryAfter.IsZero() && now.Before(dreamRetryAfter) {
+				continue
+			}
+			lastDreamMs, err := loadDreamLastAt(ctx, st.db)
+			interval := time.Duration(cfg.DreamIntervalMinutes) * time.Minute
+			if err != nil || (lastDreamMs > 0 && now.UnixMilli()-lastDreamMs < interval.Milliseconds()) {
+				continue
+			}
+			if err := s.autoDream(ctx, st, cfg, comp); err != nil {
+				dreamRetryAfter = now.Add(min(interval, defaultDreamRetryBackoff))
+			} else {
+				dreamRetryAfter = time.Time{}
+			}
 		}
 	}
 }
@@ -295,24 +324,37 @@ func (s *Service) autoDream(ctx context.Context, st *Store, cfg Config, comp Com
 	if err != nil {
 		return err
 	}
+	var firstErr error
 	for _, g := range groups {
 		if g.Count < 2 {
 			continue
 		}
 		if dreamCtx.Err() != nil {
-			return nil
+			return firstErr
 		}
 		curCfg, err := st.config(dreamCtx)
 		if err != nil || !curCfg.DreamEnabled || curCfg.AgentID != cfg.AgentID {
-			return nil
+			return firstErr
 		}
 		cur, err := loadDreamCursor(dreamCtx, st.db, g.Scope, g.Owner)
 		if err != nil || g.Updated < cur.Updated || (g.Updated == cur.Updated && cur.Rowid == math.MaxInt64) {
 			continue
 		}
-		if _, _, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "idle"); err != nil && dreamCtx.Err() != nil {
-			return nil
+		if _, _, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "idle"); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			applog.Warn("memory", "dream.auto_failed",
+				"scope", g.Scope,
+				"reason", dreamFailureReason(err),
+			)
+			if firstErr == nil {
+				firstErr = err
+			}
+			if dreamCtx.Err() != nil {
+				return firstErr
+			}
 		}
 	}
-	return nil
+	return firstErr
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -23,7 +24,31 @@ const (
 	dreamQueryRuneLimit  = 120
 	dreamQueryEdgeRunes  = 60
 	dreamCursorPrefix    = "dream_cursor:"
+	dreamAnchorKey       = "dream_last_at"
 )
+
+func loadDreamLastAt(ctx context.Context, q rowQuerier) (int64, error) {
+	var anchor int64
+	var raw string
+	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", dreamAnchorKey).Scan(&raw)
+	if err == nil {
+		if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); parseErr == nil && parsed > 0 {
+			anchor = parsed
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("load dream anchor: %w", err)
+	}
+	var maxRun int64
+	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs").Scan(&maxRun); err != nil {
+		return 0, fmt.Errorf("load last dream run: %w", err)
+	}
+	return max(anchor, maxRun), nil
+}
+
+func saveDreamAnchor(ctx context.Context, tx *sql.Tx, at int64) error {
+	_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", dreamAnchorKey, strconv.FormatInt(at, 10))
+	return err
+}
 
 type dreamCursor struct {
 	Updated int64 `json:"updated"`
