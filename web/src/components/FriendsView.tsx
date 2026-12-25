@@ -27,9 +27,7 @@ import {
   subscribeCached,
   VIEW_CACHE_KEYS,
 } from "../lib/viewCache";
-import { FriendsListPane } from "./friends/FriendsListPane";
 import { FriendsDetailContent, FriendsViewModals } from "./friends/FriendsViewSlots";
-import { ME_SELECTION } from "./friends/friendsUtils";
 import type { MemberPeekTarget } from "./friends/SocialPlazaPane";
 import { SocialRailPane } from "./friends/SocialRailPane";
 import "./FriendsView.css";
@@ -379,10 +377,14 @@ function useFriendsViewSelection({
   resolvedCircles: CommunityCircle[];
   refreshFriends: () => Promise<void>;
 }) {
-  const [selectedId, setSelectedId] = useState<string>(ME_SELECTION);
-  const [socialSelection, setSocialSelection] = useState<SocialSelection>({ kind: "all" });
+  const [rawSelection, setSocialSelection] = useState<SocialSelection>({ kind: "all" });
   const [returnFriendId, setReturnFriendId] = useState<string | null>(null);
   const [highlightExposedCats, setHighlightExposedCats] = useState(false);
+
+  const socialSelection: SocialSelection =
+    !plazaAvailable && (rawSelection.kind === "all" || rawSelection.kind === "circle")
+      ? { kind: "me" }
+      : rawSelection;
 
   useEffect(() => {
     if (!highlightExposedCats) return;
@@ -392,33 +394,31 @@ function useFriendsViewSelection({
 
   useEffect(() => {
     if (!snapshot) return;
-    if (selectedId !== ME_SELECTION && !snapshot.friends.some((f) => f.deviceId === selectedId)) {
-      setSelectedId(snapshot.friends[0]?.deviceId ?? ME_SELECTION);
+    if (rawSelection.kind === "friend" && !snapshot.friends.some((f) => f.deviceId === rawSelection.deviceId)) {
+      setSocialSelection(
+        plazaAvailable
+          ? { kind: "all" }
+          : snapshot.friends[0]
+            ? { kind: "friend", deviceId: snapshot.friends[0].deviceId }
+            : { kind: "me" },
+      );
     }
-    if (socialSelection.kind === "friend" && !snapshot.friends.some((f) => f.deviceId === socialSelection.deviceId)) {
-      setSocialSelection({ kind: "all" });
-    }
-  }, [snapshot, selectedId, socialSelection]);
+  }, [snapshot, rawSelection, plazaAvailable]);
 
   const selectFriendById = useCallback((deviceId: string) => {
-    setSelectedId(deviceId);
     setSocialSelection({ kind: "friend", deviceId });
   }, []);
 
-  const activeFriendId = plazaAvailable
-    ? socialSelection.kind === "friend" ? socialSelection.deviceId : null
-    : selectedId === ME_SELECTION ? null : selectedId;
   const selectedFriend = useMemo(
-    () => (activeFriendId && snapshot ? snapshot.friends.find((f) => f.deviceId === activeFriendId) ?? null : null),
-    [snapshot, activeFriendId],
+    () =>
+      socialSelection.kind === "friend" && snapshot
+        ? snapshot.friends.find((f) => f.deviceId === socialSelection.deviceId) ?? null
+        : null,
+    [snapshot, socialSelection],
   );
   const returnFriend = useMemo(
     () => (returnFriendId ? snapshot?.friends.find((f) => f.deviceId === returnFriendId) ?? null : null),
     [snapshot, returnFriendId],
-  );
-  const onlineFriendsCount = useMemo(
-    () => (snapshot?.friends ?? []).filter((f) => f.status !== "offline").length,
-    [snapshot],
   );
   const localExposedAgents = useMemo(() => {
     const ids = new Set(snapshot?.profile.exposedCatIds ?? []);
@@ -439,7 +439,6 @@ function useFriendsViewSelection({
   const handleGoToMyProfile = useCallback((friendId: string) => {
     setReturnFriendId(friendId);
     setHighlightExposedCats(true);
-    setSelectedId(ME_SELECTION);
     setSocialSelection({ kind: "me" });
   }, []);
 
@@ -454,8 +453,6 @@ function useFriendsViewSelection({
   }, [returnFriendId, selectFriendById, refreshFriends]);
 
   return {
-    selectedId,
-    setSelectedId,
     socialSelection,
     setSocialSelection,
     highlightExposedCats,
@@ -463,7 +460,6 @@ function useFriendsViewSelection({
     selectFriendById,
     selectedFriend,
     returnFriend,
-    onlineFriendsCount,
     localExposedAgents,
     defaultLocalAgent,
     activeCircle,
@@ -528,49 +524,24 @@ export function FriendsView({
 
   return (
     <div className="friends-view">
-      {plazaAvailable && socialState ? (
-        <SocialRailPane
-          snapshot={snapshot}
-          socialState={socialState}
-          circles={resolvedCircles}
-          selection={sel.socialSelection}
-          query={railQuery}
-          loadingCard={actions.loadingCard}
-          onQueryChange={setRailQuery}
-          onSelect={(next) => {
-            sel.setSocialSelection(next);
-            if (next.kind === "friend") sel.setSelectedId(next.deviceId);
-            if (next.kind !== "me") sel.setHighlightExposedCats(false);
-          }}
-          onOpenCard={() => void actions.handleOpenCard()}
-          onOpenAdd={() => modals.setAddModalOpen(true)}
-        />
-      ) : (
-        <FriendsListPane
-          mobile={remoteMode}
-          snapshot={snapshot}
-          loading={actions.loading}
-          selectedId={sel.selectedId}
-          localExposedAgents={sel.localExposedAgents}
-          onlineFriendsCount={sel.onlineFriendsCount}
-          loadingCard={actions.loadingCard}
-          busyRequestId={actions.busyRequestId}
-          onSelect={(id) => {
-            if (id === ME_SELECTION) {
-              sel.setSelectedId(id);
-              sel.setSocialSelection({ kind: "me" });
-            } else {
-              sel.selectFriendById(id);
-              sel.setHighlightExposedCats(false);
-            }
-          }}
-          onOpenCard={() => void actions.handleOpenCard()}
-          onOpenAdd={() => modals.setAddModalOpen(true)}
-          onAcceptRequest={(id) => void actions.handleAcceptRequest(id)}
-          onRejectRequest={(id) => void actions.handleRejectRequest(id)}
-          onCancelRequest={(id) => void actions.handleCancelRequest(id)}
-        />
-      )}
+      <SocialRailPane
+        snapshot={snapshot}
+        socialState={socialState}
+        plazaAvailable={plazaAvailable}
+        loading={actions.loading}
+        mobile={remoteMode}
+        circles={resolvedCircles}
+        selection={sel.socialSelection}
+        query={railQuery}
+        loadingCard={actions.loadingCard}
+        onQueryChange={setRailQuery}
+        onSelect={(next) => {
+          sel.setSocialSelection(next);
+          if (next.kind !== "me") sel.setHighlightExposedCats(false);
+        }}
+        onOpenCard={() => void actions.handleOpenCard()}
+        onOpenAdd={() => modals.setAddModalOpen(true)}
+      />
 
       <section className="friends-detail-pane">
         <div className="friends-detail-inner">
@@ -578,7 +549,6 @@ export function FriendsView({
             plazaAvailable={plazaAvailable}
             socialState={socialState}
             socialSelection={sel.socialSelection}
-            selectedId={sel.selectedId}
             selectedFriend={sel.selectedFriend}
             resolvedCircles={resolvedCircles}
             activeCircle={sel.activeCircle}
@@ -608,7 +578,6 @@ export function FriendsView({
             onOpenTopic={(id) => void actions.handleOpenTopic(id)}
             onSocialStateChange={setSocialState}
             onSelectSocial={sel.setSocialSelection}
-            onSelectId={sel.setSelectedId}
             onSelectFriend={sel.selectFriendById}
             onGoToMyProfile={sel.handleGoToMyProfile}
             onReturnToFriend={sel.handleReturnToFriend}

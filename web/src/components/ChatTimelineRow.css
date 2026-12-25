@@ -54,10 +54,25 @@
   margin-top: 1px;
 }
 
+.msg-peer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-peer-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: min(84%, calc(100% - 62px), 680px);
+  min-width: 0;
+}
+
 .msg-peer-bubble {
   --reply-fold-bg: var(--subtle);
-  align-self: flex-start;
-  max-width: min(84%, 680px);
+  max-width: 100%;
   background: var(--subtle);
   border-radius: 12px;
   padding: 10px 14px;
@@ -84,10 +99,10 @@
   padding-right: 47px;
 }
 
-.msg-user-ear {
+.msg-user-ear,
+.msg-peer-ear {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px;
   padding-bottom: 4px;
   flex-shrink: 0;
@@ -96,9 +111,20 @@
   transition: opacity 0.12s ease;
 }
 
+.msg-user-ear {
+  justify-content: flex-end;
+}
+
+.msg-peer-ear {
+  gap: 2px;
+}
+
 .msg-user-row:hover .msg-user-ear,
 .msg-user-row:focus-within .msg-user-ear,
-.msg-user-ear.is-copied {
+.msg-user-ear.is-copied,
+.msg-agent-row:hover .msg-peer-ear,
+.msg-agent-row:focus-within .msg-peer-ear,
+.msg-peer-ear.is-copied {
   opacity: 1;
   pointer-events: auto;
 }
@@ -200,6 +226,21 @@
   .msg-user-ear {
     padding-bottom: 0;
     padding-right: 44px;
+  }
+
+  .msg-peer-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .msg-peer-main {
+    max-width: 100%;
+  }
+
+  .msg-peer-ear {
+    padding-bottom: 0;
+    margin-left: -5px;
   }
 
   .msg-block > .msg-user-note,

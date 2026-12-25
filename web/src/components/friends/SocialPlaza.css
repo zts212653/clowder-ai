@@ -29,6 +29,10 @@
   margin: 0 10px 8px;
 }
 
+.social-rail-search:first-child {
+  margin-top: 10px;
+}
+
 .social-me-row,
 .social-rail-row {
   border-radius: 7px;

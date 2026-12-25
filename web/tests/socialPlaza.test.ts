@@ -229,7 +229,7 @@ test("syncSocialPlazaState guards stale remote writes, degrades on disabled/loca
   }
 });
 
-test("FriendsView avoids legacy UI flash on cold mount, paints plaza on cache hit, and degrades when disabled or remote", async () => {
+test("FriendsView unifies SocialRailPane across plaza, disabled/intranet, and remote modes without cold flash", async () => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     server: { middlewareMode: true },
@@ -246,21 +246,20 @@ test("FriendsView avoids legacy UI flash on cold mount, paints plaza on cache hi
       relayUrl: "https://relay.example.com", relayConnected: true,
       friends: [], incomingRequests: [], outgoingRequests: [],
     };
-    const renderView = (remoteMode = false) =>
+    const renderView = (remoteMode = false, snap: FriendsSnapshot = snapshot) =>
       renderToStaticMarkup(
         createElement(friendsMod.FriendsView, {
-          remoteMode, agents: [], snapshot, onSnapshotChange: () => {}, onOpenFriendTopic: () => {},
+          remoteMode, agents: [], snapshot: snap, onSnapshotChange: () => {}, onOpenFriendTopic: () => {},
         }),
       );
 
-    // Cold mount (snapshot ready, socialState uncached): neutral shell, never legacy FriendsListPane/MyProfilePane.
+    // Cold mount (snapshot ready, socialState uncached): neutral shell, never flashes profile pane.
     viewCacheMod.clearViewCache();
     const coldHtml = renderView(false);
     assert.match(coldHtml, /aria-busy="true"/);
-    assert.doesNotMatch(coldHtml, /friends-list-pane/);
     assert.doesNotMatch(coldHtml, /本机对外名片/);
 
-    // Warm/remount cache hit: frame-0 plaza + cached posts, no legacy UI or loading placeholder.
+    // Warm/remount cache hit: frame-0 unified rail with plaza section + cached posts.
     const cachedPost: CommunityPost = {
       id: "post-1", circleId: "rsi", deviceId: "dev-peer", authorName: "Felix", kind: "finding",
       title: "缓存首帧直出测试动态", body: "切回好友页不应闪现老版 UI。",
@@ -270,20 +269,34 @@ test("FriendsView avoids legacy UI flash on cold mount, paints plaza on cache hi
     viewCacheMod.setCached(socialPlazaCacheKey("", ""), { posts: [cachedPost], members: [] });
     const warmHtml = renderView(false);
     assert.match(warmHtml, /social-rail/);
+    assert.match(warmHtml, /广场与圈子/);
     assert.match(warmHtml, /缓存首帧直出测试动态/);
-    assert.doesNotMatch(warmHtml, /friends-list-pane/);
     assert.doesNotMatch(warmHtml, /正在同步广场内容/);
 
-    // Explicitly disabled plaza or remoteMode: renders legacy FriendsListPane without plaza rail.
+    // Disabled/intranet mode: reuses SocialRailPane without plaza section, lands on MyProfilePane, keeps friend requests.
+    const withRequest: FriendsSnapshot = {
+      ...snapshot,
+      incomingRequests: [{
+        deviceId: "dev-req", friendId: "1111-2222-3333-4444", fingerprint: "fp-req",
+        name: "内网同事", avatar: "", note: "内网直连一下", cats: [],
+        requestedAt: "2026-12-25T00:00:00Z", delivery: "lan",
+      }],
+    };
     viewCacheMod.setCached(viewCacheMod.VIEW_CACHE_KEYS.socialState, makeSocialState(false));
-    const disabledHtml = renderView(false);
-    assert.match(disabledHtml, /friends-list-pane/);
-    assert.doesNotMatch(disabledHtml, /social-rail/);
+    const disabledHtml = renderView(false, withRequest);
+    assert.match(disabledHtml, /social-rail/);
+    assert.match(disabledHtml, /猫猫好友/);
+    assert.match(disabledHtml, /新的好友/);
+    assert.match(disabledHtml, /本机对外名片/);
+    assert.doesNotMatch(disabledHtml, /广场与圈子/);
+    assert.doesNotMatch(disabledHtml, /social-pub-dot/);
 
+    // Remote/mobile mode: reuses SocialRailPane without header or plaza section.
     viewCacheMod.setCached(viewCacheMod.VIEW_CACHE_KEYS.socialState, makeSocialState(true));
     const remoteHtml = renderView(true);
-    assert.match(remoteHtml, /friends-list-pane/);
-    assert.doesNotMatch(remoteHtml, /social-rail/);
+    assert.match(remoteHtml, /social-rail/);
+    assert.doesNotMatch(remoteHtml, /social-rail-head/);
+    assert.doesNotMatch(remoteHtml, /广场与圈子/);
   } finally {
     await server.close();
   }

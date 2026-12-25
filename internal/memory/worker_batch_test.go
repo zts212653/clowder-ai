@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -276,5 +277,142 @@ func TestExtractBatchLogsFailureWithoutUserText(t *testing.T) {
 		logged := logBuf.String()
 		must(t, strings.Contains(logged, "extract.batch_failed") && strings.Contains(logged, "count=1") && strings.Contains(logged, "reason=extract_failed"), "expected failure log, got %q", logged)
 		must(t, !strings.Contains(logged, secretMsg), "failure log leaked user text: %q", logged)
+	})
+}
+
+func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("survives_frequent_restarts", func(t *testing.T) {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			comp := func(_ context.Context, _, _, user string) (string, error) {
+				calls.Add(1)
+				return mockDuplicateProposals(user, "restart-pair"), nil
+			}
+			svc := openSvc(t, dir, WithCompleter(comp))
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "restart-pair alpha"})
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "restart-pair-alpha"})
+			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+			must(t, err == nil, "set config: %v", err)
+
+			// Restart every 2h for 8h total; none of the single uptimes reach 10h.
+			for range 4 {
+				time.Sleep(2 * time.Hour)
+				synctest.Wait()
+				must(t, calls.Load() == 0, "dream fired early after restart loop: calls=%d", calls.Load())
+				must(t, svc.Close() == nil, "close before restart")
+				svc = openSvc(t, dir, WithCompleter(comp))
+			}
+
+			// Final 2h reaches 10h elapsed since enable despite only 2h uptime after last restart.
+			time.Sleep(2*time.Hour + defaultWorkerTickInterval)
+			synctest.Wait()
+			must(t, calls.Load() == 1, "expected 1 auto dream after 10h across restarts, got %d", calls.Load())
+			runs, err := svc.ListDreams(ctx)
+			must(t, err == nil && len(runs) == 1 && runs[0].Reason == "idle", "runs=%+v err=%v", runs, err)
+			items, err := svc.ListItems(ctx, "", ScopeGlobal)
+			must(t, err == nil && len(items) == 1, "consolidated items=%+v err=%v", items, err)
+		})
+	})
+
+	t.Run("legacy_enabled_without_anchor_runs_promptly", func(t *testing.T) {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			comp := func(_ context.Context, _, _, user string) (string, error) {
+				calls.Add(1)
+				return mockDuplicateProposals(user, "legacy-pair"), nil
+			}
+			svc := openSvc(t, dir, WithCompleter(comp))
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "legacy-pair alpha"})
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "legacy-pair-alpha"})
+			// Simulate a pre-fix DB where dreamEnabled=true was persisted without dream_last_at.
+			must(t, svc.write(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES('config',?)",
+					`{"enabled":true,"dreamEnabled":true,"dreamIntervalMinutes":600,"agentId":"agent-a"}`)
+				return err
+			}) == nil, "seed legacy config")
+			must(t, svc.Close() == nil, "close seeded store")
+
+			svc = openSvc(t, dir, WithCompleter(comp))
+			time.Sleep(defaultWorkerTickInterval)
+			synctest.Wait()
+			must(t, calls.Load() == 1, "expected legacy enabled DB to dream on first tick, got %d", calls.Load())
+		})
+	})
+
+	t.Run("config_update_preserves_elapsed_interval", func(t *testing.T) {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			comp := func(_ context.Context, _, _, user string) (string, error) {
+				calls.Add(1)
+				return mockDuplicateProposals(user, "shorten-pair"), nil
+			}
+			svc := openSvc(t, dir, WithCompleter(comp))
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "shorten-pair one"})
+			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "shorten-pair-one"})
+			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+			must(t, err == nil, "enable dream: %v", err)
+
+			time.Sleep(2 * time.Hour)
+			synctest.Wait()
+			must(t, calls.Load() == 0, "should not fire before 10h")
+
+			// Toggling Enabled restarts the worker and lowering interval to 60m makes 2h elapsed immediately due.
+			_, err = svc.SetConfig(ctx, Config{Enabled: true, DreamEnabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
+			must(t, err == nil, "update config: %v", err)
+			time.Sleep(defaultWorkerTickInterval)
+			synctest.Wait()
+			must(t, calls.Load() == 1, "expected immediate dream after lowering interval below elapsed time, got %d", calls.Load())
+		})
+	})
+}
+
+// serial: temporarily replaces the process-wide application log sink.
+func TestAutoDreamLogsFailureAndRetriesAfterBackoff(t *testing.T) {
+	dir := t.TempDir()
+	var logBuf lockedBuffer
+	restore := applog.SetOutputForTest(&logBuf)
+	defer restore()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		const secretErr = "仅测试做梦失败不泄漏的敏感内容"
+		var calls atomic.Int32
+		comp := func(_ context.Context, _, _, user string) (string, error) {
+			if calls.Add(1) == 1 {
+				return "", errors.New("upstream failed: " + secretErr)
+			}
+			return mockDuplicateProposals(user, "retry-pair"), nil
+		}
+		svc := openSvc(t, dir, WithCompleter(comp))
+		save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "retry-pair one"})
+		save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "retry-pair-one"})
+		_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+		must(t, err == nil, "set config: %v", err)
+
+		// First attempt at 10h fails, logs without leaking raw text, and backs off 15m instead of 10h.
+		time.Sleep(600*time.Minute + defaultWorkerTickInterval)
+		synctest.Wait()
+		must(t, calls.Load() == 1, "expected 1st attempt at 10h, got %d", calls.Load())
+		logged := logBuf.String()
+		must(t, strings.Contains(logged, "dream.auto_failed") && strings.Contains(logged, "reason=dream_failed"), "expected dream.auto_failed log, got %q", logged)
+		must(t, !strings.Contains(logged, secretErr), "dream failure log leaked detail: %q", logged)
+
+		// Still in backoff window at +5m.
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		must(t, calls.Load() == 1, "must stay backed off at +5m, got %d", calls.Load())
+
+		// Retries and succeeds after 15m backoff without waiting another 10h.
+		time.Sleep(10*time.Minute + defaultWorkerTickInterval)
+		synctest.Wait()
+		must(t, calls.Load() == 2, "expected retry after 15m backoff, got %d", calls.Load())
+		items, err := svc.ListItems(ctx, "", ScopeGlobal)
+		must(t, err == nil && len(items) == 1, "expected consolidated items after retry, got %+v %v", items, err)
 	})
 }

@@ -254,7 +254,7 @@ function TimelineItemEntry({
 }
 
 const CHAT_QUOTE_CHROME_SELECTOR =
-  ".msg-footer, .msg-user-ear, .msg-agent-head, .msg-reply-ref, .msg-spawned-links, .timeline-history-gate, .empty-state, .md-code-head, .msg-user-note, .dm-fold-summary";
+  ".msg-footer, .msg-user-ear, .msg-peer-ear, .msg-agent-head, .msg-reply-ref, .msg-spawned-links, .timeline-history-gate, .empty-state, .md-code-head, .msg-user-note, .dm-fold-summary";
 
 function closestAnchorEl(node: Node): HTMLElement | null {
   const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;

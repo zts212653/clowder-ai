@@ -1,7 +1,5 @@
 import type { Agent, FriendCat, FriendView } from "../../lib/api";
 
-export const ME_SELECTION = "__me__";
-
 export function formatFriendStatusLabel(
   status: FriendView["status"],
   latencyMs: number | undefined,

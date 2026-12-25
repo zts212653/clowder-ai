@@ -248,7 +248,7 @@ func TestSkillsStampCachesLegalSymlinkAndOversizedSkills(t *testing.T) {
 		t.Fatalf("digest cache not populated: over=%+v", firstOver)
 	}
 	firstOverStamp := computeSkillTreeStamp(resolveSkillDirPath(oversizedDir))
-	if firstOver.stamp != firstOverStamp {
+	if firstOver.stamp.incomplete || firstOverStamp.incomplete || firstOver.stamp.stamp != firstOverStamp.stamp {
 		t.Fatalf("oversized stamp mismatch on cache entry: cached=%+v fresh=%+v", firstOver.stamp, firstOverStamp)
 	}
 	view2, err := mgr.View()

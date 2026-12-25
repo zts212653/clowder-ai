@@ -251,7 +251,7 @@ func TestEngineCancelAllCancelsEndlessTimerAndPreservesMode(t *testing.T) {
 
 	eng.scheduleEndlessDispatch(tp.ID, "claude", "宪宪", trigger, 2, false, 10*time.Minute, 0)
 	mustPost(t, eng, tp.ID, "@宪宪 开始")
-	waitSignalTimeout(t, started, 2*time.Second, "mock agent did not start")
+	waitSignal(t, started, "mock agent did not start")
 
 	eng.CancelAll()
 	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -322,7 +322,7 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	tp := mustTopic(t, st, store.Topic{Title: "目标锁死测试", LeadAgentID: "claude", EndlessMode: true})
 	topicID = tp.ID
 	mustPost(t, eng, tp.ID, "开始持续学习探索")
-	waitSignalTimeout(t, doneCh, 4*time.Second, "timed out waiting for round 2")
+	waitSignal(t, doneCh, "timed out waiting for round 2")
 
 	cur := mustGetTopic(t, st, tp.ID)
 	cur.EndlessMode = false
