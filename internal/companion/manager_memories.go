@@ -168,9 +168,20 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 		m.mu.Unlock()
 		return Memory{}, err
 	}
-	if in.ByAgent && (!cur.AutoUpdate || cur.Pinned || in.AutoUpdate != nil || in.Pinned != nil || in.VisibleAgents != nil) {
-		m.mu.Unlock()
-		return Memory{}, ErrMemoryLocked
+	if in.ByAgent {
+		if !cur.AutoUpdate || cur.Pinned || in.AutoUpdate != nil || in.Pinned != nil ||
+			in.VisibleAgents != nil || in.Title != nil || in.Prompt != nil || in.MaxChars != nil || in.SyncCLI != nil {
+			m.mu.Unlock()
+			return Memory{}, ErrMemoryLocked
+		}
+		if in.Sources != nil {
+			merged := dedupeStrings(append(append([]string{}, cur.Sources...), *in.Sources...))
+			in.Sources = &merged
+		}
+		if in.Content != nil && strings.TrimSpace(*in.Content) == "" && strings.TrimSpace(cur.Content) != "" {
+			m.mu.Unlock()
+			return Memory{}, ErrMemoryLocked
+		}
 	}
 	effectiveMaxChars := clampMaxChars(cur.MaxChars)
 	if in.MaxChars != nil {
@@ -207,6 +218,10 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 			cur.Sources = dedupeStrings(*in.Sources)
 		}
 		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
+		cur.Source = ""
+		if in.ByAgent {
+			cur.Source = memorySourceAuto
+		}
 		cur.Version++
 	} else if configChanged {
 		cur.Version++
@@ -295,24 +310,19 @@ func (m *Manager) DeleteMemory(ctx context.Context, id string) error {
 }
 
 func (m *Manager) DeleteMemoryByActor(ctx context.Context, id string, byAgent bool) error {
+	return m.DeleteMemoryChecked(ctx, id, nil, byAgent)
+}
+
+// DeleteMemoryChecked deletes a memory only when expectedVersion matches inside the
+// same manager lock used for the write, keeping the entry and history on conflict.
+func (m *Manager) DeleteMemoryChecked(ctx context.Context, id string, expectedVersion *int64, byAgent bool) error {
+	loc := m.resolvedLocale(ctx)
 	id = strings.TrimSpace(id)
 	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
+	idx, removed, err := m.findMemoryCheckedLocked(loc, id, expectedVersion)
+	if err != nil {
 		m.mu.Unlock()
 		return err
-	}
-	idx := -1
-	var removed Memory
-	for i := range m.memories {
-		if m.memories[i].ID == id {
-			idx = i
-			removed = m.memories[i]
-			break
-		}
-	}
-	if idx < 0 {
-		m.mu.Unlock()
-		return ErrMemoryNotFound
 	}
 	if byAgent && (!removed.AutoUpdate || removed.Pinned) {
 		m.mu.Unlock()
@@ -320,7 +330,7 @@ func (m *Manager) DeleteMemoryByActor(ctx context.Context, id string, byAgent bo
 	}
 	next := cloneMemoriesSlice(m.memories)
 	next = slices.Delete(next, idx, idx+1)
-	err := atomicWriteJSON(m.memoriesPath(), next)
+	err = atomicWriteJSON(m.memoriesPath(), next)
 	if err != nil {
 		m.mu.Unlock()
 		return err

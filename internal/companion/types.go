@@ -65,6 +65,7 @@ type MemorySnapshot struct {
 	Version int64    `json:"version"`
 	SavedAt string   `json:"savedAt"`
 	Reason  string   `json:"reason,omitempty"`
+	Source  string   `json:"source,omitempty"`
 	Content string   `json:"content"`
 	Sources []string `json:"sources,omitempty"`
 }
@@ -91,6 +92,7 @@ type Memory struct {
 	Version       int64            `json:"version"`
 	Content       string           `json:"content"`
 	Sources       []string         `json:"sources"`
+	Source        string           `json:"source,omitempty"`
 	History       []MemorySnapshot `json:"history,omitempty"`
 	UpdatedAt     string           `json:"updatedAt,omitempty"`
 	SortOrder     int              `json:"sortOrder"`
