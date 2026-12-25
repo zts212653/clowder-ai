@@ -185,6 +185,10 @@ func TestTelemetryReporterSendCadenceAndControls(t *testing.T) {
 }
 
 func TestTelemetryReporterRespectsDoNotTrackAndDevVersion(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("CLOWDER_TELEMETRY", "")
+	t.Setenv("CLOWDER_TELEMETRY_ALLOW_DEV", "")
+
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -198,8 +202,18 @@ func TestTelemetryReporterRespectsDoNotTrackAndDevVersion(t *testing.T) {
 		Endpoint: srv.URL,
 		Version:  "dev",
 	})
-	if rep.SendIfDue(context.Background()) {
-		t.Fatalf("expected dev version to be suppressed")
+	for _, suppressedVer := range []string{"dev", "v2.9.9-test", "v2.9.9-port-test"} {
+		rep.SetVersion(suppressedVer)
+		status, err := rep.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status(%s): %v", suppressedVer, err)
+		}
+		if !status.DevSuppressed || status.EffectiveEnabled {
+			t.Fatalf("expected %s to be suppressed: %+v", suppressedVer, status)
+		}
+		if rep.SendIfDue(context.Background()) {
+			t.Fatalf("expected %s version to be suppressed", suppressedVer)
+		}
 	}
 
 	rep.SetVersion("v2.1.0")
