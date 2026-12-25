@@ -57,6 +57,34 @@ export interface AgentProfile {
   autoUpdate: boolean;
   sources: string[];
   updatedAt?: string;
+  version?: number;
+  pinnedFields?: string[];
+}
+
+export interface AgentProfileSnapshot {
+  version: number;
+  savedAt: string;
+  reason?: string;
+  summary: string;
+  strengths: string;
+  cautions: string;
+  personality?: string;
+  moments?: string;
+  sources: string[];
+}
+
+export interface AgentProfileHistoryView {
+  agentId: string;
+  version: number;
+  pinnedFields?: string[];
+  history: AgentProfileSnapshot[];
+}
+
+export interface AgentProfileRestoreInput {
+  snapshotVersion: number;
+  expectedVersion: number;
+  field?: string;
+  reason?: string;
 }
 
 export interface AgentProfilePatch {
@@ -67,6 +95,8 @@ export interface AgentProfilePatch {
   moments?: string;
   autoUpdate?: boolean;
   sources?: string[];
+  pinnedFields?: string[];
+  expectedVersion?: number;
   clear?: boolean;
 }
 

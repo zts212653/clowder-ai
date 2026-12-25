@@ -7,6 +7,16 @@ export const AGENT_PROFILE_CAUTIONS_MAX = 160;
 export const AGENT_PROFILE_PERSONALITY_MAX = 120;
 export const AGENT_PROFILE_MOMENTS_MAX = 240;
 
+export type AgentProfileFieldKey = "summary" | "strengths" | "cautions" | "personality" | "moments";
+
+export const PROFILE_FIELD_KEYS: readonly AgentProfileFieldKey[] = [
+  "summary",
+  "strengths",
+  "cautions",
+  "personality",
+  "moments",
+];
+
 export function normalizeAgentProfile(profile?: Partial<AgentProfile> | null): AgentProfile {
   return {
     summary: profile?.summary ?? "",
@@ -17,6 +27,8 @@ export function normalizeAgentProfile(profile?: Partial<AgentProfile> | null): A
     autoUpdate: profile?.autoUpdate ?? true,
     sources: Array.isArray(profile?.sources) ? profile.sources : [],
     updatedAt: profile?.updatedAt ?? "",
+    version: typeof profile?.version === "number" ? profile.version : 0,
+    pinnedFields: Array.isArray(profile?.pinnedFields) ? profile.pinnedFields : [],
   };
 }
 

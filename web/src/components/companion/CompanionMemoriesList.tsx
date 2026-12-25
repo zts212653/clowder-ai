@@ -1,4 +1,4 @@
-import { Lock, Terminal } from "lucide-react";
+import { Lock, Pin, Terminal } from "lucide-react";
 import type { Agent, CompanionMemory } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
@@ -61,6 +61,11 @@ function CompanionMemoryRow({
           {mem.syncCli && (
             <span className="comp-meta-ico" title={L("已同步到外部 CLI", "Synced to external CLIs")}>
               <Terminal size={11} />
+            </span>
+          )}
+          {mem.pinned && (
+            <span className="comp-meta-ico" title={L("已固定（后台不压缩不删改）", "Pinned (protected from auto-trim)")}>
+              <Pin size={11} />
             </span>
           )}
           {!mem.autoUpdate && (

@@ -142,6 +142,26 @@ export interface CompanionConfig {
   greeting?: CompanionDraftGreeting | null;
 }
 
+export interface CompanionMemorySnapshot {
+  version: number;
+  savedAt: string;
+  reason?: string;
+  content: string;
+  sources?: string[];
+}
+
+export interface CompanionMemoryHistoryView {
+  id: string;
+  version: number;
+  pinned: boolean;
+  history: CompanionMemorySnapshot[];
+}
+
+export interface CompanionMemoryRestoreInput {
+  snapshotVersion: number;
+  expectedVersion: number;
+}
+
 export interface CompanionMemory {
   id: string;
   title: string;
@@ -150,6 +170,8 @@ export interface CompanionMemory {
   visibleAgents: string[];
   autoUpdate: boolean;
   syncCli: boolean;
+  pinned?: boolean;
+  version?: number;
   content: string;
   sources: string[];
   updatedAt?: string;

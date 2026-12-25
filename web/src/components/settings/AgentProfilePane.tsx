@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   isAgentReady,
@@ -7,7 +7,7 @@ import {
   type AgentProfilePatch,
   type CompanionSnapshot,
 } from "../../lib/api";
-import { tr, useI18n } from "../../lib/i18n";
+import { useI18n } from "../../lib/i18n";
 import {
   formatAgentProfilePromptPreview,
   formatCompanionCadence,
@@ -15,8 +15,22 @@ import {
   hasAgentProfileContent,
   normalizeAgentProfile,
   resolveCompanionMainAgentName,
+  type AgentProfileFieldKey,
 } from "../../lib/agentProfile";
 import { buildProfileFromTemplate } from "../../lib/agentTemplates";
+import {
+  describeProfilePatchTarget,
+  formatProfileSnapshotText,
+  parseProfileConflict,
+  togglePinnedField,
+  type ProfileConflictPayload,
+} from "../../lib/historyConflict";
+import {
+  HistoryRestorePanel,
+  VersionConflictBox,
+  useVersionHistory,
+  type HistorySnapshotItem,
+} from "../../ui/HistoryRestorePanel";
 import {
   AgentProfileEditorCard,
   AgentProfileEmptyCard,
@@ -28,12 +42,24 @@ import "./AgentProfilePane.css";
 
 export { formatAgentProfilePromptPreview, hasAgentProfileContent, normalizeAgentProfile };
 
-const AUTOSAVE_DELAY_MS = 420;
-
 export interface AgentProfileSaveFeedback {
   saving: boolean;
   notice: string;
   error: string;
+}
+
+export interface AgentProfileGuardState {
+  blocked: boolean;
+  saving: boolean;
+  conflict: boolean;
+}
+
+export interface AgentProfileGuardHandle {
+  isBlocked: () => boolean;
+  hasConflict: () => boolean;
+  isSaving: () => boolean;
+  saveDraft: () => Promise<boolean>;
+  discardDraft: () => void;
 }
 
 interface AgentProfilePaneProps {
@@ -41,6 +67,8 @@ interface AgentProfilePaneProps {
   agents?: Agent[];
   companion?: CompanionSnapshot | null;
   initialOpenRoleTemplates?: boolean;
+  guardRef?: React.RefObject<AgentProfileGuardHandle | null>;
+  onGuardStateChange?: (state: AgentProfileGuardState) => void;
   onProfileSaved: (updated: Agent) => Promise<void> | void;
   onFeedback?: (fb: AgentProfileSaveFeedback) => void;
   onOrganizeNow?: () => Promise<void> | void;
@@ -48,111 +76,30 @@ interface AgentProfilePaneProps {
   onOpenCompanionSettings?: () => void;
 }
 
-type ProfileTextFields = {
-  agentId: string;
-  summary: string;
-  strengths: string;
-  cautions: string;
-  personality: string;
-  moments: string;
+type ProfileFields = Record<AgentProfileFieldKey, string>;
+
+type ProfileConflictState = {
+  kind: "patch" | "restore";
+  payload: ProfileConflictPayload;
+  patch?: AgentProfilePatch;
+  snapshotVersion?: number;
+  targetText: string;
 };
 
-function resizeTextarea(el: HTMLTextAreaElement | null) {
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.max(24, el.scrollHeight)}px`;
-}
+const pickFields = (p: AgentProfile): ProfileFields => ({
+  summary: p.summary,
+  strengths: p.strengths,
+  cautions: p.cautions,
+  personality: p.personality ?? "",
+  moments: p.moments ?? "",
+});
 
-function useAgentProfilePersist({
-  agent, onProfileSaved, onFeedback, setAutoUpdate, setSources, setUpdatedAt,
-  clearDraftFields,
-}: {
-  agent: Agent;
-  onProfileSaved: (updated: Agent) => Promise<void> | void;
-  onFeedback?: (fb: AgentProfileSaveFeedback) => void;
-  setAutoUpdate: React.Dispatch<React.SetStateAction<boolean>>;
-  setSources: React.Dispatch<React.SetStateAction<string[]>>;
-  setUpdatedAt: React.Dispatch<React.SetStateAction<string>>;
-  clearDraftFields: () => void;
-}) {
-  const initial = normalizeAgentProfile(agent.profile);
-  const mountedRef = useRef(true);
-  const activeAgentIdRef = useRef(agent.id);
-  const saveTimerRef = useRef<number | null>(null);
-  const savedTextRef = useRef<ProfileTextFields>({
-    agentId: agent.id, summary: initial.summary, strengths: initial.strengths,
-    cautions: initial.cautions, personality: initial.personality, moments: initial.moments,
-  });
-  const latestTextRef = useRef<ProfileTextFields>({ ...savedTextRef.current });
-  const onProfileSavedRef = useRef(onProfileSaved);
-  onProfileSavedRef.current = onProfileSaved;
-  const onFeedbackRef = useRef(onFeedback);
-  onFeedbackRef.current = onFeedback;
-
-  const cancelSaveTimer = useCallback(() => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-  }, []);
-
-  const persistPatch = useCallback(
-    async (targetId: string, patch: AgentProfilePatch, successNotice: string) => {
-      if (mountedRef.current && activeAgentIdRef.current === targetId) {
-        onFeedbackRef.current?.({ saving: true, notice: "", error: "" });
-      }
-      try {
-        const updated = await api.updateAgentProfile(targetId, patch);
-        const norm = normalizeAgentProfile(updated.profile);
-        if (savedTextRef.current.agentId === targetId) {
-          savedTextRef.current = {
-            agentId: targetId, summary: norm.summary, strengths: norm.strengths,
-            cautions: norm.cautions, personality: norm.personality, moments: norm.moments,
-          };
-        }
-        await onProfileSavedRef.current(updated);
-        if (mountedRef.current && activeAgentIdRef.current === targetId) {
-          setAutoUpdate(norm.autoUpdate);
-          setSources(norm.sources);
-          setUpdatedAt(norm.updatedAt ?? "");
-          if (patch.clear) {
-            clearDraftFields();
-            latestTextRef.current = { agentId: targetId, summary: "", strengths: "", cautions: "", personality: "", moments: "" };
-          }
-          onFeedbackRef.current?.({ saving: false, notice: successNotice, error: "" });
-        }
-      } catch (e) {
-        if (mountedRef.current && activeAgentIdRef.current === targetId) {
-          onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
-        }
-      }
-    },
-    [clearDraftFields, setAutoUpdate, setSources, setUpdatedAt],
-  );
-
-  const flushTextChanges = useCallback(() => {
-    cancelSaveTimer();
-    const cur = latestTextRef.current;
-    const saved = savedTextRef.current;
-    if (cur.agentId !== saved.agentId) return;
-    if (
-      cur.summary === saved.summary && cur.strengths === saved.strengths &&
-      cur.cautions === saved.cautions && cur.personality === saved.personality &&
-      cur.moments === saved.moments
-    ) return;
-    const patch: AgentProfilePatch = {
-      summary: cur.summary, strengths: cur.strengths, cautions: cur.cautions,
-      personality: cur.personality, moments: cur.moments,
-    };
-    savedTextRef.current = { ...cur };
-    void persistPatch(cur.agentId, patch, tr("画像已保存", "Profile saved"));
-  }, [cancelSaveTimer, persistPatch]);
-
-  return {
-    mountedRef, activeAgentIdRef, saveTimerRef, savedTextRef, latestTextRef,
-    onFeedbackRef, cancelSaveTimer, persistPatch, flushTextChanges,
-  };
-}
+const fieldsEqual = (a: ProfileFields, b: ProfileFields) =>
+  a.summary === b.summary &&
+  a.strengths === b.strengths &&
+  a.cautions === b.cautions &&
+  a.personality === b.personality &&
+  a.moments === b.moments;
 
 function useAgentProfileOrganize({
   agent, companion, filled, mountedRef, onFeedbackRef, onOrganizeNow, onEnableAutoOrganize,
@@ -185,9 +132,7 @@ function useAgentProfileOrganize({
       await onOrganizeNow();
     } catch (e) {
       pendingOrganizeRef.current = null;
-      if (mountedRef.current) {
-        onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
-      }
+      if (mountedRef.current) onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
     } finally {
       if (mountedRef.current) setTriggeringOrganize(false);
     }
@@ -198,13 +143,9 @@ function useAgentProfileOrganize({
     setEnablingAuto(true);
     try {
       await onEnableAutoOrganize();
-      if (mountedRef.current) {
-        onFeedbackRef.current?.({ saving: false, notice: L("已开启主猫自动整理", "Auto-organize enabled"), error: "" });
-      }
+      if (mountedRef.current) onFeedbackRef.current?.({ saving: false, notice: L("已开启主猫自动整理", "Auto-organize enabled"), error: "" });
     } catch (e) {
-      if (mountedRef.current) {
-        onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
-      }
+      if (mountedRef.current) onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
     } finally {
       if (mountedRef.current) setEnablingAuto(false);
     }
@@ -221,15 +162,13 @@ function useAgentProfileOrganize({
       onFeedbackRef.current?.({ saving: false, notice: L("暂无可整理的对话记录", "No conversations to organize yet"), error: "" });
       return;
     }
-    if (!filled && pending.agentId === agent.id) {
-      onFeedbackRef.current?.({
-        saving: false,
-        notice: L(`整理完成，暂无 ${agent.displayName} 的协作实证`, `Organize finished — no evidence for ${agent.displayName} yet`),
-        error: "",
-      });
-      return;
-    }
-    onFeedbackRef.current?.({ saving: false, notice: L("整理完成", "Organize finished"), error: "" });
+    onFeedbackRef.current?.({
+      saving: false,
+      notice: !filled && pending.agentId === agent.id
+        ? L(`整理完成，暂无 ${agent.displayName} 的协作实证`, `Organize finished — no evidence for ${agent.displayName} yet`)
+        : L("整理完成", "Organize finished"),
+      error: "",
+    });
   }, [organizing, lastOrganizedAt, lastOrganizeError, lastOrganizeSummary, filled, agent.id, agent.displayName, L, onFeedbackRef]);
 
   return {
@@ -238,207 +177,216 @@ function useAgentProfileOrganize({
   };
 }
 
-interface AgentProfileSyncEffectsParams {
-  agent: Agent;
-  persist: ReturnType<typeof useAgentProfilePersist>;
-  clearTimerRef: React.RefObject<number | null>;
-  applyNormalized: (norm: ReturnType<typeof normalizeAgentProfile>) => void;
-  resetViewFlags: () => void;
-}
-
-function useAgentProfileSyncEffects({
-  agent, persist, clearTimerRef, applyNormalized, resetViewFlags,
-}: AgentProfileSyncEffectsParams) {
-  const serverSig = JSON.stringify(normalizeAgentProfile(agent.profile));
-  const syncedSigRef = useRef(`${agent.id}|${serverSig}`);
-
-  useEffect(() => {
-    const switching = persist.activeAgentIdRef.current !== agent.id;
-    if (switching) {
-      persist.flushTextChanges();
-      persist.activeAgentIdRef.current = agent.id;
-      resetViewFlags();
-    }
-    const nextSig = `${agent.id}|${serverSig}`;
-    if (!switching && nextSig === syncedSigRef.current) return;
-    syncedSigRef.current = nextSig;
-    const norm = normalizeAgentProfile(agent.profile);
-    persist.savedTextRef.current = {
-      agentId: agent.id, summary: norm.summary, strengths: norm.strengths,
-      cautions: norm.cautions, personality: norm.personality, moments: norm.moments,
-    };
-    persist.latestTextRef.current = { ...persist.savedTextRef.current };
-    applyNormalized(norm);
-  }, [agent.id, agent.profile, serverSig, persist.flushTextChanges, persist.activeAgentIdRef, persist.savedTextRef, persist.latestTextRef, applyNormalized, resetViewFlags]);
-
-  useEffect(() => {
-    persist.mountedRef.current = true;
-    return () => {
-      persist.flushTextChanges();
-      persist.mountedRef.current = false;
-      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
-    };
-  }, [persist.flushTextChanges, persist.mountedRef, clearTimerRef]);
-}
-
-function useAgentProfileDraftHandlers({
-  agentId, summary, strengths, cautions, personality, moments, autoUpdate, confirmClear,
-  setSummary, setStrengths, setCautions, setPersonality, setMoments, setAutoUpdate, setConfirmClear,
-  isComposingRef, clearTimerRef, persist,
-}: {
-  agentId: string;
-  summary: string;
-  strengths: string;
-  cautions: string;
-  personality: string;
-  moments: string;
-  autoUpdate: boolean;
-  confirmClear: boolean;
-  setSummary: (v: string) => void;
-  setStrengths: (v: string) => void;
-  setCautions: (v: string) => void;
-  setPersonality: (v: string) => void;
-  setMoments: (v: string) => void;
-  setAutoUpdate: (v: boolean) => void;
-  setConfirmClear: (v: boolean) => void;
-  isComposingRef: React.RefObject<boolean>;
-  clearTimerRef: React.RefObject<number | null>;
-  persist: ReturnType<typeof useAgentProfilePersist>;
-}) {
-  const { L } = useI18n();
-  const handleFieldChange = (field: "summary" | "strengths" | "cautions" | "personality" | "moments", value: string) => {
-    const next = { agentId, summary, strengths, cautions, personality, moments, [field]: value };
-    if (field === "summary") setSummary(value);
-    else if (field === "strengths") setStrengths(value);
-    else if (field === "cautions") setCautions(value);
-    else if (field === "personality") setPersonality(value);
-    else setMoments(value);
-    persist.latestTextRef.current = next;
-    persist.cancelSaveTimer();
-    if (isComposingRef.current) return;
-    persist.saveTimerRef.current = window.setTimeout(() => {
-      persist.saveTimerRef.current = null;
-      persist.flushTextChanges();
-    }, AUTOSAVE_DELAY_MS);
-  };
-
-  const handleToggleAutoUpdate = () => {
-    persist.flushTextChanges();
-    const next = !autoUpdate;
-    setAutoUpdate(next);
-    void persist.persistPatch(
-      agentId, { autoUpdate: next },
-      next ? L("已开启自动更新", "Auto-update enabled") : L("已锁定，主猫不再覆盖", "Locked — Main Cat won't overwrite"),
-    );
-  };
-
-  const handleClearClick = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
-      clearTimerRef.current = window.setTimeout(() => setConfirmClear(false), 2600);
-      return;
-    }
-    if (clearTimerRef.current !== null) { window.clearTimeout(clearTimerRef.current); clearTimerRef.current = null; }
-    setConfirmClear(false);
-    persist.cancelSaveTimer();
-    void persist.persistPatch(agentId, { clear: true }, L("已清空画像", "Profile cleared"));
-  };
-
-  return { handleFieldChange, handleToggleAutoUpdate, handleClearClick };
-}
-
-function useAgentProfileDraft({
-  agent, initialOpenRoleTemplates = false, onProfileSaved, onFeedback,
-}: {
-  agent: Agent;
-  initialOpenRoleTemplates?: boolean;
-  onProfileSaved: (updated: Agent) => Promise<void> | void;
-  onFeedback?: (fb: AgentProfileSaveFeedback) => void;
-}) {
-  const initial = normalizeAgentProfile(agent.profile);
-  const [summary, setSummary] = useState(initial.summary);
-  const [strengths, setStrengths] = useState(initial.strengths);
-  const [cautions, setCautions] = useState(initial.cautions);
-  const [personality, setPersonality] = useState(initial.personality);
-  const [moments, setMoments] = useState(initial.moments);
-  const [autoUpdate, setAutoUpdate] = useState(initial.autoUpdate);
-  const [sources, setSources] = useState<string[]>(initial.sources);
-  const [updatedAt, setUpdatedAt] = useState(initial.updatedAt ?? "");
+function useAgentProfileController({
+  agent, initialOpenRoleTemplates = false, guardRef, onGuardStateChange, onProfileSaved, onFeedback,
+}: AgentProfilePaneProps) {
+  const { L, resolvedLocale } = useI18n();
+  const [serverProfile, setServerProfile] = useState<AgentProfile>(() => normalizeAgentProfile(agent.profile));
+  const [draft, setDraft] = useState<ProfileFields>(() => pickFields(normalizeAgentProfile(agent.profile)));
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState<ProfileConflictState | null>(null);
   const [editingEmpty, setEditingEmpty] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(initialOpenRoleTemplates);
   const [applyingTemplate, setApplyingTemplate] = useState(false);
 
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const onProfileSavedRef = useRef(onProfileSaved);
+  onProfileSavedRef.current = onProfileSaved;
+  const onFeedbackRef = useRef(onFeedback);
+  onFeedbackRef.current = onFeedback;
   const summaryInputRef = useRef<HTMLInputElement | null>(null);
-  const strengthsRef = useRef<HTMLTextAreaElement | null>(null);
-  const cautionsRef = useRef<HTMLTextAreaElement | null>(null);
-  const personalityRef = useRef<HTMLTextAreaElement | null>(null);
-  const momentsRef = useRef<HTMLTextAreaElement | null>(null);
-  const isComposingRef = useRef(false);
   const clearTimerRef = useRef<number | null>(null);
 
-  const clearDraftFields = useCallback(() => {
-    setSummary(""); setStrengths(""); setCautions(""); setPersonality(""); setMoments("");
-    setEditingEmpty(false); setPreviewOpen(false);
-  }, []);
+  const savedFields = pickFields(serverProfile);
+  const pinnedFields = serverProfile.pinnedFields ?? [];
+  const version = serverProfile.version ?? 0;
+  const isDirty = !fieldsEqual(draft, savedFields);
+  const blocked = isDirty || saving || Boolean(conflict);
+  const inputsDisabled = saving || Boolean(conflict);
 
-  const applyNormalized = useCallback((norm: ReturnType<typeof normalizeAgentProfile>) => {
-    setSummary(norm.summary); setStrengths(norm.strengths); setCautions(norm.cautions);
-    setPersonality(norm.personality); setMoments(norm.moments);
-    setAutoUpdate(norm.autoUpdate); setSources(norm.sources); setUpdatedAt(norm.updatedAt ?? "");
-  }, []);
-
-  const resetViewFlags = useCallback(() => {
-    setEditingEmpty(false); setPreviewOpen(false); setConfirmClear(false); setTemplateOpen(false);
-  }, []);
-
-  const persist = useAgentProfilePersist({
-    agent, onProfileSaved, onFeedback, setAutoUpdate, setSources, setUpdatedAt, clearDraftFields,
+  const history = useVersionHistory(agent.id, async () => {
+    const view = await api.getAgentProfileHistory(agent.id);
+    return (view.history ?? []).map((snap) => ({
+      version: snap.version, savedAt: snap.savedAt, reason: snap.reason,
+      preview: formatProfileSnapshotText(snap, resolvedLocale),
+    }));
   });
 
-  useAgentProfileSyncEffects({ agent, persist, clearTimerRef, applyNormalized, resetViewFlags });
+  const applyServerProfile = useCallback((norm: AgentProfile, syncDraft: boolean) => {
+    setServerProfile(norm);
+    if (syncDraft) setDraft(pickFields(norm));
+  }, []);
 
-  useLayoutEffect(() => {
-    resizeTextarea(strengthsRef.current);
-    resizeTextarea(cautionsRef.current);
-    resizeTextarea(personalityRef.current);
-    resizeTextarea(momentsRef.current);
-  }, [strengths, cautions, personality, moments, editingEmpty, agent.id]);
+  const serverSig = JSON.stringify(normalizeAgentProfile(agent.profile));
+  const syncedSigRef = useRef(serverSig);
+  useEffect(() => {
+    if (serverSig === syncedSigRef.current || blocked) return;
+    syncedSigRef.current = serverSig;
+    applyServerProfile(normalizeAgentProfile(agent.profile), true);
+  }, [serverSig, agent.profile, blocked, applyServerProfile]);
 
-  const handlers = useAgentProfileDraftHandlers({
-    agentId: agent.id, summary, strengths, cautions, personality, moments, autoUpdate, confirmClear,
-    setSummary, setStrengths, setCautions, setPersonality, setMoments, setAutoUpdate, setConfirmClear,
-    isComposingRef, clearTimerRef, persist,
-  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
+      onGuardStateChange?.({ blocked: false, saving: false, conflict: false });
+    };
+  }, [onGuardStateChange]);
+
+  useEffect(() => {
+    onGuardStateChange?.({ blocked, saving, conflict: Boolean(conflict) });
+  }, [onGuardStateChange, blocked, saving, conflict]);
+
+  const runWrite = useCallback(async (
+    exec: () => Promise<Agent>,
+    notice: string,
+    onConflict: (c: ProfileConflictPayload) => ProfileConflictState,
+    onAfterOk?: () => void,
+    restoringVersion?: number,
+  ) => {
+    if (inFlightRef.current) return false;
+    inFlightRef.current = true;
+    setSaving(true);
+    if (restoringVersion !== undefined) history.setRestoringVersion(restoringVersion);
+    onFeedbackRef.current?.({ saving: true, notice: "", error: "" });
+    try {
+      const updated = await exec();
+      const norm = normalizeAgentProfile(updated.profile);
+      syncedSigRef.current = JSON.stringify(norm);
+      if (mountedRef.current) {
+        onAfterOk?.();
+        applyServerProfile(norm, true);
+        setConflict(null);
+        history.refreshIfOpen();
+        onFeedbackRef.current?.({ saving: false, notice, error: "" });
+      }
+      await onProfileSavedRef.current(updated);
+      return true;
+    } catch (e) {
+      const c = parseProfileConflict(e);
+      if (mountedRef.current) {
+        if (c) { setConflict(onConflict(c)); onFeedbackRef.current?.({ saving: false, notice: "", error: "" }); }
+        else onFeedbackRef.current?.({ saving: false, notice: "", error: e instanceof Error ? e.message : String(e) });
+      }
+      return false;
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) { setSaving(false); if (restoringVersion !== undefined) history.setRestoringVersion(null); }
+    }
+  }, [applyServerProfile, history]);
+
+  const sendPatch = useCallback((patch: AgentProfilePatch, expectedVersion: number, notice: string) => {
+    const fallback = formatProfileSnapshotText({
+      summary: patch.summary ?? draft.summary, strengths: patch.strengths ?? draft.strengths,
+      cautions: patch.cautions ?? draft.cautions, personality: patch.personality ?? draft.personality,
+      moments: patch.moments ?? draft.moments,
+    }, resolvedLocale);
+    return runWrite(
+      () => api.updateAgentProfile(agent.id, { ...patch, expectedVersion }),
+      notice,
+      (payload) => ({ kind: "patch", payload, patch, targetText: describeProfilePatchTarget(patch, fallback, resolvedLocale) }),
+      patch.clear ? () => { setEditingEmpty(false); setPreviewOpen(false); } : undefined,
+    );
+  }, [agent.id, draft, resolvedLocale, runWrite]);
+
+  const saveDraft = useCallback(async () => (isDirty ? sendPatch({ ...draft }, version, L("画像已保存", "Profile saved")) : true), [isDirty, draft, sendPatch, version, L]);
+  const discardDraft = useCallback(() => {
+    setDraft(pickFields(serverProfile));
+    setConflict(null);
+    onFeedbackRef.current?.({ saving: false, notice: "", error: "" });
+  }, [serverProfile]);
+
+  useEffect(() => {
+    if (!guardRef) return;
+    guardRef.current = { isBlocked: () => blocked, hasConflict: () => Boolean(conflict), isSaving: () => saving, saveDraft, discardDraft };
+    return () => { if (guardRef.current) guardRef.current = null; };
+  }, [guardRef, blocked, saving, conflict, saveDraft, discardDraft]);
+
+  const handleRestore = (item: HistorySnapshotItem, expectedVersion = version) =>
+    runWrite(
+      () => api.restoreAgentProfile(agent.id, { snapshotVersion: item.version, expectedVersion }),
+      L(`已恢复至 v${item.version}`, `Restored v${item.version}`),
+      (payload) => ({ kind: "restore", payload, snapshotVersion: item.version, targetText: item.preview }),
+      undefined,
+      item.version,
+    );
+
+  const handleResolveKeepLatest = () => {
+    if (!conflict) return;
+    if (conflict.payload.currentProfile) {
+      const norm = normalizeAgentProfile(conflict.payload.currentProfile);
+      syncedSigRef.current = JSON.stringify(norm);
+      applyServerProfile(norm, true);
+    } else setServerProfile((prev) => ({ ...prev, version: conflict.payload.currentVersion }));
+    setConflict(null);
+    history.refreshIfOpen();
+    onFeedbackRef.current?.({ saving: false, notice: L("已采用最新版本", "Adopted latest version"), error: "" });
+  };
+
+  const handleResolveOverwrite = () => {
+    if (!conflict) return;
+    if (conflict.kind === "restore" && conflict.snapshotVersion !== undefined) {
+      void handleRestore({ version: conflict.snapshotVersion, savedAt: "", preview: conflict.targetText }, conflict.payload.currentVersion);
+    } else if (conflict.kind === "patch" && conflict.patch) {
+      void sendPatch(conflict.patch, conflict.payload.currentVersion, L("已保存你的修改", "Saved your changes"));
+    }
+  };
+
+  const handleToggleAutoUpdate = () => {
+    if (blocked) return;
+    const next = !serverProfile.autoUpdate;
+    void sendPatch({ autoUpdate: next }, version, next ? L("已开启自动更新", "Auto-update enabled") : L("已锁定，主猫不再覆盖", "Locked — Main Cat won't overwrite"));
+  };
+
+  const handleTogglePinField = (field: AgentProfileFieldKey) => {
+    if (blocked) return;
+    const nextPins = togglePinnedField(pinnedFields, field);
+    void sendPatch({ pinnedFields: nextPins }, version, nextPins.includes(field) ? L("已固定此项", "Field pinned") : L("已取消固定", "Field unpinned"));
+  };
+
+  const handleClearClick = () => {
+    if (blocked) return;
+    if (clearTimerRef.current !== null) { window.clearTimeout(clearTimerRef.current); clearTimerRef.current = null; }
+    if (!confirmClear) {
+      setConfirmClear(true);
+      clearTimerRef.current = window.setTimeout(() => setConfirmClear(false), 2600);
+      return;
+    }
+    setConfirmClear(false);
+    void sendPatch({ clear: true }, version, L("已清空画像", "Profile cleared"));
+  };
+
+  const handleApplyRoleTemplate = async (role: Parameters<typeof buildProfileFromTemplate>[0]) => {
+    if (blocked) return;
+    setApplyingTemplate(true);
+    try { if (await sendPatch(buildProfileFromTemplate(role), version, L(`已套用「${role.label}」模板`, `Applied "${role.label}" template`))) setTemplateOpen(false); }
+    finally { setApplyingTemplate(false); }
+  };
 
   return {
-    summary, strengths, cautions, personality, moments, autoUpdate, sources, updatedAt,
-    editingEmpty, setEditingEmpty, previewOpen, setPreviewOpen, confirmClear,
-    templateOpen, setTemplateOpen, applyingTemplate, setApplyingTemplate,
-    summaryInputRef, strengthsRef, cautionsRef, personalityRef, momentsRef, isComposingRef,
-    persist, ...handlers,
+    serverProfile, pinnedFields, draft, setDraft, saving, conflict, editingEmpty, setEditingEmpty,
+    previewOpen, setPreviewOpen, confirmClear, templateOpen, setTemplateOpen, applyingTemplate,
+    mountedRef, onFeedbackRef, summaryInputRef, isDirty, blocked, inputsDisabled, history,
+    saveDraft, discardDraft, handleRestore, handleResolveKeepLatest, handleResolveOverwrite,
+    handleToggleAutoUpdate, handleTogglePinField, handleClearClick, handleApplyRoleTemplate,
   };
 }
 
-export function AgentProfilePane({
-  agent, agents, companion, initialOpenRoleTemplates, onProfileSaved, onFeedback,
-  onOrganizeNow, onEnableAutoOrganize, onOpenCompanionSettings,
-}: AgentProfilePaneProps) {
+export function AgentProfilePane(props: AgentProfilePaneProps) {
+  const { agent, agents, companion, onOrganizeNow, onEnableAutoOrganize, onOpenCompanionSettings } = props;
   const { L, resolvedLocale } = useI18n();
-  const d = useAgentProfileDraft({ agent, initialOpenRoleTemplates, onProfileSaved, onFeedback });
-  const currentProfile: AgentProfile = {
-    summary: d.summary, strengths: d.strengths, cautions: d.cautions,
-    personality: d.personality, moments: d.moments,
-    autoUpdate: d.autoUpdate, sources: d.sources, updatedAt: d.updatedAt,
-  };
+  const c = useAgentProfileController(props);
+  const guardHint = L("请先保存或放弃当前修改", "Save or discard your current changes first");
+  const currentProfile: AgentProfile = { ...c.serverProfile, ...c.draft, pinnedFields: c.pinnedFields };
   const filled = hasAgentProfileContent(currentProfile);
-  const showEditor = filled || d.editingEmpty;
+  const showEditor = filled || c.editingEmpty;
 
   const org = useAgentProfileOrganize({
-    agent, companion, filled, mountedRef: d.persist.mountedRef,
-    onFeedbackRef: d.persist.onFeedbackRef, onOrganizeNow, onEnableAutoOrganize,
+    agent, companion, filled, mountedRef: c.mountedRef, onFeedbackRef: c.onFeedbackRef, onOrganizeNow, onEnableAutoOrganize,
   });
 
   const mainAgent = (agents ?? []).find((a) => a.id === companion?.config.mainAgentId) ?? agents?.[0];
@@ -448,100 +396,118 @@ export function AgentProfilePane({
   const cadenceLabel = formatCompanionCadence(companion?.config.intervalHours, resolvedLocale);
   const lastOrgLabel = formatCompanionLastOrganized(companion?.config.lastOrganizedAt, resolvedLocale);
 
-  const handleApplyRoleTemplate = async (role: Parameters<typeof buildProfileFromTemplate>[0]) => {
-    d.persist.flushTextChanges();
-    d.setApplyingTemplate(true);
-    try {
-      const fields = buildProfileFromTemplate(role);
-      await d.persist.persistPatch(
-        agent.id,
-        fields,
-        L(`已套用「${role.label}」模板`, `Applied "${role.label}" template`),
-      );
-      d.setTemplateOpen(false);
-    } finally {
-      d.setApplyingTemplate(false);
-    }
-  };
-
   return (
     <div className="agent-profile-pane">
       <AgentProfileSyncCard
-        autoUpdate={d.autoUpdate} companion={companion} mainCatName={mainCatName}
-        mainAgentUnavailable={mainAgentUnavailable}
+        autoUpdate={c.serverProfile.autoUpdate} autoUpdateDisabled={c.blocked} autoUpdateDisabledTitle={guardHint}
+        companion={companion} mainCatName={mainCatName} mainAgentUnavailable={mainAgentUnavailable}
         cadenceLabel={cadenceLabel} lastOrgLabel={lastOrgLabel} organizing={org.organizing}
-        lastOrganizeError={org.lastOrganizeError}
-        lastOrganizeErrorDetail={companion?.config.lastOrganizeErrorDetail}
+        lastOrganizeError={org.lastOrganizeError} lastOrganizeErrorDetail={companion?.config.lastOrganizeErrorDetail}
         globalAutoOrganize={companion ? companion.config.autoOrganize : true}
         lastOrganizeSummary={org.lastOrganizeSummary} organizeDisabled={organizeDisabled}
-        enablingAuto={org.enablingAuto} onToggleAutoUpdate={d.handleToggleAutoUpdate}
+        enablingAuto={org.enablingAuto} onToggleAutoUpdate={c.handleToggleAutoUpdate}
         onOpenCompanionSettings={onOpenCompanionSettings}
         onOrganizeNow={onOrganizeNow ? () => void org.handleOrganizeNow() : undefined}
         onEnableAutoOrganize={onEnableAutoOrganize ? () => void org.handleEnableAutoOrganize() : undefined}
       />
 
+      {c.isDirty && !c.conflict && (
+        <div className="hist-guard-hint" role="status">{guardHint}</div>
+      )}
+
+      {c.conflict && (
+        <VersionConflictBox
+          kind={c.conflict.kind}
+          title={L(
+            `版本已更新（当前 v${c.conflict.payload.currentVersion}），请先处理冲突`,
+            `Version changed (now v${c.conflict.payload.currentVersion}) — resolve conflict`,
+          )}
+          currentLabel={L(`服务器最新版 v${c.conflict.payload.currentVersion}`, `Server latest v${c.conflict.payload.currentVersion}`)}
+          currentText={c.conflict.payload.currentProfile ? formatProfileSnapshotText(c.conflict.payload.currentProfile, resolvedLocale) : ""}
+          targetLabel={c.conflict.kind === "restore" ? L(`快照 v${c.conflict.snapshotVersion ?? ""}`, `Snapshot v${c.conflict.snapshotVersion ?? ""}`) : L("我的修改", "My edits")}
+          targetText={c.conflict.targetText}
+          busy={c.saving}
+          onKeepCurrent={c.handleResolveKeepLatest}
+          onOverwriteWithSnapshot={c.handleResolveOverwrite}
+        />
+      )}
+
       <div className="tpl-profile-bar">
-        <button
-          type="button"
-          className="agent-profile-pill"
-          onClick={() => d.setTemplateOpen((v) => !v)}
-        >
-          {d.templateOpen
-            ? L("收起角色模板", "Hide role templates")
-            : L("套用角色模板", "Apply role template")}
+        <button type="button" className="agent-profile-pill" disabled={c.blocked} onClick={() => c.setTemplateOpen((v) => !v)}>
+          {c.templateOpen ? L("收起角色模板", "Hide role templates") : L("套用角色模板", "Apply role template")}
         </button>
       </div>
 
-      {d.templateOpen && (
+      {c.templateOpen && (
         <div className="tpl-inline-panel">
           <RoleTemplatePicker
             currentProfile={currentProfile}
             submitLabel={L("应用模板", "Apply role")}
-            submitting={d.applyingTemplate}
-            onApply={handleApplyRoleTemplate}
-            onCancel={() => d.setTemplateOpen(false)}
+            submitting={c.applyingTemplate}
+            onApply={c.handleApplyRoleTemplate}
+            onCancel={() => c.setTemplateOpen(false)}
           />
         </div>
       )}
 
       {showEditor && (
         <AgentProfileToolbar
-          filled={filled} updatedAt={d.updatedAt} resolvedLocale={resolvedLocale} autoUpdate={d.autoUpdate}
-          hasOrganize={Boolean(onOrganizeNow)} organizeDisabled={organizeDisabled} organizing={org.organizing}
-          previewOpen={d.previewOpen} confirmClear={d.confirmClear}
+          filled={filled} updatedAt={c.serverProfile.updatedAt ?? ""} resolvedLocale={resolvedLocale}
+          autoUpdate={c.serverProfile.autoUpdate} hasOrganize={Boolean(onOrganizeNow)}
+          organizeDisabled={organizeDisabled} organizing={org.organizing}
+          previewOpen={c.previewOpen} historyOpen={c.history.open} confirmClear={c.confirmClear}
+          isDirty={c.isDirty} saving={c.saving} conflictActive={Boolean(c.conflict)}
           onOrganizeNow={() => void org.handleOrganizeNow()}
-          onTogglePreview={() => d.setPreviewOpen((v) => !v)}
-          onClearClick={d.handleClearClick}
+          onTogglePreview={() => c.setPreviewOpen((v) => !v)}
+          onToggleHistory={c.history.toggle}
+          onSaveDraft={() => void c.saveDraft()}
+          onDiscardDraft={c.discardDraft}
+          onClearClick={c.handleClearClick}
+        />
+      )}
+
+      {c.history.open && (
+        <HistoryRestorePanel
+          title={L("画像历史快照", "Profile version history")}
+          items={c.history.items} loading={c.history.loading} error={c.history.error}
+          restoringVersion={c.history.restoringVersion}
+          restoreDisabled={c.blocked} restoreDisabledTitle={guardHint}
+          onRetry={() => void c.history.load()}
+          onClose={() => c.history.setOpen(false)}
+          onRestore={(item) => void c.handleRestore(item)}
         />
       )}
 
       {showEditor ? (
         <AgentProfileEditorCard
-          agentId={agent.id} summary={d.summary} strengths={d.strengths} cautions={d.cautions}
-          personality={d.personality} moments={d.moments} summaryInputRef={d.summaryInputRef}
-          strengthsRef={d.strengthsRef} cautionsRef={d.cautionsRef} personalityRef={d.personalityRef}
-          momentsRef={d.momentsRef} isComposingRef={d.isComposingRef}
-          onChangeField={d.handleFieldChange} onFlush={d.persist.flushTextChanges}
+          agentId={agent.id}
+          summary={c.draft.summary} strengths={c.draft.strengths} cautions={c.draft.cautions}
+          personality={c.draft.personality} moments={c.draft.moments}
+          pinnedFields={c.pinnedFields} autoUpdate={c.serverProfile.autoUpdate}
+          pinDisabled={c.blocked} pinDisabledTitle={guardHint} inputsDisabled={c.inputsDisabled}
+          summaryInputRef={c.summaryInputRef}
+          onChangeField={(field, value) => c.setDraft((prev) => ({ ...prev, [field]: value }))}
+          onTogglePinField={c.handleTogglePinField}
         />
       ) : (
         <AgentProfileEmptyCard
-          agent={agent} autoUpdate={d.autoUpdate} hasOrganize={Boolean(onOrganizeNow)}
+          agent={agent} autoUpdate={c.serverProfile.autoUpdate} hasOrganize={Boolean(onOrganizeNow)}
           organizeDisabled={organizeDisabled} organizing={org.organizing}
           onOrganizeNow={() => void org.handleOrganizeNow()}
-          onStartManualEdit={() => { d.setEditingEmpty(true); window.requestAnimationFrame(() => d.summaryInputRef.current?.focus()); }}
+          onStartManualEdit={() => { c.setEditingEmpty(true); window.requestAnimationFrame(() => c.summaryInputRef.current?.focus()); }}
         />
       )}
 
-      {d.previewOpen && filled && (
+      {c.previewOpen && filled && (
         <div className="inset-group agent-profile-preview-card">
           <div className="agent-profile-preview-label">{L("协作提示词实际注入片段", "Injected collaboration prompt snippet")}</div>
           <pre className="agent-profile-preview-code">{formatAgentProfilePromptPreview(agent, currentProfile)}</pre>
         </div>
       )}
 
-      {d.sources.length > 0 && (
+      {c.serverProfile.sources.length > 0 && (
         <div className="agent-profile-sources">
-          {L(`依据话题：${d.sources.join(" · ")}`, `Based on topics: ${d.sources.join(" · ")}`)}
+          {L(`依据话题：${c.serverProfile.sources.join(" · ")}`, `Based on topics: ${c.serverProfile.sources.join(" · ")}`)}
         </div>
       )}
     </div>

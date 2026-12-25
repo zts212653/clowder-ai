@@ -14,6 +14,8 @@ import type {
   CommonsRowDetail,
   CommonsRowsPage,
   CompanionMemory,
+  CompanionMemoryHistoryView,
+  CompanionMemoryRestoreInput,
   CompanionOpenLoop,
   CompanionOrganizeResult,
   CompanionSnapshot,
@@ -305,12 +307,23 @@ export const systemApi = {
       visibleAgents?: string[];
       autoUpdate?: boolean;
       syncCli?: boolean;
+      pinned?: boolean;
+      expectedVersion?: number;
       content?: string;
       sources?: string[];
     },
   ) =>
     req<CompanionMemory>(`/api/v1/companion/memories/${encodeURIComponent(id)}`, {
       method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  getCompanionMemoryHistory: (id: string) =>
+    req<CompanionMemoryHistoryView>(
+      `/api/v1/companion/memories/${encodeURIComponent(id)}/history`,
+    ),
+  restoreCompanionMemory: (id: string, body: CompanionMemoryRestoreInput) =>
+    req<CompanionMemory>(`/api/v1/companion/memories/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
       body: JSON.stringify(body),
     }),
   deleteCompanionMemory: (id: string) =>
