@@ -16,10 +16,27 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func drainUsageSSE(ch <-chan SSEEvent, match func(*store.Usage) bool) bool {
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Type != "message_usage_updated" {
+				continue
+			}
+			if data, ok := ev.Data.(map[string]any); ok {
+				if u, ok := data["usage"].(*store.Usage); ok && u != nil && match(u) {
+					return true
+				}
+			}
+		default:
+			return false
+		}
+	}
+}
+
 func TestStreamingHydrationAndPersistenceMidTurn(t *testing.T) {
 	t.Parallel()
-	midTurnReady := make(chan struct{})
-	releaseTurn := make(chan struct{})
+	midTurnReady, releaseTurn := make(chan struct{}), make(chan struct{})
 
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-stream"})
@@ -29,7 +46,6 @@ func TestStreamingHydrationAndPersistenceMidTurn(t *testing.T) {
 		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "tool-1", ToolName: "Read", ToolOutput: "ok", ToolStatus: "ok", ToolExitCode: &exit0})
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已经定位到一半"})
 		close(midTurnReady)
-
 		select {
 		case <-releaseTurn:
 		case <-ctx.Done():
@@ -38,46 +54,26 @@ func TestStreamingHydrationAndPersistenceMidTurn(t *testing.T) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "，修复完成。"})
 	})
 
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "切换话题保留流"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始排查"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-
-	select {
-	case <-midTurnReady:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for mid-turn state")
-	}
+	tp := mustTopicTitle(t, st, "切换话题保留流")
+	mustPost(t, eng, tp.ID, "@claude 开始排查")
+	waitSignal(t, midTurnReady, "timed out waiting for mid-turn state")
 
 	// 1. HydrateStreamingMessages returns full in-memory progress immediately.
-	// Wait briefly for the engine's event-reader goroutine to drain the buffered channel.
 	var live store.Message
-	hydrateDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(hydrateDeadline) {
-		rawMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil {
-			t.Fatalf("list raw messages: %v", err)
-		}
+	waitUntil(t, 2*time.Second, func() bool {
+		rawMsgs := mustMessages(t, st, tp.ID)
 		eng.HydrateStreamingMessages(tp.ID, rawMsgs)
 		if len(rawMsgs) == 2 && rawMsgs[1].Content == "已经定位到一半" {
 			live = rawMsgs[1]
-			break
+			return true
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	}, "hydrated partial content")
 	if live.ID == "" {
 		t.Fatalf("timed out waiting for hydrated partial content")
 	}
 	if live.Status != store.StatusStreaming {
 		t.Fatalf("expected streaming status, got %q", live.Status)
-	}
-	if live.Content != "已经定位到一半" {
-		t.Fatalf("expected hydrated partial content, got %q", live.Content)
 	}
 	if live.Thinking != "先定位问题" {
 		t.Fatalf("expected hydrated thinking, got %q", live.Thinking)
@@ -91,18 +87,11 @@ func TestStreamingHydrationAndPersistenceMidTurn(t *testing.T) {
 
 	// 2. FlushActiveStreams persists partial progress into SQLite before completion.
 	eng.FlushActiveStreams()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		persisted, pErr := st.ListMessages(ctx, tp.ID, 0)
-		if pErr == nil && len(persisted) == 2 && len(persisted[1].ToolEvents) == 3 && persisted[1].Thinking == "先定位问题" {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	persisted, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("list persisted: %v", err)
-	}
+	waitUntil(t, 2*time.Second, func() bool {
+		persisted, pErr := st.ListMessages(context.Background(), tp.ID, 0)
+		return pErr == nil && len(persisted) == 2 && len(persisted[1].ToolEvents) == 3 && persisted[1].Thinking == "先定位问题"
+	}, "flushed SQLite progress")
+	persisted := mustMessages(t, st, tp.ID)
 	if persisted[1].Thinking != "先定位问题" || len(persisted[1].ToolEvents) != 3 {
 		t.Fatalf("expected flushed SQLite progress, got thinking=%q tools=%+v", persisted[1].Thinking, persisted[1].ToolEvents)
 	}
@@ -111,10 +100,7 @@ func TestStreamingHydrationAndPersistenceMidTurn(t *testing.T) {
 	eng.Wait()
 
 	// 3. After completion, stream buffer is cleaned up and message is finalized.
-	finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("list final: %v", err)
-	}
+	finalMsgs := mustMessages(t, st, tp.ID)
 	eng.HydrateStreamingMessages(tp.ID, finalMsgs)
 	if finalMsgs[1].Status != store.StatusComplete || finalMsgs[1].Content != "已经定位到一半，修复完成。" {
 		t.Fatalf("unexpected finalized message: %+v", finalMsgs[1])
@@ -140,20 +126,10 @@ func TestInterleavedTextOffsetsAndSegmentSeparators(t *testing.T) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已修复完成。"})
 	})
 
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "交替时间线偏移测试"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	eng.Wait()
+	tp := mustTopicTitle(t, st, "交替时间线偏移测试")
+	mustPostWait(t, eng, tp.ID, "@claude 开始")
 
-	msgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	msgs := mustMessages(t, st, tp.ID)
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(msgs))
 	}
@@ -178,8 +154,7 @@ func TestInterleavedTextOffsetsAndSegmentSeparators(t *testing.T) {
 
 func TestEngineStreamsAndPersistsReroutedModelAndEffortSnapshot(t *testing.T) {
 	t.Parallel()
-	reroutedCh := make(chan struct{})
-	releaseTurn := make(chan struct{})
+	reroutedCh, releaseTurn := make(chan struct{}), make(chan struct{})
 
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-codex-1", Model: "gpt-6.3-astra"})
@@ -191,71 +166,28 @@ func TestEngineStreamsAndPersistsReroutedModelAndEffortSnapshot(t *testing.T) {
 		emit(runtime.Event{Kind: runtime.EventUsage, Model: "gpt-6.3-astra", InputTokens: 200, OutputTokens: 50})
 	})
 
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{
-		Title:        "服务端改模快照测试",
-		AgentEfforts: map[string]string{"codex": "xhigh"},
-	}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	tp := mustTopic(t, st, store.Topic{Title: "服务端改模快照测试", AgentEfforts: map[string]string{"codex": "xhigh"}})
 	sub, unsub := eng.Broker().Subscribe(tp.ID)
 	defer unsub()
 
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-
+	mustPost(t, eng, tp.ID, "@codex 检查")
 	<-reroutedCh
 
-	// Verify live hydration exposes actual rerouted model and topic effort snapshot mid-stream.
-	deadline := time.Now().Add(2 * time.Second)
-	hydratedOK := false
-	for time.Now().Before(deadline) {
-		msgs, listErr := st.ListMessages(ctx, tp.ID, 0)
-		if listErr == nil && len(msgs) >= 2 {
-			eng.HydrateStreamingMessages(tp.ID, msgs)
-			u := msgs[1].Usage
-			if u != nil && u.Model == "gpt-6-luna" && u.RequestedModel == "gpt-6.3-astra" && u.ReasoningEffort == "xhigh" && u.EffortSource == "topic" {
-				hydratedOK = true
-				break
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !hydratedOK {
-		t.Fatalf("expected HydrateStreamingMessages to reflect live rerouted usage mid-stream")
-	}
+	waitForHydratedSecondMessage(t, eng, st, tp.ID, func(m store.Message) bool {
+		u := m.Usage
+		return u != nil && u.Model == "gpt-6-luna" && u.RequestedModel == "gpt-6.3-astra" && u.ReasoningEffort == "xhigh" && u.EffortSource == "topic"
+	})
 
 	close(releaseTurn)
 	eng.Wait()
 
-	// Verify SSE emitted message_usage_updated with rerouted actual model.
-	sawLiveUsageUpdate := false
-drainSSE:
-	for {
-		select {
-		case ev := <-sub:
-			if ev.Type == "message_usage_updated" {
-				if data, ok := ev.Data.(map[string]any); ok {
-					if u, ok := data["usage"].(*store.Usage); ok && u != nil && u.Model == "gpt-6-luna" && u.RequestedModel == "gpt-6.3-astra" {
-						sawLiveUsageUpdate = true
-					}
-				}
-			}
-		default:
-			break drainSSE
-		}
-	}
-	if !sawLiveUsageUpdate {
+	if !drainUsageSSE(sub, func(u *store.Usage) bool {
+		return u.Model == "gpt-6-luna" && u.RequestedModel == "gpt-6.3-astra"
+	}) {
 		t.Fatalf("expected SSE message_usage_updated with rerouted model gpt-6-luna")
 	}
 
-	// Verify persisted message retains actual rerouted model and effort snapshot.
-	finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("list final: %v", err)
-	}
+	finalMsgs := mustMessages(t, st, tp.ID)
 	if len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
 		t.Fatalf("unexpected final messages: %+v", finalMsgs)
 	}
@@ -273,8 +205,7 @@ func TestEngineStreamsAndPersistsEffortFallbackSnapshot(t *testing.T) {
 
 	t.Run("ACP explicit FromEffort fallback streams and persists requestedEffort", func(t *testing.T) {
 		t.Parallel()
-		updatedCh := make(chan struct{})
-		releaseTurn := make(chan struct{})
+		updatedCh, releaseTurn := make(chan struct{}), make(chan struct{})
 
 		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-acp-1", Model: "glm-5.4", ReasoningEffort: "max"})
@@ -285,170 +216,114 @@ func TestEngineStreamsAndPersistsEffortFallbackSnapshot(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventUsage, Model: "glm-5.4", InputTokens: 120, OutputTokens: 30})
 		})
 
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{
-			Title:        "ACP 档位回退账面测试",
-			AgentEfforts: map[string]string{"codex": "xhigh"},
-		}, nil)
-		if err != nil {
-			t.Fatalf("create topic: %v", err)
-		}
+		tp := mustTopic(t, st, store.Topic{Title: "ACP 档位回退账面测试", AgentEfforts: map[string]string{"codex": "xhigh"}})
 		sub, unsub := eng.Broker().Subscribe(tp.ID)
 		defer unsub()
 
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
-			t.Fatalf("post: %v", err)
-		}
-
+		mustPost(t, eng, tp.ID, "@codex 检查")
 		<-updatedCh
 
-		deadline := time.Now().Add(2 * time.Second)
-		hydratedOK := false
-		for time.Now().Before(deadline) {
-			msgs, listErr := st.ListMessages(ctx, tp.ID, 0)
-			if listErr == nil && len(msgs) >= 2 {
-				eng.HydrateStreamingMessages(tp.ID, msgs)
-				u := msgs[1].Usage
-				if u != nil && u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh" && u.EffortSource == "topic" {
-					hydratedOK = true
-					break
-				}
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if !hydratedOK {
-			t.Fatalf("expected HydrateStreamingMessages to expose requestedEffort=xhigh and reasoningEffort=max mid-stream")
-		}
+		waitForHydratedSecondMessage(t, eng, st, tp.ID, func(m store.Message) bool {
+			u := m.Usage
+			return u != nil && u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh" && u.EffortSource == "topic"
+		})
 
 		close(releaseTurn)
 		eng.Wait()
 
-		sawSSE := false
-	drainSSE:
-		for {
-			select {
-			case ev := <-sub:
-				if ev.Type == "message_usage_updated" {
-					if data, ok := ev.Data.(map[string]any); ok {
-						if u, ok := data["usage"].(*store.Usage); ok && u != nil && u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh" {
-							sawSSE = true
-						}
-					}
-				}
-			default:
-				break drainSSE
-			}
-		}
-		if !sawSSE {
+		if !drainUsageSSE(sub, func(u *store.Usage) bool {
+			return u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh"
+		}) {
 			t.Fatalf("expected SSE message_usage_updated with requestedEffort=xhigh")
 		}
 
-		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
-			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
-		}
-		u := finalMsgs[1].Usage
+		u := expectSingleAgentUsage(t, st, tp.ID)
 		if u.ReasoningEffort != "max" || u.RequestedEffort != "xhigh" || u.EffortSource != "topic" {
 			t.Fatalf("unexpected finalized effort fallback usage: %+v", u)
 		}
 	})
 
-	t.Run("non-ACP effort change without FromEffort infers requestedEffort from explicit override", func(t *testing.T) {
-		t.Parallel()
-		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-codex-2", Model: "gpt-6-luna"})
-			emit(runtime.Event{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"})
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "服务端档位调整完成。"})
+	simpleCases := []struct {
+		name              string
+		title             string
+		topicEffort       string
+		defaultEffort     string
+		events            []runtime.Event
+		wantEffort        string
+		wantRequested     string
+		wantSource        string
+		checkJSONOmitKeys bool
+	}{
+		{
+			name:        "non-ACP effort change without FromEffort infers requestedEffort from explicit override",
+			title:       "非 ACP 档位回退推断",
+			topicEffort: "xhigh",
+			events: []runtime.Event{
+				{Kind: runtime.EventSessionInit, SessionID: "s-codex-2", Model: "gpt-6-luna"},
+				{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"},
+				{Kind: runtime.EventTextDelta, Text: "服务端档位调整完成。"},
+			},
+			wantEffort:    "high",
+			wantRequested: "xhigh",
+			wantSource:    "topic",
+		},
+		{
+			name:        "compatible effort omits requestedEffort from persisted JSON",
+			title:       "兼容档位不写 requestedEffort",
+			topicEffort: "high",
+			events: []runtime.Event{
+				{Kind: runtime.EventSessionInit, SessionID: "s-ok-1", Model: "glm-5.4", ReasoningEffort: "high"},
+				{Kind: runtime.EventTextDelta, Text: "档位兼容正常完成。"},
+			},
+			wantEffort:        "high",
+			checkJSONOmitKeys: true,
+		},
+		{
+			name:          "default effort without explicit request does not record requestedEffort",
+			title:         "默认档位不误报回退",
+			defaultEffort: "medium",
+			events: []runtime.Event{
+				{Kind: runtime.EventSessionInit, SessionID: "s-def-1", Model: "gpt-6-luna", ReasoningEffort: "medium"},
+				{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"},
+				{Kind: runtime.EventTextDelta, Text: "默认档位切换。"},
+			},
+			wantEffort: "high",
+		},
+	}
+
+	for _, tc := range simpleCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				for _, ev := range tc.events {
+					emit(ev)
+				}
+			})
+			if tc.defaultEffort != "" {
+				eng.SetDefaultEffortLookup(func(_ context.Context, _, _ string) string { return tc.defaultEffort })
+			}
+			topic := store.Topic{Title: tc.title}
+			if tc.topicEffort != "" {
+				topic.AgentEfforts = map[string]string{"codex": tc.topicEffort}
+			}
+			tp := mustTopic(t, st, topic)
+			mustPostWait(t, eng, tp.ID, "@codex 检查")
+
+			u := expectSingleAgentUsage(t, st, tp.ID)
+			if u.ReasoningEffort != tc.wantEffort || u.RequestedEffort != tc.wantRequested || (tc.wantSource != "" && u.EffortSource != tc.wantSource) {
+				t.Fatalf("unexpected usage: %+v", u)
+			}
+			if tc.checkJSONOmitKeys {
+				raw, err := json.Marshal(u)
+				if err != nil {
+					t.Fatalf("marshal usage: %v", err)
+				}
+				if strings.Contains(string(raw), "requestedEffort") {
+					t.Fatalf("expected requestedEffort omitted from JSON when compatible, got %s", string(raw))
+				}
+			}
 		})
-
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{
-			Title:        "非 ACP 档位回退推断",
-			AgentEfforts: map[string]string{"codex": "xhigh"},
-		}, nil)
-		if err != nil {
-			t.Fatalf("create topic: %v", err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
-			t.Fatalf("post: %v", err)
-		}
-		eng.Wait()
-
-		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
-			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
-		}
-		u := finalMsgs[1].Usage
-		if u.ReasoningEffort != "high" || u.RequestedEffort != "xhigh" || u.EffortSource != "topic" {
-			t.Fatalf("unexpected non-ACP effort fallback usage: %+v", u)
-		}
-	})
-
-	t.Run("compatible effort omits requestedEffort from persisted JSON", func(t *testing.T) {
-		t.Parallel()
-		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-ok-1", Model: "glm-5.4", ReasoningEffort: "high"})
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "档位兼容正常完成。"})
-		})
-
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{
-			Title:        "兼容档位不写 requestedEffort",
-			AgentEfforts: map[string]string{"codex": "high"},
-		}, nil)
-		if err != nil {
-			t.Fatalf("create topic: %v", err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
-			t.Fatalf("post: %v", err)
-		}
-		eng.Wait()
-
-		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
-			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
-		}
-		u := finalMsgs[1].Usage
-		if u.ReasoningEffort != "high" || u.RequestedEffort != "" {
-			t.Fatalf("expected clean effort without requestedEffort, got %+v", u)
-		}
-		raw, err := json.Marshal(u)
-		if err != nil {
-			t.Fatalf("marshal usage: %v", err)
-		}
-		if strings.Contains(string(raw), "requestedEffort") {
-			t.Fatalf("expected requestedEffort omitted from JSON when compatible, got %s", string(raw))
-		}
-	})
-
-	t.Run("default effort without explicit request does not record requestedEffort", func(t *testing.T) {
-		t.Parallel()
-		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-def-1", Model: "gpt-6-luna", ReasoningEffort: "medium"})
-			emit(runtime.Event{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"})
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "默认档位切换。"})
-		})
-		eng.SetDefaultEffortLookup(func(_ context.Context, _, _ string) string { return "medium" })
-
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{Title: "默认档位不误报回退"}, nil)
-		if err != nil {
-			t.Fatalf("create topic: %v", err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
-			t.Fatalf("post: %v", err)
-		}
-		eng.Wait()
-
-		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
-			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
-		}
-		u := finalMsgs[1].Usage
-		if u.ReasoningEffort != "high" || u.RequestedEffort != "" {
-			t.Fatalf("expected no requestedEffort on default source, got %+v", u)
-		}
-	})
+	}
 }
 
 type scriptedStreamTurn struct {
@@ -462,8 +337,7 @@ type scriptedStreamTurn struct {
 func startScriptedStreamTurn(t *testing.T, title, sessionID string) *scriptedStreamTurn {
 	t.Helper()
 	events := make(chan runtime.Event, 16)
-	started := make(chan struct{})
-	stop := make(chan struct{})
+	started, stop := make(chan struct{}), make(chan struct{})
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: sessionID})
 		close(started)
@@ -478,19 +352,9 @@ func startScriptedStreamTurn(t *testing.T, title, sessionID string) *scriptedStr
 			}
 		}
 	})
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: title}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for mock turn to start")
-	}
+	tp := mustTopicTitle(t, st, title)
+	mustPost(t, eng, tp.ID, "@claude 开始")
+	waitSignal(t, started, "timed out waiting for mock turn to start")
 	return &scriptedStreamTurn{eng: eng, st: st, topicID: tp.ID, events: events, stop: stop}
 }
 
@@ -514,10 +378,7 @@ func execRawSQL(t *testing.T, dbPath, stmt string) {
 
 func persistedAgentMessage(t *testing.T, st *store.Store, topicID string) store.Message {
 	t.Helper()
-	msgs, err := st.ListMessages(context.Background(), topicID, 0)
-	if err != nil {
-		t.Fatalf("list messages: %v", err)
-	}
+	msgs := mustMessages(t, st, topicID)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].SenderType == store.SenderAgent {
 			return msgs[i]
@@ -527,29 +388,56 @@ func persistedAgentMessage(t *testing.T, st *store.Store, topicID string) store.
 	return store.Message{}
 }
 
+func expectSingleAgentUsage(t *testing.T, st *store.Store, topicID string) *store.Usage {
+	t.Helper()
+	finalMsgs := mustMessages(t, st, topicID)
+	if len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
+		t.Fatalf("unexpected final messages: %+v", finalMsgs)
+	}
+	return finalMsgs[1].Usage
+}
+
+func waitForHydratedSecondMessage(t *testing.T, eng *Engine, st *store.Store, topicID string, match func(store.Message) bool) store.Message {
+	t.Helper()
+	var matched store.Message
+	waitUntil(t, 2*time.Second, func() bool {
+		msgs, err := st.ListMessages(context.Background(), topicID, 0)
+		if err != nil || len(msgs) < 2 {
+			return false
+		}
+		eng.HydrateStreamingMessages(topicID, msgs)
+		if match(msgs[1]) {
+			matched = msgs[1]
+			return true
+		}
+		return false
+	}, "hydrated second message")
+	return matched
+}
+
 func waitForHydratedAgentMessage(t *testing.T, eng *Engine, st *store.Store, topicID string, match func(store.Message) bool) store.Message {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	var matched store.Message
+	waitUntil(t, 3*time.Second, func() bool {
 		msgs, err := st.ListMessages(context.Background(), topicID, 0)
-		if err == nil && len(msgs) >= 2 {
-			eng.HydrateStreamingMessages(topicID, msgs)
-			for _, m := range msgs {
-				if m.SenderType == store.SenderAgent && match(m) {
-					return m
-				}
+		if err != nil || len(msgs) < 2 {
+			return false
+		}
+		eng.HydrateStreamingMessages(topicID, msgs)
+		for _, m := range msgs {
+			if m.SenderType == store.SenderAgent && match(m) {
+				matched = m
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for hydrated agent message")
-	return store.Message{}
+		return false
+	}, "hydrated agent message")
+	return matched
 }
 
 func TestStreamFlushSkipsUnchangedColumns(t *testing.T) {
 	t.Parallel()
 	turn := startScriptedStreamTurn(t, "流式列增量刷新", "s-flush-columns")
-	ctx := context.Background()
 
 	turn.events <- runtime.Event{Kind: runtime.EventThinkingDelta, Text: "先查代码"}
 	turn.events <- runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "Read", ToolInput: `{"file_path":"a.go"}`}
@@ -572,11 +460,8 @@ func TestStreamFlushSkipsUnchangedColumns(t *testing.T) {
 	})
 	turn.eng.FlushActiveStreams()
 	got := persistedAgentMessage(t, turn.st, turn.topicID)
-	if got.Content != "正在修复，继续正文" {
-		t.Fatalf("text-only flush should update content without rewriting tools, got content=%q", got.Content)
-	}
-	if len(got.ToolEvents) != 3 {
-		t.Fatalf("text-only flush changed tool events: %d", len(got.ToolEvents))
+	if got.Content != "正在修复，继续正文" || len(got.ToolEvents) != 3 {
+		t.Fatalf("text-only flush unexpected state: content=%q tools=%d", got.Content, len(got.ToolEvents))
 	}
 	execRawSQL(t, turn.st.Path(), `DROP TRIGGER block_tool_events;`)
 
@@ -588,11 +473,8 @@ func TestStreamFlushSkipsUnchangedColumns(t *testing.T) {
 	})
 	turn.eng.FlushActiveStreams()
 	got = persistedAgentMessage(t, turn.st, turn.topicID)
-	if !strings.Contains(got.Thinking, "补充思考") {
-		t.Fatalf("thinking-only flush should persist thinking without rewriting content, got thinking=%q", got.Thinking)
-	}
-	if got.Content != "正在修复，继续正文" || len(got.ToolEvents) != 4 {
-		t.Fatalf("thinking-only flush unexpected state: content=%q tools=%d", got.Content, len(got.ToolEvents))
+	if !strings.Contains(got.Thinking, "补充思考") || got.Content != "正在修复，继续正文" || len(got.ToolEvents) != 4 {
+		t.Fatalf("thinking-only flush unexpected state: thinking=%q content=%q tools=%d", got.Thinking, got.Content, len(got.ToolEvents))
 	}
 	execRawSQL(t, turn.st.Path(), `DROP TRIGGER block_content;`)
 
@@ -601,7 +483,7 @@ func TestStreamFlushSkipsUnchangedColumns(t *testing.T) {
 	if finalMsg.Status != store.StatusComplete || finalMsg.Content != "正在修复，继续正文" || !strings.Contains(finalMsg.Thinking, "补充思考") || len(finalMsg.ToolEvents) != 4 {
 		t.Fatalf("unexpected finalized message: status=%q content=%q thinking=%q tools=%d", finalMsg.Status, finalMsg.Content, finalMsg.Thinking, len(finalMsg.ToolEvents))
 	}
-	res, err := turn.st.Search(ctx, store.SearchOptions{Query: "继续正文"})
+	res, err := turn.st.Search(context.Background(), store.SearchOptions{Query: "继续正文"})
 	if err != nil {
 		t.Fatalf("search finalized message: %v", err)
 	}
@@ -658,10 +540,7 @@ func TestStreamFlushPersistsCloseThinkingDuration(t *testing.T) {
 	t.Parallel()
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {})
 	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "思考时长落盘"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	tp := mustTopicTitle(t, st, "思考时长落盘")
 	msg, err := st.CreateMessage(ctx, store.Message{
 		TopicID:    tp.ID,
 		SenderType: store.SenderAgent,
@@ -700,7 +579,6 @@ func TestLiveUsageAcrossRetriesAndSegments(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"retry", "steer"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
 			first := make(chan struct{})
 			eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steer <-chan string, emit func(runtime.Event)) {
 				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "session", Model: "test-model"})
@@ -730,17 +608,10 @@ func TestLiveUsageAcrossRetriesAndSegments(t *testing.T) {
 				emit(runtime.Event{Kind: runtime.EventUsage, InputTokens: 30, OutputTokens: 3, CacheReadTokens: 4, CacheWriteTokens: 2, ReasoningTokens: 1})
 			})
 			eng.SetTransientRetryDelays([]time.Duration{time.Millisecond})
-			tp, err := st.CreateTopic(ctx, store.Topic{Title: "live usage"}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tp := mustTopicTitle(t, st, "live usage")
 			sub, unsubscribe := eng.Broker().Subscribe(tp.ID)
 			defer unsubscribe()
-			post := func(text string) {
-				if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude " + text}); err != nil {
-					t.Fatal(err)
-				}
-			}
+
 			var live []int
 			sealed := false
 			collect := func(ev SSEEvent) {
@@ -759,9 +630,8 @@ func TestLiveUsageAcrossRetriesAndSegments(t *testing.T) {
 					}
 				}
 			}
-			post("start")
+			mustPost(t, eng, tp.ID, "@claude start")
 			if mode == "steer" {
-				// Wait for the engine to publish the first segment's usage before steering.
 				deadline := time.After(5 * time.Second)
 				for len(live) == 0 || live[len(live)-1] != 10 {
 					select {
@@ -771,7 +641,7 @@ func TestLiveUsageAcrossRetriesAndSegments(t *testing.T) {
 						t.Fatalf("waiting for first segment usage, live=%v", live)
 					}
 				}
-				post("continue")
+				mustPost(t, eng, tp.ID, "@claude continue")
 			}
 			eng.Wait()
 			for len(sub) > 0 {
@@ -780,10 +650,7 @@ func TestLiveUsageAcrossRetriesAndSegments(t *testing.T) {
 			if len(live) != 3 || live[0] != 5 || live[1] != 10 || live[2] != 30 || (mode == "steer" && !sealed) {
 				t.Fatalf("live=%v sealed=%v", live, sealed)
 			}
-			msgs, err := st.ListMessages(ctx, tp.ID, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			msgs := mustMessages(t, st, tp.ID)
 			for i, m := range msgs {
 				if i < len(msgs)-1 {
 					if m.Usage != nil && m.Usage.InputTokens != 0 {
@@ -833,8 +700,7 @@ func TestTailRunesBoundaries(t *testing.T) {
 
 	// Large input regression sanity check (must stay O(max), not O(N)).
 	big := strings.Repeat("甲乙丙丁🚀", 20000) + "TAIL1234"
-	got := tailRunes(big, 8)
-	if got != "…TAIL1234" {
+	if got := tailRunes(big, 8); got != "…TAIL1234" {
 		t.Fatalf("large tailRunes = %q, want %q", got, "…TAIL1234")
 	}
 }
@@ -851,7 +717,6 @@ func TestStreamBufferThinkingBuilderMultiSegmentConsistency(t *testing.T) {
 		sb.appendThinking(chunk, base.Add(time.Duration(i+1)*time.Millisecond))
 	}
 
-	// Mid-stream snapshot & flushSnapshot must materialize active thinking segment output.
 	_, thinking1, tools1, _ := sb.snapshot()
 	if thinking1 != wantFirst.String() {
 		t.Fatalf("mid-stream thinking mismatch: len=%d want=%d", len(thinking1), wantFirst.Len())
@@ -891,23 +756,17 @@ func TestStreamBufferThinkingBuilderMultiSegmentConsistency(t *testing.T) {
 func TestHotHandoverPersistedStreamRevPreventsCrossSnapshotDuplication(t *testing.T) {
 	t.Parallel()
 	turn := startScriptedStreamTurn(t, "热交接 streamRev 快照防重字", "s-handover-rev")
-	ctx := context.Background()
 
 	turn.events <- runtime.Event{Kind: runtime.EventTextDelta, Text: "A"}
 	turn.events <- runtime.Event{Kind: runtime.EventTextDelta, Text: "B"}
 	waitForHydratedAgentMessage(t, turn.eng, turn.st, turn.topicID, func(m store.Message) bool {
 		return m.Content == "AB" && m.StreamRev == 2
 	})
-
-	// Predecessor flushes streaming progress before hot handover.
 	turn.eng.FlushActiveStreams()
 
 	// Successor engine shares SQLite store with NO local streamBuffer for this message.
 	successor := New(turn.st, runtime.NewDefaultRegistry())
-	msgs, err := turn.st.ListMessages(ctx, turn.topicID, 0)
-	if err != nil {
-		t.Fatalf("list messages from successor: %v", err)
-	}
+	msgs := mustMessages(t, turn.st, turn.topicID)
 	successor.HydrateStreamingMessages(turn.topicID, msgs)
 
 	var streamingMsg store.Message
@@ -924,11 +783,7 @@ func TestHotHandoverPersistedStreamRevPreventsCrossSnapshotDuplication(t *testin
 	}
 
 	turn.finish(t)
-	finalMsgs, err := turn.st.ListMessages(ctx, turn.topicID, 0)
-	if err != nil {
-		t.Fatalf("list finalized messages: %v", err)
-	}
-	for _, m := range finalMsgs {
+	for _, m := range mustMessages(t, turn.st, turn.topicID) {
 		if m.ID == streamingMsg.ID && m.StreamRev != 0 {
 			t.Fatalf("finalized message must clear streamRev, got %d", m.StreamRev)
 		}
@@ -940,16 +795,8 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "legacy-handover.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "旧版热交接防重字"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	st := openTestStore(t, filepath.Join(t.TempDir(), "legacy-handover.db"))
+	tp := mustTopicTitle(t, st, "旧版热交接防重字")
 	// Legacy predecessor (e.g. 75b7577) wrote "A" without stream_rev (stream_rev=0).
 	msg, err := st.CreateMessage(ctx, store.Message{
 		TopicID:    tp.ID,
@@ -995,25 +842,11 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 
 	// Legacy predecessor emits B@2 over bridge, then its 1s flusher writes "AB" with stream_rev=0.
 	deltaRaw, _ := json.Marshal(map[string]any{
-		"messageId": msg.ID,
-		"agentId":   "claude",
-		"kind":      "text",
-		"text":      "B",
-		"rev":       2,
+		"messageId": msg.ID, "agentId": "claude", "kind": "text", "text": "B", "rev": 2,
 	})
-	bs.Emit(handoff.BridgeEvent{
-		Kind:      "sse",
-		TopicID:   tp.ID,
-		EventType: "delta",
-		EventData: deltaRaw,
-	})
-	select {
-	case ev := <-sseCh:
-		if ev.Type != "delta" {
-			t.Fatalf("expected bridged delta, got %+v", ev)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for bridged delta")
+	bs.Emit(handoff.BridgeEvent{Kind: "sse", TopicID: tp.ID, EventType: "delta", EventData: deltaRaw})
+	if ev := waitSignalTimeout(t, sseCh, 2*time.Second, "timed out waiting for bridged delta"); ev.Type != "delta" {
+		t.Fatalf("expected bridged delta, got %+v", ev)
 	}
 
 	// Simulate legacy 75b7577 flusher writing "AB" without stream_rev.
@@ -1021,10 +854,7 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 		t.Fatalf("legacy flush: %v", err)
 	}
 
-	msgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("list messages: %v", err)
-	}
+	msgs := mustMessages(t, st, tp.ID)
 	successor.HydrateStreamingMessages(tp.ID, msgs)
 	if len(msgs) != 1 || msgs[0].Content != "AB" || msgs[0].StreamRev != 2 {
 		t.Fatalf("expected hydrated legacy handover snapshot Content=%q StreamRev=2, got Content=%q StreamRev=%d", "AB", msgs[0].Content, msgs[0].StreamRev)
@@ -1033,13 +863,8 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 	// Bridged message_done must clean up the remote stream mirror.
 	doneRaw, _ := json.Marshal(store.Message{ID: msg.ID, TopicID: tp.ID, Status: store.StatusComplete, Content: "AB"})
 	bs.Emit(handoff.BridgeEvent{Kind: "sse", TopicID: tp.ID, EventType: "message_done", EventData: doneRaw})
-	select {
-	case ev := <-sseCh:
-		if ev.Type != "message_done" {
-			t.Fatalf("expected bridged message_done, got %+v", ev)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for bridged message_done")
+	if ev := waitSignalTimeout(t, sseCh, 2*time.Second, "timed out waiting for bridged message_done"); ev.Type != "message_done" {
+		t.Fatalf("expected bridged message_done, got %+v", ev)
 	}
 	if sb := successor.getStreamBuffer(msg.ID); sb != nil {
 		t.Fatalf("expected remote stream mirror cleaned up after message_done")

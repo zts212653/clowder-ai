@@ -48,22 +48,14 @@ func TestCrossTopicPeerDMSteerAndSameAgentClone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicA, err := st.CreateTopic(ctx, store.Topic{Title: "话题A-前端"}, []string{projShared.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	topicB, err := st.CreateTopic(ctx, store.Topic{Title: "话题B-后端"}, []string{projShared.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	topicA := mustTopic(t, st, store.Topic{Title: "话题A-前端"}, projShared.ID)
+	topicB := mustTopic(t, st, store.Topic{Title: "话题B-后端"}, projShared.ID)
 
 	evCh, unsub := eng.Broker().Subscribe(topicB.ID)
 	defer unsub()
 
 	// Start Claude working in Topic B.
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicB.ID, Content: "@claude 启动话题B"}); err != nil {
-		t.Fatal(err)
-	}
+	mustPost(t, eng, topicB.ID, "@claude 启动话题B")
 	<-startedB
 	waitForTopicSSEEvent(t, evCh, "delta", 3*time.Second)
 
@@ -113,13 +105,8 @@ func TestCrossTopicPeerDMSteerAndSameAgentClone(t *testing.T) {
 		t.Fatalf("unexpected inbound message: %+v", res.Message)
 	}
 
-	select {
-	case steered := <-steeredCh:
-		if !strings.Contains(steered, "跨话题私聊") || !strings.Contains(steered, "话题A-前端") || !strings.Contains(steered, "--topic "+topicA.ID) {
-			t.Fatalf("unexpected cross-topic steer payload: %s", steered)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for cross-topic steer delivery")
+	if steered := waitSignalTimeout(t, steeredCh, 2*time.Second, "timed out waiting for cross-topic steer delivery"); !strings.Contains(steered, "跨话题私聊") || !strings.Contains(steered, "话题A-前端") || !strings.Contains(steered, "--topic "+topicA.ID) {
+		t.Fatalf("unexpected cross-topic steer payload: %s", steered)
 	}
 
 	close(releaseB)
@@ -230,20 +217,14 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 		{topicA.ID, "@claude 开始干活", true},
 		{topicD.ID, "@claude 异仓干活", false},
 	} {
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tc.topicID, Content: tc.msg}); err != nil {
-			t.Fatal(err)
+		mustPost(t, eng, tc.topicID, tc.msg)
+		p := waitSignalTimeout(t, promptCh, 2*time.Second, "timed out waiting for prompt ("+tc.topicID+")")
+		hasHint := strings.Contains(p, "[同项目并发提醒]")
+		if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID) || !strings.Contains(p, "go test")) {
+			t.Fatalf("expected same-project concurrent hint in prompt, got:\n%s", p)
 		}
-		select {
-		case p := <-promptCh:
-			hasHint := strings.Contains(p, "[同项目并发提醒]")
-			if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID) || !strings.Contains(p, "go test")) {
-				t.Fatalf("expected same-project concurrent hint in prompt, got:\n%s", p)
-			}
-			if !tc.wantHint && hasHint {
-				t.Fatalf("unexpected concurrent hint in unrelated project prompt:\n%s", p)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("timed out waiting for prompt (%s)", tc.topicID)
+		if !tc.wantHint && hasHint {
+			t.Fatalf("unexpected concurrent hint in unrelated project prompt:\n%s", p)
 		}
 	}
 
@@ -320,18 +301,12 @@ func newPeerHarness(t *testing.T, onTurn func(h *peerHarness, ctx context.Contex
 
 func (h *peerHarness) topic(title string) store.Topic {
 	h.t.Helper()
-	tp, err := h.st.CreateTopic(h.ctx, store.Topic{Title: title}, nil)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return tp
+	return mustTopicTitle(h.t, h.st, title)
 }
 
 func (h *peerHarness) post(topicID, content string) {
 	h.t.Helper()
-	if _, err := h.eng.PostUserMessage(h.ctx, PostInput{TopicID: topicID, Content: content}); err != nil {
-		h.t.Fatalf("PostUserMessage: %v", err)
-	}
+	mustPost(h.t, h.eng, topicID, content)
 }
 
 func (h *peerHarness) agentPrompts(agentID string) []string {
@@ -351,12 +326,7 @@ func (h *peerHarness) slotQueueLen(topicID, agentID string) int {
 
 func (h *peerHarness) waitUntil(desc string, cond func() bool) {
 	h.t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if cond() {
-			return
-		}
-	}
-	h.t.Fatalf("timed out waiting for %s", desc)
+	waitUntil(h.t, 3*time.Second, cond, desc)
 }
 
 func buildPeerPrompt(agentID string, msgs []store.Message, isFirst bool) string {
@@ -599,22 +569,6 @@ func TestQuietDMMirrorNoPingPongWhenBothNonSteerableActive(t *testing.T) {
 	for _, m := range msgsB {
 		if m.Channel == store.ChannelDM && strings.Contains(m.Content, "不再回镜") {
 			t.Fatalf("claude's mirrored follow-up must not bounce back into Topic B: %+v", m)
-		}
-	}
-}
-
-func waitForTopicSSEEvent(t *testing.T, ch <-chan SSEEvent, wantType string, timeout time.Duration) SSEEvent {
-	t.Helper()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	for {
-		select {
-		case ev := <-ch:
-			if ev.Type == wantType {
-				return ev
-			}
-		case <-timer.C:
-			t.Fatalf("timed out waiting for SSE event %q", wantType)
 		}
 	}
 }
