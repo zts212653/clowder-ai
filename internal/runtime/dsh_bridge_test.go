@@ -23,43 +23,6 @@ func TestDSHBridgePaths(t *testing.T) {
 			t.Errorf("%s != %s", got, want)
 		}
 	}
-	for _, launcher := range []string{"resources/runtime/cli/bin/dsh.cmd", "Contents/Resources/runtime/cli/bin/dsh"} {
-		root := t.TempDir()
-		res := filepath.Join(root, strings.Split(launcher, "/runtime")[0])
-		if err := os.MkdirAll(res, 0700); err != nil {
-			t.Fatal(err)
-		}
-		asar := filepath.Join(res, "app.asar")
-		if err := os.WriteFile(asar, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if got := dshScope(dshLaunchPlan{DisplayPath: filepath.Join(root, launcher), IsDesktop: true}); got != filepath.Join(asar, "dsh", "node_modules", "@deepseek-ai") {
-			t.Fatal(got)
-		}
-	}
-	root := t.TempDir()
-	plan := dshLaunchPlan{Binary: filepath.Join(root, "dsh.cmd")}
-	if dshScope(plan) != "" {
-		t.Fatal("unexpected bridge")
-	}
-	scope := filepath.Join(root, "node_modules", "@deepseek-ai")
-	lib := filepath.Join(scope, "dsh-acp", "lib")
-	if err := os.MkdirAll(lib, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lib, "index.js"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if dshScope(plan) != scope {
-		t.Fatal("CLI scope")
-	}
-	if dshScope(dshLaunchPlan{Binary: filepath.Join(root, "node_modules", ".bin", "dsh.cmd")}) != scope {
-		t.Fatal("local npm shim")
-	}
-	plan.Args = []string{filepath.Join(scope, "dsh", "dist", "cli.js")}
-	if dshScope(plan) != scope {
-		t.Fatal("npx scope")
-	}
 }
 
 func TestDSHBridgeHelper(t *testing.T) {
@@ -117,16 +80,13 @@ func TestDSHBridgeHelper(t *testing.T) {
 func TestDSHBridgeSteer(t *testing.T) {
 	modes := []string{"ok", "no_active_turn", "turn_mismatch", "provider_rejected", "hello", "startup"}
 	if runtime.GOOS == "windows" {
-		modes = append(modes, "scope", "patch")
+		modes = append(modes, "patch")
 	}
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			for _, key := range []string{"LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"} {
 				t.Setenv(key, root)
-			}
-			if err := os.WriteFile(filepath.Join(root, "app.asar"), nil, 0600); err != nil {
-				t.Fatal(err)
 			}
 			bin, err := os.Executable()
 			if err != nil {
@@ -135,16 +95,17 @@ func TestDSHBridgeSteer(t *testing.T) {
 			plan := dshLaunchPlan{Binary: bin, DisplayPath: filepath.Join(root, "runtime", "cli", "bin", "dsh"), IsDesktop: true, Args: []string{"-test.run=^TestDSHBridgeHelper$", "--", "--profile", "acp"}}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			if mode == "scope" {
-				plan.IsDesktop = false
-			}
 			if mode == "patch" {
+				blocker := filepath.Join(root, "not-a-dir")
+				if err := os.WriteFile(blocker, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
 				for _, k := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
-					t.Setenv(k, filepath.Join(root, "app.asar"))
+					t.Setenv(k, blocker)
 				}
 			}
 			h, err := runDSH(ctx, RunRequest{Cwd: root, Prompt: "initial", Env: map[string]string{"GO_TEST_DSH_BRIDGE": mode}}, &ACPRunner{Binary: bin, Args: plan.Args}, plan)
-			if runtime.GOOS == "windows" && (mode == "hello" || mode == "startup" || mode == "scope" || mode == "patch") {
+			if runtime.GOOS == "windows" && (mode == "hello" || mode == "startup" || mode == "patch") {
 				if err == nil || h != nil {
 					t.Fatalf("unexpected launch: %v", err)
 				}

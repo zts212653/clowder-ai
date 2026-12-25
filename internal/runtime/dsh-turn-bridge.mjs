@@ -1,5 +1,5 @@
+import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { PassThrough, Readable, Writable } from 'node:stream'
@@ -11,10 +11,51 @@ function textOf(content) {
   return [content].flat().filter(b => b?.type === 'text').map(b => b.text).join('').replace(/\r\n/g, '\n')
 }
 
-export async function apply(ctx, { nativeScope, provider = "deepseek-official", model = "deepseek-v4-flash" }) {
-  const require = createRequire(join(nativeScope, 'dsh-acp/package.json'))
-  const acp = await import(pathToFileURL(join(nativeScope, 'dsh-acp/lib/index.js')).href)
-  const { ndJsonStream } = await import(pathToFileURL(require.resolve('@agentclientprotocol/sdk')).href)
+function safeRealpath(path) {
+  try { return realpathSync(path) } catch { return path }
+}
+
+function resolveOptional(req, specifier) {
+  try { return req.resolve(specifier) } catch (err) {
+    if (err?.code === 'MODULE_NOT_FOUND' || err?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return ''
+    throw err
+  }
+}
+
+async function importFromTree(treeImport, specifier) {
+  if (!treeImport) return undefined
+  try { return await treeImport(specifier) } catch (err) {
+    if (err?.code === 'ERR_MODULE_NOT_FOUND') return undefined
+    throw err
+  }
+}
+
+export async function loadAcpModules(ctx, entry = process.argv[1]) {
+  const treeImport = ctx?.fiber?.entry?.parent?.tree?.import?.bind(ctx.fiber.entry.parent.tree)
+  const resolvedEntry = entry ? safeRealpath(entry) : ''
+  let acpAnchor = ''
+  let acpPath = ''
+  let sdkPath = ''
+  if (resolvedEntry) {
+    const hostRequire = createRequire(resolvedEntry)
+    acpPath = resolveOptional(hostRequire, '@deepseek-ai/dsh-acp')
+    acpAnchor = resolveOptional(hostRequire, '@deepseek-ai/dsh-acp/package.json') || acpPath
+    if (acpAnchor) {
+      acpAnchor = safeRealpath(acpAnchor)
+      sdkPath = resolveOptional(createRequire(acpAnchor), '@agentclientprotocol/sdk')
+    }
+  }
+  const acp = acpPath ? await import(pathToFileURL(acpPath).href) : await importFromTree(treeImport, '@deepseek-ai/dsh-acp')
+  if (!acp) throw new Error(`DSH ACP package "@deepseek-ai/dsh-acp" not found (entry: ${resolvedEntry || 'unknown'})`)
+  const sdk = sdkPath ? await import(pathToFileURL(sdkPath).href) : await importFromTree(treeImport, '@agentclientprotocol/sdk')
+  if (typeof sdk?.ndJsonStream !== 'function') {
+    throw new Error(`DSH ACP dependency "@agentclientprotocol/sdk" not found (from: ${acpAnchor || resolvedEntry || 'unknown'})`)
+  }
+  return { acp, ndJsonStream: sdk.ndJsonStream }
+}
+
+export async function apply(ctx, { provider = "deepseek-official", model = "deepseek-v4-flash" } = {}) {
+  const { acp, ndJsonStream } = await loadAcpModules(ctx)
   const incoming = new PassThrough()
   const outgoing = new PassThrough()
   const stream = ndJsonStream(Writable.toWeb(outgoing), Readable.toWeb(incoming))
