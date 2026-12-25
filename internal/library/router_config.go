@@ -135,7 +135,7 @@ func (m *Manager) notifyRouterChanged() {
 
 // SetMCPRouter toggles the global MCP Router master switch and re-syncs all installed agents.
 func (m *Manager) SetMCPRouter(enabled bool) (SyncResult, error) {
-	res, err := m.mutateAndSync(syncOptions{skipSkills: true}, func(lib *Library) error {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
 		lib.MCPRouter = enabled
 		return nil
 	})
@@ -154,7 +154,7 @@ func (m *Manager) SetMCPRouterServerMode(name, mode string) (SyncResult, error) 
 	if norm == "" {
 		norm = RouteModeRouter
 	}
-	res, err := m.mutateAndSync(syncOptions{skipSkills: true}, func(lib *Library) error {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
 		for i := range lib.MCP {
 			if lib.MCP[i].Name != name {
 				continue
@@ -187,7 +187,7 @@ func (m *Manager) SetMCPRouterAgentMode(agentID, mode string) (SyncResult, error
 	if err != nil {
 		return SyncResult{}, err
 	}
-	res, err := m.mutateAndSync(syncOptions{skipSkills: true}, func(lib *Library) error {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
 		targets := m.targets()
 		ids := []string{agentID}
 		for _, t := range targets {
@@ -216,7 +216,7 @@ func (m *Manager) SetMCPRouterAgentMode(agentID, mode string) (SyncResult, error
 
 // ResetMCPRouterAgentModes clears all per-agent overrides back to smart defaults.
 func (m *Manager) ResetMCPRouterAgentModes() (SyncResult, error) {
-	res, err := m.mutateAndSync(syncOptions{skipSkills: true}, func(lib *Library) error {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
 		lib.MCPRouterAgents = nil
 		return nil
 	})

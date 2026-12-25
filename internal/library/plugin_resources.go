@@ -60,13 +60,13 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 		m.mu.Unlock()
 		return SyncResult{}, err
 	}
-	skillsChanged, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
+	changedSkills, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
 	if err != nil {
 		m.mu.Unlock()
 		return SyncResult{}, err
 	}
 	mcpChanged := reconcilePluginMCPLocked(lib, desiredMCP)
-	if !skillsChanged && !mcpChanged {
+	if len(changedSkills) == 0 && !mcpChanged {
 		m.mu.Unlock()
 		return SyncResult{}, nil
 	}
@@ -74,7 +74,12 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 		m.mu.Unlock()
 		return SyncResult{}, err
 	}
-	res := m.syncWithOptions(lib, m.targets(), syncOptions{skipSkills: !skillsChanged})
+	res := m.syncWithOptions(lib, m.targets(), syncOptions{
+		skipInstr:  true,
+		skipMCP:    !mcpChanged,
+		skipSkills: len(changedSkills) == 0,
+		skillNames: changedSkills,
+	})
 	if err := m.saveLocked(lib); err != nil {
 		m.mu.Unlock()
 		return res, err
@@ -238,8 +243,8 @@ func pluginMCPSpecMatches(a, b MCPServer) bool {
 	return true
 }
 
-func (m *Manager) reconcilePluginSkillsLocked(lib *Library, desiredByName map[string]PluginBundledSkill) (bool, error) {
-	changed := false
+func (m *Manager) reconcilePluginSkillsLocked(lib *Library, desiredByName map[string]PluginBundledSkill) ([]string, error) {
+	var changed []string
 	// 1. Remove skills whose owning plugin was disabled, uninstalled, or dropped the skill.
 	for i := len(lib.Skills) - 1; i >= 0; i-- {
 		sk := lib.Skills[i]
@@ -255,7 +260,7 @@ func (m *Manager) reconcilePluginSkillsLocked(lib *Library, desiredByName map[st
 			delete(p.Skills, sk.Name)
 		}
 		_ = removeAllForce(m.skillPath(sk.Name))
-		changed = true
+		changed = append(changed, sk.Name)
 	}
 
 	// 2. Install or update desired plugin-owned skills without touching user-owned ones.
@@ -274,13 +279,13 @@ func (m *Manager) reconcilePluginSkillsLocked(lib *Library, desiredByName map[st
 		want := desiredByName[name]
 		updated, err := m.reconcileOnePluginSkillLocked(lib, existingByName, want, now)
 		if err != nil {
-			return changed, err
+			return uniqueSortedStrings(changed), err
 		}
 		if updated {
-			changed = true
+			changed = append(changed, want.Name)
 		}
 	}
-	return changed, nil
+	return uniqueSortedStrings(changed), nil
 }
 
 func (m *Manager) reconcileOnePluginSkillLocked(

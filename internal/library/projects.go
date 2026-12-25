@@ -263,16 +263,46 @@ func insideProject(projectDir, target string) bool {
 	return err == nil
 }
 
-func (m *Manager) syncProjects(lib *Library, res *SyncResult, opts syncOptions) {
+func (m *Manager) syncProjects(lib *Library, res *SyncResult, opts syncOptions, skillFilter map[string]bool) map[string]bool {
+	var touched map[string]bool
+	skillsOnlyScoped := opts.skipInstr && opts.skipMCP && !opts.skipSkills && skillFilter != nil
 	for _, p := range lib.Projects {
-		m.syncProjectWithOptions(lib, p, res, opts)
+		if opts.projectDir != "" && !sameCanonicalProjectPath(p.Dir, opts.projectDir) {
+			continue
+		}
+		if skillsOnlyScoped && opts.projectDir == "" && !projectTouchesSkills(p, skillFilter) {
+			continue
+		}
+		if touched == nil {
+			touched = map[string]bool{}
+		}
+		touched[procutil.PathKey(p.Dir)] = true
+		m.syncProjectWithOptions(lib, p, res, opts, skillFilter)
 	}
+	return touched
+}
+
+func projectTouchesSkills(p *Project, skillFilter map[string]bool) bool {
+	if skillFilter == nil {
+		return true
+	}
+	for name := range p.Skills {
+		if skillFilter[name] {
+			return true
+		}
+	}
+	for _, rel := range p.Placed {
+		if skillFilter[filepath.Base(filepath.FromSlash(rel))] {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) syncProject(lib *Library, p *Project, res *SyncResult) {
-	m.syncProjectWithOptions(lib, p, res, syncOptions{})
+	m.syncProjectWithOptions(lib, p, res, syncOptions{}, nil)
 }
-func (m *Manager) syncProjectWithOptions(lib *Library, p *Project, res *SyncResult, opts syncOptions) {
+func (m *Manager) syncProjectWithOptions(lib *Library, p *Project, res *SyncResult, opts syncOptions, skillFilter map[string]bool) {
 	if _, err := procutil.ValidateLocalDir(p.Dir, procutil.LocalDirOptions{Stat: libraryPathStat}); err != nil {
 		msg := "project directory does not exist"
 		if errors.Is(err, procutil.ErrPathUNCOrDevice) {
@@ -286,15 +316,30 @@ func (m *Manager) syncProjectWithOptions(lib *Library, p *Project, res *SyncResu
 		return
 	}
 
-	m.syncProjectInstructions(p, res)
-	if !opts.skipSkills {
+	if !opts.skipInstr {
 		start := len(res.Problems)
-		m.syncProjectSkills(lib, p, res)
+		m.syncProjectInstructions(p, res)
 		for i := start; i < len(res.Problems); i++ {
-			res.Problems[i].projectSkill = true
+			res.Problems[i].projectPart = projectPartInstr
 		}
 	}
-	m.syncProjectMCP(lib, p, res)
+	if !opts.skipSkills {
+		start := len(res.Problems)
+		m.syncProjectSkills(lib, p, skillFilter, res)
+		for i := start; i < len(res.Problems); i++ {
+			res.Problems[i].projectPart = projectPartSkill
+			if res.Problems[i].projectSkillName == "" {
+				res.Problems[i].projectSkillName = filepath.Base(filepath.FromSlash(res.Problems[i].Item))
+			}
+		}
+	}
+	if !opts.skipMCP {
+		start := len(res.Problems)
+		m.syncProjectMCP(lib, p, res)
+		for i := start; i < len(res.Problems); i++ {
+			res.Problems[i].projectPart = projectPartMCP
+		}
+	}
 
 	// Collect all clowder-owned paths to keep out of git via .git/info/exclude
 	var exclude []string
@@ -429,11 +474,16 @@ type wantProjectSkill struct {
 	forceCopy bool
 }
 
-func (m *Manager) syncProjectSkills(lib *Library, p *Project, res *SyncResult) {
-	wanted := collectWantedProjectSkills(lib, p)
-	var retained []string
+func (m *Manager) syncProjectSkills(lib *Library, p *Project, skillFilter map[string]bool, res *SyncResult) {
+	wanted := collectWantedProjectSkills(lib, p, skillFilter)
+	var untouched, retained []string
 
 	for _, oldRel := range p.Placed {
+		skillName := filepath.Base(filepath.FromSlash(oldRel))
+		if skillFilter != nil && !skillFilter[skillName] {
+			untouched = append(untouched, oldRel)
+			continue
+		}
 		if _, still := wanted[oldRel]; still {
 			continue
 		}
@@ -444,7 +494,7 @@ func (m *Manager) syncProjectSkills(lib *Library, p *Project, res *SyncResult) {
 		if err != nil {
 			continue
 		}
-		if !m.isManagedSkillEntry(resolved, filepath.Base(filepath.FromSlash(oldRel))) {
+		if !m.isManagedSkillEntry(resolved, skillName) {
 			continue
 		}
 		if err := removeSkillEntry(resolved); err != nil {
@@ -460,13 +510,16 @@ func (m *Manager) syncProjectSkills(lib *Library, p *Project, res *SyncResult) {
 		madeSet[d] = true
 	}
 	nextPlaced := m.placeProjectSkills(p.Dir, wanted, madeSet, res)
-	p.Placed = uniqueSortedStrings(append(nextPlaced, retained...))
+	p.Placed = uniqueSortedStrings(append(append(nextPlaced, untouched...), retained...))
 	p.MadeDirs = tidyEmptyProjectSkillDirs(p.Dir, madeSet)
 }
 
-func collectWantedProjectSkills(lib *Library, p *Project) map[string]wantProjectSkill {
+func collectWantedProjectSkills(lib *Library, p *Project, skillFilter map[string]bool) map[string]wantProjectSkill {
 	wanted := map[string]wantProjectSkill{}
 	for skillName, agentIDs := range p.Skills {
+		if skillFilter != nil && !skillFilter[skillName] {
+			continue
+		}
 		for _, agentID := range agentIDs {
 			dirRel := lookupProjectSkillsDir(agentID)
 			if dirRel == "" {
