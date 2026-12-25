@@ -398,16 +398,19 @@ func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	return a, err
 }
 
-func validateAgentFields(a Agent) error {
+// ValidateAgentFields checks text length bounds and sanitizes the avatar field in place.
+func ValidateAgentFields(a *Agent) error {
 	if err := CheckMaxRunes("name", a.Name, MaxTitleRunes); err != nil {
 		return err
 	}
 	if err := CheckMaxRunes("displayName", a.DisplayName, MaxTitleRunes); err != nil {
 		return err
 	}
-	if err := CheckMaxRunes("avatar", a.Avatar, MaxTitleRunes); err != nil {
+	cleanAvatar, err := SanitizeAgentAvatar(a.Avatar)
+	if err != nil {
 		return err
 	}
+	a.Avatar = cleanAvatar
 	if err := CheckMaxRunes("color", a.Color, MaxTitleRunes); err != nil {
 		return err
 	}
@@ -421,7 +424,7 @@ func validateAgentFields(a Agent) error {
 }
 
 func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
-	if err := validateAgentFields(a); err != nil {
+	if err := ValidateAgentFields(&a); err != nil {
 		return Agent{}, err
 	}
 	now := time.Now().UTC()
@@ -477,7 +480,7 @@ func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
 }
 
 func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
-	if err := validateAgentFields(a); err != nil {
+	if err := ValidateAgentFields(&a); err != nil {
 		return Agent{}, err
 	}
 	existing, err := s.GetAgent(ctx, a.ID)

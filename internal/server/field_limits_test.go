@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -239,6 +241,38 @@ func TestFieldLengthLimitsTopicsProjectsAgentsWorksApprovalsSchedules(t *testing
 	var ag store.Agent
 	_ = json.Unmarshal(rec.Body.Bytes(), &ag)
 	assertFieldLimitRejected(t, doJSON(http.MethodPatch, "/api/v1/agents/"+ag.ID, map[string]any{"displayName": overTitle}), "displayName")
+	assertFieldLimitRejected(t, doJSON(http.MethodPatch, "/api/v1/agents/"+ag.ID, map[string]any{"avatar": overTitle}), "avatar")
+
+	// Regression for #2579: realistic raster avatar data URL (>200 runes, <=MaxAgentAvatarBytes)
+	// must pass POST/PATCH and survive GET /api/v1/agents without truncation, while oversized/SVG/corrupt payloads fail with 400.
+	validLargeAvatar := makeTestPNGDataURLWithMinLen(t, 24*1024)
+	if rec := doJSON(http.MethodPatch, "/api/v1/agents/"+ag.ID, map[string]any{"avatar": validLargeAvatar}); rec.Code != http.StatusOK {
+		t.Fatalf("large raster avatar PATCH failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(http.MethodPost, "/api/v1/agents", map[string]any{
+		"name":       "avatar-upload-cat",
+		"adapter":    "mock",
+		"customName": true,
+		"avatar":     validLargeAvatar,
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("large raster avatar POST failed: %d %s", rec.Code, rec.Body.String())
+	}
+	listRec := doJSON(http.MethodGet, "/api/v1/agents", nil)
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), validLargeAvatar) {
+		t.Fatalf("GET /api/v1/agents did not preserve raster avatar data URL (status=%d)", listRec.Code)
+	}
+	oversizedAvatar := makeTestPNGDataURLWithMinLen(t, store.MaxAgentAvatarBytes+128)
+	assertFieldLimitRejected(t, doJSON(http.MethodPatch, "/api/v1/agents/"+ag.ID, map[string]any{"avatar": oversizedAvatar}), "avatar")
+	for _, badAvatar := range []string{
+		"data:image/svg+xml,<svg onload=alert(1)>",
+		"DATA:IMAGE/SVG+XML,<svg/>",
+		"data:image/png;base64,not-valid-base64!!!",
+		"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ", // truncated PNG
+	} {
+		if rec := doJSON(http.MethodPatch, "/api/v1/agents/"+ag.ID, map[string]any{"avatar": badAvatar}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid agent avatar %q, got %d: %s", badAvatar, rec.Code, rec.Body.String())
+		}
+	}
 
 	// --- Works (multipart publish + PATCH rename) ---
 	uploadWork := func(title, note string) *httptest.ResponseRecorder {
@@ -428,4 +462,25 @@ func TestListEndpointsClipHistoricalOversizedRecords(t *testing.T) {
 	if !foundTopic {
 		t.Fatalf("tp_legacy missing from GET /api/v1/topics")
 	}
+}
+
+func makeTestPNGDataURLWithMinLen(t *testing.T, minDataURLLen int) string {
+	t.Helper()
+	// Valid 1x1 PNG base; insert a valid tEXt ancillary chunk before IEND to reach the desired data URL size.
+	basePNG, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")
+	if err != nil {
+		t.Fatalf("decode base png: %v", err)
+	}
+	const iendLen = 12
+	padBytes := (minDataURLLen * 3 / 4) + 32
+	var buf bytes.Buffer
+	buf.Write(basePNG[:len(basePNG)-iendLen])
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(padBytes))
+	buf.Write(lenBuf[:])
+	buf.WriteString("tEXt")
+	buf.Write(bytes.Repeat([]byte("a"), padBytes))
+	buf.Write([]byte{0, 0, 0, 0}) // CRC placeholder (container completeness checks header/chunks/IEND)
+	buf.Write(basePNG[len(basePNG)-iendLen:])
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }

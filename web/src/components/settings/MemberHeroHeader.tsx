@@ -180,7 +180,7 @@ export function MemberHeroHeader({
     <div className="member-hero-b">
       <div className="member-avatar-box" onClick={(e) => e.stopPropagation()}>
         <input
-          ref={avatarFileInputRef} type="file" accept="image/*" style={{ display: "none" }}
+          ref={avatarFileInputRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) onUploadAvatar(f);

@@ -267,9 +267,11 @@ func writeErrOrNotFoundMsg(w http.ResponseWriter, fallbackStatus int, err error,
 }
 
 // writeStoreErr maps standard store validation/not-found errors to HTTP responses:
-// ErrFieldTooLong / ErrInvalidTopicStatus -> 400, ErrNotFound -> 404, others -> 500.
+// ErrFieldTooLong / ErrInvalidAvatar / ErrInvalidTopicStatus -> 400, ErrNotFound -> 404, others -> 500.
 func writeStoreErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrFieldTooLong) || errors.Is(err, store.ErrInvalidTopicStatus) {
+	if errors.Is(err, store.ErrFieldTooLong) ||
+		errors.Is(err, store.ErrInvalidAvatar) ||
+		errors.Is(err, store.ErrInvalidTopicStatus) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

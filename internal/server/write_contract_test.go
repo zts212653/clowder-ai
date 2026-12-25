@@ -339,6 +339,7 @@ func TestWriteContractFailClosedValidationMatrix(t *testing.T) {
 		// Agents
 		{"create agent invalid adapter", http.MethodPost, "/api/v1/agents", `{"name":"x","adapter":"nonexistent-adapter"}`},
 		{"patch agent invalid adapter", http.MethodPatch, "/api/v1/agents/" + env.agent.ID, `{"adapter":"nonexistent-adapter"}`},
+		{"patch agent invalid svg avatar", http.MethodPatch, "/api/v1/agents/" + env.agent.ID, `{"avatar":"data:image/svg+xml,<svg/>"}`},
 		// Ingress
 		{"create ingress invalid defaultMode", http.MethodPost, "/api/v1/ingress/sources", `{"id":"bad-mode","name":"Bad","defaultMode":"explode"}`},
 		{"create ingress dangling defaultTopicId", http.MethodPost, "/api/v1/ingress/sources", `{"id":"bad-topic","name":"Bad","defaultTopicId":"ghost-topic"}`},
