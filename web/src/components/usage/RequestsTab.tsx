@@ -89,9 +89,9 @@ function RequestsFilterBar({
         options={[{ value: "", label: L("全部项目", "All Projects") }, ...(ledger?.projects ?? []).map((p) => ({ value: p.id, label: p.label, count: p.count }))]}
         onChange={onChangeProject}
       />
-      <div className="usage-segs">
+      <div className="seg">
         {([["all", L("全部", "All")], ["ok", L("成功", "OK")], ["error", L("异常", "Errors")]] as const).map(([id, lbl]) => (
-          <button key={id} type="button" className={`usage-seg${filterStatus === id ? " is-active" : ""}`} onClick={() => onChangeStatus(id)}>
+          <button key={id} type="button" className={`seg-btn${filterStatus === id ? " is-active" : ""}`} onClick={() => onChangeStatus(id)}>
             {lbl}
           </button>
         ))}

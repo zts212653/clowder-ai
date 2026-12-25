@@ -137,16 +137,16 @@ export function GroupCreateModal({
 
   return (
     <div
-      className="grp-modal-scrim"
+      className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="grp-modal-card">
-        <div className="grp-modal-head">
-          <h3 className="grp-modal-title">
+      <div className="modal grp-modal-card">
+        <div className="modal-head">
+          <h3 className="modal-title">
             {mode === "create"
               ? L("拉一个猫猫群", "Start a Cat Group")
               : L(`拉好友进「${group?.name ?? ""}」`, `Invite to "${group?.name ?? ""}"`)}

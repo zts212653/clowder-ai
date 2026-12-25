@@ -67,11 +67,6 @@
   line-height: 1.3;
 }
 
-.m-head-endless-ico {
-  color: var(--blue);
-  flex-shrink: 0;
-}
-
 .m-head-sub {
   display: inline-flex;
   align-items: center;
@@ -440,11 +435,6 @@
   gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.m-thumb-strip::-webkit-scrollbar {
-  display: none;
 }
 
 .m-chip {
@@ -485,14 +475,16 @@
 }
 
 /* Topic Badges & Filter Pills */
-
-.m-topic-pin-ico {
-  color: var(--amber);
+.m-head-endless-ico,
+.m-topic-endless-ico,
+.m-check-ico,
+.m-proj-ico {
+  color: var(--blue);
   flex-shrink: 0;
 }
 
-.m-topic-endless-ico {
-  color: var(--blue);
+.m-topic-pin-ico {
+  color: var(--amber);
   flex-shrink: 0;
 }
 
@@ -511,23 +503,13 @@
   flex-shrink: 0;
 }
 
-.m-check-ico {
-  color: var(--blue);
-  flex-shrink: 0;
-}
-
 /* Filter Pills & Topic Settings / New Topic / File Preview Sheets */
 .m-filter-pills {
   display: flex;
   align-items: center;
   gap: 5px;
   overflow-x: auto;
-  scrollbar-width: none;
   flex-shrink: 0;
-}
-
-.m-filter-pills::-webkit-scrollbar {
-  display: none;
 }
 
 .m-filter-pill {
@@ -598,21 +580,27 @@
   align-items: flex-end;
 }
 
-.m-goal-input {
-  width: 100%;
+.m-goal-input,
+.m-form-input,
+.m-paste-pair input {
   border: none;
   outline: none;
-  resize: none;
   border-radius: 9px;
-  padding: 8px 10px;
   background: var(--subtle);
   color: var(--ink-strong);
   font-size: 0.96429rem;
-  line-height: 1.45;
 }
 
-.m-goal-input:focus-visible {
+.m-goal-input:focus-visible,
+.m-form-input:focus-visible {
   box-shadow: inset 0 0 0 1.5px var(--blue), 0 0 0 2px var(--blue-tint);
+}
+
+.m-goal-input {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  line-height: 1.45;
 }
 
 .m-rename-row {
@@ -656,16 +644,6 @@
   min-width: 0;
   height: 36px;
   padding: 0 11px;
-  border-radius: 9px;
-  border: none;
-  outline: none;
-  background: var(--subtle);
-  color: var(--ink-strong);
-  font-size: 0.96429rem;
-}
-
-.m-form-input:focus-visible {
-  box-shadow: inset 0 0 0 1.5px var(--blue), 0 0 0 2px var(--blue-tint);
 }
 
 .m-proj-pick-list {
@@ -693,11 +671,6 @@
 .m-proj-pick-item.is-selected {
   background: var(--selected);
   box-shadow: inset 0 0 0 1px var(--blue);
-}
-
-.m-proj-ico {
-  color: var(--blue);
-  flex-shrink: 0;
 }
 
 .m-proj-name {
@@ -784,13 +757,8 @@
   gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: none;
   padding: 2px 2px 3px;
   flex-shrink: 0;
-}
-
-.m-dev-pills::-webkit-scrollbar {
-  display: none;
 }
 
 .m-dev-pill {
@@ -934,12 +902,9 @@
   height: 36px;
   padding: 0 11px;
   border-radius: 10px;
-  border: none;
   background: var(--card);
   box-shadow: var(--card-shadow);
   font-size: 0.92857rem;
-  color: var(--ink-strong);
-  outline: none;
 }
 
 .m-paste-pair input:focus-visible {

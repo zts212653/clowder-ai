@@ -49,10 +49,7 @@
   max-width: none;
 }
 
-.msg-user-avatar {
-  margin-top: 1px;
-}
-
+.msg-user-avatar,
 .msg-peer-avatar {
   margin-top: 1px;
 }
@@ -308,28 +305,37 @@
   overflow-y: auto;
 }
 
-.dm-resend-btn {
+.dm-resend-btn,
+.msg-direct-act {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  gap: 3px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 5px;
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--hairline-strong);
-  color: var(--ink-2);
   font-size: 0.78571rem;
   font-weight: 500;
+  color: var(--ink-2);
+  background: var(--subtle);
   transition: background 120ms ease, color 120ms ease;
 }
 
-.dm-resend-btn:hover:not(:disabled) {
+.dm-resend-btn {
+  gap: 4px;
+  margin-left: auto;
+  padding: 0 8px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+}
+
+.dm-resend-btn:hover:not(:disabled),
+.msg-direct-act:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink-strong);
 }
 
-.dm-resend-btn:disabled {
+.dm-resend-btn:disabled,
+.msg-direct-act:disabled {
   opacity: 0.65;
   cursor: default;
 }
@@ -385,25 +391,6 @@
   color: var(--ink-3);
 }
 
-.msg-direct-act {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
-  font-size: 0.78571rem;
-  font-weight: 500;
-  color: var(--ink-2);
-  background: var(--subtle);
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.msg-direct-act:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
 .msg-direct-act.is-primary {
   color: var(--blue);
   background: var(--blue-tint);
@@ -411,11 +398,6 @@
 
 .msg-direct-act.is-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--blue) 16%, transparent);
-}
-
-.msg-direct-act:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .msg-direct-err {

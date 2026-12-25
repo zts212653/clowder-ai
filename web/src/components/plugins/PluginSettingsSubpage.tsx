@@ -112,14 +112,13 @@ function SettingFieldRow({
     control = (
       <button
         type="button"
-        className={`plg-switch${checked ? " is-on" : ""}`}
+        className={`toggle-switch plg-switch${checked ? " is-on" : ""}`}
         role="switch"
         aria-checked={checked}
         aria-label={f.label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
       >
-        <span className="plg-switch-thumb" />
       </button>
     );
   } else if (f.type === "select") {
@@ -151,7 +150,7 @@ function SettingFieldRow({
         />
         <button
           type="button"
-          className="plg-sub-eye"
+          className="icon-btn plg-sub-eye"
           disabled={disabled}
           title={revealed ? L("隐藏", "Hide") : L("显示", "Show")}
           aria-label={revealed ? L(`隐藏 ${f.label}`, `Hide ${f.label}`) : L(`显示 ${f.label}`, `Show ${f.label}`)}
@@ -413,15 +412,14 @@ export function PluginSettingsSubpage({
             </span>
             <button
               type="button"
-              className={`plg-switch${plugin.enabled ? " is-on" : ""}`}
+              className={`toggle-switch plg-switch${plugin.enabled ? " is-on" : ""}`}
               role="switch"
               aria-checked={plugin.enabled}
               aria-label={plugin.enabled ? L(`禁用 ${plugin.name}`, `Disable ${plugin.name}`) : L(`启用 ${plugin.name}`, `Enable ${plugin.name}`)}
               disabled={isBusy}
               onClick={() => onToggle(plugin)}
             >
-              <span className="plg-switch-thumb" />
-            </button>
+                  </button>
           </div>
         }
         onClose={onClose}

@@ -493,17 +493,21 @@
   width: 100%;
 }
 
+.md-root th,
+.md-root tbody td {
+  padding: 7px 11px;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
 .md-root th {
   text-align: left;
   font-weight: 600;
   color: var(--ink-strong);
-  padding: 7px 11px;
   border-bottom: 1.5px solid var(--hairline-strong);
   vertical-align: bottom;
   max-width: 240px;
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: break-word;
 }
 
 .md-root tbody th {
@@ -512,13 +516,9 @@
 }
 
 .md-root tbody td {
-  padding: 7px 11px;
   border-bottom: 1px solid var(--hairline);
   vertical-align: top;
   max-width: 280px;
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: break-word;
 }
 
 .md-root th:has(img, picture),
@@ -654,8 +654,9 @@ button.md-loop-ref:hover {
   background: color-mix(in srgb, var(--md-ref-accent) 26%, rgba(255, 255, 255, 0.08));
 }
 
-/* @member mention pill */
-.md-mention-chip {
+/* @member mention & #mode control tag pills */
+.md-mention-chip,
+.md-mode-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
@@ -668,6 +669,9 @@ button.md-loop-ref:hover {
   line-height: 1.36;
   vertical-align: baseline;
   white-space: nowrap;
+}
+
+.md-mention-chip {
   color: var(--ink-strong);
   background-color: color-mix(in srgb, var(--mention-color, var(--blue)) 12%, var(--paper));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 22%, transparent);
@@ -677,6 +681,7 @@ button.md-loop-ref:hover {
   background-color: color-mix(in srgb, var(--mention-color, var(--blue)) 20%, rgba(255, 255, 255, 0.06));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 32%, transparent);
 }
+
 .md-mention-chip.is-group,
 .md-mention-chip.is-friend {
   padding-left: 5.5px;
@@ -684,7 +689,11 @@ button.md-loop-ref:hover {
   background-color: var(--blue-tint);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 24%, transparent);
 }
-.md-mention-chip.is-friend { padding-left: 4.5px; }
+
+.md-mention-chip.is-friend {
+  padding-left: 4.5px;
+}
+
 :root[data-theme="dark"] .md-mention-chip.is-friend {
   background-color: color-mix(in srgb, var(--blue) 22%, rgba(255, 255, 255, 0.06));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 36%, transparent);
@@ -700,20 +709,9 @@ button.md-loop-ref:hover {
   opacity: 0.85;
 }
 
-/* #mode control tag pill */
 .md-mode-chip {
-  display: inline-flex;
-  align-items: baseline;
   gap: 3px;
-  max-width: calc(100% - 2px);
-  padding: 0 6px 0 5px;
-  margin: 0 1px;
-  border-radius: 6px;
-  font-size: 1em;
-  font-weight: 500;
-  line-height: 1.36;
-  vertical-align: baseline;
-  white-space: nowrap;
+  padding-left: 5px;
   color: var(--amber);
   background-color: var(--amber-tint);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 24%, transparent);
@@ -1057,18 +1055,7 @@ button.md-loop-ref:hover {
   background: var(--hover);
 }
 
-/* File preview modal */
-.md-file-modal {
-  background: var(--paper);
-  border-radius: 12px;
-  box-shadow: var(--shadow-pop);
-  width: min(92vw, 880px);
-  max-height: 84vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
+/* File & table preview shared header/state */
 .md-file-modal-title {
   display: flex;
   align-items: center;
@@ -1076,31 +1063,11 @@ button.md-loop-ref:hover {
   min-width: 0;
 }
 
-.md-file-modal-path {
-  font-family: var(--font-code);
-  font-size: 0.89286rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
-}
-
 .md-file-modal-meta {
   font-size: 0.82143rem;
   color: var(--ink-3);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.md-file-modal-body {
-  flex: 1;
-  overflow: auto;
-  overscroll-behavior: contain;
-  background: var(--subtle);
 }
 
 .md-file-modal-state {
@@ -1112,19 +1079,6 @@ button.md-loop-ref:hover {
 
 .md-file-modal-state.is-error {
   color: var(--danger);
-}
-
-.md-file-modal-img-wrap {
-  padding: 20px;
-  display: flex;
-  justify-content: center;
-}
-
-.md-file-modal-img {
-  max-width: 100%;
-  max-height: 70vh;
-  object-fit: contain;
-  border-radius: 6px;
 }
 
 .md-file-lines {

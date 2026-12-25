@@ -42,24 +42,6 @@
   gap: 4px;
 }
 
-.inbox-close-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: var(--ink-3);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.inbox-close-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
 .inbox-filters {
   display: flex;
   align-items: center;

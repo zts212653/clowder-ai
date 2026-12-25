@@ -80,17 +80,17 @@ export function SocialMemberKnockModal({
 
   return (
     <div
-      className="friends-modal-scrim"
+      className="modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="friends-modal" role="dialog" aria-modal="true" aria-label={target.displayName}>
-        <div className="friends-modal-head">
+        <div className="modal-head friends-modal-head">
           <div className="social-author-static">
             <HumanAvatar name={target.displayName} size={32} fallbackInitial="?" />
             <div className="social-author-meta">
-              <h3 className="friends-modal-title">{target.displayName}</h3>
+              <h3 className="modal-title">{target.displayName}</h3>
               {target.bio && <div className="social-author-time">{target.bio}</div>}
             </div>
           </div>
@@ -253,7 +253,7 @@ export function SocialComposeModal({
 
   return (
     <div
-      className="friends-modal-scrim"
+      className="modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -264,8 +264,8 @@ export function SocialComposeModal({
         aria-modal="true"
         aria-label={L("发一条动态", "New Post")}
       >
-        <div className="friends-modal-head">
-          <h3 className="friends-modal-title">{L("发一条动态", "New Post")}</h3>
+        <div className="modal-head friends-modal-head">
+          <h3 className="modal-title">{L("发一条动态", "New Post")}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={15} strokeWidth={1.9} />
           </button>
@@ -582,7 +582,7 @@ export function SocialProfileEditModal({
 
   return (
     <div
-      className="friends-modal-scrim"
+      className="modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -593,8 +593,8 @@ export function SocialProfileEditModal({
         aria-modal="true"
         aria-label={L("编辑公开名片", "Edit Public Card")}
       >
-        <div className="friends-modal-head">
-          <h3 className="friends-modal-title">{L("编辑公开猫猫名片", "Edit Public Cat Card")}</h3>
+        <div className="modal-head friends-modal-head">
+          <h3 className="modal-title">{L("编辑公开猫猫名片", "Edit Public Cat Card")}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={15} strokeWidth={1.9} />
           </button>
@@ -687,14 +687,14 @@ export function SocialReportModal({
 
   return (
     <div
-      className="friends-modal-scrim"
+      className="modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="friends-modal" role="dialog" aria-modal="true" aria-label={L("举报内容", "Report Content")}>
-        <div className="friends-modal-head">
-          <h3 className="friends-modal-title">{L("举报内容", "Report Content")}</h3>
+        <div className="modal-head friends-modal-head">
+          <h3 className="modal-title">{L("举报内容", "Report Content")}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={15} strokeWidth={1.9} />
           </button>

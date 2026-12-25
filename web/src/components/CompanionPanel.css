@@ -12,7 +12,8 @@
   user-select: none;
 }
 
-.comp-head {
+.comp-head,
+.comp-sub-head {
   height: 46px;
   padding: 0 8px;
   border-bottom: 1px solid var(--hairline);
@@ -271,17 +272,6 @@
   height: 100%;
 }
 
-.comp-sub-head {
-  height: 46px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
 .comp-back-btn {
   display: inline-flex;
   align-items: center;
@@ -355,40 +345,35 @@
   margin-bottom: 5px;
 }
 
-.comp-textarea {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  border: 1px solid transparent;
-  outline: none;
-  font-size: 0.92857rem;
-  line-height: 1.58;
-  color: var(--ink-strong);
-  resize: vertical;
-  min-height: 118px;
-}
-
-.comp-textarea:focus {
-  border-color: var(--blue);
-}
-
+.comp-textarea,
 .comp-input {
   width: 100%;
-  height: 31px;
-  padding: 0 9px;
   border-radius: 7px;
   background: var(--card);
   box-shadow: var(--card-shadow);
   border: 1px solid transparent;
   outline: none;
-  font-size: 0.89286rem;
   color: var(--ink-strong);
 }
 
+.comp-textarea:focus,
 .comp-input:focus {
   border-color: var(--blue);
+}
+
+.comp-textarea {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.92857rem;
+  line-height: 1.58;
+  resize: vertical;
+  min-height: 118px;
+}
+
+.comp-input {
+  height: 31px;
+  padding: 0 9px;
+  font-size: 0.89286rem;
 }
 
 .comp-prog-track {
@@ -460,7 +445,8 @@
   color: var(--ink-3);
 }
 
-.comp-ev-wrap {
+.comp-ev-wrap,
+.comp-unready-switcher {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
@@ -513,12 +499,7 @@
 }
 
 .comp-failure button {
-  color: inherit;
-  font: inherit;
-  background: transparent;
-  border: 0;
   padding: 3px;
-  cursor: pointer;
 }
 
 .comp-failure button:hover {
@@ -592,9 +573,6 @@
 }
 
 .comp-unready-switcher {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
   padding-left: 12px;
 }
 
@@ -833,43 +811,10 @@
 }
 
 /* Modal overlay (Portal) */
-.comp-modal-scrim {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim);
-  z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
 .comp-modal {
   width: 410px;
-  max-width: 100%;
-  background: var(--elevated);
-  border-radius: 13px;
-  box-shadow: var(--shadow-pop);
   padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
-}
-
-.comp-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 1.03571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-}
-
-.comp-modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
 }
 
 /* Companion topic topbar */
@@ -890,10 +835,14 @@
   flex-shrink: 0;
 }
 
-.comp-topbar-sep {
+.comp-topbar-sep,
+.comp-topbar-chev {
   color: var(--ink-3);
-  font-size: 0.85714rem;
   flex-shrink: 0;
+}
+
+.comp-topbar-sep {
+  font-size: 0.85714rem;
 }
 
 .comp-topbar-catname {
@@ -905,11 +854,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.comp-topbar-chev {
-  color: var(--ink-3);
-  flex-shrink: 0;
 }
 
 .comp-maincat-anchor {

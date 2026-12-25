@@ -282,7 +282,7 @@
 .storage-targets .storage-link { justify-self: start; }
 .storage-targets section p { margin: 0; }
 .storage-targets { max-height: 40dvh; overflow-x: hidden; overflow-y: auto; }
-.storage-receipt { overflow-wrap: anywhere; padding: 10px; background: var(--elevated); border-radius: var(--r-lg); }
+.storage-receipt { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; padding: 10px; background: var(--elevated); border-radius: var(--r-lg); }
 .storage-receipt > div + div { margin-top: 6px; }
 .storage-confirm::backdrop { background: var(--scrim); }
 .storage-confirm h3 { margin: 0 0 12px; }
@@ -293,7 +293,6 @@
 .storage-picker .fp-pop { max-width: 100%; }
 .storage-empty progress { accent-color: var(--blue); max-width: 100%; }
 
-.storage-receipt { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .storage-segment {
   display: flex;
   height: 32px;

@@ -73,8 +73,6 @@
   --r-lg: 14px;
 
   /* Z-index layers */
-  --z-sticky: 20;
-  --z-panel: 30;
   --z-popover: 60;
   --z-modal: 80;
   --z-toast: 120;

@@ -148,8 +148,6 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  border: none;
-  cursor: pointer;
 }
 
 .inline-apr-opt:hover:not(:disabled) {
@@ -247,15 +245,11 @@
 }
 
 .inline-apr-link-btn {
-  border: none;
-  background: transparent;
   padding: 2px 5px;
   margin: -2px -5px -2px 0;
   border-radius: 4px;
-  font: inherit;
   font-size: 0.85714rem;
   color: var(--blue);
-  cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -298,11 +292,9 @@
 .inline-apr-note-input {
   flex: 1;
   min-width: 0;
-  border: none;
   background: transparent;
   padding: 0;
   margin: 0;
-  font: inherit;
   font-size: 0.92857rem;
   line-height: 1.48;
   color: var(--ink-strong);

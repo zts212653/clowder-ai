@@ -82,12 +82,7 @@
   padding: 8px 14px;
   border-bottom: 1px solid var(--hairline);
   overflow-x: auto;
-  scrollbar-width: none;
   flex-shrink: 0;
-}
-
-.search-filter-bar::-webkit-scrollbar {
-  display: none;
 }
 
 .search-chip {

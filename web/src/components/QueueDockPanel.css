@@ -266,18 +266,8 @@
 .qdock-icon-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--ink-3);
-  flex-shrink: 0;
   transition: background 110ms ease, color 110ms ease;
-}
-
-.qdock-icon-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .qdock-icon-btn.is-accent:hover {

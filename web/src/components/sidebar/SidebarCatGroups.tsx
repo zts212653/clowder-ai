@@ -285,7 +285,7 @@ export function SidebarCatGroupsSection({
           <span className="sb-section-head-right">
             <button
               type="button"
-              className="sb-filter-btn"
+              className="icon-btn is-xs sb-filter-btn"
               title={L("拉一个猫猫群", "Start a Cat Group")}
               aria-label={L("拉一个猫猫群", "Start a Cat Group")}
               onClick={onOpenCreateGroup}

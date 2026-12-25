@@ -34,39 +34,14 @@
 }
 
 .usage-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--scrim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 20px;
 }
 
 .usage-modal {
   width: 100%;
   max-width: 420px;
-  border-radius: 14px;
-  background: var(--paper);
   border: 1px solid var(--hairline-strong);
-  box-shadow: var(--shadow-pop);
   padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.usage-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.usage-modal-title {
-  font-size: 1.03571rem;
-  font-weight: 650;
-  color: var(--ink-strong);
 }
 
 .usage-modal-sub {

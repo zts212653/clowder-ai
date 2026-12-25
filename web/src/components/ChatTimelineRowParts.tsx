@@ -238,7 +238,7 @@ function UserMessageEar({
           {onContinueDirect && (
             <button
               type="button"
-              className="msg-icon-btn is-direct-continue"
+              className="icon-btn is-sm msg-icon-btn is-direct-continue"
               title={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
               aria-label={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
               onClick={onContinueDirect}
@@ -249,7 +249,7 @@ function UserMessageEar({
           {onSpawnFromMessage && (
             <button
               type="button"
-              className="msg-icon-btn"
+              className="icon-btn is-sm msg-icon-btn"
               title={L("从此消息开子话题", "Spawn subtopic from this message")}
               aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
               onClick={() => onSpawnFromMessage(m)}
@@ -260,7 +260,7 @@ function UserMessageEar({
           {hasAttachments && onReuseUserMessage && (
             <button
               type="button"
-              className="msg-icon-btn"
+              className="icon-btn is-sm msg-icon-btn"
               title={L("带附件装入输入框", "Load message & attachments into composer")}
               aria-label={L("带附件装入输入框", "Load message & attachments into composer")}
               onClick={() => onReuseUserMessage(m)}
@@ -271,7 +271,7 @@ function UserMessageEar({
           {copyMode !== "none" && (
             <button
               type="button"
-              className={`msg-icon-btn${isCopied ? " is-copied" : ""}`}
+              className={`icon-btn is-sm msg-icon-btn${isCopied ? " is-copied" : ""}`}
               title={isCopied ? L("已复制", "Copied") : primaryCopyTitle}
               aria-label={isCopied ? L("已复制", "Copied") : primaryCopyTitle}
               onClick={() => {

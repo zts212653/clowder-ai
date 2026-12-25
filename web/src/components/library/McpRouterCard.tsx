@@ -124,7 +124,7 @@ export function McpRouterCard({
             role="switch"
             aria-checked={routerEnabled}
             aria-label={L("开关 MCP 聚合路由", "Toggle MCP Router")}
-            className={`lib-switch${routerEnabled ? " is-on" : ""}`}
+            className={`toggle-switch lib-switch${routerEnabled ? " is-on" : ""}`}
             disabled={busy}
             onClick={() => {
               const next = !routerEnabled;

@@ -291,7 +291,7 @@ export function CompactTopicRowActions({
       {!t.archived && (
         <button
           type="button"
-          className={`icon-btn sb-row-act sb-row-pin${t.pinned ? " is-pinned" : ""}`}
+          className={`icon-btn is-sm sb-row-pin${t.pinned ? " is-pinned" : ""}`}
           title={t.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
           aria-label={t.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
           aria-pressed={t.pinned}
@@ -303,7 +303,7 @@ export function CompactTopicRowActions({
       {t.archived && ctx.onUnarchiveTopic && (
         <button
           type="button"
-          className="icon-btn sb-row-act"
+          className="icon-btn is-sm"
           title={L("恢复到活跃话题", "Restore to active topics")}
           aria-label={L("取消归档", "Unarchive")}
           onClick={() => ctx.onUnarchiveTopic?.(t)}
@@ -313,7 +313,7 @@ export function CompactTopicRowActions({
       )}
       <button
         type="button"
-        className={`icon-btn sb-row-act${isCtxOpen ? " is-active" : ""}`}
+        className={`icon-btn is-sm${isCtxOpen ? " is-active" : ""}`}
         title={L("更多操作", "More actions")}
         aria-label={L("更多操作", "More actions")}
         aria-haspopup="menu"

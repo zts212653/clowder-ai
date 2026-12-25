@@ -102,7 +102,7 @@ function ScheduleDetailHeader({
           </button>
         )}
         <button
-          type="button" className={`sched-switch${draft.enabled ? " is-on" : ""}`}
+          type="button" className={`toggle-switch sched-switch${draft.enabled ? " is-on" : ""}`}
           aria-label={draft.enabled ? L("暂停定时任务", "Pause schedule") : L("启用定时任务", "Enable schedule")}
           onClick={() => editor.updateDraftImmediate((prev) => ({ ...prev, enabled: !prev.enabled }))}
         />
@@ -125,10 +125,10 @@ function SchedulesEmptyDetail({
 }) {
   const { L } = useI18n();
   return (
-    <div className="sched-empty">
-      <div className="sched-empty-icon"><Clock size={20} /></div>
-      <div className="sched-empty-title">{L("还没有定时任务", "No schedules yet")}</div>
-      <div className="sched-empty-desc">
+    <div className="empty-stage sched-empty">
+      <div className="empty-stage-ico"><Clock size={20} /></div>
+      <div className="empty-stage-title">{L("还没有定时任务", "No schedules yet")}</div>
+      <div className="empty-stage-desc">
         {L(
           "到点后会自动往对应话题发送指令并唤醒成员，运行中在左栏亮蓝点、完成后亮未读提醒。",
           "Sends prompts and wakes members in the target topic on schedule — shows a live dot while running and an unread badge when done.",

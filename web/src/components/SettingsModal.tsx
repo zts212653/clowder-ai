@@ -660,7 +660,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
   return (
     <div
-      className="settings-backdrop"
+      className="modal-backdrop"
       onClick={() => {
         if (c.members.openPop !== "none") {
           c.members.setOpenPop("none");

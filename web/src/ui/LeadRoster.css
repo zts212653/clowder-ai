@@ -72,30 +72,34 @@
   text-align: left;
 }
 
-.lead-pop-member-name {
+.lead-pop-member-name,
+.lead-pop-member-model {
   display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lead-pop-member-name {
   font-weight: 500;
   line-height: 1.25;
   color: var(--ink-strong);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .lead-pop-member-model {
-  display: block;
   font-size: 0.78571rem;
   line-height: 1.3;
   color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.lead-roster {
+.lead-roster,
+.lead-avatar-row {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.lead-roster {
   flex-shrink: 0;
 }
 
@@ -153,7 +157,7 @@
   border-radius: 999px;
   border: 1.5px solid var(--blue);
   border-top-color: transparent;
-  animation: lead-endless-spin 1.8s linear infinite;
+  animation: clowder-spin 1.8s linear infinite;
   pointer-events: none;
 }
 
@@ -161,12 +165,6 @@
   border-color: var(--amber);
   border-top-color: transparent;
   animation-duration: 3.2s;
-}
-
-@keyframes lead-endless-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -364,15 +362,20 @@
   color: var(--amber);
 }
 
-.endless-goal-read {
+.endless-goal-read,
+.endless-goal-ta {
   width: 100%;
-  text-align: left;
   padding: 9px 11px;
   border-radius: 8px;
   background: var(--subtle);
-  color: var(--ink);
   font-size: 0.92857rem;
   line-height: 1.62;
+  display: block;
+}
+
+.endless-goal-read {
+  text-align: left;
+  color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
   cursor: text;
@@ -380,7 +383,6 @@
   max-height: min(260px, 42vh);
   overflow-x: hidden;
   overflow-y: auto;
-  display: block;
 }
 
 .endless-goal-read:hover {
@@ -401,20 +403,13 @@
 }
 
 .endless-goal-ta {
-  width: 100%;
   min-height: 128px;
   max-height: min(280px, 44vh);
-  padding: 9px 11px;
-  border-radius: 8px;
   border: none;
   outline: none;
   resize: vertical;
-  background: var(--subtle);
   box-shadow: inset 0 0 0 1.5px var(--blue);
   color: var(--ink-strong);
-  font-size: 0.92857rem;
-  line-height: 1.62;
-  display: block;
 }
 
 .endless-goal-err {
@@ -477,12 +472,6 @@
 .lead-pill-clear:hover {
   background: var(--selected);
   color: var(--ink-strong);
-}
-
-.lead-avatar-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .lead-avatar-stack {

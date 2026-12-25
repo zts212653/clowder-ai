@@ -4,14 +4,18 @@
  * No zebra stripes, no coarse borders, no left highlight bars.
  * ============================================================ */
 
-.sched-island {
+.sched-island,
+.sched-layout {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
+  overflow: hidden;
+}
+
+.sched-island {
   flex-direction: column;
   background: var(--paper);
-  overflow: hidden;
 }
 
 .sched-topbar {
@@ -72,14 +76,6 @@
 
 .sched-save-pill.is-error {
   color: var(--danger);
-}
-
-.sched-layout {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  overflow: hidden;
 }
 
 /* Left Rail (clean directory without duplicate switches) */
@@ -186,7 +182,7 @@
 
 .sched-dot.is-running {
   background: var(--blue);
-  animation: sched-pulse 1.6s ease-in-out infinite;
+  animation: clowderDotBreath 1.6s ease-in-out infinite;
 }
 
 .sched-dot.is-error {
@@ -197,51 +193,9 @@
   background: var(--amber);
 }
 
-@keyframes sched-pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.84);
-  }
-}
-
 /* Switch */
-.sched-switch {
-  width: 30px;
-  height: 17px;
-  border-radius: 999px;
-  background: rgba(55, 53, 47, 0.22);
-  position: relative;
-  flex-shrink: 0;
-  transition: background 120ms ease;
-}
-
-:root[data-theme="dark"] .sched-switch {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.sched-switch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  transition: transform 120ms ease;
-}
-
 .sched-switch.is-on {
   background: var(--green);
-}
-
-.sched-switch.is-on::after {
-  transform: translateX(13px);
 }
 
 /* Right Detail Workspace */
@@ -259,40 +213,7 @@
 }
 
 .sched-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 40px 24px;
-  text-align: center;
   background: var(--canvas);
-  color: var(--ink-2);
-}
-
-.sched-empty-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  color: var(--ink-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.sched-empty-title {
-  font-size: 1.03571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-}
-
-.sched-empty-desc {
-  font-size: 0.89286rem;
-  color: var(--ink-3);
-  max-width: 360px;
 }
 
 .sched-detail-head {
@@ -560,7 +481,8 @@
   color: var(--ink-3);
 }
 
-.sched-prompt-ta {
+.sched-prompt-ta,
+.sched-check-ta {
   width: 100%;
   border: none;
   background: transparent;
@@ -569,10 +491,13 @@
   field-sizing: content;
   overflow-x: hidden;
   overflow-y: auto;
+  color: var(--ink-strong);
+}
+
+.sched-prompt-ta {
   overflow-wrap: anywhere;
   font-size: 0.96429rem;
   line-height: 1.65;
-  color: var(--ink-strong);
   min-height: 88px;
   max-height: 320px;
 }
@@ -610,18 +535,10 @@
 }
 
 .sched-check-ta {
-  width: 100%;
-  border: none;
-  background: transparent;
-  outline: none;
-  resize: none;
-  field-sizing: content;
   overflow-x: auto;
-  overflow-y: auto;
   font-family: var(--font-code);
   font-size: 0.89286rem;
   line-height: 1.55;
-  color: var(--ink-strong);
   min-height: 54px;
   max-height: 200px;
 }
@@ -818,24 +735,29 @@
   flex-wrap: wrap;
 }
 
+.tp-day-btn,
+.tp-quick-btn {
+  height: 26px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.tp-day-btn:hover,
+.tp-quick-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
 .tp-day-btn {
   min-width: 26px;
-  height: 26px;
   padding: 0 5px;
-  border-radius: 6px;
   font-size: 0.85714rem;
   font-weight: 500;
-  color: var(--ink-2);
   background: var(--subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 100ms ease, color 100ms ease;
-}
-
-.tp-day-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .tp-day-btn.is-on {
@@ -845,18 +767,9 @@
 }
 
 .tp-quick-btn {
-  height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
   font-size: 0.82143rem;
-  color: var(--ink-2);
   background: transparent;
-  transition: background 100ms ease, color 100ms ease;
-}
-
-.tp-quick-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .tp-quick-btn.is-on {

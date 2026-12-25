@@ -38,11 +38,6 @@
   padding: 2px 0;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.nav-rail-tools::-webkit-scrollbar {
-  display: none;
 }
 
 .nav-rail-bottom {

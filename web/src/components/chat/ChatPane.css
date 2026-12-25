@@ -9,18 +9,8 @@
 .chat-pin-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--ink-3);
-  flex-shrink: 0;
   transition: background 120ms ease, color 120ms ease;
-}
-
-.chat-pin-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .chat-pin-btn.is-pinned {
@@ -204,14 +194,8 @@
 }
 
 .crumb-pop-rm {
-  width: 22px;
-  height: 22px;
   border-radius: 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--ink-3);
-  flex-shrink: 0;
 }
 
 .crumb-pop-rm:hover {
@@ -404,15 +388,14 @@
   transform: rotate(90deg);
 }
 
-.dm-chevron {
-  flex-shrink: 0;
-  color: var(--ink-3);
-  transition: transform 0.14s ease;
-}
-
+.dm-chevron,
 .dm-icon {
   flex-shrink: 0;
   color: var(--ink-3);
+}
+
+.dm-chevron {
+  transition: transform 0.14s ease;
 }
 
 .dm-title {
@@ -475,12 +458,10 @@
   white-space: nowrap;
   padding: 1px 6px;
   border-radius: 5px;
-  border: none;
   background: var(--paper);
   color: var(--ink-2);
   font-size: 0.78571rem;
   font-weight: 500;
-  font-family: inherit;
   line-height: 1.5;
 }
 
@@ -647,24 +628,14 @@ button.dm-peer-topic:hover {
   flex-shrink: 0;
 }
 
-.msg-meta {
+.msg-meta,
+.msg-route-note {
   font-size: 0.85714rem;
   color: var(--ink-3);
 }
 
 .msg-icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--ink-3);
-}
-
-.msg-icon-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .msg-icon-btn.is-copied {
@@ -755,11 +726,6 @@ button.dm-peer-topic:hover {
 
 .msg-block.is-jump-highlight .inline-apr-card {
   animation: apr-card-jump-flash 1.6s ease-out;
-}
-
-.msg-route-note {
-  font-size: 0.85714rem;
-  color: var(--ink-3);
 }
 
 .msg-steer-break {
@@ -1022,14 +988,16 @@ button.dm-peer-topic:hover {
   color: #fff;
 }
 
-.msg-att-imgs {
+.msg-att-imgs,
+.msg-att-files {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
 }
 
-.msg-att-imgs:last-child {
+.msg-att-imgs:last-child,
+.msg-att-files:last-child {
   margin-bottom: 0;
 }
 
@@ -1054,17 +1022,6 @@ button.dm-peer-topic:hover {
   max-width: 100%;
   max-height: inherit;
   object-fit: cover;
-}
-
-.msg-att-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.msg-att-files:last-child {
-  margin-bottom: 0;
 }
 
 .msg-att-chip {

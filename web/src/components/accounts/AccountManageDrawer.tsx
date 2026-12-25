@@ -126,7 +126,7 @@ function AccountDrawerFields({
             role="switch"
             aria-checked={acc.inPool}
             aria-label={L("参与自动切换可用池", "Include in auto-switch pool")}
-            className={`acct-toggle sm${acc.inPool ? " is-on" : ""}`}
+            className={`toggle-switch${acc.inPool ? " is-on" : ""}`}
             onClick={onToggleInPool}
           />
         </div>

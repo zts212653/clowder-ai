@@ -286,7 +286,7 @@ function InstalledPluginRow({
           {hasSettings && (
             <button
               type="button"
-              className="plg-cfg-icon-btn"
+              className="icon-btn"
               title={L("配置", "Configure")}
               aria-label={L(`配置 ${p.name}`, `Configure ${p.name}`)}
               onClick={onOpenSettings}
@@ -296,7 +296,7 @@ function InstalledPluginRow({
           )}
           <button
             type="button"
-            className={`plg-switch${p.enabled ? " is-on" : ""}`}
+            className={`toggle-switch plg-switch${p.enabled ? " is-on" : ""}`}
             ref={switchRef}
             role="switch"
             aria-checked={p.enabled}
@@ -306,7 +306,6 @@ function InstalledPluginRow({
             disabled={isBusy}
             onClick={() => onToggle(p)}
           >
-            <span className="plg-switch-thumb" />
           </button>
           <span className={`plg-chev${!hasSettings && isOpen ? " is-open" : ""}`} aria-hidden="true">
             <ChevronRight size={14} />

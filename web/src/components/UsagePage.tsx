@@ -36,16 +36,16 @@ function UsageTopbar({
   const { L } = useI18n();
   return (
     <header className="usage-topbar">
-      <div className="usage-segs" role="tablist" aria-label={L("用量视图", "Usage views")}>
+      <div className="seg" role="tablist" aria-label={L("用量视图", "Usage views")}>
         {([["overview", L("概览", "Overview")], ["requests", L("明细", "Requests")], ["topics", L("话题", "Topics")]] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`usage-seg${tab === id ? " is-active" : ""}`} onClick={() => onChangeTab(id)}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`seg-btn${tab === id ? " is-active" : ""}`} onClick={() => onChangeTab(id)}>
             {label}
           </button>
         ))}
       </div>
-      <div className="usage-segs" role="group" aria-label={L("时间范围", "Date range")}>
+      <div className="seg" role="group" aria-label={L("时间范围", "Date range")}>
         {([["today", L("今天", "Today")], ["24h", "24h"], ["7d", L("7 天", "7d")], ["30d", L("30 天", "30d")], ["all", L("全部", "All")], ["custom", L("自定义", "Custom")]] as const).map(([id, label]) => (
-          <button key={id} type="button" className={`usage-seg${filterState.period === id ? " is-active" : ""}`} onClick={() => filterState.selectPeriod(id)}>
+          <button key={id} type="button" className={`seg-btn${filterState.period === id ? " is-active" : ""}`} onClick={() => filterState.selectPeriod(id)}>
             {label}
           </button>
         ))}

@@ -41,22 +41,22 @@ function SplitTrendHeader({
   return (
     <div className="usage-chart-header">
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <div className="usage-segs">
+        <div className="seg">
           {([["tokens", L("Token", "Tokens")], ["cost", L("花费", "Cost")], ["calls", L("调用", "Calls")]] as const).map(([id, lbl]) => (
-            <button key={id} type="button" className={`usage-seg${metric === id ? " is-active" : ""}`} onClick={() => onChangeMetric(id)}>{lbl}</button>
+            <button key={id} type="button" className={`seg-btn${metric === id ? " is-active" : ""}`} onClick={() => onChangeMetric(id)}>{lbl}</button>
           ))}
         </div>
-        <div className="usage-segs">
+        <div className="seg">
           {([["bars", L("柱状", "Bars")], ["line", L("折线", "Line")]] as const).map(([id, lbl]) => (
-            <button key={id} type="button" className={`usage-seg${style === id ? " is-active" : ""}`} onClick={() => onChangeStyle(id)}>{lbl}</button>
+            <button key={id} type="button" className={`seg-btn${style === id ? " is-active" : ""}`} onClick={() => onChangeStyle(id)}>{lbl}</button>
           ))}
         </div>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: "0.82143rem", color: "var(--ink-3)" }}>{L("拆分维度", "Group by")}</span>
-        <div className="usage-segs">
+        <div className="seg">
           {([["model", L("模型", "Model")], ["agent", L("成员", "Member")], ["project", L("项目", "Project")]] as const).map(([id, lbl]) => (
-            <button key={id} type="button" className={`usage-seg${splitBy === id ? " is-active" : ""}`} onClick={() => onChangeSplitBy(id)}>{lbl}</button>
+            <button key={id} type="button" className={`seg-btn${splitBy === id ? " is-active" : ""}`} onClick={() => onChangeSplitBy(id)}>{lbl}</button>
           ))}
         </div>
       </div>

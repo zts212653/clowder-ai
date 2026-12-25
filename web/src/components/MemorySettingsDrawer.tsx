@@ -19,7 +19,7 @@ interface Props {
 }
 function Switch(props: { checked: boolean; label: string; disabled: boolean; onToggle: () => void }) {
   return <button type="button" role="switch" aria-checked={props.checked} aria-label={props.label}
-    className={`mem-switch${props.checked ? " is-on" : ""}`} disabled={props.disabled}
+    className={`toggle-switch${props.checked ? " is-on" : ""}`} disabled={props.disabled}
     onClick={props.onToggle} />;
 }
 

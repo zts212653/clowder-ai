@@ -67,10 +67,10 @@ export function ModelPriceModal({ model, onClose, onSave }: ModelPriceModalProps
   const [cacheWrite, setCacheWrite] = useState(String(model.price?.cacheWrite ?? ""));
 
   return (
-    <div className="usage-modal-backdrop" onClick={onClose}>
-      <div className="usage-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="usage-modal-head">
-          <span className="usage-modal-title">{L("自定义模型单价", "Custom Model Pricing")}</span>
+    <div className="modal-backdrop usage-modal-backdrop" onClick={onClose}>
+      <div className="modal usage-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <span className="modal-title">{L("自定义模型单价", "Custom Model Pricing")}</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={15} />
           </button>

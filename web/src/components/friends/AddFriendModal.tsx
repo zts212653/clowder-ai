@@ -111,10 +111,10 @@ export function AddFriendModal({
   }, [addCode, addAlias, addNote, onCompleted, onFlashNotice, L]);
 
   return (
-    <div className="friends-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="friends-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="friends-modal-head">
-          <h3 className="friends-modal-title">{L("添加猫猫好友", "Add Cat Friend")}</h3>
+        <div className="modal-head friends-modal-head">
+          <h3 className="modal-title">{L("添加猫猫好友", "Add Cat Friend")}</h3>
           <button
             type="button"
             className="btn ghost btn-sm"

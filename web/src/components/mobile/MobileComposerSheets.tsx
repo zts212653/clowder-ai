@@ -229,7 +229,7 @@ function MobileEffortAgentTabs({
   if (effortCapableAgents.length <= 1) return null;
   return (
     <div
-      className="m-effort-agent-tabs"
+      className="m-effort-agent-tabs no-scrollbar"
       role="tablist"
       aria-label={L("切换成员", "Switch member")}
     >

@@ -283,10 +283,10 @@ export function McpFormModal({
   };
 
   return (
-    <div className="lib-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="lib-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="lib-modal-head">
-          <span className="lib-modal-title">
+        <div className="modal-head lib-modal-head">
+          <span className="modal-title">
             {form.editingName
               ? L(`编辑 MCP · ${form.editingName}`, `Edit MCP · ${form.editingName}`)
               : L("添加 MCP 服务器", "Add MCP Server")}
@@ -296,7 +296,7 @@ export function McpFormModal({
           </button>
         </div>
         {!detailLoadFailed && (
-          <div className="lib-modal-body">
+          <div className="modal-body lib-modal-body">
             {loadingDetail ? (
               <div className="lib-banner" role="status">
                 <span>{L("正在加载 MCP 完整配置…", "Loading full MCP configuration…")}</span>
@@ -315,7 +315,7 @@ export function McpFormModal({
             <span>{formError}</span>
           </div>
         )}
-        <div className="lib-modal-foot is-split">
+        <div className="modal-foot lib-modal-foot is-split">
           <label className="lib-check-label">
             <input
               type="checkbox"

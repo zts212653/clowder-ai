@@ -64,7 +64,7 @@ export function MobileComposerAttachmentStrip({
   if (attachments.length === 0) return null;
 
   return (
-    <div className="m-att-strip">
+    <div className="m-att-strip no-scrollbar">
       {attachments.map((att) => (
         <div key={att.localId} className={`m-att-item${att.status === "error" ? " is-err" : ""}`}>
           {att.isImage && (att.previewUrl || att.server?.url) ? (
@@ -129,7 +129,7 @@ export function MobileComposerInlineMentions({
   if (candidates.length === 0) return null;
 
   return (
-    <div className="m-inline-mentions" role="listbox" aria-label={L("快速点名", "Quick mention")}>
+    <div className="m-inline-mentions no-scrollbar" role="listbox" aria-label={L("快速点名", "Quick mention")}>
       {candidates.map((item) => (
         <button
           key={item.id}

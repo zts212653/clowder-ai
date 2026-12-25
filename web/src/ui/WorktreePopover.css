@@ -23,7 +23,6 @@
 
 :root[data-theme="dark"] .working-avatar-item .agent-avatar {
   background: var(--elevated) !important;
-  box-shadow: 0 0 0 1.5px var(--paper);
 }
 
 .working-avatar-more {
@@ -110,7 +109,8 @@
   background: rgba(35, 131, 226, 0.26);
 }
 
-.live-wt-ico {
+.live-wt-ico,
+.wt-branch-ico {
   color: var(--ink-3);
   display: inline-flex;
   flex-shrink: 0;
@@ -150,18 +150,25 @@
   flex-shrink: 0;
 }
 
-.wt-pill-peers {
+.wt-pill-peers,
+.wt-agents {
   display: inline-flex;
   align-items: center;
 }
 
-.wt-pill-peer-av {
+.wt-pill-peer-av,
+.wt-agent-av {
   position: relative;
   display: inline-flex;
   margin-left: -5px;
 }
 
-.wt-pill-peer-av:first-child {
+.wt-agent-av {
+  border-radius: 50%;
+}
+
+.wt-pill-peer-av:first-child,
+.wt-agent-av:first-child {
   margin-left: 0;
 }
 
@@ -360,12 +367,6 @@
   min-width: 0;
 }
 
-.wt-branch-ico {
-  color: var(--ink-3);
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
 .wt-item.is-working .wt-branch-ico {
   color: var(--blue);
 }
@@ -431,27 +432,7 @@
   display: inline-flex;
 }
 
-.wt-ico-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-3);
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.wt-ico-btn:hover:not(:disabled) {
-  background: var(--selected);
-  color: var(--ink-strong);
-}
-
-.wt-ico-btn.is-danger:hover:not(:disabled) {
-  background: var(--danger-tint);
-  color: var(--danger);
-}
-
+.wt-ico-btn,
 .wt-orphan-btn {
   width: 24px;
   height: 24px;
@@ -460,10 +441,19 @@
   align-items: center;
   justify-content: center;
   color: var(--ink-3);
-  opacity: 0.72;
   transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
+.wt-ico-btn:hover:not(:disabled) {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.wt-orphan-btn {
+  opacity: 0.72;
+}
+
+.wt-ico-btn.is-danger:hover:not(:disabled),
 .wt-orphan-btn:hover:not(:disabled) {
   opacity: 1;
   background: var(--danger-tint);
@@ -474,22 +464,6 @@
 .wt-item:focus-within .wt-orphan-btn,
 .wt-item.is-confirming .wt-orphan-btn {
   display: none;
-}
-
-.wt-agents {
-  display: inline-flex;
-  align-items: center;
-}
-
-.wt-agent-av {
-  position: relative;
-  display: inline-flex;
-  margin-left: -5px;
-  border-radius: 50%;
-}
-
-.wt-agent-av:first-child {
-  margin-left: 0;
 }
 
 .wt-agent-working-dot {

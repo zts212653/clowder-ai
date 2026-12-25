@@ -206,7 +206,7 @@ export function PluginAddPopover({
         <span>{L("从仓库或目录安装", "Install from repo or path")}</span>
         <button
           type="button"
-          className="icon-btn plg-pop-close"
+          className="icon-btn is-xs"
           aria-label={L("关闭添加浮层", "Close add popover")}
           onClick={onClose}
         >

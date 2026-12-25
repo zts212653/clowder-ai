@@ -91,7 +91,7 @@ export function GroupTopbarLeft({
       {onTogglePin && (
         <button
           type="button"
-          className={`chat-pin-btn${pinned ? " is-pinned" : ""}`}
+          className={`icon-btn chat-pin-btn${pinned ? " is-pinned" : ""}`}
           title={pinned ? L("取消置顶", "Unpin") : L("置顶此群", "Pin group")}
           onClick={() => void onTogglePin()}
         >

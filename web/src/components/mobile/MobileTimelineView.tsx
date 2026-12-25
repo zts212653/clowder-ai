@@ -357,7 +357,7 @@ function MobileTimelineFooter(props: MobileTimelineFooterProps) {
   return (
     <footer className="m-bottom">
       {!composerFocused && (
-        <div className="m-thumb-strip">
+        <div className="m-thumb-strip no-scrollbar">
           <button type="button" className="m-chip" onClick={props.onOpenTopics}>
             <List size={13} />
             <span>{L("话题", "Topics")}</span>

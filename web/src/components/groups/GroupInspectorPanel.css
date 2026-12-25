@@ -245,41 +245,9 @@
 }
 
 /* Modal */
-.grp-modal-scrim {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-  padding: 16px;
-}
-
 .grp-modal-card {
   width: 400px;
-  max-width: 100%;
-  background: var(--card);
-  border-radius: 13px;
-  box-shadow: var(--shadow-pop);
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
-}
-
-.grp-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.grp-modal-title {
-  margin: 0;
-  font-size: 1.07143rem;
-  font-weight: 600;
-  color: var(--ink-strong);
 }
 
 .grp-modal-desc {

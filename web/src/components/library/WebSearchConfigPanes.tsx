@@ -618,7 +618,7 @@ export function WebSearchSourceDetailPane({
           role="switch"
           aria-checked={selectedSource.enabled}
           aria-label={L(`开关 ${selectedSource.name}`, `Toggle ${selectedSource.name}`)}
-          className={`lib-switch${selectedSource.enabled ? " is-on" : ""}`}
+          className={`toggle-switch lib-switch${selectedSource.enabled ? " is-on" : ""}`}
           disabled={saving}
           onClick={() => onToggle(selectedSource)}
         />

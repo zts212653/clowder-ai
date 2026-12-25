@@ -209,7 +209,7 @@ function QueueDockRowActions({
     <div className="qdock-row-acts">
       <button
         type="button"
-        className="qdock-icon-btn is-accent"
+        className="icon-btn qdock-icon-btn is-accent"
         disabled={isBusyRow || !hasTargets}
         onClick={onDispatchNow}
         title={
@@ -227,7 +227,7 @@ function QueueDockRowActions({
       {canRecall && (
         <button
           type="button"
-          className="qdock-icon-btn"
+          className="icon-btn qdock-icon-btn"
           disabled={isBusyRow}
           onClick={() => onDeleteOrRecall(true)}
           title={L("撤回并放回输入框重编", "Recall to composer")}
@@ -238,7 +238,7 @@ function QueueDockRowActions({
       )}
       <button
         type="button"
-        className="qdock-icon-btn is-danger"
+        className="icon-btn qdock-icon-btn is-danger"
         disabled={isBusyRow}
         onClick={() => onDeleteOrRecall(false)}
         title={L("从队列取消这条", "Remove from queue")}

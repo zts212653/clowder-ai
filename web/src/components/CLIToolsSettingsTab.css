@@ -312,25 +312,31 @@
   white-space: nowrap;
 }
 
-.cli-warn-strip {
+.cli-warn-strip,
+.cli-confirm-strip {
   padding: 7px 12px 9px 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.92857rem;
-  color: var(--amber);
   border-top: 1px dashed var(--hairline);
 }
 
-.cli-warn-text {
+.cli-warn-strip {
+  font-size: 0.92857rem;
+  color: var(--amber);
+}
+
+.cli-warn-text,
+.cli-err-title {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
 }
 
-.cli-warn-text > svg {
+.cli-warn-text > svg,
+.cli-err-title > svg {
   flex-shrink: 0;
 }
 
@@ -357,17 +363,6 @@
   font-size: 0.92857rem;
   color: var(--danger);
   font-weight: 500;
-}
-
-.cli-err-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-
-.cli-err-title > svg {
-  flex-shrink: 0;
 }
 
 .cli-err-log {
@@ -405,18 +400,24 @@
   color: var(--ink-3);
 }
 
-.cli-detail-val {
-  flex: 1;
-  min-width: 0;
+.cli-detail-val,
+.cli-missing-cmd,
+.cli-confirm-cmd {
   font-family: var(--font-code);
   font-size: 0.89286rem;
-  color: var(--ink);
+  color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
+}
+
+.cli-detail-val {
+  flex: 1;
+  color: var(--ink);
 }
 
 .cli-missing-toggle {
@@ -461,16 +462,7 @@
 }
 
 .cli-missing-cmd {
-  font-family: var(--font-code);
-  font-size: 0.89286rem;
   color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
 }
 
 .cli-missing-note {
@@ -521,12 +513,7 @@
 }
 
 .cli-confirm-strip {
-  padding: 7px 12px 9px 46px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  border-top: 1px dashed var(--hairline);
   background: var(--blue-tint);
 }
 
@@ -542,18 +529,6 @@
   font-size: 0.92857rem;
   font-weight: 500;
   color: var(--ink-strong);
-}
-
-.cli-confirm-cmd {
-  font-family: var(--font-code);
-  font-size: 0.89286rem;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
 }
 
 .cli-empty-note {

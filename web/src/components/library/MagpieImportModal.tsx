@@ -26,19 +26,19 @@ export function MagpieImportModal({
     <>
   {/* Magpie Import & Takeover Confirmation Modal */}
   {magpieModal && (
-    <div className="lib-modal-scrim" onClick={() => setMagpieModal(null)}>
+    <div className="modal-backdrop" onClick={() => setMagpieModal(null)}>
       <div
         className="lib-modal"
         style={{ width: "min(480px, 100%)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="lib-modal-head">
-          <span className="lib-modal-title">{L("从 Magpie 导入并接管资源库", "Import & Take Over Library from Magpie")}</span>
+        <div className="modal-head lib-modal-head">
+          <span className="modal-title">{L("从 Magpie 导入并接管资源库", "Import & Take Over Library from Magpie")}</span>
           <button type="button" className="lib-icon-btn" onClick={() => setMagpieModal(null)}>
             <X size={15} />
           </button>
         </div>
-        <div className="lib-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="modal-body lib-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ fontSize: "0.92857rem" }}>
             {L(
               <>已扫描 <span className="lib-mono">{tildePath(magpieModal.preview?.sourceDir)}</span>：</>,
@@ -68,7 +68,7 @@ export function MagpieImportModal({
             </span>
           </label>
         </div>
-        <div className="lib-modal-foot">
+        <div className="modal-foot lib-modal-foot">
           <button type="button" className="btn ghost btn-sm" onClick={() => setMagpieModal(null)}>
             {L("取消", "Cancel")}
           </button>

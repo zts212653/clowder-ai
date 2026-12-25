@@ -290,7 +290,7 @@ export function UpdateModal({ update }: { update: AppUpdateViewState }) {
   });
 
   return (
-    <div className="update-modal-backdrop" onClick={() => closeUpdateModal()} role="presentation">
+    <div className="modal-backdrop update-modal-backdrop" onClick={() => closeUpdateModal()} role="presentation">
       <div
         className="update-modal"
         role="dialog"

@@ -454,7 +454,7 @@ export function AddAPIProviderFormFields({
       {existingProvider && (
         <div className="acct-exp-row">
           <span className="acct-exp-label">{L("设为当前默认 Key 并立即同步", "Set as default key and sync immediately")}</span>
-          <button type="button" role="switch" aria-checked={makeActive} className={`acct-toggle sm${makeActive ? " is-on" : ""}`} onClick={onToggleMakeActive} />
+          <button type="button" role="switch" aria-checked={makeActive} className={`toggle-switch${makeActive ? " is-on" : ""}`} onClick={onToggleMakeActive} />
         </div>
       )}
 

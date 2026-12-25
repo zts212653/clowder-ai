@@ -1,7 +1,8 @@
 /* ProcessSteps: single-column trace timeline with unified inline input/output inspector.
  * Uses only Clowder design tokens from tokens.css so light/dark themes stay aligned. */
 
-.ps-wrap {
+.ps-wrap,
+.msg-process-fold {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -42,7 +43,8 @@
   white-space: nowrap;
 }
 
-.ps-summary-meta {
+.ps-summary-meta,
+.ps-summary-silent {
   font-size: 0.82143rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
@@ -50,10 +52,6 @@
 }
 
 .ps-summary-silent {
-  font-size: 0.82143rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -88,14 +86,6 @@
 }
 
 /* Message-level collapsible process region (reuses .ps-summary tokens and axis) */
-.msg-process-fold {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-}
-
 .msg-process-fold .ps-summary {
   font-variant-numeric: tabular-nums;
 }
@@ -464,6 +454,13 @@
 
 /* Inline thumbnails for images viewed or captured by tools (always visible in message stream) */
 .ps-media-strip {
+  --ps-tile-h: 76px;
+  --ps-tile-min-w: 56px;
+  --ps-tile-max-w: 156px;
+  --ps-tile-max-h: none;
+  --ps-tile-img-h: 100%;
+  --ps-tile-sm: 76px;
+  --ps-tile-sm-img: 48px;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -473,7 +470,29 @@
 }
 
 .ps-media-strip.is-compact {
+  --ps-tile-h: 62px;
+  --ps-tile-min-w: 48px;
+  --ps-tile-max-w: 132px;
+  --ps-tile-sm: 62px;
+  --ps-tile-sm-img: 40px;
   margin: 0 0 8px;
+}
+
+.ps-media-strip.is-single:not(.is-compact) {
+  --ps-tile-h: auto;
+  --ps-tile-min-w: 64px;
+  --ps-tile-max-w: 260px;
+  --ps-tile-max-h: 140px;
+  --ps-tile-img-h: auto;
+  --ps-tile-sm: 68px;
+}
+
+.ps-media-strip.is-compact.is-single {
+  --ps-tile-h: auto;
+  --ps-tile-min-w: 56px;
+  --ps-tile-max-w: 220px;
+  --ps-tile-max-h: 116px;
+  --ps-tile-img-h: auto;
 }
 
 .ps-media-tile {
@@ -481,16 +500,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  border: 0;
   border-radius: 8px;
   overflow: hidden;
   background: var(--subtle);
   cursor: zoom-in;
   flex-shrink: 0;
-  height: 76px;
-  min-width: 56px;
-  max-width: 156px;
+  height: var(--ps-tile-h);
+  min-width: var(--ps-tile-min-w);
+  max-width: var(--ps-tile-max-w);
+  max-height: var(--ps-tile-max-h);
   transition: box-shadow 0.14s ease;
 }
 
@@ -520,101 +538,28 @@
 
 .ps-media-tile img {
   display: block;
-  height: 100%;
+  height: var(--ps-tile-img-h);
   width: auto;
-  min-width: 56px;
-  max-width: 156px;
+  min-width: var(--ps-tile-min-w);
+  max-width: var(--ps-tile-max-w);
+  max-height: var(--ps-tile-max-h);
   object-fit: cover;
 }
 
-/* Small icons (<72px natural): stay sharp at native size inside a matching 76x76 tile */
+/* Small icons (<72px natural): stay sharp at native size inside a square tile */
 .ps-media-tile.is-small {
-  width: 76px;
-  height: 76px;
+  width: var(--ps-tile-sm);
+  height: var(--ps-tile-sm);
+  min-width: var(--ps-tile-sm);
 }
 
 .ps-media-tile.is-small img {
   width: auto;
   height: auto;
   min-width: 0;
-  max-width: 48px;
-  max-height: 48px;
+  max-width: var(--ps-tile-sm-img);
+  max-height: var(--ps-tile-sm-img);
   object-fit: contain;
-}
-
-/* Single image: relaxed natural aspect ratio, still restrained next to prose */
-.ps-media-strip.is-single:not(.is-compact) .ps-media-tile {
-  height: auto;
-  min-width: 64px;
-  max-width: 260px;
-  max-height: 140px;
-}
-
-.ps-media-strip.is-single:not(.is-compact) .ps-media-tile img {
-  height: auto;
-  width: auto;
-  min-width: 64px;
-  max-width: 260px;
-  max-height: 140px;
-  object-fit: cover;
-}
-
-.ps-media-strip.is-single:not(.is-compact) .ps-media-tile.is-small {
-  width: 68px;
-  height: 68px;
-  min-width: 68px;
-}
-
-.ps-media-strip.is-single:not(.is-compact) .ps-media-tile.is-small img {
-  min-width: 0;
-  max-width: 48px;
-  max-height: 48px;
-  object-fit: contain;
-}
-
-/* Compact mode (inside expanded step output) */
-.ps-media-strip.is-compact .ps-media-tile {
-  height: 62px;
-  min-width: 48px;
-  max-width: 132px;
-}
-
-.ps-media-strip.is-compact .ps-media-tile img {
-  min-width: 48px;
-  max-width: 132px;
-}
-
-.ps-media-strip.is-compact .ps-media-tile.is-small {
-  width: 62px;
-  height: 62px;
-}
-
-.ps-media-strip.is-compact .ps-media-tile.is-small img {
-  min-width: 0;
-  max-width: 40px;
-  max-height: 40px;
-  object-fit: contain;
-}
-
-.ps-media-strip.is-compact.is-single .ps-media-tile {
-  height: auto;
-  min-width: 56px;
-  max-width: 220px;
-  max-height: 116px;
-}
-
-.ps-media-strip.is-compact.is-single .ps-media-tile img {
-  height: auto;
-  width: auto;
-  min-width: 56px;
-  max-width: 220px;
-  max-height: 116px;
-}
-
-.ps-media-strip.is-compact.is-single .ps-media-tile.is-small {
-  width: 62px;
-  height: 62px;
-  min-width: 62px;
 }
 
 /* Hover-only filename scrim: zero chrome at rest, crisp filename clue on hover */

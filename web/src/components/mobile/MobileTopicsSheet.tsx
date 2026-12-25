@@ -171,7 +171,7 @@ function MobileTopicsHostBar({
   onOpenDevices: () => void;
 }) {
   return (
-    <div className="m-dev-pills">
+    <div className="m-dev-pills no-scrollbar">
       {hosts.map((h) => {
         const cnt = pendingByHost[h.deviceId]?.length ?? 0;
         return (
@@ -212,7 +212,7 @@ function MobileTopicsFilterPills({
     { id: "pinned", label: L("置顶", "Pinned") },
   ];
   return (
-    <div className="m-filter-pills">
+    <div className="m-filter-pills no-scrollbar">
       {filters.map((f) => (
         <button
           key={f.id}

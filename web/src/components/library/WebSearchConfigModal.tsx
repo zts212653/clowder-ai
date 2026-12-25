@@ -344,7 +344,7 @@ function WebSearchModalHeader({
     <div className="ws-modal-head">
       <div className="ws-modal-head-left">
         <Search size={15} className="ws-head-ic" />
-        <span className="lib-modal-title">{L("Clowder Web Search 配置", "Clowder Web Search Settings")}</span>
+        <span className="modal-title">{L("Clowder Web Search 配置", "Clowder Web Search Settings")}</span>
         {primaryLabel ? (
           <span className="lib-tag is-green">{L(`主源 · ${primaryLabel}`, `Primary · ${primaryLabel}`)}</span>
         ) : (
@@ -459,7 +459,7 @@ export function WebSearchConfigModal({
   if (!open) return null;
 
   return (
-    <div className="lib-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div
         className="lib-modal ws-modal"
         role="dialog"

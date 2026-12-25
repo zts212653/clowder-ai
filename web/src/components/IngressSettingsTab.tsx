@@ -330,10 +330,10 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
           {s.loading ? (
             <div className="ingress-loading">{L("加载中...", "Loading…")}</div>
           ) : s.sources.length === 0 ? (
-            <div className="ingress-empty-stage">
-              <div className="ingress-empty-icon"><Webhook size={20} /></div>
-              <div className="ingress-empty-title">{L("还没有外部 HTTP 收件口", "No HTTP event ingresses yet")}</div>
-              <div className="ingress-empty-desc">{L("为 GitHub、监控告警或第三方服务创建独立收件口，支持独立鉴权、幂等去重与唤醒限流。", "Create isolated endpoints for GitHub, alerts, or third-party webhooks with per-source auth, deduplication, and wake rate limits.")}</div>
+            <div className="empty-stage">
+              <div className="empty-stage-ico"><Webhook size={20} /></div>
+              <div className="empty-stage-title">{L("还没有外部 HTTP 收件口", "No HTTP event ingresses yet")}</div>
+              <div className="empty-stage-desc">{L("为 GitHub、监控告警或第三方服务创建独立收件口，支持独立鉴权、幂等去重与唤醒限流。", "Create isolated endpoints for GitHub, alerts, or third-party webhooks with per-source auth, deduplication, and wake rate limits.")}</div>
               <button type="button" className="btn primary" onClick={s.openNew}><Plus size={14} /><span>{L("新建收件口", "New ingress")}</span></button>
               <div className="ingress-empty-foot">{L("对外暴露反代时只需转发", "When exposing via reverse proxy, only forward")} <code>/api/v1/ingest/*</code></div>
             </div>

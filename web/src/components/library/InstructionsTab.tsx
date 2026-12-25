@@ -166,7 +166,7 @@ function InstrAgentGroupRow({
           role="switch"
           aria-checked={isOn}
           aria-label={L(`${g.label} 同步指令`, `Sync instructions for ${g.label}`)}
-          className={`lib-switch${isOn ? " is-on" : ""}`}
+          className={`toggle-switch lib-switch${isOn ? " is-on" : ""}`}
           disabled={busy}
           onClick={(e) => {
             e.stopPropagation();

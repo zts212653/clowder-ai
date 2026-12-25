@@ -112,15 +112,15 @@ function GroupLeaveConfirmModal({
   const { L } = useI18n();
   return (
     <div
-      className="grp-modal-scrim"
+      className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="grp-modal-card">
-        <h3 className="grp-modal-title">{L(`退出「${group.name}」？`, `Leave "${group.name}"?`)}</h3>
+      <div className="modal grp-modal-card">
+        <h3 className="modal-title">{L(`退出「${group.name}」？`, `Leave "${group.name}"?`)}</h3>
         <p className="grp-modal-desc">
           {group.members.length <= 1
             ? L(

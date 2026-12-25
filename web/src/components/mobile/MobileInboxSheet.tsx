@@ -212,7 +212,7 @@ function MobileInboxScopePills({
 }) {
   if (hostsCount <= 1) return null;
   return (
-    <div className="m-dev-pills">
+    <div className="m-dev-pills no-scrollbar">
       <button
         type="button"
         className={`m-dev-pill${inboxScope === "all" ? " is-active" : ""}`}

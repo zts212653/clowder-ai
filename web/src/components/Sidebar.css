@@ -197,7 +197,7 @@
 }
 
 .sb-companion-dot.is-breathing {
-  animation: sb-nav-pulse 1.6s ease-in-out infinite;
+  animation: clowderDotBreath 1.6s ease-in-out infinite;
 }
 
 .sb-partner-body {
@@ -276,32 +276,12 @@
   transition: background 110ms ease, color 110ms ease;
 }
 
-.sb-companion-setup-btn:hover {
-  background: color-mix(in srgb, var(--blue) 18%, transparent);
-  color: var(--blue-hover);
-}
-
-:root[data-theme="dark"] .sb-companion-setup-btn:hover {
-  background: color-mix(in srgb, var(--blue) 26%, transparent);
-}
-
 .topic-row-pending {
   font-size: 0.78571rem;
   font-weight: 600;
   color: var(--amber);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-}
-
-@keyframes sb-nav-pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.42;
-    transform: scale(0.84);
-  }
 }
 
 .sb-search-strip {
@@ -402,12 +382,6 @@
   gap: 2px;
 }
 
-.sb-pinned-section {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
 .sb-pinned-in-filter {
   margin-bottom: 4px;
 }
@@ -497,19 +471,7 @@
 }
 
 .sb-filter-btn {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--ink-3);
-}
-
-.sb-filter-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
 }
 
 .sb-filter-btn.is-open {
@@ -718,10 +680,7 @@ body.is-dragging-topic * {
   -webkit-user-select: none !important;
 }
 
-.topic-row.is-selected {
-  background: var(--selected-strong);
-}
-
+.topic-row.is-selected,
 .topic-row.is-selected:hover {
   background: var(--selected-strong);
 }
@@ -839,27 +798,18 @@ body.is-dragging-topic * {
   display: flex;
 }
 
-.sb-row-act {
-  width: 24px;
-  height: 24px;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.sb-row-act.is-active {
-  background: var(--selected);
-  color: var(--ink-strong);
-}
-
 .sb-row-pin.is-pinned {
   color: var(--blue);
   background: var(--blue-tint);
 }
 
+.sb-companion-setup-btn:hover,
 .sb-row-pin.is-pinned:hover {
   color: var(--blue-hover);
   background: color-mix(in srgb, var(--blue) 18%, transparent);
 }
 
+:root[data-theme="dark"] .sb-companion-setup-btn:hover,
 :root[data-theme="dark"] .sb-row-pin.is-pinned:hover {
   background: color-mix(in srgb, var(--blue) 26%, transparent);
 }
@@ -932,21 +882,23 @@ body.is-dragging-topic * {
 }
 
 /* Refined-B multi-level tag tree (quiet, guides appear only on list hover) */
+.sb-pinned-section,
 .sb-tag-tree,
-.sb-unit-list {
+.sb-unit-list,
+.sb-drag-unit,
+.sb-proj-group {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.sb-drag-unit {
+.sb-drag-unit,
+.sb-proj-group {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
 }
 
-.sb-drag-unit.is-dragging {
+.sb-drag-unit.is-dragging,
+.sb-proj-group.is-dragging {
   opacity: 0.42;
 }
 
@@ -955,17 +907,6 @@ body.is-dragging-topic * {
   display: flex;
   flex-direction: column;
   gap: 3px;
-}
-
-.sb-proj-group {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sb-proj-group.is-dragging {
-  opacity: 0.42;
 }
 
 .sb-proj-group-row {

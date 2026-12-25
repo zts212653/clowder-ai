@@ -161,7 +161,7 @@ function SearchFilterBar({
 }) {
   const { L } = useI18n();
   return (
-    <div className="search-filter-bar">
+    <div className="search-filter-bar no-scrollbar">
       <button
         type="button"
         className={`search-chip is-scope${!archivedOnly ? " is-active" : ""}`}

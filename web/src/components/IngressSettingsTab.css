@@ -37,43 +37,6 @@
   padding: 12px 2px;
 }
 
-.ingress-empty-stage {
-  flex: 1;
-  min-height: 260px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 24px 20px;
-  gap: 10px;
-}
-
-.ingress-empty-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  color: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ingress-empty-title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-}
-
-.ingress-empty-desc {
-  font-size: 0.89286rem;
-  color: var(--ink-3);
-  max-width: 360px;
-  line-height: 1.55;
-}
-
 .ingress-empty-foot {
   font-size: 0.92857rem;
   color: var(--ink-3);
