@@ -17,8 +17,9 @@ import {
   shouldRollbackFailedMemberDraft,
   type MemberDeleteErrorState,
 } from "../../lib/memberDraft";
+import { resizeImageToAvatarDataURL } from "../../lib/humanAvatar";
 import { findCatCafePreset } from "../../lib/uiStyle";
-import { getHarnessInfo, resizeImageToAvatarDataURL } from "../../ui/AgentAvatar";
+import { getHarnessInfo } from "../../ui/AgentAvatar";
 import type { AgentProfileSaveFeedback } from "./AgentProfilePane";
 import { useMemberDragReorder } from "./useMemberDragReorder";
 
@@ -360,7 +361,7 @@ function useMemberCrudActions({
     if (!draft) return;
     setMemberErr("");
     try {
-      const url = await resizeImageToAvatarDataURL(file, 160);
+      const url = await resizeImageToAvatarDataURL(file);
       const latest = refs.draftRef.current;
       const base = latest.draft && latest.draft.id === draft.id ? latest.draft : draft;
       updateMemberDraft({ ...base, avatar: url }, latest.aliasesText, true);

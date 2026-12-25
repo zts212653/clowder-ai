@@ -19,7 +19,13 @@ const (
 	MaxUserNameRunes = 48
 	// MaxUserAvatarBytes caps uploaded data:image/* base64 avatars (128x128 WebP/JPEG is typically 3-8 KiB).
 	MaxUserAvatarBytes = 32 * 1024
+	// MaxAgentAvatarBytes caps uploaded data:image/* base64 avatars for team members
+	// (aligned with migration.MaxAvatarDataURLBytes so both UI uploads and legacy imports pass).
+	MaxAgentAvatarBytes = 64 * 1024
 )
+
+// ErrInvalidAvatar is returned when an avatar value fails format or raster integrity validation.
+var ErrInvalidAvatar = errors.New("invalid avatar")
 
 // UserProfile stores the local human user's identity (single source of truth shared by
 // General Settings, message bubbles, Cat Friends card, and Cat Groups).
@@ -81,10 +87,29 @@ func SanitizeUserAvatar(raw string) (string, error) {
 		}
 		return "emoji:" + val, nil
 	}
-	if strings.HasPrefix(s, "data:image/") {
+	if strings.HasPrefix(strings.ToLower(s), "data:image/") {
 		return SanitizeAvatarDataURL(s, MaxUserAvatarBytes)
 	}
-	return "", errors.New("unsupported avatar format")
+	return "", fmt.Errorf("%w: unsupported format", ErrInvalidAvatar)
+}
+
+// SanitizeAgentAvatar validates and normalizes a team member avatar string.
+// Supported formats:
+//   - "" (follow active UI style default)
+//   - "data:image/(webp|jpeg|png);base64,<valid-base64>" up to MaxAgentAvatarBytes
+//   - short paths, sentinels, URLs, or identifiers (e.g. "/avatars/...", "glyph:", "emoji:...", "mono:...") up to MaxTitleRunes
+func SanitizeAgentAvatar(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(strings.ToLower(s), "data:") {
+		return SanitizeAvatarDataURL(s, MaxAgentAvatarBytes)
+	}
+	if err := CheckMaxRunes("avatar", s, MaxTitleRunes); err != nil {
+		return "", err
+	}
+	return s, nil
 }
 
 // SanitizeAvatarDataURL validates and normalizes a raster avatar data URL
@@ -92,32 +117,33 @@ func SanitizeUserAvatar(raw string) (string, error) {
 // validity and container completeness so truncated or forged images are rejected.
 func SanitizeAvatarDataURL(raw string, maxBytes int) (string, error) {
 	s := strings.TrimSpace(raw)
+	lower := strings.ToLower(s)
 	for _, prefix := range []string{
 		"data:image/webp;base64,",
 		"data:image/jpeg;base64,",
 		"data:image/png;base64,",
 	} {
-		if !strings.HasPrefix(s, prefix) {
+		if !strings.HasPrefix(lower, prefix) {
 			continue
 		}
-		payload := strings.TrimSpace(strings.TrimPrefix(s, prefix))
+		payload := strings.TrimSpace(s[len(prefix):])
 		if payload == "" {
-			return "", errors.New("avatar image payload is empty")
+			return "", fmt.Errorf("%w: image payload is empty", ErrInvalidAvatar)
 		}
 		normalized := prefix + payload
 		if maxBytes > 0 && len(normalized) > maxBytes {
-			return "", fmt.Errorf("avatar image exceeds %d KiB limit", maxBytes/1024)
+			return "", &FieldLengthError{Field: "avatar", Limit: maxBytes, Unit: "bytes", Got: len(normalized)}
 		}
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
-			return "", errors.New("avatar image base64 is invalid")
+			return "", fmt.Errorf("%w: image base64 is invalid", ErrInvalidAvatar)
 		}
 		if !isCompleteRasterAvatar(prefix, decoded) {
-			return "", errors.New("avatar image payload is truncated or invalid")
+			return "", fmt.Errorf("%w: image payload is truncated or invalid", ErrInvalidAvatar)
 		}
 		return normalized, nil
 	}
-	return "", errors.New("unsupported avatar format")
+	return "", fmt.Errorf("%w: unsupported format", ErrInvalidAvatar)
 }
 
 var pngMagicHeader = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}

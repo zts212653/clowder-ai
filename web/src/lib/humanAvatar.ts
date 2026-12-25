@@ -37,17 +37,23 @@ export type ParsedHumanAvatar =
   | { kind: "emoji"; emoji: string }
   | { kind: "mono"; initial: string; tone: HumanAvatarTone | "theme" };
 
+/** Returns true when raw is an allowed raster image data URL (WebP, JPEG, or PNG). */
+export function isRasterAvatarDataURL(raw?: string): boolean {
+  const s = (raw ?? "").trim();
+  return (
+    s.startsWith("data:image/webp;base64,") ||
+    s.startsWith("data:image/jpeg;base64,") ||
+    s.startsWith("data:image/png;base64,")
+  );
+}
+
 export function parseHumanAvatar(
   avatar?: string,
   name?: string,
   fallbackInitial?: string,
 ): ParsedHumanAvatar {
   const raw = (avatar ?? "").trim();
-  if (
-    raw.startsWith("data:image/webp;base64,") ||
-    raw.startsWith("data:image/jpeg;base64,") ||
-    raw.startsWith("data:image/png;base64,")
-  ) {
+  if (isRasterAvatarDataURL(raw)) {
     return { kind: "image", src: raw };
   }
   if (raw.startsWith("emoji:")) {
@@ -68,14 +74,14 @@ export function parseHumanAvatar(
   };
 }
 
-const TARGET_MAX_AVATAR_BYTES = 24 * 1024;
-const SERVER_MAX_AVATAR_BYTES = 31 * 1024;
+export const AVATAR_UPLOAD_TARGET_BYTES = 24 * 1024;
+export const AVATAR_UPLOAD_MAX_BYTES = 31 * 1024;
 
 /**
  * Center-crops and compresses an uploaded image file to a crisp 128×128 square data URL
- * (WebP preferred, JPEG fallback) well within the 32 KiB cross-machine sync budget.
+ * (WebP preferred, JPEG fallback) within the shared backend/cross-machine avatar budget.
  */
-export async function resizeImageToHumanAvatarDataURL(file: File): Promise<string> {
+export async function resizeImageToAvatarDataURL(file: File): Promise<string> {
   if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
     throw new Error(tr("请选择 PNG、JPG 或 WebP 格式的图片", "Please choose a PNG, JPG, or WebP image"));
   }
@@ -103,6 +109,10 @@ export async function resizeImageToHumanAvatarDataURL(file: File): Promise<strin
     canvas.height = dim;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error(tr("浏览器不支持图片裁剪", "Browser canvas is unavailable"));
+    if (mime === "image/jpeg") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, dim, dim);
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, dim, dim);
@@ -114,10 +124,10 @@ export async function resizeImageToHumanAvatarDataURL(file: File): Promise<strin
       for (const q of [0.84, 0.72, 0.58]) {
         try {
           const out = tryEncode(dim, mime, q);
-          if (out.startsWith(`data:${mime};base64,`) && out.length <= TARGET_MAX_AVATAR_BYTES) {
+          if (out.startsWith(`data:${mime};base64,`) && out.length <= AVATAR_UPLOAD_TARGET_BYTES) {
             return out;
           }
-          if (out.startsWith(`data:${mime};base64,`) && dim === 96 && q === 0.58 && out.length <= SERVER_MAX_AVATAR_BYTES) {
+          if (out.startsWith(`data:${mime};base64,`) && dim === 96 && q === 0.58 && out.length <= AVATAR_UPLOAD_MAX_BYTES) {
             return out;
           }
         } catch {
@@ -128,3 +138,5 @@ export async function resizeImageToHumanAvatarDataURL(file: File): Promise<strin
   }
   throw new Error(tr("图片压缩后仍超出大小限制，请换一张更简单的图片", "Image is still too large after compression, please try a simpler one"));
 }
+
+export const resizeImageToHumanAvatarDataURL = resizeImageToAvatarDataURL;

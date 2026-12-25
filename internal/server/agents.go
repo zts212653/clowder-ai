@@ -61,25 +61,6 @@ func (s *Server) validateAgentNameUnique(ctx context.Context, candidate store.Ag
 	return existing, nil
 }
 
-func validateAgentTextFields(a store.Agent) error {
-	if err := store.CheckMaxRunes("name", a.Name, store.MaxTitleRunes); err != nil {
-		return err
-	}
-	if err := store.CheckMaxRunes("displayName", a.DisplayName, store.MaxTitleRunes); err != nil {
-		return err
-	}
-	if err := store.CheckMaxRunes("avatar", a.Avatar, store.MaxTitleRunes); err != nil {
-		return err
-	}
-	if err := store.CheckMaxRunes("color", a.Color, store.MaxTitleRunes); err != nil {
-		return err
-	}
-	if err := store.CheckMaxRunes("model", a.Model, store.MaxTitleRunes); err != nil {
-		return err
-	}
-	return store.CheckMaxRuneList("aliases", a.Aliases, store.MaxTitleRunes)
-}
-
 func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	var in store.Agent
 	if err := decodeJSONWithLimit(r, &in, largeJSONBodyLimitBytes); err != nil {
@@ -107,7 +88,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	if store.NormalizeAgentNameKey(in.DisplayName) == "" {
 		in.DisplayName = in.Name
 	}
-	if err := validateAgentTextFields(in); err != nil {
+	if err := store.ValidateAgentFields(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -435,7 +416,7 @@ func (s *Server) prepareAgentPatch(
 	if err := s.validateAgentAccountBinding(ctx, patch.Adapter, patch.AccountID); err != nil {
 		return store.Agent{}, err
 	}
-	if err := validateAgentTextFields(patch); err != nil {
+	if err := store.ValidateAgentFields(&patch); err != nil {
 		return store.Agent{}, err
 	}
 	return patch, nil

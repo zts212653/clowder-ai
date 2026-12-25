@@ -9,8 +9,8 @@ import {
   type MessageRuntimeFallback,
   type ResolvedMessageRuntimeMeta,
 } from "../lib/topicEffort";
+import { isRasterAvatarDataURL } from "../lib/humanAvatar";
 import { AVATAR_GLYPH_SENTINEL, findCatCafePreset, useUIStyle } from "../lib/uiStyle";
-import { tr } from "../lib/i18n";
 
 export interface HarnessInfo {
   id: string;
@@ -386,42 +386,6 @@ export function HarnessGlyph({
   );
 }
 
-export async function resizeImageToAvatarDataURL(file: File, maxSize = 160): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error(tr("读取图片失败", "Failed to read image")));
-    reader.onerror = () => reject(new Error(tr("读取图片失败", "Failed to read image")));
-    reader.readAsDataURL(file);
-  });
-
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error(tr("无法解析该图片格式", "Unsupported image format")));
-    el.src = dataUrl;
-  });
-
-  const side = Math.min(img.width, img.height);
-  const sx = (img.width - side) / 2;
-  const sy = (img.height - side) / 2;
-  const canvas = document.createElement("canvas");
-  canvas.width = maxSize;
-  canvas.height = maxSize;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return dataUrl;
-  ctx.drawImage(img, sx, sy, side, side, 0, 0, maxSize, maxSize);
-  try {
-    const webp = canvas.toDataURL("image/webp", 0.86);
-    if (webp.startsWith("data:image/webp")) return webp;
-  } catch {
-    // fallback to png
-  }
-  return canvas.toDataURL("image/png");
-}
-
 export const AVATAR_SIZE = {
   /** Tiny filter/tag chips (14px). */
   chip: 14,
@@ -464,7 +428,7 @@ export function AgentAvatar({
   if (avatarVal === AVATAR_GLYPH_SENTINEL) {
     // Explicit override: always render official CLI brand glyph.
   } else if (
-    avatarVal.startsWith("data:image/") ||
+    isRasterAvatarDataURL(avatarVal) ||
     avatarVal.startsWith("http://") ||
     avatarVal.startsWith("https://") ||
     avatarVal.startsWith("/")
