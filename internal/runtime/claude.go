@@ -15,12 +15,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 const (
-	maxClaudeInlineImageBytes = 4 * 1024 * 1024 // 4 MB raw file cap for base64 image blocks
-	claudeInitFrameUUID       = "clowder-init"
+	maxClaudeInlineImageBytes    = 4 * 1024 * 1024 // 4 MB raw file cap for base64 image blocks
+	defaultClaudeResultExitGrace = 10 * time.Second
 )
 
 // ClaudeRateLimitInfo carries passive quota telemetry emitted by Claude Code's
@@ -59,14 +60,13 @@ func bindClaudeRateLimit(ctx context.Context) func(ClaudeRateLimitInfo) {
 // ClaudeRunner invokes `claude -p --input-format stream-json --output-format stream-json`
 // with a bidirectional stdin pipe so mid-turn Steer() messages are injected live.
 type ClaudeRunner struct {
-	Binary string   // defaults to "claude"
-	Args   []string // optional override for tests
+	Binary          string        // defaults to "claude"
+	Args            []string      // optional override for tests
+	resultExitGrace time.Duration // optional override for tests; defaults to defaultClaudeResultExitGrace
 }
 
 type claudeRunHandle struct {
 	events <-chan Event
-
-	steerSeq atomic.Uint64
 
 	mu               sync.Mutex
 	stdin            io.WriteCloser
@@ -85,8 +85,8 @@ func (h *claudeRunHandle) Steer(ctx context.Context, text string, attachments ..
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	uuid := fmt.Sprintf("clowder-steer-%d", h.steerSeq.Add(1))
-	frame, err := marshalClaudeUserFrameWithUUID(uuid, text, attachments)
+	msgUUID := uuid.NewString()
+	frame, err := marshalClaudeUserFrameWithUUID(msgUUID, text, attachments)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (h *claudeRunHandle) Steer(ctx context.Context, text string, attachments ..
 		h.pendingSteers = map[string]struct{}{}
 	}
 	h.sentMessages++
-	h.pendingSteers[uuid] = struct{}{}
+	h.pendingSteers[msgUUID] = struct{}{}
 	return nil
 }
 
@@ -122,21 +122,26 @@ func (h *claudeRunHandle) markUserReplay(uuid string) {
 // finishResult closes stdin once every sent steer frame has been replayed by Claude
 // (or immediately when the result is an error or the CLI does not emit user replays).
 // Checking pendingSteers and closing stdin under the same mutex eliminates races
-// between an arriving Steer() and end-of-turn shutdown.
-func (h *claudeRunHandle) finishResult(isError bool) {
+// between an arriving Steer() and end-of-turn shutdown. Returns true when this call
+// closed stdin.
+func (h *claudeRunHandle) finishResult(isError bool) bool {
 	h.mu.Lock()
-	shouldClose := isError || !h.sawInitialReplay || len(h.pendingSteers) == 0
-	if shouldClose {
-		h.closeStdin()
+	defer h.mu.Unlock()
+	if isError || !h.sawInitialReplay || len(h.pendingSteers) == 0 {
+		return h.closeStdin()
 	}
-	h.mu.Unlock()
+	return false
 }
 
-func (h *claudeRunHandle) closeStdin() {
+func (h *claudeRunHandle) closeStdin() bool {
 	// Do not wait on h.mu: Steer() may be blocked on a full stdin pipe.
-	if h.closed.CompareAndSwap(false, true) && h.stdin != nil {
-		_ = h.stdin.Close()
+	if h.closed.CompareAndSwap(false, true) {
+		if h.stdin != nil {
+			_ = h.stdin.Close()
+		}
+		return true
 	}
+	return false
 }
 
 func isSupportedInlineImageMIME(mimeType string) bool {
@@ -277,7 +282,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		return nil, err
 	}
 
-	initialFrame, err := marshalClaudeUserFrameWithUUID(claudeInitFrameUUID, req.Prompt, req.Attachments)
+	initialFrame, err := marshalClaudeUserFrameWithUUID(uuid.NewString(), req.Prompt, req.Attachments)
 	if err != nil {
 		proc.killNow()
 		procCancel()
@@ -294,21 +299,42 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		pendingSteers: map[string]struct{}{},
 	}
 	parser.onUserReplay = handle.markUserReplay
+	exitGrace := r.resultExitGrace
+	if exitGrace <= 0 {
+		exitGrace = defaultClaudeResultExitGrace
+	}
 	done := make(chan struct{})
+	resultClosed := make(chan struct{})
+	var resultKillForced atomic.Bool
+	cancelWait := func() {
+		// Snapshot descendants before closing stdin so Store/MSIX children
+		// cannot detach while the CLI tears down intermediate shells.
+		proc.snapshotTree()
+		handle.closeStdin()
+		timer := time.NewTimer(cancelGracePeriod)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			proc.killNow()
+		}
+	}
 	// Establish the cancel escape hatch BEFORE any potentially blocking write:
 	// a child that never reads stdin can fill the pipe on the initial frame.
 	go func() {
 		select {
 		case <-ctx.Done():
-			// Snapshot descendants before closing stdin so Store/MSIX children
-			// cannot detach while the CLI tears down intermediate shells.
-			proc.snapshotTree()
-			handle.closeStdin()
-			timer := time.NewTimer(cancelGracePeriod)
+			cancelWait()
+		case <-resultClosed:
+			timer := time.NewTimer(exitGrace)
+			defer timer.Stop()
 			select {
 			case <-done:
-				timer.Stop()
+			case <-ctx.Done():
+				cancelWait()
 			case <-timer.C:
+				proc.snapshotTree()
+				resultKillForced.Store(true)
 				proc.killNow()
 			}
 		case <-done:
@@ -325,11 +351,11 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		return nil, fmt.Errorf("write claude initial prompt: %w", err)
 	}
 
-	go streamClaudeOutput(ctx, proc, procCancel, handle, parser, ch, done)
+	go streamClaudeOutput(ctx, proc, procCancel, handle, parser, ch, done, resultClosed, &resultKillForced)
 	return handle, nil
 }
 
-func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done chan struct{}) {
+func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done, resultClosed chan struct{}, resultKillForced *atomic.Bool) {
 	defer close(ch)
 	defer handle.closeStdin()
 	defer procCancel()
@@ -358,7 +384,9 @@ func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel co
 		})
 		if isResult {
 			sawResult = true
-			handle.finishResult(parser.lastResultIsError)
+			if handle.finishResult(parser.lastResultIsError) {
+				close(resultClosed)
+			}
 		}
 	}
 
@@ -369,7 +397,7 @@ func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel co
 		emitTerminalEvent(ch, Event{Kind: EventDone})
 		return
 	}
-	if !sawError && (waitErr != nil || !sawResult) {
+	if !sawError && (!sawResult || (waitErr != nil && !(resultKillForced.Load() && !parser.lastResultIsError))) {
 		msg := strings.TrimSpace(parser.lastSyntheticAPIError)
 		if msg == "" {
 			msg = "claude 进程未返回结果事件即提前退出"
