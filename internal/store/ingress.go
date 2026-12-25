@@ -256,6 +256,25 @@ func (s *Store) TouchIngressSourceLastEvent(ctx context.Context, id string, at t
 	return err
 }
 
+const (
+	// DefaultEventReceiptRetention bounds webhook idempotency/rate-limit receipts to 30 days.
+	DefaultEventReceiptRetention = 30 * 24 * time.Hour
+	eventReceiptPruneInterval    = 6 * time.Hour
+)
+
+// PruneEventReceipts removes event_receipts rows created strictly before cutoff.
+func (s *Store) PruneEventReceipts(ctx context.Context, before time.Time) (int64, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM event_receipts WHERE created_at < ?`, formatSortableTimestamp(before))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // ClaimEventReceipt atomically reserves (sourceID, idempotencyKey) to prevent concurrent webhook
 // retries from bypassing deduplication. If already present, it returns the existing receipt and claimed=false.
 func (s *Store) ClaimEventReceipt(ctx context.Context, sourceID, idempotencyKey string) (*EventReceipt, bool, error) {
@@ -264,7 +283,8 @@ func (s *Store) ClaimEventReceipt(ctx context.Context, sourceID, idempotencyKey 
 	if sourceID == "" || idempotencyKey == "" {
 		return nil, false, errors.New("sourceID and idempotencyKey are required")
 	}
-	now := formatSortableTimestamp(time.Now())
+	nowTime := time.Now().UTC()
+	now := formatSortableTimestamp(nowTime)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT OR IGNORE INTO event_receipts (source_id, idempotency_key, created_at)
 		VALUES (?, ?, ?)`, sourceID, idempotencyKey, now)
@@ -273,6 +293,9 @@ func (s *Store) ClaimEventReceipt(ctx context.Context, sourceID, idempotencyKey 
 	}
 	n, _ := res.RowsAffected()
 	if n == 1 {
+		if shouldRunPeriodicPrune(&s.lastReceiptPruneUnix, nowTime, eventReceiptPruneInterval) {
+			_, _ = s.PruneEventReceipts(ctx, nowTime.Add(-DefaultEventReceiptRetention))
+		}
 		return nil, true, nil
 	}
 	existing, err := s.GetEventReceipt(ctx, sourceID, idempotencyKey)

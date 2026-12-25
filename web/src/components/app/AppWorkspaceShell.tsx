@@ -36,7 +36,7 @@ import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, type Approval, type Topic, type Work } from "../../lib/api";
-import { NEW_TOPIC_DRAFT_KEY, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure } from "../../lib/draftStore";
+import { NEW_TOPIC_DRAFT_KEY, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
 import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import { buildTopicDeepLink } from "../../lib/topicLink";
@@ -385,6 +385,22 @@ function AppSecondaryView(props: SecondaryViewProps) {
             const tp = await api.ensureFriendTopic(deviceId);
             await Promise.all([workspace.refreshTopics(), extras.refreshGroups()]);
             nav.openTopicById(tp.id);
+          }}
+          onScoutInCompanion={async (promptText) => {
+            let snap = extras.companion;
+            if (!snap || !snap.config.topicId) {
+              try {
+                snap = await api.getCompanion();
+                extras.setCompanion(snap);
+              } catch {
+                return;
+              }
+            }
+            const tid = snap.config.topicId;
+            if (!tid) return;
+            if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
+            updateTopicDraft(tid, (prev) => ({ ...prev, text: promptText }));
+            nav.openTopicById(tid);
           }}
         />
       </Suspense>

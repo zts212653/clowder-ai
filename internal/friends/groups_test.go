@@ -423,7 +423,7 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 	ctx := context.Background()
 	gm, st, rm, _, _ := setupTestGroupPeer(t, srv.URL, "政东", []store.CatGroupCat{{ID: "banban", Name: "斑斑"}})
 	gm.mu.Lock()
-	gm.workingTTL = 80 * time.Millisecond
+	gm.workingTTL = 250 * time.Millisecond
 	gm.mu.Unlock()
 
 	view, err := gm.CreateGroup(ctx, "工作状态测试群", []string{"banban"}, nil, srv.URL)
@@ -447,7 +447,7 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 
 	waitWorkingCount := func(want int, label string) []WorkingPayload {
 		t.Helper()
-		deadline := time.After(time.Second)
+		deadline := time.After(3 * time.Second)
 		for {
 			select {
 			case ev := <-evCh:
@@ -475,13 +475,18 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 	if got[0].CatName != "Antigravity PM" {
 		t.Fatalf("unexpected working payload: %+v", got[0])
 	}
-	time.Sleep(45 * time.Millisecond)
+	time.Sleep(130 * time.Millisecond)
 	gm.updateWorking(g.ID, catWP)
 	waitWorkingCount(1, "heartbeat refresh")
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	if cur := gm.activeWorking(g.ID); len(cur) != 1 {
 		t.Fatalf("expected heartbeat refresh to keep cat working past initial TTL, got %+v", cur)
 	}
+
+	// Isolate non-expiry clearing checks (steps 2-5) from short wall-clock TTL under -race load.
+	gm.mu.Lock()
+	gm.workingTTL = 5 * time.Second
+	gm.mu.Unlock()
 
 	// 2. Stale historical cat message (older than workingTTL) must NOT clear currently active working cat.
 	staleWire, _ := json.Marshal(WireMessage{
@@ -556,6 +561,9 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 	waitWorkingCount(0, "roster removal clears working")
 
 	// 6. Silent remote crash/loss actively pushes cleared state after workingTTL expires.
+	gm.mu.Lock()
+	gm.workingTTL = 150 * time.Millisecond
+	gm.mu.Unlock()
 	gm.updateWorking(g.ID, catWP)
 	waitWorkingCount(1, "re-arm working before TTL expiry")
 	waitWorkingCount(0, "TTL expiry actively pushes empty working state")

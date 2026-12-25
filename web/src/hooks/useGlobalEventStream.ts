@@ -214,6 +214,7 @@ function buildGlobalEventHandlers(params: {
     onAgentsChanged: ({ agents: nextAgents }: { agents?: Parameters<typeof workspace.setAgents>[0] }) => {
       if (nextAgents) workspace.setAgents(nextAgents);
       else void workspace.refreshAgents();
+      void extras.refreshHarnesses(false);
     },
     onPluginsUpdated: ({ presets }: { presets?: Parameters<typeof prefs.setCatPresets>[0] }) => {
       if (presets && presets.length > 0) prefs.setCatPresets(presets);

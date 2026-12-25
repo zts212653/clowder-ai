@@ -141,6 +141,51 @@ func DetectReadyAdapters(ctx context.Context) (ready []string, installed []strin
 	return ready, installed, unauth
 }
 
+// BuildLocalHarnessSkeletons quickly scans local executables without spawning
+// slow subprocess probes, returning an immediate snapshot with accurate
+// Installed/Path metadata and fallback model catalogs for all known specs.
+func BuildLocalHarnessSkeletons() []DetectedHarness {
+	specs := AllSpecs()
+	out := make([]DetectedHarness, len(specs))
+	for i, spec := range specs {
+		out[i] = buildHarnessSkeleton(spec)
+		if p, ok := ResolveSpecBinary(spec); ok && p != "" {
+			out[i].Installed = true
+			out[i].Path = p
+		}
+	}
+	return out
+}
+
+func buildHarnessSkeleton(spec AdapterSpec) DetectedHarness {
+	src := spec.Source
+	if src == "" {
+		src = "builtin"
+	}
+	h := DetectedHarness{
+		ID:                  spec.ID,
+		Label:               spec.Label,
+		Binary:              spec.Binary,
+		Color:               spec.Color,
+		IconURL:             spec.IconURL,
+		Source:              src,
+		PluginID:            spec.PluginID,
+		PluginVersion:       spec.PluginVersion,
+		SupportsSteer:       spec.SupportsSteer,
+		Models:              append([]string{}, spec.FallbackModels...),
+		ModelOptions:        fallbackModelOptions(spec.FallbackModels, spec.DefaultEffortLevels),
+		ModelsSource:        "fallback",
+		DefaultEffortLevels: append([]string{}, spec.DefaultEffortLevels...),
+		DefaultEffort:       spec.DefaultEffort,
+	}
+	if spec.Auth != nil {
+		h.CanLogin = len(spec.Auth.Methods) > 0
+		h.LoginMethods = append([]AuthMethodSpec{}, spec.Auth.Methods...)
+		h.LoginManualHint = spec.Auth.ManualHint
+	}
+	return h
+}
+
 // DetectLocalHarnesses probes locally installed CLI harnesses concurrently,
 // collecting their versions and live available models & reasoning effort levels
 // from the single BuiltinSpecs() source of truth.
@@ -148,34 +193,8 @@ func DetectLocalHarnesses(ctx context.Context) []DetectedHarness {
 	specs := AllSpecs()
 	out := make([]DetectedHarness, len(specs))
 	var wg sync.WaitGroup
-
 	for i, spec := range specs {
-		src := spec.Source
-		if src == "" {
-			src = "builtin"
-		}
-		out[i] = DetectedHarness{
-			ID:                  spec.ID,
-			Label:               spec.Label,
-			Binary:              spec.Binary,
-			Color:               spec.Color,
-			IconURL:             spec.IconURL,
-			Source:              src,
-			PluginID:            spec.PluginID,
-			PluginVersion:       spec.PluginVersion,
-			SupportsSteer:       spec.SupportsSteer,
-			Models:              append([]string{}, spec.FallbackModels...),
-			ModelOptions:        fallbackModelOptions(spec.FallbackModels, spec.DefaultEffortLevels),
-			ModelsSource:        "fallback",
-			DefaultEffortLevels: append([]string{}, spec.DefaultEffortLevels...),
-			DefaultEffort:       spec.DefaultEffort,
-		}
-		if spec.Auth != nil {
-			out[i].CanLogin = len(spec.Auth.Methods) > 0
-			out[i].LoginMethods = append([]AuthMethodSpec{}, spec.Auth.Methods...)
-			out[i].LoginManualHint = spec.Auth.ManualHint
-		}
-
+		out[i] = buildHarnessSkeleton(spec)
 		wg.Add(1)
 		go func(idx int, sp AdapterSpec) {
 			defer wg.Done()

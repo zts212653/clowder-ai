@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -117,7 +118,82 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateSortableTimestamps(ctx); err != nil {
 		return err
 	}
-	return s.migrateProjectPathKeys(ctx)
+	if err := s.migrateProjectPathKeys(ctx); err != nil {
+		return err
+	}
+	s.migrateDropZombieTables(ctx)
+	return s.migrateCompactOversizedToolEvents(ctx)
+}
+
+// migrateDropZombieTables removes long-retired legacy tables that have zero references in
+// current business code while preserving hot-handover compatibility (ADR 014).
+func (s *Store) migrateDropZombieTables(ctx context.Context) {
+	_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS checklist_items`)
+	_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS topic_tags`)
+	// Drop legacy empty `memories` table from pre-ADR-022 databases (long-term memories
+	// now live exclusively in the separate memory.db). Guard on empty count for safety.
+	var exists int
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories')`).Scan(&exists); err == nil && exists == 1 {
+		var rows int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories`).Scan(&rows); err == nil && rows == 0 {
+			_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS memories`)
+		}
+	}
+}
+
+const settingToolEventsCompactedV1 = "maintenance_tool_events_compacted_v1"
+
+// migrateCompactOversizedToolEvents performs a one-time idempotent compaction of historical
+// completed messages whose tool_events_json exceeded MaxPersistedToolEventsBytes.
+func (s *Store) migrateCompactOversizedToolEvents(ctx context.Context) error {
+	val, err := s.GetSetting(ctx, settingToolEventsCompactedV1)
+	if err != nil || val == "1" {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, tool_events_json FROM messages WHERE status != ? AND length(CAST(tool_events_json AS BLOB)) > ? ORDER BY rowid ASC`,
+		string(StatusStreaming), MaxPersistedToolEventsBytes,
+	)
+	if err != nil {
+		return fmt.Errorf("query oversized tool_events_json: %w", err)
+	}
+	type item struct{ id, raw string }
+	var batch []item
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var evs []ToolEvent
+		if json.Unmarshal([]byte(raw), &evs) != nil {
+			continue
+		}
+		if _, next := compactToolEventsWithBudget(evs, MaxPersistedToolEventsBytes); len(next) < len(raw) {
+			batch = append(batch, item{id: id, raw: string(next)})
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	if len(batch) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, it := range batch {
+			if _, err := tx.ExecContext(ctx, `UPDATE messages SET tool_events_json = ? WHERE id = ? AND status != ?`, it.raw, it.id, string(StatusStreaming)); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return s.SetSetting(ctx, settingToolEventsCompactedV1, "1")
 }
 
 func (s *Store) migrateBaseSchema(ctx context.Context) error {

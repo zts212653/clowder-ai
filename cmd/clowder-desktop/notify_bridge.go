@@ -246,6 +246,7 @@ type desktopBridge struct {
 	downloadCtrl desktopDownloadHandler
 
 	mu             sync.Mutex
+	onUIReady      func()
 	clients        map[chan bridgeSSEEvent]struct{}
 	pendingUpdates map[chan bridgeSSEEvent]bridgeSSEEvent
 	closed         bool
@@ -481,6 +482,12 @@ func (b *desktopBridge) getBadgeController() desktopBadgeController {
 	ctrl := b.badgeCtrl
 	b.badgeMu.RUnlock()
 	return ctrl
+}
+
+func (b *desktopBridge) SetUIReadyHandler(fn func()) {
+	b.mu.Lock()
+	b.onUIReady = fn
+	b.mu.Unlock()
 }
 
 func (b *desktopBridge) EmitWindowState(st desktopWindowState) {
@@ -1053,6 +1060,7 @@ func (b *desktopBridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.clients[ch] = struct{}{}
+	onUIReady := b.onUIReady
 	b.mu.Unlock()
 
 	defer func() {
@@ -1061,6 +1069,10 @@ func (b *desktopBridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 		delete(b.pendingUpdates, ch)
 		b.mu.Unlock()
 	}()
+
+	if onUIReady != nil {
+		onUIReady()
+	}
 
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	if !b.isClosed() {

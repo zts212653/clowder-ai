@@ -29,9 +29,7 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	pm.OnReload(func() {
 		syncHostFeedbackPrompt(pm)
 		s.syncHostRelayPolicy()
-		s.harnessState.mu.Lock()
-		s.harnessState.cache = nil
-		s.harnessState.mu.Unlock()
+		s.invalidateHarnessesCache()
 
 		s.updateState.cliMu.Lock()
 		cliMgr := s.updateState.cliMgr

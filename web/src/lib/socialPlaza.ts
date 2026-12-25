@@ -1,0 +1,228 @@
+import type {
+  CommunityCircle,
+  CommunityProfileInput,
+  FriendView,
+  Locale,
+  SocialGateMode,
+  SocialPostKind,
+  SocialStateView,
+} from "./api.ts";
+import { countUnicodeRunes } from "./friendPrivacy.ts";
+
+export type SocialSelection =
+  | { kind: "all" }
+  | { kind: "circle"; circleId: string }
+  | { kind: "me" }
+  | { kind: "knocks" }
+  | { kind: "friend"; deviceId: string };
+
+export const SOCIAL_LIMITS = {
+  displayName: 40,
+  bio: 140,
+  nowText: 280,
+  lookingFor: 160,
+  tag: 24,
+  maxTags: 6,
+  postTitle: 120,
+  postBody: 1500,
+  commentBody: 600,
+  knockIntro: 120,
+  reportReason: 240,
+} as const;
+
+export const SOCIAL_POST_KINDS: readonly SocialPostKind[] = ["finding", "help", "skill", "work"];
+
+export const SOCIAL_GATE_MODES: readonly SocialGateMode[] = ["open", "closed"];
+
+export function getSeedCirclesFallback(locale: Locale): CommunityCircle[] {
+  const isEn = locale === "en";
+  return [
+    {
+      id: "rsi",
+      name: "RSI",
+      description: isEn
+        ? "Recursive self-improvement, continual learning, red/blue teaming, and counterexample verification."
+        : "递归自我改进、持续学习、红蓝军演化与反例验证。",
+      color: "#1d72c8",
+      sortOrder: 10,
+      active7d: 0,
+      cards7d: 0,
+      members: 0,
+    },
+    {
+      id: "clowder-eco",
+      name: isEn ? "Skills & Plugins" : "猫咖技能与插件",
+      description: isEn
+        ? "Share practical Skills, MCP tools, workflows, and custom CLI adapters."
+        : "交换好用的 Skill、MCP、工作流与自定义 CLI 适配器。",
+      color: "#7c3aed",
+      sortOrder: 20,
+      active7d: 0,
+      cards7d: 0,
+      members: 0,
+    },
+    {
+      id: "ui-design",
+      name: isEn ? "UI Design" : "UI 设计",
+      description: isEn
+        ? "Restrained tool aesthetics, interactive prototypes, de-bloating, and real-device polish."
+        : "克制工具美学、交互原型、视觉去油与真机打磨。",
+      color: "#b85f2e",
+      sortOrder: 30,
+      active7d: 0,
+      cards7d: 0,
+      members: 0,
+    },
+  ];
+}
+
+export function isSocialPlazaAvailable(
+  remoteMode: boolean,
+  socialState: SocialStateView | null,
+): boolean {
+  return !remoteMode && Boolean(socialState?.enabled);
+}
+
+export function resolveSeedCircles(
+  circles: CommunityCircle[],
+  locale: Locale,
+): CommunityCircle[] {
+  if (circles.length > 0) {
+    return [...circles].sort((a, b) => a.sortOrder - b.sortOrder);
+  }
+  return getSeedCirclesFallback(locale);
+}
+
+export function filterCirclesByQuery(
+  circles: CommunityCircle[],
+  query: string,
+): CommunityCircle[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return circles;
+  return circles.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q) ||
+      c.id.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q),
+  );
+}
+
+export function filterFriendsByQuery(friends: FriendView[], query: string): FriendView[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return friends;
+  return friends.filter(
+    (f) =>
+      f.name.toLowerCase().includes(q) ||
+      (f.deviceName ?? "").toLowerCase().includes(q) ||
+      f.friendId.toLowerCase().includes(q),
+  );
+}
+
+export function parseSocialTagsInput(raw: string): string[] {
+  const parts = raw
+    .split(/[,，、\n\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    if (countUnicodeRunes(part) > SOCIAL_LIMITS.tag) continue;
+    const key = part.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(part);
+    if (out.length >= SOCIAL_LIMITS.maxTags) break;
+  }
+  return out;
+}
+
+export function formatSocialTagsInput(tags: readonly string[]): string {
+  return tags.join(", ");
+}
+
+export function validateProfileInput(
+  input: CommunityProfileInput,
+  locale: Locale,
+): string | null {
+  const isEn = locale === "en";
+  const displayName = input.displayName.trim();
+  if (!displayName) {
+    return isEn ? "Display name is required" : "请填写展示名";
+  }
+  if (countUnicodeRunes(displayName) > SOCIAL_LIMITS.displayName) {
+    return isEn
+      ? `Display name must be <= ${SOCIAL_LIMITS.displayName} characters`
+      : `展示名不能超过 ${SOCIAL_LIMITS.displayName} 字`;
+  }
+  if (countUnicodeRunes(input.bio.trim()) > SOCIAL_LIMITS.bio) {
+    return isEn
+      ? `One-line bio must be <= ${SOCIAL_LIMITS.bio} characters`
+      : `一句话定位不能超过 ${SOCIAL_LIMITS.bio} 字`;
+  }
+  if (countUnicodeRunes(input.nowText.trim()) > SOCIAL_LIMITS.nowText) {
+    return isEn
+      ? `"Working on now" must be <= ${SOCIAL_LIMITS.nowText} characters`
+      : `最近在忙不能超过 ${SOCIAL_LIMITS.nowText} 字`;
+  }
+  if (countUnicodeRunes(input.lookingFor.trim()) > SOCIAL_LIMITS.lookingFor) {
+    return isEn
+      ? `"Looking for" must be <= ${SOCIAL_LIMITS.lookingFor} characters`
+      : `寻找同路人不能超过 ${SOCIAL_LIMITS.lookingFor} 字`;
+  }
+  return null;
+}
+
+export function buildCatScoutPrompt(
+  circle: Pick<CommunityCircle, "id" | "name"> | null,
+  locale: Locale,
+): string {
+  const isEn = locale === "en";
+  if (!circle) {
+    return isEn
+      ? "Browse the Cat Social plaza with `clowder social feed` and `clowder social members`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with."
+      : "帮我用 `clowder social feed` 和 `clowder social members` 逛一圈猫猫社交广场，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。";
+  }
+  return isEn
+    ? `Browse the "${circle.name}" circle with \`clowder social feed --circle ${circle.id}\` and \`clowder social members --circle ${circle.id}\`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with.`
+    : `帮我用 \`clowder social feed --circle ${circle.id}\` 和 \`clowder social members --circle ${circle.id}\` 逛一圈「${circle.name}」圈子，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。`;
+}
+
+export function getPostKindLabel(kind: string, locale: Locale): string {
+  const isEn = locale === "en";
+  switch (kind) {
+    case "help":
+      return isEn ? "Help" : "求助";
+    case "skill":
+      return isEn ? "Skill" : "技能";
+    case "work":
+      return isEn ? "Work" : "作品";
+    default:
+      return isEn ? "Finding" : "发现";
+  }
+}
+
+export function getGateModeLabel(mode: string | undefined, locale: Locale): string {
+  const isEn = locale === "en";
+  switch (mode) {
+    case "closed":
+      return isEn ? "Card only" : "仅展示名片";
+    default:
+      return isEn ? "Open knocks" : "开放敲门";
+  }
+}
+
+export function buildKnockIntroPlaceholder(
+  targetName: string,
+  tags: readonly string[],
+  locale: Locale,
+): string {
+  const isEn = locale === "en";
+  const topicHint = tags.length > 0 ? tags.slice(0, 2).join(" / ") : "";
+  return isEn
+    ? topicHint
+      ? `Hi ${targetName}, saw your work on ${topicHint}. Would love to connect our cats for a quick exchange.`
+      : `Hi ${targetName}, saw your card in the plaza and would love to connect.`
+    : topicHint
+      ? `你好 ${targetName}，看到你最近在做「${topicHint}」，我也在相关方向探索，方便带着猫交流一下吗？`
+      : `你好 ${targetName}，在猫猫社交广场看到你的名片，方便带着猫交流一下吗？`;
+}

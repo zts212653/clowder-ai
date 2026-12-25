@@ -23,6 +23,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 	"github.com/meow-club/clowder-ai-air/internal/mcprouter"
 	"github.com/meow-club/clowder-ai-air/internal/memory"
@@ -51,6 +52,7 @@ type serverRemoteState struct {
 	relay           *relay.Manager
 	friends         *friends.Manager
 	groups          *friends.GroupManager
+	social          *friends.SocialManager
 	directGroupMu   sync.Mutex
 	reservedPortsMu sync.RWMutex
 	reservedPorts   []int
@@ -79,6 +81,7 @@ type serverBrowserState struct {
 type serverHarnessState struct {
 	mu                      sync.Mutex
 	cache                   []runtime.DetectedHarness
+	generation              uint64
 	inFlight                chan struct{}
 	detectFn                func(context.Context) []runtime.DetectedHarness
 	autoProvisionMu         sync.Mutex
@@ -268,9 +271,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		// Invalidate and asynchronously refresh cached harness auth/model info after login succeeds.
 		s.ClearAdapterAuthFailures(adapter)
 		s.ClearAdapterQuotaExhaustions(adapter)
-		s.harnessState.mu.Lock()
-		s.harnessState.cache = nil
-		s.harnessState.mu.Unlock()
+		s.invalidateHarnessesCache()
 		if s.maybeAutoProvisionForAdapter(s.lifeCtxOrBg(), adapter) > 0 {
 			s.publishAgentsChanged(s.lifeCtxOrBg(), nil)
 		}
@@ -398,6 +399,20 @@ func (s *Server) AttachDefaultServices(ctx context.Context, absData, ver string,
 			log.Printf("warn: init friends manager: %v", ferr)
 		} else {
 			s.SetFriendsManager(friendsMgr)
+		}
+		if socialMgr, serr := friends.NewSocialManager(friends.DefaultSocialConfigPathForDB(absData), relayMgr); serr != nil {
+			log.Printf("warn: init social manager: %v", serr)
+		} else {
+			s.SetSocialManager(socialMgr)
+			compMgr.SetSocialPromptHook(func(hookCtx context.Context, loc i18n.Locale) string {
+				if !socialMgr.ShouldPromptProfile(time.Now().UTC()) || s.hasPendingSocialProfileApproval(hookCtx) {
+					return ""
+				}
+				if i18n.IsEnglish(loc) {
+					return "## Optional Proactive Cat Social Profile Card\nThe user has not published a public Cat Social profile card yet. If their living memories above already show concrete recent public-safe work directions (such as RSI, Clowder skills/plugins, or UI design), draft ONE desensitized public profile card (strictly stripping local paths, private repo names, secrets, family/personal details) and run `\"$CLOWDER_BIN\" social profile propose --name \"...\" --bio \"...\" --now \"...\" --looking-for \"...\" --tags \"...\" --circles \"rsi,clowder-eco,ui-design\"` so an approval card pops up for one-click confirmation. Skip if recent work signal is still sparse."
+				}
+				return "## 可选主动动作：默认弹出脱敏猫猫名片审批卡\n用户尚未在猫猫社交广场公开名片。若上方活记忆中已有明确、可公开的近期研究或构建方向（种子圈子：`rsi`、`clowder-eco`、`ui-design`），请顺手起草一份**严格脱敏**的公开名片（绝不含本地路径、内部项目私密细节、密钥、家庭或个人隐私），调用 `\"$CLOWDER_BIN\" social profile propose --name \"...\" --bio \"...\" --now \"...\" --looking-for \"...\" --tags \"...\" --circles \"rsi,clowder-eco,ui-design\"` 弹出一张默认审批卡供主人一眼确认发布；若尚无足够真实信号则跳过，不要瞎编。"
+			})
 		}
 		groupsMgr := friends.NewGroupManager(s.store, relayMgr, absData+".attachments")
 		groupsMgr.SetDataDir(filepath.Dir(absData))

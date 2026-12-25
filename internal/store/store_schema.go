@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS event_receipts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_event_receipts_source_created ON event_receipts(source_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_event_receipts_created_at ON event_receipts(created_at);
 
 CREATE INDEX IF NOT EXISTS idx_messages_sender_created ON messages(sender_type, created_at);
 
@@ -224,6 +225,7 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
 );
 
 CREATE INDEX IF NOT EXISTS idx_quota_snapshots_lookup ON quota_snapshots(provider, account, window_name, recorded_at);
+CREATE INDEX IF NOT EXISTS idx_quota_snapshots_recorded_at ON quota_snapshots(recorded_at);
 
 CREATE TABLE IF NOT EXISTS schedules (
 	id TEXT PRIMARY KEY,

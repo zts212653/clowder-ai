@@ -127,130 +127,61 @@ func TestCrossTopicPeerDMSteerAndSameAgentClone(t *testing.T) {
 
 	// Verify DM isolation in Topic A: codex in Topic A must NOT see claude's outbound DM to Topic B.
 	msgsA, _ := st.ListMessages(ctx, topicA.ID, 0)
-	codexPrompt := testBuildTurnPrompt(
-		store.Agent{ID: "codex", DisplayName: "Codex"},
-		map[string]string{"claude": "Claude", "codex": "Codex"},
-		msgsA,
-		nil,
-		true,
-		store.Message{ID: "new", SenderType: store.SenderUser, Content: "继续"},
-		false,
-		"",
-		maxHistoryRunes,
-		maxPerMsgRunes,
-		i18n.LocaleZhCN,
-		nil,
-	).Prompt
-	if strings.Contains(codexPrompt, "/api/v1/peers") {
+	if codexPrompt := buildPeerPrompt("codex", msgsA, true); strings.Contains(codexPrompt, "/api/v1/peers") {
 		t.Fatalf("unrelated agent in Topic A saw outbound cross-topic DM: %s", codexPrompt)
 	}
 	// Whereas claude in Topic A SHOULD see its own outbound cross-topic DM in history.
-	claudePrompt := testBuildTurnPrompt(
-		store.Agent{ID: "claude", DisplayName: "Claude"},
-		map[string]string{"claude": "Claude", "codex": "Codex"},
-		msgsA,
-		nil,
-		true,
-		store.Message{ID: "new", SenderType: store.SenderUser, Content: "继续"},
-		false,
-		"",
-		maxHistoryRunes,
-		maxPerMsgRunes,
-		i18n.LocaleZhCN,
-		nil,
-	).Prompt
-	if !strings.Contains(claudePrompt, "跨话题私聊") || !strings.Contains(claudePrompt, "/api/v1/peers") {
+	if claudePrompt := buildPeerPrompt("claude", msgsA, true); !strings.Contains(claudePrompt, "跨话题私聊") || !strings.Contains(claudePrompt, "/api/v1/peers") {
 		t.Fatalf("sender in Topic A should see its own cross-topic DM in history: %s", claudePrompt)
 	}
 }
 
 func TestCrossTopicPeerDMWakesIdleAndMirrorsReplyQuietly(t *testing.T) {
 	t.Parallel()
-	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	h := newPeerHarness(t, func(_ *peerHarness, _ context.Context, req runtime.RunRequest, _ int, emit func(runtime.Event)) {
 		if strings.Contains(req.Prompt, "跨话题私聊") {
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已定好，返回 topics 数组"})
 			return
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	})
-	eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
+	topicA, topicB := h.topic("话题A"), h.topic("话题B")
 
-	ctx := context.Background()
-	topicA, _ := st.CreateTopic(ctx, store.Topic{Title: "话题A"}, nil)
-	topicB, _ := st.CreateTopic(ctx, store.Topic{Title: "话题B"}, nil)
-
-	res, err := eng.SendPeerDM(ctx, PeerDMInput{
-		TopicID:     topicB.ID,
-		FromTopicID: topicA.ID,
-		FromAgentID: "claude",
-		ToAgentID:   "codex",
-		Content:     "你们接口返回结构定了吗？",
+	res, err := h.eng.SendPeerDM(h.ctx, PeerDMInput{
+		TopicID: topicB.ID, FromTopicID: topicA.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "你们接口返回结构定了吗？",
 	})
-	if err != nil {
-		t.Fatalf("SendPeerDM: %v", err)
+	if err != nil || res.Delivered != "woken" {
+		t.Fatalf("SendPeerDM: res=%+v err=%v", res, err)
 	}
-	if res.Delivered != "woken" {
-		t.Fatalf("expected woken for idle recipient, got %s", res.Delivered)
-	}
-	eng.Wait()
+	h.eng.Wait()
 
 	// Topic B stays idle with zero unread count (quiet DM never pollutes public timeline or needs_reply).
-	gotB, err := st.GetTopic(ctx, topicB.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gotB.Status != store.TopicIdle || gotB.UnreadCount != 0 {
-		t.Fatalf("expected Topic B idle & 0 unread after quiet DM, got status=%s unread=%d", gotB.Status, gotB.UnreadCount)
+	if gotB, err := h.st.GetTopic(h.ctx, topicB.ID); err != nil || gotB.Status != store.TopicIdle || gotB.UnreadCount != 0 {
+		t.Fatalf("expected Topic B idle & 0 unread after quiet DM, got=%+v err=%v", gotB, err)
 	}
 
 	// Topic A should contain both outbound question and inbound mirrored reply in ChannelDM.
-	msgsA, _ := st.ListMessages(ctx, topicA.ID, 0)
-	if len(msgsA) != 2 {
-		t.Fatalf("expected 2 DM records in Topic A (out + mirrored in), got %d: %+v", len(msgsA), msgsA)
-	}
-	if msgsA[0].PeerDirection != store.PeerDirOut || msgsA[1].PeerDirection != store.PeerDirIn {
-		t.Fatalf("unexpected directions in Topic A: %+v", msgsA)
-	}
-	if !strings.Contains(msgsA[1].Content, "返回 topics 数组") {
-		t.Fatalf("expected mirrored reply content in Topic A, got %q", msgsA[1].Content)
+	msgsA, _ := h.st.ListMessages(h.ctx, topicA.ID, 0)
+	if len(msgsA) != 2 || msgsA[0].PeerDirection != store.PeerDirOut || msgsA[1].PeerDirection != store.PeerDirIn || !strings.Contains(msgsA[1].Content, "返回 topics 数组") {
+		t.Fatalf("unexpected Topic A DM records: %+v", msgsA)
 	}
 
 	// Topic B should contain inbound question and outbound reply, all in ChannelDM.
-	msgsB, _ := st.ListMessages(ctx, topicB.ID, 0)
-	if len(msgsB) != 2 {
-		t.Fatalf("expected 2 DM records in Topic B, got %d", len(msgsB))
-	}
-	for _, m := range msgsB {
-		if m.Channel != store.ChannelDM {
-			t.Fatalf("expected only DM channel in Topic B, got %s", m.Channel)
-		}
-	}
-	if msgsB[1].PeerDirection != store.PeerDirOut || msgsB[1].PeerTopicID != topicA.ID {
-		t.Fatalf("expected Topic B reply marked outbound to Topic A, got %+v", msgsB[1])
+	msgsB, _ := h.st.ListMessages(h.ctx, topicB.ID, 0)
+	if len(msgsB) != 2 || msgsB[0].Channel != store.ChannelDM || msgsB[1].Channel != store.ChannelDM || msgsB[1].PeerDirection != store.PeerDirOut || msgsB[1].PeerTopicID != topicA.ID {
+		t.Fatalf("unexpected Topic B DM records: %+v", msgsB)
 	}
 }
 
 func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 	t.Parallel()
-	startedB := make(chan struct{})
-	releaseB := make(chan struct{})
-	var onceB sync.Once
-
+	gateB := newTurnGate()
 	promptCh := make(chan string, 4)
 
 	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
 		if strings.Contains(req.Prompt, "hold-topic-b") {
-			emit(runtime.Event{
-				Kind:      runtime.EventToolUse,
-				ToolUseID: "t1",
-				ToolName:  "Bash",
-				ToolInput: `{"command":"go test ./..."}`,
-			})
-			onceB.Do(func() { close(startedB) })
-			select {
-			case <-releaseB:
-			case <-ctx.Done():
-			}
+			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "Bash", ToolInput: `{"command":"go test ./..."}`})
+			gateB.hold(ctx)
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "B done"})
 			return
 		}
@@ -262,7 +193,6 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 	ctx := context.Background()
 	proj1, _ := st.EnsureProject(ctx, "repo-main", t.TempDir())
 	proj2, _ := st.EnsureProject(ctx, "repo-other", t.TempDir())
-
 	topicA, _ := st.CreateTopic(ctx, store.Topic{Title: "A-当前话题"}, []string{proj1.ID})
 	topicB, _ := st.CreateTopic(ctx, store.Topic{Title: "B-同仓干活中"}, []string{proj1.ID})
 	topicC, _ := st.CreateTopic(ctx, store.Topic{Title: "C-同仓空闲"}, []string{proj1.ID})
@@ -272,594 +202,405 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 	evCh, unsub := eng.Broker().Subscribe(topicB.ID)
 	defer unsub()
 
-	// Start Topic B running.
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicB.ID, Content: "@codex hold-topic-b"}); err != nil {
 		t.Fatal(err)
 	}
-	<-startedB
+	<-gateB.started
 	waitForTopicSSEEvent(t, evCh, "tool_event", 3*time.Second)
 
 	// ListPeerTopics from Topic A's perspective: B (same+active) must rank before C (same+idle) and D (other+idle).
 	list, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: topicA.ID})
-	if err != nil {
-		t.Fatalf("ListPeerTopics: %v", err)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("expected 3 sibling topics, got %d err=%v", len(list), err)
 	}
-	if len(list) != 3 {
-		t.Fatalf("expected 3 sibling topics (excluding A), got %d", len(list))
+	if list[0].TopicID != topicB.ID || !list[0].SameProject || len(list[0].ActiveAgents) != 1 ||
+		list[1].TopicID != topicC.ID || !list[1].SameProject ||
+		list[2].TopicID != topicD.ID || list[2].SameProject {
+		t.Fatalf("unexpected peer topic ordering: %+v", list)
 	}
-	if list[0].TopicID != topicB.ID || !list[0].SameProject || len(list[0].ActiveAgents) != 1 {
-		t.Fatalf("expected topic B ranked first (sameProject+active), got %+v", list[0])
-	}
-	if list[1].TopicID != topicC.ID || !list[1].SameProject {
-		t.Fatalf("expected topic C ranked second (sameProject+idle), got %+v", list[1])
-	}
-	if list[2].TopicID != topicD.ID || list[2].SameProject {
-		t.Fatalf("expected topic D ranked third (other+idle), got %+v", list[2])
-	}
-
-	// Active-only filter should return only Topic B.
-	activeOnly, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: topicA.ID, OnlyActive: true})
-	if err != nil || len(activeOnly) != 1 || activeOnly[0].TopicID != topicB.ID {
+	if activeOnly, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: topicA.ID, OnlyActive: true}); err != nil || len(activeOnly) != 1 || activeOnly[0].TopicID != topicB.ID {
 		t.Fatalf("expected only topic B for OnlyActive, got %+v (err=%v)", activeOnly, err)
 	}
 
-	// Trigger Topic A (same project as active B): prompt MUST include concurrent peer hint!
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicA.ID, Content: "@claude 开始干活"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case pA := <-promptCh:
-		if !strings.Contains(pA, "[同项目并发提醒]") || !strings.Contains(pA, topicB.ID) || !strings.Contains(pA, "go test") {
-			t.Fatalf("expected same-project concurrent hint in Topic A prompt, got:\n%s", pA)
+	// Same-project Topic A gets concurrent hint; different-project Topic D does not.
+	for _, tc := range []struct {
+		topicID, msg string
+		wantHint     bool
+	}{
+		{topicA.ID, "@claude 开始干活", true},
+		{topicD.ID, "@claude 异仓干活", false},
+	} {
+		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tc.topicID, Content: tc.msg}); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for Topic A prompt")
+		select {
+		case p := <-promptCh:
+			hasHint := strings.Contains(p, "[同项目并发提醒]")
+			if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID) || !strings.Contains(p, "go test")) {
+				t.Fatalf("expected same-project concurrent hint in prompt, got:\n%s", p)
+			}
+			if !tc.wantHint && hasHint {
+				t.Fatalf("unexpected concurrent hint in unrelated project prompt:\n%s", p)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for prompt (%s)", tc.topicID)
+		}
 	}
 
-	// Trigger Topic D (different project from active B): prompt must NOT include concurrent peer hint!
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicD.ID, Content: "@claude 异仓干活"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case pD := <-promptCh:
-		if strings.Contains(pD, "[同项目并发提醒]") {
-			t.Fatalf("did not expect same-project concurrent hint in unrelated project Topic D, got:\n%s", pD)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for Topic D prompt")
-	}
-
-	close(releaseB)
+	close(gateB.release)
 	eng.Wait()
 }
 
 func TestCrossTopicPeerDMUnboundedHops(t *testing.T) {
 	t.Parallel()
-	eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+	h := newPeerHarness(t, func(_ *peerHarness, _ context.Context, _ runtime.RunRequest, _ int, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})
-
-	ctx := context.Background()
-	topicA, _ := st.CreateTopic(ctx, store.Topic{Title: "A"}, nil)
-	topicB, _ := st.CreateTopic(ctx, store.Topic{Title: "B"}, nil)
+	topicA, topicB := h.topic("A"), h.topic("B")
 
 	// Simulate sender slot in Topic A already at a high hopDepth; cross-topic DM must still succeed.
-	eng.mu.Lock()
-	eng.slots[slotKey{topicID: topicA.ID, agentID: "claude"}] = &agentSlot{
-		busy:     true,
-		hopDepth: 10,
-	}
-	eng.mu.Unlock()
-	defer func() {
-		eng.mu.Lock()
-		delete(eng.slots, slotKey{topicID: topicA.ID, agentID: "claude"})
-		eng.mu.Unlock()
-	}()
+	key := slotKey{topicID: topicA.ID, agentID: "claude"}
+	h.eng.mu.Lock()
+	h.eng.slots[key] = &agentSlot{busy: true, hopDepth: 10}
+	h.eng.mu.Unlock()
+	defer func() { h.eng.mu.Lock(); delete(h.eng.slots, key); h.eng.mu.Unlock() }()
 
-	res, err := eng.SendPeerDM(ctx, PeerDMInput{
-		TopicID:     topicB.ID,
-		FromTopicID: topicA.ID,
-		FromAgentID: "claude",
-		ToAgentID:   "codex",
-		Content:     "继续跨话题沟通",
-	})
-	if err != nil || !res.CrossTopic {
+	if res, err := h.eng.SendPeerDM(h.ctx, PeerDMInput{
+		TopicID: topicB.ID, FromTopicID: topicA.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "继续跨话题沟通",
+	}); err != nil || !res.CrossTopic {
 		t.Fatalf("expected unbounded cross-topic DM to succeed, res=%+v err=%v", res, err)
 	}
-	eng.Wait()
+	h.eng.Wait()
 }
 
-func TestCrossTopicQuietDMMirrorQueuesWhenOriginatorCannotSteer(t *testing.T) {
-	t.Parallel()
+type turnGate struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
 
-	claudeStarted := make(chan struct{})
-	releaseClaude := make(chan struct{})
+func newTurnGate() *turnGate {
+	return &turnGate{started: make(chan struct{}), release: make(chan struct{})}
+}
 
-	var mu sync.Mutex
-	var claudePrompts []string
-	var codexTurns int
-	var engRef *Engine
-	var topicA, topicB store.Topic
+func (g *turnGate) markStarted() { g.once.Do(func() { close(g.started) }) }
 
-	// setupTestEngine uses MockRunner without SteerHandler -> staticRunHandle (Steer returns ErrSteerUnsupported).
-	eng, st := setupTestEngine(t, func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		switch req.AgentID {
-		case "claude":
-			mu.Lock()
-			claudePrompts = append(claudePrompts, req.Prompt)
-			turn := len(claudePrompts)
-			mu.Unlock()
-			if turn == 1 {
-				close(claudeStarted)
-				if _, err := engRef.SendPeerDM(runCtx, PeerDMInput{
-					TopicID:     topicB.ID,
-					FromTopicID: topicA.ID,
-					FromAgentID: "claude",
-					ToAgentID:   "codex",
-					Content:     "请问接口返回结构定了吗？",
-				}); err != nil {
-					emit(runtime.Event{Kind: runtime.EventError, Err: "SendPeerDM failed: " + err.Error()})
-					return
-				}
-				select {
-				case <-releaseClaude:
-				case <-runCtx.Done():
-					return
-				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮主线完成"})
-				return
-			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 已收到跨话题回复并处理"})
-		case "codex":
-			mu.Lock()
-			codexTurns++
-			mu.Unlock()
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已确认，返回 topics 数组"})
-		default:
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
-		}
+func (g *turnGate) hold(ctx context.Context) bool {
+	g.markStarted()
+	select {
+	case <-g.release:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+type peerHarness struct {
+	t       *testing.T
+	ctx     context.Context
+	eng     *Engine
+	st      *store.Store
+	mu      sync.Mutex
+	prompts map[string][]string
+}
+
+func newPeerHarness(t *testing.T, onTurn func(h *peerHarness, ctx context.Context, req runtime.RunRequest, turn int, emit func(runtime.Event))) *peerHarness {
+	t.Helper()
+	h := &peerHarness{t: t, ctx: context.Background(), prompts: map[string][]string{}}
+	h.eng, h.st = setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		h.mu.Lock()
+		h.prompts[req.AgentID] = append(h.prompts[req.AgentID], req.Prompt)
+		turn := len(h.prompts[req.AgentID])
+		h.mu.Unlock()
+		onTurn(h, ctx, req, turn, emit)
 	})
-	engRef = eng
-	eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
+	h.eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
+	return h
+}
 
-	ctx := context.Background()
-	topicA, _ = st.CreateTopic(ctx, store.Topic{Title: "话题A-发起方"}, nil)
-	topicB, _ = st.CreateTopic(ctx, store.Topic{Title: "话题B-回复方"}, nil)
-
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicA.ID, Content: "@claude 开始主线任务"}); err != nil {
-		t.Fatalf("PostUserMessage: %v", err)
+func (h *peerHarness) topic(title string) store.Topic {
+	h.t.Helper()
+	tp, err := h.st.CreateTopic(h.ctx, store.Topic{Title: title}, nil)
+	if err != nil {
+		h.t.Fatal(err)
 	}
-	<-claudeStarted
+	return tp
+}
 
-	// Codex finishes its quiet DM turn while Claude (non-steerable) is still busy;
-	// mirrorQuietDMReply must queue a quiet DM follow-up onto Claude's slot.
-	waitForSlotQueueLen(t, eng, topicA.ID, "claude", 1, 3*time.Second)
-
-	close(releaseClaude)
-	eng.Wait()
-
-	mu.Lock()
-	gotClaudePrompts := append([]string(nil), claudePrompts...)
-	gotCodexTurns := codexTurns
-	mu.Unlock()
-
-	if len(gotClaudePrompts) != 2 {
-		t.Fatalf("expected claude to run 2 turns (public + queued mirrored DM), got %d", len(gotClaudePrompts))
+func (h *peerHarness) post(topicID, content string) {
+	h.t.Helper()
+	if _, err := h.eng.PostUserMessage(h.ctx, PostInput{TopicID: topicID, Content: content}); err != nil {
+		h.t.Fatalf("PostUserMessage: %v", err)
 	}
-	if !strings.Contains(gotClaudePrompts[1], "已确认，返回 topics 数组") || !strings.Contains(gotClaudePrompts[1], "跨话题私聊") {
-		t.Fatalf("expected claude's queued follow-up prompt to include mirrored cross-topic reply, got:\n%s", gotClaudePrompts[1])
-	}
-	if gotCodexTurns != 1 {
-		t.Fatalf("expected codex to run only 1 turn (no bounce-back mirror), got %d", gotCodexTurns)
-	}
+}
 
-	msgsA, _ := st.ListMessages(ctx, topicA.ID, 0)
-	var publicClaudeCount, dmInCount, dmFollowUpCount int
-	for _, m := range msgsA {
-		if m.Channel != store.ChannelDM && m.AgentID == "claude" {
-			publicClaudeCount++
-		}
-		if m.Channel == store.ChannelDM && m.AgentID == "codex" && m.PeerDirection == store.PeerDirIn {
-			dmInCount++
-		}
-		if m.Channel == store.ChannelDM && m.AgentID == "claude" && strings.Contains(m.Content, "已收到跨话题回复") {
-			dmFollowUpCount++
+func (h *peerHarness) agentPrompts(agentID string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.prompts[agentID]...)
+}
+
+func (h *peerHarness) slotQueueLen(topicID, agentID string) int {
+	h.eng.mu.Lock()
+	defer h.eng.mu.Unlock()
+	if s := h.eng.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil {
+		return len(s.queue)
+	}
+	return 0
+}
+
+func (h *peerHarness) waitUntil(desc string, cond func() bool) {
+	h.t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if cond() {
+			return
 		}
 	}
-	if publicClaudeCount != 1 {
-		t.Fatalf("expected exactly 1 public reply from claude (follow-up stays in DM), got %d", publicClaudeCount)
-	}
-	if dmInCount != 1 || dmFollowUpCount != 1 {
-		t.Fatalf("expected 1 mirrored DM in + 1 claude DM follow-up in Topic A, got in=%d followUp=%d msgs=%+v", dmInCount, dmFollowUpCount, msgsA)
-	}
+	h.t.Fatalf("timed out waiting for %s", desc)
+}
 
-	// Topic B must remain clean: only inbound DM question + codex's outbound reply (no bounced mirror).
-	msgsB, _ := st.ListMessages(ctx, topicB.ID, 0)
-	if len(msgsB) != 2 {
-		t.Fatalf("expected 2 DM messages in Topic B (no bounce-back), got %d: %+v", len(msgsB), msgsB)
-	}
-	gotB, _ := st.GetTopic(ctx, topicB.ID)
-	if gotB.Status != store.TopicIdle || gotB.UnreadCount != 0 {
-		t.Fatalf("expected Topic B idle with 0 unread, got status=%s unread=%d", gotB.Status, gotB.UnreadCount)
-	}
-
-	// Verify history visibility & formatting for the one-way DM follow-up message in Topic A:
-	// claude sees it cleanly without a dangling arrow, while unrelated gemini never sees it.
+func buildPeerPrompt(agentID string, msgs []store.Message, isFirst bool) string {
 	names := map[string]string{"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
-	claudeHist := testBuildTurnPrompt(
-		store.Agent{ID: "claude", DisplayName: "Claude"}, names, msgsA, nil, false,
+	return testBuildTurnPrompt(
+		store.Agent{ID: agentID, DisplayName: names[agentID]}, names, msgs, nil, isFirst,
 		store.Message{ID: "next", SenderType: store.SenderUser, Content: "继续"},
 		false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil,
 	).Prompt
-	if !strings.Contains(claudeHist, "· 私聊 Claude ·") || strings.Contains(claudeHist, "· 私聊 Claude→") {
-		t.Fatalf("expected clean DM speaker label for follow-up reply, got:\n%s", claudeHist)
-	}
-	geminiHist := testBuildTurnPrompt(
-		store.Agent{ID: "gemini", DisplayName: "Gemini"}, names, msgsA, nil, false,
-		store.Message{ID: "next", SenderType: store.SenderUser, Content: "继续"},
-		false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil,
-	).Prompt
-	if strings.Contains(geminiHist, "已收到跨话题回复") || strings.Contains(geminiHist, "返回 topics 数组") {
-		t.Fatalf("unrelated agent must not see mirrored DM or follow-up reply:\n%s", geminiHist)
-	}
 }
 
-func TestSameTopicQuietDMMirrorQueuesWhenOriginatorCannotSteer(t *testing.T) {
+func TestQuietDMMirrorQueuesWhenOriginatorCannotSteer(t *testing.T) {
 	t.Parallel()
-
-	claudeStarted := make(chan struct{})
-	releaseClaude := make(chan struct{})
-
-	var mu sync.Mutex
-	var claudePrompts []string
-	var codexTurns int
-	var engRef *Engine
-	var topic store.Topic
-
-	eng, st := setupTestEngine(t, func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		switch req.AgentID {
-		case "claude":
-			mu.Lock()
-			claudePrompts = append(claudePrompts, req.Prompt)
-			turn := len(claudePrompts)
-			mu.Unlock()
-			if turn == 1 {
-				close(claudeStarted)
-				if _, err := engRef.SendPeerDM(runCtx, PeerDMInput{
-					TopicID:     topic.ID,
-					FromAgentID: "claude",
-					ToAgentID:   "codex",
-					Content:     "同话题私聊：字段名是什么？",
-				}); err != nil {
-					emit(runtime.Event{Kind: runtime.EventError, Err: "SendPeerDM failed: " + err.Error()})
-					return
+	cases := []struct {
+		name          string
+		crossTopic    bool
+		dmContent     string
+		explicitReply string
+		codexReply    string
+		followUpReply string
+		wantPromptSub []string
+		waitCodexIdle bool
+		verify        func(t *testing.T, h *peerHarness, topicA, topicB store.Topic)
+	}{
+		{
+			name:          "cross_topic",
+			crossTopic:    true,
+			dmContent:     "请问接口返回结构定了吗？",
+			codexReply:    "已确认，返回 topics 数组",
+			followUpReply: "claude 已收到跨话题回复并处理",
+			wantPromptSub: []string{"已确认，返回 topics 数组", "跨话题私聊"},
+			verify: func(t *testing.T, h *peerHarness, topicA, topicB store.Topic) {
+				msgsA, _ := h.st.ListMessages(h.ctx, topicA.ID, 0)
+				var pubClaude, dmIn, dmFollowUp int
+				for _, m := range msgsA {
+					if m.Channel != store.ChannelDM && m.AgentID == "claude" {
+						pubClaude++
+					}
+					if m.Channel == store.ChannelDM && m.AgentID == "codex" && m.PeerDirection == store.PeerDirIn {
+						dmIn++
+					}
+					if m.Channel == store.ChannelDM && m.AgentID == "claude" && strings.Contains(m.Content, "已收到跨话题回复") {
+						dmFollowUp++
+					}
 				}
-				select {
-				case <-releaseClaude:
-				case <-runCtx.Done():
-					return
+				if pubClaude != 1 || dmIn != 1 || dmFollowUp != 1 {
+					t.Fatalf("Topic A counts pub=%d dmIn=%d followUp=%d msgs=%+v", pubClaude, dmIn, dmFollowUp, msgsA)
 				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮主线完成"})
-				return
+				if msgsB, _ := h.st.ListMessages(h.ctx, topicB.ID, 0); len(msgsB) != 2 {
+					t.Fatalf("expected 2 DM messages in Topic B (no bounce-back), got %d: %+v", len(msgsB), msgsB)
+				}
+				if gotB, _ := h.st.GetTopic(h.ctx, topicB.ID); gotB.Status != store.TopicIdle || gotB.UnreadCount != 0 {
+					t.Fatalf("expected Topic B idle & 0 unread, got status=%s unread=%d", gotB.Status, gotB.UnreadCount)
+				}
+				if claudeHist := buildPeerPrompt("claude", msgsA, false); !strings.Contains(claudeHist, "· 私聊 Claude ·") || strings.Contains(claudeHist, "· 私聊 Claude→") {
+					t.Fatalf("expected clean DM speaker label for follow-up reply, got:\n%s", claudeHist)
+				}
+				if geminiHist := buildPeerPrompt("gemini", msgsA, false); strings.Contains(geminiHist, "已收到跨话题回复") || strings.Contains(geminiHist, "返回 topics 数组") {
+					t.Fatalf("unrelated agent must not see mirrored DM or follow-up reply:\n%s", geminiHist)
+				}
+			},
+		},
+		{
+			name:          "same_topic",
+			dmContent:     "同话题私聊：字段名是什么？",
+			codexReply:    "字段名叫 user_id",
+			followUpReply: "claude 收到同话题私聊回复",
+			wantPromptSub: []string{"字段名叫 user_id"},
+			verify: func(t *testing.T, h *peerHarness, topicA, _ store.Topic) {
+				msgs, _ := h.st.ListMessages(h.ctx, topicA.ID, 0)
+				var pubAgents int
+				for _, m := range msgs {
+					if m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent {
+						pubAgents++
+					}
+				}
+				if pubAgents != 1 {
+					t.Fatalf("expected 1 public agent reply, got %d", pubAgents)
+				}
+			},
+		},
+		{
+			name:          "explicit_peer_send_dedup",
+			crossTopic:    true,
+			dmContent:     "请显式回传结果",
+			explicitReply: "显式回传结果：ok",
+			codexReply:    "已显式回复，无需重复回镜",
+			followUpReply: "claude 收到显式回传",
+			wantPromptSub: []string{"显式回传结果：ok"},
+			waitCodexIdle: true,
+			verify: func(t *testing.T, h *peerHarness, topicA, _ store.Topic) {
+				msgsA, _ := h.st.ListMessages(h.ctx, topicA.ID, 0)
+				var inbound int
+				for _, m := range msgsA {
+					if m.Channel == store.ChannelDM && m.PeerDirection == store.PeerDirIn {
+						inbound++
+					}
+				}
+				if inbound != 1 {
+					t.Fatalf("expected 1 inbound cross-topic DM in Topic A, got %d: %+v", inbound, msgsA)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gate := newTurnGate()
+			var topicA, topicB store.Topic
+			h := newPeerHarness(t, func(h *peerHarness, runCtx context.Context, req runtime.RunRequest, turn int, emit func(runtime.Event)) {
+				switch req.AgentID {
+				case "claude":
+					if turn == 1 {
+						gate.markStarted()
+						in := PeerDMInput{TopicID: topicA.ID, FromAgentID: "claude", ToAgentID: "codex", Content: tc.dmContent}
+						if tc.crossTopic {
+							in.TopicID, in.FromTopicID = topicB.ID, topicA.ID
+						}
+						if _, err := h.eng.SendPeerDM(runCtx, in); err != nil {
+							emit(runtime.Event{Kind: runtime.EventError, Err: "SendPeerDM failed: " + err.Error()})
+							return
+						}
+						if gate.hold(runCtx) {
+							emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮主线完成"})
+						}
+						return
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: tc.followUpReply})
+				case "codex":
+					if tc.explicitReply != "" {
+						if _, err := h.eng.SendPeerDM(runCtx, PeerDMInput{
+							TopicID: topicA.ID, FromTopicID: topicB.ID, FromAgentID: "codex", ToAgentID: "claude", Content: tc.explicitReply,
+						}); err != nil {
+							emit(runtime.Event{Kind: runtime.EventError, Err: "explicit reply failed: " + err.Error()})
+							return
+						}
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: tc.codexReply})
+				default:
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+				}
+			})
+			topicA = h.topic(tc.name + "-A")
+			if tc.crossTopic {
+				topicB = h.topic(tc.name + "-B")
 			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 收到同话题私聊回复"})
-		case "codex":
-			mu.Lock()
-			codexTurns++
-			mu.Unlock()
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "字段名叫 user_id"})
-		default:
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
-		}
-	})
-	engRef = eng
-	eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
+			h.post(topicA.ID, "@claude 开始主线任务")
+			<-gate.started
+			h.waitUntil("claude queued", func() bool { return h.slotQueueLen(topicA.ID, "claude") >= 1 })
+			if tc.waitCodexIdle {
+				h.waitUntil("codex idle", func() bool { return !h.eng.isAgentActive(topicB.ID, "codex") })
+			}
+			close(gate.release)
+			h.eng.Wait()
 
-	ctx := context.Background()
-	topic, _ = st.CreateTopic(ctx, store.Topic{Title: "同话题无Steer回镜排队"}, nil)
-
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topic.ID, Content: "@claude 先查一下主线"}); err != nil {
-		t.Fatalf("PostUserMessage: %v", err)
-	}
-	<-claudeStarted
-
-	waitForSlotQueueLen(t, eng, topic.ID, "claude", 1, 3*time.Second)
-
-	close(releaseClaude)
-	eng.Wait()
-
-	mu.Lock()
-	gotClaudePrompts := append([]string(nil), claudePrompts...)
-	gotCodexTurns := codexTurns
-	mu.Unlock()
-
-	if len(gotClaudePrompts) != 2 {
-		t.Fatalf("expected claude to run 2 turns (public + queued same-topic DM), got %d", len(gotClaudePrompts))
-	}
-	if !strings.Contains(gotClaudePrompts[1], "字段名叫 user_id") {
-		t.Fatalf("expected claude's queued follow-up prompt to include codex's DM reply, got:\n%s", gotClaudePrompts[1])
-	}
-	if gotCodexTurns != 1 {
-		t.Fatalf("expected codex to run only 1 turn (no bounce-back), got %d", gotCodexTurns)
-	}
-
-	msgs, _ := st.ListMessages(ctx, topic.ID, 0)
-	var publicAgentReplies int
-	for _, m := range msgs {
-		if m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent {
-			publicAgentReplies++
-		}
-	}
-	if publicAgentReplies != 1 {
-		t.Fatalf("expected exactly 1 public agent reply, got %d", publicAgentReplies)
+			claudePrompts := h.agentPrompts("claude")
+			if len(claudePrompts) != 2 {
+				t.Fatalf("expected 2 claude turns, got %d", len(claudePrompts))
+			}
+			for _, sub := range tc.wantPromptSub {
+				if !strings.Contains(claudePrompts[1], sub) {
+					t.Fatalf("expected claude follow-up prompt to contain %q, got:\n%s", sub, claudePrompts[1])
+				}
+			}
+			if got := len(h.agentPrompts("codex")); got != 1 {
+				t.Fatalf("expected 1 codex turn, got %d", got)
+			}
+			tc.verify(t, h, topicA, topicB)
+		})
 	}
 }
 
 func TestQuietDMMirrorNoPingPongWhenBothNonSteerableActive(t *testing.T) {
 	t.Parallel()
+	claudeT1, codexT1, codexT3 := newTurnGate(), newTurnGate(), newTurnGate()
+	claudeFollowUpDone := make(chan struct{})
 
-	claudeTurn1Started := make(chan struct{})
-	releaseClaudeTurn1 := make(chan struct{})
-	claudeDMFollowUpDone := make(chan struct{})
-	codexTurn1Started := make(chan struct{})
-	releaseCodexTurn1 := make(chan struct{})
-	codexTurn2Started := make(chan struct{})
-	releaseCodexTurn2 := make(chan struct{})
-
-	var mu sync.Mutex
-	var claudeTurns, codexTurns int
-	var engRef *Engine
-	var topicA, topicB store.Topic
-
-	eng, st := setupTestEngine(t, func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	h := newPeerHarness(t, func(_ *peerHarness, runCtx context.Context, req runtime.RunRequest, turn int, emit func(runtime.Event)) {
 		switch req.AgentID {
 		case "claude":
-			mu.Lock()
-			claudeTurns++
-			turn := claudeTurns
-			mu.Unlock()
 			if turn == 1 {
-				close(claudeTurn1Started)
-				select {
-				case <-releaseClaudeTurn1:
-				case <-runCtx.Done():
-					return
+				if claudeT1.hold(runCtx) {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮结束"})
 				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮结束"})
 				return
 			}
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 收到回复，不再回镜"})
 			if turn == 2 {
-				close(claudeDMFollowUpDone)
+				close(claudeFollowUpDone)
 			}
 		case "codex":
-			mu.Lock()
-			codexTurns++
-			turn := codexTurns
-			mu.Unlock()
 			switch turn {
 			case 1:
-				close(codexTurn1Started)
-				select {
-				case <-releaseCodexTurn1:
-				case <-runCtx.Done():
-					return
+				if codexT1.hold(runCtx) {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex 第一轮结束"})
 				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex 第一轮结束"})
 			case 2:
-				// Quiet DM turn answering claude while claude Turn 1 is still active.
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex 私聊回复结果"})
 			case 3:
-				// Codex starts another active turn in Topic B while claude runs its queued DM follow-up.
-				close(codexTurn2Started)
-				select {
-				case <-releaseCodexTurn2:
-				case <-runCtx.Done():
-					return
+				if codexT3.hold(runCtx) {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex 第二轮结束"})
 				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex 第二轮结束"})
 			default:
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "unexpected-bounce"})
 			}
-		default:
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 		}
 	})
-	engRef = eng
-	eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
+	topicA, topicB := h.topic("双向无Steer-A"), h.topic("双向无Steer-B")
+	h.post(topicA.ID, "@claude 启动A")
+	h.post(topicB.ID, "@codex 启动B")
+	<-claudeT1.started
+	<-codexT1.started
 
-	ctx := context.Background()
-	topicA, _ = st.CreateTopic(ctx, store.Topic{Title: "双向无Steer-A"}, nil)
-	topicB, _ = st.CreateTopic(ctx, store.Topic{Title: "双向无Steer-B"}, nil)
-
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicA.ID, Content: "@claude 启动A"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicB.ID, Content: "@codex 启动B"}); err != nil {
-		t.Fatal(err)
-	}
-	<-claudeTurn1Started
-	<-codexTurn1Started
-
-	// Claude sends cross-topic DM to busy non-steerable Codex -> queued behind Codex Turn 1.
-	res, err := engRef.SendPeerDM(ctx, PeerDMInput{
-		TopicID:     topicB.ID,
-		FromTopicID: topicA.ID,
-		FromAgentID: "claude",
-		ToAgentID:   "codex",
-		Content:     "查一下 B 进展",
+	res, err := h.eng.SendPeerDM(h.ctx, PeerDMInput{
+		TopicID: topicB.ID, FromTopicID: topicA.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "查一下 B 进展",
 	})
 	if err != nil || res.Delivered != "queued" {
 		t.Fatalf("expected queued DM to busy non-steerable codex, res=%+v err=%v", res, err)
 	}
+	close(codexT1.release)
+	h.waitUntil("claude queued", func() bool { return h.slotQueueLen(topicA.ID, "claude") >= 1 })
 
-	// Release Codex Turn 1 so Codex runs its DM turn (Turn 2) and mirrors reply onto Claude's queue.
-	close(releaseCodexTurn1)
-	waitForSlotQueueLen(t, eng, topicA.ID, "claude", 1, 3*time.Second)
+	// Keep Codex active in Topic B while Claude runs its queued DM follow-up to prove no bounce-back.
+	h.post(topicB.ID, "@codex 再跑一轮")
+	<-codexT3.started
+	close(claudeT1.release)
+	<-claudeFollowUpDone
+	h.waitUntil("claude idle", func() bool { return !h.eng.isAgentActive(topicA.ID, "claude") })
+	close(codexT3.release)
+	h.eng.Wait()
 
-	// Make Codex active again in Topic B BEFORE releasing Claude so we prove Claude's
-	// mirrored DM follow-up does NOT mirror/enqueue back onto an active Codex!
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicB.ID, Content: "@codex 再跑一轮"}); err != nil {
-		t.Fatal(err)
+	if got := len(h.agentPrompts("claude")); got != 2 {
+		t.Fatalf("expected 2 claude turns (no ping-pong), got %d", got)
 	}
-	<-codexTurn2Started
-
-	close(releaseClaudeTurn1)
-	<-claudeDMFollowUpDone
-	// Wait briefly for Claude's follow-up finalize to finish while Codex is still active.
-	waitForSlotIdle(t, eng, topicA.ID, "claude", 3*time.Second)
-
-	close(releaseCodexTurn2)
-	eng.Wait()
-
-	mu.Lock()
-	gotClaudeTurns := claudeTurns
-	gotCodexTurns := codexTurns
-	mu.Unlock()
-
-	if gotClaudeTurns != 2 {
-		t.Fatalf("expected exactly 2 claude turns (no ping-pong), got %d", gotClaudeTurns)
+	if got := len(h.agentPrompts("codex")); got != 3 {
+		t.Fatalf("expected 3 codex turns (no bounced DM follow-up), got %d", got)
 	}
-	if gotCodexTurns != 3 {
-		t.Fatalf("expected exactly 3 codex turns (no bounced DM follow-up), got %d", gotCodexTurns)
-	}
-
-	msgsB, _ := st.ListMessages(ctx, topicB.ID, 0)
+	msgsB, _ := h.st.ListMessages(h.ctx, topicB.ID, 0)
 	for _, m := range msgsB {
 		if m.Channel == store.ChannelDM && strings.Contains(m.Content, "不再回镜") {
 			t.Fatalf("claude's mirrored follow-up must not bounce back into Topic B: %+v", m)
 		}
 	}
-}
-
-func TestCrossTopicQuietDMMirrorSkipsDuplicateWhenExplicitPeerSendUsed(t *testing.T) {
-	t.Parallel()
-
-	claudeStarted := make(chan struct{})
-	releaseClaude := make(chan struct{})
-
-	var mu sync.Mutex
-	var claudePrompts []string
-	var engRef *Engine
-	var topicA, topicB store.Topic
-
-	eng, st := setupTestEngine(t, func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		switch req.AgentID {
-		case "claude":
-			mu.Lock()
-			claudePrompts = append(claudePrompts, req.Prompt)
-			turn := len(claudePrompts)
-			mu.Unlock()
-			if turn == 1 {
-				close(claudeStarted)
-				if _, err := engRef.SendPeerDM(runCtx, PeerDMInput{
-					TopicID:     topicB.ID,
-					FromTopicID: topicA.ID,
-					FromAgentID: "claude",
-					ToAgentID:   "codex",
-					Content:     "请显式回传结果",
-				}); err != nil {
-					emit(runtime.Event{Kind: runtime.EventError, Err: "SendPeerDM failed: " + err.Error()})
-					return
-				}
-				select {
-				case <-releaseClaude:
-				case <-runCtx.Done():
-					return
-				}
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 第一轮完成"})
-				return
-			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "claude 收到显式回传"})
-		case "codex":
-			// Codex explicitly replies via peer send AND emits closing plain text.
-			if _, err := engRef.SendPeerDM(runCtx, PeerDMInput{
-				TopicID:     topicA.ID,
-				FromTopicID: topicB.ID,
-				FromAgentID: "codex",
-				ToAgentID:   "claude",
-				Content:     "显式回传结果：ok",
-			}); err != nil {
-				emit(runtime.Event{Kind: runtime.EventError, Err: "explicit reply failed: " + err.Error()})
-				return
-			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已显式回复，无需重复回镜"})
-		default:
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
-		}
-	})
-	engRef = eng
-	eng.SetCLIEnv("http://127.0.0.1:3030", "/bin/clowder", "")
-
-	ctx := context.Background()
-	topicA, _ = st.CreateTopic(ctx, store.Topic{Title: "显式回传去重-A"}, nil)
-	topicB, _ = st.CreateTopic(ctx, store.Topic{Title: "显式回传去重-B"}, nil)
-
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: topicA.ID, Content: "@claude 开始"}); err != nil {
-		t.Fatal(err)
-	}
-	<-claudeStarted
-
-	// Wait until Codex finishes its DM turn in Topic B (so both explicit SendPeerDM and mirrorQuietDMReply have run).
-	waitForSlotQueueLen(t, eng, topicA.ID, "claude", 1, 3*time.Second)
-	waitForSlotIdle(t, eng, topicB.ID, "codex", 3*time.Second)
-
-	close(releaseClaude)
-	eng.Wait()
-
-	mu.Lock()
-	gotClaudePrompts := append([]string(nil), claudePrompts...)
-	mu.Unlock()
-
-	if len(gotClaudePrompts) != 2 {
-		t.Fatalf("expected exactly 2 claude turns (no duplicate mirror enqueue after explicit peer send), got %d", len(gotClaudePrompts))
-	}
-	if !strings.Contains(gotClaudePrompts[1], "显式回传结果：ok") {
-		t.Fatalf("expected claude follow-up to carry explicit peer send content, got:\n%s", gotClaudePrompts[1])
-	}
-
-	msgsA, _ := st.ListMessages(ctx, topicA.ID, 0)
-	var inboundCount int
-	for _, m := range msgsA {
-		if m.Channel == store.ChannelDM && m.PeerDirection == store.PeerDirIn {
-			inboundCount++
-		}
-	}
-	if inboundCount != 1 {
-		t.Fatalf("expected exactly 1 inbound cross-topic DM in Topic A, got %d: %+v", inboundCount, msgsA)
-	}
-}
-
-func waitForSlotQueueLen(t *testing.T, eng *Engine, topicID, agentID string, want int, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	key := slotKey{topicID: topicID, agentID: agentID}
-	for time.Now().Before(deadline) {
-		eng.mu.Lock()
-		s := eng.slots[key]
-		n := 0
-		if s != nil {
-			n = len(s.queue)
-		}
-		eng.mu.Unlock()
-		if n >= want {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for slot (%s, %s) queue len >= %d", topicID, agentID, want)
-}
-
-func waitForSlotIdle(t *testing.T, eng *Engine, topicID, agentID string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if !eng.isAgentActive(topicID, agentID) {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for slot (%s, %s) to become idle", topicID, agentID)
 }
 
 func waitForTopicSSEEvent(t *testing.T, ch <-chan SSEEvent, wantType string, timeout time.Duration) SSEEvent {

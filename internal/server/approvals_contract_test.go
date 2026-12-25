@@ -207,6 +207,51 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			},
 			wantPreviewContains: "目标任务",
 		},
+		"social.publish_profile": {
+			payload: map[string]any{
+				"displayName": "契约名片",
+				"bio":         "独立工具构建者",
+				"nowText":     "测试公开名片审批契约",
+				"circles":     []string{"rsi"},
+				"gateMode":    "open",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "展示名",
+		},
+		"social.create_post": {
+			payload: map[string]any{
+				"circleId": "rsi",
+				"kind":     "finding",
+				"title":    "契约动态标题",
+				"body":     "契约动态正文",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标圈子",
+		},
+		"social.create_comment": {
+			payload: map[string]any{
+				"postId": "cp_contract_1",
+				"body":   "契约评论正文",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "评论正文",
+		},
+		"social.toggle_like": {
+			payload: map[string]any{
+				"postId": "cp_contract_1",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标动态",
+		},
+		"social.knock": {
+			payload: map[string]any{
+				"deviceId":    "abcd1234abcd1234",
+				"displayName": "契约同好",
+				"intro":       "想交流 RSI 反例",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "敲门来意",
+		},
 	}
 
 	// Ensure fixture table covers 100% of registered actionTypes (no missing, no stale).

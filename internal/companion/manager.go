@@ -43,13 +43,14 @@ var (
 // Manager owns persistent living memories, open loops ("挂念"), the dedicated main-cat
 // daily companion topic, and the background delta organizer loop.
 type Manager struct {
-	dir           string
-	store         *store.Store
-	engine        *engine.Engine
-	runners       *runtime.Registry
-	librarySyncer LibrarySyncer
-	readinessFn   func(ctx context.Context, agents []store.Agent) []store.Agent
-	nowFn         func() time.Time
+	dir            string
+	store          *store.Store
+	engine         *engine.Engine
+	runners        *runtime.Registry
+	librarySyncer  LibrarySyncer
+	readinessFn    func(ctx context.Context, agents []store.Agent) []store.Agent
+	socialPromptFn func(ctx context.Context, loc i18n.Locale) string
+	nowFn          func() time.Time
 
 	mu                   sync.Mutex
 	loaded               bool

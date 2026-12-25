@@ -169,13 +169,16 @@ func parseCodexModelsPayload(items []codexModelPayload) (probedModelsResult, boo
 
 // probeAntigravityModels prefers querying `agy acp` session/new configOptions (which returns
 // curated base models and thought_level options without combined-suffix duplicates),
-// falling back to `agy models` text parsing if ACP probing fails.
+// falling back to `agy models` text parsing within the same shared probe budget if ACP fails.
 func probeAntigravityModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
-	if res, ok := probeACPModels(ctx, binPath, []string{"acp"}, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue}); ok {
-		return res, true
-	}
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
+	if res, ok := probeACPModels(tctx, binPath, []string{"acp"}, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue}); ok {
+		return res, true
+	}
+	if tctx.Err() != nil {
+		return probedModelsResult{}, false
+	}
 
 	raw, ok := runProbeStdout(tctx, binPath, "models")
 	if !ok && len(raw) == 0 {
@@ -238,13 +241,16 @@ func parseAntigravityModelsOutput(raw string) (probedModelsResult, bool) {
 
 // probeDevinModels prefers querying `devin acp` session/new configOptions (which returns
 // Devin's curated active model catalog and current default without thousands of legacy variants),
-// falling back to `devin models` text parsing if ACP probing fails.
+// falling back to `devin models` text parsing within the same shared probe budget if ACP fails.
 func probeDevinModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
-	if res, ok := probeACPModels(ctx, binPath, []string{"acp"}); ok {
-		return res, true
-	}
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
+	if res, ok := probeACPModels(tctx, binPath, []string{"acp"}); ok {
+		return res, true
+	}
+	if tctx.Err() != nil {
+		return probedModelsResult{}, false
+	}
 
 	raw, ok := runProbeStdout(tctx, binPath, "models")
 	if !ok && len(raw) == 0 {

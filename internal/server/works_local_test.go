@@ -277,8 +277,12 @@ func TestPublishWorkFromLocalStripsAttachmentPrefix(t *testing.T) {
 	if pub.Version.FileName != "演示原片.mp4" {
 		t.Fatalf("expected stripped filename 演示原片.mp4, got %q", pub.Version.FileName)
 	}
-	if !procutil.SamePath(pub.Version.SourcePath, attFile) {
-		t.Fatalf("expected SourcePath %q, got %q", attFile, pub.Version.SourcePath)
+	wantSource, err := procutil.EvalPath(attFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !procutil.SamePath(pub.Version.SourcePath, wantSource) {
+		t.Fatalf("expected SourcePath %q, got %q", wantSource, pub.Version.SourcePath)
 	}
 }
 

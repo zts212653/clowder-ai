@@ -17,6 +17,40 @@ import (
 
 const defaultStartupUIReadyTimeout = 15 * time.Second
 
+func webViewNavCompletedEvent(goos string) (events.WindowEventType, bool) {
+	switch goos {
+	case "darwin":
+		return events.Mac.WebViewDidFinishNavigation, true
+	case "windows":
+		return events.Windows.WebViewNavigationCompleted, true
+	case "linux":
+		return events.Linux.WindowLoadFinished, true
+	default:
+		return 0, false
+	}
+}
+
+func (s *desktopShell) resolvedBackendURL(fallback string) string {
+	if s.backendCtrl != nil {
+		if curURL, _ := s.backendCtrl.Current(); curURL != "" {
+			return curURL
+		}
+	}
+	return fallback
+}
+
+func (s *desktopShell) markUIReady(fallbackURL string, startedAt time.Time) {
+	if s.uiReady.CompareAndSwap(false, true) {
+		applog.Info("desktop", "ui.ready", "url", s.resolvedBackendURL(fallbackURL), "elapsedMs", time.Since(startedAt).Milliseconds())
+	}
+	s.uiMu.Lock()
+	badgeCtrl := s.badgeCtrl
+	s.uiMu.Unlock()
+	if badgeCtrl != nil {
+		badgeCtrl.Reapply()
+	}
+}
+
 func watchStartupUIReady(
 	startHidden bool,
 	timeout time.Duration,
@@ -135,21 +169,19 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	winOpts := buildMainWindowOptions(windowURL)
 	winOpts.Hidden = s.startHidden
 	startedAt := time.Now()
+	if br != nil {
+		br.SetUIReadyHandler(func() { s.markUIReady(backendURL, startedAt) })
+	}
 	newWin := app.Window.NewWithOptions(winOpts)
-	newWin.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
-		if s.uiReady.CompareAndSwap(false, true) {
-			applog.Info("desktop", "ui.ready", "url", backendURL, "elapsedMs", time.Since(startedAt).Milliseconds())
-		}
-	})
-	if runtime.GOOS == "windows" {
-		newWin.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
+	if navEv, ok := webViewNavCompletedEvent(runtime.GOOS); ok {
+		newWin.OnWindowEvent(navEv, func(*application.WindowEvent) {
 			if s.navCompleted.CompareAndSwap(false, true) {
-				applog.Info("desktop", "webview.nav_completed", "url", backendURL, "elapsedMs", time.Since(startedAt).Milliseconds())
+				applog.Info("desktop", "webview.nav_completed", "url", s.resolvedBackendURL(backendURL), "elapsedMs", time.Since(startedAt).Milliseconds())
 			}
 		})
 	}
 	watchStartupUIReady(s.startHidden, defaultStartupUIReadyTimeout, s.watchdogStop, &s.quitting, &s.uiReady, &s.navCompleted, func(navDone bool) {
-		applog.Warn("desktop", "ui.ready_timeout", "url", backendURL, "navCompleted", navDone, "timeout", defaultStartupUIReadyTimeout.String())
+		applog.Warn("desktop", "ui.ready_timeout", "url", s.resolvedBackendURL(backendURL), "navCompleted", navDone, "timeout", defaultStartupUIReadyTimeout.String())
 	})
 	s.uiMu.Lock()
 	s.mainWin = newWin
@@ -291,7 +323,6 @@ func (s *desktopShell) initTrayAndWatchers(app *application.App, backend *backen
 	}
 	mainWin.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) { newBadgeCtrl.Reapply() })
 	mainWin.OnWindowEvent(events.Common.WindowRestore, func(*application.WindowEvent) { newBadgeCtrl.Reapply() })
-	mainWin.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { newBadgeCtrl.Reapply() })
 
 	infoItem, deskUpdater, refreshLocale := s.buildTrayMenu(app, newTray, mainWin, br, newBadgeCtrl, backend)
 	localeWatcher := newDesktopLocaleWatcher(refreshLocale)

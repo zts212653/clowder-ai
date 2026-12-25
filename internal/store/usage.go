@@ -120,8 +120,29 @@ func scanUsageCallRow(rows *sql.Rows) (UsageCallRow, error) {
 	return r, nil
 }
 
+const (
+	// DefaultQuotaSnapshotRetention bounds quota_snapshots history to 65 days
+	// (covering the 60-day maximum query window in internal/usage with safety margin).
+	DefaultQuotaSnapshotRetention = 65 * 24 * time.Hour
+	quotaSnapshotPruneInterval    = 6 * time.Hour
+)
+
+// PruneQuotaSnapshots removes quota_snapshots rows recorded strictly before cutoff.
+func (s *Store) PruneQuotaSnapshots(ctx context.Context, before time.Time) (int64, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM quota_snapshots WHERE recorded_at < ?`, formatSortableTimestamp(before))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // InsertQuotaSnapshot appends a quota window reading if it differs meaningfully from the
 // latest stored reading or if at least minInterval has elapsed.
+// It also periodically prunes snapshots older than DefaultQuotaSnapshotRetention.
 func (s *Store) InsertQuotaSnapshot(ctx context.Context, snap QuotaSnapshot, minInterval time.Duration) error {
 	if snap.RecordedAt.IsZero() {
 		snap.RecordedAt = time.Now().UTC()
@@ -158,7 +179,13 @@ func (s *Store) InsertQuotaSnapshot(ctx context.Context, snap QuotaSnapshot, min
 		INSERT INTO quota_snapshots(provider, account, window_name, used_percent, resets_at, recorded_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, snap.Provider, snap.Account, snap.WindowName, snap.UsedPercent, resetsRaw, formatSortableTimestamp(snap.RecordedAt))
-	return err
+	if err != nil {
+		return err
+	}
+	if shouldRunPeriodicPrune(&s.lastQuotaPruneUnix, snap.RecordedAt, quotaSnapshotPruneInterval) {
+		_, _ = s.PruneQuotaSnapshots(ctx, snap.RecordedAt.Add(-DefaultQuotaSnapshotRetention))
+	}
+	return nil
 }
 
 // ListQuotaSnapshots returns quota window snapshots recorded since the given time (ordered oldest first).

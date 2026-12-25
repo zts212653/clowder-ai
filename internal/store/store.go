@@ -25,15 +25,26 @@ var (
 
 // Store is the single owner of SQLite persistence.
 type Store struct {
-	db              *sql.DB
-	path            string
-	pathKeyFn       func(string) string
-	nowFn           func() time.Time
-	lastNowUnixNano atomic.Int64
-	hasStreamRevCol bool
-	hasWorkRefCol   atomic.Bool
-	publicSeqMu     sync.Mutex
-	publicMaxSeq    map[string]int64
+	db                   *sql.DB
+	path                 string
+	pathKeyFn            func(string) string
+	nowFn                func() time.Time
+	lastNowUnixNano      atomic.Int64
+	hasStreamRevCol      bool
+	hasWorkRefCol        atomic.Bool
+	lastQuotaPruneUnix   atomic.Int64
+	lastReceiptPruneUnix atomic.Int64
+	publicSeqMu          sync.Mutex
+	publicMaxSeq         map[string]int64
+}
+
+func shouldRunPeriodicPrune(last *atomic.Int64, now time.Time, interval time.Duration) bool {
+	nowUnix := now.Unix()
+	prev := last.Load()
+	if prev > 0 && nowUnix-prev < int64(interval/time.Second) {
+		return false
+	}
+	return last.CompareAndSwap(prev, nowUnix)
 }
 
 // nowUTC returns a strictly monotonic UTC timestamp within this Store instance

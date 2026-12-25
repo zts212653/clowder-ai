@@ -79,6 +79,84 @@ func diffSchemaTables(actual []string, allowlist map[string]string) (unexpected,
 	return unexpected, missing
 }
 
+// boundedTimeSeriesTables registers append-only / time-series / snapshot / receipt tables
+// in the main SQLite database that MUST enforce bounded retention via DELETE pruning.
+var boundedTimeSeriesTables = map[string]struct {
+	timeCol     string
+	pruneSymbol string
+}{
+	"quota_snapshots": {timeCol: "recorded_at", pruneSymbol: "PruneQuotaSnapshots"},
+	"event_receipts":  {timeCol: "created_at", pruneSymbol: "PruneEventReceipts"},
+}
+
+func isTimeSeriesNamedTable(name string) bool {
+	lower := strings.ToLower(name)
+	for _, kw := range []string{"snapshot", "receipt", "log", "metric", "history", "telemetry", "audit"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTimeSeriesTablesHaveRetentionGuard prevents adding unbounded append-only snapshot/log/receipt
+// tables without explicit retention pruning (MRSI-001).
+func TestTimeSeriesTablesHaveRetentionGuard(t *testing.T) {
+	t.Parallel()
+	s, err := Open(filepath.Join(t.TempDir(), "ts-retention-guard.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	// 1. Any allowlisted table with time-series/snapshot naming must be registered with a retention policy.
+	for table := range allowedBusinessTables {
+		if isTimeSeriesNamedTable(table) {
+			if _, ok := boundedTimeSeriesTables[table]; !ok {
+				t.Errorf("时序/快照表 %q 尚未在 boundedTimeSeriesTables 登记保留期清理策略，请补齐 Prune 清理逻辑与测试（MRSI-001）", table)
+			}
+		}
+	}
+
+	// 2. Scan production store Go files to verify every registered table has an active DELETE pruning path.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	var prodSources strings.Builder
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		prodSources.Write(raw)
+		prodSources.WriteByte('\n')
+	}
+	allProd := prodSources.String()
+
+	for table, spec := range boundedTimeSeriesTables {
+		if _, ok := allowedBusinessTables[table]; !ok {
+			t.Errorf("boundedTimeSeriesTables 包含未在 allowedBusinessTables 登记的表 %q", table)
+			continue
+		}
+		cols := queryTableColumns(t, s.db, table)
+		if !cols[spec.timeCol] {
+			t.Errorf("时序表 %s 缺少声明的时间列 %s", table, spec.timeCol)
+		}
+		wantDelete := fmt.Sprintf("DELETE FROM %s WHERE %s <", table, spec.timeCol)
+		if !strings.Contains(allProd, wantDelete) {
+			t.Errorf("时序表 %s 缺少按 %s 清理的 SQL（期望包含 %q）", table, spec.timeCol, wantDelete)
+		}
+		if !strings.Contains(allProd, "func (s *Store) "+spec.pruneSymbol+"(") {
+			t.Errorf("时序表 %s 缺少清理方法 %s", table, spec.pruneSymbol)
+		}
+	}
+}
+
 func TestStoreSchemaTableAllowlist(t *testing.T) {
 	t.Parallel()
 	s, err := Open(filepath.Join(t.TempDir(), "clowder.db"))

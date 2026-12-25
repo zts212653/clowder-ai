@@ -9,7 +9,7 @@ import {
   type GroupWorkingEvent,
   type Topic,
 } from "../lib/api";
-import { VIEW_CACHE_KEYS, fetchCached } from "../lib/viewCache";
+import { VIEW_CACHE_KEYS, fetchCached, subscribeCached } from "../lib/viewCache";
 
 export interface UseCompanionAndExtrasOptions {
   activeTopicIdRef: React.RefObject<string | null>;
@@ -46,6 +46,14 @@ function useHarnessesAndCommons() {
       }
       return null;
     }
+  }, []);
+
+  useEffect(() => {
+    return subscribeCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses, (next) => {
+      syncDetectedHarnesses(next);
+      setHarnesses(next);
+      setHarnessesError("");
+    });
   }, []);
 
   useEffect(() => {

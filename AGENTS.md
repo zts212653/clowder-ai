@@ -13,6 +13,7 @@
 ## 全局硬红线
 
 - **单机极简与反过度防御（Non-Goals）**：本机单进程 Go + SQLite 工作台，严禁按分布式/金融清算标准堆跨表事务对账、二阶段提交、持久化 Jobs 队列表或独立 Task 状态机；SQLite 建表以实体内聚为准——具备独立生命周期或独立子系统内聚状态时允许新建小表，严禁多头状态机/空壳表，也不为躲建表向 `topics`/`messages` 盲目堆稀疏列（业务表由 `TestStoreSchemaTableAllowlist` 登记校验，单表宽表由 `health-check` 预警）；一 PR 一事，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **复用优先与减法自审**：修改与测试优先复用既有通道、共享夹具与表驱动用例（禁为小修复制粘贴百行脚手架），提交前自审 `git diff --stat`，超阈值（`fix` 业务净增 >150 或测试净增 ≥250 且新增 > 业务 3×）先删减或过异猫减法审校。
 - **CLI 跨端全量对齐**：`runtime.BuiltinSpecs()` 是内置 CLI 唯一真源。新增内置 CLI 或跨 CLI 能力（账号、资源库、用量、登录、写回、主题、升级）须一次性补齐全部内置 CLI，严禁硬编码 `"codex"/"claude"` 子集；由 `TestAllBuiltinHarnesses*Parity` 穷举硬拦，自升级须具备查版来源及 Unix/Windows 路径契约测试。
 - **CLI 优先接入 ACP + 真机闭环**：支持原生 ACP 的 CLI 一律优先接入共享 `ACPRunner`（`internal/runtime/acp.go`），不用 `--print`；仅 Claude 双向 `stream-json`、Codex `app-server` 等官方专有双向协议例外。凡改动 `internal/accounts` / `internal/runtime` 的凭证路径、环境变量或调用参数，须用本机真实 CLI 在隔离临时 `HOME` 下实测最小闭环，严禁只靠 mock。
 - **Windows 跨端兼容**：后台子进程一律用 `procutil.Command`/`CommandContext` 或 `procutil.HideWindow`；URL / `io/fs` 只用 `path` 不用 `filepath`；路径比较与真实路径解析用 `procutil.SamePath`/`HasPathPrefix`/`PathKey`/`EvalPath`（禁直调 `filepath.EvalSymlinks`）；`os.Symlink` 失败须回退复制；PowerShell 强制 UTF-8；前端禁硬编码裸 `⌘`。由 `TestWindowsCompat*`、`web/tests/windowsCompat.test.ts` 与 `make test` 硬拦；改动涉及 `procutil`、路径/FS/附件/作品、`scheduler`、`plugins`、`updater` 或跨平台测试断言时，合 `main` 前必跑 `make test-windows-changed`。
@@ -72,3 +73,4 @@
 | `021` | 无群主 E2EE 猫猫群（`internal/friends` + `internal/relay`） | 中继仅存对话与分块密文文件（工具轨迹禁上传），全退自动销毁；无限猫接力；改 `internal/relay/` 须同步 `make deploy-relay` |
 | `022` | 长期记忆（`internal/memory`） | 独立 `memory.db`，四张表由白名单守卫，新增表须先走 RFC |
 | `023` | 克制匿名用量统计（`internal/relay` + `internal/store`） | 24h 最多 1 次纯汇总 JSON（禁 IP/路径/内容/密钥），默认开+设置一键关+样本预览+尊重 `DO_NOT_TRACK`；复用到官方中继 `telemetry.db` |
+| `024` | 猫猫社交广场（`internal/relay` + `internal/friends`） | 中继独立 `community.db` + 零新本地表 `social.json`；无公开聊天室；主猫默认弹名片审批卡（活记忆与公开层物理隔离）；左轨好友筛选绝不发往中继；改中继须 `make deploy-relay` |

@@ -138,3 +138,9 @@
 - **结论**：客户端零新增业务表（沿用 `settings` 存开关、随机 UUID v4 `installId` 与上次上报时间），每 24 小时最多向官方中继 `POST /relay/telemetry` 发送一次 ≤4 KiB 的白名单汇总 JSON（版本号、OS/架构、桌面/CLI 形态、界面语言、已启用 CLI 列表、会话数及 24h/累计 Token 汇总），默认开启并在设置页提供一键开关与实时上报样本预览；官方中继在 `--telemetry-dir`（默认与 `--rooms-dir` 同级的 `telemetry/`）落盘轻量 SQLite `telemetry.db`（`telemetry_installs` + `telemetry_daily`）。
 - **曾考虑的方案**：接入 PostHog / Umami / Plausible 等第三方分析平台，或逐事件实时上报。因第三方依赖重、高频埋点背离克制原则且引入外部运维面，故复用现役官方中继做每日单次汇总落库。
 - **影响与约束**：严格禁止采集或存储 IP、主机名、用户名、项目路径、话题标题、消息文本、模型名、账号与密钥（中继限流仅用内存滑窗不落盘）；尊重 `DO_NOT_TRACK=1`、`CLOWDER_TELEMETRY=0` 及宿主插件 `DisablePublicRelay` 策略；`dev`/dirty 本地开发版自动静默不上报；热交接排空（`SetDraining`）同步停表防双发；客户端所有统计接口均为 `relayPolicyLocalOnly`；改动中继落库逻辑后需执行 `make deploy-relay` 同步线上中继。
+
+### 024：猫猫社交广场（中继独立 `community.db` + 零新本地表 `social.json` + 主猫默认名片审批卡 + A1 合体整岛）
+
+- **结论**：复用 `clowder relay` 旁挂独立 SQLite `community.db`（`--community-dir`，与 E2EE 群 `rooms.db` 与统计 `telemetry.db` 物理隔离），预置 3 个一期种子圈子（`rsi` / `clowder-eco` / `ui-design`），全部写接口复用 P-256 设备公钥签名与防重放（免注册免密码），不做公开实时聊天室。客户端在数据目录旁以 `0600` 持久化 `social.json`（零新增本地 SQLite 表，由 `internal/friends.SocialManager` 托管，零新增跨包耦合边），主猫后台整理攒够真实工作信号时默认主动起草脱敏名片并走 `approvals`（`social.publish_profile`）弹审批卡；猫猫代发动态（`social.create_post`）与评论（`social.create_comment`）一律先弹审批卡，点同感（`social.toggle_like`）与代发敲门（`social.knock`）遵循半自动策略（`问我 | 自动 | 关`），敲门无缝复用 ADR 020 E2EE 好友握手盲信箱。前端原地升级 `FriendsView` 为 A1 极简合体整岛（左轨 248px 本地筛选框严禁向中继透传好友关键词，广场搜索须显式回车提交；手机端或禁用公网中继自动保持纯好友整岛）。
+- **曾考虑的方案**：社区内嵌公开大群聊、另建独立 `internal/social` 跨包或本地 SQLite 业务表、由用户在设置里手动建主页。因公开大群噪音与治理过重、新增本地表增加迁移债、手动建主页有冷启动营业负担而否决。
+- **影响与约束**：本地活记忆与公开名片物理隔离，公开名片严禁自动无审批上传（`profileRefresh` 策略仅允许 `ask` / `off`）；远端发布/下架成功而本机落盘失败须明示 `localSyncWarning`，拉取远端态时按 `200`/`404`/网络错误准确校正公开态；所有 `/api/v1/social/*` 路由均为 `relayPolicyLocalOnly`；改动 `internal/relay/community_*.go` 后发版或上线须执行 `make deploy-relay` 同步线上中继。

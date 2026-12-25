@@ -109,7 +109,7 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.TopicID, m.Seq, string(m.Channel), string(m.SenderType), m.SenderName, m.AgentID, m.RecipientAgentID,
 		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking,
-		marshalJSON(m.ToolEvents, "[]"), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
+		marshalBoundedToolEvents(m.ToolEvents), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
 		m.TriggerMessageID, m.HopDepth, usageJSON, m.ErrorText, formatSortableTimestamp(now),
 	)
 	if err != nil {
@@ -249,7 +249,7 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 				content = ?, attachments_json = ?, thinking = ?, tool_events_json = ?, action_json = ?,
 				routing_note = ?, ping_reason = ?, status = ?, usage_json = ?, error_text = ?, stream_rev = 0, updated_at = ?
 			WHERE id = ?`,
-			m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalJSON(m.ToolEvents, "[]"), actionJSON,
+			m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents), actionJSON,
 			m.RoutingNote, m.PingReason, string(m.Status), usageJSON, m.ErrorText, nowStr, m.ID,
 		)
 		return err
@@ -259,7 +259,7 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 			content = ?, attachments_json = ?, thinking = ?, tool_events_json = ?, action_json = ?,
 			routing_note = ?, ping_reason = ?, status = ?, usage_json = ?, error_text = ?
 		WHERE id = ?`,
-		m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalJSON(m.ToolEvents, "[]"), actionJSON,
+		m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents), actionJSON,
 		m.RoutingNote, m.PingReason, string(m.Status), usageJSON, m.ErrorText, m.ID,
 	)
 	return err
@@ -288,7 +288,7 @@ func (s *Store) UpdateStreamingProgress(ctx context.Context, messageID, content,
 			toolEvents = []ToolEvent{}
 		}
 		sets = append(sets, "tool_events_json = ?")
-		args = append(args, marshalJSON(toolEvents, "[]"))
+		args = append(args, marshalBoundedToolEvents(toolEvents))
 	}
 	if len(sets) == 0 {
 		return nil
@@ -384,7 +384,7 @@ func (s *Store) SealMessageSegment(ctx context.Context, m Message) (Message, err
 			content = ?, attachments_json = ?, thinking = ?, tool_events_json = ?,
 			work_refs_json = ?, routing_note = ?, status = ?, stream_rev = 0, updated_at = ?
 		WHERE id = ?`,
-		m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalJSON(m.ToolEvents, "[]"),
+		m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents),
 		marshalJSON(m.WorkRefs, "[]"), m.RoutingNote, string(StatusComplete), formatSortableTimestamp(now), m.ID,
 	); err != nil {
 		return Message{}, err
@@ -476,7 +476,7 @@ func (s *Store) FinalizeMessage(ctx context.Context, m Message) (Message, error)
 			stream_rev = CASE WHEN ? != 'streaming' THEN 0 ELSE stream_rev END,
 			updated_at = CASE WHEN ? != '' THEN ? ELSE updated_at END
 		WHERE id = ?`,
-		m.Seq, m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalJSON(m.ToolEvents, "[]"), actionJSON,
+		m.Seq, m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents), actionJSON,
 		marshalJSON(m.WorkRefs, "[]"), m.RoutingNote, m.PingReason, string(m.Status), usageJSON, m.ErrorText, formatSortableTimestamp(createdAt),
 		string(m.Status), updatedAtStr, updatedAtStr, m.ID,
 	)

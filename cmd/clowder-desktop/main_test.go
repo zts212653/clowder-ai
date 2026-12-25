@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +21,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 func writeDesktopServerState(t *testing.T, dbPath, addr string) {
@@ -281,6 +285,118 @@ func TestWatchStartupUIReadyDiagnostics(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestDesktopBridgeEventsTriggersUIReady(t *testing.T) {
+	t.Parallel()
+
+	br, err := startDesktopBridge(testBackendURL, nil, nil)
+	if err != nil {
+		t.Fatalf("startDesktopBridge: %v", err)
+	}
+	defer br.Close()
+
+	plat := &fakePlatformDockBadge{}
+	badgeCtrl := &wailsBadgeController{goos: "windows", platform: plat}
+	if err := badgeCtrl.SetCount(3); err != nil {
+		t.Fatalf("SetCount(3): %v", err)
+	}
+	plat.mu.Lock()
+	plat.labels = nil
+	plat.mu.Unlock()
+
+	shell := &desktopShell{badgeCtrl: badgeCtrl}
+	br.SetUIReadyHandler(func() { shell.markUIReady(testBackendURL, time.Now()) })
+
+	connect := func(origin, token string) int {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, br.baseURL+"/events?token="+token, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET /events: %v", err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if code := connect("http://evil.example", br.token); code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", code)
+	}
+	if code := connect(testBackendURL, "wrong-token"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %d, want 401", code)
+	}
+	if shell.uiReady.Load() {
+		t.Fatal("uiReady must stay false after rejected /events requests")
+	}
+
+	if code := connect(testBackendURL, br.token); code != http.StatusOK {
+		t.Fatalf("valid GET /events status = %d, want 200", code)
+	}
+	if !shell.uiReady.Load() {
+		t.Fatal("expected shell.uiReady to become true on authenticated /events connect")
+	}
+	if code := connect(testBackendURL, br.token); code != http.StatusOK {
+		t.Fatalf("reconnect GET /events status = %d, want 200", code)
+	}
+
+	plat.mu.Lock()
+	gotLabels := append([]string(nil), plat.labels...)
+	plat.mu.Unlock()
+	if len(gotLabels) != 2 || gotLabels[0] != "3" || gotLabels[1] != "3" {
+		t.Fatalf("expected badge Reapply() on each /events connect, got %v", gotLabels)
+	}
+}
+
+func TestWebViewNavCompletedEventAllPlatforms(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		goos string
+		want events.WindowEventType
+		ok   bool
+	}{
+		{"darwin", events.Mac.WebViewDidFinishNavigation, true},
+		{"windows", events.Windows.WebViewNavigationCompleted, true},
+		{"linux", events.Linux.WindowLoadFinished, true},
+		{"freebsd", 0, false},
+	} {
+		if got, ok := webViewNavCompletedEvent(tc.goos); ok != tc.ok || got != tc.want {
+			t.Fatalf("webViewNavCompletedEvent(%q) = (%v, %v), want (%v, %v)", tc.goos, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestDesktopNeverBindsDeadWindowRuntimeReady(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read cmd/clowder-desktop dir: %v", err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "WindowRuntimeReady" {
+				pos := fset.Position(sel.Pos())
+				t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
+			}
+			return true
+		})
+	}
 }
 
 func TestResolveEffectiveStartHidden(t *testing.T) {
