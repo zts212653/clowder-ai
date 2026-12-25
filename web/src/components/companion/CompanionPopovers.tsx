@@ -301,13 +301,13 @@ export function CompanionNewMemoryModal({
 
   return createPortal(
     <div
-      className="comp-modal-scrim"
+      className="modal-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="comp-modal" role="dialog" aria-label={L("新增记忆主题", "New memory topic")}>
-        <div className="comp-modal-head">
+      <div className="modal comp-modal" role="dialog" aria-label={L("新增记忆主题", "New memory topic")}>
+        <div className="modal-head modal-title">
           <span>{L("新增记忆主题", "New Memory Topic")}</span>
           <button type="button" className="icon-btn" aria-label={L("关闭", "Close")} onClick={onClose}>
             <X size={15} />
@@ -327,7 +327,7 @@ export function CompanionNewMemoryModal({
             setNmCats((prev) => (prev.includes(aid) ? prev.filter((x) => x !== aid) : [...prev, aid]))
           }
         />
-        <div className="comp-modal-foot">
+        <div className="modal-foot">
           <button type="button" className="btn subtle" onClick={onClose}>
             {L("取消", "Cancel")}
           </button>

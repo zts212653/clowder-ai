@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Agent } from "../lib/api";
 import {
+  BrowserCommandError,
   browserCommand,
   browserControl,
   isWindowsDesktopChrome,
@@ -136,9 +137,14 @@ function useBrowserTabSync(
       })
       .catch((e: Error) => {
         if (seq !== refreshSeq.current) return;
-        seenDisconnect.current = true;
-        stateReady.current = false;
-        setDisconnected(true);
+        const bridgeDown = !(e instanceof BrowserCommandError) || e.disconnected;
+        if (bridgeDown) {
+          seenDisconnect.current = true;
+          stateReady.current = false;
+          setDisconnected(true);
+        } else {
+          setDisconnected(false);
+        }
         setReconnecting(false);
         fail(e);
       });

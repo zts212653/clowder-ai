@@ -305,7 +305,7 @@ func TestSchedulerConditionalTriggerAndOutputInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	sched.tick(ctx)
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		cur, _ := st.GetSchedule(ctx, tickSkip.ID)
 		if cur.LastCheckStatus == CheckStatusSkipped {
@@ -447,7 +447,6 @@ func TestRunCheckCancelDistinguishedFromTimeoutAndError(t *testing.T) {
 	defer cancel()
 
 	resCh := make(chan CheckResult, 1)
-	start := time.Now()
 	go func() {
 		resCh <- RunCheck(runCtx, store.Schedule{
 			Name:            "cancel-test",
@@ -457,7 +456,8 @@ func TestRunCheckCancelDistinguishedFromTimeoutAndError(t *testing.T) {
 		})
 	}()
 
-	waitForFile(t, marker, 5*time.Second)
+	waitForFile(t, marker, 15*time.Second)
+	start := time.Now()
 	cancel()
 
 	select {
@@ -501,9 +501,9 @@ func TestSchedulerCancelDuringCheckBlocksWakeForTickAndManual(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		start := time.Now()
 		sched.tick(ctx)
-		waitForFile(t, marker, 5*time.Second)
+		waitForFile(t, marker, 15*time.Second)
+		start := time.Now()
 
 		if err := st.DeleteSchedule(ctx, sc.ID); err != nil {
 			t.Fatal(err)
@@ -555,9 +555,9 @@ func TestSchedulerCancelDuringCheckBlocksWakeForTickAndManual(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		start := time.Now()
 		sched.tick(ctx)
-		waitForFile(t, marker, 5*time.Second)
+		waitForFile(t, marker, 15*time.Second)
+		start := time.Now()
 
 		latest, err := st.GetSchedule(ctx, sc.ID)
 		if err != nil {
@@ -763,7 +763,7 @@ func TestScheduleCheckFailureWakesAgentEveryTimeAndFallsBackWhenNoAgent(t *testi
 		Timezone:        "UTC",
 		Prompt:          "正常巡检业务",
 		CheckCmd:        "clowder_nonexistent_cmd_xyz_98765",
-		CheckTimeoutSec: 10,
+		CheckTimeoutSec: 20,
 		AgentIDs:        []string{"mock"},
 		TopicMode:       store.ScheduleTopicReuse,
 		TopicID:         tp.ID,

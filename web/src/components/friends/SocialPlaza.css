@@ -29,25 +29,44 @@
   margin: 0 10px 8px;
 }
 
-.social-me-row {
-  margin: 0 8px 4px;
-  padding: 6px 8px;
-  border-radius: 8px;
+.social-me-row,
+.social-rail-row {
+  border-radius: 7px;
   display: flex;
   align-items: center;
   gap: 8px;
   text-align: left;
-  width: calc(100% - 16px);
   color: var(--ink);
 }
 
-.social-me-row:hover {
+.social-me-row {
+  margin: 0 8px 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  width: calc(100% - 16px);
+}
+
+.social-me-row:hover,
+.social-rail-row:hover {
   background: var(--hover);
 }
 
-.social-me-row.is-selected {
+.social-me-row.is-selected,
+.social-rail-row.is-selected {
   background: var(--selected);
   color: var(--ink-strong);
+}
+
+.social-rail-row {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  margin-bottom: 1px;
+  font-size: 0.96429rem;
+}
+
+.social-rail-row.is-selected {
+  font-weight: 500;
 }
 
 .social-me-label {
@@ -86,30 +105,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.social-rail-row {
-  width: 100%;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  margin-bottom: 1px;
-  font-size: 0.96429rem;
-  color: var(--ink);
-}
-
-.social-rail-row:hover {
-  background: var(--hover);
-}
-
-.social-rail-row.is-selected {
-  background: var(--selected);
-  color: var(--ink-strong);
-  font-weight: 500;
 }
 
 .social-rail-ico {
@@ -164,16 +159,14 @@
 }
 
 /* Right canvas column & frameless header */
-.social-col {
+.social-col,
+.social-my-section {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .social-my-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   padding-bottom: 10px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--hairline);
@@ -266,7 +259,8 @@
 }
 
 /* Pure white quiet cards */
-.social-card {
+.social-card,
+.social-empty-card {
   background: var(--card);
   border-radius: 11px;
   box-shadow: var(--card-shadow);
@@ -277,12 +271,7 @@
 }
 
 .social-empty-card {
-  background: var(--card);
-  border-radius: 11px;
-  box-shadow: var(--card-shadow);
   padding: 28px 20px;
-  display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;

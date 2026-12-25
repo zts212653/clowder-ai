@@ -282,7 +282,7 @@ export function InstrSetRow(props: InstrSetRowProps) {
               role="switch"
               aria-checked={s.on}
               aria-label={L(`开关 ${s.name || "默认全局指令"}`, `Toggle ${s.name || "Default Global Instructions"}`)}
-              className={`lib-switch${s.on ? " is-on" : ""}`}
+              className={`toggle-switch lib-switch${s.on ? " is-on" : ""}`}
               disabled={busy}
               onClick={(e) => {
                 e.stopPropagation();

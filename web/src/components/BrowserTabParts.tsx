@@ -16,6 +16,7 @@ type Localize = ReturnType<typeof useI18n>["L"];
 
 function getBrowserErrorReason(issue: string | undefined, L: Localize): string {
   switch (classifyBrowserError(issue)) {
+    case "blocked_origin": return L("为保护本机安全，内置浏览器不支持访问猫咖自身地址，请在默认浏览器中打开", "For local security, the built-in browser cannot open Clowder's own address. Open it in your default browser.");
     case "cert": return L("无法验证此网站的安全证书", "The site certificate could not be verified");
     case "timeout": return L("连接超时，请稍后重试", "Connection timed out. Try again later.");
     case "interrupted": return L("连接已中断，请重试", "Connection interrupted. Try again.");

@@ -25,6 +25,24 @@ export function formatLinkHeaderLabel(raw: string): string {
   return trimmed;
 }
 
+function resolveDesktopAnchorHref(
+  rawHref: string | undefined,
+  opts: { target?: string | null; currentOrigin?: string },
+): string | undefined {
+  if (!rawHref || /\p{Cc}/u.test(rawHref)) return undefined;
+  const trimmed = rawHref.trim();
+  if (
+    opts.target === "_blank" &&
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\") &&
+    opts.currentOrigin
+  ) {
+    return `${opts.currentOrigin}${trimmed}`;
+  }
+  return trimmed;
+}
+
 /**
  * Determines whether clicking an `<a href>` inside the Wails desktop webview should be
  * intercepted and routed to the OS default browser / external app.
@@ -34,7 +52,7 @@ export function shouldInterceptDesktopAnchorClick(
   opts: { hasDownload?: boolean; target?: string | null; currentOrigin?: string },
 ): boolean {
   if (opts.hasDownload) return false;
-  const parsed = parseSafeExternalURL(rawHref);
+  const parsed = parseSafeExternalURL(resolveDesktopAnchorHref(rawHref, opts));
   if (!parsed) return false;
   if (parsed.scheme === "mailto" || parsed.scheme === "tel") {
     return true;
@@ -129,30 +147,35 @@ export function installDesktopExternalLinkInterceptor(
       void downloadFileFromHref(rawHref, suggested);
       return;
     }
+    const anchorTarget = anchor.getAttribute("target");
     if (
       !shouldInterceptDesktopAnchorClick(rawHref, {
         hasDownload,
-        target: anchor.getAttribute("target"),
+        target: anchorTarget,
         currentOrigin: window.location.origin,
       })
     ) {
       return;
     }
+    const resolvedHref = resolveDesktopAnchorHref(rawHref, {
+      target: anchorTarget,
+      currentOrigin: window.location.origin,
+    }) ?? rawHref;
     e.preventDefault();
     if (
-      onOpenURL && shouldRouteClickToQuickBrowser(rawHref, {
+      onOpenURL && shouldRouteClickToQuickBrowser(resolvedHref, {
         metaKey: e.metaKey,
         ctrlKey: e.ctrlKey,
         quickBrowserSupported: true,
       })
     ) {
       try {
-        if (await onOpenURL(rawHref)) return;
+        if (await onOpenURL(resolvedHref)) return;
       } catch {
         // A failed route still needs the external fallback after preventDefault().
       }
     }
-    void openExternalLink(rawHref);
+    void openExternalLink(resolvedHref);
   };
   document.addEventListener("click", onClick);
   return () => document.removeEventListener("click", onClick);

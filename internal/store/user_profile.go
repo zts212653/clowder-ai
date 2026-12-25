@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,26 +81,103 @@ func SanitizeUserAvatar(raw string) (string, error) {
 		}
 		return "emoji:" + val, nil
 	}
+	if strings.HasPrefix(s, "data:image/") {
+		return SanitizeAvatarDataURL(s, MaxUserAvatarBytes)
+	}
+	return "", errors.New("unsupported avatar format")
+}
+
+// SanitizeAvatarDataURL validates and normalizes a raster avatar data URL
+// (data:image/(webp|jpeg|png);base64,...) up to maxBytes, verifying both base64
+// validity and container completeness so truncated or forged images are rejected.
+func SanitizeAvatarDataURL(raw string, maxBytes int) (string, error) {
+	s := strings.TrimSpace(raw)
 	for _, prefix := range []string{
 		"data:image/webp;base64,",
 		"data:image/jpeg;base64,",
 		"data:image/png;base64,",
 	} {
-		if strings.HasPrefix(s, prefix) {
-			if len(s) > MaxUserAvatarBytes {
-				return "", fmt.Errorf("avatar image exceeds %d KiB limit", MaxUserAvatarBytes/1024)
-			}
-			payload := strings.TrimSpace(strings.TrimPrefix(s, prefix))
-			if payload == "" {
-				return "", errors.New("avatar image payload is empty")
-			}
-			if _, err := base64.StdEncoding.DecodeString(payload); err != nil {
-				return "", errors.New("avatar image base64 is invalid")
-			}
-			return prefix + payload, nil
+		if !strings.HasPrefix(s, prefix) {
+			continue
 		}
+		payload := strings.TrimSpace(strings.TrimPrefix(s, prefix))
+		if payload == "" {
+			return "", errors.New("avatar image payload is empty")
+		}
+		normalized := prefix + payload
+		if maxBytes > 0 && len(normalized) > maxBytes {
+			return "", fmt.Errorf("avatar image exceeds %d KiB limit", maxBytes/1024)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return "", errors.New("avatar image base64 is invalid")
+		}
+		if !isCompleteRasterAvatar(prefix, decoded) {
+			return "", errors.New("avatar image payload is truncated or invalid")
+		}
+		return normalized, nil
 	}
 	return "", errors.New("unsupported avatar format")
+}
+
+var pngMagicHeader = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
+
+func isCompleteRasterAvatar(prefix string, b []byte) bool {
+	switch prefix {
+	case "data:image/png;base64,":
+		return isCompletePNG(b)
+	case "data:image/jpeg;base64,":
+		return isCompleteJPEG(b)
+	case "data:image/webp;base64,":
+		return isCompleteWebP(b)
+	default:
+		return false
+	}
+}
+
+func isCompletePNG(b []byte) bool {
+	if len(b) < 24 || !bytes.Equal(b[:8], pngMagicHeader) {
+		return false
+	}
+	pos := 8
+	for pos+12 <= len(b) {
+		chunkLen := uint64(binary.BigEndian.Uint32(b[pos : pos+4]))
+		chunkType := string(b[pos+4 : pos+8])
+		if pos == 8 && chunkType != "IHDR" {
+			return false
+		}
+		next := uint64(pos) + 12 + chunkLen
+		if next > uint64(len(b)) {
+			return false
+		}
+		if chunkType == "IEND" {
+			return chunkLen == 0
+		}
+		pos = int(next)
+	}
+	return false
+}
+
+func isCompleteJPEG(b []byte) bool {
+	end := len(b)
+	for end > 2 && b[end-1] == 0 {
+		end--
+	}
+	return end >= 16 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF && b[end-2] == 0xFF && b[end-1] == 0xD9
+}
+
+func isCompleteWebP(b []byte) bool {
+	if len(b) < 20 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+		return false
+	}
+	switch string(b[12:16]) {
+	case "VP8 ", "VP8L", "VP8X":
+	default:
+		return false
+	}
+	riffSize := uint64(binary.LittleEndian.Uint32(b[4:8]))
+	total := uint64(len(b))
+	return riffSize >= 12 && 8+riffSize <= total && total <= 8+riffSize+1
 }
 
 // SanitizeUserAvatarLenient returns the normalized avatar or "" if invalid (safe for untrusted peer payloads).

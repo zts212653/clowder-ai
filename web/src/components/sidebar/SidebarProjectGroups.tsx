@@ -484,7 +484,7 @@ function ProjectGroupHeaderRow({
         <div className="topic-row-actions" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            className="icon-btn sb-row-act"
+            className="icon-btn is-sm"
             title={
               isUnassigned
                 ? L("新建无项目话题", "New topic without project")

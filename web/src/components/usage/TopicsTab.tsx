@@ -170,9 +170,9 @@ function TopicsListSection({
           <span className="usage-sec-count">{topics.length}</span>
         </span>
         <div className="usage-sec-actions">
-          <div className="usage-segs">
+          <div className="seg">
             {([["tokens", L("按 Token", "Tokens")], ["cost", L("按花费", "Cost")], ["calls", L("按回合", "Turns")]] as const).map(([k, lbl]) => (
-              <button key={k} type="button" className={`usage-seg${sortKey === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
+              <button key={k} type="button" className={`seg-btn${sortKey === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
             ))}
           </div>
           <SearchField variant="card" size="sm" className="usage-search" placeholder={L("筛选话题或项目…", "Filter topics or projects…")} value={query} onChange={onChangeQuery} />

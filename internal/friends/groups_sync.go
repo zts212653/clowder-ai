@@ -18,20 +18,29 @@ import (
 )
 
 func sanitizeGroupCats(cats []store.CatGroupCat) []store.CatGroupCat {
+	return sanitizeGroupCatsWithBudget(cats, true)
+}
+
+func sanitizeGroupCatsWithBudget(cats []store.CatGroupCat, enforceTotal bool) []store.CatGroupCat {
 	if len(cats) == 0 {
 		return []store.CatGroupCat{}
 	}
 	out := make([]store.CatGroupCat, 0, len(cats))
+	usedBytes := 0
 	for _, c := range cats {
 		name := sanitizeDisplayLabel(c.Name, 48)
 		if name == "" {
 			continue
 		}
+		avatar := sanitizeFriendCatAvatar(c.Avatar)
+		if enforceTotal {
+			avatar = applyCatAvatarBudget(avatar, &usedBytes)
+		}
 		out = append(out, store.CatGroupCat{
 			ID:      strings.TrimSpace(c.ID),
 			Name:    name,
 			Color:   sanitizeDisplayLabel(c.Color, 24),
-			Avatar:  sanitizeFriendCatAvatar(c.Avatar),
+			Avatar:  avatar,
 			Adapter: sanitizeDisplayLabel(c.Adapter, 32),
 			Model:   sanitizeDisplayLabel(c.Model, 64),
 		})
@@ -39,9 +48,31 @@ func sanitizeGroupCats(cats []store.CatGroupCat) []store.CatGroupCat {
 	return out
 }
 
+// BroadcastLocalProfileAsync schedules BroadcastLocalProfile inside the GroupManager lifecycle
+// so Close/SetDraining cancels and drains in-flight profile writes before returning.
+func (m *GroupManager) BroadcastLocalProfileAsync() {
+	m.bg.goRun(func(bgCtx context.Context) {
+		ctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
+		defer cancel()
+		m.broadcastLocalProfile(ctx)
+	})
+}
+
 // BroadcastLocalProfile updates this host's member row across all joined groups and
 // broadcasts a lightweight "profile" frame so peers immediately see name/avatar changes.
 func (m *GroupManager) BroadcastLocalProfile(ctx context.Context) {
+	bctx, done, ok := m.bg.enterCtx(ctx)
+	if !ok {
+		return
+	}
+	defer done()
+	m.broadcastLocalProfile(bctx)
+}
+
+func (m *GroupManager) broadcastLocalProfile(ctx context.Context) {
+	if ctx.Err() != nil || m.bg.isClosed() {
+		return
+	}
 	groups, err := m.store.ListCatGroups(ctx)
 	if err != nil || len(groups) == 0 {
 		return
@@ -49,7 +80,13 @@ func (m *GroupManager) BroadcastLocalProfile(ctx context.Context) {
 	myID := m.myDeviceID()
 	myName, myAvatar, _ := m.localProfile(ctx)
 	for _, g := range groups {
+		if ctx.Err() != nil || m.bg.isClosed() {
+			return
+		}
 		myCats := m.filterMyCats(ctx, g.MyCatIDs)
+		if ctx.Err() != nil || m.bg.isClosed() {
+			return
+		}
 		if myID != "" {
 			_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
 				GroupID:       g.ID,
@@ -278,13 +315,18 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 	if !IsSafeGroupIdentifier(g.ID) {
 		return ErrInvalidGroupIdentifier
 	}
+	pageLimit := syncPageLimit
 	for {
 		var resp struct {
 			Messages []relay.RoomMessageRecord `json:"messages"`
 			Members  []relay.RoomMemberRecord  `json:"members"`
 		}
-		reqPath := fmt.Sprintf("/relay/rooms/%s/messages?afterSeq=%d&limit=%d", url.PathEscape(g.ID), g.LastSyncedSeq, syncPageLimit)
+		reqPath := fmt.Sprintf("/relay/rooms/%s/messages?afterSeq=%d&limit=%d", url.PathEscape(g.ID), g.LastSyncedSeq, pageLimit)
 		if err := m.doHubJSON(ctx, g.HubURL, http.MethodGet, reqPath, nil, &resp); err != nil {
+			if errors.Is(err, errHubResponseTooLarge) && pageLimit > 1 {
+				pageLimit /= 2
+				continue
+			}
 			return err
 		}
 		if len(resp.Members) > 0 {
@@ -312,7 +354,7 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 				return err
 			}
 		}
-		if len(resp.Messages) < syncPageLimit || g.LastSyncedSeq <= prevSeq {
+		if len(resp.Messages) < pageLimit || g.LastSyncedSeq <= prevSeq {
 			return nil
 		}
 	}
@@ -447,7 +489,12 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 }
 
 func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	bgCtx, done, ok := m.bg.enter()
+	if !ok {
+		return
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(bgCtx, 15*time.Second)
 	defer cancel()
 
 	switch op {
@@ -576,6 +623,9 @@ func (m *GroupManager) saveFileRefs(topicID string, refs []GroupFileRef) {
 	}
 	m.fileIndexMu.Lock()
 	defer m.fileIndexMu.Unlock()
+	if m.bg.isClosed() {
+		return
+	}
 
 	_ = os.MkdirAll(filepath.Dir(idxPath), 0o700)
 	index := make(map[string]GroupFileRef)
@@ -628,7 +678,7 @@ func (m *GroupManager) lookupFileRef(topicID, fileID string) (GroupFileRef, bool
 }
 
 func (m *GroupManager) reconcileRelayWatch(ctx context.Context) {
-	if m.relayMgr == nil || !m.HasHub() {
+	if m.relayMgr == nil || !m.HasHub() || ctx.Err() != nil || m.bg.isClosed() {
 		return
 	}
 	groups, err := m.store.ListCatGroups(ctx)
@@ -647,6 +697,9 @@ func (m *GroupManager) reconcileRelayWatch(ctx context.Context) {
 				peerIDs = append(peerIDs, mem.DeviceID)
 			}
 		}
+	}
+	if ctx.Err() != nil || m.bg.isClosed() {
+		return
 	}
 	if len(groups) > 0 {
 		m.relayMgr.SetDemandPeerRelay(true)

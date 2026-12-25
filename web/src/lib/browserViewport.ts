@@ -5,10 +5,11 @@ export function overlapsBrowser(a: Box, b: Box): boolean {
     && Math.max(a.top, b.top) < Math.min(a.bottom, b.bottom);
 }
 
-export type BrowserErrorKind = "cert" | "timeout" | "interrupted" | "offline" | "not_found" | "connect" | "unknown";
+export type BrowserErrorKind = "blocked_origin" | "cert" | "timeout" | "interrupted" | "offline" | "not_found" | "connect" | "unknown";
 
 export function classifyBrowserError(issue?: string): BrowserErrorKind {
   if (!issue) return "unknown";
+  if (/blocked (?:host|desktop) origin/i.test(issue)) return "blocked_origin";
   const wv2 = issue.match(/WebErrorStatus (\d+)/);
   if (wv2) {
     const code = Number(wv2[1]);

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Agent, Work, WorkCardRef, WorkKind, WorkVersion } from "../../lib/api";
+import { isDesktopApp } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
@@ -209,8 +210,8 @@ function WorkHeaderDownloadAndManage(p: WorkHeaderDownloadAndManageProps) {
           type="button"
           className="icon-btn"
           onClick={p.onOpenDetached}
-          title={L("在新标签页打开", "Open in new tab")}
-          aria-label={L("在新标签页打开", "Open in new tab")}
+          title={isDesktopApp() ? L("在默认浏览器打开", "Open in default browser") : L("在新标签页打开", "Open in new tab")}
+          aria-label={isDesktopApp() ? L("在默认浏览器打开", "Open in default browser") : L("在新标签页打开", "Open in new tab")}
         >
           <ExternalLink size={14} />
         </button>

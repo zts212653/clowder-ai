@@ -10,7 +10,7 @@ import {
   type WorkVersion,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { openQuickBrowserLink } from "../lib/openRouter";
+import { openExternalLink } from "../lib/openRouter";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
@@ -399,7 +399,7 @@ function buildWorkSurfaceViewMeta({
   const canOpenDetached = Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
-    void openQuickBrowserLink(externalPreviewUrl);
+    void openExternalLink(externalPreviewUrl);
   };
   const downloadUrl = data.remoteVideoBlocked
     ? ""

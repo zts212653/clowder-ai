@@ -268,10 +268,8 @@ export function DevicesHostCard({
         </button>
         <button
           type="button" role="switch" aria-checked={enabled} aria-label={L("启用远程互联", "Enable remote access")}
-          className={`devices-switch${enabled ? " is-on" : ""}`} disabled={saving || loading} onClick={onToggleEnabled}
-        >
-          <span className="devices-switch-thumb" />
-        </button>
+          className={`toggle-switch${enabled ? " is-on" : ""}`} disabled={saving || loading} onClick={onToggleEnabled}
+        />
       </div>
     </div>
   );
@@ -420,13 +418,13 @@ export function DevicesPairedClientsList({
 export function DevicesEmptyStage({ pairingBusy, onStartPair }: { pairingBusy: boolean; onStartPair: () => void }) {
   const { L } = useI18n();
   return (
-    <div className="devices-empty-stage">
-      <span className="devices-empty-ico"><Smartphone size={18} /></span>
-      <div className="devices-empty-title">{L("用手机远程接管本机猫咖", "Control Clowder remotely from your phone")}</div>
-      <div className="devices-empty-desc">
+    <div className="empty-stage">
+      <span className="empty-stage-ico"><Smartphone size={18} /></span>
+      <div className="empty-stage-title">{L("用手机远程接管本机猫咖", "Control Clowder remotely from your phone")}</div>
+      <div className="empty-stage-desc">
         {L("点击下方生成一次性配对二维码，手机扫码即可经官方中继端到端加密直连这台电脑，无需额外配置。", "Generate a one-time pairing QR code below to connect your phone directly over an end-to-end encrypted relay with zero setup.")}
       </div>
-      <div className="devices-empty-actions">
+      <div className="empty-stage-actions">
         <button type="button" className="btn primary" disabled={pairingBusy} onClick={onStartPair}>
           <QrCode size={14} /><span>{pairingBusy ? L("生成中…", "Generating…") : L("生成配对二维码", "Generate pairing QR")}</span>
         </button>

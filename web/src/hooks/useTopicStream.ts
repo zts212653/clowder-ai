@@ -4,8 +4,6 @@ import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { touchActiveAgentEvent } from "../lib/agentSilence";
 import {
   api,
-  isFriendTopic,
-  isGroupTopic,
   subscribeTopicEvents,
   type ActiveAgentState,
   type Approval,
@@ -14,6 +12,7 @@ import {
   type TopicQueueSnapshot,
   type TreeListing,
 } from "../lib/api";
+import { topicNeedsReadSync } from "../lib/inbox";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
@@ -723,13 +722,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
 
   const activeViewedTopicNeedsReadSync = useMemo(() => {
     if (!activeViewedTopicId) return false;
-    const tp = topics.find((t) => t.id === activeViewedTopicId);
-    if (!tp) return false;
-    if ((tp.unreadCount ?? 0) > 0) return true;
-    return (
-      (isGroupTopic(tp) || isFriendTopic(tp)) &&
-      (tp.status === "needs_reply" || tp.status === "error" || Boolean((tp.needsReplyNote ?? "").trim()))
-    );
+    return topicNeedsReadSync(topics.find((t) => t.id === activeViewedTopicId));
   }, [activeViewedTopicId, topics]);
 
   useEffect(() => {

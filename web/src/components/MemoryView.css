@@ -62,8 +62,7 @@
 .mem-confirm > span { flex: 1; min-width: 180px; line-height: 1.5; }
 .mem-form { padding: 11px; border-radius: 10px; background: var(--card); box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mem-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 7px; }
-.mem-textarea { width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--hairline); background: var(--canvas); color: var(--ink-strong); font-size: 0.89286rem; outline: none; }
-.mem-textarea { resize: vertical; line-height: 1.6; overflow-x: hidden; overflow-wrap: anywhere; }
+.mem-textarea { width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--hairline); background: var(--canvas); color: var(--ink-strong); font-size: 0.89286rem; outline: none; resize: vertical; line-height: 1.6; overflow-x: hidden; overflow-wrap: anywhere; }
 .mem-textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-tint); }
 .mem-avatar-pick { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .mem-avatar-btn { width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; opacity: 0.65; }

@@ -551,6 +551,13 @@ func (s *Server) StopScheduler() {
 	}
 }
 
+func (s *Server) closeRemoteServices() {
+	s.PauseFriendsLAN()
+	if s.remoteState.relay != nil {
+		s.remoteState.relay.Close()
+	}
+}
+
 // SetDraining marks this HTTP server as handing off so responses emit Connection: close
 // and long-lived SSE / WebSocket streams disconnect cleanly to reconnect to the successor.
 func (s *Server) SetDraining() {
@@ -566,12 +573,7 @@ func (s *Server) SetDraining() {
 		s.terms.Close()
 	}
 	s.closeMCPRouter()
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.Close()
-	}
-	if s.remoteState.relay != nil {
-		s.remoteState.relay.Close()
-	}
+	s.closeRemoteServices()
 }
 
 // StopStreams terminates active SSE streams so clients immediately reconnect to the successor.
@@ -611,12 +613,7 @@ func (s *Server) Close() error {
 		s.terms.Close()
 	}
 	s.closeMCPRouter()
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.Close()
-	}
-	if s.remoteState.relay != nil {
-		s.remoteState.relay.Close()
-	}
+	s.closeRemoteServices()
 	s.lifecycle.bgWG.Wait()
 	s.commonsState.mu.Lock()
 	cw := s.commonsState.watcher

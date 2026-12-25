@@ -225,7 +225,7 @@ export function SidebarMainSection({
           <button
             ref={filterBtnRef}
             type="button"
-            className={`sb-filter-btn${filterOpen ? " is-open" : ""}${state.filterActive ? " has-filter" : ""}`}
+            className={`icon-btn is-xs sb-filter-btn${filterOpen ? " is-open" : ""}${state.filterActive ? " has-filter" : ""}`}
             title={filterOpen ? undefined : L("分组、排序与筛选", "Group, sort & filter")}
             aria-label={L("分组、排序与筛选", "Group, sort & filter")}
             aria-expanded={filterOpen}

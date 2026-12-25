@@ -170,9 +170,9 @@ export function OverviewBreakdown({
             <span className="usage-sec-count">{agents.length}</span>
           </button>
           <div className="usage-sec-actions">
-            <div className="usage-segs">
+            <div className="seg">
               {([["tokens", L("Token", "Tokens")], ["cost", L("花费", "Cost")], ["calls", L("调用", "Calls")], ["name", L("名称", "Name")]] as const).map(([k, lbl]) => (
-                <button key={k} type="button" className={`usage-seg${sortBy === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
+                <button key={k} type="button" className={`seg-btn${sortBy === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
               ))}
             </div>
           </div>

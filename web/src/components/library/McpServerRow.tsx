@@ -170,7 +170,7 @@ function McpServerRowActions({
         role="switch"
         aria-checked={!srv.disabled}
         aria-label={L(`开关 ${srv.name}`, `Toggle ${srv.name}`)}
-        className={`lib-switch${!srv.disabled ? " is-on" : ""}`}
+        className={`toggle-switch lib-switch${!srv.disabled ? " is-on" : ""}`}
         disabled={busy}
         onClick={async () => {
           const res = await runMutation(() => api.toggleLibraryMCP(srv.name, Boolean(srv.disabled)));

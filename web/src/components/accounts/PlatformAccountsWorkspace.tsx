@@ -119,7 +119,7 @@ function PlatformAccountsHeader({
                 role="switch"
                 aria-label={L(`${cap.label} 耗尽自动切换`, `${cap.label} auto-switch on exhaustion`)}
                 aria-checked={autoSwitchOn}
-                className={`acct-toggle sm${autoSwitchOn ? " is-on" : ""}`}
+                className={`toggle-switch${autoSwitchOn ? " is-on" : ""}`}
                 onClick={onToggleAutoSwitch}
               />
             </div>
@@ -147,16 +147,16 @@ function PlatformAccountsEmpty({
   const { L } = useI18n();
   const hasDismissed = (snap?.dismissedLive?.[cap.id] ?? 0) > 0;
   return (
-    <div className="acct-empty">
-      <div className="acct-empty-ico">
+    <div className="empty-stage">
+      <div className="empty-stage-ico">
         <HarnessGlyph adapter={cap.id} size={22} />
       </div>
-      <div className="acct-empty-title">
+      <div className="empty-stage-title">
         {hasDismissed
           ? L(`${cap.label} 暂未在猫咖启用`, `${cap.label} is not enabled in Clowder`)
           : L(`${cap.label} 尚未登录`, `${cap.label} is not signed in`)}
       </div>
-      <div className="acct-empty-desc">
+      <div className="empty-stage-desc">
         {hasDismissed
           ? L(
               "检测到本机已有登录凭据（此前已从猫咖移除），可随时一键重新导入，或添加其他账号。",
@@ -167,7 +167,7 @@ function PlatformAccountsEmpty({
               "Add accounts to store credentials, compare quotas, and switch accounts atomically.",
             )}
       </div>
-      <div className="acct-empty-actions">
+      <div className="empty-stage-actions">
         {hasDismissed && (
           <button type="button" className="btn primary" disabled={busyRediscover} onClick={onRediscoverLive}>
             {busyRediscover ? <WorkingIndicator tone="inherit" size={13} /> : <Download size={13} />}

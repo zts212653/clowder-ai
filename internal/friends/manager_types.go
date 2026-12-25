@@ -3,11 +3,13 @@ package friends
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -28,6 +30,7 @@ var (
 	ErrTooManyFriendFiles  = errors.New("单条好友消息最多发送 8 个附件")
 	ErrFriendFileNotFound  = errors.New("好友文件不存在或已过期")
 	ErrFriendFileForbidden = errors.New("无权访问该好友文件")
+	ErrManagerClosed       = errors.New("friends manager closed")
 )
 
 const (
@@ -306,11 +309,20 @@ func IsSafeIdentifier(s string) bool {
 	return reSafeIdentifier.MatchString(strings.TrimSpace(s))
 }
 
+const (
+	// MaxFriendCatAvatarBytes caps a single friend/group cat's custom raster data-URL avatar.
+	MaxFriendCatAvatarBytes = 16 * 1024
+	// MaxFriendCatAvatarsTotalBytes caps the combined size of all custom raster data-URL avatars
+	// in one exposed-cat roster so 1:1 and group packets stay well below the 256 KiB wire cap.
+	MaxFriendCatAvatarsTotalBytes = 64 * 1024
+)
+
 func sanitizeFriendCats(in []FriendCat) []FriendCat {
 	if in == nil {
 		return nil
 	}
 	out := make([]FriendCat, 0, len(in))
+	usedBytes := 0
 	for _, c := range in {
 		name := sanitizeDisplayLabel(c.Name, 32)
 		if name == "" {
@@ -321,12 +333,31 @@ func sanitizeFriendCats(in []FriendCat) []FriendCat {
 			Name:      name,
 			Role:      sanitizeDisplayLabel(c.Role, 64),
 			Color:     sanitizeDisplayLabel(c.Color, 24),
-			Avatar:    sanitizeFriendCatAvatar(c.Avatar),
+			Avatar:    applyCatAvatarBudget(c.Avatar, &usedBytes),
 			Adapter:   sanitizeDisplayLabel(c.Adapter, 32),
 			IsDefault: c.IsDefault,
 		})
 	}
 	return out
+}
+
+func capFriendCatAvatarBudget(cats []FriendCat) {
+	usedBytes := 0
+	for i := range cats {
+		cats[i].Avatar = applyCatAvatarBudget(cats[i].Avatar, &usedBytes)
+	}
+}
+
+func applyCatAvatarBudget(raw string, usedBytes *int) string {
+	clean := sanitizeFriendCatAvatar(raw)
+	if !strings.HasPrefix(clean, "data:image/") {
+		return clean
+	}
+	if *usedBytes+len(clean) > MaxFriendCatAvatarsTotalBytes {
+		return ""
+	}
+	*usedBytes += len(clean)
+	return clean
 }
 
 func sanitizeDisplayLabel(s string, maxRunes int) string {
@@ -345,11 +376,11 @@ func sanitizeDisplayLabel(s string, maxRunes int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// sanitizeFriendCatAvatar whitelists only safe, lightweight avatar formats suitable for
-// cross-machine friend exchange (/avatars/..., emoji:..., mono:..., glyph:). Custom
-// data:image/... URLs (including SVG), external URLs, and malformed values are cleared
-// so AgentAvatar falls back cleanly to a preset or CLI glyph without broken images or
-// bloated base64 payloads over the wire.
+// sanitizeFriendCatAvatar whitelists safe avatar formats suitable for cross-machine
+// friend exchange: builtin paths (/avatars/...), emoji:..., mono:..., glyph:, and
+// complete PNG/JPEG/WebP data URLs within MaxFriendCatAvatarBytes. SVG, external URLs,
+// truncated/malformed payloads, and oversized images are cleared so AgentAvatar falls
+// back cleanly to a preset or CLI glyph.
 func sanitizeFriendCatAvatar(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -388,5 +419,98 @@ func sanitizeFriendCatAvatar(raw string) string {
 		}
 		return "mono:" + val
 	}
+	if strings.HasPrefix(s, "data:image/") {
+		clean, err := store.SanitizeAvatarDataURL(s, MaxFriendCatAvatarBytes)
+		if err != nil {
+			return ""
+		}
+		return clean
+	}
 	return ""
+}
+
+type lookupCandidate struct {
+	deviceID   string
+	name       string
+	deviceName string
+}
+
+// lookupByQueryLayered resolves a query against a slice of peer records in strict priority order:
+//  1. Exact DeviceID, normalized FriendID, or Fingerprint (unique identity; never shadowed by a spoofed name).
+//     If the query itself is strictly a device/friend ID literal and misses Pass 1, return notFoundErr
+//     instead of falling back to another peer whose display name mimics that ID.
+//  2. Exact Name match (case-sensitive first, then case-insensitive); multiple hits return ambiguousErr.
+//  3. DeviceID prefix or exact DeviceName match; multiple hits return ambiguousErr.
+func lookupByQueryLayered(n int, at func(i int) lookupCandidate, query string, notFoundErr, ambiguousErr error) (int, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return -1, notFoundErr
+	}
+	qLower := strings.ToLower(q)
+	normDevID, _, hasNorm := NormalizeFriendID(q)
+
+	// Pass 1: exact unique identity match only.
+	for i := 0; i < n; i++ {
+		c := at(i)
+		if strings.EqualFold(c.deviceID, q) ||
+			(hasNorm && strings.EqualFold(c.deviceID, normDevID)) ||
+			strings.EqualFold(relay.FormatFingerprint(c.deviceID), q) {
+			return i, nil
+		}
+	}
+	if IsExactFriendIDSyntax(q) {
+		return -1, notFoundErr
+	}
+
+	formatAmbiguous := func(indices []int) error {
+		parts := make([]string, 0, len(indices))
+		for _, idx := range indices {
+			c := at(idx)
+			parts = append(parts, fmt.Sprintf("%s (%s)", c.deviceID, strings.TrimSpace(c.name)))
+		}
+		return fmt.Errorf("%w: %q matches multiple records: %s (specify device ID)", ambiguousErr, q, strings.Join(parts, ", "))
+	}
+
+	// Pass 2: exact Name match (case-sensitive first, then case-insensitive).
+	var exactName, foldName []int
+	for i := 0; i < n; i++ {
+		name := strings.TrimSpace(at(i).name)
+		if name == "" {
+			continue
+		}
+		if name == q {
+			exactName = append(exactName, i)
+		} else if strings.EqualFold(name, q) {
+			foldName = append(foldName, i)
+		}
+	}
+	if len(exactName) == 1 {
+		return exactName[0], nil
+	}
+	if len(exactName) > 1 {
+		return -1, formatAmbiguous(exactName)
+	}
+	if len(foldName) == 1 {
+		return foldName[0], nil
+	}
+	if len(foldName) > 1 {
+		return -1, formatAmbiguous(foldName)
+	}
+
+	// Pass 3: DeviceID prefix or exact DeviceName match.
+	var fallback []int
+	for i := 0; i < n; i++ {
+		c := at(i)
+		devName := strings.TrimSpace(c.deviceName)
+		if strings.HasPrefix(strings.ToLower(c.deviceID), qLower) || (devName != "" && strings.EqualFold(devName, q)) {
+			fallback = append(fallback, i)
+		}
+	}
+	if len(fallback) == 1 {
+		return fallback[0], nil
+	}
+	if len(fallback) > 1 {
+		return -1, formatAmbiguous(fallback)
+	}
+	return -1, notFoundErr
 }

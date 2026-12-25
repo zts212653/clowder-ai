@@ -104,15 +104,9 @@ func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 200})
 		})
 
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{Title: "union-test"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude run tools"}); err != nil {
-			t.Fatal(err)
-		}
-		msg := waitForAgentCompleteMsg(t, st, tp.ID)
+		tp := mustTopicTitle(t, st, "union-test")
+		mustPost(t, eng, tp.ID, "@claude run tools")
+		msg := waitAgentComplete(t, st, tp.ID, "claude")
 		if msg.Usage == nil {
 			t.Fatal("expected usage on completed message")
 		}
@@ -150,15 +144,9 @@ func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 190, DurationMS: 5000, APIDurationMS: 2300})
 		})
 
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{Title: "api-dur-test"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude say hi"}); err != nil {
-			t.Fatal(err)
-		}
-		msg := waitForAgentCompleteMsg(t, st, tp.ID)
+		tp := mustTopicTitle(t, st, "api-dur-test")
+		mustPost(t, eng, tp.ID, "@claude say hi")
+		msg := waitAgentComplete(t, st, tp.ID, "claude")
 		if msg.Usage == nil {
 			t.Fatal("expected usage on completed message")
 		}
@@ -203,15 +191,9 @@ func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 450})
 		})
 
-		ctx := context.Background()
-		tp, err := st.CreateTopic(ctx, store.Topic{Title: "bg-shell-replay"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude run checks"}); err != nil {
-			t.Fatal(err)
-		}
-		msg := waitForAgentCompleteMsg(t, st, tp.ID)
+		tp := mustTopicTitle(t, st, "bg-shell-replay")
+		mustPost(t, eng, tp.ID, "@claude run checks")
+		msg := waitAgentComplete(t, st, tp.ID, "claude")
 		if msg.Usage == nil {
 			t.Fatal("expected usage on completed message")
 		}
@@ -345,22 +327,4 @@ func TestToolTimingRetainsMonotonicClock(t *testing.T) {
 	if len(tr.toolIntervals) != 1 || tr.toolIntervals[0].end <= tr.toolIntervals[0].start {
 		t.Fatalf("expected valid monotonic interval, got %+v", tr.toolIntervals)
 	}
-}
-
-func waitForAgentCompleteMsg(t *testing.T, st *store.Store, topicID string) store.Message {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		msgs, err := st.ListMessages(context.Background(), topicID, 0)
-		if err == nil {
-			for i := len(msgs) - 1; i >= 0; i-- {
-				if msgs[i].SenderType == store.SenderAgent && msgs[i].Status == store.StatusComplete {
-					return msgs[i]
-				}
-			}
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for completed agent message in topic %s", topicID)
-	return store.Message{}
 }

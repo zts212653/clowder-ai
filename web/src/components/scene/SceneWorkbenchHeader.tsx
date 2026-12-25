@@ -294,7 +294,7 @@ function SceneFullPanelTabs({
     : L("附挂参考目录", "Attach reference folder");
 
   return (
-    <div className="scene-tabs" ref={sceneTabsRef} role="tablist" aria-label={L("右侧面板", "Right panel")}>
+    <div className="scene-tabs no-scrollbar" ref={sceneTabsRef} role="tablist" aria-label={L("右侧面板", "Right panel")}>
       <button
         type="button"
         role="tab"
@@ -491,7 +491,7 @@ export function SceneWorkbenchHeader(p: SceneWorkbenchHeaderProps) {
       {hasWorkbenchTabs ? (
         <>
           <div
-            className="wb-tabs"
+            className="wb-tabs no-scrollbar"
             ref={tabStripRef}
             role="tablist"
             aria-label={L("已打开的工作台标签", "Open workbench tabs")}

@@ -145,7 +145,7 @@ function AgentMessageFooter({
         {m.content && (
           <button
             type="button"
-            className={`msg-icon-btn${isCopied ? " is-copied" : ""}`}
+            className={`icon-btn is-sm msg-icon-btn${isCopied ? " is-copied" : ""}`}
             title={isCopied ? L("已复制", "Copied") : L("复制回复", "Copy reply")}
             aria-label={isCopied ? L("已复制", "Copied") : L("复制回复", "Copy reply")}
             onClick={() => onCopyContent(m.id, m.content)}
@@ -156,7 +156,7 @@ function AgentMessageFooter({
         {onSpawnFromMessage && (
           <button
             type="button"
-            className="msg-icon-btn"
+            className="icon-btn is-sm msg-icon-btn"
             title={L("从此消息开子话题", "Spawn subtopic from this message")}
             aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
             onClick={() => onSpawnFromMessage(m)}
@@ -168,7 +168,7 @@ function AgentMessageFooter({
           <MessageInfo className="msg-info-wrap">
             <button
               type="button"
-              className="msg-icon-btn"
+              className="icon-btn is-sm msg-icon-btn"
               aria-label={L("查看模型与用量", "Model & usage info")}
             >
               <Info size={13} />

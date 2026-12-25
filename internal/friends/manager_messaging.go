@@ -310,10 +310,17 @@ func (m *Manager) dispatchViaRelay(
 }
 
 func (m *Manager) handleLANPacket(ctx context.Context, raw []byte) ([]byte, int, error) {
-	resp, err := m.handleIncomingPacket(ctx, raw, ViaLAN)
+	hctx, done, ok := m.bg.enterCtx(ctx)
+	if !ok {
+		return nil, http.StatusServiceUnavailable, ErrManagerClosed
+	}
+	defer done()
+	resp, err := m.handleIncomingPacket(hctx, raw, ViaLAN)
 	if err != nil {
 		status := http.StatusForbidden
 		switch {
+		case errors.Is(err, ErrManagerClosed):
+			status = http.StatusServiceUnavailable
 		case errors.Is(err, ErrRateLimited):
 			status = http.StatusTooManyRequests
 		case errors.Is(err, relay.ErrRoomFileTooLarge):
@@ -325,7 +332,13 @@ func (m *Manager) handleLANPacket(ctx context.Context, raw []byte) ([]byte, int,
 }
 
 func (m *Manager) handleRelayPacket(ctx context.Context, fromDeviceID string, payload json.RawMessage) (json.RawMessage, error) {
-	resp, err := m.handleIncomingPacket(ctx, []byte(payload), ViaRelay)
+	hctx, done, ok := m.bg.enterCtx(ctx)
+	if !ok {
+		return nil, ErrManagerClosed
+	}
+	defer done()
+
+	resp, err := m.handleIncomingPacket(hctx, []byte(payload), ViaRelay)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +346,17 @@ func (m *Manager) handleRelayPacket(ctx context.Context, fromDeviceID string, pa
 }
 
 func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName string) {
+	_, done, ok := m.bg.enter()
+	if !ok {
+		return
+	}
+	defer done()
+
 	m.mu.Lock()
+	if m.bg.isClosed() {
+		m.mu.Unlock()
+		return
+	}
 	cur := m.live[deviceID]
 	cur.RelayOnline = online
 	if !online && cur.Status == ViaRelay {
@@ -352,9 +375,9 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 	if online {
 		if req, pending := m.store.getOutgoingRequest(deviceID); pending {
 			if EffectiveRequestDelivery(req.Delivery) == RequestDeliveryLocal {
-				go m.flushOneOutgoingRequest(deviceID)
+				m.bg.goRun(func(ctx context.Context) { m.flushOneOutgoingRequest(ctx, deviceID) })
 			} else {
-				go m.probeOutgoingRequest(deviceID)
+				m.bg.goRun(func(ctx context.Context) { m.probeOutgoingRequest(ctx, deviceID) })
 			}
 		}
 	}
@@ -433,6 +456,12 @@ func (m *Manager) runDeduped(ctx context.Context, key string, fn func() ([]byte,
 }
 
 func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via TransportVia) ([]byte, error) {
+	if m.isClosed() {
+		return nil, ErrManagerClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id, err := m.identity()
 	if err != nil {
 		return nil, err
@@ -640,6 +669,9 @@ func (m *Manager) processIncomingMessage(
 			return nil, herr
 		}
 	}
+	if m.isClosed() {
+		return nil, ErrManagerClosed
+	}
 	if stream := lanBundleStreamFromContext(ctx); stream != nil {
 		if err := stream.verifyComplete(); err != nil {
 			return nil, err
@@ -707,73 +739,4 @@ func (m *Manager) sendRetryDelay() time.Duration {
 		return m.sendOfflineRetryDelay
 	}
 	return defaultSendOfflineRetryDelay
-}
-
-func sleepWithContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
-func resolveSenderCatName(requestedName, requestedAgentID string, exposed []FriendCat) string {
-	if len(exposed) == 0 {
-		return ""
-	}
-	if aid := strings.TrimSpace(requestedAgentID); aid != "" {
-		for _, c := range exposed {
-			if c.ID == aid {
-				return c.Name
-			}
-		}
-	}
-	if name := strings.TrimSpace(requestedName); name != "" {
-		for _, c := range exposed {
-			if strings.EqualFold(c.Name, name) || strings.EqualFold(c.ID, name) {
-				return c.Name
-			}
-		}
-	}
-	// Never expose a hidden cat's identity: fall back to the friend's default exposed cat.
-	return exposed[0].Name
-}
-
-func (m *Manager) resolveTargetCatForFriend(ctx context.Context, friend Friend, requested string, matched *ThreadRoute) (string, string, error) {
-	callable := make(map[string]bool)
-	exposed, defID := m.exposedCatsForFriend(ctx, friend.DeviceID, callable)
-	if len(exposed) == 0 {
-		if len(friend.ExposedCatIDs) > 0 {
-			return "", "", fmt.Errorf("%w: 当前未向该好友开放任何接待猫，请主人重新选择开放猫", ErrNoExposedCat)
-		}
-		return "", "", nil
-	}
-	q := strings.TrimSpace(requested)
-	if q != "" {
-		for _, c := range exposed {
-			if callable[c.ID] && (strings.EqualFold(c.ID, q) || strings.EqualFold(c.Name, q)) {
-				return c.ID, c.Name, nil
-			}
-		}
-		// Never silently substitute another cat when the requested cat is not exposed.
-		return "", "", fmt.Errorf("%w: %q", ErrTargetCatNotExposed, q)
-	}
-	// Matched work-topic replies prefer the originating cat when it is still exposed.
-	if matched != nil && strings.TrimSpace(matched.LocalAgentID) != "" {
-		for _, c := range exposed {
-			if c.ID == matched.LocalAgentID && callable[c.ID] {
-				return c.ID, c.Name, nil
-			}
-		}
-	}
-	if defID != "" {
-		return defID, exposed[0].Name, nil
-	}
-	return "", "", fmt.Errorf("%w: 当前没有可调用的接待猫", ErrNoExposedCat)
 }

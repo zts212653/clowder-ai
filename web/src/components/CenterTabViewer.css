@@ -154,7 +154,8 @@
   padding: 24px 32px 48px;
 }
 
-.center-viewer-img-wrap {
+.center-viewer-img-wrap,
+.center-viewer-media-wrap {
   padding: 28px;
   min-height: 100%;
   display: flex;
@@ -176,14 +177,6 @@
   height: 100%;
   border: none;
   background: var(--paper);
-}
-
-.center-viewer-media-wrap {
-  padding: 28px;
-  min-height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .center-viewer-audio {
@@ -374,7 +367,8 @@
   color: var(--blue);
 }
 
-.git-diff-lines {
+.git-diff-lines,
+.git-diff-sbs {
   font-family: var(--font-code);
   font-size: var(--font-size-code);
   line-height: 1.55;
@@ -393,15 +387,18 @@
   min-width: 0;
 }
 
-.git-diff-line.is-add {
+.git-diff-line.is-add,
+.git-diff-sbs-cell.is-add {
   background: var(--green-tint);
 }
 
-.git-diff-line.is-del {
+.git-diff-line.is-del,
+.git-diff-sbs-cell.is-del {
   background: var(--danger-tint);
 }
 
-.git-diff-line.is-hunk {
+.git-diff-line.is-hunk,
+.git-diff-sbs-full.is-hunk {
   background: var(--blue-tint);
   color: var(--blue);
   padding-top: 2px;
@@ -409,7 +406,8 @@
   margin-top: 4px;
 }
 
-.git-diff-line.is-meta {
+.git-diff-line.is-meta,
+.git-diff-sbs-full.is-meta {
   color: var(--ink-3);
 }
 
@@ -441,10 +439,6 @@
 .git-diff-sbs {
   display: grid;
   grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr);
-  font-family: var(--font-code);
-  font-size: var(--font-size-code);
-  line-height: 1.55;
-  padding: 8px 0;
   min-width: 0;
 }
 
@@ -459,19 +453,8 @@
   white-space: pre;
 }
 
-.git-diff-sbs-full.is-hunk {
-  background: var(--blue-tint);
-  color: var(--blue);
-  padding-top: 2px;
-  padding-bottom: 2px;
-  margin-top: 4px;
-}
-
-.git-diff-sbs-full.is-meta {
-  color: var(--ink-3);
-}
-
-.git-diff-sbs.is-wrap .git-diff-sbs-full {
+.git-diff-sbs.is-wrap .git-diff-sbs-full,
+.git-diff-sbs.is-wrap .git-diff-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -489,22 +472,8 @@
   border-left: 1px solid var(--hairline);
 }
 
-.git-diff-sbs-cell.is-add {
-  background: var(--green-tint);
-}
-
-.git-diff-sbs-cell.is-del {
-  background: var(--danger-tint);
-}
-
 .git-diff-sbs-cell.is-empty {
   background: var(--subtle);
-}
-
-.git-diff-sbs.is-wrap .git-diff-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .git-diff-sbs .md-file-truncated {

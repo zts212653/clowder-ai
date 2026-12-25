@@ -636,13 +636,14 @@ func (m *Manager) RejectRequest(ctx context.Context, query string) (SnapshotView
 					TargetReqID: strings.TrimSpace(req.ReqID),
 				}); merr == nil {
 					if packet, serr := SealPacket(id, req.DeviceID, peerPubRaw, KindFriendReject, body); serr == nil {
-						go func(targetID string, pkt []byte, lanAddrs []string) {
-							nctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+						targetID, pkt, lanAddrs := req.DeviceID, packet, append([]string(nil), req.LANAddrs...)
+						m.bg.goRun(func(bgCtx context.Context) {
+							nctx, cancel := context.WithTimeout(bgCtx, 4*time.Second)
 							defer cancel()
-							if _, _, _, _, derr := m.dispatchPacket(nctx, targetID, lanAddrs, pkt, false, nil); derr != nil {
+							if _, _, _, _, derr := m.dispatchPacket(nctx, targetID, lanAddrs, pkt, false, nil); derr != nil && bgCtx.Err() == nil {
 								_ = m.enqueueMailboxPacket(nctx, targetID, KindFriendReject, pkt)
 							}
-						}(req.DeviceID, packet, req.LANAddrs)
+						})
 					}
 				}
 			}
@@ -674,15 +675,15 @@ func (m *Manager) CancelRequest(ctx context.Context, query string) (SnapshotView
 							TargetReqID: strings.TrimSpace(req.ReqID),
 						}); merr == nil {
 							if packet, serr := SealPacket(id, req.DeviceID, peerPubRaw, KindFriendCancel, body); serr == nil {
-								dispatched = true
-								go func(targetID string, pkt []byte, lanAddrs []string) {
+								targetID, pkt, lanAddrs := req.DeviceID, packet, append([]string(nil), req.LANAddrs...)
+								dispatched = m.bg.goRun(func(bgCtx context.Context) {
 									defer m.reconcileRelayDemand()
-									nctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+									nctx, cancel := context.WithTimeout(bgCtx, 4*time.Second)
 									defer cancel()
-									if _, _, _, _, derr := m.dispatchPacket(nctx, targetID, lanAddrs, pkt, false, nil); derr != nil {
+									if _, _, _, _, derr := m.dispatchPacket(nctx, targetID, lanAddrs, pkt, false, nil); derr != nil && bgCtx.Err() == nil {
 										_ = m.enqueueMailboxPacket(nctx, targetID, KindFriendCancel, pkt)
 									}
-								}(req.DeviceID, packet, req.LANAddrs)
+								})
 							}
 						}
 					}

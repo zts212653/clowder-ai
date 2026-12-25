@@ -18,7 +18,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -247,47 +246,18 @@ esac
 
 func newFeedbackTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "clowder.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
+	srv, _, _, dbPath := newTestServer(t)
 	srv.SetVersion("v2.0.0")
 	srv.SetFeedbackDataPath(dbPath)
-	t.Cleanup(func() { _ = srv.Close() })
-	return srv, dir
+	return srv, filepath.Dir(dbPath)
 }
 
 func doFeedbackRequest(t *testing.T, ts *httptest.Server, method, path string, body any) (int, map[string]any) {
 	t.Helper()
-	var reader *bytes.Reader
-	if body == nil {
-		reader = bytes.NewReader(nil)
-	} else {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal request: %v", err)
-		}
-		reader = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequest(method, ts.URL+path, reader)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
-	}
-	defer resp.Body.Close()
+	rec := doReq(t, ts.Config.Handler, method, path, body, withLocal)
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
 }
 
 func feedbackRecordFromResponse(t *testing.T, resp map[string]any) map[string]any {

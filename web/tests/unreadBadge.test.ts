@@ -6,6 +6,7 @@ import type { Approval, Topic } from "../src/lib/api.ts";
 import {
   countUnreadBadgeTopics,
   formatDocumentTitleWithBadge,
+  topicNeedsReadSync,
 } from "../src/lib/inbox.ts";
 import {
   parseDesktopBridgeHash,
@@ -87,6 +88,26 @@ test("countUnreadBadgeTopics skips plain unread on actively viewed topic but kee
 
   // When actively viewing t-inbox, explicit inbox attention still counts until resolved.
   assert.equal(countUnreadBadgeTopics(approvals, topics, { activeViewedTopicId: "t-inbox" }), 2);
+});
+
+test("topicNeedsReadSync matches unread topics and active group/friend attention", () => {
+  assert.equal(topicNeedsReadSync(null), false);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "idle" })), false);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 2, status: "idle" })), true);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 2, archived: true })), false);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "needs_reply" })), false);
+  assert.equal(
+    topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "needs_reply", externalKey: "clowder:group:g1" })),
+    true,
+  );
+  assert.equal(
+    topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "error", externalKey: "clowder:friend:dev1" })),
+    true,
+  );
+  assert.equal(
+    topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "idle", needsReplyNote: "ping", externalKey: "clowder:friend:dev1" })),
+    true,
+  );
 });
 
 test("formatDocumentTitleWithBadge formats zero, normal, capped counts, and custom brand titles", () => {

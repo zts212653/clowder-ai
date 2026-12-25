@@ -69,7 +69,7 @@ export function WorkFitHintBar({
       )}
       <button
         type="button"
-        className="work-fit-hint-close"
+        className="icon-btn is-xs work-fit-hint-close"
         onClick={onDismiss}
         aria-label={L("收起适配提示", "Dismiss fit notice")}
         title={L("收起提示", "Dismiss")}

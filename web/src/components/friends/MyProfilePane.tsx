@@ -71,7 +71,7 @@ function MyProfileCardSection({
         </div>
         <button
           type="button"
-          className={`friends-toggle${acceptRequests ? " is-on" : ""}`}
+          className={`toggle-switch${acceptRequests ? " is-on" : ""}`}
           aria-label={L("开关接收好友申请", "Toggle accept friend requests")}
           onClick={() => void onSaveProfile({ acceptRequests: !acceptRequests })}
         />
@@ -155,7 +155,7 @@ function MyTransportCardSection({
           <div className="friends-row-sub-text">{L("仅收发验签加密好友包，主服务继续仅监听 127.0.0.1", "Accepts signed E2EE friend packets only; main API stays loopback-only")}</div>
         </div>
         <button
-          type="button" className={`friends-toggle${snapshot?.profile.lanEnabled ? " is-on" : ""}`}
+          type="button" className={`toggle-switch${snapshot?.profile.lanEnabled ? " is-on" : ""}`}
           aria-label={L("开关内网直连", "Toggle LAN direct")}
           onClick={() => void onSaveProfile({ lanEnabled: !(snapshot?.profile.lanEnabled ?? true) })}
         />

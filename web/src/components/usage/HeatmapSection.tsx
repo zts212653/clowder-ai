@@ -176,9 +176,9 @@ export function HeatmapSection({
             {L("过去 53 周每日记录 · 点击某天过滤明细", "Past 53 weeks · Click a day to filter requests")}
           </span>
         </div>
-        <div className="usage-segs">
+        <div className="seg">
           {([["tokens", L("Token", "Tokens")], ["calls", L("调用", "Calls")], ["cost", L("花费", "Cost")]] as const).map(([id, lbl]) => (
-            <button key={id} type="button" className={`usage-seg${metric === id ? " is-active" : ""}`} onClick={() => onChangeMetric(id)}>
+            <button key={id} type="button" className={`seg-btn${metric === id ? " is-active" : ""}`} onClick={() => onChangeMetric(id)}>
               {lbl}
             </button>
           ))}

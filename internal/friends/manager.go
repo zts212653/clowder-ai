@@ -22,6 +22,9 @@ type Manager struct {
 	agentsFn  AgentProvider
 	onMessage IncomingHandler
 
+	lifeMu sync.Mutex
+	bg     bgGroup
+
 	mu              sync.RWMutex
 	lanSrv          *lanServer
 	lanPort         int
@@ -33,7 +36,6 @@ type Manager struct {
 	localRetryStop  chan struct{}
 	onUpdatedFn     func(SnapshotView)
 	hasGroupsFn     func() bool
-	closed          bool
 
 	mailboxMu      sync.Mutex
 	mailboxSyncing bool
@@ -108,7 +110,7 @@ func (m *Manager) SetReservedPorts(ports ...int) {
 		}
 	}
 	m.reservedPorts = next
-	conflictActive := !m.closed && m.lanSrv != nil && m.isReservedPortLocked(m.lanPort)
+	conflictActive := !m.bg.isClosed() && m.lanSrv != nil && m.isReservedPortLocked(m.lanPort)
 	m.mu.Unlock()
 	if conflictActive {
 		m.reconcileLANListener()
@@ -130,38 +132,10 @@ func (m *Manager) isReservedPort(port int) bool {
 	return reserved
 }
 
-// Start brings up the isolated LAN packet listener (if enabled) and subscribes peer status on the relay.
-func (m *Manager) Start() {
-	m.mu.Lock()
-	m.closed = false
-	m.mu.Unlock()
-	m.reconcileLANListener()
-	m.reconcileRelayDemand()
-	m.reconcileLocalRetryLoop()
-	if m.relayMgr != nil && m.relayMgr.Status().Connected {
-		m.handleRelayConnected()
-	}
-}
-
-// Close shuts down the LAN thin listener cleanly (safe for hot handover).
-func (m *Manager) Close() {
-	m.mu.Lock()
-	m.closed = true
-	m.lanGen++
-	srv := m.lanSrv
-	m.lanSrv = nil
-	m.lanPort = 0
-	if m.localRetryStop != nil {
-		close(m.localRetryStop)
-		m.localRetryStop = nil
-	}
-	m.mu.Unlock()
-	if srv != nil {
-		srv.Close()
-	}
-}
-
 func (m *Manager) notifyUpdated() {
+	if m.isClosed() {
+		return
+	}
 	m.mu.RLock()
 	fn := m.onUpdatedFn
 	m.mu.RUnlock()
@@ -178,6 +152,10 @@ func (m *Manager) HandleAgentDeleted(deletedID string) {
 	}
 	changed := false
 	m.store.mu.Lock()
+	if m.store.closed {
+		m.store.mu.Unlock()
+		return
+	}
 	p := m.store.state.Profile
 	if strings.TrimSpace(p.DefaultCatID) == deletedID {
 		p.DefaultCatID = ""
@@ -221,7 +199,7 @@ func (m *Manager) reconcileLANListener() {
 	st := m.store.snapshot()
 	active := m.isActivated(st)
 	m.mu.Lock()
-	if m.closed {
+	if m.bg.isClosed() {
 		m.mu.Unlock()
 		return
 	}
@@ -284,21 +262,25 @@ func (m *Manager) reconcileLANListener() {
 	}
 
 	m.mu.Lock()
-	if m.lanGen == gen && !m.closed {
+	if m.lanGen == gen && !m.bg.isClosed() {
 		m.lanErr = err.Error()
 	}
 	m.mu.Unlock()
 
-	go m.retryFixedLANPort(gen, wantPort)
+	m.bg.goRun(func(ctx context.Context) {
+		m.retryFixedLANPort(ctx, gen, wantPort)
+	})
 }
 
-func (m *Manager) retryFixedLANPort(gen uint64, wantPort int) {
+func (m *Manager) retryFixedLANPort(ctx context.Context, gen uint64, wantPort int) {
 	deadline := time.Now().Add(lanRebindWindow)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		time.Sleep(lanRebindInterval)
+		if sleepWithContext(ctx, lanRebindInterval) != nil {
+			return
+		}
 		m.mu.RLock()
-		stale := m.closed || m.lanGen != gen
+		stale := m.bg.isClosed() || m.lanGen != gen
 		reserved := m.isReservedPortLocked(wantPort)
 		m.mu.RUnlock()
 		if stale {
@@ -316,8 +298,12 @@ func (m *Manager) retryFixedLANPort(gen uint64, wantPort int) {
 		lastErr = err
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
+
 	m.mu.RLock()
-	stale := m.closed || m.lanGen != gen
+	stale := m.bg.isClosed() || m.lanGen != gen
 	reserved := m.isReservedPortLocked(wantPort)
 	m.mu.RUnlock()
 	if stale {
@@ -344,7 +330,7 @@ func (m *Manager) retryFixedLANPort(gen uint64, wantPort int) {
 
 func (m *Manager) installLANServer(gen uint64, srv *lanServer, errText string) {
 	m.mu.Lock()
-	if m.closed || m.lanGen != gen {
+	if m.bg.isClosed() || m.lanGen != gen {
 		m.mu.Unlock()
 		if srv != nil {
 			srv.Close()
@@ -375,8 +361,17 @@ func (m *Manager) reconcileRelayDemand() {
 	if m.relayMgr == nil {
 		return
 	}
+	bgCtx, done, ok := m.bg.enter()
+	if !ok {
+		return
+	}
+	defer done()
+
 	st := m.store.snapshot()
 	hasGroups := m.hasGroups()
+	if bgCtx.Err() != nil || m.bg.isClosed() {
+		return
+	}
 	needRelay := hasGroups || (st.IsActivated() && (len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0))
 	m.relayMgr.SetDemandPeerRelay(needRelay)
 
@@ -415,7 +410,9 @@ func (m *Manager) localLANAddrs() []string {
 
 // LocalExposedCats resolves the local cats visible to friends (always including the default reception cat).
 func (m *Manager) LocalExposedCats(ctx context.Context) ([]FriendCat, string) {
-	return m.localExposedCats(ctx, nil)
+	cats, defID := m.localExposedCats(ctx, nil)
+	capFriendCatAvatarBudget(cats)
+	return cats, defID
 }
 
 func (m *Manager) localExposedCats(ctx context.Context, callable map[string]bool) ([]FriendCat, string) {
@@ -524,6 +521,7 @@ func (m *Manager) ExposedCatsForConfirmedFriend(ctx context.Context, deviceID st
 		cat.IsDefault = false
 		cats = append(cats, cat)
 	}
+	capFriendCatAvatarBudget(cats)
 	return f, cats, true
 }
 
@@ -548,10 +546,12 @@ func (m *Manager) exposedCatsForFriend(ctx context.Context, deviceID string, cal
 		cats = append(cats, cat)
 	}
 	if first < 0 {
+		capFriendCatAvatarBudget(cats)
 		return cats, ""
 	}
 	cats[0], cats[first] = cats[first], cats[0]
 	cats[0].IsDefault = true
+	capFriendCatAvatarBudget(cats)
 	return cats, cats[0].ID
 }
 

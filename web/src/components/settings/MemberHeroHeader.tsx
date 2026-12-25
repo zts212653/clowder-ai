@@ -89,10 +89,10 @@ function MemberAvatarPopover({
   const { L } = useI18n();
   return (
     <div className="custom-pop member-avatar-pop" style={{ top: "calc(100% + 6px)", left: 0 }}>
-      <div className="member-avatar-tabs" role="tablist" aria-label={L("头像分组", "Avatar groups")}>
+      <div className="seg seg-full member-avatar-tabs" role="tablist" aria-label={L("头像分组", "Avatar groups")}>
         <button
           type="button" role="tab" aria-selected={avatarGroup === "builtin"}
-          className={`member-avatar-tab${avatarGroup === "builtin" ? " is-active" : ""}`}
+          className={`seg-btn${avatarGroup === "builtin" ? " is-active" : ""}`}
           onClick={() => setAvatarGroup("builtin")}
         >
           <span>{L("内置猫咪", "Classic")}</span>
@@ -100,7 +100,7 @@ function MemberAvatarPopover({
         </button>
         <button
           type="button" role="tab" aria-selected={avatarGroup === "family"}
-          className={`member-avatar-tab${avatarGroup === "family" ? " is-active" : ""}`}
+          className={`seg-btn${avatarGroup === "family" ? " is-active" : ""}`}
           onClick={() => setAvatarGroup("family")}
         >
           <span>{L("定制家族", "Family")}</span>

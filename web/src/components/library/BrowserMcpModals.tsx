@@ -377,15 +377,15 @@ function BrowserGuideModal({
     resolveBrowserGuideTarget(browserStatus, browserOpenResult, selectedBrowserId, L("浏览器", "Browser"));
 
   return (
-    <div className="lib-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="lib-modal" style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
-        <div className="lib-modal-head">
-          <span className="lib-modal-title">{L("安装 Clowder Browser 扩展", "Install Clowder Browser Extension")}</span>
+        <div className="modal-head lib-modal-head">
+          <span className="modal-title">{L("安装 Clowder Browser 扩展", "Install Clowder Browser Extension")}</span>
           <button type="button" className="lib-icon-btn" onClick={onClose}>
             <X size={15} />
           </button>
         </div>
-        <div className="lib-modal-body lib-guide-steps">
+        <div className="modal-body lib-modal-body lib-guide-steps">
           <BrowserGuideTargetPicker
             detected={detected}
             activeBrowserId={activeBrowser?.id}
@@ -415,7 +415,7 @@ function BrowserGuideModal({
           />
           <BrowserGuideStepStatus browserStatus={browserStatus} />
         </div>
-        <div className="lib-modal-foot">
+        <div className="modal-foot lib-modal-foot">
           <button
             type="button"
             className={`btn btn-sm${browserStatus?.connected ? " primary" : ""}`}
@@ -446,19 +446,19 @@ function BrowserUninstallModal({
 }: BrowserUninstallModalProps) {
   const { L } = useI18n();
   return (
-    <div className="lib-modal-scrim" onClick={() => setModal(null)}>
+    <div className="modal-backdrop" onClick={() => setModal(null)}>
       <div
         className="lib-modal"
         style={{ width: "min(460px, 100%)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="lib-modal-head">
-          <span className="lib-modal-title">{L("卸载 Clowder Browser", "Uninstall Clowder Browser")}</span>
+        <div className="modal-head lib-modal-head">
+          <span className="modal-title">{L("卸载 Clowder Browser", "Uninstall Clowder Browser")}</span>
           <button type="button" className="lib-icon-btn" onClick={() => setModal(null)}>
             <X size={15} />
           </button>
         </div>
-        <div className="lib-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="modal-body lib-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="lib-summary-box">
             <div>{L("• 关闭所有由 Agent 打开的托管标签页", "• Close all managed tabs opened by agents")}</div>
             <div>{L("• 从资源库及所有本机 Agent 配置中安全撤回 clowder-browser", "• Safely remove clowder-browser from Library and all local agent configs")}</div>
@@ -489,7 +489,7 @@ function BrowserUninstallModal({
             <span>{L("在 Chrome 中定位该扩展详情页，方便点「移除」彻底清理", "Open the extension page in Chrome so you can click Remove")}</span>
           </label>
         </div>
-        <div className="lib-modal-foot">
+        <div className="modal-foot lib-modal-foot">
           <button type="button" className="btn ghost btn-sm" onClick={() => setModal(null)}>
             {L("取消", "Cancel")}
           </button>

@@ -289,10 +289,10 @@ function CommonsEmptyOrErrorView(p: CommonsEmptyOrErrorViewProps) {
           </button>
         </div>
       </div>
-      <div className="data-empty-state">
-        <div className="data-empty-icon"><Database size={20} strokeWidth={1.8} /></div>
-        <h3 className="data-empty-title">{L("猫猫们还没有写入共享数据", "No shared data yet")}</h3>
-        <p className="data-empty-desc">
+      <div className="empty-stage">
+        <div className="empty-stage-ico"><Database size={20} strokeWidth={1.8} /></div>
+        <h3 className="empty-stage-title">{L("猫猫们还没有写入共享数据", "No shared data yet")}</h3>
+        <p className="empty-stage-desc">
           {L("这是所有项目与成员共用的空白 SQLite 空间。只要有成员通过 ", "A shared SQLite workspace for all projects and members. Tables and rows created via ")}
           <code>clowder db</code>
           {L(" 建表或写入记录，这里会自动同步出现。", " will appear here automatically.")}

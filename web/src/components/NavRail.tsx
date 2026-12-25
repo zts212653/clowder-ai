@@ -162,7 +162,7 @@ function NavRailTools({
 }) {
   const { isEn, t } = useI18n();
   return (
-    <div className="nav-rail-tools">
+    <div className="nav-rail-tools no-scrollbar">
       <button
         type="button"
         className={`nav-rail-btn${props.worksActive ? " is-selected" : ""}`}

@@ -57,6 +57,7 @@ type Manager struct {
 
 	mu                 sync.RWMutex
 	policy             Policy
+	closed             bool
 	running            bool
 	connected          bool
 	lastError          string
@@ -298,10 +299,11 @@ func (m *Manager) SendPeer(ctx context.Context, targetDeviceID string, payload j
 // Start begins maintaining the outbound relay connection if enabled in relay.json or demanded by friends.
 func (m *Manager) Start() {
 	cfg, _ := m.store.snapshot()
-	m.mu.RLock()
+	m.mu.Lock()
+	m.closed = false
 	demand := m.demandPeerRelay
 	p := m.policy
-	m.mu.RUnlock()
+	m.mu.Unlock()
 	if ((!p.DisableRemoteDevices && cfg.Enabled) || demand) && effectiveRelayURLWithPolicy(cfg.RelayURL, p) != "" {
 		m.ensureLoopRunning()
 	}
@@ -309,6 +311,9 @@ func (m *Manager) Start() {
 
 // Close stops the relay connection and terminates all active remote sessions (safe for hot handover).
 func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
 	m.stopLoop()
 }
 
@@ -468,7 +473,7 @@ func (m *Manager) notifyStatus() {
 
 func (m *Manager) ensureLoopRunning() {
 	m.mu.Lock()
-	if m.running {
+	if m.running || m.closed {
 		m.mu.Unlock()
 		return
 	}

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -54,15 +53,9 @@ func (s *Server) publishUserProfileUpdated(prof store.UserProfile) {
 }
 
 func (s *Server) broadcastGroupProfileAsync() {
-	mgr := s.remoteState.groups
-	if mgr == nil {
-		return
+	if s.remoteState.groups != nil {
+		s.remoteState.groups.BroadcastLocalProfileAsync()
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		mgr.BroadcastLocalProfile(ctx)
-	}()
 }
 
 func (s *Server) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {

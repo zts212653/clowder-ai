@@ -2,29 +2,15 @@ package engine
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
-
-func waitSignal[T any](t *testing.T, ch <-chan T, msg string) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(3 * time.Second):
-		t.Fatal(msg)
-		var zero T
-		return zero
-	}
-}
 
 func findSystemSummary(msgs []store.Message) string {
 	for _, m := range msgs {
@@ -46,8 +32,7 @@ func TestMentionAliasMatchesLongestAndPrefersAvailable(t *testing.T) {
 	if got := ParseUserMentions("@离线 猫猫 你好", agents, nil); len(got) != 0 {
 		t.Fatalf("longer unavailable alias must beat short available alias, got %v", got)
 	}
-	blocked := findUnavailableMentions("@离线 猫猫 你好", agents)
-	if len(blocked) != 1 || blocked[0].ID != "offline" {
+	if blocked := findUnavailableMentions("@离线 猫猫 你好", agents); len(blocked) != 1 || blocked[0].ID != "offline" {
 		t.Fatalf("expected offline mention blocked, got %+v", blocked)
 	}
 	if got := ParseUserMentions("@同名 你好", agents, nil); len(got) != 1 || got[0] != "live" {
@@ -60,7 +45,6 @@ func TestMentionAliasMatchesLongestAndPrefersAvailable(t *testing.T) {
 		t.Fatalf("group expansion should include only available members, got %v", got)
 	}
 
-	// Prefix names separated by punctuation (e.g. middot "斑斑·丰" vs "斑斑") must match only the longer member.
 	middotAgents := []store.Agent{
 		{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true},
 		{ID: "fb14f044", Name: "斑斑·丰", DisplayName: "斑斑·丰", CustomName: true, Adapter: "antigravity", Available: true},
@@ -96,12 +80,9 @@ func TestPostUserMessageRejectsUnavailableExplicitMentions(t *testing.T) {
 			}
 		}
 	})
-	if _, err := st.CreateAgent(ctx, store.Agent{
-		ID: "offline", Name: "离线猫", DisplayName: "离线猫", Adapter: "mock",
-		Aliases: []string{"老离"}, Available: false,
-	}); err != nil {
-		t.Fatalf("create offline agent: %v", err)
-	}
+	seedAgents(t, st, store.Agent{
+		ID: "offline", Name: "离线猫", DisplayName: "离线猫", Adapter: "mock", Aliases: []string{"老离"}, Available: false,
+	})
 	eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
 		for i := range agents {
 			if agents[i].ID == "codex" {
@@ -111,22 +92,15 @@ func TestPostUserMessageRejectsUnavailableExplicitMentions(t *testing.T) {
 		}
 		return agents
 	})
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "离线提及校验"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	tp := mustTopicTitle(t, st, "离线提及校验")
 
-	// Mentions inside code spans, fenced blocks, and emails are ignored; normal routing still works.
 	first := "看 `@offline` 和 test@offline.com\n```\n@codex\n```\n@claude 长任务"
-	res, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: first})
-	if err != nil {
-		t.Fatalf("normal mention with code/email should route, got error: %v", err)
-	}
+	res := mustPost(t, eng, tp.ID, first)
 	if len(res.Routing.TargetAgentIDs) != 1 || res.Routing.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected routing to claude, got %+v", res.Routing)
 	}
 	waitSignal(t, started, "claude did not start")
-	before, _ := st.ListMessages(ctx, tp.ID, 0)
+	before := mustMessages(t, st, tp.ID)
 
 	checks := []struct {
 		content string
@@ -147,8 +121,7 @@ func TestPostUserMessageRejectsUnavailableExplicitMentions(t *testing.T) {
 				t.Fatalf("error for %q = %q, expected mention of %q", tc.content, err.Error(), want)
 			}
 		}
-		after, _ := st.ListMessages(ctx, tp.ID, 0)
-		if len(after) != len(before) {
+		if after := mustMessages(t, st, tp.ID); len(after) != len(before) {
 			t.Fatalf("rejected mention %q should not create messages", tc.content)
 		}
 		select {
@@ -164,15 +137,13 @@ func TestPostUserMessageRejectsUnavailableExplicitMentions(t *testing.T) {
 
 func TestParallelBarrierReportsPerTargetOutcomes(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	startedCodex := make(chan struct{}, 1)
-	startedExtra := make(chan struct{}, 1)
+	startedCodex, startedExtra := make(chan struct{}, 1), make(chan struct{}, 1)
 	releaseCodex := make(chan struct{})
 	var mu sync.Mutex
 	claudeCalls := 0
-	var engRef *Engine
 	var topicID string
-	eng, st := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		switch req.AgentID {
 		case "claude":
 			mu.Lock()
@@ -180,13 +151,9 @@ func TestParallelBarrierReportsPerTargetOutcomes(t *testing.T) {
 			call := claudeCalls
 			mu.Unlock()
 			if call == 1 {
-				if _, err := engRef.QueueHandoff(context.Background(), QueueHandoffInput{
-					TopicID:     topicID,
-					FromAgentID: "claude",
-					Targets:     []string{"codex", "gemini", "extra"},
-					Goal:        "各自核验",
-					ThenNotify:  "claude",
-					Parallel:    true,
+				if _, err := eng.QueueHandoff(context.Background(), QueueHandoffInput{
+					TopicID: topicID, FromAgentID: "claude", Targets: []string{"codex", "gemini", "extra"},
+					Goal: "各自核验", ThenNotify: "claude", Parallel: true,
 				}); err != nil {
 					t.Errorf("QueueHandoff parallel failed: %v", err)
 				}
@@ -211,31 +178,20 @@ func TestParallelBarrierReportsPerTargetOutcomes(t *testing.T) {
 			<-rctx.Done()
 		}
 	})
-	engRef = eng
-	if _, err := st.CreateAgent(ctx, store.Agent{
-		ID: "extra", Name: "extra", DisplayName: "Extra", Adapter: "mock", Available: true,
-	}); err != nil {
-		t.Fatalf("create extra agent: %v", err)
-	}
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "并行终态汇总"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	seedAgents(t, st, store.Agent{ID: "extra", Name: "extra", DisplayName: "Extra", Adapter: "mock", Available: true})
+	tp := mustTopicTitle(t, st, "并行终态汇总")
 	topicID = tp.ID
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始并行"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	for _, ch := range []chan struct{}{startedCodex, startedExtra} {
-		waitSignal(t, ch, "parallel target did not start")
-	}
+
+	mustPost(t, eng, tp.ID, "@claude 开始并行")
+	waitSignal(t, startedCodex, "parallel target did not start")
+	waitSignal(t, startedExtra, "parallel target did not start")
 	eng.CancelRunningKeepQueue(tp.ID, "extra")
 	close(releaseCodex)
 	eng.Wait()
 
-	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
-	summary := findSystemSummary(msgs)
+	summary := findSystemSummary(mustMessages(t, st, tp.ID))
 	if summary == "" {
-		t.Fatalf("expected system summary message, got %+v", msgs)
+		t.Fatalf("expected system summary message")
 	}
 	for _, want := range []string{"@codex 成功", "@gemini 失败", "@extra 取消", "交由 @claude"} {
 		if !strings.Contains(summary, want) {
@@ -255,24 +211,18 @@ func TestParallelBarrierReportsPerTargetOutcomes(t *testing.T) {
 
 func TestParallelHumanSummaryAndStoppedTopicNoRedispatch(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	var mu sync.Mutex
 	claudeCalls := 0
-	var engRef *Engine
 	var topicID string
-	eng, st := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		switch req.AgentID {
 		case "claude":
 			mu.Lock()
 			claudeCalls++
 			mu.Unlock()
-			if _, err := engRef.QueueHandoff(context.Background(), QueueHandoffInput{
-				TopicID:     topicID,
-				FromAgentID: "claude",
-				Targets:     []string{"codex", "gemini"},
-				Goal:        "检查",
-				ThenNotify:  "human",
-				Parallel:    true,
+			if _, err := eng.QueueHandoff(context.Background(), QueueHandoffInput{
+				TopicID: topicID, FromAgentID: "claude", Targets: []string{"codex", "gemini"},
+				Goal: "检查", ThenNotify: "human", Parallel: true,
 			}); err != nil {
 				t.Errorf("QueueHandoff parallel failed: %v", err)
 			}
@@ -283,44 +233,31 @@ func TestParallelHumanSummaryAndStoppedTopicNoRedispatch(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventError, Err: "gemini boom"})
 		}
 	})
-	engRef = eng
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "人类汇总"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
+	tp := mustTopicTitle(t, st, "人类汇总")
 	topicID = tp.ID
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	eng.Wait()
-	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
-	summary := findSystemSummary(msgs)
+	mustPostWait(t, eng, tp.ID, "@claude 开始")
+
+	summary := findSystemSummary(mustMessages(t, st, tp.ID))
 	if !strings.Contains(summary, "@codex 成功") || !strings.Contains(summary, "@gemini 失败") || !strings.Contains(summary, "待人类查看") {
 		t.Fatalf("human summary missing per-target outcomes or human notice: %q", summary)
 	}
-	if cur, _ := st.GetTopic(ctx, tp.ID); cur.Status != store.TopicError {
+	if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicError {
 		t.Fatalf("expected failure state preserved after human summary, got %q", cur.Status)
 	}
 
-	codexStarted := make(chan struct{}, 1)
-	geminiStarted := make(chan struct{}, 1)
+	codexStarted, geminiStarted := make(chan struct{}, 1), make(chan struct{}, 1)
 	var mu2 sync.Mutex
 	claudeCalls2 := 0
-	var eng2Ref *Engine
 	var topic2ID string
-	eng2, st2 := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	eng2, st2 := setupEngineWithSelf(t, func(eng2 *Engine, rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		switch req.AgentID {
 		case "claude":
 			mu2.Lock()
 			claudeCalls2++
 			mu2.Unlock()
-			if _, err := eng2Ref.QueueHandoff(context.Background(), QueueHandoffInput{
-				TopicID:     topic2ID,
-				FromAgentID: "claude",
-				Targets:     []string{"codex", "gemini"},
-				Goal:        "检查",
-				ThenNotify:  "claude",
-				Parallel:    true,
+			if _, err := eng2.QueueHandoff(context.Background(), QueueHandoffInput{
+				TopicID: topic2ID, FromAgentID: "claude", Targets: []string{"codex", "gemini"},
+				Goal: "检查", ThenNotify: "claude", Parallel: true,
 			}); err != nil {
 				t.Errorf("QueueHandoff parallel failed: %v", err)
 			}
@@ -339,25 +276,21 @@ func TestParallelHumanSummaryAndStoppedTopicNoRedispatch(t *testing.T) {
 			<-rctx.Done()
 		}
 	})
-	eng2Ref = eng2
-	tp2, _ := st2.CreateTopic(ctx, store.Topic{Title: "停止后不重派"}, nil)
+	tp2 := mustTopicTitle(t, st2, "停止后不重派")
 	topic2ID = tp2.ID
-	if _, err := eng2.PostUserMessage(ctx, PostInput{TopicID: tp2.ID, Content: "@claude 开始"}); err != nil {
-		t.Fatalf("post 2: %v", err)
-	}
-	for _, ch := range []chan struct{}{codexStarted, geminiStarted} {
-		waitSignal(t, ch, "parallel target did not start")
-	}
+	mustPost(t, eng2, tp2.ID, "@claude 开始")
+	waitSignal(t, codexStarted, "parallel target did not start")
+	waitSignal(t, geminiStarted, "parallel target did not start")
 	eng2.Cancel(tp2.ID, "")
 	eng2.Wait()
+
 	mu2.Lock()
 	calls2 := claudeCalls2
 	mu2.Unlock()
 	if calls2 != 1 {
 		t.Fatalf("stopped topic must not re-dispatch thenNotify, claude calls=%d", calls2)
 	}
-	msgs2, _ := st2.ListMessages(ctx, tp2.ID, 0)
-	for _, m := range msgs2 {
+	for _, m := range mustMessages(t, st2, tp2.ID) {
 		if strings.Contains(m.Content, "并行结果") {
 			t.Fatalf("stopped topic must not publish summary: %+v", m)
 		}
@@ -381,15 +314,13 @@ func TestDispatchQueueSteerFailureKeepsQueueWithoutBubble(t *testing.T) {
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	})
-	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "队列 steer 失败"}, nil)
+	tp := mustTopicTitle(t, st, "队列 steer 失败")
 
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 长任务"}); err != nil {
-		t.Fatalf("post 1: %v", err)
-	}
+	mustPost(t, eng, tp.ID, "@claude 长任务")
 	waitSignal(t, started, "claude did not start")
-	queued, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 补充失败", Delivery: DeliveryQueue})
-	if err != nil || !queued.Queued || queued.QueuedEntry == nil {
-		t.Fatalf("expected queued entry, got %+v err=%v", queued, err)
+	queued := mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 补充失败", Delivery: DeliveryQueue})
+	if !queued.Queued || queued.QueuedEntry == nil {
+		t.Fatalf("expected queued entry, got %+v", queued)
 	}
 	res, err := eng.DispatchTopicQueueEntry(ctx, tp.ID, queued.QueuedEntry.ID, DispatchQueueInput{
 		Targets: []DispatchTargetAction{{AgentID: "claude", Mode: DispatchModeSteer}},
@@ -400,14 +331,12 @@ func TestDispatchQueueSteerFailureKeepsQueueWithoutBubble(t *testing.T) {
 	if len(res.SteeredIDs) != 0 || len(res.SkippedIDs) != 1 || res.SkippedIDs[0] != "claude" || res.Message != nil {
 		t.Fatalf("unexpected failed steer result: %+v", res)
 	}
-	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
-	for _, m := range msgs {
+	for _, m := range mustMessages(t, st, tp.ID) {
 		if strings.Contains(m.Content, "补充失败") {
 			t.Fatalf("failed steer must not materialize a public message: %+v", m)
 		}
 	}
-	qs, _ := eng.GetTopicQueue(ctx, tp.ID)
-	if len(qs.Items) != 1 || qs.Items[0].ID != queued.QueuedEntry.ID {
+	if qs, _ := eng.GetTopicQueue(ctx, tp.ID); len(qs.Items) != 1 || qs.Items[0].ID != queued.QueuedEntry.ID {
 		t.Fatalf("failed steer should remain queued: %+v", qs)
 	}
 	eng.Cancel(tp.ID, "")
@@ -427,20 +356,19 @@ func TestDispatchQueueSteerSuccessMaterializesOnceAndMarksSeen(t *testing.T) {
 		case <-rctx.Done():
 		}
 	})
-	for _, id := range []string{"steerA", "steerB"} {
-		_, _ = st.CreateAgent(ctx, store.Agent{ID: id, Name: id, DisplayName: id, Adapter: "mock", Available: true})
-	}
-	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "队列 steer 成功"}, nil)
+	seedAgents(t, st,
+		store.Agent{ID: "steerA", Name: "steerA", DisplayName: "steerA", Adapter: "mock", Available: true},
+		store.Agent{ID: "steerB", Name: "steerB", DisplayName: "steerB", Adapter: "mock", Available: true},
+	)
+	tp := mustTopicTitle(t, st, "队列 steer 成功")
 
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@steerA @steerB 长任务"}); err != nil {
-		t.Fatalf("post 1: %v", err)
-	}
+	mustPost(t, eng, tp.ID, "@steerA @steerB 长任务")
 	for range 2 {
 		waitSignal(t, started, "steerable agents did not start")
 	}
-	queued, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@steerA @steerB 补充一次", Delivery: DeliveryQueue})
-	if err != nil || !queued.Queued || queued.QueuedEntry == nil {
-		t.Fatalf("expected queued entry, got %+v err=%v", queued, err)
+	queued := mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@steerA @steerB 补充一次", Delivery: DeliveryQueue})
+	if !queued.Queued || queued.QueuedEntry == nil {
+		t.Fatalf("expected queued entry, got %+v", queued)
 	}
 	res, err := eng.DispatchTopicQueueEntry(ctx, tp.ID, queued.QueuedEntry.ID, DispatchQueueInput{
 		Targets: []DispatchTargetAction{
@@ -451,25 +379,23 @@ func TestDispatchQueueSteerSuccessMaterializesOnceAndMarksSeen(t *testing.T) {
 	if err != nil || len(res.SteeredIDs) != 2 || res.Message == nil {
 		t.Fatalf("expected both steered with one materialized message, got %+v err=%v", res, err)
 	}
-	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
 	var userMsg store.Message
 	userCount := 0
-	for _, m := range msgs {
+	for _, m := range mustMessages(t, st, tp.ID) {
 		if m.SenderType == store.SenderUser && strings.Contains(m.Content, "补充一次") {
 			userCount++
 			userMsg = m
 		}
 	}
 	if userCount != 1 || userMsg.ID == "" {
-		t.Fatalf("expected exactly one materialized user message, count=%d msgs=%+v", userCount, msgs)
+		t.Fatalf("expected exactly one materialized user message, count=%d", userCount)
 	}
 	for _, id := range []string{"steerA", "steerB"} {
-		seen, _ := st.ListSeenMessageIDs(ctx, tp.ID, id)
-		if !seen[userMsg.ID] {
+		if seen, _ := st.ListSeenMessageIDs(ctx, tp.ID, id); !seen[userMsg.ID] {
 			t.Fatalf("materialized message %s not marked seen for %s", userMsg.ID, id)
 		}
 	}
-	if cur, _ := st.GetTopic(ctx, tp.ID); cur.LastReadSeq < userMsg.Seq {
+	if cur := mustGetTopic(t, st, tp.ID); cur.LastReadSeq < userMsg.Seq {
 		t.Fatalf("expected topic read watermark advanced to %d, got %d", userMsg.Seq, cur.LastReadSeq)
 	}
 	eng.Wait()
@@ -492,42 +418,27 @@ func TestExternalEventPromptEscapesClosingBoundary(t *testing.T) {
 
 func TestRecoverEndlessTopicsRespectsQueuePause(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "recover-paused.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
 	ctx := context.Background()
-	_, _ = st.CreateAgent(ctx, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true})
-
-	paused, _ := st.CreateTopic(ctx, store.Topic{
-		Title: "暂停的无穷话题", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking,
-	}, nil)
-	_, _ = st.CreateMessage(ctx, store.Message{TopicID: paused.ID, SenderType: store.SenderUser, Content: "暂停任务", Status: store.StatusComplete})
-	if _, err := st.SetTopicQueuePaused(ctx, paused.ID, true, "手动暂停"); err != nil {
-		t.Fatalf("pause queue: %v", err)
-	}
-	active, _ := st.CreateTopic(ctx, store.Topic{
-		Title: "可恢复的无穷话题", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking,
-	}, nil)
-	_, _ = st.CreateMessage(ctx, store.Message{TopicID: active.ID, SenderType: store.SenderUser, Content: "可恢复任务", Status: store.StatusComplete})
-
 	var calls atomic.Int32
 	started := make(chan struct{}, 2)
-	mock := runtime.NewMockRunner()
-	mock.Handler = func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	eng, st := setupTestEngineWithAgents(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		calls.Add(1)
 		select {
 		case started <- struct{}{}:
 		default:
 		}
 		<-rctx.Done()
+	}, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true})
+
+	paused := mustTopic(t, st, store.Topic{Title: "暂停的无穷话题", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking})
+	_, _ = st.CreateMessage(ctx, store.Message{TopicID: paused.ID, SenderType: store.SenderUser, Content: "暂停任务", Status: store.StatusComplete})
+	if _, err := st.SetTopicQueuePaused(ctx, paused.ID, true, "手动暂停"); err != nil {
+		t.Fatalf("pause queue: %v", err)
 	}
-	reg := runtime.NewDefaultRegistry()
-	reg.Register("mock", mock)
-	eng := New(st, reg)
-	count := len(eng.RecoverStartupTopics(ctx, nil))
-	if count != 1 {
+	active := mustTopic(t, st, store.Topic{Title: "可恢复的无穷话题", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking})
+	_, _ = st.CreateMessage(ctx, store.Message{TopicID: active.ID, SenderType: store.SenderUser, Content: "可恢复任务", Status: store.StatusComplete})
+
+	if count := len(eng.RecoverStartupTopics(ctx, nil)); count != 1 {
 		t.Fatalf("expected only unpaused topic recovered, got %d", count)
 	}
 	waitSignal(t, started, "unpaused endless topic did not resume")
@@ -536,8 +447,7 @@ func TestRecoverEndlessTopicsRespectsQueuePause(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("expected paused endless topic not to run, calls=%d", got)
 	}
-	qs, err := eng.GetTopicQueue(ctx, paused.ID)
-	if err != nil || !qs.Paused {
+	if qs, err := eng.GetTopicQueue(ctx, paused.ID); err != nil || !qs.Paused {
 		t.Fatalf("paused topic queue should remain paused, got %+v err=%v", qs, err)
 	}
 }
@@ -545,42 +455,34 @@ func TestRecoverEndlessTopicsRespectsQueuePause(t *testing.T) {
 func TestSettleWorkingTopicIfIdlePreservesLegitimateWorking(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "settle.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	reg := runtime.NewDefaultRegistry()
-	eng := New(st, reg)
+	st := openTestStore(t, "")
+	eng := New(st, runtime.NewDefaultRegistry())
 
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "合法运行态防误杀"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tp := mustTopicTitle(t, st, "合法运行态防误杀")
 	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicWorking, "dispatch 刚置 working", ""); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. Queued/busy slot (e.g. dispatchTargets set working before enqueue finishes): must remain working.
+	assertStatus := func(want store.TopicStatus, why string) {
+		t.Helper()
+		eng.settleWorkingTopicIfIdle(tp.ID)
+		if got := mustGetTopic(t, st, tp.ID); got.Status != want {
+			t.Fatalf("%s: status=%s, want %s", why, got.Status, want)
+		}
+	}
+
+	// 1. Queued/busy slot: must remain working.
 	eng.mu.Lock()
 	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true}
 	eng.mu.Unlock()
-	eng.settleWorkingTopicIfIdle(tp.ID)
-	got, err := st.GetTopic(ctx, tp.ID)
-	if err != nil || got.Status != store.TopicWorking {
-		t.Fatalf("expected working while slot busy, got %s err=%v", got.Status, err)
-	}
+	assertStatus(store.TopicWorking, "busy slot")
 
-	// 2. Parallel multi-agent slots: draining one sibling keeps working until the last slot drains.
+	// 2. Parallel sibling slot still busy: must remain working.
 	eng.mu.Lock()
 	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] = &agentSlot{busy: true}
 	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}].busy = false
 	eng.mu.Unlock()
-	eng.settleWorkingTopicIfIdle(tp.ID)
-	got, err = st.GetTopic(ctx, tp.ID)
-	if err != nil || got.Status != store.TopicWorking {
-		t.Fatalf("expected working while sibling slot busy, got %s err=%v", got.Status, err)
-	}
+	assertStatus(store.TopicWorking, "sibling slot busy")
 
 	// 3. Pending endless timer with no busy slots: must remain working.
 	eng.mu.Lock()
@@ -589,47 +491,25 @@ func TestSettleWorkingTopicIfIdlePreservesLegitimateWorking(t *testing.T) {
 	defer cancelTimer()
 	eng.endless.timers[tp.ID] = endlessTimerEntry{id: 1, cancel: cancelTimer}
 	eng.mu.Unlock()
-	eng.settleWorkingTopicIfIdle(tp.ID)
-	got, err = st.GetTopic(ctx, tp.ID)
-	if err != nil || got.Status != store.TopicWorking {
-		t.Fatalf("expected working while endless timer pending, got %s err=%v", got.Status, err)
-	}
+	assertStatus(store.TopicWorking, "endless timer pending")
 
 	// 4. All slots drained and timer cleared: now settles to idle.
 	eng.mu.Lock()
 	delete(eng.endless.timers, tp.ID)
 	eng.mu.Unlock()
-	eng.settleWorkingTopicIfIdle(tp.ID)
-	got, err = st.GetTopic(ctx, tp.ID)
-	if err != nil || got.Status != store.TopicIdle {
-		t.Fatalf("expected idle after all slots and timers drained, got %s err=%v", got.Status, err)
-	}
+	assertStatus(store.TopicIdle, "all drained")
 }
 
 func TestEngineMarkTopicReadClearsGroupAttentionQuietly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "group-read.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTestStore(t, "")
 	eng := New(st, runtime.NewDefaultRegistry())
 
-	tp, err := st.CreateTopic(ctx, store.Topic{
-		Title:       "群聊提醒自动清除",
-		ExternalKey: "clowder:group:g-test",
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tp := mustTopic(t, st, store.Topic{Title: "群聊提醒自动清除", ExternalKey: "clowder:group:g-test"})
 	if _, err := st.CreateMessage(ctx, store.Message{
-		TopicID:    tp.ID,
-		Channel:    store.ChannelPublic,
-		SenderType: store.SenderAgent,
-		AgentID:    "codex",
-		Content:    "@human 有新消息",
-		Status:     store.StatusComplete,
+		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "codex",
+		Content: "@human 有新消息", Status: store.StatusComplete,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +517,6 @@ func TestEngineMarkTopicReadClearsGroupAttentionQuietly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	got, err := eng.MarkTopicRead(ctx, tp.ID, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -666,16 +545,9 @@ func TestDispatchTargetsWorkingNotSettledPrematurely(t *testing.T) {
 		case <-rctx.Done():
 		}
 	})
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "真实 dispatch 工作态"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tp := mustTopicTitle(t, st, "真实 dispatch 工作态")
 	userMsg, err := st.CreateMessage(ctx, store.Message{
-		TopicID:    tp.ID,
-		Channel:    store.ChannelPublic,
-		SenderType: store.SenderUser,
-		Content:    "开工",
-		Status:     store.StatusComplete,
+		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, Content: "开工", Status: store.StatusComplete,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -685,14 +557,12 @@ func TestDispatchTargetsWorkingNotSettledPrematurely(t *testing.T) {
 	}
 	waitSignal(t, started, "dispatched agent did not start")
 	eng.settleWorkingTopicIfIdle(tp.ID)
-	during, err := st.GetTopic(ctx, tp.ID)
-	if err != nil || during.Status != store.TopicWorking {
-		t.Fatalf("expected working while dispatched run active, got %s err=%v", during.Status, err)
+	if during := mustGetTopic(t, st, tp.ID); during.Status != store.TopicWorking {
+		t.Fatalf("expected working while dispatched run active, got %s", during.Status)
 	}
 	close(release)
 	eng.Wait()
-	after, err := st.GetTopic(ctx, tp.ID)
-	if err != nil || after.Status != store.TopicIdle {
-		t.Fatalf("expected idle after dispatched run completed, got %s err=%v", after.Status, err)
+	if after := mustGetTopic(t, st, tp.ID); after.Status != store.TopicIdle {
+		t.Fatalf("expected idle after dispatched run completed, got %s", after.Status)
 	}
 }

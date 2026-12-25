@@ -49,19 +49,19 @@ export function MemberEmptyState({
                 </span>
               ))}
             </div>
-            <div className="member-empty-title">
+            <div className="empty-stage-title">
               {L(
                 `检测到 ${unaddedInstalledHarnesses.length} 个可用 CLI`,
                 `Detected ${unaddedInstalledHarnesses.length} ready CLI(s)`,
               )}
             </div>
-            <div className="member-empty-desc">
+            <div className="empty-stage-desc">
               {L(
                 "可直接预置为团队成员，模型与配置默认跟随各 CLI 自身设置。",
                 "Add them as team members right away. Models and defaults follow each CLI's own settings.",
               )}
             </div>
-            <div className="member-empty-actions">
+            <div className="empty-stage-actions">
               <button
                 type="button"
                 className="btn primary"
@@ -93,19 +93,19 @@ export function MemberEmptyState({
                 </span>
               ))}
             </div>
-            <div className="member-empty-title">
+            <div className="empty-stage-title">
               {hint ? L("供应商缺少配置", "Provider setup required") : L(
                 `检测到 ${unauthInstalledHarnesses.length} 个 CLI，待登录或配置凭证`,
                 `Detected ${unauthInstalledHarnesses.length} CLI(s) awaiting sign-in`,
               )}
             </div>
-            <div className="member-empty-desc">
+            <div className="empty-stage-desc">
               {hint || L(
                 "完成登录或配置 API Key 后，即可自动预置并加入当前团队。",
                 "Sign in or configure an API key to automatically add them to your team.",
               )}
             </div>
-            <div className="member-empty-actions">
+            <div className="empty-stage-actions">
               <button
                 type="button"
                 className="btn primary"
@@ -154,16 +154,16 @@ export function MemberEmptyState({
           </>
         ) : (
           <>
-            <div className="member-empty-title">
+            <div className="empty-stage-title">
               {L("尚未检测到本机 AI CLI", "No local AI CLIs detected")}
             </div>
-            <div className="member-empty-desc">
+            <div className="empty-stage-desc">
               {L(
                 "先安装 Claude Code、Codex、DeepSeek (dsh) 等任意 CLI，完成后会自动同步到团队。",
                 "Install Claude Code, Codex, DeepSeek (dsh), or another supported CLI first. It will sync to your team automatically.",
               )}
             </div>
-            <div className="member-empty-actions">
+            <div className="empty-stage-actions">
               {onOpenCLITools ? (
                 <button
                   type="button"

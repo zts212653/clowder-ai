@@ -347,15 +347,15 @@ function SkillPreviewModal({
 }) {
   if (!skillPreview) return null;
   return (
-    <div className="lib-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="lib-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="lib-modal-head">
-          <span className="lib-modal-title">{skillPreview.name} · SKILL.md</span>
+        <div className="modal-head lib-modal-head">
+          <span className="modal-title">{skillPreview.name} · SKILL.md</span>
           <button type="button" className="lib-icon-btn" onClick={onClose}>
             <X size={15} />
           </button>
         </div>
-        <div className="lib-modal-body">
+        <div className="modal-body lib-modal-body">
           <pre className="lib-pre">{skillPreview.content}</pre>
         </div>
       </div>

@@ -21,11 +21,14 @@ import (
 )
 
 const (
-	defaultWorkingTTL  = 2 * time.Minute
-	httpRequestTimeout = 15 * time.Second
-	maxGroupNameRunes  = 48
-	syncPageLimit      = 200
+	defaultWorkingTTL   = 2 * time.Minute
+	httpRequestTimeout  = 15 * time.Second
+	maxGroupNameRunes   = 48
+	syncPageLimit       = 200
+	maxHubResponseBytes = 4 << 20
 )
+
+var errHubResponseTooLarge = errors.New("群服响应体超过读取上限")
 
 // InviteTarget describes a remote friend peer to invite into a group.
 type InviteTarget struct {
@@ -74,6 +77,9 @@ type GroupManager struct {
 	relayMgr       *relay.Manager
 	attachmentsDir string
 	httpClient     *http.Client
+
+	lifeMu sync.Mutex
+	bg     bgGroup
 
 	mu                  sync.RWMutex
 	dataDir             string
@@ -201,35 +207,6 @@ func (m *GroupManager) SetActivatedHook(fn func()) {
 	m.mu.Unlock()
 }
 
-// Start registers relay WS push listeners and ensures relay stays connected when joined to any group.
-func (m *GroupManager) Start() {
-	if m.relayMgr == nil {
-		return
-	}
-	m.relayMgr.SetRoomEventHandler(m.handleRelayRoomEvent, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_ = m.SyncAll(ctx)
-	})
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		m.reconcileRelayWatch(ctx)
-	}()
-}
-
-// HandlePeerOnlineChange updates transient online flags when relay reports peer_status changes.
-func (m *GroupManager) HandlePeerOnlineChange(deviceID string, online bool) {
-	if !online {
-		m.clearWorkingForDevice(deviceID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := m.store.UpdateCatGroupMemberOnline(ctx, deviceID, online); err == nil {
-		m.notifyUpdated(ctx)
-	}
-}
-
 // IsFriend reports whether deviceID is in the local trusted friends list.
 func (m *GroupManager) IsFriend(deviceID string) bool {
 	m.mu.RLock()
@@ -294,7 +271,7 @@ func (m *GroupManager) localProfile(ctx context.Context) (string, string, []stor
 	if strings.TrimSpace(name) == "" {
 		name = "我的猫咖"
 	}
-	return strings.TrimSpace(name), store.SanitizeUserAvatarLenient(avatar), sanitizeGroupCats(cats)
+	return strings.TrimSpace(name), store.SanitizeUserAvatarLenient(avatar), sanitizeGroupCatsWithBudget(cats, false)
 }
 
 func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) []store.CatGroupCat {
@@ -312,7 +289,7 @@ func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) [
 			out = append(out, c)
 		}
 	}
-	return out
+	return sanitizeGroupCats(out)
 }
 
 func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath string, reqBody any, out any) error {
@@ -352,13 +329,16 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {
 			msg = resp.Status
 		}
 		return fmt.Errorf("群服错误 (%d): %s", resp.StatusCode, msg)
+	}
+	if len(raw) > maxHubResponseBytes {
+		return errHubResponseTooLarge
 	}
 	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -444,6 +424,9 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 }
 
 func (m *GroupManager) notifyUpdated(ctx context.Context) {
+	if m.bg.isClosed() || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
 	m.mu.RLock()
 	fn := m.onUpdatedFn
 	m.mu.RUnlock()

@@ -56,7 +56,7 @@ function RepoSummaryRow({
       {!isPrimary && (
         <button
           type="button"
-          className="crumb-pop-rm"
+          className="icon-btn is-xs crumb-pop-rm"
           title={L("卸载此参考目录", "Detach reference folder")}
           onClick={(e) => {
             e.stopPropagation();

@@ -227,18 +227,14 @@ func TestSpawnSubtopicDailyCrossProjectAndStandalone(t *testing.T) {
 	}
 	waitRoutingNote := func(topicID, want string) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			msgs, _ := st.ListMessages(ctx, topicID, 0)
-			for _, m := range msgs {
+		waitUntil(t, 2*time.Second, func() bool {
+			for _, m := range mustMessages(t, st, topicID) {
 				if m.RoutingNote == want {
-					return
+					return true
 				}
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		msgs, _ := st.ListMessages(ctx, topicID, 0)
-		t.Fatalf("expected routingNote %q on topic %s, got %+v", want, topicID, msgs)
+			return false
+		}, "routingNote "+want)
 	}
 
 	msgs1, _ := st.ListMessages(ctx, res1.Topic.ID, 0)
@@ -338,53 +334,21 @@ func TestSpawnSubtopicDailyCrossProjectAndStandalone(t *testing.T) {
 		t.Fatalf("expected project %s by ID, got %#v", dup1.ID, res4.Topic.Projects)
 	}
 
-	// 5. Invalid and ambiguous project references fail fast without polluting source topic.
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID: daily.ID,
-		Title:         "不存在的项目",
-		ProjectIDs:    []string{"no-such-project"},
-		FromAgent:     true,
-		FromAgentID:   "claude",
-	}); err == nil {
-		t.Fatalf("expected unknown project reference to fail")
-	}
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID: daily.ID,
-		Title:         "重名项目",
-		ProjectIDs:    []string{"same-name"},
-		FromAgent:     true,
-		FromAgentID:   "claude",
-	}); err == nil || !strings.Contains(err.Error(), "多个同名项目") {
-		t.Fatalf("expected ambiguous project name error, got %v", err)
-	}
-
-	// 6. Explicit unknown lead/preferred or bad sourceMessageId fail fast before creating a topic.
+	// 5 & 6. Invalid/ambiguous project refs and unknown lead/preferred/sourceMessageId fail fast.
 	ghostLead := "ghost-lead"
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID: srcProjTopic.ID,
-		Title:         "幽灵统筹",
-		LeadAgentID:   &ghostLead,
-		FromAgent:     true,
-		FromAgentID:   "claude",
-	}); err == nil || !strings.Contains(err.Error(), "unknown leadAgentId") {
-		t.Fatalf("expected unknown leadAgentId error, got %v", err)
-	}
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID:     srcProjTopic.ID,
-		Title:             "幽灵偏好",
-		PreferredAgentIDs: []string{"claude", "ghost-pref"},
-		FromAgent:         true,
-		FromAgentID:       "claude",
-	}); err == nil || !strings.Contains(err.Error(), "ghost-pref") {
-		t.Fatalf("expected unknown preferredAgentIds error, got %v", err)
-	}
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID:   srcProjTopic.ID,
-		SourceMessageID: "no-such-msg",
-		Title:           "幽灵来源消息",
-		FromAgent:       true,
-		FromAgentID:     "claude",
-	}); err == nil || !strings.Contains(err.Error(), "unknown sourceMessageId") {
-		t.Fatalf("expected unknown sourceMessageId error, got %v", err)
+	for _, tc := range []struct {
+		req     SpawnSubtopicRequest
+		wantErr string
+	}{
+		{SpawnSubtopicRequest{SourceTopicID: daily.ID, Title: "不存在的项目", ProjectIDs: []string{"no-such-project"}, FromAgent: true, FromAgentID: "claude"}, ""},
+		{SpawnSubtopicRequest{SourceTopicID: daily.ID, Title: "重名项目", ProjectIDs: []string{"same-name"}, FromAgent: true, FromAgentID: "claude"}, "多个同名项目"},
+		{SpawnSubtopicRequest{SourceTopicID: srcProjTopic.ID, Title: "幽灵统筹", LeadAgentID: &ghostLead, FromAgent: true, FromAgentID: "claude"}, "unknown leadAgentId"},
+		{SpawnSubtopicRequest{SourceTopicID: srcProjTopic.ID, Title: "幽灵偏好", PreferredAgentIDs: []string{"claude", "ghost-pref"}, FromAgent: true, FromAgentID: "claude"}, "ghost-pref"},
+		{SpawnSubtopicRequest{SourceTopicID: srcProjTopic.ID, SourceMessageID: "no-such-msg", Title: "幽灵来源消息", FromAgent: true, FromAgentID: "claude"}, "unknown sourceMessageId"},
+	} {
+		_, err := eng.SpawnSubtopic(ctx, tc.req)
+		if err == nil || (tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Fatalf("SpawnSubtopic(%q) err=%v, want %q", tc.req.Title, err, tc.wantErr)
+		}
 	}
 }

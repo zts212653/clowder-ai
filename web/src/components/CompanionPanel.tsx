@@ -292,7 +292,7 @@ function CompanionPanelHeader({
       : L("立刻整理记忆", "Organize now");
   return (
     <div className="comp-head">
-      <div className="scene-tabs" role="tablist">
+      <div className="scene-tabs no-scrollbar" role="tablist">
         <button
           type="button"
           role="tab"

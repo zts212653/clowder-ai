@@ -73,7 +73,7 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 	resolvedFiles := make([]string, 0, len(rawFiles))
 	fileLabels := make([]string, 0, len(rawFiles))
 	for _, fp := range rawFiles {
-		realPath, err := h.s.validateAgentFriendUploadPath(ctx, tp.ID, fp)
+		realPath, err := h.s.validateFriendUploadPath(fp)
 		if err != nil {
 			return result, err
 		}
@@ -167,7 +167,7 @@ func (h friendSendHandler) Execute(ctx context.Context, a store.Approval) (any, 
 		}
 		revalidated := make([]string, 0, len(p.FilePaths))
 		for _, fp := range p.FilePaths {
-			realPath, err := h.s.validateAgentFriendUploadPath(ctx, tp.ID, fp)
+			realPath, err := h.s.validateFriendUploadPath(fp)
 			if err != nil {
 				return nil, "", err
 			}

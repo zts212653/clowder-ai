@@ -503,9 +503,24 @@ export function retryLimitedPage(state: BrowserState | undefined, retry: (next: 
   return () => { capacityWaiters.delete(resume); };
 }
 
+export class BrowserCommandError extends Error {
+  readonly status?: number;
+  readonly disconnected: boolean;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "BrowserCommandError";
+    this.status = status;
+    this.disconnected = status === undefined || status === 503;
+  }
+}
+
 export async function browserCommand(action: string, tabId: string, data = {}): Promise<BrowserState> {
   const res = await bridgeFetch("/quick-browser/command", { method: "POST", body: { action, tabId, ...data } });
-  if (!res?.ok) throw new Error((await res?.json().catch(() => null))?.error || "Desktop bridge unavailable");
+  if (!res?.ok) {
+    const msg = (await res?.json().catch(() => null))?.error || "Desktop bridge unavailable";
+    throw new BrowserCommandError(msg, res?.status);
+  }
   if (action === "destroy") capacityWaiters.forEach((resume) => resume());
   return res.json();
 }

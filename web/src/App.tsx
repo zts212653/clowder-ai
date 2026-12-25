@@ -37,6 +37,7 @@ import {
   supportsEmbeddedBrowser,
 } from "./lib/desktopBridge";
 import { I18nContext } from "./lib/i18n";
+import { topicNeedsReadSync } from "./lib/inbox";
 import type { FocusContext } from "./lib/notifications";
 import { openQuickBrowserLink } from "./lib/openRouter";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "./lib/paneWidth";
@@ -85,9 +86,10 @@ function useAppNavigationActions(params: AppNavigationActionsParams) {
   } = params;
 
   const getCurrentFocusContext = useCallback((): FocusContext => {
+    const domVisible = typeof document !== "undefined" && document.visibilityState === "visible";
     const windowFocusedNow = isDesktopApp()
-      ? windowFocusedRef.current
-      : typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+      ? windowFocusedRef.current || (domVisible && document.hasFocus())
+      : domVisible && document.hasFocus();
     const f = navFlagsRef.current;
     const viewingChat =
       !f.worksOpen && !f.libraryOpen && !f.usageOpen && !f.dataOpen &&
@@ -362,7 +364,14 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   const prefs = useAppPreferences({ onAgentsSnapshot: workspace.setAgents });
   const modals = useAppModals();
 
-  const { clearManualUnread, refreshSchedules, refreshInbox } = workspace;
+  const {
+    clearManualUnread,
+    externalTopicRef,
+    handleMarkTopicRead,
+    refreshSchedules,
+    refreshInbox,
+    topicsRef,
+  } = workspace;
   const { resetSecondaryViews, openSimpleView, setInboxOpen, setCreatingNewTopic, setActiveTopicId } = nav;
 
   const openTopicById = useCallback(
@@ -372,8 +381,23 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
       resetSecondaryViews();
       setCreatingNewTopic(false);
       setActiveTopicId(id);
+      const target =
+        topicsRef.current.find((t) => t.id === id) ??
+        (externalTopicRef.current?.id === id ? externalTopicRef.current : undefined);
+      if (target && topicNeedsReadSync(target)) {
+        void handleMarkTopicRead(target);
+      }
     },
-    [clearManualUnread, resetSecondaryViews, setInboxOpen, setCreatingNewTopic, setActiveTopicId],
+    [
+      clearManualUnread,
+      externalTopicRef,
+      handleMarkTopicRead,
+      resetSecondaryViews,
+      setInboxOpen,
+      setCreatingNewTopic,
+      setActiveTopicId,
+      topicsRef,
+    ],
   );
 
   const openSchedulesView = useCallback(() => {

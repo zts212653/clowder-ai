@@ -102,7 +102,7 @@ function ChatPinButton({
   return (
     <button
       type="button"
-      className={`chat-pin-btn${pinned ? " is-pinned" : ""}`}
+      className={`icon-btn chat-pin-btn${pinned ? " is-pinned" : ""}`}
       title={pinned ? L("取消置顶此话题", "Unpin topic") : L("置顶此话题", "Pin topic")}
       aria-label={pinned ? L("取消置顶此话题", "Unpin topic") : L("置顶此话题", "Pin topic")}
       aria-pressed={pinned}

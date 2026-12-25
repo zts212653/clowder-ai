@@ -1,5 +1,5 @@
 import { ApiError, api, topicFileDownloadUrl } from "./api.ts";
-import { supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL } from "./desktopBridge.ts";
+import { getDesktopBridgeInfo, supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL } from "./desktopBridge.ts";
 import { downloadFileFromHref } from "./desktopDownload.ts";
 
 export type Intent = "preview" | "external" | "download" | "reveal" | "browser";
@@ -172,8 +172,69 @@ export function registerEmbeddedBrowser(open: (url: string) => boolean) {
   return () => { if (openEmbedded === open) openEmbedded = undefined; };
 }
 
+function normalizeUrlHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+}
+
+function effectiveUrlPort(u: URL): string {
+  return u.port || (u.protocol === "https:" ? "443" : "80");
+}
+
+function isLoopbackHost(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1" || host === "::" || host === "0:0:0:0:0:0:0:1" || host === "0:0:0:0:0:0:0:0") return true;
+  return /^(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0)$/.test(host);
+}
+
+/**
+ * Mirrors desktop `cdpengine.ValidateTargetURL` origin blocking: the embedded
+ * browser rejects Clowder's own backend and desktop bridge origins for security,
+ * so those URLs must fall back to the OS default browser instead of opening a
+ * broken embedded browser tab.
+ */
+export function isBlockedEmbeddedBrowserOrigin(rawUrl: string): boolean {
+  let target: URL;
+  try {
+    target = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+  const host = normalizeUrlHost(target.hostname);
+  const targetPort = effectiveUrlPort(target);
+  const blockedOrigins: string[] = [];
+  if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
+    blockedOrigins.push(window.location.origin);
+  }
+  const bridgeUrl = getDesktopBridgeInfo()?.bridgeUrl;
+  if (bridgeUrl) blockedOrigins.push(bridgeUrl);
+  for (const origin of blockedOrigins) {
+    let blocked: URL;
+    try {
+      blocked = new URL(origin);
+    } catch {
+      continue;
+    }
+    if (effectiveUrlPort(blocked) !== targetPort) continue;
+    const blockedHost = normalizeUrlHost(blocked.hostname);
+    if (host === blockedHost || (isLoopbackHost(host) && isLoopbackHost(blockedHost))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function canOpenInEmbeddedBrowser(rawUrl: string): boolean {
+  if (!supportsEmbeddedBrowser()) return false;
+  const parsed = parseSafeExternalURL(rawUrl);
+  if (!parsed || (parsed.scheme !== "http" && parsed.scheme !== "https")) return false;
+  return !isBlockedEmbeddedBrowserOrigin(parsed.url);
+}
+
 function openBrowser(url: string) {
-  return supportsEmbeddedBrowser() && (openEmbedded?.(url) ?? false);
+  if (!supportsEmbeddedBrowser()) return false;
+  if (url && isBlockedEmbeddedBrowserOrigin(url)) return false;
+  return openEmbedded?.(url) ?? false;
 }
 
 // The caller owns the external fallback.

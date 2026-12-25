@@ -156,7 +156,7 @@ function InboxDrawerHeader({
           </div>
           <button
             type="button"
-            className="inbox-close-btn"
+            className="icon-btn is-sm"
             title={L("收起收件箱", "Close Inbox")}
             aria-label={L("收起收件箱", "Close Inbox")}
             onClick={onClose}

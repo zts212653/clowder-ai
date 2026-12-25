@@ -9,7 +9,8 @@
   gap: 4px;
 }
 
-.m-msg-user {
+.m-msg-user,
+.m-msg-group-bubble {
   background: var(--subtle);
   border-radius: 15px 15px 4px 15px;
   padding: 9px 13px;
@@ -24,6 +25,11 @@
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
+}
+
+.m-msg-group-bubble {
+  border-radius: 4px 15px 15px 15px;
+  align-self: flex-start;
 }
 
 .m-user-md {
@@ -111,7 +117,8 @@
   color: var(--ink-3);
 }
 
-.m-msg-foot-btn {
+.m-msg-foot-btn,
+.m-msg-head-btn {
   width: 24px;
   height: 24px;
   border-radius: 6px;
@@ -126,7 +133,8 @@
   color: var(--ink-strong);
 }
 
-.m-msg-foot-btn.is-copied {
+.m-msg-foot-btn.is-copied,
+.m-msg-head-btn.is-copied {
   color: var(--green);
 }
 
@@ -191,24 +199,6 @@
   max-width: 92%;
 }
 
-.m-msg-group-bubble {
-  background: var(--subtle);
-  border-radius: 4px 15px 15px 15px;
-  padding: 9px 13px;
-  font-size: var(--font-size-content);
-  line-height: 1.54;
-  color: var(--ink-strong);
-  word-break: break-word;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-self: flex-start;
-  max-width: 100%;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
-}
-
 .m-msg-lead-ico {
   color: var(--blue);
   display: inline-flex;
@@ -245,20 +235,12 @@
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  color: var(--ink-3);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .m-msg-head-btn:active,
 .m-msg-head-btn.is-active {
   background: var(--subtle);
   color: var(--ink-strong);
-}
-
-.m-msg-head-btn.is-copied {
-  color: var(--green);
 }
 
 .m-msg-info-strip {

@@ -102,35 +102,23 @@ func TestFormatSilentDuration(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC)
 	start := now.Add(-10 * time.Minute)
+	ptr := func(v time.Time) *time.Time { return &v }
 
-	recent := now.Add(-119 * time.Second)
-	if got := FormatSilentDuration(now, start, &recent, AgentSilentThreshold); got != "" {
-		t.Fatalf("expected empty hint below 2m threshold, got %q", got)
+	cases := []struct {
+		last *time.Time
+		want string
+	}{
+		{ptr(now.Add(-119 * time.Second)), ""},
+		{ptr(now.Add(-2 * time.Minute)), "已 2m 无新输出"},
+		{ptr(now.Add(-26 * time.Minute)), "已 26m 无新输出"},
+		{ptr(now.Add(-60 * time.Minute)), "已 1h 无新输出"},
+		{ptr(now.Add(-75 * time.Minute)), "已 1h15m 无新输出"},
+		{nil, "已 10m 无新输出"},
 	}
-
-	twoMin := now.Add(-2 * time.Minute)
-	if got := FormatSilentDuration(now, start, &twoMin, AgentSilentThreshold); got != "已 2m 无新输出" {
-		t.Fatalf("expected '已 2m 无新输出', got %q", got)
-	}
-
-	twentySix := now.Add(-26 * time.Minute)
-	if got := FormatSilentDuration(now, start, &twentySix, AgentSilentThreshold); got != "已 26m 无新输出" {
-		t.Fatalf("expected '已 26m 无新输出', got %q", got)
-	}
-
-	oneHour := now.Add(-60 * time.Minute)
-	if got := FormatSilentDuration(now, start, &oneHour, AgentSilentThreshold); got != "已 1h 无新输出" {
-		t.Fatalf("expected '已 1h 无新输出', got %q", got)
-	}
-
-	oneHourFifteen := now.Add(-75 * time.Minute)
-	if got := FormatSilentDuration(now, start, &oneHourFifteen, AgentSilentThreshold); got != "已 1h15m 无新输出" {
-		t.Fatalf("expected '已 1h15m 无新输出', got %q", got)
-	}
-
-	// When lastEventAt is nil, falls back to startedAt.
-	if got := FormatSilentDuration(now, start, nil, AgentSilentThreshold); got != "已 10m 无新输出" {
-		t.Fatalf("expected fallback to startedAt ('已 10m 无新输出'), got %q", got)
+	for _, tc := range cases {
+		if got := FormatSilentDuration(now, start, tc.last, AgentSilentThreshold); got != tc.want {
+			t.Fatalf("FormatSilentDuration(%v) = %q, want %q", tc.last, got, tc.want)
+		}
 	}
 }
 
@@ -197,39 +185,25 @@ func TestEngineToolProgressPreviewLastEventAtAndCleanResult(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "工具实时进度流测试"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tp := mustTopicTitle(t, st, "工具实时进度流测试")
 	topicID := tp.ID
 
 	evCh, unsub := eng.Broker().Subscribe(topicID)
 	defer unsub()
 
-	if _, err := eng.PostUserMessage(ctx, PostInput{
-		TopicID: topicID,
-		Content: "@claude 跑下验证",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
+	mustPost(t, eng, topicID, "@claude 跑下验证")
 	<-toolRunning
-	// Wait until ActiveAgentStates reflects the tool_use event.
-	deadline := time.Now().Add(3 * time.Second)
+
 	var firstState ActiveAgentState
-	for time.Now().Before(deadline) {
+	waitUntil(t, 3*time.Second, func() bool {
 		states := eng.ActiveAgentStates(topicID)
 		if st, ok := states["claude"]; ok && st.LastEventAt != nil && strings.Contains(st.Activity, "verify.js") {
 			firstState = st
-			break
+			return true
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if firstState.LastEventAt == nil {
-		t.Fatal("expected ActiveAgentStates to expose non-nil LastEventAt after EventToolUse")
-	}
+		return false
+	}, "ActiveAgentStates non-nil LastEventAt after EventToolUse")
 
-	// Reading snapshots (ActiveAgentStates / PeekTopic / ListPeerTopics) must NEVER mutate LastEventAt.
 	time.Sleep(40 * time.Millisecond)
 	againStates := eng.ActiveAgentStates(topicID)
 	peek1, err := eng.PeekTopic(ctx, topicID, "", "", 5)
@@ -246,38 +220,24 @@ func TestEngineToolProgressPreviewLastEventAtAndCleanResult(t *testing.T) {
 		t.Fatalf("PeekTopic LastEventAt mismatch: %+v", peek1.ActiveAgents)
 	}
 
-	// Now send tool_progress + retry events and verify LastEventAt advances and hydrated preview is bounded.
 	close(releaseProgress)
 	<-progressSeen
 
-	var sawToolProgressSSE bool
-	waitSSE := time.After(3 * time.Second)
-	for !sawToolProgressSSE {
-		select {
-		case ev := <-evCh:
-			if ev.Type == "tool_progress" {
-				if m, ok := ev.Data.(map[string]any); ok {
-					out, _ := m["output"].(string)
-					if strings.Contains(out, "output line 80") && !strings.Contains(out, "output line 01") {
-						sawToolProgressSSE = true
-					}
-				}
-			}
-		case <-waitSSE:
-			t.Fatal("timed out waiting for tool_progress SSE event")
+	waitSSE(t, evCh, 3*time.Second, func(ev SSEEvent) bool {
+		if ev.Type != "tool_progress" {
+			return false
 		}
-	}
+		m, ok := ev.Data.(map[string]any)
+		out, _ := m["output"].(string)
+		return ok && strings.Contains(out, "output line 80") && !strings.Contains(out, "output line 01")
+	}, "tool_progress SSE event")
 
 	statesAfterProgress := eng.ActiveAgentStates(topicID)
 	if statesAfterProgress["claude"].LastEventAt == nil || !statesAfterProgress["claude"].LastEventAt.After(*firstState.LastEventAt) {
 		t.Fatalf("expected LastEventAt to advance on real CLI progress events: before=%v after=%v", firstState.LastEventAt, statesAfterProgress["claude"].LastEventAt)
 	}
 
-	// HydrateStreamingMessages must expose the bounded live preview on the running tool_use.
-	msgsLive, err := st.ListMessages(ctx, topicID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	msgsLive := mustMessages(t, st, topicID)
 	eng.HydrateStreamingMessages(topicID, msgsLive)
 	var liveAgent store.Message
 	for _, m := range msgsLive {
@@ -287,30 +247,18 @@ func TestEngineToolProgressPreviewLastEventAtAndCleanResult(t *testing.T) {
 	}
 	var foundPreview bool
 	for _, te := range liveAgent.ToolEvents {
-		if te.Type == "tool_use" && te.ID == "t1" {
-			if strings.Contains(te.Output, "output line 80") && !strings.Contains(te.Output, "output line 01") && len(te.Output) <= maxToolProgressPreviewBytes {
-				foundPreview = true
-			}
+		if te.Type == "tool_use" && te.ID == "t1" && strings.Contains(te.Output, "output line 80") && !strings.Contains(te.Output, "output line 01") && len(te.Output) <= maxToolProgressPreviewBytes {
+			foundPreview = true
 		}
 	}
 	if !foundPreview {
 		t.Fatalf("expected hydrated streaming tool_use to carry bounded tail preview, got %+v", liveAgent.ToolEvents)
 	}
 
-	// Finish turn and verify transient tool_use preview is cleared while final tool_result is intact.
 	close(releaseFinish)
 	eng.Wait()
 
-	msgsFinal, err := st.ListMessages(ctx, topicID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var finalAgent store.Message
-	for _, m := range msgsFinal {
-		if m.SenderType == store.SenderAgent {
-			finalAgent = m
-		}
-	}
+	finalAgent := persistedAgentMessage(t, st, topicID)
 	var sawCleanUse, sawFinalResult, sawRetryPair bool
 	for _, te := range finalAgent.ToolEvents {
 		if te.Type == "tool_use" && te.ID == "t1" {

@@ -165,14 +165,14 @@ export function FriendCardModal({ card, onCopyText, onClose }: FriendCardModalPr
   };
 
   return (
-    <div className="friends-modal-scrim" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="friends-modal friends-modal-pass" onClick={(e) => e.stopPropagation()}>
-        <div className="friends-modal-head">
+        <div className="modal-head friends-modal-head">
           <div className="friends-modal-title-wrap">
             <span className="friends-brand-emblem" aria-hidden="true">
               <img src="/icon-192.png" alt="" />
             </span>
-            <h3 className="friends-modal-title">{L("我的猫咖名片", "My Clowder Card")}</h3>
+            <h3 className="modal-title">{L("我的猫咖名片", "My Clowder Card")}</h3>
           </div>
           <button
             type="button"

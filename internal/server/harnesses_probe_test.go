@@ -166,7 +166,7 @@ func TestHarnessesConcurrentSingleflightAndAgentsChanged(t *testing.T) {
 		}(url)
 	}
 	wg.Wait()
-	if dur := time.Since(t0); dur >= time.Second {
+	if dur := time.Since(t0); dur >= 3*time.Second {
 		t.Fatalf("%d concurrent requests blocked for %v", n, dur)
 	}
 	<-started

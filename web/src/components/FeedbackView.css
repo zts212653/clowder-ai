@@ -35,7 +35,7 @@
 
 .feedback-env-opts { gap: 4px 16px; }
 .feedback-section-sub, .feedback-hint { font-size: 0.92857rem; line-height: 1.4; color: var(--ink-3); }
-.feedback-hint { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; min-width: 0; }
+.feedback-hint { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px; min-width: 0; }
 
 .feedback-check { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; max-width: 100%; font-size: 0.92857rem; color: var(--ink-2); cursor: pointer; }
 .feedback-check > span { min-width: 0; overflow-wrap: anywhere; }
@@ -72,7 +72,6 @@
 .feedback-refresh-btn:disabled { opacity: 0.5; cursor: default; }
 .feedback-refresh-btn:disabled:hover { background: transparent; }
 .feedback-body .feedback-analysis-btn { min-height: 28px; margin-left: auto; }
-.feedback-hint { gap: 3px 10px; }
 .feedback-hint > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 .feedback-hint-actions { gap: 2px 8px; }
 .feedback-link-btn, .feedback-error-action {

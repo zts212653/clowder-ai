@@ -56,18 +56,24 @@ func (m *Manager) Activate() error {
 		return nil
 	}
 	m.store.mu.Lock()
+	if m.store.closed {
+		m.store.mu.Unlock()
+		return ErrManagerClosed
+	}
 	alreadyExplicit := m.store.state.Activated != nil && *m.store.state.Activated
 	wasActive := m.store.state.IsActivated()
 	if !alreadyExplicit {
+		prevActivated := m.store.state.Activated
 		m.store.state.Activated = boolPtr(true)
 		if err := m.store.saveLocked(); err != nil {
+			m.store.state.Activated = prevActivated
 			m.store.mu.Unlock()
 			return err
 		}
 	}
 	m.store.mu.Unlock()
 
-	if !wasActive {
+	if !wasActive && !m.isClosed() {
 		m.reconcileLANListener()
 		m.reconcileRelayDemand()
 		m.reconcileLocalRetryLoop()
@@ -83,6 +89,10 @@ func (m *Manager) Activate() error {
 // so General Settings and Friends "My Card" stay strictly synchronized.
 func (m *Manager) UpdateUserProfile(ctx context.Context, displayName *string, avatar *string) (SnapshotView, error) {
 	m.store.mu.Lock()
+	if m.store.closed {
+		m.store.mu.Unlock()
+		return SnapshotView{}, ErrManagerClosed
+	}
 	p := m.store.state.Profile
 	if displayName != nil {
 		v := sanitizeDisplayLabel(*displayName, 48)
@@ -98,8 +108,12 @@ func (m *Manager) UpdateUserProfile(ctx context.Context, displayName *string, av
 		}
 		p.Avatar = clean
 	}
+	prev := m.store.state.Profile
 	m.store.state.Profile = p
 	err := m.store.saveLocked()
+	if err != nil {
+		m.store.state.Profile = prev
+	}
 	m.store.mu.Unlock()
 	if err != nil {
 		return SnapshotView{}, err
@@ -110,6 +124,9 @@ func (m *Manager) UpdateUserProfile(ctx context.Context, displayName *string, av
 
 // UpdateProfile updates the local host card, exposed cats, friend-request toggle, and LAN direct settings.
 func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaultCatID *string, exposedCatIDs *[]string, acceptRequests *bool, lanEnabled *bool, lanPort *int, extraLANAddrs *[]string) (SnapshotView, error) {
+	if m.isClosed() {
+		return SnapshotView{}, ErrManagerClosed
+	}
 	if lanPort != nil {
 		if *lanPort < 0 || *lanPort > 65535 {
 			return SnapshotView{}, errors.New("端口必须在 0–65535 之间")
@@ -128,8 +145,8 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 	var preboundSrv *lanServer
 	if lanPort != nil && *lanPort > 0 && targetEnabled {
 		m.mu.RLock()
-		alreadyListening := !m.closed && m.lanSrv != nil && m.lanPort == *lanPort
-		closed := m.closed
+		closed := m.bg.isClosed()
+		alreadyListening := !closed && m.lanSrv != nil && m.lanPort == *lanPort
 		m.mu.RUnlock()
 		if !closed && !alreadyListening {
 			srv, err := startLANServer(*lanPort, m.handleLANPacket)
@@ -141,6 +158,13 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 	}
 
 	m.store.mu.Lock()
+	if m.store.closed {
+		m.store.mu.Unlock()
+		if preboundSrv != nil {
+			preboundSrv.Close()
+		}
+		return SnapshotView{}, ErrManagerClosed
+	}
 	p := m.store.state.Profile
 	if displayName != nil {
 		v := sanitizeDisplayLabel(*displayName, 48)
@@ -187,9 +211,15 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 	if extraLANAddrs != nil {
 		p.ExtraLANAddrs = cleanAddrList(*extraLANAddrs)
 	}
+	prevActivated := m.store.state.Activated
+	prevProfile := m.store.state.Profile
 	m.store.state.Activated = boolPtr(true)
 	m.store.state.Profile = p
 	err := m.store.saveLocked()
+	if err != nil {
+		m.store.state.Activated = prevActivated
+		m.store.state.Profile = prevProfile
+	}
 	m.store.mu.Unlock()
 	if err != nil {
 		if preboundSrv != nil {
@@ -205,7 +235,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 			m.reconcileLANListener()
 		} else {
 			m.mu.Lock()
-			if m.closed {
+			if m.bg.isClosed() {
 				m.mu.Unlock()
 				preboundSrv.Close()
 			} else {
@@ -233,4 +263,59 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 	snap := m.Snapshot(ctx)
 	m.notifyUpdated()
 	return snap, nil
+}
+
+func resolveSenderCatName(requestedName, requestedAgentID string, exposed []FriendCat) string {
+	if len(exposed) == 0 {
+		return ""
+	}
+	if aid := strings.TrimSpace(requestedAgentID); aid != "" {
+		for _, c := range exposed {
+			if c.ID == aid {
+				return c.Name
+			}
+		}
+	}
+	if name := strings.TrimSpace(requestedName); name != "" {
+		for _, c := range exposed {
+			if strings.EqualFold(c.Name, name) || strings.EqualFold(c.ID, name) {
+				return c.Name
+			}
+		}
+	}
+	// Never expose a hidden cat's identity: fall back to the friend's default exposed cat.
+	return exposed[0].Name
+}
+
+func (m *Manager) resolveTargetCatForFriend(ctx context.Context, friend Friend, requested string, matched *ThreadRoute) (string, string, error) {
+	callable := make(map[string]bool)
+	exposed, defID := m.exposedCatsForFriend(ctx, friend.DeviceID, callable)
+	if len(exposed) == 0 {
+		if len(friend.ExposedCatIDs) > 0 {
+			return "", "", fmt.Errorf("%w: 当前未向该好友开放任何接待猫，请主人重新选择开放猫", ErrNoExposedCat)
+		}
+		return "", "", nil
+	}
+	q := strings.TrimSpace(requested)
+	if q != "" {
+		for _, c := range exposed {
+			if callable[c.ID] && (strings.EqualFold(c.ID, q) || strings.EqualFold(c.Name, q)) {
+				return c.ID, c.Name, nil
+			}
+		}
+		// Never silently substitute another cat when the requested cat is not exposed.
+		return "", "", fmt.Errorf("%w: %q", ErrTargetCatNotExposed, q)
+	}
+	// Matched work-topic replies prefer the originating cat when it is still exposed.
+	if matched != nil && strings.TrimSpace(matched.LocalAgentID) != "" {
+		for _, c := range exposed {
+			if c.ID == matched.LocalAgentID && callable[c.ID] {
+				return c.ID, c.Name, nil
+			}
+		}
+	}
+	if defID != "" {
+		return defID, exposed[0].Name, nil
+	}
+	return "", "", fmt.Errorf("%w: 当前没有可调用的接待猫", ErrNoExposedCat)
 }

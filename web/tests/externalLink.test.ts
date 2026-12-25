@@ -6,7 +6,14 @@ import {
   shouldInterceptDesktopAnchorClick,
   shouldRouteClickToQuickBrowser,
 } from "../src/lib/externalLink.ts";
-import { openExternalLink, openQuickBrowserLink, parseSafeExternalURL, registerEmbeddedBrowser } from "../src/lib/openRouter.ts";
+import {
+  canOpenInEmbeddedBrowser,
+  isBlockedEmbeddedBrowserOrigin,
+  openExternalLink,
+  openQuickBrowserLink,
+  parseSafeExternalURL,
+  registerEmbeddedBrowser,
+} from "../src/lib/openRouter.ts";
 import { setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
 
 test("parseSafeExternalURL allows safe external schemes and blocks XSS/local schemes", () => {
@@ -86,6 +93,21 @@ test("shouldInterceptDesktopAnchorClick intercepts external links without breaki
   );
   assert.equal(
     shouldInterceptDesktopAnchorClick("javascript:alert(1)", {
+      target: "_blank",
+      currentOrigin: "http://127.0.0.1:3030",
+    }),
+    false,
+  );
+  // Root-relative _blank links (e.g. inline HTML visual previews) must be intercepted and resolved.
+  assert.equal(
+    shouldInterceptDesktopAnchorClick("/api/v1/topics/1/visuals/chart.html", {
+      target: "_blank",
+      currentOrigin: "http://127.0.0.1:3030",
+    }),
+    true,
+  );
+  assert.equal(
+    shouldInterceptDesktopAnchorClick("//evil.example/x", {
       target: "_blank",
       currentOrigin: "http://127.0.0.1:3030",
     }),
@@ -206,6 +228,55 @@ test("openQuickBrowserLink routes to embedded browser and falls back to external
   assert.deepEqual(requests, [
     { url: "http://127.0.0.1:4141/open-url", body: { url: "https://example.com/docs" } },
   ]);
+});
+
+test("embedded browser routing skips host and bridge origins and falls back to external browser", async (t) => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { location: { origin: "http://127.0.0.1:3030" } };
+  setDesktopBridgeForTest({
+    bridgeUrl: "http://127.0.0.1:4141",
+    token: "tok",
+    platform: "darwin",
+    canOpenSettings: false,
+    supportsEmbeddedBrowser: true,
+  });
+  t.after(() => {
+    setDesktopBridgeForTest(null);
+    if (prevWindow === undefined) Reflect.deleteProperty(globalThis, "window");
+    else (globalThis as { window?: unknown }).window = prevWindow;
+  });
+
+  const embeddedCalls: string[] = [];
+  const off = registerEmbeddedBrowser((url) => {
+    embeddedCalls.push(url);
+    return true;
+  });
+  t.after(off);
+
+  const externalCalls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    externalCalls.push(JSON.parse(String(init.body)).url);
+    return Response.json({ ok: true });
+  });
+
+  for (const blocked of [
+    "http://127.0.0.1:3030/api/v1/works/wk_1/versions/5/raw?csp=2",
+    "http://localhost:3030/api/v1/topics/1/visuals/chart.html",
+    "http://[::1]:3030/",
+    "http://127.0.0.1:4141/events",
+  ]) {
+    assert.equal(isBlockedEmbeddedBrowserOrigin(blocked), true, blocked);
+    assert.equal(canOpenInEmbeddedBrowser(blocked), false, blocked);
+    assert.equal(await openQuickBrowserLink(blocked), true, blocked);
+  }
+  assert.deepEqual(embeddedCalls, []);
+  assert.equal(externalCalls.length, 4);
+
+  // Other loopback ports (e.g. user's local dev server) remain allowed in the embedded browser.
+  assert.equal(isBlockedEmbeddedBrowserOrigin("http://localhost:5173/app"), false);
+  assert.equal(canOpenInEmbeddedBrowser("http://localhost:5173/app"), true);
+  assert.equal(await openQuickBrowserLink("http://localhost:5173/app"), true);
+  assert.deepEqual(embeddedCalls, ["http://localhost:5173/app"]);
 });
 
 test("formatQuickBrowserQuote sanitizes brackets and newlines", () => {

@@ -57,6 +57,9 @@ func (m *GroupManager) stopWorkingTimerLocked(groupID string) {
 
 func (m *GroupManager) scheduleWorkingExpiryLocked(groupID string) {
 	m.stopWorkingTimerLocked(groupID)
+	if m.bg.isClosed() {
+		return
+	}
 	entries := m.workingByGroup[groupID]
 	if len(entries) == 0 {
 		delete(m.workingByGroup, groupID)
@@ -112,9 +115,14 @@ func (m *GroupManager) activeWorkingLocked(groupID string, now time.Time) ([]Wor
 }
 
 func (m *GroupManager) pruneExpiredWorking(groupID string, gen uint64) {
+	_, done, ok := m.bg.enter()
+	if !ok {
+		return
+	}
+	defer done()
 	m.mu.Lock()
-	if m.workingTimerGen[groupID] != gen {
-		// Superseded by a newer timer; ignore stale callback.
+	if m.bg.isClosed() || m.workingTimerGen[groupID] != gen {
+		// Closed or superseded by a newer timer; ignore stale callback.
 		m.mu.Unlock()
 		return
 	}
@@ -132,6 +140,10 @@ func (m *GroupManager) updateWorking(groupID string, wp WorkingPayload) {
 	key := workingEntryKey(wp)
 	now := time.Now()
 	m.mu.Lock()
+	if m.bg.isClosed() {
+		m.mu.Unlock()
+		return
+	}
 	if wp.Working {
 		if m.workingByGroup[groupID] == nil {
 			m.workingByGroup[groupID] = make(map[string]workingEntry)

@@ -351,9 +351,9 @@ export function APIProviderWorkspace({
         )}
 
         {provider.keys.length === 0 ? (
-          <div className="acct-empty">
-            <div className="acct-empty-title">{L("暂无密钥", "No keys yet")}</div>
-            <div className="acct-empty-desc">{L("添加一把 API Key 后即可自动同步到上方勾选的 CLI。", "Add an API key to sync it automatically to the checked CLIs above.")}</div>
+          <div className="empty-stage">
+            <div className="empty-stage-title">{L("暂无密钥", "No keys yet")}</div>
+            <div className="empty-stage-desc">{L("添加一把 API Key 后即可自动同步到上方勾选的 CLI。", "Add an API key to sync it automatically to the checked CLIs above.")}</div>
             <button type="button" className="btn primary" onClick={() => onOpenAddKey(provider)}>
               <Plus size={13} /><span>{L("添加 Key", "Add Key")}</span>
             </button>

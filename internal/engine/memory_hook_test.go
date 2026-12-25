@@ -26,13 +26,7 @@ func collectTurnRecords(eng *Engine) (*Engine, chan TurnRecord) {
 
 func waitRecord(t *testing.T, records <-chan TurnRecord, why string) TurnRecord {
 	t.Helper()
-	select {
-	case rec := <-records:
-		return rec
-	case <-time.After(2 * time.Second):
-		t.Fatalf("%s: no turn record", why)
-	}
-	return TurnRecord{}
+	return waitSignalTimeout(t, records, 2*time.Second, why+": no turn record")
 }
 
 func expectNoRecord(t *testing.T, records <-chan TurnRecord, why string) {
@@ -218,21 +212,10 @@ func TestTurnRecordFiresOnceWhenSequentialDispatch(t *testing.T) {
 		"unexpected record %+v", rec)
 
 	// Serial dispatch must run claude to completion before codex even starts.
-	waitUntil := func(why string, cond func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if cond() {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for %s", why)
-	}
-	waitUntil("first agent to start", func() bool { return started.Load() >= 1 })
+	waitUntil(t, 3*time.Second, func() bool { return started.Load() >= 1 }, "first agent to start")
 	memTestMust(t, started.Load() == 1, "second agent started before first completed: %d", started.Load())
 	unblock()
-	waitUntil("second agent to start", func() bool { return started.Load() >= 2 })
+	waitUntil(t, 3*time.Second, func() bool { return started.Load() >= 2 }, "second agent to start")
 	eng.Wait()
 	memTestMust(t, started.Load() == 2, "expected both agents to run, got %d", started.Load())
 	expectNoRecord(t, records, "sequential dispatch of one persisted message must notify exactly once")
@@ -240,15 +223,12 @@ func TestTurnRecordFiresOnceWhenSequentialDispatch(t *testing.T) {
 
 func TestTurnRecordFiresOnceForSteeredInterjection(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	st, err := store.Open(t.TempDir() + "/steer-hook.db")
-	memTestMust(t, err == nil, "open:%v", err)
-	t.Cleanup(func() { _ = st.Close() })
+	st := openTestStore(t, t.TempDir()+"/steer-hook.db")
+	seedAgents(t, st, store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true})
 	started := make(chan struct{}, 1)
 	steered := make(chan string, 2)
 	release := make(chan struct{})
-	mock := runtime.NewMockRunner()
-	mock.SteerHandler = func(ctx context.Context, _ runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng := newSteerMockEngine(st, func(ctx context.Context, _ runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -261,29 +241,18 @@ func TestTurnRecordFiresOnceForSteeredInterjection(t *testing.T) {
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "steered"})
 		emit(runtime.Event{Kind: runtime.EventDone})
-	}
-	reg := runtime.NewDefaultRegistry()
-	reg.Register("mock", mock)
-	_, _ = st.CreateAgent(ctx, store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true})
-	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "插话采集"}, nil)
-	eng := New(st, reg)
+	})
+	tp := mustTopicTitle(t, st, "插话采集")
 	_, records := collectTurnRecords(eng)
 
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@砚砚 长任务"}); err != nil {
-		t.Fatalf("post 1: %v", err)
-	}
+	mustPost(t, eng, tp.ID, "@砚砚 长任务")
 	<-started
 	rec1 := waitRecord(t, records, "first post")
 	memTestMust(t, strings.Contains(rec1.UserText, "长任务"), "rec1: %+v", rec1)
-	// Interjection while the cat is working goes through trySteerActive.
-	res2, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "顺便补充一个约束条件XYZ"})
-	memTestMust(t, err == nil && len(res2.Routing.SteeredAgentIDs) == 1 || res2.Queued, "steer post: %+v %v", res2, err)
-	select {
-	case s := <-steered:
-		memTestMust(t, strings.Contains(s, "约束条件XYZ"), "steer payload: %q", s)
-	case <-time.After(2 * time.Second):
-		t.Fatal("interjection was not steered to active agent")
-	}
+	res2 := mustPost(t, eng, tp.ID, "顺便补充一个约束条件XYZ")
+	memTestMust(t, len(res2.Routing.SteeredAgentIDs) == 1 || res2.Queued, "steer post: %+v", res2)
+	s := waitSignalTimeout(t, steered, 2*time.Second, "interjection was not steered to active agent")
+	memTestMust(t, strings.Contains(s, "约束条件XYZ"), "steer payload: %q", s)
 	rec2 := waitRecord(t, records, "interjection")
 	memTestMust(t, strings.Contains(rec2.UserText, "约束条件XYZ"), "interjection record: %+v", rec2)
 	close(release)

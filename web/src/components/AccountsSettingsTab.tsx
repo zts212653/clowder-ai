@@ -181,7 +181,7 @@ function AccountsMainWorkspace({
   const noopClear = () => {};
 
   if (state.loading) {
-    return <div className="acct-empty">{L("正在读取本机账号...", "Loading local accounts...")}</div>;
+    return <div className="empty-stage">{L("正在读取本机账号...", "Loading local accounts...")}</div>;
   }
   if (vm.currentProvider) {
     return (
@@ -214,8 +214,8 @@ function AccountsMainWorkspace({
   }
   if (!vm.currentCap) {
     return (
-      <div className="acct-empty">
-        <div className="acct-empty-title">{L("暂无受支持的 CLI", "No supported CLIs")}</div>
+      <div className="empty-stage">
+        <div className="empty-stage-title">{L("暂无受支持的 CLI", "No supported CLIs")}</div>
       </div>
     );
   }

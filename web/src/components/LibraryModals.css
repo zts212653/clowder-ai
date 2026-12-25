@@ -1,18 +1,7 @@
 /* LibraryModals — modal sheet, form fields, guided install steps & markdown preview */
 
-.lib-modal-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--scrim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
 .lib-modal {
-  width: min(640px, 100%);
+  width: min(640px, 92vw);
   max-height: 84vh;
   background: var(--paper);
   border-radius: 14px;
@@ -25,32 +14,15 @@
 .lib-modal-head {
   padding: 13px 16px;
   border-bottom: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.lib-modal-title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--ink-strong);
 }
 
 .lib-modal-body {
   padding: 16px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  flex: 1;
 }
 
 .lib-modal-foot {
   padding: 12px 16px;
   border-top: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .lib-modal-foot.is-split {
