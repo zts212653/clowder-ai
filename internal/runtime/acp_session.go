@@ -439,13 +439,10 @@ func (s *acpRunSession) watchTurnLifecycle(conn *jsonrpcConn, sessionID string) 
 
 func formatACPTurnError(promptErr error, stderrTail string) string {
 	msg := promptErr.Error()
-	tail := filterACPErrorStderr(stderrTail)
 	if errors.Is(promptErr, ErrSteerClosed) {
-		if tail != "" {
-			return tail
-		}
-		return "ACP 子进程未返回回合结束信号即提前退出 (stream closed)"
+		msg = "ACP 子进程未返回回合结束信号即提前退出 (stream closed)"
 	}
+	tail := filterACPErrorStderr(stderrTail)
 	if tail != "" && !strings.Contains(msg, tail) {
 		return fmt.Sprintf("%s: %s", msg, tail)
 	}
