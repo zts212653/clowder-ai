@@ -241,8 +241,8 @@ async function main() {
 
     const port = await getFreePort();
     const dbPath = path.join(tmpDir, "bench.db");
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^CLOWDER_/i.test(key)));
-    Object.assign(env, { HOME: tmpDir, USERPROFILE: tmpDir, CLOWDER_DATA_PATH: dbPath,
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:CLOWDER_|DO_NOT_TRACK$)/i.test(key)));
+    Object.assign(env, { HOME: tmpDir, USERPROFILE: tmpDir, DO_NOT_TRACK: "1", CLOWDER_DATA_PATH: dbPath,
       CLOWDER_API_URL: "http://127.0.0.1:" + port });
     const requests = [];
     const srv = spawn(binPath, ["serve", "--addr", `127.0.0.1:${port}`, "--data", dbPath], {

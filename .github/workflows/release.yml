@@ -210,6 +210,8 @@ jobs:
 
       - name: Smoke-test packaged Windows static UI serving
         shell: pwsh
+        env:
+          DO_NOT_TRACK: "1"
         run: |
           $ErrorActionPreference = "Stop"
           $smokeDir = Join-Path $env:RUNNER_TEMP "clowder-smoke"

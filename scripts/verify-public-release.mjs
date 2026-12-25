@@ -21,7 +21,7 @@ const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const BLOCKED_ENV = new Set(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]);
 const ISOLATED_KEYS = new Set([
   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMPDIR", "TEMP", "TMP", "CURL_HOME", "CURLRC",
-  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "DO_NOT_TRACK",
 ]);
 const DOWNLOAD_HOSTS = new Set(["github.com", "api.github.com"]);
 const DOWNLOAD_DEADLINE_MS = 300000;
@@ -324,7 +324,7 @@ export function buildIsolatedEnv(tempRoot, baseEnv = process.env) {
     if (upper.startsWith("CLOWDER_") || BLOCKED_ENV.has(upper) || ISOLATED_KEYS.has(upper)) continue;
     env[key] = value;
   }
-  return Object.assign(env, dirs);
+  return Object.assign(env, dirs, { DO_NOT_TRACK: "1" });
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Resolves with the promise value or null on timeout, always clearing its timer (no lingering 20s tail).

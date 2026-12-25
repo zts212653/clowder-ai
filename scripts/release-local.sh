@@ -462,6 +462,7 @@ try {
   try { [Console]::OpenStandardInput().CopyTo($file) } finally { $file.Dispose() }
   $db = Join-Path $smokeDir "smoke.db"
   $port = 18394
+  $env:DO_NOT_TRACK = "1"
   $proc = Start-Process -FilePath $exe -ArgumentList @("serve", "--addr", "127.0.0.1:$port", "--data", """$db""") -PassThru -WindowStyle Hidden
   $ready = $false
   for ($i = 0; $i -lt 30; $i++) {

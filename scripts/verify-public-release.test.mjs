@@ -131,9 +131,12 @@ test("isolated env clears CLOWDER_* / tokens and redirects HOME/TEMP/XDG into te
       TMP: "/real/tmp",
       XDG_CACHE_HOME: "/real/cache",
       CURL_HOME: "/real/curl-home",
+      do_not_track: "0",
     });
     assert.equal(env.KEEP_ME, "1");
     assert.equal(env.PATH, "C:\\Windows\\System32");
+    assert.equal(env.DO_NOT_TRACK, "1");
+    assert.equal(env.do_not_track, undefined);
     for (const key of Object.keys(env)) assert.ok(!/^CLOWDER_/i.test(key), `leaked ${key}`);
     assert.equal(env.GH_TOKEN, undefined);
     assert.equal(env.GITHUB_TOKEN, undefined);
