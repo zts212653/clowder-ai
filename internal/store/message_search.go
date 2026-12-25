@@ -121,6 +121,7 @@ func (s *Store) SearchTopicMessages(ctx context.Context, opts TopicMessageSearch
 		`m.topic_id = ?`,
 		`m.channel != 'dm'`,
 		`m.status != 'streaming'`,
+		nonEmptyMessagePredicate(hasAttCol, "m."),
 	}
 	args := []any{topicID}
 
@@ -192,9 +193,17 @@ func (s *Store) SearchTopicMessages(ctx context.Context, opts TopicMessageSearch
 	return res, nil
 }
 
+func nonEmptyMessagePredicate(hasAttCol bool, prefix string) string {
+	if hasAttCol {
+		return `(TRIM(` + prefix + `content) != '' OR (` + prefix + `attachments_json != '' AND ` + prefix + `attachments_json != '[]'))`
+	}
+	return `TRIM(` + prefix + `content) != ''`
+}
+
 // ListTopicPublicSpeakers returns distinct local agent speakers who posted finalized public messages.
 // Uses a single aggregate query scoped strictly to the topic.
 func (s *Store) ListTopicPublicSpeakers(ctx context.Context, topicID string) ([]TopicSpeaker, error) {
+	hasAttCol := s.hasAttachmentsColumn(ctx)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT agent_id, sender_name, MAX(seq) AS last_seq
 		FROM messages
@@ -203,6 +212,7 @@ func (s *Store) ListTopicPublicSpeakers(ctx context.Context, topicID string) ([]
 		  AND status != 'streaming'
 		  AND sender_type = 'agent'
 		  AND agent_id != ''
+		  AND `+nonEmptyMessagePredicate(hasAttCol, "")+`
 		GROUP BY agent_id
 		ORDER BY last_seq DESC`, topicID)
 	if err != nil {

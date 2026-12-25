@@ -51,6 +51,8 @@ func TestSearchTopicMessagesContracts(t *testing.T) {
 	attMsg := insertMsg(topic.ID, SenderUser, "", "丰哥", ChannelPublic, StatusComplete, "", []Attachment{
 		{ID: "att-1", Name: "bug-screen.png", MimeType: "image/png"},
 	})
+	emptySysMsg := insertMsg(topic.ID, SenderSystem, "", "", ChannelPublic, StatusComplete, "   ", nil)
+	emptyWorkAgentMsg := insertMsg(topic.ID, SenderAgent, "agent-empty", "空消息猫", ChannelPublic, StatusComplete, "", nil)
 	dmMsg := insertMsg(topic.ID, SenderAgent, "agent-dm", "私聊猫", ChannelDM, StatusComplete, "秘密DM绝对不能泄漏", nil)
 	_ = insertMsg(otherTopic.ID, SenderUser, "", "丰哥", ChannelPublic, StatusComplete, "其他话题消息不能串台", nil)
 
@@ -86,10 +88,29 @@ func TestSearchTopicMessagesContracts(t *testing.T) {
 		if h.MessageID == streamingMsg.ID {
 			t.Fatalf("streaming message leaked in hits")
 		}
+		if h.MessageID == emptySysMsg.ID || h.MessageID == emptyWorkAgentMsg.ID {
+			t.Fatalf("empty non-attachment row leaked in hits: %s", h.MessageID)
+		}
+	}
+	// Verify empty-only agent does not appear in speakers, and empty-content check covers full page.
+	emptyRes, err := st.SearchTopicMessages(ctx, TopicMessageSearchOptions{
+		TopicID: topic.ID,
+		Limit:   100,
+	})
+	if err != nil {
+		t.Fatalf("SearchTopicMessages full: %v", err)
+	}
+	for _, h := range emptyRes.Hits {
+		if h.MessageID == emptySysMsg.ID || h.MessageID == emptyWorkAgentMsg.ID {
+			t.Fatalf("empty non-attachment row leaked in full scan: %s", h.MessageID)
+		}
 	}
 	speakerIDs := map[string]string{}
 	for _, sp := range res.Speakers {
 		speakerIDs[sp.AgentID] = sp.SenderName
+	}
+	if _, leaked := speakerIDs["agent-empty"]; leaked {
+		t.Fatalf("empty-only agent leaked into speakers: %+v", res.Speakers)
 	}
 	if speakerIDs["agent-sparse"] != "早期稀疏猫" {
 		t.Fatalf("missing sparse speaker in first page: %+v", res.Speakers)
@@ -223,7 +244,7 @@ func TestSearchTopicMessagesExplainPlan(t *testing.T) {
 	}{
 		{
 			name: "user_filter",
-			sql:  `SELECT id, seq FROM messages WHERE topic_id = ? AND channel != 'dm' AND status != 'streaming' AND sender_type = 'user' ORDER BY seq DESC LIMIT 31`,
+			sql:  `SELECT id, seq FROM messages WHERE topic_id = ? AND channel != 'dm' AND status != 'streaming' AND sender_type = 'user' AND agent_id = '' ORDER BY seq DESC LIMIT 31`,
 			args: []any{seedTopic},
 		},
 		{

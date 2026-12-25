@@ -79,11 +79,20 @@ func TestHandleTopicMessageSearch(t *testing.T) {
 		t.Fatalf("unexpected context messages: %+v", ctxRes.Messages)
 	}
 
-	// Invalid senderType
-	reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+topic.ID+"/message-search?senderType=system", nil)
-	recBad := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recBad, reqBad)
-	if recBad.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d", recBad.Code)
+	// Invalid senderType & invalid context cursors
+	for _, path := range []string{
+		"/api/v1/topics/" + topic.ID + "/message-search?senderType=system",
+		"/api/v1/topics/" + topic.ID + "/message-search?aroundSeq=abc",
+		"/api/v1/topics/" + topic.ID + "/message-search?aroundSeq=-1",
+		"/api/v1/topics/" + topic.ID + "/message-search?beforeSeq=0",
+		"/api/v1/topics/" + topic.ID + "/message-search?afterSeq=bad",
+		"/api/v1/topics/" + topic.ID + "/message-search?mode=context",
+	} {
+		reqBad := httptest.NewRequest(http.MethodGet, path, nil)
+		recBad := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(recBad, reqBad)
+		if recBad.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d body=%s", path, recBad.Code, recBad.Body.String())
+		}
 	}
 }

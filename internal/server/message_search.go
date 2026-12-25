@@ -17,12 +17,28 @@ func (s *Server) handleTopicMessageSearch(w http.ResponseWriter, r *http.Request
 	}
 
 	q := r.URL.Query()
-	aroundSeq := parsePositiveInt64(q.Get("aroundSeq"))
-	beforeSeq := parsePositiveInt64(q.Get("beforeSeq"))
-	afterSeq := parsePositiveInt64(q.Get("afterSeq"))
+	aroundSeq, err := parseOptionalPositiveInt64(q.Get("aroundSeq"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid aroundSeq"))
+		return
+	}
+	beforeSeq, err := parseOptionalPositiveInt64(q.Get("beforeSeq"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid beforeSeq"))
+		return
+	}
+	afterSeq, err := parseOptionalPositiveInt64(q.Get("afterSeq"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid afterSeq"))
+		return
+	}
 	mode := strings.TrimSpace(q.Get("mode"))
+	if mode == "context" && aroundSeq == 0 && beforeSeq == 0 && afterSeq == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("missing context cursor"))
+		return
+	}
 
-	if aroundSeq > 0 || (mode == "context" && (beforeSeq > 0 || afterSeq > 0)) {
+	if aroundSeq > 0 || mode == "context" {
 		window := parsePositiveInt(q.Get("window"), 0)
 		if window == 0 {
 			window = parsePositiveInt(q.Get("limit"), 0)
@@ -63,10 +79,14 @@ func (s *Server) handleTopicMessageSearch(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, res)
 }
 
-func parsePositiveInt64(raw string) int64 {
-	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil || n <= 0 {
-		return 0
+func parseOptionalPositiveInt64(raw string) (int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
 	}
-	return n
+	n, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, errors.New("must be positive integer")
+	}
+	return n, nil
 }
