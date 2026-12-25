@@ -556,5 +556,17 @@
     "webSec": 61,
     "totalSec": 235,
     "at": "2026-12-25T05:12:59Z"
+  },
+  "94b375e1554b93fa7ebf0e4ef830b593e7322108": {
+    "runId": 51742658561,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (ubuntu-latest)"
+    ],
+    "goSec": 513,
+    "webSec": 96,
+    "totalSec": 609,
+    "at": "2026-12-25T07:00:37Z"
   }
 }
