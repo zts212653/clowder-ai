@@ -3,11 +3,13 @@ package accounts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -597,5 +599,160 @@ func TestManagerCloseCancelsDetachedQuotaProbeAndPreventsVaultRecreate(t *testin
 	time.Sleep(50 * time.Millisecond)
 	if _, err := os.Stat(vaultDir); !os.IsNotExist(err) {
 		t.Fatalf("vaultDir unexpectedly recreated after Manager.Close: %v", err)
+	}
+}
+
+func TestSelectPreferredClaudeOAuth(t *testing.T) {
+	t.Parallel()
+	oauth := func(tok string, exp int64) []byte {
+		b, _ := json.Marshal(map[string]any{
+			"claudeAiOauth": map[string]any{
+				"accessToken":  tok,
+				"refreshToken": "rt-" + tok,
+				"expiresAt":    exp,
+			},
+		})
+		return b
+	}
+	cases := []struct {
+		name    string
+		file    []byte
+		kc      []byte
+		wantTok string
+	}{
+		{"keychain fresher than stale file", oauth("file-old", 1700000000000), oauth("kc-new", 1800000000000), "kc-new"},
+		{"file fresher than keychain", oauth("file-new", 1900000000000), oauth("kc-old", 1800000000000), "file-new"},
+		{"equal expiry prefers keychain", oauth("file-eq", 1800000000000), oauth("kc-eq", 1800000000000), "kc-eq"},
+		{"invalid file falls back to valid keychain", []byte("{}"), oauth("kc-valid", 1800000000000), "kc-valid"},
+		{"invalid keychain falls back to valid file", oauth("file-valid", 1800000000000), []byte("not-json"), "file-valid"},
+		{"seconds normalized against millis", oauth("file-sec", 1700000000), oauth("kc-ms", 1800000000000), "kc-ms"},
+		{"only file", oauth("file-only", 1800000000000), nil, "file-only"},
+		{"only keychain", nil, oauth("kc-only", 1800000000000), "kc-only"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectPreferredClaudeOAuth(tc.file, tc.kc)
+			if !strings.Contains(string(got), tc.wantTok) {
+				t.Fatalf("selectPreferredClaudeOAuth() = %s, want token %q", string(got), tc.wantTok)
+			}
+		})
+	}
+}
+
+func TestClaudeLapsedRecoveryViaRateLimitProbeAllAndKeychain(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m, _, claudeDir, _ := newIsolatedTestManager(t)
+
+	staleAuth := `{"claudeAiOauth":{"accessToken":"tok-stale","refreshToken":"rt-stale","expiresAt":1700000000000}}`
+	freshAuth := `{"claudeAiOauth":{"accessToken":"tok-fresh","refreshToken":"rt-fresh","expiresAt":4102444800000}}`
+	if err := os.WriteFile(filepath.Join(claudeDir, ".credentials.json"), []byte(staleAuth), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.claudeProfilePathFn(), []byte(`{"oauthAccount":{"emailAddress":"selfheal@example.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var probedTokens []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		probedTokens = append(probedTokens, tok)
+		if tok == "tok-fresh" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"five_hour": map[string]any{"utilization": 12.0, "resets_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	m.claudeBaseURL = srv.URL
+	m.claudeTokenURL = srv.URL + "/oauth/token"
+
+	host := m.List(ctx).Accounts[0]
+	// Seed an inactive lapsed account to ensure ProbeAll skips inactive lapsed entries.
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	v.Accounts[0].Lapsed = "登录态已过期，请重新登录"
+	v.Accounts = append(v.Accounts, Account{
+		ID: "claude-inactive-lapsed", Adapter: AdapterClaude, User: "dead@example.com",
+		Lapsed: "登录态已过期，请重新登录", InPool: true,
+		Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"tok-dead","refreshToken":"rt-dead","expiresAt":1600000000000}}`),
+	})
+	_ = m.writeVaultLocked(v)
+	m.mu.Unlock()
+
+	// 1. Passive rate_limit_event clears Lapsed and syncs rotated host credentials.
+	observe := m.BindClaudeRateLimit(ctx)
+	if observe == nil {
+		t.Fatal("missing rate limit observer")
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, ".credentials.json"), []byte(freshAuth), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observe(clowderruntime.ClaudeRateLimitInfo{RateLimitType: "five_hour", Utilization: 0.25})
+	m.mu.Lock()
+	vAfterRL := m.readVaultLocked()
+	m.mu.Unlock()
+	if vAfterRL.Accounts[0].Lapsed != "" || !strings.Contains(string(vAfterRL.Accounts[0].Auth), "tok-fresh") {
+		t.Fatalf("expected observeClaudeRateLimit to clear Lapsed & sync fresh auth, got lapsed=%q auth=%s", vAfterRL.Accounts[0].Lapsed, string(vAfterRL.Accounts[0].Auth))
+	}
+
+	// 2. Manual ProbeAll re-probes active lapsed account (recovering it) while skipping inactive lapsed accounts.
+	m.mu.Lock()
+	v2 := m.readVaultLocked()
+	v2.Accounts[0].Lapsed = "登录态已过期，请重新登录"
+	_ = m.writeVaultLocked(v2)
+	m.mu.Unlock()
+
+	snap := m.ProbeAll(ctx)
+	for _, a := range snap.Accounts {
+		if a.ID == host.ID && a.Lapsed != "" {
+			t.Fatalf("expected ProbeAll to re-probe and recover active account, still lapsed=%q", a.Lapsed)
+		}
+		if a.ID == "claude-inactive-lapsed" && a.Lapsed == "" {
+			t.Fatalf("expected inactive lapsed account to stay lapsed")
+		}
+	}
+	for _, tok := range probedTokens {
+		if tok == "tok-dead" {
+			t.Fatalf("ProbeAll should skip inactive lapsed account, probed tokens=%v", probedTokens)
+		}
+	}
+
+	// 3. On macOS, fresher Keychain token overrides stale .credentials.json and isolates custom CLAUDE_CONFIG_DIR.
+	if runtime.GOOS == "darwin" {
+		if err := os.WriteFile(filepath.Join(claudeDir, ".credentials.json"), []byte(staleAuth), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.allowKeychain = true
+		m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+			if name == "security" && len(args) >= 3 && args[0] == "find-generic-password" && args[1] == "-s" && args[2] == "Claude Code-credentials" {
+				return []byte(freshAuth), nil, nil
+			}
+			return nil, nil, errors.New("not found")
+		}
+		m.mu.Lock()
+		v3 := m.readVaultLocked()
+		v3.Accounts[0].Auth = json.RawMessage(staleAuth)
+		v3.Accounts[0].Lapsed = "登录态已过期，请重新登录"
+		_ = m.writeVaultLocked(v3)
+		m.mu.Unlock()
+
+		refreshed := m.ListFresh(ctx)
+		for _, a := range refreshed.Accounts {
+			if a.ID == host.ID && a.Lapsed != "" {
+				t.Fatalf("expected fresher macOS Keychain credential to beat stale .credentials.json and clear Lapsed, got %q", a.Lapsed)
+			}
+		}
+		// Custom dir must query its hashed service instead of default "Claude Code-credentials".
+		customDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(customDir, ".credentials.json"), []byte(staleAuth), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gotAuth, _, ok := m.readClaudeOAuthLive(ctx, customDir, true)
+		if !ok || !strings.Contains(string(gotAuth), "tok-stale") {
+			t.Fatalf("expected customDir to stay isolated from default Keychain, got ok=%v auth=%s", ok, string(gotAuth))
+		}
 	}
 }

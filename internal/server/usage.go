@@ -336,7 +336,7 @@ func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, 
 	provider = normalizeUsageProviderQuery(provider)
 	var ids []string
 	for _, acc := range snap.Accounts {
-		if acc.Lapsed != "" || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
+		if (acc.Lapsed != "" && !(force && (acc.Active || accountID != ""))) || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
 			continue
 		}
 		if provider != "" && provider != adapterToUsageProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {

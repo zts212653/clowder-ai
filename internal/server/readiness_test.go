@@ -458,3 +458,66 @@ func TestTurnSuccessRefreshesDefaultAuth(t *testing.T) {
 		t.Fatal("inconclusive probe hid the default member")
 	}
 }
+
+// serial: mutates process environment via isolateAccountsTestEnv
+func TestReconcileQuotaObserverRecoversUnavailableMember(t *testing.T) {
+	isolateAccountsTestEnv(t)
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "readiness-recover.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	agent, err := st.CreateAgent(ctx, store.Agent{
+		ID: "claude-default", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+
+	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
+	acctMgr := accounts.NewManager(vaultPath)
+	srv.SetAccountsManager(acctMgr)
+	srv.harnessState.cache = []runtime.DetectedHarness{{ID: "claude", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
+
+	raw, _ := json.Marshal(accounts.VaultFile{Accounts: []accounts.Account{{
+		ID: "claude-a", Adapter: accounts.AdapterClaude, User: "a@example.com", Lapsed: "登录态已过期，请重新登录",
+	}}})
+	if err := os.WriteFile(vaultPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.ReportAgentAuthFailure(agent, "expired")
+	if !srv.EvaluateAgentsReadiness(ctx, []store.Agent{agent})[0].RuntimeUnavailable {
+		t.Fatal("expected agent unavailable while lapsed")
+	}
+
+	rawHealthy, _ := json.Marshal(accounts.VaultFile{Accounts: []accounts.Account{{
+		ID: "claude-a", Adapter: accounts.AdapterClaude, User: "a@example.com",
+	}}})
+	if err := os.WriteFile(vaultPath, rawHealthy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev, stop := eng.Broker().Subscribe("*")
+	defer stop()
+
+	now := time.Now().UTC()
+	srv.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{
+		ID: "claude-a", Adapter: accounts.AdapterClaude, Active: true,
+		Quota: &accounts.AccountQuota{ReadAt: &now, Windows: []accounts.QuotaWindow{{Name: "5 小时", UsedPercent: 10}}},
+	}})
+	if srv.EvaluateAgentsReadiness(ctx, []store.Agent{agent})[0].RuntimeUnavailable {
+		t.Fatal("expected agent ready after healthy quota observer update")
+	}
+	select {
+	case e := <-ev:
+		if e.Type != "agents_changed" {
+			t.Fatalf("expected agents_changed, got %q", e.Type)
+		}
+	default:
+		t.Fatal("missing agents_changed broadcast on readiness recovery")
+	}
+}

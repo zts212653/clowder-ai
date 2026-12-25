@@ -549,19 +549,43 @@ func (s *Server) ClearAdapterQuotaExhaustions(adapter string) bool {
 	return changed
 }
 
-// ReconcileQuotaObserverUpdates prunes stale runtime exhaustion cooldowns superseded by fresh
-// account quota probes and broadcasts agents_changed whenever any member flips exhausted <-> healthy.
+// ReconcileQuotaObserverUpdates prunes stale runtime exhaustion cooldowns and auth failures
+// superseded by fresh account quota probes and broadcasts agents_changed whenever any member
+// flips exhausted or unavailable state.
 func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []accounts.AccountView) {
 	if s == nil || len(views) == 0 {
 		return
 	}
 	now := time.Now().UTC()
 	refreshedAdapters := make(map[string]bool, len(views))
+	authCleared := false
+	hasHealthyView := false
+	s.harnessState.authFailureMu.Lock()
 	for _, v := range views {
-		if adp := strings.ToLower(strings.TrimSpace(v.Adapter)); adp != "" {
-			refreshedAdapters[adp] = true
+		adp := strings.ToLower(strings.TrimSpace(v.Adapter))
+		if adp == "" {
+			continue
+		}
+		refreshedAdapters[adp] = true
+		if v.Lapsed == "" && v.Quota != nil && strings.TrimSpace(v.Quota.Error) == "" {
+			hasHealthyView = true
+			if id := strings.TrimSpace(v.ID); id != "" {
+				k := makeAuthFailureKey(adp, id)
+				if _, ok := s.harnessState.authFailures[k]; ok {
+					delete(s.harnessState.authFailures, k)
+					authCleared = true
+				}
+			}
+			if v.Active {
+				k := makeAuthFailureKey(adp, "")
+				if _, ok := s.harnessState.authFailures[k]; ok {
+					delete(s.harnessState.authFailures, k)
+					authCleared = true
+				}
+			}
 		}
 	}
+	s.harnessState.authFailureMu.Unlock()
 
 	s.harnessState.quotaExhaustedMu.Lock()
 	for k, rec := range s.harnessState.quotaExhaustions {
@@ -602,21 +626,23 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 	if err != nil {
 		return
 	}
-	flipped := false
+	flipped := authCleared
 	s.harnessState.quotaExhaustedMu.Lock()
 	if s.harnessState.quotaLastState == nil {
-		s.harnessState.quotaLastState = make(map[string]bool, len(agents))
+		s.harnessState.quotaLastState = make(map[string]agentReadinessState, len(agents))
 		for _, a := range agents {
-			s.harnessState.quotaLastState[a.ID] = a.QuotaExhausted
-			if a.QuotaExhausted {
+			st := agentReadinessState{exhausted: a.QuotaExhausted, unavailable: a.RuntimeUnavailable}
+			s.harnessState.quotaLastState[a.ID] = st
+			if st.exhausted || st.unavailable || hasHealthyView {
 				flipped = true
 			}
 		}
 	} else {
-		next := make(map[string]bool, len(agents))
+		next := make(map[string]agentReadinessState, len(agents))
 		for _, a := range agents {
-			next[a.ID] = a.QuotaExhausted
-			if prev, ok := s.harnessState.quotaLastState[a.ID]; !ok || prev != a.QuotaExhausted {
+			st := agentReadinessState{exhausted: a.QuotaExhausted, unavailable: a.RuntimeUnavailable}
+			next[a.ID] = st
+			if prev, ok := s.harnessState.quotaLastState[a.ID]; !ok || prev != st {
 				flipped = true
 			}
 		}
