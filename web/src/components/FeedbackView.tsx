@@ -41,6 +41,7 @@ import "./FeedbackView.css";
 interface FeedbackViewProps {
   agents: Agent[];
   initialDraft?: FeedbackDraft | null;
+  onConsumeInitialDraft?: () => void;
   onOpenTopic: (topicId: string) => void;
   onOpenMemberSettings: () => void;
   onCreateAnalysisTopic: (input: {
@@ -476,8 +477,8 @@ function useFeedbackAnalysisActions(args: UseFeedbackAnalysisArgs) {
 }
 
 function useFeedbackController({
-  agents, initialDraft, onOpenTopic, onCreateAnalysisTopic,
-}: Pick<FeedbackViewProps, "agents" | "initialDraft" | "onOpenTopic" | "onCreateAnalysisTopic">) {
+  agents, initialDraft, onConsumeInitialDraft, onOpenTopic, onCreateAnalysisTopic,
+}: Pick<FeedbackViewProps, "agents" | "initialDraft" | "onConsumeInitialDraft" | "onOpenTopic" | "onCreateAnalysisTopic">) {
   const { L } = useI18n();
   const [draft, setDraft] = useState<FeedbackDraft>(() => initialDraft ?? loadFeedbackDraft());
   const { status, statusLoading, statusError, records, setRecords, refreshStatus } = useFeedbackStatus();
@@ -491,13 +492,16 @@ function useFeedbackController({
   const [submitFailed, setSubmitFailed] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState("");
   const busyRef = useRef(false);
-  const appliedInitialDraftRef = useRef<FeedbackDraft | null | undefined>(initialDraft);
+  const appliedInitialDraftRef = useRef<FeedbackDraft | null | undefined>(null);
 
   useEffect(() => {
-    if (!initialDraft || initialDraft === appliedInitialDraftRef.current) return;
-    appliedInitialDraftRef.current = initialDraft;
-    setDraft(initialDraft);
-  }, [initialDraft]);
+    if (!initialDraft) return;
+    if (initialDraft !== appliedInitialDraftRef.current) {
+      appliedInitialDraftRef.current = initialDraft;
+      setDraft(initialDraft);
+    }
+    onConsumeInitialDraft?.();
+  }, [initialDraft, onConsumeInitialDraft]);
 
   useEffect(() => {
     if (!saveFeedbackDraft(draft)) {
@@ -590,11 +594,12 @@ function useFeedbackController({
 export function FeedbackView({
   agents,
   initialDraft,
+  onConsumeInitialDraft,
   onOpenTopic,
   onOpenMemberSettings,
   onCreateAnalysisTopic,
 }: FeedbackViewProps) {
-  const c = useFeedbackController({ agents, initialDraft, onOpenTopic, onCreateAnalysisTopic });
+  const c = useFeedbackController({ agents, initialDraft, onConsumeInitialDraft, onOpenTopic, onCreateAnalysisTopic });
 
   return (
     <div className="settings-body feedback-body">

@@ -81,6 +81,7 @@ interface SettingsModalProps {
   initialFocusMemberAdd?: boolean;
   initialOpenRoleTemplates?: boolean;
   initialFeedbackDraft?: FeedbackDraft | null;
+  onConsumeInitialFeedbackDraft?: () => void;
   harnessesRefreshTick?: number;
   onChangeTheme: (pref: ThemePref) => void;
   onChangeUIStyle: (style: UIStyle) => Promise<void> | void;
@@ -420,6 +421,7 @@ function SettingsFramedTabContent(c: SettingsTabContentProps) {
           <FeedbackView
             agents={props.agents}
             initialDraft={props.initialFeedbackDraft}
+            onConsumeInitialDraft={props.onConsumeInitialFeedbackDraft}
             onOpenTopic={props.onFeedbackOpenTopic}
             onOpenMemberSettings={() => c.handleSelectTab("members")}
             onCreateAnalysisTopic={props.onFeedbackCreateAnalysisTopic}

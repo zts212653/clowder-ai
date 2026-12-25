@@ -21,7 +21,7 @@ type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
-import { FeedbackDraftFooter } from "./FeedbackDraftApproval";
+import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import "./InlineApprovalCard.css";
@@ -37,7 +37,7 @@ type Props = (
   onResolve: (
     approvalId: string,
     body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
-  ) => Promise<void>;
+  ) => Promise<Approval | void>;
 };
 
 type SubmittingAction = "approve" | "reject" | "choose" | "skip" | null;
@@ -82,6 +82,9 @@ function ApprovalStatusChip({
     return <span className="inline-apr-chip is-rejected">{L("已跳过", "Skipped")}</span>;
   }
   if (approvalState === "rejected") {
+    if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
+      return <span className="inline-apr-chip is-rejected">{L("已跳过", "Skipped")}</span>;
+    }
     return (
       <span className="inline-apr-chip is-rejected">
         <X size={11} /> {L("已拒绝", "Rejected")}
@@ -529,17 +532,17 @@ function useApprovalCardController({
   const runResolve = async (
     body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
     actionKey: Exclude<SubmittingAction, null> = body.decision,
-  ): Promise<boolean> => {
-    if (submitting) return false;
+  ): Promise<{ ok: boolean; approval?: Approval }> => {
+    if (submitting) return { ok: false };
     setSubmittingAction(actionKey);
     setErrMsg("");
     try {
-      await onResolve(approval.id, body);
+      const settled = await onResolve(approval.id, body);
       setRejectOpen(false);
-      return true;
+      return { ok: true, approval: settled ?? undefined };
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
-      return false;
+      return { ok: false };
     } finally {
       setSubmittingAction(null);
     }
@@ -654,8 +657,14 @@ function ApprovalCard({
   });
   const excess = decisionForm.count - DECISION_NOTE_MAX_RUNES;
   const label =
-    approval.actionLabel ||
-    (approval.kind === "decision" ? L("方案拍板", "Decision") : L("系统审批", "Approval"));
+    approval.actionType === FEEDBACK_DRAFT_ACTION
+      ? L("问题反馈", "Feedback")
+      : approval.actionLabel ||
+        (approval.kind === "decision" ? L("方案拍板", "Decision") : L("系统审批", "Approval"));
+  const previewRows =
+    approval.actionType === FEEDBACK_DRAFT_ACTION
+      ? localizeFeedbackDraftPreview(approval, L)
+      : (approval.preview ?? []);
   const targetName = ctrl.agent?.displayName || approval.agentName || L("成员", "member");
 
   const submitDecision = () => {
@@ -695,7 +704,7 @@ function ApprovalCard({
         />
       )}
 
-      <ApprovalPreviewRows rows={approval.preview ?? []} />
+      <ApprovalPreviewRows rows={previewRows} />
 
       <ApprovalDecisionOptions
         approval={approval}

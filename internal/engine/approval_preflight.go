@@ -45,18 +45,23 @@ func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
 	return opts
 }
 
-// SanitizeApprovalForPublic strips private evolution payload/result fields for list/SSE.
+// SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE.
 func SanitizeApprovalForPublic(a store.Approval) store.Approval {
-	if a.ActionType != ActionEvolutionApply {
+	switch a.ActionType {
+	case ActionEvolutionApply:
+		a.ExecError = ""
+		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "baseVersion")
+		if strings.TrimSpace(a.ExecResultJSON) != "" {
+			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",
+				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "moveId", "moveRetained", "undone", "undoVersion")
+		}
+		return a
+	case store.ActionFeedbackDraft:
+		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "type", "title")
+		return a
+	default:
 		return a
 	}
-	a.ExecError = ""
-	a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "baseVersion")
-	if strings.TrimSpace(a.ExecResultJSON) != "" {
-		a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",
-			"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "moveId", "moveRetained", "undone", "undoVersion")
-	}
-	return a
 }
 func filterJSONFields(raw string, keys ...string) string {
 	var obj map[string]json.RawMessage

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -83,4 +84,29 @@ func (*feedbackDraftApprovalHandler) Validate(_ context.Context, _ store.Topic, 
 
 func (*feedbackDraftApprovalHandler) Execute(_ context.Context, _ store.Approval) (any, string, error) {
 	return map[string]any{"status": "draft_confirmed"}, "草稿已确认，请在问题反馈窗口审阅后提交", nil
+}
+
+func (s *Server) handleGetApprovalFeedbackDraft(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
+		return
+	}
+	if s.rejectNonHumanRequest(w, r, "问题反馈草稿详情仅限本机人类查看") {
+		return
+	}
+	approval, err := s.store.GetApproval(r.Context(), strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeErrOrNotFoundMsg(w, http.StatusNotFound, err, "审批单不存在")
+		return
+	}
+	if approval.ActionType != store.ActionFeedbackDraft {
+		writeErr(w, http.StatusBadRequest, errors.New("该审批不是问题反馈确认卡"))
+		return
+	}
+	var payload feedbackDraftPayload
+	if err := json.Unmarshal([]byte(approval.PayloadJSON), &payload); err != nil {
+		writeErr(w, http.StatusInternalServerError, errors.New("反馈草稿内容解析失败"))
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
 }

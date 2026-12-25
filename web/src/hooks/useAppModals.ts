@@ -55,6 +55,10 @@ export function useAppModals() {
     setSettingsOpen(true);
   }, []);
 
+  const clearFeedbackPrefill = useCallback(() => {
+    setSettingsFeedbackPrefill(null);
+  }, []);
+
   const openSettingsTab = useCallback((tab: SettingsTab, focusAdapter?: string) => {
     setSettingsFocusMemberAdd(false);
     setSettingsMemberOpenTemplates(false);
@@ -107,6 +111,7 @@ export function useAppModals() {
     setSettingsMemberOpenTemplates,
     settingsFeedbackPrefill,
     openFeedbackWithPrefill,
+    clearFeedbackPrefill,
     loginRequest,
     setLoginRequest,
     searchOpen,

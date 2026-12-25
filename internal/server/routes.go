@@ -215,6 +215,7 @@ func (s *Server) registerTopicInteractionRoutes() {
 	s.mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	s.mux.HandleFunc("POST /api/v1/approvals", s.handleCreateApproval)
 	s.mux.HandleFunc("GET /api/v1/approvals/{id}/evolution", s.handleGetApprovalEvolution)
+	s.mux.HandleFunc("GET /api/v1/approvals/{id}/feedback-draft", s.handleGetApprovalFeedbackDraft)
 	s.mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
 	s.mux.HandleFunc("POST /api/v1/approvals/{id}/undo", s.handleUndoApproval)
 	s.mux.HandleFunc("POST /api/v1/approvals/{id}/cancel", s.handleCancelApproval)

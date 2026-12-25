@@ -143,8 +143,12 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 			writeApprovalPreflightError(w, pre, false)
 			return
 		}
-		if errors.Is(err, store.ErrApprovalPendingDuplicate) || errors.Is(err, store.ErrApprovalTopicRejected) {
-			writeErr(w, http.StatusConflict, err)
+		if errors.Is(err, store.ErrApprovalPendingDuplicate) {
+			writeErr(w, http.StatusConflict, errors.New("当前话题已有一张待处理的问题反馈确认卡"))
+			return
+		}
+		if errors.Is(err, store.ErrApprovalTopicRejected) {
+			writeErr(w, http.StatusConflict, errors.New("当前话题已跳过问题反馈，不再重复弹出"))
 			return
 		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
@@ -201,7 +205,12 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id string) bool {
 	approval, err := s.store.GetApproval(r.Context(), id)
 	if err != nil {
-		return false
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
+			return true
+		}
+		writeErr(w, http.StatusInternalServerError, err)
+		return true
 	}
 	switch approval.ActionType {
 	case engine.ActionEvolutionApply:

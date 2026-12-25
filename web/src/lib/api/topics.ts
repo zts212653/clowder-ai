@@ -501,6 +501,11 @@ export const topicsApi = {
     return req<{ approvals: Approval[] }>(`/api/v1/approvals${qs ? `?${qs}` : ""}`);
   },
 
+  getFeedbackDraft: (approvalId: string) =>
+    req<{ type: string; title: string; description: string }>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/feedback-draft`,
+    ),
+
   resolveApproval: (
     approvalId: string,
     body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; decidedBy?: string },

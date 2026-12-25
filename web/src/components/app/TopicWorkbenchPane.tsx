@@ -174,7 +174,12 @@ function TopicChatSlot(
     : h.onRenameTopic;
 
   return (
-    <FeedbackDraftOpenerContext.Provider value={modals.openFeedbackWithPrefill}>
+    <FeedbackDraftOpenerContext.Provider
+      value={{
+        openPrefill: modals.openFeedbackWithPrefill,
+        openFeedbackTab: () => modals.openSettingsTab("feedback"),
+      }}
+    >
     <ChatPane
       readingWidth={prefs.readingWidth}
       onReadingWidth={prefs.setReadingWidth}
@@ -217,7 +222,9 @@ function TopicChatSlot(
       approvalsById={approvalsById}
       pendingApprovals={workspace.pendingApprovals}
       onResolveApproval={async (approvalId, body) => {
-        workspace.upsertApproval(await api.resolveApproval(approvalId, body));
+        const settled = await api.resolveApproval(approvalId, body);
+        workspace.upsertApproval(settled);
+        return settled;
       }}
       onCancel={h.onCancel}
       onDismissStatus={async () => {

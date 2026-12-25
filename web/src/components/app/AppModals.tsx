@@ -97,6 +97,7 @@ function AppSettingsModalSlot({
       initialFeedbackDraft={
         modals.settingsInitialTab === "feedback" ? modals.settingsFeedbackPrefill : null
       }
+      onConsumeInitialFeedbackDraft={modals.clearFeedbackPrefill}
       harnessesRefreshTick={extras.harnessesRefreshTick}
       onChangeTheme={prefs.setThemePref}
       onChangeUIStyle={prefs.handleChangeUIStyle}

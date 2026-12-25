@@ -479,26 +479,6 @@ function sanitizeDraft(raw: unknown): FeedbackDraft {
   };
 }
 
-export function parseFeedbackDraftPayload(
-  payloadJson?: string,
-): { type: FeedbackType; title: string; description: string } | null {
-  if (!payloadJson) return null;
-  try {
-    const obj = JSON.parse(payloadJson) as Record<string, unknown>;
-    if (!obj || typeof obj !== "object") return null;
-    const title = typeof obj.title === "string" ? obj.title.trim() : "";
-    const description = typeof obj.description === "string" ? obj.description.trim() : "";
-    if (!title && !description) return null;
-    return {
-      type: normalizeFeedbackType(obj.type),
-      title: redactFeedbackSecrets(title),
-      description: redactFeedbackSecrets(description),
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function hasNonEmptyFeedbackDraft(draft: FeedbackDraft): boolean {
   return Boolean(
     draft.title.trim() || draft.description.trim() || draft.analysisTopicId.trim(),

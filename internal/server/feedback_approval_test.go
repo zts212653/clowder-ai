@@ -14,6 +14,7 @@ import (
 )
 
 func TestFeedbackDraftApprovalRedactionAndGuards(t *testing.T) {
+	t.Parallel()
 	srv, st, _, _ := newTestServer(t, store.Agent{
 		ID: "mock-cat", Name: "mock-cat", DisplayName: "斑斑", Adapter: "mock", Model: "mock-v1", Available: true,
 	})
@@ -78,6 +79,67 @@ func TestFeedbackDraftApprovalRedactionAndGuards(t *testing.T) {
 		}
 	}
 
+	// Public list and inbox MUST strip description from payloadJson.
+	for _, path := range []string{"/api/v1/approvals?topicId=" + tp.ID, "/api/v1/inbox"} {
+		listReq := httptest.NewRequest(http.MethodGet, path, nil)
+		listReq.Host = "127.0.0.1:8080"
+		listReq.RemoteAddr = "127.0.0.1:12345"
+		listRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(listRec, listReq)
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d: %s", path, listRec.Code, listRec.Body.String())
+		}
+		if strings.Contains(listRec.Body.String(), "description") {
+			t.Fatalf("GET %s leaked full feedback description in public response: %s", path, listRec.Body.String())
+		}
+	}
+
+	// On-demand feedback-draft endpoint returns full redacted draft for local human only.
+	draftCLIReq := httptest.NewRequest(http.MethodGet, "/api/v1/approvals/"+created.ID+"/feedback-draft", nil)
+	draftCLIReq.Host = "127.0.0.1:8080"
+	draftCLIReq.RemoteAddr = "127.0.0.1:12345"
+	draftCLIReq.Header.Set("X-Clowder-CLI", "1")
+	draftCLIRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(draftCLIRec, draftCLIReq)
+	if draftCLIRec.Code != http.StatusForbidden {
+		t.Fatalf("expected CLI feedback-draft 403, got %d", draftCLIRec.Code)
+	}
+
+	draftRemoteReq := httptest.NewRequest(http.MethodGet, "/api/v1/approvals/"+created.ID+"/feedback-draft", nil)
+	draftRemoteReq.Host = "127.0.0.1:8080"
+	draftRemoteReq.RemoteAddr = "203.0.113.10:12345"
+	draftRemoteRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(draftRemoteRec, draftRemoteReq)
+	if draftRemoteRec.Code != http.StatusForbidden {
+		t.Fatalf("expected remote feedback-draft 403, got %d", draftRemoteRec.Code)
+	}
+
+	draftReq := httptest.NewRequest(http.MethodGet, "/api/v1/approvals/"+created.ID+"/feedback-draft", nil)
+	draftReq.Host = "127.0.0.1:8080"
+	draftReq.RemoteAddr = "127.0.0.1:12345"
+	draftRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(draftRec, draftReq)
+	if draftRec.Code != http.StatusOK {
+		t.Fatalf("expected human feedback-draft 200, got %d: %s", draftRec.Code, draftRec.Body.String())
+	}
+	var fullDraft feedbackDraftPayload
+	if err := json.Unmarshal(draftRec.Body.Bytes(), &fullDraft); err != nil {
+		t.Fatal(err)
+	}
+	if fullDraft.Type != "bug" || fullDraft.Description == "" || strings.Contains(fullDraft.Description, `C:\Users\alice\app.db`) {
+		t.Fatalf("unexpected full draft payload: %+v", fullDraft)
+	}
+
+	// Unknown ID in resolve guard must return 404 (not fall through).
+	missReq := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/apr_nonexistent/resolve", bytes.NewReader([]byte(`{"decision":"approve"}`)))
+	missReq.Host = "127.0.0.1:8080"
+	missReq.RemoteAddr = "127.0.0.1:12345"
+	missRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(missRec, missReq)
+	if missRec.Code != http.StatusNotFound {
+		t.Fatalf("expected unknown approval resolve 404, got %d: %s", missRec.Code, missRec.Body.String())
+	}
+
 	// Non-human resolve must be rejected.
 	cliReq := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/"+created.ID+"/resolve", bytes.NewReader([]byte(`{"decision":"approve"}`)))
 	cliReq.Host = "127.0.0.1:8080"
@@ -135,6 +197,7 @@ func TestFeedbackDraftApprovalRedactionAndGuards(t *testing.T) {
 }
 
 func TestFeedbackDraftSinglePendingRejectedAndCanceled(t *testing.T) {
+	t.Parallel()
 	srv, st, _, _ := newTestServer(t, store.Agent{
 		ID: "mock-cat", Name: "mock-cat", DisplayName: "斑斑", Adapter: "mock", Model: "mock-v1", Available: true,
 	})

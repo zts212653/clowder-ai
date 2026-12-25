@@ -356,6 +356,28 @@
   margin-left: auto;
 }
 
+.inline-apr-conflict {
+  background: var(--amber-tint);
+  border-radius: 8px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inline-apr-conflict .inline-apr-settled-main svg {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+.inline-apr-conflict-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
 /* Settled flat summary bar */
 .inline-apr-settled {
   background: var(--paper);

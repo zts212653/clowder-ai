@@ -203,7 +203,7 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliDiagHint string) {
 	ov := activeFeedbackTarget()
 	if ov == nil {
-		fmt.Fprintf(b, c.officialRepoFmt, DefaultOfficialRepo, DefaultOfficialRepo, cliDiagHint, DefaultOfficialRepo)
+		fmt.Fprintf(b, c.officialRepoFmt, DefaultOfficialRepo, DefaultOfficialRepo, cliDiagHint)
 		return
 	}
 	provider := strings.TrimSpace(ov.Provider)
