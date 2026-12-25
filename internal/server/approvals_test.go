@@ -593,7 +593,8 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		t.Fatalf("expected cleared projectPaths, got %+v (err=%v)", clearedSched, err)
 	}
 
-	// 6. Switching reuse -> new clears stale topicId via both approval and direct PATCH.
+	// 6. Schedule update preview surfaces topicId switch (reuse -> reuse), timezone, and freshSession changes,
+	//    and switching reuse -> new clears stale topicId via both approval and direct PATCH.
 	schedReuse, err := st.CreateSchedule(ctx, store.Schedule{
 		Name: "reuse-clear", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "p",
 		TopicMode: store.ScheduleTopicReuse, TopicID: tp.ID, Enabled: true,
@@ -601,6 +602,33 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherTopic, err := st.CreateTopic(ctx, store.Topic{Title: "另一话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeProp := proposeSched(tp.ID, "schedule.update", map[string]any{
+		"scheduleId":   schedReuse.ID,
+		"topicId":      otherTopic.ID,
+		"timezone":     "UTC",
+		"freshSession": !schedReuse.FreshSession,
+	}, http.StatusCreated)
+	var sawTopicSwitch, sawTZSwitch, sawSessionSwitch bool
+	for _, row := range changeProp.Preview {
+		if strings.Contains(row.Value, tp.ID) && strings.Contains(row.Value, otherTopic.ID) {
+			sawTopicSwitch = true
+		}
+		if strings.Contains(row.Value, "Asia/Shanghai") && strings.Contains(row.Value, "UTC") {
+			sawTZSwitch = true
+		}
+		if row.Label == "会话策略" && strings.Contains(row.Value, "→") {
+			sawSessionSwitch = true
+		}
+	}
+	if !sawTopicSwitch || !sawTZSwitch || !sawSessionSwitch {
+		t.Fatalf("schedule.update preview missing topic/tz/session change (topic=%v tz=%v session=%v): %+v",
+			sawTopicSwitch, sawTZSwitch, sawSessionSwitch, changeProp.Preview)
+	}
+
 	apToNew := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedReuse.ID, "topicMode": "new"}, http.StatusCreated)
 	if settled := approve(apToNew.ID); settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("reuse->new approval failed: %+v", settled)

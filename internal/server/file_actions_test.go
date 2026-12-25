@@ -66,7 +66,10 @@ func TestTopicFileRichPreviewAndLocalActionsEndpoints(t *testing.T) {
 	_ = os.WriteFile(outsideFile, []byte("# Outside\n"), 0o644)
 
 	var revealed []string
-	srv.osHooks.revealFile = func(p string) error { revealed = append(revealed, p); return nil }
+	srv.osHooks.revealFile = func(p string) error {
+		revealed = append(revealed, p)
+		return nil
+	}
 
 	proj, err := st.EnsureProject(ctx, "repo", repoDir)
 	if err != nil {
@@ -215,8 +218,14 @@ func TestTopicFileOpenSecurityGuards(t *testing.T) {
 	}
 
 	var opened, revealed []string
-	srv.osHooks.openFile = func(p string) error { opened = append(opened, p); return nil }
-	srv.osHooks.revealFile = func(p string) error { revealed = append(revealed, p); return nil }
+	srv.osHooks.openFile = func(p string) error {
+		opened = append(opened, p)
+		return nil
+	}
+	srv.osHooks.revealFile = func(p string) error {
+		revealed = append(revealed, p)
+		return nil
+	}
 
 	proj, err := st.EnsureProject(ctx, "repo", repoDir)
 	if err != nil {

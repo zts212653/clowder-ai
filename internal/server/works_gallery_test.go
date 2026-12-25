@@ -196,11 +196,13 @@ func TestWorksGalleryPublishRejectsBadMembersAndLimits(t *testing.T) {
 		}
 	}
 
-	if entries, err := os.ReadDir(worksRoot); err == nil {
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".upload-") || strings.HasPrefix(e.Name(), "wk_") {
-				t.Fatalf("failed gallery publish left artifact %s", e.Name())
-			}
+	entries, err := os.ReadDir(worksRoot)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read worksRoot: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".upload-") || strings.HasPrefix(e.Name(), "wk_") {
+			t.Fatalf("failed gallery publish left artifact %s", e.Name())
 		}
 	}
 }
@@ -321,7 +323,11 @@ func TestWorksGalleryRollbackAndRecovery(t *testing.T) {
 		if _, err := st.GetWork(ctx, "rollback-me"); err == nil {
 			t.Fatal("failed gallery publish committed work record")
 		}
-		if entries, _ := os.ReadDir(worksRoot); len(entries) != 0 {
+		entries, err := os.ReadDir(worksRoot)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read worksRoot: %v", err)
+		}
+		if len(entries) != 0 {
 			t.Fatalf("failed gallery publish left artifacts: %v", entries)
 		}
 		srv.osHooks.workSnapshotRename = nil
@@ -362,7 +368,11 @@ func TestWorksGalleryRollbackAndRecovery(t *testing.T) {
 		if got, err := os.ReadFile(existing); err != nil || string(got) != "existing-v2-sentinel" {
 			t.Fatalf("preexisting v2 file damaged: err=%v body=%q", err, got)
 		}
-		for _, e := range func() []os.DirEntry { es, _ := os.ReadDir(worksRoot); return es }() {
+		entries, err := os.ReadDir(worksRoot)
+		if err != nil {
+			t.Fatalf("read worksRoot: %v", err)
+		}
+		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".gallery-") || strings.HasPrefix(e.Name(), ".upload-") {
 				t.Fatalf("failed publish left temp artifact %s", e.Name())
 			}
@@ -403,7 +413,11 @@ func TestWorksGalleryRollbackAndRecovery(t *testing.T) {
 		if _, err := st.GetWork(ctx, "cancel-after-rename-v1"); err == nil {
 			t.Fatal("cancelled v1 committed work record")
 		}
-		if entries, _ := os.ReadDir(worksRoot); len(entries) != 0 {
+		entries, err := os.ReadDir(worksRoot)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read worksRoot: %v", err)
+		}
+		if len(entries) != 0 {
 			t.Fatalf("cancelled v1 left artifacts: %v", entries)
 		}
 

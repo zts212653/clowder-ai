@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -123,6 +124,43 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 	}
 	if attPub.Version.FileName != "演示原片.mp4" || !procutil.SamePath(attPub.Version.SourcePath, wantSource) {
 		t.Fatalf("attachment prefix/sourcePath mismatch: file=%q source=%q want=%q", attPub.Version.FileName, attPub.Version.SourcePath, wantSource)
+	}
+}
+
+func TestPublishWorkFromLocalSQLiteFullReturns507(t *testing.T) {
+	t.Parallel()
+	srv, _, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE t(x BLOB); PRAGMA max_page_count = 4;"); err != nil {
+		t.Fatal(err)
+	}
+	_, sqliteFullErr := db.Exec("INSERT INTO t VALUES(zeroblob(65536))")
+	if sqliteFullErr == nil {
+		t.Fatal("expected SQLITE_FULL error from max_page_count")
+	}
+
+	srv.osHooks.workSnapshotRename = func(string, string) error {
+		return sqliteFullErr
+	}
+	src := filepath.Join(t.TempDir(), "probe.txt")
+	if err := os.WriteFile(src, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errBody struct {
+		Code string `json:"code"`
+	}
+	postJSON(t, srv.Handler(), "/api/v1/works/from-local", map[string]any{
+		"path":   src,
+		"silent": true,
+	}, http.StatusInsufficientStorage, &errBody, withLocal)
+	if errBody.Code != "insufficient_storage" {
+		t.Fatalf("code=%q want insufficient_storage", errBody.Code)
 	}
 }
 

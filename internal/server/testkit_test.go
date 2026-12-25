@@ -62,7 +62,10 @@ func newMockTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Sto
 func withHeader(k, v string) func(*http.Request)  { return func(r *http.Request) { r.Header.Set(k, v) } }
 func withActor(actor string) func(*http.Request)  { return withHeader("X-Clowder-Actor", actor) }
 func withRemoteAddr(a string) func(*http.Request) { return func(r *http.Request) { r.RemoteAddr = a } }
-func withLocal(r *http.Request)                   { r.RemoteAddr = "127.0.0.1:12345"; r.Host = "127.0.0.1:3030" }
+func withLocal(r *http.Request) {
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Host = "127.0.0.1:3030"
+}
 func withRemoteTunnel(r *http.Request) {
 	*r = *r.WithContext(relay.WithRemoteTunnel(r.Context()))
 }

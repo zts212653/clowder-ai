@@ -265,7 +265,10 @@ func TestTopicFilePreviewResolvesBareFilenameFromTopicContext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mustJSON := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	mustJSON := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
 	now := time.Now().UTC()
 	_, _ = st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "codex", SenderName: "Codex", Content: "checked earlier `runtime.py`",
