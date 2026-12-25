@@ -571,14 +571,26 @@
   },
   "8c34e472795e7f25f33f7a54bd75d0c1c75bedca": {
     "runId": 51748524037,
+    "runAttempt": 3,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (ubuntu-latest)"
+    ],
+    "goSec": 517,
+    "webSec": 68,
+    "totalSec": 585,
+    "at": "2026-12-25T08:24:27Z"
+  },
+  "eef7d240f2d668bdba00e7c75cdbe657924c3d10": {
+    "runId": 51753511120,
     "runAttempt": 2,
     "conclusion": "failure",
     "failedJobs": [
       "go-test (ubuntu-latest)"
     ],
-    "goSec": 521,
-    "webSec": 68,
-    "totalSec": 589,
-    "at": "2026-12-25T08:12:21Z"
+    "goSec": 308,
+    "webSec": 76,
+    "totalSec": 384,
+    "at": "2026-12-25T08:50:25Z"
   }
 }
