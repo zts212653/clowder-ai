@@ -11,8 +11,9 @@ import (
 const winInternetSettingsRegistryPath = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
 // desktopProxyBrowserArgs forwards Windows manual proxy settings to WebView2
-// with loopback bypass rules restored. PAC / auto-config already bypass
-// loopback implicitly, so those setups keep Chromium's default handling.
+// with loopback bypass rules restored, only when ProxyOverride contains
+// "<-loopback>". Normal manual proxy, PAC, and direct setups keep Chromium's
+// default dynamic OS proxy handling.
 func desktopProxyBrowserArgs() []string {
 	key, err := registry.OpenKey(registry.CURRENT_USER, winInternetSettingsRegistryPath, registry.QUERY_VALUE)
 	if err != nil {

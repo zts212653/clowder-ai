@@ -16,15 +16,28 @@ func TestBuildWebViewProxyArgsEmptyServer(t *testing.T) {
 	}
 }
 
+func TestBuildWebViewProxyArgsSkipsWithoutSubtractLoopback(t *testing.T) {
+	t.Parallel()
+	for _, override := range []string{
+		"",
+		"*.corp.example;10.*;127.0.0.1*;localhost;<local>",
+		"localhost;127.0.0.1;[::1]",
+	} {
+		if args := buildWebViewProxyArgs("proxy.example.com:8080", override); args != nil {
+			t.Fatalf("expected nil args when <-loopback> is absent (%q), got %v", override, args)
+		}
+	}
+}
+
 func TestBuildWebViewProxyArgsRestoresLoopbackBypass(t *testing.T) {
 	t.Parallel()
 	args := buildWebViewProxyArgs(
-		"proxysg-spl.huawei.com:8080",
-		"*.huawei.com;10.*;127.0.0.1*;localhost;<-loopback>;<local>",
+		"proxy.example.com:8080",
+		"*.corp.example;10.*;127.0.0.1*;localhost;<-loopback>;<local>",
 	)
 	want := []string{
-		"--proxy-server=proxysg-spl.huawei.com:8080",
-		"--proxy-bypass-list=localhost;127.0.0.1;[::1];*.huawei.com;10.*;127.0.0.1*;<local>",
+		"--proxy-server=proxy.example.com:8080",
+		"--proxy-bypass-list=localhost;127.0.0.1;[::1];*.corp.example;10.*;127.0.0.1*;<local>",
 	}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("got %v, want %v", args, want)
@@ -36,7 +49,7 @@ func TestBuildWebViewProxyArgsRestoresLoopbackBypass(t *testing.T) {
 
 func TestBuildWebViewProxyArgsDedupesLoopbackRules(t *testing.T) {
 	t.Parallel()
-	args := buildWebViewProxyArgs("proxy:8080", "LOCALHOST, 127.0.0.1; localhost ;[::1]")
+	args := buildWebViewProxyArgs("proxy:8080", "LOCALHOST, 127.0.0.1; <-LOOPBACK> ; localhost ;[::1]")
 	want := "--proxy-bypass-list=localhost;127.0.0.1;[::1]"
 	if len(args) != 2 || args[1] != want {
 		t.Fatalf("got %v, want second arg %q", args, want)
