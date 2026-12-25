@@ -493,12 +493,30 @@ export interface SendRecoveryState {
 
 interface SendState {
   sending: boolean;
+  sendingStartedAt: number | null;
   pendingDraft: TopicDraft | null;
   recovery: SendRecoveryState | null;
 }
 
-const idle: SendState = { sending: false, pendingDraft: null, recovery: null };
+const idle: SendState = { sending: false, sendingStartedAt: null, pendingDraft: null, recovery: null };
 const sends = new Map<string, SendState>();
+
+/**
+ * Delay before surfacing the "Sending" tray above the composer so normal fast sends
+ * (local SQLite writes or typical cat-group relay round-trips) never flash or bounce the input.
+ */
+export const SENDING_TRAY_DELAY_MS = 800;
+
+export function getSendingTrayRemainingDelayMs(
+  state: Pick<SendState, "sending" | "sendingStartedAt" | "recovery">,
+  now: number = Date.now(),
+  delayMs: number = SENDING_TRAY_DELAY_MS,
+): number {
+  if (!state.sending || state.recovery) return 0;
+  if (state.sendingStartedAt === null) return delayMs;
+  const elapsed = Math.max(0, now - state.sendingStartedAt);
+  return elapsed >= delayMs ? 0 : delayMs - elapsed;
+}
 
 export function formatDraftSummary(draft: TopicDraft | null | undefined): string {
   if (!draft) return "";
@@ -538,7 +556,7 @@ export function reportTopicRefreshFailure(key: string, error: unknown) {
 
 export function dismissRecovery(key: string) {
   const state = getDraftSend(key);
-  setSend(key, { sending: state.sending, pendingDraft: state.pendingDraft, recovery: null });
+  setSend(key, { ...state, recovery: null });
 }
 
 export function mergeRestoredDraft(current: TopicDraft, restored: TopicDraft): TopicDraft {
@@ -638,6 +656,7 @@ export async function sendDraft(
   const initialRecovery = state.recovery?.draft ? state.recovery : null;
   setSend(key, {
     sending: true,
+    sendingStartedAt: Date.now(),
     pendingDraft: draft,
     recovery: initialRecovery,
   });
@@ -656,7 +675,7 @@ export async function sendDraft(
   } catch (error) {
     if (getDraftSend(key).sending) recoverFailedSend(key, draft, error, opts?.retryMeta);
   } finally {
-    setSend(key, { ...getDraftSend(key), sending: false, pendingDraft: null });
+    setSend(key, { ...getDraftSend(key), sending: false, sendingStartedAt: null, pendingDraft: null });
   }
 }
 

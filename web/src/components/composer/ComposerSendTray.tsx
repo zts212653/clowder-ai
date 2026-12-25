@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   canRetryRecovery,
   formatDraftSummary,
+  getSendingTrayRemainingDelayMs,
   type SendRecoveryKind,
   type SendRecoveryState,
   type TopicDraft,
@@ -11,6 +12,7 @@ import { useI18n } from "../../lib/i18n";
 
 interface ComposerSendTrayProps {
   sending: boolean;
+  sendingStartedAt?: number | null;
   pendingDraft: TopicDraft | null;
   recovery: SendRecoveryState | null;
   hasCurrentDraft: boolean;
@@ -176,6 +178,7 @@ function SendRecoveryPrimaryStrip({
 
 export function ComposerSendTray({
   sending,
+  sendingStartedAt = null,
   pendingDraft,
   recovery,
   hasCurrentDraft,
@@ -191,6 +194,8 @@ export function ComposerSendTray({
   const [checkedUnknown, setCheckedUnknown] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [copyLabel, setCopyLabel] = useState<"idle" | "ok" | "fallback">("idle");
+  const [revealedToken, setRevealedToken] = useState<number | null>(null);
+  const sendingToken = sending ? (sendingStartedAt ?? -1) : null;
 
   const recoveryKey = recovery ? `${recovery.kind ?? ""}:${recovery.message}` : "";
   useEffect(() => {
@@ -201,9 +206,29 @@ export function ComposerSendTray({
     setCopyLabel("idle");
   }, [sending, recoveryKey]);
 
-  if (!sending && !recovery) return null;
+  useEffect(() => {
+    if (sendingToken === null) {
+      setRevealedToken(null);
+      return;
+    }
+    const remaining = getSendingTrayRemainingDelayMs({
+      sending,
+      sendingStartedAt,
+      recovery,
+    });
+    if (remaining <= 0) {
+      setRevealedToken(sendingToken);
+      return;
+    }
+    const timer = window.setTimeout(() => setRevealedToken(sendingToken), remaining);
+    return () => window.clearTimeout(timer);
+  }, [sending, sendingStartedAt, sendingToken, recovery]);
 
-  const pendingSummary = sending ? formatDraftSummary(pendingDraft) : "";
+  const showSending =
+    sending && (Boolean(recovery) || (sendingToken !== null && revealedToken === sendingToken));
+  if (!showSending && !recovery) return null;
+
+  const pendingSummary = showSending ? formatDraftSummary(pendingDraft) : "";
   const recoveryDraft = recovery?.draft;
   const recoverySummary = formatDraftSummary(recovery?.summaryDraft ?? recoveryDraft);
   const kind = recovery?.kind ?? (recovery ? "fail" : undefined);
@@ -251,7 +276,7 @@ export function ComposerSendTray({
 
   return (
     <div className="composer-send-tray" role="status" aria-live="polite">
-      {sending && (
+      {showSending && (
         <div className="composer-send-strip">
           <Clock size={14} className="composer-send-ico is-sending" aria-hidden="true" />
           <b className="composer-send-label is-sending">{L("正在发送", "Sending")}</b>
