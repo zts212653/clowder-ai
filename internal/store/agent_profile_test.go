@@ -404,13 +404,13 @@ func TestAgentProfilePreservesSummaryOnAgentAutoUpdate(t *testing.T) {
 		t.Fatalf("expected dynamic fields updated, got %+v", afterMixed.Profile)
 	}
 
-	// 4. Agent clear is blocked as a no-op on an unlocked profile.
+	// 4. Agent clear is rejected on unlocked profiles.
 	afterAgentClear, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{
 		Clear:   true,
 		ByAgent: true,
 	})
-	if err != nil {
-		t.Fatalf("agent clear no-op: %v", err)
+	if !errors.Is(err, ErrAgentProfileLocked) {
+		t.Fatalf("agent clear: expected ErrAgentProfileLocked, got %v", err)
 	}
 	if afterAgentClear.Profile.Summary != humanRole || afterAgentClear.Profile.Strengths != strengths || afterAgentClear.Profile.Cautions != cautions {
 		t.Fatalf("agent clear must not mutate profile, got %+v", afterAgentClear.Profile)

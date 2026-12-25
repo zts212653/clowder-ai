@@ -553,10 +553,7 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 			return existing, ErrAgentProfileLocked
 		}
 		if patch.Clear {
-			if len(cur.PinnedFields) > 0 {
-				return existing, ErrAgentProfileLocked
-			}
-			return existing, nil
+			return existing, ErrAgentProfileLocked
 		}
 		if patch.Sources != nil {
 			merged := append(append([]string{}, cur.Sources...), normalizeProfileSources(*patch.Sources)...)

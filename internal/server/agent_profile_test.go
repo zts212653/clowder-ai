@@ -280,7 +280,7 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 
 	// Pass 3: clearing profile not counted as update.
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		patchJSON(t, h, "/api/v1/agents/codex/profile", `{"clear":true}`, nil, withActor("agent"))
+		doJSON(t, h, http.MethodPatch, "/api/v1/agents/codex/profile", map[string]any{"clear": true}, http.StatusLocked, nil, withActor("agent"))
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
 	if res3, err := mgr.OrganizeNow(ctx, true); err != nil || len(res3.UpdatedProfileIDs) != 0 {

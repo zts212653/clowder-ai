@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"unsafe"
@@ -38,8 +39,9 @@ func TestAgentProfileGuardAndManualSnapshotProtection(t *testing.T) {
 		t.Fatalf("manual profile top-level JSON must omit source: %v", manualWire)
 	}
 	unchanged, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{Clear: true, ByAgent: true})
-	if err != nil || unchanged.Profile.Summary != humanSummary || len(unchanged.Profile.Sources) != 2 {
-		t.Fatalf("agent clear must be blocked: %+v err=%v", unchanged.Profile, err)
+	if !errors.Is(err, ErrAgentProfileLocked) || unchanged.Profile.Summary != humanSummary ||
+		len(unchanged.Profile.Sources) != 2 || unchanged.Profile.AutoSourced {
+		t.Fatalf("agent clear must be blocked with source/content unchanged: %+v err=%v", unchanged.Profile, err)
 	}
 	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{Summary: strPtr(""), ByAgent: true}); !errors.Is(err, ErrAgentProfileLocked) {
 		t.Fatalf("agent clear field: expected ErrAgentProfileLocked, got %v", err)
@@ -92,8 +94,10 @@ func TestAgentProfileGuardAndManualSnapshotProtection(t *testing.T) {
 	if raw := marshalAgentProfile(autoRaw.Profile); !strings.Contains(raw, `"source":"auto"`) {
 		t.Fatalf("auto profile JSON must persist source auto: %s", raw)
 	}
-	if unsafe.Sizeof(AgentProfile{}) != 184 || unsafe.Sizeof(Agent{}) != 496 {
-		t.Fatalf("profile/agent layout grew: profile=%d agent=%d", unsafe.Sizeof(AgentProfile{}), unsafe.Sizeof(Agent{}))
+	if runtime.GOARCH == "amd64" {
+		if unsafe.Sizeof(AgentProfile{}) != 184 || unsafe.Sizeof(Agent{}) != 496 {
+			t.Fatalf("profile/agent layout grew: profile=%d agent=%d", unsafe.Sizeof(AgentProfile{}), unsafe.Sizeof(Agent{}))
+		}
 	}
 }
 
@@ -145,7 +149,7 @@ func TestProfileAutoRollbackKeepsManualSnapshotThroughEviction(t *testing.T) {
 	}
 	foundA := false
 	for _, s := range hist.History {
-		if s.Source == "manual" && s.Summary == "人工A" {
+		if s.Version == cur.Profile.Version && s.Source == "manual" && s.Summary == "人工A" && s.Strengths == "" && s.Cautions == "" {
 			foundA = true
 		}
 	}
