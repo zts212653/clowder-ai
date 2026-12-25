@@ -82,7 +82,7 @@ test("test-windows.sh --changed selects both source and destination packages on 
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test \.\/internal\/a \.\/internal\/b\b/);
+  assert.match(res.stdout, /go test -trimpath \.\/internal\/a \.\/internal\/b\b/);
 });
 
 test("test-windows.sh --changed preserves explicit cmd/clowder-desktop when go.mod also changes", (t) => {
@@ -92,7 +92,7 @@ test("test-windows.sh --changed preserves explicit cmd/clowder-desktop when go.m
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./);
+  assert.match(res.stdout, /go test -trimpath \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./);
 });
 
 test("test-windows.sh --changed covers scripts/*.go and new root *.go consistently with archive scope", (t) => {
@@ -102,11 +102,21 @@ test("test-windows.sh --changed covers scripts/*.go and new root *.go consistent
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test \. \.\/scripts\/health\b/);
+  assert.match(res.stdout, /go test -trimpath \. \.\/scripts\/health\b/);
 
   const archived = listArchivedFiles(dir);
   assert.ok(archived.has("extra_root.go"), "archive must include new root .go files");
   assert.ok(archived.has("scripts/health/scan.go"), "archive must include scripts/health/scan.go");
+});
+
+test("test-windows.sh respects explicit -trimpath flag without duplicating it", (t) => {
+  const dir = initTempRepo(t);
+  writeFile(dir, "internal/a/keep.go", "package a\n// touched\n");
+
+  const res = runDryChanged(dir, ["-trimpath=false"]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /go test -trimpath=false \.\/internal\/a\b/);
+  assert.equal((res.stdout.match(/-trimpath/g) || []).length, 1);
 });
 
 test("test-windows.sh --changed skips cleanly on non-Go edits and rejects invalid --base", (t) => {

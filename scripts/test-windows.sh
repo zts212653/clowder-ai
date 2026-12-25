@@ -236,6 +236,16 @@ if [ "${HAS_CUSTOM_PKGS}" -eq 0 ]; then
   GO_TEST_ARGS+=("./cmd/clowder" "./internal/...")
 fi
 
+HAS_TRIMPATH=0
+for arg in "${GO_TEST_ARGS[@]}"; do
+  case "${arg}" in
+    -trimpath|-trimpath=*) HAS_TRIMPATH=1 ;;
+  esac
+done
+if [ "${HAS_TRIMPATH}" -eq 0 ]; then
+  GO_TEST_ARGS=("-trimpath" "${GO_TEST_ARGS[@]}")
+fi
+
 RUN_BUILD=0
 case "${BUILD_MODE}" in
   always) RUN_BUILD=1 ;;
@@ -309,12 +319,13 @@ scp "${SCP_ARGS[@]}" "${LOCAL_TAR}" "${WIN_HOST}:${REMOTE_TAR_NAME}"
 printf '[%02ds] ==> Running native Windows go test: %s\n' "$(elapsed)" "${GO_TEST_ARGS[*]}"
 
 ARGS_JSON="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${GO_TEST_ARGS[@]}")"
-ENC_PS="$(python3 - "${REMOTE_DIR_PS}" "${REMOTE_TAR_NAME}" "${ARGS_JSON}" "${RUN_BUILD}" "${KEEP_REMOTE}" <<'PY'
+ENC_PS="$(python3 - "${REMOTE_DIR_PS}" "${REMOTE_TAR_NAME}" "${ARGS_JSON}" "${RUN_BUILD}" "${KEEP_REMOTE}" "${RUN_ID}" <<'PY'
 import base64, sys
 
-remote_dir_expr, remote_tar_name, args_json, run_build, keep_remote = sys.argv[1:6]
+remote_dir_expr, remote_tar_name, args_json, run_build, keep_remote, run_id = sys.argv[1:7]
 args_json_ps = args_json.replace("'", "''")
 remote_tar_ps = remote_tar_name.replace("'", "''")
+run_id_ps = run_id.replace("'", "''")
 
 ps = f"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -331,9 +342,10 @@ $rawArgs = ConvertFrom-Json -InputObject '{args_json_ps}'
 $testArgs = @($rawArgs)
 
 $baseDir = Join-Path $env:TEMP 'clowder-win-test'
+$goTmpDir = Join-Path $baseDir '{run_id_ps}-tmp'
 if (Test-Path -LiteralPath $baseDir) {{
   Get-ChildItem -LiteralPath $baseDir -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
-    Where-Object {{ $_.FullName -ne $srcDir -and $_.LastWriteTime -lt (Get-Date).AddHours(-12) }} |
+    Where-Object {{ $_.FullName -ne $srcDir -and $_.FullName -ne $goTmpDir -and $_.LastWriteTime -lt (Get-Date).AddHours(-12) }} |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }}
 
@@ -343,6 +355,8 @@ try {{
     Remove-Item -LiteralPath $srcDir -Recurse -Force
   }}
   New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
+  New-Item -ItemType Directory -Path $goTmpDir -Force | Out-Null
+  $env:GOTMPDIR = $goTmpDir
 
   $ErrorActionPreference = 'Continue'
   & tar -xzf $tarPath -C $srcDir
@@ -364,7 +378,7 @@ try {{
   if ($exitCode -eq 0 -and $runBuild) {{
     [Console]::WriteLine('==> Building Windows binaries (CGO_ENABLED=0): ./cmd/clowder ./cmd/clowder-desktop')
     $env:CGO_ENABLED = '0'
-    & go build ./cmd/clowder ./cmd/clowder-desktop
+    & go build -trimpath ./cmd/clowder ./cmd/clowder-desktop
     if ($LASTEXITCODE -ne 0) {{
       $exitCode = $LASTEXITCODE
     }}
@@ -373,6 +387,9 @@ try {{
   Set-Location -LiteralPath $env:TEMP
   if (Test-Path -LiteralPath $tarPath) {{
     Remove-Item -LiteralPath $tarPath -Force -ErrorAction SilentlyContinue
+  }}
+  if (Test-Path -LiteralPath $goTmpDir) {{
+    Remove-Item -LiteralPath $goTmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }}
   if (-not $keep -and (Test-Path -LiteralPath $srcDir)) {{
     Remove-Item -LiteralPath $srcDir -Recurse -Force -ErrorAction SilentlyContinue
