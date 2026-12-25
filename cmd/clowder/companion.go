@@ -65,8 +65,8 @@ func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder companion list [--json]")
 	fmt.Fprintln(w, "  clowder companion organize [--json]")
-	fmt.Fprintln(w, "  clowder companion memory set <id> --content <text> [--sources <a,b>] [--json]")
-	fmt.Fprintln(w, "  clowder companion memory clear <id> [--json]")
+	fmt.Fprintln(w, "  clowder companion memory set <id> --content <text> [--sources <a,b>] [--expected-version <N>] [--json]")
+	fmt.Fprintln(w, "  clowder companion memory clear <id> [--expected-version <N>] [--json]")
 	fmt.Fprintln(w, "  clowder companion memory rm <id>... [--api <url>] [--json]")
 	fmt.Fprintln(w, "  clowder companion loop add <title> --due <RFC3339|2h|1d|3d|1w> [--when <note>] [--desc <text>] [--topic <topicId>] [--memory <id>] [--json]")
 	fmt.Fprintln(w, "  clowder companion loop update <id> [--title <text>] [--desc <text>] [--due <RFC3339|2h|1d|3d|1w>] [--when <note>] [--topic <topicId>] [--json]")
@@ -153,11 +153,16 @@ func runCompanionListCLI(args []string, defaultDB string, out io.Writer) error {
 		if content == "" {
 			content = "（空）"
 		}
-		lock := ""
-		if !m.AutoUpdate {
-			lock = " [锁定]"
+		var flags string
+		switch {
+		case !m.AutoUpdate && m.Pinned:
+			flags = " [锁定][固定]"
+		case !m.AutoUpdate:
+			flags = " [锁定]"
+		case m.Pinned:
+			flags = " [固定]"
 		}
-		fmt.Fprintf(out, "- %s (%s%s, 上限%d字): %s\n", m.ID, m.Title, lock, m.MaxChars, content)
+		fmt.Fprintf(out, "- %s (%s%s, v%d, 上限%d字): %s\n", m.ID, m.Title, flags, m.Version, m.MaxChars, content)
 	}
 	fmt.Fprintf(out, "\n挂念 (%d):\n", len(snap.Loops))
 	for _, lp := range snap.Loops {
@@ -221,11 +226,13 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		apiFlag := fs.String("api", "", "Clowder API base URL")
 		content := fs.String("content", "", "Memory content")
 		sourcesRaw := fs.String("sources", "", "Comma-separated source topic titles")
+		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
 		asJSON := fs.Bool("json", false, "Output JSON")
 		reordered := reorderFlagsFirst(rest, map[string]bool{
 			"-api": true, "--api": true,
 			"-content": true, "--content": true,
 			"-sources": true, "--sources": true,
+			"-expected-version": true, "--expected-version": true,
 		}, map[string]bool{
 			"-json": true, "--json": true,
 			"-h": true, "--help": true,
@@ -241,6 +248,11 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 			"content": *content,
 			"byAgent": true,
 		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "expected-version" {
+				payload["expectedVersion"] = *expectedVersion
+			}
+		})
 		if strings.TrimSpace(*sourcesRaw) != "" {
 			var srcs []string
 			for _, p := range strings.Split(*sourcesRaw, ",") {
@@ -265,8 +277,12 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		fs := flag.NewFlagSet("companion memory clear", flag.ContinueOnError)
 		fs.SetOutput(out)
 		apiFlag := fs.String("api", "", "Clowder API base URL")
+		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
 		asJSON := fs.Bool("json", false, "Output JSON")
-		reordered := reorderFlagsFirst(rest, map[string]bool{"-api": true, "--api": true}, map[string]bool{"-json": true, "--json": true})
+		reordered := reorderFlagsFirst(rest, map[string]bool{
+			"-api": true, "--api": true,
+			"-expected-version": true, "--expected-version": true,
+		}, map[string]bool{"-json": true, "--json": true})
 		if err := fs.Parse(reordered); err != nil {
 			return err
 		}
@@ -274,9 +290,15 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 			return fmt.Errorf("missing memory id")
 		}
 		id := strings.TrimSpace(fs.Arg(0))
+		payload := map[string]any{"content": "", "byAgent": true}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "expected-version" {
+				payload["expectedVersion"] = *expectedVersion
+			}
+		})
 		base := resolvePeerAPIURL(*apiFlag, defaultDB)
 		var mem companion.Memory
-		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), map[string]any{"content": "", "byAgent": true}, map[string]string{"X-Clowder-Actor": "agent"}, &mem); err != nil {
+		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, map[string]string{"X-Clowder-Actor": "agent"}, &mem); err != nil {
 			return err
 		}
 		if *asJSON {

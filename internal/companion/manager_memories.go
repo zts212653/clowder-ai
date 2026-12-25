@@ -109,44 +109,47 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 		VisibleAgents: vis,
 		AutoUpdate:    autoUpd,
 		SyncCLI:       syncCLI,
+		Version:       1,
 		Content:       trimmedContent,
 		Sources:       []string{},
 		UpdatedAt:     nowStr,
 		SortOrder:     maxOrder + 1,
 	}
 	normalizeMemory(&mem, maxOrder+1)
-	m.memories = append(m.memories, mem)
-	err := m.saveMemoriesLocked()
-	m.mu.Unlock()
-	if err != nil {
+	next := cloneMemoriesSlice(m.memories)
+	next = append(next, mem)
+	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+		m.mu.Unlock()
 		return Memory{}, err
 	}
+	m.memories = next
+	m.mu.Unlock()
 	if mem.SyncCLI {
 		m.syncMemoryToLibrary(ctx, mem)
 	}
 	m.publishUpdated(ctx)
-	return mem, nil
+	return publicMemory(mem), nil
 }
 
 func validateUpdateMemoryInput(in UpdateMemoryInput) error {
 	if in.Title != nil {
 		if err := store.CheckMaxRunes("title", *in.Title, store.MaxTitleRunes); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrMemoryBadRequest, err)
 		}
 	}
 	if in.Prompt != nil {
 		if err := store.CheckMaxRunes("prompt", *in.Prompt, store.MaxPromptRunes); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrMemoryBadRequest, err)
 		}
 	}
 	if in.Content != nil {
 		if err := store.CheckMaxBytes("content", *in.Content, store.MaxSchedulePromptBytes); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrMemoryBadRequest, err)
 		}
 	}
 	if in.Sources != nil {
 		if err := store.CheckMaxRuneList("sources", *in.Sources, store.MaxTitleRunes); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrMemoryBadRequest, err)
 		}
 	}
 	return nil
@@ -160,23 +163,12 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 	loc := m.resolvedLocale(ctx)
 	id = strings.TrimSpace(id)
 	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
+	idx, cur, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
+	if err != nil {
 		m.mu.Unlock()
 		return Memory{}, err
 	}
-	idx := -1
-	for i := range m.memories {
-		if m.memories[i].ID == id {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		m.mu.Unlock()
-		return Memory{}, ErrMemoryNotFound
-	}
-	cur := m.memories[idx]
-	if in.ByAgent && !cur.AutoUpdate {
+	if in.ByAgent && (!cur.AutoUpdate || cur.Pinned || in.AutoUpdate != nil || in.Pinned != nil || in.VisibleAgents != nil) {
 		m.mu.Unlock()
 		return Memory{}, ErrMemoryLocked
 	}
@@ -192,51 +184,90 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 		}
 	}
 	prevSync := cur.SyncCLI
-	contentChanged := applyMemoryUpdate(&cur, in, m.nowFn())
+	now := m.nowFn()
+	prev := cloneMemory(cur)
+	contentChanged, configChanged := applyMemoryUpdate(&cur, in, now)
+	if contentChanged {
+		reason := "manual"
+		if in.ByAgent {
+			reason = "agent"
+		}
+		cur.Content = prev.Content
+		cur.Sources = prev.Sources
+		cur.UpdatedAt = prev.UpdatedAt
+		appendMemorySnapshot(&cur, reason, now)
+		if in.Content != nil {
+			cur.Content = strings.TrimSpace(*in.Content)
+		}
+		if in.Sources != nil {
+			cur.Sources = dedupeStrings(*in.Sources)
+		}
+		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
+		cur.Version++
+	} else if configChanged {
+		cur.Version++
+	}
 	normalizeMemory(&cur, idx+1)
-	m.memories[idx] = cur
+	next := cloneMemoriesSlice(m.memories)
+	next[idx] = cur
+	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+		m.mu.Unlock()
+		return Memory{}, err
+	}
+	m.memories = next
 	if in.ByAgent && contentChanged && m.organizing {
 		if m.runUpdatedID == nil {
 			m.runUpdatedID = map[string]bool{}
 		}
 		m.runUpdatedID[cur.ID] = true
 	}
-	err := m.saveMemoriesLocked()
 	m.mu.Unlock()
-	if err != nil {
-		return Memory{}, err
-	}
 	if cur.SyncCLI {
 		m.syncMemoryToLibrary(ctx, cur)
 	} else if prevSync {
 		m.removeMemoryFromLibrary(cur.ID)
 	}
 	m.publishUpdated(ctx)
-	return cur, nil
+	return publicMemory(cur), nil
 }
 
-func applyMemoryUpdate(cur *Memory, in UpdateMemoryInput, now time.Time) bool {
+func applyMemoryUpdate(cur *Memory, in UpdateMemoryInput, now time.Time) (contentChanged bool, configChanged bool) {
 	if in.Title != nil {
-		if t := strings.TrimSpace(*in.Title); t != "" {
+		if t := strings.TrimSpace(*in.Title); t != "" && t != cur.Title {
 			cur.Title = t
+			configChanged = true
 		}
 	}
 	if in.Prompt != nil {
-		cur.Prompt = strings.TrimSpace(*in.Prompt)
+		if p := strings.TrimSpace(*in.Prompt); p != cur.Prompt {
+			cur.Prompt = p
+			configChanged = true
+		}
 	}
 	if in.MaxChars != nil {
-		cur.MaxChars = clampMaxChars(*in.MaxChars)
+		if mc := clampMaxChars(*in.MaxChars); mc != cur.MaxChars {
+			cur.MaxChars = mc
+			configChanged = true
+		}
 	}
 	if in.VisibleAgents != nil {
-		cur.VisibleAgents = dedupeStrings(*in.VisibleAgents)
+		if vis := dedupeStrings(*in.VisibleAgents); !slices.Equal(vis, cur.VisibleAgents) {
+			cur.VisibleAgents = vis
+			configChanged = true
+		}
 	}
-	if in.AutoUpdate != nil {
+	if in.AutoUpdate != nil && *in.AutoUpdate != cur.AutoUpdate {
 		cur.AutoUpdate = *in.AutoUpdate
+		configChanged = true
 	}
-	if in.SyncCLI != nil {
+	if in.SyncCLI != nil && *in.SyncCLI != cur.SyncCLI {
 		cur.SyncCLI = *in.SyncCLI
+		configChanged = true
 	}
-	contentChanged := false
+	if in.Pinned != nil && *in.Pinned != cur.Pinned {
+		cur.Pinned = *in.Pinned
+		configChanged = true
+	}
 	if in.Content != nil {
 		trimmed := strings.TrimSpace(*in.Content)
 		if trimmed != cur.Content {
@@ -246,9 +277,12 @@ func applyMemoryUpdate(cur *Memory, in UpdateMemoryInput, now time.Time) bool {
 		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
 	}
 	if in.Sources != nil {
-		cur.Sources = dedupeStrings(*in.Sources)
+		if srcs := dedupeStrings(*in.Sources); !slices.Equal(srcs, cur.Sources) {
+			cur.Sources = srcs
+			configChanged = true
+		}
 	}
-	return contentChanged
+	return contentChanged, configChanged
 }
 
 // DeleteMemory deletes a living memory item and removes any synced Library block.
@@ -276,13 +310,19 @@ func (m *Manager) DeleteMemoryByActor(ctx context.Context, id string, byAgent bo
 		m.mu.Unlock()
 		return ErrMemoryNotFound
 	}
-	if byAgent && !removed.AutoUpdate {
+	if byAgent && (!removed.AutoUpdate || removed.Pinned) {
 		m.mu.Unlock()
 		return ErrMemoryLocked
 	}
-	m.memories = slices.Delete(m.memories, idx, idx+1)
-	err := m.saveMemoriesLocked()
-	if err == nil && slices.Contains(backfillPresetIDs, removed.ID) {
+	next := cloneMemoriesSlice(m.memories)
+	next = slices.Delete(next, idx, idx+1)
+	err := atomicWriteJSON(m.memoriesPath(), next)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.memories = next
+	if slices.Contains(backfillPresetIDs, removed.ID) {
 		m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, removed.ID))
 		err = m.saveConfigLocked()
 	}

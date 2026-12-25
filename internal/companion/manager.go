@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -178,30 +175,22 @@ func (m *Manager) loadLocked() error {
 	if m.loaded {
 		return nil
 	}
-	m.cfg = Config{
+	m.cfg = loadConfigFile(m.configPath(), Config{
 		AutoOrganize:           true,
 		IntervalHours:          DefaultIntervalHours,
 		MaxProactivePerDay:     DefaultMaxProactivePerDay,
 		ProactiveCooldownHours: DefaultCooldownHours,
 		RecentlyUpdatedIDs:     []string{},
-	}
-	if raw, err := os.ReadFile(m.configPath()); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-		var parsed Config
-		if json.Unmarshal(raw, &parsed) == nil {
-			m.cfg = parsed
-		}
-	}
+	})
 	m.normalizeConfigLocked()
 
-	hasMemoriesFile := false
-	if raw, err := os.ReadFile(m.memoriesPath()); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-		var parsed []Memory
-		if json.Unmarshal(raw, &parsed) == nil {
-			m.memories = parsed
-			hasMemoriesFile = true
-		}
+	parsedMemories, hasMemoriesFile, err := loadMemoriesFile(m.memoriesPath())
+	if err != nil {
+		return err
 	}
-	if !hasMemoriesFile {
+	if hasMemoriesFile {
+		m.memories = parsedMemories
+	} else {
 		m.memories = defaultPresetMemories(m.cfg.MainAgentID)
 		m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, backfillPresetIDs...))
 	}
@@ -213,13 +202,7 @@ func (m *Manager) loadLocked() error {
 		_ = m.saveConfigLocked()
 	}
 
-	m.loops = []OpenLoop{}
-	if raw, err := os.ReadFile(m.loopsPath()); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-		var parsed []OpenLoop
-		if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
-			m.loops = parsed
-		}
-	}
+	m.loops = loadLoopsFile(m.loopsPath())
 	for i := range m.loops {
 		if m.loops[i].Status != "done" {
 			m.loops[i].Status = "pending"
@@ -315,6 +298,7 @@ func normalizeMemory(mem *Memory, fallbackOrder int) {
 	if mem.SortOrder <= 0 {
 		mem.SortOrder = fallbackOrder
 	}
+	normalizeMemoryHistory(mem)
 }
 
 func dedupeStrings(in []string) []string {
@@ -331,41 +315,10 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
-func atomicWriteJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	return procutil.WriteFileAtomic(path, b, 0o644)
-}
-
 func shortID(prefix string) string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	return prefix + hex.EncodeToString(b[:])
-}
-
-func (m *Manager) saveAllLocked() error {
-	if err := atomicWriteJSON(m.configPath(), m.cfg); err != nil {
-		return err
-	}
-	if err := atomicWriteJSON(m.memoriesPath(), m.memories); err != nil {
-		return err
-	}
-	return atomicWriteJSON(m.loopsPath(), m.loops)
-}
-
-func (m *Manager) saveConfigLocked() error {
-	return atomicWriteJSON(m.configPath(), m.cfg)
-}
-
-func (m *Manager) saveMemoriesLocked() error {
-	return atomicWriteJSON(m.memoriesPath(), m.memories)
-}
-
-func (m *Manager) saveLoopsLocked() error {
-	return atomicWriteJSON(m.loopsPath(), m.loops)
 }
 
 func (m *Manager) publishUpdated(ctx context.Context) {
@@ -621,8 +574,7 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	cfg.Greeting = activeGreetingAt(m.cfg.Greeting, m.nowFn())
 	mems := make([]Memory, len(m.memories))
 	for i, item := range m.memories {
-		item.VisibleAgents = append([]string{}, item.VisibleAgents...)
-		item.Sources = append([]string{}, item.Sources...)
+		item = publicMemory(item)
 		item.Title, item.Prompt = LocalizedMemoryDisplay(item, loc)
 		if v, ok := store.ClipRunes(item.Title, store.MaxTitleRunes); ok {
 			item.Title = v

@@ -134,6 +134,29 @@ func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusCreated, mem)
 }
 
+func writeCompanionMemoryErr(w http.ResponseWriter, err error) {
+	var conflict *companion.MemoryConflictError
+	switch {
+	case errors.As(err, &conflict):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":           conflict.Error(),
+			"code":            "version_conflict",
+			"memoryId":        conflict.MemoryID,
+			"expectedVersion": conflict.ExpectedVersion,
+			"currentVersion":  conflict.CurrentVersion,
+			"currentContent":  conflict.CurrentContent,
+		})
+	case errors.Is(err, companion.ErrMemoryNotFound), errors.Is(err, companion.ErrMemorySnapshotNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, companion.ErrMemoryLocked):
+		writeErr(w, http.StatusLocked, err)
+	case errors.Is(err, companion.ErrMemoryTooLong), errors.Is(err, companion.ErrMemoryBadRequest):
+		writeErr(w, http.StatusBadRequest, err)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+}
+
 func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var payload struct {
@@ -150,14 +173,39 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 	}
 	mem, err := s.companionMgr().UpdateMemory(r.Context(), id, in)
 	if err != nil {
-		switch {
-		case errors.Is(err, companion.ErrMemoryNotFound):
-			writeErr(w, http.StatusNotFound, err)
-		case errors.Is(err, companion.ErrMemoryLocked):
-			writeErr(w, http.StatusLocked, err)
-		default:
-			writeErr(w, http.StatusBadRequest, err)
-		}
+		writeCompanionMemoryErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mem)
+}
+
+func (s *Server) handleGetCompanionMemoryHistory(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	view, err := s.companionMgr().GetMemoryHistory(r.Context(), id)
+	if err != nil {
+		writeCompanionMemoryErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var payload struct {
+		companion.RestoreMemoryInput
+		Force *bool `json:"force,omitempty"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if payload.Force != nil && *payload.Force {
+		writeErr(w, http.StatusBadRequest, errors.New("force restore is not supported; pass expectedVersion matching current version"))
+		return
+	}
+	mem, err := s.companionMgr().RestoreMemory(r.Context(), id, payload.RestoreMemoryInput)
+	if err != nil {
+		writeCompanionMemoryErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, mem)
@@ -167,14 +215,7 @@ func (s *Server) handleDeleteCompanionMemory(w http.ResponseWriter, r *http.Requ
 	id := strings.TrimSpace(r.PathValue("id"))
 	byAgent := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent")
 	if err := s.companionMgr().DeleteMemoryByActor(r.Context(), id, byAgent); err != nil {
-		switch {
-		case errors.Is(err, companion.ErrMemoryNotFound):
-			writeErr(w, http.StatusNotFound, err)
-		case errors.Is(err, companion.ErrMemoryLocked):
-			writeErr(w, http.StatusLocked, err)
-		default:
-			writeErr(w, http.StatusBadRequest, err)
-		}
+		writeCompanionMemoryErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
