@@ -701,12 +701,12 @@ export function ChatPane(props: ChatPaneProps) {
       />
       {finderOpen && (
         <ChatMessageFinder
+          key={topic.id}
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
-          preferredAgentIds={topic.preferredAgentIds}
-          participantAgentIds={topic.participantAgentIds}
           agents={agents}
-          loadedMessages={messages}
+          timelineItems={scroll.timelineItems}
+          redirects={scroll.redirects}
           onJumpLoaded={(messageId) => scroll.handleJumpToMessage(messageId, "smooth", "center")}
           onClose={() => setFinderOpen(false)}
         />

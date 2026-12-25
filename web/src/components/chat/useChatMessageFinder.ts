@@ -5,7 +5,7 @@ import type { FinderSenderFilter } from "../../lib/messageFinder";
 const LIST_PAGE = 30;
 const CTX_WINDOW = 12;
 const CTX_PAGE = 20;
-const msgOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+const msgOf = (err: unknown, fb: string) => (err instanceof Error ? err.message : fb);
 const filterParams = (f: FinderSenderFilter) => ({
   senderType: f.kind === "all" ? undefined : f.kind,
   agentId: f.kind === "agent" ? f.agentId : undefined,
@@ -20,6 +20,8 @@ export interface FinderContextState {
   loading: boolean;
   edgeBusy: "" | "older" | "newer";
   error: string;
+  edgeError: string;
+  edgeErrorDir: "" | "older" | "newer";
 }
 
 export function useFinderQueries(topicId: string, L: (zh: string, en: string) => string) {
@@ -37,6 +39,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [loadMoreError, setLoadMoreError] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [contextState, setContextState] = useState<FinderContextState | null>(null);
   const [retryTick, setRetryTick] = useState(0);
@@ -49,20 +52,17 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
   }, [query]);
 
   useEffect(() => {
-    ctxReq.current += 1;
-    setQuery(""); setDebouncedQuery(""); setSenderFilter({ kind: "all" });
-    setHits([]); setHasMore(false); setSpeakers([]); setError("");
-    setSelectedIdx(0); setContextState(null); savedScroll.current = 0;
-  }, [topicId]);
-
-  useEffect(() => {
     const reqId = ++listReq.current;
-    setLoading(true); setError("");
+    setLoading(true);
+    setLoadingMore(false);
+    setError("");
+    setLoadMoreError("");
     void api
       .searchTopicMessages(topicId, { ...filterParams(senderFilter), q: debouncedQuery || undefined, limit: LIST_PAGE })
       .then((res) => {
         if (listReq.current !== reqId) return;
-        setHits(res.hits ?? []); setHasMore(Boolean(res.hasMore));
+        setHits(res.hits ?? []);
+        setHasMore(Boolean(res.hasMore));
         if (res.speakers) setSpeakers(res.speakers);
         setSelectedIdx(0);
       })
@@ -75,7 +75,8 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
   const loadMore = useCallback(async () => {
     if (loading || loadingMore || !hasMore || hits.length === 0) return;
     const reqId = ++listReq.current;
-    setLoadingMore(true); setError("");
+    setLoadingMore(true);
+    setLoadMoreError("");
     try {
       const res = await api.searchTopicMessages(topicId, {
         ...filterParams(senderFilter),
@@ -91,7 +92,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
       });
       setHasMore(Boolean(res.hasMore));
     } catch (err) {
-      if (listReq.current === reqId) setError(msgOf(err, L("加载更早失败，请重试", "Failed to load older.")));
+      if (listReq.current === reqId) setLoadMoreError(msgOf(err, L("加载更早失败，请重试", "Failed to load older.")));
     } finally {
       if (listReq.current === reqId) setLoadingMore(false);
     }
@@ -100,11 +101,11 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
   const openContext = useCallback(async (hit: TopicMessageSearchHit) => {
     savedScroll.current = listScrollRef.current?.scrollTop ?? 0;
     const reqId = ++ctxReq.current;
-    setContextState({ targetMessageId: hit.messageId, targetSeq: hit.seq, items: [], hasOlder: false, hasNewer: false, loading: true, edgeBusy: "", error: "" });
+    setContextState({ targetMessageId: hit.messageId, targetSeq: hit.seq, items: [], hasOlder: false, hasNewer: false, loading: true, edgeBusy: "", error: "", edgeError: "", edgeErrorDir: "" });
     try {
       const res = await api.getTopicMessageContext(topicId, { aroundSeq: hit.seq, window: CTX_WINDOW });
       if (ctxReq.current !== reqId) return;
-      setContextState({ targetMessageId: hit.messageId, targetSeq: hit.seq, items: res.messages ?? [], hasOlder: Boolean(res.hasOlder), hasNewer: Boolean(res.hasNewer), loading: false, edgeBusy: "", error: "" });
+      setContextState({ targetMessageId: hit.messageId, targetSeq: hit.seq, items: res.messages ?? [], hasOlder: Boolean(res.hasOlder), hasNewer: Boolean(res.hasNewer), loading: false, edgeBusy: "", error: "", edgeError: "", edgeErrorDir: "" });
     } catch (err) {
       if (ctxReq.current === reqId) setContextState((p) => (p ? { ...p, loading: false, error: msgOf(err, L("上下文加载失败，请重试", "Failed to load context.")) } : null));
     }
@@ -115,7 +116,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
     if (dir === "older" ? !contextState.hasOlder : !contextState.hasNewer) return;
     const reqId = ++ctxReq.current;
     const edgeSeq = dir === "older" ? contextState.items[0].seq : contextState.items[contextState.items.length - 1].seq;
-    setContextState((p) => (p ? { ...p, edgeBusy: dir, error: "" } : null));
+    setContextState((p) => (p ? { ...p, edgeBusy: dir, edgeError: "", edgeErrorDir: "" } : null));
     try {
       const res = await api.getTopicMessageContext(topicId, {
         beforeSeq: dir === "older" ? edgeSeq : undefined,
@@ -137,7 +138,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
         };
       });
     } catch (err) {
-      if (ctxReq.current === reqId) setContextState((p) => (p ? { ...p, edgeBusy: "", error: msgOf(err, L("上下文加载失败，请重试", "Failed to load context.")) } : null));
+      if (ctxReq.current === reqId) setContextState((p) => (p ? { ...p, edgeBusy: "", edgeError: msgOf(err, L("加载失败，请重试", "Failed to load.")), edgeErrorDir: dir } : null));
     }
   }, [contextState, topicId, L]);
 
@@ -151,7 +152,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
 
   return {
     listScrollRef, query, setQuery, senderFilter, setSenderFilter, hits, hasMore, speakers,
-    loading, loadingMore, error, selectedIdx, setSelectedIdx, contextState,
+    loading, loadingMore, error, loadMoreError, selectedIdx, setSelectedIdx, contextState,
     retry: () => setRetryTick((t) => t + 1), loadMore, openContext, loadContextEdge, backToList, clearFilters,
   };
 }

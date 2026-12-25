@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Agent, Message, TopicSpeaker } from "../src/lib/api/topicsTypes.ts";
+import type { Agent, TopicSpeaker } from "../src/lib/api/topicsTypes.ts";
+import type { WindowableItem } from "../src/lib/historyWindow.ts";
 import {
   buildFinderSenderChips,
   formatFinderDayGroup,
-  isMessageLoadedInTimeline,
+  isAttachmentOnlySnippet,
   isSameSenderFilter,
+  resolveLoadedTimelineTarget,
+  shouldHandleFinderNavKey,
 } from "../src/lib/messageFinder.ts";
 
 function makeAgent(id: string, displayName: string): Agent {
@@ -28,10 +31,10 @@ function makeAgent(id: string, displayName: string): Agent {
   } as Agent;
 }
 
-test("buildFinderSenderChips: no lead creates no placeholder chip", () => {
+test("buildFinderSenderChips: no lead creates no placeholder chip and ignores DM-only participants", () => {
   const chips = buildFinderSenderChips({
     leadAgentId: "",
-    agents: [makeAgent("a1", "宪宪"), makeAgent("a2", "砚砚")],
+    agents: [makeAgent("a1", "宪宪"), makeAgent("a2", "砚砚"), makeAgent("dm-only", "私聊猫")],
     speakers: [{ agentId: "a2", senderName: "砚砚", lastSeq: 12 }],
     labelAll: "全部",
     labelMe: "只看我",
@@ -46,9 +49,7 @@ test("buildFinderSenderChips: no lead creates no placeholder chip", () => {
 test("buildFinderSenderChips: single cat and lead pinning + dedupe", () => {
   const chips = buildFinderSenderChips({
     leadAgentId: "a2",
-    preferredAgentIds: ["a1", "a2"],
-    participantAgentIds: ["a3", "a1"],
-    agents: [makeAgent("a1", "鲸鲸"), makeAgent("a2", "宪宪"), makeAgent("a3", "砚砚")],
+    agents: [makeAgent("a1", "鲸鲸"), makeAgent("a2", "宪宪")],
     speakers: [
       { agentId: "a1", senderName: "鲸鲸", lastSeq: 20 },
       { agentId: "a2", senderName: "宪宪", lastSeq: 10 },
@@ -58,7 +59,7 @@ test("buildFinderSenderChips: single cat and lead pinning + dedupe", () => {
   });
   assert.deepEqual(
     chips.map((c) => c.key),
-    ["all", "user", "agent:a2", "agent:a1", "agent:a3"],
+    ["all", "user", "agent:a2", "agent:a1"],
   );
   assert.equal(chips[2].isLead, true);
   assert.equal(chips[2].label, "宪宪");
@@ -71,20 +72,8 @@ test("buildFinderSenderChips: switching lead updates pinned chip dynamically", (
     { agentId: "a1", senderName: "鲸鲸", lastSeq: 5 },
     { agentId: "a2", senderName: "宪宪", lastSeq: 4 },
   ];
-  const first = buildFinderSenderChips({
-    leadAgentId: "a1",
-    agents,
-    speakers,
-    labelAll: "All",
-    labelMe: "Me",
-  });
-  const second = buildFinderSenderChips({
-    leadAgentId: "a2",
-    agents,
-    speakers,
-    labelAll: "All",
-    labelMe: "Me",
-  });
+  const first = buildFinderSenderChips({ leadAgentId: "a1", agents, speakers, labelAll: "All", labelMe: "Me" });
+  const second = buildFinderSenderChips({ leadAgentId: "a2", agents, speakers, labelAll: "All", labelMe: "Me" });
   assert.equal(first[2].key, "agent:a1");
   assert.equal(first[2].isLead, true);
   assert.equal(second[2].key, "agent:a2");
@@ -108,35 +97,47 @@ test("buildFinderSenderChips: removed historical agent keeps fallback name", () 
   assert.equal(removed.agent, undefined);
 });
 
-test("isSameSenderFilter and isMessageLoadedInTimeline", () => {
-  assert.equal(isSameSenderFilter({ kind: "all" }, { kind: "all" }), true);
-  assert.equal(isSameSenderFilter({ kind: "user" }, { kind: "all" }), false);
-  assert.equal(
-    isSameSenderFilter({ kind: "agent", agentId: "a" }, { kind: "agent", agentId: "a" }),
-    true,
-  );
-  assert.equal(
-    isSameSenderFilter({ kind: "agent", agentId: "a" }, { kind: "agent", agentId: "b" }),
-    false,
-  );
-
-  const msgs = [{ id: "m-1" }, { id: "m-2" }] as Message[];
-  assert.equal(isMessageLoadedInTimeline(msgs, "m-2"), true);
-  assert.equal(isMessageLoadedInTimeline(msgs, "m-deep"), false);
-  assert.equal(isMessageLoadedInTimeline(msgs, ""), false);
+test("resolveLoadedTimelineTarget respects redirects and timelineItems membership", () => {
+  const items: WindowableItem[] = [
+    { kind: "message", message: { id: "m-visible" } as never },
+    { kind: "folded-work", id: "fold-1", messages: [{ id: "m-folded" } as never] } as unknown as WindowableItem,
+  ];
+  const redirects = new Map<string, string>([
+    ["m-work-card", "m-visible"],
+    ["m-dangling", "m-missing"],
+  ]);
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, "m-visible"), "m-visible");
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, "m-work-card"), "m-visible");
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, "m-folded"), "m-folded");
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, "m-dangling"), null);
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, "m-deep"), null);
+  assert.equal(resolveLoadedTimelineTarget(items, redirects, ""), null);
 });
 
-test("formatFinderDayGroup returns today, yesterday, and date labels", () => {
+test("shouldHandleFinderNavKey ignores regular buttons and accepts input/option", () => {
+  assert.equal(shouldHandleFinderNavKey("Enter", "INPUT", null), true);
+  assert.equal(shouldHandleFinderNavKey("ArrowDown", "INPUT", null), true);
+  assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", "option"), true);
+  assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", "tab"), false);
+  assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", null), false);
+  assert.equal(shouldHandleFinderNavKey("Escape", "INPUT", null), false);
+});
+
+test("isSameSenderFilter, isAttachmentOnlySnippet, and formatFinderDayGroup", () => {
+  assert.equal(isSameSenderFilter({ kind: "all" }, { kind: "all" }), true);
+  assert.equal(isSameSenderFilter({ kind: "user" }, { kind: "all" }), false);
+  assert.equal(isSameSenderFilter({ kind: "agent", agentId: "a" }, { kind: "agent", agentId: "a" }), true);
+  assert.equal(isSameSenderFilter({ kind: "agent", agentId: "a" }, { kind: "agent", agentId: "b" }), false);
+
+  assert.equal(isAttachmentOnlySnippet("[图片: a.png]", true), true);
+  assert.equal(isAttachmentOnlySnippet("[附件: report.pdf]", true), true);
+  assert.equal(isAttachmentOnlySnippet("看下这张图 [图片: a.png]", true), false);
+  assert.equal(isAttachmentOnlySnippet("[图片: a.png]", false), false);
+
   const now = new Date("2026-12-25T15:00:00+08:00");
   const labels = { today: "今天", yesterday: "昨天" };
-  assert.equal(
-    formatFinderDayGroup("2026-12-25T08:00:00+08:00", now, "zh-CN", labels),
-    "今天",
-  );
-  assert.equal(
-    formatFinderDayGroup("2026-12-24T22:00:00+08:00", now, "zh-CN", labels),
-    "昨天",
-  );
+  assert.equal(formatFinderDayGroup("2026-12-25T08:00:00+08:00", now, "zh-CN", labels), "今天");
+  assert.equal(formatFinderDayGroup("2026-12-24T22:00:00+08:00", now, "zh-CN", labels), "昨天");
   const olderSameYear = formatFinderDayGroup("2026-11-03T10:00:00+08:00", now, "zh-CN", labels);
   assert.ok(olderSameYear.includes("11") && olderSameYear.includes("3"));
   const olderPrevYear = formatFinderDayGroup("2025-11-03T10:00:00+08:00", now, "zh-CN", labels);

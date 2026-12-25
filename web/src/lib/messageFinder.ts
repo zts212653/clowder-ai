@@ -1,4 +1,5 @@
-import type { Agent, Message, TopicSpeaker } from "./api/topicsTypes";
+import type { Agent, TopicSpeaker } from "./api/topicsTypes";
+import { findTimelineItemIndex, type WindowableItem } from "./historyWindow.ts";
 
 export type FinderSenderFilter =
   | { kind: "all" }
@@ -17,14 +18,12 @@ export interface FinderSenderChip {
 
 export function buildFinderSenderChips(input: {
   leadAgentId?: string;
-  preferredAgentIds?: readonly string[];
-  participantAgentIds?: readonly string[];
   agents: readonly Agent[];
   speakers?: readonly TopicSpeaker[];
   labelAll: string;
   labelMe: string;
 }): FinderSenderChip[] {
-  const { leadAgentId = "", preferredAgentIds = [], participantAgentIds = [], agents, speakers = [], labelAll, labelMe } = input;
+  const { leadAgentId = "", agents, speakers = [], labelAll, labelMe } = input;
   const chips: FinderSenderChip[] = [
     { key: "all", filter: { kind: "all" }, label: labelAll },
     { key: "user", filter: { kind: "user" }, label: labelMe },
@@ -50,16 +49,28 @@ export function buildFinderSenderChips(input: {
   };
   if (leadAgentId.trim()) push(leadAgentId, true);
   for (const sp of speakers) push(sp.agentId, false);
-  for (const id of preferredAgentIds) push(id, false);
-  for (const id of participantAgentIds) push(id, false);
   return chips;
 }
 
 export const isSameSenderFilter = (a: FinderSenderFilter, b: FinderSenderFilter) =>
   a.kind === b.kind && (a.kind !== "agent" || (b.kind === "agent" && a.agentId === b.agentId));
 
-export const isMessageLoadedInTimeline = (messages: readonly Message[], messageId: string) =>
-  Boolean(messageId) && messages.some((m) => m.id === messageId);
+export function resolveLoadedTimelineTarget(
+  timelineItems: readonly WindowableItem[],
+  redirects: ReadonlyMap<string, string>,
+  messageId: string,
+): string | null {
+  if (!messageId) return null;
+  const resolvedId = redirects.get(messageId) ?? messageId;
+  return findTimelineItemIndex(timelineItems, resolvedId) >= 0 ? resolvedId : null;
+}
+
+export const shouldHandleFinderNavKey = (key: string, tagName: string, role?: string | null) =>
+  (key === "ArrowDown" || key === "ArrowUp" || key === "Enter") &&
+  (tagName.toUpperCase() === "INPUT" || role === "option");
+
+export const isAttachmentOnlySnippet = (snippet: string, hasAttachments: boolean) =>
+  hasAttachments && /^\[(?:图片|附件):\s*[^\]]+\]$/.test(snippet.trim());
 
 export function formatFinderDayGroup(iso: string, now: Date, localeTag: string, labels: { today: string; yesterday: string }): string {
   const d = new Date(iso);
