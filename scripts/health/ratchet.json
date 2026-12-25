@@ -18,6 +18,8 @@
     "maxWebCouplingEdges": 22,
     "maxWebCycleNodes": 0,
     "maxDupLines": 746,
+    "maxHealthSelfLoc": 8138,
+    "healthSelfMaxFileLoc": 1250,
     "maxEntryJsGzipKB": 960,
     "maxEntryCssGzipKB": 145
   },
