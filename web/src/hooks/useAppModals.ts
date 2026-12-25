@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import type { SettingsTab } from "../components/SettingsModal";
 import type { ProviderFocus } from "../lib/api";
+import type { FeedbackDraft } from "../lib/feedback";
 
 export function useAppModals() {
   const [quotaTarget, setQuotaTarget] = useState<string>();
@@ -13,6 +14,7 @@ export function useAppModals() {
   const [settingsMemberId, setSettingsMemberId] = useState<string>();
   const [settingsFocusMemberAdd, setSettingsFocusMemberAdd] = useState(false);
   const [settingsMemberOpenTemplates, setSettingsMemberOpenTemplates] = useState(false);
+  const [settingsFeedbackPrefill, setSettingsFeedbackPrefill] = useState<FeedbackDraft | null>(null);
   const [loginRequest, setLoginRequest] = useState<HarnessLoginRequest | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<string | null>(null);
@@ -42,12 +44,28 @@ export function useAppModals() {
     setSettingsOpen(true);
   }, []);
 
+  const openFeedbackWithPrefill = useCallback((draft: FeedbackDraft) => {
+    setSettingsFocusMemberAdd(false);
+    setSettingsMemberOpenTemplates(false);
+    setSettingsMemberId(undefined);
+    setSettingsProvider(undefined);
+    setSettingsFocusAdapter(undefined);
+    setSettingsFeedbackPrefill(draft);
+    setSettingsInitialTab("feedback");
+    setSettingsOpen(true);
+  }, []);
+
+  const clearFeedbackPrefill = useCallback(() => {
+    setSettingsFeedbackPrefill(null);
+  }, []);
+
   const openSettingsTab = useCallback((tab: SettingsTab, focusAdapter?: string) => {
     setSettingsFocusMemberAdd(false);
     setSettingsMemberOpenTemplates(false);
     setSettingsMemberId(undefined);
     setSettingsProvider(undefined);
     setSettingsFocusAdapter(focusAdapter);
+    setSettingsFeedbackPrefill(null);
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -59,6 +77,7 @@ export function useAppModals() {
     setSettingsMemberId(undefined);
     setSettingsFocusMemberAdd(false);
     setSettingsMemberOpenTemplates(false);
+    setSettingsFeedbackPrefill(null);
   }, []);
 
   const openSearch = useCallback((q = "") => {
@@ -90,6 +109,9 @@ export function useAppModals() {
     setSettingsFocusMemberAdd,
     settingsMemberOpenTemplates,
     setSettingsMemberOpenTemplates,
+    settingsFeedbackPrefill,
+    openFeedbackWithPrefill,
+    clearFeedbackPrefill,
     loginRequest,
     setLoginRequest,
     searchOpen,

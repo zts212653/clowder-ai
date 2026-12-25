@@ -273,12 +273,15 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 		"`ping`",
 		"https://github.com/" + DefaultOfficialRepo,
 		"https://github.com/" + DefaultOfficialRepo + "/issues",
-		"gh issue create -R " + DefaultOfficialRepo,
+		"clowder approve propose --action feedback.draft",
 		"`clowder status` / `clowder logs`",
 	} {
 		if !strings.Contains(withCLI, want) {
 			t.Errorf("system prompt with CLI missing %q:\n%s", want, withCLI)
 		}
+	}
+	if strings.Contains(withCLI, "gh issue create") {
+		t.Errorf("system prompt with CLI should prefer feedback.draft over gh issue create:\n%s", withCLI)
 	}
 
 	withoutCLI := buildSystemPromptForOS(self, topic, []store.Agent{self}, false, nil, "", TopicLineageContext{}, "darwin")
@@ -290,6 +293,9 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 	}
 	if strings.Contains(withoutCLI, "`clowder status` / `clowder logs`") {
 		t.Fatalf("expected CLI diagnostic hint omitted when cliEnabled=false")
+	}
+	if strings.Contains(withoutCLI, "clowder approve propose --action feedback.draft") || strings.Contains(withoutCLI, "feedback.draft") {
+		t.Fatalf("expected feedback.draft omitted when cliEnabled=false")
 	}
 	if strings.Contains(withoutCLI, "`clowder` 能力速览") || strings.Contains(withoutCLI, "`clowder docs`") {
 		t.Fatalf("expected CLI overview and docs hint omitted when cliEnabled=false")
@@ -323,25 +329,28 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 	for _, want := range []string{
 		"官方仓库与反馈（GitForge）",
 		"https://git.example.com/org/clowder-ai",
-		"forge-cli issue create -p org/clowder-ai",
+		"feedback.draft",
 	} {
 		if !strings.Contains(zh, want) {
 			t.Errorf("zh prompt missing %q:\n%s", want, zh)
 		}
 	}
-	if strings.Contains(zh, "gh issue create") {
-		t.Errorf("zh prompt should not mention gh issue create when overridden:\n%s", zh)
+	if strings.Contains(zh, "gh issue create") || strings.Contains(zh, "forge-cli issue create") {
+		t.Errorf("zh prompt should route custom feedback through feedback.draft instead of direct CLI command:\n%s", zh)
 	}
 
 	en := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin", i18n.LocaleEn)
-	if !strings.Contains(en, "Official repo & feedback (GitForge)") || !strings.Contains(en, "forge-cli issue create") {
-		t.Errorf("en prompt missing overridden feedback target:\n%s", en)
+	if !strings.Contains(en, "Official repo & feedback (GitForge)") || strings.Contains(en, "forge-cli issue create") {
+		t.Errorf("en prompt should route overridden feedback target through feedback.draft:\n%s", en)
+	}
+	if !strings.Contains(en, "clowder approve propose --action feedback.draft") {
+		t.Errorf("en prompt missing feedback.draft rule:\n%s", en)
 	}
 
 	SetFeedbackTargetOverride(nil)
 	restored := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin", i18n.LocaleZhCN)
-	if !strings.Contains(restored, "gh issue create -R "+DefaultOfficialRepo) {
-		t.Errorf("expected default GitHub feedback hint restored:\n%s", restored)
+	if !strings.Contains(restored, "clowder approve propose --action feedback.draft") || strings.Contains(restored, "gh issue create") {
+		t.Errorf("expected default feedback.draft hint restored without gh bypass:\n%s", restored)
 	}
 }
 

@@ -443,13 +443,6 @@ func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, m
 	}
 	return false
 }
-func (s *Server) guardEvolutionResolve(w http.ResponseWriter, r *http.Request, id string) bool {
-	approval, err := s.store.GetApproval(r.Context(), id)
-	if err != nil || approval.ActionType != engine.ActionEvolutionApply {
-		return false
-	}
-	return s.rejectNonHumanRequest(w, r, "进化提案仅限本机人类采纳，Agent/CLI 不能自行批准")
-}
 func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent bool) {
 	fields := map[string]any{
 		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,

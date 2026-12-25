@@ -846,8 +846,8 @@ esac
 
 	// Verify system prompt automatically picked up GitForge target via SetPluginsManager.
 	prompt := engine.BuildSystemPromptWithLineageAndLocale(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, nil, "", engine.TopicLineageContext{}, i18n.LocaleZhCN)
-	if !strings.Contains(prompt, "GitForge") || !strings.Contains(prompt, "forge-cli issue create") {
-		t.Fatalf("expected system prompt to use plugin feedback target:\n%s", prompt)
+	if !strings.Contains(prompt, "GitForge") || !strings.Contains(prompt, "feedback.draft") || strings.Contains(prompt, "forge-cli issue create") {
+		t.Fatalf("expected system prompt to use plugin feedback target via feedback.draft without direct CLI bypass:\n%s", prompt)
 	}
 }
 

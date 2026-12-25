@@ -29,6 +29,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(socialToggleLikeHandler{s})
 	s.engine.RegisterApprovalHandler(socialKnockHandler{s})
 	s.engine.RegisterApprovalHandler(&evolutionApplyHandler{server: s})
+	s.engine.RegisterApprovalHandler(&feedbackDraftApprovalHandler{})
 }
 
 // --- HTTP Handlers ---
@@ -142,6 +143,14 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 			writeApprovalPreflightError(w, pre, false)
 			return
 		}
+		if errors.Is(err, store.ErrApprovalPendingDuplicate) {
+			writeErr(w, http.StatusConflict, errors.New("当前话题已有一张待处理的问题反馈确认卡"))
+			return
+		}
+		if errors.Is(err, store.ErrApprovalTopicRejected) {
+			writeErr(w, http.StatusConflict, errors.New("当前话题已跳过问题反馈，不再重复弹出"))
+			return
+		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
@@ -155,7 +164,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if s.guardEvolutionResolve(w, r, id) {
+	if s.guardApprovalResolve(w, r, id) {
 		return
 	}
 	settled, err := s.engine.ResolveApproval(r.Context(), engine.ResolveApprovalInput{
@@ -191,6 +200,30 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
+}
+
+func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id string) bool {
+	approval, err := s.store.GetApproval(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
+			return true
+		}
+		writeErr(w, http.StatusInternalServerError, err)
+		return true
+	}
+	switch approval.ActionType {
+	case engine.ActionEvolutionApply:
+		return s.rejectNonHumanRequest(w, r, "进化提案仅限本机人类采纳，Agent/CLI 不能自行批准")
+	case store.ActionFeedbackDraft:
+		if !isLoopbackRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
+			return true
+		}
+		return s.rejectNonHumanRequest(w, r, "问题反馈确认仅限本机人类操作，Agent/CLI 不能自行批准")
+	default:
+		return false
+	}
 }
 
 func sanitizeApprovalsForRead(list []store.Approval) {

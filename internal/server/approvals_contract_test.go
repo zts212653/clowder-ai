@@ -263,6 +263,15 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			expectLockedMetadata: true,
 			wantPreviewContains:  "敲门来意",
 		},
+		"feedback.draft": {
+			payload: map[string]any{
+				"type":        "bug",
+				"title":       "契约测试反馈标题",
+				"description": "契约测试反馈正文",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "类型",
+		},
 	}
 
 	// Ensure fixture table covers 100% of registered actionTypes (no missing, no stale).
@@ -322,6 +331,9 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 				var created store.Approval
 				if err := json.Unmarshal(rawResp, &created); err != nil {
 					t.Fatal(err)
+				}
+				if actionType == store.ActionFeedbackDraft {
+					t.Cleanup(func() { _, _, _ = st.CancelApprovalCAS(ctx, created.ID, "contract test cleanup") })
 				}
 				persisted, err := st.GetApproval(ctx, created.ID)
 				if err != nil {
