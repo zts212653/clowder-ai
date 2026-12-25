@@ -18,6 +18,11 @@ type dreamChange struct {
 type memRowState struct {
 	exists   bool
 	archived string
+	version  int64
+}
+
+func (ch dreamChange) matchesVersion(current int64) bool {
+	return ch.After.Version > 0 && ch.After.Version == current
 }
 
 type forgottenMatchSet struct {
@@ -63,17 +68,18 @@ func (s *Store) loadMemoryStates(ctx context.Context, ids []string) (map[string]
 			args[j] = id
 		}
 		// perf:allow chunked batch IN query (up to 400 IDs per statement)
-		rows, err := s.db.QueryContext(ctx, "SELECT id,archived FROM memories WHERE id IN ("+marks+")", args...)
+		rows, err := s.db.QueryContext(ctx, "SELECT id,archived,version FROM memories WHERE id IN ("+marks+")", args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var id, archived string
-			if err := rows.Scan(&id, &archived); err != nil {
+			var version int64
+			if err := rows.Scan(&id, &archived, &version); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
-			states[id] = memRowState{exists: true, archived: archived}
+			states[id] = memRowState{exists: true, archived: archived, version: version}
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -252,7 +258,7 @@ func (s *Store) ListDreams(ctx context.Context) ([]DreamRunView, error) {
 				for _, ch := range r.changes {
 					beforeForgotten := isMemoryForgotten(ch.Before, states, fms) ||
 						(ch.After.ID != "" && states[ch.After.ID].archived == "forgotten")
-					if !beforeForgotten && states[ch.After.ID].exists {
+					if !beforeForgotten && ch.matchesVersion(states[ch.After.ID].version) {
 						view.RestorableCount++
 					}
 				}
@@ -329,6 +335,8 @@ func (s *Store) GetDreamDetail(ctx context.Context, id string) (DreamDetailView,
 			if !states[ch.After.ID].exists {
 				cv.Unavailable = "missing"
 				cv.Restorable = false
+			} else if !rolledBack && !ch.matchesVersion(states[ch.After.ID].version) {
+				cv.Unavailable = "modified"
 			} else if !rolledBack {
 				cv.Restorable = true
 			}

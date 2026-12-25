@@ -146,11 +146,11 @@ func TestDreamFrozenClockInPlaceWritesAndInFlightEdits(t *testing.T) {
 	archived := rows[7]
 	archivedAfter := archived
 	archivedAfter.Archived = "duplicate"
-	rawChanges, _ := json.Marshal([]dreamChange{{Before: archived, After: archivedAfter, Action: "duplicate"}})
 	must(t, svc.write(ctx, func(tx *sql.Tx) error {
 		if err := svc.put(ctx, tx, &archivedAfter); err != nil {
 			return err
 		}
+		rawChanges, _ := json.Marshal([]dreamChange{{Before: archived, After: archivedAfter, Action: "duplicate"}})
 		_, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES('rb-test',?,?,1000,'manual','dup',?,0)", ScopeProject, actor.Project, string(rawChanges))
 		return err
 	}) == nil, "seed rollback run")

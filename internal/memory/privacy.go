@@ -97,5 +97,5 @@ func scopeIDs(scope, owner string) (projectID, agentID string) {
 }
 func viewOf(m Memory) ItemView {
 	p, a := scopeIDs(m.Scope, m.Owner)
-	return ItemView{ID: m.ID, Scope: m.Scope, Kind: m.Kind, Text: m.Text, ProjectID: p, AgentID: a, UpdatedAt: nowRFC3339(m.Updated)}
+	return ItemView{Version: m.Version, ID: m.ID, Scope: m.Scope, Kind: m.Kind, Text: m.Text, ProjectID: p, AgentID: a, UpdatedAt: nowRFC3339(m.Updated)}
 }

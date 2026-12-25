@@ -362,6 +362,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/memory/items":                      relayPolicyLocalOnly,
 	"PUT /api/v1/memory/items/{id}":                  relayPolicyLocalOnly,
 	"DELETE /api/v1/memory/items/{id}":               relayPolicyLocalOnly,
+	"POST /api/v1/memory/items/{id}/archive":         relayPolicyLocalOnly,
+	"POST /api/v1/memory/items/{id}/restore":         relayPolicyLocalOnly,
 	"GET /api/v1/memory/dreams":                      relayPolicyLocalOnly,
 	"GET /api/v1/memory/dreams/{id}":                 relayPolicyLocalOnly,
 	"POST /api/v1/memory/dreams":                     relayPolicyLocalOnly,

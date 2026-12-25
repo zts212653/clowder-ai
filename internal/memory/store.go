@@ -387,6 +387,12 @@ func views(mems []Memory) []ItemView {
 	return out
 }
 func (s *Store) ListItems(ctx context.Context, q, scope string) ([]ItemView, error) {
+	return s.listItems(ctx, q, scope, "")
+}
+func (s *Store) ListArchived(ctx context.Context, q, scope string) ([]ItemView, error) {
+	return s.listItems(ctx, q, scope, "archived")
+}
+func (s *Store) listItems(ctx context.Context, q, scope, state string) ([]ItemView, error) {
 	if s == nil {
 		return nil, sql.ErrConnDone
 	}
@@ -397,7 +403,7 @@ func (s *Store) ListItems(ctx context.Context, q, scope string) ([]ItemView, err
 	if (scope != "" && !validScope(scope)) || len(q) > 8192 {
 		return nil, ErrInvalid
 	}
-	cond, args := "m.archived=''", []any{}
+	cond, args := "m.archived=?", []any{state}
 	if scope != "" {
 		cond, args = cond+" AND m.scope=?", append(args, scope)
 	}
@@ -458,6 +464,10 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 			}
 			if err != nil {
 				return err
+			}
+			if !ch.matchesVersion(cur.Version) {
+				res.Skipped++
+				continue
 			}
 			if ch.Before.Archived == "" {
 				blocked, err := forgottenFence(ctx, tx, ch.Before.Scope, ch.Before.Owner, ch.Before.Text)
