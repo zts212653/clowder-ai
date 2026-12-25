@@ -88,6 +88,8 @@ func dispatchHostCommand(sub string, args []string, defaultDB string) (error, bo
 		return runServiceCLI(args, defaultDB, os.Stdout), true
 	case "update":
 		return runUpdateCLI(args, defaultDB, os.Stdout), true
+	case "docs", "doc":
+		return runDocsCLI(args, os.Stdout), true
 	case "version", "-v", "--version":
 		return runVersionCLI(os.Stdout), true
 	case "help", "-h", "--help":
@@ -198,6 +200,7 @@ func printMainHelp(out io.Writer) {
   clowder logs    [--data ...] [-n 80] [-f] [--level warn|err] [--grep 词] 查看后台日志
   clowder service <install|uninstall|status>                管理开机自启（launchd / systemd）
   clowder update  [--check] [--version vX.Y.Z] [--from-source] [--force] [--no-restart]
+  clowder docs    [--list] [--lang zh|en] [主题]            查看面向用户的产品能力与新手上手指南
   clowder version                                           查看当前版本
 
 内部/协作子命令:
@@ -215,6 +218,7 @@ Usage:
   clowder logs    [--data ...] [-n 80] [-f] [--level warn|err] [--grep term] View server logs
   clowder service <install|uninstall|status>                Manage launch-at-login service (launchd / systemd)
   clowder update  [--check] [--version vX.Y.Z] [--from-source] [--force] [--no-restart]
+  clowder docs    [--list] [--lang zh|en] [topic]           Show product capabilities & onboarding guide
   clowder version                                           Show current version
 
 Collaboration & Tooling Subcommands:

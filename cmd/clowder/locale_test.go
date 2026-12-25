@@ -33,6 +33,7 @@ func TestCLIOfflineHelpBilingual(t *testing.T) {
 			{"browser", func(b *bytes.Buffer) error { return runBrowserCLI([]string{"--help"}, fakeDB, b) }, "Usage:"},
 			{"mcp", func(b *bytes.Buffer) error { return runMCPCLI([]string{"--help"}, fakeDB, strings.NewReader(""), b) }, "Usage:"},
 			{"usage", func(b *bytes.Buffer) error { return runUsageCLI([]string{"--help"}, fakeDB, b) }, "Usage:"},
+			{"docs", func(b *bytes.Buffer) error { return runDocsCLI([]string{"--help"}, b) }, "Usage:"},
 		}
 		for _, tc := range cases {
 			var out bytes.Buffer

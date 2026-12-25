@@ -23,6 +23,7 @@ type systemPromptCopy struct {
 	cliCollabNormal          string
 	cliHostDiag              string
 	cliLibTools              string
+	cliProductGuide          string
 	cliDiagHint              string
 	officialRepoFmt          string
 	customFeedbackWithCmdFmt string
@@ -201,6 +202,7 @@ var zhSystemCopy = systemPromptCopy{
 	cliCollabNormal:          "  - 协作与记忆：`handoff`、`ask`、`approve`、`ping`、`peer`、`topic`、`project`（已注册项目）、`schedule`（定时任务提案）、`companion`（活记忆与挂念）、`agent`（成员与画像）、`memory`、`db`、`session`、`work`（高频用法见下文）\n",
 	cliHostDiag:              "  - 宿主与诊断：`status`（状态与版本）、`usage`（用量与订阅额度）、`logs`（后台日志）、`reload` / `restart`（无中断热重启，源码构建加 `--build`）、`update`（版本更新）、`emit`（外部事件）\n",
 	cliLibTools:              "  - 资源库与工具：`library`（指令集/Skills/MCP）、`accounts`（多账号与 API 服务商）、`cli`（内置 CLI 检测、模型与升级）、`plugin`（插件管理）、`browser`（浏览器扩展）、`search`（内置联网检索）\n",
+	cliProductGuide:          "- 产品能力与新手引导：当用户问起「你有什么功能 / 猫咖怎么用 / 新手怎么开始」时，按需运行 `clowder docs` 查阅面向用户的能力地图与引导原则，再结合当前实际环境用人话给出 2–3 个马上可试的动作（勿向小白裸露底层命令与参数）。\n",
 	cliDiagHint:              "先用 `clowder status` / `clowder logs` 核对版本与日志，",
 	officialRepoFmt:          "- 官方仓库与反馈：`https://github.com/%s`（Issues：`https://github.com/%s/issues`）。遇到猫咖自身 bug 或功能建议时，%s确认未修复且无重复后引导反馈，或在用户同意后用 `gh issue create -R %s` 提交（提交前务必脱敏，禁含 token/密钥/隐私）。\n",
 	customFeedbackWithCmdFmt: "- 官方仓库与反馈（%s）：`%s`（Issues：`%s`）。遇到猫咖自身 bug 或功能建议时，%s确认未修复且无重复后引导反馈，或在用户同意后用 `%s` 提交（提交前务必脱敏，禁含 token/密钥/隐私）。\n",
@@ -328,6 +330,7 @@ var enSystemCopy = systemPromptCopy{
 	cliCollabNormal:          "  - Collaboration & memory: `handoff`, `ask`, `approve`, `ping`, `peer`, `topic`, `project`, `schedule` (cron proposal), `companion` (living memory & follow-ups), `agent` (members & profiles), `memory`, `db`, `session`, `work` (details below)\n",
 	cliHostDiag:              "  - Host & diagnostics: `status`, `usage` (quotas), `logs`, `reload` / `restart` (zero-downtime handover; add `--build` to rebuild from source), `update`, `emit`\n",
 	cliLibTools:              "  - Library & tools: `library` (instructions/Skills/MCP), `accounts` (accounts & API providers), `cli` (CLI versions, models & updates), `plugin`, `browser`, `search` (built-in web search)\n",
+	cliProductGuide:          "- Product guide & onboarding: When the user asks what Clowder can do or how to get started, run `clowder docs` on demand, then give 2–3 actionable next steps in plain language tailored to the current setup (avoid exposing internal CLI flags to beginners).\n",
 	cliDiagHint:              "check `clowder status` / `clowder logs` first, ",
 	officialRepoFmt:          "- Official repo & feedback: `https://github.com/%s` (Issues: `https://github.com/%s/issues`). For Clowder bugs or feature requests, %sguide filing or run `gh issue create -R %s` with user consent (redact tokens/keys/private data first).\n",
 	customFeedbackWithCmdFmt: "- Official repo & feedback (%s): `%s` (Issues: `%s`). For Clowder bugs or feature requests, %sguide filing or run `%s` with user consent (redact tokens/keys/private data first).\n",
