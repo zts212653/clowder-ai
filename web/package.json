@@ -1,7 +1,7 @@
 {
   "name": "clowder-web",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "scripts": {
