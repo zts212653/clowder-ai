@@ -201,6 +201,10 @@ function useCompanionMemoryDraft({
     onBack();
   };
 
+  useEffect(() => {
+    if (!blocked && confirmBack) setConfirmBack(false);
+  }, [blocked, confirmBack]);
+
   const guardHint = L("请先保存或放弃当前修改", "Save or discard your current changes first");
   return {
     draftTitle, setDraftTitle, draftContent, setDraftContent, draftPrompt, setDraftPrompt,

@@ -372,6 +372,13 @@ export function MembersPane({
     if (members.memberDetailTab !== "profile" && pendingLeave) setPendingLeave(null);
   }, [members.memberDetailTab, pendingLeave]);
 
+  useEffect(() => {
+    if (!guardState.blocked && !switchBusy && pendingLeave) {
+      setPendingLeave(null);
+      setSwitchError("");
+    }
+  }, [guardState.blocked, switchBusy, pendingLeave]);
+
   const requestLeaveProfile = useCallback((label: string, run: () => void): boolean => {
     if (members.memberDetailTab === "profile" && (guardState.blocked || profileGuardRef.current?.isBlocked())) {
       setSwitchError("");

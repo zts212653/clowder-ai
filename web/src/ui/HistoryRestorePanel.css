@@ -32,3 +32,24 @@
 .hist-pin-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink-strong); }
 .hist-pin-btn.is-pinned { background: var(--amber-tint); color: var(--amber); }
 .hist-pin-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+.agent-profile-switch-guard {
+  background: var(--paper);
+  border-radius: 9px;
+  padding: 10px 12px;
+  box-shadow: inset 0 0 0 1px var(--amber);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.82143rem;
+  color: var(--ink-strong);
+}
+
+.agent-profile-switch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
