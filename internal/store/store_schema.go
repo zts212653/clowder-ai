@@ -213,6 +213,7 @@ CREATE INDEX IF NOT EXISTS idx_event_receipts_source_created ON event_receipts(s
 CREATE INDEX IF NOT EXISTS idx_event_receipts_created_at ON event_receipts(created_at);
 
 CREATE INDEX IF NOT EXISTS idx_messages_sender_created ON messages(sender_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_topic_sender_seq ON messages(topic_id, sender_type, agent_id, seq);
 
 CREATE TABLE IF NOT EXISTS quota_snapshots (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

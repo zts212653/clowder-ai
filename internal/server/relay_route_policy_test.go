@@ -226,6 +226,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	// --- Topic Interactions, Approvals, Queue, SSE, Storage & Attachments ---
 	"GET /api/v1/events":                                relayPolicyAllowedSSE,
 	"GET /api/v1/topics/{id}/messages":                  relayPolicyAllowed,
+	"GET /api/v1/topics/{id}/message-search":            relayPolicyLocalOnly,
 	"GET /api/v1/topics/{id}/messages/{msgId}/steps":    relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/messages":                 relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/dm":                       relayPolicyLocalOnly,
