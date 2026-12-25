@@ -11,7 +11,7 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
-import { friendCatToAgent, shellQuote } from "./friendsUtils";
+import { formatFriendStatusLabel, friendCatToAgent, shellQuote } from "./friendsUtils";
 
 export interface FriendDetailPaneProps {
   friend: FriendView;
@@ -33,13 +33,12 @@ export interface FriendDetailPaneProps {
 
 function FriendStatusPill({ status, latencyMs }: { status: FriendView["status"]; latencyMs?: number }) {
   const { L } = useI18n();
-  if (status === "lan") {
-    return <span className="friends-link-pill is-lan"><span className="friends-link-pill-dot" />{L("内网直连", "LAN Direct")}{latencyMs ? ` · ${latencyMs}ms` : ""}</span>;
-  }
-  if (status === "relay") {
-    return <span className="friends-link-pill is-relay"><span className="friends-link-pill-dot" />{L("中继在线", "Relay Online")}{latencyMs ? ` · ${latencyMs}ms` : ""}</span>;
-  }
-  return <span className="friends-link-pill is-offline"><span className="friends-link-pill-dot" />{L("当前离线", "Offline")}</span>;
+  return (
+    <span className={`friends-link-pill is-${status}`}>
+      <span className="friends-link-pill-dot" />
+      {formatFriendStatusLabel(status, latencyMs, L)}
+    </span>
+  );
 }
 
 function FriendExposedCatsCard({ friend, onCopyText }: { friend: FriendView; onCopyText: (text: string, okText: string) => void }) {

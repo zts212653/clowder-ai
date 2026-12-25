@@ -223,7 +223,7 @@
   height: 7px;
   border-radius: 50%;
   border: 1.5px solid var(--scene-bg);
-  background: var(--dot-idle);
+  background: color-mix(in srgb, var(--ink) 28%, var(--scene-bg));
 }
 
 .grp-h-dot.is-online {

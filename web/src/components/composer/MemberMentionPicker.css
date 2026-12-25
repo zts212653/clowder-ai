@@ -427,10 +427,7 @@
   background: var(--dot-idle);
 }
 
-.member-pop-friend-status.is-lan .member-pop-friend-dot {
-  background: var(--green);
-}
-
+.member-pop-friend-status.is-lan .member-pop-friend-dot,
 .member-pop-friend-status.is-relay .member-pop-friend-dot {
-  background: var(--blue);
+  background: var(--green);
 }

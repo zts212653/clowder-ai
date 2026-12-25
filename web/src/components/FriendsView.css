@@ -304,16 +304,13 @@
   border: 2px solid var(--card);
 }
 
-.friends-status-dot.is-lan {
+.friends-status-dot.is-lan,
+.friends-status-dot.is-relay {
   background: var(--green);
 }
 
-.friends-status-dot.is-relay {
-  background: var(--blue);
-}
-
 .friends-status-dot.is-offline {
-  background: var(--dot-idle);
+  background: color-mix(in srgb, var(--ink) 28%, var(--paper));
 }
 
 .friends-link-pill {
@@ -328,14 +325,10 @@
   white-space: nowrap;
 }
 
-.friends-link-pill.is-lan {
+.friends-link-pill.is-lan,
+.friends-link-pill.is-relay {
   background: var(--green-tint);
   color: var(--green);
-}
-
-.friends-link-pill.is-relay {
-  background: var(--blue-tint);
-  color: var(--blue);
 }
 
 .friends-link-pill.is-offline {
