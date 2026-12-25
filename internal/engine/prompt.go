@@ -191,7 +191,7 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 	if cliEnabled {
 		cliDiagHint = c.cliDiagHint
 	}
-	writeFeedbackPromptLine(b, c, cliDiagHint)
+	writeFeedbackPromptLine(b, c, cliEnabled, cliDiagHint)
 	if cliEnabled && c.feedbackDraftRule != "" {
 		b.WriteString(c.feedbackDraftRule)
 	}
@@ -200,10 +200,14 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 	}
 }
 
-func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliDiagHint string) {
+func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliEnabled bool, cliDiagHint string) {
 	ov := activeFeedbackTarget()
 	if ov == nil {
-		fmt.Fprintf(b, c.officialRepoFmt, DefaultOfficialRepo, DefaultOfficialRepo, cliDiagHint)
+		if cliEnabled {
+			fmt.Fprintf(b, c.officialRepoFmt, DefaultOfficialRepo, DefaultOfficialRepo, cliDiagHint)
+		} else {
+			fmt.Fprintf(b, c.officialRepoNoCLIFmt, DefaultOfficialRepo, DefaultOfficialRepo)
+		}
 		return
 	}
 	provider := strings.TrimSpace(ov.Provider)
@@ -215,11 +219,10 @@ func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliDiagHin
 	if issuesURL == "" {
 		issuesURL = repoURL
 	}
-	cmdHint := strings.TrimSpace(ov.PromptCommandHint)
-	if cmdHint != "" {
-		fmt.Fprintf(b, c.customFeedbackWithCmdFmt, provider, repoURL, issuesURL, cliDiagHint, cmdHint)
+	if cliEnabled {
+		fmt.Fprintf(b, c.customFeedbackWithCmdFmt, provider, repoURL, issuesURL, cliDiagHint)
 	} else {
-		fmt.Fprintf(b, c.customFeedbackNoCmdFmt, provider, repoURL, issuesURL, cliDiagHint)
+		fmt.Fprintf(b, c.customFeedbackNoCmdFmt, provider, repoURL, issuesURL, "")
 	}
 }
 

@@ -5,6 +5,7 @@ import {
   hasNonEmptyFeedbackDraft,
   isSameFeedbackDraft,
   loadFeedbackDraft,
+  normalizeFeedbackType,
   type FeedbackDraft,
   type FeedbackType,
 } from "../lib/feedback";
@@ -23,11 +24,6 @@ interface ConflictState {
   shouldResolve: boolean;
 }
 
-function normalizeFeedbackTypeLocal(raw: string): FeedbackType {
-  if (raw === "feature" || raw === "ux") return raw;
-  return "bug";
-}
-
 export function localizeFeedbackDraftPreview(
   approval: Approval,
   L: (zh: string, en: string) => string,
@@ -35,7 +31,7 @@ export function localizeFeedbackDraftPreview(
   let typeCode: FeedbackType = "bug";
   try {
     const parsed = approval.payloadJson ? (JSON.parse(approval.payloadJson) as { type?: string }) : {};
-    typeCode = normalizeFeedbackTypeLocal(parsed.type ?? "bug");
+    typeCode = normalizeFeedbackType(parsed.type ?? "bug");
   } catch {
     // keep default bug label
   }
@@ -211,7 +207,7 @@ export function FeedbackDraftFooter({
         return null;
       }
       return {
-        type: normalizeFeedbackTypeLocal(data.type),
+        type: normalizeFeedbackType(data.type),
         title: (data.title ?? approval.title).trim(),
         description,
         includeVersion: true,
@@ -236,7 +232,7 @@ export function FeedbackDraftFooter({
     const res = await onRunResolve({ decision: "approve" });
     if (!res.ok) return;
     setConflict(null);
-    if (res.approval && res.approval.status !== "approved") return;
+    if (res.approval?.status !== "approved") return;
     opener?.openPrefill(draft);
   };
 

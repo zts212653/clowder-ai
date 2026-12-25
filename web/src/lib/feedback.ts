@@ -186,7 +186,7 @@ export function feedbackTypeLabel(raw: string): string {
   return FEEDBACK_TYPE_OPTIONS.find((opt) => opt.value === value)?.label ?? (raw || "Bug");
 }
 
-function normalizeFeedbackType(raw: unknown): FeedbackType {
+export function normalizeFeedbackType(raw: unknown): FeedbackType {
   switch (typeof raw === "string" ? raw.trim().toLowerCase() : "") {
     case "feature":
       return "feature";

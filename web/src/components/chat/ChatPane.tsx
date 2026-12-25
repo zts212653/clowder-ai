@@ -33,6 +33,7 @@ import {
   buildGroupTimelineMentionAgents,
 } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import type { ApprovalResolver } from "../ChatTimelineContext";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import {
   DEFAULT_REPLY_FOLD_MODE,
@@ -105,10 +106,7 @@ interface ChatPaneProps {
   onCheckDeliveryStatus?: () => Promise<boolean>;
   approvalsById?: Map<string, Approval>;
   pendingApprovals?: readonly Approval[];
-  onResolveApproval?: (
-    approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
-  ) => Promise<void>;
+  onResolveApproval?: ApprovalResolver;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onDismissStatus: () => Promise<void>;
   onUnarchiveTopic?: () => Promise<void>;

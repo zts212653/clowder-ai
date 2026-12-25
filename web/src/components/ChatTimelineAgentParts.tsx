@@ -41,6 +41,7 @@ import { useFileActions } from "../ui/FileContextMenu";
 import { HandoffNotice } from "./HandoffNotice";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { InlineApprovalCard } from "./InlineApprovalCard";
+import type { ApprovalResolver } from "./ChatTimelineContext";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../ui/MessageWorkCard";
 import { useTopicLinkContext } from "../ui/TopicLinkContext";
@@ -422,10 +423,7 @@ export interface AgentMessageExtrasProps {
   onSendFromVisual: (text: string) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onToggleBody: () => void;
-  onResolveApproval?: (
-    approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
-  ) => Promise<void>;
+  onResolveApproval?: ApprovalResolver;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
   onSelectTopic?: (topicId: string) => void;
 }
@@ -733,10 +731,7 @@ export function SystemMessageRow({
   onOpenWork: OpenWork;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   approval?: Approval;
-  onResolveApproval?: (
-    approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
-  ) => Promise<void>;
+  onResolveApproval?: ApprovalResolver;
 }) {
   const { L } = useI18n();
   const publisherName =
