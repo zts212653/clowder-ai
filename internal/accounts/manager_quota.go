@@ -255,7 +255,7 @@ func (m *Manager) ProbeAll(ctx context.Context) ListSnapshot {
 	snap := m.ListFresh(ctx)
 	var ids []string
 	for _, a := range snap.Accounts {
-		if a.Lapsed == "" {
+		if a.Lapsed == "" || a.Active {
 			ids = append(ids, a.ID)
 		}
 	}

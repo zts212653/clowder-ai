@@ -78,6 +78,11 @@ type serverBrowserState struct {
 	detectedAt    time.Time
 }
 
+type agentReadinessState struct {
+	exhausted   bool
+	unavailable bool
+}
+
 type serverHarnessState struct {
 	mu                      sync.Mutex
 	cache                   []runtime.DetectedHarness
@@ -91,7 +96,7 @@ type serverHarnessState struct {
 	authFailures            map[agentAuthFailureKey]string
 	quotaExhaustedMu        sync.RWMutex
 	quotaExhaustions        map[agentQuotaFailureKey]agentQuotaExhaustion
-	quotaLastState          map[string]bool
+	quotaLastState          map[string]agentReadinessState
 	provisionalQuotaBackoff []time.Duration // optional test override for unverifiable runtime cooldowns
 }
 
