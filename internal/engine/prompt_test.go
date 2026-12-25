@@ -263,6 +263,7 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 		"成员 ID：`antigravity`",
 		"当前话题：「猫咖 CLI 感知」（ID: `topic-abc`）",
 		"`clowder help`",
+		"`clowder docs`",
 		"`library`",
 		"`accounts`",
 		"`logs`",
@@ -290,8 +291,8 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 	if strings.Contains(withoutCLI, "`clowder status` / `clowder logs`") {
 		t.Fatalf("expected CLI diagnostic hint omitted when cliEnabled=false")
 	}
-	if strings.Contains(withoutCLI, "`clowder` 能力速览") {
-		t.Fatalf("expected CLI overview omitted when cliEnabled=false")
+	if strings.Contains(withoutCLI, "`clowder` 能力速览") || strings.Contains(withoutCLI, "`clowder docs`") {
+		t.Fatalf("expected CLI overview and docs hint omitted when cliEnabled=false")
 	}
 
 	endlessTopic := store.Topic{ID: "topic-endless", Title: "无穷任务", LeadAgentID: "antigravity", EndlessMode: true}
@@ -874,6 +875,9 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 	}
 	if !strings.Contains(en, "routine corrections are also captured automatically during periodic Companion organization") {
 		t.Fatalf("expected built-in lessons hint in en prompt:\n%s", en)
+	}
+	if !strings.Contains(en, "`clowder docs`") {
+		t.Fatalf("expected on-demand clowder docs hint in en prompt:\n%s", en)
 	}
 	// Anti-bloat budget ceiling (preserves full fluency while preventing unbounded growth).
 	const maxCoreBytes = 14000

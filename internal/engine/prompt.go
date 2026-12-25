@@ -185,6 +185,7 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 		}
 		b.WriteString(c.cliHostDiag)
 		b.WriteString(c.cliLibTools)
+		b.WriteString(c.cliProductGuide)
 	}
 	cliDiagHint := ""
 	if cliEnabled {
