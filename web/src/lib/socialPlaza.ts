@@ -1,13 +1,24 @@
-import type {
-  CommunityCircle,
-  CommunityProfileInput,
-  FriendView,
-  Locale,
-  SocialGateMode,
-  SocialPostKind,
-  SocialStateView,
+import {
+  api,
+  type CommunityCircle,
+  type CommunityPost,
+  type CommunityProfile,
+  type CommunityProfileInput,
+  type FriendView,
+  type Locale,
+  type SocialGateMode,
+  type SocialPostKind,
+  type SocialStateView,
 } from "./api.ts";
 import { countUnicodeRunes } from "./friendPrivacy.ts";
+import { fetchCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
+
+export type SocialPlazaMode = "plaza" | "friends_only" | "loading";
+
+export interface SocialPlazaCacheEntry {
+  posts: CommunityPost[];
+  members: CommunityProfile[];
+}
 
 export type SocialSelection =
   | { kind: "all" }
@@ -76,11 +87,80 @@ export function getSeedCirclesFallback(locale: Locale): CommunityCircle[] {
   ];
 }
 
+export function resolveSocialPlazaMode(
+  remoteMode: boolean,
+  socialState: SocialStateView | null,
+  loadFailed = false,
+): SocialPlazaMode {
+  if (remoteMode) return "friends_only";
+  if (socialState !== null) return socialState.enabled ? "plaza" : "friends_only";
+  return loadFailed ? "friends_only" : "loading";
+}
+
 export function isSocialPlazaAvailable(
   remoteMode: boolean,
   socialState: SocialStateView | null,
 ): boolean {
-  return !remoteMode && Boolean(socialState?.enabled);
+  return resolveSocialPlazaMode(remoteMode, socialState) === "plaza";
+}
+
+export function socialPlazaCacheKey(circleId: string, query: string): string {
+  return `${VIEW_CACHE_KEYS.socialPlazaPrefix}${circleId || "*"}:${query.trim()}`;
+}
+
+export function prefetchSocialState(
+  force = false,
+  getSocialState: (remote?: boolean) => Promise<SocialStateView> = api.getSocialState,
+): Promise<SocialStateView | null> {
+  return fetchCached(
+    VIEW_CACHE_KEYS.socialState,
+    () => getSocialState(false),
+    { force },
+  ).catch(() => null);
+}
+
+export async function syncSocialPlazaState(opts: {
+  forceLocal?: boolean;
+  isStale: () => boolean;
+  deps?: {
+    getSocialState: (remote?: boolean) => Promise<SocialStateView>;
+    listSocialCircles: () => Promise<CommunityCircle[]>;
+  };
+}): Promise<boolean> {
+  const deps = opts.deps ?? {
+    getSocialState: api.getSocialState,
+    listSocialCircles: api.listSocialCircles,
+  };
+  let localState: SocialStateView;
+  try {
+    localState = await fetchCached(
+      VIEW_CACHE_KEYS.socialState,
+      () => deps.getSocialState(false),
+      { force: opts.forceLocal },
+    );
+  } catch {
+    return false;
+  }
+  if (opts.isStale() || !localState.enabled) return true;
+
+  // Fetch circles and reconcile remote profile concurrently without blocking first paint.
+  const circlesTask = fetchCached(
+    VIEW_CACHE_KEYS.socialCircles,
+    () => deps.listSocialCircles(),
+    { force: true },
+  ).catch(() => {});
+
+  const remoteTask = deps
+    .getSocialState(true)
+    .then((remoteState) => {
+      if (!opts.isStale()) setCached(VIEW_CACHE_KEYS.socialState, remoteState);
+    })
+    .catch(() => {
+      // background relay reconciliation errors must not downgrade local enabled state
+    });
+
+  await Promise.all([circlesTask, remoteTask]);
+  return true;
 }
 
 export function resolveSeedCircles(

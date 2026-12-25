@@ -14,10 +14,19 @@ import { useI18n } from "../lib/i18n";
 import {
   isSocialPlazaAvailable,
   resolveSeedCircles,
+  resolveSocialPlazaMode,
+  syncSocialPlazaState,
   type SocialSelection,
 } from "../lib/socialPlaza";
 import { toast } from "../lib/toast";
 import { useUserProfile } from "../lib/uiStyle";
+import {
+  getCached,
+  hasCached,
+  setCached,
+  subscribeCached,
+  VIEW_CACHE_KEYS,
+} from "../lib/viewCache";
 import { FriendsListPane } from "./friends/FriendsListPane";
 import { FriendsDetailContent, FriendsViewModals } from "./friends/FriendsViewSlots";
 import { ME_SELECTION } from "./friends/friendsUtils";
@@ -249,47 +258,88 @@ function useFriendsActions({
 }
 
 function useSocialPlazaState(remoteMode: boolean) {
-  const [socialState, setSocialState] = useState<SocialStateView | null>(null);
-  const [circles, setCircles] = useState<CommunityCircle[]>([]);
+  const [socialState, setSocialState] = useState<SocialStateView | null>(() =>
+    remoteMode ? null : getCached<SocialStateView>(VIEW_CACHE_KEYS.socialState) ?? null,
+  );
+  const [circles, setCircles] = useState<CommunityCircle[]>(() =>
+    remoteMode ? [] : getCached<CommunityCircle[]>(VIEW_CACHE_KEYS.socialCircles) ?? [],
+  );
+  const [socialLoadFailed, setSocialLoadFailed] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const epochRef = useRef(0);
 
-  const refreshSocial = useCallback(async () => {
-    if (remoteMode) return;
-    try {
-      const st = await api.getSocialState(true);
-      setSocialState(st);
-      if (st.enabled) {
-        try {
-          setCircles(await api.listSocialCircles());
-        } catch {
-          // fallback seed circles render until relay responds
-        }
-      }
-    } catch {
-      // stay gracefully in friends-only mode when social endpoint unavailable
-    }
-  }, [remoteMode]);
+  const applySocialState = useCallback(
+    (next: SocialStateView) => {
+      epochRef.current += 1;
+      if (!remoteMode) setCached(VIEW_CACHE_KEYS.socialState, next);
+      setSocialLoadFailed(false);
+      setSocialState(next);
+    },
+    [remoteMode],
+  );
+
+  const refreshSocial = useCallback(
+    async (forceLocal = hasCached(VIEW_CACHE_KEYS.socialState)) => {
+      if (remoteMode) return;
+      const epoch = ++epochRef.current;
+      const ok = await syncSocialPlazaState({
+        forceLocal,
+        isStale: () => epochRef.current !== epoch,
+      });
+      if (!ok && epochRef.current === epoch) setSocialLoadFailed(true);
+    },
+    [remoteMode],
+  );
 
   useEffect(() => {
+    if (remoteMode) {
+      epochRef.current += 1;
+      setSocialState(null);
+      setCircles([]);
+      setSocialLoadFailed(false);
+      return;
+    }
+    const unsubState = subscribeCached<SocialStateView>(VIEW_CACHE_KEYS.socialState, (next) => {
+      setSocialLoadFailed(false);
+      setSocialState(next);
+    });
+    const unsubCircles = subscribeCached<CommunityCircle[]>(VIEW_CACHE_KEYS.socialCircles, (next) => {
+      setCircles(next);
+    });
     void refreshSocial();
-  }, [refreshSocial]);
+    return () => {
+      epochRef.current += 1;
+      unsubState();
+      unsubCircles();
+    };
+  }, [remoteMode, refreshSocial]);
 
   useEffect(() => {
     if (remoteMode) return;
     return subscribeGlobalEvents({
       onSocialUpdated: () => {
-        void refreshSocial();
+        void refreshSocial(true);
         setRefreshTick((n) => n + 1);
+      },
+      onRelayStatusUpdated: () => {
+        void refreshSocial(true);
       },
     });
   }, [remoteMode, refreshSocial]);
 
   const bumpRefresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
-    void refreshSocial();
+    void refreshSocial(true);
   }, [refreshSocial]);
 
-  return { socialState, setSocialState, circles, refreshTick, bumpRefresh };
+  return {
+    socialState,
+    setSocialState: applySocialState,
+    socialLoadFailed,
+    circles,
+    refreshTick,
+    bumpRefresh,
+  };
 }
 
 function useFriendsViewModalsState() {
@@ -440,7 +490,9 @@ export function FriendsView({
     else toast.success(text);
   }, []);
 
-  const { socialState, setSocialState, circles, refreshTick, bumpRefresh } = useSocialPlazaState(remoteMode);
+  const { socialState, setSocialState, socialLoadFailed, circles, refreshTick, bumpRefresh } =
+    useSocialPlazaState(remoteMode);
+  const plazaMode = resolveSocialPlazaMode(remoteMode, socialState, socialLoadFailed);
   const plazaAvailable = isSocialPlazaAvailable(remoteMode, socialState);
   const resolvedCircles = useMemo(() => resolveSeedCircles(circles, resolvedLocale), [circles, resolvedLocale]);
   const selectFriendRef = useRef<(id: string) => void>(() => {});
@@ -464,6 +516,15 @@ export function FriendsView({
   const myDeviceId = socialState?.deviceId || snapshot?.deviceId || "";
   const defaultDisplayName = userProfile.name.trim() || snapshot?.profile.displayName || "";
   const defaultAvatar = userProfile.avatar || snapshot?.profile.avatar || "";
+
+  if (plazaMode === "loading") {
+    return (
+      <div className="friends-view" aria-busy="true">
+        <aside className="social-rail" aria-hidden="true" />
+        <section className="friends-detail-pane" aria-hidden="true" />
+      </div>
+    );
+  }
 
   return (
     <div className="friends-view">

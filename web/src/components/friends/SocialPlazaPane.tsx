@@ -11,7 +11,12 @@ import {
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
-import { buildCatScoutPrompt } from "../../lib/socialPlaza";
+import {
+  buildCatScoutPrompt,
+  socialPlazaCacheKey,
+  type SocialPlazaCacheEntry,
+} from "../../lib/socialPlaza";
+import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { SearchField } from "../../ui/SearchField";
 import {
   SocialMemberCard,
@@ -50,6 +55,11 @@ export interface SocialPlazaPaneProps {
 
 type PlazaSubTab = "feed" | "people";
 
+const SOCIAL_PLAZA_CACHE_OPTS = {
+  bucketPrefix: VIEW_CACHE_KEYS.socialPlazaPrefix,
+  maxBucketEntries: 16,
+};
+
 function useSocialPlazaFeed({
   socialState,
   activeCircle,
@@ -66,54 +76,85 @@ function useSocialPlazaFeed({
   onFlashNotice: (text: string, isError?: boolean) => void;
 }) {
   const { L } = useI18n();
-  const [posts, setPosts] = useState<CommunityPost[]>([]);
-  const [members, setMembers] = useState<CommunityProfile[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadedFor, setLoadedFor] = useState<{ circleId: string; query: string } | null>(null);
+  const circleId = activeCircle?.id ?? "";
+  const cacheKey = socialPlazaCacheKey(circleId, searchQuery);
+  const cachedEntry = getCached<SocialPlazaCacheEntry>(cacheKey);
+
+  const [posts, setPosts] = useState<CommunityPost[]>(() => cachedEntry?.posts ?? []);
+  const [members, setMembers] = useState<CommunityProfile[]>(() => cachedEntry?.members ?? []);
+  const [loading, setLoading] = useState(() => !cachedEntry);
+  const [loadedKey, setLoadedKey] = useState<string | null>(() => (cachedEntry ? cacheKey : null));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [joiningCircle, setJoiningCircle] = useState(false);
   const reqSeqRef = useRef(0);
 
-  const circleId = activeCircle?.id ?? "";
   const joinedCircles = socialState.config.joinedCircles ?? [];
   const isJoined = activeCircle ? joinedCircles.includes(activeCircle.id) : false;
 
-  const loadData = useCallback(async () => {
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    setLoadError(null);
-    const params = { circle: circleId || undefined, q: searchQuery.trim() || undefined, limit: 40 };
-    try {
-      const [nextPosts, nextMembers] = await Promise.all([
-        api.listSocialFeed(params),
-        api.listSocialMembers(params),
-      ]);
-      if (seq !== reqSeqRef.current) return;
-      setPosts(nextPosts);
-      setMembers(nextMembers);
-    } catch (err) {
-      if (seq !== reqSeqRef.current) return;
-      setPosts([]);
-      setMembers([]);
-      setLoadError(err instanceof Error ? err.message : L("加载广场失败", "Failed to load plaza"));
-    } finally {
-      if (seq === reqSeqRef.current) {
-        setLoadedFor({ circleId, query: searchQuery });
-        setLoading(false);
+  const patchPosts = useCallback(
+    (updater: (list: CommunityPost[]) => CommunityPost[]) => {
+      setPosts(updater);
+      const prev = getCached<SocialPlazaCacheEntry>(cacheKey);
+      if (prev) setCached(cacheKey, { ...prev, posts: updater(prev.posts) }, SOCIAL_PLAZA_CACHE_OPTS);
+    },
+    [cacheKey],
+  );
+
+  const loadData = useCallback(
+    async (explicit = false) => {
+      const seq = ++reqSeqRef.current;
+      const hit = getCached<SocialPlazaCacheEntry>(cacheKey);
+      if (hit) {
+        setPosts(hit.posts);
+        setMembers(hit.members);
+        setLoadedKey(cacheKey);
+        setLoadError(null);
       }
-    }
-  }, [circleId, searchQuery, L]);
+      if (!hit || explicit) setLoading(true);
+      if (!hit) setLoadError(null);
+      const params = { circle: circleId || undefined, q: searchQuery.trim() || undefined, limit: 40 };
+      try {
+        const [nextPosts, nextMembers] = await Promise.all([
+          api.listSocialFeed(params),
+          api.listSocialMembers(params),
+        ]);
+        setCached(cacheKey, { posts: nextPosts, members: nextMembers }, SOCIAL_PLAZA_CACHE_OPTS);
+        if (seq !== reqSeqRef.current) return;
+        setPosts(nextPosts);
+        setMembers(nextMembers);
+        setLoadError(null);
+        setLoadedKey(cacheKey);
+      } catch (err) {
+        if (seq !== reqSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : L("加载广场失败", "Failed to load plaza");
+        if (hit) {
+          if (explicit) onFlashNotice(msg, true);
+        } else {
+          setPosts([]);
+          setMembers([]);
+          setLoadError(msg);
+          setLoadedKey(cacheKey);
+        }
+      } finally {
+        if (seq === reqSeqRef.current) setLoading(false);
+      }
+    },
+    [cacheKey, circleId, searchQuery, L, onFlashNotice],
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData, refreshTick]);
 
-  const adjustCommentCount = useCallback((postId: string, delta: number) => {
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, commentsCount: Math.max(0, p.commentsCount + delta) } : p)),
-    );
-  }, []);
+  const adjustCommentCount = useCallback(
+    (postId: string, delta: number) => {
+      patchPosts((list) =>
+        list.map((p) => (p.id === postId ? { ...p, commentsCount: Math.max(0, p.commentsCount + delta) } : p)),
+      );
+    },
+    [patchPosts],
+  );
 
   const comments = usePostCommentsMap(adjustCommentCount, onFlashNotice);
 
@@ -139,8 +180,8 @@ function useSocialPlazaFeed({
   };
 
   const handleToggleLike = async (post: CommunityPost) => {
-    setPosts((prev) =>
-      prev.map((p) =>
+    patchPosts((list) =>
+      list.map((p) =>
         p.id === post.id
           ? { ...p, likedByMe: !p.likedByMe, likesCount: Math.max(0, p.likesCount + (p.likedByMe ? -1 : 1)) }
           : p,
@@ -148,11 +189,11 @@ function useSocialPlazaFeed({
     );
     try {
       const res = await api.toggleSocialLike(post.id);
-      setPosts((prev) =>
-        prev.map((p) => (p.id === post.id ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p)),
+      patchPosts((list) =>
+        list.map((p) => (p.id === post.id ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p)),
       );
     } catch (err) {
-      setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
+      patchPosts((list) => list.map((p) => (p.id === post.id ? post : p)));
       onFlashNotice(err instanceof Error ? err.message : L("操作失败", "Action failed"), true);
     }
   };
@@ -165,7 +206,7 @@ function useSocialPlazaFeed({
     try {
       await api.deleteSocialPost(postId);
       setConfirmDeletePostId(null);
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      patchPosts((list) => list.filter((p) => p.id !== postId));
       onFlashNotice(L("动态已删除", "Post deleted"));
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("删除失败", "Delete failed"), true);
@@ -176,19 +217,28 @@ function useSocialPlazaFeed({
     try {
       const res = await api.updateSocialConfig({ blockDeviceId: post.deviceId });
       onSocialStateChange({ ...socialState, config: res.config });
-      setPosts((prev) => prev.filter((p) => p.deviceId !== post.deviceId));
+      patchPosts((list) => list.filter((p) => p.deviceId !== post.deviceId));
       setMembers((prev) => prev.filter((m) => m.deviceId !== post.deviceId));
+      const prev = getCached<SocialPlazaCacheEntry>(cacheKey);
+      if (prev) {
+        setCached(
+          cacheKey,
+          { ...prev, members: prev.members.filter((m) => m.deviceId !== post.deviceId) },
+          SOCIAL_PLAZA_CACHE_OPTS,
+        );
+      }
       onFlashNotice(L(`已在本机屏蔽「${post.authorName}」`, `Blocked ${post.authorName} locally`));
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("拉黑失败", "Block failed"), true);
     }
   };
 
-  const current = loadedFor?.circleId === circleId && loadedFor.query === searchQuery;
+  const current = loadedKey === cacheKey;
+  const activeEntry = current ? { posts, members } : cachedEntry;
   return {
-    posts: current ? posts : [],
-    members: current ? members : [],
-    loading: loading || !current,
+    posts: activeEntry?.posts ?? [],
+    members: activeEntry?.members ?? [],
+    loading: activeEntry ? loading : true,
     loadError: current ? loadError : null,
     confirmDeletePostId,
     joiningCircle,
@@ -418,7 +468,7 @@ export function SocialPlazaPane({
           setSubmittedQuery("");
         }}
         onSelectSubTab={setSubTab}
-        onRefresh={() => void st.loadData()}
+        onRefresh={() => void st.loadData(true)}
         onToggleJoin={() => void st.handleToggleJoin()}
         onOpenCompose={onOpenCompose}
         onScout={
@@ -431,7 +481,7 @@ export function SocialPlazaPane({
       {st.loadError ? (
         <div className="social-empty-card">
           <div>{st.loadError}</div>
-          <button type="button" className="btn btn-sm" onClick={() => void st.loadData()}>
+          <button type="button" className="btn btn-sm" onClick={() => void st.loadData(true)}>
             {L("重试", "Retry")}
           </button>
         </div>

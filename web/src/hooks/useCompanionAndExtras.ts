@@ -9,6 +9,7 @@ import {
   type GroupWorkingEvent,
   type Topic,
 } from "../lib/api";
+import { prefetchSocialState } from "../lib/socialPlaza";
 import { VIEW_CACHE_KEYS, fetchCached, subscribeCached } from "../lib/viewCache";
 
 export interface UseCompanionAndExtrasOptions {
@@ -235,6 +236,7 @@ export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
   useEffect(() => {
     void refreshFriends();
     void refreshGroups();
+    void prefetchSocialState();
   }, [refreshFriends, refreshGroups]);
 
   const friendsOnlineCount = useMemo(

@@ -14,6 +14,7 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
+import { prefetchSocialState } from "../lib/socialPlaza";
 import {
   mergeTopicsReorder,
   resolveTopicUpdate,
@@ -175,6 +176,7 @@ function buildGlobalEventHandlers(params: {
     void workspace.refreshSchedules();
     void workspace.refreshInbox();
     void extras.refreshCompanion();
+    void prefetchSocialState(true);
     extras.setCommonsRevision((n) => n + 1);
   };
   return {
@@ -199,11 +201,15 @@ function buildGlobalEventHandlers(params: {
     onFriendsUpdated: extras.setFriendsSnapshot,
     onGroupsUpdated: extras.setGroupsSnapshot,
     onGroupWorking: extras.applyGroupWorking,
+    onSocialUpdated: () => {
+      void prefetchSocialState(true);
+    },
     onRelayStatusUpdated: (st: { remoteDisabled?: boolean; publicRelayDisabled?: boolean }) => {
       setCached<HostRelayPolicyCache>(VIEW_CACHE_KEYS.hostRelayPolicy, {
         remoteDevicesDisabled: Boolean(st.remoteDisabled),
         publicRelayDisabled: Boolean(st.publicRelayDisabled),
       });
+      void prefetchSocialState(true);
     },
     onGroupsChanged: workspace.applyGroups,
     onProjectsChanged: ({ projects: nextProjects, deletedProjectId }: { projects?: Parameters<typeof workspace.setProjects>[0]; deletedProjectId?: string }) => {
