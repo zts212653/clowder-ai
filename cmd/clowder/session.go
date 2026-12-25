@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -58,7 +59,7 @@ func runSessionCLIWithDirs(args []string, defaultDB string, dirs runtime.Session
 func printSessionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder session search [QUERY...] [--source all|clowder|claude|codex|agy|gemini] [--project PATH] [--since 7d] [--limit 20] [--include-tools] [--json]")
-	fmt.Fprintln(w, "  clowder session read <ref> [--turns 10-15] [--max-chars 8000] [--include-tools] [--json]")
+	fmt.Fprintln(w, "  clowder session read <ref> [--turns 10-15] [--max-chars 8000] [--signals] [--include-tools] [--json]")
 }
 
 func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionScanDirs, out io.Writer) error {
@@ -272,13 +273,14 @@ func runSessionReadCLI(args []string, defaultDB string, dirs runtime.SessionScan
 	dataPath := fs.String("data", defaultDB, "Clowder SQLite database path")
 	turnsFlag := fs.String("turns", "", "optional 1-based turn range (e.g. 10-15 or 12; default last 10)")
 	maxChars := fs.Int("max-chars", 8000, "maximum total characters to emit")
+	signals := fs.Bool("signals", false, "scan public Clowder signals (default all turns)")
 	includeTools := fs.Bool("include-tools", false, "include tool call summaries")
 	asJSON := fs.Bool("json", false, "output JSON")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-data": true, "--data": true, "-turns": true, "--turns": true, "-max-chars": true, "--max-chars": true,
 	}, map[string]bool{
-		"-include-tools": true, "--include-tools": true, "-json": true, "--json": true, "-h": true, "--help": true,
+		"-signals": true, "--signals": true, "-include-tools": true, "--include-tools": true, "-json": true, "--json": true, "-h": true, "--help": true,
 	})
 	if err := fs.Parse(reordered); err != nil {
 		return err
@@ -305,17 +307,39 @@ func runSessionReadCLI(args []string, defaultDB string, dirs runtime.SessionScan
 	var result runtime.SessionReadResult
 	var title string
 	if source == "clowder" {
-		result, title, err = readClowderSessionTurns(ctx, *dataPath, id, fromTurn, toTurn)
+		result, title, err = readClowderSessionTurns(ctx, *dataPath, id, fromTurn, toTurn, *includeTools, *signals)
+	} else if *signals {
+		return errors.New("--signals requires clowder:<topicId>")
 	} else {
 		result, err = runtime.ReadNativeSession(ctx, source, id, fromTurn, toTurn, *includeTools, dirs)
 	}
 	if err != nil {
 		return err
 	}
+	// JSON historically returns complete turns. Honor an explicit signal text budget
+	// without clipping structural metadata or producing invalid JSON.
+	if *signals && *asJSON {
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "max-chars" {
+				return
+			}
+			remaining := *maxChars
+			for i := range result.Turns {
+				t := &result.Turns[i]
+				if remaining <= 0 {
+					result.Turns = result.Turns[:i]
+					result.ToTurn = result.Turns[i-1].Index
+					break
+				}
+				t.Text, _ = store.ClipRunes(t.Text, remaining)
+				remaining -= utf8.RuneCountInString(t.Text)
+			}
+		})
+	}
 	return writeSessionReadOutput(result, title, *maxChars, *asJSON, out)
 }
 
-func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn, toTurn int) (runtime.SessionReadResult, string, error) {
+func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn, toTurn int, includeTools, signals bool) (runtime.SessionReadResult, string, error) {
 	ro, err := store.OpenReadOnly(dataPath)
 	if err != nil {
 		return runtime.SessionReadResult{}, "", fmt.Errorf("open clowder db: %w", err)
@@ -330,12 +354,33 @@ func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn,
 		return runtime.SessionReadResult{}, "", err
 	}
 	viewer := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID"))
+	cards := map[string]store.Approval{}
+	if signals || includeTools {
+		approvals, e := ro.ListApprovals(ctx, store.ApprovalFilter{TopicID: topic.ID, Limit: len(msgs) + 1})
+		if e != nil {
+			return runtime.SessionReadResult{}, "", fmt.Errorf("list approvals: %w", e)
+		}
+		for _, a := range approvals {
+			cards[a.ID] = engine.SanitizeApprovalForPublic(a)
+		}
+	}
 	var turns []runtime.SessionTurn
+	seq := map[string]int64{}
+	publicCards := map[string]store.Approval{}
 	for _, m := range msgs {
 		if m.Channel == store.ChannelDM && viewer != "" && m.AgentID != viewer && m.RecipientAgentID != viewer {
 			continue
 		}
-		text := strings.TrimSpace(m.Content)
+		if signals && m.Channel != store.ChannelPublic {
+			continue
+		}
+		if (signals || includeTools) && m.Channel == store.ChannelPublic {
+			seq[m.ID] = m.Seq
+			if a, ok := cards[m.ApprovalID]; ok && a.CardMessageID == m.ID {
+				publicCards[m.ID] = a
+			}
+		}
+		text, tools := sessionEvidence(m, publicCards, seq, includeTools, signals)
 		if text == "" {
 			continue
 		}
@@ -346,7 +391,10 @@ func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn,
 		if m.Channel == store.ChannelDM {
 			role = role + " (dm)"
 		}
-		turns = append(turns, runtime.SessionTurn{Index: int(m.Seq), Role: role, Text: text, Timestamp: m.CreatedAt})
+		turns = append(turns, runtime.SessionTurn{Index: int(m.Seq), Role: role, Text: text, Tools: tools, Timestamp: m.CreatedAt})
+	}
+	if signals && fromTurn == 0 && toTurn == 0 {
+		fromTurn = 1
 	}
 	sliced, fIdx, tIdx := sliceTurnsByRange(turns, fromTurn, toTurn, true)
 	return runtime.SessionReadResult{
@@ -354,6 +402,108 @@ func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn,
 		Cwd: firstProjectPath(topic.Projects), TotalTurns: len(turns),
 		FromTurn: fIdx, ToTurn: tIdx, Turns: sliced,
 	}, topic.Title, nil
+}
+
+func sessionEvidence(m store.Message, cards map[string]store.Approval, seq map[string]int64, includeTools, signals bool) (string, []runtime.SessionTool) {
+	text := strings.TrimSpace(m.Content)
+	failed := m.Status == store.StatusError || m.Status == store.StatusInterrupted || m.ErrorText != ""
+	empty := text == ""
+	if empty && !failed && len(m.ToolEvents) == 0 && m.Action == nil && m.ApprovalID == "" && m.PingReason == "" {
+		return "", nil
+	}
+	if empty {
+		text = "（无输出正文）"
+	}
+	if !empty && !signals && !includeTools {
+		return text, nil
+	}
+	var notes []string
+	if empty || failed {
+		notes = append(notes, "status="+string(m.Status))
+	}
+	if m.ErrorText != "" {
+		notes = append(notes, m.ErrorText)
+	}
+	if m.PingReason != "" {
+		notes = append(notes, "ping: "+m.PingReason)
+	}
+	if m.Action != nil {
+		targets := m.Action.Targets
+		if len(m.Action.Dispatches) > 0 {
+			targets = nil
+			for _, d := range m.Action.Dispatches {
+				targets = append(targets, d.Target)
+			}
+		}
+		notes = append(notes, m.Action.Action+" → "+strings.Join(targets, ", "))
+	}
+	if m.ApprovalID != "" {
+		notes = append(notes, "approval="+m.ApprovalID)
+	}
+	if m.SenderType == store.SenderSystem && m.Channel == store.ChannelPublic {
+		if a, ok := cards[m.TriggerMessageID]; ok {
+			label := string(a.Status)
+			if a.Kind == store.ApprovalKindDecision && a.Status == store.ApprovalRejected && a.DecisionReason != "" {
+				label = "自定义回复"
+			}
+			notes = append(notes, fmt.Sprintf("approval=%s %s %s %s", a.ID, label, a.Title, a.ChosenOption))
+			if a.DecisionReason != "" && !strings.Contains(text, a.DecisionReason) {
+				notes = append(notes, "附言："+a.DecisionReason)
+			}
+		}
+	}
+	if parent := seq[m.TriggerMessageID]; parent > 0 {
+		notes = append(notes, fmt.Sprintf("↩ #%d", parent))
+	}
+	tools := sessionTools(m.ToolEvents, includeTools, signals)
+	if signals && m.SenderType != store.SenderUser && !failed && m.Action == nil && m.PingReason == "" && m.ApprovalID == "" && seq[m.TriggerMessageID] == 0 && len(tools) == 0 {
+		return "", nil
+	}
+	if signals && m.SenderType == store.SenderAgent {
+		text, _ = store.ClipRunes(text, 180)
+	}
+	if len(notes) > 0 {
+		text = strings.Join(notes, " | ") + "\n" + text
+	}
+	return text, tools
+}
+
+func sessionTools(events []store.ToolEvent, all, signals bool) []runtime.SessionTool {
+	if !all && !signals {
+		return nil
+	}
+	var tools []runtime.SessionTool
+	pending := map[string]int{}
+	for _, e := range events {
+		if e.Type != "tool_use" && e.Type != "tool_result" {
+			continue
+		}
+		bad := e.Status == "error" || (e.ExitCode != nil && *e.ExitCode != 0)
+		if !all && !bad {
+			continue
+		}
+		tool := runtime.SessionTool{Name: e.ToolName, Status: e.Status, ExitCode: e.ExitCode, DurationMS: e.DurationMS}
+		if bad {
+			tool.Status = "error"
+			line, _, _ := strings.Cut(strings.TrimSpace(e.Output), "\n")
+			tool.Error, _ = store.ClipRunes(line, 160)
+		}
+		if e.ID != "" {
+			if idx, ok := pending[e.ID]; ok && e.Type == "tool_result" {
+				if tool.Name == "" {
+					tool.Name = tools[idx].Name
+				}
+				tools[idx] = tool
+				delete(pending, e.ID)
+				continue
+			}
+			if e.Type == "tool_use" {
+				pending[e.ID] = len(tools)
+			}
+		}
+		tools = append(tools, tool)
+	}
+	return tools
 }
 
 func writeSessionReadOutput(result runtime.SessionReadResult, title string, maxChars int, asJSON bool, out io.Writer) error {
@@ -391,6 +541,23 @@ func writeSessionReadOutput(result runtime.SessionReadResult, title string, maxC
 			ts = " " + t.Timestamp.Local().Format("2006-01-02 15:04")
 		}
 		text := t.Text
+		if len(t.Tools) > 0 {
+			var lines strings.Builder
+			for _, tool := range t.Tools {
+				fmt.Fprintf(&lines, "%s [%s]", tool.Name, tool.Status)
+				if tool.ExitCode != nil {
+					fmt.Fprintf(&lines, " exit=%d", *tool.ExitCode)
+				}
+				if tool.DurationMS > 0 {
+					fmt.Fprintf(&lines, " %dms", tool.DurationMS)
+				}
+				if tool.Error != "" {
+					fmt.Fprintf(&lines, " %s", tool.Error)
+				}
+				lines.WriteByte('\n')
+			}
+			text = lines.String() + text
+		}
 		runeLen := utf8.RuneCountInString(text)
 		if runeLen > remaining {
 			r := []rune(text)

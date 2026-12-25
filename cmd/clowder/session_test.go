@@ -138,3 +138,85 @@ func TestSessionCLISearchDedupPrivacyAndRead(t *testing.T) {
 		t.Fatalf("unrelated agent read private DM:\n%s", out.String())
 	}
 }
+
+func TestSessionClowderEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "clowder.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	topic, err := st.CreateTopic(ctx, store.Topic{Title: "Evidence"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(m store.Message) store.Message {
+		m.TopicID = topic.ID
+		saved, e := st.CreateMessage(ctx, m)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return saved
+	}
+	add(store.Message{SenderType: store.SenderUser, Content: "review request"})
+	code := 1
+	add(store.Message{SenderType: store.SenderAgent, ToolEvents: []store.ToolEvent{
+		{ID: "c1", Type: "tool_use", ToolName: "shell", Input: "hidden input", Status: "pending"},
+		{ID: "c1", Type: "tool_result", ToolName: "shell", Status: "error", ExitCode: &code, DurationMS: 2954, Output: "test failed\nhidden output"},
+		{Type: "thinking", Output: "hidden thought"},
+	}})
+	add(store.Message{SenderType: store.SenderAgent, Status: store.StatusInterrupted, ErrorText: "probe stopped"})
+	add(store.Message{SenderType: store.SenderAgent, Content: "ordinary reply"})
+	a, err := st.CreateApproval(ctx, store.Approval{TopicID: topic.ID, Kind: store.ApprovalKindDecision, ActionType: "decision.choice", Title: "Next step", Status: store.ApprovalRejected, DecisionReason: "review previous sessions", PayloadJSON: `{"private":"hidden payload"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := add(store.Message{SenderType: store.SenderSystem, ApprovalID: a.ID})
+	if err := st.SetApprovalCardMessage(ctx, a.ID, card.ID); err != nil {
+		t.Fatal(err)
+	}
+	add(store.Message{SenderType: store.SenderSystem, TriggerMessageID: card.ID, Content: "decision receipt"})
+	add(store.Message{SenderType: store.SenderAgent, Channel: store.ChannelDM, AgentID: "claude", RecipientAgentID: "codex", PingReason: "hidden ping"})
+	add(store.Message{SenderType: store.SenderAgent, Action: &store.ActionIntent{Action: "parallel", Dispatches: []store.ActionDispatch{{Target: "codex"}}}})
+	read := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := runSessionCLIWithDirs(append([]string{"read", "clowder:" + topic.ID, "--data", path}, args...), path, runtime.SessionScanDirs{}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	plain := read("--turns", "2-3")
+	if !strings.Contains(plain, "无输出正文") || !strings.Contains(plain, "probe stopped") || strings.Contains(plain, "shell") {
+		t.Fatal(plain)
+	}
+	limited := read("--signals", "--json", "--max-chars", "6")
+	if !strings.Contains(limited, "review…") || strings.Contains(limited, "shell") {
+		t.Fatal(limited)
+	}
+	full := read("--signals", "--json")
+	if strings.Contains(full, "hidden") || strings.Contains(full, "ordinary reply") {
+		t.Fatal(full)
+	}
+	var result struct{ Turns []runtime.SessionTurn }
+	if err := json.Unmarshal([]byte(full), &result); err != nil || len(result.Turns) != 6 {
+		t.Fatalf("%v %s", err, full)
+	}
+	turns := result.Turns
+	if turns[1].Index != 2 || len(turns[1].Tools) != 1 {
+		t.Fatal(full)
+	}
+	tool := turns[1].Tools[0]
+	if tool.ExitCode == nil || *tool.ExitCode != 1 || tool.DurationMS != 2954 || tool.Error != "test failed" || tool.Status != "error" {
+		t.Fatal(full)
+	}
+	if turns[4].Index != 6 || !strings.Contains(turns[4].Text, "自定义回复") || !strings.Contains(turns[4].Text, a.DecisionReason) || !strings.Contains(turns[5].Text, "codex") {
+		t.Fatal(full)
+	}
+	detail := read("--include-tools", "--turns", "2")
+	if !strings.Contains(detail, "shell [error] exit=1 2954ms") || strings.Contains(detail, "hidden") {
+		t.Fatal(detail)
+	}
+}

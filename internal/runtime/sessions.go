@@ -42,10 +42,20 @@ type SessionSearchOptions struct {
 
 // SessionTurn is one normalized user/assistant turn from any supported CLI transcript.
 type SessionTurn struct {
-	Index     int       `json:"index"` // 1-based turn index within the session
-	Role      string    `json:"role"`  // "user" | "assistant"
-	Text      string    `json:"text"`
-	Timestamp time.Time `json:"timestamp,omitempty"`
+	Tools     []SessionTool `json:"tools,omitempty"`
+	Index     int           `json:"index"` // 1-based turn index within the session
+	Role      string        `json:"role"`  // "user" | "assistant"
+	Text      string        `json:"text"`
+	Timestamp time.Time     `json:"timestamp,omitempty"`
+}
+
+// SessionTool omits raw arguments and output.
+type SessionTool struct {
+	Name       string `json:"toolName"`
+	Status     string `json:"status"`
+	ExitCode   *int   `json:"exitCode,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // SessionHit is a compact search hit returned by native CLI session scanning.
