@@ -1,11 +1,26 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
+
+func assertUUIDv4(t *testing.T, raw string) {
+	t.Helper()
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		t.Fatalf("expected valid UUID, got %q: %v", raw, err)
+	}
+	if parsed.Version() != 4 {
+		t.Fatalf("expected UUIDv4, got v%d (%q)", parsed.Version(), raw)
+	}
+}
 
 func TestClaudeStreamParserHandlesReplayStringContent(t *testing.T) {
 	t.Parallel()
@@ -38,8 +53,18 @@ func TestClaudeStreamParserHandlesReplayStringContent(t *testing.T) {
 func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {
 	t.Parallel()
 	pr, pw := io.Pipe()
+	uuidsCh := make(chan string, 4)
 	go func() {
-		_, _ = io.Copy(io.Discard, pr)
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			var frame struct {
+				UUID string `json:"uuid"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &frame); err == nil {
+				uuidsCh <- frame.UUID
+			}
+		}
+		close(uuidsCh)
 	}()
 	h := &claudeRunHandle{
 		stdin:         pw,
@@ -47,28 +72,39 @@ func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {
 		pendingSteers: map[string]struct{}{},
 	}
 
-	h.markUserReplay(claudeInitFrameUUID)
+	h.markUserReplay(uuid.NewString())
 	if err := h.Steer(context.Background(), "steer-1"); err != nil {
 		t.Fatalf("Steer 1 failed: %v", err)
 	}
+	steer1UUID := <-uuidsCh
+	assertUUIDv4(t, steer1UUID)
+
 	// Result #1 arrives before steer-1 is replayed -> stdin must stay open.
-	h.finishResult(false)
+	if h.finishResult(false) {
+		t.Fatalf("expected stdin to remain open while steer-1 is pending")
+	}
 	if err := h.Steer(context.Background(), "steer-2"); err != nil {
 		t.Fatalf("Steer 2 after result#1 failed (stdin closed prematurely): %v", err)
 	}
+	steer2UUID := <-uuidsCh
+	assertUUIDv4(t, steer2UUID)
+	if steer1UUID == steer2UUID {
+		t.Fatalf("expected distinct steer UUIDs, both were %q", steer1UUID)
+	}
 
 	// Replaying steer-1 alone still leaves steer-2 pending -> stdin must stay open.
-	h.markUserReplay("clowder-steer-1")
-	h.finishResult(false)
-	if h.closed.Load() {
+	h.markUserReplay(steer1UUID)
+	if h.finishResult(false) || h.closed.Load() {
 		t.Fatalf("expected stdin still open while steer-2 is pending")
 	}
 
-	// Replaying steer-2 drains pendingSteers -> finishResult closes stdin cleanly.
-	h.markUserReplay("clowder-steer-2")
-	h.finishResult(false)
-	if !h.closed.Load() {
+	// Replaying steer-2 drains pendingSteers -> finishResult closes stdin cleanly once.
+	h.markUserReplay(steer2UUID)
+	if !h.finishResult(false) || !h.closed.Load() {
 		t.Fatalf("expected stdin closed once all steers replayed")
+	}
+	if h.finishResult(false) {
+		t.Fatalf("expected second finishResult not to report closing stdin again")
 	}
 	if err := h.Steer(context.Background(), "late"); err != ErrSteerClosed {
 		t.Fatalf("expected ErrSteerClosed after close, got %v", err)
