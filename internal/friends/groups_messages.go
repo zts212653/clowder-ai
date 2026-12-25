@@ -114,20 +114,16 @@ func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wi
 	if m.relayMgr == nil || m.relayMgr.Identity() == nil {
 		return relay.RoomMessageRecord{}, errors.New("relay identity unavailable")
 	}
-	raw, err := json.Marshal(wire)
-	if err != nil {
-		return relay.RoomMessageRecord{}, err
-	}
 	randBytes, err := relay.RandomBytes(10)
 	if err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
 	msgID := "gm_" + relay.B64U(randBytes)
-	signedEnv, err := SealSignedGroupEnvelope(m.relayMgr.Identity(), g.ID, g.Epoch, msgID, raw)
+	signedPlain, err := SignGroupWireMessage(m.relayMgr.Identity(), g.ID, g.Epoch, msgID, wire)
 	if err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
-	ct, err := SealGroupPayload(g.RoomKeyB64, g.ID, g.Epoch, signedEnv)
+	ct, err := SealGroupPayload(g.RoomKeyB64, g.ID, g.Epoch, signedPlain)
 	if err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
@@ -140,7 +136,7 @@ func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wi
 	}, &rec); err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
-	// Populate local authenticated sender for immediate caller use (relay stores empty sender_device_id).
+	// Populate local authenticated sender for immediate caller use (relay stores empty sender_device_id when all members are v2).
 	if rec.SenderDeviceID == "" {
 		rec.SenderDeviceID = m.myDeviceID()
 	}

@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	// 20 MiB of plaintext plus the 4-byte header and 321 framed chunks
-	// (5 bytes of framing and 16 bytes of GCM overhead, including the terminator).
-	MaxPeerCipherBytes      = DefaultMaxRoomFileBytes + 4 + 321*21
+	// 20 MiB of plaintext encrypted in fixed 64 KiB CGF2 blocks (4-byte magic + 321 * 65536 bytes).
+	// This also comfortably covers legacy CGF1 streams (20 MiB + 4 + 321*21).
+	MaxPeerCipherBytes      = 4 + 321*(64<<10)
 	HeaderPeerFileSender    = "X-Clowder-Uploader"
 	HeaderPeerFileRecipient = "X-Clowder-Recipient"
 	peerFilesBlobSubdir     = "peer_files"
@@ -27,6 +27,16 @@ const (
 // PutPeerFileWithDigest streams an opaque encrypted 1v1 peer file blob to disk under
 // per-file and per-uploader LRU quotas, verifying expectedSHA256 before committing.
 func (rs *RoomStore) PutPeerFileWithDigest(ctx context.Context, uploaderDeviceID, recipientDeviceID string, body io.Reader, expectedSHA256 string) (PeerFileMeta, error) {
+	return rs.putPeerFileWithQuota(ctx, uploaderDeviceID, recipientDeviceID, body, expectedSHA256, nil)
+}
+
+func (rs *RoomStore) putPeerFileWithQuota(
+	ctx context.Context,
+	uploaderDeviceID, recipientDeviceID string,
+	body io.Reader,
+	expectedSHA256 string,
+	reserveBytes func(written int64) (func(), error),
+) (PeerFileMeta, error) {
 	uploaderDeviceID = strings.ToLower(strings.TrimSpace(uploaderDeviceID))
 	recipientDeviceID = strings.ToLower(strings.TrimSpace(recipientDeviceID))
 	if !rePeerDeviceIDHex.MatchString(uploaderDeviceID) {
@@ -55,9 +65,28 @@ func (rs *RoomStore) PutPeerFileWithDigest(ctx context.Context, uploaderDeviceID
 	if rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
 		limit = rs.opts.MaxBlobQuota
 	}
+	if rs.opts.MaxTotalBlobBytes > 0 && limit > rs.opts.MaxTotalBlobBytes {
+		limit = rs.opts.MaxTotalBlobBytes
+	}
 	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, peerFilesBlobSubdir), fileID, body, limit, expectedSHA256)
 	if err != nil {
 		return PeerFileMeta{}, err
+	}
+
+	var releaseQuota func()
+	if reserveBytes != nil {
+		rel, qerr := reserveBytes(written)
+		if qerr != nil {
+			_ = procutil.Remove(finalPath)
+			return PeerFileMeta{}, qerr
+		}
+		releaseQuota = rel
+	}
+	abortUpload := func() {
+		if releaseQuota != nil {
+			releaseQuota()
+		}
+		_ = procutil.Remove(finalPath)
 	}
 
 	now := time.Now().UTC()
@@ -80,23 +109,24 @@ func (rs *RoomStore) PutPeerFileWithDigest(ctx context.Context, uploaderDeviceID
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return PeerFileMeta{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	blobSeq := rs.allocBlobSeqLocked()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO peer_files (file_id, uploader_device_id, recipient_device_id, size_bytes, sha256, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		meta.FileID, meta.UploaderDeviceID, meta.RecipientDeviceID, meta.SizeBytes, meta.SHA256, meta.CreatedAt, meta.ExpiresAt,
+		`INSERT INTO peer_files (file_id, uploader_device_id, recipient_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		meta.FileID, meta.UploaderDeviceID, meta.RecipientDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,
 	); err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return PeerFileMeta{}, err
 	}
 
 	evictPaths := rs.prunePeerFilesLocked(ctx, tx, uploaderDeviceID)
 	evictPaths = append(evictPaths, rs.pruneGlobalBlobsLocked(ctx, tx, "peer", meta.FileID)...)
 	if err := tx.Commit(); err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return PeerFileMeta{}, err
 	}
 	for _, p := range evictPaths {
@@ -157,6 +187,7 @@ func (rs *RoomStore) expireAllLocked() {
 		_, _ = rs.db.Exec("DELETE FROM room_messages WHERE created_at < ?", cutoff)
 	}
 	_, _ = rs.db.Exec("DELETE FROM peer_mailbox WHERE expires_at <= ?", now)
+	_, _ = rs.db.Exec("DELETE FROM room_msg_dedup WHERE expires_at <= ?", now)
 }
 
 func (rs *RoomStore) prunePeerFilesLocked(ctx context.Context, tx *sql.Tx, uploaderDeviceID string) []string {
@@ -288,25 +319,12 @@ func (h *Hub) handlePeerFileUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload rate or daily quota limit exceeded", http.StatusTooManyRequests)
 		return
 	}
-	meta, err := rs.PutPeerFileWithDigest(r.Context(), devID, recipient, r.Body, bodyHash)
+	meta, err := rs.putPeerFileWithQuota(r.Context(), devID, recipient, r.Body, bodyHash, h.makeUploadByteReserver(clientIP))
 	if err != nil {
 		writeRoomError(w, err)
 		return
 	}
-	if !h.consumeFileUploadBytes(clientIP, meta.SizeBytes) {
-		_ = rs.forceDeletePeerFile(meta.FileID)
-		http.Error(w, "daily upload byte quota exceeded", http.StatusTooManyRequests)
-		return
-	}
 	writeRoomJSON(w, http.StatusCreated, meta)
-}
-
-func (rs *RoomStore) forceDeletePeerFile(fileID string) error {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	_, err := rs.db.Exec(`DELETE FROM peer_files WHERE file_id = ?`, fileID)
-	_ = procutil.Remove(filepath.Join(rs.blobDir, peerFilesBlobSubdir, fileID+".enc"))
-	return err
 }
 
 func (h *Hub) handlePeerFileDelete(w http.ResponseWriter, r *http.Request) {

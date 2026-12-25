@@ -629,7 +629,7 @@ func (m *Manager) dialAndRegisterRelay(ctx context.Context, cfg Config, wsURL st
 	}
 	if err := writeEnvelope(ctx, conn, &m.writeMu, Envelope{
 		Op: "register", DeviceID: devID, DeviceName: cfg.DeviceName,
-		SignPub: B64U(id.PublicBytes()), Sig: B64U(sig),
+		SignPub: B64U(id.PublicBytes()), Sig: B64U(sig), ProtoVer: RelayProtoVersion,
 	}); err != nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		return nil, err

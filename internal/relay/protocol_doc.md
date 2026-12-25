@@ -127,9 +127,9 @@ Any room member has equal rights; when the last member leaves, the room, message
 - `POST /relay/rooms/{id}/members` — Body `{"deviceId","signPub","sealedInvite"}` → `{"roomId","added","members":[...]}`
 - `POST /relay/rooms/{id}/invite/ack` — Body `{}` (clears stored `sealedInvite` after decrypting)
 - `DELETE /relay/rooms/{id}/members/me` → `{"roomId","dissolved":false,"remaining":1}`
-- `POST /relay/rooms/{id}/messages` — Body `{"msgId":"<unique id>","epoch":1,"ct":"<b64u ciphertext>","hideSender":true}` (idempotent by `msgId`; when `hideSender:true`, relay stores empty `sender_device_id` and receivers verify the embedded E2EE P-256 signature) → `RoomMessageRecord`
-- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","messages":[...],"members":[...]}` (advances caller's sync watermark to `afterSeq` and prunes messages synced by all members)
-- `POST /relay/rooms/{id}/ack` — Body `{"seq":<N>}` (advances caller's sync watermark and prunes all-members-synced ciphertexts immediately while preserving monotonic `rooms.last_seq`)
+- `POST /relay/rooms/{id}/messages` — Body `{"msgId":"<unique id>","epoch":1,"ct":"<b64u ciphertext>","hideSender":true}` (idempotent by `msgId` even after burn via 24h `room_msg_dedup`; when `hideSender:true` and all room members advertise `X-Clowder-Proto: 2`, relay omits `sender_device_id` and receivers verify the embedded flat E2EE P-256 signature) → `RoomMessageRecord`
+- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","messages":[...],"members":[...]}` (strictly read-only; does not prune messages)
+- `POST /relay/rooms/{id}/ack` — Body `{"seq":<N>}` (advances caller's sync watermark after durable local persistence and prunes all-members-synced ciphertexts while preserving monotonic `rooms.last_seq`)
 - `POST /relay/rooms/{id}/working` — Body `{"ct":"<b64u transient ciphertext>"}` (ephemeral WS broadcast only, not stored)
 
 ### 4.4 Encrypted File Blobs (Binary Stream)

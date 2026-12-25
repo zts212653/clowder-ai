@@ -1,6 +1,7 @@
 package friends
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -21,11 +22,19 @@ import (
 const (
 	roomKeyBytes        = 32
 	gcmNonceBytes       = 12
-	fileChunkPlainBytes = 64 << 10            // 64 KiB chunked streaming AEAD
-	fileChunkOverhead   = 5 + 16              // 4B len + 1B flags + 16B GCM tag
+	gcmTagBytes         = 16
+	fileChunkPlainBytes = 64 << 10            // 64 KiB chunk size for legacy CGF1
 	inviteClockSkew     = 30 * 24 * time.Hour // sealed invites may sit while peer is offline
 	fileMagicHeader     = "CGF1"
 	fileMagicHeaderV2   = "CGF2"
+
+	// CGF2 fixed-size ciphertext block format:
+	// 4B magic ("CGF2") + N * 65536B ciphertext blocks (ZERO plaintext length/type headers).
+	// Inside each encrypted block's 65520B plaintext: [4B dataLen | 1B flags | data | zero-padding].
+	cgf2BlockCipherBytes = 64 << 10
+	cgf2BlockPlainBytes  = cgf2BlockCipherBytes - gcmTagBytes
+	cgf2InnerHeaderBytes = 5
+	cgf2BlockDataCap     = cgf2BlockPlainBytes - cgf2InnerHeaderBytes
 
 	fileChunkFlagData         uint8 = 0
 	fileChunkFlagFinalData    uint8 = 1
@@ -33,145 +42,25 @@ const (
 	fileChunkFlagFinalPadding uint8 = 3
 )
 
-var filePaddingBuckets = [...]int64{
-	64 << 10,
-	128 << 10,
-	256 << 10,
-	512 << 10,
-	1 << 20,
-	2 << 20,
-	4 << 20,
-	8 << 20,
-	16 << 20,
-	relay.DefaultMaxRoomFileBytes,
-	relay.MaxPeerCipherBytes,
-}
+var cgf2BlockBuckets = [...]uint64{1, 2, 4, 8, 16, 32, 64, 128, 256, 321}
 
-// PaddedFileBucketSize returns the discrete ciphertext size bucket (>= rawCipherSize) used by CGF2
-// to defeat exact file-size fingerprinting on the blind relay.
-func PaddedFileBucketSize(rawCipherSize int64) int64 {
-	for _, b := range filePaddingBuckets {
-		if b == rawCipherSize || b >= rawCipherSize+fileChunkOverhead {
+// CGF2PaddedBlockCount returns the discrete fixed-block bucket (>= dataBlocks) used by CGF2
+// so relays observe only 10 coarse ciphertext sizes with zero plaintext framing headers.
+func CGF2PaddedBlockCount(dataBlocks uint64) uint64 {
+	if dataBlocks == 0 {
+		dataBlocks = 1
+	}
+	for _, b := range cgf2BlockBuckets {
+		if dataBlocks <= b {
 			return b
 		}
 	}
-	return rawCipherSize
+	return dataBlocks
 }
 
-// SignedGroupEnvelope wraps a group WireMessage JSON payload inside an end-to-end ECDSA P-256
-// signature so receivers verify sender authenticity without trusting relay-supplied sender metadata.
-type SignedGroupEnvelope struct {
-	Version        int             `json:"v"`
-	SenderDeviceID string          `json:"senderDeviceId"`
-	SentAt         string          `json:"sentAt"`
-	Payload        json.RawMessage `json:"payload"`
-	Sig            string          `json:"sig"`
-}
-
-// BuildGroupMessageTranscript builds the canonical signing input bound to room, epoch, msgId, sender, timestamp, and payload digest.
-func BuildGroupMessageTranscript(roomID string, epoch int, msgID, senderDeviceID, sentAt string, payload []byte) []byte {
-	sum := sha256.Sum256(payload)
-	return []byte("clowder-group-msg-v2|" +
-		strings.TrimSpace(roomID) + "|" +
-		strconv.Itoa(epoch) + "|" +
-		strings.TrimSpace(msgID) + "|" +
-		strings.TrimSpace(senderDeviceID) + "|" +
-		strings.TrimSpace(sentAt) + "|" +
-		hex.EncodeToString(sum[:]))
-}
-
-// SealSignedGroupEnvelope wraps payloadJSON in a v2 end-to-end signed envelope bound to (roomID, epoch, msgID).
-func SealSignedGroupEnvelope(id *relay.IdentityKey, roomID string, epoch int, msgID string, payloadJSON []byte) ([]byte, error) {
-	if id == nil {
-		return nil, errors.New("missing signing identity")
-	}
-	senderID := id.DeviceID()
-	sentAt := time.Now().UTC().Format(time.RFC3339)
-	transcript := BuildGroupMessageTranscript(roomID, epoch, msgID, senderID, sentAt, payloadJSON)
-	sig, err := id.Sign(transcript)
-	if err != nil {
-		return nil, err
-	}
-	env := SignedGroupEnvelope{
-		Version:        2,
-		SenderDeviceID: senderID,
-		SentAt:         sentAt,
-		Payload:        json.RawMessage(payloadJSON),
-		Sig:            relay.B64U(sig),
-	}
-	return json.Marshal(env)
-}
-
-var (
-	errUnknownGroupSenderPub = errors.New("unknown group sender public key")
-	errInvalidGroupSenderSig = errors.New("invalid group message signature")
-)
-
-// OpenGroupWirePayload decodes a decrypted room message plaintext (supporting v2 end-to-end signed
-// envelopes and legacy v1 payloads) and returns the authenticated senderDeviceID, effective timestamp,
-// and WireMessage payload.
-func OpenGroupWirePayload(
-	roomID string,
-	epoch int,
-	msgID string,
-	plain []byte,
-	relaySenderDeviceID string,
-	relayCreatedAt string,
-	lookupSenderPub func(deviceID string) ([]byte, bool),
-) (senderDeviceID string, effectiveCreatedAt string, wire WireMessage, err error) {
-	var env SignedGroupEnvelope
-	if err := json.Unmarshal(plain, &env); err != nil {
-		return "", "", WireMessage{}, err
-	}
-	relaySender := strings.TrimSpace(relaySenderDeviceID)
-
-	// v2 zero-trust signed envelope (required whenever relay sender metadata is omitted).
-	if env.Version >= 2 || len(env.Payload) > 0 || strings.TrimSpace(env.Sig) != "" {
-		claimedSender := strings.TrimSpace(env.SenderDeviceID)
-		sigB64 := strings.TrimSpace(env.Sig)
-		if claimedSender == "" || sigB64 == "" || len(env.Payload) == 0 {
-			return "", "", WireMessage{}, errInvalidGroupSenderSig
-		}
-		// Reject relay header tampering if relay supplied a conflicting sender label.
-		if relaySender != "" && relaySender != claimedSender {
-			return "", "", WireMessage{}, errInvalidGroupSenderSig
-		}
-		if lookupSenderPub == nil {
-			return "", "", WireMessage{}, errUnknownGroupSenderPub
-		}
-		pubRaw, ok := lookupSenderPub(claimedSender)
-		if !ok || len(pubRaw) != 65 {
-			return "", "", WireMessage{}, errUnknownGroupSenderPub
-		}
-		if relay.KeyIDFromPublicBytes(pubRaw) != claimedSender {
-			return "", "", WireMessage{}, errInvalidGroupSenderSig
-		}
-		sigRaw, decErr := relay.DecodeB64U(sigB64)
-		if decErr != nil {
-			return "", "", WireMessage{}, errInvalidGroupSenderSig
-		}
-		transcript := BuildGroupMessageTranscript(roomID, epoch, msgID, claimedSender, env.SentAt, env.Payload)
-		if !relay.VerifyRawSignature(pubRaw, transcript, sigRaw) {
-			return "", "", WireMessage{}, errInvalidGroupSenderSig
-		}
-		if err := json.Unmarshal(env.Payload, &wire); err != nil {
-			return "", "", WireMessage{}, err
-		}
-		ts := strings.TrimSpace(env.SentAt)
-		if ts == "" {
-			ts = strings.TrimSpace(relayCreatedAt)
-		}
-		return claimedSender, ts, wire, nil
-	}
-
-	// Legacy v1 unsigned payload (only accepted when relay supplied a non-empty senderDeviceId).
-	if relaySender == "" {
-		return "", "", WireMessage{}, errInvalidGroupSenderSig
-	}
-	if err := json.Unmarshal(plain, &wire); err != nil {
-		return "", "", WireMessage{}, err
-	}
-	return relaySender, strings.TrimSpace(relayCreatedAt), wire, nil
+// CGF2BucketCipherSize returns the exact ciphertext byte length for a given CGF2 block count.
+func CGF2BucketCipherSize(blocks uint64) int64 {
+	return int64(len(fileMagicHeaderV2)) + int64(blocks)*cgf2BlockCipherBytes
 }
 
 // GenerateRoomKey generates a fresh 32-byte AES-256-GCM symmetric room key encoded in base64url.
@@ -235,6 +124,128 @@ func OpenGroupPayload(roomKeyB64, roomID string, epoch int, ctB64 string) ([]byt
 		return nil, fmt.Errorf("decrypt group payload: %w", err)
 	}
 	return plain, nil
+}
+
+// canonicalWireJSONWithoutSig strips top-level "senderSig" and emits deterministic key-sorted JSON
+// while preserving raw bytes of all remaining fields (including unknown future fields).
+func canonicalWireJSONWithoutSig(raw []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "senderSig")
+	return json.Marshal(fields)
+}
+
+// BuildGroupMessageTranscript builds the canonical v2 signing input bound to room, epoch, msgId,
+// self-certifying sender identity/public key, timestamp, and canonical payload digest.
+func BuildGroupMessageTranscript(roomID string, epoch int, msgID, senderDeviceID, senderSignPub, sentAt string, canonicalPayload []byte) []byte {
+	sum := sha256.Sum256(canonicalPayload)
+	return []byte("clowder-group-msg-v2|" +
+		strings.TrimSpace(roomID) + "|" +
+		strconv.Itoa(epoch) + "|" +
+		strings.TrimSpace(msgID) + "|" +
+		strings.TrimSpace(senderDeviceID) + "|" +
+		strings.TrimSpace(senderSignPub) + "|" +
+		strings.TrimSpace(sentAt) + "|" +
+		hex.EncodeToString(sum[:]))
+}
+
+// SignGroupWireMessage embeds v2 self-certifying sender identity, precise timestamp, and P-256 signature
+// directly as top-level WireMessage fields so legacy v1 clients still decode kind/text/files seamlessly.
+func SignGroupWireMessage(id *relay.IdentityKey, roomID string, epoch int, msgID string, wire WireMessage) ([]byte, error) {
+	if id == nil {
+		return nil, errors.New("missing signing identity")
+	}
+	wire.Version = 2
+	wire.SenderDeviceID = id.DeviceID()
+	wire.SenderSignPub = relay.B64U(id.PublicBytes())
+	if strings.TrimSpace(wire.SentAt) == "" {
+		wire.SentAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	wire.SenderSig = ""
+
+	rawNoSig, err := json.Marshal(wire)
+	if err != nil {
+		return nil, err
+	}
+	canon, err := canonicalWireJSONWithoutSig(rawNoSig)
+	if err != nil {
+		return nil, err
+	}
+	transcript := BuildGroupMessageTranscript(roomID, epoch, msgID, wire.SenderDeviceID, wire.SenderSignPub, wire.SentAt, canon)
+	sig, err := id.Sign(transcript)
+	if err != nil {
+		return nil, err
+	}
+	wire.SenderSig = relay.B64U(sig)
+	return json.Marshal(wire)
+}
+
+var errInvalidGroupSenderSig = errors.New("invalid group message signature")
+
+// OpenGroupWirePayload decodes a decrypted room message plaintext (supporting flat v2 self-certifying
+// signed WireMessages and legacy v1 payloads) and returns the authenticated senderDeviceID,
+// effective timestamp, and WireMessage. Because v2 embeds the sender's self-certifying P-256 public
+// key (KeyID(pub) == senderDeviceId), historical messages remain verifiable even after the sender
+// has left the room and is no longer in the current roster.
+func OpenGroupWirePayload(
+	roomID string,
+	epoch int,
+	msgID string,
+	plain []byte,
+	relaySenderDeviceID string,
+	relayCreatedAt string,
+	lookupKnownPub func(deviceID string) ([]byte, bool),
+) (senderDeviceID string, effectiveCreatedAt string, wire WireMessage, err error) {
+	if err := json.Unmarshal(plain, &wire); err != nil {
+		return "", "", WireMessage{}, err
+	}
+	relaySender := strings.TrimSpace(relaySenderDeviceID)
+
+	if wire.Version >= 2 || strings.TrimSpace(wire.SenderSig) != "" || strings.TrimSpace(wire.SenderSignPub) != "" {
+		claimedSender := strings.TrimSpace(wire.SenderDeviceID)
+		pubB64 := strings.TrimSpace(wire.SenderSignPub)
+		sigB64 := strings.TrimSpace(wire.SenderSig)
+		if claimedSender == "" || pubB64 == "" || sigB64 == "" {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		if relaySender != "" && relaySender != claimedSender {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		pubRaw, decPubErr := relay.DecodeB64U(pubB64)
+		if decPubErr != nil || len(pubRaw) != 65 || relay.KeyIDFromPublicBytes(pubRaw) != claimedSender {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		if lookupKnownPub != nil {
+			if knownPub, ok := lookupKnownPub(claimedSender); ok && !bytes.Equal(knownPub, pubRaw) {
+				return "", "", WireMessage{}, errInvalidGroupSenderSig
+			}
+		}
+		sigRaw, decSigErr := relay.DecodeB64U(sigB64)
+		if decSigErr != nil {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		canon, canonErr := canonicalWireJSONWithoutSig(plain)
+		if canonErr != nil {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		transcript := BuildGroupMessageTranscript(roomID, epoch, msgID, claimedSender, pubB64, wire.SentAt, canon)
+		if !relay.VerifyRawSignature(pubRaw, transcript, sigRaw) {
+			return "", "", WireMessage{}, errInvalidGroupSenderSig
+		}
+		ts := strings.TrimSpace(wire.SentAt)
+		if ts == "" {
+			ts = strings.TrimSpace(relayCreatedAt)
+		}
+		return claimedSender, ts, wire, nil
+	}
+
+	// Legacy v1 unsigned payload (only accepted when relay supplied a non-empty senderDeviceId).
+	if relaySender == "" {
+		return "", "", WireMessage{}, errInvalidGroupSenderSig
+	}
+	return relaySender, strings.TrimSpace(relayCreatedAt), wire, nil
 }
 
 // SealInviteForPeer encrypts and signs a group invite payload specifically for targetSignPub
@@ -322,9 +333,16 @@ func chunkAAD(chunkIdx uint64, flags uint8) []byte {
 	return aad[:]
 }
 
-// EncryptFileStream encrypts src into dst using chunked AES-256-GCM (CGF2) with a fresh random fileKey
-// and bucketed ciphertext padding so relays cannot fingerprint exact plaintext sizes.
-// Format: 4-byte magic ("CGF2") + repeated [uint32 len | uint8 flags | ciphertext+tag].
+func cgf2ChunkAAD(chunkIdx uint64) []byte {
+	var aad [12]byte
+	copy(aad[:4], fileMagicHeaderV2)
+	binary.BigEndian.PutUint64(aad[4:], chunkIdx)
+	return aad[:]
+}
+
+// EncryptFileStream encrypts src into dst using CGF2 fixed-size 64 KiB AES-256-GCM blocks padded
+// to discrete block buckets. Frame lengths and data/padding flags live strictly inside the encrypted
+// blocks so relays see zero plaintext framing metadata and cannot infer exact plaintext sizes.
 func EncryptFileStream(src io.Reader, dst io.Writer) (EncryptedFileResult, error) {
 	keyRaw, err := relay.RandomBytes(roomKeyBytes)
 	if err != nil {
@@ -354,81 +372,60 @@ func EncryptFileStream(src io.Reader, dst io.Writer) (EncryptedFileResult, error
 		cipherSize += int64(n)
 	}
 
-	writeFrame := func(idx uint64, flags uint8, plain []byte) error {
-		ct := aead.Seal(nil, chunkNonce(baseNonce, idx), plain, chunkAAD(idx, flags))
-		var hdr [5]byte
-		binary.BigEndian.PutUint32(hdr[:4], uint32(len(ct)))
-		hdr[4] = flags
-		if wn, err := outWriter.Write(hdr[:]); err != nil {
+	plainBlock := make([]byte, cgf2BlockPlainBytes)
+	writeBlock := func(idx uint64, flags uint8, dataLen int) error {
+		binary.BigEndian.PutUint32(plainBlock[:4], uint32(dataLen))
+		plainBlock[4] = flags
+		clear(plainBlock[cgf2InnerHeaderBytes+dataLen:])
+		ct := aead.Seal(nil, chunkNonce(baseNonce, idx), plainBlock, cgf2ChunkAAD(idx))
+		wn, err := outWriter.Write(ct)
+		if err != nil {
 			return err
-		} else {
-			cipherSize += int64(wn)
 		}
-		if wn, err := outWriter.Write(ct); err != nil {
-			return err
-		} else {
-			cipherSize += int64(wn)
-		}
+		cipherSize += int64(wn)
 		return nil
 	}
 
-	buf := make([]byte, fileChunkPlainBytes)
 	var plainSize int64
 	var chunkIdx uint64
 	for {
-		n, rerr := io.ReadFull(src, buf)
+		n, rerr := io.ReadFull(src, plainBlock[cgf2InnerHeaderBytes:])
 		if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
 			return EncryptedFileResult{}, rerr
 		}
 		final := rerr == io.EOF || rerr == io.ErrUnexpectedEOF
-		plainChunk := buf[:n]
 		plainSize += int64(n)
-		_, _ = plainHasher.Write(plainChunk)
+		_, _ = plainHasher.Write(plainBlock[cgf2InnerHeaderBytes : cgf2InnerHeaderBytes+n])
 
 		if !final {
-			if err := writeFrame(chunkIdx, fileChunkFlagData, plainChunk); err != nil {
+			if err := writeBlock(chunkIdx, fileChunkFlagData, n); err != nil {
 				return EncryptedFileResult{}, err
 			}
 			chunkIdx++
 			continue
 		}
 
-		// Final plaintext chunk: determine whether we pad to a discrete bucket size.
-		afterLastPlain := cipherSize + int64(len(plainChunk)) + fileChunkOverhead
-		targetSize := PaddedFileBucketSize(afterLastPlain)
-		padRem := targetSize - afterLastPlain
-		if padRem < fileChunkOverhead {
-			if err := writeFrame(chunkIdx, fileChunkFlagFinalData, plainChunk); err != nil {
+		dataBlocks := chunkIdx + 1
+		targetBlocks := CGF2PaddedBlockCount(dataBlocks)
+		if targetBlocks == dataBlocks {
+			if err := writeBlock(chunkIdx, fileChunkFlagFinalData, n); err != nil {
 				return EncryptedFileResult{}, err
 			}
 			break
 		}
 
-		if err := writeFrame(chunkIdx, fileChunkFlagData, plainChunk); err != nil {
+		if err := writeBlock(chunkIdx, fileChunkFlagData, n); err != nil {
 			return EncryptedFileResult{}, err
 		}
 		chunkIdx++
-
-		zeroPad := make([]byte, fileChunkPlainBytes)
-		maxPadFrame := int64(fileChunkPlainBytes + fileChunkOverhead)
-		for padRem > 0 {
-			if padRem <= maxPadFrame {
-				padPlainLen := padRem - fileChunkOverhead
-				if err := writeFrame(chunkIdx, fileChunkFlagFinalPadding, zeroPad[:padPlainLen]); err != nil {
-					return EncryptedFileResult{}, err
-				}
-				padRem = 0
-				break
+		for chunkIdx < targetBlocks {
+			flag := fileChunkFlagPadding
+			if chunkIdx == targetBlocks-1 {
+				flag = fileChunkFlagFinalPadding
 			}
-			frameBytes := maxPadFrame
-			if padRem-frameBytes < fileChunkOverhead {
-				frameBytes = padRem - fileChunkOverhead
-			}
-			padPlainLen := frameBytes - fileChunkOverhead
-			if err := writeFrame(chunkIdx, fileChunkFlagPadding, zeroPad[:padPlainLen]); err != nil {
+			if err := writeBlock(chunkIdx, flag, 0); err != nil {
 				return EncryptedFileResult{}, err
 			}
-			padRem -= frameBytes
 			chunkIdx++
 		}
 		break
@@ -444,8 +441,86 @@ func EncryptFileStream(src io.Reader, dst io.Writer) (EncryptedFileResult, error
 	}, nil
 }
 
-// DecryptFileStream decrypts a chunked AES-256-GCM blob produced by EncryptFileStream (CGF1 or CGF2)
-// and verifies the plaintext SHA-256 digest.
+// EncryptFileStreamV1 encrypts src into dst using legacy CGF1 variable-length chunks for interop
+// with v1 clients and legacy relays.
+func EncryptFileStreamV1(src io.Reader, dst io.Writer) (EncryptedFileResult, error) {
+	keyRaw, err := relay.RandomBytes(roomKeyBytes)
+	if err != nil {
+		return EncryptedFileResult{}, err
+	}
+	baseNonce, err := relay.RandomBytes(gcmNonceBytes)
+	if err != nil {
+		return EncryptedFileResult{}, err
+	}
+	block, err := aes.NewCipher(keyRaw)
+	if err != nil {
+		return EncryptedFileResult{}, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return EncryptedFileResult{}, err
+	}
+
+	plainHasher := sha256.New()
+	cipherHasher := sha256.New()
+	outWriter := io.MultiWriter(dst, cipherHasher)
+
+	var cipherSize int64
+	if n, err := outWriter.Write([]byte(fileMagicHeader)); err != nil {
+		return EncryptedFileResult{}, err
+	} else {
+		cipherSize += int64(n)
+	}
+
+	buf := make([]byte, fileChunkPlainBytes)
+	var plainSize int64
+	var chunkIdx uint64
+	for {
+		n, rerr := io.ReadFull(src, buf)
+		if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+			return EncryptedFileResult{}, rerr
+		}
+		final := rerr == io.EOF || rerr == io.ErrUnexpectedEOF
+		plainChunk := buf[:n]
+		plainSize += int64(n)
+		_, _ = plainHasher.Write(plainChunk)
+
+		flag := fileChunkFlagData
+		if final {
+			flag = fileChunkFlagFinalData
+		}
+		ct := aead.Seal(nil, chunkNonce(baseNonce, chunkIdx), plainChunk, chunkAAD(chunkIdx, flag))
+		var hdr [5]byte
+		binary.BigEndian.PutUint32(hdr[:4], uint32(len(ct)))
+		hdr[4] = flag
+		if wn, err := outWriter.Write(hdr[:]); err != nil {
+			return EncryptedFileResult{}, err
+		} else {
+			cipherSize += int64(wn)
+		}
+		if wn, err := outWriter.Write(ct); err != nil {
+			return EncryptedFileResult{}, err
+		} else {
+			cipherSize += int64(wn)
+		}
+		chunkIdx++
+		if final {
+			break
+		}
+	}
+
+	return EncryptedFileResult{
+		FileKeyB64:  relay.B64U(keyRaw),
+		NonceB64:    relay.B64U(baseNonce),
+		PlainSize:   plainSize,
+		PlainSHA256: hex.EncodeToString(plainHasher.Sum(nil)),
+		CipherSize:  cipherSize,
+		CipherHash:  hex.EncodeToString(cipherHasher.Sum(nil)),
+	}, nil
+}
+
+// DecryptFileStream decrypts a chunked AES-256-GCM blob produced by EncryptFileStream (CGF2)
+// or EncryptFileStreamV1 (CGF1) and verifies the plaintext SHA-256 digest.
 func DecryptFileStream(src io.Reader, dst io.Writer, fileKeyB64, nonceB64, expectedPlainSHA256 string) (int64, error) {
 	keyRaw, err := relay.DecodeB64U(strings.TrimSpace(fileKeyB64))
 	if err != nil || len(keyRaw) != roomKeyBytes {
@@ -468,21 +543,92 @@ func DecryptFileStream(src io.Reader, dst io.Writer, fileKeyB64, nonceB64, expec
 	if _, err := io.ReadFull(src, magic[:]); err != nil {
 		return 0, fmt.Errorf("read file header: %w", err)
 	}
-	isV2 := false
+
+	plainHasher := sha256.New()
+	var total int64
 	switch string(magic[:]) {
-	case fileMagicHeader:
-		isV2 = false
 	case fileMagicHeaderV2:
-		isV2 = true
+		total, err = decryptCGF2Stream(src, dst, aead, baseNonce, plainHasher)
+	case fileMagicHeader:
+		total, err = decryptCGF1Stream(src, dst, aead, baseNonce, plainHasher)
 	default:
 		return 0, errors.New("unsupported encrypted file format")
 	}
+	if err != nil {
+		return 0, err
+	}
+	if exp := strings.TrimSpace(expectedPlainSHA256); exp != "" {
+		got := hex.EncodeToString(plainHasher.Sum(nil))
+		if !strings.EqualFold(got, exp) {
+			return 0, errors.New("decrypted file digest mismatch")
+		}
+	}
+	return total, nil
+}
 
-	plainHasher := sha256.New()
+func decryptCGF2Stream(src io.Reader, dst io.Writer, aead cipher.AEAD, baseNonce []byte, plainHasher io.Writer) (int64, error) {
+	ctBuf := make([]byte, cgf2BlockCipherBytes)
 	var total int64
 	var chunkIdx uint64
 	sawFinal := false
 	inPadding := false
+	for {
+		n, err := io.ReadFull(src, ctBuf)
+		if err == io.EOF {
+			break
+		}
+		if err != nil || n != cgf2BlockCipherBytes {
+			return 0, errors.New("truncated CGF2 encrypted block")
+		}
+		if sawFinal {
+			return 0, errors.New("unexpected trailing block after final CGF2 block")
+		}
+		plain, err := aead.Open(nil, chunkNonce(baseNonce, chunkIdx), ctBuf, cgf2ChunkAAD(chunkIdx))
+		if err != nil {
+			return 0, fmt.Errorf("decrypt CGF2 block %d: %w", chunkIdx, err)
+		}
+		if len(plain) != cgf2BlockPlainBytes {
+			return 0, errors.New("invalid CGF2 plaintext block size")
+		}
+		dataLen := int(binary.BigEndian.Uint32(plain[:4]))
+		flags := plain[4]
+		if dataLen < 0 || dataLen > cgf2BlockDataCap || flags > fileChunkFlagFinalPadding {
+			return 0, errors.New("invalid CGF2 inner block header")
+		}
+		isPadding := flags == fileChunkFlagPadding || flags == fileChunkFlagFinalPadding
+		if isPadding {
+			if dataLen != 0 {
+				return 0, errors.New("non-empty CGF2 padding block")
+			}
+			inPadding = true
+		} else {
+			if inPadding {
+				return 0, errors.New("unexpected data block after CGF2 padding")
+			}
+			if dataLen > 0 {
+				payload := plain[cgf2InnerHeaderBytes : cgf2InnerHeaderBytes+dataLen]
+				if _, err := dst.Write(payload); err != nil {
+					return 0, err
+				}
+				_, _ = plainHasher.Write(payload)
+				total += int64(dataLen)
+			}
+		}
+		chunkIdx++
+		if flags == fileChunkFlagFinalData || flags == fileChunkFlagFinalPadding {
+			sawFinal = true
+		}
+	}
+	if !sawFinal {
+		return 0, errors.New("truncated CGF2 encrypted file stream")
+	}
+	return total, nil
+}
+
+func decryptCGF1Stream(src io.Reader, dst io.Writer, aead cipher.AEAD, baseNonce []byte, plainHasher io.Writer) (int64, error) {
+	var total int64
+	var chunkIdx uint64
+	sawFinal := false
 	for {
 		var hdr [5]byte
 		_, err := io.ReadFull(src, hdr[:])
@@ -497,18 +643,8 @@ func DecryptFileStream(src io.Reader, dst io.Writer, fileKeyB64, nonceB64, expec
 		}
 		ctLen := binary.BigEndian.Uint32(hdr[:4])
 		flags := hdr[4]
-		if !isV2 && flags != fileChunkFlagData && flags != fileChunkFlagFinalData {
+		if flags != fileChunkFlagData && flags != fileChunkFlagFinalData {
 			return 0, errors.New("invalid CGF1 chunk flag")
-		}
-		if isV2 && flags > fileChunkFlagFinalPadding {
-			return 0, errors.New("invalid CGF2 chunk flag")
-		}
-		isPadding := flags == fileChunkFlagPadding || flags == fileChunkFlagFinalPadding
-		if inPadding && !isPadding {
-			return 0, errors.New("unexpected data chunk after padding")
-		}
-		if isPadding {
-			inPadding = true
 		}
 		if ctLen == 0 || ctLen > fileChunkPlainBytes+1024 {
 			return 0, errors.New("invalid encrypted chunk length")
@@ -521,7 +657,7 @@ func DecryptFileStream(src io.Reader, dst io.Writer, fileKeyB64, nonceB64, expec
 		if err != nil {
 			return 0, fmt.Errorf("decrypt file chunk %d: %w", chunkIdx, err)
 		}
-		if !isPadding && len(plain) > 0 {
+		if len(plain) > 0 {
 			if _, err := dst.Write(plain); err != nil {
 				return 0, err
 			}
@@ -529,18 +665,12 @@ func DecryptFileStream(src io.Reader, dst io.Writer, fileKeyB64, nonceB64, expec
 			total += int64(len(plain))
 		}
 		chunkIdx++
-		if flags == fileChunkFlagFinalData || flags == fileChunkFlagFinalPadding {
+		if flags == fileChunkFlagFinalData {
 			sawFinal = true
 		}
 	}
 	if !sawFinal {
 		return 0, errors.New("truncated encrypted file stream")
-	}
-	if exp := strings.TrimSpace(expectedPlainSHA256); exp != "" {
-		got := hex.EncodeToString(plainHasher.Sum(nil))
-		if !strings.EqualFold(got, exp) {
-			return 0, errors.New("decrypted file digest mismatch")
-		}
 	}
 	return total, nil
 }

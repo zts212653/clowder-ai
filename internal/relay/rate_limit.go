@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -9,7 +10,7 @@ import (
 const (
 	defaultRateLimiterMaxEntries = 8192
 
-	// Relay anti-abuse defaults (purely in-memory, never persisted to disk or logs).
+	// Relay anti-abuse defaults (purely in-memory fixed-window counters, never persisted to disk or logs).
 	DefaultRoomCreateMaxPerIPHour  = 60
 	DefaultRoomCreateMaxPerDevHour = 30
 	DefaultRoomMsgMaxPerDevMin     = 180
@@ -22,7 +23,7 @@ type rateCounterBucket struct {
 	used        int64
 }
 
-// rateCounterLimiter keeps bounded ephemeral in-memory counters (request counts or byte quotas)
+// rateCounterLimiter keeps bounded ephemeral in-memory fixed-window counters (request counts or byte quotas)
 // solely to shed abuse and prevent disk/bandwidth exhaustion. Keys (e.g. IPs) are never logged or persisted.
 type rateCounterLimiter struct {
 	mu      sync.Mutex
@@ -46,27 +47,16 @@ func newRateCounterLimiter(limit int64, window time.Duration) *rateCounterLimite
 }
 
 func (l *rateCounterLimiter) allow(key string, now time.Time) bool {
-	return l.allowAmount(key, 1, now)
+	return l.reserveAmount(key, 1, now)
 }
 
-func (l *rateCounterLimiter) allowAmount(key string, amount int64, now time.Time) bool {
+func (l *rateCounterLimiter) reserveAmount(key string, amount int64, now time.Time) bool {
 	if l == nil || amount <= 0 {
 		return true
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.buckets) >= defaultRateLimiterMaxEntries {
-		cutoff := now.Add(-l.window)
-		for k, b := range l.buckets {
-			if !b.windowStart.After(cutoff) {
-				delete(l.buckets, k)
-			}
-		}
-		if len(l.buckets) >= defaultRateLimiterMaxEntries {
-			// Hard cap memory even under distributed flood.
-			l.buckets = make(map[string]rateCounterBucket)
-		}
-	}
+	l.evictIfFullLocked(key, now)
 	b, ok := l.buckets[key]
 	if !ok || now.Sub(b.windowStart) >= l.window {
 		if amount > l.limit {
@@ -83,7 +73,24 @@ func (l *rateCounterLimiter) allowAmount(key string, amount int64, now time.Time
 	return true
 }
 
-// remaining reports whether the key still has headroom before reading an unbounded upload body.
+func (l *rateCounterLimiter) refundAmount(key string, amount int64, now time.Time) {
+	if l == nil || amount <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok || now.Sub(b.windowStart) >= l.window {
+		return
+	}
+	b.used -= amount
+	if b.used <= 0 {
+		delete(l.buckets, key)
+		return
+	}
+	l.buckets[key] = b
+}
+
 func (l *rateCounterLimiter) hasQuota(key string, now time.Time) bool {
 	if l == nil {
 		return true
@@ -95,6 +102,42 @@ func (l *rateCounterLimiter) hasQuota(key string, now time.Time) bool {
 		return true
 	}
 	return b.used < l.limit
+}
+
+// evictIfFullLocked bounds map memory without wiping active quota entries:
+// first drops expired windows, then evicts only the oldest 1/8 entries by windowStart.
+func (l *rateCounterLimiter) evictIfFullLocked(incomingKey string, now time.Time) {
+	if len(l.buckets) < defaultRateLimiterMaxEntries {
+		return
+	}
+	if _, exists := l.buckets[incomingKey]; exists {
+		return
+	}
+	cutoff := now.Add(-l.window)
+	for k, b := range l.buckets {
+		if !b.windowStart.After(cutoff) {
+			delete(l.buckets, k)
+		}
+	}
+	if len(l.buckets) < defaultRateLimiterMaxEntries {
+		return
+	}
+	type agedKey struct {
+		k string
+		t time.Time
+	}
+	aged := make([]agedKey, 0, len(l.buckets))
+	for k, b := range l.buckets {
+		aged = append(aged, agedKey{k: k, t: b.windowStart})
+	}
+	sort.Slice(aged, func(i, j int) bool { return aged[i].t.Before(aged[j].t) })
+	drop := len(aged) / 8
+	if drop < 1 {
+		drop = 1
+	}
+	for i := 0; i < drop; i++ {
+		delete(l.buckets, aged[i].k)
+	}
 }
 
 // redactLogDeviceID shortens a device ID before writing operational logs so logs never store

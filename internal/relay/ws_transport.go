@@ -69,7 +69,7 @@ func (p *wsWritePump) run() {
 			cancel()
 			if err != nil {
 				if p.ctx.Err() == nil && p.onDrop != nil {
-					p.onDrop("write_err:" + err.Error())
+					p.onDrop(formatWriteCloseReason(err))
 				}
 				p.cancel()
 				return

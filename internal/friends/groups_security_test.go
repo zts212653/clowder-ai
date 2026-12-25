@@ -3,9 +3,6 @@ package friends
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -553,6 +550,10 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	idC, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pubLookup := func(devID string) ([]byte, bool) {
 		switch devID {
 		case idA.DeviceID():
@@ -560,39 +561,59 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 		case idB.DeviceID():
 			return idB.PublicBytes(), true
 		default:
-			return nil, false
+			return nil, false // C already left the room and is not a friend
 		}
 	}
 
 	wire := WireMessage{Version: 1, Kind: "chat", SenderKind: "human", SenderName: "Alice", Text: "zero trust"}
-	payloadJSON, _ := json.Marshal(wire)
-	signedEnv, err := SealSignedGroupEnvelope(idA, "rg_test1", 1, "gm_1", payloadJSON)
+	signedPlain, err := SignGroupWireMessage(idA, "rg_test1", 1, "gm_1", wire)
 	if err != nil {
-		t.Fatalf("SealSignedGroupEnvelope: %v", err)
+		t.Fatalf("SignGroupWireMessage: %v", err)
 	}
 
-	// 1. Valid v2 envelope verifies with empty relay sender metadata (hideSender mode).
-	sender, sentAt, gotWire, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedEnv, "", "2026-12-25T15:00:00Z", pubLookup)
+	// 0. Legacy v1 client compatibility: flat JSON preserves top-level kind/text/senderName intact.
+	var legacyView struct {
+		Kind       string `json:"kind"`
+		SenderName string `json:"senderName"`
+		Text       string `json:"text"`
+	}
+	if err := json.Unmarshal(signedPlain, &legacyView); err != nil || legacyView.Kind != "chat" || legacyView.Text != "zero trust" || legacyView.SenderName != "Alice" {
+		t.Fatalf("legacy v1 flat decode failed: %+v err=%v", legacyView, err)
+	}
+
+	// 1. Valid v2 message verifies with empty relay sender metadata (hideSender mode).
+	sender, sentAt, gotWire, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedPlain, "", "2026-12-25T15:00:00Z", pubLookup)
 	if err != nil || sender != idA.DeviceID() || gotWire.Text != "zero trust" || sentAt == "" {
 		t.Fatalf("valid v2 open failed: sender=%q sentAt=%q wire=%+v err=%v", sender, sentAt, gotWire, err)
 	}
 
+	// 1b. Self-certifying pubkey: non-friend C speaks and leaves before A syncs (C absent from pubLookup).
+	wireC := WireMessage{Version: 1, Kind: "chat", SenderKind: "human", SenderName: "Charlie", Text: "bye before leave"}
+	signedC, err := SignGroupWireMessage(idC, "rg_test1", 1, "gm_c1", wireC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	senderC, _, gotWireC, err := OpenGroupWirePayload("rg_test1", 1, "gm_c1", signedC, "", "", pubLookup)
+	if err != nil || senderC != idC.DeviceID() || gotWireC.Text != "bye before leave" {
+		t.Fatalf("departed non-friend message verification failed: sender=%q wire=%+v err=%v", senderC, gotWireC, err)
+	}
+
 	// 2. Compromised relay forging conflicting outer senderDeviceId is rejected.
-	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedEnv, idB.DeviceID(), "", pubLookup); err == nil {
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedPlain, idB.DeviceID(), "", pubLookup); err == nil {
 		t.Fatalf("expected conflicting relay senderDeviceId to be rejected")
 	}
 
-	// 3. Replaying signed envelope under a different roomID or msgID fails signature verification.
-	if _, _, _, err := OpenGroupWirePayload("rg_other", 1, "gm_1", signedEnv, "", "", pubLookup); err == nil {
+	// 3. Replaying signed message under a different roomID or msgID fails signature verification.
+	if _, _, _, err := OpenGroupWirePayload("rg_other", 1, "gm_1", signedPlain, "", "", pubLookup); err == nil {
 		t.Fatalf("expected cross-room replay to fail signature verification")
 	}
-	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_2", signedEnv, "", "", pubLookup); err == nil {
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_2", signedPlain, "", "", pubLookup); err == nil {
 		t.Fatalf("expected cross-msgId replay to fail signature verification")
 	}
 
-	// 4. Malicious group member B attempting to impersonate A by modifying senderDeviceId inside envelope fails.
-	var tampered SignedGroupEnvelope
-	_ = json.Unmarshal(signedEnv, &tampered)
+	// 4. Forging senderDeviceId or body text inside decrypted JSON fails signature verification.
+	var tampered WireMessage
+	_ = json.Unmarshal(signedPlain, &tampered)
 	tampered.SenderDeviceID = idB.DeviceID()
 	tamperedBytes, _ := json.Marshal(tampered)
 	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", tamperedBytes, "", "", pubLookup); err == nil {
@@ -600,6 +621,7 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 	}
 
 	// 5. Legacy v1 unsigned payload works when relay supplies senderDeviceId, and fails when sender is empty.
+	payloadJSON, _ := json.Marshal(wire)
 	v1Sender, _, v1Wire, err := OpenGroupWirePayload("rg_test1", 1, "gm_v1", payloadJSON, idA.DeviceID(), "2026-12-25T15:00:00Z", pubLookup)
 	if err != nil || v1Sender != idA.DeviceID() || v1Wire.Text != "zero trust" {
 		t.Fatalf("legacy v1 compat failed: sender=%q wire=%+v err=%v", v1Sender, v1Wire, err)
@@ -608,17 +630,17 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 		t.Fatalf("unsigned v1 payload with empty relay sender must be rejected")
 	}
 
-	// 6. CGF2 bucketed padding hides exact file sizes across distinct small/medium files.
+	// 6. CGF2 fixed-size 64 KiB encrypted blocks with zero plaintext framing headers.
 	for _, tc := range []struct {
 		plainSize  int
-		wantBucket int64
+		wantBlocks uint64
 	}{
-		{0, 64 << 10},
-		{13, 64 << 10},
-		{1337, 64 << 10},
-		{50000, 64 << 10},
-		{fileChunkPlainBytes + 100, 128 << 10},
-		{150000, 256 << 10},
+		{0, 1},
+		{13, 1},
+		{1337, 1},
+		{50000, 1},
+		{cgf2BlockDataCap + 100, 2},
+		{150000, 4},
 	} {
 		plain := bytes.Repeat([]byte{0x42}, tc.plainSize)
 		var enc, dec bytes.Buffer
@@ -626,8 +648,9 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("encrypt size=%d: %v", tc.plainSize, err)
 		}
-		if res.CipherSize != tc.wantBucket || int64(enc.Len()) != tc.wantBucket {
-			t.Fatalf("size=%d got cipherSize=%d (buf=%d), want exact bucket %d", tc.plainSize, res.CipherSize, enc.Len(), tc.wantBucket)
+		wantBytes := CGF2BucketCipherSize(tc.wantBlocks)
+		if res.CipherSize != wantBytes || int64(enc.Len()) != wantBytes {
+			t.Fatalf("size=%d got cipherSize=%d (buf=%d), want exact bucket %d", tc.plainSize, res.CipherSize, enc.Len(), wantBytes)
 		}
 		if !bytes.HasPrefix(enc.Bytes(), []byte(fileMagicHeaderV2)) {
 			t.Fatalf("expected CGF2 magic header")
@@ -636,30 +659,22 @@ func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
 		if err != nil || gotLen != int64(tc.plainSize) || !bytes.Equal(dec.Bytes(), plain) {
 			t.Fatalf("decrypt CGF2 size=%d failed: gotLen=%d err=%v", tc.plainSize, gotLen, err)
 		}
-		// Flipping a bit in the trailing padding chunk must fail AEAD authentication.
+		// Flipping a bit in the trailing padding block must fail AEAD authentication.
 		corrupted := append([]byte(nil), enc.Bytes()...)
 		corrupted[len(corrupted)-1] ^= 0xff
 		if _, err := DecryptFileStream(bytes.NewReader(corrupted), &bytes.Buffer{}, res.FileKeyB64, res.NonceB64, res.PlainSHA256); err == nil {
-			t.Fatalf("expected tampered CGF2 padding chunk to fail AEAD verification")
+			t.Fatalf("expected tampered CGF2 padding block to fail AEAD verification")
 		}
 	}
 
-	// 7. Backward compatibility: DecryptFileStream still decrypts legacy CGF1 blobs.
+	// 7. Backward compatibility: EncryptFileStreamV1 produces CGF1 blobs decrypted seamlessly by DecryptFileStream.
 	legacyPlain := []byte("legacy cgf1 payload")
-	keyRaw, _ := relay.RandomBytes(roomKeyBytes)
-	baseNonce, _ := relay.RandomBytes(gcmNonceBytes)
-	block, _ := aes.NewCipher(keyRaw)
-	aead, _ := cipher.NewGCM(block)
-	ct := aead.Seal(nil, chunkNonce(baseNonce, 0), legacyPlain, chunkAAD(0, fileChunkFlagFinalData))
-	var cgf1 bytes.Buffer
-	cgf1.WriteString(fileMagicHeader)
-	var hdr [5]byte
-	binary.BigEndian.PutUint32(hdr[:4], uint32(len(ct)))
-	hdr[4] = fileChunkFlagFinalData
-	cgf1.Write(hdr[:])
-	cgf1.Write(ct)
-	var legacyOut bytes.Buffer
-	if _, err := DecryptFileStream(&cgf1, &legacyOut, relay.B64U(keyRaw), relay.B64U(baseNonce), ""); err != nil || !bytes.Equal(legacyOut.Bytes(), legacyPlain) {
+	var cgf1, legacyOut bytes.Buffer
+	v1Res, err := EncryptFileStreamV1(bytes.NewReader(legacyPlain), &cgf1)
+	if err != nil || !bytes.HasPrefix(cgf1.Bytes(), []byte(fileMagicHeader)) {
+		t.Fatalf("EncryptFileStreamV1 failed: err=%v", err)
+	}
+	if _, err := DecryptFileStream(&cgf1, &legacyOut, v1Res.FileKeyB64, v1Res.NonceB64, v1Res.PlainSHA256); err != nil || !bytes.Equal(legacyOut.Bytes(), legacyPlain) {
 		t.Fatalf("legacy CGF1 decrypt failed: out=%q err=%v", legacyOut.String(), err)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -419,7 +421,8 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 	idA, _ := GenerateIdentityKey()
 	idB, _ := GenerateIdentityKey()
 	idC, _ := GenerateIdentityKey()
-	_ = hub.mailbox.UpsertPeerKey(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), "SecretLaptop")
+	_ = hub.mailbox.UpsertPeerKeyWithProto(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), RelayProtoVersion)
+	_ = hub.mailbox.UpsertPeerKeyWithProto(context.Background(), idC.DeviceID(), B64U(idC.PublicBytes()), RelayProtoVersion)
 
 	// 1. Create two rooms as A (hits MaxRoomsPerDevice=2), third is rejected with 429.
 	var r1, r2 RoomSummary
@@ -440,7 +443,14 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		t.Fatalf("3rd room beyond MaxRoomsPerDevice status = %d, want 429", r3.StatusCode)
 	}
 
-	// 2. Global disk cap LRU across room1 + peer_files + IP daily byte quota.
+	// 2. Global disk cap LRU across room1 (7d TTL) + peer_files (24h TTL) & IP daily byte quota must not evict on 429.
+	// Single file exceeding MaxTotalBlobBytes(1500) must be rejected with 413.
+	overCap := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+r1.RoomID+"/files", bytes.Repeat([]byte("z"), 1600))
+	overCap.Body.Close()
+	if overCap.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("file > MaxTotalBlobBytes status = %d, want 413", overCap.StatusCode)
+	}
+
 	resp := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+r1.RoomID+"/files", bytes.Repeat([]byte("1"), 900))
 	var rf1 RoomFileMeta
 	_ = json.NewDecoder(resp.Body).Decode(&rf1)
@@ -452,7 +462,7 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		t.Fatalf("expected hour-coarsened file createdAt, got %q", rf1.CreatedAt)
 	}
 
-	// Upload 900B peer file -> combined 1800B > MaxTotalBlobBytes(1500B), so older room1 blob is evicted globally.
+	// Upload 900B peer file -> combined 1800B > MaxTotalBlobBytes(1500B), so older room1 blob is evicted by blob_seq LRU.
 	pfResp := doSignedPeerFileUpload(t, srv.URL, idA, idB.DeviceID(), bytes.Repeat([]byte("2"), 900), "")
 	var pf1 PeerFileMeta
 	_ = json.NewDecoder(pfResp.Body).Decode(&pf1)
@@ -466,7 +476,8 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		t.Fatalf("expected room1 blob evicted by global cap, got %d", dlEvicted.StatusCode)
 	}
 
-	// Third 900B upload from a brand-new identity (idC in r2) on the same IP exceeds UploadBytesPerIP (1800+900 > 2400) -> 429.
+	// Third 900B upload from a brand-new identity (idC in r2) on the same IP exceeds UploadBytesPerIP (1800+900 > 2400) -> 429,
+	// AND must NOT evict the previously committed peer file pf1!
 	addC, _ := json.Marshal(map[string]string{"deviceId": idC.DeviceID(), "signPub": B64U(idC.PublicBytes())})
 	rAddC := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+r2.RoomID+"/members", addC)
 	rAddC.Body.Close()
@@ -475,8 +486,13 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 	if overQuota.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("IP daily byte quota upload status = %d, want 429", overQuota.StatusCode)
 	}
+	dlKept := doSignedRoomReq(t, srv.URL, idB, http.MethodGet, "/relay/peer-files/"+pf1.FileID, nil)
+	dlKept.Body.Close()
+	if dlKept.StatusCode != http.StatusOK {
+		t.Fatalf("rejected 429 upload must not evict previously committed pf1: got status=%d, want 200", dlKept.StatusCode)
+	}
 
-	// 3. HideSender + all-members-synced message burning + monotonic rooms.last_seq preservation.
+	// 3. HideSender (all v2 members) + GET read-only + explicit ACK burn + burned msgId idempotency + monotonic rooms.last_seq.
 	for i := 1; i <= 2; i++ {
 		body, _ := json.Marshal(map[string]any{
 			"msgId":      "m-" + string(rune('0'+i)),
@@ -496,6 +512,15 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		}
 	}
 
+	// GET /messages?afterSeq=2 is strictly read-only and must not burn messages before explicit /ack.
+	syncOnly := doSignedRoomReq(t, srv.URL, idB, http.MethodGet, "/relay/rooms/"+r1.RoomID+"/messages?afterSeq=2", nil)
+	syncOnly.Body.Close()
+	var beforeAckCount int
+	_ = hub.rooms.db.QueryRow(`SELECT COUNT(*) FROM room_messages WHERE room_id = ?`, r1.RoomID).Scan(&beforeAckCount)
+	if beforeAckCount != 2 {
+		t.Fatalf("GET sync must be read-only without burning messages, got count=%d", beforeAckCount)
+	}
+
 	// B acks seq=2 -> both A (auto-synced on send) and B synced seq=2 -> room_messages burned to 0 rows.
 	ackBody, _ := json.Marshal(map[string]any{"seq": 2})
 	ackResp := doSignedRoomReq(t, srv.URL, idB, http.MethodPost, "/relay/rooms/"+r1.RoomID+"/ack", ackBody)
@@ -511,7 +536,17 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		t.Fatalf("expected all-synced room_messages burned to 0, got %d", remainingMsgs)
 	}
 
-	// Next message MUST get seq=3 (rooms.last_seq preserved even when room_messages is empty).
+	// Retrying burned msgId "m-1" must remain idempotent and return seq=1 without creating a duplicate seq=3!
+	retryM1, _ := json.Marshal(map[string]any{"msgId": "m-1", "epoch": 1, "ct": B64U([]byte("cipher")), "hideSender": true})
+	mrRetry := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+r1.RoomID+"/messages", retryM1)
+	var recRetry RoomMessageRecord
+	_ = json.NewDecoder(mrRetry.Body).Decode(&recRetry)
+	mrRetry.Body.Close()
+	if mrRetry.StatusCode != http.StatusOK || recRetry.Seq != 1 {
+		t.Fatalf("burned msgId retry got status=%d seq=%d, want 200/seq=1", mrRetry.StatusCode, recRetry.Seq)
+	}
+
+	// Next distinct message MUST get seq=3 (rooms.last_seq preserved even when room_messages is empty).
 	body3, _ := json.Marshal(map[string]any{"msgId": "m-3", "epoch": 1, "ct": B64U([]byte("c3")), "hideSender": true})
 	mr3 := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+r1.RoomID+"/messages", body3)
 	var rec3 RoomMessageRecord
@@ -547,5 +582,19 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 	spoofReq.Header.Set("X-Forwarded-For", "1.2.3.4")
 	if gotIP := extractClientIP(spoofReq); gotIP != "198.51.100.7" {
 		t.Fatalf("extractClientIP trusted spoofed XFF from public peer: got %q", gotIP)
+	}
+
+	// 6. Transport disconnect reasons must never leak peer IP:port from net.OpError.
+	opErr := &net.OpError{
+		Op:   "read",
+		Net:  "tcp",
+		Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.8"), Port: 4455},
+		Err:  errors.New("connection reset by peer"),
+	}
+	if reason := formatReadCloseReason(opErr); strings.Contains(reason, "192.0.2.8") || reason != "read_net_error" {
+		t.Fatalf("formatReadCloseReason leaked IP or bad enum: %q", reason)
+	}
+	if reason := formatWriteCloseReason(opErr); strings.Contains(reason, "192.0.2.8") || reason != "write_net_error" {
+		t.Fatalf("formatWriteCloseReason leaked IP or bad enum: %q", reason)
 	}
 }

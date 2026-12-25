@@ -8,9 +8,11 @@ import (
 	"time"
 )
 
-// AppendMessage verifies membership, deduplicates by msgID, assigns the next monotonic seq,
-// and applies rolling message retention. When hideSender is true (v2 end-to-end signed payloads),
-// sender_device_id is omitted from persistent storage and broadcast envelopes.
+const defaultRoomMsgDedupTTL = 24 * time.Hour
+
+// AppendMessage verifies membership, deduplicates by msgID (including recently burned messages),
+// assigns the next monotonic seq, and applies rolling retention. When hideSender is true AND every
+// current member supports protocol v2+, sender_device_id is omitted from storage and broadcasts.
 func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, msgID string, epoch int, ciphertext string, hideSender bool) (RoomMessageRecord, []RoomMemberRecord, bool, error) {
 	if err := validateRoomID(roomID); err != nil {
 		return RoomMessageRecord{}, nil, false, err
@@ -40,7 +42,7 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 		return RoomMessageRecord{}, nil, false, err
 	}
 
-	// Idempotent deduplication by (room_id, msg_id)
+	// Idempotent deduplication by (room_id, msg_id) against active messages.
 	var existing RoomMessageRecord
 	err = tx.QueryRowContext(ctx,
 		`SELECT room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at FROM room_messages WHERE room_id = ? AND msg_id = ?`,
@@ -56,6 +58,28 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 		return RoomMessageRecord{}, nil, false, err
 	}
 
+	// Idempotent deduplication against recently burned messages so retries never assign a new seq.
+	var dedupSeq int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT seq FROM room_msg_dedup WHERE room_id = ? AND msg_id = ? AND expires_at > ?`,
+		roomID, msgID, nowUTC(),
+	).Scan(&dedupSeq)
+	if err == nil {
+		members, merr := rs.listMembersTx(ctx, tx, roomID)
+		if merr != nil {
+			return RoomMessageRecord{}, nil, false, merr
+		}
+		return RoomMessageRecord{
+			RoomID:    roomID,
+			Seq:       dedupSeq,
+			MsgID:     msgID,
+			Epoch:     epoch,
+			CreatedAt: nowUTCHour(),
+		}, members, false, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return RoomMessageRecord{}, nil, false, err
+	}
+
 	var lastSeq int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT MAX(r.last_seq, COALESCE((SELECT MAX(seq) FROM room_messages WHERE room_id = r.room_id), 0))
@@ -66,16 +90,28 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 	}
 	nextSeq := lastSeq + 1
 	now := nowUTCHour()
+
+	// Only omit outer sender_device_id when every current room member supports protocol v2+,
+	// preserving seamless interop with legacy v1 clients in mixed rooms.
 	storedSender := senderDeviceID
 	if hideSender {
-		storedSender = ""
+		var minProto int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(proto_ver), 1) FROM room_members WHERE room_id = ?`, roomID).Scan(&minProto); err == nil && minProto >= 2 {
+			storedSender = ""
+		}
 	}
+
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO room_messages (room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		roomID, nextSeq, msgID, storedSender, epoch, ciphertext, now,
 	); err != nil {
 		return RoomMessageRecord{}, nil, false, err
 	}
+	dedupExp := time.Now().UTC().Add(defaultRoomMsgDedupTTL).Format(time.RFC3339)
+	_, _ = tx.ExecContext(ctx,
+		`INSERT OR REPLACE INTO room_msg_dedup (room_id, msg_id, seq, expires_at) VALUES (?, ?, ?, ?)`,
+		roomID, msgID, nextSeq, dedupExp,
+	)
 	_, _ = tx.ExecContext(ctx, `UPDATE rooms SET last_seq = ?, updated_at = ? WHERE room_id = ?`, nextSeq, now, roomID)
 	// Advance sender's sync watermark only if contiguous so unsynced earlier messages are never skipped.
 	_, _ = tx.ExecContext(ctx,
@@ -112,8 +148,8 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 	return rec, members, true, nil
 }
 
-// SyncMessages returns messages strictly after afterSeq for an authenticated room member,
-// recording afterSeq as that member's synced watermark and pruning messages synced by all members.
+// SyncMessages is strictly read-only: it returns messages after afterSeq for an authenticated member
+// without mutating sync watermarks or deleting messages (deletion requires explicit AckMessages).
 func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID string, afterSeq int64, limit int) ([]RoomMessageRecord, []RoomMemberRecord, error) {
 	if err := validateRoomID(roomID); err != nil {
 		return nil, nil, err
@@ -133,14 +169,6 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
 		return nil, nil, err
-	}
-	mutated := false
-	if afterSeq > 0 {
-		if _, err := rs.advanceMemberWatermarkTx(ctx, tx, roomID, requesterDeviceID, afterSeq); err != nil {
-			return nil, nil, err
-		}
-		rs.pruneAckedMessagesTx(ctx, tx, roomID)
-		mutated = true
 	}
 
 	rows, err := tx.QueryContext(ctx, `
@@ -169,11 +197,6 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 	members, err := rs.listMembersTx(ctx, tx, roomID)
 	if err != nil {
 		return nil, nil, err
-	}
-	if mutated {
-		if err := tx.Commit(); err != nil {
-			return nil, nil, err
-		}
 	}
 	return msgs, members, nil
 }

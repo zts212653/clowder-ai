@@ -5,8 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -52,6 +54,7 @@ type hubDaemon struct {
 	deviceID    string
 	signPub     string
 	deviceName  string
+	protoVer    int
 	connectedAt time.Time
 	conn        *websocket.Conn
 	writeMu     sync.Mutex // used only during initial challenge/register handshake before writer starts
@@ -328,16 +331,39 @@ func (h *Hub) checkAccessToken(r *http.Request) bool {
 }
 
 func formatReadCloseReason(err error) string {
+	return formatTransportCloseReason("read", err)
+}
+
+func formatWriteCloseReason(err error) string {
+	return formatTransportCloseReason("write", err)
+}
+
+// formatTransportCloseReason maps transport/websocket errors to a fixed safe enum so raw
+// net.OpError strings (which embed peer IP:port) can never leak into relay logs.
+func formatTransportCloseReason(dir string, err error) string {
 	if err == nil {
 		return "closed"
 	}
 	if status := websocket.CloseStatus(err); status != -1 {
 		return "ws_close:" + status.String()
 	}
-	if errors.Is(err, context.Canceled) {
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return dir + "_eof"
+	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return dir + "_timeout"
 	}
-	return err.Error()
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return dir + "_net_timeout"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return dir + "_net_error"
+	}
+	return dir + "_error"
 }
 
 func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
@@ -428,6 +454,10 @@ func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, ca
 	d.deviceID = expectedID
 	d.signPub = strings.TrimSpace(regEnv.SignPub)
 	d.deviceName = strings.TrimSpace(regEnv.DeviceName)
+	d.protoVer = regEnv.ProtoVer
+	if d.protoVer < 1 {
+		d.protoVer = 1
+	}
 	return d, true
 }
 
@@ -458,7 +488,15 @@ func (h *Hub) registerDaemon(d *hubDaemon) bool {
 		return false
 	}
 	if h.mailbox != nil {
-		_ = h.mailbox.UpsertPeerKey(context.Background(), d.deviceID, d.signPub, "")
+		_ = h.mailbox.UpsertPeerKeyWithProto(context.Background(), d.deviceID, d.signPub, d.protoVer)
+	}
+	if d.protoVer > 1 {
+		h.mu.RLock()
+		rs := h.rooms
+		h.mu.RUnlock()
+		if rs != nil {
+			rs.UpdateDeviceProtoAcrossRooms(context.Background(), d.deviceID, d.protoVer)
+		}
 	}
 	log.Printf("relay hub: daemon online device=%s replaced=%v reconnected=%v online=%d",
 		redactLogDeviceID(d.deviceID), evicted != nil, reconnected, onlineCount)

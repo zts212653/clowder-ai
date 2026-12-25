@@ -38,6 +38,7 @@ var (
 	ErrPeerFileRecipientUnknown = errors.New("recipient device is not registered on relay")
 	ErrRoomFileTooLarge         = errors.New("file exceeds room limit")
 	ErrRoomFileNotFound         = errors.New("room file not found")
+	ErrUploadQuotaExceeded      = errors.New("daily upload byte quota exceeded")
 	ErrInvalidRoomID            = errors.New("invalid room identifier")
 	reSafeRoomIdentifier        = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 )
@@ -59,6 +60,7 @@ type RoomStoreOptions struct {
 type RoomMemberRecord struct {
 	DeviceID string `json:"deviceId"`
 	SignPub  string `json:"signPub"`
+	ProtoVer int    `json:"protoVer,omitempty"`
 	JoinedAt string `json:"joinedAt"`
 }
 
@@ -108,11 +110,12 @@ type PeerFileMeta struct {
 // RoomStore persists ownerless E2EE group rooms, members, encrypted message streams,
 // and TTL-bounded encrypted blob files for `clowder relay`.
 type RoomStore struct {
-	peerExpiry *time.Timer
-	mu         sync.Mutex
-	db         *sql.DB
-	blobDir    string
-	opts       RoomStoreOptions
+	peerExpiry  *time.Timer
+	mu          sync.Mutex
+	db          *sql.DB
+	blobDir     string
+	opts        RoomStoreOptions
+	nextBlobSeq int64
 }
 
 // OpenRoomStore initializes <dir>/rooms.db and <dir>/blobs for encrypted group room storage.
@@ -187,8 +190,23 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	rs.cleanStaleTempBlobs()
 	rs.peerExpiry = time.AfterFunc(rs.expiryInterval(), rs.expireAll)
 	return rs, nil
+}
+
+// cleanStaleTempBlobs removes abandoned .*.tmp upload files left behind after an unclean process exit.
+func (rs *RoomStore) cleanStaleTempBlobs() {
+	_ = filepath.WalkDir(rs.blobDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
+			_ = procutil.Remove(path)
+		}
+		return nil
+	})
 }
 
 func (rs *RoomStore) expiryInterval() time.Duration {
@@ -236,6 +254,7 @@ CREATE TABLE IF NOT EXISTS room_members (
 	sign_pub TEXT NOT NULL,
 	sealed_invite TEXT NOT NULL DEFAULT '',
 	synced_seq INTEGER NOT NULL DEFAULT 0,
+	proto_ver INTEGER NOT NULL DEFAULT 1,
 	joined_at TEXT NOT NULL,
 	PRIMARY KEY (room_id, device_id),
 	FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
@@ -256,12 +275,24 @@ CREATE TABLE IF NOT EXISTS room_messages (
 	FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS room_msg_dedup (
+	room_id TEXT NOT NULL,
+	msg_id TEXT NOT NULL,
+	seq INTEGER NOT NULL,
+	expires_at TEXT NOT NULL,
+	PRIMARY KEY (room_id, msg_id),
+	FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_msg_dedup_expires ON room_msg_dedup(expires_at);
+
 CREATE TABLE IF NOT EXISTS room_files (
 	file_id TEXT PRIMARY KEY,
 	room_id TEXT NOT NULL,
 	uploader_device_id TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	sha256 TEXT NOT NULL,
+	blob_seq INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	expires_at TEXT NOT NULL,
 	FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
@@ -274,6 +305,7 @@ CREATE TABLE IF NOT EXISTS peer_directory (
 	device_id TEXT PRIMARY KEY,
 	sign_pub TEXT NOT NULL,
 	device_name TEXT NOT NULL DEFAULT '',
+	proto_ver INTEGER NOT NULL DEFAULT 1,
 	updated_at TEXT NOT NULL
 );
 
@@ -297,6 +329,7 @@ CREATE TABLE IF NOT EXISTS peer_files (
 	recipient_device_id TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	sha256 TEXT NOT NULL,
+	blob_seq INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	expires_at TEXT NOT NULL
 );
@@ -312,6 +345,10 @@ CREATE INDEX IF NOT EXISTS idx_peer_files_expires ON peer_files(expires_at);
 	for _, stmt := range []string{
 		`ALTER TABLE rooms ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE room_members ADD COLUMN synced_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE room_members ADD COLUMN proto_ver INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE room_files ADD COLUMN blob_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE peer_files ADD COLUMN blob_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE peer_directory ADD COLUMN proto_ver INTEGER NOT NULL DEFAULT 1`,
 	} {
 		if _, err := rs.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -324,9 +361,19 @@ CREATE INDEX IF NOT EXISTS idx_peer_files_expires ON peer_files(expires_at);
 	`); err != nil {
 		return err
 	}
+	// Initialize monotonic blob_seq counter across room_files and peer_files for true write-order global LRU.
+	var maxRoomSeq, maxPeerSeq int64
+	_ = rs.db.QueryRow(`SELECT COALESCE(MAX(blob_seq), 0) FROM room_files`).Scan(&maxRoomSeq)
+	_ = rs.db.QueryRow(`SELECT COALESCE(MAX(blob_seq), 0) FROM peer_files`).Scan(&maxPeerSeq)
+	rs.nextBlobSeq = max(maxRoomSeq, maxPeerSeq)
 	// Scrub historical plaintext hostnames from peer_directory for metadata minimization.
 	_, _ = rs.db.Exec(`UPDATE peer_directory SET device_name = '' WHERE device_name != ''`)
 	return nil
+}
+
+func (rs *RoomStore) allocBlobSeqLocked() int64 {
+	rs.nextBlobSeq++
+	return rs.nextBlobSeq
 }
 
 func nowUTC() string {
@@ -348,6 +395,11 @@ func validateRoomID(id string) error {
 
 // CreateRoom creates an ownerless room and registers the creator as its initial member.
 func (rs *RoomStore) CreateRoom(ctx context.Context, roomID, creatorDeviceID, creatorSignPub string) (RoomSummary, error) {
+	return rs.CreateRoomWithProto(ctx, roomID, creatorDeviceID, creatorSignPub, 1)
+}
+
+// CreateRoomWithProto creates an ownerless room recording creatorProtoVer for v1/v2 capability negotiation.
+func (rs *RoomStore) CreateRoomWithProto(ctx context.Context, roomID, creatorDeviceID, creatorSignPub string, creatorProtoVer int) (RoomSummary, error) {
 	roomID = strings.TrimSpace(roomID)
 	if roomID == "" {
 		raw, err := RandomBytes(12)
@@ -363,6 +415,9 @@ func (rs *RoomStore) CreateRoom(ctx context.Context, roomID, creatorDeviceID, cr
 	creatorSignPub = strings.TrimSpace(creatorSignPub)
 	if creatorDeviceID == "" || creatorSignPub == "" {
 		return RoomSummary{}, errors.New("missing creator identity")
+	}
+	if creatorProtoVer < 1 {
+		creatorProtoVer = 1
 	}
 
 	rs.mu.Lock()
@@ -392,8 +447,8 @@ func (rs *RoomStore) CreateRoom(ctx context.Context, roomID, creatorDeviceID, cr
 		return RoomSummary{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_at) VALUES (?, ?, ?, '', 0, ?)`,
-		roomID, creatorDeviceID, creatorSignPub, now,
+		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, proto_ver, joined_at) VALUES (?, ?, ?, '', 0, ?, ?)`,
+		roomID, creatorDeviceID, creatorSignPub, creatorProtoVer, now,
 	); err != nil {
 		return RoomSummary{}, err
 	}
@@ -407,6 +462,7 @@ func (rs *RoomStore) CreateRoom(ctx context.Context, roomID, creatorDeviceID, cr
 		Members: []RoomMemberRecord{{
 			DeviceID: creatorDeviceID,
 			SignPub:  creatorSignPub,
+			ProtoVer: creatorProtoVer,
 			JoinedAt: now,
 		}},
 		UpdatedAt: now,
@@ -474,9 +530,23 @@ func (rs *RoomStore) AddMember(ctx context.Context, roomID, inviterDeviceID, tar
 		if cnt >= maxMembers {
 			return nil, false, ErrRoomFull
 		}
+		if rs.opts.MaxRoomsPerDevice > 0 {
+			var targetRooms int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE device_id = ?`, targetDeviceID).Scan(&targetRooms); err != nil {
+				return nil, false, err
+			}
+			if targetRooms >= rs.opts.MaxRoomsPerDevice {
+				return nil, false, ErrRoomLimitReached
+			}
+		}
+		targetProto := 1
+		_ = tx.QueryRowContext(ctx, `SELECT proto_ver FROM peer_directory WHERE device_id = ?`, strings.ToLower(targetDeviceID)).Scan(&targetProto)
+		if targetProto < 1 {
+			targetProto = 1
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_at) VALUES (?, ?, ?, ?, 0, ?)`,
-			roomID, targetDeviceID, targetSignPub, strings.TrimSpace(sealedInvite), now,
+			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, proto_ver, joined_at) VALUES (?, ?, ?, ?, 0, ?, ?)`,
+			roomID, targetDeviceID, targetSignPub, strings.TrimSpace(sealedInvite), targetProto, now,
 		); err != nil {
 			return nil, false, err
 		}
@@ -617,7 +687,7 @@ func (rs *RoomStore) ListMembers(ctx context.Context, roomID, requesterDeviceID 
 }
 
 func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID string) ([]RoomMemberRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT device_id, sign_pub, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +695,7 @@ func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID strin
 	out := make([]RoomMemberRecord, 0)
 	for rows.Next() {
 		var m RoomMemberRecord
-		if err := rows.Scan(&m.DeviceID, &m.SignPub, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.DeviceID, &m.SignPub, &m.ProtoVer, &m.JoinedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -634,7 +704,7 @@ func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID strin
 }
 
 func (rs *RoomStore) listMembersQuery(ctx context.Context, roomID string) ([]RoomMemberRecord, error) {
-	rows, err := rs.db.QueryContext(ctx, `SELECT device_id, sign_pub, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
+	rows, err := rs.db.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -642,10 +712,36 @@ func (rs *RoomStore) listMembersQuery(ctx context.Context, roomID string) ([]Roo
 	out := make([]RoomMemberRecord, 0)
 	for rows.Next() {
 		var m RoomMemberRecord
-		if err := rows.Scan(&m.DeviceID, &m.SignPub, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.DeviceID, &m.SignPub, &m.ProtoVer, &m.JoinedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// UpdateMemberProto records the highest protocol version observed for a member device.
+func (rs *RoomStore) UpdateMemberProto(ctx context.Context, roomID, deviceID string, protoVer int) {
+	if protoVer <= 1 || validateRoomID(roomID) != nil {
+		return
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	_, _ = rs.db.ExecContext(ctx,
+		`UPDATE room_members SET proto_ver = MAX(proto_ver, ?) WHERE room_id = ? AND device_id = ?`,
+		protoVer, roomID, deviceID,
+	)
+}
+
+// UpdateDeviceProtoAcrossRooms bumps proto_ver across all rooms a device currently belongs to.
+func (rs *RoomStore) UpdateDeviceProtoAcrossRooms(ctx context.Context, deviceID string, protoVer int) {
+	if protoVer <= 1 || strings.TrimSpace(deviceID) == "" {
+		return
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	_, _ = rs.db.ExecContext(ctx,
+		`UPDATE room_members SET proto_ver = MAX(proto_ver, ?) WHERE device_id = ?`,
+		protoVer, deviceID,
+	)
 }

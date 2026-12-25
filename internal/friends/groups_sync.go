@@ -402,21 +402,8 @@ func (m *GroupManager) lookupGroupSenderPub(ctx context.Context, groupID, device
 	return nil, false
 }
 
-func (m *GroupManager) refreshGroupMembersFromHub(ctx context.Context, g *store.CatGroup) {
-	if g == nil || strings.TrimSpace(g.HubURL) == "" || !IsSafeGroupIdentifier(g.ID) {
-		return
-	}
-	var resp struct {
-		Members []relay.RoomMemberRecord `json:"members"`
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := m.doHubJSON(reqCtx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err == nil && len(resp.Members) > 0 {
-		m.reconcileRoster(ctx, g.ID, resp.Members)
-	}
-}
-
 func (m *GroupManager) reconcileRoster(ctx context.Context, groupID string, members []relay.RoomMemberRecord) {
+	m.recordGroupMemberProtos(groupID, members)
 	myID := m.myDeviceID()
 	roster := make([]store.CatGroupMember, 0, len(members))
 	for _, rm := range members {
@@ -444,13 +431,6 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 	senderDeviceID, effectiveCreatedAt, wire, err := OpenGroupWirePayload(
 		g.ID, rec.Epoch, rec.MsgID, plain, rec.SenderDeviceID, rec.CreatedAt, pubLookup,
 	)
-	if errors.Is(err, errUnknownGroupSenderPub) {
-		// Newly joined member may not yet be in local roster cache; refresh once and re-verify.
-		m.refreshGroupMembersFromHub(ctx, g)
-		senderDeviceID, effectiveCreatedAt, wire, err = OpenGroupWirePayload(
-			g.ID, rec.Epoch, rec.MsgID, plain, rec.SenderDeviceID, rec.CreatedAt, pubLookup,
-		)
-	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", errMalformedGroupRecord, err)
 	}

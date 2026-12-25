@@ -234,6 +234,10 @@ func sanitizeIncomingPeerFiles(in []PeerFileRef) ([]PeerFileRef, error) {
 }
 
 func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerFile, func(), error) {
+	return m.prepareEncryptedPeerFilesWithFormat(filePaths, true)
+}
+
+func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 bool) ([]preparedPeerFile, func(), error) {
 	prepared := make([]preparedPeerFile, 0, len(filePaths))
 	cleanup := func() {
 		for _, pf := range prepared {
@@ -271,7 +275,13 @@ func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerF
 			return nil, nil, err
 		}
 		tmpPath := tmpEnc.Name()
-		encRes, encErr := EncryptFileStream(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		var encRes EncryptedFileResult
+		var encErr error
+		if useV2 {
+			encRes, encErr = EncryptFileStream(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		} else {
+			encRes, encErr = EncryptFileStreamV1(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		}
 		_ = src.Close()
 		closeErr := tmpEnc.Close()
 		if encErr != nil || closeErr != nil {
@@ -305,6 +315,16 @@ func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerF
 	return prepared, cleanup, nil
 }
 
+func (m *Manager) peerSupportsV2Files(ctx context.Context, peerDeviceID string) bool {
+	if m == nil || m.relayMgr == nil {
+		return false
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	entry, err := m.relayMgr.LookupPeerKey(qctx, peerDeviceID)
+	return err == nil && entry.ProtoVer >= relay.RelayProtoVersion
+}
+
 func (m *Manager) sendMessageWithFiles(
 	ctx context.Context,
 	id *relay.IdentityKey,
@@ -316,7 +336,8 @@ func (m *Manager) sendMessageWithFiles(
 	origin bool,
 	sendFailure func(error) (SendResult, error),
 ) (SendResult, error) {
-	prepared, cleanup, err := m.prepareEncryptedPeerFiles(req.FilePaths)
+	useV2 := m.peerSupportsV2Files(ctx, f.DeviceID)
+	prepared, cleanup, err := m.prepareEncryptedPeerFilesWithFormat(req.FilePaths, useV2)
 	if err != nil {
 		return sendFailure(err)
 	}
