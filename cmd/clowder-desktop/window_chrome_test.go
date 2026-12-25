@@ -288,3 +288,59 @@ func TestDesktopBridgeWindowControlEndpointsAndSSE(t *testing.T) {
 		t.Fatalf("timed out waiting for files_dropped SSE")
 	}
 }
+
+func TestWailsWindowControllerReadsLiveFocusAndDeduplicates(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	cur := desktopWindowState{Focused: false}
+	var emitted []desktopWindowState
+
+	ctrl := &wailsWindowController{
+		readState: func() desktopWindowState {
+			mu.Lock()
+			defer mu.Unlock()
+			return cur
+		},
+		onChange: func(st desktopWindowState) {
+			emitted = append(emitted, st)
+		},
+	}
+	ctrl.last = ctrl.State()
+
+	// Duplicate unchanged event must not emit.
+	ctrl.emitIfChanged()
+	if len(emitted) != 0 {
+		t.Fatalf("expected 0 emissions when unchanged, got %+v", emitted)
+	}
+
+	// Simulate hide -> show recovery where native window is live-focused again.
+	mu.Lock()
+	cur = desktopWindowState{Focused: true}
+	mu.Unlock()
+	ctrl.emitIfChanged()
+	ctrl.emitIfChanged() // repeated event while still focused deduplicates
+
+	mu.Lock()
+	cur = desktopWindowState{Focused: false}
+	mu.Unlock()
+	ctrl.emitIfChanged()
+
+	mu.Lock()
+	cur = desktopWindowState{Focused: true, Maximised: true}
+	mu.Unlock()
+	ctrl.emitIfChanged()
+
+	want := []desktopWindowState{
+		{Focused: true},
+		{Focused: false},
+		{Focused: true, Maximised: true},
+	}
+	if len(emitted) != len(want) {
+		t.Fatalf("emitted len = %d (%+v), want %d (%+v)", len(emitted), emitted, len(want), want)
+	}
+	for i := range want {
+		if emitted[i] != want[i] {
+			t.Fatalf("emitted[%d] = %+v, want %+v", i, emitted[i], want[i])
+		}
+	}
+}
