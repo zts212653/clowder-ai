@@ -15,23 +15,33 @@ func TestClaudeRunnerKeepsStdinOpenUntilSteersReplayed(t *testing.T) {
 	t.Parallel()
 
 	tmpDir := t.TempDir()
+	uuidLog := filepath.Join(tmpDir, "uuids.log")
 	script := filepath.Join(tmpDir, "fake-claude-steer.sh")
 	body := `#!/bin/sh
+extract_uuid() {
+	printf '%s\n' "$1" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p'
+}
 IFS= read -r line1 || exit 1
+u1=$(extract_uuid "$line1")
+printf '%s\n' "$u1" >> "` + uuidLog + `"
 printf '{"type":"system","subtype":"init","session_id":"sess-replay-1","model":"claude-sonnet-4-6"}\n'
-printf '{"type":"user","isReplay":true,"uuid":"clowder-init","message":{"role":"user","content":"initial"}}\n'
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"role":"user","content":"initial"}}\n' "$u1"
 printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"TURN1"}]}}\n'
 sleep 0.15
 printf '{"type":"result","subtype":"success","session_id":"sess-replay-1","duration_ms":100,"duration_api_ms":80,"total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":5}}\n'
 
 IFS= read -r line2 || exit 2
-printf '{"type":"user","isReplay":true,"uuid":"clowder-steer-1","message":{"role":"user","content":"steer1"}}\n'
+u2=$(extract_uuid "$line2")
+printf '%s\n' "$u2" >> "` + uuidLog + `"
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"role":"user","content":"steer1"}}\n' "$u2"
 printf '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"TURN2"}]}}\n'
 sleep 0.15
 printf '{"type":"result","subtype":"success","session_id":"sess-replay-1","duration_ms":250,"duration_api_ms":180,"total_cost_usd":0.025,"usage":{"input_tokens":20,"output_tokens":8}}\n'
 
 IFS= read -r line3 || exit 3
-printf '{"type":"user","isReplay":true,"uuid":"clowder-steer-2","message":{"role":"user","content":"steer2"}}\n'
+u3=$(extract_uuid "$line3")
+printf '%s\n' "$u3" >> "` + uuidLog + `"
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"role":"user","content":"steer2"}}\n' "$u3"
 printf '{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"TURN3"}]}}\n'
 printf '{"type":"result","subtype":"success","session_id":"sess-replay-1","duration_ms":400,"duration_api_ms":300,"total_cost_usd":0.04,"usage":{"input_tokens":30,"output_tokens":12}}\n'
 
@@ -84,6 +94,22 @@ exit 0
 	}
 	if lastUsage.InputTokens != 60 || lastUsage.OutputTokens != 25 {
 		t.Fatalf("expected accumulated token usage (60/25), got %+v", lastUsage)
+	}
+	rawLog, err := os.ReadFile(uuidLog)
+	if err != nil {
+		t.Fatalf("read uuid log: %v", err)
+	}
+	uuids := strings.Fields(string(rawLog))
+	if len(uuids) != 3 {
+		t.Fatalf("expected 3 logged UUIDs, got %v", uuids)
+	}
+	seen := map[string]bool{}
+	for _, u := range uuids {
+		assertUUIDv4(t, u)
+		if seen[u] {
+			t.Fatalf("duplicate UUID across init/steers: %v", uuids)
+		}
+		seen[u] = true
 	}
 }
 
@@ -164,6 +190,100 @@ exit 0
 		}
 		if out.String() != "LEGACY" {
 			t.Fatalf("expected LEGACY, got %q", out.String())
+		}
+	})
+}
+
+func TestClaudeRunnerUniqueUUIDAcrossRunsAndExitGrace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("distinct UUIDv4 across resumed runs", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		uuidLog := filepath.Join(tmpDir, "run-uuids.log")
+		script := filepath.Join(tmpDir, "fake-claude-resume.sh")
+		body := `#!/bin/sh
+IFS= read -r line1 || exit 1
+u1=$(printf '%s\n' "$line1" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
+printf '%s\n' "$u1" >> "` + uuidLog + `"
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"role":"user","content":"p"}}\n' "$u1"
+printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"OK"}]}}\n'
+printf '{"type":"result","subtype":"success","session_id":"sess-1","usage":{"input_tokens":1,"output_tokens":1}}\n'
+IFS= read -r _eof && exit 2
+exit 0
+`
+		if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+			t.Fatalf("write script: %v", err)
+		}
+		runner := &ClaudeRunner{Binary: script}
+		for _, sessID := range []string{"", "sess-1"} {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			h, err := runner.Run(ctx, RunRequest{Prompt: "hello", SessionID: sessID})
+			if err != nil {
+				cancel()
+				t.Fatalf("Run(session=%q): %v", sessID, err)
+			}
+			for ev := range h.Events() {
+				if ev.Kind == EventError {
+					t.Fatalf("unexpected error: %s", ev.Err)
+				}
+			}
+			cancel()
+		}
+		raw, err := os.ReadFile(uuidLog)
+		if err != nil {
+			t.Fatalf("read uuid log: %v", err)
+		}
+		uuids := strings.Fields(string(raw))
+		if len(uuids) != 2 {
+			t.Fatalf("expected 2 run UUIDs, got %v", uuids)
+		}
+		assertUUIDv4(t, uuids[0])
+		assertUUIDv4(t, uuids[1])
+		if uuids[0] == uuids[1] {
+			t.Fatalf("expected distinct initial UUIDs across runs, got %q twice", uuids[0])
+		}
+	})
+
+	t.Run("lingering child after result is killed cleanly without error", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		script := filepath.Join(tmpDir, "fake-claude-linger.sh")
+		body := `#!/bin/sh
+IFS= read -r line1 || exit 1
+u1=$(printf '%s\n' "$line1" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"role":"user","content":"p"}}\n' "$u1"
+printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"DONE"}]}}\n'
+printf '{"type":"result","subtype":"success","session_id":"sess-linger","usage":{"input_tokens":2,"output_tokens":1}}\n'
+IFS= read -r _eof || true
+sleep 30
+`
+		if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+			t.Fatalf("write script: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		start := time.Now()
+		runner := &ClaudeRunner{Binary: script, resultExitGrace: 150 * time.Millisecond}
+		h, err := runner.Run(ctx, RunRequest{Prompt: "linger"})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		var out strings.Builder
+		sawDone := false
+		for ev := range h.Events() {
+			switch ev.Kind {
+			case EventTextDelta:
+				out.WriteString(ev.Text)
+			case EventError:
+				t.Fatalf("expected no error when lingering child is reaped after success result, got %q", ev.Err)
+			case EventDone:
+				sawDone = true
+			}
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("expected grace kill well under 2s, took %v", elapsed)
+		}
+		if !sawDone || out.String() != "DONE" {
+			t.Fatalf("expected DONE + EventDone, got text=%q done=%v", out.String(), sawDone)
 		}
 	})
 }
