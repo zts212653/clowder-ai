@@ -261,7 +261,10 @@ func TestUnboundCodexAgentRunsWithIsolatedCodexHome(t *testing.T) {
 	reg.Register("codex", capture)
 	eng := engine.New(st, reg)
 	srv := New(st, eng, reg)
-	defer srv.Close()
+	defer func() {
+		srv.Close()
+		eng.Wait()
+	}()
 
 	vaultDir := filepath.Join(tmp, "clowder-data")
 	srv.SetAccountsManager(accounts.NewManager(filepath.Join(vaultDir, "accounts.json")))
@@ -280,7 +283,7 @@ func TestUnboundCodexAgentRunsWithIsolatedCodexHome(t *testing.T) {
 	}
 	select {
 	case <-capture.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatalf("timed out waiting for codex runner invocation")
 	}
 

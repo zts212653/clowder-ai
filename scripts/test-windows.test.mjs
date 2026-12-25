@@ -82,7 +82,7 @@ test("test-windows.sh --changed selects both source and destination packages on 
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test -trimpath \.\/internal\/a \.\/internal\/b\b/);
+  assert.match(res.stdout, /go test -trimpath -count=1 \.\/internal\/a \.\/internal\/b\b/);
 });
 
 test("test-windows.sh --changed preserves explicit cmd/clowder-desktop when go.mod also changes", (t) => {
@@ -92,7 +92,7 @@ test("test-windows.sh --changed preserves explicit cmd/clowder-desktop when go.m
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test -trimpath \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./);
+  assert.match(res.stdout, /go test -trimpath -count=1 \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./);
 });
 
 test("test-windows.sh --changed covers scripts/*.go and new root *.go consistently with archive scope", (t) => {
@@ -102,33 +102,52 @@ test("test-windows.sh --changed covers scripts/*.go and new root *.go consistent
 
   const res = runDryChanged(dir);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test -trimpath \. \.\/scripts\/health\b/);
+  assert.match(res.stdout, /go test -trimpath -count=1 \. \.\/scripts\/health\b/);
 
   const archived = listArchivedFiles(dir);
   assert.ok(archived.has("extra_root.go"), "archive must include new root .go files");
   assert.ok(archived.has("scripts/health/scan.go"), "archive must include scripts/health/scan.go");
 });
 
-test("test-windows.sh respects explicit -trimpath flag without duplicating it", (t) => {
+test("test-windows.sh respects explicit -trimpath and -count flags without duplicating them", (t) => {
   const dir = initTempRepo(t);
   writeFile(dir, "internal/a/keep.go", "package a\n// touched\n");
 
-  const res = runDryChanged(dir, ["-trimpath=false"]);
+  const res = runDryChanged(dir, ["-trimpath=false", "-count=2"]);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /go test -trimpath=false \.\/internal\/a\b/);
+  assert.match(res.stdout, /go test -trimpath=false -count=2 \.\/internal\/a\b/);
   assert.equal((res.stdout.match(/-trimpath/g) || []).length, 1);
+  assert.equal((res.stdout.match(/-count/g) || []).length, 1);
 });
 
-test("test-windows.sh --changed skips cleanly on non-Go edits and rejects invalid --base", (t) => {
+test("test-windows.sh --changed selects Windows web tests on web edits, skips non-code edits, and rejects invalid --base", (t) => {
   const dir = initTempRepo(t);
   writeFile(dir, "web/tests/sample.test.ts", "export const x = 1;\n");
 
-  const skipRes = runDryChanged(dir);
-  assert.equal(skipRes.status, 0, skipRes.stderr);
-  assert.match(skipRes.stdout, /web file\(s\) changed/);
-  assert.match(skipRes.stdout, /No Go packages changed/);
+  const webRes = runDryChanged(dir);
+  assert.equal(webRes.status, 0, webRes.stderr);
+  assert.match(webRes.stdout, /Selected native Windows web tests \(1 web file\(s\) changed/);
+  assert.match(webRes.stdout, /run_vet=0 run_build=0 run_web=1 \(go test skipped\)/);
+
+  const webSkipRes = runDryChanged(dir, ["--no-web"]);
+  assert.equal(webSkipRes.status, 0, webSkipRes.stderr);
+  assert.match(webSkipRes.stdout, /No Go packages or web files changed/);
 
   const badBase = runDryChanged(dir, ["--base", "nonexistent-ref-xyz"]);
   assert.equal(badBase.status, 2);
   assert.match(badBase.stderr, /does not resolve to a valid git commit/);
+});
+
+test("test-windows.sh full default mode aligns with CI (vet + desktop pkg + build + web)", (t) => {
+  const dir = initTempRepo(t);
+  const res = spawnSync("bash", ["scripts/test-windows.sh", "--dry-run"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, WIN_TEST_HOST: "dummy-win", WIN_TEST_JUMP: "" },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(
+    res.stdout,
+    /run_vet=1 run_build=1 run_web=1 go test -trimpath -count=1 \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./
+  );
 });

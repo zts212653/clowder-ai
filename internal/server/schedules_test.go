@@ -394,9 +394,9 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 		marker := filepath.Join(wd, "delete-race.marker")
 		created := createCheckSched(t, ts, "delete-race", serverShellMarkerSleepHit(marker), wd, 20, true)
 
-		start := time.Now()
 		runCh := startAsyncRun(ts, created.ID)
-		serverWaitForFile(t, marker, 5*time.Second)
+		serverWaitForFile(t, marker, 15*time.Second)
+		start := time.Now()
 		delReq(t, ts.Config.Handler, "/api/v1/schedules/"+created.ID, http.StatusOK)
 
 		res := <-runCh
@@ -427,9 +427,9 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 		marker := filepath.Join(wd, "disable-race.marker")
 		created := createCheckSched(t, ts, "disable-race", serverShellMarkerSleepHit(marker), wd, 20, true)
 
-		start := time.Now()
 		runCh := startAsyncRun(ts, created.ID)
-		serverWaitForFile(t, marker, 5*time.Second)
+		serverWaitForFile(t, marker, 15*time.Second)
+		start := time.Now()
 		patchJSON(t, ts.Config.Handler, "/api/v1/schedules/"+created.ID, `{"enabled":false}`, nil)
 
 		res := <-runCh
@@ -482,9 +482,9 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 				"topicId": hostTopic.ID, "fromAgentId": "mock", "kind": "action", "actionType": actionType, "payload": payload,
 			}, http.StatusCreated, &prop)
 
-			start := time.Now()
 			runCh := startAsyncRun(ts, sc.ID)
-			serverWaitForFile(t, marker, 5*time.Second)
+			serverWaitForFile(t, marker, 15*time.Second)
+			start := time.Now()
 			postJSON(t, ts.Config.Handler, "/api/v1/approvals/"+prop.ID+"/resolve", `{"decision":"approve"}`, http.StatusOK, nil)
 
 			res := <-runCh
@@ -522,7 +522,7 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 		created := createCheckSched(t, ts, "paused-manual", shortCmd, wd, 10, false)
 
 		runCh := startAsyncRun(ts, created.ID)
-		serverWaitForFile(t, marker, 5*time.Second)
+		serverWaitForFile(t, marker, 15*time.Second)
 		patchJSON(t, ts.Config.Handler, "/api/v1/schedules/"+created.ID, `{"name":"paused-manual-renamed"}`, nil)
 		res := <-runCh
 		eng.Wait()
@@ -535,9 +535,9 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 
 		markerDel := filepath.Join(wd, "paused-del.marker")
 		createdDel := createCheckSched(t, ts, "paused-delete-race", serverShellMarkerSleepHit(markerDel), wd, 20, false)
-		start := time.Now()
 		runDelCh := startAsyncRun(ts, createdDel.ID)
-		serverWaitForFile(t, markerDel, 5*time.Second)
+		serverWaitForFile(t, markerDel, 15*time.Second)
+		start := time.Now()
 		delReq(t, ts.Config.Handler, "/api/v1/schedules/"+createdDel.ID, http.StatusOK)
 		delRes := <-runDelCh
 		eng.Wait()

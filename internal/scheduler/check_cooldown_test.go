@@ -484,7 +484,7 @@ func TestFireScheduleConcurrentManualTriggerSerialized(t *testing.T) {
 		out, err := sched.RunNowWithOptions(ctx, sc.ID, false)
 		firstCh <- triggerResult{out: out, err: err}
 	}()
-	waitForFile(t, started, 10*time.Second)
+	waitForFile(t, started, 15*time.Second)
 
 	secondOut, secondErr := sched.RunNowWithOptions(ctx, sc.ID, false)
 	if secondErr != nil {
@@ -791,13 +791,17 @@ func TestFireScheduleTimeoutDuringCheckReleasesLockAndPending(t *testing.T) {
 	createdMarker := filepath.Join(wd, "created.txt")
 	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-timeout", createdMarker) + "; " + shellSleepSec(20) + "; exit 0"
 
+	timeoutSec := 4
+	if goruntime.GOOS == "windows" {
+		timeoutSec = 10
+	}
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "timeout-check",
 		CronExpr:        "0 10 * * *",
 		Timezone:        "UTC",
 		Prompt:          "timeout should wake repair",
 		CheckCmd:        script,
-		CheckTimeoutSec: 4,
+		CheckTimeoutSec: timeoutSec,
 		AgentIDs:        []string{"mock"},
 		ProjectPaths:    []string{wd},
 		TopicMode:       store.ScheduleTopicNew,
@@ -861,7 +865,7 @@ func TestFireScheduleDisableDuringCheckReleasesLockAndPending(t *testing.T) {
 		defer close(done)
 		_, _ = sched.RunNowWithOptions(ctx, sc.ID, false)
 	}()
-	waitForFile(t, marker, 10*time.Second)
+	waitForFile(t, marker, 15*time.Second)
 
 	latest, err := st.GetSchedule(ctx, sc.ID)
 	if err != nil {

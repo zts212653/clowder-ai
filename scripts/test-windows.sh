@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run native Windows `go test` (and optional `go build`) on a remote Windows host over SSH.
-# Syncs current working tree Go sources (including uncommitted & untracked files, excluding
-# deleted/ignored files and heavy web assets) into an isolated temp directory on Windows,
-# runs tests with UTF-8 output, and cleans up temporary files on exit.
+# Run native Windows `go test`, `go vet`, `go build`, and `web` `pnpm test` on a remote Windows host over SSH.
+# Syncs current working tree sources (including uncommitted & untracked files, excluding
+# deleted/ignored files and `node_modules`) into an isolated temp directory on Windows,
+# caches `web/node_modules` by `pnpm-lock.yaml` hash via NTFS junction, runs tests with
+# UTF-8 output, and cleans up temporary files on exit.
 #
 # Configuration precedence:
 #   1. CLI flags: --host, --jump, --remote-dir
@@ -18,20 +19,24 @@ Usage:
   scripts/test-windows.sh [options] [--] [go test args / packages...]
 
 Examples:
-  scripts/test-windows.sh                                # Full CI parity: test ./cmd/clowder ./internal/... + build
-  scripts/test-windows.sh ./internal/applog -v -count=1  # Fast targeted test on Windows (skips desktop build)
-  scripts/test-windows.sh --changed                      # Targeted Windows tests for Go packages changed vs main
+  scripts/test-windows.sh                                # Full CI parity: go vet + go test + go build + web pnpm test
+  scripts/test-windows.sh ./internal/applog -v -count=1  # Fast targeted Go test on Windows (skips build & web)
+  scripts/test-windows.sh --changed                      # Targeted Windows Go & web tests for changes vs main
+  scripts/test-windows.sh --no-go --web                  # Run only native Windows web `pnpm test`
   scripts/test-windows.sh --host winbox --jump jumpbox   # Specify SSH host & ProxyJump explicitly
 
 Options:
   --host <ssh-host>        Remote Windows SSH host (or env WIN_TEST_HOST)
   --jump <ssh-jump>        Optional SSH ProxyJump host (or env WIN_TEST_JUMP)
   --remote-dir <win-path>  Fixed remote Windows directory (default: ephemeral %TEMP%\clowder-win-test\run-<id>)
-  --changed                Auto-select Go packages changed vs --base (including uncommitted/untracked files)
+  --changed                Auto-select Go packages and web tests changed vs --base (including uncommitted/untracked files)
   --base <git-ref>         Base ref for --changed (default: main)
   --dry-run                Print resolved packages/command without connecting to Windows host
-  --build                  Force running `CGO_ENABLED=0 go build ./cmd/clowder ./cmd/clowder-desktop`
+  --build                  Force running `CGO_ENABLED=0 go build -trimpath ./cmd/clowder ./cmd/clowder-desktop`
   --no-build               Skip the Windows `go build` check
+  --web                    Force running native Windows `web` `pnpm test`
+  --no-web                 Skip native Windows `web` `pnpm test`
+  --no-go                  Skip Go vet/test/build (useful with --web to run only Windows web tests)
   --keep                   Keep the remote source directory after running (for debugging)
   -h, --help               Show this help
 EOF
@@ -60,6 +65,8 @@ WIN_HOST="${WIN_TEST_HOST:-}"
 WIN_JUMP="${WIN_TEST_JUMP:-}"
 REMOTE_DIR="${WIN_TEST_REMOTE_DIR:-}"
 BUILD_MODE="auto" # auto | always | never
+WEB_MODE="auto"   # auto | always | never
+NO_GO=0
 KEEP_REMOTE=0
 CHANGED_ONLY=0
 BASE_REF="main"
@@ -104,6 +111,18 @@ while [ $# -gt 0 ]; do
       BUILD_MODE="never"
       shift
       ;;
+    --web)
+      WEB_MODE="always"
+      shift
+      ;;
+    --no-web)
+      WEB_MODE="never"
+      shift
+      ;;
+    --no-go)
+      NO_GO=1
+      shift
+      ;;
     --keep)
       KEEP_REMOTE=1
       shift
@@ -124,6 +143,9 @@ done
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/.." && pwd))"
 cd "${ROOT}"
+
+WEB_FILES_COUNT=0
+CHANGED_HAS_GO=0
 
 if [ "${CHANGED_ONLY}" -eq 1 ]; then
   if ! git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null; then
@@ -160,7 +182,7 @@ for f in sorted(files):
     norm = f.replace("\\", "/")
     if norm in ("go.mod", "go.sum"):
         all_go = True
-    if norm.startswith("web/tests/") or norm.startswith("web/src/"):
+    if norm.startswith("web/"):
         web_test_files.append(norm)
     if not norm.endswith(".go"):
         continue
@@ -174,7 +196,7 @@ for f in sorted(files):
             go_pkgs.add("./" + d)
 
 if all_go:
-    merged = {"./cmd/clowder", "./internal/..."}
+    merged = {"./cmd/clowder", "./cmd/clowder-desktop", "./internal/..."}
     for pkg in go_pkgs:
         if pkg == "./internal" or pkg.startswith("./internal/"):
             continue
@@ -198,17 +220,14 @@ PY
   done < <(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print("\n".join(d["pkgs"]))' "${CHANGED_JSON}")
 
   WEB_FILES_COUNT="$(python3 -c 'import json, sys; print(len(json.loads(sys.argv[1])["webFiles"]))' "${CHANGED_JSON}")"
-  if [ "${WEB_FILES_COUNT}" -gt 0 ]; then
-    printf '[test-windows-changed] Note: %d web file(s) changed (web tests run locally via `make test-web`; ensure `web/tests/windowsCompat.test.ts` passes).\n' "${WEB_FILES_COUNT}"
+  if [ "${#CHANGED_PKGS[@]}" -gt 0 ]; then
+    CHANGED_HAS_GO=1
+    printf '[test-windows-changed] Selected %d Go package(s) vs %s: %s\n' "${#CHANGED_PKGS[@]}" "${BASE_REF}" "${CHANGED_PKGS[*]}"
+    GO_TEST_ARGS+=("${CHANGED_PKGS[@]}")
   fi
-
-  if [ "${#CHANGED_PKGS[@]}" -eq 0 ]; then
-    printf '[test-windows-changed] No Go packages changed relative to %s — skipping remote Windows go test.\n' "${BASE_REF}"
-    exit 0
+  if [ "${WEB_FILES_COUNT}" -gt 0 ] && [ "${WEB_MODE}" != "never" ]; then
+    printf '[test-windows-changed] Selected native Windows web tests (%d web file(s) changed vs %s).\n' "${WEB_FILES_COUNT}" "${BASE_REF}"
   fi
-
-  printf '[test-windows-changed] Selected %d Go package(s) vs %s: %s\n' "${#CHANGED_PKGS[@]}" "${BASE_REF}" "${CHANGED_PKGS[*]}"
-  GO_TEST_ARGS+=("${CHANGED_PKGS[@]}")
 fi
 
 if [ "${DRY_RUN}" -eq 0 ] && [ -z "${WIN_HOST}" ]; then
@@ -232,35 +251,91 @@ if [ "${#GO_TEST_ARGS[@]}" -gt 0 ]; then
   done
 fi
 
-if [ "${HAS_CUSTOM_PKGS}" -eq 0 ]; then
-  GO_TEST_ARGS+=("./cmd/clowder" "./internal/...")
+RUN_GO=1
+if [ "${NO_GO}" -eq 1 ]; then
+  RUN_GO=0
+elif [ "${CHANGED_ONLY}" -eq 1 ] && [ "${CHANGED_HAS_GO}" -eq 0 ] && [ "${HAS_CUSTOM_PKGS}" -eq 0 ]; then
+  RUN_GO=0
 fi
 
-HAS_TRIMPATH=0
-for arg in "${GO_TEST_ARGS[@]}"; do
-  case "${arg}" in
-    -trimpath|-trimpath=*) HAS_TRIMPATH=1 ;;
-  esac
-done
-if [ "${HAS_TRIMPATH}" -eq 0 ]; then
-  GO_TEST_ARGS=("-trimpath" "${GO_TEST_ARGS[@]}")
-fi
+RUN_WEB=0
+case "${WEB_MODE}" in
+  always) RUN_WEB=1 ;;
+  never)  RUN_WEB=0 ;;
+  auto)
+    if [ "${CHANGED_ONLY}" -eq 1 ]; then
+      if [ "${WEB_FILES_COUNT}" -gt 0 ]; then
+        RUN_WEB=1
+      fi
+    elif [ "${HAS_CUSTOM_PKGS}" -eq 0 ] && [ "${RUN_GO}" -eq 1 ]; then
+      RUN_WEB=1
+    fi
+    ;;
+esac
 
 RUN_BUILD=0
 case "${BUILD_MODE}" in
   always) RUN_BUILD=1 ;;
   never)  RUN_BUILD=0 ;;
   auto)
-    if [ "${HAS_CUSTOM_PKGS}" -eq 0 ]; then
+    if [ "${CHANGED_ONLY}" -eq 0 ] && [ "${HAS_CUSTOM_PKGS}" -eq 0 ] && [ "${RUN_GO}" -eq 1 ]; then
       RUN_BUILD=1
     fi
     ;;
 esac
 
-ARCHIVE_SPECS=(go.mod go.sum ':(top,glob)*.go' changelog.json cmd internal scripts web/public build/desktop/windows)
+RUN_VET=0
+if [ "${CHANGED_ONLY}" -eq 0 ] && [ "${HAS_CUSTOM_PKGS}" -eq 0 ] && [ "${RUN_GO}" -eq 1 ]; then
+  RUN_VET=1
+fi
+
+if [ "${CHANGED_ONLY}" -eq 1 ] && [ "${RUN_GO}" -eq 0 ] && [ "${RUN_WEB}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ]; then
+  printf '[test-windows-changed] No Go packages or web files changed relative to %s — skipping remote Windows tests.\n' "${BASE_REF}"
+  exit 0
+fi
+
+if [ "${RUN_GO}" -eq 0 ] && [ "${RUN_WEB}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ]; then
+  printf 'Nothing to run (all targets skipped).\n'
+  exit 0
+fi
+
+if [ "${RUN_GO}" -eq 1 ]; then
+  if [ "${HAS_CUSTOM_PKGS}" -eq 0 ]; then
+    GO_TEST_ARGS+=("./cmd/clowder" "./cmd/clowder-desktop" "./internal/...")
+  fi
+
+  HAS_TRIMPATH=0
+  HAS_COUNT=0
+  for arg in "${GO_TEST_ARGS[@]}"; do
+    case "${arg}" in
+      -trimpath|-trimpath=*) HAS_TRIMPATH=1 ;;
+      -count|-count=*) HAS_COUNT=1 ;;
+    esac
+  done
+  if [ "${HAS_COUNT}" -eq 0 ]; then
+    GO_TEST_ARGS=("-count=1" "${GO_TEST_ARGS[@]}")
+  fi
+  if [ "${HAS_TRIMPATH}" -eq 0 ]; then
+    GO_TEST_ARGS=("-trimpath" "${GO_TEST_ARGS[@]}")
+  fi
+fi
+
+if [ "${RUN_GO}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ] && [ "${RUN_WEB}" -eq 1 ]; then
+  ARCHIVE_SPECS=(web)
+elif [ "${RUN_WEB}" -eq 1 ]; then
+  ARCHIVE_SPECS=(go.mod go.sum ':(top,glob)*.go' changelog.json cmd internal scripts web build/desktop/windows)
+else
+  ARCHIVE_SPECS=(go.mod go.sum ':(top,glob)*.go' changelog.json cmd internal scripts web/public build/desktop/windows)
+fi
 
 if [ "${DRY_RUN}" -eq 1 ]; then
-  printf '[dry-run] host=%s jump=%s run_build=%d go test %s\n' "${WIN_HOST:-<unset>}" "${WIN_JUMP:-<none>}" "${RUN_BUILD}" "${GO_TEST_ARGS[*]}"
+  if [ "${RUN_GO}" -eq 1 ]; then
+    printf '[dry-run] host=%s jump=%s run_vet=%d run_build=%d run_web=%d go test %s\n' \
+      "${WIN_HOST:-<unset>}" "${WIN_JUMP:-<none>}" "${RUN_VET}" "${RUN_BUILD}" "${RUN_WEB}" "${GO_TEST_ARGS[*]}"
+  else
+    printf '[dry-run] host=%s jump=%s run_vet=%d run_build=%d run_web=%d (go test skipped)\n' \
+      "${WIN_HOST:-<unset>}" "${WIN_JUMP:-<none>}" "${RUN_VET}" "${RUN_BUILD}" "${RUN_WEB}"
+  fi
   exit 0
 fi
 
@@ -308,7 +383,7 @@ for p in raw:
   | COPYFILE_DISABLE=1 tar ${TAR_EXTRA[@]+"${TAR_EXTRA[@]}"} --null -T - -czf "${LOCAL_TAR}"
 
 TAR_KB="$(( ( $(wc -c < "${LOCAL_TAR}") + 1023 ) / 1024 ))"
-printf '[%02ds] ==> Uploading Go sources (%d KB) to %s' "$(elapsed)" "${TAR_KB}" "${WIN_HOST}"
+printf '[%02ds] ==> Uploading sources (%d KB) to %s' "$(elapsed)" "${TAR_KB}" "${WIN_HOST}"
 if [ -n "${WIN_JUMP}" ]; then
   printf ' (via %s)' "${WIN_JUMP}"
 fi
@@ -316,13 +391,22 @@ printf '\n'
 
 scp "${SCP_ARGS[@]}" "${LOCAL_TAR}" "${WIN_HOST}:${REMOTE_TAR_NAME}"
 
-printf '[%02ds] ==> Running native Windows go test: %s\n' "$(elapsed)" "${GO_TEST_ARGS[*]}"
+if [ "${RUN_GO}" -eq 1 ]; then
+  printf '[%02ds] ==> Running native Windows go test: %s\n' "$(elapsed)" "${GO_TEST_ARGS[*]}"
+fi
+if [ "${RUN_WEB}" -eq 1 ]; then
+  printf '[%02ds] ==> Running native Windows web tests: pnpm test\n' "$(elapsed)"
+fi
 
-ARGS_JSON="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${GO_TEST_ARGS[@]}")"
-ENC_PS="$(python3 - "${REMOTE_DIR_PS}" "${REMOTE_TAR_NAME}" "${ARGS_JSON}" "${RUN_BUILD}" "${KEEP_REMOTE}" "${RUN_ID}" <<'PY'
+if [ "${RUN_GO}" -eq 1 ]; then
+  ARGS_JSON="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${GO_TEST_ARGS[@]}")"
+else
+  ARGS_JSON="[]"
+fi
+ENC_PS="$(python3 - "${REMOTE_DIR_PS}" "${REMOTE_TAR_NAME}" "${ARGS_JSON}" "${RUN_GO}" "${RUN_VET}" "${RUN_BUILD}" "${RUN_WEB}" "${KEEP_REMOTE}" "${RUN_ID}" <<'PY'
 import base64, sys
 
-remote_dir_expr, remote_tar_name, args_json, run_build, keep_remote, run_id = sys.argv[1:7]
+remote_dir_expr, remote_tar_name, args_json, run_go, run_vet, run_build, run_web, keep_remote, run_id = sys.argv[1:10]
 args_json_ps = args_json.replace("'", "''")
 remote_tar_ps = remote_tar_name.replace("'", "''")
 run_id_ps = run_id.replace("'", "''")
@@ -337,21 +421,36 @@ $env:GOTOOLCHAIN = 'auto'
 $srcDir = "{remote_dir_expr}"
 $tarPath = Join-Path $env:USERPROFILE '{remote_tar_ps}'
 $keep = {keep_remote} -eq 1
+$runGo = {run_go} -eq 1
+$runVet = {run_vet} -eq 1
 $runBuild = {run_build} -eq 1
+$runWeb = {run_web} -eq 1
 $rawArgs = ConvertFrom-Json -InputObject '{args_json_ps}'
 $testArgs = @($rawArgs)
 
 $baseDir = Join-Path $env:TEMP 'clowder-win-test'
 $goTmpDir = Join-Path $baseDir '{run_id_ps}-tmp'
+
+function Remove-JunctionSafe([string]$dirPath) {{
+  $nm = Join-Path $dirPath 'web\\node_modules'
+  if (Test-Path -LiteralPath $nm) {{
+    & cmd /c rmdir "$nm" 2>$null | Out-Null
+  }}
+}}
+
 if (Test-Path -LiteralPath $baseDir) {{
   Get-ChildItem -LiteralPath $baseDir -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
     Where-Object {{ $_.FullName -ne $srcDir -and $_.FullName -ne $goTmpDir -and $_.LastWriteTime -lt (Get-Date).AddHours(-12) }} |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    ForEach-Object {{
+      Remove-JunctionSafe $_.FullName
+      Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }}
 }}
 
 $exitCode = 0
 try {{
   if (Test-Path -LiteralPath $srcDir) {{
+    Remove-JunctionSafe $srcDir
     Remove-Item -LiteralPath $srcDir -Recurse -Force
   }}
   New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
@@ -367,9 +466,39 @@ try {{
 
   if ($exitCode -eq 0) {{
     Set-Location -LiteralPath $srcDir
-    $goVer = (& go version)
-    [Console]::WriteLine("Windows host: $env:COMPUTERNAME | $goVer | cores=$env:NUMBER_OF_PROCESSORS")
-    & go test @testArgs
+    $hostInfo = "Windows host: $env:COMPUTERNAME | cores=$env:NUMBER_OF_PROCESSORS"
+    if ($runGo -or $runBuild) {{
+      $goVer = (& go version)
+      $hostInfo = "$hostInfo | $goVer"
+    }}
+    if ($runWeb) {{
+      $nodeVer = (& node --version)
+      $pnpmVer = (& pnpm --version)
+      $hostInfo = "$hostInfo | node $nodeVer | pnpm $pnpmVer"
+    }}
+    [Console]::WriteLine($hostInfo)
+  }}
+
+  if ($exitCode -eq 0 -and $runVet) {{
+    [Console]::WriteLine('==> Running Windows go vet: ./cmd/clowder ./cmd/clowder-desktop ./internal/...')
+    $env:CGO_ENABLED = '0'
+    & go vet -trimpath ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+    if ($LASTEXITCODE -ne 0) {{
+      $exitCode = $LASTEXITCODE
+    }}
+  }}
+
+  if ($exitCode -eq 0 -and $runGo) {{
+    $env:CGO_ENABLED = '0'
+    $effectiveTestArgs = @($testArgs)
+    $hasP = $false
+    foreach ($a in $effectiveTestArgs) {{
+      if ($a -eq '-p' -or $a -like '-p=*') {{ $hasP = $true; break }}
+    }}
+    if (-not $hasP -and ([int]$env:NUMBER_OF_PROCESSORS) -le 4) {{
+      $effectiveTestArgs = @('-p', '2') + $effectiveTestArgs
+    }}
+    & go test @effectiveTestArgs
     if ($LASTEXITCODE -ne 0) {{
       $exitCode = $LASTEXITCODE
     }}
@@ -383,6 +512,66 @@ try {{
       $exitCode = $LASTEXITCODE
     }}
   }}
+
+  if ($exitCode -eq 0 -and $runWeb) {{
+    $webDir = Join-Path $srcDir 'web'
+    $lockFile = Join-Path $webDir 'pnpm-lock.yaml'
+    $lockHash = (Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
+    $depsDir = Join-Path $baseDir "web-deps-$lockHash"
+    $depsNm = Join-Path $depsDir 'node_modules'
+
+    $depsReady = Join-Path $depsDir '.ready'
+    if (-not (Test-Path -LiteralPath $depsReady)) {{
+      $mtx = New-Object System.Threading.Mutex($false, "Local\ClowderWinWebDeps-$lockHash")
+      $locked = $false
+      try {{
+        $locked = $mtx.WaitOne([TimeSpan]::FromMinutes(10))
+        if (-not (Test-Path -LiteralPath $depsReady)) {{
+          [Console]::WriteLine("==> Installing cached web dependencies (lock=$lockHash)...")
+          if (Test-Path -LiteralPath $depsDir) {{ Remove-Item -LiteralPath $depsDir -Recurse -Force }}
+          New-Item -ItemType Directory -Path $depsDir -Force | Out-Null
+          Copy-Item -LiteralPath (Join-Path $webDir 'package.json') -Destination $depsDir
+          Copy-Item -LiteralPath $lockFile -Destination $depsDir
+          Push-Location -LiteralPath $depsDir
+          & pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=hoisted
+          if ($LASTEXITCODE -ne 0) {{
+            & pnpm install --ignore-scripts --config.node-linker=hoisted
+          }}
+          $installRc = $LASTEXITCODE
+          Pop-Location
+          if ($installRc -ne 0) {{
+            Remove-Item -LiteralPath $depsDir -Recurse -Force -ErrorAction SilentlyContinue
+            $exitCode = $installRc
+          }} else {{
+            Set-Content -LiteralPath $depsReady -Value 'ok'
+          }}
+        }}
+      }} finally {{
+        if ($locked) {{ $mtx.ReleaseMutex() }}
+        $mtx.Dispose()
+      }}
+      Get-ChildItem -LiteralPath $baseDir -Directory -Filter 'web-deps-*' -ErrorAction SilentlyContinue |
+        Where-Object {{ $_.FullName -ne $depsDir -and $_.LastWriteTime -lt (Get-Date).AddDays(-7) }} |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }}
+
+    if ($exitCode -eq 0) {{
+      $webNm = Join-Path $webDir 'node_modules'
+      Remove-JunctionSafe $srcDir
+      & cmd /c mklink /J "$webNm" "$depsNm" | Out-Null
+      if ($LASTEXITCODE -ne 0) {{
+        $exitCode = $LASTEXITCODE
+      }} else {{
+        [Console]::WriteLine('==> Running Windows native web tests: npm test')
+        Push-Location -LiteralPath $webDir
+        & npm test
+        if ($LASTEXITCODE -ne 0) {{
+          $exitCode = $LASTEXITCODE
+        }}
+        Pop-Location
+      }}
+    }}
+  }}
 }} finally {{
   Set-Location -LiteralPath $env:TEMP
   if (Test-Path -LiteralPath $tarPath) {{
@@ -392,6 +581,7 @@ try {{
     Remove-Item -LiteralPath $goTmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }}
   if (-not $keep -and (Test-Path -LiteralPath $srcDir)) {{
+    Remove-JunctionSafe $srcDir
     Remove-Item -LiteralPath $srcDir -Recurse -Force -ErrorAction SilentlyContinue
   }}
 }}

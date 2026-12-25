@@ -139,7 +139,7 @@ func TestIndependentServerRejectsDesktopControlEndpoints(t *testing.T) {
 
 func TestFactoryResetPauseLeaseAutoResumesAfterCrash(t *testing.T) {
 	origLease := factoryResetPauseLease
-	factoryResetPauseLease = 80 * time.Millisecond
+	factoryResetPauseLease = 400 * time.Millisecond
 	t.Cleanup(func() { factoryResetPauseLease = origLease })
 
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
@@ -172,7 +172,7 @@ func TestFactoryResetPauseLeaseAutoResumesAfterCrash(t *testing.T) {
 	}
 
 	// Simulate desktop crashing before calling resume/shutdown; lease expires and auto-resumes.
-	time.Sleep(180 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 
 	res2, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath)
 	if err != nil || !res2.Paused {
