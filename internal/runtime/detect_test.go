@@ -477,19 +477,31 @@ func TestACPIsAuthErrorWordBoundary(t *testing.T) {
 
 func TestFormatACPTurnErrorReplacesClosedSentinel(t *testing.T) {
 	t.Parallel()
+	const wantBase = "ACP 子进程未返回回合结束信号即提前退出 (stream closed)"
 	stderr := strings.Join([]string{
 		"[ACP] Server started: http://127.0.0.1:59683",
 		"(node:50676) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification.",
 		"error: EPIPE: broken pipe, write",
 	}, "\n")
 	got := formatACPTurnError(ErrSteerClosed, stderr)
-	if got != "error: EPIPE: broken pipe, write" {
-		t.Fatalf("formatACPTurnError(ErrSteerClosed, stderr) = %q, want %q", got, "error: EPIPE: broken pipe, write")
+	want := wantBase + ": error: EPIPE: broken pipe, write"
+	if got != want {
+		t.Fatalf("formatACPTurnError(ErrSteerClosed, stderr) = %q, want %q", got, want)
+	}
+
+	infoStderr := strings.Join([]string{
+		"[ACP] Server started: http://127.0.0.1:59683",
+		"[info] sessionId=sess-1, parts=1, blocks=0",
+	}, "\n")
+	infoGot := formatACPTurnError(ErrSteerClosed, infoStderr)
+	wantInfo := wantBase + ": [info] sessionId=sess-1, parts=1, blocks=0"
+	if infoGot != wantInfo {
+		t.Fatalf("formatACPTurnError(ErrSteerClosed, infoStderr) = %q, want %q", infoGot, wantInfo)
 	}
 
 	emptyGot := formatACPTurnError(ErrSteerClosed, "[ACP] Server started: http://127.0.0.1:59683")
-	if strings.Contains(emptyGot, ErrSteerClosed.Error()) || !strings.Contains(emptyGot, "stream closed") {
-		t.Fatalf("formatACPTurnError(ErrSteerClosed, noisyOnly) = %q, want stream closed message without steer sentinel", emptyGot)
+	if strings.Contains(emptyGot, ErrSteerClosed.Error()) || emptyGot != wantBase {
+		t.Fatalf("formatACPTurnError(ErrSteerClosed, noisyOnly) = %q, want %q without steer sentinel", emptyGot, wantBase)
 	}
 }
 
