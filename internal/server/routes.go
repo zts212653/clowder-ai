@@ -20,6 +20,8 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("POST /api/v1/companion/organize", s.handleOrganizeCompanion)
 	s.mux.HandleFunc("POST /api/v1/companion/memories", s.handleCreateCompanionMemory)
 	s.mux.HandleFunc("PATCH /api/v1/companion/memories/{id}", s.handlePatchCompanionMemory)
+	s.mux.HandleFunc("GET /api/v1/companion/memories/{id}/history", s.handleGetCompanionMemoryHistory)
+	s.mux.HandleFunc("POST /api/v1/companion/memories/{id}/restore", s.handleRestoreCompanionMemory)
 	s.mux.HandleFunc("DELETE /api/v1/companion/memories/{id}", s.handleDeleteCompanionMemory)
 	s.mux.HandleFunc("POST /api/v1/companion/loops", s.handleCreateCompanionLoop)
 	s.mux.HandleFunc("PATCH /api/v1/companion/loops/{id}", s.handlePatchCompanionLoop)

@@ -14,6 +14,7 @@ const (
 	DefaultMaxChars           = 160
 	MinMaxChars               = 60
 	MaxMaxChars               = 1200
+	MaxMemoryHistory          = 10
 	DefaultGreetingTTLHours   = 12
 	MaxGreetingTTLHours       = 7 * 24
 	MaxGreetingRunes          = 40
@@ -58,21 +59,42 @@ type Config struct {
 	Greeting                *DraftGreeting `json:"greeting,omitempty"`
 }
 
+// MemorySnapshot stores one immutable content revision for a living memory item.
+// It intentionally excludes permissions, lock/pin flags, sync flags, and nested history.
+type MemorySnapshot struct {
+	Version int64    `json:"version"`
+	SavedAt string   `json:"savedAt"`
+	Reason  string   `json:"reason,omitempty"`
+	Content string   `json:"content"`
+	Sources []string `json:"sources,omitempty"`
+}
+
+// MemoryHistoryView is returned only by the dedicated history endpoint.
+type MemoryHistoryView struct {
+	ID      string           `json:"id"`
+	Version int64            `json:"version"`
+	Pinned  bool             `json:"pinned"`
+	History []MemorySnapshot `json:"history"`
+}
+
 // Memory represents one structured living memory item maintained by the main cat
 // (or manually edited by the user) with explicit per-agent visibility.
 type Memory struct {
-	ID            string   `json:"id"`
-	Title         string   `json:"title"`
-	Prompt        string   `json:"prompt"`
-	MaxChars      int      `json:"maxChars"`
-	VisibleAgents []string `json:"visibleAgents"` // ["*"] means all agents, or explicit agent IDs
-	AutoUpdate    bool     `json:"autoUpdate"`
-	SyncCLI       bool     `json:"syncCli"`
-	Content       string   `json:"content"`
-	Sources       []string `json:"sources"`
-	UpdatedAt     string   `json:"updatedAt,omitempty"`
-	SortOrder     int      `json:"sortOrder"`
-	Truncated     bool     `json:"truncated,omitempty"`
+	ID            string           `json:"id"`
+	Title         string           `json:"title"`
+	Prompt        string           `json:"prompt"`
+	MaxChars      int              `json:"maxChars"`
+	VisibleAgents []string         `json:"visibleAgents"` // ["*"] means all agents, or explicit agent IDs
+	AutoUpdate    bool             `json:"autoUpdate"`
+	SyncCLI       bool             `json:"syncCli"`
+	Pinned        bool             `json:"pinned,omitempty"`
+	Version       int64            `json:"version"`
+	Content       string           `json:"content"`
+	Sources       []string         `json:"sources"`
+	History       []MemorySnapshot `json:"history,omitempty"`
+	UpdatedAt     string           `json:"updatedAt,omitempty"`
+	SortOrder     int              `json:"sortOrder"`
+	Truncated     bool             `json:"truncated,omitempty"`
 }
 
 // OpenLoop represents an unresolved personal follow-up ("挂念") tracked by the main cat.
@@ -121,15 +143,25 @@ type CreateMemoryInput struct {
 
 // UpdateMemoryInput selectively updates a living memory item.
 type UpdateMemoryInput struct {
-	Title         *string   `json:"title,omitempty"`
-	Prompt        *string   `json:"prompt,omitempty"`
-	MaxChars      *int      `json:"maxChars,omitempty"`
-	VisibleAgents *[]string `json:"visibleAgents,omitempty"`
-	AutoUpdate    *bool     `json:"autoUpdate,omitempty"`
-	SyncCLI       *bool     `json:"syncCli,omitempty"`
-	Content       *string   `json:"content,omitempty"`
-	Sources       *[]string `json:"sources,omitempty"`
-	ByAgent       bool      `json:"-"`
+	Title           *string   `json:"title,omitempty"`
+	Prompt          *string   `json:"prompt,omitempty"`
+	MaxChars        *int      `json:"maxChars,omitempty"`
+	VisibleAgents   *[]string `json:"visibleAgents,omitempty"`
+	AutoUpdate      *bool     `json:"autoUpdate,omitempty"`
+	SyncCLI         *bool     `json:"syncCli,omitempty"`
+	Pinned          *bool     `json:"pinned,omitempty"`
+	ExpectedVersion *int64    `json:"expectedVersion,omitempty"`
+	Content         *string   `json:"content,omitempty"`
+	Sources         *[]string `json:"sources,omitempty"`
+	ByAgent         bool      `json:"-"`
+}
+
+// RestoreMemoryInput restores a living memory's content and sources from a saved snapshot.
+// Both SnapshotVersion and ExpectedVersion are required; force override is disallowed.
+type RestoreMemoryInput struct {
+	SnapshotVersion *int64 `json:"snapshotVersion"`
+	ExpectedVersion *int64 `json:"expectedVersion"`
+	ByAgent         bool   `json:"byAgent,omitempty"`
 }
 
 // CreateLoopInput creates a new open loop ("挂念").
