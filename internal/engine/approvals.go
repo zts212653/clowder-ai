@@ -234,7 +234,7 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 	}
 
 	sourceMsgID = strings.TrimSpace(rawSourceMsgID)
-	if sourceMsgID == "" && fromID != "" {
+	if fromID != "" {
 		e.mu.Lock()
 		if s := e.slots[slotKey{topicID: topicID, agentID: fromID}]; s != nil && s.busy && s.activeMsgID != "" {
 			sourceMsgID = s.activeMsgID
