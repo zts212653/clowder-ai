@@ -40,6 +40,7 @@ func setupTestGroupPeer(t *testing.T, relayURL, displayName string, cats []store
 
 	attDir := filepath.Join(dir, "attachments")
 	gm := NewGroupManager(st, rm, attDir)
+	t.Cleanup(gm.Close)
 	var mu sync.Mutex
 	var received []IncomingMessageEvent
 	gm.SetProviders(

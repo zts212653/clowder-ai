@@ -109,18 +109,24 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 	}
 }
 
-// PauseFriendsLAN releases the isolated LAN direct listener before hot handover transfers
-// control to the successor so the new process can immediately bind the configured fixed port.
+// PauseFriendsLAN releases the isolated LAN direct listener and pauses group/friend background
+// writes before hot handover transfers directory ownership to the successor.
 func (s *Server) PauseFriendsLAN() {
+	if s.remoteState.groups != nil {
+		s.remoteState.groups.Close()
+	}
 	if s.remoteState.friends != nil {
 		s.remoteState.friends.Close()
 	}
 }
 
-// ResumeFriendsLAN re-starts the isolated LAN direct listener if a hot handover rolls back.
+// ResumeFriendsLAN restarts friends and groups background loops if a hot handover rolls back.
 func (s *Server) ResumeFriendsLAN() {
 	if s.remoteState.friends != nil {
 		s.remoteState.friends.Start()
+	}
+	if s.remoteState.groups != nil {
+		s.remoteState.groups.Start()
 	}
 }
 

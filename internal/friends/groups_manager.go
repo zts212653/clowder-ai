@@ -78,6 +78,9 @@ type GroupManager struct {
 	attachmentsDir string
 	httpClient     *http.Client
 
+	lifeMu sync.Mutex
+	bg     bgGroup
+
 	mu                  sync.RWMutex
 	dataDir             string
 	visualsDir          string
@@ -202,35 +205,6 @@ func (m *GroupManager) SetActivatedHook(fn func()) {
 	m.mu.Lock()
 	m.onActivatedFn = fn
 	m.mu.Unlock()
-}
-
-// Start registers relay WS push listeners and ensures relay stays connected when joined to any group.
-func (m *GroupManager) Start() {
-	if m.relayMgr == nil {
-		return
-	}
-	m.relayMgr.SetRoomEventHandler(m.handleRelayRoomEvent, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_ = m.SyncAll(ctx)
-	})
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		m.reconcileRelayWatch(ctx)
-	}()
-}
-
-// HandlePeerOnlineChange updates transient online flags when relay reports peer_status changes.
-func (m *GroupManager) HandlePeerOnlineChange(deviceID string, online bool) {
-	if !online {
-		m.clearWorkingForDevice(deviceID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := m.store.UpdateCatGroupMemberOnline(ctx, deviceID, online); err == nil {
-		m.notifyUpdated(ctx)
-	}
 }
 
 // IsFriend reports whether deviceID is in the local trusted friends list.
@@ -450,6 +424,9 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 }
 
 func (m *GroupManager) notifyUpdated(ctx context.Context) {
+	if m.bg.isClosed() || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
 	m.mu.RLock()
 	fn := m.onUpdatedFn
 	m.mu.RUnlock()

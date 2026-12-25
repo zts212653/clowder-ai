@@ -140,10 +140,12 @@ func lanAddrPriority(hostPort string) int {
 }
 
 type lanServer struct {
-	ln   net.Listener
-	srv  *http.Server
-	host string
-	port int
+	ln     net.Listener
+	srv    *http.Server
+	host   string
+	port   int
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // lanListenHostFor returns loopback during `go test` so ephemeral test binaries
@@ -243,27 +245,39 @@ func startLANServer(port int, onPacket func(ctx context.Context, raw []byte) ([]
 		_, _ = w.Write(respBytes)
 	})
 
+	baseCtx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{
 		Handler:           mux,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      12 * time.Second,
 	}
 	srv.SetKeepAlivesEnabled(false)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_ = srv.Serve(ln)
 	}()
-	return &lanServer{ln: ln, srv: srv, host: host, port: actualPort}, nil
+	return &lanServer{ln: ln, srv: srv, host: host, port: actualPort, cancel: cancel, done: done}, nil
 }
 
 func (l *lanServer) Close() {
 	if l == nil {
 		return
 	}
+	if l.cancel != nil {
+		l.cancel()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = l.srv.Shutdown(ctx)
+	if err := l.srv.Shutdown(ctx); err != nil {
+		_ = l.srv.Close()
+	}
 	_ = l.ln.Close()
+	if l.done != nil {
+		<-l.done
+	}
 }
 
 // Only the local user can opt into DNS, loopback or public addresses via

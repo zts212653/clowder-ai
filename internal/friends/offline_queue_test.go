@@ -488,7 +488,7 @@ func TestLANOnlyOfflineCardQueuesLocallyAndFlushesWhenPeerReturns(t *testing.T) 
 	defer fmB2.Close()
 	defer rmB2.Close()
 
-	fmA.flushLocalOutgoingRequests()
+	fmA.flushLocalOutgoingRequests(ctx)
 
 	waitCondition(t, 4*time.Second, "B receives LAN flushed request", func() bool {
 		snap := fmB2.Snapshot(ctx)

@@ -29,17 +29,17 @@ func (m *Manager) enqueueMailboxPacket(ctx context.Context, toDeviceID, kind str
 }
 
 func (m *Manager) handleRelayConnected() {
-	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed {
+	if m.isClosed() {
 		return
 	}
 	m.triggerMailboxSync()
-	go m.flushLocalOutgoingRequests()
+	m.bg.goRun(m.flushLocalOutgoingRequests)
 }
 
 func (m *Manager) triggerMailboxSync() {
+	if m.isClosed() {
+		return
+	}
 	m.mailboxMu.Lock()
 	if m.mailboxSyncing {
 		m.mailboxDirty = true
@@ -50,15 +50,23 @@ func (m *Manager) triggerMailboxSync() {
 	m.mailboxDirty = false
 	m.mailboxMu.Unlock()
 
-	go m.runMailboxSyncLoop()
+	if !m.bg.goRun(m.runMailboxSyncLoop) {
+		m.mailboxMu.Lock()
+		m.mailboxSyncing = false
+		m.mailboxDirty = false
+		m.mailboxMu.Unlock()
+	}
 }
 
-func (m *Manager) runMailboxSyncLoop() {
+func (m *Manager) runMailboxSyncLoop(ctx context.Context) {
 	for {
-		m.syncRelayMailboxOnce()
+		if ctx.Err() == nil {
+			m.syncRelayMailboxOnce(ctx)
+		}
 		m.mailboxMu.Lock()
-		if !m.mailboxDirty {
+		if !m.mailboxDirty || ctx.Err() != nil {
 			m.mailboxSyncing = false
+			m.mailboxDirty = false
 			m.mailboxMu.Unlock()
 			return
 		}
@@ -67,18 +75,15 @@ func (m *Manager) runMailboxSyncLoop() {
 	}
 }
 
-func (m *Manager) syncRelayMailboxOnce() {
-	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed || m.relayMgr == nil || m.relayMgr.EffectiveRelayURL() == "" {
+func (m *Manager) syncRelayMailboxOnce(parentCtx context.Context) {
+	if parentCtx.Err() != nil || m.isClosed() || m.relayMgr == nil || m.relayMgr.EffectiveRelayURL() == "" {
 		return
 	}
 	id, err := m.identity()
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 	defer cancel()
 	items, err := m.relayMgr.FetchPeerMailbox(ctx)
 	if err != nil || len(items) == 0 {
@@ -87,18 +92,15 @@ func (m *Manager) syncRelayMailboxOnce() {
 
 	ackIDs := make([]string, 0, len(items))
 	for _, item := range items {
-		m.mu.RLock()
-		isClosed := m.closed
-		m.mu.RUnlock()
-		if isClosed {
+		if parentCtx.Err() != nil || m.isClosed() {
 			break
 		}
 		if m.processMailboxItem(ctx, id, item) {
 			ackIDs = append(ackIDs, item.ID)
 		}
 	}
-	if len(ackIDs) > 0 {
-		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if len(ackIDs) > 0 && parentCtx.Err() == nil && !m.isClosed() {
+		ackCtx, ackCancel := context.WithTimeout(parentCtx, 5*time.Second)
 		_ = m.relayMgr.AckPeerMailbox(ackCtx, ackIDs)
 		ackCancel()
 	}
@@ -116,7 +118,11 @@ func (m *Manager) processMailboxItem(ctx context.Context, id *relay.IdentityKey,
 			return !isTransientMailboxError(err)
 		}
 		if autoAccepted && len(fromPub) == 65 {
-			go m.deliverAcceptNotificationAsync(item.FromDeviceID, fromPub)
+			fromID := item.FromDeviceID
+			pubCopy := append([]byte(nil), fromPub...)
+			m.bg.goRun(func(bgCtx context.Context) {
+				m.deliverAcceptNotificationAsync(bgCtx, fromID, pubCopy)
+			})
 		}
 		return true
 	case KindFriendAccept:
@@ -160,18 +166,15 @@ func isTransientMailboxError(err error) bool {
 	return strings.Contains(err.Error(), "已满")
 }
 
-func (m *Manager) deliverAcceptNotificationAsync(targetDeviceID string, peerPubRaw []byte) {
-	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed {
+func (m *Manager) deliverAcceptNotificationAsync(parentCtx context.Context, targetDeviceID string, peerPubRaw []byte) {
+	if parentCtx.Err() != nil || m.isClosed() {
 		return
 	}
 	id, err := m.identity()
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 6*time.Second)
 	defer cancel()
 
 	_, packet, err := m.sealFriendAcceptPacket(ctx, id, targetDeviceID, peerPubRaw)
@@ -183,16 +186,22 @@ func (m *Manager) deliverAcceptNotificationAsync(targetDeviceID string, peerPubR
 		lanAddrs = candidateLANAddrs(f)
 	}
 	_, _, _, _, derr := m.dispatchPacket(ctx, targetDeviceID, lanAddrs, packet, false, nil)
-	if derr != nil && !isPeerRejectedAccept(derr) {
+	if derr != nil && !isPeerRejectedAccept(derr) && parentCtx.Err() == nil {
 		_ = m.enqueueMailboxPacket(ctx, targetDeviceID, KindFriendAccept, packet)
 	}
 }
 
-func (m *Manager) flushLocalOutgoingRequests() {
+func (m *Manager) flushLocalOutgoingRequests(ctx context.Context) {
+	if ctx.Err() != nil || m.isClosed() {
+		return
+	}
 	st := m.store.snapshot()
 	for _, r := range st.OutgoingRequests {
+		if ctx.Err() != nil || m.isClosed() {
+			return
+		}
 		if EffectiveRequestDelivery(r.Delivery) == RequestDeliveryLocal {
-			m.flushOneOutgoingRequest(r.DeviceID)
+			m.flushOneOutgoingRequest(ctx, r.DeviceID)
 		}
 	}
 	m.reconcileLocalRetryLoop()
@@ -201,7 +210,10 @@ func (m *Manager) flushLocalOutgoingRequests() {
 // flushOneOutgoingRequest tries to promote a locally queued outgoing friend request
 // either to direct real-time delivery (if peer is online) or to the relay E2EE mailbox
 // (once the peer's verified public key is known).
-func (m *Manager) flushOneOutgoingRequest(deviceID string) {
+func (m *Manager) flushOneOutgoingRequest(parentCtx context.Context, deviceID string) {
+	if parentCtx.Err() != nil {
+		return
+	}
 	release, ok := m.acquireOutgoingProbe(deviceID)
 	if !ok {
 		return
@@ -216,7 +228,7 @@ func (m *Manager) flushOneOutgoingRequest(deviceID string) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 8*time.Second)
 	defer cancel()
 
 	signPub := strings.TrimSpace(req.SignPub)
@@ -365,7 +377,7 @@ func (m *Manager) hasLocalQueuedRequests() bool {
 func (m *Manager) reconcileLocalRetryLoop() {
 	need := m.hasLocalQueuedRequests()
 	m.mu.Lock()
-	if m.closed || !need {
+	if m.bg.isClosed() || !need {
 		if m.localRetryStop != nil {
 			close(m.localRetryStop)
 			m.localRetryStop = nil
@@ -377,19 +389,27 @@ func (m *Manager) reconcileLocalRetryLoop() {
 		m.mu.Unlock()
 		return
 	}
+	ctx, done, ok := m.bg.enter()
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
 	stopCh := make(chan struct{})
 	m.localRetryStop = stopCh
 	m.mu.Unlock()
 
 	go func(stop <-chan struct{}) {
+		defer done()
 		ticker := time.NewTicker(localQueueRetryInterval)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-ctx.Done():
+				return
 			case <-stop:
 				return
 			case <-ticker.C:
-				m.flushLocalOutgoingRequests()
+				m.flushLocalOutgoingRequests(ctx)
 			}
 		}
 	}(stopCh)

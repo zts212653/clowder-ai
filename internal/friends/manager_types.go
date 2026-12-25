@@ -3,11 +3,13 @@ package friends
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -28,6 +30,7 @@ var (
 	ErrTooManyFriendFiles  = errors.New("单条好友消息最多发送 8 个附件")
 	ErrFriendFileNotFound  = errors.New("好友文件不存在或已过期")
 	ErrFriendFileForbidden = errors.New("无权访问该好友文件")
+	ErrManagerClosed       = errors.New("friends manager closed")
 )
 
 const (
@@ -424,4 +427,90 @@ func sanitizeFriendCatAvatar(raw string) string {
 		return clean
 	}
 	return ""
+}
+
+type lookupCandidate struct {
+	deviceID   string
+	name       string
+	deviceName string
+}
+
+// lookupByQueryLayered resolves a query against a slice of peer records in strict priority order:
+//  1. Exact DeviceID, normalized FriendID, or Fingerprint (unique identity; never shadowed by a spoofed name).
+//     If the query itself is strictly a device/friend ID literal and misses Pass 1, return notFoundErr
+//     instead of falling back to another peer whose display name mimics that ID.
+//  2. Exact Name match (case-sensitive first, then case-insensitive); multiple hits return ambiguousErr.
+//  3. DeviceID prefix or exact DeviceName match; multiple hits return ambiguousErr.
+func lookupByQueryLayered(n int, at func(i int) lookupCandidate, query string, notFoundErr, ambiguousErr error) (int, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return -1, notFoundErr
+	}
+	qLower := strings.ToLower(q)
+	normDevID, _, hasNorm := NormalizeFriendID(q)
+
+	// Pass 1: exact unique identity match only.
+	for i := 0; i < n; i++ {
+		c := at(i)
+		if strings.EqualFold(c.deviceID, q) ||
+			(hasNorm && strings.EqualFold(c.deviceID, normDevID)) ||
+			strings.EqualFold(relay.FormatFingerprint(c.deviceID), q) {
+			return i, nil
+		}
+	}
+	if IsExactFriendIDSyntax(q) {
+		return -1, notFoundErr
+	}
+
+	formatAmbiguous := func(indices []int) error {
+		parts := make([]string, 0, len(indices))
+		for _, idx := range indices {
+			c := at(idx)
+			parts = append(parts, fmt.Sprintf("%s (%s)", c.deviceID, strings.TrimSpace(c.name)))
+		}
+		return fmt.Errorf("%w: %q matches multiple records: %s (specify device ID)", ambiguousErr, q, strings.Join(parts, ", "))
+	}
+
+	// Pass 2: exact Name match (case-sensitive first, then case-insensitive).
+	var exactName, foldName []int
+	for i := 0; i < n; i++ {
+		name := strings.TrimSpace(at(i).name)
+		if name == "" {
+			continue
+		}
+		if name == q {
+			exactName = append(exactName, i)
+		} else if strings.EqualFold(name, q) {
+			foldName = append(foldName, i)
+		}
+	}
+	if len(exactName) == 1 {
+		return exactName[0], nil
+	}
+	if len(exactName) > 1 {
+		return -1, formatAmbiguous(exactName)
+	}
+	if len(foldName) == 1 {
+		return foldName[0], nil
+	}
+	if len(foldName) > 1 {
+		return -1, formatAmbiguous(foldName)
+	}
+
+	// Pass 3: DeviceID prefix or exact DeviceName match.
+	var fallback []int
+	for i := 0; i < n; i++ {
+		c := at(i)
+		devName := strings.TrimSpace(c.deviceName)
+		if strings.HasPrefix(strings.ToLower(c.deviceID), qLower) || (devName != "" && strings.EqualFold(devName, q)) {
+			fallback = append(fallback, i)
+		}
+	}
+	if len(fallback) == 1 {
+		return fallback[0], nil
+	}
+	if len(fallback) > 1 {
+		return -1, formatAmbiguous(fallback)
+	}
+	return -1, notFoundErr
 }

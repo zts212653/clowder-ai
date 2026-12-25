@@ -13,7 +13,7 @@ import (
 
 func (m *Manager) acquireOutgoingProbe(deviceID string) (func(), bool) {
 	m.mu.Lock()
-	if m.closed {
+	if m.bg.isClosed() {
 		m.mu.Unlock()
 		return nil, false
 	}
@@ -32,7 +32,10 @@ func (m *Manager) acquireOutgoingProbe(deviceID string) (func(), bool) {
 
 // probeOutgoingRequest checks whether a peer who received our outgoing request has already
 // approved us while we were offline. If so, their signed ping reply promotes them to Friends.
-func (m *Manager) probeOutgoingRequest(deviceID string) {
+func (m *Manager) probeOutgoingRequest(parentCtx context.Context, deviceID string) {
+	if parentCtx.Err() != nil {
+		return
+	}
 	release, ok := m.acquireOutgoingProbe(deviceID)
 	if !ok {
 		return
@@ -51,7 +54,7 @@ func (m *Manager) probeOutgoingRequest(deviceID string) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 6*time.Second)
 	defer cancel()
 	rep, via, latency, activeAddr, err := m.sendPingPacket(ctx, id, req.DeviceID, peerPubRaw, req.LANAddrs)
 	if err != nil {
