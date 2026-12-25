@@ -202,6 +202,7 @@ type Engine struct {
 	rateLimitRetryDelays    []time.Duration
 	rateLimitRetryDelaysSet bool
 	retryCountdownTick      time.Duration
+	stallCfg                turnStallConfig
 
 	wg            sync.WaitGroup
 	autoArchiveMu sync.Mutex
@@ -331,6 +332,7 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 		transientRetryDelays: append([]time.Duration(nil), defaultTransientRetryDelays...),
 		rateLimitRetryDelays: append([]time.Duration(nil), defaultRateLimitRetryDelays...),
 		retryCountdownTick:   defaultRetryCountdownTick,
+		stallCfg:             defaultTurnStallConfig(),
 		endless: engineEndlessState{
 			tuning:      defaultEndlessTuning(),
 			timers:      map[string]endlessTimerEntry{},
@@ -417,6 +419,27 @@ func (e *Engine) getRetryCountdownTick() time.Duration {
 	d := e.retryCountdownTick
 	e.mu.Unlock()
 	return d
+}
+
+// SetTurnStallConfigForTest overrides the silent-turn watchdog thresholds and clock for deterministic tests.
+func (e *Engine) SetTurnStallConfigForTest(modelTimeout, toolTimeout, wakeGrace, wakeJump, checkInterval time.Duration, nowFn func() time.Time) {
+	e.mu.Lock()
+	e.stallCfg = turnStallConfig{
+		modelTimeout:  modelTimeout,
+		toolTimeout:   toolTimeout,
+		wakeGrace:     wakeGrace,
+		wakeJump:      wakeJump,
+		checkInterval: checkInterval,
+		now:           nowFn,
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) getTurnStallConfig() turnStallConfig {
+	e.mu.Lock()
+	cfg := e.stallCfg
+	e.mu.Unlock()
+	return cfg
 }
 
 // reserveAccountLaunchSlot reserves the next staggered start time for (adapter, accountID)

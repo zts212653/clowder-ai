@@ -33,7 +33,42 @@ func (st *attemptStreamState) markOpenToolsModelMoved() {
 	}
 }
 
-func (tr *turnRunner) consumeAttemptEvents(handle runtime.RunHandle, attempt int) *store.Usage {
+func (tr *turnRunner) dispatchAttemptEvent(st *attemptStreamState, ev runtime.Event) bool {
+	switch ev.Kind {
+	case runtime.EventSessionInit:
+		tr.handleSessionInit(st, ev)
+		return true
+	case runtime.EventModelUpdate:
+		tr.handleModelUpdate(st, ev)
+		return true
+	case runtime.EventTextDelta:
+		tr.handleTextDelta(st, ev)
+		return ev.Text != ""
+	case runtime.EventThinkingDelta:
+		tr.handleThinkingDelta(st, ev)
+		return ev.Text != ""
+	case runtime.EventToolUse:
+		tr.handleToolUse(st, ev)
+		return true
+	case runtime.EventToolProgress:
+		return tr.handleToolProgress(st, ev)
+	case runtime.EventToolResult:
+		tr.handleToolResult(st, ev)
+		return true
+	case runtime.EventRetry:
+		tr.handleRetryEvent(st, ev)
+		return true
+	case runtime.EventUsage:
+		return tr.handleUsageEvent(st, ev)
+	case runtime.EventError:
+		tr.errText = ev.Err
+		return true
+	default:
+		return false
+	}
+}
+
+func (tr *turnRunner) consumeAttemptEvents(handle runtime.RunHandle, attempt int, attemptCancel context.CancelFunc) (*store.Usage, *turnStallInfo) {
 	st := &attemptStreamState{
 		attempt:   attempt,
 		toolSpans: map[string]*activeToolSpan{},
@@ -47,41 +82,49 @@ func (tr *turnRunner) consumeAttemptEvents(handle runtime.RunHandle, attempt int
 		lastEmptyProgressEmit: map[string]time.Time{},
 	}
 
-	for ev := range handle.Events() {
-		switch ev.Kind {
-		case runtime.EventSessionInit:
-			tr.handleSessionInit(st, ev)
-		case runtime.EventModelUpdate:
-			tr.handleModelUpdate(st, ev)
-		case runtime.EventTextDelta:
-			tr.handleTextDelta(st, ev)
-		case runtime.EventThinkingDelta:
-			tr.handleThinkingDelta(st, ev)
-		case runtime.EventToolUse:
-			tr.handleToolUse(st, ev)
-		case runtime.EventToolProgress:
-			tr.handleToolProgress(st, ev)
-		case runtime.EventToolResult:
-			tr.handleToolResult(st, ev)
-		case runtime.EventRetry:
-			tr.handleRetryEvent(st, ev)
-		case runtime.EventUsage:
-			tr.handleUsageEvent(st, ev)
-		case runtime.EventError:
-			tr.errText = ev.Err
+	wd := newTurnStallWatchdog(tr.e.getTurnStallConfig())
+	var tickCh <-chan time.Time
+	if wd.cfg.checkInterval > 0 && (wd.cfg.modelTimeout > 0 || wd.cfg.toolTimeout > 0 || wd.cfg.wakeGrace > 0) {
+		ticker := time.NewTicker(wd.cfg.checkInterval)
+		defer ticker.Stop()
+		tickCh = ticker.C
+	}
+
+	evCh := handle.Events()
+	var stall *turnStallInfo
+loop:
+	for {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				break loop
+			}
+			wd.onEvent(tr.dispatchAttemptEvent(st, ev))
+		case <-tickCh:
+			if detected := tr.checkStallTick(wd, st, attempt); detected != nil {
+				stall = detected
+				tr.clearActiveHandle(handle)
+				if attemptCancel != nil {
+					attemptCancel()
+				}
+				tr.drainStalledEvents(evCh, st)
+				break loop
+			}
 		}
 	}
 
 	st.progressEmitter.Stop()
 	if st.activeCLIRetryID != "" {
-		if tr.errText != "" {
+		if stall != nil {
+			tr.closeActiveCLIRetry(st, time.Now(), false, formatTurnStallError(*stall))
+		} else if tr.errText != "" {
 			tr.closeActiveCLIRetry(st, time.Now(), false, tr.errText)
 		} else {
 			tr.closeActiveCLIRetry(st, time.Now(), true, "重试结束")
 		}
 	}
 	tr.seg.closeThinking(time.Now().UTC())
-	return st.attemptUsage
+	return st.attemptUsage, stall
 }
 
 func (tr *turnRunner) closeActiveCLIRetry(st *attemptStreamState, now time.Time, ok bool, detail string) {
@@ -307,7 +350,7 @@ func (tr *turnRunner) handleToolUse(st *attemptStreamState, ev runtime.Event) {
 	})
 }
 
-func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Event) {
+func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Event) bool {
 	now := time.Now().UTC()
 	toolID := ev.ToolUseID
 	if st.attempt > 0 && toolID != "" {
@@ -331,6 +374,7 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 			"rev":       rev,
 			"timestamp": now.Format(time.RFC3339Nano),
 		}, now)
+		return true
 	} else if last, ok := st.lastEmptyProgressEmit[toolID]; !ok || now.Sub(last) >= toolProgressEmptySSEThrottle {
 		st.lastEmptyProgressEmit[toolID] = now
 		// Empty/unmodified progress must not advance lastEventAt; broadcast the
@@ -355,6 +399,7 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 			Data: statusData,
 		})
 	}
+	return false
 }
 
 func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event) {
@@ -499,7 +544,7 @@ func usageAdvanced(prev *store.Usage, ev runtime.Event) bool {
 	return ev.OutputTokens > prev.OutputTokens || ev.ReasoningTokens > prev.ReasoningTokens || ev.InputTokens > prev.InputTokens
 }
 
-func (tr *turnRunner) handleUsageEvent(st *attemptStreamState, ev runtime.Event) {
+func (tr *turnRunner) handleUsageEvent(st *attemptStreamState, ev runtime.Event) bool {
 	nowUTC := time.Now().UTC()
 	advanced := usageAdvanced(st.attemptUsage, ev)
 	if advanced {
@@ -529,6 +574,7 @@ func (tr *turnRunner) handleUsageEvent(st *attemptStreamState, ev runtime.Event)
 	}
 	tr.e.mu.Unlock()
 	tr.publishLiveUsage(st.attemptUsage)
+	return advanced
 }
 
 func usageHasActivity(u *store.Usage) bool {
