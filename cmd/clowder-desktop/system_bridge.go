@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"time"
 )
 
 type desktopSystemState struct {
@@ -47,6 +49,8 @@ type desktopSystemHandler interface {
 	ReloadUI() error
 	OpenPath(target string) (desktopSystemOpenResult, error)
 	Restart(req desktopSystemRestartRequest) (desktopSystemRestartResult, error)
+	BeginShellRefreshQuit() error
+	QuitForRestart()
 }
 
 func (b *desktopBridge) SetSystemHandler(h desktopSystemHandler) {
@@ -71,6 +75,7 @@ func (b *desktopBridge) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/system/autostart", b.handleSystemAutostart)
 	mux.HandleFunc("/system/reload-ui", b.handleSystemReloadUI)
 	mux.HandleFunc("/system/restart", b.handleSystemRestart)
+	mux.HandleFunc("/system/quit", b.handleSystemQuit)
 	mux.HandleFunc("/system/fresh-reset", b.handleFreshReset)
 	mux.HandleFunc("/system/reset", b.handleSystemReset)
 	mux.HandleFunc("/system/open", b.handleSystemOpen)
@@ -178,6 +183,29 @@ func (b *desktopBridge) handleSystemRestart(w http.ResponseWriter, r *http.Reque
 		statusCode = http.StatusAccepted
 	}
 	writeBridgeJSON(w, statusCode, res)
+}
+
+func (b *desktopBridge) handleSystemQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	got := r.Header.Get(desktopBridgeTokenHdr)
+	if len(got) == 0 || len(got) != len(b.quitToken) || subtle.ConstantTimeCompare([]byte(got), []byte(b.quitToken)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	h := b.getSystemHandler()
+	if h == nil {
+		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
+		return
+	}
+	if err := h.BeginShellRefreshQuit(); err != nil {
+		writeBridgeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
+		return
+	}
+	writeBridgeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+	time.AfterFunc(20*time.Millisecond, h.QuitForRestart)
 }
 
 func (b *desktopBridge) handleSystemOpen(w http.ResponseWriter, r *http.Request) {

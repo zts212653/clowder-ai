@@ -115,14 +115,13 @@ func main() {
 	syncInitialDesktopLocale(backend.URL)
 
 	shell.backendCtrl = newDesktopBackendController(backend, addr, dataPath, version, &shell.quitting)
+	safeNotifier := shell.initBridge(backend.URL)
 	if !useWailsSingleInstance() {
 		if takingOver {
 			_ = acquireDesktopInstanceWithWait(dataPath, 5*time.Second)
 		}
-		_ = updater.WriteDesktopState(dataPath, os.Getpid(), version)
+		shell.writeDesktopState()
 	}
-
-	safeNotifier := shell.initBridge(backend.URL)
 	if fresh && shell.bridge != nil {
 		shell.bridge.freshReset.Store(true)
 	}
@@ -194,6 +193,17 @@ func (s *desktopShell) stopWatchdog() {
 	s.stopWatchdogOnce.Do(func() {
 		close(s.watchdogStop)
 	})
+}
+
+func (s *desktopShell) writeDesktopState() {
+	s.uiMu.Lock()
+	br := s.bridge
+	s.uiMu.Unlock()
+	controlPort, quitToken := 0, ""
+	if br != nil {
+		controlPort, quitToken = br.port, br.quitToken
+	}
+	_ = updater.WriteDesktopStateWithControl(s.dataPath, os.Getpid(), version, controlPort, quitToken)
 }
 
 func (s *desktopShell) currentBackendURL() string {

@@ -793,7 +793,7 @@ func termDesktopOS() {
 	case "darwin", "linux":
 		_ = exec.Command("pkill", "-TERM", "-x", "clowder-desktop").Run()
 	case "windows":
-		cmd := exec.Command("taskkill", "/T", "/IM", "clowder-desktop.exe")
+		cmd := exec.Command("taskkill", "/IM", "clowder-desktop.exe")
 		procutil.HideWindow(cmd)
 		_ = cmd.Run()
 	}
@@ -804,7 +804,7 @@ func killDesktopOS() {
 	case "darwin", "linux":
 		_ = exec.Command("pkill", "-KILL", "-x", "clowder-desktop").Run()
 	case "windows":
-		cmd := exec.Command("taskkill", "/F", "/T", "/IM", "clowder-desktop.exe")
+		cmd := exec.Command("taskkill", "/F", "/IM", "clowder-desktop.exe")
 		procutil.HideWindow(cmd)
 		_ = cmd.Run()
 	}
@@ -966,12 +966,17 @@ func LaunchDesktopApp(install *DesktopInstall) error {
 	return desktopLaunchFn(install)
 }
 
-func launchDesktopAppOS(install *DesktopInstall) error {
+func launchDesktopAppOS(install *DesktopInstall, args ...string) error {
 	switch install.Kind {
 	case DesktopKindMacApp:
 		// Use -n so macOS always launches the freshly updated app bundle instead of
 		// routing the open request to a hidden draining legacy instance sharing the bundle ID.
-		out, err := exec.Command("open", "-n", "-a", install.Path).CombinedOutput()
+		cmdArgs := []string{"-n", "-a", install.Path}
+		if len(args) > 0 {
+			cmdArgs = append(cmdArgs, "--args")
+			cmdArgs = append(cmdArgs, args...)
+		}
+		out, err := exec.Command("open", cmdArgs...).CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))
 			if msg != "" {
@@ -982,9 +987,15 @@ func launchDesktopAppOS(install *DesktopInstall) error {
 		return nil
 	case DesktopKindWinDir:
 		_ = EnsureWindowsInstallIntegrity(install.Path, install.CLIBinPath)
-		return exec.Command(install.Path).Start()
+		cmd := exec.Command(install.Path, args...)
+		cmd.Dir = filepath.Dir(install.Path)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		_ = cmd.Process.Release()
+		return nil
 	default:
-		return exec.Command(install.Path).Start()
+		return exec.Command(install.Path, args...).Start()
 	}
 }
 

@@ -544,6 +544,18 @@ func (c *desktopSystemController) scheduleUnpackagedRelaunch(delay time.Duration
 	return nil
 }
 
+func (c *desktopSystemController) BeginShellRefreshQuit() error {
+	if c.shell == nil || strings.TrimSpace(c.shell.dataPath) == "" || !updater.IsKeepBackendOnQuitActive(filepath.Dir(c.shell.dataPath)) {
+		return errors.New("shell refresh quit requires active keep-backend marker")
+	}
+	c.shell.keepBackendOnQuit.Store(true)
+	return nil
+}
+
+func (c *desktopSystemController) QuitForRestart() {
+	c.quitForRestart()
+}
+
 func (c *desktopSystemController) quitForRestart() {
 	if c.quitAppFn != nil {
 		c.quitAppFn()

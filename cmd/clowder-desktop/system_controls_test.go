@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
 func TestDesktopBridgeSystemRoutes(t *testing.T) {
@@ -31,12 +34,14 @@ func TestDesktopBridgeSystemRoutes(t *testing.T) {
 	autostartEnabled := false
 	reloaded := false
 	var opened []string
+	var quitCalled atomic.Bool
 	ctrl := newDesktopSystemController(shell, nil, nil, br, nil, nil, nil)
 	ctrl.autostartIsEnabledFn = func() (bool, error) { return autostartEnabled, nil }
 	ctrl.autostartSetFn = func(en bool) error { autostartEnabled = en; return nil }
 	ctrl.reloadWindowFn = func() { reloaded = true }
 	ctrl.openFileFn = func(p string) error { opened = append(opened, p); return nil }
 	ctrl.queryWorkingFn = func() []string { return []string{"Active Topic"} }
+	ctrl.quitAppFn = func() { quitCalled.Store(true) }
 	br.SetSystemHandler(ctrl)
 
 	doReq := func(method, path string, body any) *http.Response {
@@ -110,7 +115,39 @@ func TestDesktopBridgeSystemRoutes(t *testing.T) {
 		t.Fatalf("expected direct log open: status=%d res=%+v", resp5.StatusCode, openRes2)
 	}
 
-	// 5. Unauthorized request rejected
+	// 5. POST /system/quit requires scoped quitToken AND active keep-backend marker,
+	// setting keepBackendOnQuit synchronously before 202.
+	doQuit := func(tok string) int {
+		req, _ := http.NewRequest(http.MethodPost, br.baseURL+"/system/quit", nil)
+		req.Header.Set(desktopBridgeTokenHdr, tok)
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("POST /system/quit: %v", err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := doQuit(br.token); code != http.StatusUnauthorized {
+		t.Fatalf("full bridge token must not authorize /system/quit, got %d", code)
+	}
+	if code := doQuit(br.quitToken); code != http.StatusConflict {
+		t.Fatalf("expected 409 without keep-backend marker, got %d", code)
+	}
+	if err := updater.MarkKeepBackendOnQuit(dir); err != nil {
+		t.Fatalf("MarkKeepBackendOnQuit: %v", err)
+	}
+	if code := doQuit(br.quitToken); code != http.StatusAccepted || !shell.keepBackendOnQuit.Load() {
+		t.Fatalf("expected 202 with synchronous keepBackendOnQuit=true, got code=%d keep=%v", code, shell.keepBackendOnQuit.Load())
+	}
+	deadline := time.Now().Add(time.Second)
+	for !quitCalled.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !quitCalled.Load() {
+		t.Fatal("expected quitCalled=true after accepted /system/quit")
+	}
+
+	// 6. Unauthorized request rejected
 	unauthReq, _ := http.NewRequest(http.MethodGet, br.baseURL+"/system/state", nil)
 	unauthResp, err := (&http.Client{Timeout: 5 * time.Second}).Do(unauthReq)
 	if err != nil {

@@ -211,7 +211,9 @@ type desktopBridge struct {
 	freshReset atomic.Bool
 	server     *http.Server
 	baseURL    string
+	port       int
 	token      string
+	quitToken  string
 	notifier   nativeNotifier
 	onFocus    func()
 
@@ -317,14 +319,24 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	if err != nil {
 		return nil, fmt.Errorf("generate bridge token: %w", err)
 	}
+	quitToken, err := generateBridgeToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate quit token: %w", err)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen desktop bridge: %w", err)
 	}
+	port := 0
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		port = tcpAddr.Port
+	}
 
 	b := &desktopBridge{
 		baseURL:        "http://" + ln.Addr().String(),
+		port:           port,
 		token:          token,
+		quitToken:      quitToken,
 		allowedOrigin:  origin,
 		notifier:       notifier,
 		onFocus:        onFocus,

@@ -317,7 +317,7 @@ func TestRestartDesktopAppRetriesAndVerifiesRunning(t *testing.T) {
 	desktopGracefulQuitFn = func() {}
 	desktopTermFn = func() { running = false }
 	desktopKillFn = func() {}
-	desktopLaunchFn = func(_ *DesktopInstall) error {
+	desktopLaunchFn = func(_ *DesktopInstall, _ ...string) error {
 		if running {
 			t.Fatalf("launch invoked before old desktop process exited")
 		}
@@ -339,7 +339,7 @@ func TestRestartDesktopAppRetriesAndVerifiesRunning(t *testing.T) {
 	// Case 2: app fails to stay running across both attempts -> must surface an error.
 	running = false
 	launchCount = 0
-	desktopLaunchFn = func(_ *DesktopInstall) error {
+	desktopLaunchFn = func(_ *DesktopInstall, _ ...string) error {
 		launchCount++
 		return nil
 	}
