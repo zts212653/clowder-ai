@@ -45,6 +45,19 @@ func (e *FieldLengthError) Error() string {
 
 func (e *FieldLengthError) Unwrap() error { return ErrFieldTooLong }
 
+// TruncateRunes caps s at max runes; max <= 0 returns s unchanged. Shared
+// short-title truncation for store writes and migration tooling.
+func TruncateRunes(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
 // CheckMaxRunes returns a FieldLengthError wrapping ErrFieldTooLong when the trimmed value exceeds maxRunes.
 func CheckMaxRunes(field, value string, maxRunes int) error {
 	if maxRunes <= 0 {

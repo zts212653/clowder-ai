@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -120,6 +121,16 @@ func openImportTestStore(t *testing.T) *store.Store {
 	return st
 }
 
+// importedTopic fetches the v2 topic imported for one v1 thread id.
+func importedTopic(t *testing.T, st *store.Store, threadID string) store.Topic {
+	t.Helper()
+	tp, err := st.GetTopicByExternalKey(context.Background(), "clowder:v1thread:"+threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tp
+}
+
 func TestImportTranscriptsThreadTopicFromJsonl(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -143,14 +154,14 @@ func TestImportTranscriptsThreadTopicFromJsonl(t *testing.T) {
 	if res.Sessions != 2 || res.TopicsImported != 1 || res.TopicsSkipped != 0 || res.MessagesImported != 4 || res.AssistantOnlySessions != 0 || res.EmptySessions != 0 || len(res.SessionErrors) != 0 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
-	topic, err := st.GetTopic(context.Background(), "thr-A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if topic.Title != "你好呀" || topic.TitleSource != store.TitleSourceAuto {
+	topic := importedTopic(t, st, "thr-A")
+	if topic.Title != "你好呀" || topic.TitleSource != store.TitleSourceAuto || topic.ExternalKey != "clowder:v1thread:thr-A" {
 		t.Fatalf("unexpected topic: %+v", topic)
 	}
-	msgs, err := st.ListMessages(context.Background(), "thr-A", 0)
+	if topic.LastReadSeq < 4 || topic.UnreadCount != 0 {
+		t.Fatalf("imported history must read as read: %+v", topic)
+	}
+	msgs, err := st.ListMessages(context.Background(), topic.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +205,8 @@ func TestImportTranscriptsFoldTextModesAndError(t *testing.T) {
 	if res.TopicsImported != 1 || res.MessagesImported != 2 || res.AssistantOnlySessions != 1 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
-	msgs, err := st.ListMessages(context.Background(), "thr-F", 0)
+	tpF := importedTopic(t, st, "thr-F")
+	msgs, err := st.ListMessages(context.Background(), tpF.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +246,8 @@ func TestImportTranscriptsCanonicalFallbackAssistantOnly(t *testing.T) {
 	if res.TopicsImported != 1 || res.MessagesImported != 1 || res.AssistantOnlySessions != 1 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
-	msgs, err := st.ListMessages(context.Background(), "thr-C", 0)
+	tpC := importedTopic(t, st, "thr-C")
+	msgs, err := st.ListMessages(context.Background(), tpC.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +256,7 @@ func TestImportTranscriptsCanonicalFallbackAssistantOnly(t *testing.T) {
 	}
 }
 
-func TestImportTranscriptsSkipsTrashIdempotentAndRebuilds(t *testing.T) {
+func TestImportTranscriptsSkipsTrashIdempotentNoRebuild(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeSessionDir(t, root, "thr-A", "mcode", "s-1", []string{
@@ -278,30 +291,25 @@ func TestImportTranscriptsSkipsTrashIdempotentAndRebuilds(t *testing.T) {
 		t.Fatalf("re-run should skip: %+v", res)
 	}
 
-	// Simulate an interrupted import: topic exists with only half the
-	// messages. The next run must rebuild to the planned count.
-	if err := st.DeleteTopic(ctx, "thr-A"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CreateTopic(ctx, store.Topic{ID: "thr-A", Title: "partial"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CreateMessage(ctx, store.Message{TopicID: "thr-A", SenderType: store.SenderUser, Content: "partial"}); err != nil {
+	// v2-side activity after the import (a continued conversation) must
+	// survive every re-run: the importer never deletes or rebuilds.
+	tpA := importedTopic(t, st, "thr-A")
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: tpA.ID, SenderType: store.SenderUser, Content: "v2 里续聊的新消息"}); err != nil {
 		t.Fatal(err)
 	}
 	res, err = ImportTranscripts(ctx, st, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.TopicsImported != 1 || res.MessagesImported != 2 {
-		t.Fatalf("rebuild did not run: %+v", res)
+	if res.TopicsSkipped != 1 || res.TopicsImported != 0 {
+		t.Fatalf("re-run after v2 activity must skip: %+v", res)
 	}
-	msgs, err := st.ListMessages(ctx, "thr-A", 0)
+	msgs, err := st.ListMessages(ctx, tpA.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(msgs) != 2 || msgs[0].Content != "嗨" {
-		t.Fatalf("rebuild result wrong: %+v", msgs)
+	if len(msgs) != 3 || msgs[2].Content != "v2 里续聊的新消息" {
+		t.Fatalf("v2-side message must survive: %+v", msgs)
 	}
 }
 
@@ -330,7 +338,8 @@ func TestImportTranscriptsJsonlOnlyDirsWithQuotePrefix(t *testing.T) {
 	if res.Sessions != 1 || res.TopicsImported != 1 || res.MessagesImported != 2 || res.AssistantOnlySessions != 0 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
-	msgs, err := st.ListMessages(context.Background(), "thr-J", 0)
+	tpJ := importedTopic(t, st, "thr-J")
+	msgs, err := st.ListMessages(context.Background(), tpJ.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,5 +351,193 @@ func TestImportTranscriptsJsonlOnlyDirsWithQuotePrefix(t *testing.T) {
 	}
 	if msgs[1].SenderType != store.SenderAgent || msgs[1].Content != "来了" {
 		t.Fatalf("assistant message wrong: %+v", msgs[1])
+	}
+}
+
+func TestImportTranscriptsSymlinkEscapeIgnored(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "threads", "thr-S", "mcode", "sessions", "s-1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	line := v1EnvLine("thr-S", "s-1", "inv-1", 1000, v1AssembledEvent("thr-S", "0001792935051653-0000aa-bbbbcccc", "越狱数据"))
+	if err := os.WriteFile(outside, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		// Creating symlinks on Windows needs privileges; the POSIX path below
+		// covers the containment check for every other platform.
+		return
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "events.live.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sessions != 0 || res.TopicsImported != 0 {
+		t.Fatalf("escaping symlink must be ignored: %+v", res)
+	}
+}
+
+func TestImportTranscriptsRedactsSecretsInErrorText(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	errPayload := `post https://api.example.com/v1: headers: {"Authorization": "Bearer sk-secret123", "Api-Key": "ak-999"} 失败`
+	writeSessionDir(t, root, "thr-E", "mcode", "s-1", []string{
+		v1EnvLine("thr-E", "s-1", "inv-1", 1000, map[string]any{"type": "error", "error": errPayload}),
+	}, nil)
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TopicsImported != 1 || res.MessagesImported != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	tp := importedTopic(t, st, "thr-E")
+	msgs, err := st.ListMessages(context.Background(), tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := msgs[0].ErrorText
+	if strings.Contains(text, "sk-secret123") || strings.Contains(text, "ak-999") {
+		t.Fatalf("secrets leaked into error_text: %q", text)
+	}
+	if !strings.Contains(text, "[redacted]") {
+		t.Fatalf("expected redaction marker: %q", text)
+	}
+}
+
+func TestImportTranscriptsTopLevelTextModeReplace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSessionDir(t, root, "thr-M", "mcode", "s-1", []string{
+		v1EnvLine("thr-M", "s-1", "inv-1", 1000, map[string]any{"type": "text", "textMode": "replace", "content": "第一段"}),
+		v1EnvLine("thr-M", "s-1", "inv-1", 1001, map[string]any{"type": "text", "textMode": "replace", "content": "第二段"}),
+	}, nil)
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TopicsImported != 1 || res.MessagesImported != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	tp := importedTopic(t, st, "thr-M")
+	msgs, err := st.ListMessages(context.Background(), tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Content != "第一段\n第二段" {
+		t.Fatalf("top-level replace must segment, not AAB: %+v", msgs)
+	}
+}
+
+func TestImportTranscriptsDedupesSameMsgAcrossSessions(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSessionDir(t, root, "thr-D", "mcode", "s-1", []string{
+		v1EnvLine("thr-D", "s-1", "inv-1", 1000, v1AssembledEvent("thr-D", "0001792935051653-0000dd-00000001", "同一条消息")),
+		v1EnvLine("thr-D", "s-1", "inv-1", 1001, v1TextEvent("会话一回复", "replace")),
+	}, nil)
+	// A later session replays the same v1 message id (rebuild/replay sidecar):
+	// only the repeated user message is dropped, its own reply stays.
+	writeSessionDir(t, root, "thr-D", "zcode", "s-2", []string{
+		v1EnvLine("thr-D", "s-2", "inv-2", 2000, v1AssembledEvent("thr-D", "0001792935051653-0000dd-00000001", "同一条消息")),
+		v1EnvLine("thr-D", "s-2", "inv-2", 2001, v1TextEvent("会话二回复", "replace")),
+	}, nil)
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TopicsImported != 1 || res.MessagesImported != 3 {
+		t.Fatalf("same msg id must import its user message once (3 messages): %+v", res)
+	}
+	tp := importedTopic(t, st, "thr-D")
+	msgs, err := st.ListMessages(context.Background(), tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 3 || msgs[0].Content != "同一条消息" || msgs[0].SenderType != store.SenderUser || msgs[2].Content != "会话二回复" {
+		t.Fatalf("dedup wrong: %+v", msgs)
+	}
+}
+
+func TestImportTranscriptsInterleavedSessionsChronological(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSessionDir(t, root, "thr-I", "mcode", "s-1", []string{
+		v1EnvLine("thr-I", "s-1", "inv-1", 1000, v1AssembledEvent("thr-I", "0001792935051653-0000ii-00000001", "甲一")),
+		v1EnvLine("thr-I", "s-1", "inv-1", 1001, v1TextEvent("回复甲", "replace")),
+	}, nil)
+	writeSessionDir(t, root, "thr-I", "zcode", "s-2", []string{
+		v1EnvLine("thr-I", "s-2", "inv-2", 1500, v1AssembledEvent("thr-I", "0001792935051653-0000ii-00000002", "丙一")),
+		v1EnvLine("thr-I", "s-2", "inv-2", 1501, v1TextEvent("回复丙", "replace")),
+	}, nil)
+	writeSessionDir(t, root, "thr-I", "mcode", "s-3", []string{
+		v1EnvLine("thr-I", "s-3", "inv-3", 1200, v1AssembledEvent("thr-I", "0001792935051653-0000ii-00000003", "乙一")),
+		v1EnvLine("thr-I", "s-3", "inv-3", 1201, v1TextEvent("回复乙", "replace")),
+	}, nil)
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TopicsImported != 1 || res.MessagesImported != 6 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	tp := importedTopic(t, st, "thr-I")
+	msgs, err := st.ListMessages(context.Background(), tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"甲一", "回复甲", "乙一", "回复乙", "丙一", "回复丙"}
+	for i, m := range msgs {
+		if m.Content != want[i] {
+			t.Fatalf("message %d = %q, want %q (interleave order broken)", i, m.Content, want[i])
+		}
+	}
+}
+
+func TestImportTranscriptsPreExistingExternalKeySkipped(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSessionDir(t, root, "thr-P", "mcode", "s-1", []string{
+		v1EnvLine("thr-P", "s-1", "inv-1", 1000, v1AssembledEvent("thr-P", "0001792935051653-0000pp-00000001", "导入源里的消息")),
+		v1EnvLine("thr-P", "s-1", "inv-1", 1001, v1TextEvent("导入源回复", "replace")),
+	}, nil)
+	st := openImportTestStore(t)
+	ctx := context.Background()
+	// A v2-native topic already bound to this v1 thread identity: the
+	// operator continued the conversation in v2 before importing.
+	if _, err := st.CreateTopic(ctx, store.Topic{Title: "v2 里先建的话题", ExternalKey: "clowder:v1thread:thr-P"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tp, err := st.GetTopicByExternalKey(ctx, "clowder:v1thread:thr-P")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderUser, Content: "v2 里先聊的内容"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ImportTranscripts(ctx, st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TopicsSkipped != 1 || res.TopicsImported != 0 || res.MessagesImported != 0 {
+		t.Fatalf("pre-existing external_key must skip: %+v", res)
+	}
+	msgs, err := st.ListMessages(ctx, tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Content != "v2 里先聊的内容" {
+		t.Fatalf("v2-native topic must survive untouched: %+v", msgs)
 	}
 }

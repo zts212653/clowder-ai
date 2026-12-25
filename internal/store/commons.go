@@ -38,6 +38,11 @@ func ensureDistinctCommons(dataPath, sharedPath string) error {
 	return nil
 }
 
+// SQLiteFileURI exposes the file-URI escaping so read-only migration DSNs
+// escape paths (spaces, unicode, windows separators) the same way the store
+// does internally.
+func SQLiteFileURI(p string) string { return sqliteFileURI(p) }
+
 func sqliteFileURI(p string) string {
 	slashed := filepath.ToSlash(p)
 	// Normalize Windows drive-letter and UNC backslashes even when exercised on Unix tests.

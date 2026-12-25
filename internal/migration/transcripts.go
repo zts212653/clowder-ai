@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -28,12 +28,19 @@ import (
 // JSONL is the primary source: only assembled envelopes there carry the user
 // prompt (message-channel body tail, anchored by channel sourceRefs);
 // canonical projections are an assistant-only fallback. One v1 thread becomes
-// one v2 topic (sessions ordered by first event time); one invocation becomes
-// one turn: the user message plus text events folded into a single assistant
-// reply (textMode append concatenates, replace starts a new segment, segments
-// join with newline); error events set error_text with status=error; tool and
-// lifecycle events produce no messages. Import is idempotent per thread via
-// message-count comparison with deterministic rebuild on mismatch, and
+// one v2 topic with a store-generated ID; the v1 identity lives in the topic
+// external_key (clowder:v1thread:<threadId>) so re-runs find their topic and
+// never touch v2-side content — an existing topic is skipped, never rebuilt
+// or deleted. One invocation becomes one turn: the user message plus text
+// events folded into a single assistant reply (textMode append concatenates,
+// replace starts a new segment, segments join with newline); error events
+// set error_text with status=error after secret redaction; tool and
+// lifecycle events produce no messages. Topic and messages are created in a
+// single transaction and last_read_seq is pinned to the final seq so
+// imported history does not flood the inbox as unread. Sessions are merged
+// per thread in true chronological order; the same v1 message quoted by two
+// sessions is imported once. Source sidecars must be plain regular files
+// inside the import root — symlinks escaping the root are ignored — and
 // storage-trash directories are skipped.
 
 const (
@@ -88,6 +95,7 @@ type v1Envelope struct {
 
 type v1EventBody struct {
 	Type                    string          `json:"type"`
+	TextMode                string          `json:"textMode"`
 	Content                 json.RawMessage `json:"content"`
 	AssistantOutputFragment json.RawMessage `json:"assistantOutputFragment"`
 	OutputMessage           json.RawMessage `json:"outputMessage"`
@@ -118,13 +126,16 @@ type v1Session struct {
 
 // v1Turn accumulates one v1 invocation (one agent turn).
 type v1Turn struct {
-	user     string
-	speaker  string
-	hasUser  bool
-	fold     foldState
-	hasFold  bool
-	errText  string
-	hasError bool
+	firstT         int64
+	msgID          string
+	user           string
+	speaker        string
+	hasUser        bool
+	userDuplicated bool
+	fold           foldState
+	hasFold        bool
+	errText        string
+	hasError       bool
 }
 
 // foldState folds text events honoring textMode: append concatenates onto
@@ -164,7 +175,7 @@ func ImportTranscripts(ctx context.Context, st *store.Store, root string) (Trans
 	order := []string{}
 	for _, dir := range dirs {
 		res.Sessions++
-		events, unreadable, readErr := readV1SessionEvents(ctx, dir)
+		events, unreadable, readErr := readV1SessionEvents(ctx, root, dir)
 		if readErr != nil {
 			res.SessionErrors = append(res.SessionErrors, fmt.Sprintf("%s: %v", dir, readErr))
 			continue
@@ -197,23 +208,15 @@ func ImportTranscripts(ctx context.Context, st *store.Store, root string) (Trans
 			res.EmptySessions += len(sessions)
 			continue
 		}
-		existing, listErr := st.ListMessages(ctx, threadID, 0)
-		if listErr != nil {
-			res.SessionErrors = append(res.SessionErrors, fmt.Sprintf("topic %s: %v", threadID, listErr))
-			continue
-		}
-		_, getErr := st.GetTopic(ctx, threadID)
+		externalKey := v1ThreadExternalKey(threadID)
+		_, getErr := st.GetTopicByExternalKey(ctx, externalKey)
 		switch {
 		case getErr == nil:
-			if len(existing) == planned {
-				res.TopicsSkipped++
-				continue
-			}
-			// Partial import from an interrupted run: rebuild deterministically.
-			if err := st.DeleteTopic(ctx, threadID); err != nil {
-				res.SessionErrors = append(res.SessionErrors, fmt.Sprintf("topic %s: rebuild: %v", threadID, err))
-				continue
-			}
+			// Already imported. v2-side content — including replies added after
+			// the import — is never touched: the old delete-and-rebuild path
+			// destroyed continued conversations and was rejected in review.
+			res.TopicsSkipped++
+			continue
 		case errors.Is(getErr, store.ErrNotFound):
 			// fresh import
 		default:
@@ -221,28 +224,19 @@ func ImportTranscripts(ctx context.Context, st *store.Store, root string) (Trans
 			continue
 		}
 		topic := store.Topic{
-			ID:          threadID,
-			Title:       truncateRunes(v1ThreadTitle(threadID, turns), maxImportTitleRunes),
+			Title:       store.TruncateRunes(v1ThreadTitle(threadID, turns), maxImportTitleRunes),
 			TitleSource: store.TitleSourceAuto,
+			Status:      store.TopicIdle,
+			ExternalKey: externalKey,
 		}
-		if _, err := st.CreateTopic(ctx, topic, nil); err != nil {
+		if _, imported, err := st.CreateImportedTopic(ctx, topic, buildImportedMessages(turns)); err != nil {
+			// One transaction: a failed import leaves no half-built topic behind.
 			res.SessionErrors = append(res.SessionErrors, fmt.Sprintf("topic %s: %v", threadID, err))
 			continue
+		} else {
+			res.TopicsImported++
+			res.MessagesImported += imported
 		}
-		messages := 0
-		failed := false
-		for _, t := range turns {
-			if err := t.emit(ctx, st, threadID, &messages); err != nil {
-				res.SessionErrors = append(res.SessionErrors, fmt.Sprintf("topic %s: %v", threadID, err))
-				failed = true
-				break
-			}
-		}
-		if failed {
-			continue
-		}
-		res.TopicsImported++
-		res.MessagesImported += messages
 	}
 	return res, nil
 }
@@ -269,7 +263,7 @@ func findV1SessionDirs(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && v1SessionFileMarkers[d.Name()] {
+		if d.Type().IsRegular() && v1SessionFileMarkers[d.Name()] && regularFileWithin(root, p) {
 			found[filepath.Dir(p)] = true
 		}
 		return nil
@@ -288,9 +282,12 @@ func findV1SessionDirs(root string) ([]string, error) {
 // readV1SessionEvents reads one session directory. JSONL sidecars are the
 // primary source; the canonical table is the fallback. Rows are ordered by
 // envelope time and deduplicated by (invocationId, eventNo, type).
-func readV1SessionEvents(ctx context.Context, dir string) (events []v1Envelope, unreadable int, err error) {
+func readV1SessionEvents(ctx context.Context, root, dir string) (events []v1Envelope, unreadable int, err error) {
 	for _, name := range []string{v1LiveFile, v1EvidenceFile} {
 		path := filepath.Join(dir, name)
+		if !regularFileWithin(root, path) {
+			continue
+		}
 		f, openErr := os.Open(path)
 		if errors.Is(openErr, fs.ErrNotExist) {
 			continue
@@ -324,7 +321,7 @@ func readV1SessionEvents(ctx context.Context, dir string) (events []v1Envelope, 
 	// entries are appended first so deduplication prefers them: only JSONL
 	// assembled envelopes carry the user prompt.
 	dbPath := filepath.Join(dir, v1InvocationDBName)
-	if _, statErr := os.Stat(dbPath); statErr == nil {
+	if regularFileWithin(root, dbPath) {
 		cEvents, cUnreadable, cErr := readV1CanonicalEnvelopes(ctx, dbPath)
 		if cErr != nil {
 			return nil, unreadable, cErr
@@ -353,7 +350,7 @@ func readV1SessionEvents(ctx context.Context, dir string) (events []v1Envelope, 
 // order. Individual rows that fail to parse are skipped and counted; only a
 // broken database aborts.
 func readV1CanonicalEnvelopes(ctx context.Context, path string) (events []v1Envelope, unreadable int, err error) {
-	dsn := v1SQLiteFileURI(path) + "?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(ON)"
+	dsn := store.SQLiteFileURI(path) + "?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(ON)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, 0, fmt.Errorf("open v1 session db: %w", err)
@@ -401,7 +398,7 @@ func buildV1Session(events []v1Envelope, dir string) v1Session {
 		key := env.InvocationID
 		turn, ok := byKey[key]
 		if !ok {
-			turn = &v1Turn{}
+			turn = &v1Turn{firstT: env.T}
 			byKey[key] = turn
 			order = append(order, key)
 		}
@@ -425,14 +422,29 @@ func buildV1Session(events []v1Envelope, dir string) v1Session {
 	return s
 }
 
-// planThread orders the sessions of one thread by first event time and
-// returns their turns in chronological order.
+// planThread merges the turns of every session in one thread and orders them
+// by their first event time, so interleaved sessions (A, B, A, B) stay in
+// true chronological order instead of being concatenated per session. The
+// same v1 message quoted by two sessions (rebuild/replay sidecars) is kept
+// once — the earliest occurrence wins.
 func planThread(sessions []v1Session) []*v1Turn {
-	sorted := append([]v1Session{}, sessions...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].firstT < sorted[j].firstT })
 	var turns []*v1Turn
-	for _, s := range sorted {
+	for _, s := range sessions {
 		turns = append(turns, s.turns...)
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].firstT < turns[j].firstT })
+	seen := map[string]bool{}
+	for _, t := range turns {
+		if t.msgID == "" {
+			continue
+		}
+		if seen[t.msgID] {
+			// The same v1 message replayed by a later session: drop only the
+			// repeated user message; the turn's own reply is distinct and stays.
+			t.userDuplicated = true
+			continue
+		}
+		seen[t.msgID] = true
 	}
 	return turns
 }
@@ -449,16 +461,17 @@ func (t *v1Turn) apply(env v1Envelope) {
 		t.fold.add(content, v1TextMode(ev))
 	case "request_generation_assembled":
 		if !t.hasUser {
-			if txt, sp, ok := v1UserText(ev.Envelope); ok && txt != "" {
+			if txt, sp, msgID, ok := v1UserText(ev.Envelope); ok && txt != "" {
 				t.user = txt
 				t.speaker = sp
+				t.msgID = msgID
 				t.markUser()
 			}
 		}
 	case "error":
 		if !t.hasError {
 			if txt, ok := v1ErrorText(ev.Error); ok {
-				t.errText = txt
+				t.errText = sanitizeV1ErrorText(txt)
 				t.markError()
 			}
 		}
@@ -473,7 +486,7 @@ func (t *v1Turn) markError() { t.hasError = true }
 
 func (t *v1Turn) plannedMessages() int {
 	n := 0
-	if t.hasUser {
+	if t.hasUser && !t.userDuplicated {
 		n++
 	}
 	if t.hasFold || t.hasError {
@@ -482,40 +495,42 @@ func (t *v1Turn) plannedMessages() int {
 	return n
 }
 
-func (t *v1Turn) emit(ctx context.Context, st *store.Store, topicID string, count *int) error {
-	if t.hasUser {
-		if _, err := st.CreateMessage(ctx, store.Message{
-			TopicID:    topicID,
-			SenderType: store.SenderUser,
-			SenderName: t.speaker,
-			Content:    t.user,
-		}); err != nil {
-			return err
+// buildImportedMessages renders planned turns into message rows; the topic
+// ID is assigned by the store inside the import transaction.
+func buildImportedMessages(turns []*v1Turn) []store.Message {
+	out := make([]store.Message, 0, len(turns)*2)
+	for _, t := range turns {
+		if t.hasUser && !t.userDuplicated {
+			out = append(out, store.Message{
+				SenderType: store.SenderUser,
+				SenderName: t.speaker,
+				Content:    t.user,
+			})
 		}
-		*count++
+		if t.hasFold || t.hasError {
+			m := store.Message{
+				SenderType: store.SenderAgent,
+				Content:    t.fold.String(),
+				ErrorText:  t.errText,
+			}
+			if t.hasError {
+				m.Status = store.StatusError
+			}
+			out = append(out, m)
+		}
 	}
-	if t.hasFold || t.hasError {
-		m := store.Message{
-			TopicID:    topicID,
-			SenderType: store.SenderAgent,
-			Content:    t.fold.String(),
-			ErrorText:  t.errText,
-		}
-		if t.hasError {
-			m.Status = store.StatusError
-		}
-		if _, err := st.CreateMessage(ctx, m); err != nil {
-			return err
-		}
-		*count++
-	}
-	return nil
+	return out
 }
 
-// v1TextMode extracts the text folding mode of a text event: outputMessage
-// textMode on JSONL rows, assistantOutputFragment mode on canonical rows,
-// defaulting to append.
+// v1TextMode extracts the text folding mode of a text event: top-level
+// textMode first, then outputMessage textMode on JSONL rows,
+// assistantOutputFragment mode on canonical rows, defaulting to append.
 func v1TextMode(ev v1EventBody) string {
+	if ev.TextMode != "" {
+		// Ignoring the top-level field used to import replace segments as
+		// append+append (AAB).
+		return ev.TextMode
+	}
 	if len(ev.OutputMessage) > 0 {
 		var om struct {
 			TextMode string `json:"textMode"`
@@ -536,34 +551,41 @@ func v1TextMode(ev v1EventBody) string {
 }
 
 // v1UserText extracts the user prompt from an assembled envelope: the
-// message-channel body tail carries the conversation-history block, anchored
-// by the channel sourceRefs message id when present.
-func v1UserText(raw json.RawMessage) (string, string, bool) {
+// message-channel body tail carries the conversation-history block. A
+// channel may carry several message sourceRefs (the prompt quotes another
+// message): the anchor that actually matches a history line in the body
+// wins, so speaker and identity are never taken from a quoted-but-absent
+// reference. Returns the text, the speaker and the matched v1 message id.
+func v1UserText(raw json.RawMessage) (string, string, string, bool) {
 	if len(raw) == 0 {
-		return "", "", false
+		return "", "", "", false
 	}
 	var ae v1AssembledEnvelope
 	if err := json.Unmarshal(raw, &ae); err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	for _, ch := range ae.Channels {
 		if ch.Channel != "message" {
 			continue
 		}
-		msgID := ""
+		var refs []string
 		for _, sr := range ch.SourceRefs {
 			if sr.Owner == "message" && sr.Ref != "" {
 				if i := strings.LastIndex(sr.Ref, ":"); i >= 0 {
-					msgID = sr.Ref[i+1:]
+					refs = append(refs, sr.Ref[i+1:])
 				}
-				break
 			}
 		}
-		if txt, sp, ok := v1UserTextFromBody(ch.Body, msgID); ok {
-			return txt, sp, true
+		for _, msgID := range refs {
+			if txt, sp, ok := v1UserTextFromBody(ch.Body, msgID); ok {
+				return txt, sp, msgID, true
+			}
+		}
+		if txt, sp, ok := v1UserTextFromBody(ch.Body, ""); ok {
+			return txt, sp, "", true
 		}
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 func v1UserTextFromBody(body, msgID string) (string, string, bool) {
@@ -688,30 +710,50 @@ func v1ThreadTitle(threadID string, turns []*v1Turn) string {
 	return threadID
 }
 
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max])
+// v1ThreadExternalKey namespaces the v1 thread identity under the same
+// clowder: prefix family as group/friend/companion topics, so idempotent
+// re-runs find their topic regardless of the store-generated v2 ID.
+func v1ThreadExternalKey(threadID string) string {
+	return "clowder:v1thread:" + threadID
 }
 
-// v1SQLiteFileURI mirrors store sqliteFileURI so read-only DSNs escape paths
-// (spaces, unicode, windows separators) the same way.
-func v1SQLiteFileURI(p string) string {
-	slashed := filepath.ToSlash(p)
-	if strings.HasPrefix(slashed, "//") {
-		rest := strings.TrimPrefix(slashed, "//")
-		host, restPath, _ := strings.Cut(rest, "/")
-		u := url.URL{Scheme: "file", Host: host, Path: "/" + restPath}
-		return u.String()
+// regularFileWithin reports whether path is a plain regular file (not a
+// symlink) whose resolved location stays inside root. It hardens the import
+// against session trees that link evidence outside the source directory.
+func regularFileWithin(root, path string) bool {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
 	}
-	if !strings.HasPrefix(slashed, "/") {
-		slashed = "/" + slashed
+	// Resolve both sides: on macOS /var is a symlink to /private/var, so an
+	// unresolved root would reject every real file beneath a resolved path.
+	rootResolved, err := procutil.EvalPath(root)
+	if err != nil {
+		return false
 	}
-	u := url.URL{Scheme: "file", Path: slashed}
-	return u.String()
+	resolved, err := procutil.EvalPath(path)
+	if err != nil {
+		return false
+	}
+	return procutil.HasPathPrefix(resolved, rootResolved)
+}
+
+// v1BearerTokenRe strips bearer tokens from error payloads before they
+// land in error_text.
+var v1BearerTokenRe = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]+`)
+
+// v1SecretAssignRe strips credential-looking assignments (JSON-quoted keys
+// and values both tolerated); the key structure is kept, only the value is
+// redacted.
+var v1SecretAssignRe = regexp.MustCompile(`(?i)((?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)"?\s*[:=]\s*)("[^"]*"|[^\s,"'}\]]+)`)
+
+// sanitizeV1ErrorText redacts credential-shaped fragments and caps the
+// length of v1 error payloads before they are persisted.
+func sanitizeV1ErrorText(s string) string {
+	s = v1BearerTokenRe.ReplaceAllString(s, "Bearer [redacted]")
+	s = v1SecretAssignRe.ReplaceAllString(s, "$1[redacted]")
+	if r := []rune(s); len(r) > 2000 {
+		s = string(r[:2000]) + "…[truncated]"
+	}
+	return s
 }
