@@ -985,21 +985,10 @@ func TestGroupFileDownloadBlocksStoredXSSAndSniffsMagic(t *testing.T) {
 	_ = st
 }
 
-func TestServerGroupCLIUploadEnforcesAgentBoundary(t *testing.T) {
-	// Isolate OS temp dir so we can construct a clean "outside" directory that is neither workspace, attachments, nor TempDir.
-	sandboxRoot := t.TempDir()
-	customTmp := filepath.Join(sandboxRoot, "tmp")
-	workspaceDir := filepath.Join(sandboxRoot, "workspace")
-	outsideDir := filepath.Join(sandboxRoot, "outside")
-	for _, d := range []string{customTmp, workspaceDir, outsideDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("TMPDIR", customTmp)
-	t.Setenv("TEMP", customTmp)
-	t.Setenv("TMP", customTmp)
+func TestServerGroupCLIUploadSensitiveBlocklist(t *testing.T) {
+	t.Parallel()
 
+	sandboxRoot := t.TempDir()
 	hub := relay.NewHub("", nil, "test-hub")
 	if err := hub.EnableRooms(filepath.Join(sandboxRoot, "rooms")); err != nil {
 		t.Fatal(err)
@@ -1008,10 +997,10 @@ func TestServerGroupCLIUploadEnforcesAgentBoundary(t *testing.T) {
 	hubSrv := httptest.NewServer(hub.Handler())
 	defer hubSrv.Close()
 
-	srv, st, _, gm := setupGroupServerNode(t, hubSrv.URL, "banban", "斑斑·丰")
+	srv, _, _, gm := setupGroupServerNode(t, hubSrv.URL, "banban", "斑斑·丰")
 
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", strings.NewReader(`{"name":"边界测试群"}`)))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", strings.NewReader(`{"name":"敏感路径测试群"}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create group status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1020,56 +1009,32 @@ func TestServerGroupCLIUploadEnforcesAgentBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Associate workspaceDir with a work topic to test caller topic workspace allowance.
-	proj, err := st.EnsureProject(context.Background(), "proj1", workspaceDir)
-	if err != nil {
+	regularFile := filepath.Join(sandboxRoot, "avatar.txt")
+	if err := os.WriteFile(regularFile, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	workTopic, err := st.CreateTopic(context.Background(), store.Topic{Title: "work"}, []string{proj.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	outsideFile := filepath.Join(outsideDir, "private.txt")
-	workspaceFile := filepath.Join(workspaceDir, "artifact.txt")
 	sensitiveFile := filepath.Join(gm.DataDir(), "relay.json")
-	for _, p := range []string{outsideFile, workspaceFile} {
-		if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 
-	sendCLI := func(agentID, topicID, filePath string) *httptest.ResponseRecorder {
+	sendCLI := func(agentID, filePath string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]any{
 			"text":      "upload test",
 			"filePaths": []string{filePath},
 			"agentId":   agentID,
-			"topicId":   topicID,
 		})
 		r := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/v1/groups/"+created.ID+"/messages", bytes.NewReader(body)))
 		return r
 	}
 
-	// 1. Agent uploading file outside allowed roots must be blocked (400).
-	if r := sendCLI("banban", workTopic.ID, outsideFile); r.Code != http.StatusBadRequest {
-		t.Fatalf("agent upload outside boundary status=%d body=%s, want 400", r.Code, r.Body.String())
-	}
-	// 2. Agent uploading file inside topic workspace must succeed (201).
-	if r := sendCLI("banban", workTopic.ID, workspaceFile); r.Code != http.StatusCreated {
-		t.Fatalf("agent upload workspace file status=%d body=%s, want 201", r.Code, r.Body.String())
-	}
-	// 3. Agent uploading sensitive file inside dataDir must be blocked (400).
-	if r := sendCLI("banban", workTopic.ID, sensitiveFile); r.Code != http.StatusBadRequest {
-		t.Fatalf("agent upload sensitive file status=%d body=%s, want 400", r.Code, r.Body.String())
-	}
-	// 4. Human uploading non-sensitive outside file succeeds (does not break normal human flow),
-	//    while human uploading sensitive dataDir file is still blocked (400).
-	if r := sendCLI("", "", outsideFile); r.Code != http.StatusCreated {
-		t.Fatalf("human upload regular outside file status=%d body=%s, want 201", r.Code, r.Body.String())
-	}
-	if r := sendCLI("", "", sensitiveFile); r.Code != http.StatusBadRequest {
-		t.Fatalf("human upload sensitive file status=%d body=%s, want 400", r.Code, r.Body.String())
+	// Non-sensitive files outside any workspace are allowed for both agents and humans;
+	// sensitive directories (e.g. dataDir) remain blocked with 400.
+	for _, agentID := range []string{"banban", ""} {
+		if r := sendCLI(agentID, regularFile); r.Code != http.StatusCreated {
+			t.Fatalf("upload regular file (agent=%q) status=%d body=%s, want 201", agentID, r.Code, r.Body.String())
+		}
+		if r := sendCLI(agentID, sensitiveFile); r.Code != http.StatusBadRequest {
+			t.Fatalf("upload sensitive file (agent=%q) status=%d body=%s, want 400", agentID, r.Code, r.Body.String())
+		}
 	}
 }
 

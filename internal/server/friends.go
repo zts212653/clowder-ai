@@ -677,12 +677,7 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 
 	validatedFiles := make([]string, 0, len(rawFiles))
 	for _, fp := range rawFiles {
-		var realPath string
-		if !body.DirectHuman {
-			realPath, err = s.validateAgentFriendUploadPath(r.Context(), body.TopicID, fp)
-		} else {
-			realPath, err = s.validateFriendUploadPath(fp)
-		}
+		realPath, err := s.validateFriendUploadPath(fp)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return

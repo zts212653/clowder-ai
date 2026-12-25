@@ -649,13 +649,12 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		if fp == "" {
 			continue
 		}
-		if aid != "" {
-			if verr := s.validateAgentGroupUploadPath(r.Context(), g, body.TopicID, fp); verr != nil {
-				writeErr(w, http.StatusBadRequest, verr)
-				return
-			}
+		realPath, verr := s.validateUploadPathBase(fp)
+		if verr != nil {
+			writeErr(w, http.StatusBadRequest, verr)
+			return
 		}
-		stagedFiles = append(stagedFiles, stagedWorkShareFile{Path: fp})
+		stagedFiles = append(stagedFiles, stagedWorkShareFile{Path: realPath})
 	}
 	if len(body.WorkRefs) > 0 {
 		if s.engine == nil {

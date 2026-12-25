@@ -174,7 +174,7 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 		t.Fatalf("receiver attachment HTTP fetch failed: %d", recAttB.Code)
 	}
 
-	// 2) Agent path confinement: file inside sensitive data directory must be rejected with 400.
+	// 2) Sensitive path blocklist: file inside sensitive data directory must be rejected with 400.
 	sensitiveFile := filepath.Join(fmA.DataDir(), "friends.json")
 	badBody, _ := json.Marshal(map[string]any{
 		"friend":    "泽丰",
@@ -189,10 +189,7 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 		t.Fatalf("expected 400 for sensitive path upload, got %d %s", recBad.Code, recBad.Body.String())
 	}
 
-	// 3) Agent path confinement: file outside topic workspace / temp / attachments must be rejected.
-	// Use user home dir (not inside os.TempDir or projDir) if writable, otherwise create a sibling outside projDir?
-	// Note: t.TempDir() is inside os.TempDir() which is allowed for agents; test a sensitive file under ~/.clowder-l via ValidateUploadPath,
-	// and test empty text + empty files -> 400.
+	// 3) Empty text + empty files must be rejected with 400.
 	emptyBody, _ := json.Marshal(map[string]any{
 		"friend":  "泽丰",
 		"text":    "   ",
