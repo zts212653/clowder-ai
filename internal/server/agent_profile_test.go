@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -220,13 +222,13 @@ func TestAgentProfileHTTPRejectsOversizedFieldsAtomically(t *testing.T) {
 		"summary": strings.Repeat("审", store.AgentProfileSummaryMaxRunes+1), "strengths": "合法改动",
 	}, http.StatusLocked, nil, withActor("agent"))
 
-	// 4. Unlocked agent write with oversized ignored protected summary + valid strengths -> 200.
+	// 4. Unlocked agent direct write is sealed and must use evolution.apply proposals instead.
 	patchJSON(t, h, profilePath, map[string]any{"autoUpdate": true}, nil)
-	patchJSON(t, h, profilePath, map[string]any{
+	doJSON(t, h, http.MethodPatch, profilePath, map[string]any{
 		"summary": strings.Repeat("审", store.AgentProfileSummaryMaxRunes+3), "strengths": "合法动态更新",
-	}, nil, withActor("agent"))
-	if afterIgnored, err := st.GetAgent(ctx, "codex"); err != nil || afterIgnored.Profile.Summary != exactSummary || afterIgnored.Profile.Strengths != "合法动态更新" {
-		t.Fatalf("expected protected summary preserved & strengths updated, got %+v err=%v", afterIgnored.Profile, err)
+	}, http.StatusLocked, nil, withActor("agent"))
+	if afterIgnored, err := st.GetAgent(ctx, "codex"); err != nil || afterIgnored.Profile.Summary != exactSummary || afterIgnored.Profile.Strengths != exactStrengths {
+		t.Fatalf("sealed agent write must not mutate profile, got %+v err=%v", afterIgnored.Profile, err)
 	}
 
 	// 5. Create agent with oversized profile -> 400 and not persisted.
@@ -255,16 +257,27 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateMessage(ctx, store.Message{
+	msg, err := st.CreateMessage(ctx, store.Message{
 		TopicID: topic.ID, SenderType: store.SenderUser, SenderName: "用户", Content: "Codex 修单测非常稳", Status: store.StatusComplete,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	h := srv.Handler()
 
-	// Pass 1: real update counted in organize summary.
+	// Pass 1: safe evidence-backed evolution proposal auto-applies and is counted.
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		patchJSON(t, h, "/api/v1/agents/codex/profile", `{"summary":"单测与回归修复主力","sources":["回归测试"]}`, nil, withActor("agent"))
+		propose := func(field, after string) {
+			raw, _ := json.Marshal(map[string]any{
+				"targetType": "profile", "targetId": "codex", "field": field,
+				"baseVersion": 0, "afterText": after,
+				"evidence": []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
+			})
+			_, _ = eng.CreateApproval(ctx, engine.CreateApprovalInput{
+				TopicID: topic.ID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
+				ActionType: engine.ActionEvolutionApply, Payload: raw,
+			})
+		}
+		propose("strengths", "单测与回归修复主力")
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
 	res1, err := mgr.OrganizeNow(ctx, true)
@@ -280,7 +293,15 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 
 	// Pass 3: clearing profile not counted as update.
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		doJSON(t, h, http.MethodPatch, "/api/v1/agents/codex/profile", map[string]any{"clear": true}, http.StatusLocked, nil, withActor("agent"))
+		raw, _ := json.Marshal(map[string]any{
+			"targetType": "profile", "targetId": "codex", "field": "strengths",
+			"baseVersion": 1, "afterText": "",
+			"evidence": []map[string]any{{"topicId": topic.ID, "messageId": msg.ID}},
+		})
+		_, _ = eng.CreateApproval(ctx, engine.CreateApprovalInput{
+			TopicID: topic.ID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
+			ActionType: engine.ActionEvolutionApply, Payload: raw,
+		})
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
 	if res3, err := mgr.OrganizeNow(ctx, true); err != nil || len(res3.UpdatedProfileIDs) != 0 {

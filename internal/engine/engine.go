@@ -185,11 +185,12 @@ type Engine struct {
 	runners     *runtime.Registry
 	broker      *Broker
 
-	cliEnv     engineCLIEnv
-	approvals  engineApprovalRegistry
-	hooks      engineHooks
-	streams    engineStreamStore
-	topicDrain engineTopicDrainLocks
+	cliEnv         engineCLIEnv
+	approvals      engineApprovalRegistry
+	approvalPolicy ApprovalCreatePolicy
+	hooks          engineHooks
+	streams        engineStreamStore
+	topicDrain     engineTopicDrainLocks
 
 	mu                      sync.Mutex
 	slots                   map[slotKey]*agentSlot

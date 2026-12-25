@@ -468,6 +468,8 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
@@ -478,6 +480,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		"-moments": true, "--moments": true,
 		"-sources": true, "--sources": true,
 		"-expected-version": true, "--expected-version": true,
+		"-evidence": true, "--evidence": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -545,10 +548,15 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		patch.Sources = &srcs
 	}
 
-	headers := map[string]string{}
 	if byAgent {
-		headers["X-Clowder-Actor"] = "agent"
+		current, err := fetchAgentByID(base, agentID)
+		if err != nil {
+			return err
+		}
+		return submitAgentProfileProposals(base, agentID, current, patch, evidenceFlags, *asJSON, out)
 	}
+
+	headers := map[string]string{}
 	var updated store.Agent
 	endpoint := base + "/api/v1/agents/" + url.PathEscape(agentID) + "/profile"
 	if err := companionDoJSON(http.MethodPatch, endpoint, patch, headers, &updated); err != nil {
@@ -558,9 +566,6 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		return encodeIndentedJSON(out, updated)
 	}
 	fmt.Fprintf(out, "已更新 %s（%s）的猫猫画像\n", updated.DisplayName, updated.ID)
-	if byAgent && patch.Summary != nil && store.NormalizeAgentProfile(store.AgentProfile{Summary: *patch.Summary}).Summary != updated.Profile.Summary {
-		fmt.Fprintln(out, "该成员已有分工摘要，已保留原值。如需修改，请在成员画像页调整。")
-	}
 	return nil
 }
 
@@ -571,9 +576,12 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
 		"-expected-version": true, "--expected-version": true,
+		"-evidence": true, "--evidence": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -594,10 +602,19 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 		return err
 	}
 	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
-	headers := map[string]string{}
 	if byAgent {
-		headers["X-Clowder-Actor"] = "agent"
+		current, err := fetchAgentByID(base, agentID)
+		if err != nil {
+			return err
+		}
+		var expected *int64
+		if visited["expected-version"] {
+			expected = expectedVersion
+		}
+		return submitAgentProfileClearProposals(base, agentID, current, expected, evidenceFlags, *asJSON, out)
 	}
+
+	headers := map[string]string{}
 	patch := store.AgentProfilePatch{Clear: true, ByAgent: byAgent}
 	if visited["expected-version"] {
 		if *expectedVersion < 0 {

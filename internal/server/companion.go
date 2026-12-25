@@ -121,6 +121,10 @@ func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Request) {
+	if isAgentOrCLIRequest(r) {
+		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
+		return
+	}
 	var in companion.CreateMemoryInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -168,8 +172,9 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	in := payload.UpdateMemoryInput
-	if payload.ByAgent || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
-		in.ByAgent = true
+	if payload.ByAgent || isAgentOrCLIRequest(r) {
+		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
+		return
 	}
 	mem, err := s.companionMgr().UpdateMemory(r.Context(), id, in)
 	if err != nil {
@@ -204,9 +209,7 @@ func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Req
 		return
 	}
 	in := payload.RestoreMemoryInput
-	if in.ByAgent || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
-		in.ByAgent = true
-	}
+	in.ByAgent = in.ByAgent || isAgentOrCLIRequest(r)
 	mem, err := s.companionMgr().RestoreMemory(r.Context(), id, in)
 	if err != nil {
 		writeCompanionMemoryErr(w, err)
@@ -217,8 +220,11 @@ func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleDeleteCompanionMemory(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	byAgent := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent")
-	if err := s.companionMgr().DeleteMemoryByActor(r.Context(), id, byAgent); err != nil {
+	if isAgentOrCLIRequest(r) {
+		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
+		return
+	}
+	if err := s.companionMgr().DeleteMemoryByActor(r.Context(), id, false); err != nil {
 		writeCompanionMemoryErr(w, err)
 		return
 	}

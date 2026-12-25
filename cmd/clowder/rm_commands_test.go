@@ -251,7 +251,7 @@ func TestCompanionLoopAndMemoryRemoveCLIRespectsLockedMemory(t *testing.T) {
 		t.Fatalf("loop rm: %v", err)
 	}
 
-	// 2. Create two custom memories via HTTP: one unlocked, one locked.
+	// 2. Create a locked memory via HTTP.
 	createMem := func(title string, autoUpdate bool) companion.Memory {
 		body, _ := json.Marshal(map[string]any{"title": title, "content": "note", "autoUpdate": autoUpdate})
 		resp, err := http.Post(ts.URL+"/api/v1/companion/memories", "application/json", bytes.NewReader(body))
@@ -263,20 +263,7 @@ func TestCompanionLoopAndMemoryRemoveCLIRespectsLockedMemory(t *testing.T) {
 		_ = json.NewDecoder(resp.Body).Decode(&m)
 		return m
 	}
-	unlocked := createMem("Temp Note", true)
 	locked := createMem("Locked Rule", false)
-
-	// Agent CLI can delete unlocked memory.
-	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, "--api", ts.URL, "--json"}, "", &out); err != nil {
-		t.Fatalf("memory rm unlocked: %v", err)
-	}
-
-	// Agent CLI must be rejected with 423 Locked on locked memory (ADR 018).
-	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "rm", locked.ID, "--api", ts.URL}, "", &out); err == nil || !strings.Contains(err.Error(), "locked") {
-		t.Fatalf("expected locked error when agent CLI deletes locked memory, got %v", err)
-	}
 
 	// Human HTTP DELETE (no agent header) still succeeds on locked memory.
 	req, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/companion/memories/"+locked.ID, nil)

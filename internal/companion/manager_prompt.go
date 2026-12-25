@@ -93,14 +93,16 @@ func (m *Manager) writeDailyCompanionSection(b *strings.Builder, loops []OpenLoo
 	if en {
 		b.WriteString("- When you notice a worthwhile new cue, user correction, or something to follow up on later, maintain it via local CLI:\n")
 		b.WriteString("  - List all living memories: `\"$CLOWDER_BIN\" companion list`\n")
-		b.WriteString("  - Update a living memory (stay within char limit; over-limit writes are rejected; never fabricate): `\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"Topic1,Topic2\"]`\n")
-		b.WriteString("  - View/update member profiles (unlocked & evidence-backed only; existing `--summary` is preserved): `\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"Topic1\"]`\n")
+		b.WriteString("  - Update a living memory (stay within char limit; over-limit writes are rejected; never fabricate): `\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"Topic1,Topic2\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - View/update member profiles (unlocked & evidence-backed only; existing `--summary` is preserved): `\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"Topic1\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - `--evidence` is optional for ordinary daily chat (the current topic's latest user message is used); during organizer runs cite the source message from this batch when possible.\n")
 		b.WriteString("  - Manage follow-ups (always pass structured `--due` RFC3339 or relative offset `2h`/`1d`/`3d`; `done` to close, `snooze` to defer, `rm` to delete): `\"$CLOWDER_BIN\" companion loop add \"Title\" --due \"<RFC3339|24h|3d>\" [--desc \"Details\"] [--topic <topicId>]` / `\"$CLOWDER_BIN\" companion loop update <id> [--title \"...\"] [--desc \"...\"] [--due \"...\"] [--topic <topicId>]` / `\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
 	} else {
 		b.WriteString("- 聊天中若捕获到值得记住的新线索、用户的纠偏或需要改日回访的挂念，可直接调用本机 CLI 顺手维护：\n")
 		b.WriteString("  - 查看全部记忆项：`\"$CLOWDER_BIN\" companion list`\n")
-		b.WriteString("  - 更新某条记忆（严守字数上限，超限会被拒写而非截断；无依据勿编造）：`\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"话题1,话题2\"]`\n")
-		b.WriteString("  - 查看/更新猫猫画像（仅限未锁定且有实证的成员；已有分工自动保留不覆写）：`\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"话题1\"]`\n")
+		b.WriteString("  - 更新某条记忆（严守字数上限，超限会被拒写而非截断；无依据勿编造）：`\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"话题1,话题2\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - 查看/更新猫猫画像（仅限未锁定且有实证的成员；已有分工自动保留不覆写）：`\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"话题1\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - `--evidence` 在普通日常对话中可选（默认取当前话题最新一条用户公开消息）；定时整理时请尽量引用本轮输入里的来源消息。\n")
 		b.WriteString("  - 维护挂念（一律传结构化 `--due` RFC3339 或相对偏移 `2h`/`1d`/`3d`；完成闭环用 `done`，推迟用 `snooze`，彻底删除用 `rm`）：`\"$CLOWDER_BIN\" companion loop add \"标题\" --due \"<RFC3339|24h|3d>\" [--desc \"说明\"] [--topic <话题ID>]` / `\"$CLOWDER_BIN\" companion loop update <id> [--title \"...\"] [--desc \"...\"] [--due \"...\"] [--topic <话题ID>]` / `\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
 	}
 }

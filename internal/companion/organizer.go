@@ -274,7 +274,7 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	res.ScannedTopics = scannedTopics
 	res.ScannedMsgs = len(deltaMsgs)
 
-	if err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs); err != nil {
+	if err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, since); err != nil {
 		runErr = err
 		return OrganizeResult{}, err
 	}
@@ -528,7 +528,7 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 	return len(topicSeen), latestEffective
 }
 
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage) error {
+func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, since time.Time) error {
 	if agent.ID == "" {
 		var err error
 		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
@@ -580,6 +580,42 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 			cleanup = binding.Cleanup
 		}
 	}
+	scopeMsgIDs := map[string]bool{}
+	earliest := time.Time{}
+	for _, dm := range deltaMsgs {
+		if dm.MessageID != "" {
+			scopeMsgIDs[dm.MessageID] = true
+		}
+		if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
+			earliest = eff
+		}
+	}
+	for _, msgs := range loopTopicMsgs {
+		for _, dm := range msgs {
+			if dm.MessageID != "" {
+				scopeMsgIDs[dm.MessageID] = true
+			}
+			if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
+				earliest = eff
+			}
+		}
+	}
+	evidenceSince := since
+	if evidenceSince.IsZero() {
+		evidenceSince = earliest
+	}
+	m.mu.Lock()
+	m.organizeScopeMsgIDs = scopeMsgIDs
+	m.organizeScopeSince = evidenceSince
+	m.organizeScopeActive = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.organizeScopeActive = false
+		m.organizeScopeMsgIDs = nil
+		m.organizeScopeSince = time.Time{}
+		m.mu.Unlock()
+	}()
 	if cleanup != nil {
 		defer cleanup()
 	}

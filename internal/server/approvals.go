@@ -29,6 +29,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(socialToggleLikeHandler{s})
 	s.engine.RegisterApprovalHandler(socialKnockHandler{s})
 	s.engine.RegisterApprovalHandler(&evolutionApplyHandler{server: s})
+	s.engine.SetApprovalCreatePolicy(s.decideEvolutionApprovalCreate)
 	s.engine.RegisterApprovalHandler(&feedbackDraftApprovalHandler{})
 }
 
@@ -149,6 +150,10 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, store.ErrApprovalTopicRejected) {
 			writeErr(w, http.StatusConflict, errors.New("当前话题已跳过问题反馈，不再重复弹出"))
+			return
+		}
+		if errors.Is(err, store.ErrApprovalAutoDailyLimit) {
+			writeErrWithFields(w, http.StatusConflict, err, map[string]any{"code": "auto_daily_limit"})
 			return
 		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)

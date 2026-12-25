@@ -38,7 +38,7 @@ func normalizeSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func stripLeadingMentions(s string) string {
+func StripLeadingMentions(s string) string {
 	s = strings.TrimSpace(s)
 	for strings.HasPrefix(s, "@") {
 		idx := strings.IndexFunc(s, unicode.IsSpace)
@@ -84,7 +84,7 @@ func (b *extractBucket) add(raw string, now time.Time) {
 	}
 	// Only allow a resend that prepends a plain @mention to merge into an existing unprefixed entry.
 	// Two distinct @prefixes (e.g. "@alice ..." vs "@bob ...") must never be merged by body alone.
-	stripped := stripLeadingMentions(original)
+	stripped := StripLeadingMentions(original)
 	bodyKey := normalizeSpaces(stripped)
 	hasMention := bodyKey != "" && bodyKey != fullKey
 	if hasMention {

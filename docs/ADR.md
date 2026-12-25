@@ -74,7 +74,7 @@
 好友外发 `friend.send` 沿用本机 API 与标准审批。好友默认自动放行，用户可按好友显式切换为「发送前问我」（未知非空策略同样先询问）。服务端从规范化载荷生成预览，正文最多 2,000 个 Unicode 码点。批准后核对来源话题仍可用，按完整设备 ID 发送，仅成功时写外发记录。
 将「结构化拍板（`decision`）」与「服务端副作用门禁（`action`）」收敛到 SQLite 单表 `approvals` 与 `Engine.RegisterApprovalHandler` 注册表；CLI 提供 `clowder ask`、`clowder approve`、`clowder schedule propose` 异步落单（不阻塞 CLI 进程）。人类批准时通过 SQLite CAS 原子结算防重复执行，批准后执行服务端副作用并将简洁结构化回执写回原话题（运行中走 `Steer`，空闲按 `wakePolicy` 唤醒）。左栏顶置常驻「收件箱（Inbox）」，采用推入式轻抽屉 + 话题原位审批卡并通过 `approval_updated` SSE 双边同步。
 - **曾考虑的方案**：按业务自建多张 proposal 表 + Outbox，或另增独立「审批中心」整岛与「待我回复」并存。因单 SQLite 下拆表徒增双写债、双收件口割裂心智而否决。
-- **影响与约束**：收件箱不另建聚合表，`GET /api/v1/inbox` 直接组合 `approvals` 与 `needs_reply`/`error` 话题避免双写；严禁将高危/持久副作用改为纯 prompt 口头确认绕过 `approvals` 门禁。
+- **影响与约束**：收件箱不另建聚合表，`GET /api/v1/inbox` 直接组合 `approvals` 与 `needs_reply`/`error` 话题避免双写；严禁将高危/持久副作用改为纯 prompt 口头确认绕过 `approvals` 门禁；受限系统进化由服务端统一判定，安全且证据有效时先以服务端内部身份在 `approvals` 写入 `approved + exec_status=none` 记录，再复用共享执行器静默执行并记录结果（跳过发卡、公开回执与待审收件箱）；凡命中目标锁定/固定、代码/脚本/命令/网址/永久删除/扩权/改同步范围或抹除依据、缺少本轮公开话题本人真实发言佐证三类越界时复用标准人工审批发卡；同一目标字段 UTC 自然日最多静默执行一次，重复、超限或旧基线跳过/冲突；单机协作信任边界明确不将请求头或客户端 `decidedBy` 当作强鉴权，仅依赖本机受限服务端入口与真实账本/快照，ADR 018/019 的锁定与固定硬墙不变。
 
 ### 017b：持久化话题队列细粒度控制（SQLite `queue_entries` 单真源 + 底栏胶囊抽屉与分段发送主键）
 在业务 SQLite 新增唯一待发队列账本 `queue_entries`（辅以 `topics.queue_paused` / `queue_pause_reason` / `queue_revision`）：仅记录尚未投递的工作，目标启动即原子扣减并在清空后删行，零终态墓碑、零与 `messages` 表双写；未投递的人类排队消息延迟至首个目标实际启动时再落入 `messages` 时间线，消除拖拽重排导致的 `seq` 倒挂与撤回残留。引擎提供无队头阻塞排程 `tryDrainTopic`（异目标并发、同目标保序）、逐成员混合 `steer / interrupt` 立即派发、带附件无损撤回重编，以及「热交接自动续跑 / 意外崩溃自动暂挂待确认」恢复机制。UI 将待发项收进底栏左侧安静胶囊，忙时发送钮采用分段主键 `[ 排入队列 ↵ | ▾ ]`，并与「停当前」解耦。
