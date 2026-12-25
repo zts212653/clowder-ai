@@ -1,11 +1,15 @@
 import {
   AppWindow,
+  ArrowRightToLine,
+  Minus,
+  XCircle,
   ChevronsLeft,
   ChevronsRight,
   FileDiff,
   Files,
   Globe,
   Layers,
+  MoreHorizontal,
   PanelRight,
   Pin,
   Plus,
@@ -15,7 +19,7 @@ import {
 import { useCallback, useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { isTabPinned, type WorkbenchTab } from "../../lib/workbenchTabs";
+import { getBatchCloseCounts, isTabPinned, type CloseScope, type WorkbenchTab } from "../../lib/workbenchTabs";
 import { useFileActions } from "../../ui/FileContextMenu";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { FolderPickerPopover } from "../../ui/FolderPickerPopover";
@@ -37,7 +41,7 @@ interface SceneWorkbenchHeaderProps {
   onSelectWorkbenchTab: (id?: string) => void;
   onNewTerminal?: () => void;
   onNewBrowser?: () => void;
-  onCloseWorkbenchTab: (id: string) => void;
+  onCloseWorkbenchTab: (id: string, scope?: CloseScope) => void;
   onPinWorkbenchTab: (id: string) => void;
   onSelectPanelTab: (tab: PanelTab) => void;
   onLoadChanges: () => void;
@@ -86,6 +90,7 @@ function WorkbenchTabItem({
   activeWorkbenchTabId,
   onSelect,
   onClose,
+  onMenu,
   onPin,
   onKeyDown,
 }: {
@@ -94,11 +99,11 @@ function WorkbenchTabItem({
   activeWorkbenchTabId?: string;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  onMenu: (e: React.MouseEvent, tab: WorkbenchTab) => void;
   onPin: (id: string) => void;
   onKeyDown: (e: KeyboardEvent<HTMLElement>, tabId: string) => void;
 }) {
   const { L } = useI18n();
-  const fileActions = useFileActions();
   const isActive = activeWorkbenchTabId === tab.id;
   const isTabFocusable = isActive || (!activeWorkbenchTabId && idx === 0);
   const pinned = isTabPinned(tab);
@@ -113,11 +118,7 @@ function WorkbenchTabItem({
       data-native-tooltip={tab.kind === "browser" || undefined}
       title={getWorkbenchTabTooltip(tab, L)}
       onClick={() => onSelect(tab.id)}
-      onContextMenu={(e) => {
-        if (tab.kind !== "file" && tab.kind !== "diff") return;
-        const targetRef = tab.kind === "diff" ? `${tab.repoPath.replace(/[\\/]+$/, "")}/${tab.relPath}` : tab.fileRef;
-        fileActions?.openContextMenu(e, { fileRef: targetRef, label: tab.title, hideOpenInTab: isActive && tab.kind === "file" });
-      }}
+      onContextMenu={e => onMenu(e, tab)}
       onAuxClick={(e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -477,6 +478,42 @@ function SceneWorkbenchWindowControls({
 
 export function SceneWorkbenchHeader(p: SceneWorkbenchHeaderProps) {
   const { L } = useI18n();
+  const fileActions = useFileActions();
+  const openMenu = (e: React.MouseEvent, tab?: WorkbenchTab) => {
+    const anchor = tab?.id ?? p.activeWorkbenchTabId ?? "";
+    const counts = getBatchCloseCounts({ tabs: p.workbenchTabs }, anchor);
+    const icons = { current: X, others: Minus, right: ArrowRightToLine, all: XCircle };
+    const labels = {
+      current: L("关闭当前", "Close tab"),
+      others: L("关闭其他", "Close other tabs"),
+      right: L("关闭右侧", "Close tabs to the right"),
+      all: L("关闭全部", "Close all tabs"),
+    };
+    const group = (close: () => void) => (
+      <div className="file-ctx-group">
+        {counts.pinned > 0 && (
+          <div className="file-ctx-head">
+            {L(`保留 ${counts.pinned} 个固定页签`, `Keeping ${counts.pinned} pinned`)}
+          </div>
+        )}
+        {(Object.keys(labels) as CloseScope[]).map(scope => {
+          const Icon = icons[scope];
+          return <button key={scope} type="button" role="menuitem" className="file-ctx-item"
+            disabled={!counts[scope]} onClick={() => { close(); p.onCloseWorkbenchTab(anchor, scope); }}>
+            <Icon size={14} className="file-ctx-ico" />
+            {labels[scope]}<span className="file-ctx-count">{counts[scope]}</span>
+          </button>;
+        })}
+      </div>
+    );
+    if (tab?.kind === "file" || tab?.kind === "diff") {
+      const fileRef = tab.kind === "diff" ? `${tab.repoPath.replace(/[\\/]+$/, "")}/${tab.relPath}` : tab.fileRef;
+      fileActions?.openContextMenu(e, {
+        fileRef, label: tab.title, extraGroup: group,
+        hideOpenInTab: tab.id === p.activeWorkbenchTabId && tab.kind === "file",
+      });
+    } else fileActions?.openActionMenu(e, group);
+  };
   const hasWorkbenchTabs = p.workbenchTabs.length > 0;
   const { tabStripRef, sceneTabsRef, handleWorkbenchTabKeyDown } = useWorkbenchTabStripNav({
     workbenchTabs: p.workbenchTabs,
@@ -507,11 +544,17 @@ export function SceneWorkbenchHeader(p: SceneWorkbenchHeaderProps) {
                 activeWorkbenchTabId={p.activeWorkbenchTabId}
                 onSelect={p.onSelectWorkbenchTab}
                 onClose={p.onCloseWorkbenchTab}
+                onMenu={openMenu}
                 onPin={p.onPinWorkbenchTab}
                 onKeyDown={handleWorkbenchTabKeyDown}
               />
             ))}
           </div>
+          <button type="button" className="scene-nav-btn" aria-haspopup="menu"
+            aria-label={L("页签操作", "Tab actions")} title={L("页签操作", "Tab actions")}
+            onClick={e => openMenu(e)}>
+            <MoreHorizontal size={15} />
+          </button>
           {p.onNewTerminal && (
             <button
               type="button"

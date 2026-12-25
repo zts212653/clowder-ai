@@ -324,7 +324,7 @@ function TopicSceneSlot({
         workbench.selectWorkbenchTab(activeTopic.id, id);
       }}
       onPinWorkbenchTab={(id) => workbench.toggleWorkbenchTabPin(activeTopic.id, id)}
-      onCloseWorkbenchTab={(id) => workbench.closeWorkbenchTab(activeTopic.id, id)}
+      onCloseWorkbenchTab={(id, scope) => workbench.closeWorkbenchTab(activeTopic.id, id, scope)}
       expanded={workbench.sceneExpanded}
       onToggleExpanded={() => workbench.setSceneExpanded((v) => !v)}
       activeTabContent={

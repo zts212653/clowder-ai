@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { cleanupClosedTabs } from "../src/lib/cleanupClosedTabs.ts";
 import test from "node:test";
 import {
   EMPTY_TOPIC_WORKBENCH,
   WORKBENCH_STORAGE_KEY,
   WORKBENCH_STORAGE_VERSION,
   closeTab,
+  resolveBatchClose,
+  getBatchCloseCounts,
   returnToApproval,
   isTabPinned,
   makeWorkCenterTab,
@@ -487,3 +490,65 @@ test("terminal tabs persist cwd/session metadata and drop transient status acros
   });
   assert.deepEqual(bad.tabs, []);
 });
+
+test("close scopes use the context tab, preserve pins and respect browse mode", () => {
+  const tabs = [fileTab("p", "p", true), fileTab("a"), diffTab("b"), fileTab("q", "q", true), fileTab("c")];
+  const state = stateWith(tabs, "c", true);
+  assert.deepEqual(getBatchCloseCounts(state, "b"), { current: 1, others: 2, right: 1, all: 3, pinned: 2 });
+  assert.equal(resolveBatchClose(state, "b", "current").next.activeTabId, "c");
+  for (const scope of ["others", "right"] as const) {
+    const { closed, next } = resolveBatchClose(state, "b", scope);
+    assert.deepEqual(closed.map(t => t.id), scope === "others" ? ["a", "c"] : ["c"]);
+    assert.equal(next.activeTabId, "b");
+    assert.equal(resolveBatchClose(stateWith(tabs, "p"), "b", scope).next.activeTabId, "p");
+    assert.equal(resolveBatchClose(stateWith(tabs), "b", scope).next.activeTabId, undefined);
+  }
+  assert.equal(resolveBatchClose(stateWith(tabs, "a"), "b", "all").next.activeTabId, "q");
+  const pinned = resolveBatchClose(state, "b", "all").next;
+  assert.equal(pinned.activeTabId, "q");
+  assert.deepEqual(pinned.tabs.map(t => t.id), ["p", "q"]);
+  assert.equal(resolveBatchClose(pinned, "q", "all").next, pinned);
+  assert.deepEqual(getBatchCloseCounts(state, ""), { current: 0, others: 0, right: 0, all: 3, pinned: 2 });
+  for (const auto of [true, false]) {
+    const next = resolveBatchClose({ ...stateWith([fileTab("a"), diffTab("b")], "a", true),
+      sceneOpenedByTab: auto }, "", "all").next;
+    assert.equal(next.sceneOpen, !auto);
+    assert.equal(next.activeTabId, undefined);
+  }
+});
+
+test("batch cleanup keeps failures, new tabs and pins and retries only failed resources", async () => {
+  let state = stateWith([
+    fileTab("a"), diffTab("b"), { kind: "browser", id: "web", title: "web", url: "about:blank" },
+    { kind: "terminal", id: "term", title: "shell", cwd: "/", sessionId: "session" },
+    { kind: "terminal", id: "starting", title: "shell", cwd: "/" },
+    { kind: "browser", id: "fixed", title: "fixed", url: "about:blank", pinned: true },
+  ], "web", true);
+  const calls: string[] = [];
+  const run = (targets: WorkbenchTab[], fail: boolean) => cleanupClosedTabs(targets, "", "all",
+    () => state, next => { state = next; }, new Set(), async id => { calls.push(id); },
+    async id => { calls.push(id); if (fail) throw Error("offline"); });
+  const result = run(resolveBatchClose(state, "", "all").closed, true);
+  state = upsertTab(toggleTabPinned(state, "a"), fileTab("new"));
+  const failed = await result;
+  assert.deepEqual(state.tabs.map(t => t.id), ["a", "term", "fixed", "new"]);
+  assert.equal(state.activeTabId, "new");
+  await run(failed, false);
+  assert.deepEqual(calls, ["web", "session", "session"]);
+  assert.deepEqual(state.tabs.map(t => t.id), ["a", "fixed", "new"]);
+});
+
+for (const count of [100, 500]) {
+  test(count + " document tabs close synchronously with one persisted change", async () => {
+    const state = stateWith(Array.from({ length: count }, (_, i) => fileTab(String(i))), "0", true);
+    const storage = makeMemoryStorage();
+    let writes = 0;
+    const set = storage.setItem;
+    storage.setItem = (key, value) => { writes++; set(key, value); };
+    const done = cleanupClosedTabs(resolveBatchClose(state, "0", "others").closed, "0", "others",
+      () => state, next => writeTopicWorkbench("topic", next, storage), new Set(), assert.fail, assert.fail);
+    assert.equal(writes, 1);
+    assert.deepEqual(readTopicWorkbench("topic", storage).tabs.map(t => t.id), ["0"]);
+    await done;
+  });
+}

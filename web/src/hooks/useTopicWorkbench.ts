@@ -15,7 +15,9 @@ import {
   insertDraftQuoteBlock,
   updateTopicDraft,
 } from "../lib/draftStore";
-import { tr } from "../lib/i18n";
+import { toast } from "../lib/toast";
+import { cleanupClosedTabs } from "../lib/cleanupClosedTabs";
+import { tr, useI18n } from "../lib/i18n";
 import { registerEmbeddedBrowser } from "../lib/openRouter";
 import {
   SCENE_OVERLAY_BREAKPOINT_PX,
@@ -25,6 +27,8 @@ import {
 import {
   EMPTY_TOPIC_WORKBENCH,
   closeTab,
+  resolveBatchClose,
+  type CloseScope,
   readWorkbenchStore,
   removeTopicWorkbench,
   returnToApproval,
@@ -81,22 +85,30 @@ function useWorkbenchStoreActions() {
     [applyTopicWorkbench],
   );
 
+  const pending = useRef(new Set<string>());
+  const { L } = useI18n();
   const closeWorkbenchTab = useCallback(
-    (topicId: string, tabId: string) => {
-      const tab = workbenchByTopicRef.current[topicId]?.tabs.find((t) => t.id === tabId);
-      if (tab?.kind === "browser" && !tab.pinned) {
-        void browserCommand("destroy", tabId).catch(console.error);
-      }
-      if (tab?.kind === "terminal" && !tab.pinned && tab.sessionId) {
-        void api.deleteTerminal(tab.sessionId).catch(() => {});
-      }
-      applyTopicWorkbench(topicId, (curr) => closeTab(curr, tabId));
+    (topicId: string, anchor: string, scope: CloseScope = "current") => {
+      const read = () => workbenchByTopicRef.current[topicId];
+      const state = read();
+      if (!state) return;
+      const run = async (targets: WorkbenchTab[]) => {
+        const failed = await cleanupClosedTabs(
+          targets, anchor, scope, read, next => applyTopicWorkbench(topicId, () => next),
+          pending.current, id => browserCommand("destroy", id), id => api.deleteTerminal(id),
+        );
+        if (failed.length) toast.error(L("部分页签未能关闭", "Some tabs could not be closed"), {
+          action: { label: L("重试", "Retry"), onClick: () => void run(failed) },
+        });
+      };
+      void run(resolveBatchClose(state, anchor, scope).closed);
     },
-    [applyTopicWorkbench],
+    [applyTopicWorkbench, L],
   );
 
   const toggleWorkbenchTabPin = useCallback(
     (topicId: string, tabId: string) => {
+      if (pending.current.has(tabId)) return;
       applyTopicWorkbench(topicId, (curr) => toggleTabPinned(curr, tabId));
       const tab = workbenchByTopicRef.current[topicId]?.tabs.find((t) => t.id === tabId);
       if (tab?.kind === "browser") {
@@ -121,6 +133,7 @@ function useWorkbenchStoreActions() {
   }, []);
 
   return {
+    pending,
     workbenchByTopic,
     workbenchByTopicRef,
     applyTopicWorkbench,
@@ -186,6 +199,7 @@ function upsertManagedBrowserTab(
 }
 
 function useWorkbenchBrowserBridge(params: {
+  pending: React.RefObject<Set<string>>;
   activeTopic: Topic | null;
   activeWorkbenchTabId?: string;
   workbenchByTopicRef: React.RefObject<Record<string, TopicWorkbench>>;
@@ -197,7 +211,7 @@ function useWorkbenchBrowserBridge(params: {
   const {
     activeTopic, activeWorkbenchTabId, workbenchByTopicRef,
     applyTopicWorkbench, openWorkbenchTab, closeWorkbenchTab,
-    onOpenSearchRef,
+    pending, onOpenSearchRef,
   } = params;
 
   const openBrowserTab = useCallback(
@@ -297,6 +311,7 @@ function useWorkbenchBrowserBridge(params: {
       },
       reconnect: syncHostTabs,
       browser_closed: ({ tabId }) => {
+        if (pending.current.has(tabId)) return;
         for (const [id, state] of Object.entries(workbenchByTopicRef.current)) {
           const tab = state.tabs.find((t) => t.id === tabId);
           if (tab?.kind !== "browser") continue;
@@ -321,7 +336,7 @@ function useWorkbenchBrowserBridge(params: {
       alive = false;
       off();
     };
-  }, [openWorkbenchTab, closeWorkbenchTab, applyTopicWorkbench, workbenchByTopicRef, onOpenSearchRef]);
+  }, [openWorkbenchTab, closeWorkbenchTab, applyTopicWorkbench, workbenchByTopicRef, onOpenSearchRef, pending]);
 
   return openBrowserTab;
 }
@@ -580,6 +595,7 @@ export function useTopicWorkbench({
   };
 
   const openBrowserTab = useWorkbenchBrowserBridge({
+    pending: store.pending,
     activeTopic, activeWorkbenchTabId: activeWorkbenchTab?.id, workbenchByTopicRef,
     applyTopicWorkbench, openWorkbenchTab: openAndQuote.openWorkbenchTab,
     closeWorkbenchTab, onOpenSearchRef,

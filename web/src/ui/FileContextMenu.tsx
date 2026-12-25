@@ -25,7 +25,10 @@ import { openExternalLink, openTarget } from "../lib/openRouter";
 import { FileContextMenuView, LinkContextMenuView } from "./FileContextMenuViews";
 import "./FileContextMenu.css";
 
+export type MenuGroup = (close: () => void) => React.ReactNode;
+
 export interface FileContextTarget {
+  extraGroup?: MenuGroup;
   fileRef: string;
   label?: string;
   isDir?: boolean;
@@ -44,6 +47,7 @@ export interface LinkContextTarget {
 }
 
 type MenuState =
+  | { kind: "actions"; x: number; y: number; group: MenuGroup }
   | { kind: "file"; x: number; y: number; target: FileContextTarget }
   | { kind: "link"; x: number; y: number; target: LinkContextTarget };
 
@@ -51,6 +55,7 @@ export interface FileActionsContextValue {
   topicId: string;
   hostOS: HostOSKind;
   revealLabel: string;
+  openActionMenu: (e: React.MouseEvent, group: MenuGroup) => void;
   openContextMenu: (e: React.MouseEvent, target: FileContextTarget) => void;
   openLinkContextMenu: (e: React.MouseEvent, target: LinkContextTarget) => void;
   openExternalURL: (url: string) => Promise<void>;
@@ -103,7 +108,9 @@ function useFileMenuBehavior(
         setMenu(null);
       }
     };
-    const onDismiss = () => setMenu(null);
+    const onDismiss = (e: Event) => {
+      if (!(e.target instanceof Node && menuRef.current?.contains(e.target))) setMenu(null);
+    };
     document.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onDismiss, true);
@@ -285,7 +292,13 @@ function FileContextMenuPortal({
   showToast: (text: string, isError?: boolean) => void;
 }) {
   return createPortal(
-    menu.kind === "link" ? (
+    menu.kind === "actions" ? (
+      <div ref={menuRef} role="menu" className="file-ctx-menu"
+        style={{ ...menuPos, visibility: menuPos ? "visible" : "hidden" }}
+        onContextMenu={e => e.preventDefault()}>
+        {menu.group(closeMenu)}
+      </div>
+    ) : menu.kind === "link" ? (
       <LinkContextMenuView
         menuRef={menuRef}
         x={menu.x}
@@ -382,6 +395,13 @@ export function FileActionProvider({
       topicId,
       hostOS,
       revealLabel,
+      openActionMenu(e, group) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const button = e.type === "click";
+        setMenu({ kind: "actions", group, x: button ? rect.left : e.clientX, y: button ? rect.bottom : e.clientY });
+      },
       openContextMenu,
       openLinkContextMenu,
       openInTab: onOpenFileTab,

@@ -9,7 +9,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import type { WorkbenchTab } from "../../lib/workbenchTabs";
+import type { CloseScope, WorkbenchTab } from "../../lib/workbenchTabs";
 import type { CenterTab } from "../CenterTabViewer";
 import { shortenHomePath } from "../../ui/FolderPickerPopover";
 import { SceneFilesSubbar } from "./SceneFilesSubbar";
@@ -44,7 +44,7 @@ interface ScenePanelProps {
   onSelectWorkbenchTab: (id?: string) => void;
   onNewTerminal?: () => void;
   onNewBrowser?: () => void;
-  onCloseWorkbenchTab: (id: string) => void;
+  onCloseWorkbenchTab: (id: string, scope?: CloseScope) => void;
   onPinWorkbenchTab: (id: string) => void;
   expanded?: boolean;
   onToggleExpanded?: () => void;
