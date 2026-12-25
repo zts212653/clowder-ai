@@ -453,28 +453,60 @@ export function selectTab(state: TopicWorkbench, tabId?: string): TopicWorkbench
   return withSceneOpenedByTab({ ...state, activeTabId: target.id, sceneOpen: true }, openedByTab);
 }
 
-export function closeTab(state: TopicWorkbench, tabId: string): TopicWorkbench {
-  const idx = state.tabs.findIndex((tab) => tab.id === tabId);
-  if (idx < 0) return state;
-  // Pinned tabs ignore close (button and middle-click alike) until unpinned.
-  if (isTabPinned(state.tabs[idx])) return state;
-  const tabs = state.tabs.filter((tab) => tab.id !== tabId);
-  if (state.activeTabId !== tabId) {
-    return { ...state, tabs };
+export type CloseScope = "current" | "others" | "right" | "all";
+
+export function getBatchCloseCounts(state: Pick<TopicWorkbench, "tabs">, anchorId: string) {
+  const counts = { current: 0, others: 0, right: 0, all: 0, pinned: 0 };
+  const anchor = state.tabs.findIndex(t => t.id === anchorId);
+  state.tabs.forEach((tab, i) => {
+    if (isTabPinned(tab)) { counts.pinned++; return; }
+    counts.all++;
+    if (anchor < 0) return;
+    if (i === anchor) counts.current++;
+    else counts.others++;
+    if (i > anchor) counts.right++;
+  });
+  return counts;
+}
+
+export function resolveBatchClose(state: TopicWorkbench, anchorId: string, scope: CloseScope) {
+  const anchor = state.tabs.findIndex(t => t.id === anchorId);
+  const closed = state.tabs.filter((tab, i) => {
+    if (isTabPinned(tab)) return false;
+    if (scope === "all") return true;
+    if (anchor < 0) return false;
+    if (scope === "current") return i === anchor;
+    return scope === "others" ? i !== anchor : i > anchor;
+  });
+  return { closed, next: applyClosedTabs(state, closed, anchorId, scope) };
+}
+
+export function applyClosedTabs(state: TopicWorkbench, closed: WorkbenchTab[], anchorId: string, scope: CloseScope) {
+  const targets = new Map(closed.map(tab => [tab.id, tab]));
+  const tabs = state.tabs.filter(tab => {
+    const target = targets.get(tab.id);
+    if (!target || isTabPinned(tab) || target.kind !== tab.kind) return true;
+    return tab.kind === "terminal" && target.kind === "terminal" && tab.sessionId !== target.sessionId;
+  });
+  if (tabs.length === state.tabs.length) return state;
+  if (!state.activeTabId || tabs.some(t => t.id === state.activeTabId)) return { ...state, tabs };
+  if (tabs.length) {
+    const preferAnchor = (scope === "others" || scope === "right") && tabs.some(t => t.id === anchorId);
+    const active = state.tabs.findIndex(t => t.id === state.activeTabId);
+    const remaining = new Set(tabs.map(t => t.id));
+    const right = state.tabs.find((t, i) => i > active && remaining.has(t.id));
+    return { ...state, tabs, activeTabId: preferAnchor ? anchorId : (right ?? tabs[tabs.length - 1]).id };
   }
-  const fallback = tabs[idx] ?? tabs[idx - 1];
-  if (fallback) {
-    return { ...state, tabs, activeTabId: fallback.id };
-  }
-  const next: TopicWorkbench = {
-    ...state,
-    tabs,
-    sceneOpen: state.sceneOpenedByTab ? false : state.sceneOpen,
-  };
+  const next = { ...state, tabs, sceneOpen: state.sceneOpenedByTab ? false : state.sceneOpen };
   delete next.activeTabId;
   delete next.sceneOpenedByTab;
   return next;
 }
+
+export function closeTab(state: TopicWorkbench, tabId: string): TopicWorkbench {
+  return resolveBatchClose(state, tabId, "current").next;
+}
+
 
 export function toggleTabPinned(state: TopicWorkbench, tabId: string): TopicWorkbench {
   const idx = state.tabs.findIndex((tab) => tab.id === tabId);

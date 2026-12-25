@@ -5,6 +5,9 @@
   z-index: 260;
   min-width: 196px;
   max-width: 268px;
+  max-height: calc(100dvh - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 5px;
   border-radius: 9px;
   background: var(--paper);
@@ -51,7 +54,23 @@
   transition: background 100ms ease, color 100ms ease;
 }
 
-.file-ctx-item:hover {
+.file-ctx-head,
+.file-ctx-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.file-ctx-count {
+  margin-left: auto;
+  color: var(--ink-3);
+}
+
+.file-ctx-item:disabled .file-ctx-ico,
+.file-ctx-item:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.file-ctx-item:not(:disabled):hover {
   background: var(--hover);
   color: var(--ink-strong);
 }
@@ -61,7 +80,7 @@
   color: var(--ink-2);
 }
 
-.file-ctx-item:hover .file-ctx-ico {
+.file-ctx-item:not(:disabled):hover .file-ctx-ico {
   color: var(--ink-strong);
 }
 

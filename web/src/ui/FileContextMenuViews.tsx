@@ -577,6 +577,10 @@ export function FileContextMenuView({
         copyPath={copyPath}
         showToast={showToast}
       />
+      {target.extraGroup && <>
+        <div className="file-ctx-sep" role="separator" />
+        {target.extraGroup(closeMenu)}
+      </>}
     </div>
   );
 }
