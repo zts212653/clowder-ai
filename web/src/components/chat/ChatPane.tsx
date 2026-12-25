@@ -54,6 +54,7 @@ import {
   collectWorkingAgents,
 } from "./chatDerived";
 import { ChatTimelineView } from "./ChatTimelineView";
+import { ChatMessageFinder } from "./ChatMessageFinder";
 import { ChatTopbar, type ChatGroupContext } from "./ChatTopbar";
 import { useChatDragAndCopy } from "./useChatDragAndCopy";
 import { useChatTimelineScroll } from "./useChatTimelineScroll";
@@ -411,6 +412,8 @@ function ChatPaneTopbarSlot({
   friendTargets,
   activeDirectTarget,
   onToggleFriendTarget,
+  finderOpen,
+  onToggleFinder,
 }: Pick<
   ChatPaneSectionProps,
   "props" | "derived" | "scroll" | "dragCopy" | "harnesses" | "chatRightInset" | "attentionCount" | "onJumpAttention"
@@ -418,6 +421,8 @@ function ChatPaneTopbarSlot({
   friendTargets: readonly FriendDirectTarget[];
   activeDirectTarget: FriendDirectTarget | null;
   onToggleFriendTarget: (target: FriendDirectTarget) => void;
+  finderOpen: boolean;
+  onToggleFinder: () => void;
 }) {
   const { topic, projects, agents, sceneOpen } = props;
   return (
@@ -438,6 +443,8 @@ function ChatPaneTopbarSlot({
         chatRightInset={chatRightInset}
         openWorkbenchTabCount={props.openWorkbenchTabCount ?? 0}
         onToggleScene={props.onToggleScene}
+        finderOpen={finderOpen}
+        onToggleFinder={onToggleFinder}
         onOpenFilesPanel={props.onOpenFilesPanel}
         onAttachRefProject={props.onAttachRefProject}
         onAttachRefPath={props.onAttachRefPath}
@@ -602,10 +609,15 @@ export function ChatPane(props: ChatPaneProps) {
     sceneOpen, works = EMPTY_WORKS, allTopics = EMPTY_TOPICS, companionSnapshot = null, friendsSnapshot = null,
   } = props;
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
+  const [finderOpen, setFinderOpen] = useState(false);
   const chatColRef = useRef<HTMLElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const topicIdRef = useRef(topic.id);
   topicIdRef.current = topic.id;
+
+  useEffect(() => {
+    setFinderOpen(false);
+  }, [topic.id]);
 
   useEffect(() => {
     if (props.focusComposerTick) composerRef.current?.focus();
@@ -684,7 +696,21 @@ export function ChatPane(props: ChatPaneProps) {
         friendTargets={friendDirect.friendTargets}
         activeDirectTarget={friendDirect.activeDirectTarget}
         onToggleFriendTarget={friendDirect.handleToggleFriendTarget}
+        finderOpen={finderOpen}
+        onToggleFinder={() => setFinderOpen((v) => !v)}
       />
+      {finderOpen && (
+        <ChatMessageFinder
+          key={topic.id}
+          topicId={topic.id}
+          leadAgentId={topic.leadAgentId}
+          agents={agents}
+          timelineItems={scroll.timelineItems}
+          redirects={scroll.redirects}
+          onJumpLoaded={(messageId) => scroll.handleJumpToMessage(messageId, "smooth", "center")}
+          onClose={() => setFinderOpen(false)}
+        />
+      )}
       <ChatPaneTimelineSlot
         props={props}
         derived={derived}
