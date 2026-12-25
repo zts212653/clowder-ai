@@ -119,9 +119,18 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, timelineItems,
     if (isImeComposing(e) || ctx || !st.hits.length) return;
     const el = e.target as HTMLElement | null;
     if (!el || !shouldHandleFinderNavKey(e.key, el.tagName, el.getAttribute("role"))) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); st.setSelectedIdx((i) => Math.min(i + 1, st.hits.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); st.setSelectedIdx((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter" && st.hits[st.selectedIdx]) { e.preventDefault(); selectHit(st.hits[st.selectedIdx]); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const isOption = el.getAttribute("role") === "option";
+      const idx = isOption ? optionRefs.current.indexOf(el as HTMLButtonElement) : -1;
+      const base = idx >= 0 ? idx : st.selectedIdx;
+      const next = Math.max(0, Math.min(base + (e.key === "ArrowDown" ? 1 : -1), st.hits.length - 1));
+      st.setSelectedIdx(next);
+      if (isOption) optionRefs.current[next]?.focus();
+    } else if (e.key === "Enter" && st.hits[st.selectedIdx]) {
+      e.preventDefault();
+      selectHit(st.hits[st.selectedIdx]);
+    }
   }, [ctx, st, selectHit]);
 
   const isFiltered = st.senderFilter.kind !== "all" || Boolean(st.query.trim());
@@ -198,7 +207,7 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, timelineItems,
                 return (
                   <div key={hit.messageId}>
                     {day && day !== prevDay && <div className="cmf-day-label">{day}</div>}
-                    <button ref={(el) => { optionRefs.current[idx] = el; }} type="button" role="option" aria-selected={idx === st.selectedIdx} className={`cmf-hit-row${idx === st.selectedIdx ? " is-selected" : ""}`} onMouseEnter={() => st.setSelectedIdx(idx)} onFocus={() => st.setSelectedIdx(idx)} onClick={() => selectHit(hit)}>
+                    <button ref={(el) => { optionRefs.current[idx] = el; }} type="button" role="option" aria-selected={idx === st.selectedIdx} className={`cmf-hit-row${idx === st.selectedIdx ? " is-selected" : ""}`} onMouseEnter={() => { if (document.activeElement === inputRef.current) st.setSelectedIdx(idx); }} onFocus={() => st.setSelectedIdx(idx)} onClick={() => selectHit(hit)}>
                       <div className="cmf-item-meta">
                         <FinderAvatar senderType={hit.senderType} agent={live} name={name} />
                         <span className="cmf-sender-name">{name}</span>
