@@ -113,6 +113,49 @@ function MessageInfo({ className, children }: { className: string; children: Rea
   );
 }
 
+function MessageCopyAndSpawnButtons({
+  m,
+  isCopied,
+  copyLabel,
+  onCopyContent,
+  onSpawnFromMessage,
+}: {
+  m: Message;
+  isCopied: boolean;
+  copyLabel: string;
+  onCopyContent: (msgId: string, text: string) => void;
+  onSpawnFromMessage?: (message: Message) => void;
+}) {
+  const { L } = useI18n();
+  const copyTitle = isCopied ? L("已复制", "Copied") : copyLabel;
+  return (
+    <>
+      {m.content && (
+        <button
+          type="button"
+          className={`icon-btn is-sm msg-icon-btn${isCopied ? " is-copied" : ""}`}
+          title={copyTitle}
+          aria-label={copyTitle}
+          onClick={() => onCopyContent(m.id, m.content)}
+        >
+          {isCopied ? <Check size={13} /> : <Copy size={13} />}
+        </button>
+      )}
+      {onSpawnFromMessage && (
+        <button
+          type="button"
+          className="icon-btn is-sm msg-icon-btn"
+          title={L("从此消息开子话题", "Spawn subtopic from this message")}
+          aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
+          onClick={() => onSpawnFromMessage(m)}
+        >
+          <GitBranch size={13} />
+        </button>
+      )}
+    </>
+  );
+}
+
 function AgentMessageFooter({
   m,
   isCopied,
@@ -142,28 +185,13 @@ function AgentMessageFooter({
   return (
     <div className="msg-footer">
       <div className="msg-footer-actions">
-        {m.content && (
-          <button
-            type="button"
-            className={`icon-btn is-sm msg-icon-btn${isCopied ? " is-copied" : ""}`}
-            title={isCopied ? L("已复制", "Copied") : L("复制回复", "Copy reply")}
-            aria-label={isCopied ? L("已复制", "Copied") : L("复制回复", "Copy reply")}
-            onClick={() => onCopyContent(m.id, m.content)}
-          >
-            {isCopied ? <Check size={13} /> : <Copy size={13} />}
-          </button>
-        )}
-        {onSpawnFromMessage && (
-          <button
-            type="button"
-            className="icon-btn is-sm msg-icon-btn"
-            title={L("从此消息开子话题", "Spawn subtopic from this message")}
-            aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
-            onClick={() => onSpawnFromMessage(m)}
-          >
-            <GitBranch size={13} />
-          </button>
-        )}
+        <MessageCopyAndSpawnButtons
+          m={m}
+          isCopied={isCopied}
+          copyLabel={L("复制回复", "Copy reply")}
+          onCopyContent={onCopyContent}
+          onSpawnFromMessage={onSpawnFromMessage}
+        />
         {hasMetaInfo && (
           <MessageInfo className="msg-info-wrap">
             <button
@@ -405,6 +433,34 @@ function AgentMessageRow({
 
 const EMPTY_MODEL_DETAILS: string[] = [];
 
+function PeerMessageEar({
+  m,
+  isCopied,
+  onCopyContent,
+  onSpawnFromMessage,
+}: {
+  m: Message;
+  isCopied: boolean;
+  onCopyContent: (msgId: string, text: string) => void;
+  onSpawnFromMessage?: (message: Message) => void;
+}) {
+  const { L } = useI18n();
+  const hasActions = m.status !== "streaming" && (Boolean(m.content) || Boolean(onSpawnFromMessage));
+  if (!hasActions) return null;
+
+  return (
+    <div className={`msg-peer-ear${isCopied ? " is-copied" : ""}`}>
+      <MessageCopyAndSpawnButtons
+        m={m}
+        isCopied={isCopied}
+        copyLabel={L("复制消息", "Copy message")}
+        onCopyContent={onCopyContent}
+        onSpawnFromMessage={onSpawnFromMessage}
+      />
+    </div>
+  );
+}
+
 function GroupSpeakerRow({
   props,
   env,
@@ -478,26 +534,51 @@ function GroupSpeakerRow({
             <span className="msg-meta">{metaText}</span>
           </div>
         </div>
-        {bodyEl && (isCat ? bodyEl : <div className="msg-peer-bubble">{bodyEl}</div>)}
-        {atts.length > 0 && (
-          <MessageAttachmentsStrip
-            attachments={atts}
-            onOpenFile={actions.onOpenFile}
-            onOpenLightbox={actions.onOpenLightbox}
-            className="msg-peer-atts"
-          />
+        {isCat ? (
+          <>
+            {bodyEl}
+            {atts.length > 0 && (
+              <MessageAttachmentsStrip
+                attachments={atts}
+                onOpenFile={actions.onOpenFile}
+                onOpenLightbox={actions.onOpenLightbox}
+                className="msg-peer-atts"
+              />
+            )}
+            <AgentMessageFooter
+              m={m}
+              isCopied={props.isCopied}
+              hasMetaInfo={false}
+              modelDetails={EMPTY_MODEL_DETAILS}
+              hasUsage={false}
+              inTok={0}
+              outTok={0}
+              onCopyContent={actions.onCopyContent}
+              onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
+            />
+          </>
+        ) : (
+          <div className="msg-peer-row">
+            {(bodyEl || atts.length > 0) && (
+              <div className="msg-peer-main">
+                {bodyEl && <div className="msg-peer-bubble">{bodyEl}</div>}
+                {atts.length > 0 && (
+                  <MessageAttachmentsStrip
+                    attachments={atts}
+                    onOpenFile={actions.onOpenFile}
+                    onOpenLightbox={actions.onOpenLightbox}
+                  />
+                )}
+              </div>
+            )}
+            <PeerMessageEar
+              m={m}
+              isCopied={props.isCopied}
+              onCopyContent={actions.onCopyContent}
+              onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
+            />
+          </div>
         )}
-        <AgentMessageFooter
-          m={m}
-          isCopied={props.isCopied}
-          hasMetaInfo={false}
-          modelDetails={EMPTY_MODEL_DETAILS}
-          hasUsage={false}
-          inTok={0}
-          outTok={0}
-          onCopyContent={actions.onCopyContent}
-          onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
-        />
         <SpawnedTopicLinks
           topics={props.spawnedTopics}
           onSelectTopic={env.canSelectTopic ? actions.onSelectTopic : undefined}
