@@ -64,7 +64,20 @@ func newEvolutionEnv(t *testing.T) *evolutionEnv {
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	return &evolutionEnv{t: t, dir: dir, st: st, eng: eng, srv: srv, ts: ts, ctx: ctx, mgr: mgr, topic: tp}
+	env := &evolutionEnv{t: t, dir: dir, st: st, eng: eng, srv: srv, ts: ts, ctx: ctx, mgr: mgr, topic: tp}
+	env.setMemoryEnabled(true)
+	return env
+}
+
+func (e *evolutionEnv) setMemoryEnabled(enabled bool) {
+	e.t.Helper()
+	svc := e.srv.memoryService()
+	if svc == nil {
+		e.t.Fatal("memory service unavailable")
+	}
+	if _, err := svc.SetConfig(e.ctx, memory.Config{Enabled: enabled, AgentID: "proposer"}); err != nil {
+		e.t.Fatalf("SetConfig memory enabled=%v: %v", enabled, err)
+	}
 }
 
 func (e *evolutionEnv) do(method, path string, body any, headers map[string]string) (int, []byte) {
@@ -239,9 +252,19 @@ func TestEvolutionApplyProfileAndMemoryPreservesProtection(t *testing.T) {
 	if payload["baseText"] != "旧注意条款" || payload["afterText"] != "新注意条款" || detail["currentText"] != "新注意条款" || detail["undoable"] != true {
 		t.Fatalf("detail should use server-read baseline: %s", body)
 	}
+	undoCh, undoUnsub := env.eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer undoUnsub()
 	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("undo profile: %d %s", code, body)
+	}
+	sseUndo := waitApprovalSSE(t, undoCh, approval.ID, "approved")
+	var sseApproval store.Approval
+	if err := json.Unmarshal([]byte(sseUndo), &sseApproval); err != nil {
+		t.Fatalf("decode undo SSE: %v", err)
+	}
+	if !decodeExecResult(t, sseApproval).Undone || strings.Contains(sseUndo, "旧注意条款") || strings.Contains(sseUndo, "新注意条款") {
+		t.Fatalf("undo should publish sanitized approval_updated SSE: %s", sseUndo)
 	}
 	afterUndo, err := env.st.GetAgent(env.ctx, "member-pe")
 	if err != nil || afterUndo.Profile.Cautions != "旧注意条款" || afterUndo.Profile.AutoUpdate ||
@@ -372,6 +395,16 @@ func TestEvolutionApplyPreflightConflictDigestAndExecutionFailure(t *testing.T) 
 	}
 	// Resubmit with the latest baseline + backupCurrent; manual edit is snapshotted.
 	exp := manual.Profile.Version
+	code, _, body = env.resolve(proposal.ID, map[string]any{
+		"decision": "approve", "expectedVersion": exp,
+	}, nil)
+	if code != http.StatusConflict {
+		t.Fatalf("stale draft without backupCurrent must 409: %d %s", code, body)
+	}
+	stillPending, err := env.st.GetApproval(env.ctx, proposal.ID)
+	if err != nil || stillPending.Status != store.ApprovalPending {
+		t.Fatalf("backupCurrent conflict must keep approval pending: %+v err=%v", stillPending, err)
+	}
 	code, settled, body := env.resolve(proposal.ID, map[string]any{
 		"decision": "approve", "expectedVersion": exp, "backupCurrent": true,
 	}, nil)
@@ -429,6 +462,67 @@ func TestEvolutionApplyPreflightConflictDigestAndExecutionFailure(t *testing.T) 
 	}
 	if failExecs.Load() != 1 {
 		t.Fatalf("execution failure must not retry, calls=%d", failExecs.Load())
+	}
+}
+
+func TestEvolutionUndoSnapshotMissingAndBeforeEmpty(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+
+	// Missing snapshot with non-empty previous content must reject undo and keep current text.
+	env.setProfileField("agent-a", "cautions", "当前不可清空正文", nil)
+	cur, err := env.st.GetAgent(env.ctx, "agent-a")
+	if err != nil {
+		t.Fatalf("GetAgent: %v", err)
+	}
+	payloadJSON := `{"targetType":"profile","targetId":"agent-a","field":"cautions","baseVersion":1,"afterText":"提案新值"}`
+	resultJSON, err := json.Marshal(evolutionExecResult{
+		TargetType: "profile", TargetID: "agent-a", Field: "cautions",
+		BeforeSnapshotVersion: 9999, AfterVersion: cur.Profile.Version, BeforeEmpty: false,
+	})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	crafted, err := env.st.CreateApproval(env.ctx, store.Approval{
+		ID: "apr_missing_snapshot", TopicID: env.topic.ID, Kind: store.ApprovalKindAction,
+		ActionType: engine.ActionEvolutionApply, Title: "缺失快照", Status: store.ApprovalApproved,
+		ExecStatus: store.ApprovalExecSucceeded, WakePolicy: store.ApprovalWakeNever,
+		PayloadJSON: payloadJSON, ExecResultJSON: string(resultJSON),
+	})
+	if err != nil {
+		t.Fatalf("CreateApproval: %v", err)
+	}
+	code, body := env.do(http.MethodPost, "/api/v1/approvals/"+crafted.ID+"/undo", nil, nil)
+	if code != http.StatusConflict || !strings.Contains(string(body), "snapshot_missing") {
+		t.Fatalf("missing snapshot with non-empty before must reject undo: %d %s", code, body)
+	}
+	afterRejected, _ := env.st.GetAgent(env.ctx, "agent-a")
+	if afterRejected.Profile.Cautions != "当前不可清空正文" {
+		t.Fatalf("rejected undo must retain current text: %+v", afterRejected.Profile)
+	}
+
+	// Previously empty baseline is provably empty (beforeEmpty=true) and may be cleared back.
+	_, emptyProposal, body := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "agent-b", "field": "cautions",
+		"baseVersion": 0, "afterText": "从空新增",
+	})
+	if emptyProposal.ID == "" {
+		t.Fatalf("propose empty baseline: %s", body)
+	}
+	code, settled, body := env.resolve(emptyProposal.ID, map[string]any{"decision": "approve"}, nil)
+	if code != http.StatusOK || settled.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("apply empty baseline: %d %s", code, body)
+	}
+	if res := decodeExecResult(t, settled); !res.BeforeEmpty {
+		t.Fatalf("expected beforeEmpty=true for empty baseline: %+v", res)
+	}
+	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+emptyProposal.ID+"/undo", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("undo empty baseline: %d %s", code, body)
+	}
+	afterEmptyUndo, _ := env.st.GetAgent(env.ctx, "agent-b")
+	if afterEmptyUndo.Profile.Cautions != "" {
+		t.Fatalf("empty baseline undo should restore empty field: %+v", afterEmptyUndo.Profile)
 	}
 }
 

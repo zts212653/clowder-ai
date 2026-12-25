@@ -31,6 +31,7 @@ type evolutionMove struct {
 	Scope string `json:"scope,omitempty"`
 	Kind  string `json:"kind,omitempty"`
 	Text  string `json:"text"`
+	Owner string `json:"owner,omitempty"`
 }
 type evolutionPayload struct {
 	TargetType  string              `json:"targetType"`
@@ -48,6 +49,7 @@ type evolutionExecResult struct {
 	Field                 string `json:"field,omitempty"`
 	BeforeSnapshotVersion int64  `json:"beforeSnapshotVersion"`
 	AfterVersion          int64  `json:"afterVersion"`
+	BeforeEmpty           bool   `json:"beforeEmpty,omitempty"`
 	MoveID                string `json:"moveId,omitempty"`
 	MoveRetained          bool   `json:"moveRetained,omitempty"`
 	Undone                bool   `json:"undone,omitempty"`
@@ -107,7 +109,8 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 		}
 		return err
 	}
-	if state.Version != expected {
+	drift := state.Version != payload.BaseVersion
+	if state.Version != expected || (drift && !req.BackupCurrent) {
 		return evolutionPreflightError(payload.TargetType+"_version_conflict",
 			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, state.Version), payload, expected, state)
 	}
@@ -127,18 +130,20 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	if err != nil {
 		return nil, "", err
 	}
+	opts := engine.ResolveOptionsFromContext(ctx)
 	expected := payload.BaseVersion
-	if opts := engine.ResolveOptionsFromContext(ctx); opts.ExpectedVersion != nil {
+	if opts.ExpectedVersion != nil {
 		expected = *opts.ExpectedVersion
 	}
 	state, err := h.server.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
 	if err != nil {
 		return nil, "", err
 	}
-	if state.Version != expected {
+	drift := state.Version != payload.BaseVersion
+	if state.Version != expected || (drift && !opts.BackupCurrent) {
 		return nil, "", fmt.Errorf("目标版本已变化（期望 v%d，当前 v%d）", expected, state.Version)
 	}
-	result := &evolutionExecResult{TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field, BeforeSnapshotVersion: state.Version}
+	result := &evolutionExecResult{TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field, BeforeSnapshotVersion: state.Version, BeforeEmpty: state.Text == ""}
 	if payload.Move != nil {
 		scope, owner, svc, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents)
 		if err != nil {
@@ -224,7 +229,11 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		return evolutionPayload{}, evolutionTargetState{}, evolutionPreflightError(in.TargetType+"_version_conflict",
 			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", in.BaseVersion, state.Version), in, in.BaseVersion, state)
 	}
-	afterText := in.AfterText
+	var afterText string
+	rawAfter, hasAfter := probe["afterText"]
+	if !hasAfter || strings.TrimSpace(string(rawAfter)) == "null" || json.Unmarshal(rawAfter, &afterText) != nil {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("afterText 必须提供字符串")
+	}
 	if in.TargetType == "profile" {
 		if afterText, err = store.ValidateProfileFieldValue(in.Field, afterText); err != nil {
 			return evolutionPayload{}, evolutionTargetState{}, err
@@ -262,11 +271,11 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		if !slices.Contains(memory.Kinds, kind) {
 			return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("不支持的长期记忆类型 %q", in.Move.Kind)
 		}
-		scope, _, err := resolveEvolutionMoveTarget(in.TargetType, in.TargetID, state.VisibleAgents, in.Move.Scope)
+		scope, owner, err := resolveEvolutionMoveTarget(in.TargetType, in.TargetID, state.VisibleAgents, in.Move.Scope)
 		if err != nil {
 			return evolutionPayload{}, evolutionTargetState{}, err
 		}
-		payload.Move = &evolutionMove{Scope: scope, Kind: kind, Text: text}
+		payload.Move = &evolutionMove{Scope: scope, Kind: kind, Text: text, Owner: owner}
 		if _, _, _, err := s.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil && errors.Is(err, errEvolutionMemoryDisabled) {
 			return evolutionPayload{}, evolutionTargetState{}, evolutionPreflightError("memory_disabled", err.Error(), payload, state.Version, state)
 		}
@@ -403,11 +412,15 @@ func (s *Server) evolutionMoveDestination(ctx context.Context, p evolutionPayloa
 	if svc = s.memoryService(); svc == nil || svc.Store == nil {
 		return "", "", nil, errEvolutionMemoryDisabled
 	}
-	if _, err := svc.Status(ctx); err != nil {
+	status, err := svc.Status(ctx)
+	if err != nil || !status.Config.Enabled {
 		return "", "", nil, errEvolutionMemoryDisabled
 	}
 	if scope, owner, err = resolveEvolutionMoveTarget(p.TargetType, p.TargetID, visible, p.Move.Scope); err != nil {
 		return "", "", nil, err
+	}
+	if scope != p.Move.Scope || owner != p.Move.Owner {
+		return "", "", nil, fmt.Errorf("%w：活记忆可见成员已变化，转存去向需重新确认", errEvolutionMoveScope)
 	}
 	return scope, owner, svc, nil
 }
@@ -431,11 +444,15 @@ func (s *Server) guardEvolutionResolve(w http.ResponseWriter, r *http.Request, i
 	}
 	return s.rejectNonHumanRequest(w, r, "进化提案仅限本机人类采纳，Agent/CLI 不能自行批准")
 }
-func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError) {
-	writeErrWithFields(w, http.StatusConflict, pre, map[string]any{
+func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent bool) {
+	fields := map[string]any{
 		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
-		"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion, "currentContent": pre.CurrentContent,
-	})
+		"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion,
+	}
+	if includeContent {
+		fields["currentContent"] = pre.CurrentContent
+	}
+	writeErrWithFields(w, http.StatusConflict, pre, fields)
 }
 func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Request) {
 	if s.rejectNonHumanRequest(w, r, "进化提案详情仅限本机人类查看") {
@@ -455,8 +472,11 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	resp := map[string]any{"approval": engine.SanitizeApprovalForPublic(approval), "payload": payload}
+	resp := map[string]any{"approval": engine.SanitizeApprovalForPublic(approval), "payload": payload, "undoable": false}
+	var currentVersion int64
+	targetFound := false
 	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
+		currentVersion, targetFound = state.Version, true
 		resp["currentVersion"], resp["currentText"] = state.Version, state.Text
 	} else if !errors.Is(stateErr, store.ErrNotFound) {
 		writeErr(w, http.StatusInternalServerError, stateErr)
@@ -468,7 +488,7 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		resp["execResult"] = json.RawMessage(approval.ExecResultJSON)
 		var res evolutionExecResult
 		if json.Unmarshal([]byte(approval.ExecResultJSON), &res) == nil {
-			resp["undoable"] = approval.Status == store.ApprovalApproved && approval.ExecStatus == store.ApprovalExecSucceeded && !res.Undone
+			resp["undoable"] = approval.Status == store.ApprovalApproved && approval.ExecStatus == store.ApprovalExecSucceeded && !res.Undone && targetFound && currentVersion == res.AfterVersion
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -516,7 +536,7 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 	if result.TargetType == "profile" {
 		snap := result.BeforeSnapshotVersion
 		updated, uErr := s.store.RestoreAgentProfile(r.Context(), result.TargetID, store.ProfileRestoreRequest{SnapshotVersion: &snap, ExpectedVersion: exp, Field: result.Field})
-		if errors.Is(uErr, store.ErrNotFound) {
+		if errors.Is(uErr, store.ErrNotFound) && result.BeforeEmpty {
 			newVersion, uErr = s.updateEvolutionProfileField(r.Context(), result.TargetID, result.Field, "", exp)
 		} else if uErr == nil {
 			newVersion = updated.Profile.Version
@@ -525,6 +545,10 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 	} else {
 		snap := result.BeforeSnapshotVersion
 		updated, uErr := s.companionMgr().RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
+		if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
+			empty := ""
+			updated, uErr = s.companionMgr().UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
+		}
 		if uErr == nil {
 			newVersion = updated.Version
 		}
@@ -537,6 +561,8 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 				fields["currentVersion"], fields["currentContent"] = st.Version, st.Text
 			}
 			writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), fields)
+		} else if errors.Is(err, store.ErrNotFound) || errors.Is(err, companion.ErrMemorySnapshotNotFound) {
+			writeErrWithFields(w, http.StatusConflict, errors.New("改前快照不存在，无法安全撤回"), map[string]any{"code": "snapshot_missing"})
 		} else {
 			writeErr(w, http.StatusInternalServerError, err)
 		}
@@ -556,6 +582,9 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 	if !changed {
 		writeErrWithFields(w, http.StatusConflict, errors.New("审批状态已变化，撤回未记录"), map[string]any{"code": "approval_changed"})
 		return
+	}
+	if s.engine != nil {
+		s.engine.PublishApprovalUpdated(updatedApproval)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approval": engine.SanitizeApprovalForPublic(updatedApproval), "undoVersion": newVersion, "moveRetained": result.MoveRetained})
 }

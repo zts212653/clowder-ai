@@ -260,6 +260,9 @@ func (e *Engine) publishApprovalUpdated(a store.Approval) {
 	e.broker.Publish(GlobalTopicKey, ev)
 }
 
+// PublishApprovalUpdated broadcasts a sanitized approval_updated SSE event.
+func (e *Engine) PublishApprovalUpdated(a store.Approval) { e.publishApprovalUpdated(a) }
+
 func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID string) {
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {

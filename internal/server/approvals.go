@@ -139,13 +139,13 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var pre *engine.ApprovalPreflightError
 		if errors.As(err, &pre) {
-			writeApprovalPreflightError(w, pre)
+			writeApprovalPreflightError(w, pre, false)
 			return
 		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, engine.SanitizeApprovalForPublic(created))
 }
 
 func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +171,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var pre *engine.ApprovalPreflightError
 		if errors.As(err, &pre) {
-			writeApprovalPreflightError(w, pre)
+			writeApprovalPreflightError(w, pre, true)
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {
@@ -190,7 +190,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 			log.Printf("warn: mark social profile dismissed failed: %v", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, settled)
+	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
 }
 
 func sanitizeApprovalsForRead(list []store.Approval) {
@@ -211,5 +211,5 @@ func (s *Server) handleCancelApproval(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFoundMsg(w, http.StatusBadRequest, err, "审批单不存在")
 		return
 	}
-	writeJSON(w, http.StatusOK, settled)
+	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
 }

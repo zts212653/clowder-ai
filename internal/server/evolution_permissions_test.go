@@ -25,7 +25,12 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("propose move profile: %d %s", code, body)
 	}
-	env.srv.PauseMemory()
+	env.setMemoryEnabled(false)
+	svc := env.srv.memoryService()
+	itemsBefore, listErr := svc.ListItems(env.ctx, "", "")
+	if listErr != nil {
+		t.Fatalf("ListItems before disabled check: %v", listErr)
+	}
 	code, _, body = env.propose(map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
 		"baseVersion": base.Profile.Version, "afterText": "暂停期间新建转存",
@@ -46,7 +51,11 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 	if agAfter.Profile.Cautions != "旧条款" {
 		t.Fatalf("memory_disabled must keep original content: %+v", agAfter.Profile)
 	}
-	env.srv.ResumeMemory()
+	itemsAfter, listErr := svc.ListItems(env.ctx, "", "")
+	if listErr != nil || len(itemsBefore) != 0 || len(itemsAfter) != 0 {
+		t.Fatalf("memory_disabled must leave long-term memory unchanged: before=%d after=%d err=%v", len(itemsBefore), len(itemsAfter), listErr)
+	}
+	env.setMemoryEnabled(true)
 	code, settled, body := env.resolve(approval.ID, map[string]any{"decision": "approve"}, nil)
 	if code != http.StatusOK || settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("resolve after memory resumed: %d %s", code, body)
@@ -56,8 +65,8 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 		t.Fatalf("profile not updated after resume: %+v", agAfter.Profile)
 	}
 
-	// Proposal without move still works while long-term memory is paused.
-	env.srv.PauseMemory()
+	// Proposal without move still works while long-term memory is disabled in settings.
+	env.setMemoryEnabled(false)
 	_, noMove, body := env.propose(map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
 		"baseVersion": agAfter.Profile.Version, "afterText": "无转存也能采纳",
@@ -69,7 +78,7 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("no-move proposal should work while memory paused: %d %s", code, body)
 	}
-	env.srv.ResumeMemory()
+	env.setMemoryEnabled(true)
 	agAfter, _ = env.st.GetAgent(env.ctx, "member-pe")
 
 	// Global-visible companion memory maps to global long-term memory.
@@ -93,7 +102,6 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 		t.Fatalf("resolve global memory move: %d %s", code, body)
 	}
 	execRes := decodeExecResult(t, settled)
-	svc := env.srv.memoryService()
 	moved, err := svc.GetVisible(env.ctx, memory.Actor{}, execRes.MoveID)
 	if err != nil || moved.Text != "全员适用细则" || moved.Scope != memory.ScopeGlobal || moved.Owner != "" {
 		t.Fatalf("global move mismatch: %+v err=%v", moved, err)
@@ -127,6 +135,46 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 	})
 	if code != http.StatusBadRequest || !strings.Contains(string(body), "多成员") {
 		t.Fatalf("multi-agent move should be 400: %d %s", code, body)
+	}
+	// Single-member visible memory changes visible member after drafting: destination must be re-confirmed.
+	switchMem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "换成员经验", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a"}, Content: "换成员旧内容",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory switch: %v", err)
+	}
+	code, switchApproval, body := env.propose(map[string]any{
+		"targetType": "memory", "targetId": switchMem.ID, "baseVersion": switchMem.Version,
+		"afterText": "换成员新内容", "move": map[string]any{"kind": "fact", "text": "原成员细则"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("propose switch visibility: %d %s", code, body)
+	}
+	visibleB := []string{"agent-b"}
+	updatedSwitch, err := env.mgr.UpdateMemory(env.ctx, switchMem.ID, companion.UpdateMemoryInput{VisibleAgents: &visibleB, ExpectedVersion: &switchMem.Version})
+	if err != nil {
+		t.Fatalf("UpdateMemory visibility: %v", err)
+	}
+	itemsBeforeSwitch, _ := svc.ListItems(env.ctx, "", "")
+	code, _, body = env.resolve(switchApproval.ID, map[string]any{
+		"decision": "approve", "expectedVersion": updatedSwitch.Version, "backupCurrent": true,
+	}, nil)
+	if code != http.StatusConflict || !strings.Contains(string(body), "可见成员") {
+		t.Fatalf("visibility change should 409 with re-confirm message: %d %s", code, body)
+	}
+	pendingSwitch, _ := env.st.GetApproval(env.ctx, switchApproval.ID)
+	if pendingSwitch.Status != store.ApprovalPending {
+		t.Fatalf("visibility conflict must keep approval pending: %+v", pendingSwitch)
+	}
+	itemsAfterSwitch, _ := svc.ListItems(env.ctx, "", "")
+	if len(itemsAfterSwitch) != len(itemsBeforeSwitch) {
+		t.Fatalf("visibility conflict must not move memory: before=%d after=%d", len(itemsBeforeSwitch), len(itemsAfterSwitch))
+	}
+	snap, _ := env.mgr.Snapshot(env.ctx)
+	for _, m := range snap.Memories {
+		if m.ID == switchMem.ID && m.Content != "换成员旧内容" {
+			t.Fatalf("visibility conflict mutated memory content: %+v", m)
+		}
 	}
 
 	// Static validation: project scope, skill target, samples, missing/stale baseVersion, no-op, oversized move.
@@ -170,6 +218,27 @@ func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
 	})
 	if code != http.StatusBadRequest {
 		t.Fatalf("no-op proposal should be 400: %d %s", code, body)
+	}
+	code, _, body = env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": agAfter.Profile.Version,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("missing afterText should be 400: %d %s", code, body)
+	}
+	code, _, body = env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": agAfter.Profile.Version, "afterText": nil,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("null afterText should be 400: %d %s", code, body)
+	}
+	code, clearProposal, body := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": agAfter.Profile.Version, "afterText": "",
+	})
+	if code != http.StatusCreated || clearProposal.ID == "" {
+		t.Fatalf("explicit empty afterText should be accepted: %d %s", code, body)
 	}
 	code, _, body = env.propose(map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
@@ -222,6 +291,38 @@ func TestEvolutionApprovalRedactionAndHumanGuards(t *testing.T) {
 	})
 	if code != http.StatusCreated {
 		t.Fatalf("propose: %d %s", code, body)
+	}
+	for _, secret := range []string{"机密旧正文", "机密新正文", "机密转存细则", "baseText", "afterText"} {
+		if strings.Contains(string(body), secret) {
+			t.Fatalf("create response leaked %q: %s", secret, body)
+		}
+	}
+	code, _, conflictBody := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": 0, "afterText": "过期创建稿",
+	})
+	if code != http.StatusConflict || strings.Contains(string(conflictBody), "机密旧正文") ||
+		strings.Contains(string(conflictBody), "currentContent") {
+		t.Fatalf("create version conflict must omit target content: %d %s", code, conflictBody)
+	}
+	code, cancelProposal, createBody := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": base.Profile.Version, "afterText": "取消稿",
+		"move": map[string]any{"kind": "fact", "text": "取消秘密"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("propose cancel target: %d %s", code, createBody)
+	}
+	for i := 0; i < 2; i++ {
+		code, cancelBody := env.do(http.MethodPost, "/api/v1/approvals/"+cancelProposal.ID+"/cancel", map[string]any{"reason": "测试取消"}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("cancel #%d: %d %s", i+1, code, cancelBody)
+		}
+		for _, secret := range []string{"机密旧正文", "取消稿", "取消秘密", "baseText", "afterText"} {
+			if strings.Contains(string(cancelBody), secret) {
+				t.Fatalf("cancel #%d response leaked %q: %s", i+1, secret, cancelBody)
+			}
+		}
 	}
 	sseCreated := waitApprovalSSE(t, ch, approval.ID, "pending")
 	for _, secret := range []string{"机密旧正文", "机密新正文", "机密转存细则", "baseText", "afterText"} {
@@ -302,6 +403,11 @@ func TestEvolutionApprovalRedactionAndHumanGuards(t *testing.T) {
 	if code != http.StatusOK || settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("human resolve failed: %d %s", code, body)
 	}
+	for _, secret := range []string{"机密旧正文", "机密新正文", "机密转存细则"} {
+		if strings.Contains(string(body), secret) {
+			t.Fatalf("resolve response leaked %q: %s", secret, body)
+		}
+	}
 	sseUpdated := waitApprovalSSE(t, ch, approval.ID, "approved")
 	for _, secret := range []string{"机密旧正文", "机密新正文", "机密转存细则", "beforeText"} {
 		if strings.Contains(sseUpdated, secret) {
@@ -325,6 +431,10 @@ func TestEvolutionApprovalRedactionAndHumanGuards(t *testing.T) {
 	// Undo refuses drift with 409 current state.
 	current, _ := env.st.GetAgent(env.ctx, "member-pe")
 	env.setProfileField("member-pe", "cautions", "随后又手改", &current.Profile.Version)
+	_, driftDetail, _ := env.evolutionDetail(approval.ID, nil)
+	if driftDetail["undoable"] == true {
+		t.Fatalf("detail undoable must be false after target drift: %+v", driftDetail)
+	}
 	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, nil)
 	if code != http.StatusConflict || !strings.Contains(string(body), `"undo_version_conflict"`) ||
 		!strings.Contains(string(body), "随后又手改") {
