@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/memory"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -193,7 +194,7 @@ func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]
 }
 
 func evolutionEvidenceMeaningful(text string) bool {
-	trimmed := strings.TrimSpace(text)
+	trimmed := memory.StripLeadingMentions(text)
 	if utf8.RuneCountInString(trimmed) < 4 {
 		return false
 	}

@@ -169,8 +169,34 @@ func TestEvolutionMidTurnSteerContinueDowngradesToCard(t *testing.T) {
 	runMidTurnSteerEvolutionCase(t, "继续", "不应自动应用", false)
 }
 
+func TestEvolutionMidTurnSteerMentionContinueDowngradesToCard(t *testing.T) {
+	t.Parallel()
+	runMidTurnSteerEvolutionCase(t, "@claude 继续", "不应自动应用", false)
+}
+
 func TestEvolutionMidTurnSteerValidBindsNewInterjection(t *testing.T) {
 	t.Parallel()
 	interjection := "@claude 请把成员注意改成安全优先不要跳过审查"
 	runMidTurnSteerEvolutionCase(t, interjection, "安全优先", true)
+}
+
+func TestEvolutionEvidenceMeaningfulMentions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"@claude 继续", false},
+		{"@claude @codex 好的！", false},
+		{"@claude 记一下", false},
+		{"@claude", false},
+		{"@claude ok", false},
+		{"@scope/pkg", true},
+		{"@types/node 升级到 22", true},
+		{"@claude 请把注意改成安全优先", true},
+	} {
+		if got := evolutionEvidenceMeaningful(tc.text); got != tc.want {
+			t.Fatalf("evolutionEvidenceMeaningful(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
 }
