@@ -15,6 +15,7 @@ import (
 
 var (
 	ErrMemoryVersionConflict  = errors.New("memory version conflict")
+	ErrMemoryConflict         = ErrMemoryVersionConflict
 	ErrMemorySnapshotNotFound = errors.New("memory snapshot not found")
 	ErrMemoryBadRequest       = errors.New("invalid memory request")
 )
@@ -174,13 +175,50 @@ func appendMemorySnapshot(mem *Memory, reason string, now time.Time) {
 		Version: mem.Version,
 		SavedAt: savedAt,
 		Reason:  reason,
+		Source:  memoryContentSource(*mem),
 		Content: mem.Content,
 		Sources: dedupeStrings(mem.Sources),
 	}
 	mem.History = append(mem.History, snap)
-	if len(mem.History) > MaxMemoryHistory {
-		mem.History = append([]MemorySnapshot(nil), mem.History[len(mem.History)-MaxMemoryHistory:]...)
+	mem.History = trimMemoryHistory(mem.History, MaxMemoryHistory)
+}
+
+const (
+	memorySourceManual = "manual"
+	memorySourceAuto   = "auto"
+)
+
+func memoryContentSource(mem Memory) string {
+	if mem.Source == memorySourceAuto {
+		return memorySourceAuto
 	}
+	return ""
+}
+
+func trimMemoryHistory(hist []MemorySnapshot, limit int) []MemorySnapshot {
+	if len(hist) <= limit {
+		return hist
+	}
+	out := append([]MemorySnapshot(nil), hist...)
+	for len(out) > limit {
+		keep, drop := -1, -1
+		for i := range out {
+			if out[i].Source != memorySourceAuto {
+				keep = i
+			}
+		}
+		for i := range out {
+			if i != keep && i != len(out)-1 {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			drop = 0
+		}
+		out = append(out[:drop], out[drop+1:]...)
+	}
+	return out
 }
 
 func normalizeMemoryHistory(mem *Memory) {
@@ -188,14 +226,20 @@ func normalizeMemoryHistory(mem *Memory) {
 		mem.History = nil
 		return
 	}
-	if len(mem.History) > MaxMemoryHistory {
-		mem.History = append([]MemorySnapshot(nil), mem.History[len(mem.History)-MaxMemoryHistory:]...)
-	}
+	mem.History = trimMemoryHistory(mem.History, MaxMemoryHistory)
 	for i := range mem.History {
+		mem.History[i].Source = normalizeMemorySource(mem.History[i].Source)
 		if mem.History[i].Sources != nil {
 			mem.History[i].Sources = dedupeStrings(mem.History[i].Sources)
 		}
 	}
+}
+
+func normalizeMemorySource(source string) string {
+	if source == memorySourceAuto {
+		return memorySourceAuto
+	}
+	return ""
 }
 
 // GetMemoryHistory returns the persisted content snapshots for one living memory item.
@@ -282,6 +326,7 @@ func (m *Manager) RestoreMemory(ctx context.Context, id string, in RestoreMemory
 	appendMemorySnapshot(&cur, "before_restore", now)
 	cur.Content = trimmed
 	cur.Sources = dedupeStrings(target.Sources)
+	cur.Source = normalizeMemorySource(target.Source)
 	cur.UpdatedAt = now.UTC().Format(time.RFC3339)
 	cur.Version++
 	normalizeMemory(&cur, idx+1)

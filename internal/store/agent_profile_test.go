@@ -404,16 +404,16 @@ func TestAgentProfilePreservesSummaryOnAgentAutoUpdate(t *testing.T) {
 		t.Fatalf("expected dynamic fields updated, got %+v", afterMixed.Profile)
 	}
 
-	// 4. Agent clear cannot wipe existing summary either.
+	// 4. Agent clear is rejected on unlocked profiles.
 	afterAgentClear, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{
 		Clear:   true,
 		ByAgent: true,
 	})
-	if err != nil {
-		t.Fatalf("agent clear: %v", err)
+	if !errors.Is(err, ErrAgentProfileLocked) {
+		t.Fatalf("agent clear: expected ErrAgentProfileLocked, got %v", err)
 	}
-	if afterAgentClear.Profile.Summary != humanRole || afterAgentClear.Profile.Strengths != "" || afterAgentClear.Profile.Cautions != "" {
-		t.Fatalf("expected agent clear to preserve summary and clear dynamic fields, got %+v", afterAgentClear.Profile)
+	if afterAgentClear.Profile.Summary != humanRole || afterAgentClear.Profile.Strengths != strengths || afterAgentClear.Profile.Cautions != cautions {
+		t.Fatalf("agent clear must not mutate profile, got %+v", afterAgentClear.Profile)
 	}
 
 	// 5. Human clearing summary re-enables agent extraction when empty.

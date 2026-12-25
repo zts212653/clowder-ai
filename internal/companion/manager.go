@@ -295,6 +295,7 @@ func normalizeMemory(mem *Memory, fallbackOrder int) {
 		mem.Sources = []string{}
 	}
 	mem.Sources = dedupeStrings(mem.Sources)
+	mem.Source = normalizeMemorySource(mem.Source)
 	if mem.SortOrder <= 0 {
 		mem.SortOrder = fallbackOrder
 	}

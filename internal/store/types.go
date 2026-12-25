@@ -205,6 +205,7 @@ type AgentProfile struct {
 	Personality  string            `json:"personality,omitempty"`
 	Moments      string            `json:"moments,omitempty"`
 	AutoUpdate   bool              `json:"autoUpdate"`
+	AutoSourced  bool              `json:"-"`
 	Sources      []string          `json:"sources"`
 	UpdatedAt    string            `json:"updatedAt,omitempty"`
 	Version      int64             `json:"version"`

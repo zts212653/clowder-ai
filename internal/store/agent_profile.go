@@ -27,6 +27,7 @@ type ProfileSnapshot struct {
 	Version     int64    `json:"version"`
 	SavedAt     string   `json:"savedAt"`
 	Reason      string   `json:"reason,omitempty"`
+	Source      string   `json:"source,omitempty"`
 	Summary     string   `json:"summary"`
 	Strengths   string   `json:"strengths"`
 	Cautions    string   `json:"cautions"`
@@ -125,6 +126,7 @@ func snapshotFromProfile(p AgentProfile) ProfileSnapshot {
 		Personality: p.Personality,
 		Moments:     p.Moments,
 		Sources:     append([]string{}, p.Sources...),
+		Source:      profileSourceLabel(p.AutoSourced),
 	}
 }
 
@@ -136,13 +138,57 @@ func normalizeProfileHistory(in []ProfileSnapshot) []ProfileSnapshot {
 	for _, s := range in {
 		s.SavedAt = strings.TrimSpace(s.SavedAt)
 		s.Reason = strings.TrimSpace(s.Reason)
+		s.Source = normalizeProfileSource(s.Source)
 		if s.Sources == nil {
 			s.Sources = []string{}
 		}
 		out = append(out, s)
 	}
-	if len(out) > AgentProfileHistoryLimit {
-		out = out[len(out)-AgentProfileHistoryLimit:]
+	out = trimProfileHistory(out, AgentProfileHistoryLimit)
+	return out
+}
+
+const (
+	agentProfileSourceManual = "manual"
+	agentProfileSourceAuto   = "auto"
+)
+
+func normalizeProfileSource(source string) string {
+	if source == agentProfileSourceAuto {
+		return agentProfileSourceAuto
+	}
+	return agentProfileSourceManual
+}
+
+func profileSourceLabel(auto bool) string {
+	if auto {
+		return agentProfileSourceAuto
+	}
+	return agentProfileSourceManual
+}
+
+func trimProfileHistory(hist []ProfileSnapshot, limit int) []ProfileSnapshot {
+	if len(hist) <= limit {
+		return hist
+	}
+	out := append([]ProfileSnapshot(nil), hist...)
+	for len(out) > limit {
+		keep, drop := -1, -1
+		for i := range out {
+			if out[i].Source == agentProfileSourceManual {
+				keep = i
+			}
+		}
+		for i := range out {
+			if i != keep && i != len(out)-1 {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			drop = 0
+		}
+		out = append(out[:drop], out[drop+1:]...)
 	}
 	return out
 }
@@ -326,6 +372,7 @@ func unmarshalAgentProfile(raw string) AgentProfile {
 		UpdatedAt    string   `json:"updatedAt"`
 		Version      int64    `json:"version"`
 		PinnedFields []string `json:"pinnedFields"`
+		Source       string   `json:"source"`
 	}
 	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return DefaultAgentProfile()
@@ -345,6 +392,7 @@ func unmarshalAgentProfile(raw string) AgentProfile {
 		UpdatedAt:    wire.UpdatedAt,
 		Version:      wire.Version,
 		PinnedFields: wire.PinnedFields,
+		AutoSourced:  wire.Source == agentProfileSourceAuto,
 	})
 }
 
@@ -360,6 +408,10 @@ func decodeProfileHistory(raw string) []ProfileSnapshot {
 
 func marshalAgentProfile(p AgentProfile) string {
 	p = NormalizeAgentProfile(p)
+	sourceLabel := ""
+	if p.AutoSourced {
+		sourceLabel = agentProfileSourceAuto
+	}
 	b, err := json.Marshal(struct {
 		Summary      string            `json:"summary"`
 		Strengths    string            `json:"strengths"`
@@ -371,6 +423,7 @@ func marshalAgentProfile(p AgentProfile) string {
 		UpdatedAt    string            `json:"updatedAt,omitempty"`
 		Version      int64             `json:"version,omitempty"`
 		PinnedFields []string          `json:"pinnedFields,omitempty"`
+		Source       string            `json:"source,omitempty"`
 		History      []ProfileSnapshot `json:"history,omitempty"`
 	}{
 		Summary:      p.Summary,
@@ -383,6 +436,7 @@ func marshalAgentProfile(p AgentProfile) string {
 		UpdatedAt:    p.UpdatedAt,
 		Version:      p.Version,
 		PinnedFields: p.PinnedFields,
+		Source:       sourceLabel,
 		History:      p.History,
 	})
 	if err != nil {
@@ -494,8 +548,20 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 	if patch.ExpectedVersion != nil && *patch.ExpectedVersion != cur.Version {
 		return existing, fmt.Errorf("%w: expected v%d, current v%d", ErrAgentProfileConflict, *patch.ExpectedVersion, cur.Version)
 	}
-	if patch.ByAgent && (!cur.AutoUpdate || patch.AutoUpdate != nil || patch.PinnedFields != nil) {
-		return existing, ErrAgentProfileLocked
+	if patch.ByAgent {
+		if !cur.AutoUpdate || patch.AutoUpdate != nil || patch.PinnedFields != nil {
+			return existing, ErrAgentProfileLocked
+		}
+		if patch.Clear {
+			return existing, ErrAgentProfileLocked
+		}
+		if patch.Sources != nil {
+			merged := append(append([]string{}, cur.Sources...), normalizeProfileSources(*patch.Sources)...)
+			patch.Sources = &merged
+		}
+		if agentProfilePatchClearsField(cur, patch) {
+			return existing, ErrAgentProfileLocked
+		}
 	}
 	next, changed, err := applyAgentProfilePatch(cur, patch)
 	if err != nil {
@@ -515,7 +581,29 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 	if !changed && !metaChanged {
 		return existing, nil
 	}
-	return s.commitProfileCAS(ctx, &existing, rawProfile, cur, next, "update", changed)
+	if changed {
+		next.AutoSourced = patch.ByAgent
+	}
+	reason := "manual"
+	if patch.ByAgent {
+		reason = "agent"
+	}
+	return s.commitProfileCAS(ctx, &existing, rawProfile, cur, next, reason, changed)
+}
+
+func agentProfilePatchClearsField(cur AgentProfile, patch AgentProfilePatch) bool {
+	for _, pair := range []struct {
+		next *string
+		cur  string
+	}{
+		{patch.Summary, cur.Summary}, {patch.Strengths, cur.Strengths}, {patch.Cautions, cur.Cautions},
+		{patch.Personality, cur.Personality}, {patch.Moments, cur.Moments},
+	} {
+		if pair.next != nil && strings.TrimSpace(*pair.next) == "" && strings.TrimSpace(pair.cur) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ProfileRestoreRequest restores selected fields (or all when Field is empty)
@@ -577,6 +665,7 @@ func (s *Store) RestoreAgentProfile(ctx context.Context, id string, req ProfileR
 	} else {
 		setProfileField(&next, field, profileFieldValue(snapProfile, field))
 	}
+	next.AutoSourced = snap.Source == agentProfileSourceAuto
 	next.UpdatedAt = ""
 	if next.HasContent() {
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -601,9 +690,7 @@ func (s *Store) commitProfileCAS(ctx context.Context, existing *Agent, rawProfil
 		snap := snapshotFromProfile(cur)
 		snap.Reason = reason
 		next.History = append(next.History, snap)
-		if len(next.History) > AgentProfileHistoryLimit {
-			next.History = next.History[len(next.History)-AgentProfileHistoryLimit:]
-		}
+		next.History = trimProfileHistory(next.History, AgentProfileHistoryLimit)
 	}
 	next.Version = cur.Version + 1
 	if next.HasContent() && next.UpdatedAt == "" {
