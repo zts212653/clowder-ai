@@ -99,7 +99,7 @@ export function useFinderQueries(topicId: string, L: (zh: string, en: string) =>
   }, [loading, loadingMore, hasMore, hits, topicId, senderFilter, debouncedQuery, L]);
 
   const openContext = useCallback(async (hit: TopicMessageSearchHit) => {
-    savedScroll.current = listScrollRef.current?.scrollTop ?? 0;
+    if (listScrollRef.current) savedScroll.current = listScrollRef.current.scrollTop;
     const reqId = ++ctxReq.current;
     setContextState({ targetMessageId: hit.messageId, targetSeq: hit.seq, items: [], hasOlder: false, hasNewer: false, loading: true, edgeBusy: "", error: "", edgeError: "", edgeErrorDir: "" });
     try {

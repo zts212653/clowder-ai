@@ -114,10 +114,13 @@ test("resolveLoadedTimelineTarget respects redirects and timelineItems membershi
   assert.equal(resolveLoadedTimelineTarget(items, redirects, ""), null);
 });
 
-test("shouldHandleFinderNavKey ignores regular buttons and accepts input/option", () => {
+test("shouldHandleFinderNavKey ignores regular buttons and lets option Enter click natively", () => {
   assert.equal(shouldHandleFinderNavKey("Enter", "INPUT", null), true);
   assert.equal(shouldHandleFinderNavKey("ArrowDown", "INPUT", null), true);
-  assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", "option"), true);
+  assert.equal(shouldHandleFinderNavKey("ArrowUp", "INPUT", null), true);
+  assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", "option"), false);
+  assert.equal(shouldHandleFinderNavKey("ArrowDown", "BUTTON", "option"), true);
+  assert.equal(shouldHandleFinderNavKey("ArrowUp", "BUTTON", "option"), true);
   assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", "tab"), false);
   assert.equal(shouldHandleFinderNavKey("Enter", "BUTTON", null), false);
   assert.equal(shouldHandleFinderNavKey("Escape", "INPUT", null), false);

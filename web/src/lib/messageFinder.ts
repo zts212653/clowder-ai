@@ -66,8 +66,9 @@ export function resolveLoadedTimelineTarget(
 }
 
 export const shouldHandleFinderNavKey = (key: string, tagName: string, role?: string | null) =>
-  (key === "ArrowDown" || key === "ArrowUp" || key === "Enter") &&
-  (tagName.toUpperCase() === "INPUT" || role === "option");
+  tagName.toUpperCase() === "INPUT"
+    ? key === "ArrowDown" || key === "ArrowUp" || key === "Enter"
+    : role === "option" && (key === "ArrowDown" || key === "ArrowUp");
 
 export const isAttachmentOnlySnippet = (snippet: string, hasAttachments: boolean) =>
   hasAttachments && /^\[(?:图片|附件):\s*[^\]]+\]$/.test(snippet.trim());

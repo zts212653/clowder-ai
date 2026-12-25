@@ -198,7 +198,7 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, timelineItems,
                 return (
                   <div key={hit.messageId}>
                     {day && day !== prevDay && <div className="cmf-day-label">{day}</div>}
-                    <button ref={(el) => { optionRefs.current[idx] = el; }} type="button" role="option" aria-selected={idx === st.selectedIdx} className={`cmf-hit-row${idx === st.selectedIdx ? " is-selected" : ""}`} onMouseEnter={() => st.setSelectedIdx(idx)} onClick={() => selectHit(hit)}>
+                    <button ref={(el) => { optionRefs.current[idx] = el; }} type="button" role="option" aria-selected={idx === st.selectedIdx} className={`cmf-hit-row${idx === st.selectedIdx ? " is-selected" : ""}`} onMouseEnter={() => st.setSelectedIdx(idx)} onFocus={() => st.setSelectedIdx(idx)} onClick={() => selectHit(hit)}>
                       <div className="cmf-item-meta">
                         <FinderAvatar senderType={hit.senderType} agent={live} name={name} />
                         <span className="cmf-sender-name">{name}</span>
