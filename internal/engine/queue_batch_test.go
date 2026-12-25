@@ -197,16 +197,6 @@ func TestQueueBatchCompactsConsecutiveSystemReturnsIntoOneTurn(t *testing.T) {
 	}
 }
 
-func countSenderMessages(msgs []store.Message, senderType store.SenderType) []store.Message {
-	var out []store.Message
-	for _, m := range msgs {
-		if m.SenderType == senderType {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
 func TestQueueBatchTruncatesAtNonSystemMultiTargetAndMaterialized(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1110,5 +1100,72 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 				t.Fatalf("expected empty queue after concurrent controls, got %+v err=%v", qs, err)
 			}
 		})
+	}
+}
+
+func TestQueueBatchUserQueueFullPreservesFIFO(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var rec agentPromptRecorder
+	started, unblock := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	eng, st := setupTestEngineWithAgents(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		first.Do(func() { close(started); <-unblock })
+		rec.handler(ctx, req, emit)
+	}, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	resume := sync.OnceFunc(func() { close(unblock) })
+	defer resume()
+	tp := mustTopicTitle(t, st, "FIFO")
+	a, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{
+		TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "USER-A",
+		PendingTargets: []string{"claude"}, Mode: string(ModeExecute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := enqueueBatchReturn(t, st, tp.ID, "SYS-B", "GB", "claude", 1)
+	c := enqueueBatchReturn(t, st, tp.ID, "SYS-C", "GC", "claude", 2)
+	hit, release := installFirstMessageTap(t, eng, "USER-A")
+	defer release()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		eng.tryDrainTopic(tp.ID)
+	}()
+	waitSignal(t, hit, "user message not published")
+	for i := 0; i <= MaxQueueDepth; i++ {
+		msg, err := st.CreateMessage(ctx, store.Message{
+			TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
+			Content: fmt.Sprintf("busy-%d", i), Status: store.StatusComplete,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.enqueue(queuedTask{topicID: tp.ID, agentID: "claude", trigger: msg, replyChannel: store.ChannelPublic}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			waitSignal(t, started, "busy turn did not start")
+		}
+	}
+	release()
+	waitSignal(t, done, "full queue drain stalled")
+	qs, err := st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil || len(qs.Items) != 3 || qs.Items[0].ID != a.ID || qs.Items[0].SourceMessageID == "" ||
+		qs.Items[1].ID != b.ID || qs.Items[2].ID != c.ID || qs.Items[1].SourceMessageID != "" || qs.Items[2].SourceMessageID != "" ||
+		len(countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)) != 0 {
+		t.Fatalf("want bound A and untouched B/C, got %+v err=%v", qs, err)
+	}
+	resume()
+	waitQueueDrained(t, eng, st, tp.ID)
+	got := rec.prompts("claude")
+	for i := range got {
+		got[i] = activeTriggerSection(got[i])
+	}
+	for marker, index := range map[string]int{"USER-A": MaxQueueDepth + 1, "SYS-B": MaxQueueDepth + 2, "SYS-C": MaxQueueDepth + 2} {
+		if len(got) != MaxQueueDepth+3 || !strings.Contains(got[index], marker) || strings.Count(strings.Join(got, "\n"), marker) != 1 {
+			t.Fatalf("expected %s once at turn index %d, got %q", marker, index, got)
+		}
 	}
 }

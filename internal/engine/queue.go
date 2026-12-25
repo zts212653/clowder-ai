@@ -474,10 +474,9 @@ func (e *Engine) tryDrainTopic(topicID string) {
 		}
 		if itemChanged {
 			changed = true
-		} else {
-			for _, agentID := range ready {
-				blocked[agentID] = true
-			}
+		}
+		for _, agentID := range ready {
+			blocked[agentID] = true
 		}
 		if !keepGoing {
 			break
