@@ -126,7 +126,10 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 		}
 	}
 	newApp := application.New(application.Options{
-		Windows:     application.WindowsOptions{WndProcInterceptor: desktopWindowProc},
+		Windows: application.WindowsOptions{
+			WndProcInterceptor:    desktopWindowProc,
+			AdditionalBrowserArgs: desktopProxyBrowserArgs(),
+		},
 		Name:        "Clowder AI",
 		Description: dt("本地多 Agent 协作工作台", "Local Multi-Agent Collaboration Workbench"),
 		Icon:        appIcon,
