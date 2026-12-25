@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -206,6 +208,12 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		return
 	}
 
+	if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc); ok {
+		return
+	} else if reason != "" {
+		applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
+	}
+
 	if _, _, err := e.store.EnqueueTopicEntry(ctx, store.QueueEntry{
 		TopicID:        returnTopicID,
 		SourceType:     store.QueueSourceSystem,
@@ -221,6 +229,104 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 	}
 	e.publishQueueUpdated(returnTopicID)
 	e.tryDrainTopic(returnTopicID)
+}
+
+// tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
+// actively running a public turn locally, the queue is unpaused, and no earlier queued
+// entry targets the same agent. It never holds e.mu or topicDrainLock across the Steer
+// I/O, never interrupts the running turn, and falls back to the persistent queue on any
+// non-delivery. The public system receipt is persisted only after Steer succeeds so a
+// fallback never leaves an orphan message or binds SourceMessageID prematurely.
+func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale) (bool, string) {
+	if e.isStopping() {
+		return false, "stopping"
+	}
+	if e.hasRemoteSlot(returnTopicID, ag.ID) {
+		return false, "remote_slot"
+	}
+	qs, err := e.store.GetTopicQueueState(ctx, returnTopicID)
+	if err != nil {
+		return false, "queue_state_error"
+	}
+	if qs.Paused {
+		return false, "queue_paused"
+	}
+	for _, item := range qs.Items {
+		for _, targetID := range item.PendingTargets {
+			if targetID == ag.ID {
+				return false, "earlier_pending"
+			}
+		}
+	}
+	_, ch, active := e.ActiveTurnInfo(returnTopicID, ag.ID)
+	if !active || ch != store.ChannelPublic {
+		if active {
+			return false, "not_public_turn"
+		}
+		return false, "no_active_turn"
+	}
+	steerText := buildSpawnReturnSteerText(content, goal, loc)
+	ok, steerErr := e.trySteerLocalWithGuard(returnTopicID, ag.ID, steerText, "", false, func(s *agentSlot) bool {
+		return s.busy && normalizeChannel(s.activeChannel) == store.ChannelPublic
+	})
+	if steerErr != nil {
+		switch {
+		case errors.Is(steerErr, runtime.ErrSteerUnsupported):
+			return false, "unsupported"
+		case errors.Is(steerErr, runtime.ErrSteerClosed):
+			return false, "closed"
+		case errors.Is(steerErr, context.DeadlineExceeded):
+			return false, "timeout"
+		default:
+			return false, "steer_error"
+		}
+	}
+	if !ok {
+		return false, "guard_rejected"
+	}
+
+	injectedNote := i18n.Pick(loc, fmt.Sprintf("已实时注入给 %s", ag.DisplayName), fmt.Sprintf("Live-injected into %s's active turn", ag.DisplayName))
+	if strings.TrimSpace(routingNote) != "" {
+		injectedNote = routingNote + " · " + injectedNote
+	}
+	msg, mErr := e.store.CreateMessage(ctx, store.Message{
+		TopicID:     returnTopicID,
+		Channel:     store.ChannelPublic,
+		SenderType:  store.SenderSystem,
+		SenderName:  senderName,
+		Content:     content,
+		RoutingNote: injectedNote,
+		Status:      store.StatusComplete,
+	})
+	if mErr != nil {
+		applog.Warn("engine", "subtopic.return_live_steer_message_failed", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "err", mErr)
+		return true, ""
+	}
+	e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
+	_ = e.store.MarkMessagesSeen(ctx, returnTopicID, ag.ID, []string{msg.ID})
+	applog.Info("engine", "subtopic.return_live_steer", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID)
+	return true, ""
+}
+
+func buildSpawnReturnSteerText(content, goal string, loc i18n.Locale) string {
+	var b strings.Builder
+	if i18n.IsEnglish(loc) {
+		b.WriteString("[Subtopic Return]")
+	} else {
+		b.WriteString("[子话题回传]")
+	}
+	if trimmed := strings.TrimSpace(content); trimmed != "" {
+		fmt.Fprintf(&b, "\n%s", trimmed)
+	}
+	if trimmed := strings.TrimSpace(goal); trimmed != "" {
+		if i18n.IsEnglish(loc) {
+			b.WriteString("\n\n[Explicit Handoff Goal]\n")
+		} else {
+			b.WriteString("\n\n[明确交接目标]\n")
+		}
+		b.WriteString(trimmed)
+	}
+	return b.String()
 }
 
 func escapeMarkdownLinkLabel(s string) string {

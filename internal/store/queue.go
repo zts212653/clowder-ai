@@ -15,6 +15,7 @@ import (
 var (
 	ErrQueueRevisionConflict = errors.New("queue revision conflict")
 	ErrQueueOrderMismatch    = errors.New("queue order entries mismatch")
+	ErrQueueBatchConflict    = errors.New("queue batch entries conflict")
 )
 
 const queueOrderByClause = `
@@ -449,6 +450,89 @@ func (s *Store) ClaimQueueEntryTargets(
 		return QueueEntry{}, false, 0, err
 	}
 	return entry, deleted, rev, nil
+}
+
+// ConsumeQueueEntriesBatch atomically removes a batch of unmaterialized single-target
+// system queue entries for the same target agent. Every entry is validated inside one
+// SQLite transaction; if any entry is missing or no longer matches, nothing is deleted.
+// queue_revision is bumped exactly once for the whole batch.
+func (s *Store) ConsumeQueueEntriesBatch(ctx context.Context, topicID string, entryIDs []string, targetAgentID string) (int64, error) {
+	if len(entryIDs) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	wanted := make(map[string]struct{}, len(entryIDs))
+	for _, entryID := range entryIDs {
+		if entryID == "" {
+			return 0, ErrQueueBatchConflict
+		}
+		if _, dup := wanted[entryID]; dup {
+			return 0, ErrQueueBatchConflict
+		}
+		wanted[entryID] = struct{}{}
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, topic_id, source_type, source_message_id, sender_name,
+		       content, attachments_json, pending_targets_json, mode, critique,
+		       handoff_goal, routing_note, hop_depth, then_notify, priority,
+		       manual_position, created_at
+		FROM queue_entries
+		WHERE topic_id = ?`, topicID)
+	if err != nil {
+		return 0, err
+	}
+	validated := make(map[string]struct{}, len(entryIDs))
+	for rows.Next() {
+		entry, scanErr := scanQueueEntry(rows.Scan)
+		if scanErr != nil {
+			rows.Close()
+			return 0, scanErr
+		}
+		if _, ok := wanted[entry.ID]; !ok {
+			continue
+		}
+		if entry.TopicID != topicID ||
+			entry.SourceType != QueueSourceSystem ||
+			entry.SourceMessageID != "" ||
+			len(entry.PendingTargets) != 1 ||
+			entry.PendingTargets[0] != targetAgentID {
+			rows.Close()
+			return 0, ErrQueueBatchConflict
+		}
+		validated[entry.ID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(validated) != len(wanted) {
+		return 0, ErrNotFound
+	}
+
+	for _, entryID := range entryIDs {
+		res, delErr := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id = ?`, topicID, entryID)
+		if delErr != nil {
+			return 0, delErr
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return 0, ErrNotFound
+		}
+	}
+	rev, err := bumpQueueRevisionTx(ctx, tx, topicID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return rev, nil
 }
 
 // PausePendingQueuesOnCrash pauses every unpaused topic that still has pending queue rows

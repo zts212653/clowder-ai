@@ -237,7 +237,9 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 			}
 		}
 	}
-	if strings.TrimSpace(topic.SourceTopicID) == "" && len(lineage.Relations) == 0 {
+	hasLineage := strings.TrimSpace(topic.SourceTopicID) != "" || len(lineage.Relations) > 0
+	hasReturnHook := strings.TrimSpace(topic.ReturnTopicID) != "" && strings.TrimSpace(topic.ReturnAgentID) != ""
+	if !hasLineage && !hasReturnHook {
 		return
 	}
 	b.WriteString(c.lineageHeading)
@@ -269,7 +271,10 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 			fmt.Fprintf(b, "| %s | %s | `%s` | `%s` |\n", roleLabel, strings.ReplaceAll(rel.Topic.Title, "|", "\\|"), rel.Topic.ID, rel.Topic.Status)
 		}
 	}
-	if cliEnabled {
+	if hasReturnHook {
+		b.WriteString(c.returnHookGuide)
+	}
+	if hasLineage && cliEnabled {
 		fmt.Fprintf(b, c.onDemandSyncFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd)
 	}
 }

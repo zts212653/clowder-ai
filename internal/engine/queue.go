@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -151,9 +152,13 @@ func (e *Engine) GetTopicQueue(ctx context.Context, topicID string) (TopicQueueS
 }
 
 func (e *Engine) ReorderTopicQueue(ctx context.Context, topicID string, expectedRevision int64, orderedIDs []string) (TopicQueueSnapshot, error) {
+	mu := e.topicDrainLock(topicID)
+	mu.Lock()
 	if _, err := e.store.ReorderTopicQueue(ctx, topicID, expectedRevision, orderedIDs); err != nil {
+		mu.Unlock()
 		return TopicQueueSnapshot{}, err
 	}
+	mu.Unlock()
 	e.publishQueueUpdated(topicID)
 	e.scheduleDrainTopic(topicID)
 	return e.buildQueueSnapshot(ctx, topicID)
@@ -201,9 +206,13 @@ func (e *Engine) ClearTopicQueue(ctx context.Context, topicID string) (TopicQueu
 }
 
 func (e *Engine) SetTopicQueuePaused(ctx context.Context, topicID string, paused bool, reason string) (TopicQueueSnapshot, error) {
+	mu := e.topicDrainLock(topicID)
+	mu.Lock()
 	if _, err := e.store.SetTopicQueuePaused(ctx, topicID, paused, reason); err != nil {
+		mu.Unlock()
 		return TopicQueueSnapshot{}, err
 	}
+	mu.Unlock()
 	e.publishQueueUpdated(topicID)
 	if !paused {
 		e.scheduleDrainTopic(topicID)
@@ -394,8 +403,14 @@ func (e *Engine) tryDrainTopic(topicID string) {
 		blocked[id] = true
 	}
 
+	plans := planSpawnReturnBatches(qs.Items)
+	loc := e.resolvedLocale(ctx)
 	changed := false
+	skip := make(map[string]bool)
 	for _, item := range qs.Items {
+		if skip[item.ID] {
+			continue
+		}
 		if len(item.PendingTargets) == 0 {
 			_, _, _ = e.store.DeleteQueueEntry(ctx, topicID, item.ID)
 			changed = true
@@ -433,6 +448,24 @@ func (e *Engine) tryDrainTopic(topicID string) {
 			}
 		}
 
+		if isBatchableSpawnReturn(item) && len(ready) == 1 && ready[0] == item.PendingTargets[0] {
+			if batch, ok := plans[item.ID]; ok {
+				itemChanged, keepGoing, launched := e.launchQueueBatch(ctx, topicID, stopEpoch, batch, item.PendingTargets[0], loc, blocked)
+				if itemChanged {
+					changed = true
+				}
+				if launched {
+					for _, member := range batch {
+						skip[member.ID] = true
+					}
+				}
+				if !keepGoing {
+					break
+				}
+				continue
+			}
+		}
+
 		itemChanged, keepGoing := e.launchQueueTargets(ctx, topicID, stopEpoch, item, ready, blocked)
 		if itemChanged {
 			changed = true
@@ -445,6 +478,187 @@ func (e *Engine) tryDrainTopic(topicID string) {
 	if changed {
 		e.publishQueueUpdated(topicID)
 	}
+}
+
+const (
+	maxSpawnReturnBatchBytes  = 16 * 1024
+	maxSpawnReturnBatchRunes  = 12000
+	spawnReturnBatchSeparator = "\n\n---\n\n"
+)
+
+// isBatchableSpawnReturn reports whether an entry is an unmaterialized, single-target
+// execute-mode subtopic system return that can join a consecutive same-target batch.
+func isBatchableSpawnReturn(item store.QueueEntry) bool {
+	return len(item.PendingTargets) == 1 &&
+		item.SourceType == store.QueueSourceSystem &&
+		item.SourceMessageID == "" &&
+		RoutingMode(item.Mode) == ModeExecute
+}
+
+type spawnReturnBatchBuilder struct {
+	entries []store.QueueEntry
+	bytes   int
+	runes   int
+}
+
+// planSpawnReturnBatches groups consecutive same-target system returns in one
+// O(N) pass. Entries for other agents are ignored (preserving their concurrency);
+// any non-batchable entry truncates the open group for every agent it targets.
+// Groups are split when the accumulated content would exceed the size budget.
+func planSpawnReturnBatches(items []store.QueueEntry) map[string][]store.QueueEntry {
+	sepBytes := len(spawnReturnBatchSeparator)
+	sepRunes := utf8.RuneCountInString(spawnReturnBatchSeparator)
+	open := make(map[string]*spawnReturnBatchBuilder)
+	plans := make(map[string][]store.QueueEntry)
+	flush := func(agentID string) {
+		b := open[agentID]
+		if b == nil {
+			return
+		}
+		if len(b.entries) >= 2 {
+			plans[b.entries[0].ID] = b.entries
+		}
+		delete(open, agentID)
+	}
+	for _, item := range items {
+		if len(item.PendingTargets) == 0 {
+			continue
+		}
+		if !isBatchableSpawnReturn(item) {
+			for _, agentID := range item.PendingTargets {
+				flush(agentID)
+			}
+			continue
+		}
+		agentID := item.PendingTargets[0]
+		sizeBytes := len(item.Content)
+		sizeRunes := utf8.RuneCountInString(item.Content)
+		b := open[agentID]
+		if b != nil && (b.bytes+sepBytes+sizeBytes > maxSpawnReturnBatchBytes || b.runes+sepRunes+sizeRunes > maxSpawnReturnBatchRunes) {
+			flush(agentID)
+			b = nil
+		}
+		if b == nil {
+			open[agentID] = &spawnReturnBatchBuilder{entries: []store.QueueEntry{item}, bytes: sizeBytes, runes: sizeRunes}
+			continue
+		}
+		b.entries = append(b.entries, item)
+		b.bytes += sepBytes + sizeBytes
+		b.runes += sepRunes + sizeRunes
+	}
+	for agentID := range open {
+		flush(agentID)
+	}
+	return plans
+}
+
+func buildSpawnReturnBatchEntry(topicID string, batch []store.QueueEntry, loc i18n.Locale) store.QueueEntry {
+	senderName := ""
+	contents := make([]string, 0, len(batch))
+	goals := make([]string, 0, len(batch))
+	notes := make([]string, 0, len(batch))
+	seenNotes := make(map[string]bool, len(batch))
+	for _, item := range batch {
+		if senderName == "" {
+			senderName = strings.TrimSpace(item.SenderName)
+		}
+		if c := strings.TrimSpace(item.Content); c != "" {
+			contents = append(contents, c)
+		}
+		if g := strings.TrimSpace(item.HandoffGoal); g != "" {
+			goals = append(goals, g)
+		}
+		if n := strings.TrimSpace(item.RoutingNote); n != "" && !seenNotes[n] {
+			seenNotes[n] = true
+			notes = append(notes, n)
+		}
+	}
+	if senderName == "" {
+		senderName = i18n.Pick(loc, "子话题回传", "Subtopic Return")
+	}
+	mergedNote := i18n.Pick(loc, fmt.Sprintf("合并 %d 条子话题回传", len(batch)), fmt.Sprintf("Merged %d subtopic returns", len(batch)))
+	if len(notes) > 0 {
+		noteSep := "；"
+		if i18n.IsEnglish(loc) {
+			noteSep = "; "
+		}
+		mergedNote = strings.Join(notes, noteSep) + " · " + mergedNote
+	}
+	return store.QueueEntry{
+		TopicID:        topicID,
+		SourceType:     store.QueueSourceSystem,
+		SenderName:     senderName,
+		Content:        strings.Join(contents, spawnReturnBatchSeparator),
+		PendingTargets: []string{batch[0].PendingTargets[0]},
+		Mode:           string(ModeExecute),
+		HandoffGoal:    strings.Join(goals, "\n\n"),
+		RoutingNote:    mergedNote,
+	}
+}
+
+// launchQueueBatch merges consecutive same-target system returns into one public
+// summary message and wakes the target once. On stop or enqueue failure the original
+// queue rows stay intact; the combined message is published only after enqueue succeeds.
+func (e *Engine) launchQueueBatch(
+	ctx context.Context,
+	topicID string,
+	stopEpoch uint64,
+	batch []store.QueueEntry,
+	targetAgentID string,
+	loc i18n.Locale,
+	blocked map[string]bool,
+) (changed bool, keepGoing bool, launched bool) {
+	if e.topicDrainStopped(topicID, stopEpoch) {
+		return false, false, false
+	}
+	batchEntry := buildSpawnReturnBatchEntry(topicID, batch, loc)
+	triggerMsg, mErr := e.store.CreateMessage(ctx, store.Message{
+		TopicID:     topicID,
+		Channel:     store.ChannelPublic,
+		SenderType:  store.SenderSystem,
+		SenderName:  strings.TrimSpace(batchEntry.SenderName),
+		Content:     batchEntry.Content,
+		RoutingNote: batchEntry.RoutingNote,
+		Status:      store.StatusComplete,
+	})
+	if mErr != nil {
+		return false, true, false
+	}
+	if e.topicDrainStopped(topicID, stopEpoch) {
+		_ = e.store.DeleteMessage(ctx, triggerMsg.ID)
+		return false, false, false
+	}
+
+	e.updateTopicStatus(topicID, store.TopicWorking, fmt.Sprintf("%s 干活中", targetAgentID))
+	if err := e.enqueue(queuedTask{
+		topicID:          topicID,
+		agentID:          targetAgentID,
+		trigger:          triggerMsg,
+		handoffGoal:      batchEntry.HandoffGoal,
+		routingNote:      batchEntry.RoutingNote,
+		requireStopEpoch: true,
+		stopEpoch:        stopEpoch,
+	}); err != nil {
+		_ = e.store.DeleteMessage(ctx, triggerMsg.ID)
+		e.settleWorkingTopicIfIdle(topicID)
+		blocked[targetAgentID] = true
+		return false, !e.topicDrainStopped(topicID, stopEpoch), false
+	}
+
+	e.broker.Publish(topicID, SSEEvent{Type: "message_created", Data: triggerMsg})
+	blocked[targetAgentID] = true
+
+	ids := make([]string, 0, len(batch))
+	for _, item := range batch {
+		ids = append(ids, item.ID)
+	}
+	if _, cErr := e.store.ConsumeQueueEntriesBatch(ctx, topicID, ids, targetAgentID); cErr != nil {
+		applog.Warn("engine", "queue.batch_consume_failed", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids), "err", cErr)
+	} else {
+		changed = true
+		applog.Info("engine", "queue.batch_drained", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids))
+	}
+	return changed, !e.topicDrainStopped(topicID, stopEpoch), true
 }
 
 func (e *Engine) launchQueueTargets(
