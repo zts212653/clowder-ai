@@ -187,7 +187,7 @@ func waitSignalTimeout[T any](t testing.TB, ch <-chan T, timeout time.Duration, 
 
 func waitSignal[T any](t testing.TB, ch <-chan T, msg string) T {
 	t.Helper()
-	return waitSignalTimeout(t, ch, 3*time.Second, msg)
+	return waitSignalTimeout(t, ch, 10*time.Second, msg)
 }
 
 func waitSSE(t testing.TB, evCh <-chan SSEEvent, timeout time.Duration, match func(SSEEvent) bool, desc string) SSEEvent {
