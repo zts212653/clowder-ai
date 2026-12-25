@@ -130,6 +130,12 @@ func TestQueuePerTargetDispatchAndCancelKeepQueue(t *testing.T) {
 			emit(runtime.Event{Kind: runtime.EventDone})
 			return
 		}
+		// Keep the mock turn active until the test pauses/cancels it so q2 cannot
+		// race ahead of SetTopicQueuePaused on concurrent test load.
+		select {
+		case <-releaseSteer:
+		case <-ctx.Done():
+		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "steered-ok"})
 		emit(runtime.Event{Kind: runtime.EventDone})
 	})
