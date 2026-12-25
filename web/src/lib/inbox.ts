@@ -170,6 +170,15 @@ export interface UnreadBadgeOptions {
   activeViewedTopicId?: string | null;
 }
 
+export function topicNeedsReadSync(tp: Topic | null | undefined): boolean {
+  if (!tp || tp.archived) return false;
+  if ((tp.unreadCount ?? 0) > 0) return true;
+  return (
+    (isGroupTopic(tp) || isFriendTopic(tp)) &&
+    (tp.status === "needs_reply" || tp.status === "error" || Boolean((tp.needsReplyNote ?? "").trim()))
+  );
+}
+
 /**
  * Counts distinct attention-worthy topics for Dock / taskbar / menu-bar / tab
  * unread badges:

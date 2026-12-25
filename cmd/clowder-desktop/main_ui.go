@@ -193,7 +193,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		winCtrl := newWailsWindowController(newWin, br.EmitWindowState)
 		br.SetWindowController(winCtrl)
 		br.SetDownloadHandler(newWailsDownloadController(app, newWin, s.currentBackendURL))
-		onActivated = func() { winCtrl.notifyFocused(true) }
+		onActivated = func() { go winCtrl.emitIfChanged() }
 		newWin.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 			if e == nil {
 				return

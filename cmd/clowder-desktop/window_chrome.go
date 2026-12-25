@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -108,62 +107,49 @@ func parseHexRGB(raw string) (uint8, uint8, uint8, error) {
 }
 
 type wailsWindowController struct {
-	win      *application.WebviewWindow
-	onChange func(desktopWindowState)
-
-	focused atomic.Bool
+	win       *application.WebviewWindow
+	readState func() desktopWindowState
+	onChange  func(desktopWindowState)
 
 	mu   sync.Mutex
 	last desktopWindowState
 }
 
 func (c *wailsWindowController) emitIfChanged() {
-	st := c.State()
 	c.mu.Lock()
+	st := c.State()
 	changed := st != c.last
 	c.last = st
-	c.mu.Unlock()
 	if changed && c.onChange != nil {
 		c.onChange(st)
 	}
-}
-
-func (c *wailsWindowController) notifyFocused(focused bool) {
-	c.focused.Store(focused)
-	c.emitIfChanged()
+	c.mu.Unlock()
 }
 
 func newWailsWindowController(win *application.WebviewWindow, onChange func(desktopWindowState)) *wailsWindowController {
 	c := &wailsWindowController{win: win, onChange: onChange}
-	c.focused.Store(true)
 	if win == nil {
+		c.last = c.State()
 		return c
 	}
 
-	win.OnWindowEvent(events.Common.WindowMaximise, func(_ *application.WindowEvent) {
-		c.emitIfChanged()
-	})
-	win.OnWindowEvent(events.Common.WindowUnMaximise, func(_ *application.WindowEvent) {
-		c.emitIfChanged()
-	})
-	win.OnWindowEvent(events.Common.WindowRestore, func(_ *application.WindowEvent) {
-		c.emitIfChanged()
-	})
-	win.OnWindowEvent(events.Common.WindowFullscreen, func(_ *application.WindowEvent) {
-		c.emitIfChanged()
-	})
-	win.OnWindowEvent(events.Common.WindowUnFullscreen, func(_ *application.WindowEvent) {
-		c.emitIfChanged()
-	})
-	win.OnWindowEvent(events.Common.WindowFocus, func(_ *application.WindowEvent) {
-		c.notifyFocused(true)
-	})
-	win.OnWindowEvent(events.Common.WindowLostFocus, func(_ *application.WindowEvent) {
-		c.notifyFocused(false)
-	})
-	win.OnWindowEvent(events.Common.WindowHide, func(_ *application.WindowEvent) {
-		c.notifyFocused(false)
-	})
+	for _, ev := range []events.WindowEventType{
+		events.Common.WindowMaximise,
+		events.Common.WindowUnMaximise,
+		events.Common.WindowRestore,
+		events.Common.WindowFullscreen,
+		events.Common.WindowUnFullscreen,
+		events.Common.WindowMinimise,
+		events.Common.WindowUnMinimise,
+		events.Common.WindowFocus,
+		events.Common.WindowLostFocus,
+		events.Common.WindowShow,
+		events.Common.WindowHide,
+	} {
+		win.OnWindowEvent(ev, func(_ *application.WindowEvent) {
+			c.emitIfChanged()
+		})
+	}
 
 	c.mu.Lock()
 	c.last = c.State()
@@ -172,13 +158,16 @@ func newWailsWindowController(win *application.WebviewWindow, onChange func(desk
 }
 
 func (c *wailsWindowController) State() desktopWindowState {
+	if c.readState != nil {
+		return c.readState()
+	}
 	if c.win == nil {
 		return desktopWindowState{Focused: true}
 	}
 	return desktopWindowState{
 		Maximised:  c.win.IsMaximised(),
 		Fullscreen: c.win.IsFullscreen(),
-		Focused:    c.focused.Load(),
+		Focused:    c.win.IsFocused(),
 	}
 }
 

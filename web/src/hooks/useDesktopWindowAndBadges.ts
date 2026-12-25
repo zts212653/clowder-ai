@@ -46,25 +46,43 @@ function useWindowFocusAndShortcuts(onToggleSearch: () => void) {
 
   useEffect(() => {
     if (isDesktopApp()) {
+      let active = true;
       let nativeFocused = true;
+      let domFocused = document.hasFocus();
       const sync = () => {
-        setWindowFocused(nativeFocused && document.visibilityState === "visible");
+        setWindowFocused(document.visibilityState === "visible" && (nativeFocused || domFocused));
       };
-      void fetchDesktopWindowState().then((st) => {
-        if (!st) return;
+      const applyNativeState = (st: { maximised: boolean; fullscreen: boolean; focused: boolean } | null) => {
+        if (!active || !st) return;
         setWindowFixed(st.maximised || st.fullscreen);
         nativeFocused = st.focused;
         sync();
-      });
-      const unsub = subscribeDesktopWindowState((st) => {
-        setWindowFixed(st.maximised || st.fullscreen);
-        nativeFocused = st.focused;
+      };
+      void fetchDesktopWindowState().then(applyNativeState);
+      const unsub = subscribeDesktopWindowState(applyNativeState);
+      const onFocus = () => {
+        domFocused = true;
         sync();
-      });
-      const onVis = () => sync();
+      };
+      const onBlur = () => {
+        domFocused = false;
+        sync();
+      };
+      const onVis = () => {
+        domFocused = document.hasFocus();
+        sync();
+        if (document.visibilityState === "visible") {
+          void fetchDesktopWindowState().then(applyNativeState);
+        }
+      };
+      window.addEventListener("focus", onFocus);
+      window.addEventListener("blur", onBlur);
       document.addEventListener("visibilitychange", onVis);
       return () => {
+        active = false;
         unsub();
+        window.removeEventListener("focus", onFocus);
+        window.removeEventListener("blur", onBlur);
         document.removeEventListener("visibilitychange", onVis);
       };
     }
