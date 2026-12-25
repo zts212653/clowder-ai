@@ -127,6 +127,15 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("locked profile should create approval card: %s", out.String())
 	}
 
+	// Multi-field agent clear reports every independent proposal and version-refresh caveat.
+	out.Reset()
+	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent"}, "", nil, &out); err != nil {
+		t.Fatalf("agent profile clear proposals: %v", err)
+	}
+	if !strings.Contains(out.String(), "本次共生成 5 项独立提案") || !strings.Contains(out.String(), "刷新版本") {
+		t.Fatalf("multi-field clear feedback missing: %s", out.String())
+	}
+
 	// Human clear succeeds.
 	out.Reset()
 	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL}, "", nil, &out); err != nil {

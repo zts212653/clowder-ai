@@ -580,31 +580,40 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 			cleanup = binding.Cleanup
 		}
 	}
-	scopeTopics := make([]string, 0, len(deltaMsgs))
-	seenTopics := map[string]bool{}
+	scopeTopics := map[string]bool{}
 	earliest := time.Time{}
 	for _, dm := range deltaMsgs {
-		if !seenTopics[dm.TopicID] {
-			seenTopics[dm.TopicID] = true
-			scopeTopics = append(scopeTopics, dm.TopicID)
-		}
+		scopeTopics[dm.TopicID] = true
 		if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
 			earliest = eff
 		}
 	}
-	if len(scopeTopics) > 0 {
-		if cliEnv == nil {
-			cliEnv = map[string]string{}
+	for tid, msgs := range loopTopicMsgs {
+		if len(msgs) > 0 {
+			scopeTopics[tid] = true
 		}
-		cliEnv["CLOWDER_EVIDENCE_TOPICS"] = strings.Join(scopeTopics, ",")
-		evidenceSince := since
-		if evidenceSince.IsZero() {
-			evidenceSince = earliest
-		}
-		if !evidenceSince.IsZero() {
-			cliEnv["CLOWDER_EVIDENCE_SINCE"] = evidenceSince.UTC().Format(time.RFC3339)
+		for _, dm := range msgs {
+			if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
+				earliest = eff
+			}
 		}
 	}
+	evidenceSince := since
+	if evidenceSince.IsZero() {
+		evidenceSince = earliest
+	}
+	m.mu.Lock()
+	m.organizeScopeTopics = scopeTopics
+	m.organizeScopeSince = evidenceSince
+	m.organizeScopeActive = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.organizeScopeActive = false
+		m.organizeScopeTopics = nil
+		m.organizeScopeSince = time.Time{}
+		m.mu.Unlock()
+	}()
 	if cleanup != nil {
 		defer cleanup()
 	}

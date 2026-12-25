@@ -166,7 +166,7 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		return nil, "", errors.New("当前内容已符合提案建议，无需重复应用")
 	}
 	if payload.Delete {
-		if err := h.server.companionMgr().DeleteMemory(ctx, payload.TargetID); err != nil {
+		if err := h.server.companionMgr().DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
 			return nil, "", err
 		}
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil

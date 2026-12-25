@@ -55,6 +55,9 @@ type Manager struct {
 	memories             []Memory
 	loops                []OpenLoop
 	organizing           bool
+	organizeScopeTopics  map[string]bool
+	organizeScopeSince   time.Time
+	organizeScopeActive  bool
 	runUpdatedID         map[string]bool
 	runUpdatedProfileID  map[string]bool
 	runLoopsAdded        int
@@ -85,6 +88,21 @@ func NewManager(dir string, st *store.Store, eng *engine.Engine, runners *runtim
 		runners: runners,
 		nowFn:   time.Now,
 	}
+}
+
+// ActiveOrganizeScope reports the topics and lower time bound of the currently
+// running organizer session; the policy layer uses it as the trusted evidence range.
+func (m *Manager) ActiveOrganizeScope() (map[string]bool, time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.organizeScopeActive {
+		return nil, time.Time{}, false
+	}
+	topics := make(map[string]bool, len(m.organizeScopeTopics))
+	for id := range m.organizeScopeTopics {
+		topics[id] = true
+	}
+	return topics, m.organizeScopeSince, true
 }
 
 func (m *Manager) SetLibrarySyncer(syncer LibrarySyncer) {

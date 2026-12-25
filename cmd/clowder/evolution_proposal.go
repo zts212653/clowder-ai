@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -47,12 +50,6 @@ func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSO
 	}
 	if len(evidences) > 0 {
 		payload["evidence"] = evidences
-	}
-	if scope := dedupeNonEmptyStrings(strings.Split(os.Getenv("CLOWDER_EVIDENCE_TOPICS"), ",")); len(scope) > 0 {
-		payload["scopeTopics"] = scope
-		if since := strings.TrimSpace(os.Getenv("CLOWDER_EVIDENCE_SINCE")); since != "" {
-			payload["evidenceSince"] = since
-		}
 	}
 	created, err := postApprovalRequest(apiBase, map[string]any{
 		"topicId": topicID, "fromAgentId": strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")),
@@ -116,4 +113,131 @@ func approvedAfterVersion(created store.Approval) int64 {
 	}
 	_ = json.Unmarshal([]byte(created.ExecResultJSON), &result)
 	return result.AfterVersion
+}
+
+func submitAgentProfileProposals(apiBase, agentID string, current store.Agent, patch store.AgentProfilePatch, evidences []string, asJSON bool, out io.Writer) error {
+	baseVersion := current.Profile.Version
+	if patch.ExpectedVersion != nil {
+		baseVersion = *patch.ExpectedVersion
+	}
+	var sources []string
+	if patch.Sources != nil {
+		sources = *patch.Sources
+	}
+	type fieldPair struct {
+		name string
+		val  *string
+	}
+	fields := []fieldPair{
+		{"summary", patch.Summary}, {"strengths", patch.Strengths}, {"cautions", patch.Cautions},
+		{"personality", patch.Personality}, {"moments", patch.Moments},
+	}
+	nonEmpty := fields[:0]
+	for _, f := range fields {
+		if f.val != nil {
+			nonEmpty = append(nonEmpty, f)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return fmt.Errorf("Agent 更新画像至少需要指定一个可进化字段")
+	}
+	for _, f := range nonEmpty {
+		created, err := submitEvolutionDraft(apiBase, evolutionDraft{
+			TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: *f.val,
+			BaseVersion: baseVersion, Sources: sources, Evidences: evidences,
+		}, out, asJSON)
+		if err != nil {
+			return err
+		}
+		if v := approvedAfterVersion(created); v > 0 {
+			baseVersion = v
+		}
+	}
+	return nil
+}
+
+func submitAgentProfileClearProposals(apiBase, agentID string, current store.Agent, expectedVersion *int64, evidences []string, asJSON bool, out io.Writer) error {
+	baseVersion := current.Profile.Version
+	if expectedVersion != nil {
+		baseVersion = *expectedVersion
+	}
+	fields := []struct{ name, val string }{
+		{"summary", current.Profile.Summary}, {"strengths", current.Profile.Strengths},
+		{"cautions", current.Profile.Cautions}, {"personality", current.Profile.Personality},
+		{"moments", current.Profile.Moments},
+	}
+	nonEmpty := make([]struct{ name, val string }, 0, len(fields))
+	for _, f := range fields {
+		if strings.TrimSpace(f.val) != "" {
+			nonEmpty = append(nonEmpty, f)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		fmt.Fprintf(out, "%s 的猫猫画像已为空\n", current.DisplayName)
+		return nil
+	}
+	for _, f := range nonEmpty {
+		created, err := submitEvolutionDraft(apiBase, evolutionDraft{
+			TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: "",
+			BaseVersion: baseVersion, Evidences: evidences,
+		}, out, asJSON)
+		if err != nil {
+			return err
+		}
+		if v := approvedAfterVersion(created); v > 0 {
+			baseVersion = v
+		}
+	}
+	if !asJSON && len(nonEmpty) > 1 {
+		fmt.Fprintf(out, "本次共生成 %d 项独立提案；若首项被采纳导致画像版本递增，其余提案确认时需刷新版本。\n", len(nonEmpty))
+	}
+	return nil
+}
+
+func submitCompanionMemoryProposal(apiBase, id string, baseVersion int64, afterText string, sources []string, deleteMode bool, evidences []string, asJSON bool, out io.Writer) error {
+	_, err := submitEvolutionDraft(apiBase, evolutionDraft{
+		TargetType: "memory", TargetID: id, AfterText: afterText, BaseVersion: baseVersion,
+		Sources: sources, Delete: deleteMode, Evidences: evidences,
+	}, out, asJSON)
+	return err
+}
+
+func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("companion memory rm", flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
+	reordered := reorderFlagsFirst(rest, map[string]bool{"-api": true, "--api": true, "-evidence": true, "--evidence": true}, map[string]bool{"-json": true, "--json": true, "-h": true, "--help": true})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	ids := dedupeNonEmptyStrings(fs.Args())
+	if len(ids) == 0 {
+		return fmt.Errorf("usage: clowder companion memory rm <id>... [--api <url>] [--json]")
+	}
+	base := resolvePeerAPIURL(*apiFlag, defaultDB)
+	removed := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if evolutionProposalEnv() != "" {
+			cur, err := fetchCompanionMemory(base, id)
+			if err != nil {
+				return err
+			}
+			if err := submitCompanionMemoryProposal(base, id, cur.Version, "", nil, true, evidenceFlags, *asJSON, out); err != nil {
+				return err
+			}
+		} else if err := companionDoJSON(http.MethodDelete, base+"/api/v1/companion/memories/"+url.PathEscape(id), nil, nil, nil); err != nil {
+			return err
+		}
+		removed = append(removed, id)
+	}
+	if *asJSON {
+		return encodeIndentedJSON(out, map[string]any{"removed": removed})
+	}
+	for _, id := range removed {
+		fmt.Fprintf(out, cliT("已删除记忆 %s\n", "Deleted memory %s\n"), id)
+	}
+	return nil
 }
