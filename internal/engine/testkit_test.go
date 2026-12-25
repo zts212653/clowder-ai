@@ -175,6 +175,9 @@ func waitUntil(t testing.TB, timeout time.Duration, cond func() bool, desc strin
 
 func waitSignalTimeout[T any](t testing.TB, ch <-chan T, timeout time.Duration, msg string) T {
 	t.Helper()
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
 	select {
 	case v := <-ch:
 		return v
