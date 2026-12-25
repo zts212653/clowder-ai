@@ -7,30 +7,30 @@ import "strings"
 var webViewLoopbackBypassRules = []string{"localhost", "127.0.0.1", "[::1]"}
 
 // buildWebViewProxyArgs turns Windows manual proxy settings into Chromium flags
-// for the main WebView2 window. WebView2 honours ProxyOverride verbatim, so a
-// "<-loopback>" entry there sends requests for 127.0.0.1 through the proxy and
-// replaces the local UI with the proxy's error page. Chromium only applies
-// --proxy-bypass-list together with an explicit --proxy-server, so the manual
-// proxy is forwarded alongside a bypass list with loopback rules restored.
+// for the main WebView2 window only when ProxyOverride contains "<-loopback>".
+// WebView2 normally bypasses loopback implicitly and tracks OS proxy changes
+// dynamically; injecting --proxy-server unconditionally would freeze the proxy
+// config at startup. Only when "<-loopback>" subtracts implicit loopback bypass
+// do we forward the manual proxy with loopback rules restored.
 func buildWebViewProxyArgs(proxyServer, proxyOverride string) []string {
 	proxyServer = strings.TrimSpace(proxyServer)
 	if proxyServer == "" {
 		return nil
 	}
+	bypassList, hasSubtractLoopback := stripSubtractLoopback(proxyOverride)
+	if !hasSubtractLoopback {
+		return nil
+	}
 	return []string{
 		"--proxy-server=" + proxyServer,
-		"--proxy-bypass-list=" + mergeWebViewBypassRules(proxyOverride),
+		"--proxy-bypass-list=" + bypassList,
 	}
 }
 
-func mergeWebViewBypassRules(proxyOverride string) string {
+func stripSubtractLoopback(proxyOverride string) (string, bool) {
 	var rules []string
 	seen := make(map[string]struct{})
-	add := func(raw string) {
-		rule := strings.TrimSpace(raw)
-		if rule == "" || strings.EqualFold(rule, "<-loopback>") {
-			return
-		}
+	add := func(rule string) {
 		key := strings.ToLower(rule)
 		if _, ok := seen[key]; ok {
 			return
@@ -41,10 +41,18 @@ func mergeWebViewBypassRules(proxyOverride string) string {
 	for _, rule := range webViewLoopbackBypassRules {
 		add(rule)
 	}
+	hasSubtractLoopback := false
 	for _, raw := range strings.FieldsFunc(proxyOverride, func(r rune) bool {
-		return r == ';' || r == ',' || r == '\n' || r == '\r'
+		return r == ';' || r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 	}) {
+		if strings.EqualFold(raw, "<-loopback>") {
+			hasSubtractLoopback = true
+			continue
+		}
 		add(raw)
 	}
-	return strings.Join(rules, ";")
+	if !hasSubtractLoopback {
+		return "", false
+	}
+	return strings.Join(rules, ";"), true
 }
