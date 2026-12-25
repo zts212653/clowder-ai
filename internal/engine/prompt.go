@@ -192,6 +192,9 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 		cliDiagHint = c.cliDiagHint
 	}
 	writeFeedbackPromptLine(b, c, cliDiagHint)
+	if cliEnabled && c.feedbackDraftRule != "" {
+		b.WriteString(c.feedbackDraftRule)
+	}
 	if c.languageLine != "" {
 		b.WriteString(c.languageLine)
 	}

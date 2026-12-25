@@ -233,6 +233,9 @@ func (s *Server) handleFeedbackSubmit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 		return
 	}
+	if s.rejectNonHumanRequest(w, r, "问题反馈提交仅限本机人类确认，Agent/CLI 不能直接提交") {
+		return
+	}
 	var body feedbackSubmitBody
 	if err := decodeJSONWithLimit(r, &body, largeJSONBodyLimitBytes); err != nil {
 		writeDecodeErr(w, err, "反馈内容格式无效")

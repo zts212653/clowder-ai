@@ -32,6 +32,7 @@ import {
 } from "../lib/cliUpdate";
 import { useI18n, type StaticMessageKey } from "../lib/i18n";
 import type { ReplyFoldMode } from "../lib/messageFold";
+import type { FeedbackDraft } from "../lib/feedback";
 import type { NewTopicButtonPosition } from "../lib/newTopicPrefs";
 import type { NotificationPrefs } from "../lib/notifications";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
@@ -79,6 +80,7 @@ interface SettingsModalProps {
   initialMemberId?: string;
   initialFocusMemberAdd?: boolean;
   initialOpenRoleTemplates?: boolean;
+  initialFeedbackDraft?: FeedbackDraft | null;
   harnessesRefreshTick?: number;
   onChangeTheme: (pref: ThemePref) => void;
   onChangeUIStyle: (style: UIStyle) => Promise<void> | void;
@@ -417,6 +419,7 @@ function SettingsFramedTabContent(c: SettingsTabContentProps) {
         <Suspense fallback={null}>
           <FeedbackView
             agents={props.agents}
+            initialDraft={props.initialFeedbackDraft}
             onOpenTopic={props.onFeedbackOpenTopic}
             onOpenMemberSettings={() => c.handleSelectTab("members")}
             onCreateAnalysisTopic={props.onFeedbackCreateAnalysisTopic}

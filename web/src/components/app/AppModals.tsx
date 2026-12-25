@@ -94,6 +94,9 @@ function AppSettingsModalSlot({
       initialMemberId={modals.settingsMemberId}
       initialFocusMemberAdd={modals.settingsFocusMemberAdd}
       initialOpenRoleTemplates={modals.settingsMemberOpenTemplates}
+      initialFeedbackDraft={
+        modals.settingsInitialTab === "feedback" ? modals.settingsFeedbackPrefill : null
+      }
       harnessesRefreshTick={extras.harnessesRefreshTick}
       onChangeTheme={prefs.setThemePref}
       onChangeUIStyle={prefs.handleChangeUIStyle}

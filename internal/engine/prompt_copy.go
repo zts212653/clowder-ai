@@ -28,6 +28,7 @@ type systemPromptCopy struct {
 	officialRepoFmt          string
 	customFeedbackWithCmdFmt string
 	customFeedbackNoCmdFmt   string
+	feedbackDraftRule        string
 	languageLine             string
 	projectsHeading          string
 	projectPrimaryFmt        string
@@ -207,6 +208,7 @@ var zhSystemCopy = systemPromptCopy{
 	officialRepoFmt:          "- 官方仓库与反馈：`https://github.com/%s`（Issues：`https://github.com/%s/issues`）。遇到猫咖自身 bug 或功能建议时，%s确认未修复且无重复后引导反馈，或在用户同意后用 `gh issue create -R %s` 提交（提交前务必脱敏，禁含 token/密钥/隐私）。\n",
 	customFeedbackWithCmdFmt: "- 官方仓库与反馈（%s）：`%s`（Issues：`%s`）。遇到猫咖自身 bug 或功能建议时，%s确认未修复且无重复后引导反馈，或在用户同意后用 `%s` 提交（提交前务必脱敏，禁含 token/密钥/隐私）。\n",
 	customFeedbackNoCmdFmt:   "- 官方仓库与反馈（%s）：`%s`（Issues：`%s`）。遇到猫咖自身 bug 或功能建议时，%s确认未修复且无重复后引导前往上述 Issues 页面反馈（提交前务必脱敏，禁含 token/密钥/隐私）。\n",
+	feedbackDraftRule:        "- 会话内主动反馈确认：仅在先跑 `clowder status` / `clowder logs` 轻分析并确认是猫咖自身缺陷或建议时，才可调用 `clowder approve propose --action feedback.draft --payload '{\"type\":\"bug\",\"title\":\"...\",\"description\":\"...\"}'`（支持 `bug`/`feature`/`ux`，服务端会自动脱敏并打开「设置 → 问题反馈」供人类过眼提交）。严禁弹卡的反例：① 用户自家项目报错；② 当前工作仓是 `clowder-ai` 源码本身（应直接修代码走 PR）；③ 外部服务 429/5xx、额度用尽或网络代理问题；④ 用法咨询或误操作；⑤ 未查 `status`/`logs` 或新版已修复。\n",
 	projectsHeading:          "\n# 本话题关联项目目录\n",
 	projectPrimaryFmt:        "- %s（主工作目录 / cwd）：`%s`\n",
 	projectExtraFmt:          "- %s（附挂参考目录）：`%s`\n",
@@ -335,6 +337,7 @@ var enSystemCopy = systemPromptCopy{
 	officialRepoFmt:          "- Official repo & feedback: `https://github.com/%s` (Issues: `https://github.com/%s/issues`). For Clowder bugs or feature requests, %sguide filing or run `gh issue create -R %s` with user consent (redact tokens/keys/private data first).\n",
 	customFeedbackWithCmdFmt: "- Official repo & feedback (%s): `%s` (Issues: `%s`). For Clowder bugs or feature requests, %sguide filing or run `%s` with user consent (redact tokens/keys/private data first).\n",
 	customFeedbackNoCmdFmt:   "- Official repo & feedback (%s): `%s` (Issues: `%s`). For Clowder bugs or feature requests, %sguide filing at the Issues URL above (redact tokens/keys/private data first).\n",
+	feedbackDraftRule:        "- Proactive in-chat feedback prompt: Only after checking `clowder status` / `clowder logs` and confirming a Clowder-side bug or feature request, run `clowder approve propose --action feedback.draft --payload '{\"type\":\"bug\",\"title\":\"...\",\"description\":\"...\"}'` (`bug`/`feature`/`ux`; the server redacts it and opens Settings → Feedback for human review). Do NOT propose for: (1) errors in the user's own project; (2) when working in the `clowder-ai` source repo itself (fix via PR); (3) external 429/5xx, quota, or proxy/network issues; (4) usage questions or user mistakes; (5) before checking status/logs or when already fixed.\n",
 	languageLine:             "- Language: Reply and name topics in English by default unless the user explicitly asks for another language.\n",
 	projectsHeading:          "\n# Attached Project Directories\n",
 	projectPrimaryFmt:        "- %s (primary working dir / cwd): `%s`\n",

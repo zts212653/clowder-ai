@@ -53,6 +53,15 @@ func validateApprovalFields(a Approval) error {
 	return nil
 }
 
+// ActionFeedbackDraft is the built-in approval action for proposing a redacted
+// feedback draft that opens the existing Settings → Feedback dialog for human review.
+const ActionFeedbackDraft = "feedback.draft"
+
+var (
+	ErrApprovalPendingDuplicate = errors.New("当前话题已有一张待处理的问题反馈确认卡")
+	ErrApprovalTopicRejected    = errors.New("当前话题已跳过问题反馈，不再重复弹出")
+)
+
 func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error) {
 	if err := validateApprovalFields(a); err != nil {
 		return Approval{}, err
@@ -88,6 +97,48 @@ func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error
 	}
 	a.CreatedAt = now
 	a.UpdatedAt = now
+
+	if a.ActionType == ActionFeedbackDraft {
+		res, err := s.db.ExecContext(ctx, `
+			INSERT INTO approvals (
+				id, topic_id, source_message_id, card_message_id,
+				agent_id, agent_name, kind, action_type, action_label,
+				title, summary, payload_json, preview_json, options_json,
+				allow_note, status, chosen_option, decision_reason,
+				decided_by, decided_at, exec_status, exec_result_json,
+				exec_summary, exec_error, wake_policy, created_at, updated_at
+			)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (
+				SELECT 1 FROM approvals WHERE topic_id = ? AND action_type = ? AND status = 'pending'
+			) AND NOT EXISTS (
+				SELECT 1 FROM approvals WHERE topic_id = ? AND action_type = ? AND status = 'rejected'
+			)`,
+			a.ID, a.TopicID, a.SourceMessageID, a.CardMessageID,
+			a.AgentID, a.AgentName, string(a.Kind), a.ActionType, a.ActionLabel,
+			a.Title, a.Summary, a.PayloadJSON, marshalJSON(a.Preview, "[]"), marshalJSON(a.Options, "[]"),
+			boolToInt(a.AllowNote), string(a.Status), a.ChosenOption, a.DecisionReason,
+			a.DecidedBy, "", string(a.ExecStatus), a.ExecResultJSON,
+			a.ExecSummary, a.ExecError, string(a.WakePolicy),
+			formatSortableTimestamp(now), formatSortableTimestamp(now),
+			a.TopicID, ActionFeedbackDraft,
+			a.TopicID, ActionFeedbackDraft,
+		)
+		if err != nil {
+			return Approval{}, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var pendingCount int
+			if qErr := s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM approvals WHERE topic_id = ? AND action_type = ? AND status = 'pending'`,
+				a.TopicID, ActionFeedbackDraft,
+			).Scan(&pendingCount); qErr == nil && pendingCount > 0 {
+				return Approval{}, ErrApprovalPendingDuplicate
+			}
+			return Approval{}, ErrApprovalTopicRejected
+		}
+		return s.GetApproval(ctx, a.ID)
+	}
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO approvals (

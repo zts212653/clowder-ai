@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
+import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { makeFileCenterTab } from "../CenterTabViewer";
 import { ChatPane } from "../chat/ChatPane";
 import { CompanionPanel } from "../CompanionPanel";
@@ -173,6 +174,7 @@ function TopicChatSlot(
     : h.onRenameTopic;
 
   return (
+    <FeedbackDraftOpenerContext.Provider value={modals.openFeedbackWithPrefill}>
     <ChatPane
       readingWidth={prefs.readingWidth}
       onReadingWidth={prefs.setReadingWidth}
@@ -258,6 +260,7 @@ function TopicChatSlot(
       }
       onSwitchCompanionMainCat={h.onSwitchCompanionMainCat}
     />
+    </FeedbackDraftOpenerContext.Provider>
   );
 }
 

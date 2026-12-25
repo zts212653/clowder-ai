@@ -40,6 +40,7 @@ import "./FeedbackView.css";
 
 interface FeedbackViewProps {
   agents: Agent[];
+  initialDraft?: FeedbackDraft | null;
   onOpenTopic: (topicId: string) => void;
   onOpenMemberSettings: () => void;
   onCreateAnalysisTopic: (input: {
@@ -475,10 +476,10 @@ function useFeedbackAnalysisActions(args: UseFeedbackAnalysisArgs) {
 }
 
 function useFeedbackController({
-  agents, onOpenTopic, onCreateAnalysisTopic,
-}: Pick<FeedbackViewProps, "agents" | "onOpenTopic" | "onCreateAnalysisTopic">) {
+  agents, initialDraft, onOpenTopic, onCreateAnalysisTopic,
+}: Pick<FeedbackViewProps, "agents" | "initialDraft" | "onOpenTopic" | "onCreateAnalysisTopic">) {
   const { L } = useI18n();
-  const [draft, setDraft] = useState<FeedbackDraft>(() => loadFeedbackDraft());
+  const [draft, setDraft] = useState<FeedbackDraft>(() => initialDraft ?? loadFeedbackDraft());
   const { status, statusLoading, statusError, records, setRecords, refreshStatus } = useFeedbackStatus();
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [busy, setBusy] = useState<FeedbackBusy>("");
@@ -490,8 +491,21 @@ function useFeedbackController({
   const [submitFailed, setSubmitFailed] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState("");
   const busyRef = useRef(false);
+  const appliedInitialDraftRef = useRef<FeedbackDraft | null | undefined>(initialDraft);
 
-  useEffect(() => { saveFeedbackDraft(draft); }, [draft]);
+  useEffect(() => {
+    if (!initialDraft || initialDraft === appliedInitialDraftRef.current) return;
+    appliedInitialDraftRef.current = initialDraft;
+    setDraft(initialDraft);
+  }, [initialDraft]);
+
+  useEffect(() => {
+    if (!saveFeedbackDraft(draft)) {
+      setNotice((prev) =>
+        prev || L("浏览器本地存储不可用，当前草稿仅保留在本窗口，请及时提交或复制备份。", "Local storage is unavailable. This draft is kept in memory only — please submit or copy it."),
+      );
+    }
+  }, [L, draft]);
 
   const channel = useMemo(() => resolveFeedbackChannel(status), [status]);
   const directReady = Boolean(channel.directReady && !statusError);
@@ -575,11 +589,12 @@ function useFeedbackController({
 
 export function FeedbackView({
   agents,
+  initialDraft,
   onOpenTopic,
   onOpenMemberSettings,
   onCreateAnalysisTopic,
 }: FeedbackViewProps) {
-  const c = useFeedbackController({ agents, onOpenTopic, onCreateAnalysisTopic });
+  const c = useFeedbackController({ agents, initialDraft, onOpenTopic, onCreateAnalysisTopic });
 
   return (
     <div className="settings-body feedback-body">

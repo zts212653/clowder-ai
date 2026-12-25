@@ -104,6 +104,7 @@ const FEEDBACK_GITHUB_BASE = `https://github.com/${FEEDBACK_REPO}`;
 const FEEDBACK_ISSUE_NEW_URL = `${FEEDBACK_GITHUB_BASE}/issues/new`;
 const FEEDBACK_MAX_EXTERNAL_URL = 4096;
 export const FEEDBACK_DRAFT_STORAGE_KEY = "clowder-feedback-draft-v1";
+export const FEEDBACK_DRAFT_ACTION = "feedback.draft";
 
 export function resolveFeedbackChannel(status?: FeedbackStatus | null): ResolvedFeedbackChannel {
   const pluginId = (status?.pluginId || "").trim();
@@ -388,12 +389,12 @@ export function buildAnalysisInstruction(input: FeedbackInput & {
   );
   const noSubmitLine = cliName
     ? tr(
-        `只做本地分析与整理，不要自行创建或提交 ${provider} Issue，也不要调用 ${cliName}；等我审阅采用后，再回到「设置 → 意见反馈」手动提交。`,
-        `Perform local analysis only — do not create or submit a ${provider} Issue or invoke ${cliName}. I will review and submit manually from Settings → Feedback.`,
+        `只做本地分析与整理，不要自行创建或提交 ${provider} Issue，也不要调用 ${cliName}；等我审阅采用后，再在「设置 → 问题反馈」确认后提交。`,
+        `Perform local analysis only — do not create or submit a ${provider} Issue or invoke ${cliName}. I will review and submit from Settings → Feedback.`,
       )
     : tr(
-        `只做本地分析与整理，不要自行创建或提交 ${provider} Issue；等我审阅采用后，再回到「设置 → 意见反馈」手动提交。`,
-        `Perform local analysis only — do not create or submit a ${provider} Issue. I will review and submit manually from Settings → Feedback.`,
+        `只做本地分析与整理，不要自行创建或提交 ${provider} Issue；等我审阅采用后，再在「设置 → 问题反馈」确认后提交。`,
+        `Perform local analysis only — do not create or submit a ${provider} Issue. I will review and submit from Settings → Feedback.`,
       );
   const lines = [
     tr(
@@ -478,6 +479,44 @@ function sanitizeDraft(raw: unknown): FeedbackDraft {
   };
 }
 
+export function parseFeedbackDraftPayload(
+  payloadJson?: string,
+): { type: FeedbackType; title: string; description: string } | null {
+  if (!payloadJson) return null;
+  try {
+    const obj = JSON.parse(payloadJson) as Record<string, unknown>;
+    if (!obj || typeof obj !== "object") return null;
+    const title = typeof obj.title === "string" ? obj.title.trim() : "";
+    const description = typeof obj.description === "string" ? obj.description.trim() : "";
+    if (!title && !description) return null;
+    return {
+      type: normalizeFeedbackType(obj.type),
+      title: redactFeedbackSecrets(title),
+      description: redactFeedbackSecrets(description),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasNonEmptyFeedbackDraft(draft: FeedbackDraft): boolean {
+  return Boolean(
+    draft.title.trim() || draft.description.trim() || draft.analysisTopicId.trim(),
+  );
+}
+
+export function isSameFeedbackDraft(
+  existing: FeedbackDraft,
+  incoming: Pick<FeedbackDraft, "type" | "title" | "description" | "analysisTopicId">,
+): boolean {
+  return (
+    existing.type === incoming.type &&
+    existing.title.trim() === incoming.title.trim() &&
+    existing.description.trim() === incoming.description.trim() &&
+    existing.analysisTopicId === incoming.analysisTopicId
+  );
+}
+
 export function loadFeedbackDraft(): FeedbackDraft {
   if (typeof window === "undefined") return { ...EMPTY_FEEDBACK_DRAFT };
   try {
@@ -489,12 +528,14 @@ export function loadFeedbackDraft(): FeedbackDraft {
   }
 }
 
-export function saveFeedbackDraft(draft: FeedbackDraft): void {
-  if (typeof window === "undefined") return;
+export function saveFeedbackDraft(draft: FeedbackDraft): boolean {
+  if (typeof window === "undefined") return false;
   const safe = sanitizeDraft(draft);
   try {
     window.localStorage.setItem(FEEDBACK_DRAFT_STORAGE_KEY, JSON.stringify(safe));
+    return true;
   } catch {
-    // Ignore storage quota/privacy-mode errors; in-memory draft still works.
+    // Caller may surface a non-blocking warning while keeping in-memory state.
+    return false;
   }
 }

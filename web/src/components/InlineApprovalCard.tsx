@@ -21,6 +21,8 @@ type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
+import { FeedbackDraftFooter } from "./FeedbackDraftApproval";
+import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import "./InlineApprovalCard.css";
 
@@ -527,15 +529,17 @@ function useApprovalCardController({
   const runResolve = async (
     body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
     actionKey: Exclude<SubmittingAction, null> = body.decision,
-  ) => {
-    if (submitting) return;
+  ): Promise<boolean> => {
+    if (submitting) return false;
     setSubmittingAction(actionKey);
     setErrMsg("");
     try {
       await onResolve(approval.id, body);
       setRejectOpen(false);
+      return true;
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setSubmittingAction(null);
     }
@@ -570,6 +574,7 @@ function ApprovalCardFooter({
   decisionForm,
   excess,
   ctrl,
+  isRemoteHost,
   onSubmitDecision,
 }: {
   approval: Approval;
@@ -579,8 +584,22 @@ function ApprovalCardFooter({
   decisionForm: ReturnType<typeof resolveDecisionForm>;
   excess: number;
   ctrl: ReturnType<typeof useApprovalCardController>;
+  isRemoteHost: boolean;
   onSubmitDecision: () => void;
 }) {
+  if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
+    return (
+      <FeedbackDraftFooter
+        approval={approval}
+        isPending={isPending}
+        approvalState={approvalState}
+        isRemoteHost={isRemoteHost}
+        submitting={ctrl.submitting}
+        submittingAction={ctrl.submittingAction}
+        onRunResolve={(body) => ctrl.runResolve(body)}
+      />
+    );
+  }
   if (!isPending) {
     return <ApprovalSettledSummary approval={approval} approvalState={approvalState} />;
   }
@@ -700,6 +719,7 @@ function ApprovalCard({
         decisionForm={decisionForm}
         excess={excess}
         ctrl={ctrl}
+        isRemoteHost={Boolean(hostId)}
         onSubmitDecision={submitDecision}
       />
 
