@@ -499,6 +499,10 @@ func (s *Server) handleUpdateAgentProfile(w http.ResponseWriter, r *http.Request
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
 		patch.ByAgent = true
 	}
+	if patch.ByAgent {
+		writeErr(w, http.StatusLocked, errors.New("Agent 不能直接写成员画像，请提交 evolution.apply 提案"))
+		return
+	}
 	var before store.Agent
 	var hasBefore bool
 	if patch.ByAgent && s.companion != nil {

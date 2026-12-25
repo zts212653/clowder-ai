@@ -274,7 +274,7 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	res.ScannedTopics = scannedTopics
 	res.ScannedMsgs = len(deltaMsgs)
 
-	if err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs); err != nil {
+	if err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, since); err != nil {
 		runErr = err
 		return OrganizeResult{}, err
 	}
@@ -528,7 +528,7 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 	return len(topicSeen), latestEffective
 }
 
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage) error {
+func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, since time.Time) error {
 	if agent.ID == "" {
 		var err error
 		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
@@ -578,6 +578,31 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 			}
 			stripEnv = append(stripEnv, binding.StripEnv...)
 			cleanup = binding.Cleanup
+		}
+	}
+	scopeTopics := make([]string, 0, len(deltaMsgs))
+	seenTopics := map[string]bool{}
+	earliest := time.Time{}
+	for _, dm := range deltaMsgs {
+		if !seenTopics[dm.TopicID] {
+			seenTopics[dm.TopicID] = true
+			scopeTopics = append(scopeTopics, dm.TopicID)
+		}
+		if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
+			earliest = eff
+		}
+	}
+	if len(scopeTopics) > 0 {
+		if cliEnv == nil {
+			cliEnv = map[string]string{}
+		}
+		cliEnv["CLOWDER_EVIDENCE_TOPICS"] = strings.Join(scopeTopics, ",")
+		evidenceSince := since
+		if evidenceSince.IsZero() {
+			evidenceSince = earliest
+		}
+		if !evidenceSince.IsZero() {
+			cliEnv["CLOWDER_EVIDENCE_SINCE"] = evidenceSince.UTC().Format(time.RFC3339)
 		}
 	}
 	if cleanup != nil {

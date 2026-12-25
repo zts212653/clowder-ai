@@ -97,7 +97,11 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	}
 
 	// Execute registered server-side side effect ONLY after CAS approval succeeds.
-	settled = e.executeApprovedAction(withApprovalResolveOptions(ctx, in), settled)
+	settled, execErr := e.executeApprovedAction(withApprovalResolveOptions(ctx, in), settled)
+	if execErr != nil {
+		e.publishApprovalUpdated(settled)
+		return store.Approval{}, execErr
+	}
 
 	e.publishApprovalUpdated(settled)
 	e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
@@ -121,6 +125,9 @@ func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store
 	decidedBy := strings.TrimSpace(in.DecidedBy)
 	if decidedBy == "" {
 		decidedBy = "用户"
+	}
+	if decidedBy == EvolutionAutoDecider {
+		return "", "", "", "", errors.New("decidedBy 不能使用系统保留身份")
 	}
 
 	switch decision {
@@ -164,9 +171,9 @@ func resolveApprovalDecisionOption(options []store.ApprovalOption, optInput stri
 	return "", fmt.Errorf("未知选项 %q", optInput)
 }
 
-func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approval) store.Approval {
+func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approval) (store.Approval, error) {
 	if settled.Status != store.ApprovalApproved || settled.Kind != store.ApprovalKindAction {
-		return settled
+		return settled, nil
 	}
 	handler, ok := e.lookupApprovalHandler(settled.ActionType)
 	if !ok {
@@ -175,22 +182,27 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 			fmt.Sprintf("未注册的 actionType %q，服务端未执行", settled.ActionType),
 			fmt.Sprintf("unregistered actionType %q; not executed on server", settled.ActionType),
 		)
-		if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", errMsg); uErr == nil {
-			settled = updated
-		} else {
+		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", errMsg)
+		if uErr != nil {
+			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
 			settled.ExecError = errMsg
+			return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
 		}
 		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", errMsg)
-		return settled
+		return updated, nil
 	}
 	resVal, execSummary, execErr := handler.Execute(ctx, settled)
 	if execErr != nil {
-		if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", execErr.Error()); uErr == nil {
-			settled = updated
+		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", execErr.Error())
+		if uErr != nil {
+			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
+			settled.ExecStatus = store.ApprovalExecFailed
+			settled.ExecError = execErr.Error()
+			return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
 		}
 		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
-		return settled
+		return updated, nil
 	}
 	resJSON := ""
 	if resVal != nil {
@@ -198,11 +210,15 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 			resJSON = string(raw)
 		}
 	}
-	if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, ""); uErr == nil {
-		settled = updated
+	updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
+	if uErr != nil {
+		applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
+		settled.ExecStatus = store.ApprovalExecFailed
+		settled.ExecError = "执行结果写账失败"
+		return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
 	}
 	applog.Info("engine", "approval.exec_succeeded", "id", settled.ID, "action", settled.ActionType)
-	return settled
+	return updated, nil
 }
 
 func (e *Engine) publishApprovalReceipt(ctx context.Context, settled store.Approval, decidedBy string) {

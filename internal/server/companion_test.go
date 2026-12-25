@@ -49,9 +49,14 @@ func TestCompanionHTTPRoundTrip(t *testing.T) {
 	overBody = nil
 	mustJSON(t, doReq(t, h, http.MethodPatch, "/api/v1/companion/memories/projects", map[string]any{
 		"content": strings.Repeat("字", 251),
-	}, withActor("agent")), http.StatusBadRequest, &overBody)
+	}), http.StatusBadRequest, &overBody)
 	if !strings.Contains(overBody["error"], "251") || !strings.Contains(overBody["error"], "250") {
-		t.Fatalf("expected rune count & limit in agent 400 body, got %+v", overBody)
+		t.Fatalf("expected rune count & limit in 400 body, got %+v", overBody)
+	}
+	if rec := doReq(t, h, http.MethodPatch, "/api/v1/companion/memories/projects", map[string]any{
+		"content": "agent direct write must be sealed",
+	}, withActor("agent")); rec.Code != http.StatusLocked {
+		t.Fatalf("expected 423 for sealed agent direct memory write, got %d", rec.Code)
 	}
 
 	// 2b. Companion <-> library managed instruction set sync end-to-end.

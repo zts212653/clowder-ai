@@ -65,7 +65,7 @@
 | `014` | 零中断热交接（`internal/handoff`） | loopback 限定；Unix `SCM_RIGHTS` 排空交接、Windows 回退空闲重启；新增迁移须向后兼容 |
 | `015` | 定时调度（`internal/scheduler`） | 错过 >2 分钟跳过不补跑；热交接 `SetDraining` 即停表防双跑；不另建 `schedule_runs` 历史表 |
 | `016` | 外部插件（`internal/plugins`） | 插件 ID 禁覆盖内置 CLI/`mock`；静态资产校验扩展名与符号链接；坏插件仅隔离不阻塞启动 |
-| `017a` | 审批与收件箱（`approvals`） | 收件箱组合查询不建聚合表；高危/持久副作用禁绕过 `approvals` CAS 门禁 |
+| `017a` | 审批与收件箱（`approvals`） | 收件箱组合查询不建聚合表；高危/持久副作用禁绕过 `approvals` CAS 门禁；受限系统进化服务端统一判定，安全证据充分则先立账后静默执行，锁定固定/代码脚本扩权删依据/缺本人佐证三类转标准人工审批，同字段 UTC 日限一次；单机信任边界不靠请求头强鉴权 |
 | `017b` | 持久化话题队列（`queue_entries`） | 投递即扣减零墓碑；`dm`/无穷续跑不入队面板；未传 `delivery` 保持 `auto` 向后兼容 |
 | `018` | 主猫日常与活记忆（`internal/companion`） | 零新表文件真源；锁定记忆硬拒 Agent 写回（`423`）；热交接 `SetDraining` 同步停表 |
 | `019` | 成员协作画像（`agents.profile_json`） | 零新表；常规 `PATCH /agents/{id}` 禁覆写 `profile_json`；锁定态硬拒写回（`423`） |

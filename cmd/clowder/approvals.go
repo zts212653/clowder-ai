@@ -225,7 +225,7 @@ func runApproveProposeCLI(args []string, defaultDB string, out io.Writer) error 
 		enc.SetIndent("", "  ")
 		return enc.Encode(created)
 	}
-	fmt.Fprintf(out, "已提交审批提案（id=%s, action=%s, status=pending）：%s（批准后由服务端执行）\n", created.ID, created.ActionType, created.Title)
+	fmt.Fprintln(out, formatApprovalProposalResult(created))
 	return nil
 }
 

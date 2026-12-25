@@ -18,7 +18,6 @@ func encodeIndentedJSON(out io.Writer, v any) error {
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }
-
 func runAgentCLI(args []string, defaultDB string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printAgentUsage(out)
@@ -38,7 +37,6 @@ func runAgentCLI(args []string, defaultDB string, in io.Reader, out io.Writer) e
 		return fmt.Errorf("unknown agent subcommand %q (expected: list | create | update | rm | profile)", args[0])
 	}
 }
-
 func printAgentUsage(w io.Writer) {
 	fmt.Fprint(w, cliT(`用法:
   clowder agent list [--json]
@@ -62,7 +60,6 @@ func printAgentUsage(w io.Writer) {
   clowder agent profile restore <id|name> --snapshot <version> --expected-version <version> [--field <summary|strengths|cautions|personality|moments>] [--as-agent] [--json]
 `))
 }
-
 func printAgentWriteUsage(w io.Writer, sub string) {
 	if sub == "update" {
 		fmt.Fprint(w, cliT(`用法:
@@ -168,7 +165,6 @@ Notes:
   Use "--" to end flag parsing.
 `))
 }
-
 func runAgentProfileCLI(args []string, defaultDB string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printAgentUsage(out)
@@ -190,7 +186,6 @@ func runAgentProfileCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("unknown agent profile subcommand %q (expected: list | set | clear | history | restore)", args[0])
 	}
 }
-
 func resolveAgentIDByRef(base, ref string) (string, error) {
 	ref = strings.TrimSpace(strings.TrimPrefix(ref, "@"))
 	if ref == "" {
@@ -219,7 +214,6 @@ func resolveAgentIDByRef(base, ref string) (string, error) {
 	}
 	return ref, nil
 }
-
 func runAgentRemoveCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent rm", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -320,7 +314,6 @@ func runAgentRemoveCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	return nil
 }
-
 func resolveAgentTargets(agents []store.Agent, queries []string) ([]store.Agent, error) {
 	seen := make(map[string]bool, len(queries))
 	out := make([]store.Agent, 0, len(queries))
@@ -337,7 +330,6 @@ func resolveAgentTargets(agents []store.Agent, queries []string) ([]store.Agent,
 	}
 	return out, nil
 }
-
 func resolveAgentTargetStrict(agents []store.Agent, raw string) (store.Agent, error) {
 	q := strings.TrimSpace(strings.TrimPrefix(raw, "@"))
 	if q == "" {
@@ -370,7 +362,6 @@ func resolveAgentTargetStrict(agents []store.Agent, raw string) (store.Agent, er
 	}
 	return store.Agent{}, fmt.Errorf("agent %q not found", q)
 }
-
 func sliceContainsExact(list []string, target string) bool {
 	for _, s := range list {
 		if s == target {
@@ -379,7 +370,6 @@ func sliceContainsExact(list []string, target string) bool {
 	}
 	return false
 }
-
 func sliceContainsFold(list []string, target string) bool {
 	for _, s := range list {
 		if strings.EqualFold(s, target) {
@@ -388,7 +378,6 @@ func sliceContainsFold(list []string, target string) bool {
 	}
 	return false
 }
-
 func ambiguousAgentError(query string, matches []store.Agent) error {
 	parts := make([]string, 0, len(matches))
 	for _, a := range matches {
@@ -396,7 +385,6 @@ func ambiguousAgentError(query string, matches []store.Agent) error {
 	}
 	return fmt.Errorf("agent %q matches multiple agents: %s (specify agent ID)", query, strings.Join(parts, ", "))
 }
-
 func runAgentProfileListCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent profile list", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -454,7 +442,6 @@ func runAgentProfileListCLI(args []string, defaultDB string, out io.Writer) erro
 	}
 	return nil
 }
-
 func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent profile set", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -468,6 +455,8 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
@@ -478,6 +467,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		"-moments": true, "--moments": true,
 		"-sources": true, "--sources": true,
 		"-expected-version": true, "--expected-version": true,
+		"-evidence": true, "--evidence": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -544,11 +534,53 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		}
 		patch.Sources = &srcs
 	}
+	if byAgent {
+		current, err := fetchAgentByID(base, agentID)
+		if err != nil {
+			return err
+		}
+		baseVersion := current.Profile.Version
+		if patch.ExpectedVersion != nil {
+			baseVersion = *patch.ExpectedVersion
+		}
+		var sources []string
+		if patch.Sources != nil {
+			sources = *patch.Sources
+		}
+		var fields []struct {
+			name string
+			val  *string
+		}
+		for _, f := range []struct {
+			name string
+			val  *string
+		}{
+			{"summary", patch.Summary}, {"strengths", patch.Strengths}, {"cautions", patch.Cautions},
+			{"personality", patch.Personality}, {"moments", patch.Moments},
+		} {
+			if f.val != nil {
+				fields = append(fields, f)
+			}
+		}
+		if len(fields) == 0 {
+			return fmt.Errorf("Agent 更新画像至少需要指定一个可进化字段")
+		}
+		for _, f := range fields {
+			created, err := submitEvolutionDraft(base, evolutionDraft{
+				TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: *f.val,
+				BaseVersion: baseVersion, Sources: sources, Evidences: evidenceFlags,
+			}, out, *asJSON)
+			if err != nil {
+				return err
+			}
+			if v := approvedAfterVersion(created); v > 0 {
+				baseVersion = v
+			}
+		}
+		return nil
+	}
 
 	headers := map[string]string{}
-	if byAgent {
-		headers["X-Clowder-Actor"] = "agent"
-	}
 	var updated store.Agent
 	endpoint := base + "/api/v1/agents/" + url.PathEscape(agentID) + "/profile"
 	if err := companionDoJSON(http.MethodPatch, endpoint, patch, headers, &updated); err != nil {
@@ -558,12 +590,8 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		return encodeIndentedJSON(out, updated)
 	}
 	fmt.Fprintf(out, "已更新 %s（%s）的猫猫画像\n", updated.DisplayName, updated.ID)
-	if byAgent && patch.Summary != nil && store.NormalizeAgentProfile(store.AgentProfile{Summary: *patch.Summary}).Summary != updated.Profile.Summary {
-		fmt.Fprintln(out, "该成员已有分工摘要，已保留原值。如需修改，请在成员画像页调整。")
-	}
 	return nil
 }
-
 func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent profile clear", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -571,9 +599,12 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	expectedVersion := fs.Int64("expected-version", 0, "Optimistic-lock baseline profile version (omit to skip baseline check)")
 	asAgent := fs.Bool("as-agent", false, "Force agent actor semantics (respects lock)")
 	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
 		"-expected-version": true, "--expected-version": true,
+		"-evidence": true, "--evidence": true,
 	}, map[string]bool{
 		"-as-agent": true, "--as-agent": true,
 		"-json": true, "--json": true,
@@ -594,10 +625,50 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 		return err
 	}
 	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
-	headers := map[string]string{}
 	if byAgent {
-		headers["X-Clowder-Actor"] = "agent"
+		current, err := fetchAgentByID(base, agentID)
+		if err != nil {
+			return err
+		}
+		baseVersion := current.Profile.Version
+		if visited["expected-version"] {
+			baseVersion = *expectedVersion
+		}
+		var fields []struct {
+			name string
+			val  string
+		}
+		for _, f := range []struct {
+			name string
+			val  string
+		}{
+			{"summary", current.Profile.Summary}, {"strengths", current.Profile.Strengths},
+			{"cautions", current.Profile.Cautions}, {"personality", current.Profile.Personality},
+			{"moments", current.Profile.Moments},
+		} {
+			if strings.TrimSpace(f.val) != "" {
+				fields = append(fields, f)
+			}
+		}
+		if len(fields) == 0 {
+			fmt.Fprintf(out, "%s 的猫猫画像已为空\n", current.DisplayName)
+			return nil
+		}
+		for _, f := range fields {
+			created, err := submitEvolutionDraft(base, evolutionDraft{
+				TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: "",
+				BaseVersion: baseVersion, Evidences: evidenceFlags,
+			}, out, *asJSON)
+			if err != nil {
+				return err
+			}
+			if v := approvedAfterVersion(created); v > 0 {
+				baseVersion = v
+			}
+		}
+		return nil
 	}
+	headers := map[string]string{}
 	patch := store.AgentProfilePatch{Clear: true, ByAgent: byAgent}
 	if visited["expected-version"] {
 		if *expectedVersion < 0 {
@@ -616,7 +687,6 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	fmt.Fprintf(out, "已清空 %s（%s）的猫猫画像\n", updated.DisplayName, updated.ID)
 	return nil
 }
-
 func runAgentProfileHistoryCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent profile history", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -653,7 +723,6 @@ func runAgentProfileHistoryCLI(args []string, defaultDB string, out io.Writer) e
 	}
 	return nil
 }
-
 func runAgentProfileRestoreCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent profile restore", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -707,7 +776,6 @@ func runAgentProfileRestoreCLI(args []string, defaultDB string, out io.Writer) e
 	fmt.Fprintf(out, "已从 v%d 恢复 %s（%s）的猫猫画像，当前版本 v%d\n", *snapshot, updated.DisplayName, updated.ID, updated.Profile.Version)
 	return nil
 }
-
 func flagPairSet(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names)*2)
 	for _, name := range names {

@@ -244,8 +244,15 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 
 	// 1. clowder companion memory set rejects over-limit writes with rune count + limit and leaves existing content intact.
 	var out bytes.Buffer
+	initialDecisions := ""
+	for _, m := range snap.Memories {
+		if m.ID == "decisions" {
+			initialDecisions = m.Content
+			break
+		}
+	}
 	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "保留原拍板口径"}, "", &out); err != nil {
-		t.Fatalf("initial decisions memory set failed: %v", err)
+		t.Fatalf("agent memory set proposal failed: %v", err)
 	}
 	out.Reset()
 	overText := strings.Repeat("拍", 251)
@@ -261,8 +268,8 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range snapAfter.Memories {
-		if m.ID == "decisions" && m.Content != "保留原拍板口径" {
-			t.Fatalf("expected decisions content preserved after over-limit rejection, got %q", m.Content)
+		if m.ID == "decisions" && m.Content != initialDecisions {
+			t.Fatalf("expected decisions content preserved after over-limit rejection, got %q want %q", m.Content, initialDecisions)
 		}
 	}
 
@@ -285,6 +292,43 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(decisionsVer, 10), "--content", "已按版本更新"}, "", &out); err != nil {
 		t.Fatalf("expected matching --expected-version %d to succeed: %v", decisionsVer, err)
+	}
+	// 1c. Agent CLI memory rm submits delete proposals (cards) instead of deleting directly.
+	autoOn, autoOff := true, false
+	unlocked, err := compMgr.CreateMemory(ctx, companion.CreateMemoryInput{
+		Title: "Temp Note", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "note",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory unlocked: %v", err)
+	}
+	locked, err := compMgr.CreateMemory(ctx, companion.CreateMemoryInput{
+		Title: "Locked Rule", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOff, Content: "note",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory locked: %v", err)
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, "--json"}, "", &out); err != nil {
+		t.Fatalf("agent memory rm proposal: %v", err)
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "rm", locked.ID}, "", &out); err != nil {
+		t.Fatalf("agent locked memory rm proposal: %v", err)
+	}
+	afterRmSnap, err := compMgr.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	seenMem := map[string]bool{}
+	for _, m := range afterRmSnap.Memories {
+		seenMem[m.ID] = true
+	}
+	if !seenMem[unlocked.ID] || !seenMem[locked.ID] {
+		t.Fatalf("agent memory rm must await approval before deleting: %+v", afterRmSnap.Memories)
+	}
+	pendingDel, _ := st.ListApprovals(ctx, store.ApprovalFilter{Status: "pending"})
+	if len(pendingDel) < 2 {
+		t.Fatalf("expected delete approval cards, got %+v", pendingDel)
 	}
 
 	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.

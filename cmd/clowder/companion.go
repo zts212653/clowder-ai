@@ -38,7 +38,6 @@ func runCompanionCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("unknown companion subcommand %q (expected: list | organize | memory | loop | say | greeting)", args[0])
 	}
 }
-
 func formatCLILoopDue(lp companion.OpenLoop) string {
 	dueStr := ""
 	if strings.TrimSpace(lp.DueAt) != "" {
@@ -60,7 +59,6 @@ func formatCLILoopDue(lp companion.OpenLoop) string {
 		return "未设定"
 	}
 }
-
 func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder companion list [--json]")
@@ -78,7 +76,6 @@ func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder companion greeting set <text> [--ttl <12h|6h|1d|RFC3339>] [--agent <id>] [--json]")
 	fmt.Fprintln(w, "  clowder companion greeting clear [--json]")
 }
-
 func companionDoJSON(method, endpoint string, payload any, extraHeaders map[string]string, dst any) error {
 	var body io.Reader
 	if payload != nil {
@@ -119,7 +116,6 @@ func companionDoJSON(method, endpoint string, payload any, extraHeaders map[stri
 	}
 	return nil
 }
-
 func runCompanionListCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion list", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -181,7 +177,6 @@ func runCompanionListCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	return nil
 }
-
 func runCompanionOrganizeCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion organize", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -207,7 +202,6 @@ func runCompanionOrganizeCLI(args []string, defaultDB string, out io.Writer) err
 	fmt.Fprintf(out, "整理完成：%s\n", res.Summary)
 	return nil
 }
-
 func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error {
 	if len(args) == 0 {
 		printCompanionUsage(out)
@@ -228,11 +222,14 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		sourcesRaw := fs.String("sources", "", "Comma-separated source topic titles")
 		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
 		asJSON := fs.Bool("json", false, "Output JSON")
+		var evidenceFlags stringSliceFlag
+		fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 		reordered := reorderFlagsFirst(rest, map[string]bool{
 			"-api": true, "--api": true,
 			"-content": true, "--content": true,
 			"-sources": true, "--sources": true,
 			"-expected-version": true, "--expected-version": true,
+			"-evidence": true, "--evidence": true,
 		}, map[string]bool{
 			"-json": true, "--json": true,
 			"-h": true, "--help": true,
@@ -246,7 +243,6 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		id := strings.TrimSpace(fs.Arg(0))
 		payload := map[string]any{
 			"content": *content,
-			"byAgent": true,
 		}
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "expected-version" {
@@ -254,17 +250,35 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 			}
 		})
 		if strings.TrimSpace(*sourcesRaw) != "" {
+			srcs := dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
+			payload["sources"] = srcs
+		}
+		base := resolvePeerAPIURL(*apiFlag, defaultDB)
+		if evolutionProposalEnv() != "" {
+			cur, err := fetchCompanionMemory(base, id)
+			if err != nil {
+				return err
+			}
+			baseVersion := cur.Version
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "expected-version" {
+					baseVersion = *expectedVersion
+				}
+			})
 			var srcs []string
 			for _, p := range strings.Split(*sourcesRaw, ",") {
 				if p = strings.TrimSpace(p); p != "" {
 					srcs = append(srcs, p)
 				}
 			}
-			payload["sources"] = srcs
+			_, err = submitEvolutionDraft(base, evolutionDraft{
+				TargetType: "memory", TargetID: id, AfterText: *content,
+				BaseVersion: baseVersion, Sources: srcs, Evidences: evidenceFlags,
+			}, out, *asJSON)
+			return err
 		}
-		base := resolvePeerAPIURL(*apiFlag, defaultDB)
 		var mem companion.Memory
-		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, map[string]string{"X-Clowder-Actor": "agent"}, &mem); err != nil {
+		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
 			return err
 		}
 		if *asJSON {
@@ -279,9 +293,12 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		apiFlag := fs.String("api", "", "Clowder API base URL")
 		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
 		asJSON := fs.Bool("json", false, "Output JSON")
+		var evidenceFlags stringSliceFlag
+		fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
 		reordered := reorderFlagsFirst(rest, map[string]bool{
 			"-api": true, "--api": true,
 			"-expected-version": true, "--expected-version": true,
+			"-evidence": true, "--evidence": true,
 		}, map[string]bool{"-json": true, "--json": true})
 		if err := fs.Parse(reordered); err != nil {
 			return err
@@ -290,15 +307,32 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 			return fmt.Errorf("missing memory id")
 		}
 		id := strings.TrimSpace(fs.Arg(0))
-		payload := map[string]any{"content": "", "byAgent": true}
+		payload := map[string]any{"content": ""}
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "expected-version" {
 				payload["expectedVersion"] = *expectedVersion
 			}
 		})
 		base := resolvePeerAPIURL(*apiFlag, defaultDB)
+		if evolutionProposalEnv() != "" {
+			cur, err := fetchCompanionMemory(base, id)
+			if err != nil {
+				return err
+			}
+			baseVersion := cur.Version
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "expected-version" {
+					baseVersion = *expectedVersion
+				}
+			})
+			_, err = submitEvolutionDraft(base, evolutionDraft{
+				TargetType: "memory", TargetID: id, AfterText: "",
+				BaseVersion: baseVersion, Evidences: evidenceFlags,
+			}, out, *asJSON)
+			return err
+		}
 		var mem companion.Memory
-		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, map[string]string{"X-Clowder-Actor": "agent"}, &mem); err != nil {
+		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
 			return err
 		}
 		if *asJSON {
@@ -306,21 +340,20 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		}
 		fmt.Fprintf(out, "已清空记忆 %s（%s）\n", mem.ID, mem.Title)
 		return nil
-
 	case "rm", "remove", "delete", "del":
 		return runCompanionMemoryRemoveCLI(rest, defaultDB, out)
-
 	default:
 		return fmt.Errorf("unknown memory subcommand %q (expected: set | clear | rm)", sub)
 	}
 }
-
 func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion memory rm", flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	reordered := reorderFlagsFirst(rest, map[string]bool{"-api": true, "--api": true}, map[string]bool{"-json": true, "--json": true, "-h": true, "--help": true})
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
+	reordered := reorderFlagsFirst(rest, map[string]bool{"-api": true, "--api": true, "-evidence": true, "--evidence": true}, map[string]bool{"-json": true, "--json": true, "-h": true, "--help": true})
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
@@ -331,7 +364,17 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
 	removed := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if err := companionDoJSON(http.MethodDelete, base+"/api/v1/companion/memories/"+url.PathEscape(id), nil, map[string]string{"X-Clowder-Actor": "agent"}, nil); err != nil {
+		if evolutionProposalEnv() != "" {
+			cur, err := fetchCompanionMemory(base, id)
+			if err != nil {
+				return err
+			}
+			if _, err := submitEvolutionDraft(base, evolutionDraft{
+				TargetType: "memory", TargetID: id, BaseVersion: cur.Version, Delete: true, Evidences: evidenceFlags,
+			}, out, *asJSON); err != nil {
+				return err
+			}
+		} else if err := companionDoJSON(http.MethodDelete, base+"/api/v1/companion/memories/"+url.PathEscape(id), nil, nil, nil); err != nil {
 			return err
 		}
 		removed = append(removed, id)
@@ -344,7 +387,6 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 	}
 	return nil
 }
-
 func runCompanionLoopCLI(args []string, defaultDB string, out io.Writer) error {
 	if len(args) == 0 {
 		printCompanionUsage(out)
@@ -369,7 +411,6 @@ func runCompanionLoopCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("unknown loop subcommand %q (expected: add | update | done | snooze | rm)", sub)
 	}
 }
-
 func runCompanionLoopRemoveCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion loop rm", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -399,7 +440,6 @@ func runCompanionLoopRemoveCLI(rest []string, defaultDB string, out io.Writer) e
 	}
 	return nil
 }
-
 func dedupeNonEmptyStrings(in []string) []string {
 	seen := make(map[string]bool, len(in))
 	out := make([]string, 0, len(in))
@@ -413,7 +453,6 @@ func dedupeNonEmptyStrings(in []string) []string {
 	}
 	return out
 }
-
 func runCompanionLoopAddCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion loop add", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -459,7 +498,6 @@ func runCompanionLoopAddCLI(rest []string, defaultDB string, out io.Writer) erro
 	fmt.Fprintf(out, "已新增挂念 %s（%s · %s）\n", lp.ID, lp.Title, formatCLILoopDue(lp))
 	return nil
 }
-
 func runCompanionLoopUpdateCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion loop update", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -520,7 +558,6 @@ func runCompanionLoopUpdateCLI(rest []string, defaultDB string, out io.Writer) e
 	fmt.Fprintf(out, "已更新挂念 %s（%s）\n", lp.ID, lp.Title)
 	return nil
 }
-
 func runCompanionLoopDoneCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion loop done", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -545,7 +582,6 @@ func runCompanionLoopDoneCLI(rest []string, defaultDB string, out io.Writer) err
 	fmt.Fprintf(out, "已闭环挂念 %s（%s）\n", lp.ID, lp.Title)
 	return nil
 }
-
 func runCompanionLoopSnoozeCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion loop snooze", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -586,7 +622,6 @@ func runCompanionLoopSnoozeCLI(rest []string, defaultDB string, out io.Writer) e
 	fmt.Fprintf(out, "已推迟挂念 %s 至 %s\n", lp.ID, formatCLILoopDue(lp))
 	return nil
 }
-
 func runCompanionSayCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion say", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -622,7 +657,6 @@ func runCompanionSayCLI(args []string, defaultDB string, out io.Writer) error {
 	fmt.Fprintf(out, "已主动发送至伙伴对话（topic=%s, msg=%s）\n", res.TopicID, res.MessageID)
 	return nil
 }
-
 func formatCLIGreetingExpiry(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -633,7 +667,6 @@ func formatCLIGreetingExpiry(raw string) string {
 	}
 	return raw
 }
-
 func runCompanionGreetingCLI(args []string, defaultDB string, out io.Writer) error {
 	if len(args) == 0 {
 		return runCompanionGreetingShowCLI(nil, defaultDB, out)
@@ -656,7 +689,6 @@ func runCompanionGreetingCLI(args []string, defaultDB string, out io.Writer) err
 		return fmt.Errorf("unknown greeting subcommand %q (expected: show | set | clear)", args[0])
 	}
 }
-
 func runCompanionGreetingShowCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion greeting show", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -684,7 +716,6 @@ func runCompanionGreetingShowCLI(rest []string, defaultDB string, out io.Writer)
 	fmt.Fprintln(out, "当前为默认迎宾语")
 	return nil
 }
-
 func runCompanionGreetingSetCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion greeting set", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -738,7 +769,6 @@ func runCompanionGreetingSetCLI(rest []string, defaultDB string, out io.Writer) 
 	fmt.Fprintln(out, "已更新新话题迎宾语")
 	return nil
 }
-
 func runCompanionGreetingClearCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion greeting clear", flag.ContinueOnError)
 	fs.SetOutput(out)

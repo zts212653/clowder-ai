@@ -53,7 +53,7 @@ func SanitizeApprovalForPublic(a store.Approval) store.Approval {
 		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "baseVersion")
 		if strings.TrimSpace(a.ExecResultJSON) != "" {
 			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",
-				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "moveId", "moveRetained", "undone", "undoVersion")
+				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "deleted", "moveId", "moveRetained", "undone", "undoVersion")
 		}
 		return a
 	case store.ActionFeedbackDraft:

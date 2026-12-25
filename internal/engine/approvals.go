@@ -54,6 +54,23 @@ type CreateApprovalInput struct {
 	WakePolicy      store.ApprovalWakePolicy
 }
 
+// ApprovalCreateDecision tells CreateApproval whether to persist a normal pending
+// approval card or silently execute an eligible restricted auto-evolution record.
+type ApprovalCreateDecision int
+
+const (
+	ApprovalCreateCard ApprovalCreateDecision = iota
+	ApprovalCreateSilent
+)
+
+type ApprovalCreatePolicy func(ctx context.Context, tp store.Topic, record store.Approval) (ApprovalCreateDecision, error)
+
+const EvolutionAutoDecider = "system:evolution-auto"
+
+func (e *Engine) SetApprovalCreatePolicy(fn ApprovalCreatePolicy) {
+	e.approvalPolicy = fn
+}
+
 // ResolveApprovalInput represents a human resolving an approval from either the Inbox
 // drawer or the in-topic approval card.
 //
@@ -139,6 +156,21 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	if err != nil {
 		return store.Approval{}, err
 	}
+	if record.ActionType == ActionEvolutionApply && e.approvalPolicy != nil {
+		decision, pErr := e.approvalPolicy(ctx, tp, record)
+		if pErr != nil {
+			return store.Approval{}, pErr
+		}
+		if decision == ApprovalCreateSilent {
+			created, sErr := e.createSilentEvolutionApproval(ctx, record)
+			if sErr != nil {
+				return store.Approval{}, sErr
+			}
+			applog.Info("engine", "approval.auto_executed",
+				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
+			return created, nil
+		}
+	}
 
 	created, err := e.store.CreateApproval(ctx, record)
 	if err != nil {
@@ -154,6 +186,33 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		"action", created.ActionType,
 	)
 	return created, nil
+}
+
+func (e *Engine) createSilentEvolutionApproval(ctx context.Context, record store.Approval) (store.Approval, error) {
+	record.Status = store.ApprovalApproved
+	record.WakePolicy = store.ApprovalWakeNever
+	record.AllowNote = false
+	record.DecidedBy = EvolutionAutoDecider
+	record.DecidedAt = nil
+	var target struct {
+		TargetType string `json:"targetType"`
+		TargetID   string `json:"targetId"`
+		Field      string `json:"field"`
+	}
+	_ = json.Unmarshal([]byte(record.PayloadJSON), &target)
+	created, ok, err := e.store.CreateAutoEvolutionApproval(ctx, record, EvolutionAutoDecider, target.TargetType, target.TargetID, target.Field)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if !ok {
+		return store.Approval{}, store.ErrApprovalAutoDailyLimit
+	}
+	settled, execErr := e.executeApprovedAction(ctx, created)
+	if execErr != nil {
+		applog.Warn("engine", "approval.auto_record_failed", "id", created.ID, "err", execErr)
+		return settled, execErr
+	}
+	return settled, nil
 }
 
 func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgentID, rawSourceMsgID string) (fromID, fromName, sourceMsgID string, err error) {

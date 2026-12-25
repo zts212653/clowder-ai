@@ -60,6 +60,7 @@ const ActionFeedbackDraft = "feedback.draft"
 var (
 	ErrApprovalPendingDuplicate = errors.New("pending approval already exists for topic")
 	ErrApprovalTopicRejected    = errors.New("approval previously rejected for topic")
+	ErrApprovalAutoDailyLimit   = errors.New("auto evolution already executed for target today")
 )
 
 func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error) {
@@ -163,6 +164,86 @@ func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {
 		return Approval{}, ErrNotFound
 	}
 	return a, err
+}
+
+// CreateAutoEvolutionApproval atomically reserves the single daily auto write for
+// a target (UTC natural day) before the engine executes its handler.
+func (s *Store) CreateAutoEvolutionApproval(ctx context.Context, a Approval, actor, targetType, targetID, field string) (Approval, bool, error) {
+	if err := validateApprovalFields(a); err != nil {
+		return Approval{}, false, err
+	}
+	now := s.nowUTC()
+	if strings.TrimSpace(a.ID) == "" {
+		a.ID = "apr_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	}
+	if a.Preview == nil {
+		a.Preview = []ApprovalPreviewRow{}
+	}
+	if a.Options == nil {
+		a.Options = []ApprovalOption{}
+	}
+	a.CreatedAt = now
+	a.UpdatedAt = now
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayEnd := dayStart.Add(24 * time.Hour)
+	ts := formatSortableTimestamp(now)
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO approvals (
+			id, topic_id, source_message_id, card_message_id,
+			agent_id, agent_name, kind, action_type, action_label,
+			title, summary, payload_json, preview_json, options_json,
+			allow_note, status, chosen_option, decision_reason,
+			decided_by, decided_at, exec_status, exec_result_json,
+			exec_summary, exec_error, wake_policy, created_at, updated_at
+		)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (
+			SELECT 1 FROM approvals
+			WHERE status = 'approved' AND action_type = ? AND decided_by = ?
+			  AND created_at >= ? AND created_at < ?
+			  AND json_extract(payload_json, '$.targetType') = ?
+			  AND json_extract(payload_json, '$.targetId') = ?
+			  AND COALESCE(json_extract(payload_json, '$.field'), '') = ?
+		)`,
+		a.ID, a.TopicID, a.SourceMessageID, a.CardMessageID,
+		a.AgentID, a.AgentName, string(a.Kind), a.ActionType, a.ActionLabel,
+		a.Title, a.Summary, a.PayloadJSON, marshalJSON(a.Preview, "[]"), marshalJSON(a.Options, "[]"),
+		boolToInt(a.AllowNote), string(a.Status), a.ChosenOption, a.DecisionReason,
+		a.DecidedBy, "", string(a.ExecStatus), a.ExecResultJSON,
+		a.ExecSummary, a.ExecError, string(a.WakePolicy), ts, ts,
+		"evolution.apply", actor,
+		formatSortableTimestamp(dayStart), formatSortableTimestamp(dayEnd),
+		targetType, targetID, field,
+	)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Approval{}, false, nil
+	}
+	created, err := s.GetApproval(ctx, a.ID)
+	return created, err == nil, err
+}
+
+// LatestAutoEvolutionApproval returns the newest successful auto evolution record
+// for one target/field using the status/created index and bounded LIMIT 1.
+func (s *Store) LatestAutoEvolutionApproval(ctx context.Context, actor, targetType, targetID, field string) (Approval, bool, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+approvalSelectCols+`
+		FROM approvals a
+		LEFT JOIN topics t ON t.id = a.topic_id
+		WHERE a.status = 'approved' AND a.action_type = 'evolution.apply' AND a.decided_by = ?
+		  AND a.exec_status = 'succeeded'
+		  AND json_extract(a.payload_json, '$.targetType') = ?
+		  AND json_extract(a.payload_json, '$.targetId') = ?
+		  AND COALESCE(json_extract(a.payload_json, '$.field'), '') = ?
+		ORDER BY a.created_at DESC, a.id DESC
+		LIMIT 1`, actor, targetType, targetID, field)
+	a, err := scanApproval(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Approval{}, false, nil
+	}
+	return a, err == nil, err
 }
 
 func (s *Store) SetApprovalCardMessage(ctx context.Context, id, cardMessageID string) error {
