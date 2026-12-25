@@ -18,20 +18,29 @@ import (
 )
 
 func sanitizeGroupCats(cats []store.CatGroupCat) []store.CatGroupCat {
+	return sanitizeGroupCatsWithBudget(cats, true)
+}
+
+func sanitizeGroupCatsWithBudget(cats []store.CatGroupCat, enforceTotal bool) []store.CatGroupCat {
 	if len(cats) == 0 {
 		return []store.CatGroupCat{}
 	}
 	out := make([]store.CatGroupCat, 0, len(cats))
+	usedBytes := 0
 	for _, c := range cats {
 		name := sanitizeDisplayLabel(c.Name, 48)
 		if name == "" {
 			continue
 		}
+		avatar := sanitizeFriendCatAvatar(c.Avatar)
+		if enforceTotal {
+			avatar = applyCatAvatarBudget(avatar, &usedBytes)
+		}
 		out = append(out, store.CatGroupCat{
 			ID:      strings.TrimSpace(c.ID),
 			Name:    name,
 			Color:   sanitizeDisplayLabel(c.Color, 24),
-			Avatar:  sanitizeFriendCatAvatar(c.Avatar),
+			Avatar:  avatar,
 			Adapter: sanitizeDisplayLabel(c.Adapter, 32),
 			Model:   sanitizeDisplayLabel(c.Model, 64),
 		})

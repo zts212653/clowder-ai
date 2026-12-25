@@ -1,9 +1,16 @@
 package friends
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -595,8 +602,53 @@ func TestFriendsLANPortConflictGuards(t *testing.T) {
 	}
 }
 
+// makeTestPNGDataURL encodes a valid 1x1 PNG with an optional tEXt padding chunk so callers
+// can construct exact-sized valid raster data URLs for cap and budget tests.
+func makeTestPNGDataURL(t *testing.T, extraBytes int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 0x31, G: 0x86, B: 0xFF, A: 0xFF})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	raw := buf.Bytes()
+	if extraBytes > 0 {
+		// Insert a valid tEXt chunk right before the 12-byte IEND chunk.
+		iend := raw[len(raw)-12:]
+		head := raw[:len(raw)-12]
+		var out bytes.Buffer
+		out.Write(head)
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(extraBytes))
+		out.Write(lenBuf[:])
+		out.WriteString("tEXt")
+		out.Write(bytes.Repeat([]byte("x"), extraBytes))
+		out.Write([]byte{0, 0, 0, 0}) // CRC placeholder (not validated by container structure check)
+		out.Write(iend)
+		raw = out.Bytes()
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
+}
+
+func makeTestJPEGDataURL(t *testing.T) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 0xD9, G: 0x77, B: 0x57, A: 0xFF})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
 func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 	t.Parallel()
+	validPNG := makeTestPNGDataURL(t, 0)
+	validJPEG := makeTestJPEGDataURL(t)
+	validWebP := "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="
+	oversizedPNG := makeTestPNGDataURL(t, MaxFriendCatAvatarBytes) // encoded > 16 KiB
+
 	cases := []struct {
 		name string
 		in   string
@@ -610,8 +662,13 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 		{"mono preset", "mono:斑", "mono:斑"},
 		{"empty emoji rejected", "emoji:   ", ""},
 		{"empty mono rejected", "mono:", ""},
-		{"data image png cleared", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk", ""},
-		{"data image webp truncated cleared", "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA", ""},
+		{"valid png preserved", validPNG, validPNG},
+		{"valid jpeg preserved", validJPEG, validJPEG},
+		{"valid webp preserved", validWebP, validWebP},
+		{"oversized png cleared", oversizedPNG, ""},
+		{"truncated png with valid base64 cleared", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk", ""},
+		{"truncated webp cleared", "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA", ""},
+		{"fake non-png bytes cleared", "data:image/png;base64," + strings.Repeat("A", 300), ""},
 		{"data image svg cleared", "data:image/svg+xml,<svg onload=alert(1)>", ""},
 		{"http url cleared", "https://example.com/avatar.png", ""},
 		{"javascript uri cleared", "javascript:alert(1)", ""},
@@ -626,10 +683,11 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 		}
 	}
 
-	// Verify LocalExposedCats strips custom base64 avatars at the source while preserving presets.
+	// Verify LocalExposedCats preserves valid raster avatars & presets while stripping invalid/oversized ones.
 	cfgPath := filepath.Join(t.TempDir(), "friends.json")
 	agents := []store.Agent{
-		{ID: "custom", Name: "自定义猫", Avatar: "data:image/png;base64," + strings.Repeat("A", 300), Available: true},
+		{ID: "custom", Name: "自定义猫", Avatar: validPNG, Available: true},
+		{ID: "oversized", Name: "超大图猫", Avatar: oversizedPNG, Available: true},
 		{ID: "preset", Name: "预设猫", Avatar: "/avatars/cats/claude.jpg", Available: true},
 		{ID: "emoji", Name: "表情猫", Avatar: "emoji:🐱", Available: true},
 	}
@@ -638,7 +696,7 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 	defer fm.Close()
-	exposeAll := []string{"custom", "preset", "emoji"}
+	exposeAll := []string{"custom", "oversized", "preset", "emoji"}
 	defID := "custom"
 	if _, err := fm.UpdateProfile(context.Background(), nil, &defID, &exposeAll, nil, nil, nil, nil); err != nil {
 		t.Fatalf("update profile: %v", err)
@@ -648,14 +706,92 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 	for _, c := range exposed {
 		gotByID[c.ID] = c.Avatar
 	}
-	if gotByID["custom"] != "" {
-		t.Fatalf("expected custom data:image avatar stripped in LocalExposedCats, got %q", gotByID["custom"])
+	if gotByID["custom"] != validPNG {
+		t.Fatalf("expected valid custom data:image avatar preserved in LocalExposedCats, got %q", gotByID["custom"])
+	}
+	if gotByID["oversized"] != "" {
+		t.Fatalf("expected oversized data:image avatar cleared, got len=%d", len(gotByID["oversized"]))
 	}
 	if gotByID["preset"] != "/avatars/cats/claude.jpg" {
 		t.Fatalf("expected builtin avatar preserved, got %q", gotByID["preset"])
 	}
 	if gotByID["emoji"] != "emoji:🐱" {
 		t.Fatalf("expected emoji avatar preserved, got %q", gotByID["emoji"])
+	}
+
+	// Verify total roster avatar budget (64 KiB) for both 1:1 and group rosters:
+	// 4 x ~15 KiB avatars fit (60 KiB <= 64 KiB), 5th ~15 KiB is cleared, while a tiny valid
+	// avatar after it still fits within the remaining budget and presets never consume budget.
+	bigAvatar := makeTestPNGDataURL(t, 11*1024) // ~14.8 KiB base64 (< 16 KiB)
+	if len(bigAvatar) > MaxFriendCatAvatarBytes || len(bigAvatar) < 14*1024 {
+		t.Fatalf("unexpected bigAvatar len=%d", len(bigAvatar))
+	}
+	roster := sanitizeFriendCats([]FriendCat{
+		{ID: "c1", Name: "猫1", Avatar: bigAvatar},
+		{ID: "c2", Name: "猫2", Avatar: bigAvatar},
+		{ID: "c3", Name: "猫3", Avatar: bigAvatar},
+		{ID: "c4", Name: "猫4", Avatar: bigAvatar},
+		{ID: "c5", Name: "猫5", Avatar: bigAvatar},
+		{ID: "c6", Name: "猫6", Avatar: validPNG},
+		{ID: "c7", Name: "猫7", Avatar: "/avatars/cats/claude.jpg"},
+	})
+	for i := 0; i < 4; i++ {
+		if roster[i].Avatar != bigAvatar {
+			t.Fatalf("cat %d expected bigAvatar preserved, got len=%d", i+1, len(roster[i].Avatar))
+		}
+	}
+	if roster[4].Avatar != "" {
+		t.Fatalf("cat 5 expected cleared after exceeding 64 KiB roster budget, got len=%d", len(roster[4].Avatar))
+	}
+	if roster[5].Avatar != validPNG {
+		t.Fatalf("cat 6 small valid PNG expected preserved in remaining budget, got %q", roster[5].Avatar)
+	}
+	if roster[6].Avatar != "/avatars/cats/claude.jpg" {
+		t.Fatalf("cat 7 preset expected preserved, got %q", roster[6].Avatar)
+	}
+
+	groupRoster := sanitizeGroupCats([]store.CatGroupCat{
+		{ID: "g1", Name: "群猫1", Avatar: bigAvatar},
+		{ID: "g2", Name: "群猫2", Avatar: bigAvatar},
+		{ID: "g3", Name: "群猫3", Avatar: bigAvatar},
+		{ID: "g4", Name: "群猫4", Avatar: bigAvatar},
+		{ID: "g5", Name: "群猫5", Avatar: bigAvatar},
+	})
+	if groupRoster[3].Avatar != bigAvatar || groupRoster[4].Avatar != "" {
+		t.Fatalf("group roster budget mismatch: [3]=%d [4]=%d", len(groupRoster[3].Avatar), len(groupRoster[4].Avatar))
+	}
+
+	// Verify per-friend exposed subset applies budget AFTER filtering so cat 5 keeps its avatar
+	// when a friend is only exposed to cat 5.
+	budgetCfg := filepath.Join(t.TempDir(), "friends-budget.json")
+	budgetAgents := []store.Agent{
+		{ID: "b1", Name: "B1", Avatar: bigAvatar, Available: true},
+		{ID: "b2", Name: "B2", Avatar: bigAvatar, Available: true},
+		{ID: "b3", Name: "B3", Avatar: bigAvatar, Available: true},
+		{ID: "b4", Name: "B4", Avatar: bigAvatar, Available: true},
+		{ID: "b5", Name: "B5", Avatar: bigAvatar, Available: true},
+	}
+	fmBudget, err := NewManager(budgetCfg, nil, func(context.Context) ([]store.Agent, error) { return budgetAgents, nil })
+	if err != nil {
+		t.Fatalf("new budget manager: %v", err)
+	}
+	defer fmBudget.Close()
+	allFive := []string{"b1", "b2", "b3", "b4", "b5"}
+	defB1 := "b1"
+	if _, err := fmBudget.UpdateProfile(context.Background(), nil, &defB1, &allFive, nil, nil, nil, nil); err != nil {
+		t.Fatalf("update budget profile: %v", err)
+	}
+	if err := fmBudget.store.upsertFriend(Friend{
+		DeviceID:      "peer-only-b5",
+		SignPub:       "pub",
+		Name:          "Peer",
+		ExposedCatIDs: []string{"b5"},
+	}); err != nil {
+		t.Fatalf("upsert friend: %v", err)
+	}
+	peerCats, _ := fmBudget.ExposedCatsForFriend(context.Background(), "peer-only-b5")
+	if len(peerCats) != 1 || peerCats[0].ID != "b5" || peerCats[0].Avatar != bigAvatar {
+		t.Fatalf("expected per-friend subset to retain b5 avatar, got %+v", peerCats)
 	}
 
 	// Verify legacy friends.json on disk with truncated data:image avatar is sanitized on load.
@@ -669,6 +805,7 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 			Cats: []FriendCat{
 				{ID: "c1", Name: "破图猫", Avatar: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg"},
 				{ID: "c2", Name: "正常猫", Avatar: "/avatars/cats/codex.jpg"},
+				{ID: "c3", Name: "自定义真图猫", Avatar: validWebP},
 			},
 		}},
 	})
@@ -684,10 +821,10 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 	}
 	defer fmLegacy.Close()
 	loaded, ok := fmLegacy.GetFriend("dev-peer")
-	if !ok || len(loaded.Cats) != 2 {
-		t.Fatalf("expected loaded friend with 2 cats, ok=%v friend=%+v", ok, loaded)
+	if !ok || len(loaded.Cats) != 3 {
+		t.Fatalf("expected loaded friend with 3 cats, ok=%v friend=%+v", ok, loaded)
 	}
-	if loaded.Cats[0].Avatar != "" || loaded.Cats[1].Avatar != "/avatars/cats/codex.jpg" {
+	if loaded.Cats[0].Avatar != "" || loaded.Cats[1].Avatar != "/avatars/cats/codex.jpg" || loaded.Cats[2].Avatar != validWebP {
 		t.Fatalf("unexpected sanitized avatars on load: %+v", loaded.Cats)
 	}
 }

@@ -306,11 +306,20 @@ func IsSafeIdentifier(s string) bool {
 	return reSafeIdentifier.MatchString(strings.TrimSpace(s))
 }
 
+const (
+	// MaxFriendCatAvatarBytes caps a single friend/group cat's custom raster data-URL avatar.
+	MaxFriendCatAvatarBytes = 16 * 1024
+	// MaxFriendCatAvatarsTotalBytes caps the combined size of all custom raster data-URL avatars
+	// in one exposed-cat roster so 1:1 and group packets stay well below the 256 KiB wire cap.
+	MaxFriendCatAvatarsTotalBytes = 64 * 1024
+)
+
 func sanitizeFriendCats(in []FriendCat) []FriendCat {
 	if in == nil {
 		return nil
 	}
 	out := make([]FriendCat, 0, len(in))
+	usedBytes := 0
 	for _, c := range in {
 		name := sanitizeDisplayLabel(c.Name, 32)
 		if name == "" {
@@ -321,12 +330,31 @@ func sanitizeFriendCats(in []FriendCat) []FriendCat {
 			Name:      name,
 			Role:      sanitizeDisplayLabel(c.Role, 64),
 			Color:     sanitizeDisplayLabel(c.Color, 24),
-			Avatar:    sanitizeFriendCatAvatar(c.Avatar),
+			Avatar:    applyCatAvatarBudget(c.Avatar, &usedBytes),
 			Adapter:   sanitizeDisplayLabel(c.Adapter, 32),
 			IsDefault: c.IsDefault,
 		})
 	}
 	return out
+}
+
+func capFriendCatAvatarBudget(cats []FriendCat) {
+	usedBytes := 0
+	for i := range cats {
+		cats[i].Avatar = applyCatAvatarBudget(cats[i].Avatar, &usedBytes)
+	}
+}
+
+func applyCatAvatarBudget(raw string, usedBytes *int) string {
+	clean := sanitizeFriendCatAvatar(raw)
+	if !strings.HasPrefix(clean, "data:image/") {
+		return clean
+	}
+	if *usedBytes+len(clean) > MaxFriendCatAvatarsTotalBytes {
+		return ""
+	}
+	*usedBytes += len(clean)
+	return clean
 }
 
 func sanitizeDisplayLabel(s string, maxRunes int) string {
@@ -345,11 +373,11 @@ func sanitizeDisplayLabel(s string, maxRunes int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// sanitizeFriendCatAvatar whitelists only safe, lightweight avatar formats suitable for
-// cross-machine friend exchange (/avatars/..., emoji:..., mono:..., glyph:). Custom
-// data:image/... URLs (including SVG), external URLs, and malformed values are cleared
-// so AgentAvatar falls back cleanly to a preset or CLI glyph without broken images or
-// bloated base64 payloads over the wire.
+// sanitizeFriendCatAvatar whitelists safe avatar formats suitable for cross-machine
+// friend exchange: builtin paths (/avatars/...), emoji:..., mono:..., glyph:, and
+// complete PNG/JPEG/WebP data URLs within MaxFriendCatAvatarBytes. SVG, external URLs,
+// truncated/malformed payloads, and oversized images are cleared so AgentAvatar falls
+// back cleanly to a preset or CLI glyph.
 func sanitizeFriendCatAvatar(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -387,6 +415,13 @@ func sanitizeFriendCatAvatar(raw string) string {
 			return ""
 		}
 		return "mono:" + val
+	}
+	if strings.HasPrefix(s, "data:image/") {
+		clean, err := store.SanitizeAvatarDataURL(s, MaxFriendCatAvatarBytes)
+		if err != nil {
+			return ""
+		}
+		return clean
 	}
 	return ""
 }
