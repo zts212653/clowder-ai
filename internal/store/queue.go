@@ -15,6 +15,7 @@ import (
 var (
 	ErrQueueRevisionConflict = errors.New("queue revision conflict")
 	ErrQueueOrderMismatch    = errors.New("queue order entries mismatch")
+	ErrQueueBatchConflict    = errors.New("queue batch entries conflict")
 )
 
 const queueOrderByClause = `
@@ -449,6 +450,167 @@ func (s *Store) ClaimQueueEntryTargets(
 		return QueueEntry{}, false, 0, err
 	}
 	return entry, deleted, rev, nil
+}
+
+// CompactQueueEntriesBatch atomically replaces a batch of consecutive, unmaterialized,
+// single-target execute-mode system queue entries with one new compacted carrier entry.
+// The carrier gets a brand-new queue ID and preserves the first entry's ordering metadata
+// so stale delete/dispatch requests for old IDs fail instead of affecting the merged row.
+// It validates the topic revision, pause state and every entry invariant inside one
+// transaction and bumps queue_revision exactly once; messages/topic timestamps are untouched.
+func (s *Store) CompactQueueEntriesBatch(
+	ctx context.Context,
+	topicID string,
+	expectedRevision int64,
+	entryIDs []string,
+	targetAgentID string,
+	compacted QueueEntry,
+) (QueueEntry, int64, error) {
+	if strings.TrimSpace(topicID) == "" || strings.TrimSpace(targetAgentID) == "" || len(entryIDs) < 2 {
+		return QueueEntry{}, 0, ErrQueueBatchConflict
+	}
+	oldIDs := make(map[string]struct{}, len(entryIDs))
+	for _, id := range entryIDs {
+		if strings.TrimSpace(id) == "" {
+			return QueueEntry{}, 0, ErrQueueBatchConflict
+		}
+		if _, dup := oldIDs[id]; dup {
+			return QueueEntry{}, 0, ErrQueueBatchConflict
+		}
+		oldIDs[id] = struct{}{}
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return QueueEntry{}, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var pausedInt int
+	var curRev int64
+	if err := tx.QueryRowContext(ctx, `SELECT queue_paused, queue_revision FROM topics WHERE id = ?`, topicID).Scan(&pausedInt, &curRev); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return QueueEntry{}, 0, ErrNotFound
+		}
+		return QueueEntry{}, 0, err
+	}
+	if pausedInt != 0 || curRev != expectedRevision {
+		return QueueEntry{}, 0, ErrQueueRevisionConflict
+	}
+
+	placeholders := "?" + strings.Repeat(",?", len(entryIDs)-1)
+	args := make([]any, 0, len(entryIDs)+1)
+	args = append(args, topicID)
+	for _, id := range entryIDs {
+		args = append(args, id)
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, topic_id, source_type, source_message_id, sender_name,
+		       content, attachments_json, pending_targets_json, mode, critique,
+		       handoff_goal, routing_note, hop_depth, then_notify, priority,
+		       manual_position, created_at
+		FROM queue_entries
+		WHERE topic_id = ? AND id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return QueueEntry{}, 0, err
+	}
+	matched := make(map[string]QueueEntry, len(entryIDs))
+	for rows.Next() {
+		entry, scanErr := scanQueueEntry(rows.Scan)
+		if scanErr != nil {
+			rows.Close()
+			return QueueEntry{}, 0, scanErr
+		}
+		if entry.SourceType != QueueSourceSystem ||
+			entry.SourceMessageID != "" ||
+			strings.TrimSpace(entry.Mode) != "execute" ||
+			entry.Critique ||
+			len(entry.Attachments) != 0 ||
+			len(entry.PendingTargets) != 1 ||
+			entry.PendingTargets[0] != targetAgentID ||
+			entry.HopDepth != 0 ||
+			strings.TrimSpace(entry.ThenNotify) != "" ||
+			entry.Priority != 0 {
+			rows.Close()
+			return QueueEntry{}, 0, ErrQueueBatchConflict
+		}
+		matched[entry.ID] = entry
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return QueueEntry{}, 0, err
+	}
+	rows.Close()
+	if len(matched) != len(entryIDs) {
+		return QueueEntry{}, 0, ErrNotFound
+	}
+	first, ok := matched[entryIDs[0]]
+	if !ok {
+		return QueueEntry{}, 0, ErrNotFound
+	}
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return QueueEntry{}, 0, err
+	}
+	if n, _ := res.RowsAffected(); n != int64(len(entryIDs)) {
+		return QueueEntry{}, 0, ErrQueueBatchConflict
+	}
+
+	newID := ""
+	for {
+		candidate := "q_" + uuid.NewString()[:12]
+		if _, exists := oldIDs[candidate]; !exists {
+			newID = candidate
+			break
+		}
+	}
+	senderName := strings.TrimSpace(compacted.SenderName)
+	if senderName == "" {
+		senderName = strings.TrimSpace(first.SenderName)
+	}
+	var manualPos any
+	if first.ManualPosition != nil {
+		manualPos = *first.ManualPosition
+	}
+	targetsJSON, err := json.Marshal([]string{targetAgentID})
+	if err != nil {
+		return QueueEntry{}, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO queue_entries (
+			id, topic_id, source_type, source_message_id, sender_name,
+			content, attachments_json, pending_targets_json, mode, critique,
+			handoff_goal, routing_note, hop_depth, then_notify, priority,
+			manual_position, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		newID, topicID, string(QueueSourceSystem), "", senderName,
+		compacted.Content, "[]", string(targetsJSON), "execute", 0,
+		compacted.HandoffGoal, compacted.RoutingNote, 0, "", 0,
+		manualPos, formatSortableTimestamp(first.CreatedAt),
+	); err != nil {
+		return QueueEntry{}, 0, err
+	}
+	rev, err := bumpQueueRevisionTx(ctx, tx, topicID)
+	if err != nil {
+		return QueueEntry{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueueEntry{}, 0, err
+	}
+	return QueueEntry{
+		ID:             newID,
+		TopicID:        topicID,
+		SourceType:     QueueSourceSystem,
+		SenderName:     senderName,
+		Content:        compacted.Content,
+		PendingTargets: []string{targetAgentID},
+		Mode:           "execute",
+		HandoffGoal:    compacted.HandoffGoal,
+		RoutingNote:    compacted.RoutingNote,
+		ManualPosition: first.ManualPosition,
+		CreatedAt:      first.CreatedAt,
+	}, rev, nil
 }
 
 // PausePendingQueuesOnCrash pauses every unpaused topic that still has pending queue rows

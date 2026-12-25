@@ -151,9 +151,13 @@ func (e *Engine) GetTopicQueue(ctx context.Context, topicID string) (TopicQueueS
 }
 
 func (e *Engine) ReorderTopicQueue(ctx context.Context, topicID string, expectedRevision int64, orderedIDs []string) (TopicQueueSnapshot, error) {
+	mu := e.topicDrainLock(topicID)
+	mu.Lock()
 	if _, err := e.store.ReorderTopicQueue(ctx, topicID, expectedRevision, orderedIDs); err != nil {
+		mu.Unlock()
 		return TopicQueueSnapshot{}, err
 	}
+	mu.Unlock()
 	e.publishQueueUpdated(topicID)
 	e.scheduleDrainTopic(topicID)
 	return e.buildQueueSnapshot(ctx, topicID)
@@ -201,9 +205,13 @@ func (e *Engine) ClearTopicQueue(ctx context.Context, topicID string) (TopicQueu
 }
 
 func (e *Engine) SetTopicQueuePaused(ctx context.Context, topicID string, paused bool, reason string) (TopicQueueSnapshot, error) {
+	mu := e.topicDrainLock(topicID)
+	mu.Lock()
 	if _, err := e.store.SetTopicQueuePaused(ctx, topicID, paused, reason); err != nil {
+		mu.Unlock()
 		return TopicQueueSnapshot{}, err
 	}
+	mu.Unlock()
 	e.publishQueueUpdated(topicID)
 	if !paused {
 		e.scheduleDrainTopic(topicID)
@@ -394,10 +402,23 @@ func (e *Engine) tryDrainTopic(topicID string) {
 		blocked[id] = true
 	}
 
+	plans := planSpawnReturnBatches(qs.Items)
+	var loc i18n.Locale
+	if len(plans) > 0 {
+		loc = e.resolvedLocale(ctx)
+	}
+	expectedRevision := qs.Revision
 	changed := false
+	skip := make(map[string]bool)
 	for _, item := range qs.Items {
+		if skip[item.ID] {
+			continue
+		}
 		if len(item.PendingTargets) == 0 {
-			_, _, _ = e.store.DeleteQueueEntry(ctx, topicID, item.ID)
+			_, rev, delErr := e.store.DeleteQueueEntry(ctx, topicID, item.ID)
+			if delErr == nil && rev > 0 {
+				expectedRevision = rev
+			}
 			changed = true
 			continue
 		}
@@ -433,9 +454,30 @@ func (e *Engine) tryDrainTopic(topicID string) {
 			}
 		}
 
-		itemChanged, keepGoing := e.launchQueueTargets(ctx, topicID, stopEpoch, item, ready, blocked)
+		if batch, ok := plans[item.ID]; ok && len(ready) == 1 && ready[0] == item.PendingTargets[0] {
+			itemChanged, keepGoing, rev := e.launchQueueBatch(ctx, topicID, stopEpoch, expectedRevision, batch, item.PendingTargets[0], loc, blocked, skip)
+			if rev > 0 {
+				expectedRevision = rev
+			}
+			if itemChanged {
+				changed = true
+			}
+			if !keepGoing {
+				break
+			}
+			continue
+		}
+
+		itemChanged, keepGoing, rev := e.launchQueueTargetsTracked(ctx, topicID, stopEpoch, item, ready, blocked)
+		if rev > 0 {
+			expectedRevision = rev
+		}
 		if itemChanged {
 			changed = true
+		} else {
+			for _, agentID := range ready {
+				blocked[agentID] = true
+			}
 		}
 		if !keepGoing {
 			break
@@ -455,23 +497,36 @@ func (e *Engine) launchQueueTargets(
 	ready []string,
 	blocked map[string]bool,
 ) (changed bool, keepGoing bool) {
+	changed, keepGoing, _ = e.launchQueueTargetsTracked(ctx, topicID, stopEpoch, item, ready, blocked)
+	return changed, keepGoing
+}
+
+func (e *Engine) launchQueueTargetsTracked(
+	ctx context.Context,
+	topicID string,
+	stopEpoch uint64,
+	item store.QueueEntry,
+	ready []string,
+	blocked map[string]bool,
+) (changed bool, keepGoing bool, revision int64) {
 	if e.topicDrainStopped(topicID, stopEpoch) {
-		return false, false
+		return false, false, 0
 	}
 	triggerMsg, mErr := e.materializeQueueMessage(ctx, item)
 	if mErr != nil {
-		return false, true
+		return false, true, 0
 	}
 	// If stopping or topic was canceled right after materializing a fresh message,
 	// bind triggerMsg.ID onto the existing queue entry (no-op if Cancel cleared it)
 	// without deducting any target so restarts reuse it instead of duplicating.
 	if e.topicDrainStopped(topicID, stopEpoch) {
 		if item.SourceMessageID == "" && triggerMsg.ID != "" {
-			if _, _, _, err := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, nil, triggerMsg.ID); err == nil {
+			if _, _, rev, err := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, nil, triggerMsg.ID); err == nil {
 				changed = true
+				revision = rev
 			}
 		}
-		return changed, false
+		return changed, false, revision
 	}
 
 	// Mark topic working strictly BEFORE spawning slot workers so a fast-completing
@@ -506,19 +561,21 @@ func (e *Engine) launchQueueTargets(
 		// original row without deducting targets or splitting serial entries.
 		e.settleWorkingTopicIfIdle(topicID)
 		if item.SourceMessageID == "" && triggerMsg.ID != "" {
-			if _, _, _, err := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, nil, triggerMsg.ID); err == nil {
+			if _, _, rev, err := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, nil, triggerMsg.ID); err == nil {
 				changed = true
+				revision = rev
 			}
 		}
-		return changed, !e.topicDrainStopped(topicID, stopEpoch)
+		return changed, !e.topicDrainStopped(topicID, stopEpoch), revision
 	}
 
 	// Deduct only the targets that actually entered a slot (while still holding
 	// topicDrainLock so any trailing tryDrainTopic from a fast turn waits for this commit).
-	if _, _, _, cErr := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, launched, triggerMsg.ID); cErr == nil {
+	if _, _, rev, cErr := e.store.ClaimQueueEntryTargets(ctx, topicID, item.ID, launched, triggerMsg.ID); cErr == nil {
 		changed = true
+		revision = rev
 	}
-	return changed, !e.topicDrainStopped(topicID, stopEpoch)
+	return changed, !e.topicDrainStopped(topicID, stopEpoch), revision
 }
 
 func handoffMetaFromTrigger(sourceType store.QueueSourceType, trigger store.Message, targetAgentID string) (effortOverride, returnTo string) {
