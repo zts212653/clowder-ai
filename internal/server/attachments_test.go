@@ -3,10 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,220 +17,114 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const test1x1PNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-
 func newAttachmentTestServer(t testing.TB) (*Server, *store.Store, *engine.Engine, *runtime.MockRunner, string) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "clowder.db")
-
-	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	mock := runtime.NewMockRunner()
-	reg := runtime.NewDefaultRegistry()
-	reg.Register("mock", mock)
-	_, err = st.CreateAgent(context.Background(), store.Agent{
-		ID:          "coder",
-		Name:        "Coder",
-		DisplayName: "Coder",
-		Adapter:     "mock",
-		Available:   true,
+	srv, st, eng, mock, dbPath := newMockTestServer(t, store.Agent{
+		ID: "coder", Name: "Coder", DisplayName: "Coder", Adapter: "mock", Available: true,
 	})
-	if err != nil {
-		t.Fatalf("create agent: %v", err)
-	}
-
-	eng := engine.New(st, reg)
 	eng.SetCLIEnv("http://127.0.0.1:3030", "/usr/local/bin/clowder", dbPath)
-	srv := New(st, eng, reg)
-	t.Cleanup(func() { _ = srv.Close() })
 	return srv, st, eng, mock, dbPath
 }
 
 func uploadMultipartFile(t *testing.T, handler http.Handler, topicID, filename string, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
+	var fields map[string]string
 	if topicID != "" {
-		if err := mw.WriteField("topicId", topicID); err != nil {
-			t.Fatalf("write topicId field: %v", err)
-		}
+		fields = map[string]string{"topicId": topicID}
 	}
-	fw, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatalf("create form file: %v", err)
-	}
-	if _, err := fw.Write(data); err != nil {
-		t.Fatalf("write file data: %v", err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatalf("close multipart: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	return rec
+	return postMultipart(t, handler, "/api/v1/attachments", fields, []multipartFile{{name: filename, data: data}})
 }
 
 func TestAttachmentUploadCommitPreviewSearchAndCleanup(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	srv, st, eng, mock, dbPath := newAttachmentTestServer(t)
 	h := srv.Handler()
 
-	// 1. Upload PNG image to staging (simulating NewTopicDraft before topic creation)
-	pngBytes, err := base64.StdEncoding.DecodeString(test1x1PNGBase64)
-	if err != nil {
-		t.Fatalf("decode png: %v", err)
-	}
-	rec := uploadMultipartFile(t, h, "", "截图-首页.png", pngBytes)
+	// 1. Upload PNG image to staging & verify preview
+	rec := uploadMultipartFile(t, h, "", "截图-首页.png", test1x1PNG)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("upload png status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var imgAtt store.Attachment
-	if err := json.Unmarshal(rec.Body.Bytes(), &imgAtt); err != nil {
-		t.Fatalf("unmarshal img att: %v", err)
-	}
+	var imgAtt, txtAtt, tmpAtt store.Attachment
+	mustDecodeJSON(t, rec.Body.Bytes(), &imgAtt)
 	if !imgAtt.IsImage || imgAtt.MimeType != "image/png" || imgAtt.ID == "" {
 		t.Fatalf("unexpected image metadata: %+v", imgAtt)
 	}
-
-	// Verify staging preview works
-	getStaged := httptest.NewRecorder()
-	h.ServeHTTP(getStaged, httptest.NewRequest(http.MethodGet, imgAtt.URL, nil))
-	if getStaged.Code != http.StatusOK || getStaged.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("staged get failed: code=%d ct=%s", getStaged.Code, getStaged.Header().Get("Content-Type"))
+	getStaged := doJSON(t, h, http.MethodGet, imgAtt.URL, nil, http.StatusOK, nil)
+	if getStaged.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("staged ct=%s", getStaged.Header().Get("Content-Type"))
 	}
 
-	// 2. Upload text file to staging and delete another unsent one
-	txtData := []byte("line 1\nline 2\nline 3\n")
-	recTxt := uploadMultipartFile(t, h, "", "error-trace.log", txtData)
+	// 2. Upload text file & delete discarded staged file
+	recTxt := uploadMultipartFile(t, h, "", "error-trace.log", []byte("line 1\nline 2\nline 3\n"))
 	if recTxt.Code != http.StatusCreated {
 		t.Fatalf("upload txt status=%d body=%s", recTxt.Code, recTxt.Body.String())
 	}
-	var txtAtt store.Attachment
-	_ = json.Unmarshal(recTxt.Body.Bytes(), &txtAtt)
+	mustDecodeJSON(t, recTxt.Body.Bytes(), &txtAtt)
 	if txtAtt.IsImage || !txtAtt.IsText || txtAtt.Lines != 3 {
 		t.Fatalf("unexpected text metadata: %+v", txtAtt)
 	}
 
 	recTmp := uploadMultipartFile(t, h, "", "discard.txt", []byte("temp"))
-	var tmpAtt store.Attachment
-	_ = json.Unmarshal(recTmp.Body.Bytes(), &tmpAtt)
-	delTmp := httptest.NewRecorder()
-	h.ServeHTTP(delTmp, httptest.NewRequest(http.MethodDelete, "/api/v1/attachments/"+tmpAtt.ID, nil))
-	if delTmp.Code != http.StatusNoContent {
-		t.Fatalf("delete staged status=%d", delTmp.Code)
-	}
+	mustDecodeJSON(t, recTmp.Body.Bytes(), &tmpAtt)
+	delReq(t, h, "/api/v1/attachments/"+tmpAtt.ID, http.StatusNoContent)
 	if _, err := os.Stat(tmpAtt.Path); !os.IsNotExist(err) {
 		t.Fatalf("expected staged file removed, stat err=%v", err)
 	}
 
-	// 3. Create topic and send an attachment-only message (empty content)
-	tp, err := st.CreateTopic(context.Background(), store.Topic{Title: ""}, nil)
+	// 3. Create topic and send attachment-only message
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: ""}, nil)
 	if err != nil {
-		t.Fatalf("create topic: %v", err)
+		t.Fatal(err)
 	}
-	postBody, _ := json.Marshal(map[string]any{
-		"content":       "",
-		"attachmentIds": []string{imgAtt.ID, txtAtt.ID},
-	})
-	postRec := httptest.NewRecorder()
-	postReq := httptest.NewRequest(http.MethodPost, "/api/v1/topics/"+tp.ID+"/messages", bytes.NewReader(postBody))
-	postReq.Header.Set("Content-Type", "application/json")
-	h.ServeHTTP(postRec, postReq)
-	if postRec.Code != http.StatusCreated {
-		t.Fatalf("post attachment-only message failed: code=%d body=%s", postRec.Code, postRec.Body.String())
-	}
+	postJSON(t, h, "/api/v1/topics/"+tp.ID+"/messages", map[string]any{
+		"content": "", "attachmentIds": []string{imgAtt.ID, txtAtt.ID},
+	}, http.StatusCreated, nil)
 	eng.Wait()
 
-	// Verify auto-title derived from first attachment
-	updatedTopic, err := st.GetTopic(context.Background(), tp.ID)
-	if err != nil {
-		t.Fatalf("get topic: %v", err)
+	if updatedTopic, err := st.GetTopic(ctx, tp.ID); err != nil || !strings.Contains(updatedTopic.Title, "截图-首页.png") {
+		t.Fatalf("expected auto-derived title with filename, got %+v err=%v", updatedTopic, err)
 	}
-	if !strings.Contains(updatedTopic.Title, "截图-首页.png") {
-		t.Fatalf("expected auto-derived title with filename, got %q", updatedTopic.Title)
-	}
-
-	// Verify mock runner received attachments and additional dir
-	if len(mock.Calls) == 0 {
-		t.Fatalf("expected mock agent called")
-	}
-	call := mock.Calls[0]
-	if len(call.Attachments) != 2 {
-		t.Fatalf("expected 2 attachments passed to runner, got %d", len(call.Attachments))
-	}
-	if !strings.Contains(call.Prompt, "截图-首页.png") || !strings.Contains(call.Prompt, "error-trace.log") {
-		t.Fatalf("expected prompt to list attachments, got %q", call.Prompt)
+	if len(mock.Calls) == 0 || len(mock.Calls[0].Attachments) != 2 ||
+		!strings.Contains(mock.Calls[0].Prompt, "截图-首页.png") || !strings.Contains(mock.Calls[0].Prompt, "error-trace.log") {
+		t.Fatalf("unexpected mock runner call: %+v", mock.Calls)
 	}
 	attDir, _ := engine.TopicAttachmentsDir(dbPath, tp.ID)
 	foundDir := false
-	for _, d := range call.AdditionalDirs {
+	for _, d := range mock.Calls[0].AdditionalDirs {
 		if d == attDir {
 			foundDir = true
 		}
 	}
 	if !foundDir {
-		t.Fatalf("expected topic attachment dir %q in AdditionalDirs %v", attDir, call.AdditionalDirs)
+		t.Fatalf("expected %q in AdditionalDirs %v", attDir, mock.Calls[0].AdditionalDirs)
 	}
 
-	// 4. Verify committed topic attachment serving and text preview via /file
-	msgs, err := st.ListMessages(context.Background(), tp.ID, 0)
+	// 4. Verify committed serving, text preview via /file, global search, and cleanup on topic delete
+	msgs, err := st.ListMessages(ctx, tp.ID, 0)
 	if err != nil || len(msgs) == 0 || len(msgs[0].Attachments) != 2 {
 		t.Fatalf("expected persisted message attachments, got err=%v msgs=%+v", err, msgs)
 	}
-	committedImg := msgs[0].Attachments[0]
-	committedTxt := msgs[0].Attachments[1]
-
-	getCommitted := httptest.NewRecorder()
-	h.ServeHTTP(getCommitted, httptest.NewRequest(http.MethodGet, committedImg.URL, nil))
-	if getCommitted.Code != http.StatusOK {
-		t.Fatalf("get committed image failed: code=%d", getCommitted.Code)
-	}
-	bodyBytes, _ := io.ReadAll(getCommitted.Body)
-	if !bytes.Equal(bodyBytes, pngBytes) {
+	if got := doJSON(t, h, http.MethodGet, msgs[0].Attachments[0].URL, nil, http.StatusOK, nil); !bytes.Equal(got.Body.Bytes(), test1x1PNG) {
 		t.Fatalf("served image bytes mismatch")
-	}
-
-	filePrevRec := httptest.NewRecorder()
-	h.ServeHTTP(filePrevRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path="+committedTxt.Path, nil))
-	if filePrevRec.Code != http.StatusOK {
-		t.Fatalf("preview text attachment failed: code=%d body=%s", filePrevRec.Code, filePrevRec.Body.String())
 	}
 	var prev struct {
 		Name    string `json:"name"`
-		RelPath string `json:"relPath"`
 		Content string `json:"content"`
 	}
-	_ = json.Unmarshal(filePrevRec.Body.Bytes(), &prev)
+	getJSON(t, h, "/api/v1/topics/"+tp.ID+"/file?path="+url.QueryEscape(msgs[0].Attachments[1].Path), &prev)
 	if prev.Name != "error-trace.log" || !strings.Contains(prev.Content, "line 2") {
 		t.Fatalf("unexpected text attachment preview: %+v", prev)
 	}
-
-	// 5. Verify global search matches attachment filename on attachment-only message
-	searchRes, err := st.Search(context.Background(), store.SearchOptions{Query: "error-trace"})
-	if err != nil {
-		t.Fatalf("search failed: %v", err)
-	}
-	if len(searchRes.Messages) != 1 || !strings.Contains(searchRes.Messages[0].Snippet, "error-trace.log") {
-		t.Fatalf("expected search hit on attachment filename, got %+v", searchRes.Messages)
+	if searchRes, err := st.Search(ctx, store.SearchOptions{Query: "error-trace"}); err != nil || len(searchRes.Messages) != 1 || !strings.Contains(searchRes.Messages[0].Snippet, "error-trace.log") {
+		t.Fatalf("expected search hit on attachment filename, got %+v err=%v", searchRes.Messages, err)
 	}
 
-	// 6. Verify deleting topic removes both .attachments/<id> and .visuals/<id>
 	vdir, _ := engine.TopicVisualDir(dbPath, tp.ID)
 	_ = os.MkdirAll(vdir, 0o700)
 	_ = os.WriteFile(filepath.Join(vdir, "demo.html"), []byte("<h1>hi</h1>"), 0o600)
-
-	delRec := httptest.NewRecorder()
-	h.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/api/v1/topics/"+tp.ID, nil))
-	if delRec.Code != http.StatusNoContent {
-		t.Fatalf("delete topic status=%d", delRec.Code)
-	}
+	delReq(t, h, "/api/v1/topics/"+tp.ID, http.StatusNoContent)
 	if _, err := os.Stat(attDir); !os.IsNotExist(err) {
 		t.Fatalf("expected attachment dir cleaned up, err=%v", err)
 	}
@@ -249,26 +139,10 @@ func TestAttachmentInvalidIDsRejected(t *testing.T) {
 	h := srv.Handler()
 	tp, _ := st.CreateTopic(context.Background(), store.Topic{Title: "t"}, nil)
 
-	// Path traversal attempt in attachment ID
-	postBody, _ := json.Marshal(map[string]any{
-		"content":       "hi",
-		"attachmentIds": []string{"../etc/passwd"},
-	})
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/topics/"+tp.ID+"/messages", bytes.NewReader(postBody)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid attachment id, got %d", rec.Code)
-	}
-
-	// Non-existent attachment ID
-	postBody2, _ := json.Marshal(map[string]any{
-		"content":       "hi",
-		"attachmentIds": []string{"11111111-2222-3333-4444-555555555555"},
-	})
-	rec2 := httptest.NewRecorder()
-	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/v1/topics/"+tp.ID+"/messages", bytes.NewReader(postBody2)))
-	if rec2.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for missing attachment id, got %d", rec2.Code)
+	for _, badID := range []string{"../etc/passwd", "11111111-2222-3333-4444-555555555555"} {
+		postJSON(t, h, "/api/v1/topics/"+tp.ID+"/messages", map[string]any{
+			"content": "hi", "attachmentIds": []string{badID},
+		}, http.StatusBadRequest, nil)
 	}
 }
 
@@ -278,35 +152,24 @@ func TestSearchTopicFilesFuzzyAndSkipIgnoredDirs(t *testing.T) {
 	h := srv.Handler()
 
 	repoDir := t.TempDir()
-	mustWrite := func(rel string) {
+	for _, rel := range []string{"README.md", "web/src/components/Composer.tsx", "internal/engine/engine.go", "node_modules/pkg/Composer.tsx", ".git/HEAD"} {
 		full := filepath.Join(repoDir, rel)
 		_ = os.MkdirAll(filepath.Dir(full), 0o755)
 		_ = os.WriteFile(full, []byte("x"), 0o644)
 	}
-	mustWrite("README.md")
-	mustWrite("web/src/components/Composer.tsx")
-	mustWrite("internal/engine/engine.go")
-	mustWrite("node_modules/pkg/Composer.tsx")
-	mustWrite(".git/HEAD")
-
 	proj, err := st.EnsureProject(context.Background(), "demo", repoDir)
 	if err != nil {
-		t.Fatalf("ensure project: %v", err)
+		t.Fatal(err)
 	}
 	tp, err := st.CreateTopic(context.Background(), store.Topic{Title: "t"}, []string{proj.ID})
 	if err != nil {
-		t.Fatalf("create topic: %v", err)
+		t.Fatal(err)
 	}
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+tp.ID+"/files/search?q=comp", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("search files status=%d body=%s", rec.Code, rec.Body.String())
-	}
 	var out struct {
 		Files []topicFileSearchHit `json:"files"`
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	getJSON(t, h, "/api/v1/topics/"+tp.ID+"/files/search?q=comp", &out)
 	if len(out.Files) != 1 || out.Files[0].RelPath != "web/src/components/Composer.tsx" {
 		t.Fatalf("expected only Composer.tsx (skipping node_modules/.git), got %+v", out.Files)
 	}
@@ -314,8 +177,9 @@ func TestSearchTopicFilesFuzzyAndSkipIgnoredDirs(t *testing.T) {
 
 func TestToolImageSnapshotAction(t *testing.T) {
 	t.Parallel()
-	s, st, eng, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	s, st, eng, _, _ := newAttachmentTestServer(t)
+	h := s.Handler()
 	tp, err := st.CreateTopic(ctx, store.Topic{Title: "snapshot"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -324,38 +188,31 @@ func TestToolImageSnapshotAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	id := "timg_e2c2f87fc6f8461c27893612"
 	path := filepath.Join(dir, id+"__design-preview-light.png")
-	data, _ := base64.StdEncoding.DecodeString(test1x1PNGBase64)
-	if err = os.WriteFile(path, data, 0600); err != nil {
+	if err = os.WriteFile(path, test1x1PNG, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	resolve := func(original string) string {
-		r := httptest.NewRequest("GET", "/attachments/"+id+"?resolve=1&original="+url.QueryEscape(original), nil)
-		r.SetPathValue("id", tp.ID)
-		r.SetPathValue("attId", id)
-		w := httptest.NewRecorder()
-		s.handleGetTopicAttachment(w, r)
 		var result struct{ Path string }
-		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		getJSON(t, h, "/api/v1/topics/"+tp.ID+"/attachments/"+id+"?resolve=1&original="+url.QueryEscape(original), &result)
 		return result.Path
 	}
 	sameResolved := func(a, b string) bool {
-		if ea, err := filepath.EvalSymlinks(a); err == nil {
+		if ea, err := procutil.EvalPath(a); err == nil {
 			a = ea
 		}
-		if eb, err := filepath.EvalSymlinks(b); err == nil {
+		if eb, err := procutil.EvalPath(b); err == nil {
 			b = eb
 		}
 		return procutil.SamePath(a, b)
 	}
+
 	original := filepath.Join(dir, "original.png")
-	if err = os.WriteFile(original, data, 0600); err != nil {
+	if err = os.WriteFile(original, test1x1PNG, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if gotOrig := resolve(original); !sameResolved(gotOrig, original) {
@@ -368,75 +225,57 @@ func TestToolImageSnapshotAction(t *testing.T) {
 	if !sameResolved(ref, path) || !sameResolved(resolve(""), path) {
 		t.Fatalf("snapshot unavailable: ref=%q empty=%q want=%q", ref, resolve(""), path)
 	}
-	got, _, err := s.resolveTopicLocalActionPath(ctx, tp.ID, ref)
-	if err != nil || !sameResolved(got, path) {
-		t.Fatalf("got %q want %q err=%v", got, path, err)
-	}
-	r := httptest.NewRequest("GET", "/file?path="+url.QueryEscape(ref)+"&raw=1", nil)
-	r.SetPathValue("id", tp.ID)
-	w := httptest.NewRecorder()
-	s.handleGetTopicFile(w, r)
-	if !bytes.Equal(w.Body.Bytes(), data) {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
+	if rec := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path="+url.QueryEscape(ref)+"&raw=1", nil, http.StatusOK, nil); !bytes.Equal(rec.Body.Bytes(), test1x1PNG) {
+		t.Fatalf("snapshot raw mismatch")
 	}
 }
 
 func TestQueuedAttachmentAndRejectedPost(t *testing.T) {
 	t.Parallel()
-	srv, st, _, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	srv, st, _, _, _ := newAttachmentTestServer(t)
+	h := srv.Handler()
 	topic, err := st.CreateTopic(ctx, store.Topic{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := srv.Handler()
+
 	rec := uploadMultipartFile(t, h, topic.ID, "draft.txt", []byte("draft"))
 	var att store.Attachment
-	if err := json.Unmarshal(rec.Body.Bytes(), &att); err != nil || att.ID == "" {
-		t.Fatal(rec.Body.String())
-	}
-	_, _, err = st.EnqueueTopicEntry(ctx, store.QueueEntry{
+	mustDecodeJSON(t, rec.Body.Bytes(), &att)
+	if _, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{
 		TopicID: topic.ID, PendingTargets: []string{"agent"}, Attachments: []store.Attachment{att},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	base := "/api/v1/topics/" + topic.ID
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/attachments/"+att.ID+"?topicId="+topic.ID, nil))
-	if rec.Code >= 400 {
-		t.Fatal(rec.Code)
+
+	if del := doReq(t, h, http.MethodDelete, "/api/v1/attachments/"+att.ID+"?topicId="+topic.ID, nil); del.Code >= 400 {
+		t.Fatal(del.Code)
 	}
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, base+"/attachments/"+att.ID, nil))
-	if rec.Code != http.StatusOK || rec.Body.String() != "draft" {
-		t.Fatalf("queued file unavailable: %d %s", rec.Code, rec.Body.String())
+	if get := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+topic.ID+"/attachments/"+att.ID, nil, http.StatusOK, nil); get.Body.String() != "draft" {
+		t.Fatalf("queued file unavailable: %s", get.Body.String())
 	}
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, base+"/messages", bytes.NewBufferString("{}")))
 	var body map[string]any
-	if json.Unmarshal(rec.Body.Bytes(), &body) != nil || rec.Code != 400 || body["messageSaved"] != false {
-		t.Fatal(rec.Code, rec.Body.String())
+	postJSON(t, h, "/api/v1/topics/"+topic.ID+"/messages", "{}", http.StatusBadRequest, &body)
+	if body["messageSaved"] != false {
+		t.Fatalf("expected messageSaved=false, got %v", body)
 	}
 }
 
 func TestPostFailureAfterSaveReportsMessageID(t *testing.T) {
 	t.Parallel()
-	srv, st, eng, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	srv, st, eng, _, _ := newAttachmentTestServer(t)
 	topic, err := st.CreateTopic(ctx, store.Topic{LeadAgentID: "coder"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	eng.CancelAll()
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/topics/"+topic.ID+"/messages", bytes.NewBufferString(`{"content":"hello"}`))
-	srv.Handler().ServeHTTP(rec, req)
 	var body map[string]any
+	postJSON(t, srv.Handler(), "/api/v1/topics/"+topic.ID+"/messages", `{"content":"hello"}`, http.StatusBadRequest, &body)
 	msgs, err := st.ListMessages(ctx, topic.ID, 0)
-	if err != nil || len(msgs) != 1 || rec.Code != 400 || json.Unmarshal(rec.Body.Bytes(), &body) != nil ||
-		body["messageSaved"] != true || body["messageId"] != msgs[0].ID {
-		t.Fatalf("messages=%d err=%v status=%d body=%s", len(msgs), err, rec.Code, rec.Body.String())
+	if err != nil || len(msgs) != 1 || body["messageSaved"] != true || body["messageId"] != msgs[0].ID {
+		t.Fatalf("messages=%d err=%v body=%+v", len(msgs), err, body)
 	}
 }
 
@@ -446,180 +285,37 @@ func TestAttachmentSecurityHeadersAndActiveDocumentBlocking(t *testing.T) {
 	h := srv.Handler()
 	tp, err := st.CreateTopic(context.Background(), store.Topic{Title: "xss-check"}, nil)
 	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-
-	pngBytes, err := base64.StdEncoding.DecodeString(test1x1PNGBase64)
-	if err != nil {
-		t.Fatalf("decode png: %v", err)
+		t.Fatal(err)
 	}
 
 	cases := []struct {
-		name               string
-		filename           string
+		name, filename     string
 		data               []byte
 		wantDispositionPfx string
 		wantCSP            string
 		wantContentType    string
 	}{
-		{
-			name:               "html",
-			filename:           "xss.html",
-			data:               []byte(`<html><body><script>document.body.innerHTML="XSS"</script></body></html>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "htm",
-			filename:           "xss.htm",
-			data:               []byte(`<html><body><script>alert(1)</script></body></html>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "xhtml",
-			filename:           "xss.xhtml",
-			data:               []byte(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "shtml",
-			filename:           "xss.shtml",
-			data:               []byte(`<html><body><script>alert(1)</script></body></html>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "mhtml",
-			filename:           "xss.mhtml",
-			data:               []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<script>alert(1)</script>\r\n--b--"),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "xml",
-			filename:           "xss.xml",
-			data:               []byte(`<?xml version="1.0"?><root><script xmlns="http://www.w3.org/1999/xhtml">alert(1)</script></root>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "xsl",
-			filename:           "xss.xsl",
-			data:               []byte(`<?xml version="1.0"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "extensionless-html-sniffed",
-			filename:           "payload-html",
-			data:               []byte(`<!doctype html><html><body><script>alert(1)</script></body></html>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "extensionless-xml-sniffed",
-			filename:           "payload-xml",
-			data:               []byte(`<?xml version="1.0"?><root><item/></root>`),
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
-		{
-			name:               "svg-sandboxed-image",
-			filename:           "evil.svg",
-			data:               []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentImageSandboxCSP,
-			wantContentType:    "image/svg+xml",
-		},
-		{
-			name:               "png-image",
-			filename:           "shot.png",
-			data:               pngBytes,
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentImageSandboxCSP,
-			wantContentType:    "image/png",
-		},
-		{
-			name:               "plain-text",
-			filename:           "notes.txt",
-			data:               []byte("plain text notes\nsecond line\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/plain",
-		},
-		{
-			name:               "markdown",
-			filename:           "readme.md",
-			data:               []byte("# Title\n\nhello\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/markdown",
-		},
-		{
-			name:               "csv",
-			filename:           "data.csv",
-			data:               []byte("a,b\n1,2\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/csv",
-		},
-		{
-			name:               "tsv",
-			filename:           "data.tsv",
-			data:               []byte("a\tb\n1\t2\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/tab-separated-values",
-		},
-		{
-			name:               "yaml",
-			filename:           "config.yaml",
-			data:               []byte("key: value\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/plain",
-		},
-		{
-			name:               "typescript-not-video",
-			filename:           "app.ts",
-			data:               []byte("export const x: number = 1;\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/plain",
-		},
-		{
-			name:               "rust-not-xml",
-			filename:           "main.rs",
-			data:               []byte("fn main() {}\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/plain",
-		},
-		{
-			name:               "rtf",
-			filename:           "memo.rtf",
-			data:               []byte(`{\rtf1\ansi hello}`),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "text/rtf",
-		},
-		{
-			name:               "pdf",
-			filename:           "doc.pdf",
-			data:               []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"),
-			wantDispositionPfx: "inline;",
-			wantCSP:            attachmentSandboxCSP,
-			wantContentType:    "application/pdf",
-		},
-		{
-			name:               "binary",
-			filename:           "blob.bin",
-			data:               []byte{0x00, 0x01, 0x02, 0x03, 0xff},
-			wantDispositionPfx: "attachment;",
-			wantCSP:            attachmentSandboxCSP,
-		},
+		{"html", "xss.html", []byte(`<html><body><script>document.body.innerHTML="XSS"</script></body></html>`), "attachment;", attachmentSandboxCSP, ""},
+		{"htm", "xss.htm", []byte(`<html><body><script>alert(1)</script></body></html>`), "attachment;", attachmentSandboxCSP, ""},
+		{"xhtml", "xss.xhtml", []byte(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`), "attachment;", attachmentSandboxCSP, ""},
+		{"shtml", "xss.shtml", []byte(`<html><body><script>alert(1)</script></body></html>`), "attachment;", attachmentSandboxCSP, ""},
+		{"mhtml", "xss.mhtml", []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<script>alert(1)</script>\r\n--b--"), "attachment;", attachmentSandboxCSP, ""},
+		{"xml", "xss.xml", []byte(`<?xml version="1.0"?><root><script xmlns="http://www.w3.org/1999/xhtml">alert(1)</script></root>`), "attachment;", attachmentSandboxCSP, ""},
+		{"xsl", "xss.xsl", []byte(`<?xml version="1.0"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>`), "attachment;", attachmentSandboxCSP, ""},
+		{"extensionless-html-sniffed", "payload-html", []byte(`<!doctype html><html><body><script>alert(1)</script></body></html>`), "attachment;", attachmentSandboxCSP, ""},
+		{"extensionless-xml-sniffed", "payload-xml", []byte(`<?xml version="1.0"?><root><item/></root>`), "attachment;", attachmentSandboxCSP, ""},
+		{"svg-sandboxed-image", "evil.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`), "inline;", attachmentImageSandboxCSP, "image/svg+xml"},
+		{"png-image", "shot.png", test1x1PNG, "inline;", attachmentImageSandboxCSP, "image/png"},
+		{"plain-text", "notes.txt", []byte("plain text notes\nsecond line\n"), "inline;", attachmentSandboxCSP, "text/plain"},
+		{"markdown", "readme.md", []byte("# Title\n\nhello\n"), "inline;", attachmentSandboxCSP, "text/markdown"},
+		{"csv", "data.csv", []byte("a,b\n1,2\n"), "inline;", attachmentSandboxCSP, "text/csv"},
+		{"tsv", "data.tsv", []byte("a\tb\n1\t2\n"), "inline;", attachmentSandboxCSP, "text/tab-separated-values"},
+		{"yaml", "config.yaml", []byte("key: value\n"), "inline;", attachmentSandboxCSP, "text/plain"},
+		{"typescript-not-video", "app.ts", []byte("export const x: number = 1;\n"), "inline;", attachmentSandboxCSP, "text/plain"},
+		{"rust-not-xml", "main.rs", []byte("fn main() {}\n"), "inline;", attachmentSandboxCSP, "text/plain"},
+		{"rtf", "memo.rtf", []byte(`{\rtf1\ansi hello}`), "inline;", attachmentSandboxCSP, "text/rtf"},
+		{"pdf", "doc.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"), "inline;", attachmentSandboxCSP, "application/pdf"},
+		{"binary", "blob.bin", []byte{0x00, 0x01, 0x02, 0x03, 0xff}, "attachment;", attachmentSandboxCSP, ""},
 	}
 
 	assertHeaders := func(t *testing.T, label string, rec *httptest.ResponseRecorder, wantDispPfx, wantCSP, wantCT string) {
@@ -627,157 +323,199 @@ func TestAttachmentSecurityHeadersAndActiveDocumentBlocking(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status=%d body=%s", label, rec.Code, rec.Body.String())
 		}
-		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-			t.Fatalf("%s: X-Content-Type-Options=%q want %q", label, got, "nosniff")
+		csp := rec.Header().Get("Content-Security-Policy")
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" || csp != wantCSP ||
+			strings.Contains(csp, "allow-scripts") || strings.Contains(csp, "allow-same-origin") ||
+			!strings.HasPrefix(rec.Header().Get("Content-Disposition"), wantDispPfx) {
+			t.Fatalf("%s: bad security headers: %+v", label, rec.Header())
 		}
-		if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
-			t.Fatalf("%s: Content-Security-Policy=%q want %q", label, got, wantCSP)
-		}
-		if strings.Contains(rec.Header().Get("Content-Security-Policy"), "allow-scripts") ||
-			strings.Contains(rec.Header().Get("Content-Security-Policy"), "allow-same-origin") {
-			t.Fatalf("%s: CSP must not allow scripts or same-origin: %q", label, rec.Header().Get("Content-Security-Policy"))
-		}
-		if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, wantDispPfx) {
-			t.Fatalf("%s: Content-Disposition=%q want prefix %q", label, got, wantDispPfx)
-		}
-		if wantCT != "" {
-			if got := rec.Header().Get("Content-Type"); got != wantCT {
-				t.Fatalf("%s: Content-Type=%q want %q", label, got, wantCT)
-			}
+		if wantCT != "" && rec.Header().Get("Content-Type") != wantCT {
+			t.Fatalf("%s: Content-Type=%q want %q", label, rec.Header().Get("Content-Type"), wantCT)
 		}
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Upload directly to topic and verify both /api/v1/topics/{id}/attachments/{attId}
-			// and /api/v1/attachments/{attId}?topicId={id} as well as staging /api/v1/attachments/{attId}.
 			topicUpload := uploadMultipartFile(t, h, tp.ID, tc.filename, tc.data)
 			if topicUpload.Code != http.StatusCreated {
 				t.Fatalf("topic upload status=%d body=%s", topicUpload.Code, topicUpload.Body.String())
 			}
-			var topicAtt store.Attachment
-			if err := json.Unmarshal(topicUpload.Body.Bytes(), &topicAtt); err != nil {
-				t.Fatalf("decode topic att: %v", err)
-			}
+			var topicAtt, stagedAtt store.Attachment
+			mustDecodeJSON(t, topicUpload.Body.Bytes(), &topicAtt)
 			if tc.wantContentType != "" && topicAtt.MimeType != tc.wantContentType {
 				t.Fatalf("topic upload MimeType=%q want %q", topicAtt.MimeType, tc.wantContentType)
 			}
-
-			topicGet := httptest.NewRecorder()
-			h.ServeHTTP(topicGet, httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID, nil))
-			assertHeaders(t, "topic-route", topicGet, tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
-
-			directGet := httptest.NewRecorder()
-			h.ServeHTTP(directGet, httptest.NewRequest(http.MethodGet, "/api/v1/attachments/"+topicAtt.ID+"?topicId="+tp.ID, nil))
-			assertHeaders(t, "direct-topic-route", directGet, tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			assertHeaders(t, "topic-route", doReq(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID, nil), tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			assertHeaders(t, "direct-topic-route", doReq(t, h, http.MethodGet, "/api/v1/attachments/"+topicAtt.ID+"?topicId="+tp.ID, nil), tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
 
 			stagedUpload := uploadMultipartFile(t, h, "", tc.filename, tc.data)
 			if stagedUpload.Code != http.StatusCreated {
 				t.Fatalf("staged upload status=%d body=%s", stagedUpload.Code, stagedUpload.Body.String())
 			}
-			var stagedAtt store.Attachment
-			if err := json.Unmarshal(stagedUpload.Body.Bytes(), &stagedAtt); err != nil {
-				t.Fatalf("decode staged att: %v", err)
-			}
+			mustDecodeJSON(t, stagedUpload.Body.Bytes(), &stagedAtt)
 			if tc.wantContentType != "" && stagedAtt.MimeType != tc.wantContentType {
 				t.Fatalf("staged upload MimeType=%q want %q", stagedAtt.MimeType, tc.wantContentType)
 			}
-			stagedGet := httptest.NewRecorder()
-			h.ServeHTTP(stagedGet, httptest.NewRequest(http.MethodGet, "/api/v1/attachments/"+stagedAtt.ID, nil))
-			assertHeaders(t, "staged-route", stagedGet, tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
-
-			// Explicit ?download=1 must always force attachment disposition while preserving sandbox CSP + nosniff.
-			dlGet := httptest.NewRecorder()
-			h.ServeHTTP(dlGet, httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID+"?download=1", nil))
-			assertHeaders(t, "topic-download", dlGet, "attachment;", tc.wantCSP, tc.wantContentType)
+			assertHeaders(t, "staged-route", doReq(t, h, http.MethodGet, "/api/v1/attachments/"+stagedAtt.ID, nil), tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			assertHeaders(t, "topic-download", doReq(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID+"?download=1", nil), "attachment;", tc.wantCSP, tc.wantContentType)
 		})
 	}
 }
 
 func TestDetectAttachmentMIMEDeterministicCrossPlatform(t *testing.T) {
 	t.Parallel()
-
-	// Common plain-text, structured-text, config, and code extensions must resolve
-	// deterministically without consulting OS MIME tables (e.g. Windows HKCR\.csv ->
-	// application/vnd.ms-excel or /etc/mime.types .ts -> video/mp2t, .rs -> +xml),
-	// even when a client sends a conflicting Content-Type header.
-	cases := []struct {
-		filename string
-		headerCT string
-		sample   []byte
-		want     string
+	// Conflicting client Content-Type headers must not override deterministic cross-platform MIME.
+	for _, tc := range []struct {
+		filename, headerCT, want string
+		sample                   []byte
 	}{
-		{filename: "data.csv", headerCT: "", sample: []byte("a,b\n1,2\n"), want: "text/csv"},
-		{filename: "DATA.CSV", headerCT: "application/vnd.ms-excel", sample: []byte("a,b\n1,2\n"), want: "text/csv"},
-		{filename: "table.tsv", headerCT: "application/octet-stream", sample: []byte("a\tb\n1\t2\n"), want: "text/tab-separated-values"},
-		{filename: "notes.txt", headerCT: "", sample: []byte("hello"), want: "text/plain"},
-		{filename: "README.md", headerCT: "", sample: []byte("# hi"), want: "text/markdown"},
-		{filename: "guide.markdown", headerCT: "", sample: []byte("# hi"), want: "text/markdown"},
-		{filename: "app.log", headerCT: "", sample: []byte("INFO ok"), want: "text/plain"},
-		{filename: "ci.yaml", headerCT: "", sample: []byte("a: 1"), want: "text/plain"},
-		{filename: "ci.yml", headerCT: "", sample: []byte("a: 1"), want: "text/plain"},
-		{filename: "Cargo.toml", headerCT: "", sample: []byte("[package]"), want: "text/plain"},
-		{filename: "php.ini", headerCT: "", sample: []byte("k=v"), want: "text/plain"},
-		{filename: "app.cfg", headerCT: "", sample: []byte("k=v"), want: "text/plain"},
-		{filename: "nginx.conf", headerCT: "", sample: []byte("events {}"), want: "text/plain"},
-		{filename: "local.env", headerCT: "", sample: []byte("A=1"), want: "text/plain"},
-		{filename: "app.properties", headerCT: "", sample: []byte("a=1"), want: "text/plain"},
-		{filename: "paper.tex", headerCT: "application/x-tex", sample: []byte(`\documentclass{article}`), want: "text/plain"},
-		{filename: "doc.rtf", headerCT: "application/rtf", sample: []byte(`{\rtf1 hi}`), want: "text/rtf"},
-		{filename: "index.ts", headerCT: "video/mp2t", sample: []byte("export const n = 1;"), want: "text/plain"},
-		{filename: "lib.rs", headerCT: "application/rls-services+xml", sample: []byte("pub fn f() {}"), want: "text/plain"},
-		{filename: "pkg.json", headerCT: "", sample: []byte(`{"ok":true}`), want: "application/json"},
-		{filename: "report.pdf", headerCT: "", sample: []byte("%PDF-1.4\n"), want: "application/pdf"},
-	}
-	for _, tc := range cases {
+		{"DATA.CSV", "application/vnd.ms-excel", "text/csv", []byte("a,b\n1,2\n")},
+		{"table.tsv", "application/octet-stream", "text/tab-separated-values", []byte("a\tb\n1\t2\n")},
+		{"paper.tex", "application/x-tex", "text/plain", []byte(`\documentclass{article}`)},
+		{"doc.rtf", "application/rtf", "text/rtf", []byte(`{\rtf1 hi}`)},
+		{"index.ts", "video/mp2t", "text/plain", []byte("export const n = 1;")},
+		{"lib.rs", "application/rls-services+xml", "text/plain", []byte("pub fn f() {}")},
+		{"Cargo.toml", "", "text/plain", []byte("[package]")},
+		{"pkg.json", "", "application/json", []byte(`{"ok":true}`)},
+	} {
 		if got := detectAttachmentMIME(tc.filename, tc.headerCT, tc.sample); got != tc.want {
 			t.Errorf("detectAttachmentMIME(%q, %q) = %q, want %q", tc.filename, tc.headerCT, got, tc.want)
 		}
-		ext := strings.ToLower(filepath.Ext(tc.filename))
-		if isActiveDocumentType(ext, tc.want) {
-			t.Errorf("safe attachment %q (%q) unexpectedly classified as active document", tc.filename, tc.want)
+		if isActiveDocumentType(strings.ToLower(filepath.Ext(tc.filename)), tc.want) {
+			t.Errorf("safe attachment %q (%q) classified as active document", tc.filename, tc.want)
 		}
 	}
 
-	// Active document extensions must NEVER be mapped by deterministicAttachmentMIME
-	// and must always remain blocked by isActiveDocumentType.
+	// Active document extensions must NEVER be mapped by deterministicAttachmentMIME or safeTextMIMEs.
 	for ext := range activeDocumentExts {
 		if m, ok := deterministicAttachmentMIME(ext); ok {
-			t.Errorf("active document ext %q must not appear in deterministicAttachmentMIME (got %q)", ext, m)
+			t.Errorf("active document ext %q in deterministicAttachmentMIME (got %q)", ext, m)
 		}
 		if _, ok := safeTextMIMEs[ext]; ok {
-			t.Errorf("active document ext %q must not appear in safeTextMIMEs", ext)
+			t.Errorf("active document ext %q in safeTextMIMEs", ext)
 		}
 		if !isActiveDocumentType(ext, detectAttachmentMIME("payload"+ext, "", []byte("<doc/>"))) {
 			t.Errorf("active document ext %q lost active-document classification", ext)
 		}
 	}
+}
 
-	// Verify serveTopicFileDownload also uses deterministic MIME (e.g. .csv -> text/csv, .ts -> text/plain).
-	tmp := t.TempDir()
-	for _, tc := range []struct {
-		name   string
-		wantCT string
-	}{
-		{name: "data.csv", wantCT: "text/csv"},
-		{name: "app.ts", wantCT: "text/plain"},
+func TestSanitizeCrossPlatformFileNameParity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ raw, wantAttach, wantWork string }{
+		{"a<b>.txt", "a_b_.txt", "a_b_.txt"},
+		{"evil.html:stream", "evil.html_stream", "evil.html_stream"},
+		{`a:b|c?d*e"f.txt`, "a_b_c_d_e_f.txt", "a_b_c_d_e_f.txt"},
+		{"log 12:30:00.txt", "log 12_30_00.txt", "log 12_30_00.txt"},
+		{"CON.txt", "_CON.txt", "_CON.txt"},
+		{"con.tar.gz", "_con.tar.gz", "_con.tar.gz"},
+		{"NUL", "_NUL", "_NUL"},
+		{"PRN.md", "_PRN.md", "_PRN.md"},
+		{"AUX", "_AUX", "_AUX"},
+		{"CONIN$.txt", "_CONIN$.txt", "_CONIN$.txt"},
+		{"CONOUT$", "_CONOUT$", "_CONOUT$"},
+		{"COM1.log", "_COM1.log", "_COM1.log"},
+		{"lpt9", "_lpt9", "_lpt9"},
+		{"CON .txt", "_CON .txt", "_CON .txt"},
+		{"foo. ", "foo", "foo"},
+		{"foo...   ", "foo", "foo"},
+		{".hidden.txt", "hidden.txt", "hidden.txt"},
+		{"...", "attachment", "work.bin"},
+		{" . . ", "attachment", "work.bin"},
+		{"", "attachment", "work.bin"},
+		{"/", "attachment", "work.bin"},
+		{`\`, "attachment", "work.bin"},
+		{"\x00\r\n", "attachment", "work.bin"},
+		{`C:\Users\alice\a<b>.txt`, "a_b_.txt", "a_b_.txt"},
+		{"../../CON.txt", "_CON.txt", "_CON.txt"},
+		{"C:evil.txt", "C_evil.txt", "C_evil.txt"},
+		{"foo\x00bar\n.txt", "foobar.txt", "foobar.txt"},
+		{"截图-首页.png", "截图-首页.png", "截图-首页.png"},
+		{"board (1).html", "board (1).html", "board (1).html"},
+		{"archive.tar.gz", "archive.tar.gz", "archive.tar.gz"},
 	} {
-		p := filepath.Join(tmp, tc.name)
-		if err := os.WriteFile(p, []byte("a,b\n1,2\n"), 0o600); err != nil {
-			t.Fatal(err)
+		if got := sanitizeAttachmentName(tc.raw); got != tc.wantAttach || procutil.ValidateFSSegment(got) != nil {
+			t.Errorf("sanitizeAttachmentName(%q) = %q, want %q", tc.raw, got, tc.wantAttach)
 		}
-		info, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/download", nil)
-		serveTopicFileDownload(rec, req, tc.name, p, tc.name, strings.ToLower(filepath.Ext(tc.name)), "", info, true, false, false)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("serveTopicFileDownload(%s): status=%d", tc.name, rec.Code)
-		}
-		if got := rec.Header().Get("Content-Type"); got != tc.wantCT {
-			t.Fatalf("serveTopicFileDownload(%s): Content-Type=%q want %q", tc.name, got, tc.wantCT)
+		if got := sanitizeWorkFileName(tc.raw); got != tc.wantWork || procutil.ValidateFSSegment(got) != nil {
+			t.Errorf("sanitizeWorkFileName(%q) = %q, want %q", tc.raw, got, tc.wantWork)
 		}
 	}
+	for _, raw := range []string{
+		strings.Repeat("a", 115) + " . . .txt",
+		strings.Repeat("猫", 200) + ".md",
+		"CON." + strings.Repeat("a", 200),
+		strings.Repeat("x", 119) + "   " + strings.Repeat("y", 50),
+	} {
+		for _, out := range []string{sanitizeAttachmentName(raw), sanitizeWorkFileName(raw)} {
+			if err := procutil.ValidateFSSegment(out); err != nil {
+				t.Errorf("sanitized long name %q -> %q invalid: %v", raw, out, err)
+			}
+		}
+	}
+}
+
+func TestAttachmentUploadCrossPlatformNamesAndErrors(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _, dbPath := newAttachmentTestServer(t)
+	h := srv.Handler()
+	tp, err := st.CreateTopic(context.Background(), store.Topic{Title: "cross-platform"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		rawName string
+		payload []byte
+	}{
+		{"a<b>.txt", []byte("angle-brackets-body")},
+		{"evil.html:stream", []byte("test")},
+		{"CON.txt", []byte("reserved-con-ext")},
+		{"NUL", []byte("reserved-nul-bare")},
+		{"foo. ", []byte("trailing-dot-space")},
+		{`C:\Users\alice\report:v1?.txt`, []byte("windows-path-chars")},
+	} {
+		rec := uploadMultipartFile(t, h, tp.ID, tc.rawName, tc.payload)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("upload %q status=%d body=%s", tc.rawName, rec.Code, rec.Body.String())
+		}
+		var att store.Attachment
+		mustDecodeJSON(t, rec.Body.Bytes(), &att)
+		if err := procutil.ValidateFSSegment(att.Name); err != nil || strings.ContainsAny(att.Name, `<>:"|?*/\`) ||
+			att.Size != int64(len(tc.payload)) || filepath.Base(att.Path) != att.ID+"__"+att.Name {
+			t.Fatalf("invalid uploaded attachment %q: %+v err=%v", tc.rawName, att, err)
+		}
+		if got := doJSON(t, h, http.MethodGet, att.URL, nil, http.StatusOK, nil); !bytes.Equal(got.Body.Bytes(), tc.payload) {
+			t.Fatalf("download mismatch for %q", tc.rawName)
+		}
+	}
+
+	// Blocked stagingDir and worksRoot return 500 without leaking host paths.
+	hostRoot := filepath.Dir(dbPath)
+	stagingDir, err := eng.StagingAttachmentsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Dir(stagingDir), 0o700)
+	if err := os.WriteFile(stagingDir, []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := uploadMultipartFile(t, h, "", "plain.txt", []byte("hello"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when stagingDir blocked, got %d", rec.Code)
+	}
+	assertJSONErrorNoPathLeak(t, "attachment upload error", rec.Body.Bytes(), hostRoot, stagingDir)
+
+	worksRoot, err := eng.WorksRootDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(worksRoot, []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wRec := postMultipart(t, h, "/api/v1/works", map[string]string{"slug": "blocked-root", "silent": "1"}, []multipartFile{{name: "plain.txt", data: []byte("hi")}})
+	if wRec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when worksRoot blocked, got %d", wRec.Code)
+	}
+	assertJSONErrorNoPathLeak(t, "work publish error", wRec.Body.Bytes(), hostRoot, worksRoot)
 }

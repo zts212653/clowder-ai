@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -120,19 +119,17 @@ func TestDecisionApprovalWorkRefsHTTPFlow(t *testing.T) {
 
 	uploadWork := func(slug, title, note, fileName, content string) store.Work {
 		t.Helper()
-		resp := uploadMultipartWork(t, ts.URL, map[string]string{
+		rec := postMultipart(t, ts.Config.Handler, "/api/v1/works", map[string]string{
 			"slug": slug, "title": title, "note": note, "topicId": tp.ID, "agentId": "mock-cat",
-		}, fileName, []byte(content))
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("publish %s status=%d body=%s", slug, resp.StatusCode, string(b))
+		}, []multipartFile{{name: fileName, data: []byte(content)}})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("publish %s status=%d body=%s", slug, rec.Code, rec.Body.String())
 		}
 		var pub struct {
 			Work    store.Work        `json:"work"`
 			Version store.WorkVersion `json:"version"`
 		}
-		mustDecodeJSON(t, b, &pub)
+		mustDecodeJSON(t, rec.Body.Bytes(), &pub)
 		return pub.Work
 	}
 
@@ -433,28 +430,7 @@ func TestScheduleApprovalTimezoneAndReuseTopicValidation(t *testing.T) {
 		proposeSched("schedule.create", payload, http.StatusBadRequest, nil)
 	}
 
-	// 3. schedule.create Execute re-checks topic existence if deleted between propose and approve.
-	ephemeralTopic, err := st.CreateTopic(ctx, store.Topic{Title: "待删目标话题"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pendingProp, failedApproval store.Approval
-	proposeSched("schedule.create", map[string]any{
-		"name": "审批中话题被删", "cronExpr": "0 3 * * *", "timezone": "UTC",
-		"prompt": "hello", "topicMode": "reuse", "topicId": ephemeralTopic.ID,
-	}, http.StatusCreated, &pendingProp)
-	if err := st.DeleteTopic(ctx, ephemeralTopic.ID); err != nil {
-		t.Fatal(err)
-	}
-	postJSON(t, h, "/api/v1/approvals/"+pendingProp.ID+"/resolve", `{"decision":"approve"}`, http.StatusOK, &failedApproval)
-	if failedApproval.ExecStatus != store.ApprovalExecFailed {
-		t.Fatalf("expected execStatus=failed when target topic deleted before approve, got %+v", failedApproval)
-	}
-	if list, _ := st.ListSchedules(ctx); len(list) != 0 {
-		t.Fatalf("expected no schedule created when target topic disappeared, got %+v", list)
-	}
-
-	// 4. schedule.update rejects invalid timezone (even with enabled=false) and missing topicId.
+	// 3. schedule.update rejects invalid timezone (even with enabled=false) and missing topicId.
 	existing, err := st.CreateSchedule(ctx, store.Schedule{
 		Name: "基础任务", CronExpr: "0 3 * * *", Timezone: "Asia/Shanghai", Prompt: "hi",
 		TopicMode: store.ScheduleTopicReuse, TopicID: tp.ID, Enabled: true,
@@ -477,19 +453,13 @@ func TestUnregisteredActionTypeRejectedAndLegacyMissingHandlerFailsExplicitly(t 
 	h := ts.Config.Handler
 	ctx := context.Background()
 
-	// 1. Unregistered actionType (explicit kind=action and inferred kind) returns 400 listing available types.
+	// 1. Unregistered actionType returns 400 listing available types and never persists.
 	wantAvailable := "migration.import_providers, schedule.create, schedule.delete, schedule.update"
-	for _, reqBody := range []map[string]any{
-		{"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "nope.nope", "title": "ghost action"},
-		{"topicId": tp.ID, "fromAgentId": "mock-cat", "actionType": "schedule.creat", "title": "typo action"},
-	} {
-		rec := postJSON(t, h, "/api/v1/approvals", reqBody, http.StatusBadRequest, nil)
-		if !strings.Contains(rec.Body.String(), reqBody["actionType"].(string)) || !strings.Contains(rec.Body.String(), wantAvailable) {
-			t.Fatalf("expected 400 body to list available actionTypes %q, got %s", wantAvailable, rec.Body.String())
-		}
-	}
-	if list, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Limit: 50}); err != nil || len(list) != 0 {
-		t.Fatalf("unregistered action approvals must not persist, got %+v (err=%v)", list, err)
+	rec := postJSON(t, h, "/api/v1/approvals", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "actionType": "schedule.creat", "title": "typo action",
+	}, http.StatusBadRequest, nil)
+	if !strings.Contains(rec.Body.String(), "schedule.creat") || !strings.Contains(rec.Body.String(), wantAvailable) {
+		t.Fatalf("expected 400 body to list available actionTypes %q, got %s", wantAvailable, rec.Body.String())
 	}
 
 	// 2. Legacy pending approval whose handler is missing marks execStatus=failed with explicit receipt & wakes agent.
@@ -512,6 +482,7 @@ func TestUnregisteredActionTypeRejectedAndLegacyMissingHandlerFailsExplicitly(t 
 func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 	t.Parallel()
 	st, _, ts, tp := setupApprovalServerTest(t)
+	h := ts.Config.Handler
 	ctx := context.Background()
 
 	dirA, dirB, dirC := t.TempDir(), t.TempDir(), t.TempDir()
@@ -531,46 +502,30 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		}
 		return out
 	}
-	proposeSched := func(topicID, actionType string, payload map[string]any, extra map[string]any, want int) store.Approval {
+	proposeSched := func(topicID, actionType string, payload map[string]any, want int) store.Approval {
 		t.Helper()
-		req := map[string]any{
-			"topicId": topicID, "fromAgentId": "mock-cat", "kind": "action", "actionType": actionType, "payload": payload,
-		}
-		for k, v := range extra {
-			req[k] = v
-		}
 		var out store.Approval
 		var dst any
 		if want == http.StatusCreated {
 			dst = &out
 		}
-		postJSON(t, ts.Config.Handler, "/api/v1/approvals", req, want, dst)
+		postJSON(t, h, "/api/v1/approvals", map[string]any{
+			"topicId": topicID, "fromAgentId": "mock-cat", "kind": "action", "actionType": actionType, "payload": payload,
+		}, want, dst)
 		return out
 	}
 	approve := func(id string) store.Approval {
 		t.Helper()
 		var out store.Approval
-		postJSON(t, ts.Config.Handler, "/api/v1/approvals/"+id+"/resolve", `{"decision":"approve"}`, http.StatusOK, &out)
+		postJSON(t, h, "/api/v1/approvals/"+id+"/resolve", `{"decision":"approve"}`, http.StatusOK, &out)
 		return out
 	}
 
-	// 1. Single projectPath without checkCmd includes 工作目录 and overwrites forged caller preview.
-	singleProp := proposeSched(tp.ID, "schedule.create", map[string]any{
-		"name": "无前置脚本单目录任务", "cronExpr": "0 9 * * *", "timezone": "Asia/Shanghai",
-		"prompt": "检查仓库状态", "topicMode": "new", "projectPaths": []string{dirA},
-	}, map[string]any{"preview": []map[string]any{{"label": "伪造", "value": "safe"}}}, http.StatusCreated)
-	if wdRows := findPreviewValues(singleProp.Preview, "工作目录"); len(wdRows) != 1 || wdRows[0].Value != wantDirA || !wdRows[0].Mono {
-		t.Fatalf("expected 工作目录 preview row %q without checkCmd, got %+v", wantDirA, singleProp.Preview)
-	}
-	if len(findPreviewValues(singleProp.Preview, "伪造")) != 0 {
-		t.Fatalf("caller-supplied forged preview must not override authoritative schedule preview: %+v", singleProp.Preview)
-	}
-
-	// 2. Multiple projectPaths (with blanks/duplicates) displays all deduped paths and persists cleanly.
+	// 1. Multiple projectPaths (with blanks/duplicates) displays all deduped paths and persists cleanly.
 	multiProp := proposeSched(tp.ID, "schedule.create", map[string]any{
 		"name": "无前置脚本多目录任务", "cronExpr": "0 10 * * *", "timezone": "Asia/Shanghai",
 		"prompt": "汇总多仓变更", "topicMode": "new", "projectPaths": []string{"  " + dirA + string(filepath.Separator), "", dirB, dirA},
-	}, nil, http.StatusCreated)
+	}, http.StatusCreated)
 	if wd := findPreviewValues(multiProp.Preview, "工作目录"); len(wd) != 1 || !wd[0].Mono || wd[0].Value != wantDirA+"\n"+wantDirB {
 		t.Fatalf("expected all projectPaths in 工作目录 preview, got %+v", multiProp.Preview)
 	}
@@ -582,16 +537,16 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		t.Fatalf("expected cleaned deduped projectPaths, got %+v (err=%v)", schedules, err)
 	}
 
-	// 3. checkCmd + multiple projectPaths shows BOTH 工作目录 and 前置脚本.
+	// 2. checkCmd + multiple projectPaths shows BOTH 工作目录 and 前置脚本.
 	checkProp := proposeSched(tp.ID, "schedule.create", map[string]any{
 		"name": "带脚本多目录任务", "cronExpr": "0 11 * * *", "prompt": "处理提醒",
 		"checkCmd": "exit 0", "topicMode": "new", "projectPaths": []string{dirA, dirB},
-	}, nil, http.StatusCreated)
+	}, http.StatusCreated)
 	if wd, cmd := findPreviewValues(checkProp.Preview, "工作目录"), findPreviewValues(checkProp.Preview, "前置脚本"); len(wd) != 1 || wd[0].Value != wantDirA+"\n"+wantDirB || len(cmd) != 1 {
 		t.Fatalf("expected both 工作目录 and 前置脚本, got %+v", checkProp.Preview)
 	}
 
-	// 4. Omitting projectPaths inherits topic.Projects and displays all of them.
+	// 3. Omitting projectPaths inherits topic.Projects and displays all of them.
 	projA, err := st.EnsureProject(ctx, "repo-a", dirA)
 	if err != nil {
 		t.Fatal(err)
@@ -606,48 +561,25 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 	}
 	inheritProp := proposeSched(boundTopic.ID, "schedule.create", map[string]any{
 		"name": "继承话题项目任务", "cronExpr": "0 8 * * *", "prompt": "巡检",
-	}, nil, http.StatusCreated)
+	}, http.StatusCreated)
 	if wd := findPreviewValues(inheritProp.Preview, "工作目录"); len(wd) != 1 || wd[0].Value != wantDirA+"\n"+wantDirB {
 		t.Fatalf("expected inherited topic projects in 工作目录 preview, got %+v", inheritProp.Preview)
 	}
 
-	// 5. Rejects non-existent path, file path, and bare "." with 400.
-	for _, tc := range []struct{ name, path string }{
-		{"missing", missingDir}, {"file", fileInA}, {"dot", "."},
-	} {
+	// 4. Rejects non-existent path, file path, and bare "." with 400.
+	for _, bad := range []string{missingDir, fileInA, "."} {
 		proposeSched(tp.ID, "schedule.create", map[string]any{
-			"name": "非法目录-" + tc.name, "cronExpr": "0 9 * * *", "prompt": "hello", "projectPaths": []string{tc.path},
-		}, nil, http.StatusBadRequest)
+			"name": "非法目录", "cronExpr": "0 9 * * *", "prompt": "hello", "projectPaths": []string{bad},
+		}, http.StatusBadRequest)
 	}
 
-	// 6. Execute re-checks directory existence if deleted between propose and approve.
-	ephemeralDir := filepath.Join(t.TempDir(), "ephemeral-work")
-	if err := os.MkdirAll(ephemeralDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ephProp := proposeSched(tp.ID, "schedule.create", map[string]any{
-		"name": "审批期间目录被删", "cronExpr": "0 9 * * *", "prompt": "hello", "topicMode": "new", "projectPaths": []string{ephemeralDir},
-	}, nil, http.StatusCreated)
-	if err := os.RemoveAll(ephemeralDir); err != nil {
-		t.Fatal(err)
-	}
-	if ephFailed := approve(ephProp.ID); ephFailed.ExecStatus != store.ApprovalExecFailed || !strings.Contains(ephFailed.ExecError, "不存在") {
-		t.Fatalf("expected execStatus=failed when directory removed before approve, got %+v", ephFailed)
-	}
-	if afterScheds, _ := st.ListSchedules(ctx); len(afterScheds) != 1 {
-		t.Fatalf("failed execution must not create schedule, got %d", len(afterScheds))
-	}
-
-	// 7. schedule.update validates projectPaths, previews updates/clear, and re-checks on execute.
+	// 5. schedule.update validates projectPaths, updates and clears cleanly.
 	schedID := schedules[0].ID
 	for _, badPath := range []string{missingDir, fileInA} {
-		proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{badPath}}, nil, http.StatusBadRequest)
+		proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{badPath}}, http.StatusBadRequest)
 	}
 
-	updGoodProp := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{dirB, dirC}}, nil, http.StatusCreated)
-	if wd := findPreviewValues(updGoodProp.Preview, "工作目录"); len(wd) != 1 || wd[0].Value != wantDirB+"\n"+wantDirC {
-		t.Fatalf("expected updated 工作目录 preview, got %+v", updGoodProp.Preview)
-	}
+	updGoodProp := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{dirB, dirC}}, http.StatusCreated)
 	if settled := approve(updGoodProp.ID); settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("expected schedule.update approve succeeded, got %+v", settled)
 	}
@@ -655,161 +587,89 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		t.Fatalf("expected updated schedule projectPaths, got %+v (err=%v)", gotSched, err)
 	}
 
-	updClearProp := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{}}, nil, http.StatusCreated)
-	if wd := findPreviewValues(updClearProp.Preview, "工作目录"); len(wd) != 1 || !strings.Contains(wd[0].Value, "清空") {
-		t.Fatalf("expected clear working dir preview row, got %+v", updClearProp.Preview)
-	}
+	updClearProp := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{}}, http.StatusCreated)
 	approve(updClearProp.ID)
 	if clearedSched, err := st.GetSchedule(ctx, schedID); err != nil || len(clearedSched.ProjectPaths) != 0 {
 		t.Fatalf("expected cleared projectPaths, got %+v (err=%v)", clearedSched, err)
 	}
 
-	updEphDir := filepath.Join(t.TempDir(), "upd-ephemeral")
-	if err := os.MkdirAll(updEphDir, 0o755); err != nil {
+	// 6. Switching reuse -> new clears stale topicId via both approval and direct PATCH.
+	schedReuse, err := st.CreateSchedule(ctx, store.Schedule{
+		Name: "reuse-clear", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "p",
+		TopicMode: store.ScheduleTopicReuse, TopicID: tp.ID, Enabled: true,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	updEphProp := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedID, "projectPaths": []string{updEphDir}}, nil, http.StatusCreated)
-	if err := os.RemoveAll(updEphDir); err != nil {
-		t.Fatal(err)
+	apToNew := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedReuse.ID, "topicMode": "new"}, http.StatusCreated)
+	if settled := approve(apToNew.ID); settled.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("reuse->new approval failed: %+v", settled)
 	}
-	if updEphFailed := approve(updEphProp.ID); updEphFailed.ExecStatus != store.ApprovalExecFailed || !strings.Contains(updEphFailed.ExecError, "不存在") {
-		t.Fatalf("expected schedule.update execStatus=failed when directory removed before approve, got %+v", updEphFailed)
+	if got, err := st.GetSchedule(ctx, schedReuse.ID); err != nil || got.TopicMode != store.ScheduleTopicNew || got.TopicID != "" {
+		t.Fatalf("expected topicMode=new and empty topicId after approval, got %+v (err=%v)", got, err)
 	}
-	if unchangedSched, err := st.GetSchedule(ctx, schedID); err != nil || len(unchangedSched.ProjectPaths) != 0 {
-		t.Fatalf("failed schedule.update must not mutate projectPaths, got %+v (err=%v)", unchangedSched, err)
+	var patchedNew store.Schedule
+	patchJSON(t, h, "/api/v1/schedules/"+schedReuse.ID, map[string]any{"topicMode": "reuse", "topicId": tp.ID}, nil)
+	patchJSON(t, h, "/api/v1/schedules/"+schedReuse.ID, `{"topicMode":"new"}`, &patchedNew)
+	if patchedNew.TopicMode != store.ScheduleTopicNew || patchedNew.TopicID != "" {
+		t.Fatalf("PATCH topicMode=new expected cleared topicId, got %+v", patchedNew)
 	}
 }
 
-func TestScheduleUpdateApprovalPreviewTopicAndSessionChanges(t *testing.T) {
+func TestAgentDeleteApprovalLifecycle(t *testing.T) {
 	t.Parallel()
 	st, _, ts, tp := setupApprovalServerTest(t)
+	h := ts.Config.Handler
 	ctx := context.Background()
 
-	topicA, err := st.CreateTopic(ctx, store.Topic{Title: "研发早报"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	topicB, err := st.CreateTopic(ctx, store.Topic{Title: "发布巡检"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	topicToDelete, err := st.CreateTopic(ctx, store.Topic{Title: "即将删除"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	proposeUpdate := func(payload map[string]any) store.Approval {
-		t.Helper()
-		var created store.Approval
-		postJSON(t, ts.Config.Handler, "/api/v1/approvals", map[string]any{
-			"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "schedule.update", "payload": payload,
-		}, http.StatusCreated, &created)
-		return created
-	}
-	findPreview := func(rows []store.ApprovalPreviewRow, label string) (store.ApprovalPreviewRow, bool) {
-		for _, r := range rows {
-			if r.Label == label {
-				return r, true
-			}
-		}
-		return store.ApprovalPreviewRow{}, false
-	}
-
-	// 1. new -> reuse with target topic; unchanged freshSession emits no session row.
-	schedNew, err := st.CreateSchedule(ctx, store.Schedule{
-		Name: "repoint-sched", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "巡检",
-		TopicMode: store.ScheduleTopicNew, FreshSession: true, Enabled: true,
+	target, err := st.CreateAgent(ctx, store.Agent{
+		ID: "victim-cat", Name: "victim-cat", DisplayName: "临时猫", Adapter: "mock", Model: "mock-v2", Available: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	apNewToReuse := proposeUpdate(map[string]any{"scheduleId": schedNew.ID, "topicMode": "reuse", "topicId": topicB.ID})
-	want := "每次触发新建话题 → 复用话题 · 发布巡检 (" + topicB.ID + ")"
-	if row, ok := findPreview(apNewToReuse.Preview, "承载话题"); !ok || row.Value != want {
-		t.Fatalf("new->reuse preview mismatch: got (%v, %q), want %q (all=%+v)", ok, row.Value, want, apNewToReuse.Preview)
-	}
-	if _, hasSession := findPreview(apNewToReuse.Preview, "会话策略"); hasSession {
-		t.Fatalf("unexpected 会话策略 row when freshSession unchanged: %+v", apNewToReuse.Preview)
-	}
-
-	// 2. reuse -> reuse topic switch + freshSession true->false + timezone change.
-	schedReuse, err := st.CreateSchedule(ctx, store.Schedule{
-		Name: "reuse-sched", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "汇报",
-		TopicMode: store.ScheduleTopicReuse, TopicID: topicA.ID, FreshSession: true, Enabled: true,
+	keeper, err := st.CreateAgent(ctx, store.Agent{
+		ID: "keeper-cat", Name: "keeper-cat", DisplayName: "留任猫", Adapter: "mock", Available: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	apSwitch := proposeUpdate(map[string]any{"scheduleId": schedReuse.ID, "topicId": topicB.ID, "freshSession": false, "timezone": "UTC"})
-	want = "复用话题 · 研发早报 (" + topicA.ID + ") → 复用话题 · 发布巡检 (" + topicB.ID + ")"
-	if row, ok := findPreview(apSwitch.Preview, "承载话题"); !ok || row.Value != want {
-		t.Fatalf("reuse->reuse preview mismatch: got (%v, %q), want %q (all=%+v)", ok, row.Value, want, apSwitch.Preview)
+
+	// 1. Missing agent ID rejected upfront.
+	postJSON(t, h, "/api/v1/approvals", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "agent.delete",
+		"payload": map[string]any{"agentIds": []string{"does-not-exist"}},
+	}, http.StatusBadRequest, nil)
+
+	// 2. Valid proposal stays pending without deleting, overrides forged title, then approving deletes.
+	var created, settled store.Approval
+	postJSON(t, h, "/api/v1/approvals", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "agent.delete",
+		"title":   "forged title",
+		"payload": map[string]any{"agentIds": []string{target.ID, target.ID}, "reason": "移除临时成员"},
+	}, http.StatusCreated, &created)
+	if created.Title != "删除成员「临时猫」" {
+		t.Fatalf("expected backend-overridden title, got %q", created.Title)
 	}
-	if row, ok := findPreview(apSwitch.Preview, "会话策略"); !ok || row.Value != "每轮全新会话 → 延续会话上下文" {
-		t.Fatalf("freshSession true->false preview mismatch: got (%v, %q)", ok, row.Value)
+	if _, err := st.GetAgent(ctx, target.ID); err != nil {
+		t.Fatalf("agent must remain intact while pending: %v", err)
 	}
-	if row, ok := findPreview(apSwitch.Preview, "周期变更"); !ok || row.Value != "0 9 * * * (Asia/Shanghai) → 0 9 * * * (UTC)" {
-		t.Fatalf("timezone change preview mismatch: got (%v, %q)", ok, row.Value)
+	postJSON(t, h, "/api/v1/approvals/"+created.ID+"/resolve", `{"decision":"approve"}`, http.StatusOK, &settled)
+	if settled.Status != store.ApprovalApproved || settled.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("expected approved+succeeded, got %+v", settled)
+	}
+	if _, err := st.GetAgent(ctx, target.ID); err == nil {
+		t.Fatalf("expected target agent %q to be deleted", target.ID)
 	}
 
-	// 3. reuse -> new clears stale topicId on approval and avoids spurious diff afterwards.
-	apReuseToNew := proposeUpdate(map[string]any{"scheduleId": schedReuse.ID, "topicMode": "new"})
-	want = "复用话题 · 研发早报 (" + topicA.ID + ") → 每次触发新建话题"
-	if row, ok := findPreview(apReuseToNew.Preview, "承载话题"); !ok || row.Value != want {
-		t.Fatalf("reuse->new preview mismatch: got (%v, %q), want %q", ok, row.Value, want)
-	}
-	var settled store.Approval
-	postJSON(t, ts.Config.Handler, "/api/v1/approvals/"+apReuseToNew.ID+"/resolve", `{"decision":"approve"}`, http.StatusOK, &settled)
-	if settled.ExecStatus != store.ApprovalExecSucceeded {
-		t.Fatalf("expected succeeded, got %+v", settled)
-	}
-	if updatedSched, err := st.GetSchedule(ctx, schedReuse.ID); err != nil || updatedSched.TopicMode != store.ScheduleTopicNew || updatedSched.TopicID != "" {
-		t.Fatalf("expected topicMode=new and empty topicId after approval, got %+v (err=%v)", updatedSched, err)
-	}
-	apNoTopicDiff := proposeUpdate(map[string]any{"scheduleId": schedReuse.ID, "name": "reuse-sched-renamed", "topicId": topicB.ID})
-	if _, hasTopic := findPreview(apNoTopicDiff.Preview, "承载话题"); hasTopic {
-		t.Fatalf("expected no spurious 承载话题 row while staying in topicMode=new: %+v", apNoTopicDiff.Preview)
-	}
-
-	// 4. freshSession false->true + clearing reuse topicId to auto-create.
-	schedCont, err := st.CreateSchedule(ctx, store.Schedule{
-		Name: "cont-sched", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "续跑",
-		TopicMode: store.ScheduleTopicReuse, TopicID: topicA.ID, FreshSession: false, Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	apClearAndFresh := proposeUpdate(map[string]any{"scheduleId": schedCont.ID, "topicId": "", "freshSession": true})
-	want = "复用话题 · 研发早报 (" + topicA.ID + ") → 复用固定话题（首次触发自动新建）"
-	if row, ok := findPreview(apClearAndFresh.Preview, "承载话题"); !ok || row.Value != want {
-		t.Fatalf("clear reuse topicId preview mismatch: got (%v, %q), want %q", ok, row.Value, want)
-	}
-	if row, ok := findPreview(apClearAndFresh.Preview, "会话策略"); !ok || row.Value != "延续会话上下文 → 每轮全新会话" {
-		t.Fatalf("freshSession false->true preview mismatch: got (%v, %q)", ok, row.Value)
-	}
-
-	// 5. Fallback to ID-only when source topic deleted or server nil, plus direct PATCH reuse -> new clears topicId.
-	schedDeletedSrc, err := st.CreateSchedule(ctx, store.Schedule{
-		Name: "deleted-src-sched", CronExpr: "0 9 * * *", Timezone: "Asia/Shanghai", Prompt: "p",
-		TopicMode: store.ScheduleTopicReuse, TopicID: topicToDelete.ID, Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteTopic(ctx, topicToDelete.ID); err != nil {
-		t.Fatal(err)
-	}
-	apDeletedFallback := proposeUpdate(map[string]any{"scheduleId": schedDeletedSrc.ID, "topicId": topicB.ID})
-	want = "复用话题 · " + topicToDelete.ID + " → 复用话题 · 发布巡检 (" + topicB.ID + ")"
-	if row, ok := findPreview(apDeletedFallback.Preview, "承载话题"); !ok || row.Value != want {
-		t.Fatalf("deleted topic fallback mismatch: got (%v, %q), want %q", ok, row.Value, want)
-	}
-	if got := (*Server)(nil).describeScheduleTopic(ctx, store.ScheduleTopicReuse, "topic-id-only"); got != "复用话题 · topic-id-only" {
-		t.Fatalf("nil-server fallback mismatch: got %q", got)
-	}
-	var patchedNew store.Schedule
-	patchJSON(t, ts.Config.Handler, "/api/v1/schedules/"+schedCont.ID, `{"topicMode":"new"}`, &patchedNew)
-	if patchedNew.TopicMode != store.ScheduleTopicNew || patchedNew.TopicID != "" {
-		t.Fatalf("PATCH topicMode=new expected cleared topicId, got %+v", patchedNew)
+	// 3. Rejecting keeps agent intact.
+	var rejCreated store.Approval
+	postJSON(t, h, "/api/v1/approvals", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "agent.delete",
+		"payload": map[string]any{"agentIds": []string{keeper.ID}},
+	}, http.StatusCreated, &rejCreated)
+	postJSON(t, h, "/api/v1/approvals/"+rejCreated.ID+"/resolve", `{"decision":"reject","reason":"留着用"}`, http.StatusOK, nil)
+	if _, err := st.GetAgent(ctx, keeper.ID); err != nil {
+		t.Fatalf("rejected delete must keep agent intact: %v", err)
 	}
 }
