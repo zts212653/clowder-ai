@@ -29,12 +29,9 @@
   flex-shrink: 0;
 }
 
-.topbar-friend-dot.is-lan {
-  background: var(--green);
-}
-
+.topbar-friend-dot.is-lan,
 .topbar-friend-dot.is-relay {
-  background: var(--blue);
+  background: var(--green);
 }
 
 .topbar-friend-cat-chip {

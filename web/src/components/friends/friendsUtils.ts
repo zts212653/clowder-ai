@@ -1,6 +1,20 @@
-import type { Agent, FriendCat } from "../../lib/api";
+import type { Agent, FriendCat, FriendView } from "../../lib/api";
 
 export const ME_SELECTION = "__me__";
+
+export function formatFriendStatusLabel(
+  status: FriendView["status"],
+  latencyMs: number | undefined,
+  L: (zh: string, en: string) => string,
+): string {
+  if (status === "lan") {
+    return `${L("内网直连", "LAN Direct")}${latencyMs ? ` · ${latencyMs}ms` : ""}`;
+  }
+  if (status === "relay") {
+    return `${L("中继在线", "Relay Online")}${latencyMs ? ` · ${latencyMs}ms` : ""}`;
+  }
+  return L("当前离线", "Offline");
+}
 
 const RE_PERMANENT_CARD = /clowder-card:\/\/([A-Za-z0-9_-]+)/i;
 const RE_GROUPED_FRIEND_ID =

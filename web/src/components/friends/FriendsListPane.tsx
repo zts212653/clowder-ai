@@ -4,7 +4,7 @@ import { useI18n } from "../../lib/i18n";
 import { useUserProfile } from "../../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
-import { friendCatToAgent, ME_SELECTION } from "./friendsUtils";
+import { formatFriendStatusLabel, friendCatToAgent, ME_SELECTION } from "./friendsUtils";
 
 export interface FriendsListPaneProps {
   snapshot: FriendsSnapshot | null;
@@ -184,12 +184,7 @@ function FriendsContactRow({
   onSelect: () => void;
 }) {
   const { L } = useI18n();
-  const statusSub =
-    f.status === "lan"
-      ? `${L("内网直连", "LAN")}${f.latencyMs ? ` · ${f.latencyMs}ms` : ""}`
-      : f.status === "relay"
-        ? `${L("中继在线", "Relay")}${f.latencyMs ? ` · ${f.latencyMs}ms` : ""}`
-        : L("离线", "Offline");
+  const statusSub = formatFriendStatusLabel(f.status, f.latencyMs, L);
 
   return (
     <button
