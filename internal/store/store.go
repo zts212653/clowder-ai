@@ -36,6 +36,7 @@ type Store struct {
 	lastReceiptPruneUnix atomic.Int64
 	publicSeqMu          sync.Mutex
 	publicMaxSeq         map[string]int64
+	profileWriteMu       sync.Mutex
 }
 
 func shouldRunPeriodicPrune(last *atomic.Int64, now time.Time, interval time.Duration) bool {
