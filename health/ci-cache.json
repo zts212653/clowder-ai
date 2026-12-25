@@ -589,5 +589,26 @@
     "webSec": 76,
     "totalSec": 431,
     "at": "2026-12-25T08:59:21Z"
+  },
+  "62ac722897bba06f0ee5143694e45eb0588dc79f": {
+    "runId": 51759594769,
+    "runAttempt": 1,
+    "conclusion": "success",
+    "goSec": 268,
+    "webSec": 89,
+    "totalSec": 357,
+    "at": "2026-12-25T09:09:57Z"
+  },
+  "3e615761c0e0eee5f47276b805a1a26073ecabaa": {
+    "runId": 51759575188,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (windows-latest)"
+    ],
+    "goSec": 95,
+    "webSec": 83,
+    "totalSec": 178,
+    "at": "2026-12-25T09:11:37Z"
   }
 }
