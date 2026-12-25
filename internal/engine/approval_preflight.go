@@ -50,6 +50,7 @@ func SanitizeApprovalForPublic(a store.Approval) store.Approval {
 	if a.ActionType != ActionEvolutionApply {
 		return a
 	}
+	a.ExecError = ""
 	a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "baseVersion")
 	if strings.TrimSpace(a.ExecResultJSON) != "" {
 		a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",

@@ -208,7 +208,7 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 func (e *Engine) publishApprovalReceipt(ctx context.Context, settled store.Approval, decidedBy string) {
 	// Dual-channel receipt back to origin topic + proposing agent.
 	loc := e.resolvedLocale(ctx)
-	receiptText := formatApprovalReceiptForLocale(settled, loc)
+	receiptText := formatApprovalReceiptForLocale(SanitizeApprovalForPublic(settled), loc)
 	receiptMsg, msgErr := e.store.CreateMessage(ctx, store.Message{
 		TopicID:          settled.TopicID,
 		Channel:          store.ChannelPublic,

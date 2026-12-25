@@ -114,6 +114,9 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 		return evolutionPreflightError(payload.TargetType+"_version_conflict",
 			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, state.Version), payload, expected, state)
 	}
+	if state.Text == payload.AfterText {
+		return evolutionPreflightError("evolution_no_change", "当前内容已符合提案建议，无需重复应用", payload, expected, state)
+	}
 	if payload.Move != nil {
 		if _, _, _, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil {
 			code := "move_scope_invalid"
@@ -142,6 +145,9 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	drift := state.Version != payload.BaseVersion
 	if state.Version != expected || (drift && !opts.BackupCurrent) {
 		return nil, "", fmt.Errorf("目标版本已变化（期望 v%d，当前 v%d）", expected, state.Version)
+	}
+	if state.Text == payload.AfterText {
+		return nil, "", errors.New("当前内容已符合提案建议，无需重复应用")
 	}
 	result := &evolutionExecResult{TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field, BeforeSnapshotVersion: state.Version, BeforeEmpty: state.Text == ""}
 	if payload.Move != nil {
@@ -472,7 +478,7 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	resp := map[string]any{"approval": engine.SanitizeApprovalForPublic(approval), "payload": payload, "undoable": false}
+	resp := map[string]any{"approval": approval, "payload": payload, "undoable": false}
 	var currentVersion int64
 	targetFound := false
 	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {

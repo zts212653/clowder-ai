@@ -526,6 +526,158 @@ func TestEvolutionUndoSnapshotMissingAndBeforeEmpty(t *testing.T) {
 	}
 }
 
+type evolutionSensitiveFailHandler struct{}
+
+func (h *evolutionSensitiveFailHandler) ActionType() string  { return engine.ActionEvolutionApply }
+func (h *evolutionSensitiveFailHandler) ActionLabel() string { return "失败提案" }
+func (h *evolutionSensitiveFailHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeNever
+}
+func (h *evolutionSensitiveFailHandler) Validate(ctx context.Context, topic store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	_, _ = ctx, topic
+	return engine.ApprovalValidation{Title: "失败提案", Summary: "模拟失败", NormalizedPayload: raw, OverrideMetadata: true}, nil
+}
+func (h *evolutionSensitiveFailHandler) Execute(ctx context.Context, approval store.Approval) (any, string, error) {
+	_, _ = ctx, approval
+	return nil, "", errors.New(`写入失败: open C:\Users\Administrator\AppData\Local\clowder\secret.txt: 私有正文泄露`)
+}
+
+func TestEvolutionFailureExecErrorRedactedPublicAndKeptLocal(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	env.eng.RegisterApprovalHandler(&evolutionSensitiveFailHandler{})
+	code, approval, body := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": 0, "afterText": "不会写入",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("propose failing action: %d %s", code, body)
+	}
+	ch, unsub := env.eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer unsub()
+	code, settled, body := env.resolve(approval.ID, map[string]any{"decision": "approve"}, nil)
+	if code != http.StatusOK || settled.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("expected approved+failed: %d %s", code, body)
+	}
+	secrets := []string{"Administrator", "secret.txt", "私有正文泄露"}
+	for _, secret := range secrets {
+		if strings.Contains(string(body), secret) {
+			t.Fatalf("failed resolve response leaked %q: %s", secret, body)
+		}
+	}
+	stored, err := env.st.GetApproval(env.ctx, approval.ID)
+	if err != nil || !strings.Contains(stored.ExecError, "Administrator") || !strings.Contains(stored.ExecError, "私有正文泄露") {
+		t.Fatalf("raw execError must remain in store: %+v err=%v", stored, err)
+	}
+	sseFailed := waitApprovalSSE(t, ch, approval.ID, "approved")
+	for _, secret := range secrets {
+		if strings.Contains(sseFailed, secret) {
+			t.Fatalf("failed SSE leaked %q: %s", secret, sseFailed)
+		}
+	}
+	code, listBody := env.do(http.MethodGet, "/api/v1/approvals", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("list approvals: %d %s", code, listBody)
+	}
+	for _, secret := range secrets {
+		if strings.Contains(string(listBody), secret) {
+			t.Fatalf("failed list leaked %q: %s", secret, listBody)
+		}
+	}
+	msgs, err := env.st.ListMessages(env.ctx, env.topic.ID, 0)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	receiptFound := false
+	for _, msg := range msgs {
+		if !strings.Contains(msg.Content, "执行失败") {
+			continue
+		}
+		receiptFound = true
+		for _, secret := range secrets {
+			if strings.Contains(msg.Content, secret) {
+				t.Fatalf("public receipt leaked %q: %s", secret, msg.Content)
+			}
+		}
+	}
+	if !receiptFound {
+		t.Fatalf("expected public failure receipt in topic messages")
+	}
+	code, _, detailBody := env.evolutionDetail(approval.ID, nil)
+	if code != http.StatusOK || !strings.Contains(string(detailBody), "Administrator") || !strings.Contains(string(detailBody), "私有正文泄露") {
+		t.Fatalf("local detail must retain raw execError: %d %s", code, detailBody)
+	}
+}
+
+func TestEvolutionRejectsNoChangeAfterManualEdit(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+
+	ag := env.setProfileField("member-pe", "cautions", "起始A", nil)
+	code, profileProposal, body := env.propose(map[string]any{
+		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
+		"baseVersion": ag.Profile.Version, "afterText": "目标B",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("propose profile: %d %s", code, body)
+	}
+	manualAg := env.setProfileField("member-pe", "cautions", "目标B", nil)
+	code, _, body = env.resolve(profileProposal.ID, map[string]any{
+		"decision": "approve", "expectedVersion": manualAg.Profile.Version, "backupCurrent": true,
+	}, nil)
+	if code != http.StatusConflict || !strings.Contains(string(body), `"evolution_no_change"`) {
+		t.Fatalf("profile no-change must 409: %d %s", code, body)
+	}
+	pendingProfile, _ := env.st.GetApproval(env.ctx, profileProposal.ID)
+	if pendingProfile.Status != store.ApprovalPending || pendingProfile.ExecStatus == store.ApprovalExecSucceeded {
+		t.Fatalf("profile no-change must remain pending: %+v", pendingProfile)
+	}
+	afterProfile, _ := env.st.GetAgent(env.ctx, "member-pe")
+	_, profileDetail, _ := env.evolutionDetail(profileProposal.ID, nil)
+	if afterProfile.Profile.Cautions != "目标B" || profileDetail["undoable"] == true {
+		t.Fatalf("profile no-change altered state or undoable: %+v detail=%+v", afterProfile.Profile, profileDetail)
+	}
+
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "无变化经验", Prompt: "p", MaxChars: 200,
+		VisibleAgents: []string{"agent-a"}, Content: "旧A",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory: %v", err)
+	}
+	code, memProposal, body := env.propose(map[string]any{
+		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "afterText": "新B",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("propose memory: %d %s", code, body)
+	}
+	contentB := "新B"
+	manualMem, err := env.mgr.UpdateMemory(env.ctx, mem.ID, companion.UpdateMemoryInput{Content: &contentB, ExpectedVersion: &mem.Version})
+	if err != nil {
+		t.Fatalf("manual memory update: %v", err)
+	}
+	code, _, body = env.resolve(memProposal.ID, map[string]any{
+		"decision": "approve", "expectedVersion": manualMem.Version, "backupCurrent": true,
+	}, nil)
+	if code != http.StatusConflict || !strings.Contains(string(body), `"evolution_no_change"`) {
+		t.Fatalf("memory no-change must 409: %d %s", code, body)
+	}
+	pendingMem, _ := env.st.GetApproval(env.ctx, memProposal.ID)
+	if pendingMem.Status != store.ApprovalPending || pendingMem.ExecStatus == store.ApprovalExecSucceeded {
+		t.Fatalf("memory no-change must remain pending: %+v", pendingMem)
+	}
+	snap, err := env.mgr.Snapshot(env.ctx)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	_, memDetail, _ := env.evolutionDetail(memProposal.ID, nil)
+	for _, m := range snap.Memories {
+		if m.ID == mem.ID && (m.Content != "新B" || memDetail["undoable"] == true) {
+			t.Fatalf("memory no-change altered state or undoable: %+v detail=%+v", m, memDetail)
+		}
+	}
+}
+
 type evolutionFailHandler struct {
 	execs *atomic.Int32
 }
