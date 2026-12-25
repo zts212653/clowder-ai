@@ -280,3 +280,115 @@ func TestAgentProfileHistoryAndRestoreHTTP(t *testing.T) {
 		t.Fatalf("routine settings save clobbered profile: %+v", afterCfg)
 	}
 }
+
+func TestAgentProfileRestoreRejectsAgentActor(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "profile-restore-lock.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	ctx := context.Background()
+
+	create := func(id string) string {
+		if _, err := st.CreateAgent(ctx, store.Agent{ID: id, Name: id, DisplayName: id, Adapter: "mock", Available: true}); err != nil {
+			t.Fatalf("CreateAgent %s: %v", id, err)
+		}
+		return ts.URL + "/api/v1/agents/" + id + "/profile"
+	}
+	patchProfile := func(url string, payload map[string]any, wantVersion int64) {
+		code, body := doProfileJSON(t, http.MethodPatch, url, payload, "")
+		if code != http.StatusOK {
+			t.Fatalf("patch %s: %d %s", url, code, body)
+		}
+		var ag store.Agent
+		if err := json.Unmarshal(body, &ag); err != nil || ag.Profile.Version != wantVersion {
+			t.Fatalf("patch %s expected v%d, got %+v err=%v", url, wantVersion, ag.Profile.Version, err)
+		}
+	}
+	historySnap := func(url string) (int64, int) {
+		code, body := doProfileJSON(t, http.MethodGet, url+"/history", nil, "")
+		if code != http.StatusOK {
+			t.Fatalf("history %s: %d %s", url, code, body)
+		}
+		var view store.ProfileHistoryView
+		if err := json.Unmarshal(body, &view); err != nil {
+			t.Fatalf("decode history %s: %v", url, err)
+		}
+		if len(view.History) == 0 {
+			t.Fatalf("expected history snapshots for %s", url)
+		}
+		return view.History[len(view.History)-1].Version, len(view.History)
+	}
+	restore := func(url string, payload map[string]any, actor string) int {
+		code, body := doProfileJSON(t, http.MethodPost, url+"/restore", payload, actor)
+		if code != http.StatusLocked {
+			t.Fatalf("restore %s actor=%q: expected 423, got %d %s", url, actor, code, body)
+		}
+		return code
+	}
+
+	// 1. Agent cannot restore a locked profile.
+	lockedURL := create("locked")
+	patchProfile(lockedURL, map[string]any{"summary": "锁定前摘要", "expectedVersion": 0}, 1)
+	patchProfile(lockedURL, map[string]any{"summary": "当前摘要", "strengths": "当前擅长", "expectedVersion": 1}, 2)
+	patchProfile(lockedURL, map[string]any{"autoUpdate": false, "expectedVersion": 2}, 3)
+	lockedSnap, lockedHistLen := historySnap(lockedURL)
+	restore(lockedURL, map[string]any{"snapshotVersion": lockedSnap, "expectedVersion": 3, "field": "summary"}, "agent")
+	// Explicit body byAgent also rejects even without header.
+	restore(lockedURL, map[string]any{"snapshotVersion": lockedSnap, "expectedVersion": 3, "field": "summary", "byAgent": true}, "")
+	lockedAfter, err := st.GetAgent(ctx, "locked")
+	if err != nil {
+		t.Fatalf("GetAgent locked: %v", err)
+	}
+	if lockedAfter.Profile.Summary != "当前摘要" || lockedAfter.Profile.Strengths != "当前擅长" ||
+		lockedAfter.Profile.AutoUpdate || lockedAfter.Profile.Version != 3 {
+		t.Fatalf("agent restore mutated locked profile: %+v", lockedAfter.Profile)
+	}
+	if _, histLen := historySnap(lockedURL); histLen != lockedHistLen {
+		t.Fatalf("agent restore mutated locked history: %d -> %d", lockedHistLen, histLen)
+	}
+
+	// 2. Agent cannot restore pinned fields on an unlocked profile.
+	pinnedURL := create("pinned")
+	patchProfile(pinnedURL, map[string]any{"summary": "固定测试", "cautions": "旧底线", "expectedVersion": 0}, 1)
+	patchProfile(pinnedURL, map[string]any{"cautions": "新底线", "strengths": "固定测试擅长", "expectedVersion": 1}, 2)
+	patchProfile(pinnedURL, map[string]any{"pinnedFields": []string{"cautions"}, "expectedVersion": 2}, 3)
+	pinnedSnap, pinnedHistLen := historySnap(pinnedURL)
+	restore(pinnedURL, map[string]any{"snapshotVersion": pinnedSnap, "expectedVersion": 3, "field": "cautions"}, "agent")
+	pinnedAfter, err := st.GetAgent(ctx, "pinned")
+	if err != nil {
+		t.Fatalf("GetAgent pinned: %v", err)
+	}
+	if pinnedAfter.Profile.Cautions != "新底线" || pinnedAfter.Profile.Strengths != "固定测试擅长" ||
+		!pinnedAfter.Profile.AutoUpdate || pinnedAfter.Profile.Version != 3 ||
+		len(pinnedAfter.Profile.PinnedFields) != 1 || pinnedAfter.Profile.PinnedFields[0] != "cautions" {
+		t.Fatalf("agent restore mutated pinned profile: %+v", pinnedAfter.Profile)
+	}
+	if _, histLen := historySnap(pinnedURL); histLen != pinnedHistLen {
+		t.Fatalf("agent restore mutated pinned history: %d -> %d", pinnedHistLen, histLen)
+	}
+
+	// 3. Agent cannot perform a full-profile restore (empty field).
+	fullURL := create("full")
+	patchProfile(fullURL, map[string]any{"summary": "首版", "expectedVersion": 0}, 1)
+	patchProfile(fullURL, map[string]any{"summary": "整份恢复前", "strengths": "保留擅长", "expectedVersion": 1}, 2)
+	fullSnap, fullHistLen := historySnap(fullURL)
+	restore(fullURL, map[string]any{"snapshotVersion": fullSnap, "expectedVersion": 2}, "agent")
+	fullAfter, err := st.GetAgent(ctx, "full")
+	if err != nil {
+		t.Fatalf("GetAgent full: %v", err)
+	}
+	if fullAfter.Profile.Summary != "整份恢复前" || fullAfter.Profile.Strengths != "保留擅长" || fullAfter.Profile.Version != 2 {
+		t.Fatalf("agent restore mutated profile on full restore: %+v", fullAfter.Profile)
+	}
+	if _, histLen := historySnap(fullURL); histLen != fullHistLen {
+		t.Fatalf("agent restore mutated history on full restore: %d -> %d", fullHistLen, histLen)
+	}
+}

@@ -571,6 +571,9 @@ func (s *Server) handleRestoreAgentProfile(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
+		req.ByAgent = true
+	}
 	updated, err := s.store.RestoreAgentProfile(r.Context(), id, req)
 	if err != nil {
 		if errors.Is(err, store.ErrAgentProfileConflict) {

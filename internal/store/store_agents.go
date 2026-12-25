@@ -769,24 +769,3 @@ func (s *Store) MarkMessagesSeen(ctx context.Context, topicID, agentID string, m
 	}
 	return tx.Commit()
 }
-
-func scanAgent(r scanner) (Agent, error) {
-	var a Agent
-	var aliasesRaw, profileRaw, createdRaw, updatedRaw string
-	var customName, avail int
-	err := r.Scan(
-		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier,
-		&aliasesRaw, &profileRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
-	)
-	if err != nil {
-		return Agent{}, err
-	}
-	a.CustomName = customName != 0
-	a.Aliases = []string{}
-	unmarshalJSON(aliasesRaw, &a.Aliases)
-	a.Profile = unmarshalAgentProfile(profileRaw)
-	a.Available = avail != 0
-	a.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
-	a.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
-	return a, nil
-}

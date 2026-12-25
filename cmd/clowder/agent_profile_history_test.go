@@ -142,4 +142,94 @@ func TestAgentProfileCLIBaselineHistoryAndRestore(t *testing.T) {
 	if len(restored.History) == 0 || restored.History[len(restored.History)-1].Summary != "手改摘要" {
 		t.Fatalf("pre-restore manual edit not snapshotted: %+v", restored.History)
 	}
+
+	// Agent identity must be rejected on restore, both via env and --as-agent.
+	t.Setenv("CLOWDER_AGENT_ID", "codex")
+	out.Reset()
+	err = runAgentCLI([]string{
+		"profile", "restore", "codex", "--api", ts.URL,
+		"--snapshot", strconv.FormatInt(target.Version, 10),
+		"--expected-version", strconv.FormatInt(restoredAgent.Profile.Version, 10),
+		"--field", "summary",
+	}, "", nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "锁定") {
+		t.Fatalf("expected agent env restore rejected as locked, got err=%v out=%s", err, out.String())
+	}
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	out.Reset()
+	err = runAgentCLI([]string{
+		"profile", "restore", "codex", "--api", ts.URL, "--as-agent",
+		"--snapshot", strconv.FormatInt(target.Version, 10),
+		"--expected-version", strconv.FormatInt(restoredAgent.Profile.Version, 10),
+		"--field", "summary",
+	}, "", nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "锁定") {
+		t.Fatalf("expected --as-agent restore rejected as locked, got err=%v out=%s", err, out.String())
+	}
+	afterAgentRestore, err := st.GetAgent(ctx, "codex")
+	if err != nil {
+		t.Fatalf("GetAgent after agent restore: %v", err)
+	}
+	if afterAgentRestore.Profile.Version != restoredAgent.Profile.Version || afterAgentRestore.Profile.Summary != "审校把关手" {
+		t.Fatalf("agent restore mutated profile: %+v", afterAgentRestore.Profile)
+	}
+
+	// clear accepts --expected-version and rejects a stale baseline.
+	out.Reset()
+	err = runAgentCLI([]string{
+		"profile", "clear", "codex", "--api", ts.URL, "--expected-version", "1",
+	}, "", nil, &out)
+	if err == nil {
+		t.Fatalf("expected stale clear baseline to fail")
+	}
+	afterBadClear, err := st.GetAgent(ctx, "codex")
+	if err != nil || !afterBadClear.Profile.HasContent() {
+		t.Fatalf("failed clear mutated profile: %+v err=%v", afterBadClear.Profile, err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "clear", "codex", "--api", ts.URL,
+		"--expected-version", strconv.FormatInt(afterAgentRestore.Profile.Version, 10),
+	}, "", nil, &out); err != nil {
+		t.Fatalf("clear with matching baseline: %v", err)
+	}
+	cleared, err := st.GetAgent(ctx, "codex")
+	if err != nil || cleared.Profile.HasContent() || cleared.Profile.Version != afterAgentRestore.Profile.Version+1 {
+		t.Fatalf("unexpected cleared profile: %+v err=%v", cleared.Profile, err)
+	}
+
+	// Legacy v0 snapshot is restorable; explicit --snapshot 0 differs from missing.
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID: "legacy0", Name: "旧版猫", DisplayName: "旧版猫", Adapter: "mock", Available: true,
+		Profile: store.AgentProfile{Summary: "初始v0"},
+	}); err != nil {
+		t.Fatalf("CreateAgent legacy0: %v", err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "set", "legacy0", "--api", ts.URL, "--summary", "v1摘要", "--expected-version", "0",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("legacy0 set: %v", err)
+	}
+	legacyV1, err := st.GetAgent(ctx, "legacy0")
+	if err != nil || legacyV1.Profile.Version != 1 {
+		t.Fatalf("legacy0 expected v1, got %+v err=%v", legacyV1.Profile, err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "restore", "legacy0", "--api", ts.URL, "--expected-version", "1",
+	}, "", nil, &out); err == nil {
+		t.Fatalf("expected missing --snapshot to fail")
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "restore", "legacy0", "--api", ts.URL,
+		"--snapshot", "0", "--expected-version", "1", "--field", "summary",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("restore v0 snapshot: %v", err)
+	}
+	legacyRestored, err := st.GetAgent(ctx, "legacy0")
+	if err != nil || legacyRestored.Profile.Summary != "初始v0" || legacyRestored.Profile.Version != 2 {
+		t.Fatalf("unexpected restored legacy profile: %+v err=%v", legacyRestored.Profile, err)
+	}
 }

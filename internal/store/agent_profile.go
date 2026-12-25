@@ -60,27 +60,20 @@ func isZeroAgentProfile(p AgentProfile) bool {
 // Unknown keys are rejected so callers cannot silently pin nothing.
 func NormalizePinnedFields(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
-	seen := make(map[string]bool, len(in))
 	for _, raw := range in {
 		key := strings.ToLower(strings.TrimSpace(raw))
 		if !IsProfileFieldKey(key) {
 			return nil, fmt.Errorf("%w: unknown profile field %q", ErrAgentProfileBadRequest, raw)
 		}
-		if !seen[key] {
-			seen[key] = true
+		if !slices.Contains(out, key) {
 			out = append(out, key)
 		}
-	}
-	if len(out) == 0 {
-		return []string{}, nil
 	}
 	return out, nil
 }
 
 // IsProfileFieldKey reports whether key is one of the five profile text fields.
-func IsProfileFieldKey(key string) bool {
-	return slices.Contains(ProfileFieldKeys, key)
-}
+func IsProfileFieldKey(key string) bool { return slices.Contains(ProfileFieldKeys, key) }
 
 func profileFieldValue(p AgentProfile, key string) string {
 	switch key {
@@ -123,10 +116,6 @@ func profileContentEqual(a, b AgentProfile) bool {
 }
 
 func snapshotFromProfile(p AgentProfile) ProfileSnapshot {
-	src := append([]string(nil), p.Sources...)
-	if src == nil {
-		src = []string{}
-	}
 	return ProfileSnapshot{
 		Version:     p.Version,
 		SavedAt:     p.UpdatedAt,
@@ -135,22 +124,8 @@ func snapshotFromProfile(p AgentProfile) ProfileSnapshot {
 		Cautions:    p.Cautions,
 		Personality: p.Personality,
 		Moments:     p.Moments,
-		Sources:     src,
+		Sources:     append([]string{}, p.Sources...),
 	}
-}
-
-func cloneProfileHistory(in []ProfileSnapshot) []ProfileSnapshot {
-	if len(in) == 0 {
-		return []ProfileSnapshot{}
-	}
-	out := make([]ProfileSnapshot, len(in))
-	for i, s := range in {
-		out[i] = s
-		if s.Sources != nil {
-			out[i].Sources = append([]string(nil), s.Sources...)
-		}
-	}
-	return out
 }
 
 func normalizeProfileHistory(in []ProfileSnapshot) []ProfileSnapshot {
@@ -273,19 +248,45 @@ func NormalizeAgentProfile(p AgentProfile) AgentProfile {
 	return p
 }
 
-func (s *Store) getAgentWithRawProfile(ctx context.Context, id string) (Agent, string, error) {
-	var profRaw string
-	if err := s.db.QueryRowContext(ctx, `SELECT profile_json FROM agents WHERE id = ?`, id).Scan(&profRaw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return Agent{}, "", ErrNotFound
-		}
+func scanAgent(r scanner) (Agent, error) {
+	a, _, err := scanAgentWithRaw(r)
+	return a, err
+}
+
+func scanAgentWithRaw(r scanner) (Agent, string, error) {
+	var a Agent
+	var aliasesRaw, profRaw, createdRaw, updatedRaw string
+	var customName, avail int
+	err := r.Scan(
+		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier,
+		&aliasesRaw, &profRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
+	)
+	if err != nil {
 		return Agent{}, "", err
 	}
-	ag, err := s.GetAgent(ctx, id)
-	if err == nil {
-		ag.Profile.History = decodeProfileHistory(profRaw)
+	a.CustomName = customName != 0
+	a.Aliases = []string{}
+	unmarshalJSON(aliasesRaw, &a.Aliases)
+	a.Profile = unmarshalAgentProfile(profRaw)
+	a.Available = avail != 0
+	a.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
+	a.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
+	return a, profRaw, nil
+}
+
+func (s *Store) getAgentWithRawProfile(ctx context.Context, id string) (Agent, string, error) {
+	a, raw, err := scanAgentWithRaw(s.db.QueryRowContext(ctx, `
+		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
+		       aliases_json, profile_json, available, sort_order, created_at, updated_at
+		FROM agents WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Agent{}, "", ErrNotFound
 	}
-	return ag, profRaw, err
+	if err != nil {
+		return Agent{}, "", err
+	}
+	a.Profile.History = decodeProfileHistory(raw)
+	return a, raw, nil
 }
 
 // ProfileHistoryView is the dedicated history payload for one agent.
@@ -302,7 +303,10 @@ func (s *Store) GetAgentProfileHistory(ctx context.Context, id string) (ProfileH
 	if err != nil {
 		return ProfileHistoryView{}, err
 	}
-	hist := cloneProfileHistory(ag.Profile.History)
+	hist := ag.Profile.History
+	if hist == nil {
+		hist = []ProfileSnapshot{}
+	}
 	return ProfileHistoryView{AgentID: ag.ID, Version: ag.Profile.Version, PinnedFields: ag.Profile.PinnedFields, History: hist}, nil
 }
 
@@ -389,16 +393,9 @@ func marshalAgentProfile(p AgentProfile) string {
 
 // pinnedProfileError reports whether any touched field is pinned.
 func pinnedProfileError(curr AgentProfile, touched []string) error {
-	if len(touched) == 0 {
-		return nil
-	}
-	pinned := make(map[string]bool, len(curr.PinnedFields))
-	for _, f := range curr.PinnedFields {
-		pinned[f] = true
-	}
 	var blocked []string
 	for _, k := range touched {
-		if pinned[k] {
+		if slices.Contains(curr.PinnedFields, k) {
 			blocked = append(blocked, k)
 		}
 	}
@@ -418,8 +415,6 @@ func applyAgentProfilePatch(cur AgentProfile, patch AgentProfilePatch) (next Age
 				touched = append(touched, k)
 			}
 		}
-		// Pinned fields are protected from whole-profile compaction for both
-		// humans and agents until explicitly unpinned.
 		if patch.ByAgent {
 			if err := pinnedProfileError(cur, touched); err != nil {
 				return next, false, err
@@ -499,11 +494,8 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 	if patch.ExpectedVersion != nil && *patch.ExpectedVersion != cur.Version {
 		return existing, fmt.Errorf("%w: expected v%d, current v%d", ErrAgentProfileConflict, *patch.ExpectedVersion, cur.Version)
 	}
-	if patch.ByAgent && !cur.AutoUpdate {
+	if patch.ByAgent && (!cur.AutoUpdate || patch.AutoUpdate != nil || patch.PinnedFields != nil) {
 		return existing, ErrAgentProfileLocked
-	}
-	if patch.ByAgent && (patch.AutoUpdate != nil || patch.PinnedFields != nil) {
-		return existing, fmt.Errorf("%w (autoUpdate/pinnedFields)", ErrAgentProfileLocked)
 	}
 	next, changed, err := applyAgentProfilePatch(cur, patch)
 	if err != nil {
@@ -533,6 +525,7 @@ type ProfileRestoreRequest struct {
 	ExpectedVersion int64  `json:"expectedVersion"`
 	Field           string `json:"field,omitempty"`
 	Reason          string `json:"reason,omitempty"`
+	ByAgent         bool   `json:"byAgent,omitempty"`
 }
 
 // RestoreAgentProfile restores selected fields (or all when field is empty) from the
@@ -540,13 +533,13 @@ type ProfileRestoreRequest struct {
 // is snapshotted before the restore, so a manual edit made after the snapshot is
 // never lost. Locking state (AutoUpdate, PinnedFields) is never changed.
 func (s *Store) RestoreAgentProfile(ctx context.Context, id string, req ProfileRestoreRequest) (Agent, error) {
-	if req.SnapshotVersion == nil || *req.SnapshotVersion < 0 {
-		return Agent{}, fmt.Errorf("%w: snapshotVersion is required", ErrAgentProfileBadRequest)
+	if req.ByAgent {
+		return Agent{}, ErrAgentProfileLocked
+	}
+	if req.SnapshotVersion == nil || *req.SnapshotVersion < 0 || req.ExpectedVersion <= 0 {
+		return Agent{}, fmt.Errorf("%w: snapshotVersion (>=0) and expectedVersion (>0) are required", ErrAgentProfileBadRequest)
 	}
 	snapshotVersion := *req.SnapshotVersion
-	if req.ExpectedVersion <= 0 {
-		return Agent{}, fmt.Errorf("%w: expectedVersion is required", ErrAgentProfileBadRequest)
-	}
 	field := strings.ToLower(strings.TrimSpace(req.Field))
 	if field != "" && !IsProfileFieldKey(field) {
 		return Agent{}, fmt.Errorf("%w: unknown profile field %q", ErrAgentProfileBadRequest, field)
@@ -570,29 +563,23 @@ func (s *Store) RestoreAgentProfile(ctx context.Context, id string, req ProfileR
 		return Agent{}, fmt.Errorf("%w: expected v%d, current v%d", ErrAgentProfileConflict, req.ExpectedVersion, cur.Version)
 	}
 	next := cur
+	snapProfile := AgentProfile{
+		Summary: snap.Summary, Strengths: snap.Strengths, Cautions: snap.Cautions,
+		Personality: snap.Personality, Moments: snap.Moments,
+	}
 	if field == "" {
 		next.Summary = snap.Summary
 		next.Strengths = snap.Strengths
 		next.Cautions = snap.Cautions
 		next.Personality = snap.Personality
 		next.Moments = snap.Moments
-		next.Sources = append([]string(nil), snap.Sources...)
-		if next.Sources == nil {
-			next.Sources = []string{}
-		}
+		next.Sources = append([]string{}, snap.Sources...)
 	} else {
-		setProfileField(&next, field, profileFieldValue(AgentProfile{
-			Summary:     snap.Summary,
-			Strengths:   snap.Strengths,
-			Cautions:    snap.Cautions,
-			Personality: snap.Personality,
-			Moments:     snap.Moments,
-		}, field))
+		setProfileField(&next, field, profileFieldValue(snapProfile, field))
 	}
+	next.UpdatedAt = ""
 	if next.HasContent() {
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	} else {
-		next.UpdatedAt = ""
 	}
 	reason := req.Reason
 	if reason == "" {
@@ -610,14 +597,12 @@ func (s *Store) finishProfileWrite(ctx context.Context, existing *Agent, rawProf
 // bumps Version, and records the previous content in History when it changed.
 func (s *Store) commitProfileCAS(ctx context.Context, existing *Agent, rawProfile string, cur, next AgentProfile, reason string, recordHistory bool) (Agent, error) {
 	now := time.Now().UTC()
-	if recordHistory && !profileContentEqual(cur, next) {
-		if cur.HasContent() || len(cur.Sources) > 0 {
-			snap := snapshotFromProfile(cur)
-			snap.Reason = reason
-			next.History = append(next.History, snap)
-			if len(next.History) > AgentProfileHistoryLimit {
-				next.History = next.History[len(next.History)-AgentProfileHistoryLimit:]
-			}
+	if recordHistory && !profileContentEqual(cur, next) && (cur.HasContent() || len(cur.Sources) > 0) {
+		snap := snapshotFromProfile(cur)
+		snap.Reason = reason
+		next.History = append(next.History, snap)
+		if len(next.History) > AgentProfileHistoryLimit {
+			next.History = next.History[len(next.History)-AgentProfileHistoryLimit:]
 		}
 	}
 	next.Version = cur.Version + 1
