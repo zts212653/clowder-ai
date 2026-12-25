@@ -203,7 +203,11 @@ func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusBadRequest, errors.New("force restore is not supported; pass expectedVersion matching current version"))
 		return
 	}
-	mem, err := s.companionMgr().RestoreMemory(r.Context(), id, payload.RestoreMemoryInput)
+	in := payload.RestoreMemoryInput
+	if in.ByAgent || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
+		in.ByAgent = true
+	}
+	mem, err := s.companionMgr().RestoreMemory(r.Context(), id, in)
 	if err != nil {
 		writeCompanionMemoryErr(w, err)
 		return

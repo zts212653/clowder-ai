@@ -97,10 +97,29 @@ func TestCompanionMemoryHistoryAndRestoreHTTP(t *testing.T) {
 		t.Fatalf("unexpected conflict payload: %+v", conflict)
 	}
 
-	// Restore with correct expectedVersion=2 -> backs up manual edit v2 first, restores "initial".
+	// Missing snapshot -> 404.
+	rec = doCompanionJSONReq(t, srv, http.MethodPost, "/api/v1/companion/memories/"+created.ID+"/restore", map[string]any{
+		"snapshotVersion": 999,
+		"expectedVersion": 2,
+	}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing snapshot, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Set non-default config before restoring so we can assert settings are preserved.
+	rec = doCompanionJSONReq(t, srv, http.MethodPatch, "/api/v1/companion/memories/"+created.ID, map[string]any{
+		"autoUpdate":    false,
+		"syncCli":       true,
+		"visibleAgents": []string{"agent-a"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config patch status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Restore with correct expectedVersion=3 -> backs up manual edit v2 first, restores "initial" and keeps config.
 	rec = doCompanionJSONReq(t, srv, http.MethodPost, "/api/v1/companion/memories/"+created.ID+"/restore", map[string]any{
 		"snapshotVersion": 1,
-		"expectedVersion": 2,
+		"expectedVersion": 3,
 	}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("restore status=%d body=%s", rec.Code, rec.Body.String())
@@ -109,11 +128,14 @@ func TestCompanionMemoryHistoryAndRestoreHTTP(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &restored); err != nil {
 		t.Fatalf("decode restored: %v", err)
 	}
-	if restored.Content != "initial" || restored.Version != 3 {
+	if restored.Content != "initial" || restored.Version != 4 {
 		t.Fatalf("unexpected restored: %+v", restored)
 	}
+	if restored.AutoUpdate || !restored.SyncCLI || len(restored.VisibleAgents) != 1 || restored.VisibleAgents[0] != "agent-a" {
+		t.Fatalf("restore did not preserve settings: %+v", restored)
+	}
 
-	// History endpoint returns both v1 and before_restore v2.
+	// History endpoint returns both v1 and before_restore v3.
 	rec = doCompanionJSONReq(t, srv, http.MethodGet, "/api/v1/companion/memories/"+created.ID+"/history", nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("history status=%d body=%s", rec.Code, rec.Body.String())
@@ -126,14 +148,79 @@ func TestCompanionMemoryHistoryAndRestoreHTTP(t *testing.T) {
 		t.Fatalf("expected backed-up manual edit in history, got %+v", hist.History)
 	}
 
-	// Pin memory and verify Agent mutation/config bypass/delete all return 423.
+	// Agent restore is rejected with 423 (both header and body flag) for locked, pinned, and normal items.
+	agentHeaders := map[string]string{"X-Clowder-Actor": "agent"}
+	assertAgentRestoreBlocked := func(label, id string, version int64, body map[string]any, headers map[string]string) {
+		t.Helper()
+		rec := doCompanionJSONReq(t, srv, http.MethodPost, "/api/v1/companion/memories/"+id+"/restore", body, headers)
+		if rec.Code != http.StatusLocked {
+			t.Fatalf("%s agent restore expected 423, got %d body=%s", label, rec.Code, rec.Body.String())
+		}
+		hRec := doCompanionJSONReq(t, srv, http.MethodGet, "/api/v1/companion/memories/"+id+"/history", nil, nil)
+		if hRec.Code != http.StatusOK {
+			t.Fatalf("%s history status=%d", label, hRec.Code)
+		}
+		var hv companion.MemoryHistoryView
+		if err := json.Unmarshal(hRec.Body.Bytes(), &hv); err != nil {
+			t.Fatalf("%s decode history: %v", label, err)
+		}
+		if hv.Version != version {
+			t.Fatalf("%s version mutated after rejected restore: got %d want %d", label, hv.Version, version)
+		}
+	}
+	// locked item (created currently has autoUpdate=false, version=4)
+	assertAgentRestoreBlocked("locked-header", created.ID, restored.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": restored.Version,
+	}, agentHeaders)
+	assertAgentRestoreBlocked("locked-body", created.ID, restored.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": restored.Version, "byAgent": true,
+	}, nil)
+
+	// Pin memory and verify Agent mutation/config bypass/restore/delete all return 423.
 	rec = doCompanionJSONReq(t, srv, http.MethodPatch, "/api/v1/companion/memories/"+created.ID, map[string]any{
 		"pinned": true,
 	}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pin status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	agentHeaders := map[string]string{"X-Clowder-Actor": "agent"}
+	var pinned companion.Memory
+	if err := json.Unmarshal(rec.Body.Bytes(), &pinned); err != nil {
+		t.Fatalf("decode pinned: %v", err)
+	}
+	assertAgentRestoreBlocked("pinned-header", created.ID, pinned.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": pinned.Version,
+	}, agentHeaders)
+	assertAgentRestoreBlocked("pinned-body", created.ID, pinned.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": pinned.Version, "byAgent": true,
+	}, nil)
+
+	// normal item (autoUpdate=true, pinned=false)
+	nRec := doCompanionJSONReq(t, srv, http.MethodPost, "/api/v1/companion/memories", map[string]any{
+		"title": "普通记忆", "maxChars": 200, "visibleAgents": []string{"*"}, "autoUpdate": true, "content": "n1",
+	}, nil)
+	if nRec.Code != http.StatusCreated {
+		t.Fatalf("create normal status=%d body=%s", nRec.Code, nRec.Body.String())
+	}
+	var normal companion.Memory
+	if err := json.Unmarshal(nRec.Body.Bytes(), &normal); err != nil {
+		t.Fatalf("decode normal: %v", err)
+	}
+	nPatch := doCompanionJSONReq(t, srv, http.MethodPatch, "/api/v1/companion/memories/"+normal.ID, map[string]any{
+		"content": "n2", "expectedVersion": normal.Version,
+	}, nil)
+	if nPatch.Code != http.StatusOK {
+		t.Fatalf("patch normal status=%d body=%s", nPatch.Code, nPatch.Body.String())
+	}
+	if err := json.Unmarshal(nPatch.Body.Bytes(), &normal); err != nil {
+		t.Fatalf("decode patched normal: %v", err)
+	}
+	assertAgentRestoreBlocked("normal-header", normal.ID, normal.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": normal.Version,
+	}, agentHeaders)
+	assertAgentRestoreBlocked("normal-body", normal.ID, normal.Version, map[string]any{
+		"snapshotVersion": 1, "expectedVersion": normal.Version, "byAgent": true,
+	}, nil)
+
 	for _, body := range []map[string]any{
 		{"content": "hack"},
 		{"content": ""},

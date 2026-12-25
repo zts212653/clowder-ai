@@ -161,6 +161,7 @@ type UpdateMemoryInput struct {
 type RestoreMemoryInput struct {
 	SnapshotVersion *int64 `json:"snapshotVersion"`
 	ExpectedVersion *int64 `json:"expectedVersion"`
+	ByAgent         bool   `json:"byAgent,omitempty"`
 }
 
 // CreateLoopInput creates a new open loop ("挂念").

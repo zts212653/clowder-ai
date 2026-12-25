@@ -81,7 +81,18 @@ func TestMemoryHistoryEvictionAndRestartWithoutLongTermMemory(t *testing.T) {
 		curVer = updated.Version
 	}
 
-	// No-op content update creates no snapshot and does not bump version.
+	// No-op content update creates no snapshot, does not bump version, and leaves UpdatedAt intact.
+	beforeNoop, err := mgr.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("snapshot before noop: %v", err)
+	}
+	var prevUpdatedAt string
+	for _, m := range beforeNoop.Memories {
+		if m.ID == created.ID {
+			prevUpdatedAt = m.UpdatedAt
+			break
+		}
+	}
 	noop, err := mgr.UpdateMemory(ctx, created.ID, UpdateMemoryInput{
 		Content:         histStr("v13"),
 		ExpectedVersion: histI64(curVer),
@@ -89,8 +100,8 @@ func TestMemoryHistoryEvictionAndRestartWithoutLongTermMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("noop update: %v", err)
 	}
-	if noop.Version != curVer {
-		t.Fatalf("expected noop version %d, got %d", curVer, noop.Version)
+	if noop.Version != curVer || noop.UpdatedAt != prevUpdatedAt {
+		t.Fatalf("expected noop version %d updatedAt %q, got %d %q", curVer, prevUpdatedAt, noop.Version, noop.UpdatedAt)
 	}
 
 	// Config-only change bumps version without adding a snapshot.
@@ -237,6 +248,49 @@ func TestPinnedMemoryBlocksAllAgentMutations(t *testing.T) {
 	}
 	if err := mgr.DeleteMemoryByActor(ctx, mem.ID, true); !errors.Is(err, ErrMemoryLocked) {
 		t.Fatalf("delete pinned by agent: expected ErrMemoryLocked, got %v", err)
+	}
+
+	// Agent restore must be rejected with ErrMemoryLocked for normal, locked, and pinned items.
+	for _, tc := range []struct {
+		name       string
+		autoUpdate bool
+		pinned     bool
+	}{
+		{"normal", true, false},
+		{"locked", false, false},
+		{"pinned", true, true},
+	} {
+		item, err := mgr.CreateMemory(ctx, CreateMemoryInput{
+			Title:         "restore-guard-" + tc.name,
+			MaxChars:      200,
+			VisibleAgents: []string{"*"},
+			AutoUpdate:    histBool(tc.autoUpdate),
+			Content:       "v1",
+		})
+		if err != nil {
+			t.Fatalf("%s create: %v", tc.name, err)
+		}
+		item, err = mgr.UpdateMemory(ctx, item.ID, UpdateMemoryInput{
+			Content: histStr("v2"),
+			Pinned:  histBool(tc.pinned),
+		})
+		if err != nil {
+			t.Fatalf("%s update: %v", tc.name, err)
+		}
+		if _, err := mgr.RestoreMemory(ctx, item.ID, RestoreMemoryInput{
+			SnapshotVersion: histI64(1),
+			ExpectedVersion: histI64(item.Version),
+			ByAgent:         true,
+		}); !errors.Is(err, ErrMemoryLocked) {
+			t.Fatalf("%s restore by agent: expected ErrMemoryLocked, got %v", tc.name, err)
+		}
+		after, err := mgr.GetMemoryHistory(ctx, item.ID)
+		if err != nil {
+			t.Fatalf("%s history: %v", tc.name, err)
+		}
+		if after.Version != item.Version || len(after.History) != 1 {
+			t.Fatalf("%s mutated after rejected agent restore: %+v", tc.name, after)
+		}
 	}
 }
 

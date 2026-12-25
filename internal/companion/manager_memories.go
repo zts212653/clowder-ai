@@ -187,6 +187,10 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 	now := m.nowFn()
 	prev := cloneMemory(cur)
 	contentChanged, configChanged := applyMemoryUpdate(&cur, in, now)
+	if !contentChanged && !configChanged {
+		m.mu.Unlock()
+		return publicMemory(cur), nil
+	}
 	if contentChanged {
 		reason := "manual"
 		if in.ByAgent {
@@ -272,9 +276,9 @@ func applyMemoryUpdate(cur *Memory, in UpdateMemoryInput, now time.Time) (conten
 		trimmed := strings.TrimSpace(*in.Content)
 		if trimmed != cur.Content {
 			contentChanged = true
+			cur.Content = trimmed
+			cur.UpdatedAt = now.UTC().Format(time.RFC3339)
 		}
-		cur.Content = trimmed
-		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
 	}
 	if in.Sources != nil {
 		if srcs := dedupeStrings(*in.Sources); !slices.Equal(srcs, cur.Sources) {

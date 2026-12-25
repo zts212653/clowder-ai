@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -263,6 +264,27 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		if m.ID == "decisions" && m.Content != "保留原拍板口径" {
 			t.Fatalf("expected decisions content preserved after over-limit rejection, got %q", m.Content)
 		}
+	}
+
+	// 1b. --expected-version is passed through: stale version fails, current version succeeds.
+	var decisionsVer int64
+	for _, m := range snapAfter.Memories {
+		if m.ID == "decisions" {
+			decisionsVer = m.Version
+			break
+		}
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "999", "--content", "should fail"}, "", &out); err == nil {
+		t.Fatalf("expected error for stale --expected-version")
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "0", "--content", "should fail"}, "", &out); err == nil && decisionsVer != 0 {
+		t.Fatalf("expected error for stale --expected-version 0 when current=%d", decisionsVer)
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(decisionsVer, 10), "--content", "已按版本更新"}, "", &out); err != nil {
+		t.Fatalf("expected matching --expected-version %d to succeed: %v", decisionsVer, err)
 	}
 
 	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.

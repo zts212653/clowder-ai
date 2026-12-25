@@ -150,7 +150,9 @@ func cloneMemory(src Memory) Memory {
 }
 
 func publicMemory(src Memory) Memory {
-	dst := cloneMemory(src)
+	dst := src
+	dst.VisibleAgents = append([]string{}, src.VisibleAgents...)
+	dst.Sources = append([]string{}, src.Sources...)
 	dst.History = nil
 	return dst
 }
@@ -244,6 +246,9 @@ func (m *Manager) findMemoryCheckedLocked(loc i18n.Locale, id string, expectedVe
 // It preserves lock/pin/sync/visibility settings, pushes the current content as a snapshot first,
 // and persists to disk before updating in-memory state.
 func (m *Manager) RestoreMemory(ctx context.Context, id string, in RestoreMemoryInput) (Memory, error) {
+	if in.ByAgent {
+		return Memory{}, ErrMemoryLocked
+	}
 	if in.SnapshotVersion == nil || in.ExpectedVersion == nil {
 		return Memory{}, fmt.Errorf("%w: snapshotVersion and expectedVersion are required", ErrMemoryBadRequest)
 	}
