@@ -188,22 +188,7 @@ func (tr *turnRunner) tryTransientErrorRetry(runReqSessID string, cls Classified
 			return false
 		}
 		// Don't adopt a session ID from a zero-progress failed attempt.
-		if tr.persistedSessID != runReqSessID {
-			if runReqSessID == "" {
-				_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
-			} else {
-				_ = tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-					TopicID:      tr.task.topicID,
-					AgentID:      tr.agent.ID,
-					CLISessionID: runReqSessID,
-					LastSeenSeq:  tr.sess.LastSeenSeq,
-					LastEffort:   tr.sessLastEffort,
-				})
-			}
-			tr.persistedSessID = runReqSessID
-		}
-		tr.newSessID = runReqSessID
-		tr.requestedSessID = runReqSessID
+		tr.restoreSessionAfterZeroProgress(runReqSessID)
 		return true
 	}
 
@@ -460,6 +445,25 @@ func formatRetryCountdown(stepInput string, remaining time.Duration) string {
 		ms = 1
 	}
 	return fmt.Sprintf("等待退避中，剩余 %dms 后自动%s…", ms, action)
+}
+
+func (tr *turnRunner) restoreSessionAfterZeroProgress(runReqSessID string) {
+	if tr.persistedSessID != runReqSessID {
+		if runReqSessID == "" {
+			_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
+		} else {
+			_ = tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
+				TopicID:      tr.task.topicID,
+				AgentID:      tr.agent.ID,
+				CLISessionID: runReqSessID,
+				LastSeenSeq:  tr.sess.LastSeenSeq,
+				LastEffort:   tr.sessLastEffort,
+			})
+		}
+		tr.persistedSessID = runReqSessID
+	}
+	tr.newSessID = runReqSessID
+	tr.requestedSessID = runReqSessID
 }
 
 func (tr *turnRunner) clearSessionBinding() {

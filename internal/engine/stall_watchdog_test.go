@@ -1,0 +1,390 @@
+package engine
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+type fakeStallClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	reads  int
+	readCh chan struct{}
+}
+
+func newFakeStallClock(start time.Time) *fakeStallClock {
+	return &fakeStallClock{now: start, readCh: make(chan struct{}, 64)}
+}
+
+func (c *fakeStallClock) Now() time.Time {
+	c.mu.Lock()
+	now := c.now
+	c.reads++
+	c.mu.Unlock()
+	select {
+	case c.readCh <- struct{}{}:
+	default:
+	}
+	return now
+}
+
+func (c *fakeStallClock) AdvanceAndWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	// Drain any stale notifications before advancing so we wait for a read AFTER the advance.
+	for {
+		select {
+		case <-c.readCh:
+		default:
+			goto drained
+		}
+	}
+drained:
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+	select {
+	case <-c.readCh:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for watchdog clock read after advancing %v", d)
+	}
+}
+
+func TestTurnStallModelTimeoutAutoRetriesOnce(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mid-turn silence auto-resumes once and succeeds", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		var firstCanceled atomic.Bool
+		var mu sync.Mutex
+		var reqs []runtime.RunRequest
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			mu.Lock()
+			reqs = append(reqs, req)
+			mu.Unlock()
+			if calls.Add(1) == 1 {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-write-ok"})
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "w1", ToolName: "Write", ToolInput: `{"path":"doc.md"}`})
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "w1", ToolName: "Write", ToolOutput: "ok", ToolStatus: "ok"})
+				<-ctx.Done()
+				firstCanceled.Store(true)
+				emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: req.SessionID})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已接着完成总结"})
+		})
+		eng.SetTurnStallConfigForTest(60*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond, time.Second, 10*time.Millisecond, nil)
+
+		tp := mustTopicTitle(t, st, "等模型超时续跑成功")
+		mustPostWait(t, eng, tp.ID, "@claude 写完文档后总结")
+
+		if calls.Load() != 2 || !firstCanceled.Load() {
+			t.Fatalf("calls=%d firstCanceled=%v, want 2 and true", calls.Load(), firstCanceled.Load())
+		}
+		if reqs[1].SessionID != "sess-write-ok" || !strings.Contains(reqs[1].Prompt, "系统自动恢复") {
+			t.Fatalf("unexpected retry request: sess=%q prompt=%q", reqs[1].SessionID, reqs[1].Prompt)
+		}
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+			t.Fatalf("topic status = %q, want idle", got.Status)
+		}
+		msgs := mustMessages(t, st, tp.ID)
+		last := msgs[len(msgs)-1]
+		if last.Status != store.StatusComplete || !strings.Contains(last.Content, "已接着完成总结") {
+			t.Fatalf("final msg status=%q content=%q", last.Status, last.Content)
+		}
+	})
+
+	t.Run("exhausted retry fails clearly and preserves session", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if calls.Add(1) == 1 {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-stuck"})
+				emit(runtime.Event{Kind: runtime.EventThinkingDelta, Text: "思考一半卡住了"})
+			}
+			<-ctx.Done()
+			emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
+		})
+		eng.SetTurnStallConfigForTest(50*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond, time.Second, 10*time.Millisecond, nil)
+
+		tp := mustTopicTitle(t, st, "等模型超时续跑耗尽")
+		mustPostWait(t, eng, tp.ID, "@claude 帮我查一下")
+
+		if calls.Load() != 2 {
+			t.Fatalf("expected exactly 1 auto-retry (2 attempts), got %d", calls.Load())
+		}
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicError {
+			t.Fatalf("topic status = %q, want error", got.Status)
+		}
+		msgs := mustMessages(t, st, tp.ID)
+		last := msgs[len(msgs)-1]
+		if last.Status != store.StatusError || !strings.Contains(last.ErrorText, "模型响应超时") || !strings.Contains(last.ErrorText, "已自动重试 1 次仍失败") {
+			t.Fatalf("unexpected final error msg: status=%q err=%q", last.Status, last.ErrorText)
+		}
+		sess, err := st.GetAgentSession(context.Background(), tp.ID, "claude")
+		if err != nil || sess.CLISessionID != "sess-stuck" {
+			t.Fatalf("expected preserved session sess-stuck, got %q err=%v", sess.CLISessionID, err)
+		}
+	})
+
+	t.Run("zero-progress silence retries with original prompt and drops temp session", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		var mu sync.Mutex
+		var reqs []runtime.RunRequest
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			mu.Lock()
+			reqs = append(reqs, req)
+			mu.Unlock()
+			if calls.Add(1) == 1 {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "temp-dead-sess"})
+				<-ctx.Done()
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "fresh-good-sess"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "重试成功"})
+		})
+		eng.SetTurnStallConfigForTest(50*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond, time.Second, 10*time.Millisecond, nil)
+
+		tp := mustTopicTitle(t, st, "零进展超时重试")
+		mustPostWait(t, eng, tp.ID, "@claude 首字节前卡死")
+
+		if calls.Load() != 2 {
+			t.Fatalf("calls=%d, want 2", calls.Load())
+		}
+		if reqs[1].SessionID != "" || !strings.Contains(reqs[1].Prompt, "首字节前卡死") {
+			t.Fatalf("expected clean retry with original prompt, got sess=%q prompt=%q", reqs[1].SessionID, reqs[1].Prompt)
+		}
+	})
+}
+
+func TestTurnStallToolTimeoutDoesNotRetryAndDiscardsHandoff(t *testing.T) {
+	t.Parallel()
+
+	var claudeCalls, codexCalls atomic.Int32
+	var toolSurvivedModelTimeout atomic.Bool
+	var topicID string
+
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		if req.AgentID == "codex" {
+			codexCalls.Add(1)
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "unexpected"})
+			return
+		}
+		claudeCalls.Add(1)
+		if _, err := eng.QueueHandoff(runCtx, QueueHandoffInput{
+			TopicID: topicID, FromAgentID: "claude", Targets: []string{"codex"}, Goal: "后续复核",
+		}); err != nil {
+			t.Errorf("queue handoff: %v", err)
+		}
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-tool"})
+		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t-read", ToolName: "Read", ToolInput: `{"file":"shot.png"}`})
+
+		// Wait past modelTimeout (50ms) to confirm active tool wait uses toolTimeout (150ms),
+		// emit one real progress update, then only empty progress ticks that must NOT extend the deadline.
+		select {
+		case <-time.After(75 * time.Millisecond):
+			toolSurvivedModelTimeout.Store(true)
+			emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "decoding", ToolOutputReplace: true})
+		case <-runCtx.Done():
+			return
+		}
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "", ToolOutputReplace: true})
+			case <-runCtx.Done():
+				emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
+				return
+			}
+		}
+	},
+		store.Agent{ID: "claude", Name: "Claude", DisplayName: "克劳德", Adapter: "mock", Available: true},
+		store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true},
+	)
+	eng.SetTurnStallConfigForTest(50*time.Millisecond, 150*time.Millisecond, 100*time.Millisecond, time.Second, 15*time.Millisecond, nil)
+
+	tp := mustTopicTitle(t, st, "工具超时不重试且丢弃交接")
+	topicID = tp.ID
+	mustPostWait(t, eng, tp.ID, "@claude 读一下截图")
+
+	if !toolSurvivedModelTimeout.Load() {
+		t.Fatalf("tool wait was prematurely killed at modelTimeout")
+	}
+	if claudeCalls.Load() != 1 || codexCalls.Load() != 0 {
+		t.Fatalf("claudeCalls=%d codexCalls=%d, want 1 and 0", claudeCalls.Load(), codexCalls.Load())
+	}
+	if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicError {
+		t.Fatalf("topic status = %q, want error", got.Status)
+	}
+	msgs := mustMessages(t, st, tp.ID)
+	var sawErrMsg, sawDiscardNotice bool
+	for _, m := range msgs {
+		if m.SenderType == store.SenderAgent && m.Status == store.StatusError &&
+			strings.Contains(m.ErrorText, "工具执行超时") && strings.Contains(m.ErrorText, "Read") {
+			sawErrMsg = true
+		}
+		if m.SenderType == store.SenderSystem && strings.Contains(m.Content, "@砚砚") && strings.Contains(m.Content, "未发出") {
+			sawDiscardNotice = true
+		}
+	}
+	if !sawErrMsg || !sawDiscardNotice {
+		t.Fatalf("sawErrMsg=%v sawDiscardNotice=%v", sawErrMsg, sawDiscardNotice)
+	}
+}
+
+func TestTurnStallWakeDetection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("real event after wake clears grace window and completes", func(t *testing.T) {
+		t.Parallel()
+		clk := newFakeStallClock(time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC))
+		resume := make(chan struct{})
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-wake-ok"})
+			select {
+			case <-resume:
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "唤醒后继续完成了"})
+			case <-ctx.Done():
+			}
+		})
+		eng.SetTurnStallConfigForTest(10*time.Minute, 30*time.Minute, 2*time.Minute, time.Minute, 10*time.Millisecond, clk.Now)
+
+		tp := mustTopicTitle(t, st, "休眠唤醒后恢复")
+		sseCh, unsub := eng.broker.Subscribe(tp.ID)
+		defer unsub()
+		mustPost(t, eng, tp.ID, "@claude 开始任务")
+		waitForSSECondition(t, sseCh, func(ev SSEEvent) bool {
+			data, _ := ev.Data.(map[string]any)
+			return ev.Type == "agent_status" && data["lastEventAt"] != nil
+		})
+		clk.AdvanceAndWait(t, time.Second)
+
+		// Simulate 11h sleep jump; watchdog must enter 2m grace instead of killing immediately.
+		clk.AdvanceAndWait(t, 11*time.Hour)
+		// Advance 1m (< 2m grace) and emit a real event: must clear wake deadline and succeed.
+		clk.AdvanceAndWait(t, time.Minute)
+		close(resume)
+		eng.Wait()
+
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+			t.Fatalf("topic status = %q, want idle", got.Status)
+		}
+		msgs := mustMessages(t, st, tp.ID)
+		last := msgs[len(msgs)-1]
+		if last.Status != store.StatusComplete || !strings.Contains(last.Content, "唤醒后继续完成了") {
+			t.Fatalf("final msg status=%q content=%q", last.Status, last.Content)
+		}
+	})
+
+	t.Run("silent after wake on model wait auto-resumes once", func(t *testing.T) {
+		t.Parallel()
+		clk := newFakeStallClock(time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC))
+		var calls atomic.Int32
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if calls.Add(1) == 1 {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-wake-model"})
+				emit(runtime.Event{Kind: runtime.EventThinkingDelta, Text: "休眠前进度"})
+				<-ctx.Done()
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: req.SessionID})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "唤醒后自动续跑成功"})
+		})
+		eng.SetTurnStallConfigForTest(10*time.Minute, 30*time.Minute, 2*time.Minute, time.Minute, 10*time.Millisecond, clk.Now)
+
+		tp := mustTopicTitle(t, st, "休眠唤醒等模型自动续跑")
+		sseCh, unsub := eng.broker.Subscribe(tp.ID)
+		defer unsub()
+		mustPost(t, eng, tp.ID, "@claude 睡前任务")
+		waitForSSECondition(t, sseCh, func(ev SSEEvent) bool {
+			return ev.Type == "delta"
+		})
+		clk.AdvanceAndWait(t, time.Second)
+
+		clk.AdvanceAndWait(t, 11*time.Hour)
+		for range 3 {
+			clk.AdvanceAndWait(t, 45*time.Second)
+		}
+		eng.Wait()
+
+		if calls.Load() != 2 {
+			t.Fatalf("calls=%d, want 2", calls.Load())
+		}
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+			t.Fatalf("topic status = %q, want idle", got.Status)
+		}
+	})
+
+	t.Run("silent after wake during tool wait stops without retry", func(t *testing.T) {
+		t.Parallel()
+		clk := newFakeStallClock(time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC))
+		var calls atomic.Int32
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			calls.Add(1)
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-wake-tool"})
+			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "b1", ToolName: "bash", ToolInput: `{"cmd":"make test"}`})
+			<-ctx.Done()
+		})
+		eng.SetTurnStallConfigForTest(10*time.Minute, 30*time.Minute, 2*time.Minute, time.Minute, 10*time.Millisecond, clk.Now)
+
+		tp := mustTopicTitle(t, st, "休眠唤醒工具无响应直接出错")
+		sseCh, unsub := eng.broker.Subscribe(tp.ID)
+		defer unsub()
+		mustPost(t, eng, tp.ID, "@claude 跑个长命令")
+		waitForSSECondition(t, sseCh, func(ev SSEEvent) bool {
+			return ev.Type == "tool_event"
+		})
+		clk.AdvanceAndWait(t, time.Second)
+
+		clk.AdvanceAndWait(t, 11*time.Hour)
+		for range 3 {
+			clk.AdvanceAndWait(t, 45*time.Second)
+		}
+		eng.Wait()
+
+		if calls.Load() != 1 {
+			t.Fatalf("expected no auto-retry for stalled tool after wake, got %d calls", calls.Load())
+		}
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicError {
+			t.Fatalf("topic status = %q, want error", got.Status)
+		}
+		msgs := mustMessages(t, st, tp.ID)
+		last := msgs[len(msgs)-1]
+		if last.Status != store.StatusError || !strings.Contains(last.ErrorText, "休眠唤醒后工具无响应") || !strings.Contains(last.ErrorText, "bash") {
+			t.Fatalf("unexpected error msg: status=%q err=%q", last.Status, last.ErrorText)
+		}
+	})
+}
+
+func waitForSSECondition(t *testing.T, ch <-chan SSEEvent, match func(SSEEvent) bool) {
+	t.Helper()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-ch:
+			if match(ev) {
+				return
+			}
+		case <-timer.C:
+			t.Fatal("timed out waiting for expected SSE event")
+		}
+	}
+}

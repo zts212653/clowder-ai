@@ -95,6 +95,7 @@ type turnRunner struct {
 	quotaFailoverTried   bool
 	transientRetries     int
 	emptyReplyRetries    int
+	stallRetries         int
 	currentPrompt        string
 	currentAttachments   []runtime.Attachment
 	errText              string
@@ -631,7 +632,8 @@ func (tr *turnRunner) runAttempts() {
 		if tr.runEnv[FriendThreadIDEnv] == "" {
 			runStripEnv = append(append([]string(nil), tr.stripEnv...), FriendThreadIDEnv, FriendDeviceIDEnv)
 		}
-		handle, runErr := tr.runner.Run(tr.ctx, runtime.RunRequest{
+		attemptCtx, attemptCancel := context.WithCancel(tr.ctx)
+		handle, runErr := tr.runner.Run(attemptCtx, runtime.RunRequest{
 			AgentID:          tr.agent.ID,
 			Model:            tr.agent.Model,
 			ReasoningEffort:  runEffort,
@@ -646,6 +648,7 @@ func (tr *turnRunner) runAttempts() {
 			StripEnv:         runStripEnv,
 		})
 		if runErr != nil {
+			attemptCancel()
 			if tr.handleStartError(runReqSessID, runErr) {
 				tr.attempt++
 				continue
@@ -654,11 +657,19 @@ func (tr *turnRunner) runAttempts() {
 		}
 
 		tr.bindActiveHandle(handle)
-		attemptUsage := tr.consumeAttemptEvents(handle, tr.attempt)
+		attemptUsage, stall := tr.consumeAttemptEvents(handle, tr.attempt, attemptCancel)
+		attemptCancel()
 		tr.clearActiveHandle(handle)
 		tr.mergeUsage(attemptUsage)
 
 		if tr.ctx.Err() != nil {
+			break
+		}
+		if stall != nil {
+			if tr.handleTurnStall(runReqSessID, *stall) {
+				tr.attempt++
+				continue
+			}
 			break
 		}
 		if tr.errText == "" {

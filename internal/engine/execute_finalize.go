@@ -49,7 +49,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	msg.Usage = usage
 	msg.PreserveSeq = segHasProgress
 
-	totalRetries := tr.transientRetries + tr.emptyReplyRetries
+	totalRetries := tr.transientRetries + tr.emptyReplyRetries + tr.stallRetries
 	tr.applyFinalStatus(&msg, sig.cancelReason, resolvedModel, wallMS, ttftMS, totalRetries, sig.act, sig.pingReason)
 	status = msg.Status
 
