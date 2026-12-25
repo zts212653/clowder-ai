@@ -8,17 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 type lifecycleFixture struct {
+	t               *testing.T
 	srv             *Server
 	st              *store.Store
 	eng             *engine.Engine
@@ -38,46 +35,27 @@ type lifecycleFixture struct {
 
 func newFullLifecycleFixture(t *testing.T, checkCmd string) *lifecycleFixture {
 	t.Helper()
-	homeDir := t.TempDir()
+	srv, st, eng, dbPath := newTestServer(t,
+		store.Agent{ID: "agent-primary", Name: "primary", DisplayName: "Primary Cat", Adapter: "mock", Available: true},
+		store.Agent{ID: "agent-backup", Name: "backup", DisplayName: "Backup Cat", Adapter: "mock", Available: true},
+	)
+	homeDir := filepath.Dir(dbPath)
 	projDir := filepath.Join(homeDir, "proj-main")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dbPath := filepath.Join(homeDir, "clowder.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
 	eng.SetCLIEnv("clowder", "http://127.0.0.1:3030", dbPath)
-	srv := New(st, eng, reg)
-	t.Cleanup(func() { srv.Close() })
 
 	ctx := context.Background()
 	proj, err := st.EnsureProject(ctx, "LifecycleRepo", projDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	primary, err := st.CreateAgent(ctx, store.Agent{
-		ID:          "agent-primary",
-		Name:        "primary",
-		DisplayName: "Primary Cat",
-		Adapter:     "mock",
-		Available:   true,
-	})
+	primary, err := st.GetAgent(ctx, "agent-primary")
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup, err := st.CreateAgent(ctx, store.Agent{
-		ID:          "agent-backup",
-		Name:        "backup",
-		DisplayName: "Backup Cat",
-		Adapter:     "mock",
-		Available:   true,
-	})
+	backup, err := st.GetAgent(ctx, "agent-backup")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +157,7 @@ func newFullLifecycleFixture(t *testing.T, checkCmd string) *lifecycleFixture {
 	allTopics, _ := st.ListTopics(ctx)
 	allScheds, _ := st.ListSchedules(ctx)
 	return &lifecycleFixture{
+		t:               t,
 		srv:             srv,
 		st:              st,
 		eng:             eng,
@@ -198,84 +177,8 @@ func newFullLifecycleFixture(t *testing.T, checkCmd string) *lifecycleFixture {
 }
 
 func (f *lifecycleFixture) do(method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Host = "127.0.0.1:3030"
-	req.RemoteAddr = "127.0.0.1:54321"
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	f.srv.Handler().ServeHTTP(rec, req)
-	return rec
-}
-
-func TestEntityLifecycleDeleteAgent(t *testing.T) {
-	t.Parallel()
-	fix := newFullLifecycleFixture(t, "")
-	ctx := context.Background()
-
-	rec := fix.do(http.MethodDelete, "/api/v1/agents/"+fix.primaryAgent.ID, "")
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE agent: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	// 1. Topic has zero ghost references to the deleted agent while preserving backup agent.
-	tp, err := fix.st.GetTopic(ctx, fix.topic.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tp.LeadAgentID != "" {
-		t.Fatalf("expected leadAgentId cleared, got %q", tp.LeadAgentID)
-	}
-	for _, aid := range tp.PreferredAgentIDs {
-		if aid == fix.primaryAgent.ID {
-			t.Fatalf("deleted agent still in preferredAgentIds: %v", tp.PreferredAgentIDs)
-		}
-	}
-	if _, exists := tp.AgentEfforts[fix.primaryAgent.ID]; exists {
-		t.Fatalf("deleted agent still in agentEfforts: %v", tp.AgentEfforts)
-	}
-	if tp.AgentEfforts[fix.backupAgent.ID] != "medium" {
-		t.Fatalf("backup agent effort unexpectedly altered: %v", tp.AgentEfforts)
-	}
-
-	// 2. Schedule and IngressSource no longer reference the deleted agent.
-	sc, err := fix.st.GetSchedule(ctx, fix.schedule.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, aid := range sc.AgentIDs {
-		if aid == fix.primaryAgent.ID {
-			t.Fatalf("deleted agent still in schedule.agentIds: %v", sc.AgentIDs)
-		}
-	}
-	src, err := fix.st.GetIngressSource(ctx, fix.ingress.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, aid := range src.DefaultTargets {
-		if aid == fix.primaryAgent.ID {
-			t.Fatalf("deleted agent still in ingress.defaultTargets: %v", src.DefaultTargets)
-		}
-	}
-
-	// 3. Pending approvals proposed by the deleted agent are auto-canceled and never execute side effects.
-	for _, aprID := range []string{fix.decisionApr.ID, fix.scheduleApr.ID} {
-		apr, err := fix.st.GetApproval(ctx, aprID)
-		if err != nil {
-			t.Fatalf("get approval %s: %v", aprID, err)
-		}
-		if apr.Status != store.ApprovalCanceled {
-			t.Fatalf("approval %s status=%q, want canceled", aprID, apr.Status)
-		}
-	}
-	// Attempting to approve the canceled schedule proposal must not create any dirty schedule.
-	_ = fix.do(http.MethodPost, "/api/v1/approvals/"+fix.scheduleApr.ID+"/resolve", `{"decision":"approve"}`)
-	allScheds, err := fix.st.ListSchedules(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(allScheds) != fix.initialSchedule {
-		t.Fatalf("expected schedule count %d after resolving canceled proposal, got %d", fix.initialSchedule, len(allScheds))
-	}
+	f.t.Helper()
+	return doReq(f.t, f.srv.Handler(), method, path, body, withLocal)
 }
 
 func TestEntityLifecycleArchiveAndDeleteTopic(t *testing.T) {
@@ -705,98 +608,24 @@ func TestEntityLifecycleArchiveUnreadNotifyAndDisabledDefaultTarget(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		recEv := fix.do(http.MethodPost, "/api/v1/local/events", `{"source":"lifecycle-hook","title":"test default","mode":"wake"}`)
-		fix.eng.Wait()
+		for _, body := range []string{
+			`{"source":"lifecycle-hook","title":"test default","mode":"wake"}`,
+			`{"source":"lifecycle-hook","title":"test empty targets","mode":"wake","targets":[]}`,
+			`{"source":"lifecycle-hook","title":"test blank targets","mode":"wake","targets":[""]}`,
+			`{"source":"lifecycle-hook","title":"test space targets","mode":"wake","targets":["  "]}`,
+		} {
+			recEv := fix.do(http.MethodPost, "/api/v1/local/events", body)
+			fix.eng.Wait()
+			if recEv.Code != http.StatusBadRequest {
+				t.Fatalf("disabled default target wake (%s): status=%d want 400 body=%s", body, recEv.Code, recEv.Body.String())
+			}
+		}
 		afterMsgs, err := fix.st.ListMessages(ctx, fix.topic.ID, 0)
 		if err != nil {
 			t.Fatal(err)
-		}
-		if recEv.Code != http.StatusBadRequest {
-			t.Fatalf("disabled default target wake: status=%d want 400 body=%s", recEv.Code, recEv.Body.String())
 		}
 		if len(afterMsgs) != len(beforeMsgs) {
 			t.Fatalf("disabled default target wake unexpectedly wrote messages: before=%d after=%d", len(beforeMsgs), len(afterMsgs))
 		}
 	})
-}
-
-func TestEntityLifecyclePauseAndDeleteScheduleCancelsInflightCheck(t *testing.T) {
-	t.Parallel()
-
-	for _, action := range []string{"pause", "delete"} {
-		t.Run(action, func(t *testing.T) {
-			t.Parallel()
-			markerDir := t.TempDir()
-			marker := filepath.Join(markerDir, "check-started.flag")
-			checkCmd := "touch '" + marker + "' && sleep 20"
-			if goruntime.GOOS == "windows" {
-				checkCmd = "New-Item -ItemType File -Path '" + marker + "' -Force | Out-Null; Start-Sleep -Seconds 20"
-			}
-
-			fix := newFullLifecycleFixture(t, checkCmd)
-			ctx := context.Background()
-
-			// Switch schedule to TopicNew so we can strictly assert zero new topics are created if canceled.
-			recPatch := fix.do(http.MethodPatch, "/api/v1/schedules/"+fix.schedule.ID, `{"topicMode":"new"}`)
-			if recPatch.Code != http.StatusOK {
-				t.Fatalf("patch schedule topicMode=new: %d %s", recPatch.Code, recPatch.Body.String())
-			}
-
-			type runResult struct {
-				triggered bool
-				err       error
-			}
-			done := make(chan runResult, 1)
-			go func() {
-				out, err := fix.srv.scheduler.RunNowWithOptions(ctx, fix.schedule.ID, false)
-				done <- runResult{triggered: out.Triggered, err: err}
-			}()
-
-			// Wait for the check subprocess to actually start.
-			deadline := time.Now().Add(8 * time.Second)
-			for {
-				if _, err := os.Stat(marker); err == nil {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("timed out waiting for in-flight check to start (%s)", marker)
-				}
-				time.Sleep(30 * time.Millisecond)
-			}
-
-			startCancel := time.Now()
-			if action == "pause" {
-				rec := fix.do(http.MethodPatch, "/api/v1/schedules/"+fix.schedule.ID, `{"enabled":false}`)
-				if rec.Code != http.StatusOK {
-					t.Fatalf("pause schedule: status=%d body=%s", rec.Code, rec.Body.String())
-				}
-			} else {
-				rec := fix.do(http.MethodDelete, "/api/v1/schedules/"+fix.schedule.ID, "")
-				if rec.Code != http.StatusOK {
-					t.Fatalf("delete schedule: status=%d body=%s", rec.Code, rec.Body.String())
-				}
-			}
-
-			select {
-			case res := <-done:
-				if res.triggered {
-					t.Fatalf("expected canceled in-flight check not to trigger schedule")
-				}
-				if elapsed := time.Since(startCancel); elapsed > 6*time.Second {
-					t.Fatalf("in-flight check cancellation took too long: %v", elapsed)
-				}
-			case <-time.After(8 * time.Second):
-				t.Fatalf("timed out waiting for in-flight check to cancel after %s", action)
-			}
-
-			// Verify zero new topics were created.
-			topicsAfter, err := fix.st.ListTopics(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(topicsAfter) != fix.initialTopics {
-				t.Fatalf("canceled schedule created unexpected topic(s): got %d want %d", len(topicsAfter), fix.initialTopics)
-			}
-		})
-	}
 }

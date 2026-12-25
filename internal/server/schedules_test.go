@@ -555,3 +555,130 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 		}
 	})
 }
+
+func TestSchedulePreviewEndpoint(t *testing.T) {
+	t.Parallel()
+	srv, _, _ := setupScheduleTestServer(t)
+	h := srv.Handler()
+
+	t.Run("valid 3 runs with offset and DST convergence", func(t *testing.T) {
+		var sh struct {
+			Timezone string   `json:"timezone"`
+			NextRuns []string `json:"nextRuns"`
+		}
+		postJSON(t, h, "/api/v1/schedules/preview", `{"cronExpr":"0 9 * * 1-5","timezone":"Asia/Shanghai"}`, http.StatusOK, &sh)
+		if sh.Timezone != "Asia/Shanghai" || len(sh.NextRuns) != 3 {
+			t.Fatalf("unexpected response: %+v", sh)
+		}
+		var prev time.Time
+		for i, s := range sh.NextRuns {
+			if !strings.HasSuffix(s, "+08:00") {
+				t.Fatalf("run[%d] expected +08:00 offset, got %q", i, s)
+			}
+			parsed, err := time.Parse(time.RFC3339, s)
+			if err != nil || (!prev.IsZero() && !parsed.After(prev)) {
+				t.Fatalf("run[%d] invalid or non-increasing %q (prev=%v err=%v)", i, s, prev, err)
+			}
+			prev = parsed
+		}
+
+		var ny struct {
+			Timezone string   `json:"timezone"`
+			NextRuns []string `json:"nextRuns"`
+		}
+		postJSON(t, h, "/api/v1/schedules/preview", `{"cronExpr":"0 3 * * *","timezone":"America/New_York"}`, http.StatusOK, &ny)
+		if ny.Timezone != "America/New_York" || len(ny.NextRuns) != 3 {
+			t.Fatalf("unexpected NY response: %+v", ny)
+		}
+	})
+
+	for _, tc := range []struct {
+		name, body, wantCode string
+	}{
+		{"empty_timezone", `{"cronExpr":"0 3 * * *","timezone":"   "}`, `"code":"timezone_empty"`},
+		{"invalid_timezone", `{"cronExpr":"0 3 * * *","timezone":"Mars/Phobos"}`, `"code":"timezone_invalid"`},
+		{"invalid_cron", `{"cronExpr":"99 * * * *","timezone":"UTC"}`, `"code":"cron_invalid"`},
+		{"impossible_date", `{"cronExpr":"0 0 31 2 *","timezone":"UTC"}`, `"code":"no_next_run"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := postJSON(t, h, "/api/v1/schedules/preview", tc.body, http.StatusBadRequest, nil)
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("expected 400 %s, got %s", tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestServerTestScheduleCheckIsReadOnlyTrial proves the HTTP test-check endpoint
+// calls the read-only trial path (CLOWDER_SCHEDULE_DRY_RUN=1, no CLOWDER_CHECK_PENDING,
+// saved schedule receives store-derived CLOWDER_CHECK_STATE, and no state file is written).
+// serial: spawns PowerShell check script with wall-clock timeout on Windows
+func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
+	srv, st, _, dbPath := newTestServer(t, store.Agent{
+		ID: "mock", Name: "mock", DisplayName: "MockCat", Adapter: "mock", Available: true,
+	})
+	h := srv.Handler()
+	ctx := context.Background()
+
+	wd := t.TempDir()
+	dryMarker := filepath.Join(wd, "dry.txt")
+	pendingMarker := filepath.Join(wd, "pending.txt")
+	script := "if [ -n \"$CLOWDER_SCHEDULE_DRY_RUN\" ]; then printf 'dry-set' > '" + dryMarker + "'; else printf 'dry-unset' > '" + dryMarker + "'; fi; " +
+		"if [ -n \"$CLOWDER_CHECK_PENDING\" ]; then printf 'pending-set' > '" + pendingMarker + "'; else printf 'pending-unset' > '" + pendingMarker + "'; fi; " +
+		"printf 'state=[%s]\\n' \"$CLOWDER_CHECK_STATE\"; exit 0"
+	if goruntime.GOOS == "windows" {
+		script = "if ($env:CLOWDER_SCHEDULE_DRY_RUN) { Set-Content -Path '" + dryMarker + "' -Value 'dry-set' } else { Set-Content -Path '" + dryMarker + "' -Value 'dry-unset' }; " +
+			"if ($env:CLOWDER_CHECK_PENDING) { Set-Content -Path '" + pendingMarker + "' -Value 'pending-set' } else { Set-Content -Path '" + pendingMarker + "' -Value 'pending-unset' }; " +
+			"Write-Output ('state=[' + $env:CLOWDER_CHECK_STATE + ']'); exit 0"
+	}
+
+	assertMarkers := func(label string) {
+		t.Helper()
+		if got, _ := os.ReadFile(dryMarker); strings.TrimSpace(string(got)) != "dry-set" {
+			t.Fatalf("%s must pass CLOWDER_SCHEDULE_DRY_RUN=1, got %q", label, string(got))
+		}
+		if got, _ := os.ReadFile(pendingMarker); strings.TrimSpace(string(got)) != "pending-unset" {
+			t.Fatalf("%s must not pass CLOWDER_CHECK_PENDING, got %q", label, string(got))
+		}
+	}
+
+	var draftRes struct {
+		Status string `json:"status"`
+		Stdout string `json:"stdout"`
+	}
+	postJSON(t, h, "/api/v1/schedules/test-check", map[string]any{
+		"name": "trial-http-draft", "checkCmd": script, "checkTimeoutSec": 10, "projectPaths": []string{wd},
+	}, http.StatusOK, &draftRes)
+	if draftRes.Status != "matched" || !strings.Contains(draftRes.Stdout, "state=[]") {
+		t.Fatalf("unexpected draft trial result: %+v", draftRes)
+	}
+	assertMarkers("draft test-check")
+
+	sc, err := st.CreateSchedule(ctx, store.Schedule{
+		Name: "trial-http-saved", CronExpr: "0 10 * * *", Timezone: "UTC", Prompt: "p",
+		CheckCmd: script, CheckTimeoutSec: 10, ProjectPaths: []string{wd}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedState := scheduler.ScheduleCheckStatePath(dbPath, sc.ID)
+	if expectedState == "" {
+		t.Fatalf("expected store-derived state path for file-backed db")
+	}
+
+	var savedRes struct {
+		Status string `json:"status"`
+		Stdout string `json:"stdout"`
+	}
+	postJSON(t, h, "/api/v1/schedules/"+sc.ID+"/test-check", `{}`, http.StatusOK, &savedRes)
+	if savedRes.Status != "matched" || !strings.Contains(savedRes.Stdout, "state=["+expectedState+"]") {
+		t.Fatalf("unexpected saved trial result (want state %q): %+v", expectedState, savedRes)
+	}
+	assertMarkers("saved test-check")
+	if _, err := os.Stat(expectedState); err == nil {
+		t.Fatalf("trial test-check must not create state file %s", expectedState)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(expectedState)); len(entries) != 0 {
+		t.Fatalf("trial test-check must not write state files, got %v", entries)
+	}
+}

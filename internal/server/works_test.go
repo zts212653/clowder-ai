@@ -3,13 +3,14 @@ package server
 import (
 	"bytes"
 	"context"
-	"io"
-	"mime/multipart"
+	"database/sql"
+	"errors"
+	"mime"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,49 +19,17 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
+	_ "modernc.org/sqlite"
 )
 
-func uploadMultipartWork(t *testing.T, tsURL string, fields map[string]string, fileName string, content []byte) *http.Response {
+func publishWorkHTTP(t testing.TB, h http.Handler, fields map[string]string, fileName string, content []byte) workPublication {
 	t.Helper()
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	for k, v := range fields {
-		if err := mw.WriteField(k, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	part, err := mw.CreateFormFile("file", fileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(content); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequest(http.MethodPost, tsURL+"/api/v1/works", &body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return resp
-}
-
-func publishWorkHTTP(t *testing.T, tsURL string, fields map[string]string, fileName string, content []byte) workPublication {
-	t.Helper()
-	resp := uploadMultipartWork(t, tsURL, fields, fileName, content)
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("publish %s status=%d body=%s", fileName, resp.StatusCode, string(b))
+	rec := postMultipart(t, h, "/api/v1/works", fields, []multipartFile{{name: fileName, data: content}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish %s status=%d body=%s", fileName, rec.Code, rec.Body.String())
 	}
 	var pub workPublication
-	mustDecodeJSON(t, b, &pub)
+	mustDecodeJSON(t, rec.Body.Bytes(), &pub)
 	return pub
 }
 
@@ -87,6 +56,9 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	srv, st, eng, dbPath := newTestServer(t, store.Agent{ID: "codex", Name: "Codex", DisplayName: "大橘", Adapter: "mock", Available: true})
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+
 	proj, err := st.EnsureProject(ctx, "clowder-ai", filepath.Dir(dbPath))
 	if err != nil {
 		t.Fatal(err)
@@ -95,12 +67,9 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	eng.SetCLIEnv(ts.URL, "clowder", dbPath)
 
 	// 1. Publish v1 HTML work
-	pub1 := publishWorkHTTP(t, ts.URL, map[string]string{
+	pub1 := publishWorkHTTP(t, h, map[string]string{
 		"slug": "perf-board", "title": "性能看板", "note": "初版", "topicId": topic.ID, "agentId": "codex",
 	}, "board.html", []byte("<!doctype html><h1>v1 board</h1>"))
 	if pub1.Work.LatestVersion != 1 || pub1.Work.Kind != store.WorkKindHTML || pub1.MessageID == "" {
@@ -111,7 +80,7 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 	}
 
 	// 2. Publish v2 reusing the same slug
-	pub2 := publishWorkHTTP(t, ts.URL, map[string]string{
+	pub2 := publishWorkHTTP(t, h, map[string]string{
 		"slug": "perf-board", "title": "性能看板终稿", "note": "补充 P95", "topicId": topic.ID, "agentId": "codex",
 	}, "board-v2.html", []byte("<!doctype html><h1>v2 board</h1>"))
 	if pub2.Work.ID != pub1.Work.ID || pub2.Work.LatestVersion != 2 || len(pub2.Work.Versions) != 2 {
@@ -119,16 +88,20 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 	}
 
 	// 3. Raw serving serves v1 snapshot with CSP sandbox header
-	recV1 := doJSON(t, srv.Handler(), http.MethodGet, pub2.Work.Versions[1].RawURL, nil, http.StatusOK, nil)
+	recV1 := doJSON(t, h, http.MethodGet, pub2.Work.Versions[1].RawURL, nil, http.StatusOK, nil)
 	if !strings.Contains(recV1.Body.String(), "v1 board") {
 		t.Fatalf("v1 raw mismatch: %s", recV1.Body.String())
 	}
 	assertWorksHTMLCSP(t, recV1.Result().Header.Get("Content-Security-Policy"))
 
-	// 4. Publish markdown doc and confirm automatic excerpt extraction
-	pub3 := publishWorkHTTP(t, ts.URL, map[string]string{"topicId": topic.ID, "agentId": "codex", "silent": "1"}, "report.md", []byte("# 压测结论\n\n整体 P95 稳定在 42ms 以内。\n"))
+	// 4. Silent publish extracts doc excerpt and appends zero messages to the topic timeline
+	msgsBefore, _ := st.ListMessages(ctx, topic.ID, 0)
+	pub3 := publishWorkHTTP(t, h, map[string]string{"topicId": topic.ID, "agentId": "codex", "silent": "1"}, "report.md", []byte("# 压测结论\n\n整体 P95 稳定在 42ms 以内。\n"))
 	if pub3.Work.Kind != store.WorkKindDoc || !strings.Contains(pub3.Version.Excerpt, "压测结论") {
 		t.Fatalf("expected doc kind and excerpt, got %+v", pub3)
+	}
+	if msgsAfter, err := st.ListMessages(ctx, topic.ID, 0); err != nil || len(msgsAfter) != len(msgsBefore) {
+		t.Fatalf("silent publish mutated topic timeline: before=%d after=%d err=%v", len(msgsBefore), len(msgsAfter), err)
 	}
 
 	// 5. Delete work removes DB record and snapshot directory
@@ -137,7 +110,7 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 	if _, err := os.Stat(workDir); err != nil {
 		t.Fatalf("expected snapshot dir %s to exist: %v", workDir, err)
 	}
-	delReq(t, srv.Handler(), "/api/v1/works/"+pub1.Work.ID, http.StatusOK)
+	delReq(t, h, "/api/v1/works/"+pub1.Work.ID, http.StatusOK)
 	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
 		t.Fatalf("expected snapshot dir removed after delete, stat err=%v", err)
 	}
@@ -145,23 +118,14 @@ func TestWorksPublishVersionRawAndDelete(t *testing.T) {
 
 func TestWorksPublishDuringDMTurnDoesNotPollutePublicTimeline(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
-	dbPath := filepath.Join(tmp, "clowder.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
 	ctx := context.Background()
-	for _, a := range []store.Agent{
-		{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true},
-		{ID: "antigravity", Name: "Antigravity", DisplayName: "斑斑", Adapter: "mock", Available: true},
-	} {
-		if _, err := st.CreateAgent(ctx, a); err != nil {
-			t.Fatal(err)
-		}
-	}
-	proj, err := st.EnsureProject(ctx, "stream-lm", tmp)
+	srv, st, eng, mock, dbPath := newMockTestServer(t,
+		store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true},
+		store.Agent{ID: "antigravity", Name: "Antigravity", DisplayName: "斑斑", Adapter: "mock", Available: true},
+	)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+
+	proj, err := st.EnsureProject(ctx, "stream-lm", filepath.Dir(dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +135,6 @@ func TestWorksPublishDuringDMTurnDoesNotPollutePublicTimeline(t *testing.T) {
 	}
 
 	dmStarted, dmRelease := make(chan struct{}), make(chan struct{})
-	mock := runtime.NewMockRunner()
 	mock.Handler = func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-dm-work"})
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "publishing inside DM"})
@@ -181,14 +144,6 @@ func TestWorksPublishDuringDMTurnDoesNotPollutePublicTimeline(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}
-	reg := runtime.NewDefaultRegistry()
-	reg.Register("mock", mock)
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
-	defer srv.Close()
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	eng.SetCLIEnv(ts.URL, "clowder", dbPath)
 
 	if _, err := eng.SendPeerDM(ctx, engine.PeerDMInput{
 		TopicID: topic.ID, FromAgentID: "codex", ToAgentID: "antigravity", Content: "please check chart",
@@ -201,7 +156,7 @@ func TestWorksPublishDuringDMTurnDoesNotPollutePublicTimeline(t *testing.T) {
 		t.Fatal("timed out waiting for DM turn to start")
 	}
 
-	publishWorkHTTP(t, ts.URL, map[string]string{
+	publishWorkHTTP(t, srv.Handler(), map[string]string{
 		"slug": "dm-chart", "title": "DM 产出的图表", "topicId": topic.ID, "agentId": "antigravity",
 	}, "chart.html", []byte("<!doctype html><h1>chart</h1>"))
 
@@ -223,25 +178,6 @@ func TestWorksPublishDuringDMTurnDoesNotPollutePublicTimeline(t *testing.T) {
 	}
 	if !attachedToDM {
 		t.Fatalf("expected work card to attach onto active DM reply message, msgs=%+v", msgs)
-	}
-}
-
-func TestWorksSavePreviewSilently(t *testing.T) {
-	t.Parallel()
-	srv, st, _, _, _ := newAttachmentTestServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	ctx := context.Background()
-	topic, err := st.CreateTopic(ctx, store.Topic{Title: "preview"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := publishWorkHTTP(t, ts.URL, map[string]string{"topicId": topic.ID, "silent": "1", "slug": "saved-example"}, "preview.html", []byte("<b>Example</b>"))
-	if result.Work.TopicID != topic.ID || result.Work.Kind != store.WorkKindHTML {
-		t.Fatalf("publish: %+v", result)
-	}
-	if messages, err := st.ListMessages(ctx, topic.ID, 0); err != nil || len(messages) != 0 {
-		t.Fatalf("unexpected timeline: %v %v", messages, err)
 	}
 }
 
@@ -329,19 +265,18 @@ func TestWorksOpenEventAndPublishOpen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+
 	topic, err := st.CreateTopic(ctx, store.Topic{Title: "原型对比"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	eng.SetCLIEnv(ts.URL, "clowder", dbPath)
-
 	events, cancel := eng.Broker().Subscribe(engine.GlobalTopicKey)
 	defer cancel()
 
-	// 1. Publish with open=1 emits both work_published and work_open
-	pub := publishWorkHTTP(t, ts.URL, map[string]string{
+	// 1. Publish with open=1 emits work_open
+	pub := publishWorkHTTP(t, h, map[string]string{
 		"topicId": topic.ID, "slug": "proto-open", "title": "可点击原型", "open": "1",
 	}, "proto.html", []byte("<!doctype html><html><body>ok</body></html>"))
 
@@ -362,8 +297,8 @@ func TestWorksOpenEventAndPublishOpen(t *testing.T) {
 		}
 	}
 
-	// 2. Explicit POST /api/v1/works/{slug}/open emits work_open
-	postJSON(t, srv.Handler(), "/api/v1/works/proto-open/open", `{"version":1}`, http.StatusOK, nil)
+	// 2. Explicit POST /works/{slug}/open emits work_open; missing work returns 404.
+	postJSON(t, h, "/api/v1/works/proto-open/open", `{"version":1}`, http.StatusOK, nil)
 	select {
 	case ev := <-events:
 		if ev.Type != "work_open" {
@@ -372,87 +307,35 @@ func TestWorksOpenEventAndPublishOpen(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for explicit work_open SSE event")
 	}
-
-	// 3. Missing work returns 404
-	postJSON(t, srv.Handler(), "/api/v1/works/nonexistent-slug/open", nil, http.StatusNotFound, nil)
-}
-
-func TestWorksRawSecurityHeadersForActiveDocuments(t *testing.T) {
-	t.Parallel()
-	srv, st, _, _, _ := newAttachmentTestServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	topic, err := st.CreateTopic(context.Background(), store.Topic{Title: "work-xss"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publish := func(slug, name string, data []byte) workPublication {
-		return publishWorkHTTP(t, ts.URL, map[string]string{"topicId": topic.ID, "slug": slug, "silent": "1"}, name, data)
-	}
-
-	// 1. Active XHTML document must never render inline without sandbox CSP.
-	xhtmlPub := publish("evil-xhtml", "evil.xhtml", []byte(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`))
-	if xhtmlPub.Work.Latest == nil || xhtmlPub.Work.Latest.RawURL == "" {
-		t.Fatalf("missing Latest.RawURL: %+v", xhtmlPub.Work)
-	}
-	xhtmlRec := doJSON(t, srv.Handler(), http.MethodGet, xhtmlPub.Work.Latest.RawURL, nil, http.StatusOK, nil)
-	if got := xhtmlRec.Result().Header.Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Fatalf("xhtml nosniff=%q", got)
-	}
-	if got := xhtmlRec.Result().Header.Get("Content-Security-Policy"); got != attachmentSandboxCSP {
-		t.Fatalf("xhtml CSP=%q want %q", got, attachmentSandboxCSP)
-	}
-	if got := xhtmlRec.Result().Header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") {
-		t.Fatalf("xhtml Content-Disposition=%q want attachment", got)
-	}
-
-	// 2. SVG work keeps strict sandbox CSP without allow-scripts or allow-same-origin.
-	svgPub := publish("evil-svg", "evil.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`))
-	svgRec := doJSON(t, srv.Handler(), http.MethodGet, svgPub.Work.Latest.RawURL, nil, http.StatusOK, nil)
-	svgCSP := svgRec.Result().Header.Get("Content-Security-Policy")
-	if !strings.Contains(svgCSP, "sandbox;") || !strings.Contains(svgCSP, "default-src 'none'") ||
-		strings.Contains(svgCSP, "allow-scripts") || strings.Contains(svgCSP, "allow-same-origin") {
-		t.Fatalf("unexpected svg csp=%q", svgCSP)
-	}
-
-	// 3. HTML work keeps sandboxed visualHTMLCSP inline and strict sandbox CSP + attachment on ?download=1.
-	htmlPub := publish("proto-html", "proto.html", []byte(`<!doctype html><html><body><script>console.log(1)</script></body></html>`))
-	htmlRec := doJSON(t, srv.Handler(), http.MethodGet, htmlPub.Work.Latest.RawURL, nil, http.StatusOK, nil)
-	assertWorksHTMLCSP(t, htmlRec.Result().Header.Get("Content-Security-Policy"))
-
-	htmlDL := doJSON(t, srv.Handler(), http.MethodGet, htmlPub.Work.Latest.RawURL+"?download=1", nil, http.StatusOK, nil)
-	if got := htmlDL.Result().Header.Get("Content-Security-Policy"); got != attachmentSandboxCSP {
-		t.Fatalf("html download CSP=%q want %q", got, attachmentSandboxCSP)
-	}
-	if got := htmlDL.Result().Header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") {
-		t.Fatalf("html download Content-Disposition=%q want attachment", got)
-	}
+	postJSON(t, h, "/api/v1/works/nonexistent-slug/open", nil, http.StatusNotFound, nil)
 }
 
 func TestWorksRawSecurityHeadersAcrossVersions(t *testing.T) {
 	t.Parallel()
-	srv, st, _, _, _ := newAttachmentTestServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+
 	topic, err := st.CreateTopic(context.Background(), store.Topic{Title: "work-cross-version-csp"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publish := func(slug, name string, data []byte) workPublication {
-		return publishWorkHTTP(t, ts.URL, map[string]string{"topicId": topic.ID, "slug": slug, "silent": "1"}, name, data)
+		return publishWorkHTTP(t, h, map[string]string{"topicId": topic.ID, "slug": slug, "silent": "1"}, name, data)
 	}
-	getRaw := func(rawURL string) *httptest.ResponseRecorder {
+	getRaw := func(rawURL string) http.Header {
 		t.Helper()
-		rec := doJSON(t, srv.Handler(), http.MethodGet, rawURL, nil, http.StatusOK, nil)
-		if got := rec.Result().Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		rec := doJSON(t, h, http.MethodGet, rawURL, nil, http.StatusOK, nil)
+		hdr := rec.Result().Header
+		if got := hdr.Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Fatalf("GET %s X-Content-Type-Options=%q want nosniff", rawURL, got)
 		}
-		return rec
+		return hdr
 	}
 
 	htmlBody := []byte(`<!doctype html><html><body><h1>v2 board</h1><script>console.log(1)</script></body></html>`)
 
-	// 1. Non-HTML active documents published as v1 stay attachment + attachmentSandboxCSP even after v2 switches to HTML.
+	// 1. Non-HTML active documents stay attachment + attachmentSandboxCSP even after v2 switches to HTML.
 	for _, tc := range []struct {
 		slug, fileName string
 		data           []byte
@@ -472,14 +355,14 @@ func TestWorksRawSecurityHeadersAcrossVersions(t *testing.T) {
 		if v2.Work.Kind != store.WorkKindHTML || v2.Work.LatestVersion != 2 {
 			t.Fatalf("%s v2 expected WorkKindHTML latest=2, got %+v", tc.slug, v2.Work)
 		}
-		v1Raw := getRaw(v1.Work.Latest.RawURL)
-		if csp := v1Raw.Result().Header.Get("Content-Security-Policy"); csp != attachmentSandboxCSP || strings.Contains(csp, "allow-scripts") {
+		v1Hdr := getRaw(v1.Work.Latest.RawURL)
+		if csp := v1Hdr.Get("Content-Security-Policy"); csp != attachmentSandboxCSP || strings.Contains(csp, "allow-scripts") {
 			t.Fatalf("%s v1 (%s) CSP=%q want %q", tc.slug, tc.fileName, csp, attachmentSandboxCSP)
 		}
-		if disp := v1Raw.Result().Header.Get("Content-Disposition"); !strings.HasPrefix(disp, "attachment") {
+		if disp := v1Hdr.Get("Content-Disposition"); !strings.HasPrefix(disp, "attachment") {
 			t.Fatalf("%s v1 (%s) Content-Disposition=%q want attachment", tc.slug, tc.fileName, disp)
 		}
-		assertWorksHTMLCSP(t, getRaw(v2.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"))
+		assertWorksHTMLCSP(t, getRaw(v2.Work.Latest.RawURL).Get("Content-Security-Policy"))
 	}
 
 	// 2. SVG v1 followed by HTML v2 keeps strict scriptless SVG sandbox CSP.
@@ -488,10 +371,10 @@ func TestWorksRawSecurityHeadersAcrossVersions(t *testing.T) {
 	if svgV2.Work.Kind != store.WorkKindHTML {
 		t.Fatalf("cross-svg v2 kind=%q want html", svgV2.Work.Kind)
 	}
-	if svgCSP := getRaw(svgV1.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); svgCSP != workSVGSandboxCSP || strings.Contains(svgCSP, "allow-scripts") || strings.Contains(svgCSP, "allow-same-origin") {
+	if svgCSP := getRaw(svgV1.Work.Latest.RawURL).Get("Content-Security-Policy"); svgCSP != workSVGSandboxCSP || strings.Contains(svgCSP, "allow-scripts") || strings.Contains(svgCSP, "allow-same-origin") {
 		t.Fatalf("cross-svg v1 CSP=%q want %q", svgCSP, workSVGSandboxCSP)
 	}
-	assertWorksHTMLCSP(t, getRaw(svgV2.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"))
+	assertWorksHTMLCSP(t, getRaw(svgV2.Work.Latest.RawURL).Get("Content-Security-Policy"))
 
 	// 3. Reverse cross-version: HTML v1 -> doc/image/media keeps per-version headers.
 	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
@@ -502,33 +385,30 @@ func TestWorksRawSecurityHeadersAcrossVersions(t *testing.T) {
 	if revV4.Work.Kind != store.WorkKindMedia || revV4.Work.LatestVersion != 4 {
 		t.Fatalf("cross-reverse v4 kind=%q latest=%d", revV4.Work.Kind, revV4.Work.LatestVersion)
 	}
-	assertWorksHTMLCSP(t, getRaw(revV1.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"))
+	assertWorksHTMLCSP(t, getRaw(revV1.Work.Latest.RawURL).Get("Content-Security-Policy"))
 	revV1DL := getRaw(revV1.Work.Latest.RawURL + "?download=1")
-	if got := revV1DL.Result().Header.Get("Content-Security-Policy"); got != attachmentSandboxCSP {
-		t.Fatalf("cross-reverse v1 download CSP=%q want %q", got, attachmentSandboxCSP)
+	if revV1DL.Get("Content-Security-Policy") != attachmentSandboxCSP || !strings.HasPrefix(revV1DL.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("cross-reverse v1 download headers mismatch: csp=%q disp=%q", revV1DL.Get("Content-Security-Policy"), revV1DL.Get("Content-Disposition"))
 	}
-	if got := revV1DL.Result().Header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") {
-		t.Fatalf("cross-reverse v1 download Content-Disposition=%q want attachment", got)
-	}
-	if got := getRaw(revV2.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); got != attachmentSandboxCSP {
+	if got := getRaw(revV2.Work.Latest.RawURL).Get("Content-Security-Policy"); got != attachmentSandboxCSP {
 		t.Fatalf("cross-reverse v2 (.md) CSP=%q want %q", got, attachmentSandboxCSP)
 	}
-	if got := getRaw(revV3.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); got != attachmentImageSandboxCSP {
+	if got := getRaw(revV3.Work.Latest.RawURL).Get("Content-Security-Policy"); got != attachmentImageSandboxCSP {
 		t.Fatalf("cross-reverse v3 (.png) CSP=%q want %q", got, attachmentImageSandboxCSP)
 	}
-	if got := getRaw(revV4.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); got != "" {
+	if got := getRaw(revV4.Work.Latest.RawURL).Get("Content-Security-Policy"); got != "" {
 		t.Fatalf("cross-reverse v4 (.mp4) CSP=%q want empty", got)
 	}
 
 	// 4. Plain text -> PNG and PDF -> HTML keep original version headers.
 	txtV1 := publish("cross-txt-img", "notes.txt", []byte("hello world\n"))
 	_ = publish("cross-txt-img", "shot.png", pngHeader)
-	if got := getRaw(txtV1.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); got != attachmentSandboxCSP {
+	if got := getRaw(txtV1.Work.Latest.RawURL).Get("Content-Security-Policy"); got != attachmentSandboxCSP {
 		t.Fatalf("cross-txt-img v1 (.txt) CSP=%q want %q", got, attachmentSandboxCSP)
 	}
 	pdfV1 := publish("cross-pdf-html", "report.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"))
 	_ = publish("cross-pdf-html", "board.html", htmlBody)
-	if got := getRaw(pdfV1.Work.Latest.RawURL).Result().Header.Get("Content-Security-Policy"); got != "" {
+	if got := getRaw(pdfV1.Work.Latest.RawURL).Get("Content-Security-Policy"); got != "" {
 		t.Fatalf("cross-pdf-html v1 (.pdf) CSP=%q want empty", got)
 	}
 }
@@ -536,6 +416,9 @@ func TestWorksRawSecurityHeadersAcrossVersions(t *testing.T) {
 func TestWorksVersionRawCanceledRequestReturns499Without5xxLog(t *testing.T) {
 	ctx := context.Background()
 	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	handler := srv.Handler()
+
 	proj, err := st.EnsureProject(ctx, "clowder-ai", filepath.Dir(dbPath))
 	if err != nil {
 		t.Fatal(err)
@@ -544,20 +427,15 @@ func TestWorksVersionRawCanceledRequestReturns499Without5xxLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	eng.SetCLIEnv(ts.URL, "clowder", dbPath)
 
 	htmlBody := []byte("<!doctype html><html><body><h1>canceled-read-regression</h1></body></html>")
-	pub := publishWorkHTTP(t, ts.URL, map[string]string{"slug": "cancel-read-html", "title": "取消读取回归测试", "topicId": topic.ID, "silent": "1"}, "page.html", htmlBody)
-
-	handler := srv.Handler()
+	pub := publishWorkHTTP(t, handler, map[string]string{"slug": "cancel-read-html", "title": "取消读取回归测试", "topicId": topic.ID, "silent": "1"}, "page.html", htmlBody)
 	rawPath := pub.Work.Latest.RawURL
-	var logBuf bytes.Buffer
-	restoreLog := applog.SetOutputForTest(&logBuf)
-	defer restoreLog()
 
-	// 1. Canceled request on raw version & related work query paths returns 499 without request.5xx.
+	var logBuf bytes.Buffer
+	defer applog.SetOutputForTest(&logBuf)()
+
+	// 1. Canceled requests return 499 without request.5xx.
 	for _, tc := range []struct{ name, method, path string }{
 		{"raw", http.MethodGet, rawPath},
 		{"raw-download", http.MethodGet, rawPath + "?download=1"},
@@ -568,39 +446,34 @@ func TestWorksVersionRawCanceledRequestReturns499Without5xxLog(t *testing.T) {
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
 		rec := doJSON(t, handler, tc.method, "http://127.0.0.1"+tc.path, nil, statusClientClosedRequest, nil, withLocal, func(r *http.Request) { *r = *r.WithContext(canceledCtx) })
-		if !strings.Contains(rec.Body.String(), "request canceled") {
-			t.Fatalf("%s canceled body=%s want request canceled", tc.name, rec.Body.String())
-		}
-		if strings.Contains(logBuf.String(), "request.5xx") {
-			t.Fatalf("%s canceled unexpectedly logged request.5xx: %s", tc.name, logBuf.String())
+		if !strings.Contains(rec.Body.String(), "request canceled") || strings.Contains(logBuf.String(), "request.5xx") {
+			t.Fatalf("%s canceled mismatch: body=%s log=%s", tc.name, rec.Body.String(), logBuf.String())
 		}
 	}
 
-	// 2. Subsequent normal read succeeds with 200, exact body, and security headers intact.
+	// 2. Subsequent normal and Range/206 reads succeed with headers intact.
 	logBuf.Reset()
 	recOK := doJSON(t, handler, http.MethodGet, "http://127.0.0.1"+rawPath, nil, http.StatusOK, nil)
 	if !bytes.Equal(recOK.Body.Bytes(), htmlBody) || recOK.Result().Header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("normal reread mismatch: body=%q nosniff=%q", recOK.Body.String(), recOK.Result().Header.Get("X-Content-Type-Options"))
+		t.Fatalf("normal reread mismatch")
 	}
 	assertWorksHTMLCSP(t, recOK.Result().Header.Get("Content-Security-Policy"))
 
-	// 3. Range request returns 206 Partial Content with security headers intact.
 	recRange := doJSON(t, handler, http.MethodGet, "http://127.0.0.1"+rawPath, nil, http.StatusPartialContent, nil, withHeader("Range", "bytes=0-14"))
 	if !bytes.Equal(recRange.Body.Bytes(), htmlBody[:15]) || recRange.Result().Header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("range mismatch: body=%q nosniff=%q", recRange.Body.String(), recRange.Result().Header.Get("X-Content-Type-Options"))
+		t.Fatalf("range mismatch")
 	}
 	assertWorksHTMLCSP(t, recRange.Result().Header.Get("Content-Security-Policy"))
 
-	// 4. Missing version -> 404, version 0 -> 400, neither logs request.5xx.
+	// 3. Missing version -> 404, version 0 -> 400 without 5xx log; closed DB -> 500 with request.5xx.
 	doJSON(t, handler, http.MethodGet, "http://127.0.0.1/api/v1/works/"+pub.Work.ID+"/versions/99/raw", nil, http.StatusNotFound, nil)
 	doJSON(t, handler, http.MethodGet, "http://127.0.0.1/api/v1/works/"+pub.Work.ID+"/versions/0/raw", nil, http.StatusBadRequest, nil)
 	if strings.Contains(logBuf.String(), "request.5xx") {
-		t.Fatalf("normal/404/400 requests unexpectedly logged request.5xx: %s", logBuf.String())
+		t.Fatalf("normal/404/400 logged request.5xx: %s", logBuf.String())
 	}
 
-	// 5. Real storage failure (closed DB) still returns 500 and logs request.5xx.
 	if err := st.Close(); err != nil {
-		t.Fatalf("close store: %v", err)
+		t.Fatal(err)
 	}
 	logBuf.Reset()
 	doJSON(t, handler, http.MethodGet, "http://127.0.0.1"+rawPath, nil, http.StatusInternalServerError, nil)
@@ -611,16 +484,16 @@ func TestWorksVersionRawCanceledRequestReturns499Without5xxLog(t *testing.T) {
 
 func TestDeleteWorkDoesNotFollowSymlinkToAnotherWorkSnapshot(t *testing.T) {
 	t.Parallel()
-	srv, _, eng, _, _ := newAttachmentTestServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	srv, _, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
 
 	worksRoot, err := eng.WorksRootDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	workA := publishWorkHTTP(t, ts.URL, map[string]string{"slug": "work-a", "title": "work-a"}, "note.md", []byte("fixture-work-a")).Work
-	workB := publishWorkHTTP(t, ts.URL, map[string]string{"slug": "work-b", "title": "work-b"}, "note.md", []byte("fixture-work-b")).Work
+	workA := publishWorkHTTP(t, h, map[string]string{"slug": "work-a", "title": "work-a"}, "note.md", []byte("fixture-work-a")).Work
+	workB := publishWorkHTTP(t, h, map[string]string{"slug": "work-b", "title": "work-b"}, "note.md", []byte("fixture-work-b")).Work
 	dirA, dirB := filepath.Join(worksRoot, workA.ID), filepath.Join(worksRoot, workB.ID)
 
 	if err := os.Rename(dirA, dirA+"-moved"); err != nil {
@@ -629,13 +502,127 @@ func TestDeleteWorkDoesNotFollowSymlinkToAnotherWorkSnapshot(t *testing.T) {
 	if err := procutil.LinkDir(dirB, dirA); err != nil {
 		t.Fatalf("LinkDir: %v", err)
 	}
-	if _, err := srv.deleteWork(t.Context(), workA.ID); err != nil {
-		t.Fatalf("deleteWork(A): %v", err)
-	}
+	delReq(t, h, "/api/v1/works/"+workA.ID, http.StatusOK)
 	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
 		t.Fatalf("expected symlink dirA to be detached, err=%v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dirB, "v1", "note.md")); err != nil || string(got) != "fixture-work-b" {
 		t.Fatalf("deleting linked work A destroyed work B snapshot: data=%q err=%v", string(got), err)
+	}
+}
+
+func TestWorkPublishCrossPlatformNamesDownloadAndRoundTrip(t *testing.T) {
+	t.Parallel()
+	srv, _, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+
+	for _, tc := range []struct {
+		slug, rawName string
+		payload       []byte
+	}{
+		{"bad-angle", "a<b>.txt", []byte("work-angle")},
+		{"bad-ads", "evil.html:stream", []byte("work-ads-data")},
+		{"bad-con", "CON.txt", []byte("work-con")},
+		{"bad-nul", "NUL", []byte("work-nul")},
+		{"bad-trail", "foo. ", []byte("work-trail")},
+	} {
+		t.Run(tc.rawName, func(t *testing.T) {
+			pub := publishWorkHTTP(t, h, map[string]string{"slug": tc.slug, "title": tc.slug}, tc.rawName, tc.payload)
+			if err := procutil.ValidateFSSegment(pub.Version.FileName); err != nil {
+				t.Fatalf("filename %q failed validation: %v", pub.Version.FileName, err)
+			}
+			if pub.Version.SizeBytes != int64(len(tc.payload)) {
+				t.Fatalf("version size=%d want %d", pub.Version.SizeBytes, len(tc.payload))
+			}
+			rawRec := doJSON(t, h, http.MethodGet, "/api/v1/works/"+pub.Work.ID+"/versions/1/raw", nil, http.StatusOK, nil)
+			if !bytes.Equal(rawRec.Body.Bytes(), tc.payload) {
+				t.Fatalf("raw body=%q want %q", rawRec.Body.Bytes(), tc.payload)
+			}
+			dlRec := doJSON(t, h, http.MethodGet, "/api/v1/works/"+pub.Work.ID+"/versions/1/raw?download=1", nil, http.StatusOK, nil)
+			if !bytes.Equal(dlRec.Body.Bytes(), tc.payload) {
+				t.Fatalf("download body=%q want %q", dlRec.Body.Bytes(), tc.payload)
+			}
+			disp, params, err := mime.ParseMediaType(dlRec.Header().Get("Content-Disposition"))
+			if err != nil || disp != "attachment" || params["filename"] != pub.Version.FileName {
+				t.Fatalf("Content-Disposition=%q err=%v", dlRec.Header().Get("Content-Disposition"), err)
+			}
+		})
+	}
+}
+
+func TestWorkPublishFailureCleansUpEmptyDirsAndPreservesHistory(t *testing.T) {
+	t.Parallel()
+	srv, _, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+	worksRoot, err := eng.WorksRootDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	postWork := func(slug, name, data string) *http.Response {
+		return postMultipart(t, h, "/api/v1/works", map[string]string{"slug": slug, "silent": "1"}, []multipartFile{{name: name, data: []byte(data)}}).Result()
+	}
+
+	// 1. Rename EINVAL on v1: returns sanitized 400 and leaves worksRoot empty.
+	srv.osHooks.workSnapshotRename = func(oldPath, newPath string) error {
+		return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: syscall.EINVAL}
+	}
+	rec1 := postMultipart(t, h, "/api/v1/works", map[string]string{"slug": "fail-v1", "silent": "1"}, []multipartFile{{name: "report.txt", data: []byte("v1")}})
+	if rec1.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on EINVAL rename, got %d body=%s", rec1.Code, rec1.Body.String())
+	}
+	assertJSONErrorNoPathLeak(t, "rename error", rec1.Body.Bytes(), worksRoot, filepath.Dir(dbPath))
+	if entries, err := os.ReadDir(worksRoot); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty worksRoot, got %v err=%v", entries, err)
+	}
+
+	// 2. Publish healthy v1, then inject rename failure on v2 -> v2 dir cleaned up, v1 intact.
+	srv.osHooks.workSnapshotRename = nil
+	work := publishWorkHTTP(t, h, map[string]string{"slug": "keep-history", "silent": "1"}, "report.txt", []byte("v1-good")).Work
+	v1File := filepath.Join(worksRoot, work.ID, "v1", "report.txt")
+	if got, err := os.ReadFile(v1File); err != nil || string(got) != "v1-good" {
+		t.Fatalf("expected v1 file intact: %q err=%v", string(got), err)
+	}
+
+	srv.osHooks.workSnapshotRename = func(oldPath, newPath string) error {
+		return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: errors.New("simulated io failure")}
+	}
+	recV2 := postMultipart(t, h, "/api/v1/works", map[string]string{"slug": "keep-history", "silent": "1"}, []multipartFile{{name: "report-v2.txt", data: []byte("v2-bad")}})
+	if recV2.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on v2 io failure, got %d body=%s", recV2.Code, recV2.Body.String())
+	}
+	assertJSONErrorNoPathLeak(t, "v2 rename error", recV2.Body.Bytes(), worksRoot)
+	if _, err := os.Stat(filepath.Join(worksRoot, work.ID, "v2")); !os.IsNotExist(err) {
+		t.Fatalf("expected failed v2 dir removed, stat err=%v", err)
+	}
+	if got, err := os.ReadFile(v1File); err != nil || string(got) != "v1-good" {
+		t.Fatalf("expected v1 preserved after v2 failure: %q err=%v", string(got), err)
+	}
+
+	// 3. DB insert failure after snapshot move cleans up moved file & empty dirs for both new work and v2.
+	srv.osHooks.workSnapshotRename = nil
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TRIGGER fail_work_version_insert BEFORE INSERT ON work_versions BEGIN SELECT RAISE(ABORT, 'injected db failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if r := postWork("db-fail-new", "new.txt", "new-data"); r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on db failure for new work, got %d", r.StatusCode)
+	}
+	if rootEntries, err := os.ReadDir(worksRoot); err != nil || len(rootEntries) != 1 || rootEntries[0].Name() != work.ID {
+		t.Fatalf("expected only %s in worksRoot, got %v err=%v", work.ID, rootEntries, err)
+	}
+	if r := postWork("keep-history", "v2.txt", "v2-data"); r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on db failure for v2, got %d", r.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(worksRoot, work.ID, "v2")); !os.IsNotExist(err) {
+		t.Fatalf("expected db-failed v2 dir removed, stat err=%v", err)
+	}
+	if got, err := os.ReadFile(v1File); err != nil || string(got) != "v1-good" {
+		t.Fatalf("expected v1 preserved after db-failed v2: %q err=%v", string(got), err)
 	}
 }

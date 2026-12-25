@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,9 +61,7 @@ func runFakeGH() int {
 		}
 		return ""
 	}
-	title := get("--title")
-	repo := get("-R")
-	bodyFile := get("--body-file")
+	title, repo, bodyFile := get("--title"), get("-R"), get("--body-file")
 	if repo != "zts212653/clowder-ai" || title == "" || bodyFile == "" {
 		return 4
 	}
@@ -72,11 +69,7 @@ func runFakeGH() int {
 	if err != nil || len(data) == 0 || !utf8.Valid(data) || bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
 		return 5
 	}
-	call, _ := json.Marshal(map[string]any{
-		"args": args,
-		"body": string(data),
-		"file": bodyFile,
-	})
+	call, _ := json.Marshal(map[string]any{"args": args, "body": string(data), "file": bodyFile})
 	_ = os.WriteFile(filepath.Join(root, "call.json"), call, 0o600)
 	switch mode {
 	case "fail":
@@ -91,9 +84,7 @@ func runFakeGH() int {
 	}
 }
 
-type fakeGHFixture struct {
-	root string
-}
+type fakeGHFixture struct{ root string }
 
 func (f fakeGHFixture) setMode(t *testing.T, mode string) {
 	t.Helper()
@@ -134,11 +125,7 @@ func (f fakeGHFixture) call(t *testing.T) (map[string]any, bool) {
 			args = append(args, a)
 		}
 	}
-	return map[string]any{
-		"args": args,
-		"body": string(bodyBytes),
-		"file": string(fileBytes),
-	}, true
+	return map[string]any{"args": args, "body": string(bodyBytes), "file": string(fileBytes)}, true
 }
 
 func isolateFeedbackHome(t *testing.T) string {
@@ -148,10 +135,9 @@ func isolateFeedbackHome(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-	t.Setenv("npm_config_cache", "")
-	t.Setenv("NPM_CONFIG_PREFIX", "")
-	t.Setenv("PNPM_HOME", "")
-	t.Setenv("GROK_HOME", "")
+	for _, k := range []string{"npm_config_cache", "NPM_CONFIG_PREFIX", "PNPM_HOME", "GROK_HOME"} {
+		t.Setenv(k, "")
+	}
 	return home
 }
 
@@ -181,7 +167,6 @@ func installFakeGH(t *testing.T, mode string) fakeGHFixture {
 		}
 		_ = os.Chmod(dest, 0o755)
 	} else {
-		// Lightweight POSIX fake gh avoids launching the ~65MB -race server.test binary repeatedly.
 		dest := filepath.Join(binDir, "gh")
 		script := `#!/bin/sh
 root="$CLOWDER_FAKE_GH_DIR"
@@ -252,9 +237,9 @@ func newFeedbackTestServer(t *testing.T) (*Server, string) {
 	return srv, filepath.Dir(dbPath)
 }
 
-func doFeedbackRequest(t *testing.T, ts *httptest.Server, method, path string, body any) (int, map[string]any) {
+func doFeedbackRequest(t *testing.T, h http.Handler, method, path string, body any) (int, map[string]any) {
 	t.Helper()
-	rec := doReq(t, ts.Config.Handler, method, path, body, withLocal)
+	rec := doReq(t, h, method, path, body, withLocal)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
@@ -272,58 +257,76 @@ func feedbackRecordFromResponse(t *testing.T, resp map[string]any) map[string]an
 	return rec
 }
 
+func mountFeedbackPlugin(t *testing.T, srv *Server, dir string, mf plugins.Manifest, extraFiles map[string]string) *plugins.Manager {
+	t.Helper()
+	pluginsDir := filepath.Join(dir, "plugins")
+	pdir := filepath.Join(pluginsDir, mf.ID)
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range extraFiles {
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(name, ".sh") {
+			mode = 0o755
+		}
+		if err := os.WriteFile(filepath.Join(pdir, name), []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := json.MarshalIndent(mf, "", "  ")
+	if err := os.WriteFile(filepath.Join(pdir, plugins.ManifestFileName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(pluginsDir, nil)
+	pm.SetBundledDirs()
+	pm.Reload()
+	srv.SetPluginsManager(pm)
+	return pm
+}
+
 func TestFeedbackStatusAndSubmitWithFakeGH(t *testing.T) {
 	fixture := installFakeGH(t, "ok")
 	srv, dir := newFeedbackTestServer(t)
-	logPath := filepath.Join(dir, "server.log")
-	logData := strings.Join([]string{
+	h := srv.Handler()
+
+	// Seed server.log with > feedbackLogLineLimit lines + secrets to verify both redaction & line capping.
+	logLines := []string{
 		`2026-12-18 11:30:58.335 INF [app] Clowder AI dev listening on http://127.0.0.1:49327 (db: E:\work\clowder.db)`,
-		`2026-12-18 11:31:00.000 WRN [http] request.slow method=GET path=/api token=ghp_LOGFAKESECRET12345678901234567890`,
-		`2026-12-18 11:31:01.000 ERR [engine] failed reading C:\Users\张三\我的 项目\config.json Authorization: Bearer LOGSECRET123456789`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(logPath, []byte(logData), 0o644); err != nil {
+	}
+	for i := 0; i < 8; i++ {
+		logLines = append(logLines, fmt.Sprintf(`2026-12-18 11:31:0%d.000 WRN [http] request.slow %d token=ghp_LOGFAKESECRET12345678901234567890 path=/Users/alice/private/%d.log`, i, i, i))
+	}
+	logLines = append(logLines, `2026-12-18 11:31:09.000 ERR [engine] failed reading C:\Users\张三\我的 项目\config.json Authorization: Bearer LOGSECRET123456789 {"apiKey":"sk-LIMITSECRET1234567890"}`)
+	if err := os.WriteFile(filepath.Join(dir, "server.log"), []byte(strings.Join(logLines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatalf("write log fixture: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
 
-	code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status code = %d body=%v", code, status)
-	}
-	if status["version"] != "v2.0.0" || status["os"] != goruntime.GOOS {
-		t.Fatalf("unexpected env status: %v", status)
-	}
-	if status["ghInstalled"] != true || status["ghLoggedIn"] != true {
-		t.Fatalf("expected gh installed+logged in, got %v", status)
+	code, status := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
+	if code != http.StatusOK || status["version"] != "v2.0.0" || status["os"] != goruntime.GOOS ||
+		status["ghInstalled"] != true || status["ghLoggedIn"] != true {
+		t.Fatalf("unexpected env status: code=%d body=%v", code, status)
 	}
 	if _, hasLog := status["logSummary"]; hasLog {
-		t.Fatalf("status must not read or include server log summary by default: %v", status)
+		t.Fatalf("status must not include server log summary by default: %v", status)
 	}
-	code, logResp := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/log-summary", nil)
+	if recs, ok := status["records"].([]any); !ok || len(recs) != 0 {
+		t.Fatalf("expected empty records array, got %#v", status["records"])
+	}
+
+	code, logResp := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/log-summary", nil)
 	if code != http.StatusOK {
 		t.Fatalf("log summary code = %d body=%v", code, logResp)
 	}
 	logSummary, _ := logResp["logSummary"].(string)
-	if logSummary == "" {
-		t.Fatalf("expected sanitized log summary")
+	summaryLines := strings.Split(strings.TrimSpace(logSummary), "\n")
+	if logSummary == "" || len(summaryLines) > feedbackLogLineLimit {
+		t.Fatalf("expected non-empty capped log summary (<=%d lines), got %d: %s", feedbackLogLineLimit, len(summaryLines), logSummary)
 	}
-	for _, bad := range []string{
-		"LOGFAKESECRET", "LOGSECRET", "ghp_", "Bearer LOG",
-		`C:\Users\张三`, "我的 项目", "E:\\work\\clowder.db",
-	} {
-		if strings.Contains(logSummary, bad) {
-			t.Fatalf("log summary leaked %q: %s", bad, logSummary)
-		}
-	}
-	if strings.Contains(logSummary, "INF [app]") {
-		t.Fatalf("log summary should only contain errors/warnings: %s", logSummary)
-	}
+	assertNoStrings(t, "log summary", logSummary,
+		"INF [app]", "LOGFAKESECRET", "LOGSECRET", "ghp_", "sk-LIMIT", "Bearer LOG",
+		`C:\Users\张三`, "我的 项目", "E:\\work\\clowder.db", "/Users/alice/private")
 	if !strings.Contains(logSummary, "WRN [http]") || !strings.Contains(logSummary, "ERR [engine]") {
 		t.Fatalf("expected WRN/ERR lines in summary: %s", logSummary)
-	}
-	if recs, ok := status["records"].([]any); !ok || len(recs) != 0 {
-		t.Fatalf("expected empty records array, got %#v", status["records"])
 	}
 
 	title := `崩溃 Bearer title-secret-123456789 ghp_TITLESECRET12345678901234567890`
@@ -338,18 +341,12 @@ func TestFeedbackStatusAndSubmitWithFakeGH(t *testing.T) {
 		`配置 api_key="fake-value-12345" 和 token='my private value'`,
 		`另试 api_key: "colon-secret-value" 与 token := "assign secret value"`,
 	}, "\n")
-	code, submit := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":               "bug",
-		"title":              title,
-		"description":        description,
-		"analysisTopicId":    "topic-123",
-		"analysisTopicTitle": "反馈分析：崩溃 sk-proj-TITLESECRET1234567890",
+	code, submit := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": title, "description": description,
+		"analysisTopicId": "topic-123", "analysisTopicTitle": "反馈分析：崩溃 sk-proj-TITLESECRET1234567890",
 	})
-	if code != http.StatusOK {
-		t.Fatalf("submit code = %d body=%v", code, submit)
-	}
-	if submit["historySaved"] != true {
-		t.Fatalf("expected historySaved=true: %v", submit)
+	if code != http.StatusOK || submit["historySaved"] != true {
+		t.Fatalf("submit code=%d body=%v", code, submit)
 	}
 	record := feedbackRecordFromResponse(t, submit)
 	if record["url"] != "https://github.com/zts212653/clowder-ai/issues/987654" {
@@ -364,53 +361,34 @@ func TestFeedbackStatusAndSubmitWithFakeGH(t *testing.T) {
 
 	call, ok := fixture.call(t)
 	if !ok {
-		t.Fatalf("expected fake gh call.json")
+		t.Fatal("expected fake gh call")
 	}
-	args, _ := call["args"].([]any)
-	joinedArgs := fmt.Sprint(args)
-	if !strings.Contains(joinedArgs, "issue") || !strings.Contains(joinedArgs, "create") ||
-		!strings.Contains(joinedArgs, "zts212653/clowder-ai") {
-		t.Fatalf("unexpected gh args: %v", args)
+	joinedArgs := fmt.Sprint(call["args"])
+	if !strings.Contains(joinedArgs, "issue") || !strings.Contains(joinedArgs, "create") || !strings.Contains(joinedArgs, "zts212653/clowder-ai") {
+		t.Fatalf("unexpected gh args: %v", call["args"])
 	}
 	bodyText, _ := call["body"].(string)
 	if !utf8.ValidString(bodyText) || strings.HasPrefix(bodyText, "\ufeff") {
-		t.Fatalf("body must be UTF-8 without BOM")
+		t.Fatal("body must be UTF-8 without BOM")
 	}
-	for _, bad := range []string{
+	assertNoStrings(t, "issue body", bodyText,
 		"title-secret-123456789", "TITLESECRET", "LOGFAKESECRET",
 		"github_pat_11ABCDEFG", "sk-proj-SECRET", "plain-token-value", "supersecret",
 		"fake-value-12345", "my private value", "colon-secret-value", "assign secret value",
 		`C:\Users\张三`, "我的 项目", "/Users/alice/private", "E:\\work\\clowder.db",
+		"request.slow", "failed reading")
+	for _, want := range []string{
+		"[REDACTED]", "[本地路径]", "### 标题", "### 问题类型", "Bug", "### 问题描述", "### 环境",
+		"v2.0.0", feedbackOSLabel(goruntime.GOOS),
+		"后报错", "then normal prose 仍保留", "后点击崩溃仍保留", "下一行描述保持完整",
 	} {
-		if strings.Contains(bodyText, bad) {
-			t.Fatalf("issue body leaked %q:\n%s", bad, bodyText)
-		}
-	}
-	for _, want := range []string{"[REDACTED]", "[本地路径]", "### 标题", "### 问题类型", "Bug", "### 问题描述", "### 环境", "v2.0.0", feedbackOSLabel(goruntime.GOOS)} {
 		if !strings.Contains(bodyText, want) {
 			t.Fatalf("issue body missing %q:\n%s", want, bodyText)
 		}
 	}
-	if !strings.Contains(bodyText, "后报错") {
-		t.Fatalf("trailing prose after spaced path should stay intact:\n%s", bodyText)
-	}
-	if !strings.Contains(bodyText, "then normal prose 仍保留") {
-		t.Fatalf("normal prose after path should stay intact:\n%s", bodyText)
-	}
-	if !strings.Contains(bodyText, "后点击崩溃仍保留") {
-		t.Fatalf("Chinese prose after path should stay intact:\n%s", bodyText)
-	}
-	if !strings.Contains(bodyText, "下一行描述保持完整") {
-		t.Fatalf("next line after path must not be swallowed:\n%s", bodyText)
-	}
-	if strings.Contains(bodyText, "request.slow") || strings.Contains(bodyText, "failed reading") {
-		t.Fatalf("server log lines must not be included in default GitHub submission:\n%s", bodyText)
-	}
-	tmpFile, _ := call["file"].(string)
-	if tmpFile == "" {
-		t.Fatalf("missing temp body file path")
-	}
-	if _, err := os.Stat(tmpFile); !os.IsNotExist(err) {
+	if tmpFile, _ := call["file"].(string); tmpFile == "" {
+		t.Fatal("missing temp body file path")
+	} else if _, err := os.Stat(tmpFile); !os.IsNotExist(err) {
 		t.Fatalf("expected temp body file cleaned up, stat err=%v", err)
 	}
 
@@ -418,55 +396,39 @@ func TestFeedbackStatusAndSubmitWithFakeGH(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read feedback history: %v", err)
 	}
-	if strings.Contains(string(historyRaw), "TITLESECRET") || strings.Contains(string(historyRaw), "sk-proj-SECRET") {
-		t.Fatalf("history file leaked unredacted data: %s", historyRaw)
-	}
+	assertNoStrings(t, "history file", string(historyRaw), "TITLESECRET", "sk-proj-SECRET")
 	var history feedbackHistoryFile
-	if err := json.Unmarshal(historyRaw, &history); err != nil {
-		t.Fatalf("decode feedback history: %v", err)
-	}
-	if len(history.Records) != 1 || history.Records[0].Number != 987654 ||
-		history.Records[0].AnalysisTopicID != "topic-123" {
-		t.Fatalf("unexpected history records: %+v", history.Records)
+	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Records) != 1 ||
+		history.Records[0].Number != 987654 || history.Records[0].AnalysisTopicID != "topic-123" {
+		t.Fatalf("unexpected history: %+v err=%v", history.Records, err)
 	}
 
-	// Explicitly unchecked environment must be omitted from every report path.
-	code, submit2 := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":           "feature",
-		"title":          "希望支持快捷键",
-		"description":    "希望可以自定义打开反馈的快捷键。",
-		"includeVersion": false,
-		"includeOS":      false,
+	// Explicitly unchecked environment must be omitted.
+	code, submit2 := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "feature", "title": "希望支持快捷键", "description": "希望可以自定义打开反馈的快捷键。",
+		"includeVersion": false, "includeOS": false,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("second submit code = %d body=%v", code, submit2)
 	}
 	call2, ok := fixture.call(t)
 	if !ok {
-		t.Fatalf("expected second fake gh call")
+		t.Fatal("expected second fake gh call")
 	}
 	body2, _ := call2["body"].(string)
-	if strings.Contains(body2, "v2.0.0") || strings.Contains(body2, "Windows") ||
-		strings.Contains(body2, "### 环境") {
-		t.Fatalf("unchecked environment leaked into body:\n%s", body2)
-	}
+	assertNoStrings(t, "unchecked env body", body2, "v2.0.0", "Windows", "### 环境")
 	if !strings.Contains(body2, "功能建议") {
 		t.Fatalf("expected feature type label in body:\n%s", body2)
 	}
-
-	code, status2 := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("second status code = %d", code)
-	}
-	recs, _ := status2["records"].([]any)
-	if len(recs) != 2 {
-		t.Fatalf("expected 2 records in status, got %d", len(recs))
+	code, status2 := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
+	if recs, _ := status2["records"].([]any); code != http.StatusOK || len(recs) != 2 {
+		t.Fatalf("expected 2 records in status, got code=%d len=%d", code, len(recs))
 	}
 }
 
 func TestFeedbackHandlersRejectNonLoopbackRequests(t *testing.T) {
 	srv, _ := newFeedbackTestServer(t)
-	handler := srv.Handler()
+	h := srv.Handler()
 	t.Setenv("PATH", t.TempDir())
 	for _, ep := range [][2]string{
 		{http.MethodGet, "/api/v1/feedback/status"},
@@ -479,15 +441,11 @@ func TestFeedbackHandlersRejectNonLoopbackRequests(t *testing.T) {
 			{remote: "127.0.0.1:54321", header: "Forwarded"},
 			{remote: "127.0.0.1:54321", header: "X-Real-IP"},
 		} {
-			req := httptest.NewRequest(ep[0], ep[1], strings.NewReader("{"))
-			req.Host = "127.0.0.1"
-			req.RemoteAddr = src.remote
+			opts := []func(*http.Request){withLocal, withRemoteAddr(src.remote)}
 			if src.header != "" {
-				req.Header.Set(src.header, "203.0.113.5")
+				opts = append(opts, func(r *http.Request) { r.Header.Set(src.header, "203.0.113.5") })
 			}
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden {
+			if rec := doReq(t, h, ep[0], ep[1], "{", opts...); rec.Code != http.StatusForbidden {
 				t.Fatalf("%s %s %s status = %d body=%s", ep[0], ep[1], src.remote, rec.Code, rec.Body.String())
 			}
 		}
@@ -497,53 +455,38 @@ func TestFeedbackHandlersRejectNonLoopbackRequests(t *testing.T) {
 func TestFeedbackSubmitFailureDoesNotRecordOrLeakGHOutput(t *testing.T) {
 	fixture := installFakeGH(t, "fail")
 	srv, dir := newFeedbackTestServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	h := srv.Handler()
 
-	code, resp := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "提交失败测试",
-		"description": "确认失败时不会落记录，也不泄漏 gh 原始输出。",
+	code, resp := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "提交失败测试", "description": "确认失败时不会落记录，也不泄漏 gh 原始输出。",
 	})
 	if code == http.StatusOK {
 		t.Fatalf("expected failed submit status, got 200 body=%v", resp)
 	}
-	respText := fmt.Sprint(resp)
-	if strings.Contains(respText, "FAKESECRET") || strings.Contains(respText, "ghp_FAKE") {
-		t.Fatalf("response leaked gh stderr: %v", resp)
+	assertNoStrings(t, "failed submit response", fmt.Sprint(resp), "FAKESECRET", "ghp_FAKE")
+	call, ok := fixture.call(t)
+	if !ok {
+		t.Fatal("expected fake gh issue create invocation")
 	}
-	if _, ok := fixture.call(t); !ok {
-		t.Fatalf("expected fake gh issue create invocation")
-	}
-	call, _ := fixture.call(t)
-	tmpFile, _ := call["file"].(string)
-	if _, err := os.Stat(tmpFile); !os.IsNotExist(err) {
+	if _, err := os.Stat(call["file"].(string)); !os.IsNotExist(err) {
 		t.Fatalf("expected temp file cleaned after failed submit, err=%v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "feedback.json")); !os.IsNotExist(err) {
 		t.Fatalf("failed submit must not persist a feedback record, err=%v", err)
 	}
-	code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status code = %d", code)
-	}
-	if recs, _ := status["records"].([]any); len(recs) != 0 {
-		t.Fatalf("expected no records after failure, got %v", status["records"])
+	if code, status := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil); code != http.StatusOK || len(status["records"].([]any)) != 0 {
+		t.Fatalf("expected no records after failure: code=%d records=%v", code, status["records"])
 	}
 
 	fixture.setMode(t, "invalid")
 	_ = os.Remove(filepath.Join(fixture.root, "call.json"))
-	code, resp = doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "错误链接测试",
-		"description": "gh 返回错误仓库链接时不应记录也不应返回该链接。",
+	code, resp = doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "错误链接测试", "description": "gh 返回错误仓库链接时不应记录也不应返回该链接。",
 	})
 	if code == http.StatusOK {
 		t.Fatalf("expected invalid URL submit failure, got 200 body=%v", resp)
 	}
-	if strings.Contains(fmt.Sprint(resp), "wrong/repo") || strings.Contains(fmt.Sprint(resp), "issues/123") {
-		t.Fatalf("invalid gh output leaked to response: %v", resp)
-	}
+	assertNoStrings(t, "invalid gh output", fmt.Sprint(resp), "wrong/repo", "issues/123")
 	if _, err := os.Stat(filepath.Join(dir, "feedback.json")); !os.IsNotExist(err) {
 		t.Fatalf("invalid URL submit must not persist a record, err=%v", err)
 	}
@@ -553,9 +496,7 @@ func TestFeedbackStatusGHDetectionAndValidation(t *testing.T) {
 	t.Run("logged out", func(t *testing.T) {
 		installFakeGH(t, "logout")
 		srv, _ := newFeedbackTestServer(t)
-		ts := httptest.NewServer(srv.Handler())
-		defer ts.Close()
-		code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
+		code, status := doFeedbackRequest(t, srv.Handler(), http.MethodGet, "/api/v1/feedback/status", nil)
 		if code != http.StatusOK || status["ghInstalled"] != true || status["ghLoggedIn"] != false {
 			t.Fatalf("unexpected logout status: code=%d body=%v", code, status)
 		}
@@ -563,13 +504,10 @@ func TestFeedbackStatusGHDetectionAndValidation(t *testing.T) {
 
 	t.Run("gh missing", func(t *testing.T) {
 		isolateFeedbackHome(t)
-		emptyBin := t.TempDir()
-		t.Setenv("PATH", emptyBin)
+		t.Setenv("PATH", t.TempDir())
 		t.Setenv("CLOWDER_FAKE_GH", "")
 		srv, _ := newFeedbackTestServer(t)
-		ts := httptest.NewServer(srv.Handler())
-		defer ts.Close()
-		code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
+		code, status := doFeedbackRequest(t, srv.Handler(), http.MethodGet, "/api/v1/feedback/status", nil)
 		if code != http.StatusOK || status["ghInstalled"] != false || status["ghLoggedIn"] != false {
 			t.Fatalf("unexpected missing-gh status: code=%d body=%v", code, status)
 		}
@@ -578,103 +516,47 @@ func TestFeedbackStatusGHDetectionAndValidation(t *testing.T) {
 	t.Run("validation before gh/temp file", func(t *testing.T) {
 		fixture := installFakeGH(t, "ok")
 		srv, dir := newFeedbackTestServer(t)
-		ts := httptest.NewServer(srv.Handler())
-		defer ts.Close()
-		cases := []map[string]any{
+		h := srv.Handler()
+		for _, body := range []map[string]any{
 			{"type": "bug", "title": "   ", "description": "有效描述"},
 			{"type": "bug", "title": "有效标题", "description": "  "},
 			{"type": "unknown", "title": "有效标题", "description": "有效描述"},
-		}
-		for _, body := range cases {
-			code, resp := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", body)
-			if code != http.StatusBadRequest {
+		} {
+			if code, resp := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", body); code != http.StatusBadRequest {
 				t.Fatalf("expected 400 for %v, got %d body=%v", body, code, resp)
 			}
 		}
 		if _, ok := fixture.call(t); ok {
-			t.Fatalf("gh must not be invoked for invalid feedback")
+			t.Fatal("gh must not be invoked for invalid feedback")
 		}
 		if _, err := os.Stat(filepath.Join(dir, "feedback.json")); !os.IsNotExist(err) {
-			t.Fatalf("invalid feedback must not persist a record")
+			t.Fatal("invalid feedback must not persist a record")
 		}
 	})
-}
-
-func TestFeedbackLogSummaryIsLimitedAndRedacted(t *testing.T) {
-	installFakeGH(t, "ok")
-	srv, dir := newFeedbackTestServer(t)
-	var lines []string
-	lines = append(lines, `2026-12-18 11:30:58.335 INF [app] Clowder AI dev listening on http://127.0.0.1:49327 (db: E:\work\clowder.db)`)
-	for i := 0; i < 8; i++ {
-		lines = append(lines, fmt.Sprintf(`2026-12-18 11:31:0%d.000 WRN [http] retry %d token=ghp_LIMITSECRET12345678901234567890 path=/Users/alice/private/%d.log`, i, i, i))
-	}
-	lines = append(lines, `2026-12-18 11:31:09.000 ERR [engine] final failure {"apiKey":"sk-LIMITSECRET1234567890"}`)
-	if err := os.WriteFile(filepath.Join(dir, "server.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatalf("write log: %v", err)
-	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status code = %d", code)
-	}
-	if _, hasLog := status["logSummary"]; hasLog {
-		t.Fatalf("status must not include log summary: %v", status)
-	}
-	code, logResp := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/log-summary", nil)
-	if code != http.StatusOK {
-		t.Fatalf("log summary code = %d", code)
-	}
-	summary, _ := logResp["logSummary"].(string)
-	summaryLines := strings.Split(strings.TrimSpace(summary), "\n")
-	if len(summaryLines) == 0 || len(summaryLines) > feedbackLogLineLimit {
-		t.Fatalf("expected limited log summary lines, got %d: %q", len(summaryLines), summary)
-	}
-	if strings.Contains(summary, "INF [app]") {
-		t.Fatalf("info line must not be included in summary: %s", summary)
-	}
-	for _, bad := range []string{"LIMITSECRET", "ghp_", "sk-LIMIT", "/Users/alice/private"} {
-		if strings.Contains(summary, bad) {
-			t.Fatalf("summary leaked %q: %s", bad, summary)
-		}
-	}
-	if !strings.Contains(summary, "final failure") {
-		t.Fatalf("expected latest error line in summary: %s", summary)
-	}
 }
 
 func TestFeedbackHistoryIsCappedAtLimit(t *testing.T) {
 	installFakeGH(t, "ok")
 	srv, dir := newFeedbackTestServer(t)
+	h := srv.Handler()
 	records := make([]feedbackRecord, 0, feedbackRecordsLimit+10)
 	for i := 0; i < feedbackRecordsLimit+10; i++ {
 		records = append(records, feedbackRecord{
-			Number:    100 + i,
-			URL:       fmt.Sprintf("https://github.com/zts212653/clowder-ai/issues/%d", 100+i),
-			Title:     fmt.Sprintf("record %d", i),
-			Type:      "bug",
-			CreatedAt: "2026-12-18T00:00:00Z",
+			Number: 100 + i, URL: fmt.Sprintf("https://github.com/zts212653/clowder-ai/issues/%d", 100+i),
+			Title: fmt.Sprintf("record %d", i), Type: "bug", CreatedAt: "2026-12-18T00:00:00Z",
 		})
 	}
 	raw, _ := json.Marshal(feedbackHistoryFile{Records: records})
 	if err := os.WriteFile(filepath.Join(dir, "feedback.json"), raw, 0o600); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	code, status := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status code = %d", code)
+	code, status := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
+	if got, _ := status["records"].([]any); code != http.StatusOK || len(got) != feedbackRecordsLimit {
+		t.Fatalf("expected status records capped at %d, got code=%d len=%d", feedbackRecordsLimit, code, len(got))
 	}
-	if got, _ := status["records"].([]any); len(got) != feedbackRecordsLimit {
-		t.Fatalf("expected status records capped at %d, got %d", feedbackRecordsLimit, len(got))
-	}
-	code, _ = doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "capped record",
-		"description": "ensure persisted history stays capped",
-	})
-	if code != http.StatusOK {
+	if code, _ = doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "capped record", "description": "ensure persisted history stays capped",
+	}); code != http.StatusOK {
 		t.Fatalf("submit code = %d", code)
 	}
 	historyRaw, err := os.ReadFile(filepath.Join(dir, "feedback.json"))
@@ -682,11 +564,8 @@ func TestFeedbackHistoryIsCappedAtLimit(t *testing.T) {
 		t.Fatalf("read history: %v", err)
 	}
 	var history feedbackHistoryFile
-	if err := json.Unmarshal(historyRaw, &history); err != nil {
-		t.Fatalf("decode history: %v", err)
-	}
-	if len(history.Records) != feedbackRecordsLimit || history.Records[0].Number != 987654 {
-		t.Fatalf("expected capped history with newest first, got len=%d first=%+v", len(history.Records), history.Records[0])
+	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Records) != feedbackRecordsLimit || history.Records[0].Number != 987654 {
+		t.Fatalf("expected capped history with newest first, got len=%d first=%+v err=%v", len(history.Records), history.Records[0], err)
 	}
 }
 
@@ -698,28 +577,17 @@ func TestFeedbackHistoryWriteFailureStillReturnsIssueLink(t *testing.T) {
 		t.Fatalf("write blocker: %v", err)
 	}
 	srv.SetFeedbackDataPath(filepath.Join(blocker, "clowder.db"))
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
 
-	code, resp := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "历史写入失败",
-		"description": "Issue 创建成功后本地历史写入失败，仍应返回真实链接。",
+	code, resp := doFeedbackRequest(t, srv.Handler(), http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "历史写入失败", "description": "Issue 创建成功后本地历史写入失败，仍应返回真实链接。",
 	})
-	if code != http.StatusOK {
-		t.Fatalf("submit code = %d body=%v", code, resp)
+	if code != http.StatusOK || resp["historySaved"] != false {
+		t.Fatalf("submit code=%d body=%v", code, resp)
 	}
-	if resp["historySaved"] != false {
-		t.Fatalf("expected historySaved=false: %v", resp)
+	if rec := feedbackRecordFromResponse(t, resp); rec["url"] != "https://github.com/zts212653/clowder-ai/issues/987654" {
+		t.Fatalf("expected real issue link despite history failure: %v", rec)
 	}
-	record := feedbackRecordFromResponse(t, resp)
-	if record["url"] != "https://github.com/zts212653/clowder-ai/issues/987654" {
-		t.Fatalf("expected real issue link despite history failure: %v", record)
-	}
-	text := fmt.Sprint(resp)
-	if strings.Contains(text, blocker) || strings.Contains(text, "not a directory") {
-		t.Fatalf("response leaked local history error: %v", resp)
-	}
+	assertNoStrings(t, "history error leak", fmt.Sprint(resp), blocker, "not a directory")
 }
 
 func TestHelperFeedbackHook(t *testing.T) {
@@ -746,12 +614,8 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
 
 	srv, dir := newFeedbackTestServer(t)
-	pluginsDir := filepath.Join(dir, "plugins")
-	pdir := filepath.Join(pluginsDir, "forge-fb")
-	if err := os.MkdirAll(pdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	var hookCmd []string
+	extra := map[string]string{}
 	if goruntime.GOOS == "windows" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -760,8 +624,8 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 		t.Setenv("CLOWDER_FEEDBACK_HOOK_HELPER", "1")
 		hookCmd = []string{exe, "-test.run=^TestHelperFeedbackHook$"}
 	} else {
-		hookPath := filepath.Join(pdir, "hook.sh")
-		hookScript := `#!/bin/sh
+		hookCmd = []string{filepath.Join(dir, "plugins", "forge-fb", "hook.sh")}
+		extra["hook.sh"] = `#!/bin/sh
 req=$(cat)
 case "$req" in
   *'"feedback_status"'*) echo '{"ok":true,"result":{"installed":true,"loggedIn":true}}' ;;
@@ -769,82 +633,39 @@ case "$req" in
   *) echo '{"ok":false,"error":"unknown"}' ;;
 esac
 `
-		if err := os.WriteFile(hookPath, []byte(hookScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		hookCmd = []string{hookPath}
 	}
-	mf := plugins.Manifest{
-		SchemaVersion: plugins.ExtensionSchemaVer,
-		ID:            "forge-fb",
-		Name:          "GitForge Feedback",
-		Version:       "1.0.0",
-		Kind:          "extension",
-		Hook: &plugins.HookSpec{
-			Command: hookCmd,
-			Actions: []string{"feedback_status", "feedback_submit"},
-		},
+	mountFeedbackPlugin(t, srv, dir, plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer, ID: "forge-fb", Name: "GitForge Feedback", Version: "1.0.0", Kind: "extension",
+		Hook: &plugins.HookSpec{Command: hookCmd, Actions: []string{"feedback_status", "feedback_submit"}},
 		Host: &plugins.HostSpec{
 			Feedback: &plugins.HostFeedbackSpec{
-				Provider:          "GitForge",
-				Repo:              "org/clowder-ai",
-				RepoURL:           "https://git.example.com/org/clowder-ai",
-				IssuesURL:         "https://git.example.com/org/clowder-ai/issues",
-				NewIssueURL:       "https://git.example.com/org/clowder-ai/issues/new",
-				CLIName:           "forge-cli",
-				CLILoginCmd:       "forge-cli auth login",
-				PromptCommandHint: "forge-cli issue create -p org/clowder-ai",
+				Provider: "GitForge", Repo: "org/clowder-ai",
+				RepoURL: "https://git.example.com/org/clowder-ai", IssuesURL: "https://git.example.com/org/clowder-ai/issues",
+				NewIssueURL: "https://git.example.com/org/clowder-ai/issues/new",
+				CLIName:     "forge-cli", CLILoginCmd: "forge-cli auth login", PromptCommandHint: "forge-cli issue create -p org/clowder-ai",
 			},
 		},
-	}
-	raw, _ := json.MarshalIndent(mf, "", "  ")
-	if err := os.WriteFile(filepath.Join(pdir, plugins.ManifestFileName), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	}, extra)
+	h := srv.Handler()
 
-	pm := plugins.NewManager(pluginsDir, nil)
-	pm.SetBundledDirs()
-	pm.Reload()
-	srv.SetPluginsManager(pm)
-
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	code, statusResp := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status code = %d body=%v", code, statusResp)
+	code, statusResp := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
+	if code != http.StatusOK || statusResp["provider"] != "GitForge" || statusResp["cliName"] != "forge-cli" || statusResp["cliLoggedIn"] != true {
+		t.Fatalf("unexpected plugin feedback status: code=%d body=%v", code, statusResp)
 	}
-	if statusResp["provider"] != "GitForge" || statusResp["cliName"] != "forge-cli" || statusResp["cliLoggedIn"] != true {
-		t.Fatalf("unexpected plugin feedback status: %v", statusResp)
-	}
-
-	code, subResp := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "feature",
-		"title":       "内网反馈测试",
-		"description": "验证通过插件提交到 GitForge",
+	code, subResp := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "feature", "title": "内网反馈测试", "description": "验证通过插件提交到 GitForge",
 	})
-	if code != http.StatusOK {
-		t.Fatalf("submit code = %d body=%v", code, subResp)
+	if code != http.StatusOK || subResp["historySaved"] != true {
+		t.Fatalf("submit code=%d body=%v", code, subResp)
 	}
-	if subResp["historySaved"] != true {
-		t.Fatalf("expected historySaved=true for plugin feedback record: %v", subResp)
-	}
-	rec := feedbackRecordFromResponse(t, subResp)
-	if rec["url"] != "https://git.example.com/org/clowder-ai/issues/77" {
+	if rec := feedbackRecordFromResponse(t, subResp); rec["url"] != "https://git.example.com/org/clowder-ai/issues/77" {
 		t.Fatalf("unexpected submitted record: %v", rec)
 	}
-
-	// Verify persisted GitForge record is loaded back on status query.
-	code, statusAfter := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
-	if code != http.StatusOK {
-		t.Fatalf("status after submit code = %d", code)
-	}
-	recs, _ := statusAfter["records"].([]any)
-	if len(recs) != 1 {
-		t.Fatalf("expected 1 persisted GitForge feedback record, got %v", statusAfter["records"])
+	code, statusAfter := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
+	if recs, _ := statusAfter["records"].([]any); code != http.StatusOK || len(recs) != 1 {
+		t.Fatalf("expected 1 persisted GitForge feedback record, got code=%d records=%v", code, statusAfter["records"])
 	}
 
-	// Verify system prompt automatically picked up GitForge target via SetPluginsManager.
 	prompt := engine.BuildSystemPromptWithLineageAndLocale(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, nil, "", engine.TopicLineageContext{}, i18n.LocaleZhCN)
 	if !strings.Contains(prompt, "GitForge") || !strings.Contains(prompt, "feedback.draft") || strings.Contains(prompt, "forge-cli issue create") {
 		t.Fatalf("expected system prompt to use plugin feedback target via feedback.draft without direct CLI bypass:\n%s", prompt)
@@ -859,11 +680,6 @@ func TestFeedbackHostPluginBrowserAuthFlow(t *testing.T) {
 	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
 
 	srv, dir := newFeedbackTestServer(t)
-	pluginsDir := filepath.Join(dir, "plugins")
-	pdir := filepath.Join(pluginsDir, "forge-auth-fb")
-	if err := os.MkdirAll(pdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	hookScript := `
 let buf = "";
 process.stdin.setEncoding("utf8");
@@ -873,131 +689,69 @@ process.stdin.on("end", () => {
   const cookies = (req.payload && req.payload.credentials && req.payload.credentials.cookies) || [];
   const sid = (cookies.find(c => c.name === "sso_sid") || {}).value || "";
   if (req.action === "feedback_status") {
-    if (sid === "valid-cookie") {
-      console.log(JSON.stringify({ ok: true, result: { installed: false, loggedIn: true, authMethod: "browser" } }));
-      return;
-    }
-    if (sid === "expired-cookie") {
-      console.log(JSON.stringify({
-        ok: true,
-        result: { installed: false, loggedIn: false, authExpired: true, authMessage: "登录状态已过期，请重新登录" }
-      }));
-      return;
-    }
+    if (sid === "valid-cookie") { console.log(JSON.stringify({ ok: true, result: { installed: false, loggedIn: true, authMethod: "browser" } })); return; }
+    if (sid === "expired-cookie") { console.log(JSON.stringify({ ok: true, result: { installed: false, loggedIn: false, authExpired: true, authMessage: "登录状态已过期，请重新登录" } })); return; }
     console.log(JSON.stringify({ ok: true, result: { installed: false, loggedIn: false } }));
     return;
   }
   if (req.action === "feedback_submit") {
-    if (sid !== "valid-cookie") {
-      console.log(JSON.stringify({
-        ok: true,
-        result: { authRequired: true, authMessage: "登录已失效，请重新登录" }
-      }));
-      return;
-    }
-    console.log(JSON.stringify({
-      ok: true,
-      result: { number: 88, url: "https://git.example.com/org/clowder-ai/issues/88" }
-    }));
+    if (sid !== "valid-cookie") { console.log(JSON.stringify({ ok: true, result: { authRequired: true, authMessage: "登录已失效，请重新登录" } })); return; }
+    console.log(JSON.stringify({ ok: true, result: { number: 88, url: "https://git.example.com/org/clowder-ai/issues/88" } }));
     return;
   }
   console.log(JSON.stringify({ ok: false, error: "unknown" }));
 });
 `
-	if err := os.WriteFile(filepath.Join(pdir, "hook.mjs"), []byte(hookScript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mf := plugins.Manifest{
-		SchemaVersion: plugins.ExtensionSchemaVer,
-		ID:            "forge-auth-fb",
-		Name:          "GitForge Browser Auth",
-		Version:       "1.0.0",
-		Kind:          "extension",
-		Hook: &plugins.HookSpec{
-			Command: []string{"node", "hook.mjs"},
-			Actions: []string{"feedback_status", "feedback_submit"},
-		},
+	pm := mountFeedbackPlugin(t, srv, dir, plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer, ID: "forge-auth-fb", Name: "GitForge Browser Auth", Version: "1.0.0", Kind: "extension",
+		Hook: &plugins.HookSpec{Command: []string{"node", "hook.mjs"}, Actions: []string{"feedback_status", "feedback_submit"}},
 		Host: &plugins.HostSpec{
 			Feedback: &plugins.HostFeedbackSpec{
-				Provider:    "GitForge",
-				Repo:        "org/clowder-ai",
-				RepoURL:     "https://git.example.com/org/clowder-ai",
-				IssuesURL:   "https://git.example.com/org/clowder-ai/issues",
-				NewIssueURL: "https://git.example.com/org/clowder-ai/issues/new",
-				CLIName:     "forge-cli",
+				Provider: "GitForge", Repo: "org/clowder-ai",
+				RepoURL: "https://git.example.com/org/clowder-ai", IssuesURL: "https://git.example.com/org/clowder-ai/issues",
+				NewIssueURL: "https://git.example.com/org/clowder-ai/issues/new", CLIName: "forge-cli",
 				Auth: &plugins.HostAppUpdateAuthSpec{
-					LoginURL:        "https://git.example.com/org/clowder-ai/issues",
-					CookieURL:       "https://git.example.com/",
-					ReadyCookieName: "sso_sid",
-					Label:           "登录 GitForge",
+					LoginURL: "https://git.example.com/org/clowder-ai/issues", CookieURL: "https://git.example.com/",
+					ReadyCookieName: "sso_sid", Label: "登录 GitForge",
 				},
 			},
-			PluginSources: []plugins.HostPluginSourceSpec{
-				{
-					ID:      "forge-src",
-					Name:    "GitForge 源",
-					RepoURL: "https://git.example.com/org/plugins",
-					Auth: &plugins.HostAppUpdateAuthSpec{
-						LoginURL:        "https://git.example.com/org/plugins",
-						CookieURL:       "https://git.example.com/",
-						ReadyCookieName: "sso_sid",
-					},
-				},
-			},
+			PluginSources: []plugins.HostPluginSourceSpec{{
+				ID: "forge-src", Name: "GitForge 源", RepoURL: "https://git.example.com/org/plugins",
+				Auth: &plugins.HostAppUpdateAuthSpec{LoginURL: "https://git.example.com/org/plugins", CookieURL: "https://git.example.com/", ReadyCookieName: "sso_sid"},
+			}},
 		},
-	}
-	raw, _ := json.MarshalIndent(mf, "", "  ")
-	if err := os.WriteFile(filepath.Join(pdir, plugins.ManifestFileName), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	}, map[string]string{"hook.mjs": hookScript})
+	h := srv.Handler()
 
-	pm := plugins.NewManager(pluginsDir, nil)
-	pm.SetBundledDirs()
-	pm.Reload()
-	srv.SetPluginsManager(pm)
-
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	// 1. No cookie yet -> directReady=false, canBrowserAuth=true, submit returns 401 authRequired.
-	code, st := doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
+	// 1. No cookie -> directReady=false, canBrowserAuth=true, submit returns 401 authRequired.
+	code, st := doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
 	if code != http.StatusOK || st["directReady"] != false || st["canBrowserAuth"] != true || st["authLabel"] != "登录 GitForge" {
 		t.Fatalf("unexpected initial status: code=%d body=%v", code, st)
 	}
-	code, sub := doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "未登录提交",
-		"description": "应返回 401 authRequired",
+	code, sub := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "未登录提交", "description": "应返回 401 authRequired",
 	})
 	if code != http.StatusUnauthorized || sub["authRequired"] != true || sub["canBrowserAuth"] != true || sub["pluginId"] != "forge-auth-fb" {
 		t.Fatalf("expected 401 authRequired, got code=%d body=%v", code, sub)
 	}
 
-	// 2. Saving a cookie via the same-host plugin source immediately makes feedback ready too!
+	// 2. Saving cookie via same-host plugin source makes feedback ready immediately.
 	srcs := pm.ActivePluginSources()
 	if len(srcs) != 1 {
 		t.Fatalf("expected 1 plugin source, got %d", len(srcs))
 	}
-	if err := srcs[0].SaveAuthSession(&plugins.AppUpdateAuthSession{
-		Cookies: []plugins.AppUpdateCookie{{Name: "sso_sid", Value: "valid-cookie"}},
-	}); err != nil {
+	if err := srcs[0].SaveAuthSession(&plugins.AppUpdateAuthSession{Cookies: []plugins.AppUpdateCookie{{Name: "sso_sid", Value: "valid-cookie"}}}); err != nil {
 		t.Fatalf("SaveAuthSession: %v", err)
 	}
-	code, st = doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
+	code, st = doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
 	if code != http.StatusOK || st["directReady"] != true || st["authMethod"] != "browser" || st["cliInstalled"] != false || st["cliLoggedIn"] != false {
 		t.Fatalf("expected browser directReady without CLI, got code=%d body=%v", code, st)
 	}
-	code, sub = doFeedbackRequest(t, ts, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
-		"type":        "bug",
-		"title":       "免 CLI 提交",
-		"description": "复用内置浏览器登录态直接创建 Issue",
+	code, sub = doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/submit", map[string]any{
+		"type": "bug", "title": "免 CLI 提交", "description": "复用内置浏览器登录态直接创建 Issue",
 	})
-	if code != http.StatusOK {
+	if code != http.StatusOK || feedbackRecordFromResponse(t, sub)["url"] != "https://git.example.com/org/clowder-ai/issues/88" {
 		t.Fatalf("submit failed: code=%d body=%v", code, sub)
-	}
-	rec := feedbackRecordFromResponse(t, sub)
-	if rec["url"] != "https://git.example.com/org/clowder-ai/issues/88" {
-		t.Fatalf("unexpected submitted record: %v", rec)
 	}
 
 	// 3. Expired cookie reports authExpired=true and clears stale session on disk.
@@ -1005,12 +759,10 @@ process.stdin.on("end", () => {
 	if !ok {
 		t.Fatal("expected active feedback provider")
 	}
-	if err := prov.SaveAuthSession(&plugins.AppUpdateAuthSession{
-		Cookies: []plugins.AppUpdateCookie{{Name: "sso_sid", Value: "expired-cookie"}},
-	}); err != nil {
+	if err := prov.SaveAuthSession(&plugins.AppUpdateAuthSession{Cookies: []plugins.AppUpdateCookie{{Name: "sso_sid", Value: "expired-cookie"}}}); err != nil {
 		t.Fatalf("SaveAuthSession expired: %v", err)
 	}
-	code, st = doFeedbackRequest(t, ts, http.MethodGet, "/api/v1/feedback/status", nil)
+	code, st = doFeedbackRequest(t, h, http.MethodGet, "/api/v1/feedback/status", nil)
 	if code != http.StatusOK || st["directReady"] != false || st["authExpired"] != true {
 		t.Fatalf("expected authExpired=true, got code=%d body=%v", code, st)
 	}

@@ -89,8 +89,6 @@ func seedTrustedFriendOnServer(t *testing.T, srv *Server, st *store.Store, rm, p
 	})
 }
 
-func withRemoteTunnel(r *http.Request) { *r = *r.WithContext(relay.WithRemoteTunnel(r.Context())) }
-
 func TestServerCatGroupsHTTPAndEncryptedFileFlow(t *testing.T) {
 	t.Parallel()
 	hubURL := newTestGroupHub(t, "", nil)

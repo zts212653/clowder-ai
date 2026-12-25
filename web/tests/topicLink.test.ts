@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildLoopDeepLink,
+  buildLoopMarkdownLink,
+  extractPastedLoopLinks,
+  parseLoopDeepLink,
+} from "../src/lib/loopLink.ts";
+import {
   buildTopicDeepLink,
   buildTopicMarkdownLink,
   extractPastedTopicLinks,
@@ -8,6 +14,7 @@ import {
   parseTopicDeepLink,
 } from "../src/lib/topicLink.ts";
 import {
+  appendInlineTokensToDraftText,
   buildMentionAliasTable,
   findInlineTokensInText,
   tokenizeComposerHighlights,
@@ -140,4 +147,43 @@ test("topicLink supports optional #messageId anchors for quote jump-back", () =>
   assert.equal(bareSegs[0].topicLabel, "需求讨论话题 · 原消息");
 
   assert.deepEqual(extractReferencedTopicIdsFromText(`> ${md}\n> 正文`), [tid]);
+});
+
+test("loopLink builds, parses, folds composer pills, and validates clowder://loop safety", () => {
+  const id = "loop_9f2a4c1b";
+  const url = buildLoopDeepLink(id);
+  assert.equal(url, `clowder://loop/${id}`);
+  const md = buildLoopMarkdownLink(id, "爷爷 [复查] 进展");
+  assert.deepEqual(parseLoopDeepLink(md), { loopId: id, raw: url, label: "爷爷 [复查] 进展" });
+  assert.equal(parseLoopDeepLink("clowder://topic/abc"), null);
+  assert.equal(parseLoopDeepLink("javascript:alert(1)"), null);
+
+  assert.deepEqual(extractPastedLoopLinks("clowder://loop/loop_1\n[第二条](clowder://loop/loop_2)"), [
+    "clowder://loop/loop_1",
+    "[第二条](clowder://loop/loop_2)",
+  ]);
+  assert.equal(extractPastedLoopLinks("聊聊 clowder://loop/loop_1 的最新进展"), null);
+
+  const loopTitles = new Map([["loop_live", "就医评估进展"]]);
+  const segs = tokenizeComposerHighlights(
+    "看 [旧](clowder://loop/loop_live) 与 clowder://loop/loop_abcdef123456 忽略 `clowder://loop/loop_code`",
+    [],
+    [],
+    undefined,
+    [],
+    undefined,
+    loopTitles,
+  );
+  const chips = segs.filter((s) => s.kind === "loop");
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].loopLabel, "就医评估进展");
+  const token = buildLoopMarkdownLink("loop_live", "就医评估进展");
+  assert.equal(appendInlineTokensToDraftText("", [token]), `${token} `);
+  assert.equal(tokenizeComposerHighlights(token, [], [], token.length, [], undefined, loopTitles)[0].isChip, true);
+
+  const inline = findInlineTokensInText("刚拍完片子 clowder://loop/loop_42. 一起看看", buildMentionAliasTable([], []));
+  assert.equal(inline[0]?.loopRef?.loopId, "loop_42");
+  assert.equal(markdownUrlTransform("clowder://loop/loop_42"), "clowder://loop/loop_42");
+  assert.equal(markdownUrlTransform("clowder://evil/abc"), "");
+  assert.deepEqual(classifyMarkdownHref("clowder://loop/loop_42"), { kind: "loop", loopId: "loop_42" });
 });

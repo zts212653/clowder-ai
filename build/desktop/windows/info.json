@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "2.1.1",
-		"product_version": "2.1.1"
+		"file_version": "2.1.2",
+		"product_version": "2.1.2"
 	},
 	"info": {
 		"0409": {
-			"FileVersion": "2.1.1",
-			"ProductVersion": "2.1.1",
+			"FileVersion": "2.1.2",
+			"ProductVersion": "2.1.2",
 			"CompanyName": "Clowder AI",
 			"FileDescription": "Clowder AI Local Multi-Agent Collaboration Workspace",
 			"LegalCopyright": "Copyright © 2026 Clowder AI",

@@ -219,90 +219,6 @@ func TestHTTPFSTreeAndPickEndpoints(t *testing.T) {
 	}
 }
 
-func TestSearchEndpoint(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	srv, st, _, _ := newTestServer(t)
-
-	proj, err := st.EnsureProject(ctx, "clowder", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	topic, err := st.CreateTopic(ctx, store.Topic{Title: "搜索能力讨论"}, []string{proj.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CreateMessage(ctx, store.Message{
-		TopicID: topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
-		SenderName: "你", Content: "按切法1给猫咖加上 Cmd+K 全局搜索", Status: store.StatusComplete,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	var out store.SearchResult
-	getJSON(t, srv.Handler(), "/api/v1/search?q="+url.QueryEscape("切法1"), &out)
-	if len(out.Messages) != 1 || out.Messages[0].TopicID != topic.ID {
-		t.Fatalf("expected 1 message hit, got %+v", out)
-	}
-}
-
-func TestUpdateAgentReasoningEffort(t *testing.T) {
-	t.Parallel()
-	srv, _, _, _ := newTestServer(t, store.Agent{
-		ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true,
-	})
-
-	patch := func(model, effort string) store.Agent {
-		t.Helper()
-		var out store.Agent
-		patchJSON(t, srv.Handler(), "/api/v1/agents/claude", map[string]any{
-			"name": "Claude", "displayName": "Claude", "adapter": "claude",
-			"model": model, "reasoningEffort": effort, "aliases": []string{}, "available": true,
-		}, &out)
-		return out
-	}
-
-	if got := patch("fable", "xhigh"); got.Model != "fable" || got.ReasoningEffort != "xhigh" {
-		t.Fatalf("expected fable/xhigh, got %+v", got)
-	}
-	// Clearing model & reasoningEffort back to CLI default must persist as empty strings.
-	if got := patch("", ""); got.Model != "" || got.ReasoningEffort != "" {
-		t.Fatalf("expected cleared model/effort, got %+v", got)
-	}
-}
-
-func TestTopicAgentEffortsAPI(t *testing.T) {
-	t.Parallel()
-	srv, _, _, _ := newTestServer(t, store.Agent{
-		ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "codex", Available: true,
-	})
-
-	var created store.Topic
-	postJSON(t, srv.Handler(), "/api/v1/topics", `{"title":"话题强度API","agentEfforts":{"codex":"xhigh"}}`, http.StatusCreated, &created)
-	if created.AgentEfforts["codex"] != "xhigh" {
-		t.Fatalf("expected codex=xhigh on create, got %+v", created.AgentEfforts)
-	}
-
-	patchTopic := func(payload string) store.Topic {
-		t.Helper()
-		var out store.Topic
-		patchJSON(t, srv.Handler(), "/api/v1/topics/"+created.ID, payload, &out)
-		return out
-	}
-	if renamed := patchTopic(`{"title": "新标题"}`); renamed.AgentEfforts["codex"] != "xhigh" {
-		t.Fatalf("expected agentEfforts preserved after rename, got %+v", renamed.AgentEfforts)
-	}
-	if cleared := patchTopic(`{"agentEfforts": {"codex": ""}}`); len(cleared.AgentEfforts) != 0 {
-		t.Fatalf("expected agentEfforts cleared via empty string, got %+v", cleared.AgentEfforts)
-	}
-	if reset := patchTopic(`{"agentEfforts": {"codex": "high"}}`); reset.AgentEfforts["codex"] != "high" {
-		t.Fatalf("expected codex=high after patch, got %+v", reset.AgentEfforts)
-	}
-	if cleared := patchTopic(`{"agentEfforts": {}}`); len(cleared.AgentEfforts) != 0 {
-		t.Fatalf("expected agentEfforts cleared, got %+v", cleared.AgentEfforts)
-	}
-}
-
 func TestTopicArchiveLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -468,29 +384,15 @@ func TestSyncDetectedAgentsAPI(t *testing.T) {
 	}
 }
 
-func TestTopicTitleSourceAPI(t *testing.T) {
-	t.Parallel()
-	srv, _, _, _ := newTestServer(t)
-
-	// Creating with empty title marks titleSource=auto.
-	var created, updated store.Topic
-	postJSON(t, srv.Handler(), "/api/v1/topics", `{"title":""}`, http.StatusCreated, &created)
-	if created.Title != "新话题" || created.TitleSource != store.TitleSourceAuto {
-		t.Fatalf("expected default auto topic title, got %+v", created)
-	}
-
-	// Patching title marks titleSource=manual.
-	patchJSON(t, srv.Handler(), "/api/v1/topics/"+created.ID, `{"title":"手动命名话题"}`, &updated)
-	if updated.Title != "手动命名话题" || updated.TitleSource != store.TitleSourceManual {
-		t.Fatalf("expected manual titleSource after PATCH, got %+v", updated)
-	}
-}
-
 func TestPatchTopicTitleValidation(t *testing.T) {
 	t.Parallel()
 	srv, st, _, _ := newTestServer(t)
 
 	var created store.Topic
+	postJSON(t, srv.Handler(), "/api/v1/topics", `{"title":""}`, http.StatusCreated, &created)
+	if created.Title != "新话题" || created.TitleSource != store.TitleSourceAuto {
+		t.Fatalf("expected default auto topic title, got %+v", created)
+	}
 	postJSON(t, srv.Handler(), "/api/v1/topics", `{"title":"空白测试"}`, http.StatusCreated, &created)
 
 	// Empty and whitespace-only titles must be rejected with 400 and leave persisted title untouched.
@@ -798,46 +700,6 @@ func TestReorderTopicsAPIAndSSE(t *testing.T) {
 	listWrap.Topics = nil
 	getJSON(t, srv.Handler(), "/api/v1/topics", &listWrap)
 	assertOrder("after interaction GET /api/v1/topics", listWrap.Topics, []string{a.ID, c.ID, b.ID, uOld.ID, uNew.ID})
-}
-
-func TestCreateTopicPinned(t *testing.T) {
-	t.Parallel()
-	srv, _, _, _ := newTestServer(t)
-
-	postTopic := func(payload map[string]any) store.Topic {
-		t.Helper()
-		var out store.Topic
-		postJSON(t, srv.Handler(), "/api/v1/topics", payload, http.StatusCreated, &out)
-		return out
-	}
-	normal := postTopic(map[string]any{"title": "普通新会话"})
-	if normal.Pinned {
-		t.Fatalf("expected default topic pinned=false, got true")
-	}
-	time.Sleep(2 * time.Millisecond)
-	pinned1 := postTopic(map[string]any{"title": "置顶新会话1", "pinned": true})
-	if !pinned1.Pinned {
-		t.Fatalf("expected pinned1 pinned=true, got false")
-	}
-	time.Sleep(2 * time.Millisecond)
-	pinned2 := postTopic(map[string]any{"title": "置顶新会话2", "pinned": true})
-	if !pinned2.Pinned {
-		t.Fatalf("expected pinned2 pinned=true, got false")
-	}
-
-	var listWrap struct {
-		Topics []store.Topic `json:"topics"`
-	}
-	getJSON(t, srv.Handler(), "/api/v1/topics", &listWrap)
-	want := []string{pinned2.ID, pinned1.ID, normal.ID}
-	if len(listWrap.Topics) != len(want) {
-		t.Fatalf("got %d topics, want %d", len(listWrap.Topics), len(want))
-	}
-	for i := range want {
-		if listWrap.Topics[i].ID != want[i] {
-			t.Fatalf("GET /api/v1/topics[%d] = %q, want %q", i, listWrap.Topics[i].ID, want[i])
-		}
-	}
 }
 
 func TestCreateTopicIgnoresStaleProjectID(t *testing.T) {

@@ -2,7 +2,7 @@ import { ApiError } from "../src/lib/api/client.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canRetryRecovery, draftForCreatedTopic, formatDraftSummary, getDraftSend, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, retryRecoveryDraft, sendDraft,
+  SENDING_TRAY_DELAY_MS, canRetryRecovery, draftForCreatedTopic, formatDraftSummary, getDraftSend, getSendingTrayRemainingDelayMs, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, retryRecoveryDraft, sendDraft,
   DRAFTS_STORAGE_KEY,
   EMPTY_DRAFT,
   NEW_TOPIC_DRAFT_KEY,
@@ -703,4 +703,43 @@ test("retrying same draft after clearing new input never duplicates draft or ret
   assert.equal(savedRecovery.draft, undefined);
   assert.equal(savedRecovery.retryMeta, undefined);
   assert.equal(canRetryRecovery(savedRecovery, { sending: false, hasOnDirectSend: true }), false);
+});
+
+test("sending tray delay gates fast sends, shows immediately on retry recovery, and tracks sendingStartedAt", async () => {
+  resetDraftStoreForTest();
+  assert.equal(getDraftSend("a").sendingStartedAt, null);
+
+  let releaseSend!: () => void;
+  const inflight = sendDraft("a", original, () => new Promise<void>((resolve) => {
+    releaseSend = resolve;
+  }));
+  const active = getDraftSend("a");
+  assert.equal(active.sending, true);
+  assert.equal(typeof active.sendingStartedAt, "number");
+  const t0 = active.sendingStartedAt!;
+
+  assert.equal(getSendingTrayRemainingDelayMs(active, t0), SENDING_TRAY_DELAY_MS);
+  assert.equal(getSendingTrayRemainingDelayMs(active, t0 + 300), SENDING_TRAY_DELAY_MS - 300);
+  assert.equal(getSendingTrayRemainingDelayMs(active, t0 + SENDING_TRAY_DELAY_MS), 0);
+  assert.equal(getSendingTrayRemainingDelayMs(active, t0 + SENDING_TRAY_DELAY_MS + 500), 0);
+  // Clock jump backwards caps wait at the configured delay.
+  assert.equal(getSendingTrayRemainingDelayMs(active, t0 - 5000), SENDING_TRAY_DELAY_MS);
+  // Missing timestamp falls back to full delay; retry while recovery is open shows immediately.
+  assert.equal(
+    getSendingTrayRemainingDelayMs({ sending: true, sendingStartedAt: null, recovery: null }, t0),
+    SENDING_TRAY_DELAY_MS,
+  );
+  assert.equal(
+    getSendingTrayRemainingDelayMs(
+      { sending: true, sendingStartedAt: t0, recovery: { kind: "fail", message: "boom", draft: original } },
+      t0,
+    ),
+    0,
+  );
+
+  releaseSend();
+  await inflight;
+  assert.equal(getDraftSend("a").sending, false);
+  assert.equal(getDraftSend("a").sendingStartedAt, null);
+  assert.equal(getSendingTrayRemainingDelayMs(getDraftSend("a"), t0), 0);
 });

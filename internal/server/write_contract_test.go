@@ -24,6 +24,7 @@ import (
 )
 
 type writeContractEnv struct {
+	t         *testing.T
 	srv       *Server
 	st        *store.Store
 	eng       *engine.Engine
@@ -42,23 +43,16 @@ type writeContractEnv struct {
 
 func newWriteContractEnv(t *testing.T) *writeContractEnv {
 	t.Helper()
-	homeDir := t.TempDir()
+	srv, st, eng, dbPath := newTestServer(t, store.Agent{
+		ID: "agent-alpha", Name: "alpha", DisplayName: "Alpha Cat", Adapter: "mock", Available: true,
+	})
+	homeDir := filepath.Dir(dbPath)
 	projDir := filepath.Join(homeDir, "repo-alpha")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dbPath := filepath.Join(homeDir, "clowder.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
 	eng.SetCLIEnv("clowder", "http://127.0.0.1:3030", dbPath)
-	srv := New(st, eng, reg)
-	t.Cleanup(func() { srv.Close() })
+	reg := srv.runners
 
 	libMgr := library.NewManager(filepath.Join(homeDir, "library"), library.Options{
 		HomeDir:     homeDir,
@@ -72,6 +66,9 @@ func newWriteContractEnv(t *testing.T) *writeContractEnv {
 	compMgr := companion.NewManager(filepath.Join(homeDir, "companion"), st, eng, reg)
 	srv.SetCompanionManager(compMgr)
 	srv.SetMemoryDir(filepath.Join(homeDir, "memory"))
+	srv.SetHandoverHandler(func(context.Context, HandoverRequest) (HandoverResult, error) {
+		return HandoverResult{Status: "ok"}, nil
+	})
 
 	srv.SetBrowserEnv("http://127.0.0.1:3030", "/usr/local/bin/clowder")
 	srv.osHooks.detectBrowsers = func() []browser.BrowserInfo { return nil }
@@ -94,13 +91,7 @@ func newWriteContractEnv(t *testing.T) *writeContractEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ag, err := st.CreateAgent(ctx, store.Agent{
-		ID:          "agent-alpha",
-		Name:        "alpha",
-		DisplayName: "Alpha Cat",
-		Adapter:     "mock",
-		Available:   true,
-	})
+	ag, err := st.GetAgent(ctx, "agent-alpha")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +144,7 @@ func newWriteContractEnv(t *testing.T) *writeContractEnv {
 	}
 
 	env := &writeContractEnv{
+		t:        t,
 		srv:      srv,
 		st:       st,
 		eng:      eng,
@@ -193,16 +185,12 @@ func newWriteContractEnv(t *testing.T) *writeContractEnv {
 }
 
 func (e *writeContractEnv) do(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	e.t.Helper()
+	opts := []func(*http.Request){withLocal, withHeader("Content-Type", "application/json")}
 	if ctx != nil {
-		req = req.WithContext(ctx)
+		opts = append(opts, func(r *http.Request) { *r = *r.WithContext(ctx) })
 	}
-	req.Host = "127.0.0.1:3030"
-	req.RemoteAddr = "127.0.0.1:54321"
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	e.srv.Handler().ServeHTTP(rec, req)
-	return rec
+	return doReq(e.t, e.srv.Handler(), method, path, body, opts...)
 }
 
 // TestWriteContractMalformedJSONMatrix verifies that core POST/PATCH/PUT write
@@ -225,6 +213,7 @@ func TestWriteContractMalformedJSONMatrix(t *testing.T) {
 		{"spawn subtopic", http.MethodPost, "/api/v1/topics/" + env.topic.ID + "/spawn"},
 		{"set topic title", http.MethodPut, "/api/v1/topics/" + env.topic.ID + "/title"},
 		{"set topic projects", http.MethodPut, "/api/v1/topics/" + env.topic.ID + "/projects"},
+		{"topic cancel", http.MethodPost, "/api/v1/topics/" + env.topic.ID + "/cancel"},
 		{"topic auto-archive", http.MethodPut, "/api/v1/topics/auto-archive"},
 		// Projects
 		{"create project", http.MethodPost, "/api/v1/projects"},
@@ -242,6 +231,7 @@ func TestWriteContractMalformedJSONMatrix(t *testing.T) {
 		// Approvals
 		{"create approval", http.MethodPost, "/api/v1/approvals"},
 		{"resolve approval", http.MethodPost, "/api/v1/approvals/" + env.approval.ID + "/resolve"},
+		{"cancel approval", http.MethodPost, "/api/v1/approvals/" + env.approval.ID + "/cancel"},
 		// Library
 		{"create instr set", http.MethodPost, "/api/v1/library/instructions/sets"},
 		{"upsert mcp", http.MethodPost, "/api/v1/library/mcp"},
@@ -262,12 +252,14 @@ func TestWriteContractMalformedJSONMatrix(t *testing.T) {
 		{"memory create item", http.MethodPost, "/api/v1/memory/items"},
 		{"memory update item", http.MethodPut, "/api/v1/memory/items/" + env.memItemID},
 		// CLI updates
+		{"cli check", http.MethodPost, "/api/v1/cli-updates/check"},
 		{"cli auto-check", http.MethodPut, "/api/v1/cli-updates/auto-check"},
 		{"cli dismiss", http.MethodPost, "/api/v1/cli-updates/dismiss"},
 		{"cli upgrade-all", http.MethodPost, "/api/v1/cli-updates/upgrade-all"},
 		{"cli upgrade one", http.MethodPost, "/api/v1/cli-updates/qa-cli/upgrade"},
 		{"cli install one", http.MethodPost, "/api/v1/cli-updates/qa-cli/install"},
 		// System & Built-in MCP
+		{"local handover", http.MethodPost, "/api/v1/local/handover"},
 		{"system restart", http.MethodPost, "/api/v1/system/restart"},
 		{"ui style", http.MethodPut, "/api/v1/ui-style"},
 		{"user profile", http.MethodPut, "/api/v1/user-profile"},
@@ -294,6 +286,22 @@ func TestWriteContractMalformedJSONMatrix(t *testing.T) {
 						ep.method, ep.path, p.label, rec.Code, rec.Body.String())
 				}
 			})
+		}
+	}
+
+	// Optional-JSON endpoints still accept empty body and {}, while rejecting wrong field types.
+	for _, body := range []string{"", `{}`} {
+		if rec := env.do(context.Background(), http.MethodPost, "/api/v1/topics/"+env.topic.ID+"/cancel", body); rec.Code != http.StatusOK {
+			t.Fatalf("cancel valid optional body %q: status=%d want 200", body, rec.Code)
+		}
+	}
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/topics/" + env.topic.ID + "/cancel", `{"keepQueue":"yes"}`},
+		{"/api/v1/approvals/" + env.approval.ID + "/cancel", `{"reason":123}`},
+		{"/api/v1/cli-updates/check", `{"force":"yes"}`},
+	} {
+		if rec := env.do(context.Background(), http.MethodPost, tc.path, tc.body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST %s wrong type: status=%d want 400", tc.path, rec.Code)
 		}
 	}
 }
@@ -592,40 +600,49 @@ func TestDeleteAndUninstallNoFalseSuccessContracts(t *testing.T) {
 		}
 	})
 
-	t.Run("active handoff rejects invalid effort with 400 and never dispatches next agent", func(t *testing.T) {
+	t.Run("active handoff rejects invalid or unsupported model effort with 400 and never dispatches next agent", func(t *testing.T) {
 		env := newWriteContractEnv(t)
 		defer env.eng.Wait()
+		env.eng.SetAgentReadinessResolver(nil)
 		if _, err := env.st.CreateAgent(context.Background(), store.Agent{
-			ID: "agent-beta", Name: "beta", DisplayName: "Beta Cat", Adapter: "mock", Available: true,
+			ID: "agent-beta", Name: "beta", DisplayName: "Beta Cat", Adapter: "claude", Model: "fast-no-effort", Available: true,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var handoffCode int
-		var handoffBody string
+		env.srv.harnessState.mu.Lock()
+		env.srv.harnessState.cache = []runtime.DetectedHarness{{
+			ID: "claude", ModelsSource: "live", DefaultEffortLevels: []string{"low", "medium", "high", "max"},
+			ModelOptions: []runtime.ModelOption{
+				{ID: "pro-persist", EffortLevels: []string{"low", "high", "persistent"}},
+				{ID: "fast-no-effort", EffortLevels: nil},
+			},
+		}}
+		env.srv.harnessState.mu.Unlock()
+
+		var badEffortCode, noEffortModelCode int
 		betaCalled := false
-		env.srv.runners.Register("mock", &runtime.MockRunner{
+		stub := &runtime.MockRunner{
 			Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 				if req.AgentID == env.agent.ID {
-					rec := env.do(context.Background(), http.MethodPost, "/api/v1/topics/"+env.topic.ID+"/handoff",
-						`{"fromAgentId":"`+env.agent.ID+`","targets":["agent-beta"],"effort":"impossible"}`)
-					handoffCode = rec.Code
-					handoffBody = rec.Body.String()
+					badEffortCode = env.do(context.Background(), http.MethodPost, "/api/v1/topics/"+env.topic.ID+"/handoff",
+						`{"fromAgentId":"`+env.agent.ID+`","targets":["agent-beta"],"effort":"impossible"}`).Code
+					noEffortModelCode = env.do(context.Background(), http.MethodPost, "/api/v1/topics/"+env.topic.ID+"/handoff",
+						`{"fromAgentId":"`+env.agent.ID+`","targets":["agent-beta"],"effort":"high"}`).Code
 				} else if req.AgentID == "agent-beta" {
 					betaCalled = true
 				}
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 			},
-		})
+		}
+		env.srv.runners.Register("mock", stub)
+		env.srv.runners.Register("claude", stub)
 		rec := env.do(context.Background(), http.MethodPost, "/api/v1/topics/"+env.topic.ID+"/messages", `{"content":"@alpha check"}`)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("post message: status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		env.eng.Wait()
-		if handoffCode != http.StatusBadRequest {
-			t.Fatalf("active handoff invalid effort: status=%d want 400 body=%s", handoffCode, handoffBody)
-		}
-		if betaCalled {
-			t.Fatalf("next agent should not have been dispatched for rejected invalid-effort handoff")
+		if badEffortCode != http.StatusBadRequest || noEffortModelCode != http.StatusBadRequest || betaCalled {
+			t.Fatalf("invalid/unsupported handoff effort: bad=%d noEffortModel=%d betaCalled=%v", badEffortCode, noEffortModelCode, betaCalled)
 		}
 	})
 
@@ -737,79 +754,6 @@ func TestDeleteAndUninstallNoFalseSuccessContracts(t *testing.T) {
 			if strings.Contains(rec.Body.String(), env.homeDir) {
 				t.Fatalf("live skill resolve 500 leaked host path: %s", rec.Body.String())
 			}
-		}
-	})
-}
-
-func TestBatchTwoTargetEdges(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	t.Run("blank list still uses configured default", func(t *testing.T) {
-		f := newFullLifecycleFixture(t, "")
-		defer f.eng.Wait()
-		s := f.do("PATCH", "/api/v1/ingress/sources/"+f.ingress.ID, `{"defaultTargets":["agent-backup"]}`)
-		if s.Code != 200 {
-			t.Fatal(s.Code, s.Body.String())
-		}
-		ag := f.backupAgent
-		ag.Available = false
-		if _, err := f.st.UpdateAgent(ctx, ag); err != nil {
-			t.Fatal(err)
-		}
-		for _, tokens := range []string{`[]`, `[""]`, `["  "]`} {
-			b, err := f.st.ListMessages(ctx, f.topic.ID, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ev := f.do("POST", "/api/v1/local/events", `{"source":"lifecycle-hook","title":"test default","mode":"wake","targets":`+tokens+`}`)
-			f.eng.Wait()
-			a, err := f.st.ListMessages(ctx, f.topic.ID, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("targets=%s status=%d messages=%d->%d body=%s", tokens, ev.Code, len(b), len(a), ev.Body.String())
-			if ev.Code != 400 || len(a) != len(b) {
-				t.Error("disabled default must not redirect")
-			}
-		}
-	})
-	t.Run("model explicitly without effort", func(t *testing.T) {
-		f := newFullLifecycleFixture(t, "")
-		defer f.eng.Wait()
-		f.eng.SetAgentReadinessResolver(nil)
-		ag := f.backupAgent
-		ag.Adapter = "claude"
-		ag.Model = "fast-no-effort"
-		if _, err := f.st.UpdateAgent(ctx, ag); err != nil {
-			t.Fatal(err)
-		}
-		f.srv.harnessState.mu.Lock()
-		f.srv.harnessState.cache = []runtime.DetectedHarness{{ID: "claude", ModelsSource: "live", DefaultEffortLevels: []string{"low", "medium", "high", "max"}, ModelOptions: []runtime.ModelOption{{ID: "pro-persist", EffortLevels: []string{"low", "high", "persistent"}}, {ID: "fast-no-effort", EffortLevels: nil}}}}
-		f.srv.harnessState.mu.Unlock()
-		topic := f.do("PATCH", "/api/v1/topics/"+f.topic.ID, `{"agentEfforts":{"agent-backup":"high"}}`)
-		t.Log("topic patch", topic.Code, topic.Body.String())
-		if topic.Code != 400 {
-			t.Fatal("expected unsupported effort to fail")
-		}
-		var code int
-		var called bool
-		stub := &runtime.MockRunner{Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-			if req.AgentID == f.primaryAgent.ID {
-				r := f.do("POST", "/api/v1/topics/"+f.topic.ID+"/handoff", `{"fromAgentId":"agent-primary","targets":["agent-backup"],"effort":"high"}`)
-				code = r.Code
-				t.Log("handoff", r.Code, r.Body.String())
-			} else {
-				called = true
-				t.Log("received", req.AgentID, req.Model, req.ReasoningEffort)
-			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
-		}}
-		f.srv.runners.Register("mock", stub)
-		f.srv.runners.Register("claude", stub)
-		r := f.do("POST", "/api/v1/topics/"+f.topic.ID+"/messages", `{"content":"@primary hi"}`)
-		f.eng.Wait()
-		if r.Code != 201 || code != 400 || called {
-			t.Errorf("post=%d handoff=%d called=%v", r.Code, code, called)
 		}
 	})
 }

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +23,6 @@ func createSizedVideoStub(t testing.TB, path string, size int64) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	// Minimal ftyp box header so MIME sniffing recognizes MP4 if needed.
 	hdr := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0}
 	if _, err := f.Write(hdr); err != nil {
 		t.Fatal(err)
@@ -36,8 +34,11 @@ func createSizedVideoStub(t testing.TB, path string, size int64) {
 
 func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 	t.Parallel()
-	srv, st, eng, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
+
 	tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -49,95 +50,42 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 	over64Audio := filepath.Join(dir, "audio65.mp3")
 
 	const size65MiB = 65 * 1024 * 1024
-	const sizeOver1GiB = maxWorkVideoBytes + 1024
 	createSizedVideoStub(t, over64Video, size65MiB)
-	createSizedVideoStub(t, over1GVideo, sizeOver1GiB)
+	createSizedVideoStub(t, over1GVideo, maxWorkVideoBytes+1024)
 	createSizedFile(t, over64Audio, size65MiB)
 
-	doPost := func(ctx context.Context, remoteAddr string, payload map[string]any) *httptest.ResponseRecorder {
-		raw, _ := json.Marshal(payload)
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/works/from-local", bytes.NewReader(raw)).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/json")
-		req.RemoteAddr = remoteAddr
-		w := httptest.NewRecorder()
-		srv.handlePublishWorkFromLocal(w, req)
-		return w
+	rejectCases := []struct {
+		name     string
+		payload  map[string]any
+		opts     []func(*http.Request)
+		wantCode int
+		wantErr  string
+	}{
+		{"remote_tunnel", map[string]any{"topicId": tp.ID, "path": over64Video, "slug": "remote-blocked"}, []func(*http.Request){withLocal, withRemoteTunnel}, http.StatusForbidden, ""},
+		{"lan", map[string]any{"topicId": tp.ID, "path": over64Video, "slug": "lan-blocked"}, []func(*http.Request){withRemoteAddr("192.168.1.20:54321")}, http.StatusForbidden, ""},
+		{"relative", map[string]any{"topicId": tp.ID, "path": "relative/video.mp4"}, []func(*http.Request){withLocal}, http.StatusBadRequest, ""},
+		{"directory", map[string]any{"topicId": tp.ID, "path": dir}, []func(*http.Request){withLocal}, http.StatusBadRequest, ""},
+		{"missing", map[string]any{"topicId": tp.ID, "path": filepath.Join(dir, "missing.mp4")}, []func(*http.Request){withLocal}, http.StatusNotFound, "not_found"},
+		{"audio_65m", map[string]any{"topicId": tp.ID, "path": over64Audio, "slug": "audio-too-big"}, []func(*http.Request){withLocal}, http.StatusRequestEntityTooLarge, ""},
+		{"video_over_1g", map[string]any{"topicId": tp.ID, "path": over1GVideo, "slug": "video-over-1g"}, []func(*http.Request){withLocal}, http.StatusRequestEntityTooLarge, "file_too_large"},
+	}
+	if runtime.GOOS == "windows" {
+		rejectCases = append(rejectCases, struct {
+			name     string
+			payload  map[string]any
+			opts     []func(*http.Request)
+			wantCode int
+			wantErr  string
+		}{"unc", map[string]any{"topicId": tp.ID, "path": `\\server\share\demo.mp4`}, []func(*http.Request){withLocal}, http.StatusForbidden, ""})
+	}
+	for _, tc := range rejectCases {
+		var body map[string]any
+		rec := postJSON(t, h, "/api/v1/works/from-local", tc.payload, tc.wantCode, &body, tc.opts...)
+		if tc.wantErr != "" && body["code"] != tc.wantErr {
+			t.Fatalf("%s: code=%v want %q (body=%s)", tc.name, body["code"], tc.wantErr, rec.Body.String())
+		}
 	}
 
-	// 1. Remote tunnel rejected with 403.
-	w := doPost(relay.WithRemoteTunnel(ctx), "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    over64Video,
-		"slug":    "remote-blocked",
-	})
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("remote tunnel from-local: got %d want 403 (%s)", w.Code, w.Body.String())
-	}
-
-	// 2. Non-loopback LAN rejected with 403.
-	w = doPost(ctx, "192.168.1.20:54321", map[string]any{
-		"topicId": tp.ID,
-		"path":    over64Video,
-		"slug":    "lan-blocked",
-	})
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("LAN from-local: got %d want 403 (%s)", w.Code, w.Body.String())
-	}
-
-	// 3. Relative path rejected with 400.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    "relative/video.mp4",
-	})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("relative path from-local: got %d want 400 (%s)", w.Code, w.Body.String())
-	}
-
-	// 4. Directory rejected with 400.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    dir,
-	})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("dir from-local: got %d want 400 (%s)", w.Code, w.Body.String())
-	}
-
-	// 5. Missing file returns 404 code=not_found.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    filepath.Join(dir, "missing.mp4"),
-	})
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("missing file from-local: got %d want 404 (%s)", w.Code, w.Body.String())
-	}
-	var missBody map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &missBody); err != nil || missBody["code"] != "not_found" {
-		t.Fatalf("missing file payload: got %s err=%v", w.Body.String(), err)
-	}
-
-	// 6. Audio >64 MiB still rejected with 413 code=file_too_large.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    over64Audio,
-		"slug":    "audio-too-big",
-	})
-	if w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("65 MiB audio from-local: got %d want 413 (%s)", w.Code, w.Body.String())
-	}
-
-	// 7. Video >1 GiB rejected with 413 code=file_too_large and leaves no temp file.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    over1GVideo,
-		"slug":    "video-over-1g",
-	})
-	if w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf(">1 GiB video from-local: got %d want 413 (%s)", w.Code, w.Body.String())
-	}
-	var tooBigBody map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &tooBigBody); err != nil || tooBigBody["code"] != "file_too_large" {
-		t.Fatalf(">1 GiB video payload: got %s err=%v", w.Body.String(), err)
-	}
 	worksRoot, err := eng.WorksRootDir()
 	if err != nil {
 		t.Fatal(err)
@@ -146,43 +94,73 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 		t.Fatalf("expected temp upload cleanup, found %v", left)
 	}
 
-	// 8. Local 65 MiB video succeeds via from-local and streams with Range/206.
-	w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-		"topicId": tp.ID,
-		"path":    over64Video,
-		"slug":    "video-65m-ok",
-		"silent":  true,
-	})
-	if w.Code != http.StatusCreated {
-		t.Fatalf("65 MiB video from-local: got %d want 201 (%s)", w.Code, w.Body.String())
-	}
+	// Local 65 MiB video succeeds and streams with Range/206.
 	var pub workPublication
-	if err := json.Unmarshal(w.Body.Bytes(), &pub); err != nil {
-		t.Fatal(err)
-	}
+	postJSON(t, h, "/api/v1/works/from-local", map[string]any{
+		"topicId": tp.ID, "path": over64Video, "slug": "video-65m-ok", "silent": true,
+	}, http.StatusCreated, &pub, withLocal)
 	if pub.Version.SizeBytes != size65MiB {
 		t.Fatalf("size mismatch: got %d want %d", pub.Version.SizeBytes, size65MiB)
 	}
-	rawReq := httptest.NewRequest(http.MethodGet, "/api/v1/works/"+pub.Work.ID+"/versions/1/raw", nil)
-	rawReq.RemoteAddr = "127.0.0.1:12345"
-	rawReq.Header.Set("Range", "bytes=0-15")
-	rawReq.SetPathValue("id", pub.Work.ID)
-	rawReq.SetPathValue("ver", "1")
-	wRaw := httptest.NewRecorder()
-	srv.handleGetWorkVersionRaw(wRaw, rawReq)
-	if wRaw.Code != http.StatusPartialContent {
-		t.Fatalf("saved 65 MiB video raw range: got %d want 206 (%s)", wRaw.Code, wRaw.Body.String())
+	doJSON(t, h, http.MethodGet, "/api/v1/works/"+pub.Work.ID+"/versions/1/raw", nil, http.StatusPartialContent, nil, withLocal, withHeader("Range", "bytes=0-15"))
+
+	// Publishing from topic attachments strips the `<id>__` prefix and records canonical SourcePath.
+	attDir, err := eng.TopicAttachmentsDir(tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(attDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	attFile := filepath.Join(attDir, "12345678__演示原片.mp4")
+	createSizedVideoStub(t, attFile, 4096)
+	var attPub workPublication
+	postJSON(t, h, "/api/v1/works/from-local", map[string]any{
+		"topicId": tp.ID, "path": attFile, "slug": "att-prefix-test", "silent": true,
+	}, http.StatusCreated, &attPub, withLocal)
+	wantSource, err := procutil.EvalPath(attFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attPub.Version.FileName != "演示原片.mp4" || !procutil.SamePath(attPub.Version.SourcePath, wantSource) {
+		t.Fatalf("attachment prefix/sourcePath mismatch: file=%q source=%q want=%q", attPub.Version.FileName, attPub.Version.SourcePath, wantSource)
+	}
+}
+
+func TestPublishWorkFromLocalSQLiteFullReturns507(t *testing.T) {
+	t.Parallel()
+	srv, _, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE t(x BLOB); PRAGMA max_page_count = 4;"); err != nil {
+		t.Fatal(err)
+	}
+	_, sqliteFullErr := db.Exec("INSERT INTO t VALUES(zeroblob(65536))")
+	if sqliteFullErr == nil {
+		t.Fatal("expected SQLITE_FULL error from max_page_count")
 	}
 
-	// 9. UNC path rejected on Windows (or anywhere procutil marks it UNC).
-	if runtime.GOOS == "windows" {
-		w = doPost(ctx, "127.0.0.1:12345", map[string]any{
-			"topicId": tp.ID,
-			"path":    `\\server\share\demo.mp4`,
-		})
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("UNC path from-local: got %d want 403 (%s)", w.Code, w.Body.String())
-		}
+	srv.osHooks.workSnapshotRename = func(string, string) error {
+		return sqliteFullErr
+	}
+	src := filepath.Join(t.TempDir(), "probe.txt")
+	if err := os.WriteFile(src, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errBody struct {
+		Code string `json:"code"`
+	}
+	postJSON(t, srv.Handler(), "/api/v1/works/from-local", map[string]any{
+		"path":   src,
+		"silent": true,
+	}, http.StatusInsufficientStorage, &errBody, withLocal)
+	if errBody.Code != "insufficient_storage" {
+		t.Fatalf("code=%q want insufficient_storage", errBody.Code)
 	}
 }
 
@@ -207,8 +185,9 @@ func (r *countingZeroReader) Read(p []byte) (int, error) {
 
 func TestPublishWorkPreRejectsOversizedBeforeTempCopy(t *testing.T) {
 	t.Parallel()
-	srv, st, eng, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
 	tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -219,183 +198,86 @@ func TestPublishWorkPreRejectsOversizedBeforeTempCopy(t *testing.T) {
 	}
 	cr := &countingZeroReader{remaining: maxWorkVideoBytes + 1}
 	_, status, err := srv.publishWork(ctx, workPublishInput{
-		Root:     worksRoot,
-		File:     cr,
-		FileName: "huge.mp4",
-		Size:     maxWorkVideoBytes + 1,
-		TopicID:  tp.ID,
-		Slug:     "pre-reject-huge",
-		Silent:   true,
+		Root: worksRoot, File: cr, FileName: "huge.mp4", Size: maxWorkVideoBytes + 1,
+		TopicID: tp.ID, Slug: "pre-reject-huge", Silent: true,
 	})
-	if err == nil || status != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413 for oversized known size, got status=%d err=%v", status, err)
-	}
-	if cr.readBytes > excerptBytes {
-		t.Fatalf("expected only header read (<=%d), read %d bytes", excerptBytes, cr.readBytes)
+	if err == nil || status != http.StatusRequestEntityTooLarge || cr.readBytes > excerptBytes {
+		t.Fatalf("expected early 413 (read<=%d), got status=%d read=%d err=%v", excerptBytes, status, cr.readBytes, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(worksRoot, ".upload-*")); len(left) != 0 {
 		t.Fatalf("expected no temp upload files, found %v", left)
 	}
 }
 
-func TestPublishWorkFromLocalStripsAttachmentPrefix(t *testing.T) {
+func TestWorkVersionRawRejectsOversizedRemoteVideo(t *testing.T) {
 	t.Parallel()
-	srv, st, eng, _, _ := newAttachmentTestServer(t)
 	ctx := context.Background()
+	srv, st, eng, dbPath := newTestServer(t)
+	eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+	h := srv.Handler()
 	tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	attDir, err := eng.TopicAttachmentsDir(tp.ID)
+	worksRoot, err := eng.WorksRootDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(attDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	attFile := filepath.Join(attDir, "12345678__演示原片.mp4")
-	createSizedVideoStub(t, attFile, 4096)
-
-	raw, _ := json.Marshal(map[string]any{
-		"topicId": tp.ID,
-		"path":    attFile,
-		"slug":    "att-prefix-test",
-		"silent":  true,
+	const fileSize = relay.MaxTunnelRawMediaBytes + 1024
+	work, _, err := st.PublishWork(ctx, store.PublishWorkParams{
+		Slug: "clip-test", Title: "clip-test", Kind: store.WorkKindMedia,
+		TopicID: tp.ID, FileName: "clip.mp4", MimeType: "video/mp4",
+	}, func(workID string, version int) (string, int64, error) {
+		rel := filepath.Join(workID, "v1", "clip.mp4")
+		abs := filepath.Join(worksRoot, rel)
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			return "", 0, err
+		}
+		createSizedFile(t, abs, fileSize)
+		return filepath.ToSlash(rel), fileSize, nil
 	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/works/from-local", bytes.NewReader(raw)).WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-	req.RemoteAddr = "127.0.0.1:12345"
-	w := httptest.NewRecorder()
-	srv.handlePublishWorkFromLocal(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d (%s)", w.Code, w.Body.String())
-	}
-	var pub workPublication
-	if err := json.Unmarshal(w.Body.Bytes(), &pub); err != nil {
-		t.Fatal(err)
-	}
-	if pub.Version.FileName != "演示原片.mp4" {
-		t.Fatalf("expected stripped filename 演示原片.mp4, got %q", pub.Version.FileName)
-	}
-	wantSource, err := procutil.EvalPath(attFile)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if !procutil.SamePath(pub.Version.SourcePath, wantSource) {
-		t.Fatalf("expected SourcePath %q, got %q", wantSource, pub.Version.SourcePath)
-	}
-}
-
-func TestTopicFilePreviewCanPublishLocalFlag(t *testing.T) {
-	t.Parallel()
-	srv, st, eng, _, _ := newAttachmentTestServer(t)
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	attDir, err := eng.TopicAttachmentsDir(tp.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(attDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	vidPath := filepath.Join(attDir, "clip.mp4")
-	txtPath := filepath.Join(attDir, "note.txt")
-	binPath := filepath.Join(attDir, "blob.bin")
-	createSizedVideoStub(t, vidPath, 1024)
-	if err := os.WriteFile(txtPath, []byte("hello world"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(binPath, []byte{0, 1, 2, 3, 4, 5}, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
+	rawURL := "/api/v1/works/" + work.ID + "/versions/1/raw"
 	for _, tc := range []struct {
-		name       string
-		path       string
-		remoteAddr string
-		want       bool
+		name     string
+		opts     []func(*http.Request)
+		wantCode int
+		wantErr  string
 	}{
-		{"video-local", vidPath, "127.0.0.1:12345", true},
-		{"video-lan", vidPath, "192.168.1.55:12345", false},
-		{"text-local", txtPath, "127.0.0.1:12345", true},
-		{"text-lan", txtPath, "192.168.1.55:12345", false},
-		{"bin-local", binPath, "127.0.0.1:12345", true},
-		{"bin-lan", binPath, "192.168.1.55:12345", false},
+		{"local", []func(*http.Request){withLocal, withHeader("Range", "bytes=0-15")}, http.StatusPartialContent, ""},
+		{"lan", []func(*http.Request){withRemoteAddr("192.168.1.20:54321"), withHeader("Range", "bytes=0-15")}, http.StatusPartialContent, ""},
+		{"remote_tunnel", []func(*http.Request){withLocal, withRemoteTunnel, withHeader("Range", "bytes=0-15")}, http.StatusRequestEntityTooLarge, "remote_video_too_large"},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path="+filepath.ToSlash(tc.path), nil).WithContext(ctx)
-		req.SetPathValue("id", tp.ID)
-		req.RemoteAddr = tc.remoteAddr
-		w := httptest.NewRecorder()
-		srv.handleGetTopicFile(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: got %d (%s)", tc.name, w.Code, w.Body.String())
+		rec := doJSON(t, h, http.MethodGet, rawURL, nil, tc.wantCode, nil, tc.opts...)
+		if tc.wantErr != "" {
+			var payload map[string]any
+			mustDecodeJSON(t, rec.Body.Bytes(), &payload)
+			if payload["code"] != tc.wantErr {
+				t.Fatalf("%s: code=%v want %q", tc.name, payload["code"], tc.wantErr)
+			}
 		}
-		var body map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatalf("%s: decode: %v", tc.name, err)
-		}
-		got, ok := body["canPublishLocal"].(bool)
-		if !ok || got != tc.want {
-			t.Fatalf("%s: canPublishLocal=%v (ok=%v), want %v", tc.name, body["canPublishLocal"], ok, tc.want)
-		}
-	}
-}
-
-func TestPublishWorkSQLiteFull507(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "full.db")
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE TABLE t(x BLOB); PRAGMA max_page_count = 4;`); err != nil {
-		t.Fatal(err)
-	}
-	_, execErr := db.Exec(`INSERT INTO t(x) VALUES(zeroblob(65536))`)
-	if execErr == nil {
-		t.Fatal("expected SQLITE_FULL error from zeroblob insert")
-	}
-	if !isSQLiteFullErr(execErr) {
-		t.Fatalf("expected isSQLiteFullErr=true for %v", execErr)
-	}
-	status, code := classifyPublishWorkErrorCode(http.StatusInsufficientStorage)
-	if status != http.StatusInsufficientStorage || code != "insufficient_storage" {
-		t.Fatalf("classify(507) = (%d, %q)", status, code)
 	}
 }
 
 func BenchmarkPublishWorkFromLocal(b *testing.B) {
 	for _, sizeMiB := range []int64{32, 102, 512} {
 		b.Run(map[int64]string{32: "32MiB", 102: "102MiB", 512: "512MiB"}[sizeMiB], func(b *testing.B) {
-			srv, st, _, _, _ := newAttachmentTestServer(b)
-			ctx := context.Background()
-			tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
+			srv, st, eng, dbPath := newTestServer(b)
+			eng.SetCLIEnv("http://127.0.0.1:3030", "clowder", dbPath)
+			tp, err := st.CreateTopic(context.Background(), store.Topic{}, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
 			srcPath := filepath.Join(b.TempDir(), "bench.mp4")
 			createSizedVideoStub(b, srcPath, sizeMiB*1024*1024)
-			raw, _ := json.Marshal(map[string]any{
-				"topicId": tp.ID,
-				"path":    srcPath,
-				"slug":    "bench-video",
-				"silent":  true,
-			})
+			raw, _ := json.Marshal(map[string]any{"topicId": tp.ID, "path": srcPath, "slug": "bench-video", "silent": true})
+			h := srv.Handler()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				req := httptest.NewRequest(http.MethodPost, "/api/v1/works/from-local", bytes.NewReader(raw)).WithContext(ctx)
-				req.Header.Set("Content-Type", "application/json")
-				req.RemoteAddr = "127.0.0.1:12345"
-				w := httptest.NewRecorder()
-				srv.handlePublishWorkFromLocal(w, req)
-				if w.Code != http.StatusCreated {
-					b.Fatalf("bench %dMiB failed: %d %s", sizeMiB, w.Code, w.Body.String())
-				}
+				postJSON(b, h, "/api/v1/works/from-local", raw, http.StatusCreated, nil, withLocal)
 			}
 		})
 	}

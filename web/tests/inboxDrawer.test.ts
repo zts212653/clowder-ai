@@ -1,234 +1,186 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import type { Approval, Message, Topic } from "../src/lib/api.ts";
+import {
+  parseDesktopBridgeHash,
+  setDesktopBadgeCount,
+  setDesktopBridgeForTest,
+} from "../src/lib/desktopBridge.ts";
 import {
   buildInboxPendingEntries,
-  computeInboxPopoverPosition,
   countUnreadBadgeTopics,
+  formatDocumentTitleWithBadge,
   resolveTopicAttentionTargets,
   resolveTopicPrimaryAttentionMessageId,
+  topicNeedsReadSync,
 } from "../src/lib/inbox.ts";
+import { makeApproval, makeMessage, makeTopic } from "./_helpers.ts";
 
-function makeTopic(overrides: Partial<Topic>): Topic {
-  return {
-    id: "t-1",
-    title: "默认话题",
-    status: "idle",
-    projects: [],
-    createdAt: "2026-12-17T06:00:00Z",
-    updatedAt: "2026-12-17T06:00:00Z",
-    ...overrides,
-  };
-}
-
-function makeApproval(overrides: Partial<Approval>): Approval {
-  return {
-    id: "apr-1",
-    topicId: "t-1",
-    topicTitle: "默认话题",
-    kind: "action",
-    actionType: "schedule.create",
-    title: "新建定时任务",
-    allowNote: true,
-    status: "pending",
-    execStatus: "none",
-    wakePolicy: "on_reject",
-    createdAt: "2026-12-17T06:10:00Z",
-    updatedAt: "2026-12-17T06:10:00Z",
-    ...overrides,
-  };
-}
-
-test("buildInboxPendingEntries deduplicates needs_reply topics that already have pending approvals", () => {
+test("buildInboxPendingEntries deduplicates approvals, propagates attention IDs, and isolates cat-group ping/error", () => {
   const pending = [
     makeApproval({ id: "apr-1", topicId: "t-1", kind: "action", createdAt: "2026-12-17T06:10:00Z" }),
     makeApproval({ id: "apr-2", topicId: "t-2", kind: "decision", createdAt: "2026-12-17T06:15:00Z" }),
+    makeApproval({ id: "apr-grp", topicId: "t-grp-ping", kind: "decision", createdAt: "2026-12-17T06:22:00Z" }),
   ];
   const topics = [
     makeTopic({ id: "t-1", status: "needs_reply", needsReplyNote: "待审批", updatedAt: "2026-12-17T06:10:00Z" }),
-    makeTopic({ id: "t-2", status: "error", statusNote: "额度耗尽", updatedAt: "2026-12-17T06:20:00Z" }),
-    makeTopic({ id: "t-3", status: "needs_reply", needsReplyNote: "@了你：请确认密钥", updatedAt: "2026-12-17T06:12:00Z" }),
+    makeTopic({ id: "t-2", status: "error", statusNote: "额度耗尽", attentionMessageId: "msg-err-99", attentionAgentId: "claude", updatedAt: "2026-12-17T06:20:00Z" }),
+    makeTopic({ id: "t-3", status: "needs_reply", needsReplyNote: "@了你", attentionMessageId: "msg-ping-42", attentionAgentId: "codex", updatedAt: "2026-12-17T06:12:00Z" }),
     makeTopic({ id: "t-4", status: "needs_reply", archived: true, updatedAt: "2026-12-17T06:25:00Z" }),
+    makeTopic({ id: "t-grp-ping", externalKey: "clowder:group:rg_1", status: "needs_reply", needsReplyNote: "群 ping", updatedAt: "2026-12-17T06:21:00Z" }),
+    makeTopic({ id: "t-grp-err", externalKey: "clowder:group:rg_2", status: "error", statusNote: "群报错", updatedAt: "2026-12-17T06:21:30Z" }),
   ];
 
   const entries = buildInboxPendingEntries(pending, topics);
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["err:t-2", "apr:apr-2", "ping:t-3", "apr:apr-1"],
+    ["apr:apr-grp", "err:t-2", "apr:apr-2", "ping:t-3", "apr:apr-1"],
   );
-  assert.equal(entries[0].kind, "error");
-  assert.equal(entries[1].kind, "decision");
-  assert.equal(entries[2].kind, "ping");
-  assert.equal(entries[3].kind, "action");
+  assert.equal(entries[1].focusMessageId, "msg-err-99");
+  assert.equal(entries[1].agentId, "claude");
+  assert.equal(entries[3].focusMessageId, "msg-ping-42");
+  assert.equal(entries[3].agentId, "codex");
 });
 
-test("computeInboxPopoverPosition anchors beside sidebar button and clamps to viewport", () => {
-  const standard = computeInboxPopoverPosition(
-    { top: 96, right: 292, bottom: 130, left: 54 },
-    { width: 1440, height: 900 },
-  );
-  assert.equal(standard.left, 302);
-  assert.equal(standard.top, 90);
-  assert.equal(standard.width, 352);
-  assert.equal(standard.maxHeight, 560);
-
-  // Narrow viewport: clamps left & width within 12px horizontal margins.
-  const narrow = computeInboxPopoverPosition(
-    { top: 96, right: 260, bottom: 130, left: 40 },
-    { width: 420, height: 640 },
-  );
-  assert.equal(narrow.width, 352);
-  assert.equal(narrow.left, 420 - 352 - 12);
-
-  // Short viewport / anchor near bottom: pulls top up to preserve usable height.
-  const lowAnchor = computeInboxPopoverPosition(
-    { top: 520, right: 260, bottom: 554, left: 40 },
-    { width: 1280, height: 600 },
-  );
-  assert.ok(lowAnchor.top <= 600 - 260 - 12);
-  assert.ok(lowAnchor.maxHeight >= 260);
-  assert.ok(lowAnchor.top + lowAnchor.maxHeight <= 600);
-
-  // Null anchor falls back cleanly.
-  const fallback = computeInboxPopoverPosition(null, { width: 1280, height: 800 });
-  assert.equal(fallback.left, 296);
-  assert.equal(fallback.top, 56);
-});
-
-test("inbox entries keep the attached version from the originating decision", () => {
-  const payloadJson = JSON.stringify({ workRefs: [{ workId: "wk_1", version: 1 }] });
-  const [entry] = buildInboxPendingEntries([makeApproval({ kind: "decision", payloadJson })], []);
-  assert.equal(entry.approval?.payloadJson, payloadJson);
-});
-
-test("buildInboxPendingEntries propagates attentionMessageId and attentionAgentId for ping and error entries", () => {
-  const topics = [
-    makeTopic({
-      id: "t-ping",
-      status: "needs_reply",
-      leadAgentId: "antigravity",
-      needsReplyNote: "砚砚 @了你：确认边界",
-      attentionMessageId: "msg-ping-42",
-      attentionAgentId: "codex",
-      updatedAt: "2026-12-22T10:00:00Z",
-    }),
-    makeTopic({
-      id: "t-err",
-      status: "error",
-      leadAgentId: "antigravity",
-      statusNote: "执行失败",
-      attentionMessageId: "msg-err-99",
-      attentionAgentId: "claude",
-      updatedAt: "2026-12-22T10:05:00Z",
-    }),
-  ];
-  const entries = buildInboxPendingEntries([], topics);
-  assert.equal(entries.length, 2);
-  assert.equal(entries[0].key, "err:t-err");
-  assert.equal(entries[0].focusMessageId, "msg-err-99");
-  assert.equal(entries[0].agentId, "claude");
-  assert.equal(entries[1].key, "ping:t-ping");
-  assert.equal(entries[1].focusMessageId, "msg-ping-42");
-  assert.equal(entries[1].agentId, "codex");
-});
-
-test("resolveTopicAttentionTargets prioritizes newest pending approvals, attentionMessageId, and falls back to timeline messages", () => {
-  const tpNeeds = makeTopic({
-    id: "t-1",
-    status: "needs_reply",
-    needsReplyNote: "待拍板",
-    attentionMessageId: "msg-ping-1",
-  });
+test("resolveTopicAttentionTargets prioritizes newest pending approvals, attentionMessageId, and timeline fallbacks", () => {
+  const tpNeeds = makeTopic({ id: "t-1", status: "needs_reply", needsReplyNote: "待拍板", attentionMessageId: "msg-ping-1" });
   const pending = [
     makeApproval({ id: "a-old", topicId: "t-1", cardMessageId: "msg-card-old", createdAt: "2026-12-22T09:00:00Z" }),
     makeApproval({ id: "a-new", topicId: "t-1", cardMessageId: "msg-card-new", createdAt: "2026-12-22T10:00:00Z" }),
     makeApproval({ id: "a-other", topicId: "t-other", cardMessageId: "msg-card-other", createdAt: "2026-12-22T11:00:00Z" }),
   ];
-  assert.deepEqual(resolveTopicAttentionTargets(tpNeeds, pending), [
-    "msg-card-new",
-    "msg-card-old",
-    "msg-ping-1",
-  ]);
+  assert.deepEqual(resolveTopicAttentionTargets(tpNeeds, pending), ["msg-card-new", "msg-card-old", "msg-ping-1"]);
   assert.equal(resolveTopicPrimaryAttentionMessageId(tpNeeds, pending), "msg-card-new");
 
-  // Error topic prioritizes error attentionMessageId + error messages and ignores unrelated approvals.
+  // Error topic ignores DM errors and unrelated approvals; unexpected interruption resolves interrupted msg.
   const tpErr = makeTopic({ id: "t-1", status: "error", attentionMessageId: "msg-err-2" });
-  const msgs: Message[] = [
-    { id: "msg-err-1", topicId: "t-1", seq: 1, channel: "public", senderType: "agent", content: "", status: "error", createdAt: "2026-12-22T08:00:00Z" },
-    { id: "msg-dm-err", topicId: "t-1", seq: 2, channel: "dm", senderType: "agent", content: "", status: "error", createdAt: "2026-12-22T08:30:00Z" },
-    { id: "msg-err-2", topicId: "t-1", seq: 3, channel: "public", senderType: "agent", content: "", status: "error", createdAt: "2026-12-22T09:00:00Z" },
+  const msgs = [
+    makeMessage({ id: "msg-err-1", topicId: "t-1", seq: 1, status: "error" }),
+    makeMessage({ id: "msg-dm-err", topicId: "t-1", seq: 2, channel: "dm", status: "error" }),
+    makeMessage({ id: "msg-err-2", topicId: "t-1", seq: 3, status: "error" }),
   ];
   assert.deepEqual(resolveTopicAttentionTargets(tpErr, pending, msgs), ["msg-err-2", "msg-err-1"]);
 
-  // Error topic caused by an unexpected interruption also resolves the interrupted message target.
-  const tpInterruptedErr = makeTopic({ id: "t-int", status: "error", statusNote: "上次运行意外中断" });
-  const interruptedMsgs: Message[] = [
-    { id: "m-u1", topicId: "t-int", seq: 1, channel: "public", senderType: "user", content: "hi", status: "complete", createdAt: "2026-12-22T08:00:00Z" },
-    { id: "m-int-1", topicId: "t-int", seq: 2, channel: "public", senderType: "agent", content: "partial", status: "interrupted", createdAt: "2026-12-22T08:01:00Z" },
-  ];
-  assert.deepEqual(resolveTopicAttentionTargets(tpInterruptedErr, [], interruptedMsgs), ["m-int-1"]);
+  const tpInt = makeTopic({ id: "t-int", status: "error", statusNote: "上次运行意外中断" });
+  assert.deepEqual(
+    resolveTopicAttentionTargets(tpInt, [], [makeMessage({ id: "m-int-1", topicId: "t-int", seq: 2, status: "interrupted" })]),
+    ["m-int-1"],
+  );
 
-  // Needs-reply topic without attentionMessageId falls back to pingReason message in timeline.
+  // Needs-reply without attentionMessageId falls back to pingReason; archived yields empty.
   const tpFallback = makeTopic({ id: "t-2", status: "needs_reply", needsReplyNote: "@了你" });
-  const fallbackMsgs: Message[] = [
-    { id: "m1", topicId: "t-2", seq: 1, channel: "public", senderType: "user", content: "hi", status: "complete", createdAt: "2026-12-22T08:00:00Z" },
-    { id: "m2", topicId: "t-2", seq: 2, channel: "public", senderType: "agent", content: "check", pingReason: "请拍板", status: "complete", createdAt: "2026-12-22T08:05:00Z" },
-    { id: "m3", topicId: "t-2", seq: 3, channel: "public", senderType: "agent", content: "other", status: "complete", createdAt: "2026-12-22T08:06:00Z" },
-  ];
-  assert.deepEqual(resolveTopicAttentionTargets(tpFallback, [], fallbackMsgs), ["m2"]);
-
-  // Archived topic yields no attention targets.
+  assert.deepEqual(
+    resolveTopicAttentionTargets(tpFallback, [], [makeMessage({ id: "m2", topicId: "t-2", seq: 2, pingReason: "请拍板" })]),
+    ["m2"],
+  );
   assert.deepEqual(resolveTopicAttentionTargets(makeTopic({ id: "t-1", status: "needs_reply", archived: true }), pending, msgs), []);
 });
 
-test("cat-group ping/error stay out of Inbox while structured group approvals remain and sidebar/topbar handle group attention", () => {
-  const groupPing = makeTopic({
-    id: "t-grp-ping",
-    title: "猫猫观察局",
-    externalKey: "clowder:group:rg_1",
-    status: "needs_reply",
-    needsReplyNote: "斑斑 @了你：请确认",
-    unreadCount: 0,
-    updatedAt: "2026-12-23T02:00:00Z",
-  });
-  const groupErr = makeTopic({
-    id: "t-grp-err",
-    title: "报错群",
-    externalKey: "clowder:group:rg_2",
-    status: "error",
-    statusNote: "执行失败",
-    unreadCount: 0,
-    updatedAt: "2026-12-23T02:01:00Z",
-  });
-  const regularPing = makeTopic({
-    id: "t-regular",
-    title: "普通话题",
-    status: "needs_reply",
-    needsReplyNote: "砚砚 @了你",
-    unreadCount: 1,
-    updatedAt: "2026-12-23T01:59:00Z",
-  });
-  const groupApproval = makeApproval({
-    id: "apr-grp",
-    topicId: groupPing.id,
-    topicTitle: groupPing.title,
-    kind: "decision",
-    title: "是否允许发群",
-    createdAt: "2026-12-23T02:02:00Z",
+test("countUnreadBadgeTopics, topicNeedsReadSync, and formatDocumentTitleWithBadge contracts", () => {
+  const approvals = [
+    makeApproval({ id: "apr-1", topicId: "t-1" }),
+    makeApproval({ id: "apr-2", topicId: "t-1", kind: "decision" }),
+    makeApproval({ id: "apr-3", topicId: "t-2", status: "approved" }),
+  ];
+  const topics = [
+    makeTopic({ id: "t-1", status: "needs_reply", unreadCount: 4 }),
+    makeTopic({ id: "t-2", status: "idle", unreadCount: 3 }),
+    makeTopic({ id: "t-3", status: "error", unreadCount: 0 }),
+    makeTopic({ id: "t-4", status: "needs_reply", unreadCount: 0 }),
+    makeTopic({ id: "t-5", status: "idle", archived: true, unreadCount: 9 }),
+    makeTopic({ id: "t-6", status: "idle", unreadCount: 0 }),
+  ];
+  assert.equal(countUnreadBadgeTopics(approvals, topics), 4);
+  // Active viewed topic skips plain unread (t-2) but keeps explicit inbox attention (t-1).
+  assert.equal(countUnreadBadgeTopics(approvals, topics, { activeViewedTopicId: "t-2" }), 3);
+  assert.equal(countUnreadBadgeTopics(approvals, topics, { activeViewedTopicId: "t-1" }), 4);
+
+  // Cat-group attention counts when not actively viewed and clears when viewed.
+  const grpPing = makeTopic({ id: "g1", externalKey: "clowder:group:g1", status: "needs_reply", unreadCount: 0 });
+  const grpErr = makeTopic({ id: "g2", externalKey: "clowder:group:g2", status: "error", unreadCount: 0 });
+  assert.equal(countUnreadBadgeTopics([], [grpPing, grpErr]), 2);
+  assert.equal(countUnreadBadgeTopics([], [grpPing, grpErr], { activeViewedTopicId: "g1" }), 1);
+
+  assert.equal(topicNeedsReadSync(null), false);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 2, archived: true })), false);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "needs_reply" })), false);
+  assert.equal(topicNeedsReadSync(grpPing), true);
+  assert.equal(topicNeedsReadSync(makeTopic({ unreadCount: 0, status: "idle", needsReplyNote: "ping", externalKey: "clowder:friend:d1" })), true);
+
+  assert.equal(formatDocumentTitleWithBadge(0), "Clowder AI");
+  assert.equal(formatDocumentTitleWithBadge(Number.NaN), "Clowder AI");
+  assert.equal(formatDocumentTitleWithBadge(100), "(99+) Clowder AI");
+  assert.equal(formatDocumentTitleWithBadge(3, "猫咖 · Clowder"), "(3) 猫咖 · Clowder");
+});
+
+test("guard: document.title writes stay confined to useDesktopWindowAndBadges.ts", () => {
+  const srcRoot = path.resolve(import.meta.dirname, "../src");
+  const writers: string[] = [];
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".tsx")) continue;
+      const content = fs.readFileSync(fullPath, "utf8");
+      const matches = content.match(/\bdocument\.title\s*=/g);
+      if (matches) {
+        const rel = path.relative(srcRoot, fullPath).replaceAll(path.sep, "/");
+        for (let i = 0; i < matches.length; i++) writers.push(rel);
+      }
+    }
+  };
+
+  walk(srcRoot);
+  assert.deepEqual(writers, ["hooks/useDesktopWindowAndBadges.ts"]);
+
+  const hookSource = fs.readFileSync(
+    path.join(srcRoot, "hooks/useDesktopWindowAndBadges.ts"),
+    "utf8",
+  );
+  assert.match(
+    hookSource,
+    /document\.title\s*=\s*formatDocumentTitleWithBadge\(unreadBadgeCount,\s*brandTitle\)/,
+  );
+});
+
+test("desktopBridge supportsBadge bootstrap flag and POST /badge payload", async (t) => {
+  const payload = Buffer.from(
+    JSON.stringify({
+      bridgeUrl: "http://127.0.0.1:49211",
+      token: "tok_badge",
+      platform: "darwin",
+      canOpenSettings: true,
+      supportsBadge: true,
+    }),
+    "utf8",
+  ).toString("base64url");
+
+  const parsed = parseDesktopBridgeHash(`#__clowder_desktop=${payload}`);
+  assert.equal(parsed?.supportsBadge, true);
+
+  setDesktopBridgeForTest(parsed);
+  t.after(() => setDesktopBridgeForTest(null));
+  const calls: Array<{ url: string; method?: string; body?: string; token?: string }> = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const hdrs = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({
+      url: String(input),
+      method: init?.method,
+      body: typeof init?.body === "string" ? init.body : undefined,
+      token: hdrs["X-Clowder-Desktop-Token"],
+    });
+    return Response.json({ ok: true, count: 8, label: "8" });
   });
 
-  // Inbox excludes cat-group ping/error, but preserves structured approvals from cat groups.
-  const entries = buildInboxPendingEntries([groupApproval], [groupPing, groupErr, regularPing]);
-  assert.deepEqual(
-    entries.map((e) => e.key),
-    ["apr:apr-grp", "ping:t-regular"],
-  );
-
-  // App unread badge still counts non-viewed cat-group attention even when unreadCount === 0,
-  // and drops it when the user is actively viewing that group topic.
-  assert.equal(countUnreadBadgeTopics([], [groupPing, groupErr]), 2);
-  assert.equal(
-    countUnreadBadgeTopics([], [groupPing, groupErr], { activeViewedTopicId: groupPing.id }),
-    1,
-  );
+  assert.equal(await setDesktopBadgeCount(8.9), true);
+  assert.equal(await setDesktopBadgeCount(-4), true);
+  assert.equal(calls[0].url, "http://127.0.0.1:49211/badge");
+  assert.equal(calls[0].token, "tok_badge");
+  assert.equal(calls[0].body, JSON.stringify({ count: 8 }));
+  assert.equal(calls[1].body, JSON.stringify({ count: 0 }));
 });

@@ -1,27 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Agent, DetectedHarness } from "../src/lib/api.ts";
+import type { DetectedHarness } from "../src/lib/api.ts";
 import {
   canLaunchHarnessLogin,
   classifyOnboardingState,
 } from "../src/lib/onboardingState.ts";
-
-function makeAgent(overrides: Partial<Agent>): Agent {
-  return {
-    id: overrides.id ?? "a1",
-    name: overrides.name ?? "Agent",
-    displayName: overrides.displayName ?? "Agent",
-    avatar: "",
-    color: "#2383e2",
-    adapter: overrides.adapter ?? "claude",
-    model: "",
-    aliases: [],
-    available: overrides.available ?? true,
-    runtimeUnavailable: overrides.runtimeUnavailable ?? false,
-    runtimeUnavailableReason: overrides.runtimeUnavailableReason ?? "",
-    accountId: overrides.accountId ?? "",
-  };
-}
+import { makeAgent } from "./_helpers.ts";
 
 function makeHarness(overrides: Partial<DetectedHarness>): DetectedHarness {
   return {
