@@ -1,20 +1,11 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/meow-club/clowder-ai-air/internal/accounts"
-	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/library"
-	"github.com/meow-club/clowder-ai-air/internal/memory"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
-	"github.com/meow-club/clowder-ai-air/internal/store"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -24,6 +15,15 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/library"
+	"github.com/meow-club/clowder-ai-air/internal/memory"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 func memTestMust(t *testing.T, ok bool, f string, a ...any) {
@@ -32,6 +32,32 @@ func memTestMust(t *testing.T, ok bool, f string, a ...any) {
 		t.Fatalf(f, a...)
 	}
 }
+
+func withHeaders(hdr map[string]string) func(*http.Request) {
+	return func(r *http.Request) {
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+	}
+}
+
+func callMemoryMCP(t *testing.T, h http.Handler, hdr map[string]string, name string, args any) (string, bool) {
+	t.Helper()
+	var resp struct {
+		Error  *struct{ Message string } `json:"error"`
+		Result struct {
+			IsError bool                    `json:"isError"`
+			Content []struct{ Text string } `json:"content"`
+		} `json:"result"`
+	}
+	postJSON(t, h, "/api/v1/memory/mcp", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": name, "arguments": args},
+	}, http.StatusOK, &resp, withLocal, withHeaders(hdr))
+	memTestMust(t, resp.Error == nil && len(resp.Result.Content) > 0, "mcp %s resp error=%v", name, resp.Error)
+	return resp.Result.Content[0].Text, resp.Result.IsError
+}
+
 func mockServerDreamProposals(prompt string, markers ...string) string {
 	var rows []struct {
 		ID   string `json:"id"`
@@ -54,11 +80,7 @@ func mockServerDreamProposals(prompt string, markers ...string) string {
 			}
 		}
 		if len(matched) >= 2 {
-			out = append(out, prop{
-				Older:  rows[matched[len(matched)-1]].ID,
-				Newer:  rows[matched[0]].ID,
-				Reason: "duplicate",
-			})
+			out = append(out, prop{Older: rows[matched[len(matched)-1]].ID, Newer: rows[matched[0]].ID, Reason: "duplicate"})
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"proposals": out})
@@ -70,8 +92,7 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	st, err := store.Open(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open: %v", err)
 	defer st.Close()
-	projADir := filepath.Join(root, "proj-a")
-	projBDir := filepath.Join(root, "proj-b")
+	projADir, projBDir := filepath.Join(root, "proj-a"), filepath.Join(root, "proj-b")
 	memTestMust(t, os.MkdirAll(projADir, 0o755) == nil && os.MkdirAll(projBDir, 0o755) == nil, "mkdir projects")
 	proj, err := st.EnsureProject(ctx, "proj-a", projADir)
 	memTestMust(t, err == nil, "project: %v", err)
@@ -130,83 +151,42 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 		}
 	}()
 	h := srv.Handler()
-	do := func(method, path string, body any, hdr map[string]string, remote, origin string) *httptest.ResponseRecorder {
-		var buf bytes.Buffer
-		if body != nil {
-			_ = json.NewEncoder(&buf).Encode(body)
-		}
-		req := httptest.NewRequest(method, path, &buf)
-		req.Host = "127.0.0.1:3030"
-		if remote == "" {
-			remote = "127.0.0.1:54321"
-		}
-		req.RemoteAddr = remote
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for k, v := range hdr {
-			req.Header.Set(k, v)
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
-	mcpCall := func(hdr map[string]string, name string, args any) (string, bool) {
-		rec := do("POST", "/api/v1/memory/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}, hdr, "", "")
-		memTestMust(t, rec.Code == 200, "mcp %s: %d %s", name, rec.Code, rec.Body.String())
-		var resp struct {
-			Error  *struct{ Message string } `json:"error"`
-			Result struct {
-				IsError bool                    `json:"isError"`
-				Content []struct{ Text string } `json:"content"`
-			} `json:"result"`
-		}
-		memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &resp) == nil && resp.Error == nil && len(resp.Result.Content) > 0, "mcp resp: %s", rec.Body.String())
-		return resp.Result.Content[0].Text, resp.Result.IsError
-	}
 	getItems := func(path string, hdr map[string]string) []memory.ItemView {
-		rec := do("GET", path, nil, hdr, "", "")
-		memTestMust(t, rec.Code == 200, "items %s: %d %s", path, rec.Code, rec.Body.String())
 		var out struct {
 			Items []memory.ItemView `json:"items"`
 		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		getJSON(t, h, path, &out, withLocal, withHeaders(hdr))
 		return out.Items
 	}
-	rec := do("GET", "/api/v1/memory/status", nil, nil, "", "")
-	var status memory.Status
-	_ = json.Unmarshal(rec.Body.Bytes(), &status)
-	memTestMust(t, rec.Code == 200 && status.Config == (memory.Config{DreamIntervalMinutes: 60}), "status: %d %s", rec.Code, rec.Body.String())
+
+	var status, updated memory.Status
+	getJSON(t, h, "/api/v1/memory/status", &status, withLocal)
+	memTestMust(t, status.Config == (memory.Config{DreamIntervalMinutes: 60}), "status: %+v", status)
 	for _, bad := range []map[string]any{{"providerBindingID": "x", "enabled": true}, {"enabled": true, "dreamIntervalMinutes": 30, "agentId": ""}} {
-		rec = do("PUT", "/api/v1/memory/config", bad, nil, "", "")
-		memTestMust(t, rec.Code == 400, "invalid config accepted: %d %s", rec.Code, rec.Body.String())
+		doJSON(t, h, http.MethodPut, "/api/v1/memory/config", bad, http.StatusBadRequest, nil, withLocal)
 	}
-	rec = do("PUT", "/api/v1/memory/config", map[string]any{"enabled": true, "dreamEnabled": false, "dreamIntervalMinutes": 30, "agentId": "cat-memory"}, nil, "", "")
-	var updated memory.Status
-	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
-	memTestMust(t, rec.Code == 200 && updated.Config == (memory.Config{Enabled: true, DreamIntervalMinutes: 30, AgentID: "cat-memory"}), "PUT config: %d %s", rec.Code, rec.Body.String())
+	doJSON(t, h, http.MethodPut, "/api/v1/memory/config", map[string]any{"enabled": true, "dreamEnabled": false, "dreamIntervalMinutes": 30, "agentId": "cat-memory"}, http.StatusOK, &updated, withLocal)
+	memTestMust(t, updated.Config == (memory.Config{Enabled: true, DreamIntervalMinutes: 30, AgentID: "cat-memory"}), "PUT config: %+v", updated)
+
 	actorHeaders := map[string]string{memory.HeaderTopicID: topic.ID, memory.HeaderAgentID: "cat-memory"}
-	text, isErr := mcpCall(actorHeaders, "memory_save", map[string]any{"text": "项目约定: 使用 SQLite", "scope": "project"})
+	text, isErr := callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "项目约定: 使用 SQLite", "scope": "project"})
 	var saved memory.Memory
-	_ = json.Unmarshal([]byte(text), &saved)
+	mustDecodeJSON(t, []byte(text), &saved)
 	memTestMust(t, !isErr && saved.Scope == memory.ScopeProject && saved.ProjectID == procutil.PathKey(proj.Path), "save: %v %s", isErr, text)
-	_, isErr = mcpCall(actorHeaders, "memory_save", map[string]any{"text": "越权", "project": filepath.Join(root, "proj-b")})
+	_, isErr = callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "越权", "project": filepath.Join(root, "proj-b")})
 	memTestMust(t, isErr, "forged project accepted")
 	memTestMust(t, len(getItems("/api/v1/memory/items?q=SQLite", actorHeaders)) == 1, "visible items")
-	_, _ = mcpCall(actorHeaders, "memory_save", map[string]any{"text": "缓存使用 Redis 集群", "scope": "project"})
-	_, _ = mcpCall(actorHeaders, "memory_save", map[string]any{"text": "缓存使用Redis集群。", "scope": "project"})
-	rec = do("POST", "/api/v1/memory/dreams", nil, nil, "", "")
+	_, _ = callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "缓存使用 Redis 集群", "scope": "project"})
+	_, _ = callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "缓存使用Redis集群。", "scope": "project"})
+
 	var dreamResp struct {
 		OK  bool                `json:"ok"`
 		Run memory.DreamRunView `json:"run"`
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &dreamResp)
-	memTestMust(t, rec.Code == 200 && dreamResp.OK && dreamResp.Run.ID != "" && strings.Contains(dreamResp.Run.Summary, "去重合并"), "manual dream: %d %s", rec.Code, rec.Body.String())
-	rec = do("POST", "/api/v1/memory/dreams/"+dreamResp.Run.ID+"/rollback", nil, nil, "", "")
-	memTestMust(t, rec.Code == 200, "rollback: %d %s", rec.Code, rec.Body.String())
+	postJSON(t, h, "/api/v1/memory/dreams", nil, http.StatusOK, &dreamResp, withLocal)
+	memTestMust(t, dreamResp.OK && dreamResp.Run.ID != "" && strings.Contains(dreamResp.Run.Summary, "去重合并"), "manual dream: %+v", dreamResp)
+	postJSON(t, h, "/api/v1/memory/dreams/"+dreamResp.Run.ID+"/rollback", nil, http.StatusOK, nil, withLocal)
+
 	t.Setenv("CLOWDER_TOPIC_ID", "topic-leak")
 	_, err = eng.PostUserMessage(ctx, engine.PostInput{TopicID: topic.ID, Content: "@cat-memory 请记住公开结论 token: sk-live-public-leak1234 " + strings.Repeat("。", 2000)})
 	memTestMust(t, err == nil, "post: %v", err)
@@ -215,14 +195,15 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	}
 	items := getItems("/api/v1/memory/items?q=公开结论", nil)
 	memTestMust(t, len(items) == 1 && items[0].Scope == memory.ScopeProject && items[0].ProjectID == procutil.PathKey(proj.Path) && !strings.Contains(items[0].Text, "THINK-LEAK"), "auto item wrong: %+v", items)
+
 	_, err = eng.SendPeerDM(ctx, engine.PeerDMInput{TopicID: topic.ID, FromAgentID: "cat-memory", ToAgentID: "cat-other", Content: "PRIVATE_DM_LEAK"})
 	memTestMust(t, err == nil, "send dm: %v", err)
 	eng.Wait()
 	time.Sleep(150 * time.Millisecond)
+
 	mu.Lock()
 	memCwdCopy := memCwd
-	foundExtract := false
-	foundChat := false
+	foundExtract, foundChat := false, false
 	for _, req := range reqs {
 		if !isExtractPrompt(req.SystemPrompt) && !strings.Contains(req.SystemPrompt, "consolidation") {
 			if req.AgentID == "cat-memory" {
@@ -243,23 +224,24 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	if _, err := os.Stat(memCwdCopy); !os.IsNotExist(err) {
 		t.Fatalf("memory cwd not cleaned: %s (%v)", memCwdCopy, err)
 	}
-	_, _ = mcpCall(actorHeaders, "memory_save", map[string]any{"text": "异常测试甲", "scope": "project"})
-	_, _ = mcpCall(actorHeaders, "memory_save", map[string]any{"text": "异常测试乙", "scope": "project"})
+
+	_, _ = callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "异常测试甲", "scope": "project"})
+	_, _ = callMemoryMCP(t, h, actorHeaders, "memory_save", map[string]any{"text": "异常测试乙", "scope": "project"})
 	mock.BeforeRun = func(req runtime.RunRequest) error {
 		if strings.Contains(req.SystemPrompt, "consolidation") {
 			return errors.New("runner failure sk-live-runner-secret")
 		}
 		return nil
 	}
-	rec = do("POST", "/api/v1/memory/dreams", nil, nil, "", "")
-	memTestMust(t, rec.Code == 500 && strings.Contains(rec.Body.String(), `"internal error"`) && !strings.Contains(rec.Body.String(), "sk-live-runner-secret"), "runner failure leak: %d %s", rec.Code, rec.Body.String())
+	rec := postJSON(t, h, "/api/v1/memory/dreams", nil, http.StatusInternalServerError, nil, withLocal)
+	memTestMust(t, strings.Contains(rec.Body.String(), `"internal error"`) && !strings.Contains(rec.Body.String(), "sk-live-runner-secret"), "runner failure leak: %s", rec.Body.String())
 	mock.BeforeRun = nil
-	rec = do("PUT", "/api/v1/memory/mcp", map[string]any{"enabled": true}, nil, "", "")
+
 	var enable struct {
 		View library.View `json:"view"`
 		Sync any          `json:"sync"`
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &enable)
+	doJSON(t, h, http.MethodPut, "/api/v1/memory/mcp", map[string]any{"enabled": true}, http.StatusOK, &enable, withLocal)
 	foundMCP := false
 	for _, m := range enable.View.MCP {
 		if m.Name == "clowder-memory" {
@@ -275,10 +257,11 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 			memTestMust(t, err == nil && strings.Contains(string(raw), "clowder-memory"), "clowder-memory not distributed to target %s", target.ID)
 		}
 	}
-	memTestMust(t, rec.Code == 200 && enable.Sync != nil && foundMCP, "enable-mcp: %d %s", rec.Code, rec.Body.String())
-	rec = do("PUT", "/api/v1/memory/mcp", map[string]any{"enabled": false}, nil, "", "")
-	_ = json.Unmarshal(rec.Body.Bytes(), &enable)
-	memTestMust(t, rec.Code == 200 && len(enable.View.MCP) == 0, "uninstall: %d %s", rec.Code, rec.Body.String())
+	memTestMust(t, enable.Sync != nil && foundMCP, "enable-mcp failed: %+v", enable)
+	// Require the uninstall response to explicitly clear view.mcp.
+	doJSON(t, h, http.MethodPut, "/api/v1/memory/mcp", map[string]any{"enabled": false}, http.StatusOK, &enable, withLocal)
+	memTestMust(t, len(enable.View.MCP) == 0, "uninstall failed: %+v", enable.View.MCP)
+
 	mock.Handler = func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) { <-ctx.Done() }
 	cctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -298,42 +281,24 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	st2, err := srv2.memoryService().Status(ctx)
 	memTestMust(t, err == nil && st2.Config == updated.Config, "config persistence: %+v %v", st2.Config, err)
 }
+
 func TestMemoryEndpointsRejectRemoteRelayAndKeepLocalWebAccess(t *testing.T) {
 	t.Parallel()
 	srv, _ := newTestSecurityServer(t)
 	h := srv.Handler()
-	do := func(method, path, body string, remote bool, host, origin string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Host, req.RemoteAddr = host, "127.0.0.1:54321"
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		if remote {
-			req = req.WithContext(relay.WithRemoteTunnel(req.Context()))
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
 	for _, tc := range []struct{ m, p, b string }{
 		{"POST", "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`}, {"GET", "/api/v1/memory/status", ""},
 		{"PUT", "/api/v1/memory/config", `{}`}, {"POST", "/api/v1/memory/items", `{"text":"x","scope":"global"}`},
 		{"DELETE", "/api/v1/memory/items/m1", ""}, {"POST", "/api/v1/memory/dreams/r1/rollback", ""},
 		{"GET", "/api/v1/%6demory/status", ""}, {"GET", "/api/v1/memory/access", ""}, {"GET", "/api/v1/memory/unknown", ""},
 	} {
-		rec := do(tc.m, tc.p, tc.b, true, "127.0.0.1:3030", "")
-		memTestMust(t, rec.Code == 403, "remote %s %s: %d", tc.m, tc.p, rec.Code)
+		doJSON(t, h, tc.m, tc.p, tc.b, http.StatusForbidden, nil, withLocal, withRemoteTunnel)
 	}
 	origin := "http://127.0.0.1:3030"
-	rec := do("GET", "/api/v1/memory/status", "", false, "127.0.0.1:3030", origin)
-	memTestMust(t, rec.Code == 200 && rec.Header().Get("Access-Control-Allow-Origin") == origin, "local web access: %d", rec.Code)
-	rec = do("POST", "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, false, "127.0.0.1:3030", origin)
-	memTestMust(t, rec.Code == 403, "browser MCP origin: %d", rec.Code)
-	rec = do("GET", "/api/v1/memory/status", "", false, "rebind.evil.example:3030", "")
-	memTestMust(t, rec.Code == 403, "rebind host: %d", rec.Code)
+	rec := doJSON(t, h, http.MethodGet, "/api/v1/memory/status", nil, http.StatusOK, nil, withLocal, withHeader("Origin", origin))
+	memTestMust(t, rec.Result().Header.Get("Access-Control-Allow-Origin") == origin, "local web access missing ACAO")
+	doJSON(t, h, http.MethodPost, "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, http.StatusForbidden, nil, withLocal, withHeader("Origin", origin))
+	doJSON(t, h, http.MethodGet, "/api/v1/memory/status", nil, http.StatusForbidden, nil, withLocal, func(r *http.Request) { r.Host = "rebind.evil.example:3030" })
 }
 
 func TestMemoryHTTPLoopbackForwardedHeadersAndMCPToggleRoute(t *testing.T) {
@@ -342,19 +307,6 @@ func TestMemoryHTTPLoopbackForwardedHeadersAndMCPToggleRoute(t *testing.T) {
 	home := t.TempDir()
 	srv.SetLibraryManager(library.NewManager(filepath.Join(home, "library"), library.Options{HomeDir: home, DisablePATH: true}))
 	h := srv.Handler()
-	do := func(method, path, body, remoteAddr string, headers map[string]string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Host, req.RemoteAddr = "127.0.0.1:3030", remoteAddr
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
 	for _, tc := range []struct{ m, p, b string }{
 		{"GET", "/api/v1/memory/status", ""},
 		{"PUT", "/api/v1/memory/config", `{}`},
@@ -365,40 +317,35 @@ func TestMemoryHTTPLoopbackForwardedHeadersAndMCPToggleRoute(t *testing.T) {
 		{"POST", "/api/v1/memory/uninstall", ""},
 	} {
 		for _, remote := range []string{"192.0.2.10:4321", "[2001:db8::1]:4321"} {
-			rec := do(tc.m, tc.p, tc.b, remote, nil)
-			memTestMust(t, rec.Code == 403, "non-local %s %s from %s: %d %s", tc.m, tc.p, remote, rec.Code, rec.Body.String())
+			doJSON(t, h, tc.m, tc.p, tc.b, http.StatusForbidden, nil, func(r *http.Request) { r.Host = "127.0.0.1:3030"; r.RemoteAddr = remote })
 		}
 		for _, hdr := range []struct{ k, v string }{
 			{"X-Forwarded-For", "198.51.100.7"}, {"Forwarded", "for=198.51.100.7"}, {"X-Real-IP", "198.51.100.7"},
 		} {
-			rec := do(tc.m, tc.p, tc.b, "127.0.0.1:4321", map[string]string{hdr.k: hdr.v})
-			memTestMust(t, rec.Code == 403, "forwarded %s %s (%s): %d %s", tc.m, tc.p, hdr.k, rec.Code, rec.Body.String())
+			doJSON(t, h, tc.m, tc.p, tc.b, http.StatusForbidden, nil, withLocal, withHeader(hdr.k, hdr.v))
 		}
 	}
-	rec := do("GET", "/api/v1/memory/status", "", "127.0.0.1:4321", nil)
-	memTestMust(t, rec.Code == 200, "local status: %d %s", rec.Code, rec.Body.String())
-	rec = do("POST", "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "127.0.0.1:4321", nil)
-	memTestMust(t, rec.Code == 200 && strings.Contains(rec.Body.String(), `"jsonrpc":"2.0"`), "local MCP: %d %s", rec.Code, rec.Body.String())
+	doJSON(t, h, http.MethodGet, "/api/v1/memory/status", nil, http.StatusOK, nil, withLocal)
+	rec := postJSON(t, h, "/api/v1/memory/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, http.StatusOK, nil, withLocal)
+	memTestMust(t, strings.Contains(rec.Body.String(), `"jsonrpc":"2.0"`), "local MCP: %s", rec.Body.String())
 	for _, body := range []string{`{}`, `{"enabled":"yes"}`, `{"enabled":false,"extra":1}`, `not-json`} {
-		rec = do("PUT", "/api/v1/memory/mcp", body, "127.0.0.1:4321", nil)
-		memTestMust(t, rec.Code == 400 && strings.Contains(rec.Body.String(), "invalid input"), "bad MCP toggle %s: %d %s", body, rec.Code, rec.Body.String())
+		rec = doJSON(t, h, http.MethodPut, "/api/v1/memory/mcp", body, http.StatusBadRequest, nil, withLocal)
+		memTestMust(t, strings.Contains(rec.Body.String(), "invalid input"), "bad MCP toggle %s: %s", body, rec.Body.String())
 	}
 	for _, path := range []string{"/api/v1/memory/enable-mcp", "/api/v1/memory/uninstall"} {
-		rec = do("POST", path, "", "127.0.0.1:4321", nil)
+		rec = doReq(t, h, http.MethodPost, path, nil, withLocal)
 		memTestMust(t, rec.Code != 200, "removed route %s still works: %d", path, rec.Code)
 	}
-	rec = do("PUT", "/api/v1/memory/mcp", `{"enabled":false}`, "127.0.0.1:4321", nil)
-	memTestMust(t, rec.Code == 200 && strings.Contains(rec.Body.String(), `"view"`), "local MCP disable: %d %s", rec.Code, rec.Body.String())
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/memory/mcp", `{"enabled":false}`, http.StatusOK, nil, withLocal)
+	memTestMust(t, strings.Contains(rec.Body.String(), `"view"`), "local MCP disable: %s", rec.Body.String())
 }
 
 func TestMemoryUIProjectWriteRecalledBySameProjectCLIAndIsolated(t *testing.T) {
 	t.Parallel()
-	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
-	memTestMust(t, err == nil, "open store: %v", err)
-	defer st.Close()
-	projADir := filepath.Join(root, "ProjA")
-	projBDir := filepath.Join(root, "ProjB")
+	ctx := context.Background()
+	srv, st, _, dbPath := newTestServer(t)
+	root := filepath.Dir(dbPath)
+	projADir, projBDir := filepath.Join(root, "ProjA"), filepath.Join(root, "ProjB")
 	memTestMust(t, os.MkdirAll(projADir, 0o755) == nil && os.MkdirAll(projBDir, 0o755) == nil, "mkdir projects")
 	projA, err := st.EnsureProject(ctx, "proj-a", projADir)
 	memTestMust(t, err == nil, "project A: %v", err)
@@ -408,73 +355,33 @@ func TestMemoryUIProjectWriteRecalledBySameProjectCLIAndIsolated(t *testing.T) {
 	memTestMust(t, err == nil, "topic A: %v", err)
 	topicB, err := st.CreateTopic(ctx, store.Topic{Title: "项目 B 会话"}, []string{projB.ID})
 	memTestMust(t, err == nil, "topic B: %v", err)
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
 	srv.SetLibraryManager(library.NewManager(filepath.Join(root, "library"), library.Options{HomeDir: root, DisablePATH: true}))
 	srv.SetMemoryDir(filepath.Join(root, "memory"))
-	defer srv.Close()
 	h := srv.Handler()
-	do := func(method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
-		var raw []byte
-		if body != nil {
-			raw, _ = json.Marshal(body)
-		}
-		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
-		req.Host, req.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:4321"
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
+
 	uiProjectA := procutil.PathKey(projA.Path)
 	if stdruntime.GOOS == "windows" {
 		uiProjectA = strings.ToUpper(strings.ReplaceAll(projA.Path, `\`, "/"))
 	}
-	rec := do("POST", "/api/v1/memory/items", map[string]any{
-		"text": "项目A专用约定：使用 SQLite WAL", "kind": "rule", "scope": "project", "projectId": uiProjectA,
-	}, nil)
-	memTestMust(t, rec.Code == 200, "UI create project memory: %d %s", rec.Code, rec.Body.String())
-	rec = do("POST", "/api/v1/memory/items", map[string]any{
-		"text": "项目B旧客户端记忆：仅属于 B", "kind": "fact", "scope": "project", "projectId": projB.ID,
-	}, nil)
-	memTestMust(t, rec.Code == 200, "legacy project id create: %d %s", rec.Code, rec.Body.String())
+	postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "项目A专用约定：使用 SQLite WAL", "kind": "rule", "scope": "project", "projectId": uiProjectA}, http.StatusOK, nil, withLocal)
+	postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "项目B旧客户端记忆：仅属于 B", "kind": "fact", "scope": "project", "projectId": projB.ID}, http.StatusOK, nil, withLocal)
+
 	headersA := map[string]string{memory.HeaderTopicID: topicA.ID, memory.HeaderAgentID: "cat-a"}
 	headersB := map[string]string{memory.HeaderTopicID: topicB.ID, memory.HeaderAgentID: "cat-b"}
-	mcpSearch := func(headers map[string]string, query string) string {
-		rec := do("POST", "/api/v1/memory/mcp", map[string]any{
-			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "memory_search", "arguments": map[string]any{"query": query}},
-		}, headers)
-		memTestMust(t, rec.Code == 200, "MCP search %s: %d %s", query, rec.Code, rec.Body.String())
-		var rpc struct {
-			Result struct {
-				Content []struct{ Text string } `json:"content"`
-			} `json:"result"`
-		}
-		memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &rpc) == nil && len(rpc.Result.Content) > 0, "MCP response: %s", rec.Body.String())
-		return rpc.Result.Content[0].Text
+	mcpSearch := func(hdr map[string]string, query string) string {
+		txt, _ := callMemoryMCP(t, h, hdr, "memory_search", map[string]any{"query": query})
+		return txt
 	}
 	memTestMust(t, strings.Contains(mcpSearch(headersA, "SQLite WAL"), "项目A专用约定"), "same-project CLI MCP did not recall UI memory")
 	memTestMust(t, !strings.Contains(mcpSearch(headersB, "SQLite WAL"), "项目A专用约定"), "other project leaked UI memory")
 	memTestMust(t, strings.Contains(mcpSearch(headersB, "仅属于 B"), "项目B旧客户端记忆"), "legacy project id mapped to B path not recalled")
 	memTestMust(t, !strings.Contains(mcpSearch(headersA, "仅属于 B"), "项目B旧客户端记忆"), "legacy B memory leaked into A")
-	list := func(headers map[string]string, query string) []memory.ItemView {
-		hdr := map[string]string{"X-Clowder-CLI": "1"}
-		for k, v := range headers {
-			hdr[k] = v
-		}
-		rec := do("GET", "/api/v1/memory/items?q="+query, nil, hdr)
-		memTestMust(t, rec.Code == 200, "CLI items %s: %d %s", query, rec.Code, rec.Body.String())
+
+	list := func(hdr map[string]string, query string) []memory.ItemView {
 		var out struct {
 			Items []memory.ItemView `json:"items"`
 		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		getJSON(t, h, "/api/v1/memory/items?q="+query, &out, withLocal, withHeader("X-Clowder-CLI", "1"), withHeaders(hdr))
 		return out.Items
 	}
 	itemsA := list(headersA, "SQLite%20WAL")
@@ -490,7 +397,7 @@ func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 	defer st.Close()
 	eng := engine.New(st, runtime.NewDefaultRegistry())
 	srv := &Server{store: st, engine: eng, memoryState: serverMemoryState{dir: filepath.Join(root, "initial-memory")}}
-	// New leaves memory unopened when memory.db does not exist yet; concurrent first calls must open once.
+
 	var wg sync.WaitGroup
 	ptrs := make([]*memory.Service, 16)
 	for i := range ptrs {
@@ -509,7 +416,6 @@ func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 	for i := 1; i < len(ptrs); i++ {
 		memTestMust(t, ptrs[i] == ptrs[0], "concurrent first open returned different services")
 	}
-	// Concurrent replace, close, and service usage must not race or deadlock.
 	dirs := []string{filepath.Join(root, "m1"), filepath.Join(root, "m2"), filepath.Join(root, "m3")}
 	for _, d := range dirs {
 		memTestMust(t, os.MkdirAll(d, 0o700) == nil, "mkdir %s", d)
@@ -521,8 +427,7 @@ func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 8; j++ {
 				srv.SetMemoryDir(dirs[(i+j)%len(dirs)])
-				svc := srv.memoryService()
-				if svc != nil {
+				if svc := srv.memoryService(); svc != nil {
 					_, _ = svc.Status(ctx)
 					_, _ = svc.Save(ctx, memory.Actor{Agent: "cat-a"}, memory.Input{Text: "并发记忆", Kind: memory.KindFact, Scope: memory.ScopeAgent})
 				}
@@ -542,7 +447,6 @@ func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 	status, statusErr := srv.memoryService().Status(ctx)
 	memTestMust(t, statusErr == nil && status.Config.DreamIntervalMinutes == 60, "final memory service unusable: %+v %v", status, statusErr)
 	srv.closeMemory()
-	// Underlying open error must remain observable instead of being replaced by a synthetic success.
 	notDir := filepath.Join(root, "not-a-dir")
 	memTestMust(t, os.WriteFile(notDir, []byte("x"), 0o600) == nil, "write blocker")
 	srv.SetMemoryDir(filepath.Join(notDir, "memory"))
@@ -568,8 +472,7 @@ func TestMemoryProjectKeySkipsProjectScanForAbsolutePathsAndPropagatesErrors(t *
 
 func TestMemoryHandover(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "clowder.db"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,8 +480,7 @@ func TestMemoryHandover(t *testing.T) {
 	first := New(st, nil, nil)
 	defer first.Close()
 	svc := first.memoryService()
-	_, err = svc.SetConfig(context.Background(), memory.Config{Enabled: true, AgentID: "cat", DreamIntervalMinutes: 60})
-	if err != nil || !svc.WorkerRunning() {
+	if _, err := svc.SetConfig(context.Background(), memory.Config{Enabled: true, AgentID: "cat", DreamIntervalMinutes: 60}); err != nil || !svc.WorkerRunning() {
 		t.Fatalf("enable worker: %v", err)
 	}
 	next := New(st, nil, nil)
@@ -599,12 +501,9 @@ func TestMemoryHandover(t *testing.T) {
 	if svc.WorkerRunning() {
 		t.Fatal("worker survived drain")
 	}
-	r := httptest.NewRequest("GET", "/api/v1/memory/status", nil)
-	w := httptest.NewRecorder()
-	r.Host, r.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:4321"
-	first.Handler().ServeHTTP(w, r)
-	if w.Code != 503 || first.memoryService() != nil {
-		t.Fatalf("drained service reopened: %d", w.Code)
+	doJSON(t, first.Handler(), http.MethodGet, "/api/v1/memory/status", nil, http.StatusServiceUnavailable, nil, withLocal)
+	if first.memoryService() != nil {
+		t.Fatal("drained service reopened")
 	}
 	next.StartScheduler()
 	if next.memoryState.svc == nil || !next.memoryState.svc.WorkerRunning() {
@@ -614,12 +513,10 @@ func TestMemoryHandover(t *testing.T) {
 
 func TestMemoryContextErrorsAndCrossProjectSecurity(t *testing.T) {
 	t.Parallel()
-	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
-	memTestMust(t, err == nil, "open store: %v", err)
-	defer st.Close()
-	projADir := filepath.Join(root, "ProjA")
-	projBDir := filepath.Join(root, "ProjB")
+	ctx := context.Background()
+	srv, st, _, dbPath := newTestServer(t)
+	root := filepath.Dir(dbPath)
+	projADir, projBDir := filepath.Join(root, "ProjA"), filepath.Join(root, "ProjB")
 	memTestMust(t, os.MkdirAll(projADir, 0o755) == nil && os.MkdirAll(projBDir, 0o755) == nil, "mkdir projects")
 	projA, err := st.EnsureProject(ctx, "proj-a", projADir)
 	memTestMust(t, err == nil, "project A: %v", err)
@@ -629,82 +526,41 @@ func TestMemoryContextErrorsAndCrossProjectSecurity(t *testing.T) {
 	memTestMust(t, err == nil, "bound topic: %v", err)
 	unboundTopic, err := st.CreateTopic(ctx, store.Topic{Title: "Unbound"}, nil)
 	memTestMust(t, err == nil, "unbound topic: %v", err)
-
-	reg := runtime.NewDefaultRegistry()
-	srv := New(st, engine.New(st, reg), reg)
 	srv.SetMemoryDir(filepath.Join(root, "memory"))
-	defer srv.Close()
 	h := srv.Handler()
 
-	do := func(method, path string, body any, hdr map[string]string) *httptest.ResponseRecorder {
-		var raw []byte
-		if body != nil {
-			raw, _ = json.Marshal(body)
+	for _, tc := range []struct {
+		name   string
+		hdr    map[string]string
+		args   map[string]any
+		want   []string
+		forbid string
+		isErr  bool
+	}{
+		{"missing agent", map[string]string{memory.HeaderTopicID: boundTopic.ID}, map[string]any{"text": "a", "scope": "agent"}, []string{"CLOWDER_AGENT_ID", "--agent"}, "access denied", true},
+		{"missing topic", map[string]string{memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"}, []string{"CLOWDER_TOPIC_ID", "--topic"}, "access denied", true},
+		{"unknown topic", map[string]string{memory.HeaderTopicID: "no-such-topic", memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"}, []string{"topic not found"}, "access denied", true},
+		{"unbound topic", map[string]string{memory.HeaderTopicID: unboundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"}, []string{"no bound project"}, "access denied", true},
+		{"valid project", map[string]string{memory.HeaderTopicID: boundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "ok project", "scope": "project"}, []string{`"scope":"project"`}, "", false},
+		{"forged project", map[string]string{memory.HeaderTopicID: boundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "forged", "scope": "project", "project": projB.Path}, []string{`"access denied"`}, "", true},
+	} {
+		text, isErr := callMemoryMCP(t, h, tc.hdr, "memory_save", tc.args)
+		memTestMust(t, isErr == tc.isErr, "%s: isErr=%v text=%s", tc.name, isErr, text)
+		for _, sub := range tc.want {
+			memTestMust(t, strings.Contains(text, sub), "%s: want %q in %s", tc.name, sub, text)
 		}
-		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
-		req.Host, req.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:4321"
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
+		if tc.forbid != "" {
+			memTestMust(t, !strings.Contains(text, tc.forbid), "%s: forbid %q in %s", tc.name, tc.forbid, text)
 		}
-		for k, v := range hdr {
-			req.Header.Set(k, v)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
-	mcpSave := func(hdr map[string]string, args map[string]any) (string, bool) {
-		rec := do("POST", "/api/v1/memory/mcp", map[string]any{
-			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "memory_save", "arguments": args},
-		}, hdr)
-		memTestMust(t, rec.Code == 200, "mcp status: %d %s", rec.Code, rec.Body.String())
-		var rpc struct {
-			Result struct {
-				IsError bool                    `json:"isError"`
-				Content []struct{ Text string } `json:"content"`
-			} `json:"result"`
-		}
-		memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &rpc) == nil && len(rpc.Result.Content) > 0, "mcp parse: %s", rec.Body.String())
-		return rpc.Result.Content[0].Text, rpc.Result.IsError
 	}
 
-	// MCP missing agent context
-	text, isErr := mcpSave(map[string]string{memory.HeaderTopicID: boundTopic.ID}, map[string]any{"text": "a", "scope": "agent"})
-	memTestMust(t, isErr && strings.Contains(text, "CLOWDER_AGENT_ID") && strings.Contains(text, "--agent") && !strings.Contains(text, "access denied"), "missing agent: %s", text)
-
-	// MCP missing topic header
-	text, isErr = mcpSave(map[string]string{memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"})
-	memTestMust(t, isErr && strings.Contains(text, "CLOWDER_TOPIC_ID") && strings.Contains(text, "--topic") && !strings.Contains(text, "access denied"), "missing topic: %s", text)
-
-	// MCP nonexistent topic
-	text, isErr = mcpSave(map[string]string{memory.HeaderTopicID: "no-such-topic", memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"})
-	memTestMust(t, isErr && strings.Contains(text, "topic not found") && !strings.Contains(text, "access denied"), "unknown topic: %s", text)
-
-	// MCP unbound topic (no bound project)
-	text, isErr = mcpSave(map[string]string{memory.HeaderTopicID: unboundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "p", "scope": "project"})
-	memTestMust(t, isErr && strings.Contains(text, "no bound project") && !strings.Contains(text, "access denied"), "unbound topic: %s", text)
-
-	// MCP valid bound topic + agent succeeds
-	text, isErr = mcpSave(map[string]string{memory.HeaderTopicID: boundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "ok project", "scope": "project"})
-	memTestMust(t, !isErr && strings.Contains(text, `"scope":"project"`), "valid project save: %v %s", isErr, text)
-
-	// MCP forged cross-project argument must still return access denied
-	text, isErr = mcpSave(map[string]string{memory.HeaderTopicID: boundTopic.ID, memory.HeaderAgentID: "codex"}, map[string]any{"text": "forged", "scope": "project", "project": projB.Path})
-	memTestMust(t, isErr && strings.Contains(text, `"access denied"`), "forged project must stay denied: %s", text)
-
-	// REST POST /api/v1/memory/items missing projectId / agentId returns 400 with actionable message
-	rec := do("POST", "/api/v1/memory/items", map[string]any{"text": "x", "kind": "fact", "scope": "project"}, nil)
-	memTestMust(t, rec.Code == 400 && strings.Contains(rec.Body.String(), "project scope requires projectId"), "REST missing projectId: %d %s", rec.Code, rec.Body.String())
-
-	rec = do("POST", "/api/v1/memory/items", map[string]any{"text": "x", "kind": "fact", "scope": "agent"}, nil)
-	memTestMust(t, rec.Code == 400 && strings.Contains(rec.Body.String(), "agent scope requires agentId"), "REST missing agentId: %d %s", rec.Code, rec.Body.String())
-
-	// REST with valid projectId / agentId succeeds
-	rec = do("POST", "/api/v1/memory/items", map[string]any{"text": "ok rest proj", "kind": "fact", "scope": "project", "projectId": projA.ID}, nil)
-	memTestMust(t, rec.Code == 200, "REST project save: %d %s", rec.Code, rec.Body.String())
-	rec = do("POST", "/api/v1/memory/items", map[string]any{"text": "ok rest agent", "kind": "fact", "scope": "agent", "agentId": "codex"}, nil)
-	memTestMust(t, rec.Code == 200, "REST agent save: %d %s", rec.Code, rec.Body.String())
+	// REST POST /api/v1/memory/items validation & success
+	rec := postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "x", "kind": "fact", "scope": "project"}, http.StatusBadRequest, nil, withLocal)
+	memTestMust(t, strings.Contains(rec.Body.String(), "project scope requires projectId"), "REST missing projectId: %s", rec.Body.String())
+	rec = postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "x", "kind": "fact", "scope": "agent"}, http.StatusBadRequest, nil, withLocal)
+	memTestMust(t, strings.Contains(rec.Body.String(), "agent scope requires agentId"), "REST missing agentId: %s", rec.Body.String())
+	postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "ok rest proj", "kind": "fact", "scope": "project", "projectId": projA.ID}, http.StatusOK, nil, withLocal)
+	postJSON(t, h, "/api/v1/memory/items", map[string]any{"text": "ok rest agent", "kind": "fact", "scope": "agent", "agentId": "codex"}, http.StatusOK, nil, withLocal)
 }
 
 func TestMemoryDreamConflictCodesDoNotExposeWrappedDetails(t *testing.T) {
@@ -729,16 +585,14 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	st, err := store.Open(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open store: %v", err)
 	defer st.Close()
-	projADir := filepath.Join(root, "proj-a")
-	projBDir := filepath.Join(root, "proj-b")
+	projADir, projBDir := filepath.Join(root, "proj-a"), filepath.Join(root, "proj-b")
 	memTestMust(t, os.MkdirAll(projADir, 0o755) == nil && os.MkdirAll(projBDir, 0o755) == nil, "mkdir projects")
 	projA, err := st.EnsureProject(ctx, "proj-a", projADir)
 	memTestMust(t, err == nil, "proj-a: %v", err)
 	projB, err := st.EnsureProject(ctx, "proj-b", projBDir)
 	memTestMust(t, err == nil, "proj-b: %v", err)
 	_, err = st.CreateAgent(ctx, store.Agent{
-		ID: "cat-dream", Name: "cat-dream", DisplayName: "cat-dream",
-		Adapter: "mock", Model: "mock-model", Available: true,
+		ID: "cat-dream", Name: "cat-dream", DisplayName: "cat-dream", Adapter: "mock", Model: "mock-model", Available: true,
 	})
 	memTestMust(t, err == nil, "agent: %v", err)
 
@@ -749,8 +603,7 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 		reg.Register("mock", mock)
 		var observedRemaining time.Duration
 		mock.Handler = func(runCtx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-			dl, ok := runCtx.Deadline()
-			if ok {
+			if dl, ok := runCtx.Deadline(); ok {
 				observedRemaining = time.Until(dl)
 			}
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"proposals":[]}`})
@@ -764,17 +617,11 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 		_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: "默认预算一", Scope: memory.ScopeProject})
 		_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: "默认预算二", Scope: memory.ScopeProject})
 
-		req := httptest.NewRequest("POST", "/api/v1/memory/dreams", nil)
-		req.Host, req.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:54321"
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		memTestMust(t, rec.Code == 200, "default dream status: %d %s", rec.Code, rec.Body.String())
+		postJSON(t, srv.Handler(), "/api/v1/memory/dreams", nil, http.StatusOK, nil, withLocal)
 		memTestMust(t, observedRemaining > 2*time.Minute && observedRemaining <= memory.DefaultDreamTimeout,
 			"expected dream deadline > 2m (not 60s), got %v", observedRemaining)
 	})
 
-	// Controlled budgets (extract=60ms, dream=300ms) exercise slow success, timeout,
-	// caller shorter deadline, caller cancel, no leak, and no replay of committed scopes.
 	reg := runtime.NewDefaultRegistry()
 	mock := runtime.NewMockRunner()
 	reg.Register("mock", mock)
@@ -789,11 +636,7 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	memTestMust(t, err == nil, "set config: %v", err)
 	h := srv.Handler()
 	postDream := func(reqCtx context.Context) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/api/v1/memory/dreams", nil).WithContext(reqCtx)
-		req.Host, req.RemoteAddr = "127.0.0.1:3030", "127.0.0.1:54321"
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
+		return doReq(t, h, http.MethodPost, "/api/v1/memory/dreams", nil, withLocal, func(r *http.Request) { *r = *r.WithContext(reqCtx) })
 	}
 
 	// 1) Slow success: slower than extract budget (120ms > 60ms) but within dream budget (300ms).
@@ -812,8 +655,7 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	itemsA, err := svc.ListItems(ctx, "慢成功记忆项", memory.ScopeProject)
 	memTestMust(t, err == nil && len(itemsA) == 1, "slow success did not dedup: %+v %v", itemsA, err)
 
-	// 2) Timeout across two scopes: scope 1 commits fast; scope 2 exceeds dream budget and emits a
-	// sensitive error event on cancellation. Must return 504, leak nothing, and not replay scope 1.
+	// 2) Timeout across two scopes: scope 1 commits fast; scope 2 times out -> 504, no leak, no replay.
 	const secretMemA = "CONFIDENTIAL-SCOPE-A-TOKEN"
 	const secretMemB = "CONFIDENTIAL-SCOPE-B-TOKEN"
 	const secretRunnerErr = "INTERNAL-RUNNER-STDERR-LEAK"
@@ -830,8 +672,7 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	scopeACalls, scopeBCalls := 0, 0
 	mock.Handler = func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		mu.Lock()
-		isA := strings.Contains(req.Prompt, secretMemA)
-		isB := strings.Contains(req.Prompt, secretMemB)
+		isA, isB := strings.Contains(req.Prompt, secretMemA), strings.Contains(req.Prompt, secretMemB)
 		if isA {
 			scopeACalls++
 		}
@@ -848,15 +689,12 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 			return
 		}
 		<-runCtx.Done()
-		// Emit an EventError with internal details when canceled to verify timeout classification
-		// still maps to 504 without leaking internal runner text.
 		emit(runtime.Event{Kind: runtime.EventError, Err: secretRunnerErr + " " + secretMemB})
 	}
 	rec = postDream(ctx)
 	body := rec.Body.String()
-	memTestMust(t, rec.Code == 504, "expected 504 on dream timeout, got %d %s", rec.Code, body)
-	memTestMust(t, strings.Contains(body, `"memory consolidation timed out"`) && strings.Contains(body, `"memory_dream_timeout"`),
-		"unexpected 504 payload: %s", body)
+	memTestMust(t, rec.Code == 504 && strings.Contains(body, `"memory consolidation timed out"`) && strings.Contains(body, `"memory_dream_timeout"`),
+		"expected 504 on dream timeout, got %d %s", rec.Code, body)
 	for _, forbidden := range []string{secretMemA, secretMemB, secretRunnerErr, "internal error"} {
 		memTestMust(t, !strings.Contains(body, forbidden), "504 leaked %q: %s", forbidden, body)
 	}
@@ -865,28 +703,24 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	mu.Unlock()
 	memTestMust(t, gotA == 1 && gotB == 1, "scope replayed unexpectedly: A=%d B=%d", gotA, gotB)
 	runsAfter, err := svc.ListDreams(ctx)
-	memTestMust(t, err == nil && len(runsAfter) == len(runsBefore)+1, "expected exactly 1 new committed run, before=%d after=%d err=%v", len(runsBefore), len(runsAfter), err)
+	memTestMust(t, err == nil && len(runsAfter) == len(runsBefore)+1, "expected 1 new committed run, before=%d after=%d err=%v", len(runsBefore), len(runsAfter), err)
 	itemsAfterA, err := svc.ListItems(ctx, secretMemA, memory.ScopeProject)
 	memTestMust(t, err == nil && len(itemsAfterA) == 1, "committed scope A lost: %+v %v", itemsAfterA, err)
 	itemsAfterB, err := svc.ListItems(ctx, secretMemB, memory.ScopeProject)
 	memTestMust(t, err == nil && len(itemsAfterB) == 2, "timed out scope B mutated: %+v %v", itemsAfterB, err)
 
 	// 3) Shorter caller deadline (< 300ms dream budget) triggers 504 promptly.
-	mock.Handler = func(runCtx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) {
-		<-runCtx.Done()
-	}
+	mock.Handler = func(runCtx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) { <-runCtx.Done() }
 	shortCtx, shortCancel := context.WithTimeout(ctx, 70*time.Millisecond)
 	defer shortCancel()
 	start := time.Now()
 	rec = postDream(shortCtx)
 	elapsed := time.Since(start)
-	memTestMust(t, rec.Code == 504 && strings.Contains(rec.Body.String(), `"memory_dream_timeout"`),
-		"short caller deadline: %d %s", rec.Code, rec.Body.String())
+	memTestMust(t, rec.Code == 504 && strings.Contains(rec.Body.String(), `"memory_dream_timeout"`), "short caller deadline: %d %s", rec.Code, rec.Body.String())
 	memTestMust(t, elapsed < 220*time.Millisecond, "short caller deadline took too long: %v", elapsed)
 
-	// 4) A second request conflicts without disturbing the first caller's cancellation.
-	runnerStarted := make(chan struct{}, 1)
-	runnerCanceled := make(chan struct{}, 1)
+	// 4) Second request conflicts (409) without disturbing first caller's cancellation (499).
+	runnerStarted, runnerCanceled := make(chan struct{}, 1), make(chan struct{}, 1)
 	mock.Handler = func(runCtx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) {
 		runnerStarted <- struct{}{}
 		<-runCtx.Done()
@@ -907,10 +741,8 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	busy := postDream(ctx)
 	cancel()
 	rec = <-pending
-	memTestMust(t, busy.Code == 409 && strings.Contains(busy.Body.String(), `"memory_dream_busy"`) && !strings.Contains(busy.Body.String(), secretMemB),
-		"concurrent dream: %d %s", busy.Code, busy.Body.String())
-	memTestMust(t, rec.Code == 499 && strings.Contains(rec.Body.String(), `"request_canceled"`) && !strings.Contains(rec.Body.String(), secretMemB),
-		"caller cancel: %d %s", rec.Code, rec.Body.String())
+	memTestMust(t, busy.Code == 409 && strings.Contains(busy.Body.String(), `"memory_dream_busy"`) && !strings.Contains(busy.Body.String(), secretMemB), "concurrent dream: %d %s", busy.Code, busy.Body.String())
+	memTestMust(t, rec.Code == 499 && strings.Contains(rec.Body.String(), `"request_canceled"`) && !strings.Contains(rec.Body.String(), secretMemB), "caller cancel: %d %s", rec.Code, rec.Body.String())
 	select {
 	case <-runnerCanceled:
 	case <-time.After(time.Second):
@@ -920,32 +752,11 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 
 func TestMemoryDreamDetailAndRollbackHTTP(t *testing.T) {
 	t.Parallel()
-	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
-	memTestMust(t, err == nil, "open: %v", err)
-	defer st.Close()
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
+	ctx := context.Background()
+	srv, _, _, dbPath := newTestServer(t)
+	root := filepath.Dir(dbPath)
 	srv.SetMemoryDir(root)
-	defer func() { _ = srv.Close() }()
 	h := srv.Handler()
-
-	do := func(method, path string, body any) *httptest.ResponseRecorder {
-		var buf bytes.Buffer
-		if body != nil {
-			_ = json.NewEncoder(&buf).Encode(body)
-		}
-		req := httptest.NewRequest(method, path, &buf)
-		req.Host = "127.0.0.1:3030"
-		req.RemoteAddr = "127.0.0.1:54321"
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
 
 	svc := srv.memoryService()
 	oldMem, err := svc.Save(ctx, memory.Actor{}, memory.Input{Text: "旧版本记忆", Kind: memory.KindRule, Scope: memory.ScopeGlobal, Key: "ui.rule"})
@@ -953,11 +764,6 @@ func TestMemoryDreamDetailAndRollbackHTTP(t *testing.T) {
 	newMem, err := svc.Save(ctx, memory.Actor{}, memory.Input{Text: "新版本记忆", Kind: memory.KindRule, Scope: memory.ScopeGlobal, Key: "ui.rule"})
 	memTestMust(t, err == nil, "save new: %v", err)
 
-	// Same-key saves no longer auto-archive/render a correction dream (PR-5), so seed a
-	// realistic legacy correction run (before = committed old row, after = its superseded
-	// version, related = the newer row that was saved alongside it) directly in the temp
-	// memory.db to keep the detail/rollback HTTP contract covered. Every field of the
-	// archived row and its payload derives from the single `after` snapshot.
 	after := oldMem
 	after.Archived, after.Version, after.Updated = "superseded", oldMem.Version+1, oldMem.Updated+1
 	relMem := newMem
@@ -979,35 +785,27 @@ func TestMemoryDreamDetailAndRollbackHTTP(t *testing.T) {
 	_, err = rawDB.ExecContext(ctx, `INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES('legacy-correction','global','',1700000000001,'correction','冲突消解 1 条',?,0)`, string(changesJSON))
 	memTestMust(t, err == nil, "seed legacy correction run: %v", err)
 
-	rec := do("GET", "/api/v1/memory/dreams", nil)
-	memTestMust(t, rec.Code == 200, "list dreams: %d %s", rec.Code, rec.Body.String())
 	var listResp struct {
 		Runs []memory.DreamRunView `json:"runs"`
 	}
-	memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &listResp) == nil && len(listResp.Runs) == 1, "runs: %s", rec.Body.String())
+	getJSON(t, h, "/api/v1/memory/dreams", &listResp, withLocal)
+	memTestMust(t, len(listResp.Runs) == 1, "runs: %+v", listResp.Runs)
 	run := listResp.Runs[0]
 	memTestMust(t, run.Reason == "correction" && run.ChangeCount == 1 && strings.Contains(run.Preview, "旧版本记忆"), "run: %+v", run)
 
-	rec = do("GET", "/api/v1/memory/dreams/does-not-exist", nil)
-	memTestMust(t, rec.Code == 404, "missing detail: %d %s", rec.Code, rec.Body.String())
-
-	rec = do("GET", "/api/v1/memory/dreams/"+run.ID, nil)
-	memTestMust(t, rec.Code == 200, "detail: %d %s", rec.Code, rec.Body.String())
+	doJSON(t, h, http.MethodGet, "/api/v1/memory/dreams/does-not-exist", nil, http.StatusNotFound, nil, withLocal)
 	var detail memory.DreamDetailView
-	memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &detail) == nil && len(detail.Changes) == 1, "decode detail: %s", rec.Body.String())
-	memTestMust(t, detail.Changes[0].Before != nil && detail.Changes[0].Related != nil && detail.Changes[0].Restorable, "detail change: %+v", detail.Changes[0])
+	getJSON(t, h, "/api/v1/memory/dreams/"+run.ID, &detail, withLocal)
+	memTestMust(t, len(detail.Changes) == 1 && detail.Changes[0].Before != nil && detail.Changes[0].Related != nil && detail.Changes[0].Restorable, "detail change: %+v", detail.Changes)
 
-	rec = do("POST", "/api/v1/memory/dreams/"+run.ID+"/rollback", nil)
-	memTestMust(t, rec.Code == 200, "rollback: %d %s", rec.Code, rec.Body.String())
 	var rb memory.DreamRollbackResult
-	memTestMust(t, json.Unmarshal(rec.Body.Bytes(), &rb) == nil && rb.Restored == 1 && rb.Skipped == 0 && rb.RolledBack, "rb: %s", rec.Body.String())
+	postJSON(t, h, "/api/v1/memory/dreams/"+run.ID+"/rollback", nil, http.StatusOK, &rb, withLocal)
+	memTestMust(t, rb.Restored == 1 && rb.Skipped == 0 && rb.RolledBack, "rb: %+v", rb)
 
-	// After rollback both the restored old row and the newer row are searchable again with
-	// their original texts intact.
-	rec = do("GET", "/api/v1/memory/items?scope=global&q="+url.QueryEscape("旧版本记忆")+"&limit=50", nil)
-	memTestMust(t, rec.Code == 200 && strings.Contains(rec.Body.String(), "旧版本记忆"), "restored old memory missing: %d %s", rec.Code, rec.Body.String())
-	rec = do("GET", "/api/v1/memory/items?scope=global&q="+url.QueryEscape("新版本记忆")+"&limit=50", nil)
-	memTestMust(t, rec.Code == 200 && strings.Contains(rec.Body.String(), "新版本记忆"), "newer memory missing: %d %s", rec.Code, rec.Body.String())
+	for _, q := range []string{"旧版本记忆", "新版本记忆"} {
+		rec := doJSON(t, h, http.MethodGet, "/api/v1/memory/items?scope=global&q="+url.QueryEscape(q)+"&limit=50", nil, http.StatusOK, nil, withLocal)
+		memTestMust(t, strings.Contains(rec.Body.String(), q), "memory %q missing after rollback: %s", q, rec.Body.String())
+	}
 }
 
 func TestMemoryAutoExtractUsesResolvedLocale(t *testing.T) {

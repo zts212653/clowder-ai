@@ -6,25 +6,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
-	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 func newTestSecurityServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
-	t.Cleanup(func() { _ = srv.Close() })
+	srv, st, _, _ := newTestServer(t)
 	return srv, st
 }
 

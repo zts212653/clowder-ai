@@ -14,24 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
-	"github.com/meow-club/clowder-ai-air/internal/store"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
 func newUpdateTestServer(t *testing.T) *Server {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	reg := runtime.NewDefaultRegistry()
-	eng := engine.New(st, reg)
-	srv := New(st, eng, reg)
-	t.Cleanup(func() { _ = srv.Close() })
+	srv, _, _, _ := newTestServer(t)
 	return srv
 }
 
