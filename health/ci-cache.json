@@ -496,15 +496,12 @@
   },
   "6b0c83c99aa7e0bd319aaab5e2843f06a20030f7": {
     "runId": 51716791616,
-    "runAttempt": 1,
-    "conclusion": "failure",
-    "failedJobs": [
-      "go-test (windows-latest)"
-    ],
+    "runAttempt": 2,
+    "conclusion": "success",
     "goSec": 210,
     "webSec": 75,
     "totalSec": 285,
-    "at": "2026-12-25T03:32:29Z"
+    "at": "2026-12-25T04:54:50Z"
   },
   "f7419ea05a9a3e9972cae6f5f23397d5f4f29777": {
     "runId": 51716066622,
