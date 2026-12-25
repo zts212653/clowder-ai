@@ -63,6 +63,30 @@ func waitQueueDrained(t *testing.T, eng *Engine, st *store.Store, topicID string
 	eng.Wait()
 }
 
+func activeTriggerSection(prompt string) string {
+	if idx := strings.LastIndex(prompt, "[/对话历史]"); idx >= 0 {
+		prompt = prompt[idx+len("[/对话历史]"):]
+	}
+	if idx := strings.Index(prompt, "[话题标题]"); idx >= 0 {
+		prompt = prompt[:idx]
+	}
+	return prompt
+}
+
+func assertEngineWaitReturns(t *testing.T, eng *Engine, timeout time.Duration) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		eng.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Fatalf("engine Wait did not return within %s (waitgroup leak)", timeout)
+	}
+}
+
 func installMessageInsertFailTrigger(t *testing.T, st *store.Store, marker string) func() {
 	t.Helper()
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", st.Path()))
@@ -91,6 +115,23 @@ func installMessageInsertFailTrigger(t *testing.T, st *store.Store, marker strin
 	}
 	t.Cleanup(drop)
 	return drop
+}
+
+// gateBatchBeforeCommit blocks the first batch launch right after slot reservation
+// and before the SQLite transaction starts; later launches pass through.
+func gateBatchBeforeCommit(eng *Engine) (entered <-chan struct{}, release func()) {
+	enteredCh := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var claimed atomic.Bool
+	var releaseOnce sync.Once
+	eng.batchBeforeCommitHookForTest = func() {
+		if claimed.CompareAndSwap(false, true) {
+			close(enteredCh)
+			<-releaseCh
+		}
+	}
+	release = func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	return enteredCh, release
 }
 
 func TestQueueBatchConsecutiveSystemReturnsIntoOneTurn(t *testing.T) {
@@ -387,8 +428,13 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var turns atomic.Int32
+			var triggerMu sync.Mutex
+			var triggers []string
 			eng, st := setupTestEngineWithAgents(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 				turns.Add(1)
+				triggerMu.Lock()
+				triggers = append(triggers, activeTriggerSection(req.Prompt))
+				triggerMu.Unlock()
 				time.Sleep(2 * time.Millisecond)
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 			}, defaultTestAgents()...)
@@ -468,6 +514,26 @@ func TestQueueBatchConcurrentControlsNoDoubleDelivery(t *testing.T) {
 				}
 				if n != expected {
 					t.Fatalf("marker %d delivered %d times, want %d (deletedMarker=%d, 0 loss required):\n%s", i, n, expected, deletedMarker, all)
+				}
+			}
+			triggerMu.Lock()
+			received := strings.Join(triggers, "\n---\n")
+			triggerMu.Unlock()
+			for i := 0; i < 6; i++ {
+				marker := fmt.Sprintf("MARK-%d ", i)
+				n := strings.Count(received, marker)
+				if n > 1 {
+					t.Fatalf("model received marker %d %d times (double delivery):\n%s", i, n, received)
+				}
+				if withCancel {
+					continue
+				}
+				expected := 1
+				if i == deletedMarker {
+					expected = 0
+				}
+				if n != expected {
+					t.Fatalf("model received marker %d %d times, want %d (deletedMarker=%d, 0 loss required):\n%s", i, n, expected, deletedMarker, received)
 				}
 			}
 			qs, err := st.GetTopicQueueState(ctx, tp.ID)
@@ -613,4 +679,300 @@ func TestQueueBatchMaterializeFailureBlocksSameTargetButKeepsOtherAgents(t *test
 	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 2 {
 		t.Fatalf("expected SYS-C plus one recovered combined batch message, got %+v", sysMsgs)
 	}
+}
+
+func TestQueueBatchCancelDuringReservationRollsBackAndPauses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rec := &agentPromptRecorder{}
+	eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	tp := mustTopicTitle(t, st, "预占期取消回滚")
+	a := enqueueBatchReturn(t, st, tp.ID, "SYS-A clowder://topic/a", "GA", "", []string{"claude"}, 1)
+	b := enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "GB", "", []string{"claude"}, 2)
+
+	entered, releaseGate := gateBatchBeforeCommit(eng)
+	t.Cleanup(releaseGate)
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		eng.tryDrainTopic(tp.ID)
+	}()
+	waitSignal(t, entered, "batch slot reserved before SQLite transaction")
+
+	eng.CancelRunningKeepQueue(tp.ID, "")
+	releaseGate()
+	waitSignal(t, drainDone, "tryDrainTopic did not return after rollback")
+	assertEngineWaitReturns(t, eng, 3*time.Second)
+
+	if prompts := rec.prompts("claude"); len(prompts) != 0 {
+		t.Fatalf("cancelled reservation must not start a model turn, got %d", len(prompts))
+	}
+	qs, err := st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil || !qs.Paused || len(qs.Items) != 2 || qs.Items[0].ID != a.ID || qs.Items[1].ID != b.ID {
+		t.Fatalf("cancelled reservation must preserve rows and pause queue, got %+v err=%v", qs, err)
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 0 {
+		t.Fatalf("cancelled reservation must not persist a summary message, got %+v", sysMsgs)
+	}
+
+	if _, err := eng.SetTopicQueuePaused(ctx, tp.ID, false, ""); err != nil {
+		t.Fatalf("resume queue: %v", err)
+	}
+	waitUntil(t, 5*time.Second, func() bool {
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		return err == nil && len(qs.Items) == 0 && len(rec.prompts("claude")) == 1 && len(eng.ActiveAgents(tp.ID)) == 0
+	}, "resumed batch delivered to model")
+	eng.Wait()
+	prompts := rec.prompts("claude")
+	trigger := activeTriggerSection(prompts[0])
+	if !strings.Contains(trigger, "SYS-A") || !strings.Contains(trigger, "SYS-B") {
+		t.Fatalf("resumed batch prompt missing markers: %q", trigger)
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 1 {
+		t.Fatalf("expected one combined system message after resume, got %+v", sysMsgs)
+	}
+}
+
+func TestQueueBatchRejectsReservationWhenSlotBusyThenDrainsAfterTurn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var mu sync.Mutex
+	var triggers []string
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseTurn := func() { releaseOnce.Do(func() { close(release) }) }
+	eng, st := setupTestEngineWithAgents(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		triggers = append(triggers, activeTriggerSection(req.Prompt))
+		call := len(triggers)
+		mu.Unlock()
+		if call == 1 {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	}, defaultTestAgents()...)
+	t.Cleanup(func() { eng.Wait() })
+	t.Cleanup(releaseTurn)
+	tp := mustTopicTitle(t, st, "忙槽拒预占")
+
+	mustPost(t, eng, tp.ID, "@claude 长任务占用槽位")
+	waitSignal(t, started, "timed out waiting for busy slot turn")
+	enqueueBatchReturn(t, st, tp.ID, "SYS-A clowder://topic/a", "GA", "", []string{"claude"}, 1)
+	enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "GB", "", []string{"claude"}, 2)
+	before, _ := st.GetTopicQueueState(ctx, tp.ID)
+
+	var epoch uint64
+	eng.mu.Lock()
+	epoch = eng.slotCoord.topicStopEpoch[tp.ID]
+	eng.mu.Unlock()
+	blocked := map[string]bool{}
+	skip := map[string]bool{}
+	changed, keepGoing := eng.launchQueueBatch(ctx, tp.ID, epoch, before.Items, "claude", eng.resolvedLocale(ctx), blocked, skip)
+	if changed || !keepGoing || !blocked["claude"] || len(skip) != 0 {
+		t.Fatalf("busy slot must reject reservation without touching SQLite: changed=%v keepGoing=%v blocked=%v skip=%v", changed, keepGoing, blocked, skip)
+	}
+	eng.tryDrainTopic(tp.ID)
+
+	qs, err := st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil || len(qs.Items) != 2 || qs.Revision != before.Revision {
+		t.Fatalf("busy slot must keep queued rows untouched, got %+v err=%v", qs, err)
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 0 {
+		t.Fatalf("busy slot rejection must not persist a summary message, got %+v", sysMsgs)
+	}
+	mu.Lock()
+	turnCount := len(triggers)
+	mu.Unlock()
+	if turnCount != 1 {
+		t.Fatalf("busy slot rejection must not start an extra turn, got %d", turnCount)
+	}
+
+	releaseTurn()
+	waitUntil(t, 5*time.Second, func() bool {
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		mu.Lock()
+		n := len(triggers)
+		mu.Unlock()
+		return err == nil && len(qs.Items) == 0 && n == 2 && len(eng.ActiveAgents(tp.ID)) == 0
+	}, "busy turn ended and queued batch delivered")
+	eng.Wait()
+	mu.Lock()
+	batchTrigger := triggers[1]
+	mu.Unlock()
+	if !strings.Contains(batchTrigger, "SYS-A") || !strings.Contains(batchTrigger, "SYS-B") {
+		t.Fatalf("post-turn batch prompt missing markers: %q", batchTrigger)
+	}
+	if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 1 {
+		t.Fatalf("expected one combined system message after busy turn, got %+v", sysMsgs)
+	}
+}
+
+func TestQueueBatchConcurrentEnqueueDuringReservation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("commit-success-head-insert-runs-all", func(t *testing.T) {
+		t.Parallel()
+		rec := &agentPromptRecorder{}
+		eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+		t.Cleanup(func() { eng.Wait() })
+		tp := mustTopicTitle(t, st, "预占期并发入队-成功")
+		enqueueBatchReturn(t, st, tp.ID, "SYS-A clowder://topic/a", "GA", "", []string{"claude"}, 1)
+		enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "GB", "", []string{"claude"}, 2)
+		before, _ := st.GetTopicQueueState(ctx, tp.ID)
+
+		concMsgs := make([]store.Message, 0, MaxQueueDepth)
+		for i := 0; i < MaxQueueDepth; i++ {
+			msg, err := st.CreateMessage(ctx, store.Message{
+				TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
+				Content: fmt.Sprintf("CONC-%d", i), Status: store.StatusComplete,
+			})
+			if err != nil {
+				t.Fatalf("create concurrent trigger %d: %v", i, err)
+			}
+			concMsgs = append(concMsgs, msg)
+		}
+
+		entered, releaseGate := gateBatchBeforeCommit(eng)
+		t.Cleanup(releaseGate)
+		drainDone := make(chan struct{})
+		go func() {
+			defer close(drainDone)
+			eng.tryDrainTopic(tp.ID)
+		}()
+		waitSignal(t, entered, "batch slot reserved before SQLite transaction")
+		for i, msg := range concMsgs {
+			if err := eng.enqueue(queuedTask{
+				topicID: tp.ID, agentID: "claude", trigger: msg, replyChannel: store.ChannelPublic,
+			}); err != nil {
+				t.Fatalf("concurrent enqueue %d during reservation: %v", i, err)
+			}
+		}
+		eng.mu.Lock()
+		queuedDuringPrep := len(eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}].queue)
+		eng.mu.Unlock()
+		if queuedDuringPrep != len(concMsgs) {
+			t.Fatalf("expected %d concurrent tasks queued during reservation, got %d", len(concMsgs), queuedDuringPrep)
+		}
+
+		releaseGate()
+		waitSignal(t, drainDone, "tryDrainTopic did not return")
+		waitUntil(t, 5*time.Second, func() bool {
+			return len(rec.prompts("claude")) == 1+len(concMsgs) && len(eng.ActiveAgents(tp.ID)) == 0
+		}, "batch plus all concurrent tasks delivered")
+		eng.Wait()
+
+		prompts := rec.prompts("claude")
+		if len(prompts) != 1+len(concMsgs) {
+			t.Fatalf("expected batch + %d concurrent turns, got %d", len(concMsgs), len(prompts))
+		}
+		batchTrigger := activeTriggerSection(prompts[0])
+		if !strings.Contains(batchTrigger, "SYS-A") || !strings.Contains(batchTrigger, "SYS-B") {
+			t.Fatalf("batch task must be head-inserted before concurrent tasks: %q", batchTrigger)
+		}
+		joined := strings.Join(prompts, "\n---\n")
+		for i := 0; i < len(concMsgs); i++ {
+			marker := fmt.Sprintf("CONC-%d", i)
+			if n := strings.Count(joined, marker); n < 1 {
+				t.Fatalf("concurrent task %s was lost during reservation success", marker)
+			}
+			// Each prompt only carries one active trigger section; count exact active trigger delivery.
+			n := 0
+			for _, p := range prompts {
+				if strings.Contains(activeTriggerSection(p), marker) {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("concurrent task %s delivered %d times, want 1", marker, n)
+			}
+		}
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		if err != nil || len(qs.Items) != 0 || qs.Revision != before.Revision+1 {
+			t.Fatalf("expected queue consumed with one revision bump, got %+v err=%v", qs, err)
+		}
+		if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 1 {
+			t.Fatalf("expected one combined system message, got %+v", sysMsgs)
+		}
+		eng.mu.Lock()
+		leaked := eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] != nil
+		eng.mu.Unlock()
+		if leaked {
+			t.Fatalf("slot must be deleted after draining")
+		}
+	})
+
+	t.Run("rollback-takeover-runs-concurrent-task", func(t *testing.T) {
+		t.Parallel()
+		rec := &agentPromptRecorder{}
+		eng, st := setupTestEngineWithAgents(t, rec.handler, defaultTestAgents()...)
+		t.Cleanup(func() { eng.Wait() })
+		tp := mustTopicTitle(t, st, "预占期并发入队-回滚")
+		a := enqueueBatchReturn(t, st, tp.ID, "SYS-A BATCH_INJECT_FAIL clowder://topic/a", "GA", "", []string{"claude"}, 1)
+		b := enqueueBatchReturn(t, st, tp.ID, "SYS-B clowder://topic/b", "GB", "", []string{"claude"}, 2)
+		before, _ := st.GetTopicQueueState(ctx, tp.ID)
+		concMsg, err := st.CreateMessage(ctx, store.Message{
+			TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
+			Content: "CONC-ROLL", Status: store.StatusComplete,
+		})
+		if err != nil {
+			t.Fatalf("create concurrent trigger: %v", err)
+		}
+		drop := installMessageInsertFailTrigger(t, st, "BATCH_INJECT_FAIL")
+
+		entered, releaseGate := gateBatchBeforeCommit(eng)
+		t.Cleanup(releaseGate)
+		drainDone := make(chan struct{})
+		go func() {
+			defer close(drainDone)
+			eng.tryDrainTopic(tp.ID)
+		}()
+		waitSignal(t, entered, "batch slot reserved before SQLite transaction")
+		if err := eng.enqueue(queuedTask{
+			topicID: tp.ID, agentID: "claude", trigger: concMsg, replyChannel: store.ChannelPublic,
+		}); err != nil {
+			t.Fatalf("concurrent enqueue during reservation: %v", err)
+		}
+		releaseGate()
+		waitSignal(t, drainDone, "tryDrainTopic did not return")
+		assertEngineWaitReturns(t, eng, 5*time.Second)
+
+		prompts := rec.prompts("claude")
+		if len(prompts) != 1 || !strings.Contains(activeTriggerSection(prompts[0]), "CONC-ROLL") {
+			t.Fatalf("concurrent task must survive rollback takeover exactly once, got %d prompts", len(prompts))
+		}
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		if err != nil || len(qs.Items) != 2 || qs.Revision != before.Revision || qs.Items[0].ID != a.ID || qs.Items[1].ID != b.ID {
+			t.Fatalf("rollback must keep batch rows and FIFO order, got %+v err=%v", qs, err)
+		}
+		if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 0 {
+			t.Fatalf("rollback must not persist a batch summary message, got %+v", sysMsgs)
+		}
+		eng.mu.Lock()
+		_, slotStillPresent := eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}]
+		eng.mu.Unlock()
+		if slotStillPresent {
+			t.Fatalf("rollback takeover must not leak s.busy/slot state")
+		}
+
+		drop()
+		eng.tryDrainTopic(tp.ID)
+		waitQueueDrained(t, eng, st, tp.ID)
+		prompts = rec.prompts("claude")
+		if len(prompts) != 2 || !strings.Contains(activeTriggerSection(prompts[1]), "SYS-A") || !strings.Contains(activeTriggerSection(prompts[1]), "SYS-B") {
+			t.Fatalf("preserved rows must batch after failure clears, got %d prompts", len(prompts))
+		}
+		if n := strings.Count(strings.Join(prompts, "\n---\n"), "CONC-ROLL"); n < 1 {
+			t.Fatalf("concurrent task marker missing after recovery")
+		}
+		if sysMsgs := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem); len(sysMsgs) != 1 {
+			t.Fatalf("expected one combined system message after recovery, got %+v", sysMsgs)
+		}
+	})
 }

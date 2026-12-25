@@ -537,12 +537,7 @@ func (s *Store) MaterializeQueueBatch(ctx context.Context, topicID string, entry
 		return Message{}, 0, ErrNotFound
 	}
 
-	delArgs := make([]any, 0, len(entryIDs)+1)
-	delArgs = append(delArgs, topicID)
-	for _, entryID := range entryIDs {
-		delArgs = append(delArgs, entryID)
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id IN (`+placeholders+`)`, delArgs...)
+	res, err := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ? AND id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return Message{}, 0, err
 	}

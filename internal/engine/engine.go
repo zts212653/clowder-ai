@@ -204,6 +204,8 @@ type Engine struct {
 	retryCountdownTick      time.Duration
 	stallCfg                turnStallConfig
 
+	batchBeforeCommitHookForTest func() // test-only: after slot reservation, before batch SQLite tx
+
 	wg            sync.WaitGroup
 	autoArchiveMu sync.Mutex
 }

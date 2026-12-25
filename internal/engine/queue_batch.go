@@ -137,12 +137,97 @@ func buildSpawnReturnBatchEntry(topicID string, batch []store.QueueEntry, loc i1
 	}
 }
 
-// launchQueueBatch atomically consumes the batch queue rows and inserts the combined
-// public summary in one SQLite transaction, then wakes the target once. If the
-// transaction fails nothing is deleted, created or published and the same target is
-// blocked for the rest of this drain so later entries cannot jump ahead. After a
-// successful commit the rows are already consumed; a concurrent stop/shutdown only
-// aborts the in-memory enqueue without leaving duplicate queue rows.
+type batchReservation struct {
+	key    slotKey
+	slot   *agentSlot
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// reserveBatchSlot pre-claims an idle local execution slot under e.mu before the
+// batch SQLite transaction starts, so DB commit and slot handoff share one boundary.
+// It never performs I/O under e.mu. When the slot is busy (local or remote) the
+// queued rows stay intact and the target is blocked for this drain pass.
+func (e *Engine) reserveBatchSlot(ctx context.Context, topicID, targetAgentID string, stopEpoch uint64, blocked map[string]bool) (*batchReservation, bool) {
+	key := slotKey{topicID: topicID, agentID: targetAgentID}
+	e.mu.Lock()
+	if e.handover.shuttingDown || e.handover.draining || e.handover.resetPending || e.slotCoord.topicStopEpoch[topicID] != stopEpoch {
+		e.mu.Unlock()
+		return nil, false
+	}
+	s := e.slots[key]
+	if len(e.remoteSlots[key]) > 0 || (s != nil && (s.busy || len(s.queue) > 0)) {
+		e.mu.Unlock()
+		blocked[targetAgentID] = true
+		return nil, true
+	}
+	if s == nil {
+		s = &agentSlot{}
+		e.slots[key] = s
+	}
+	prepCtx, prepCancel := context.WithCancel(ctx)
+	s.busy = true
+	s.active = prepCancel
+	s.activeChannel = store.ChannelPublic
+	s.activeCrossTopicDM = false
+	s.activeAdapter = ""
+	s.activeAccountID = ""
+	s.activeMsgID = ""
+	s.activeSeg = nil
+	s.activeParallel = nil
+	s.activeReturnTo = ""
+	s.activeFriendDeviceID = ""
+	s.activeFriendThreadID = ""
+	s.handle = nil
+	s.handleReady = nil
+	e.wg.Add(1)
+	e.mu.Unlock()
+	return &batchReservation{key: key, slot: s, ctx: prepCtx, cancel: prepCancel}, true
+}
+
+// releaseBatchReservation unwinds a pre-claimed slot after a rolled-back or aborted
+// batch. Concurrent tasks queued on the same slot while it was reserved are handed to
+// drainSlot instead of being dropped; otherwise the slot is cleared and its waitgroup
+// token released.
+func (e *Engine) releaseBatchReservation(res *batchReservation) {
+	res.cancel()
+	e.mu.Lock()
+	s := res.slot
+	if e.slots[res.key] != s || !s.busy {
+		e.mu.Unlock()
+		e.wg.Done()
+		return
+	}
+	if len(s.queue) > 0 && !e.handover.shuttingDown && !e.handover.resetPending {
+		s.active = nil
+		e.mu.Unlock()
+		go e.drainSlot(res.key, s)
+		return
+	}
+	s.busy = false
+	s.active = nil
+	s.activeChannel = ""
+	s.activeMsgID = ""
+	s.activeSeg = nil
+	s.activeParallel = nil
+	s.handle = nil
+	s.handleReady = nil
+	onDrained := e.handover.onSlotDrained
+	lastMsgID := s.activeMsgID
+	delete(e.slots, res.key)
+	e.mu.Unlock()
+	if onDrained != nil {
+		onDrained(res.key.topicID, res.key.agentID, lastMsgID)
+	}
+	e.wg.Done()
+}
+
+// launchQueueBatch pre-claims the target's idle execution slot, then atomically
+// consumes the batch queue rows and inserts the combined public summary in one SQLite
+// transaction. On rollback nothing is deleted, created or published and the same
+// target stays blocked for this drain pass. On commit the batch task is prepended
+// directly into the reserved slot (ignoring MaxQueueDepth), so no stop/cancel or queue
+// capacity race can drop the wake-up after the rows are gone.
 func (e *Engine) launchQueueBatch(
 	ctx context.Context,
 	topicID string,
@@ -156,12 +241,19 @@ func (e *Engine) launchQueueBatch(
 	if e.topicDrainStopped(topicID, stopEpoch) {
 		return false, false
 	}
+	res, keepGoing := e.reserveBatchSlot(ctx, topicID, targetAgentID, stopEpoch, blocked)
+	if res == nil {
+		return false, keepGoing
+	}
+	if e.batchBeforeCommitHookForTest != nil {
+		e.batchBeforeCommitHookForTest()
+	}
 	batchEntry := buildSpawnReturnBatchEntry(topicID, batch, loc)
 	ids := make([]string, 0, len(batch))
 	for _, item := range batch {
 		ids = append(ids, item.ID)
 	}
-	created, _, mErr := e.store.MaterializeQueueBatch(ctx, topicID, ids, targetAgentID, store.Message{
+	created, _, mErr := e.store.MaterializeQueueBatch(res.ctx, topicID, ids, targetAgentID, store.Message{
 		TopicID:     topicID,
 		Channel:     store.ChannelPublic,
 		SenderType:  store.SenderSystem,
@@ -172,17 +264,12 @@ func (e *Engine) launchQueueBatch(
 	})
 	if mErr != nil {
 		applog.Warn("engine", "queue.batch_materialize_failed", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids), "err", mErr)
+		e.releaseBatchReservation(res)
 		blocked[targetAgentID] = true
 		return false, !e.topicDrainStopped(topicID, stopEpoch)
 	}
-	changed = true
-	blocked[targetAgentID] = true
-	for _, item := range batch {
-		skip[item.ID] = true
-	}
-	e.broker.Publish(topicID, SSEEvent{Type: "message_created", Data: created})
-	e.updateTopicStatus(topicID, store.TopicWorking, fmt.Sprintf("%s 干活中", targetAgentID))
-	if err := e.enqueue(queuedTask{
+
+	task := queuedTask{
 		topicID:          topicID,
 		agentID:          targetAgentID,
 		trigger:          created,
@@ -190,11 +277,36 @@ func (e *Engine) launchQueueBatch(
 		routingNote:      batchEntry.RoutingNote,
 		requireStopEpoch: true,
 		stopEpoch:        stopEpoch,
-	}); err != nil {
-		applog.Warn("engine", "queue.batch_enqueue_aborted", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids), "err", err)
-		e.settleWorkingTopicIfIdle(topicID)
+	}
+	e.mu.Lock()
+	s := res.slot
+	stillActive := res.ctx.Err() == nil &&
+		!e.handover.shuttingDown && !e.handover.draining && !e.handover.resetPending &&
+		e.slotCoord.topicStopEpoch[topicID] == stopEpoch &&
+		e.slots[res.key] == s && s.busy
+	if stillActive {
+		s.queue = append([]queuedTask{task}, s.queue...)
+		s.active = nil
+		s.activeChannel = store.ChannelPublic
+	}
+	e.mu.Unlock()
+	res.cancel()
+
+	changed = true
+	blocked[targetAgentID] = true
+	for _, item := range batch {
+		skip[item.ID] = true
+	}
+	e.broker.Publish(topicID, SSEEvent{Type: "message_created", Data: created})
+	if !stillActive {
+		applog.Warn("engine", "queue.batch_enqueue_aborted", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids), "reason", "stop or cancel after commit")
+		e.releaseBatchReservation(res)
 		return changed, !e.topicDrainStopped(topicID, stopEpoch)
 	}
+	if !e.topicDrainStopped(topicID, stopEpoch) {
+		e.updateTopicStatus(topicID, store.TopicWorking, fmt.Sprintf("%s 干活中", targetAgentID))
+	}
+	go e.drainSlot(res.key, s)
 	applog.Info("engine", "queue.batch_drained", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids))
 	return changed, !e.topicDrainStopped(topicID, stopEpoch)
 }
