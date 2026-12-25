@@ -155,46 +155,117 @@ function tryParseJSONObject(raw: string): Record<string, unknown> | null {
   return null;
 }
 
+const MAX_TARGET_SUMMARY_CHARS = 96;
+const PRIMARY_TEXT_KEYS = [
+  "pattern",
+  "query",
+  "url",
+  "description",
+  "prompt",
+  "title",
+  "subject",
+  "text",
+  "content",
+  "message",
+  "body",
+  "summary",
+  "sql",
+  "expression",
+  "script",
+  "code",
+  "tool",
+] as const;
+
+function compactInlineText(raw: string, maxChars = MAX_TARGET_SUMMARY_CHARS): string {
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (!compact) return "";
+  return compact.length > maxChars ? `${compact.slice(0, maxChars - 1)}…` : compact;
+}
+
+function indexLowerKeys(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of Object.entries(obj)) {
+    const lk = k.toLowerCase();
+    if (!(lk in out)) out[lk] = v;
+  }
+  return out;
+}
+
+function pickString(byLower: Record<string, unknown>, keys: readonly string[]): { key: string; value: string } | null {
+  for (const key of keys) {
+    const v = byLower[key];
+    if (typeof v === "string" && v.trim()) {
+      return { key, value: v.trim() };
+    }
+  }
+  return null;
+}
+
+function formatCompactValue(v: unknown, maxStrChars: number, depth = 0): string {
+  if (typeof v === "string") return compactInlineText(v, maxStrChars);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) {
+    const parts = v
+      .slice(0, 3)
+      .map((item) => formatCompactValue(item, Math.min(maxStrChars, 24), depth + 1))
+      .filter(Boolean);
+    if (parts.length === 0) return "";
+    return `[${parts.join(", ")}${v.length > 3 ? ", …" : ""}]`;
+  }
+  if (v && typeof v === "object" && depth < 1) {
+    const nested = formatObjectPairs(v as Record<string, unknown>, depth + 1);
+    return nested ? `{${nested}}` : "";
+  }
+  return "";
+}
+
+function formatObjectPairs(obj: Record<string, unknown>, depth = 0): string {
+  const entries = Object.entries(obj);
+  const maxStrChars = entries.length > 1 ? 48 : MAX_TARGET_SUMMARY_CHARS;
+  const parts: string[] = [];
+  let approxLen = 0;
+  for (const [key, value] of entries) {
+    const formatted = formatCompactValue(value, maxStrChars, depth);
+    if (!formatted) continue;
+    const pair = `${key}=${formatted}`;
+    parts.push(pair);
+    approxLen += pair.length + 2;
+    if (approxLen > MAX_TARGET_SUMMARY_CHARS) break;
+  }
+  return compactInlineText(parts.join(", "));
+}
+
 export function summarizeToolTarget(toolName: string, rawInput: string, locale?: Locale): string {
   const obj = tryParseJSONObject(rawInput);
   if (obj) {
-    for (const key of ["Role", "role", "agentPath", "subagent_type"]) {
-      const v = obj[key];
-      if (typeof v === "string" && v.trim()) {
-        const desc = typeof obj.description === "string" ? obj.description.trim() : "";
-        if (key === "subagent_type" && desc) {
-          return `${desc} (${v.trim()})`;
-        }
-        return v.replace(/\s+/g, " ").trim();
+    const byLower = indexLowerKeys(obj);
+    const subagent = pickString(byLower, ["role", "agentpath", "subagent_type"]);
+    if (subagent) {
+      const desc = typeof byLower.description === "string" ? byLower.description.trim() : "";
+      if (subagent.key === "subagent_type" && desc) {
+        return `${desc} (${subagent.value})`;
       }
+      return subagent.value.replace(/\s+/g, " ");
     }
-    for (const key of ["command", "cmd", "CommandLine"]) {
-      const v = obj[key];
-      if (typeof v === "string" && v.trim()) {
-        return v.replace(/\s+/g, " ").trim();
-      }
+    const cmd = pickString(byLower, ["command", "cmd", "commandline"]);
+    if (cmd) return cmd.value.replace(/\s+/g, " ");
+    const file = pickString(byLower, ["file_path", "path", "filepath", "file", "target_file", "targetfile"]);
+    if (file) {
+      const start = byLower.start_line ?? byLower.startline ?? byLower.offset;
+      const end = byLower.end_line ?? byLower.endline;
+      const range =
+        typeof start === "number" && typeof end === "number"
+          ? ` (L${start}-L${end})`
+          : typeof start === "number" && start > 1
+            ? ` (L${start}+)`
+            : "";
+      return `${file.value}${range}`;
     }
-    for (const key of ["file_path", "path", "filepath", "file", "target_file", "Path", "TargetFile"]) {
-      const v = obj[key];
-      if (typeof v === "string" && v.trim()) {
-        const start = obj.start_line ?? obj.StartLine ?? obj.offset;
-        const end = obj.end_line ?? obj.EndLine;
-        const range =
-          typeof start === "number" && typeof end === "number"
-            ? ` (L${start}-L${end})`
-            : typeof start === "number" && start > 1
-              ? ` (L${start}+)`
-              : "";
-        return `${v.trim()}${range}`;
-      }
-    }
-    for (const key of ["pattern", "query", "Query", "url", "Url", "description", "Prompt", "prompt", "tool"]) {
-      const v = obj[key];
-      if (typeof v === "string" && v.trim()) {
-        const compact = v.replace(/\s+/g, " ").trim();
-        return compact.length > 96 ? `${compact.slice(0, 95)}…` : compact;
-      }
-    }
+    const primary = pickString(byLower, PRIMARY_TEXT_KEYS);
+    if (primary) return compactInlineText(primary.value);
+    const pairs = formatObjectPairs(obj);
+    if (pairs) return pairs;
+    return toolName || tr("工具", "Tool", locale);
   }
   const plain = rawInput.replace(/\s+/g, " ").trim();
   if (plain) return plain;
