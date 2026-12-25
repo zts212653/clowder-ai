@@ -138,16 +138,24 @@ type Applied struct {
 	Skills           []string `json:"skills,omitempty"`
 }
 
+const (
+	projectPartGeneral uint8 = iota
+	projectPartInstr
+	projectPartSkill
+	projectPartMCP
+)
+
 // Problem reports a non-fatal sync warning or error for one agent/project item.
 type Problem struct {
-	projectSkill bool
-	Scope        string   `json:"scope"` // agent ID or project dir
-	Kind         string   `json:"kind"`  // instructions | mcp | skill | project
-	Item         string   `json:"item,omitempty"`
-	Code         string   `json:"code,omitempty"`
-	Path         string   `json:"path,omitempty"`
-	Agents       []string `json:"agents,omitempty"`
-	Error        string   `json:"error"`
+	projectPart      uint8
+	projectSkillName string
+	Scope            string   `json:"scope"` // agent ID or project dir
+	Kind             string   `json:"kind"`  // instructions | mcp | skill | project
+	Item             string   `json:"item,omitempty"`
+	Code             string   `json:"code,omitempty"`
+	Path             string   `json:"path,omitempty"`
+	Agents           []string `json:"agents,omitempty"`
+	Error            string   `json:"error"`
 }
 
 // SkillBackup records one backup created during skill takeover or replacement.

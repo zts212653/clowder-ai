@@ -204,3 +204,106 @@ test("skipTargetSummary omits JSON input parsing while preserving summary catego
   const summary = summarizeProcessTimeline(items, false, true, undefined, "zh");
   assert.equal(summary.text, "运行了 1 个命令");
 });
+
+test("summarizeToolTarget extracts primary payload fields and formats structured objects without raw JSON fallback", () => {
+  const cases: Array<{ name: string; tool: string; input: string; want: string }> = [
+    {
+      name: "memory_save with metadata keys before text (Issue #2556)",
+      tool: "clowder-memory:memory_save",
+      input: JSON.stringify({
+        key: "demo-case-2275",
+        kind: "fact",
+        scope: "global",
+        text: "示例项目：已提交，进展 2 已通过验收",
+      }),
+      want: "示例项目：已提交，进展 2 已通过验收",
+    },
+    {
+      name: "memory_save with text first produces identical summary regardless of key order",
+      tool: "clowder-memory:memory_save",
+      input: JSON.stringify({
+        text: "示例项目：已提交",
+        key: "demo-case-2275",
+        kind: "fact",
+        scope: "global",
+      }),
+      want: "示例项目：已提交",
+    },
+    {
+      name: "path keeps priority over content for file write tools",
+      tool: "write_file",
+      input: JSON.stringify({ FilePath: "src/app.ts", content: "console.log(1)", StartLine: 10, EndLine: 20 }),
+      want: "src/app.ts (L10-L20)",
+    },
+    {
+      name: "title takes priority over body for structured document tools",
+      tool: "create_issue",
+      input: JSON.stringify({ repo: "clowder-ai", body: "long details", title: "Fix collapsed summary" }),
+      want: "Fix collapsed summary",
+    },
+    {
+      name: "message and sql payload fields normalize whitespace",
+      tool: "db_query",
+      input: JSON.stringify({ SQL: "SELECT *\n  FROM items\n  LIMIT 5" }),
+      want: "SELECT * FROM items LIMIT 5",
+    },
+    {
+      name: "unknown structured object formats compact key=value pairs instead of raw JSON",
+      tool: "browser_click",
+      input: JSON.stringify({ ref: "e12", double: true, count: 0, empty: "", tags: ["a", "b"] }),
+      want: "ref=e12, double=true, count=0, tags=[a, b]",
+    },
+    {
+      name: "nested object in fallback formats cleanly without [object Object]",
+      tool: "list_issues",
+      input: JSON.stringify({ filter: { state: "open" }, limit: 10 }),
+      want: "filter={state=open}, limit=10",
+    },
+    {
+      name: "empty JSON object falls back to tool name instead of raw braces",
+      tool: "browser_snapshot",
+      input: "{}",
+      want: "browser_snapshot",
+    },
+    {
+      name: "non-JSON and partial JSON inputs keep plain fallback",
+      tool: "Bash",
+      input: '{"text":"truncated',
+      want: '{"text":"truncated',
+    },
+  ];
+  for (const tc of cases) {
+    assert.equal(summarizeToolTarget(tc.tool, tc.input), tc.want, tc.name);
+  }
+
+  // Consecutive memory_save steps in one tool group remain distinguishable when collapsed.
+  const timeline = buildProcessTimeline({
+    status: "complete",
+    toolEvents: [
+      {
+        id: "m1",
+        type: "tool_use",
+        toolName: "clowder-memory:memory_save",
+        input: JSON.stringify({ key: "demo-case-2275", kind: "fact", scope: "global", text: "示例项目：已提交" }),
+        status: "ok",
+        timestamp: "",
+      },
+      {
+        id: "m2",
+        type: "tool_use",
+        toolName: "clowder-memory:memory_save",
+        input: JSON.stringify({
+          key: "demo-case-2275",
+          kind: "fact",
+          scope: "global",
+          text: "示例项目：已提交，进展 2 已通过验收",
+        }),
+        status: "ok",
+        timestamp: "",
+      },
+    ],
+  });
+  assert.equal(timeline.length, 2);
+  assert.equal(timeline[0].kind === "tool" && timeline[0].target, "示例项目：已提交");
+  assert.equal(timeline[1].kind === "tool" && timeline[1].target, "示例项目：已提交，进展 2 已通过验收");
+});
