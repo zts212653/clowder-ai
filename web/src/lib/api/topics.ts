@@ -4,7 +4,9 @@ import { req } from "./client.ts";
 import type {
   ActiveAgentState,
   Agent,
+  AgentProfileHistoryView,
   AgentProfilePatch,
+  AgentProfileRestoreInput,
   AgentTemplatesCatalog,
   Approval,
   ArchiveSubtreeResult,
@@ -127,6 +129,13 @@ export const topicsApi = {
     req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+    }),
+  getAgentProfileHistory: (id: string) =>
+    req<AgentProfileHistoryView>(`/api/v1/agents/${encodeURIComponent(id)}/profile/history`),
+  restoreAgentProfile: (id: string, body: AgentProfileRestoreInput) =>
+    req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile/restore`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   reorderAgents: (ids: string[]) =>
     req<{ agents: Agent[] }>("/api/v1/agents/order", {

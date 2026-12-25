@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Agent, CompanionMemory, CompanionSnapshot } from "../../lib/api";
-import type { api } from "../../lib/api";
+import type { api, Agent, CompanionMemory, CompanionSnapshot } from "../../lib/api";
+import { buildVisibleAgentsPatch } from "../../lib/historyConflict";
 import { useI18n } from "../../lib/i18n";
 import { NumberField } from "../../ui/NumberField";
 import {
@@ -126,6 +126,11 @@ export function CompanionVisibilityPopover({
   onClose: () => void;
 }) {
   const { L } = useI18n();
+  const [popErr, setPopErr] = useState("");
+  const run = (fn: () => Promise<void>) => {
+    setPopErr("");
+    fn().catch((e) => setPopErr(e instanceof Error ? e.message : String(e)));
+  };
   return (
     <div
       className="comp-popover"
@@ -139,13 +144,14 @@ export function CompanionVisibilityPopover({
       <CompanionAvatarPicker
         agents={agents}
         selectedIds={resolveVisibleIds(memory, agents)}
-        onToggle={(aid) => void onToggleAgent(memory, aid)}
+        onToggle={(aid) => run(() => onToggleAgent(memory, aid))}
       />
+      {popErr && <div className="comp-field-error" role="alert">{popErr}</div>}
       <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
         <button
           type="button"
           className="comp-tiny-btn"
-          onClick={() => void onPatchMemory(memory.id, { visibleAgents: [ALL_TOKEN] })}
+          onClick={() => run(() => onPatchMemory(memory.id, buildVisibleAgentsPatch([ALL_TOKEN], memory.version ?? 0)))}
         >
           {L("全猫可见", "All")}
         </button>
@@ -153,7 +159,7 @@ export function CompanionVisibilityPopover({
           <button
             type="button"
             className="comp-tiny-btn"
-            onClick={() => void onPatchMemory(memory.id, { visibleAgents: [mainAgent.id] })}
+            onClick={() => run(() => onPatchMemory(memory.id, buildVisibleAgentsPatch([mainAgent.id], memory.version ?? 0)))}
           >
             {L("仅主猫", "Main Cat only")}
           </button>

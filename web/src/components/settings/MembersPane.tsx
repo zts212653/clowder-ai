@@ -1,7 +1,7 @@
 import { providerHint } from "../../lib/onboardingState";
 import { refreshHarnessesThenNotify } from "../../lib/harnessRefresh";
 import { Check, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import type {
   AccountsSnapshot,
@@ -13,7 +13,12 @@ import type {
   UIStyle,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { AgentProfilePane, hasAgentProfileContent } from "./AgentProfilePane";
+import {
+  AgentProfilePane,
+  hasAgentProfileContent,
+  type AgentProfileGuardHandle,
+  type AgentProfileGuardState,
+} from "./AgentProfilePane";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import type { SettingsTab } from "../../lib/settingsTypes";
 import { MemberEmptyState } from "./MemberEmptyState";
@@ -21,6 +26,10 @@ import { MemberHeroHeader } from "./MemberHeroHeader";
 import { MemberListSidebar } from "./MemberListSidebar";
 import { MemberRuntimeCard } from "./MemberRuntimeCard";
 import type { useMembersDraft } from "./useMembersDraft";
+
+export interface MembersLeaveGuardHandle {
+  requestLeave: (label: string, run: () => void) => boolean;
+}
 
 export interface MembersPaneProps {
   members: ReturnType<typeof useMembersDraft>;
@@ -33,6 +42,7 @@ export interface MembersPaneProps {
   resolvedLocale: Locale;
   initialMemberId?: string;
   initialOpenRoleTemplates?: boolean;
+  leaveGuardRef?: React.RefObject<MembersLeaveGuardHandle | null>;
   scanning: boolean;
   memberAddRef: React.RefObject<HTMLButtonElement | null>;
   emptyMembersLabel: string;
@@ -202,11 +212,24 @@ function MemberDetailPanel({
   draft, members, agents, companion, harnesses, accountsSnap, presets, uiStyle, resolvedLocale,
   initialOpenRoleTemplates, scanning, memberProfileTabLabel, loadHarnesses, onAgentsChanged, onSelectTab,
   onRequestHarnessLogin, onOrganizeCompanion, onEnableCompanionAutoOrganize, onOpenCompanionSettings,
-}: Omit<MembersPaneProps, "initialMemberId" | "memberAddRef" | "emptyMembersLabel" | "addMemberLabel"> & {
+  profileGuardRef, guardState, onGuardStateChange, pendingLeaveLabel, switchBusy, switchError,
+  onSelectConfigTab, onConfirmSaveLeave, onConfirmDiscardLeave, onCancelLeave,
+}: Omit<MembersPaneProps, "initialMemberId" | "memberAddRef" | "emptyMembersLabel" | "addMemberLabel" | "leaveGuardRef"> & {
   draft: Agent;
+  profileGuardRef: React.RefObject<AgentProfileGuardHandle | null>;
+  guardState: AgentProfileGuardState;
+  onGuardStateChange: (state: AgentProfileGuardState) => void;
+  pendingLeaveLabel: string | null;
+  switchBusy: boolean;
+  switchError: string;
+  onSelectConfigTab: () => void;
+  onConfirmSaveLeave: () => void;
+  onConfirmDiscardLeave: () => void;
+  onCancelLeave: () => void;
 }) {
   const { L } = useI18n();
   const { selectedAgent } = members;
+  const activeProfileAgent = selectedAgent ?? draft;
   const currentHarness = harnesses.find((h) => h.id === draft.adapter);
   const hint = !draft.accountId && providerHint(currentHarness, L);
 
@@ -254,14 +277,44 @@ function MemberDetailPanel({
           activeTab={members.memberDetailTab}
           memberProfileTabLabel={memberProfileTabLabel}
           hasProfile={hasAgentProfileContent(selectedAgent?.profile ?? draft.profile)}
-          onSelectConfig={() => { members.setOpenPop("none"); members.setMemberDetailTab("config"); }}
+          onSelectConfig={onSelectConfigTab}
           onSelectProfile={() => { members.flushPendingMemberSave(); members.setOpenPop("none"); members.setMemberDetailTab("profile"); }}
         />
 
+        {pendingLeaveLabel && (
+          <div className="agent-profile-switch-guard" role="alertdialog" aria-label={L("离开当前画像前确认", "Confirm leaving profile")}>
+            <span>
+              {L(
+                `当前画像有未保存修改或冲突，${pendingLeaveLabel}前请选择处理方式`,
+                `Current profile has unsaved changes or a conflict before ${pendingLeaveLabel}`,
+              )}
+              {switchError ? `：${switchError}` : ""}
+            </span>
+            <div className="agent-profile-switch-actions">
+              <button type="button" className="btn subtle btn-sm" disabled={switchBusy || guardState.saving} onClick={onCancelLeave}>
+                {L("留在本页", "Stay here")}
+              </button>
+              <button type="button" className="btn subtle btn-sm" disabled={switchBusy || guardState.saving} onClick={onConfirmDiscardLeave}>
+                {L("放弃草稿并离开", "Discard & leave")}
+              </button>
+              <button
+                type="button" className="btn primary btn-sm"
+                disabled={switchBusy || guardState.saving || guardState.conflict}
+                onClick={onConfirmSaveLeave}
+              >
+                {switchBusy ? L("保存中…", "Saving…") : L("保存并离开", "Save & leave")}
+              </button>
+            </div>
+          </div>
+        )}
+
         {members.memberDetailTab === "profile" ? (
           <AgentProfilePane
-            agent={selectedAgent ?? draft} agents={agents} companion={companion}
+            key={activeProfileAgent.id}
+            agent={activeProfileAgent} agents={agents} companion={companion}
             initialOpenRoleTemplates={initialOpenRoleTemplates}
+            guardRef={profileGuardRef}
+            onGuardStateChange={onGuardStateChange}
             onProfileSaved={members.handleProfileSaved} onFeedback={members.handleProfileFeedback}
             onOrganizeNow={onOrganizeCompanion} onEnableAutoOrganize={onEnableCompanionAutoOrganize}
             onOpenCompanionSettings={onOpenCompanionSettings}
@@ -297,17 +350,88 @@ function MemberDetailPanel({
 
 export function MembersPane({
   members, agents, companion, harnesses, accountsSnap, presets, uiStyle, resolvedLocale,
-  initialMemberId, initialOpenRoleTemplates, scanning, memberAddRef, emptyMembersLabel, addMemberLabel,
+  initialMemberId, initialOpenRoleTemplates, leaveGuardRef, scanning, memberAddRef, emptyMembersLabel, addMemberLabel,
   memberProfileTabLabel, loadHarnesses, onAgentsChanged, onSelectTab,
   onRequestHarnessLogin, onOrganizeCompanion, onEnableCompanionAutoOrganize, onOpenCompanionSettings,
 }: MembersPaneProps) {
+  const { L } = useI18n();
   const { draft } = members;
+  const profileGuardRef = useRef<AgentProfileGuardHandle | null>(null);
+  const [guardState, setGuardState] = useState<AgentProfileGuardState>({ blocked: false, saving: false, conflict: false });
+  const [pendingLeave, setPendingLeave] = useState<{ label: string; run: () => void } | null>(null);
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState("");
 
   useEffect(() => {
     if (initialOpenRoleTemplates) {
       members.setMemberDetailTab("profile");
     }
   }, [initialOpenRoleTemplates, initialMemberId, members.setMemberDetailTab]);
+
+  useEffect(() => {
+    if (members.memberDetailTab !== "profile" && pendingLeave) setPendingLeave(null);
+  }, [members.memberDetailTab, pendingLeave]);
+
+  useEffect(() => {
+    if (!guardState.blocked && !switchBusy && pendingLeave) {
+      setPendingLeave(null);
+      setSwitchError("");
+    }
+  }, [guardState.blocked, switchBusy, pendingLeave]);
+
+  const requestLeaveProfile = useCallback((label: string, run: () => void): boolean => {
+    if (members.memberDetailTab === "profile" && (guardState.blocked || profileGuardRef.current?.isBlocked())) {
+      setSwitchError("");
+      setPendingLeave({ label, run });
+      return false;
+    }
+    setPendingLeave(null);
+    run();
+    return true;
+  }, [members.memberDetailTab, guardState.blocked]);
+
+  useEffect(() => {
+    if (!leaveGuardRef) return;
+    leaveGuardRef.current = { requestLeave: requestLeaveProfile };
+    return () => { if (leaveGuardRef.current) leaveGuardRef.current = null; };
+  }, [leaveGuardRef, requestLeaveProfile]);
+
+  const requestSelectMember = (id: string) => {
+    if (id === members.selectedId) return;
+    const targetName = agents.find((a) => a.id === id)?.displayName || id;
+    requestLeaveProfile(L(`切换到「${targetName}」`, `switching to "${targetName}"`), () => members.handleSelectMember(id));
+  };
+
+  const handleSelectConfigTab = () => {
+    if (members.memberDetailTab === "config") return;
+    requestLeaveProfile(L("切换到「运行配置」", "switching to Runtime"), () => {
+      members.setOpenPop("none");
+      members.setMemberDetailTab("config");
+    });
+  };
+
+  const handleConfirmSaveLeave = async () => {
+    const pending = pendingLeave;
+    if (!pending || !profileGuardRef.current) return;
+    setSwitchBusy(true);
+    setSwitchError("");
+    const ok = await profileGuardRef.current.saveDraft();
+    setSwitchBusy(false);
+    if (!ok) {
+      setSwitchError(L("保存失败或存在冲突，请处理后再离开", "Save failed or conflicted — resolve before leaving"));
+      return;
+    }
+    setPendingLeave(null);
+    pending.run();
+  };
+
+  const handleConfirmDiscardLeave = () => {
+    const pending = pendingLeave;
+    profileGuardRef.current?.discardDraft();
+    setPendingLeave(null);
+    setSwitchError("");
+    pending?.run();
+  };
 
   return (
     <div className="member-split">
@@ -323,7 +447,7 @@ export function MembersPane({
         memberScrollRef={members.memberScrollRef} memberAddRef={memberAddRef}
         suppressClickRef={members.suppressClickRef} emptyMembersLabel={emptyMembersLabel}
         addMemberLabel={addMemberLabel} onPointerDownMember={members.handleMemberPointerDown}
-        onSelectMember={members.handleSelectMember}
+        onSelectMember={requestSelectMember}
         onCommitOrder={(ids) => void members.commitAgentOrder(ids)}
         onSyncDetected={(adapters) => void members.handleSyncDetected(adapters)}
         onAddFromHarness={(h) => void members.handleAddFromHarness(h)}
@@ -340,6 +464,16 @@ export function MembersPane({
           onRequestHarnessLogin={onRequestHarnessLogin} onOrganizeCompanion={onOrganizeCompanion}
           onEnableCompanionAutoOrganize={onEnableCompanionAutoOrganize}
           onOpenCompanionSettings={onOpenCompanionSettings}
+          profileGuardRef={profileGuardRef}
+          guardState={guardState}
+          onGuardStateChange={setGuardState}
+          pendingLeaveLabel={pendingLeave?.label ?? null}
+          switchBusy={switchBusy}
+          switchError={switchError}
+          onSelectConfigTab={handleSelectConfigTab}
+          onConfirmSaveLeave={() => void handleConfirmSaveLeave()}
+          onConfirmDiscardLeave={handleConfirmDiscardLeave}
+          onCancelLeave={() => { setPendingLeave(null); setSwitchError(""); }}
         />
       ) : (
         <MemberEmptyState

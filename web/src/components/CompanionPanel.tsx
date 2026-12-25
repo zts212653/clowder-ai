@@ -28,6 +28,7 @@ import {
   CompanionVisibilityPopover,
 } from "./companion/CompanionPopovers";
 import { CompanionStatusStrip } from "./companion/CompanionStatusStrip";
+import { buildVisibleAgentsPatch } from "../lib/historyConflict";
 import { ALL_TOKEN, memoryVisibleTo, resolveVisibleIds } from "./companion/companionUtils";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import "./CompanionPanel.css";
@@ -207,15 +208,24 @@ function useCompanionMutations(args: {
   };
 
   const handlePatchMemory = async (id: string, patch: Parameters<typeof api.updateCompanionMemory>[1]) => {
-    const updated = await api.updateCompanionMemory(id, patch);
-    onSnapshotChange({ ...snapshot, memories: snapshot.memories.map((m) => (m.id === id ? updated : m)) });
+    try {
+      const updated = await api.updateCompanionMemory(id, patch);
+      onSnapshotChange({ ...snapshot, memories: snapshot.memories.map((m) => (m.id === id ? updated : m)) });
+      return updated;
+    } catch (e) {
+      api.getCompanion().then(onSnapshotChange).catch(() => {});
+      throw e;
+    }
+  };
+  const handleMemoryUpdated = (updated: CompanionMemory) => {
+    onSnapshotChange({ ...snapshot, memories: snapshot.memories.map((m) => (m.id === updated.id ? updated : m)) });
   };
 
   const handleToggleMemoryAgent = async (mem: CompanionMemory, agentId: string) => {
     const current = resolveVisibleIds(mem, agents);
     const nextIds = current.includes(agentId) ? current.filter((id) => id !== agentId) : [...current, agentId];
     const normalized = agents.length > 0 && nextIds.length === agents.length ? [ALL_TOKEN] : nextIds;
-    await handlePatchMemory(mem.id, { visibleAgents: normalized });
+    await handlePatchMemory(mem.id, buildVisibleAgentsPatch(normalized, mem.version ?? 0));
   };
 
   const handleDeleteMemory = async (id: string) => {
@@ -250,6 +260,7 @@ function useCompanionMutations(args: {
     handleOrganizeNow,
     handlePatchConfig,
     handlePatchMemory,
+    handleMemoryUpdated,
     handleToggleMemoryAgent,
     handleDeleteMemory,
     handleCreateMemory,
@@ -385,7 +396,7 @@ function CompanionPanelOverlays({
           agents={agents}
           mainAgent={mainAgent}
           onToggleAgent={mutations.handleToggleMemoryAgent}
-          onPatchMemory={mutations.handlePatchMemory}
+          onPatchMemory={async (id, patch) => { await mutations.handlePatchMemory(id, patch); }}
           onClose={onCloseVisPop}
         />
       )}
@@ -596,12 +607,13 @@ export function CompanionPanel(props: CompanionPanelProps) {
       {resizer}
       {d.editingMem ? (
         <CompanionMemoryEditor
+          key={d.editingMem.id}
           memory={d.editingMem}
           agents={agents}
           mainAgent={d.mainAgent}
           onBack={() => st.setEditingId(null)}
+          onMemoryUpdated={st.mutations.handleMemoryUpdated}
           onPatchMemory={st.mutations.handlePatchMemory}
-          onToggleMemoryAgent={st.mutations.handleToggleMemoryAgent}
           onDeleteMemory={st.mutations.handleDeleteMemory}
         />
       ) : (

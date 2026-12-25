@@ -156,8 +156,8 @@
 .agent-profile-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 3px;
-  flex-shrink: 0;
 }
 
 .agent-profile-pill {
@@ -204,7 +204,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-profile-field-left {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .agent-profile-label {
@@ -214,10 +222,13 @@
 }
 
 .agent-profile-count {
+  flex-shrink: 0;
+  min-width: 48px;
+  text-align: right;
   font-size: 0.75rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
-  opacity: 0;
+  opacity: 0.78;
   transition: opacity 120ms ease;
 }
 
