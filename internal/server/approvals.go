@@ -28,6 +28,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(socialCreateCommentHandler{s})
 	s.engine.RegisterApprovalHandler(socialToggleLikeHandler{s})
 	s.engine.RegisterApprovalHandler(socialKnockHandler{s})
+	s.engine.RegisterApprovalHandler(&evolutionApplyHandler{server: s})
 }
 
 // --- HTTP Handlers ---
@@ -49,10 +50,13 @@ type createApprovalRequest struct {
 }
 
 type resolveApprovalRequest struct {
-	Decision  string `json:"decision"` // "approve" | "reject" | "choose"
-	Option    string `json:"option"`
-	Reason    string `json:"reason"`
-	DecidedBy string `json:"decidedBy"`
+	Decision        string `json:"decision"` // "approve" | "reject" | "choose"
+	Option          string `json:"option"`
+	Reason          string `json:"reason"`
+	DecidedBy       string `json:"decidedBy"`
+	ExpectedVersion *int64 `json:"expectedVersion,omitempty"`
+	ExpectedDigest  string `json:"expectedDigest,omitempty"`
+	BackupCurrent   bool   `json:"backupCurrent,omitempty"`
 }
 
 type cancelApprovalRequest struct {
@@ -78,6 +82,8 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	clipApprovalsForRead(pending)
 	clipApprovalsForRead(handled)
+	sanitizeApprovalsForRead(pending)
+	sanitizeApprovalsForRead(handled)
 	clipTopicsForRead(attention)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pendingApprovals": pending,
@@ -105,6 +111,7 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clipApprovalsForRead(list)
+	sanitizeApprovalsForRead(list)
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": list})
 }
 
@@ -130,10 +137,15 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		WakePolicy:      body.WakePolicy,
 	})
 	if err != nil {
+		var pre *engine.ApprovalPreflightError
+		if errors.As(err, &pre) {
+			writeApprovalPreflightError(w, pre, false)
+			return
+		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, engine.SanitizeApprovalForPublic(created))
 }
 
 func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
@@ -143,14 +155,25 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if s.guardEvolutionResolve(w, r, id) {
+		return
+	}
 	settled, err := s.engine.ResolveApproval(r.Context(), engine.ResolveApprovalInput{
-		ApprovalID: id,
-		Decision:   body.Decision,
-		Option:     body.Option,
-		Reason:     body.Reason,
-		DecidedBy:  body.DecidedBy,
+		ApprovalID:      id,
+		Decision:        body.Decision,
+		Option:          body.Option,
+		Reason:          body.Reason,
+		DecidedBy:       body.DecidedBy,
+		ExpectedVersion: body.ExpectedVersion,
+		ExpectedDigest:  body.ExpectedDigest,
+		BackupCurrent:   body.BackupCurrent,
 	})
 	if err != nil {
+		var pre *engine.ApprovalPreflightError
+		if errors.As(err, &pre) {
+			writeApprovalPreflightError(w, pre, true)
+			return
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
 			return
@@ -167,7 +190,13 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 			log.Printf("warn: mark social profile dismissed failed: %v", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, settled)
+	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
+}
+
+func sanitizeApprovalsForRead(list []store.Approval) {
+	for i := range list {
+		list[i] = engine.SanitizeApprovalForPublic(list[i])
+	}
 }
 
 func (s *Server) handleCancelApproval(w http.ResponseWriter, r *http.Request) {
@@ -182,5 +211,5 @@ func (s *Server) handleCancelApproval(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFoundMsg(w, http.StatusBadRequest, err, "审批单不存在")
 		return
 	}
-	writeJSON(w, http.StatusOK, settled)
+	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
 }

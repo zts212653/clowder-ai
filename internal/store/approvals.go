@@ -418,3 +418,20 @@ func scanApproval(r scanner) (Approval, error) {
 	a.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
 	return a, nil
 }
+
+// UpdateApprovalResultCAS replaces exec_result_json when the approval is still
+// approved + succeeded and its result JSON is unchanged.
+func (s *Store) UpdateApprovalResultCAS(ctx context.Context, id, expectedResultJSON, nextResultJSON string) (Approval, bool, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET exec_result_json = ?, updated_at = ?
+		WHERE id = ? AND status = 'approved' AND exec_status = 'succeeded' AND exec_result_json = ?`,
+		nextResultJSON, now, id, expectedResultJSON)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Approval{}, false, nil
+	}
+	approval, err := s.GetApproval(ctx, id)
+	return approval, true, err
+}

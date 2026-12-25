@@ -634,3 +634,26 @@ func (s *Store) ReloadAgentProfile(ctx context.Context, id string) (Agent, error
 	ag, _, err := s.getAgentWithRawProfile(ctx, id)
 	return ag, err
 }
+
+// ValidateProfileFieldValue normalizes and validates one profile text field value.
+func ValidateProfileFieldValue(field, value string) (string, error) {
+	norm, max := normalizeMultilineText, AgentProfileStrengthsMaxRunes
+	switch field {
+	case "summary":
+		norm, max = normalizeSingleLineText, AgentProfileSummaryMaxRunes
+	case "strengths":
+	case "cautions":
+		max = AgentProfileCautionsMaxRunes
+	case "personality":
+		max = AgentProfilePersonalityMaxRunes
+	case "moments":
+		max = AgentProfileMomentsMaxRunes
+	default:
+		return "", fmt.Errorf("%w: profile field %q", ErrAgentProfileBadRequest, field)
+	}
+	v := norm(value)
+	if err := CheckMaxRunes(field, v, max); err != nil {
+		return "", err
+	}
+	return v, nil
+}

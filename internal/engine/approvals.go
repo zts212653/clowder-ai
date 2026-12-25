@@ -69,6 +69,10 @@ type ResolveApprovalInput struct {
 	Option     string // option ID or label (for decision kind)
 	Reason     string // rejection reason, custom decision response, or optional human note
 	DecidedBy  string
+	// Optional confirmation baselines forwarded to preflight handlers.
+	ExpectedVersion *int64
+	ExpectedDigest  string
+	BackupCurrent   bool
 }
 
 // RegisterApprovalHandler registers or replaces a server-side action executor.
