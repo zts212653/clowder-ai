@@ -22,32 +22,6 @@ import (
 //go:embed dsh-turn-bridge.mjs
 var dshBridge []byte
 
-func dshScope(plan dshLaunchPlan) string {
-	if plan.IsDesktop {
-		asar := filepath.Join(filepath.Dir(plan.DisplayPath), "..", "..", "..", "app.asar")
-		if st, err := os.Stat(asar); err == nil && !st.IsDir() {
-			return filepath.Join(asar, "dsh", "node_modules", "@deepseek-ai")
-		}
-	}
-	entry := plan.Binary
-	if len(plan.Args) > 0 && filepath.IsAbs(plan.Args[0]) {
-		entry = plan.Args[0]
-	}
-	if resolved, err := procutil.EvalPath(entry); err == nil {
-		entry = resolved
-	}
-	dir := filepath.Dir(entry)
-	for _, scope := range []string{filepath.Join(dir, "..", ".."), filepath.Join(dir, "node_modules", "@deepseek-ai"), filepath.Join(dir, "..", "@deepseek-ai"), filepath.Join(dir, "..", "lib", "node_modules", "@deepseek-ai")} {
-		if filepath.Base(scope) != "@deepseek-ai" {
-			continue
-		}
-		if st, err := os.Stat(filepath.Join(scope, "dsh-acp", "lib", "index.js")); err == nil && !st.IsDir() {
-			return scope
-		}
-	}
-	return ""
-}
-
 func dshFileURL(path string) string {
 	p := strings.ReplaceAll(path, "\\", "/")
 	if len(p) > 1 && p[1] == ':' {
@@ -56,7 +30,7 @@ func dshFileURL(path string) string {
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
-func writeDSHPatch(dir, scope string, overlay []any) (string, error) {
+func writeDSHPatch(dir string, overlay []any) (string, error) {
 	dir = filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256(dshBridge)))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
@@ -67,7 +41,7 @@ func writeDSHPatch(dir, scope string, overlay []any) (string, error) {
 	}
 	entries := []any{
 		map[string]any{"id": "acp", "disabled": true},
-		map[string]any{"insert": []any{map[string]any{"id": "clowder-dsh-turn", "name": dshFileURL(module), "inject": []string{"acpAppStartup", "permissionPresets", "sandboxPolicy"}, "config": map[string]string{"nativeScope": scope}}}},
+		map[string]any{"insert": []any{map[string]any{"id": "clowder-dsh-turn", "name": dshFileURL(module), "inject": []string{"acpAppStartup", "permissionPresets", "sandboxPolicy"}}}},
 	}
 	if len(overlay) > 0 {
 		entries = append(entries, map[string]any{"insert": overlay})
@@ -163,20 +137,16 @@ func runDSH(ctx context.Context, req RunRequest, base *ACPRunner, plan dshLaunch
 		}
 		return h, nil
 	}
-	scope := dshScope(plan)
-	if scope == "" {
-		return fallback(errors.New("DSH ACP package not found"))
-	}
 	root, err := os.UserCacheDir()
 	var patch string
 	if err == nil {
-		patch, err = writeDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), scope, plan.overlay)
+		patch, err = writeDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), plan.overlay)
 	}
 	if err != nil {
 		dir, tempErr := os.MkdirTemp("", "clowder-dsh-*")
 		if tempErr == nil {
 			defer procutil.RemoveAll(dir)
-			patch, err = writeDSHPatch(dir, scope, plan.overlay)
+			patch, err = writeDSHPatch(dir, plan.overlay)
 		} else {
 			err = errors.Join(err, tempErr)
 		}
