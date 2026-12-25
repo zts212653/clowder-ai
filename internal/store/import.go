@@ -45,6 +45,9 @@ func (s *Store) CreateImportedTopic(ctx context.Context, t Topic, msgs []Message
 	t.CreatedAt = now
 	t.UpdatedAt = now
 	t.LastActivityAt = now
+	// Imported history keeps the default unpinned sort order on purpose:
+	// it participates in normal list ordering by activity, with no
+	// artificial sinking or pinning.
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

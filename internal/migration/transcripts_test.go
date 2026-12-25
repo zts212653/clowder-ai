@@ -505,6 +505,18 @@ func TestImportTranscriptsInterleavedSessionsChronological(t *testing.T) {
 	}
 }
 
+func TestImportTranscriptsEmptyRootWarns(t *testing.T) {
+	t.Parallel()
+	st := openImportTestStore(t)
+	res, err := ImportTranscripts(context.Background(), st, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sessions != 0 || len(res.Warnings) == 0 {
+		t.Fatalf("empty source root must warn: %+v", res)
+	}
+}
+
 func TestImportTranscriptsPreExistingExternalKeySkipped(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

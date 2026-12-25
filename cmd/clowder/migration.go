@@ -229,6 +229,9 @@ func runImportTranscriptsCLI(args []string, db string, out io.Writer, usage stri
 	if err := encodeIndentedJSON(out, res); err != nil {
 		return err
 	}
+	if res.Sessions == 0 {
+		return fmt.Errorf("no v1 session directories found under %s; a wrong source directory would otherwise pass silently", abs)
+	}
 	if len(res.SessionErrors) > 0 {
 		return fmt.Errorf("import reported %d session error(s); see sessionErrors in the output above", len(res.SessionErrors))
 	}

@@ -12,6 +12,22 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func TestMigrateImportTranscriptsCLIEmptyRootFails(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runMigrateCLI([]string{"import-transcripts", t.TempDir()}, dbPath, &out); err == nil {
+		t.Fatal("empty source dir must exit non-zero so a wrong --from cannot pass silently")
+	}
+}
+
 func TestMigrateImportTranscriptsCLI(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer

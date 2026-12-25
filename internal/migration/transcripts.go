@@ -76,6 +76,7 @@ type TranscriptsImportResult struct {
 	MessagesImported      int      `json:"messagesImported"`
 	AssistantOnlySessions int      `json:"assistantOnlySessions,omitempty"`
 	EmptySessions         int      `json:"emptySessions,omitempty"`
+	Warnings              []string `json:"warnings,omitempty"`
 	SessionErrors         []string `json:"sessionErrors,omitempty"`
 }
 
@@ -170,6 +171,10 @@ func ImportTranscripts(ctx context.Context, st *store.Store, root string) (Trans
 	dirs, err := findV1SessionDirs(root)
 	if err != nil {
 		return res, err
+	}
+	if len(dirs) == 0 {
+		// A wrong source directory must not pass as a silent clean import.
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s 下没有找到任何 v1 会话目录（应存在 threads/<id>/<adapter>/sessions/<sid>/ 结构）；请确认 --from 指向的数据目录", root))
 	}
 	threads := map[string][]v1Session{}
 	order := []string{}
