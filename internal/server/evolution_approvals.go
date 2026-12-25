@@ -1,0 +1,561 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/companion"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/memory"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+var (
+	errEvolutionMemoryDisabled = errors.New("长期记忆未开启或不可用，无法转存")
+	errEvolutionMoveScope      = errors.New("活记忆可见范围无法映射为等价的长期记忆范围")
+	evolutionProfileFields     = map[string]string{"summary": "分工摘要", "strengths": "擅长", "cautions": "注意", "personality": "性格", "moments": "相处片段"}
+)
+
+type evolutionEvidence struct {
+	TopicID   string `json:"topicId,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
+}
+type evolutionMove struct {
+	Scope string `json:"scope,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Text  string `json:"text"`
+}
+type evolutionPayload struct {
+	TargetType  string              `json:"targetType"`
+	TargetID    string              `json:"targetId"`
+	Field       string              `json:"field,omitempty"`
+	BaseVersion int64               `json:"baseVersion"`
+	BaseText    string              `json:"baseText,omitempty"`
+	AfterText   string              `json:"afterText"`
+	Evidence    []evolutionEvidence `json:"evidence,omitempty"`
+	Move        *evolutionMove      `json:"move,omitempty"`
+}
+type evolutionExecResult struct {
+	TargetType            string `json:"targetType"`
+	TargetID              string `json:"targetId"`
+	Field                 string `json:"field,omitempty"`
+	BeforeSnapshotVersion int64  `json:"beforeSnapshotVersion"`
+	AfterVersion          int64  `json:"afterVersion"`
+	MoveID                string `json:"moveId,omitempty"`
+	MoveRetained          bool   `json:"moveRetained,omitempty"`
+	Undone                bool   `json:"undone,omitempty"`
+	UndoVersion           int64  `json:"undoVersion,omitempty"`
+}
+type evolutionTargetState struct {
+	Version       int64
+	Text, Label   string
+	VisibleAgents []string
+	MaxChars      int
+}
+type evolutionApplyHandler struct{ server *Server }
+
+func (h *evolutionApplyHandler) ActionType() string  { return engine.ActionEvolutionApply }
+func (h *evolutionApplyHandler) ActionLabel() string { return "进化建议" }
+func (h *evolutionApplyHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeOnReject
+}
+func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	_ = topic
+	payload, state, err := h.server.normalizeEvolutionPayload(ctx, raw)
+	if err != nil {
+		return engine.ApprovalValidation{}, err
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return engine.ApprovalValidation{}, err
+	}
+	title, summary := "改进活记忆："+payload.TargetID, fmt.Sprintf("起草基线 v%d，当前 %d 字 → 提案 %d 字", payload.BaseVersion, utf8.RuneCountInString(state.Text), utf8.RuneCountInString(payload.AfterText))
+	if payload.TargetType == "profile" {
+		title = "改进成员画像：" + state.Label
+	}
+	title, _ = store.ClipRunes(title, store.MaxTitleRunes)
+	preview := []store.ApprovalPreviewRow{
+		{Label: "目标", Value: state.Label},
+		{Label: "变更", Value: fmt.Sprintf("草案 v%d → 更新为 %d 字", payload.BaseVersion, utf8.RuneCountInString(payload.AfterText))},
+	}
+	if payload.Move != nil {
+		summary += fmt.Sprintf("；含转存长期记忆（%s · %s，%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))
+		preview = append(preview, store.ApprovalPreviewRow{Label: "转存去向", Value: fmt.Sprintf("长期记忆 · %s · %s（%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))})
+	}
+	return engine.ApprovalValidation{Title: title, Summary: summary, Preview: preview, NormalizedPayload: encoded, OverrideMetadata: true}, nil
+}
+func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Approval, req engine.ApprovalPreflightRequest) error {
+	payload, err := parseEvolutionPayload(approval.PayloadJSON)
+	if err != nil {
+		return err
+	}
+	expected := payload.BaseVersion
+	if req.ExpectedVersion != nil {
+		expected = *req.ExpectedVersion
+	}
+	state, err := h.server.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return evolutionPreflightError("evolution_target_missing", "提案目标已不存在", payload, expected, evolutionTargetState{})
+		}
+		return err
+	}
+	if state.Version != expected {
+		return evolutionPreflightError(payload.TargetType+"_version_conflict",
+			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, state.Version), payload, expected, state)
+	}
+	if payload.Move != nil {
+		if _, _, _, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil {
+			code := "move_scope_invalid"
+			if errors.Is(err, errEvolutionMemoryDisabled) {
+				code = "memory_disabled"
+			}
+			return evolutionPreflightError(code, err.Error(), payload, expected, state)
+		}
+	}
+	return nil
+}
+func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Approval) (any, string, error) {
+	payload, err := parseEvolutionPayload(approval.PayloadJSON)
+	if err != nil {
+		return nil, "", err
+	}
+	expected := payload.BaseVersion
+	if opts := engine.ResolveOptionsFromContext(ctx); opts.ExpectedVersion != nil {
+		expected = *opts.ExpectedVersion
+	}
+	state, err := h.server.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
+	if err != nil {
+		return nil, "", err
+	}
+	if state.Version != expected {
+		return nil, "", fmt.Errorf("目标版本已变化（期望 v%d，当前 v%d）", expected, state.Version)
+	}
+	result := &evolutionExecResult{TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field, BeforeSnapshotVersion: state.Version}
+	if payload.Move != nil {
+		scope, owner, svc, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents)
+		if err != nil {
+			return nil, "", err
+		}
+		actor := memory.Actor{}
+		if scope == memory.ScopeAgent {
+			actor.Agent = owner
+		}
+		saved, err := svc.Save(ctx, actor, memory.Input{Scope: scope, Kind: payload.Move.Kind, Text: payload.Move.Text})
+		if err != nil {
+			return nil, "", fmt.Errorf("长期记忆转存失败: %w", err)
+		}
+		back, err := svc.GetVisible(ctx, actor, saved.ID)
+		if err != nil {
+			return nil, "", fmt.Errorf("长期记忆转存读回失败: %w", err)
+		}
+		if back.ID != saved.ID || back.Text != payload.Move.Text || back.Scope != scope || back.Owner != owner || back.Kind != payload.Move.Kind {
+			return nil, "", errors.New("长期记忆转存读回校验不一致")
+		}
+		result.MoveID = back.ID
+	}
+	if payload.TargetType == "profile" {
+		result.AfterVersion, err = h.server.updateEvolutionProfileField(ctx, payload.TargetID, payload.Field, payload.AfterText, expected)
+	} else {
+		exp, val := expected, payload.AfterText
+		updated, uErr := h.server.companionMgr().UpdateMemory(ctx, payload.TargetID, companion.UpdateMemoryInput{Content: &val, ExpectedVersion: &exp})
+		if uErr == nil {
+			result.AfterVersion = updated.Version
+		}
+		err = uErr
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	kind := "成员画像"
+	if payload.TargetType == "memory" {
+		kind = "活记忆"
+	}
+	summary := fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion)
+	if result.MoveID != "" {
+		summary += "，并转存长期记忆 " + result.MoveID
+	}
+	return result, summary, nil
+}
+func parseEvolutionPayload(raw string) (evolutionPayload, error) {
+	var p evolutionPayload
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &p); err != nil {
+		return evolutionPayload{}, errors.New("进化提案载荷格式无效")
+	}
+	return p, nil
+}
+func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMessage) (evolutionPayload, evolutionTargetState, error) {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &probe); err != nil || probe == nil {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案载荷格式无效")
+	}
+	if rawSamples, ok := probe["samples"]; ok {
+		var samples []json.RawMessage
+		if json.Unmarshal(rawSamples, &samples) != nil || len(samples) > 0 {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("固定样张校验暂未启用，请先不要传入 samples")
+		}
+	}
+	var in evolutionPayload
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案载荷格式无效")
+	}
+	in.TargetType, in.TargetID, in.Field = strings.ToLower(strings.TrimSpace(in.TargetType)), strings.TrimSpace(in.TargetID), strings.ToLower(strings.TrimSpace(in.Field))
+	if in.TargetType != "profile" && in.TargetType != "memory" {
+		return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("不支持的 targetType %q（仅支持 profile / memory）", in.TargetType)
+	}
+	if in.TargetID == "" {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("targetId 不能为空")
+	}
+	state, err := s.readEvolutionTarget(ctx, in.TargetType, in.TargetID, in.Field)
+	if err != nil {
+		return evolutionPayload{}, evolutionTargetState{}, err
+	}
+	if _, ok := probe["baseVersion"]; !ok {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("baseVersion 不能为空")
+	}
+	if in.BaseVersion != state.Version {
+		return evolutionPayload{}, evolutionTargetState{}, evolutionPreflightError(in.TargetType+"_version_conflict",
+			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", in.BaseVersion, state.Version), in, in.BaseVersion, state)
+	}
+	afterText := in.AfterText
+	if in.TargetType == "profile" {
+		if afterText, err = store.ValidateProfileFieldValue(in.Field, afterText); err != nil {
+			return evolutionPayload{}, evolutionTargetState{}, err
+		}
+	} else {
+		if in.Field != "" {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("memory 提案不接受 field")
+		}
+		afterText = strings.TrimSpace(afterText)
+		if limit := max(state.MaxChars, 60); utf8.RuneCountInString(afterText) > limit {
+			return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("活记忆内容超出字数上限（上限 %d 字）", limit)
+		}
+	}
+	if afterText == state.Text {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("提案内容与当前正文一致，无需修改")
+	}
+	payload := evolutionPayload{TargetType: in.TargetType, TargetID: in.TargetID, Field: in.Field,
+		BaseVersion: state.Version, BaseText: state.Text, AfterText: afterText}
+	for _, ev := range in.Evidence {
+		ev.TopicID, ev.MessageID = strings.TrimSpace(ev.TopicID), strings.TrimSpace(ev.MessageID)
+		if ev.TopicID == "" && ev.MessageID == "" {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("evidence 条目需包含 topicId 或 messageId")
+		}
+		payload.Evidence = append(payload.Evidence, ev)
+	}
+	if in.Move != nil {
+		text := strings.TrimSpace(in.Move.Text)
+		if text == "" || len(text) > 4096 {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("move.text 需为 1–4096 字节")
+		}
+		kind := strings.ToLower(strings.TrimSpace(in.Move.Kind))
+		if kind == "" {
+			kind = memory.KindFact
+		}
+		if !slices.Contains(memory.Kinds, kind) {
+			return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("不支持的长期记忆类型 %q", in.Move.Kind)
+		}
+		scope, _, err := resolveEvolutionMoveTarget(in.TargetType, in.TargetID, state.VisibleAgents, in.Move.Scope)
+		if err != nil {
+			return evolutionPayload{}, evolutionTargetState{}, err
+		}
+		payload.Move = &evolutionMove{Scope: scope, Kind: kind, Text: text}
+		if _, _, _, err := s.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil && errors.Is(err, errEvolutionMemoryDisabled) {
+			return evolutionPayload{}, evolutionTargetState{}, evolutionPreflightError("memory_disabled", err.Error(), payload, state.Version, state)
+		}
+	}
+	return payload, state, nil
+}
+func evolutionPreflightError(code, msg string, p evolutionPayload, expected int64, state evolutionTargetState) *engine.ApprovalPreflightError {
+	return &engine.ApprovalPreflightError{Code: code, Message: msg, TargetType: p.TargetType, TargetID: p.TargetID, Field: p.Field,
+		ExpectedVersion: expected, CurrentVersion: state.Version, CurrentContent: state.Text}
+}
+func profileFieldText(p store.AgentProfile, field string) string {
+	switch field {
+	case "summary":
+		return p.Summary
+	case "strengths":
+		return p.Strengths
+	case "cautions":
+		return p.Cautions
+	case "personality":
+		return p.Personality
+	case "moments":
+		return p.Moments
+	}
+	return ""
+}
+func setProfilePatchField(patch *store.AgentProfilePatch, field string, val *string) bool {
+	switch field {
+	case "summary":
+		patch.Summary = val
+	case "strengths":
+		patch.Strengths = val
+	case "cautions":
+		patch.Cautions = val
+	case "personality":
+		patch.Personality = val
+	case "moments":
+		patch.Moments = val
+	default:
+		return false
+	}
+	return true
+}
+func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, field string) (evolutionTargetState, error) {
+	if targetType == "profile" {
+		if _, ok := evolutionProfileFields[field]; !ok {
+			return evolutionTargetState{}, fmt.Errorf("%w: 不支持的画像字段 %q", store.ErrAgentProfileBadRequest, field)
+		}
+		agent, err := s.store.GetAgent(ctx, targetID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return evolutionTargetState{}, fmt.Errorf("%w: 成员 %q", store.ErrNotFound, targetID)
+			}
+			return evolutionTargetState{}, err
+		}
+		name := strings.TrimSpace(agent.DisplayName)
+		if name == "" {
+			name = strings.TrimSpace(agent.Name)
+		}
+		if name == "" {
+			name = agent.ID
+		}
+		return evolutionTargetState{Version: agent.Profile.Version, Text: profileFieldText(agent.Profile, field),
+			Label: fmt.Sprintf("%s · %s", name, evolutionProfileFields[field])}, nil
+	}
+	if targetType != "memory" {
+		return evolutionTargetState{}, fmt.Errorf("不支持的 targetType %q", targetType)
+	}
+	if field != "" {
+		return evolutionTargetState{}, errors.New("memory 提案不接受 field")
+	}
+	snap, err := s.companionMgr().Snapshot(ctx)
+	if err != nil {
+		return evolutionTargetState{}, err
+	}
+	for _, mem := range snap.Memories {
+		if mem.ID == targetID {
+			return evolutionTargetState{Version: mem.Version, Text: mem.Content, Label: "活记忆 · " + mem.ID,
+				VisibleAgents: append([]string{}, mem.VisibleAgents...), MaxChars: mem.MaxChars}, nil
+		}
+	}
+	return evolutionTargetState{}, fmt.Errorf("%w: 活记忆 %q", store.ErrNotFound, targetID)
+}
+func (s *Server) updateEvolutionProfileField(ctx context.Context, targetID, field, value string, expected int64) (int64, error) {
+	exp, val := expected, value
+	patch := store.AgentProfilePatch{ExpectedVersion: &exp}
+	if !setProfilePatchField(&patch, field, &val) {
+		return 0, fmt.Errorf("不支持的画像字段 %q", field)
+	}
+	updated, err := s.store.UpdateAgentProfile(ctx, targetID, patch)
+	if err != nil {
+		return 0, err
+	}
+	return updated.Profile.Version, nil
+}
+func resolveEvolutionMoveTarget(targetType, targetID string, visible []string, requested string) (scope, owner string, err error) {
+	req := strings.ToLower(strings.TrimSpace(requested))
+	if req != "" && req != memory.ScopeGlobal && req != memory.ScopeAgent {
+		return "", "", fmt.Errorf("转存范围仅支持 global / agent（当前 %q）", requested)
+	}
+	if targetType == "profile" {
+		if req == memory.ScopeGlobal {
+			return memory.ScopeGlobal, "", nil
+		}
+		return memory.ScopeAgent, targetID, nil
+	}
+	if targetType != "memory" {
+		return "", "", fmt.Errorf("不支持的 targetType %q", targetType)
+	}
+	if slices.Contains(visible, companion.AllAgentsToken) {
+		if req == "" || req == memory.ScopeGlobal {
+			return memory.ScopeGlobal, "", nil
+		}
+		return "", "", fmt.Errorf("%w：全员可见的活记忆只能转存为全局长期记忆", errEvolutionMoveScope)
+	}
+	switch len(visible) {
+	case 0:
+		return "", "", fmt.Errorf("%w：活记忆未对任何成员可见", errEvolutionMoveScope)
+	case 1:
+		if req == memory.ScopeGlobal {
+			return "", "", fmt.Errorf("%w：受限活记忆不能扩大为全局长期记忆", errEvolutionMoveScope)
+		}
+		if owner = strings.TrimSpace(visible[0]); owner == "" {
+			return "", "", fmt.Errorf("%w：受限活记忆缺少有效成员", errEvolutionMoveScope)
+		}
+		return memory.ScopeAgent, owner, nil
+	default:
+		return "", "", fmt.Errorf("%w：多成员受限活记忆无法映射到单一长期记忆范围", errEvolutionMoveScope)
+	}
+}
+func (s *Server) evolutionMoveDestination(ctx context.Context, p evolutionPayload, visible []string) (scope, owner string, svc *memory.Service, err error) {
+	if p.Move == nil {
+		return "", "", nil, errors.New("缺少 move")
+	}
+	if svc = s.memoryService(); svc == nil || svc.Store == nil {
+		return "", "", nil, errEvolutionMemoryDisabled
+	}
+	if _, err := svc.Status(ctx); err != nil {
+		return "", "", nil, errEvolutionMemoryDisabled
+	}
+	if scope, owner, err = resolveEvolutionMoveTarget(p.TargetType, p.TargetID, visible, p.Move.Scope); err != nil {
+		return "", "", nil, err
+	}
+	return scope, owner, svc, nil
+}
+func isAgentOrCLIRequest(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" ||
+		strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") ||
+		strings.TrimSpace(r.Header.Get("X-Clowder-Agent-Id")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Clowder-Topic-Id")) != ""
+}
+func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, msg string) bool {
+	if relay.IsRemoteTunnel(r.Context()) || isAgentOrCLIRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New(msg))
+		return true
+	}
+	return false
+}
+func (s *Server) guardEvolutionResolve(w http.ResponseWriter, r *http.Request, id string) bool {
+	approval, err := s.store.GetApproval(r.Context(), id)
+	if err != nil || approval.ActionType != engine.ActionEvolutionApply {
+		return false
+	}
+	return s.rejectNonHumanRequest(w, r, "进化提案仅限本机人类采纳，Agent/CLI 不能自行批准")
+}
+func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError) {
+	writeErrWithFields(w, http.StatusConflict, pre, map[string]any{
+		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
+		"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion, "currentContent": pre.CurrentContent,
+	})
+}
+func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Request) {
+	if s.rejectNonHumanRequest(w, r, "进化提案详情仅限本机人类查看") {
+		return
+	}
+	approval, err := s.store.GetApproval(r.Context(), strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeErrOrNotFoundMsg(w, http.StatusNotFound, err, "审批单不存在")
+		return
+	}
+	if approval.ActionType != engine.ActionEvolutionApply {
+		writeErr(w, http.StatusBadRequest, errors.New("该审批不是进化提案"))
+		return
+	}
+	payload, err := parseEvolutionPayload(approval.PayloadJSON)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	resp := map[string]any{"approval": engine.SanitizeApprovalForPublic(approval), "payload": payload}
+	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
+		resp["currentVersion"], resp["currentText"] = state.Version, state.Text
+	} else if !errors.Is(stateErr, store.ErrNotFound) {
+		writeErr(w, http.StatusInternalServerError, stateErr)
+		return
+	} else {
+		resp["targetMissing"] = true
+	}
+	if strings.TrimSpace(approval.ExecResultJSON) != "" {
+		resp["execResult"] = json.RawMessage(approval.ExecResultJSON)
+		var res evolutionExecResult
+		if json.Unmarshal([]byte(approval.ExecResultJSON), &res) == nil {
+			resp["undoable"] = approval.Status == store.ApprovalApproved && approval.ExecStatus == store.ApprovalExecSucceeded && !res.Undone
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
+	if s.rejectNonHumanRequest(w, r, "撤回进化提案仅限本机人类操作") {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	approval, err := s.store.GetApproval(r.Context(), id)
+	if err != nil {
+		writeErrOrNotFoundMsg(w, http.StatusNotFound, err, "审批单不存在")
+		return
+	}
+	if approval.ActionType != engine.ActionEvolutionApply || approval.Status != store.ApprovalApproved || approval.ExecStatus != store.ApprovalExecSucceeded {
+		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
+		return
+	}
+	var result evolutionExecResult
+	if err := json.Unmarshal([]byte(approval.ExecResultJSON), &result); err != nil || result.TargetType == "" {
+		writeErr(w, http.StatusInternalServerError, errors.New("审批执行结果无法解析"))
+		return
+	}
+	if result.Undone {
+		writeErrWithFields(w, http.StatusConflict, errors.New("该进化提案已撤回"), map[string]any{"code": "already_undone"})
+		return
+	}
+	state, err := s.readEvolutionTarget(r.Context(), result.TargetType, result.TargetID, result.Field)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErrWithFields(w, http.StatusNotFound, errors.New("提案目标已不存在，无法撤回"), map[string]any{"code": "evolution_target_missing"})
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if state.Version != result.AfterVersion {
+		writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), map[string]any{
+			"code": "undo_version_conflict", "currentVersion": state.Version, "currentContent": state.Text,
+		})
+		return
+	}
+	exp := result.AfterVersion
+	var newVersion int64
+	if result.TargetType == "profile" {
+		snap := result.BeforeSnapshotVersion
+		updated, uErr := s.store.RestoreAgentProfile(r.Context(), result.TargetID, store.ProfileRestoreRequest{SnapshotVersion: &snap, ExpectedVersion: exp, Field: result.Field})
+		if errors.Is(uErr, store.ErrNotFound) {
+			newVersion, uErr = s.updateEvolutionProfileField(r.Context(), result.TargetID, result.Field, "", exp)
+		} else if uErr == nil {
+			newVersion = updated.Profile.Version
+		}
+		err = uErr
+	} else {
+		snap := result.BeforeSnapshotVersion
+		updated, uErr := s.companionMgr().RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
+		if uErr == nil {
+			newVersion = updated.Version
+		}
+		err = uErr
+	}
+	if err != nil {
+		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
+			fields := map[string]any{"code": "undo_version_conflict"}
+			if st, sErr := s.readEvolutionTarget(r.Context(), result.TargetType, result.TargetID, result.Field); sErr == nil {
+				fields["currentVersion"], fields["currentContent"] = st.Version, st.Text
+			}
+			writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), fields)
+		} else {
+			writeErr(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	result.Undone, result.UndoVersion, result.MoveRetained = true, newVersion, result.MoveID != ""
+	nextResult, err := json.Marshal(result)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	updatedApproval, changed, err := s.store.UpdateApprovalResultCAS(r.Context(), id, approval.ExecResultJSON, string(nextResult))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !changed {
+		writeErrWithFields(w, http.StatusConflict, errors.New("审批状态已变化，撤回未记录"), map[string]any{"code": "approval_changed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"approval": engine.SanitizeApprovalForPublic(updatedApproval), "undoVersion": newVersion, "moveRetained": result.MoveRetained})
+}

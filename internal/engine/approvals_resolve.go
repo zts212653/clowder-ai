@@ -73,6 +73,19 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 			}
 		}
 	}
+	if nextStatus == store.ApprovalApproved && cur.Kind == store.ApprovalKindAction {
+		if handler, ok := e.lookupApprovalHandler(cur.ActionType); ok {
+			if preflight, ok := handler.(ApprovalPreflightHandler); ok {
+				if err := preflight.Preflight(ctx, cur, ApprovalPreflightRequest{
+					ExpectedVersion: in.ExpectedVersion,
+					ExpectedDigest:  strings.TrimSpace(in.ExpectedDigest),
+					BackupCurrent:   in.BackupCurrent,
+				}); err != nil {
+					return store.Approval{}, err
+				}
+			}
+		}
+	}
 
 	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy)
 	if err != nil {
@@ -84,7 +97,7 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	}
 
 	// Execute registered server-side side effect ONLY after CAS approval succeeds.
-	settled = e.executeApprovedAction(ctx, settled)
+	settled = e.executeApprovedAction(withApprovalResolveOptions(ctx, in), settled)
 
 	e.publishApprovalUpdated(settled)
 	e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
@@ -240,7 +253,7 @@ func (e *Engine) CancelApproval(ctx context.Context, approvalID, reason string) 
 }
 
 func (e *Engine) publishApprovalUpdated(a store.Approval) {
-	ev := SSEEvent{Type: "approval_updated", Data: a}
+	ev := SSEEvent{Type: "approval_updated", Data: SanitizeApprovalForPublic(a)}
 	if a.TopicID != "" {
 		e.broker.Publish(a.TopicID, ev)
 	}
