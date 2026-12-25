@@ -21,11 +21,14 @@ import (
 )
 
 const (
-	defaultWorkingTTL  = 2 * time.Minute
-	httpRequestTimeout = 15 * time.Second
-	maxGroupNameRunes  = 48
-	syncPageLimit      = 200
+	defaultWorkingTTL   = 2 * time.Minute
+	httpRequestTimeout  = 15 * time.Second
+	maxGroupNameRunes   = 48
+	syncPageLimit       = 200
+	maxHubResponseBytes = 4 << 20
 )
+
+var errHubResponseTooLarge = errors.New("群服响应体超过读取上限")
 
 // InviteTarget describes a remote friend peer to invite into a group.
 type InviteTarget struct {
@@ -352,13 +355,16 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {
 			msg = resp.Status
 		}
 		return fmt.Errorf("群服错误 (%d): %s", resp.StatusCode, msg)
+	}
+	if len(raw) > maxHubResponseBytes {
+		return errHubResponseTooLarge
 	}
 	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

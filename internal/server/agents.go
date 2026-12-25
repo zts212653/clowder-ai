@@ -353,6 +353,14 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if updated.AccountID != existing.AccountID || updated.Adapter != existing.Adapter {
 		_ = s.store.ClearAllAgentSessions(r.Context(), updated.ID)
 	}
+	if updated.Name != existing.Name ||
+		updated.DisplayName != existing.DisplayName ||
+		updated.Avatar != existing.Avatar ||
+		updated.Color != existing.Color ||
+		updated.Adapter != existing.Adapter ||
+		updated.Model != existing.Model {
+		s.broadcastGroupProfileAsync()
+	}
 	s.publishAgentsChanged(r.Context(), nil)
 	writeJSON(w, http.StatusOK, s.resolveAgentWithReadiness(r.Context(), updated, style))
 }

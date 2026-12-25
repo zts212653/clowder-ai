@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -792,5 +793,114 @@ func TestGroupSyncAdvancesCursorOnlyAfterPersistenceAndSkipsMalformedRecords(t *
 	persistedMu.Unlock()
 	if !ok6 || got6 != "坏包之后的正常消息" {
 		t.Fatalf("expected valid msg6 after poison records to be persisted, got ok=%v (%q)", ok6, got6)
+	}
+}
+
+func TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage(t *testing.T) {
+	t.Parallel()
+	hub := relay.NewHub("", nil, "test-groups")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	validPNG := makeTestPNGDataURL(t, 0)
+	catsA := []store.CatGroupCat{{ID: "c1", Name: "阿橘", Avatar: validPNG, Adapter: "claude"}}
+	catsB := []store.CatGroupCat{{ID: "c2", Name: "小蓝", Adapter: "codex"}}
+
+	gmA, _, rmA, _, _ := setupTestGroupPeer(t, hubSrv.URL, "Alice", catsA)
+	gmB, stB, rmB, recvB, muB := setupTestGroupPeer(t, hubSrv.URL, "Bob", catsB)
+	trustedPubs := map[string]string{
+		rmA.Identity().DeviceID(): relay.B64U(rmA.Identity().PublicBytes()),
+		rmB.Identity().DeviceID(): relay.B64U(rmB.Identity().PublicBytes()),
+	}
+	lookupPub := func(deviceID string) (string, bool) {
+		p, ok := trustedPubs[deviceID]
+		return p, ok
+	}
+	gmA.SetFriendSignPubProvider(lookupPub)
+	gmB.SetFriendSignPubProvider(lookupPub)
+	ctx := context.Background()
+
+	viewA, err := gmA.CreateGroup(ctx, "大图离线补齐测试", []string{"c1"}, []InviteTarget{{
+		DeviceID:    rmB.Identity().DeviceID(),
+		SignPub:     relay.B64U(rmB.Identity().PublicBytes()),
+		DisplayName: "Bob",
+		Cats:        catsB,
+	}}, "")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("initial SyncAll: %v", err)
+	}
+
+	// 1) Routine chat messages (human & cat) must omit SenderCats while preserving previously synced avatars.
+	_, humanWire, err := gmA.SendHumanMessage(ctx, viewA.ID, "普通群消息", nil)
+	if err != nil {
+		t.Fatalf("SendHumanMessage: %v", err)
+	}
+	if len(humanWire.SenderCats) != 0 {
+		t.Fatalf("expected SendHumanMessage chat frame to omit SenderCats, got %d", len(humanWire.SenderCats))
+	}
+	_, catWire, err := gmA.SendCatMessage(ctx, viewA.ID, "c1", "阿橘", "", "claude", "", "猫猫群回复", nil)
+	if err != nil {
+		t.Fatalf("SendCatMessage: %v", err)
+	}
+	if len(catWire.SenderCats) != 0 {
+		t.Fatalf("expected SendCatMessage chat frame to omit SenderCats, got %d", len(catWire.SenderCats))
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll after chat: %v", err)
+	}
+	members, err := stB.ListCatGroupMembers(ctx, viewA.ID)
+	if err != nil {
+		t.Fatalf("ListCatGroupMembers: %v", err)
+	}
+	foundAvatar := ""
+	for _, mem := range members {
+		if mem.DeviceID == rmA.Identity().DeviceID() && len(mem.Cats) > 0 {
+			foundAvatar = mem.Cats[0].Avatar
+		}
+	}
+	if foundAvatar != validPNG {
+		t.Fatalf("expected peer cat avatar preserved after chat frames without SenderCats, got %q", foundAvatar)
+	}
+
+	// 2) Offline catch-up must halve pageLimit when a 200-message pull exceeds maxHubResponseBytes (4 MiB),
+	// so large bursts (e.g. legacy peers sending big payloads) never deadlock sync.
+	const burstCount = 75
+	bigText := strings.Repeat("A", 60*1024) // ~80 KiB base64 ciphertext per record -> ~6 MiB total > 4 MiB
+	var lastSeq int64
+	for i := 0; i < burstCount; i++ {
+		rec, _, err := gmA.SendHumanMessage(ctx, viewA.ID, bigText, nil)
+		if err != nil {
+			t.Fatalf("send burst msg %d: %v", i, err)
+		}
+		lastSeq = rec.Seq
+	}
+
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll on >4 MiB backlog failed (expected adaptive page halving): %v", err)
+	}
+	gB, err := stB.GetCatGroup(ctx, viewA.ID)
+	if err != nil {
+		t.Fatalf("GetCatGroup: %v", err)
+	}
+	if gB.LastSyncedSeq != lastSeq {
+		t.Fatalf("LastSyncedSeq = %d, want %d", gB.LastSyncedSeq, lastSeq)
+	}
+	muB.Lock()
+	gotBig := 0
+	for _, ev := range *recvB {
+		if ev.Wire.Kind == "chat" && len(ev.Wire.Text) == len(bigText) {
+			gotBig++
+		}
+	}
+	muB.Unlock()
+	if gotBig != burstCount {
+		t.Fatalf("received %d burst messages, want %d", gotBig, burstCount)
 	}
 }

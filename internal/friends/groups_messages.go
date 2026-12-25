@@ -32,7 +32,6 @@ func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text strin
 		Text:       text,
 		Mentions:   ParseGroupMentions(text, members),
 		Files:      files,
-		SenderCats: m.filterMyCats(ctx, g.MyCatIDs),
 	}
 	rec, err := m.sendWireMessage(ctx, g, wire)
 	if err != nil {
@@ -69,7 +68,6 @@ func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catNa
 		Text:       text,
 		Mentions:   ParseGroupMentions(text, members),
 		Files:      files,
-		SenderCats: m.filterMyCats(ctx, g.MyCatIDs),
 	}
 	rec, err := m.sendWireMessage(ctx, g, wire)
 	if err != nil {

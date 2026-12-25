@@ -287,13 +287,18 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 	if !IsSafeGroupIdentifier(g.ID) {
 		return ErrInvalidGroupIdentifier
 	}
+	pageLimit := syncPageLimit
 	for {
 		var resp struct {
 			Messages []relay.RoomMessageRecord `json:"messages"`
 			Members  []relay.RoomMemberRecord  `json:"members"`
 		}
-		reqPath := fmt.Sprintf("/relay/rooms/%s/messages?afterSeq=%d&limit=%d", url.PathEscape(g.ID), g.LastSyncedSeq, syncPageLimit)
+		reqPath := fmt.Sprintf("/relay/rooms/%s/messages?afterSeq=%d&limit=%d", url.PathEscape(g.ID), g.LastSyncedSeq, pageLimit)
 		if err := m.doHubJSON(ctx, g.HubURL, http.MethodGet, reqPath, nil, &resp); err != nil {
+			if errors.Is(err, errHubResponseTooLarge) && pageLimit > 1 {
+				pageLimit /= 2
+				continue
+			}
 			return err
 		}
 		if len(resp.Members) > 0 {
@@ -321,7 +326,7 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 				return err
 			}
 		}
-		if len(resp.Messages) < syncPageLimit || g.LastSyncedSeq <= prevSeq {
+		if len(resp.Messages) < pageLimit || g.LastSyncedSeq <= prevSeq {
 			return nil
 		}
 	}
