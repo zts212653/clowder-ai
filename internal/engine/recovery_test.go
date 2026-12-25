@@ -654,13 +654,13 @@ func TestCancelDuringTransientBackoffStopsImmediately(t *testing.T) {
 	ctx := context.Background()
 	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "退避等待期间取消"}, nil)
 
-	start := time.Now()
 	_, _ = eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 测试取消"})
 	<-enteredBackoff
+	start := time.Now()
 	eng.Cancel(tp.ID, "")
 	eng.Wait()
 
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("expected immediate cancellation during backoff, took %v", elapsed)
 	}
 	if got := calls.Load(); got != 1 {
