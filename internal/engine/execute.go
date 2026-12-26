@@ -354,7 +354,6 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	isDMTurn := tr.channel == store.ChannelDM
 	res := buildTurnPromptForChannel(
 		tr.agent,
-		tr.tp,
 		tr.agentNames,
 		allMsgs,
 		seenIDs,

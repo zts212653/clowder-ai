@@ -181,7 +181,9 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
 			return created, nil
 		}
-		e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
+		if !tp.EndlessMode {
+			e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
+		}
 	}
 	if tp.EndlessMode {
 		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止请求人类审批或拍板，请自行决策继续推进")

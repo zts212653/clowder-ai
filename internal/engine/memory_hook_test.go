@@ -133,8 +133,8 @@ func TestLocalPublicUserMessageGates(t *testing.T) {
 		{"schedule meta skipped", plain, store.Message{ID: "u2", SenderType: store.SenderUser, Content: "x", Status: store.StatusComplete, ScheduleMeta: &store.ScheduleMeta{ScheduleID: "s"}}, false},
 	}
 	for _, tc := range cases {
-		if got := isDirectHumanMessage(tc.tp, tc.msg); got != tc.want {
-			t.Fatalf("%s: isDirectHumanMessage = %v, want %v", tc.name, got, tc.want)
+		if got := isLocalPublicUserMessage(tc.tp, tc.msg); got != tc.want {
+			t.Fatalf("%s: isLocalPublicUserMessage = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -528,19 +528,19 @@ func TestTurnRecordSkipsFriendGroupDMTopics(t *testing.T) {
 	expectNoRecord(t, records, "companion daily topic")
 	// 4. Friend/group topics reject even a mislabeled local-user message at the gate.
 	for _, key := range []string{store.FriendTopicExternalKey("peer_dev_A"), store.GroupTopicExternalKey("grp-1"), store.CompanionTopicExternalKey} {
-		if isDirectHumanMessage(store.Topic{ExternalKey: key}, store.Message{ID: "x", SenderType: store.SenderUser, Content: "c", Status: store.StatusComplete}) {
+		if isLocalPublicUserMessage(store.Topic{ExternalKey: key}, store.Message{ID: "x", SenderType: store.SenderUser, Content: "c", Status: store.StatusComplete}) {
 			t.Fatalf("topic %q must reject local user ingest", key)
 		}
 	}
 	// 5. DM channel message persisted as SenderUser is rejected at the message gate.
-	if isDirectHumanMessage(store.Topic{ID: "t"}, store.Message{ID: "dm", SenderType: store.SenderUser, Channel: store.ChannelDM, Content: "私聊", Status: store.StatusComplete}) {
+	if isLocalPublicUserMessage(store.Topic{ID: "t"}, store.Message{ID: "dm", SenderType: store.SenderUser, Channel: store.ChannelDM, Content: "私聊", Status: store.StatusComplete}) {
 		t.Fatal("DM channel user message must be rejected")
 	}
 	// 6. Unknown non-public channel also fails closed at the message gate.
-	if isDirectHumanMessage(store.Topic{ID: "t"}, store.Message{ID: "m-internal", SenderType: store.SenderUser, Channel: store.MessageChannel("internal"), Content: "旁路通道", Status: store.StatusComplete}) {
+	if isLocalPublicUserMessage(store.Topic{ID: "t"}, store.Message{ID: "m-internal", SenderType: store.SenderUser, Channel: store.MessageChannel("internal"), Content: "旁路通道", Status: store.StatusComplete}) {
 		t.Fatal("unknown non-public channel user message must be rejected")
 	}
-	if !isDirectHumanMessage(store.Topic{ID: "t"}, store.Message{ID: "pub", SenderType: store.SenderUser, Channel: store.ChannelPublic, Content: "公开通道", Status: store.StatusComplete}) {
+	if !isLocalPublicUserMessage(store.Topic{ID: "t"}, store.Message{ID: "pub", SenderType: store.SenderUser, Channel: store.ChannelPublic, Content: "公开通道", Status: store.StatusComplete}) {
 		t.Fatal("public channel user message must be accepted")
 	}
 }

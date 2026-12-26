@@ -339,7 +339,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 			return true
 		}
 		note := i18n.Pick(loc, fmt.Sprintf("连续 %d 轮无工具/实验推进，已暂停等待纠偏", streak), fmt.Sprintf("Paused after %d consecutive tool-less rounds — awaiting steering", streak))
-		if paused, ok, pErr := e.store.PauseEndlessTopicIfActive(ctx, topicID, lead.ID, note); pErr == nil && ok {
+		if paused, ok, pErr := e.store.PauseEndlessTopicIfActive(ctx, topicID, lead.ID, reply.Seq, note); pErr == nil && ok {
 			e.CancelEndlessTimer(topicID)
 			e.publishTopicUpdated(paused)
 		}
@@ -401,11 +401,7 @@ func (e *Engine) launchNextEndlessRound(
 	startEpoch uint64,
 ) {
 	tuning := e.getEndlessTuning()
-	freshSession := false
-	if tuning.sessionResetKeep > 0 && tp.EndlessRounds > 1 && tp.EndlessRounds%tuning.sessionResetKeep == 0 {
-		_ = e.store.ClearAgentSession(ctx, topicID, lead.ID)
-		freshSession = true
-	}
+	freshSession := tuning.sessionResetKeep > 0 && tp.EndlessRounds > 1 && tp.EndlessRounds%tuning.sessionResetKeep == 0
 
 	loc := e.resolvedLocale(ctx)
 	statusNote := i18n.Pick(loc,
