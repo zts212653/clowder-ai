@@ -911,12 +911,12 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 	if !strings.Contains(en, "`clowder docs`") {
 		t.Fatalf("expected on-demand clowder docs hint in en prompt:\n%s", en)
 	}
-	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "不把 `lessons` 全量注入 L0"} {
+	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "未锁定且未固定", "不把 `lessons` 全量注入 L0"} {
 		if !strings.Contains(zh, want) {
 			t.Errorf("zh prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
 	}
-	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "never inject the full `lessons` table into L0"} {
+	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "locked or pinned", "never inject the full `lessons` table into L0"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("en prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
