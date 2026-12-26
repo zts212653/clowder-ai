@@ -88,10 +88,17 @@ export function formatEvolutionTargetFallback(targetType: string | undefined, L:
   return L("自动更新", "Auto-update");
 }
 
-export function formatEvolutionUndoBlockedReason(reason: string | undefined, L: EvolutionLFn): string {
+export function formatEvolutionUndoBlockedReason(
+  reason: string | undefined,
+  L: EvolutionLFn,
+  opts?: { canManage?: boolean },
+): string {
   switch (reason) {
     case "already_undone": return L("这次更新已经撤回过了。", "This update has already been undone.");
-    case "auto_rollback_not_latest": return L("后续已有新的自动更新，无法直接跳版本撤回；请前往管理页查看历史版本。", "A newer auto-update exists, so this one cannot be rolled back directly. Open history in management to restore.");
+    case "auto_rollback_not_latest":
+      return opts?.canManage === false
+        ? L("后续已有新的自动更新，无法跨版本撤回。", "A newer auto-update exists, so this update cannot be rolled back across versions.")
+        : L("后续已有新的自动更新，无法直接跳版本撤回；请前往管理页查看历史版本。", "A newer auto-update exists, so this one cannot be rolled back directly. Open history in management to restore.");
     case "auto_rollback_manual_override": return L("内容在你手动编辑后已发生变化，为免覆盖你的修改，暂不支持一键撤回。", "Content changed after a manual edit. One-click undo is disabled to protect your changes.");
     case "undo_version_conflict": return L("目标版本已变化，请核对最新内容后再决定。", "The target version has changed. Review the latest content first.");
     case "snapshot_missing": return L("改前快照已不在保留窗口内，无法自动恢复。", "The previous snapshot is no longer available for safe rollback.");
@@ -126,9 +133,10 @@ export function classifyEvolutionUndoError(
   rawMessage: string,
   data: Record<string, unknown> | undefined,
   L: EvolutionLFn,
+  opts?: { canManage?: boolean },
 ): EvolutionUndoErrorResult {
   if (status === 404 || code === "evolution_target_missing") {
-    return { blockedReason: "evolution_target_missing", message: formatEvolutionUndoBlockedReason("evolution_target_missing", L) };
+    return { blockedReason: "evolution_target_missing", message: formatEvolutionUndoBlockedReason("evolution_target_missing", L, opts) };
   }
   if (status === 409) {
     if (code === "auto_rollback_manual_override" || code === "undo_version_conflict") {
@@ -138,14 +146,14 @@ export function classifyEvolutionUndoError(
           currentVersion: typeof data?.currentVersion === "number" ? data.currentVersion : undefined,
           currentContent: typeof data?.currentContent === "string" ? data.currentContent : undefined,
         },
-        message: formatEvolutionUndoBlockedReason(code, L),
+        message: formatEvolutionUndoBlockedReason(code, L, opts),
       };
     }
     const known = code === "already_undone" || code === "snapshot_missing" || code === "auto_rollback_not_latest" || code === "approval_changed" || code === "delete_not_undoable";
     if (known) {
-      return { blockedReason: code, message: formatEvolutionUndoBlockedReason(code, L) };
+      return { blockedReason: code, message: formatEvolutionUndoBlockedReason(code, L, opts) };
     }
-    return { blockedReason: code || "approval_not_undoable", message: rawMessage || formatEvolutionUndoBlockedReason("approval_not_undoable", L) };
+    return { blockedReason: code || "approval_not_undoable", message: rawMessage || formatEvolutionUndoBlockedReason("approval_not_undoable", L, opts) };
   }
   return { message: rawMessage || L("撤回失败，请稍后重试。", "Undo failed. Please try again.") };
 }
@@ -165,4 +173,26 @@ export function classifyEvolutionLoadError(
     return { isLegacyHost403: true, rawMessage: trimmed || "HTTP 403" };
   }
   return { isLegacyHost403: false, rawMessage: trimmed };
+}
+
+export function resolveEvolutionCurrentContentState(
+  opts: {
+    isUndone: boolean;
+    targetMissing?: boolean;
+    currentVersion?: number;
+    currentContent?: string;
+    undoVersion?: number;
+    hasConflict?: boolean;
+  },
+  L: EvolutionLFn,
+): { show: boolean; label: string; isRestored: boolean } {
+  if (opts.targetMissing || opts.currentContent === undefined) {
+    return { show: false, label: "", isRestored: false };
+  }
+  const isRestored = Boolean(
+    opts.isUndone && !opts.hasConflict && opts.undoVersion != null && opts.undoVersion > 0 && opts.currentVersion === opts.undoVersion,
+  );
+  const vSuffix = opts.currentVersion != null ? ` · v${opts.currentVersion}` : "";
+  const label = isRestored ? L(`恢复后的正文${vSuffix}`, `Restored content${vSuffix}`) : L(`当前正文${vSuffix}`, `Current content${vSuffix}`);
+  return { show: true, label, isRestored };
 }

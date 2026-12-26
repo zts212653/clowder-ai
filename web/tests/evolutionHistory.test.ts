@@ -15,6 +15,7 @@ import {
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
   formatEvolutionVersionLabel,
+  resolveEvolutionCurrentContentState,
 } from "../src/lib/evolutionDiff.ts";
 
 const L = (zh: string, _en: string) => zh;
@@ -161,4 +162,40 @@ test("classifyEvolutionLoadError detects remote 403 legacy hosts and preserves r
 
   const remote500 = classifyEvolutionLoadError(500, "boom", true);
   assert.equal(remote500.isLegacyHost403, false);
+
+  const remoteNetErr = classifyEvolutionLoadError(undefined, "network error", true);
+  assert.equal(remoteNetErr.isLegacyHost403, false);
+});
+
+test("auto_rollback_not_latest drops dead management link when canManage is false", () => {
+  const desktop = formatEvolutionUndoBlockedReason("auto_rollback_not_latest", L, { canManage: true });
+  assert.match(desktop, /管理页/);
+  const remote = formatEvolutionUndoBlockedReason("auto_rollback_not_latest", L, { canManage: false });
+  assert.doesNotMatch(remote, /管理页/);
+  assert.match(remote, /无法跨版本撤回/);
+  const errRemote = classifyEvolutionUndoError(409, "auto_rollback_not_latest", "raw", undefined, L, { canManage: false });
+  assert.doesNotMatch(errRemote.message, /管理页/);
+});
+
+test("resolveEvolutionCurrentContentState prevents stale or overwritten content from showing as restored", () => {
+  // Refresh pending/failed after undo clears currentContent -> hidden.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: undefined, currentContent: undefined, undoVersion: 14 }, L),
+    { show: false, label: "", isRestored: false },
+  );
+  // Version matches undoVersion -> restored label.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: 14, currentContent: "改前正文", undoVersion: 14 }, L),
+    { show: true, label: "恢复后的正文 · v14", isRestored: true },
+  );
+  // Manually edited after undo (version > undoVersion) -> current content label, not restored.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: 15, currentContent: "手改正文", undoVersion: 14 }, L),
+    { show: true, label: "当前正文 · v15", isRestored: false },
+  );
+  // Deleted target -> hidden.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, targetMissing: true, currentVersion: 14, currentContent: "x", undoVersion: 14 }, L),
+    { show: false, label: "", isRestored: false },
+  );
 });
