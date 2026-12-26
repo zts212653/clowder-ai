@@ -466,7 +466,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     return (
       <>
         <MobileHeader
-          activeHost={host.activeHost} activeTopic={session.activeTopic} leadAgent={derived.leadAgent}
+          activeHost={host.activeHost} hostCount={host.snap.hosts.length} activeTopic={session.activeTopic} leadAgent={derived.leadAgent}
           agentById={host.agentById} hostLoadError={host.hostLoadError}
           hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
           hasLoadedContent={derived.status.hasLoadedContent} statusDismissible={derived.status.statusDismissible}

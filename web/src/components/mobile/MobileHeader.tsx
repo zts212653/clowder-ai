@@ -21,6 +21,7 @@ import { topicStatusClass, topicStatusLabel } from "./mobileTypes";
 
 export interface MobileHeaderProps {
   activeHost: RelayHostState | undefined;
+  hostCount?: number;
   activeTopic: Topic | undefined;
   leadAgent: Agent | undefined;
   agentById: Map<string, Agent>;
@@ -42,6 +43,7 @@ export interface MobileHeaderProps {
 
 function MobileHeaderTitle({
   activeHost,
+  hostCount = 1,
   activeTopic,
   hostLoadError,
   headerDotClass,
@@ -51,6 +53,7 @@ function MobileHeaderTitle({
 }: Pick<
   MobileHeaderProps,
   | "activeHost"
+  | "hostCount"
   | "activeTopic"
   | "hostLoadError"
   | "headerDotClass"
@@ -64,11 +67,13 @@ function MobileHeaderTitle({
         <span className="m-head-title">{L("猫咖远程工作台", "Clowder Remote")}</span>
         <span className="m-head-sub">
           <Lock size={11} />
-          <span>{L("端到端加密", "End-to-end encrypted")}</span>
+          <span className="m-head-status">{L("端到端加密", "End-to-end encrypted")}</span>
         </span>
       </div>
     );
   }
+  const primaryProject = activeTopic?.projects[0];
+  const showHostName = !primaryProject || hostCount > 1;
   return (
     <button
       type="button"
@@ -89,15 +94,7 @@ function MobileHeaderTitle({
         ) : (
           <span className={`m-dot ${headerDotClass}`} />
         )}
-        <span className="m-head-host">{activeHost.deviceName}</span>
-        {activeTopic?.projects[0] && (
-          <>
-            <span className="m-head-sep">·</span>
-            <span className="m-head-proj">{activeTopic.projects[0].name}</span>
-          </>
-        )}
-        <span className="m-head-sep">·</span>
-        <span>
+        <span className="m-head-status">
           {topicStatusLabel(
             activeTopic?.status,
             activeHost.online,
@@ -105,6 +102,18 @@ function MobileHeaderTitle({
             resolvedLocale,
           )}
         </span>
+        {primaryProject && (
+          <>
+            <span className="m-head-sep" aria-hidden="true" />
+            <span className="m-head-proj">{primaryProject.name}</span>
+          </>
+        )}
+        {showHostName && (
+          <>
+            <span className="m-head-sep" aria-hidden="true" />
+            <span className="m-head-host">{activeHost.deviceName}</span>
+          </>
+        )}
       </span>
     </button>
   );
@@ -309,16 +318,16 @@ export function MobileHeader(props: MobileHeaderProps) {
       <header className="m-header">
         <button
           type="button"
-          className="m-head-back"
+          className="m-hdr-icon-btn m-head-back-btn"
           onClick={props.onBack}
           aria-label={props.L("返回对话列表", "Back to chats")}
         >
-          <ChevronLeft size={19} />
-          <span>{props.L("对话", "Chats")}</span>
+          <ChevronLeft size={21} />
         </button>
 
         <MobileHeaderTitle
           activeHost={props.activeHost}
+          hostCount={props.hostCount}
           activeTopic={props.activeTopic}
           hostLoadError={props.hostLoadError}
           headerDotClass={props.headerDotClass}

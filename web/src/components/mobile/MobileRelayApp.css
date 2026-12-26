@@ -23,15 +23,19 @@
 
 /* Quiet Borderless Paper Header */
 .m-header {
-  min-height: 50px;
-  padding: 6px 12px 7px 16px;
+  min-height: 52px;
+  padding: 6px 10px 6px 8px;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.m-head-back-btn {
+  color: var(--ink);
 }
 
 .m-head-txt {
@@ -39,10 +43,9 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   text-align: left;
   padding: 2px 4px;
-  margin-left: -4px;
   border-radius: 8px;
 }
 
@@ -51,10 +54,11 @@
 }
 
 .m-head-title-line {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+  width: 100%;
 }
 
 .m-head-title {
@@ -68,31 +72,52 @@
 }
 
 .m-head-sub {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   font-size: 0.82143rem;
+  line-height: 1.25;
   color: var(--ink-3);
   min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.m-head-host,
-.m-head-proj {
+.m-head-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.m-head-proj,
+.m-head-host {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 112px;
+}
+
+.m-head-proj {
+  flex: 0 1 auto;
+}
+
+.m-head-host {
+  flex: 0 2 auto;
 }
 
 .m-head-sep {
-  opacity: 0.6;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
   flex-shrink: 0;
 }
 
 .m-head-right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -126,8 +151,8 @@
 
 .m-lead-btn {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   background: var(--subtle);
   color: var(--ink-2);
