@@ -236,7 +236,7 @@ export function normalizeCacheEntry(entry) {
 const CI_SKIPPED_CONCLUSIONS = new Set(["cancelled", "skipped"]);
 const CI_FAILED_JOB_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
 const JOB_SPECS = [
-  { key: "go", base: "go-test", linuxRe: /Run Go tests \(Linux/i, anyRe: /Run Go tests/i },
+  { key: "go", base: "go-test", linuxJobRe: /^go-linux-shard\b/, anyJobRe: /^go-(?:linux|windows)-shard\b/, linuxRe: /Run Go tests \(Linux/i, anyRe: /Run Go tests/i },
   { key: "web", base: "web-test", linuxRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget/i, anyRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget|Run web tests/i },
 ];
 
@@ -255,14 +255,14 @@ export function extractCIJobDurations(jobs) {
     if (!Array.isArray(j?.steps)) continue;
     for (const spec of JOB_SPECS) {
       const slot = best[spec.key];
-      const isLinux = name === `${spec.base} (ubuntu-latest)` || name === spec.base;
-      const isAny = isLinux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`);
+      const isLinux = name === `${spec.base} (ubuntu-latest)` || name === spec.base || (spec.linuxJobRe?.test(name) ?? false);
+      const isAny = isLinux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`) || (spec.anyJobRe?.test(name) ?? false);
       if (isLinux) {
         const sec = stepDurationSec(j.steps.find((s) => spec.linuxRe.test(s.name || "")));
-        if (sec !== null) slot.linux = sec;
-      } else if (isAny && slot.fb === null) {
+        if (sec !== null) slot.linux = slot.linux === null ? sec : Math.max(slot.linux, sec);
+      } else if (isAny) {
         const sec = stepDurationSec(j.steps.find((s) => spec.anyRe.test(s.name || "")));
-        if (sec !== null) slot.fb = sec;
+        if (sec !== null) slot.fb = slot.fb === null ? sec : Math.max(slot.fb, sec);
       }
     }
   }

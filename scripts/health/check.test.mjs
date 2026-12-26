@@ -768,6 +768,12 @@ test("collect.mjs matches web-test matrix job names and records failed runs with
   ];
   assert.deepEqual(extractCIJobDurations(matrixJobs), { goSec: 125, webSec: 45, failedJobs: ["web-test (windows-latest)"] });
   assert.deepEqual(extractCIJobDurations([{ name: "web-test (windows-latest)", conclusion: "success", steps: [{ name: "Run web tests (Windows native)", started_at: "2026-12-23T00:00:00Z", completed_at: "2026-12-23T00:01:10Z" }] }]), { goSec: null, webSec: 70, failedJobs: [] });
+  assert.deepEqual(extractCIJobDurations([
+    { name: "go-linux-shard (server)", conclusion: "success", steps: [{ name: "Run Go tests (Linux with race detector · server)", started_at: "2026-12-26T00:00:00Z", completed_at: "2026-12-26T00:01:05Z" }] },
+    { name: "go-linux-shard (engine)", conclusion: "success", steps: [{ name: "Run Go tests (Linux with race detector · engine)", started_at: "2026-12-26T00:00:00Z", completed_at: "2026-12-26T00:00:50Z" }] },
+    { name: "go-linux-shard (rest)", conclusion: "success", steps: [{ name: "Run Go tests (Linux with race detector · rest)", started_at: "2026-12-26T00:00:00Z", completed_at: "2026-12-26T00:01:22Z" }] },
+    { name: "go-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Verify Linux Go shards passed", started_at: "2026-12-26T00:01:25Z", completed_at: "2026-12-26T00:01:28Z" }] },
+  ]), { goSec: 82, webSec: null, failedJobs: [] });
 
   const runs = [
     { id: 300, head_sha: "sha_fail_fast", conclusion: "failure", updated_at: "2026-12-23T03:00:00Z" },
