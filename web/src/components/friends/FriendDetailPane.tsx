@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, Copy, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Agent, type FriendsSnapshot, type FriendView } from "../../lib/api";
 import {
@@ -11,6 +11,7 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
 import { formatFriendStatusLabel, friendCatToAgent, shellQuote } from "./friendsUtils";
 
 export interface FriendDetailPaneProps {
@@ -192,6 +193,7 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
   const policy = effectiveReplyPolicy(friend.replyPolicy);
   const [draft, setDraft] = useState(friend.shareNote ?? "");
   const [saving, setSaving] = useState(false);
+  const [confirmAutoOpen, setConfirmAutoOpen] = useState(false);
   useEffect(() => setDraft(friend.shareNote ?? ""), [friend.shareNote]);
   const count = countUnicodeRunes(draft);
   const over = count > MAX_SHARE_NOTE_RUNES;
@@ -224,18 +226,47 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
       <div className="friends-row-item">
         <div>
           <div className="friends-row-label">{L("本机猫代发消息", "Local cat relays")}</div>
-          <div className="friends-row-sub-text">{L("默认自动放行，可按需切回「发送前问我」；你直传给对方猫的消息无需确认", "Automatic by default; switch to \"Ask before sending\" anytime. Direct sends never require confirmation.")}</div>
+          <div className="friends-row-sub-text">
+            {L(
+              "新好友默认「发送前问我」；你直传给对方猫的消息无需确认",
+              "New friends default to \"Ask before sending\". Direct sends never require confirmation.",
+            )}
+          </div>
+          {policy === "auto" && (
+            <div className="safety-policy-warn-hint">
+              <AlertTriangle size={12} strokeWidth={2.2} aria-hidden="true" />
+              <span>{L("当前为自动放行，本机猫可能直接发出敏感信息", "Automatic sending enabled — local cats may share sensitive context directly")}</span>
+            </div>
+          )}
         </div>
         <div className="seg seg-sm">
-          {(["auto", "ask_before_send"] as const).map((replyPolicy) => (
+          {(["ask_before_send", "auto"] as const).map((replyPolicy) => (
             <button key={replyPolicy} type="button" disabled={saving} aria-pressed={policy === replyPolicy}
               className={policy === replyPolicy ? "seg-btn is-active" : "seg-btn"}
-              onClick={() => policy !== replyPolicy && void save({ replyPolicy })}>
+              onClick={() => {
+                if (policy === replyPolicy) return;
+                if (replyPolicy === "auto") {
+                  setConfirmAutoOpen(true);
+                  return;
+                }
+                void save({ replyPolicy });
+              }}>
               {replyPolicy === "auto" ? L("自动放行", "Automatic") : L("发送前问我", "Ask before sending")}
             </button>
           ))}
         </div>
       </div>
+      <AutoAllowDangerModal
+        open={confirmAutoOpen}
+        kind="friend_auto"
+        targetName={friend.name}
+        busy={saving}
+        onCancel={() => setConfirmAutoOpen(false)}
+        onConfirm={async () => {
+          await save({ replyPolicy: "auto" });
+          setConfirmAutoOpen(false);
+        }}
+      />
       <div className="friends-row-item">
         <div>
           <div className="friends-row-label">{L("分享提醒", "Sharing reminder")}</div>

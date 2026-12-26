@@ -20,13 +20,14 @@ export interface HumanDirectOutboundInfo {
   peerTitle: string;
 }
 
-/** Parses backend encodeFriendEventTopicKeyFull format: "<threadId>|via=<via>|cat=<catName>[|src=<src>][|reply=<reply>]". */
+/** Parses backend encodeFriendEventTopicKeyFull format: "<threadId>|via=<via>|cat=<catName>[|src=<src>][|reply=<reply>][|auth=<auth>]". */
 export function parseFriendEventTopicKey(raw?: string): {
   threadId: string;
   via: string;
   catName: string;
   src: string;
   reply: string;
+  auth: string;
 } {
   const parts = (raw ?? "").split("|");
   const threadId = (parts[0] ?? "").trim();
@@ -34,6 +35,7 @@ export function parseFriendEventTopicKey(raw?: string): {
   let catName = "";
   let src = "";
   let reply = "";
+  let auth = "";
   for (const part of parts.slice(1)) {
     if (part.startsWith("via=")) {
       via = part.slice(4).trim().toLowerCase();
@@ -43,9 +45,23 @@ export function parseFriendEventTopicKey(raw?: string): {
       src = part.slice(4).trim().toLowerCase();
     } else if (part.startsWith("reply=")) {
       reply = part.slice(6).trim().toLowerCase();
+    } else if (part.startsWith("auth=")) {
+      auth = part.slice(5).trim().toLowerCase();
     }
   }
-  return { threadId, via, catName, src, reply };
+  return { threadId, via, catName, src, reply, auth };
+}
+
+/** True only when a cross-machine friend outbound message was explicitly sent under auto-allow policy. */
+export function isAutoAuthorizedFriendOutbound(
+  m: Pick<Message, "channel" | "peerDirection" | "peerTopicId" | "eventMeta">,
+): boolean {
+  if (m.channel !== "dm" || m.peerDirection !== "out") return false;
+  const isFriend =
+    Boolean(m.peerTopicId?.startsWith("friend:")) ||
+    m.eventMeta?.eventType === "friend_message";
+  if (!isFriend) return false;
+  return parseFriendEventTopicKey(m.eventMeta?.topicKey).auth === "auto";
 }
 
 /** Extracts the original outbound text, stripping the leading "【...】\n" failure header when present. */

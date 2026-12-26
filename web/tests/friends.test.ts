@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { FriendView } from "../src/lib/api.ts";
+import {
+  isAutoAuthorizedGroupReply,
+  type FriendView,
+} from "../src/lib/api.ts";
 import { buildFriendDirectTargets, inspectFriendDirectDraft } from "../src/lib/friendDirect.ts";
 import {
+  isAutoAuthorizedFriendOutbound,
   isFriendOutboundAlreadyResent,
   isHumanDirectAlreadyResent,
+  parseFriendEventTopicKey,
   resolveFriendOutboundResendInfo,
   resolveHumanDirectOutboundInfo,
 } from "../src/lib/friendDm.ts";
@@ -63,8 +68,49 @@ function makeFriendDM(overrides: Parameters<typeof makeMessage>[0] = {}) {
 }
 
 test("friend privacy: fail-closed reply policy, cross-friend DM isolation, and outbound-only local avatar", () => {
-  for (const v of [undefined, "", "auto"]) assert.equal(effectiveReplyPolicy(v), "auto");
-  for (const v of ["ask_before_send", "future"]) assert.equal(effectiveReplyPolicy(v), "ask_before_send");
+  assert.equal(effectiveReplyPolicy("auto"), "auto");
+  for (const v of [undefined, "", "ask_before_send", "future"]) {
+    assert.equal(effectiveReplyPolicy(v), "ask_before_send");
+  }
+
+  // Auto-allow provenance detection never mislabels legacy or owner-approved records.
+  assert.equal(parseFriendEventTopicKey("ft_1|via=lan|cat=小橘|auth=auto").auth, "auto");
+  assert.equal(parseFriendEventTopicKey("ft_1|via=lan|cat=小橘").auth, "");
+  assert.equal(
+    isAutoAuthorizedFriendOutbound(
+      makeFriendDM({ eventMeta: { sourceId: "friend:dev-peer-1", eventType: "friend_message", topicKey: "ft_1|via=lan|cat=砚砚|auth=auto" } }),
+    ),
+    true,
+  );
+  assert.equal(
+    isAutoAuthorizedFriendOutbound(
+      makeFriendDM({ eventMeta: { sourceId: "friend:dev-peer-1", eventType: "friend_message", topicKey: "ft_1|via=lan|cat=砚砚|auth=approved" } }),
+    ),
+    false,
+  );
+  assert.equal(isAutoAuthorizedFriendOutbound(makeFriendDM()), false);
+  assert.equal(
+    isAutoAuthorizedGroupReply(
+      makeMessage({
+        senderType: "agent",
+        eventMeta: { sourceId: "group:rg_1", eventType: "group_message", topicKey: "auth=auto" },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isAutoAuthorizedGroupReply(
+      makeMessage({
+        senderType: "event",
+        eventMeta: { sourceId: "group:rg_1", eventType: "group_message", topicKey: "group_seq:3", title: "kind=cat|owner=政东|cat=斑斑|auth=auto" },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isAutoAuthorizedGroupReply(makeMessage({ senderType: "agent" })),
+    false,
+  );
 
   const key = "clowder:friend:dev1";
   const dm = { channel: "dm", peerTopicId: "friend:dev1" } as const;

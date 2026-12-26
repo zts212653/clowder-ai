@@ -1,5 +1,11 @@
 import { req } from "./client.ts";
-import { GROUP_TOPIC_EXTERNAL_KEY_PREFIX, type Agent, type Attachment, type Topic } from "./topicsTypes.ts";
+import {
+  GROUP_TOPIC_EXTERNAL_KEY_PREFIX,
+  type Agent,
+  type Attachment,
+  type Message,
+  type Topic,
+} from "./topicsTypes.ts";
 
 export type CatGroupWakePolicy = "all" | "friends" | "confirm";
 
@@ -106,6 +112,7 @@ export interface ParsedGroupEventMeta {
   adapter: string;
   replyTo: string;
   dev: string;
+  auth: string;
 }
 
 export function parseGroupEventMeta(rawTitle?: string): ParsedGroupEventMeta {
@@ -117,6 +124,7 @@ export function parseGroupEventMeta(rawTitle?: string): ParsedGroupEventMeta {
     adapter: "",
     replyTo: "",
     dev: "",
+    auth: "",
   };
   if (!rawTitle) return out;
   for (const part of rawTitle.split("|")) {
@@ -131,8 +139,23 @@ export function parseGroupEventMeta(rawTitle?: string): ParsedGroupEventMeta {
     else if (k === "adapter") out.adapter = v;
     else if (k === "replyTo") out.replyTo = v;
     else if (k === "dev") out.dev = v;
+    else if (k === "auth") out.auth = v.toLowerCase();
   }
   return out;
+}
+
+/** True when a local cat's group reply was triggered by external @ auto-wake or auto-allowed CLI relay. */
+export function isAutoAuthorizedGroupReply(
+  m: Pick<Message, "senderType" | "eventMeta">,
+): boolean {
+  if (m.eventMeta?.eventType !== "group_message") return false;
+  if (m.senderType === "agent") {
+    return (m.eventMeta.topicKey ?? "").trim().toLowerCase() === "auth=auto";
+  }
+  if (m.senderType === "event") {
+    return parseGroupEventMeta(m.eventMeta.title).auth === "auto";
+  }
+  return false;
 }
 
 export function parseGroupFileAttachmentUrl(rawUrl?: string): { groupId: string; fileId: string } | null {
