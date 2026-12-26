@@ -9,10 +9,6 @@ const css = (path: string) =>
 const status = css("styles/staticStatus.css");
 const selectors = (list: string) => list.trim().split(/,\s*/);
 
-// Primary working indicator (kneading cat paw) stays animated on Windows desktop;
-// all other secondary status animations remain static on Windows, and reduced-motion stops all.
-const WINDOWS_EXEMPT = new Set([".working-paw-pad", ".working-paw-toe"]);
-
 // Explicit function-level allowlist for intentional self-looping requestAnimationFrame callbacks.
 // One-shot rAF calls (focus, scroll, single-frame coalescing) are not self-looping and need no entry.
 const SELF_LOOP_RAF_ALLOWLIST = new Set(["components/sidebar/useSidebarDrag.ts#stepAutoScroll"]);
@@ -28,18 +24,24 @@ for (const scope of [
     assert.notEqual(start, -1);
     const block = status.slice(start, status.indexOf("\n}", start));
     const stopped = new Set<string>();
+    const releasedWillChange = new Set<string>();
     for (const rule of block.matchAll(/([^{}]+)\{[^{}]*animation:\s*none\s*;[^{}]*\}/g)) {
       for (const selector of selectors(rule[1])) stopped.add(selector);
     }
-    const isWindowsScope = scope.includes("windows");
+    for (const rule of block.matchAll(/([^{}]+)\{[^{}]*will-change:\s*auto\s*;[^{}]*\}/g)) {
+      for (const selector of selectors(rule[1])) releasedWillChange.add(selector);
+    }
     for (const file of readdirSync(src, { recursive: true })) {
       if (typeof file !== "string" || !file.endsWith(".css")) continue;
       for (const rule of css(file).matchAll(
-        /([^{}]+)\{[^{}]*animation(?:-iteration-count)?:[^;{}]*\binfinite\b[^{}]*\}/g,
+        /([^{}]+)\{([^{}]*animation(?:-iteration-count)?:[^;{}]*\binfinite\b[^{}]*)\}/g,
       )) {
+        const hasWillChange = /\bwill-change\s*:\s*(?!auto\b)/.test(rule[2]);
         for (const selector of selectors(rule[1])) {
-          if (isWindowsScope && WINDOWS_EXEMPT.has(selector)) continue;
           assert.ok(stopped.has(selector), `${file}: ${selector}`);
+          if (hasWillChange) {
+            assert.ok(releasedWillChange.has(selector), `${file}: ${selector} must reset will-change: auto`);
+          }
         }
       }
     }

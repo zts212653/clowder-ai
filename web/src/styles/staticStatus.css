@@ -21,9 +21,15 @@ html[data-desktop-chrome="windows"] {
   .wt-agent-working-dot,
   .timeline-switch-beam::after,
   .dot.is-breathing,
+  .working-paw-pad,
+  .working-paw-toe,
   .spin {
     animation: none;
   }
+
+  .working-paw-pad,
+  .working-paw-toe { will-change: auto; }
+  .working-paw-toe { opacity: 0.85; }
 
   .mention-steer-dot,
   .dot.is-breathing,
