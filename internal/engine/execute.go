@@ -83,24 +83,25 @@ type turnRunner struct {
 	effortSource          string
 	lastPublishedUsage    store.Usage
 
-	turnStart            time.Time
-	firstContentAt       time.Time
-	toolUseCount         int
-	toolIntervals        []timeInterval
-	attempt              int
-	hasModelProgress     bool
-	hasNonWhitespaceText bool
-	hasThinking          bool
-	retriedFresh         bool
-	quotaFailoverTried   bool
-	transientRetries     int
-	emptyReplyRetries    int
-	stallRetries         int
-	currentPrompt        string
-	currentAttachments   []runtime.Attachment
-	errText              string
-	errPhase             string
-	finalCls             ClassifiedError
+	turnStart          time.Time
+	firstContentAt     time.Time
+	toolUseCount       int
+	toolIntervals      []timeInterval
+	attempt            int
+	hasModelProgress   bool
+	hasVisibleReply    bool
+	hasThinking        bool
+	retriedFresh       bool
+	quotaFailoverTried bool
+	transientRetries   int
+	emptyReplyRetries  int
+	stallRetries       int
+	currentPrompt      string
+	currentTriggerMeta *runtime.TriggerMeta
+	currentAttachments []runtime.Attachment
+	errText            string
+	errPhase           string
+	finalCls           ClassifiedError
 }
 
 func (tr *turnRunner) addCleanup(fn func()) {
@@ -598,12 +599,27 @@ func (tr *turnRunner) stopStreaming() {
 	tr.e.mu.Unlock()
 }
 
+func (tr *turnRunner) resetPrompt() {
+	tr.currentPrompt = tr.promptRes.Prompt
+	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
+	tr.currentTriggerMeta = nil
+	if tr.task.endlessRound == 0 && !tr.task.skipTriggerMeta {
+		tr.currentTriggerMeta = buildTriggerMeta(tr.task.topicID, tr.agent.ID, tr.agentNames, tr.allAgents, tr.task.trigger, tr.turnLocale)
+	}
+}
+
+func (tr *turnRunner) resumeWith(prompt string) {
+	tr.requestedSessID = tr.newSessID
+	tr.currentPrompt = prompt
+	tr.currentTriggerMeta = nil
+	tr.currentAttachments = nil
+}
+
 func (tr *turnRunner) runAttempts() {
 	tr.initialRequestedSessID = tr.requestedSessID
 	tr.newSessID = tr.requestedSessID
 	tr.turnStart = time.Now()
-	tr.currentPrompt = tr.promptRes.Prompt
-	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
+	tr.resetPrompt()
 
 	applog.Info("engine", "turn.start",
 		"topic", applog.ShortID(tr.task.topicID),
@@ -659,6 +675,7 @@ func (tr *turnRunner) runAttempts() {
 			SessionID:        runReqSessID,
 			SystemPrompt:     tr.sysPrompt,
 			Prompt:           tr.currentPrompt,
+			Trigger:          tr.currentTriggerMeta,
 			Attachments:      tr.currentAttachments,
 			Env:              tr.runEnv,
 			StripEnv:         runStripEnv,

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1024,5 +1025,121 @@ func TestHistoryWindowMaintenanceAndTies(t *testing.T) {
 		if res.OmittedHistoryCount != 2 || !containsID(res.DeliveredMessageIDs, "latest") {
 			t.Fatal(res.Prompt)
 		}
+	}
+}
+
+func TestBuildTriggerMeta(t *testing.T) {
+	t.Parallel()
+	agents := defaultTestAgents()
+	names := map[string]string{"codex": "砚砚"}
+	for _, tc := range []struct {
+		text          string
+		direct, group bool
+	}{
+		{"@gemini 画只猫", true, false},
+		{"@all 看看", false, true},
+		{"@本话题 @gemini 看看", true, true},
+		{"@codex 看看", false, false},
+		{"发给 x@gemini.com 和 `@gemini`", false, false},
+	} {
+		msg := store.Message{SenderType: store.SenderUser, Content: tc.text}
+		got := buildTriggerMeta("t1", "gemini", names, agents, msg, i18n.LocaleZhCN)
+		if got == nil || got.ExplicitMention != tc.direct || got.GroupMention != tc.group {
+			t.Errorf("%q => %+v", tc.text, got)
+		}
+	}
+	dm := store.Message{ID: "m1", Channel: store.ChannelDM, SenderType: store.SenderAgent, AgentID: "codex", Content: "@gemini 帮查下"}
+	want := runtime.TriggerMeta{MessageID: "m1", TopicID: "t1", Channel: "dm", SenderType: "agent", SenderID: "codex", SenderName: "砚砚", Content: dm.Content}
+	if got := buildTriggerMeta("t1", "gemini", names, agents, dm, i18n.LocaleZhCN); got == nil || *got != want {
+		t.Errorf("dm => %+v, want %+v", got, want)
+	}
+	if buildTriggerMeta("t1", "gemini", names, agents, store.Message{}, i18n.LocaleZhCN) != nil {
+		t.Error("expected nil for empty trigger")
+	}
+}
+
+func TestEngineTriggerMetaAndImageOnlyReply(t *testing.T) {
+	t.Parallel()
+	const tinyPNGB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	var (
+		mu   sync.Mutex
+		reqs []runtime.RunRequest
+		mode string
+	)
+	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		reqs = append(reqs, req)
+		curMode := mode
+		mu.Unlock()
+		switch curMode {
+		case "reply_image":
+			emit(runtime.Event{
+				Kind: runtime.EventToolResult, ToolUseID: "acp-msg-img-1", ToolName: "image",
+				ToolStatus: "ok", ReplyImage: true,
+				ToolImages: []runtime.ToolImage{{MimeType: "image/png", Data: tinyPNGB64}},
+			})
+		case "non_reply_tool_image":
+			emit(runtime.Event{
+				Kind: runtime.EventToolResult, ToolUseID: "orphan-read", ToolName: "read_file",
+				ToolStatus: "ok",
+				ToolImages: []runtime.ToolImage{{MimeType: "image/png", Data: tinyPNGB64}},
+			})
+		default:
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+		}
+	})
+	eng.SetCLIEnv("http://127.0.0.1:0", "/bin/echo", filepath.Join(t.TempDir(), "clowder.db"))
+	popReq := func() runtime.RunRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		r := reqs[len(reqs)-1]
+		return r
+	}
+
+	// 1. Direct human @mention + image-only reply (ReplyImage: true) succeeds without empty-reply retry.
+	tp := mustTopicTitle(t, st, "trigger-meta-img")
+	mode = "reply_image"
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, SenderName: "刘政东", Content: "@gemini 直接画张图"})
+	eng.Wait()
+	if tr := popReq().Trigger; tr == nil || !tr.ExplicitMention || tr.GroupMention || tr.SenderName != "刘政东" || tr.Content != "@gemini 直接画张图" {
+		t.Fatalf("unexpected direct Trigger: %+v", tr)
+	}
+	if reply := waitAgentComplete(t, st, tp.ID, "gemini"); len(reply.ToolEvents) != 1 || len(reply.ToolEvents[0].Images) != 1 {
+		t.Fatalf("expected completed image-only reply, got %+v", reply)
+	}
+
+	// 2. Non-reply orphan tool image (ReplyImage: false) must still trip empty-reply guard (2 attempts).
+	before := len(reqs)
+	mode = "non_reply_tool_image"
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@gemini 只读图不说话"})
+	eng.Wait()
+	if len(reqs)-before != 2 {
+		t.Fatalf("non-reply tool image bypassed empty-reply guard: attempts=%d", len(reqs)-before)
+	}
+
+	// 3. SystemGenerated post, agent-spawned subtopic, and RetryAgent must never claim user direct @mention.
+	mode = "text"
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@gemini 系统任务", SystemGenerated: true})
+	eng.Wait()
+	if tr := popReq().Trigger; tr == nil || tr.SenderType != "system" || tr.ExplicitMention {
+		t.Fatalf("SystemGenerated should not claim user explicitMention: %+v", tr)
+	}
+	subRes, err := eng.SpawnSubtopic(context.Background(), SpawnSubtopicRequest{
+		SourceTopicID: tp.ID, Title: "agent-spawn", Prompt: "@gemini 派生活",
+		Targets: []string{"gemini"}, FromAgent: true, FromAgentID: "codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if tr := popReq().Trigger; tr == nil || tr.SenderType != "agent" || tr.SenderID != "codex" || tr.ExplicitMention {
+		t.Fatalf("FromAgent spawn should not claim user explicitMention: %+v", tr)
+	}
+	if err := eng.RetryAgent(context.Background(), subRes.Topic.ID, "gemini"); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if tr := popReq().Trigger; tr != nil {
+		t.Fatalf("RetryAgent on DB history should omit TriggerMeta, got %+v", tr)
 	}
 }

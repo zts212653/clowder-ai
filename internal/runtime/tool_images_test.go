@@ -154,6 +154,35 @@ func TestRuntimeParsersExtractToolImages(t *testing.T) {
 		}
 	})
 
+	t.Run("acp agent_message_chunk image extraction", func(t *testing.T) {
+		var events []Event
+		p := &acpEventParser{defaultModel: "test-model"}
+		frames := []string{
+			`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"⚠ 注意："}}}`,
+			`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"AAAA","mimeType":"image/png"}}}`,
+			`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":[{"type":"text","text":"画好了"},{"type":"image","data":"BBBB","mimeType":"image/jpeg"}]}}`,
+			`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"resource","resource":{"uri":"file:///tmp/out.webp","mimeType":"image/webp","blob":"CCCC"}}}}`,
+			`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":"data:image/png;base64,DDDD"}}`,
+		}
+		for _, f := range frames {
+			p.HandleUpdate(json.RawMessage(f), "s1", func(e Event) { events = append(events, e) })
+		}
+		if len(events) != 6 || events[0].Kind != EventTextDelta || events[0].Text != "⚠ 注意：" || events[2].Kind != EventTextDelta || events[2].Text != "画好了" {
+			t.Fatalf("unexpected text order: %+v", events)
+		}
+		for i, want := range []ToolImage{
+			{MimeType: "image/png", Data: "AAAA"},
+			{MimeType: "image/jpeg", Data: "BBBB"},
+			{MimeType: "image/webp", Data: "CCCC", Name: "out.webp"},
+			{MimeType: "image/png", Data: "DDDD"},
+		} {
+			ev := events[[]int{1, 3, 4, 5}[i]]
+			if ev.Kind != EventToolResult || !ev.ReplyImage || ev.ToolStatus != "ok" || ev.ToolUseID == "" || len(ev.ToolImages) != 1 || ev.ToolImages[0] != want {
+				t.Errorf("image %d: got %+v, want %+v", i, ev, want)
+			}
+		}
+	})
+
 	t.Run("pi tool_execution_end image extraction", func(t *testing.T) {
 		var events []Event
 		p := &piEventParser{}

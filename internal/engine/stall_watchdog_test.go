@@ -90,6 +90,9 @@ func TestTurnStallModelTimeoutAutoRetriesOnce(t *testing.T) {
 		if calls.Load() != 2 || !firstCanceled.Load() {
 			t.Fatalf("calls=%d firstCanceled=%v, want 2 and true", calls.Load(), firstCanceled.Load())
 		}
+		if reqs[1].Trigger != nil {
+			t.Fatalf("mid-turn stall resume should clear Trigger, got %+v", reqs[1].Trigger)
+		}
 		if reqs[1].SessionID != "sess-write-ok" || !strings.Contains(reqs[1].Prompt, "系统自动恢复") {
 			t.Fatalf("unexpected retry request: sess=%q prompt=%q", reqs[1].SessionID, reqs[1].Prompt)
 		}
@@ -163,8 +166,8 @@ func TestTurnStallModelTimeoutAutoRetriesOnce(t *testing.T) {
 		if calls.Load() != 2 {
 			t.Fatalf("calls=%d, want 2", calls.Load())
 		}
-		if reqs[1].SessionID != "" || !strings.Contains(reqs[1].Prompt, "首字节前卡死") {
-			t.Fatalf("expected clean retry with original prompt, got sess=%q prompt=%q", reqs[1].SessionID, reqs[1].Prompt)
+		if reqs[1].Trigger == nil || !reqs[1].Trigger.ExplicitMention || reqs[1].SessionID != "" || !strings.Contains(reqs[1].Prompt, "首字节前卡死") {
+			t.Fatalf("expected clean retry with original prompt and trigger, got trigger=%+v sess=%q prompt=%q", reqs[1].Trigger, reqs[1].SessionID, reqs[1].Prompt)
 		}
 	})
 }

@@ -386,7 +386,15 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 	if len(resolvedTargets) > 1 {
 		mode = ModeIdeate
 	}
-	_ = e.dispatchTargets(created.ID, resolvedTargets, mode, msg, false, "", routingNote, 0, "")
+	triggerMsg := msg
+	if req.FromAgent {
+		if fromID := strings.TrimSpace(req.FromAgentID); fromID != "" {
+			triggerMsg.SenderType, triggerMsg.AgentID = store.SenderAgent, fromID
+		} else {
+			triggerMsg.SenderType = store.SenderSystem
+		}
+	}
+	_ = e.dispatchTargets(created.ID, resolvedTargets, mode, triggerMsg, false, "", routingNote, 0, "")
 	if refreshed, gErr := e.store.GetTopic(ctx, created.ID); gErr == nil {
 		created = refreshed
 		e.publishTopicUpdated(refreshed)

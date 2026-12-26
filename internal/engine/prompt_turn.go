@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -572,6 +573,42 @@ func formatHistoryEntryForLocale(
 	}
 	lines = append(lines, formatWorkRefsLines(m.WorkRefs, c)...)
 	return strings.Join(lines, "\n")
+}
+
+func buildTriggerMeta(
+	topicID string,
+	selfID string,
+	agentNames map[string]string,
+	allAgents []store.Agent,
+	trigger store.Message,
+	loc i18n.Locale,
+) *runtime.TriggerMeta {
+	if trigger.ID == "" && trigger.SenderType == "" && strings.TrimSpace(trigger.Content) == "" {
+		return nil
+	}
+	ch := normalizeChannel(trigger.Channel)
+	speakerMsg := trigger
+	speakerMsg.Channel = store.ChannelPublic
+	meta := &runtime.TriggerMeta{
+		MessageID:  trigger.ID,
+		TopicID:    trigger.TopicID,
+		Channel:    string(ch),
+		SenderType: string(trigger.SenderType),
+		SenderName: formatMessageSpeakerForLocale(speakerMsg, "", agentNames, loc),
+		Content:    trigger.Content,
+	}
+	if meta.TopicID == "" {
+		meta.TopicID = topicID
+	}
+	if trigger.SenderType == store.SenderAgent {
+		meta.SenderID = trigger.AgentID
+	}
+	if trigger.SenderType == store.SenderUser && ch == store.ChannelPublic {
+		_, directIDs, hasGroup := scanUserMentions(trigger.Content, allAgents, nil, nil)
+		meta.ExplicitMention = directIDs[selfID]
+		meta.GroupMention = hasGroup
+	}
+	return meta
 }
 
 func formatWorkRefsLines(refs []store.WorkCardRef, c *turnPromptCopy) []string {

@@ -133,6 +133,12 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 		return PostResult{Message: userMsg, Routing: routing}, nil
 	}
 
+	// Host-generated tasks start their own turn so they cannot be recovered as human steers.
+	if in.SystemGenerated {
+		trigger := userMsg
+		trigger.SenderType = store.SenderSystem
+		return PostResult{Message: userMsg, Routing: routing}, e.dispatchTargets(in.TopicID, routing.TargetAgentIDs, routing.Mode, trigger, routing.Critique, "", "", 0, "")
+	}
 	return e.deliverUserMessageToTargets(ctx, in, content, delivery, loc, agents, userMsg, routing)
 }
 
@@ -242,9 +248,13 @@ func (e *Engine) tryDeferQueuedUserMessage(
 		return PostResult{}, false, nil
 	}
 
+	sourceType := store.QueueSourceUser
+	if in.SystemGenerated {
+		sourceType = store.QueueSourceSystem
+	}
 	entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 		TopicID:        in.TopicID,
-		SourceType:     store.QueueSourceUser,
+		SourceType:     sourceType,
 		SenderName:     strings.TrimSpace(in.SenderName),
 		Content:        content,
 		Attachments:    in.Attachments,
@@ -606,7 +616,15 @@ func (e *Engine) RetryAgent(ctx context.Context, topicID, agentID string) error 
 		trigger = m
 		break
 	}
-	return e.dispatchTargets(topicID, []string{agent.ID}, ModeExecute, trigger, false, "", "登录后重新执行", 0, "")
+	loc := e.resolvedLocale(ctx)
+	e.updateTopicStatus(topicID, store.TopicWorking, i18n.Pick(loc, agent.ID+" 干活中", agent.ID+" working"))
+	return e.enqueue(queuedTask{
+		topicID:         topicID,
+		agentID:         agent.ID,
+		trigger:         trigger,
+		routingNote:     "登录后重新执行",
+		skipTriggerMeta: true,
+	})
 }
 
 // ArchiveTopic stops any active agents in the topic, clears pending attention/pin/unread flags,

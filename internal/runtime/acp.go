@@ -226,9 +226,17 @@ func (h *acpRunHandle) steerViaMethod(ctx context.Context, params map[string]any
 	return nil
 }
 
-func (h *acpRunHandle) startInitialPrompt(fullPrompt []map[string]any) error {
+func (h *acpRunHandle) startInitialPrompt(fullPrompt []map[string]any, trigger *TriggerMeta) error {
+	params := map[string]any{"sessionId": h.sessionID, "prompt": fullPrompt}
+	if trigger != nil {
+		params["_meta"] = map[string]any{
+			"clowder": map[string]any{
+				"trigger": trigger,
+			},
+		}
+	}
 	h.mu.Lock()
-	ch, cleanup, err := h.conn.startCall("session/prompt", map[string]any{"sessionId": h.sessionID, "prompt": fullPrompt}, h.observeResult)
+	ch, cleanup, err := h.conn.startCall("session/prompt", params, h.observeResult)
 	if err != nil {
 		h.firstErr = err
 		h.closed = true
@@ -402,7 +410,11 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 		allDone:       make(chan struct{}),
 	}
 	sess.readyForUpdates.Store(true)
-	if err := sess.handle.startInitialPrompt(fullPrompt); err != nil {
+	var promptTrigger *TriggerMeta
+	if acpSupportsTriggerMeta(initResp.AgentCapabilities.Meta) {
+		promptTrigger = req.Trigger
+	}
+	if err := sess.handle.startInitialPrompt(fullPrompt, promptTrigger); err != nil {
 		sess.abortConn(conn)
 		return nil, fmt.Errorf("acp session/prompt: %w", err)
 	}

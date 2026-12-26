@@ -183,9 +183,7 @@ func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) 
 			return false
 		}
 		if resumeMidTurn {
-			tr.requestedSessID = tr.newSessID
-			tr.currentPrompt = fmt.Sprintf("[系统自动恢复] 上一轮因%s被中止，请直接从中断处继续完成剩余工作，不要重复已完成的操作。", reason)
-			tr.currentAttachments = nil
+			tr.resumeWith(fmt.Sprintf("[系统自动恢复] 上一轮因%s被中止，请直接从中断处继续完成剩余工作，不要重复已完成的操作。", reason))
 			tr.seg.markSegSep()
 			return true
 		}

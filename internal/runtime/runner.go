@@ -68,6 +68,7 @@ type Event struct {
 	ToolStatus        string // ok | error
 	ToolExitCode      *int
 	ToolImages        []ToolImage
+	ReplyImage        bool   // true when ToolImages came directly from assistant reply content (not a tool call)
 	RetryPhase        string // start | end (for EventRetry)
 	RetryAttempt      int
 	RetryMaxAttempts  int
@@ -94,6 +95,20 @@ type Attachment struct {
 	Lines    int
 }
 
+// TriggerMeta carries structured metadata about the single message that triggered
+// this turn, separate from any assembled history or system prompt text.
+type TriggerMeta struct {
+	MessageID       string `json:"messageId,omitempty"`
+	TopicID         string `json:"topicId,omitempty"`
+	Channel         string `json:"channel,omitempty"`
+	SenderType      string `json:"senderType,omitempty"`
+	SenderID        string `json:"senderId,omitempty"`
+	SenderName      string `json:"senderName,omitempty"`
+	Content         string `json:"content"`
+	ExplicitMention bool   `json:"explicitMention"`
+	GroupMention    bool   `json:"groupMention"`
+}
+
 type RunRequest struct {
 	AgentID          string
 	Model            string
@@ -104,6 +119,7 @@ type RunRequest struct {
 	SessionID        string
 	SystemPrompt     string
 	Prompt           string
+	Trigger          *TriggerMeta
 	Attachments      []Attachment
 	Env              map[string]string
 	StripEnv         []string

@@ -36,6 +36,7 @@ type queuedTask struct {
 	endlessRound        int
 	endlessFreshSession bool
 	groupAutoWake       bool
+	skipTriggerMeta     bool
 	prioritize          bool
 	requireStopEpoch    bool
 	stopEpoch           uint64

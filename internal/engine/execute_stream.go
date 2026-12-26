@@ -244,7 +244,7 @@ func (tr *turnRunner) handleTextDelta(st *attemptStreamState, ev runtime.Event) 
 		}
 		if strings.TrimSpace(ev.Text) != "" {
 			tr.hasModelProgress = true
-			tr.hasNonWhitespaceText = true
+			tr.hasVisibleReply = true
 		}
 	}
 	evMsgID, sepRev, rev, tail := tr.seg.appendTextDelta(ev.Text, maxLiveTailRunes)
@@ -437,6 +437,14 @@ func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event)
 	var toolImgs []store.ToolImage
 	if ev.ToolStatus != "error" {
 		toolImgs = tr.e.persistToolResultImages(tr.task.topicID, effectiveToolName, useRec.input, tr.cwd, ev.ToolImages)
+	}
+	if ev.ReplyImage && len(toolImgs) > 0 {
+		st.markOpenToolsModelMoved()
+		if tr.firstContentAt.IsZero() {
+			tr.firstContentAt = now
+		}
+		tr.hasModelProgress = true
+		tr.hasVisibleReply = true
 	}
 	te := store.ToolEvent{
 		ID:         toolID,

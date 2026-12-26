@@ -212,6 +212,11 @@ func ParseUserMentions(text string, agents []store.Agent, topicParticipants []st
 }
 
 func parseUserMentions(text string, agents []store.Agent, topicParticipants []string, onUnavailable func(store.Agent)) []string {
+	targets, _, _ := scanUserMentions(text, agents, topicParticipants, onUnavailable)
+	return targets
+}
+
+func scanUserMentions(text string, agents []store.Agent, topicParticipants []string, onUnavailable func(store.Agent)) (matched []string, directIDs map[string]bool, hasGroupMention bool) {
 	clean := stripNonMentionText(text)
 	low := strings.ToLower(clean)
 	table := buildAliasTable(agents)
@@ -227,7 +232,6 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 		}
 	}
 
-	var matched []string
 	added := map[string]bool{}
 	add := func(id string) {
 		if availSet[id] && !added[id] {
@@ -244,6 +248,7 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 
 		for _, grp := range []string{"all", "全体"} {
 			if strings.HasPrefix(rest, grp) && isTokenBoundary(rest, len(grp)) {
+				hasGroupMention = true
 				for _, id := range availOrder {
 					add(id)
 				}
@@ -253,6 +258,7 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 		}
 		for _, grp := range []string{"topic", "thread", "本帖", "本话题"} {
 			if strings.HasPrefix(rest, grp) && isTokenBoundary(rest, len(grp)) {
+				hasGroupMention = true
 				if len(topicParticipants) > 0 {
 					for _, id := range topicParticipants {
 						add(id)
@@ -271,6 +277,10 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 			if strings.HasPrefix(rest, entry.aliasLower) && isTokenBoundary(rest, len(entry.aliasLower)) {
 				if availSet[entry.agentID] {
 					add(entry.agentID)
+					if directIDs == nil {
+						directIDs = map[string]bool{}
+					}
+					directIDs[entry.agentID] = true
 				} else if onUnavailable != nil {
 					if a, ok := byID[entry.agentID]; ok {
 						onUnavailable(a)
@@ -283,7 +293,7 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 	nextChar:
 	}
 
-	return matched
+	return matched, directIDs, hasGroupMention
 }
 
 // ResolveExplicitOrFallbackRouting resolves Layer 1 explicit @mentions, or deterministic local
