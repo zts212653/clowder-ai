@@ -1,4 +1,5 @@
 import { touchActiveAgentEvent } from "./agentSilence.ts";
+import { reconcilePagedSnapshot } from "./historyWindow.ts";
 import { isTopicSnapshotStale } from "./topicFilter.ts";
 import type {
   ActiveAgentState,
@@ -43,30 +44,12 @@ export function mergeMobileReconciledSnapshot(
   if (!preserveOlder || reconciledLatest.length === 0) {
     return { merged: reconciledLatest, keptOlder: false };
   }
-  const windowMsgs = rawSnapshot && rawSnapshot.length > 0 ? rawSnapshot : reconciledLatest;
-  const oldestSnapshotSeq = windowMsgs[0]?.seq ?? 0;
-  if (oldestSnapshotSeq <= 1) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
   const sameTopicPrev = baselinePrev.filter((m) => m.topicId === tid);
-  if (sameTopicPrev.length === 0) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  const prevMaxSeq = sameTopicPrev[sameTopicPrev.length - 1]?.seq ?? 0;
-  if (prevMaxSeq < oldestSnapshotSeq) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  const seen = new Set(reconciledLatest.map((m) => m.id));
-  const retainedOlder = sameTopicPrev.filter(
-    (m) => m.seq < oldestSnapshotSeq && !seen.has(m.id),
-  );
-  if (retainedOlder.length === 0) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  if (retainedOlder.some((m) => m.status === "streaming")) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  return { merged: [...retainedOlder, ...reconciledLatest], keptOlder: true };
+  const res = reconcilePagedSnapshot(sameTopicPrev, false, reconciledLatest, false, {
+    rawSnapshot,
+    preserveOlder,
+  });
+  return { merged: res.items, keptOlder: res.keptOlder };
 }
 
 export function applyMobileAgentStatusChange(

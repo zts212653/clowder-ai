@@ -6,6 +6,29 @@ export const DESKTOP_MESSAGES_PAGE_LIMIT = 60;
 export interface SeqMessageLike {
   id: string;
   seq: number;
+  status?: string;
+}
+
+export interface PagedSnapshotOptions<T extends SeqMessageLike> {
+  rawSnapshot?: readonly T[];
+  latestOldestSeq?: number;
+  preserveOlder?: boolean;
+}
+
+export function minPositiveSeq(items: readonly SeqMessageLike[]): number {
+  let min = 0;
+  for (const m of items) {
+    if (m.seq > 0 && (min === 0 || m.seq < min)) min = m.seq;
+  }
+  return min;
+}
+
+export function maxPositiveSeq(items: readonly SeqMessageLike[]): number {
+  let max = 0;
+  for (const m of items) {
+    if (m.seq > max) max = m.seq;
+  }
+  return max;
 }
 
 export function mergePrependedMessages<T extends SeqMessageLike>(
@@ -30,29 +53,89 @@ export function mergePrependedMessages<T extends SeqMessageLike>(
   return out;
 }
 
+/**
+ * Reconciles a fresh server tail page with previously loaded older pages.
+ * Overlap is checked strictly against the raw server window (never mid-sync SSE events)
+ * and uses positive max/min seq (never display-array tail, which can move empty streaming rows).
+ */
 export function reconcilePagedSnapshot<T extends SeqMessageLike>(
   prevItems: readonly T[],
   prevHasMore: boolean,
   latestItems: readonly T[],
   latestHasMore: boolean,
-): { items: T[]; hasMore: boolean; oldestSeq: number } {
-  if (latestItems.length === 0) {
-    return { items: [], hasMore: false, oldestSeq: 0 };
+  options?: PagedSnapshotOptions<T>,
+): { items: T[]; hasMore: boolean; oldestSeq: number; keptOlder: boolean; replaced: boolean } {
+  const preserveOlder = options?.preserveOlder ?? true;
+  const hasRawWindow = options?.rawSnapshot !== undefined;
+  const windowMsgs = hasRawWindow ? options.rawSnapshot! : latestItems;
+  const serverOldestSeq =
+    options?.latestOldestSeq && options.latestOldestSeq > 0
+      ? options.latestOldestSeq
+      : minPositiveSeq(windowMsgs);
+
+  if (latestItems.length === 0 || (hasRawWindow && windowMsgs.length === 0)) {
+    return {
+      items: latestItems as T[],
+      hasMore: latestHasMore,
+      oldestSeq: minPositiveSeq(latestItems),
+      keptOlder: false,
+      replaced: prevItems.length > 0,
+    };
   }
-  const latestOldestSeq = latestItems[0].seq;
-  const keptOlder = prevItems.filter((m) => m.seq > 0 && m.seq < latestOldestSeq);
+  if (!preserveOlder || prevItems.length === 0 || serverOldestSeq <= 1) {
+    return {
+      items: latestItems as T[],
+      hasMore: latestHasMore,
+      oldestSeq: minPositiveSeq(latestItems) || serverOldestSeq,
+      keptOlder: false,
+      replaced: prevItems.length > 0,
+    };
+  }
+
+  const prevMaxSeq = maxPositiveSeq(prevItems);
+  const windowIds = new Set(windowMsgs.map((m) => m.id));
+  const hasOverlap =
+    prevMaxSeq >= serverOldestSeq ||
+    prevItems.some((m) => m.seq > 0 && windowIds.has(m.id));
+  if (!hasOverlap) {
+    return {
+      items: latestItems as T[],
+      hasMore: latestHasMore,
+      oldestSeq: minPositiveSeq(latestItems) || serverOldestSeq,
+      keptOlder: false,
+      replaced: true,
+    };
+  }
+
+  const latestIds = new Set(latestItems.map((m) => m.id));
+  const keptOlder = prevItems.filter(
+    (m) => m.seq > 0 && m.seq < serverOldestSeq && !latestIds.has(m.id),
+  );
   if (keptOlder.length === 0) {
     return {
       items: latestItems as T[],
       hasMore: latestHasMore,
-      oldestSeq: latestOldestSeq,
+      oldestSeq: minPositiveSeq(latestItems) || serverOldestSeq,
+      keptOlder: false,
+      replaced: false,
+    };
+  }
+  if (keptOlder.some((m) => m.status === "streaming")) {
+    return {
+      items: latestItems as T[],
+      hasMore: latestHasMore,
+      oldestSeq: minPositiveSeq(latestItems) || serverOldestSeq,
+      keptOlder: false,
+      replaced: true,
     };
   }
   const merged = mergePrependedMessages(keptOlder, latestItems);
   return {
     items: merged,
     hasMore: prevHasMore,
-    oldestSeq: merged[0]?.seq ?? latestOldestSeq,
+    oldestSeq: minPositiveSeq(merged) || serverOldestSeq,
+    keptOlder: true,
+    replaced: false,
   };
 }
 

@@ -199,12 +199,24 @@ test("suggestTaskRefreshController polls each active project independently so a 
 });
 
 test("desktop message pagination merges prepended pages without duplicates and preserves loaded history across reconnect snapshots", () => {
-  const older = [streamMsg({ id: "m1", seq: 1 }), streamMsg({ id: "m2", seq: 2 }), streamMsg({ id: "m3", seq: 3 })];
-  const current = [streamMsg({ id: "m3", seq: 3 }), streamMsg({ id: "m4", seq: 4 }), streamMsg({ id: "m5", seq: 5 })];
+  const older = [
+    streamMsg({ id: "m1", seq: 1, status: "complete" }),
+    streamMsg({ id: "m2", seq: 2, status: "complete" }),
+    streamMsg({ id: "m3", seq: 3, status: "complete" }),
+  ];
+  const current = [
+    streamMsg({ id: "m3", seq: 3, status: "complete" }),
+    streamMsg({ id: "m4", seq: 4, status: "complete" }),
+    streamMsg({ id: "m5", seq: 5, status: "complete" }),
+  ];
   const merged = mergePrependedMessages(older, current);
   assert.deepEqual(merged.map((m) => m.id), ["m1", "m2", "m3", "m4", "m5"]);
 
-  const latestPage = [streamMsg({ id: "m4", seq: 4 }), streamMsg({ id: "m5", seq: 5 }), streamMsg({ id: "m6", seq: 6 })];
+  const latestPage = [
+    streamMsg({ id: "m4", seq: 4, status: "complete" }),
+    streamMsg({ id: "m5", seq: 5, status: "complete" }),
+    streamMsg({ id: "m6", seq: 6, status: "complete" }),
+  ];
   const rec = reconcilePagedSnapshot(merged, false, latestPage, true);
   assert.deepEqual(rec.items.map((m) => m.id), ["m1", "m2", "m3", "m4", "m5", "m6"]);
   assert.equal(rec.hasMore, false);
@@ -214,4 +226,72 @@ test("desktop message pagination merges prepended pages without duplicates and p
   assert.deepEqual(fresh.items.map((m) => m.id), ["m4", "m5", "m6"]);
   assert.equal(fresh.hasMore, true);
   assert.equal(fresh.oldestSeq, 4);
+  assert.equal(fresh.keptOlder, false);
+});
+
+test("reconcilePagedSnapshot prevents 60->62 gap, stale streaming, empty-tail seq bug, and handles deletion gaps", () => {
+  // 1. Old 1..60 (60 streaming) vs new 62..121 (hasMore=true): drop stale prefix, no fake continuity, no stuck streaming.
+  const oldPage = Array.from({ length: 60 }, (_, i) =>
+    streamMsg({ id: `m${i + 1}`, seq: i + 1, status: i === 59 ? "streaming" : "complete" }),
+  );
+  const newTail = Array.from({ length: 60 }, (_, i) =>
+    streamMsg({ id: `m${62 + i}`, seq: 62 + i, status: "complete" }),
+  );
+  const gapRes = reconcilePagedSnapshot(oldPage, false, newTail, true, { rawSnapshot: newTail });
+  assert.equal(gapRes.keptOlder, false);
+  assert.equal(gapRes.replaced, true);
+  assert.equal(gapRes.hasMore, true);
+  assert.equal(gapRes.oldestSeq, 62);
+  assert.equal(gapRes.items.length, 60);
+  assert.equal(gapRes.items.some((m) => m.status === "streaming"), false);
+
+  // 2. Legal deletion gap inside overlap: seq 59..60 missing from old, but seq 58 overlaps by ID/seq -> keep older.
+  const oldWithDeleteGap = [
+    streamMsg({ id: "m50", seq: 50, status: "complete" }),
+    streamMsg({ id: "m62", seq: 62, status: "complete" }),
+  ];
+  const rawAfterDelete = [
+    streamMsg({ id: "m62", seq: 62, status: "complete" }),
+    streamMsg({ id: "m65", seq: 65, status: "complete" }),
+  ];
+  const deleteRes = reconcilePagedSnapshot(oldWithDeleteGap, true, rawAfterDelete, true, {
+    rawSnapshot: rawAfterDelete,
+  });
+  assert.equal(deleteRes.keptOlder, true);
+  assert.equal(deleteRes.replaced, false);
+  assert.deepEqual(deleteRes.items.map((m) => m.id), ["m50", "m62", "m65"]);
+
+  // 3. Empty streaming message moved to tail ([2, 3, 1]) still computes maxPositiveSeq=3 cleanly.
+  const reorderedBaseline = [
+    streamMsg({ id: "m2", seq: 2, status: "complete" }),
+    streamMsg({ id: "m3", seq: 3, status: "complete" }),
+    streamMsg({ id: "m1", seq: 1, status: "streaming", content: "" }),
+  ];
+  const rawWindow = [
+    streamMsg({ id: "m3", seq: 3, status: "complete" }),
+    streamMsg({ id: "m4", seq: 4, status: "complete" }),
+  ];
+  const reorderRes = reconcilePagedSnapshot(reorderedBaseline, true, rawWindow, true, {
+    rawSnapshot: rawWindow,
+  });
+  assert.equal(reorderRes.keptOlder, false);
+  assert.equal(reorderRes.replaced, true, "retained seq 1 is still streaming, must replace with raw tail");
+  assert.deepEqual(reorderRes.items.map((m) => m.id), ["m3", "m4"]);
+
+  // 4. Mid-sync SSE event (seq 122) cannot forge overlap when rawSnapshot is 62..121.
+  const withMidSyncEvent = [...newTail, streamMsg({ id: "m122", seq: 122, status: "streaming" })];
+  const midSyncRes = reconcilePagedSnapshot(oldPage, false, withMidSyncEvent, true, {
+    rawSnapshot: newTail,
+  });
+  assert.equal(midSyncRes.keptOlder, false);
+  assert.equal(midSyncRes.replaced, true);
+  assert.equal(midSyncRes.oldestSeq, 62);
+  assert.equal(midSyncRes.hasMore, true);
+
+  // 5. Empty rawSnapshot drops stale old items and adopts server hasMore.
+  const emptyRes = reconcilePagedSnapshot(oldPage, true, [], false, { rawSnapshot: [] });
+  assert.equal(emptyRes.replaced, true);
+  assert.equal(emptyRes.keptOlder, false);
+  assert.equal(emptyRes.hasMore, false);
+  assert.equal(emptyRes.items.length, 0);
 });

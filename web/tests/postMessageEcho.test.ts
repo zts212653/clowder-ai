@@ -27,8 +27,13 @@ test("postMessageEcho deduplicates POST/SSE races, isolates topic switches/queue
   await withViteSSR(async (vite) => {
     const mod = await vite.ssrLoadModule("/src/hooks/topicStreamEcho.ts");
     const cache = await vite.ssrLoadModule("/src/lib/viewCache.ts");
-    const { applyPostMessageEcho, applySentMessageResult, refreshTopicMessagesAndQueue } = mod as {
+    const { applyPostMessageEcho, applySentMessageResult, mergeMonotonicTopicQueue, refreshTopicMessagesAndQueue } = mod as {
       applyPostMessageEcho: (prev: TopicMessagesState, topicId: string, res: { message?: Message; queued?: boolean }) => TopicMessagesState;
+      mergeMonotonicTopicQueue: (
+        prev: TopicQueueSnapshot | null,
+        next: TopicQueueSnapshot | null,
+        expectedTopicId?: string | null,
+      ) => TopicQueueSnapshot | null;
       applySentMessageResult: (params: {
         topicId: string;
         res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot };
@@ -153,6 +158,25 @@ test("postMessageEcho deduplicates POST/SSE races, isolates topic switches/queue
         }),
         false,
       );
+      // 5. Monotonic queue guard: v2 SSE arrives first, late v1 snapshot never regresses or crosses topics.
+      const qV2 = { topicId: "topic-a", revision: 2, paused: true, pauseReason: "", items: [] } as unknown as TopicQueueSnapshot;
+      const qV1 = { topicId: "topic-a", revision: 1, paused: false, pauseReason: "", items: [] } as unknown as TopicQueueSnapshot;
+      const qOther = { topicId: "topic-b", revision: 9, paused: false, pauseReason: "", items: [] } as unknown as TopicQueueSnapshot;
+      assert.equal(mergeMonotonicTopicQueue(qV2, qV1, "topic-a"), qV2);
+      assert.equal(mergeMonotonicTopicQueue(qV2, qOther, "topic-a"), qV2);
+      assert.equal(mergeMonotonicTopicQueue(qV1, qV2, "topic-a"), qV2);
+      assert.equal(mergeMonotonicTopicQueue(qV2, { ...qV2 }, "topic-a"), qV2);
+
+      // send ack with stale v1 cannot overwrite v2
+      lastQueue = qV2;
+      applySentMessageResult({
+        topicId: "topic-a",
+        res: { message: msg("m-4", 4, "fourth"), queue: qV1 },
+        activeTopicId: "topic-a",
+        setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+        setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
+      });
+      assert.equal(lastQueue, qV2);
     } finally {
       cache.deleteCached(keyA);
       cache.deleteCached(keyB);

@@ -1,6 +1,7 @@
-import { api, type ActiveAgentState, type Message, type TopicQueueSnapshot } from "../lib/api";
-import { applyTopicStreamEvent } from "../lib/topicStream";
-import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache";
+import { api, type ActiveAgentState, type Message, type TopicQueueSnapshot } from "../lib/api.ts";
+import { reconcileTopicQueueSnapshot } from "../lib/mobileSyncReconcile.ts";
+import { applyTopicStreamEvent } from "../lib/topicStream.ts";
+import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache.ts";
 
 export interface TopicMessagesState {
   topicId: string | null;
@@ -55,6 +56,29 @@ export function applyPostMessageEcho(
   return { ...prev, items: nextItems, oldestSeq: nextItems[0]?.seq ?? prev.oldestSeq };
 }
 
+export function mergeMonotonicTopicQueue(
+  prev: TopicQueueSnapshot | null,
+  next: TopicQueueSnapshot | null,
+  expectedTopicId?: string | null,
+): TopicQueueSnapshot | null {
+  if (!next) return prev;
+  if (expectedTopicId && next.topicId !== expectedTopicId) return prev;
+  if (!prev || prev.topicId !== next.topicId) return next;
+  const merged = reconcileTopicQueueSnapshot(prev, next);
+  if (
+    merged === prev ||
+    (merged &&
+      prev.revision === merged.revision &&
+      prev.paused === merged.paused &&
+      (prev.pauseReason ?? "") === (merged.pauseReason ?? "") &&
+      prev.items.length === merged.items.length &&
+      prev.items.every((item, i) => item.id === merged.items[i]?.id))
+  ) {
+    return prev;
+  }
+  return merged;
+}
+
 export function applySentMessageResult(params: {
   topicId: string;
   res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot };
@@ -63,7 +87,10 @@ export function applySentMessageResult(params: {
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
 }): void {
   const { topicId, res, activeTopicId, setTopicQueue, setTopicMessages } = params;
-  if (res.queue && activeTopicId === topicId) setTopicQueue(res.queue);
+  if (res.queue && activeTopicId === topicId) {
+    const incoming = res.queue;
+    setTopicQueue((prev) => mergeMonotonicTopicQueue(prev, incoming, topicId));
+  }
   if (res.queued || !res.message?.id || res.message.topicId !== topicId) return;
   const msg = res.message;
   const topicCacheKey = `${VIEW_CACHE_KEYS.topicMessagesPrefix}${topicId}`;
@@ -103,7 +130,9 @@ export async function refreshTopicMessagesAndQueue(params: {
       ? syncActiveMessages()
       : api.listMessages(topicId, { limit: pageLimit, steps: "summary" }).then(() => true);
   const queuePromise = api.getTopicQueue(topicId).then((queue) => {
-    if (activeTopicIdRef.current === topicId) setTopicQueue(queue);
+    if (activeTopicIdRef.current === topicId) {
+      setTopicQueue((prev) => mergeMonotonicTopicQueue(prev, queue, topicId));
+    }
     return true;
   });
   const [msgRes, queueRes] = await Promise.allSettled([messagesPromise, queuePromise]);
