@@ -93,6 +93,19 @@ func approvalPayloadWorkRefs(t *testing.T, a store.Approval) []store.WorkCardRef
 	return refs
 }
 
+func TestResolveApprovalSenderUsesActiveSegment(t *testing.T) {
+	t.Parallel()
+	eng, st, tp, _ := setupApprovalEngineTest(t)
+	seedAgents(t, st, defaultTestAgents()...)
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true, activeMsgID: "active"}
+	created, err := eng.CreateApproval(context.Background(), CreateApprovalInput{
+		TopicID: tp.ID, Kind: store.ApprovalKindDecision, Title: "继续", FromAgentID: "codex", SourceMessageID: "stale",
+	})
+	if err != nil || created.SourceMessageID != "active" {
+		t.Fatalf("approval source = %q, err=%v", created.SourceMessageID, err)
+	}
+}
+
 func TestDecisionApprovalWorkRefsPinnedOrderAndDedup(t *testing.T) {
 	t.Parallel()
 	eng, st, tp, _ := setupApprovalEngineTest(t)

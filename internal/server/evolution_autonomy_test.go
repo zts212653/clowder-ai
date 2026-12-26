@@ -388,6 +388,9 @@ func TestEvolutionProtectedTargetsCardInChatAndSupersede(t *testing.T) {
 			}
 		}
 	}
+	if code, detail, body := env.evolutionDetail(delCard.ID, nil); code != http.StatusOK || detail["undoable"] != false || detail["undoBlockedReason"] != "delete_not_undoable" {
+		t.Fatalf("deleted approval detail must block undo: %d %s", code, body)
+	}
 }
 
 func TestEvolutionUntrustedEvidenceAnd409NoCards(t *testing.T) {
