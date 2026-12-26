@@ -93,10 +93,14 @@ test("tail drift alert clears after arch switch and treats baseline as progress"
   ]).tone, "ok");
 });
 
-test("escapes XSS and writes atomic output via CLI", () => {
-  const xssHtml = renderEvolutionHtml(parseEvolutionMarkdown("---\ntitle: <script>alert(1)</script>\nsubtitle: \"><img src=x onerror=alert(2)>\n---"));
+test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes atomic output via CLI", () => {
+  const xssHtml = renderEvolutionHtml(parseEvolutionMarkdown("\uFEFF---\ntitle: <script>alert(1)</script>\nsubtitle: \"><img src=x onerror=alert(2)>\n---\n## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| A | 保留矛盾证据·未晋级 |\n| B | 未通过门禁 |\n| C | 物理回退 |\n| D | 新冠军晋级 |\n"));
   assertCleanHtml(xssHtml);
   assert.match(xssHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(xssHtml, /class="is-amber">保留矛盾证据·未晋级</);
+  assert.match(xssHtml, /class="is-danger">未通过门禁</);
+  assert.match(xssHtml, /class="is-danger">物理回退</);
+  assert.match(xssHtml, /class="is-green">新冠军晋级</);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-slim-"));
   const md = path.join(tmp, "evolution.md");

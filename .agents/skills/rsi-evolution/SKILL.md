@@ -47,8 +47,9 @@ last_progress: R7 · 14 分钟前
    ```bash
    node scripts/rsi/render_report.mjs rsi/evolution.md -o rsi/index.html
    ```
-2. **猫咖宿主内**直接复用现成作品库（自动获得严格 CSP 沙箱、`v1→vN` 历史叠版、SSE 自动刷新、右栏「产出」直达与手机查看）：
+2. **猫咖宿主内**直接复用现成作品库（自动获得严格 CSP 沙箱、`v1→vN` 历史叠版、SSE 自动刷新、右栏「产出」直达与手机查看）。因 `slug` 全局唯一，**必须带话题/任务短标识防多话题串版**（如取 `$CLOWDER_TOPIC_ID` 前 8 位或稳定任务名）：
    ```bash
-   clowder work publish rsi/index.html --slug rsi-radar --title "RSI 演化看板"
+   clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "第 N 轮 ..."
    ```
+   建议阶段里程碑正式发布；若需逐轮叠版请务必带 `--silent --note "第 N 轮 ..."` 避免刷屏时间线。
 3. **脱离猫咖纯 CLI** 运行时，直接用浏览器双击打开离线 `rsi/index.html`。

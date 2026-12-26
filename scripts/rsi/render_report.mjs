@@ -39,7 +39,7 @@ export function detectDriftAlert(rounds) {
   if (streak >= 3) {
     return { tone: "warn", title: `同层内卷黄牌预警：${ids.join(" → ")} 连续 ${streak} 轮「同层调参」无推进`, body: "建议触发外环：改切正交架构、升级尺子或焊入守卫。" };
   }
-  return { tone: "ok", title: "机制进化健康（无尾部同层内卷）", body: "换气后依靠磁盘基线、反例与守卫自动防复发。" };
+  return { tone: "ok", title: "当前未触发同层内卷预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
 function parseEpochs(lines) {
@@ -59,7 +59,13 @@ function parseEpochs(lines) {
     const rows = t.rows.map((cells) => {
       const role = roleIdx >= 0 ? (cells[roleIdx] ?? "").toLowerCase() : "";
       const verdict = vIdx >= 0 ? (cells[vIdx] ?? "") : "";
-      const vTone = /冠军|晋级|通过|生效/.test(verdict) ? "green" : /矛盾|未晋级|保留/.test(verdict) ? "amber" : /回退|破底线|拦截|失败|拒绝/.test(verdict) ? "danger" : "blue";
+      const vTone = /淘汰|回退|死路|失败|拒绝|驳回|失格|未通过|不通过/.test(verdict)
+        ? "danger"
+        : /未晋级|矛盾|保留|待/.test(verdict)
+          ? "amber"
+          : /冠军|晋级|通过|生效/.test(verdict)
+            ? "green"
+            : "blue";
       return {
         cells: cells.filter((_, i) => i !== roleIdx),
         vTone,
@@ -71,7 +77,7 @@ function parseEpochs(lines) {
 }
 
 export function parseEvolutionMarkdown(markdown) {
-  const src = String(markdown ?? "");
+  const src = String(markdown ?? "").replace(/^\uFEFF/, "");
   const fm = src.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   const meta = {};
   if (fm) {
@@ -158,8 +164,12 @@ export function writeFileAtomic(outputPath, content) {
   const resolved = path.resolve(outputPath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   const tmpPath = `${resolved}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, content, "utf8");
-  try { fs.renameSync(tmpPath, resolved); } finally { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); }
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, resolved);
+  } finally {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore cleanup error */ }
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
