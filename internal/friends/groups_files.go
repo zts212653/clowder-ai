@@ -42,6 +42,13 @@ func (m *GroupManager) groupSupportsV2Files(ctx context.Context, g store.CatGrou
 // UploadGroupFile streams a local file through AES-256-GCM encryption and uploads the opaque
 // ciphertext blob to the group's relay hub, returning the E2EE reference for message embedding.
 func (m *GroupManager) UploadGroupFile(ctx context.Context, groupID, localPath, displayName, mimeType string) (GroupFileRef, error) {
+	return m.UploadGroupFileWithSHA256(ctx, groupID, localPath, displayName, mimeType, "")
+}
+
+// UploadGroupFileWithSHA256 streams a local file through AES-256-GCM encryption and, when
+// expectedPlainSHA256 is non-empty, verifies the plaintext digest computed during encryption
+// before sending any network request to the hub.
+func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, localPath, displayName, mimeType, expectedPlainSHA256 string) (GroupFileRef, error) {
 	if !IsSafeGroupIdentifier(groupID) {
 		return GroupFileRef{}, ErrInvalidGroupIdentifier
 	}
@@ -98,6 +105,9 @@ func (m *GroupManager) UploadGroupFile(ctx context.Context, groupID, localPath, 
 	}
 	if encRes.PlainSize > relay.DefaultMaxRoomFileBytes || encRes.CipherSize > maxCipher {
 		return GroupFileRef{}, relay.ErrRoomFileTooLarge
+	}
+	if want := strings.TrimSpace(expectedPlainSHA256); want != "" && !strings.EqualFold(encRes.PlainSHA256, want) {
+		return GroupFileRef{}, errors.New("待发附件内容已变更，请重新提交审批")
 	}
 	if _, err := tmpEnc.Seek(0, io.SeekStart); err != nil {
 		return GroupFileRef{}, err

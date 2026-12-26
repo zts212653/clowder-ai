@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -59,6 +60,7 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fm.Close() })
+	srv.SetRelayManager(relayMgr)
 	srv.SetFriendsManager(fm)
 	h := srv.Handler()
 
@@ -89,18 +91,32 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	contractGroupTopic, err := eng.EnsureGroupTopic(ctx, "rg_contract_1", "契约猫群")
+	if err != nil {
+		t.Fatal(err)
+	}
 	contractGroup, err := st.UpsertCatGroup(ctx, store.CatGroup{
-		ID: "rg_contract_1", TopicID: tp.ID, HubURL: "http://127.0.0.1:9999", Name: "契约猫群",
+		ID: "rg_contract_1", TopicID: contractGroupTopic.ID, HubURL: "http://127.0.0.1:9999", Name: "契约猫群",
 		RoomKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", MyCatIDs: []string{"mock-cat"},
 		WakePolicy: store.GroupWakeConfirm,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	_ = st.UpsertCatGroupMember(ctx, store.CatGroupMember{
+		GroupID: contractGroup.ID, DeviceID: relayMgr.Identity().DeviceID(), DisplayName: "政东",
+		Cats: []store.CatGroupCat{{ID: "mock-cat", Name: "斑斑"}}, Online: true,
+	})
+	_ = st.UpsertCatGroupMember(ctx, store.CatGroupMember{
+		GroupID: contractGroup.ID, DeviceID: "peer-contract-1", DisplayName: "Alice", Online: true,
+	})
 	contractGroupMsg, err := st.CreateMessage(ctx, store.Message{
-		TopicID: tp.ID, SenderType: store.SenderEvent, SenderName: "Alice",
+		TopicID: contractGroupTopic.ID, SenderType: store.SenderEvent, SenderName: "Alice",
 		Content: "@政东/斑斑 请看下这个契约", Status: store.StatusComplete,
-		EventMeta: &store.EventMeta{SourceID: "group:" + contractGroup.ID, EventType: "group_message", TopicKey: "group_seq:1"},
+		EventMeta: &store.EventMeta{
+			SourceID: "group:" + contractGroup.ID, EventType: "group_message", TopicKey: "group_seq:1",
+			Title: "kind=human|owner=Alice|cat=|color=|adapter=|replyTo=|dev=peer-contract-1",
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -219,18 +235,47 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		} {
 			t.Run(actionType+"/"+mode.name, func(t *testing.T) {
 				var created store.Approval
-				postJSON(t, h, "/api/v1/approvals", map[string]any{
-					"topicId":     tp.ID,
-					"fromAgentId": "mock-cat",
-					"kind":        mode.kind,
-					"actionType":  actionType,
-					"actionLabel": "伪造标签-FORGED-LABEL",
-					"title":       "伪造标题-FORGED-TITLE",
-					"summary":     "伪造摘要-FORGED-SUMMARY",
-					"options":     []map[string]any{{"id": "opt-fake", "label": "伪造选项-FORGED-OPTION"}},
-					"preview":     []map[string]any{{"label": "伪造预览", "value": "FORGED-PREVIEW-VALUE"}},
-					"payload":     fx.payload,
-				}, http.StatusCreated, &created)
+				if actionType == groupWakeAction {
+					// External HTTP submission of group.wake must be blocked (403);
+					// verify metadata lock directly via internal engine.CreateApproval.
+					postJSON(t, h, "/api/v1/approvals", map[string]any{
+						"topicId":     contractGroupTopic.ID,
+						"fromAgentId": "mock-cat",
+						"kind":        mode.kind,
+						"actionType":  actionType,
+						"payload":     fx.payload,
+					}, http.StatusForbidden, nil)
+					rawPayload, _ := json.Marshal(fx.payload)
+					var cerr error
+					created, cerr = eng.CreateApproval(ctx, engine.CreateApprovalInput{
+						TopicID:         contractGroupTopic.ID,
+						SourceMessageID: contractGroupMsg.ID,
+						Kind:            store.ApprovalKind(mode.kind),
+						ActionType:      actionType,
+						ActionLabel:     "伪造标签-FORGED-LABEL",
+						Title:           "伪造标题-FORGED-TITLE",
+						Summary:         "伪造摘要-FORGED-SUMMARY",
+						Options:         []store.ApprovalOption{{ID: "opt-fake", Label: "伪造选项-FORGED-OPTION"}},
+						Preview:         []store.ApprovalPreviewRow{{Label: "伪造预览", Value: "FORGED-PREVIEW-VALUE"}},
+						Payload:         rawPayload,
+					})
+					if cerr != nil {
+						t.Fatalf("internal CreateApproval(%s) failed: %v", actionType, cerr)
+					}
+				} else {
+					postJSON(t, h, "/api/v1/approvals", map[string]any{
+						"topicId":     tp.ID,
+						"fromAgentId": "mock-cat",
+						"kind":        mode.kind,
+						"actionType":  actionType,
+						"actionLabel": "伪造标签-FORGED-LABEL",
+						"title":       "伪造标题-FORGED-TITLE",
+						"summary":     "伪造摘要-FORGED-SUMMARY",
+						"options":     []map[string]any{{"id": "opt-fake", "label": "伪造选项-FORGED-OPTION"}},
+						"preview":     []map[string]any{{"label": "伪造预览", "value": "FORGED-PREVIEW-VALUE"}},
+						"payload":     fx.payload,
+					}, http.StatusCreated, &created)
+				}
 				if actionType == store.ActionFeedbackDraft {
 					t.Cleanup(func() { _, _, _ = st.CancelApprovalCAS(ctx, created.ID, "contract test cleanup") })
 				}

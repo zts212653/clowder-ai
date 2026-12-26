@@ -391,12 +391,26 @@ func (e *Engine) wakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 
 	steerPrompt := formatGroupMessagePrompt(trigger, groupName, loc)
 	routingNote := formatGroupRoutingNote(fromLabel, loc)
+	var autoEventMeta *store.EventMeta
+	if autoWake {
+		sourceID := ""
+		if trigger.EventMeta != nil && strings.HasPrefix(strings.TrimSpace(trigger.EventMeta.SourceID), "group:") {
+			sourceID = strings.TrimSpace(trigger.EventMeta.SourceID)
+		} else if tp, terr := e.store.GetTopic(ctx, topicID); terr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+			sourceID = "group:" + store.GroupIDFromExternalKey(tp.ExternalKey)
+		}
+		autoEventMeta = &store.EventMeta{
+			SourceID:  sourceID,
+			EventType: GroupEventType,
+			TopicKey:  "auth=auto",
+		}
+	}
 	for _, aid := range wakeAgentIDs {
 		ag, ok := byID[aid]
 		if !ok {
 			continue
 		}
-		if ok, _ := e.trySteerActive(topicID, ag.ID, steerPrompt, trigger.ID, true); ok {
+		if ok, _ := e.trySteerActiveWithEventMeta(topicID, ag.ID, steerPrompt, trigger.ID, true, autoEventMeta); ok {
 			continue
 		}
 		_ = e.enqueue(queuedTask{

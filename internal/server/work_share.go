@@ -35,10 +35,11 @@ func groupSendHTTPStatus(err error) int {
 }
 
 type stagedWorkShareFile struct {
-	Path     string
-	Name     string
-	MimeType string
-	Size     int64
+	Path           string
+	Name           string
+	MimeType       string
+	Size           int64
+	ApprovedSHA256 string
 }
 
 // parseWorkShareSelector parses "<id|slug>" or "<id|slug>:v<N>" into (query, version).
@@ -313,7 +314,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	refs := make([]friends.GroupFileRef, 0, len(files))
 	localAtts := make([]store.Attachment, 0, len(files))
 	for _, f := range files {
-		ref, uerr := s.remoteState.groups.UploadGroupFile(ctx, g.ID, f.Path, f.Name, f.MimeType)
+		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256)
 		if uerr != nil {
 			return 0, g.TopicID, uerr
 		}
@@ -439,6 +440,10 @@ func (s *Server) handleShareWork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("targetId 不能为空"))
 		return
 	}
+	if body.DirectHuman && strings.TrimSpace(body.AgentID) != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("directHuman 与 agentId 不能同时指定"))
+		return
+	}
 	body.Text = strings.TrimSpace(body.Text)
 	if body.Text != "" {
 		if err := store.CheckMaxRunes("text", body.Text, store.MaxSummaryRunes); err != nil {
@@ -469,7 +474,14 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		return
 	}
 	aid := strings.TrimSpace(body.AgentID)
-	needApproval := !body.DirectHuman && aid != "" && g.WakePolicy == store.GroupWakeConfirm
+	if aid != "" {
+		if _, aerr := s.store.GetAgent(r.Context(), aid); aerr != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本机猫成员"))
+			return
+		}
+	}
+	isHumanUI := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
+	needApproval := !isHumanUI && g.WakePolicy == store.GroupWakeConfirm
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
 		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
@@ -527,7 +539,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 		return
 	}
 
-	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == ""
+	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == "" && !isAgentOrCLIRequest(r)
 	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.HasHub() {
 		work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
 		if stErr != nil {

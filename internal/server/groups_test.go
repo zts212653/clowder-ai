@@ -142,7 +142,7 @@ func TestServerCatGroupsHTTPAndEncryptedFileFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	postJSON(t, srvA.Handler(), "/api/v1/groups/"+created.ID+"/messages", map[string]any{
-		"text": "这份 diff 帮忙看看", "filePaths": []string{tmpFile},
+		"text": "这份 diff 帮忙看看", "filePaths": []string{tmpFile}, "directHuman": true,
 	}, http.StatusCreated, nil)
 
 	// 4. B syncs via HTTP, receives message + lazy file attachment, and downloads decrypted bytes via HTTP.
@@ -260,7 +260,7 @@ func TestLeaveGroupCleansTopicDirsAndPublishesTopicDeletedContract(t *testing.T)
 		t.Fatal(err)
 	}
 	postJSON(t, srvA.Handler(), "/api/v1/groups/"+created.ID+"/messages", map[string]any{
-		"text": "带附件消息", "filePaths": []string{tmpFile},
+		"text": "带附件消息", "filePaths": []string{tmpFile}, "directHuman": true,
 	}, http.StatusCreated, nil)
 	postJSON(t, srvB.Handler(), "/api/v1/groups/sync", "{}", http.StatusOK, nil)
 
@@ -1166,4 +1166,188 @@ func TestGroupSafetyConfirmWakeApprovalAndCLIGate(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestGroupSafetyAuditRegressions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "老王")
+	seedTrustedFriendOnServer(t, srvB, stB, rmB, rmA, "政东")
+	nameA, nameB := "政东", "老王"
+	_, _ = stA.SetUserProfile(ctx, &nameA, nil)
+	_, _ = stB.SetUserProfile(ctx, &nameB, nil)
+
+	var room1, room2 friends.GroupView
+	postJSON(t, srvA.Handler(), "/api/v1/groups", `{"name":"Room1","myCatIds":["banban"]}`, http.StatusCreated, &room1)
+	postJSON(t, srvA.Handler(), "/api/v1/groups", `{"name":"Room2","myCatIds":["banban"]}`, http.StatusCreated, &room2)
+	for _, gid := range []string{room1.ID, room2.ID} {
+		if err := gmA.InviteMember(ctx, gid, friends.InviteTarget{
+			DeviceID: rmB.Identity().DeviceID(), SignPub: relay.B64U(rmB.Identity().PublicBytes()),
+			DisplayName: "老王", Cats: []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hA := srvA.Handler()
+
+	// 1) Confirm-mode bypasses: omitted agentId must gate (202), conflicting directHuman+agentId -> 400, unknown agentId -> 400.
+	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "no-agent"}, http.StatusAccepted, nil)
+	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "conflict", "directHuman": true, "agentId": "banban"}, http.StatusBadRequest, nil)
+	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "bad-agent", "agentId": "no-such-cat"}, http.StatusBadRequest, nil)
+
+	// 2) Rejecting group.send inside a group topic must NOT wake the cat to broadcast an extra reply to peer.
+	var rejPending struct {
+		ApprovalID string `json:"approvalId"`
+	}
+	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "blocked-text", "agentId": "banban"}, http.StatusAccepted, &rejPending)
+	if _, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: rejPending.ApprovalID, Decision: "reject", Reason: "不要发"}); err != nil {
+		t.Fatal(err)
+	}
+	srvA.engine.Wait()
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if msgsB, _ := stB.ListMessages(ctx, gmB.Snapshot(ctx).Groups[0].TopicID, 0); len(msgsB) > 0 {
+		for _, m := range msgsB {
+			if m.SenderType == store.SenderEvent && m.EventMeta != nil && strings.Contains(m.EventMeta.Title, "kind=cat|") {
+				t.Fatalf("rejecting group.send inside group topic triggered unexpected remote cat reply: %+v", m)
+			}
+		}
+	}
+
+	// 3) group.send TOCTOU: mutating an approved attachment before upload must fail inside UploadGroupFileWithSHA256.
+	tmpFile := filepath.Join(t.TempDir(), "payload.txt")
+	if err := os.WriteFile(tmpFile, []byte("version1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var filePending struct {
+		ApprovalID string `json:"approvalId"`
+	}
+	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{
+		"text": "file-check", "agentId": "banban", "filePaths": []string{tmpFile},
+	}, http.StatusAccepted, &filePending)
+	if err := os.WriteFile(tmpFile, []byte("version2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resTamper, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: filePending.ApprovalID, Decision: "approve"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resTamper.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("tampered attachment approval must fail, got status=%s err=%s", resTamper.ExecStatus, resTamper.ExecError)
+	}
+
+	// 4) 2,001-rune external @ message must still create a group.wake approval card (safely truncated preview).
+	longMsg := "@政东/斑斑 " + strings.Repeat("长", 2001)
+	if _, _, err := gmB.SendHumanMessage(ctx, room1.ID, longMsg, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var longWakeApr store.Approval
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		list, _ := stA.ListApprovals(ctx, store.ApprovalFilter{TopicID: room1.TopicID, Status: "pending", Limit: 20})
+		for _, a := range list {
+			if a.ActionType == groupWakeAction {
+				longWakeApr = a
+				break
+			}
+		}
+		if longWakeApr.ID != "" {
+			break
+		}
+	}
+	if longWakeApr.ID == "" {
+		t.Fatal("expected group.wake approval card for 2,001-rune external @ message")
+	}
+
+	// 5) Agent/CLI resolve guard blocks friend.send, group.send, and group.wake with 403.
+	for _, aprID := range []string{longWakeApr.ID} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/"+aprID+"/resolve", strings.NewReader(`{"decision":"approve"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Clowder-Actor", "agent")
+		req.Header.Set("X-Clowder-CLI", "1")
+		rr := httptest.NewRecorder()
+		hA.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for agent-declared resolve on %s, got %d %s", aprID, rr.Code, rr.Body.String())
+		}
+	}
+	for _, action := range []string{friendSendAction, groupSendAction} {
+		a, err := stA.CreateApproval(ctx, store.Approval{TopicID: room1.TopicID, ActionType: action, Kind: store.ApprovalKindAction, Title: "guard-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/"+a.ID+"/resolve", strings.NewReader(`{"decision":"approve"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Clowder-Actor", "agent")
+		rr := httptest.NewRecorder()
+		hA.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for agent-declared resolve on %s, got %d %s", action, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 6) group.wake binding & removed-cat revocation:
+	//    a) Cross-room forged payload (Room2 ID on Room1 topic/message) is rejected.
+	forgedPayload, _ := json.Marshal(groupWakePayload{
+		GroupID: room2.ID, MessageID: longWakeApr.SourceMessageID, WakeAgentIDs: []string{"banban"}, SenderName: "forged",
+	})
+	if _, err := srvA.engine.CreateApproval(ctx, engine.CreateApprovalInput{
+		TopicID: room1.TopicID, SourceMessageID: longWakeApr.SourceMessageID,
+		Kind: store.ApprovalKindAction, ActionType: groupWakeAction, Payload: forgedPayload,
+	}); err == nil {
+		t.Fatal("expected cross-room group.wake CreateApproval to fail")
+	}
+	//    b) Non-@ message cannot be turned into a group.wake approval card.
+	if _, _, err := gmB.SendHumanMessage(ctx, room1.ID, "普通聊天没有点名", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var plainMsgID string
+	for _, m := range mustServerTopicMsgs(t, stA, room1.TopicID) {
+		if m.Content == "普通聊天没有点名" {
+			plainMsgID = m.ID
+			break
+		}
+	}
+	nonMentionPayload, _ := json.Marshal(groupWakePayload{
+		GroupID: room1.ID, MessageID: plainMsgID, WakeAgentIDs: []string{"banban"},
+	})
+	if _, err := srvA.engine.CreateApproval(ctx, engine.CreateApprovalInput{
+		TopicID: room1.TopicID, SourceMessageID: plainMsgID,
+		Kind: store.ApprovalKindAction, ActionType: groupWakeAction, Payload: nonMentionPayload,
+	}); err == nil {
+		t.Fatal("expected non-@ group.wake CreateApproval to fail")
+	}
+	//    c) Removing banban from Room1 revokes stale group.wake approval execution.
+	emptyCats := []string{}
+	if _, err := gmA.UpdateGroupSettings(ctx, room1.ID, nil, &emptyCats, nil); err != nil {
+		t.Fatal(err)
+	}
+	resRemoved, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: longWakeApr.ID, Decision: "approve"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resRemoved.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("removed cat must not be woken by stale group.wake card, got status=%s err=%s", resRemoved.ExecStatus, resRemoved.ExecError)
+	}
+}
+
+func mustServerTopicMsgs(t *testing.T, st *store.Store, topicID string) []store.Message {
+	t.Helper()
+	msgs, err := st.ListMessages(context.Background(), topicID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
 }

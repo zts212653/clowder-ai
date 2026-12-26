@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -201,5 +203,81 @@ func TestDeliverGroupIncomingPreservesApostropheAndSanitizesMetaDelimiter(t *tes
 	}
 	if !strings.Contains(pipeMsg.EventMeta.Title, "replyTo=X Y|") {
 		t.Fatalf("expected replyTo pipe sanitized in EventMeta.Title, got %+v", pipeMsg.EventMeta)
+	}
+}
+
+func TestBusyGroupExternalAutoWakeStampsRotatedSegmentMeta(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ready := make(chan struct{})
+	resume := make(chan struct{})
+	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "owner-started"})
+		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "Example"})
+		close(ready)
+		select {
+		case <-steerCh:
+		case <-time.After(5 * time.Second):
+			return
+		}
+		<-resume
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "after-remote"})
+	})
+	tp, err := eng.EnsureGroupTopic(ctx, "rg_busy_meta", "忙态红标测试群")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var broadcastMeta *store.EventMeta
+	eng.SetGroupTurnHooks(nil, func(_ context.Context, _ string, _ store.Agent, _ string, m store.Message) {
+		if strings.Contains(m.Content, "after-remote") {
+			broadcastMeta = m.EventMeta
+		}
+	})
+	ev, cleanup := eng.Broker().Subscribe(tp.ID)
+	defer cleanup()
+
+	if _, err := eng.PostGroupHumanMessage(ctx, tp.ID, "user", "@claude hello", nil, "rg_busy_meta", 1, []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	<-ready
+	waitForAgentSSE(t, ev, "tool_event", "claude")
+
+	src, err := eng.DeliverGroupIncoming(ctx, GroupIncomingDelivery{
+		GroupID: "rg_busy_meta", Seq: 2, SenderName: "remote", SenderKind: "human",
+		Text: "@claude new", WakeLocalAgentIDs: []string{"claude"},
+	})
+	close(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	msgs, err := st.ListMessages(ctx, tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawOwnerSeg, sawAutoSeg bool
+	for _, m := range msgs {
+		if m.SenderType != store.SenderAgent {
+			continue
+		}
+		if strings.Contains(m.Content, "owner-started") {
+			sawOwnerSeg = true
+			if m.EventMeta != nil {
+				t.Fatalf("owner-started segment must not carry auto EventMeta: %+v", m.EventMeta)
+			}
+		}
+		if m.TriggerMessageID == src.ID || strings.Contains(m.Content, "after-remote") {
+			sawAutoSeg = true
+			if m.EventMeta == nil || m.EventMeta.EventType != GroupEventType || m.EventMeta.TopicKey != "auth=auto" {
+				t.Fatalf("rotated external auto-wake segment missing auth=auto EventMeta: %+v", m.EventMeta)
+			}
+		}
+	}
+	if !sawOwnerSeg || !sawAutoSeg {
+		t.Fatalf("expected both owner segment (%v) and external auto-wake segment (%v)", sawOwnerSeg, sawAutoSeg)
+	}
+	if broadcastMeta == nil || broadcastMeta.TopicKey != "auth=auto" {
+		t.Fatalf("expected broadcast hook to receive auth=auto EventMeta, got %+v", broadcastMeta)
 	}
 }

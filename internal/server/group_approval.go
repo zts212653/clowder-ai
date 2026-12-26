@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -16,6 +17,8 @@ import (
 const (
 	groupWakeAction = "group.wake"
 	groupSendAction = "group.send"
+
+	maxGroupWakePreviewRunes = 1800
 )
 
 type groupWakePayload struct {
@@ -26,41 +29,43 @@ type groupWakePayload struct {
 	SenderDeviceID string   `json:"senderDeviceId,omitempty"`
 }
 
-type groupWakeHandler struct{ s *Server }
-
-func (groupWakeHandler) ActionType() string  { return groupWakeAction }
-func (groupWakeHandler) ActionLabel() string { return "允许群内 @ 唤醒本机猫" }
-func (groupWakeHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
-	return store.ApprovalWakeNever
+func parseGroupEventTitleFields(rawTitle string) (owner, dev string) {
+	for _, part := range strings.Split(rawTitle, "|") {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "owner":
+			owner = strings.TrimSpace(v)
+		case "dev":
+			dev = strings.TrimSpace(v)
+		}
+	}
+	return owner, dev
 }
 
-func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
-	var p groupWakePayload
-	var result engine.ApprovalValidation
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return result, err
+func truncateApprovalPreviewRunes(raw string, maxRunes int) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || maxRunes <= 0 {
+		return s
 	}
-	p.GroupID = strings.TrimSpace(p.GroupID)
-	p.MessageID = strings.TrimSpace(p.MessageID)
-	p.SenderName = strings.TrimSpace(p.SenderName)
-	p.SenderDeviceID = strings.TrimSpace(p.SenderDeviceID)
-	if p.GroupID == "" || p.MessageID == "" {
-		return result, errors.New("缺少群聊或触发消息标识")
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
 	}
-	g, err := h.s.store.GetCatGroup(ctx, p.GroupID)
+	const suffix = "…（全文过长已截断）"
+	keep := maxRunes - len([]rune(suffix))
+	if keep < 1 {
+		keep = 1
+	}
+	return string(runes[:keep]) + suffix
+}
+
+func (s *Server) filterCurrentGroupWakeTargets(ctx context.Context, g store.CatGroup, candidateIDs []string) ([]string, []string, error) {
+	agents, err := s.listResolvedAgents(ctx)
 	if err != nil {
-		return result, errors.New("未找到对应的猫猫群")
-	}
-	srcMsg, err := h.s.store.GetMessage(ctx, p.MessageID)
-	if err != nil {
-		return result, errors.New("触发消息已不存在")
-	}
-	if tp.ID != "" && srcMsg.TopicID != tp.ID {
-		return result, errors.New("触发消息不属于当前群聊话题")
-	}
-	agents, err := h.s.listResolvedAgents(ctx)
-	if err != nil {
-		return result, err
+		return nil, nil, err
 	}
 	byID := make(map[string]store.Agent, len(agents))
 	for _, a := range agents {
@@ -72,10 +77,10 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	for _, cid := range g.MyCatIDs {
 		allowedInGroup[strings.TrimSpace(cid)] = struct{}{}
 	}
-	validIDs := make([]string, 0, len(p.WakeAgentIDs))
-	targetNames := make([]string, 0, len(p.WakeAgentIDs))
-	seen := make(map[string]struct{}, len(p.WakeAgentIDs))
-	for _, rawID := range p.WakeAgentIDs {
+	validIDs := make([]string, 0, len(candidateIDs))
+	targetNames := make([]string, 0, len(candidateIDs))
+	seen := make(map[string]struct{}, len(candidateIDs))
+	for _, rawID := range candidateIDs {
 		id := strings.TrimSpace(rawID)
 		if id == "" {
 			continue
@@ -98,12 +103,94 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 		}
 		targetNames = append(targetNames, name)
 	}
+	return validIDs, targetNames, nil
+}
+
+type groupWakeHandler struct{ s *Server }
+
+func (groupWakeHandler) ActionType() string  { return groupWakeAction }
+func (groupWakeHandler) ActionLabel() string { return "允许群内 @ 唤醒本机猫" }
+func (groupWakeHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
+	return store.ApprovalWakeNever
+}
+
+func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json.RawMessage) (engine.ApprovalValidation, error) {
+	var p groupWakePayload
+	var result engine.ApprovalValidation
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return result, err
+	}
+	p.GroupID = strings.TrimSpace(p.GroupID)
+	p.MessageID = strings.TrimSpace(p.MessageID)
+	if p.GroupID == "" || p.MessageID == "" {
+		return result, errors.New("缺少群聊或触发消息标识")
+	}
+	g, err := h.s.store.GetCatGroup(ctx, p.GroupID)
+	if err != nil {
+		return result, errors.New("未找到对应的猫猫群")
+	}
+	if tp.ID == "" || tp.ExternalKey != store.GroupTopicExternalKey(g.ID) || (g.TopicID != "" && g.TopicID != tp.ID) {
+		return result, errors.New("审批话题与目标猫猫群不匹配")
+	}
+	srcMsg, err := h.s.store.GetMessage(ctx, p.MessageID)
+	if err != nil {
+		return result, errors.New("触发消息已不存在")
+	}
+	if srcMsg.TopicID != tp.ID ||
+		srcMsg.SenderType != store.SenderEvent ||
+		srcMsg.EventMeta == nil ||
+		srcMsg.EventMeta.EventType != engine.GroupEventType ||
+		strings.TrimSpace(srcMsg.EventMeta.SourceID) != "group:"+g.ID {
+		return result, errors.New("触发消息不是该猫猫群的外部来信")
+	}
+	authorOwner, authorDev := parseGroupEventTitleFields(srcMsg.EventMeta.Title)
+	myID := h.s.groupMyDeviceID()
+	if authorDev == "" || (myID != "" && authorDev == myID) {
+		return result, errors.New("触发消息缺少合法的外部发送者身份")
+	}
+
+	// Re-verify explicit @-mentions against the group's authoritative member roster so
+	// non-@ messages or fabricated target cats can never be turned into wake cards.
+	var members []store.CatGroupMember
+	if mgr := h.s.remoteState.groups; mgr != nil {
+		members = mgr.ResolvedMembers(ctx, g)
+	} else {
+		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
+	}
+	mentions := friends.ParseGroupMentions(srcMsg.Content, members)
+	actualMentioned := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
+		Group:   g,
+		Members: members,
+		Wire:    friends.WireMessage{Mentions: mentions},
+	}, myID)
+	if len(actualMentioned) == 0 {
+		return result, errors.New("触发消息未显式 @ 本机群内猫")
+	}
+	mentionedSet := make(map[string]struct{}, len(actualMentioned))
+	for _, cid := range actualMentioned {
+		mentionedSet[cid] = struct{}{}
+	}
+	candidates := make([]string, 0, len(p.WakeAgentIDs))
+	for _, cid := range p.WakeAgentIDs {
+		cid = strings.TrimSpace(cid)
+		if _, ok := mentionedSet[cid]; ok {
+			candidates = append(candidates, cid)
+		}
+	}
+	if len(candidates) == 0 {
+		return result, errors.New("请求唤醒的本机猫与触发消息 @ 目标不符")
+	}
+	validIDs, targetNames, err := h.s.filterCurrentGroupWakeTargets(ctx, g, candidates)
+	if err != nil {
+		return result, err
+	}
 	if len(validIDs) == 0 {
 		return result, errors.New("没有可唤醒的本机群内猫")
 	}
 	p.WakeAgentIDs = validIDs
 
-	sender := p.SenderName
+	// Derive authoritative sender display name from persisted message metadata, never from untrusted payload fields.
+	sender := authorOwner
 	if sender == "" {
 		sender = strings.TrimSpace(srcMsg.SenderName)
 	}
@@ -111,6 +198,7 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 		sender = "群友"
 	}
 	p.SenderName = sender
+	p.SenderDeviceID = authorDev
 	catList := strings.Join(targetNames, "、")
 
 	result.Title = fmt.Sprintf("允许「%s」在群内 @ 唤醒 %s", sender, catList)
@@ -121,7 +209,7 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 		{Label: "发起成员", Value: sender},
 		{Label: "唤醒本机猫", Value: catList},
 	}
-	if body := strings.TrimSpace(srcMsg.Content); body != "" {
+	if body := truncateApprovalPreviewRunes(srcMsg.Content, maxGroupWakePreviewRunes); body != "" {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "触发消息", Value: body, Mono: true})
 	}
 	if len(srcMsg.Attachments) > 0 {
@@ -132,7 +220,11 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 			}
 		}
 		if len(names) > 0 {
-			preview = append(preview, store.ApprovalPreviewRow{Label: "附带文件", Value: strings.Join(names, "、"), Mono: true})
+			preview = append(preview, store.ApprovalPreviewRow{
+				Label: "附带文件",
+				Value: truncateApprovalPreviewRunes(strings.Join(names, "、"), maxGroupWakePreviewRunes),
+				Mono:  true,
+			})
 		}
 	}
 	result.Preview = preview
@@ -156,9 +248,24 @@ func (h groupWakeHandler) Execute(ctx context.Context, a store.Approval) (any, s
 	if err != nil {
 		return nil, "", errors.New("该猫猫群已退出或不存在")
 	}
+	if tp.ExternalKey != store.GroupTopicExternalKey(g.ID) || (g.TopicID != "" && g.TopicID != tp.ID) {
+		return nil, "", errors.New("审批话题与目标猫猫群不匹配")
+	}
 	srcMsg, err := h.s.store.GetMessage(ctx, p.MessageID)
 	if err != nil {
 		return nil, "", errors.New("触发消息已不存在")
+	}
+	if srcMsg.TopicID != tp.ID {
+		return nil, "", errors.New("触发消息不属于当前群聊话题")
+	}
+	// Re-filter against the group's CURRENT myCatIds and callable agents so cats removed from
+	// the group after the card was created can never be woken by a stale approval.
+	validWakeIDs, _, err := h.s.filterCurrentGroupWakeTargets(ctx, g, p.WakeAgentIDs)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(validWakeIDs) == 0 {
+		return nil, "", errors.New("目标猫已移出该猫猫群或不可用，无法唤醒")
 	}
 	// Decrypt any lazy group attachments so the woken local cats can read them directly.
 	if mgr := h.s.remoteState.groups; mgr != nil && len(srcMsg.Attachments) > 0 {
@@ -183,8 +290,8 @@ func (h groupWakeHandler) Execute(ctx context.Context, a store.Approval) (any, s
 		return nil, "", errors.New("engine unavailable")
 	}
 	// Owner-approved wake: WakeGroupLocalCats leaves groupAutoWake=false so no auto-allow red badge is shown.
-	h.s.engine.WakeGroupLocalCats(ctx, tp.ID, g.Name, srcMsg, p.WakeAgentIDs)
-	return map[string]any{"groupId": g.ID, "woken": p.WakeAgentIDs}, "已批准并唤醒本机猫回复", nil
+	h.s.engine.WakeGroupLocalCats(ctx, tp.ID, g.Name, srcMsg, validWakeIDs)
+	return map[string]any{"groupId": g.ID, "woken": validWakeIDs}, "已批准并唤醒本机猫回复", nil
 }
 
 type groupSendPayload struct {
@@ -247,7 +354,6 @@ func (h groupSendHandler) Validate(ctx context.Context, _ store.Topic, raw json.
 	p.FileNames = rawNames
 	for i, name := range rawNames {
 		if name != "" {
-			// Preserve explicit work/display filename in preview when provided.
 			if idx := strings.LastIndex(fileLabels[i], " ("); idx > 0 {
 				fileLabels[i] = name + fileLabels[i][idx:]
 			}
@@ -303,18 +409,17 @@ func (h groupSendHandler) Execute(ctx context.Context, a store.Approval) (any, s
 			if verr != nil {
 				return nil, "", verr
 			}
-			digestHex, _, herr := hashApprovalFile(realPath)
-			if herr != nil {
-				return nil, "", herr
-			}
-			if !strings.EqualFold(digestHex, p.FileSHA256[i]) {
-				return nil, "", errors.New("待发附件内容已变更，请重新提交审批")
-			}
 			name := ""
 			if i < len(p.FileNames) {
 				name = strings.TrimSpace(p.FileNames[i])
 			}
-			staged = append(staged, stagedWorkShareFile{Path: realPath, Name: name})
+			// Digest is verified against the exact bytes encrypted into the upload stream inside
+			// UploadGroupFileWithSHA256 — no duplicate pre-hash and zero TOCTOU window.
+			staged = append(staged, stagedWorkShareFile{
+				Path:           realPath,
+				Name:           name,
+				ApprovedSHA256: p.FileSHA256[i],
+			})
 		}
 	}
 	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, true)
@@ -333,17 +438,29 @@ func (s *Server) proposeGroupWakeApproval(ctx context.Context, topicID, msgID, g
 		SenderDeviceID: senderDeviceID,
 	})
 	if err != nil {
+		log.Printf("warn: marshal group.wake approval payload failed (group=%s msg=%s): %v", groupID, msgID, err)
 		return
 	}
 	allow := false
-	_, _ = s.engine.CreateApproval(ctx, engine.CreateApprovalInput{
+	if _, err := s.engine.CreateApproval(ctx, engine.CreateApprovalInput{
 		TopicID:         topicID,
 		SourceMessageID: msgID,
 		Kind:            store.ApprovalKindAction,
 		ActionType:      groupWakeAction,
 		Payload:         payload,
 		AllowNote:       &allow,
-	})
+	}); err != nil {
+		log.Printf("warn: create group.wake approval failed (group=%s msg=%s): %v", groupID, msgID, err)
+		if s.store != nil {
+			_, _ = s.store.CreateMessage(ctx, store.Message{
+				TopicID:    topicID,
+				SenderType: store.SenderSystem,
+				SenderName: "system",
+				Content:    fmt.Sprintf("收到群内 @ 唤醒请求（来自 %s），生成审批卡失败（%v），请在群内手动 @ 本机猫放行。", senderName, err),
+				Status:     store.StatusComplete,
+			})
+		}
+	}
 }
 
 func (s *Server) requestGroupSendApprovalFromStaged(

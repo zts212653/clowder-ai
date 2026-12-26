@@ -14,6 +14,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
+import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
@@ -403,6 +404,8 @@ function MobileDmEntryCard({
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
   const isFriendDM = isFriendDMMessage(dm);
+  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+  const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
   const peerChip = dm.peerTopicId ? (
     isFriendDM ? (
       <FriendPeerTopicChip className="m-dm-peer-btn"
@@ -427,7 +430,21 @@ function MobileDmEntryCard({
           </span>
           {dm.peerDirection === "out" && peerChip}
         </span>
-        <span className="m-msg-agent-time">{formatMsgTime(dm.createdAt)}</span>
+        <span className="friend-glass-right">
+          {showAutoAllowBadge && (
+            <AutoAllowWarningBadge
+              kind="friend"
+              onTighten={
+                friendDeviceId
+                  ? async () => {
+                      await api.updateFriend(friendDeviceId, { replyPolicy: "ask_before_send" });
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <span className="m-msg-agent-time">{formatMsgTime(dm.createdAt)}</span>
+        </span>
       </div>
       {dm.content && (
         <div className="m-dm-item-body">

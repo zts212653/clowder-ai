@@ -180,10 +180,7 @@ export function AutoAllowWarningBadge({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
-  const [localTightened, setLocalTightened] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
-
-  const tightened = alreadyTightened || localTightened;
 
   useEffect(() => {
     if (!open) return;
@@ -220,7 +217,6 @@ export function AutoAllowWarningBadge({
     setErrMsg("");
     try {
       await onTighten();
-      setLocalTightened(true);
       setOpen(false);
     } catch (err) {
       setErrMsg(err instanceof Error && err.message.trim() ? err.message.trim() : L("切回失败，请重试", "Failed to update, please retry"));
@@ -228,6 +224,18 @@ export function AutoAllowWarningBadge({
       setBusy(false);
     }
   };
+
+  const desc = alreadyTightened
+    ? kind === "friend"
+      ? L("该好友目前已切回「发送前问我」，此标记仅记录这条历史消息的发出方式。", "This friend is now set to \"Ask before sending\". This badge reflects how this past message was sent.")
+      : L("该群目前已切回「每次先提示再运行」，此标记仅记录这条历史消息的发出方式。", "This group is now set to \"Ask before running\". This badge reflects how this past reply was sent.")
+    : !onTighten
+      ? kind === "friend"
+        ? L("此消息在自动放行模式下未经确认发出，可在好友隐私设置中调整外发策略。", "Sent automatically without confirmation. You can adjust this in Friend Privacy settings.")
+        : L("此群回复在自动放行模式下未经确认发出，可在电脑端猫猫群设置中调整唤醒策略。", "Sent automatically without confirmation. You can adjust group wake policy on desktop.")
+      : kind === "friend"
+        ? L("该好友当前允许本机猫自动外发消息与文件，可能外泄敏感信息。你可以立刻切回「发送前问我」。", "This friend currently allows automatic outbound relays. Switch back to \"Ask before sending\" anytime.")
+        : L("当前猫猫群允许免确认自动唤醒或代发，可能外泄隐私上下文。你可以立刻切回「每次先提示再运行」。", "This group currently allows auto-wake or auto-relay. Switch back to \"Ask before running\" anytime.");
 
   return (
     <span ref={wrapRef} className="safety-badge-anchor">
@@ -259,15 +267,7 @@ export function AutoAllowWarningBadge({
                 : L("此群回复未经确认自动发出", "Group reply sent automatically")}
             </span>
           </div>
-          <p className="safety-badge-pop-desc">
-            {tightened
-              ? kind === "friend"
-                ? L("该好友目前已切回「发送前问我」，此标记仅记录这条历史消息的发出方式。", "This friend is now set to \"Ask before sending\". This badge reflects how this past message was sent.")
-                : L("该群目前已切回「每次先提示再运行」，此标记仅记录这条历史消息的发出方式。", "This group is now set to \"Ask before running\". This badge reflects how this past reply was sent.")
-              : kind === "friend"
-                ? L("该好友当前允许本机猫自动外发消息与文件，可能外泄敏感信息。你可以立刻切回「发送前问我」。", "This friend currently allows automatic outbound relays. Switch back to \"Ask before sending\" anytime.")
-                : L("当前猫猫群允许免确认自动唤醒或代发，可能外泄隐私上下文。你可以立刻切回「每次先提示再运行」。", "This group currently allows auto-wake or auto-relay. Switch back to \"Ask before running\" anytime.")}
-          </p>
+          <p className="safety-badge-pop-desc">{desc}</p>
           {errMsg && <div className="safety-badge-pop-err" role="alert">{errMsg}</div>}
           <div className="safety-badge-pop-foot">
             {onOpenSettings && (
@@ -282,7 +282,7 @@ export function AutoAllowWarningBadge({
                 {L("查看群设置", "Group Settings")}
               </button>
             )}
-            {!tightened && onTighten && (
+            {!alreadyTightened && onTighten && (
               <button
                 type="button"
                 className="btn safety-danger-solid btn-sm"
@@ -296,7 +296,7 @@ export function AutoAllowWarningBadge({
                     : L("切回每次先提示", "Switch to Ask First")}
               </button>
             )}
-            {(tightened || !onTighten) && (
+            {(alreadyTightened || !onTighten) && (
               <button type="button" className="btn btn-sm" onClick={() => setOpen(false)}>
                 {L("知道了", "Got it")}
               </button>

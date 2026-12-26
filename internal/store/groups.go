@@ -393,3 +393,16 @@ func (s *Store) UpdateMessageAttachments(ctx context.Context, messageID string, 
 	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
 	return err
 }
+
+// UpdateMessageEventMeta updates the event_meta_json column on an existing message
+// (used when a running group turn is steered by an external auto-wake before producing output).
+func (s *Store) UpdateMessageEventMeta(ctx context.Context, messageID string, meta *EventMeta) error {
+	raw := ""
+	if meta != nil {
+		raw = marshalJSON(meta, "")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE messages SET event_meta_json = ?, updated_at = ? WHERE id = ?
+	`, raw, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
+	return err
+}

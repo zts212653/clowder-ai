@@ -621,15 +621,27 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var body struct {
-		Text      string   `json:"text"`
-		FilePaths []string `json:"filePaths"`
-		WorkRefs  []string `json:"workRefs"`
-		AgentID   string   `json:"agentId"`
-		TopicID   string   `json:"topicId"`
+		Text        string   `json:"text"`
+		FilePaths   []string `json:"filePaths"`
+		WorkRefs    []string `json:"workRefs"`
+		AgentID     string   `json:"agentId"`
+		TopicID     string   `json:"topicId"`
+		DirectHuman bool     `json:"directHuman"`
 	}
 	if err := decodeJSONWithLimit(r, &body, largeJSONBodyLimitBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	aid := strings.TrimSpace(body.AgentID)
+	if body.DirectHuman && aid != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("directHuman 与 agentId 不能同时指定"))
+		return
+	}
+	if aid != "" {
+		if _, aerr := s.store.GetAgent(r.Context(), aid); aerr != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本机猫成员"))
+			return
+		}
 	}
 	g, err := s.resolveGroupByIDOrName(r.Context(), id)
 	if err != nil {
@@ -642,8 +654,8 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	aid := strings.TrimSpace(body.AgentID)
-	needApproval := aid != "" && g.WakePolicy == store.GroupWakeConfirm
+	isExplicitHuman := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
+	needApproval := !isExplicitHuman && g.WakePolicy == store.GroupWakeConfirm
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
 		approvalTopicID = g.TopicID
