@@ -3,7 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Message, Topic, TopicQueueSnapshot } from "../src/lib/api.ts";
-import { FakeEventSource, installGlobals, makeMemoryStorage, makeMessage, makeTopic, withViteSSR } from "./_helpers.ts";
+import { FakeEventSource, createMinimalReactDom, makeMessage, makeTopic, withViteSSR } from "./_helpers.ts";
 
 function createTestDom() {
   const rowTop = (id: string) => {
@@ -11,72 +11,17 @@ function createTestDom() {
     return m ? Number(m[1]) * 50 : 0;
   };
   let renderedIds = new Set<string>();
-  const makeNode = (tag: string, nodeType = 1) => ({
-    nodeType,
-    nodeName: tag.toUpperCase(),
-    tagName: tag.toUpperCase(),
-    childNodes: [] as unknown[],
-    parentNode: null as unknown,
-    style: {},
-    dataset: {} as Record<string, string>,
-    scrollTop: 0,
-    scrollHeight: 12000,
-    clientHeight: 400,
-    isConnected: true,
-    ownerDocument: null as unknown,
-    get firstChild() { return this.childNodes[0] ?? null; },
-    appendChild(c: Record<string, unknown>) { c.parentNode = this; this.childNodes.push(c); return c; },
-    removeChild(c: Record<string, unknown>) {
-      const i = this.childNodes.indexOf(c);
-      if (i >= 0) this.childNodes.splice(i, 1);
-      c.parentNode = null;
-      return c;
-    },
-    insertBefore(c: Record<string, unknown>, ref: unknown) {
-      c.parentNode = this;
-      const i = this.childNodes.indexOf(ref);
-      if (i >= 0) this.childNodes.splice(i, 0, c); else this.childNodes.push(c);
-      return c;
-    },
-    addEventListener() {},
-    removeEventListener() {},
-    getBoundingClientRect: () => ({ top: 0, bottom: 400, height: 400, left: 0, right: 400, width: 400 }),
-    querySelector(sel: string) {
+  const base = createMinimalReactDom();
+  const scroller = Object.assign(base.makeNode("div"), {
+    querySelector(this: { scrollTop: number }, sel: string) {
       const m = sel.match(/data-scroll-anchor="([^"]+)"/);
       if (!m || !renderedIds.has(m[1])) return null;
       const top = rowTop(m[1]) - this.scrollTop;
       return { getBoundingClientRect: () => ({ top, bottom: top + 40, height: 40, left: 0, right: 400, width: 400 }) };
     },
-    scrollTo({ top }: { top?: number }) { if (typeof top === "number") this.scrollTop = top; },
   });
-  const doc: Record<string, unknown> = {
-    nodeType: 9,
-    visibilityState: "visible",
-    activeElement: null,
-    defaultView: null as unknown,
-    body: makeNode("body"),
-    createElement: (tag: string) => { const n = makeNode(tag, 1); n.ownerDocument = doc; return n; },
-    createTextNode: (v: string) => { const n = makeNode("#text", 3); (n as Record<string, unknown>).nodeValue = v; n.ownerDocument = doc; return n; },
-    createComment: () => { const n = makeNode("#comment", 8); n.ownerDocument = doc; return n; },
-    getElementById: () => null,
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  const win: Record<string, unknown> = {
-    document: doc,
-    location: { origin: "http://localhost", pathname: "/", search: "", hash: "" },
-    localStorage: makeMemoryStorage(),
-    HTMLIFrameElement: class {},
-    requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0) as unknown as number,
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-    setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {},
-    performance, Event, CustomEvent,
-  };
-  doc.defaultView = win;
-  const scroller = makeNode("div");
-  const container = doc.createElement("div") as Record<string, unknown>;
   return {
-    doc, win, container, scroller, rowTop,
+    ...base, scroller, rowTop,
     setVisibleIds: (ids: string[]) => { renderedIds = new Set(ids); },
     anchorOffset: (id: string) => rowTop(id) - scroller.scrollTop,
   };
@@ -97,17 +42,7 @@ const drain = async (pred?: () => boolean, maxTicks = 20) => {
 test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression counterexamples", async (t) => {
   const dom = createTestDom();
   FakeEventSource.reset();
-  const restore = installGlobals({
-    IS_REACT_ACT_ENVIRONMENT: true,
-    window: dom.win,
-    document: dom.doc,
-    localStorage: dom.win.localStorage,
-    EventSource: FakeEventSource,
-    Element: class {},
-    HTMLElement: class {},
-    requestAnimationFrame: dom.win.requestAnimationFrame,
-    cancelAnimationFrame: dom.win.cancelAnimationFrame,
-  });
+  const restore = dom.install();
 
   try {
     await withViteSSR(async (vite) => {
@@ -115,6 +50,7 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
       const { useChatTimelineScroll } = (await vite.ssrLoadModule("/src/components/chat/useChatTimelineScroll.ts")) as typeof import("../src/components/chat/useChatTimelineScroll.ts");
       const cacheMod = await vite.ssrLoadModule("/src/lib/viewCache.ts");
       const scrollMemMod = await vite.ssrLoadModule("/src/lib/scrollMemory.ts");
+      const toastMod = (await vite.ssrLoadModule("/src/lib/toast.ts")) as typeof import("../src/lib/toast.ts");
 
       type SnapResp = { messages: Message[]; hasMore: boolean; oldestSeq?: number; activeAgents?: string[]; activeAgentStates?: Record<string, unknown>; queue?: TopicQueueSnapshot; status?: number };
       let listHandler: (url: URL) => Promise<SnapResp> = async () => ({ messages: [], hasMore: false, activeAgents: [] });
@@ -142,7 +78,27 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
       let latestStream!: ReturnType<typeof useTopicStream>;
       let latestScroll!: ReturnType<typeof useChatTimelineScroll>;
 
-      function Harness({ topic, topics, viewedId, withScroll }: { topic: Topic | null; topics: Topic[]; viewedId: string | null; withScroll?: boolean }) {
+      function Harness({
+        topic,
+        topics,
+        viewedId,
+        withScroll,
+        focusMessageId,
+        focusTargetSeq,
+        focusMessageSeq,
+        onFocusMessageHandled,
+        onSearchHit,
+      }: {
+        topic: Topic | null;
+        topics: Topic[];
+        viewedId: string | null;
+        withScroll?: boolean;
+        focusMessageId?: string | null;
+        focusTargetSeq?: number;
+        focusMessageSeq?: number;
+        onFocusMessageHandled?: (seq?: number) => void;
+        onSearchHit?: (id: string, seq: number) => void;
+      }) {
         const activeIdRef = React.useRef<string | null>(topic?.id ?? null);
         activeIdRef.current = topic?.id ?? null;
         const creatingRef = React.useRef(false);
@@ -170,6 +126,12 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
           onLoadOlderMessages: stream.loadOlderMessages,
           onEnsureAllMessagesLoaded: stream.ensureAllMessagesLoaded,
           onBackfillToAnchor: stream.backfillToAnchor,
+          onLoadMessagesToSeq: stream.loadMessagesToSeq,
+          onSearchHit: onSearchHit ?? noop,
+          focusMessageId,
+          focusTargetSeq,
+          focusMessageSeq,
+          onFocusMessageHandled,
         });
         if (withScroll) {
           scroll.timelineRef.current = dom.scroller as never;
@@ -339,6 +301,119 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
         await act(async () => { slowA2.resolve({ messages: seqMsgs("tp-lock-a", 1, 60), hasMore: false, oldestSeq: 1, activeAgents: [] }); });
         await drain(() => latestStream.resolvedTopicMessages.length === 120);
         assert.equal(latestStream.resolvedLoadingOlderMessages, false);
+
+        // 6. refreshTopicSnapshot racing with both backfill APIs across same-tick, delete-after-prepend,
+        //    failed-refresh recovery, continuous snapshot, and window-shift-left (no resurrection or stale overwrite).
+        for (const mode of ["toSeq", "older"] as const) {
+          const triggerPage = () => (mode === "toSeq" ? latestStream.loadMessagesToSeq(10) : latestStream.loadOlderMessages());
+          const tidA = `tp-race-a-${mode}`;
+          const tpA = makeTopic({ id: tidA, unreadCount: 0, lastReadSeq: 120 });
+          const snapFail = Promise.withResolvers<SnapResp>();
+          const snapOk = Promise.withResolvers<SnapResp>();
+          const pageA = Promise.withResolvers<SnapResp>();
+          let sCalls = 0;
+          listHandler = async (url) => {
+            if (!Number(url.searchParams.get("beforeSeq") || "0")) {
+              sCalls += 1;
+              if (sCalls === 1) return { messages: seqMsgs(tidA, 61, 120), hasMore: true, oldestSeq: 61, activeAgents: [] };
+              return sCalls === 2 ? snapFail.promise : snapOk.promise;
+            }
+            return pageA.promise;
+          };
+          await render({ topic: tpA, topics: [tpA], viewedId: tidA });
+          const esA = FakeEventSource.instances.at(-1)!;
+          await act(async () => { esA.emit("ready", {}); });
+          await drain(() => latestStream.resolvedTopicMessagesAuthoritative);
+
+          // Same-tick completion + SSE delete of m10 + failed first refresh followed by second refresh.
+          await act(async () => {
+            const r1 = latestStream.refreshTopicSnapshot(tidA);
+            const p1 = triggerPage();
+            pageA.resolve({ messages: seqMsgs(tidA, 1, 60), hasMore: false, oldestSeq: 1, activeAgents: [] });
+            snapFail.resolve({ messages: [], hasMore: false, status: 500 });
+            await Promise.all([r1, p1]);
+          });
+          await act(async () => { esA.emit("message_deleted", { messageId: "m10" }); });
+          await drain(() => !latestStream.resolvedTopicMessages.some((m) => m.id === "m10"));
+          await act(async () => {
+            const r2 = latestStream.refreshTopicSnapshot(tidA);
+            snapOk.resolve({ messages: seqMsgs(tidA, 62, 121), hasMore: true, oldestSeq: 62, activeAgents: [] });
+            await r2;
+          });
+          await drain(() => latestStream.resolvedTopicMessages.at(-1)?.seq === 121);
+          assert.equal(latestStream.resolvedTopicMessages[0]?.seq, 1, `${mode}: must keep 1..60 across same-tick + retry refresh`);
+          assert.equal(latestStream.resolvedTopicMessages.some((m) => m.id === "m10"), false, `${mode}: must not resurrect deleted m10`);
+          assert.equal(latestStream.resolvedTopicMessages.length, 120);
+
+          // Window shifts left to #59 (m60 deleted, m59 updated) before late older page arrives: must not resurrect m60 or overwrite m59.
+          const tidShift = `tp-shift-${mode}`;
+          const tpShift = makeTopic({ id: tidShift, unreadCount: 0, lastReadSeq: 120 });
+          const shiftPage = Promise.withResolvers<SnapResp>();
+          const shiftSnap = Promise.withResolvers<SnapResp>();
+          sCalls = 0;
+          listHandler = async (url) => {
+            if (!Number(url.searchParams.get("beforeSeq") || "0")) {
+              return ++sCalls === 1
+                ? { messages: seqMsgs(tidShift, 61, 120), hasMore: true, oldestSeq: 61, activeAgents: [] }
+                : shiftSnap.promise;
+            }
+            return shiftPage.promise;
+          };
+          await render({ topic: tpShift, topics: [tpShift], viewedId: tidShift });
+          await act(async () => { FakeEventSource.instances.at(-1)!.emit("ready", {}); });
+          await drain(() => latestStream.resolvedTopicMessagesAuthoritative);
+          await act(async () => {
+            const pShift = triggerPage();
+            const rShift = latestStream.refreshTopicSnapshot(tidShift);
+            const shifted = [makeMessage({ id: "m59", topicId: tidShift, seq: 59, content: "fresh-59" }), ...seqMsgs(tidShift, 61, 120)];
+            shiftSnap.resolve({ messages: shifted, hasMore: true, oldestSeq: 59, activeAgents: [] });
+            await rShift;
+            shiftPage.resolve({ messages: seqMsgs(tidShift, 1, 60), hasMore: false, oldestSeq: 1, activeAgents: [] });
+            await pShift;
+          });
+          await drain();
+          assert.equal(latestStream.resolvedTopicMessages.some((m) => m.id === "m60"), false, `${mode}: late page must not resurrect deleted m60`);
+          assert.equal(latestStream.resolvedTopicMessages.find((m) => m.id === "m59")?.content, "fresh-59", `${mode}: late page must not overwrite fresh m59`);
+        }
+
+        // 7. Focus jump feedback: targetSeq > maxLoadedSeq warns "not synced"; late 500 from superseded focus
+        //    must never re-emit toast or invoke onFocusMessageHandled out of order.
+        const tpToast = makeTopic({ id: "tp-toast", unreadCount: 0, lastReadSeq: 120 });
+        const delayed500 = Promise.withResolvers<SnapResp>();
+        listHandler = async (url) => {
+          if (!Number(url.searchParams.get("beforeSeq") || "0")) {
+            return { messages: seqMsgs("tp-toast", 61, 120), hasMore: true, oldestSeq: 61, activeAgents: [] };
+          }
+          return delayed500.promise;
+        };
+        await render({ topic: tpToast, topics: [tpToast], viewedId: "tp-toast", withScroll: true });
+        await act(async () => { FakeEventSource.instances.at(-1)!.emit("ready", {}); });
+        await drain(() => latestStream.resolvedTopicMessagesAuthoritative);
+
+        toastMod.resetToastsForTest();
+        const handledSeqs: number[] = [];
+        const onHandled = (s?: number) => { if (s !== undefined) handledSeqs.push(s); };
+        await render({
+          topic: tpToast, topics: [tpToast], viewedId: "tp-toast", withScroll: true,
+          focusMessageId: "m130", focusTargetSeq: 130, focusMessageSeq: 1, onFocusMessageHandled: onHandled,
+        });
+        await drain(() => handledSeqs.includes(1));
+        assert.match(toastMod.getToasts().find((x) => x.key === "chat-jump-seq")?.title ?? "", /尚未同步|synced/);
+
+        // Start a delayed 500 backfill (#2), supersede it with an already-loaded hit (#3), then settle the delayed 500.
+        await render({
+          topic: tpToast, topics: [tpToast], viewedId: "tp-toast", withScroll: true,
+          focusMessageId: "m10", focusTargetSeq: 10, focusMessageSeq: 2, onFocusMessageHandled: onHandled,
+        });
+        await drain(() => latestStream.resolvedLoadingOlderMessages);
+        await render({
+          topic: tpToast, topics: [tpToast], viewedId: "tp-toast", withScroll: true,
+          focusMessageId: "m115", focusTargetSeq: 115, focusMessageSeq: 3, onFocusMessageHandled: onHandled,
+        });
+        await act(async () => { delayed500.resolve({ messages: [], hasMore: true, status: 500 }); });
+        await drain();
+        assert.equal(handledSeqs.includes(2), false, "superseded delayed 500 must not fire onFocusMessageHandled(2)");
+        assert.equal(toastMod.getToasts().some((x) => x.key === "chat-jump-seq"), false, "superseded delayed 500 must not re-pop jump toast");
       } finally {
         await act(async () => { root.unmount(); });
       }

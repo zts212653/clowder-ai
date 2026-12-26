@@ -319,17 +319,25 @@ function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () =>
   ensureDefaultTopicRef.current = session.ensureDefaultTopic;
   resetEmptyHostRef.current = session.resetForEmptyHost;
 
-  const [focusReq, setFocusReq] = useState<{ topicId: string; messageId: string; seq: number } | null>(null);
+  const [focusReq, setFocusReq] = useState<{
+    topicId: string;
+    messageId: string;
+    targetSeq?: number;
+    seq: number;
+  } | null>(null);
   const focusSeqRef = useRef(0);
-  const requestFocusMessage = useCallback((topicId: string, messageId?: string | null) => {
-    const trimmed = messageId?.trim();
-    if (!topicId || !trimmed) {
-      setFocusReq(null);
-      return;
-    }
-    focusSeqRef.current += 1;
-    setFocusReq({ topicId, messageId: trimmed, seq: focusSeqRef.current });
-  }, []);
+  const requestFocusMessage = useCallback(
+    (topicId: string, messageId?: string | null, targetSeq?: number) => {
+      const trimmed = messageId?.trim();
+      if (!topicId || !trimmed) {
+        setFocusReq(null);
+        return;
+      }
+      focusSeqRef.current += 1;
+      setFocusReq({ topicId, messageId: trimmed, targetSeq, seq: focusSeqRef.current });
+    },
+    [],
+  );
   const clearFocusMessage = useCallback((seq?: number) => {
     setFocusReq((curr) => {
       if (!curr) return null;
@@ -342,11 +350,17 @@ function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () =>
   const scroll = useMobileTimelineScroll({
     activeTopicId,
     messagesTopicId: session.messagesTopicId,
+    initialSyncPending: session.initialSyncPending,
     messages: session.messages,
     hasMoreMessages: session.hasMoreMessages,
     loadingOlder: session.loadingOlder,
     onLoadOlder: session.handleLoadOlderMessages,
+    onLoadMessagesToSeq: session.handleLoadMessagesToSeq,
+    onSearchHit: (mid, targetSeq) => {
+      if (activeTopicId) requestFocusMessage(activeTopicId, mid, targetSeq);
+    },
     focusMessageId: focusReq && focusReq.topicId === activeTopicId ? focusReq.messageId : null,
+    focusTargetSeq: focusReq && focusReq.topicId === activeTopicId ? focusReq.targetSeq : undefined,
     focusMessageSeq: focusReq && focusReq.topicId === activeTopicId ? focusReq.seq : 0,
     onFocusMessageHandled: clearFocusMessage,
   });
@@ -445,14 +459,14 @@ interface MobileRelayMainBodyProps {
   hasAttentionTargets: boolean;
   L: (zh: string, en: string) => string;
   onExitTopic: () => void;
-  onOpenTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
+  onOpenTopic: (tid: string, hostId?: string, focusMessageId?: string, focusTargetSeq?: number) => void;
   onOpenFriendTopic: (topic: Topic) => void;
   onOpenEvolution: (apr: Approval, opts?: EvolutionDetailOpenOptions) => void;
   onOpenSheet: (s: MobileSheet) => void;
   onChangeWorkbenchSection: (s: MobileWorkbenchSection) => void;
   onRetryConnection: () => void;
   onJumpAttention: () => void;
-  onFocusMessage: (topicId: string, mid: string) => void;
+  onFocusMessage: (topicId: string, mid: string, targetSeq?: number) => void;
   onOpenFilePreview: (ref: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
@@ -475,8 +489,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           onRetryConnection={p.onRetryConnection}
           onDismissStatus={() => void session.handleDismissStatus()}
           onJumpAttention={p.hasAttentionTargets ? p.onJumpAttention : undefined}
-          onSelectSearchMessage={(mid) => {
-            if (session.activeTopic?.id) p.onFocusMessage(session.activeTopic.id, mid);
+          onSelectSearchMessage={(mid, targetSeq) => {
+            if (session.activeTopic?.id) p.onFocusMessage(session.activeTopic.id, mid, targetSeq);
           }}
         />
         <MobileTimelineView
@@ -522,7 +536,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         topics={host.topics} projects={host.projects} agentById={host.agentById}
         hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
         hostLoadError={host.hostLoadError} L={L}
-        onSelectTopic={(tid, mid) => p.onOpenTopic(tid, undefined, mid)}
+        onSelectTopic={(tid, mid, targetSeq) => p.onOpenTopic(tid, undefined, mid, targetSeq)}
         onOpenNewTopic={() => p.onOpenSheet("newTopic")}
         onOpenDevices={() => p.onOpenSheet("devices")}
         onRetryConnection={p.onRetryConnection}
@@ -612,10 +626,10 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const setHostTopics = host.setTopics;
   const activeHostId = host.activeHostId;
   const openTopicFullScreen = useCallback(
-    (tid: string, hostId?: string, focusMessageId?: string) => {
+    (tid: string, hostId?: string, focusMessageId?: string, focusTargetSeq?: number) => {
       selectMobileTopic(tid, hostId);
       setInTopicView(true);
-      if (focusMessageId) requestFocusMessage(tid, focusMessageId);
+      if (focusMessageId) requestFocusMessage(tid, focusMessageId, focusTargetSeq);
     },
     [selectMobileTopic, requestFocusMessage],
   );

@@ -13,6 +13,11 @@ import {
   type Work,
 } from "../../lib/api";
 import {
+  type SeqLoadResult,
+  fetchMessagesToSeq,
+  mergePrependedMessages,
+} from "../../lib/historyWindow";
+import {
   applyMobileAgentStatusChange,
   mergeMobileReconciledSnapshot,
   reconcileTopicActiveAgentsSnapshot,
@@ -34,6 +39,7 @@ interface PageMetaState {
   oldestSeq: number;
   loadingOlder: boolean;
   messagesLoading: boolean;
+  initialSyncPending: boolean;
 }
 
 const EMPTY_PAGE_META: PageMetaState = {
@@ -41,6 +47,7 @@ const EMPTY_PAGE_META: PageMetaState = {
   oldestSeq: 0,
   loadingOlder: false,
   messagesLoading: false,
+  initialSyncPending: false,
 };
 
 export interface UseMobileTopicSessionOptions {
@@ -89,6 +96,7 @@ function restoreOrResetTopicView(
       oldestSeq: cached.oldestSeq,
       loadingOlder: false,
       messagesLoading: false,
+      initialSyncPending: Boolean(tid),
     });
     return;
   }
@@ -98,7 +106,7 @@ function restoreOrResetTopicView(
   setters.setActiveAgentStates({});
   setters.setTopicQueue(null);
   setters.setTopicWorks([]);
-  setters.setPageMeta({ ...EMPTY_PAGE_META, messagesLoading: loadingIfEmpty });
+  setters.setPageMeta({ ...EMPTY_PAGE_META, messagesLoading: loadingIfEmpty, initialSyncPending: Boolean(tid) });
 }
 
 interface MobileSyncActions {
@@ -270,6 +278,11 @@ function createMobileTopicSyncController(params: {
     const baselinePrev = messagesRef.current;
     paginationEpochRef.current += 1;
     loadingOlderEpochRef.current = null;
+    setters.setPageMeta((prev) =>
+      prev.loadingOlder || (!preserveOlder && !prev.initialSyncPending)
+        ? { ...prev, loadingOlder: false, ...(preserveOlder ? {} : { initialSyncPending: true }) }
+        : prev,
+    );
     const prior = activeSync && activeSync.token === 0 ? activeSync : null;
     const sync = createEmptyMobileSync(token);
     if (prior) {
@@ -339,6 +352,7 @@ function createMobileTopicSyncController(params: {
             oldestSeq,
             loadingOlder: false,
             messagesLoading: false,
+            initialSyncPending: false,
           };
         });
         const lastSeq = reconciledLatest[reconciledLatest.length - 1]?.seq ?? 0;
@@ -349,7 +363,12 @@ function createMobileTopicSyncController(params: {
       })
       .finally(() => {
         if (isAlive() && syncToken === token) {
-          setters.setPageMeta((prev) => ({ ...prev, messagesLoading: false }));
+          setters.setPageMeta((prev) => ({
+            ...prev,
+            messagesLoading: false,
+            loadingOlder: false,
+            initialSyncPending: false,
+          }));
         }
       });
   };
@@ -364,20 +383,7 @@ function createMobileTopicSyncController(params: {
   };
 }
 
-function useTopicSessionSubscription({
-  activeTopicId,
-  activeHostId,
-  activeHostSessionReady,
-  messagesRef,
-  topicCacheRef,
-  sessionEpochRef,
-  paginationEpochRef,
-  activeSessionKeyRef,
-  loadingOlderEpochRef,
-  setters,
-  saveTopicCache,
-  refreshAllHostsInbox,
-}: {
+function useTopicSessionSubscription(p: {
   activeTopicId: string | undefined;
   activeHostId: string;
   activeHostSessionReady: boolean;
@@ -391,6 +397,10 @@ function useTopicSessionSubscription({
   saveTopicCache: (cacheKey: string, view: CachedTopicView) => void;
   refreshAllHostsInbox: () => Promise<void>;
 }) {
+  const {
+    activeTopicId, activeHostId, activeHostSessionReady, messagesRef, topicCacheRef, sessionEpochRef,
+    paginationEpochRef, activeSessionKeyRef, loadingOlderEpochRef, setters, saveTopicCache, refreshAllHostsInbox,
+  } = p;
   useEffect(() => {
     const tid = activeTopicId;
     const epoch = sessionEpochRef.current + 1;
@@ -473,18 +483,16 @@ function upsertTopicCache(
   }
 }
 
-interface UseLoadOlderMessagesOptions {
+function useMobileTopicPagination(p: {
   activeTopicId: string | undefined;
   activeHostId: string;
-  pageMeta: PageMetaState;
+  pageMetaRef: React.RefObject<PageMetaState>;
+  messagesRef: React.RefObject<Message[]>;
   sessionEpochRef: React.MutableRefObject<number>;
   paginationEpochRef: React.MutableRefObject<number>;
   activeSessionKeyRef: React.MutableRefObject<string>;
   loadingOlderEpochRef: React.MutableRefObject<number | null>;
-  topicApprovals: Record<string, Approval>;
-  activeAgents: string[];
-  topicQueue: TopicQueueSnapshot | null;
-  topicWorks: Work[];
+  cacheMetaRef: React.RefObject<Pick<CachedTopicView, "approvals" | "activeAgents" | "queue" | "works">>;
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   setPageMeta: React.Dispatch<React.SetStateAction<PageMetaState>>;
   saveTopicCache: (cacheKey: string, view: CachedTopicView) => void;
@@ -492,82 +500,84 @@ interface UseLoadOlderMessagesOptions {
   L: (zh: string, en: string) => string;
   onCapturePrependAnchor: () => void;
   onClearPrependAnchor: () => void;
-}
+}) {
+  const {
+    activeTopicId, activeHostId, pageMetaRef, messagesRef, sessionEpochRef, paginationEpochRef,
+    activeSessionKeyRef, loadingOlderEpochRef, cacheMetaRef, setMessages, setPageMeta,
+    saveTopicCache, showToast, L, onCapturePrependAnchor, onClearPrependAnchor,
+  } = p;
 
-function useLoadOlderTopicMessages({
-  activeTopicId,
-  activeHostId,
-  pageMeta,
-  sessionEpochRef,
-  paginationEpochRef,
-  activeSessionKeyRef,
-  loadingOlderEpochRef,
-  topicApprovals,
-  activeAgents,
-  topicQueue,
-  topicWorks,
-  setMessages,
-  setPageMeta,
-  saveTopicCache,
-  showToast,
-  L,
-  onCapturePrependAnchor,
-  onClearPrependAnchor,
-}: UseLoadOlderMessagesOptions) {
-  const handleLoadOlderMessages = useCallback(async () => {
-    const tid = activeTopicId;
-    const reqEpoch = sessionEpochRef.current;
-    const reqPageEpoch = paginationEpochRef.current;
-    const reqKey = tid && activeHostId ? `${activeHostId}:${tid}` : "";
-    if (
-      !tid || !activeHostId || !pageMeta.hasMore || pageMeta.loadingOlder ||
-      pageMeta.oldestSeq <= 0 || activeSessionKeyRef.current !== reqKey ||
-      loadingOlderEpochRef.current === reqPageEpoch
-    ) {
-      return;
-    }
-    const isStale = () =>
-      sessionEpochRef.current !== reqEpoch ||
-      paginationEpochRef.current !== reqPageEpoch ||
-      activeSessionKeyRef.current !== reqKey;
-    loadingOlderEpochRef.current = reqPageEpoch;
-    setPageMeta((prev) => ({ ...prev, loadingOlder: true }));
-    try {
-      const res = await api.listMessages(tid, {
-        compact: true, limit: MOBILE_PAGE_LIMIT, beforeSeq: pageMeta.oldestSeq,
-      });
-      if (isStale()) return;
-      const older = res.messages ?? [];
-      const nextHasMore = Boolean(res.hasMore);
-      const nextOldest = res.oldestSeq ?? older[0]?.seq ?? pageMeta.oldestSeq;
+  const commitPrepended = useCallback(
+    (reqKey: string, older: Message[], nextHasMore: boolean, nextOldest: number, isStale: () => boolean) => {
       onCapturePrependAnchor();
       setMessages((prev) => {
         if (isStale()) return prev;
-        const seen = new Set(prev.map((m) => m.id));
-        const merged = [...older.filter((m) => !seen.has(m.id)), ...prev];
-        saveTopicCache(reqKey, {
-          messages: merged, approvals: topicApprovals, activeAgents, queue: topicQueue,
-          works: topicWorks, hasMore: nextHasMore, oldestSeq: nextOldest,
-        });
+        const merged = mergePrependedMessages(older, prev);
+        saveTopicCache(reqKey, { ...cacheMetaRef.current, messages: merged, hasMore: nextHasMore, oldestSeq: nextOldest });
         return merged;
       });
-      if (isStale()) return;
-      setPageMeta((prev) => ({ ...prev, hasMore: nextHasMore, oldestSeq: nextOldest }));
-    } catch {
-      if (isStale()) return;
-      onClearPrependAnchor();
-      showToast(L("加载更早消息失败", "Failed to load earlier messages"));
-    } finally {
-      if (loadingOlderEpochRef.current === reqPageEpoch) loadingOlderEpochRef.current = null;
-      if (!isStale()) setPageMeta((prev) => ({ ...prev, loadingOlder: false }));
-    }
-  }, [
-    activeTopicId, activeHostId, pageMeta.hasMore, pageMeta.loadingOlder, pageMeta.oldestSeq,
-    sessionEpochRef, paginationEpochRef, activeSessionKeyRef, loadingOlderEpochRef, saveTopicCache,
-    topicApprovals, activeAgents, topicQueue, topicWorks, setMessages, setPageMeta, showToast, L,
-    onCapturePrependAnchor, onClearPrependAnchor,
-  ]);
-  return handleLoadOlderMessages;
+      if (!isStale()) setPageMeta((prev) => ({ ...prev, hasMore: nextHasMore, oldestSeq: nextOldest }));
+    },
+    [cacheMetaRef, onCapturePrependAnchor, saveTopicCache, setMessages, setPageMeta],
+  );
+
+  const runPaged = useCallback(
+    async <R,>(busy: R, task: (ctx: { tid: string; reqKey: string; meta: PageMetaState; isStale: () => boolean }) => Promise<R>): Promise<R> => {
+      const tid = activeTopicId;
+      const reqEpoch = sessionEpochRef.current;
+      const reqPageEpoch = paginationEpochRef.current;
+      const reqKey = tid && activeHostId ? `${activeHostId}:${tid}` : "";
+      const meta = pageMetaRef.current;
+      if (!tid || !activeHostId || meta.loadingOlder || activeSessionKeyRef.current !== reqKey || loadingOlderEpochRef.current === reqPageEpoch) return busy;
+      const isStale = () => sessionEpochRef.current !== reqEpoch || paginationEpochRef.current !== reqPageEpoch || activeSessionKeyRef.current !== reqKey;
+      loadingOlderEpochRef.current = reqPageEpoch;
+      setPageMeta((prev) => ({ ...prev, loadingOlder: true }));
+      try {
+        return await task({ tid, reqKey, meta, isStale });
+      } finally {
+        if (loadingOlderEpochRef.current === reqPageEpoch) loadingOlderEpochRef.current = null;
+        if (!isStale()) setPageMeta((prev) => ({ ...prev, loadingOlder: false }));
+      }
+    },
+    [activeHostId, activeSessionKeyRef, activeTopicId, loadingOlderEpochRef, pageMetaRef, paginationEpochRef, sessionEpochRef, setPageMeta],
+  );
+
+  const loadOlderMessages = useCallback(async (): Promise<boolean> => {
+    if (!pageMetaRef.current.hasMore || pageMetaRef.current.oldestSeq <= 0) return false;
+    return runPaged(false, async ({ tid, reqKey, meta, isStale }) => {
+      try {
+        const res = await api.listMessages(tid, { compact: true, limit: MOBILE_PAGE_LIMIT, beforeSeq: meta.oldestSeq });
+        if (isStale()) return false;
+        const older = res.messages ?? [];
+        commitPrepended(reqKey, older, Boolean(res.hasMore), res.oldestSeq ?? older[0]?.seq ?? meta.oldestSeq, isStale);
+        return true;
+      } catch {
+        if (isStale()) return false;
+        onClearPrependAnchor();
+        showToast(L("加载更早消息失败", "Failed to load earlier messages"));
+        return false;
+      }
+    });
+  }, [L, commitPrepended, onClearPrependAnchor, pageMetaRef, runPaged, showToast]);
+
+  const loadMessagesToSeq = useCallback(async (targetSeq: number): Promise<SeqLoadResult> => {
+    const reqKey = activeTopicId && activeHostId ? `${activeHostId}:${activeTopicId}` : "";
+    if (!reqKey || activeSessionKeyRef.current !== reqKey) return "stale";
+    if (messagesRef.current.some((m) => m.seq === targetSeq)) return "found";
+    if (!pageMetaRef.current.hasMore || pageMetaRef.current.oldestSeq <= targetSeq) return "missing";
+    return runPaged<SeqLoadResult>("stale", async ({ tid, reqKey: key, meta, isStale }) => {
+      const res = await fetchMessagesToSeq({
+        targetSeq, oldestSeq: meta.oldestSeq, hasMore: meta.hasMore,
+        fetchPage: ({ afterSeq, beforeSeq, limit }) => api.listMessages(tid, { compact: true, afterSeq, beforeSeq, limit }),
+        isStale,
+      });
+      if (isStale() || res.status === "stale") return "stale";
+      if (res.messages.length > 0) commitPrepended(key, res.messages, res.hasMore, res.oldestSeq, isStale);
+      return res.status;
+    });
+  }, [activeHostId, activeSessionKeyRef, activeTopicId, commitPrepended, messagesRef, pageMetaRef, runPaged]);
+
+  return { loadOlderMessages, loadMessagesToSeq };
 }
 
 export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
@@ -588,6 +598,10 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
 
   const messagesRef = useRef<Message[]>(messages);
   messagesRef.current = messages;
+  const pageMetaRef = useRef<PageMetaState>(pageMeta);
+  pageMetaRef.current = pageMeta;
+  const cacheMetaRef = useRef({ approvals: topicApprovals, activeAgents, queue: topicQueue, works: topicWorks });
+  cacheMetaRef.current = { approvals: topicApprovals, activeAgents, queue: topicQueue, works: topicWorks };
   const topicCacheRef = useRef<Map<string, CachedTopicView>>(new Map());
   const sessionEpochRef = useRef(0);
   const paginationEpochRef = useRef(0);
@@ -627,11 +641,10 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
     saveTopicCache, refreshAllHostsInbox,
   });
 
-  const loadOlderMessages = useLoadOlderTopicMessages({
-    activeTopicId: activeTopic?.id, activeHostId, pageMeta, sessionEpochRef, paginationEpochRef,
-    activeSessionKeyRef, loadingOlderEpochRef, topicApprovals, activeAgents, topicQueue,
-    topicWorks, setMessages, setPageMeta, saveTopicCache, showToast, L,
-    onCapturePrependAnchor, onClearPrependAnchor,
+  const { loadOlderMessages, loadMessagesToSeq } = useMobileTopicPagination({
+    activeTopicId: activeTopic?.id, activeHostId, pageMetaRef, messagesRef, sessionEpochRef, paginationEpochRef,
+    activeSessionKeyRef, loadingOlderEpochRef, cacheMetaRef, setMessages, setPageMeta,
+    saveTopicCache, showToast, L, onCapturePrependAnchor, onClearPrependAnchor,
   });
 
   const selectTopic = useCallback(
@@ -659,15 +672,17 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
   const derived = useTopicSessionDerived(topicWorks, activeAgents, messages, activeTopic?.preferredAgentIds);
   const markTopicCreatedOpen = useCallback((tid: string) => {
     setMessagesTopicId(tid);
-    setPageMeta((prev) => ({ ...prev, messagesLoading: false }));
+    setPageMeta((prev) => ({ ...prev, messagesLoading: false, initialSyncPending: false }));
   }, []);
 
   return {
     activeTopic, activeTopicId, setActiveTopicId, messages, messagesTopicId, activeAgentStates,
     topicQueue, setTopicQueue, topicApprovals, setTopicApprovals, ...derived,
     hasMoreMessages: pageMeta.hasMore, loadingOlder: pageMeta.loadingOlder,
-    messagesLoading: pageMeta.messagesLoading, resetForEmptyHost, ensureDefaultTopic,
-    markTopicCreatedOpen, handleLoadOlderMessages: loadOlderMessages, selectTopic, ...actions,
+    messagesLoading: pageMeta.messagesLoading, initialSyncPending: pageMeta.initialSyncPending,
+    resetForEmptyHost, ensureDefaultTopic, markTopicCreatedOpen,
+    handleLoadOlderMessages: loadOlderMessages, handleLoadMessagesToSeq: loadMessagesToSeq,
+    selectTopic, ...actions,
   };
 }
 

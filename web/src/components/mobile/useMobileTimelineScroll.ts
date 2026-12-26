@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Message } from "../../lib/api";
+import {
+  type SeqLoadResult,
+  dismissSeqJumpToast,
+  maxPositiveSeq,
+  runSeqJumpBackfill,
+} from "../../lib/historyWindow";
 import { SMOOTH_TO_BOTTOM_MS } from "../../lib/timelineScrollState.ts";
 
 const BOTTOM_PIN_THRESHOLD = 56;
@@ -58,11 +64,15 @@ export function observeTimeline(el: HTMLElement, inner: HTMLElement | null, onRe
 export interface UseMobileTimelineScrollOptions {
   activeTopicId: string;
   messagesTopicId: string;
+  initialSyncPending?: boolean;
   messages: Message[];
   hasMoreMessages: boolean;
   loadingOlder: boolean;
-  onLoadOlder: () => Promise<void>;
+  onLoadOlder: () => Promise<boolean | void>;
+  onLoadMessagesToSeq?: (seq: number) => Promise<SeqLoadResult>;
+  onSearchHit?: (messageId: string, targetSeq: number) => void;
   focusMessageId?: string | null;
+  focusTargetSeq?: number;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
 }
@@ -86,7 +96,7 @@ function useTimelineViewportObservers({
   activeTopicId: string;
   hasMoreMessages: boolean;
   loadingOlder: boolean;
-  onLoadOlder: () => Promise<void>;
+  onLoadOlder: () => Promise<boolean | void>;
 }) {
   useEffect(() => {
     const root = timelineRef.current;
@@ -194,34 +204,40 @@ function useTimelineLayoutScrollSync({
   ]);
 }
 
-function useMobileFocusMessage({
-  timelineRef,
-  prevViewportRef,
-  isPinnedBottomRef,
-  activeTopicId,
-  messagesTopicId,
-  messages,
-  hasMoreMessages,
-  loadingOlder,
-  onLoadOlder,
-  focusMessageId,
-  focusMessageSeq = 0,
-  onFocusMessageHandled,
-}: {
+function useMobileFocusMessage(p: UseMobileTimelineScrollOptions & {
   timelineRef: React.MutableRefObject<HTMLElement | null>;
   prevViewportRef: React.MutableRefObject<Viewport | null>;
   isPinnedBottomRef: React.MutableRefObject<boolean>;
-  activeTopicId: string;
-  messagesTopicId: string;
-  messages: Message[];
-  hasMoreMessages: boolean;
-  loadingOlder: boolean;
-  onLoadOlder: () => Promise<void>;
-  focusMessageId?: string | null;
-  focusMessageSeq?: number;
-  onFocusMessageHandled?: (seq?: number) => void;
 }) {
+  const {
+    timelineRef, prevViewportRef, isPinnedBottomRef, activeTopicId, messagesTopicId,
+    initialSyncPending = false, messages, hasMoreMessages, loadingOlder, onLoadOlder,
+    onLoadMessagesToSeq, onSearchHit, focusMessageId, focusTargetSeq,
+    focusMessageSeq = 0, onFocusMessageHandled,
+  } = p;
   const highlightRef = useRef<{ el: HTMLElement | null; timer: number | null }>({ el: null, timer: null });
+  const activeTopicIdRef = useRef(activeTopicId);
+  activeTopicIdRef.current = activeTopicId;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const attemptedJumpKeyRef = useRef<string | null>(null);
+  const latestFocusTokenRef = useRef("");
+  const failedLegacyTokenRef = useRef("");
+  const [jumpRetryTick, setJumpRetryTick] = useState(0);
+
+  const focusToken = focusMessageId ? `${activeTopicId}:${focusMessageSeq}:${focusMessageId}` : "";
+  if (focusToken && focusToken !== latestFocusTokenRef.current) {
+    latestFocusTokenRef.current = focusToken;
+    failedLegacyTokenRef.current = "";
+    dismissSeqJumpToast();
+  }
+
+  useEffect(() => () => {
+    attemptedJumpKeyRef.current = null;
+    latestFocusTokenRef.current = "";
+    failedLegacyTokenRef.current = "";
+    dismissSeqJumpToast();
+  }, [activeTopicId]);
 
   useEffect(() => {
     return () => {
@@ -232,9 +248,39 @@ function useMobileFocusMessage({
 
   useEffect(() => {
     if (!focusMessageId || !activeTopicId || messagesTopicId !== activeTopicId) return;
+    if (focusTargetSeq && initialSyncPending) return;
     if (!messages.some((m) => m.id === focusMessageId)) {
-      if (hasMoreMessages && !loadingOlder) {
-        void onLoadOlder();
+      if (focusTargetSeq && onLoadMessagesToSeq) {
+        if (loadingOlder) return;
+        const key = `search:${activeTopicId}:${focusMessageSeq}`;
+        if (attemptedJumpKeyRef.current === key) return;
+        attemptedJumpKeyRef.current = key;
+        runSeqJumpBackfill({
+          targetSeq: focusTargetSeq,
+          hasSeqLoaded: messages.some((m) => m.seq === focusTargetSeq),
+          loadToSeq: onLoadMessagesToSeq,
+          isCurrent: () =>
+            activeTopicIdRef.current === activeTopicId &&
+            latestFocusTokenRef.current === focusToken &&
+            attemptedJumpKeyRef.current === key,
+          onStale: () => {
+            attemptedJumpKeyRef.current = null;
+            setJumpRetryTick((n) => n + 1);
+          },
+          onHandled: () => onFocusMessageHandled?.(focusMessageSeq),
+          getMaxLoadedSeq: () => maxPositiveSeq(messagesRef.current),
+          onRetry: onSearchHit
+            ? () => { if (activeTopicIdRef.current === activeTopicId) onSearchHit(focusMessageId, focusTargetSeq); }
+            : undefined,
+        });
+        return;
+      }
+      if (hasMoreMessages && !loadingOlder && failedLegacyTokenRef.current !== focusToken) {
+        void onLoadOlder().then((ok) => {
+          if (ok === false && latestFocusTokenRef.current === focusToken) {
+            failedLegacyTokenRef.current = focusToken;
+          }
+        });
       }
       return;
     }
@@ -266,20 +312,24 @@ function useMobileFocusMessage({
       window.cancelAnimationFrame(raf);
     };
   }, [
-    focusMessageId, focusMessageSeq, activeTopicId, messagesTopicId, messages,
-    hasMoreMessages, loadingOlder, onLoadOlder, onFocusMessageHandled,
-    timelineRef, prevViewportRef, isPinnedBottomRef,
+    focusMessageId, focusTargetSeq, focusMessageSeq, focusToken, jumpRetryTick, activeTopicId,
+    messagesTopicId, initialSyncPending, messages, hasMoreMessages, loadingOlder, onLoadOlder,
+    onLoadMessagesToSeq, onSearchHit, onFocusMessageHandled, timelineRef, prevViewportRef, isPinnedBottomRef,
   ]);
 }
 
 export function useMobileTimelineScroll({
   activeTopicId,
   messagesTopicId,
+  initialSyncPending,
   messages,
   hasMoreMessages,
   loadingOlder,
   onLoadOlder,
+  onLoadMessagesToSeq,
+  onSearchHit,
   focusMessageId,
+  focusTargetSeq,
   focusMessageSeq,
   onFocusMessageHandled,
 }: UseMobileTimelineScrollOptions) {
@@ -384,8 +434,9 @@ export function useMobileTimelineScroll({
   });
 
   useMobileFocusMessage({
-    timelineRef, prevViewportRef, isPinnedBottomRef, activeTopicId, messagesTopicId, messages,
-    hasMoreMessages, loadingOlder, onLoadOlder, focusMessageId, focusMessageSeq, onFocusMessageHandled,
+    timelineRef, prevViewportRef, isPinnedBottomRef, activeTopicId, messagesTopicId, initialSyncPending,
+    messages, hasMoreMessages, loadingOlder, onLoadOlder, onLoadMessagesToSeq, onSearchHit,
+    focusMessageId, focusTargetSeq, focusMessageSeq, onFocusMessageHandled,
   });
 
   return {

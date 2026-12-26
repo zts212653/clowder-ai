@@ -1,7 +1,14 @@
+import { tr } from "./i18n.ts";
+import { toast } from "./toast.ts";
+
 export const HISTORY_WINDOW_INITIAL = 16;
 export const HISTORY_WINDOW_STEP = 40;
 export const HISTORY_WINDOW_CONTEXT = 10;
 export const DESKTOP_MESSAGES_PAGE_LIMIT = 60;
+const SEQ_JUMP_CONTEXT = 20;
+const SEQ_JUMP_PAGE_LIMIT = 200;
+const SEQ_JUMP_MAX_PAGES = 10;
+const CHAT_JUMP_TOAST_ID = "chat-jump-seq";
 
 export type SeqLoadResult = "found" | "capped" | "error" | "missing" | "stale";
 
@@ -25,6 +32,101 @@ export function minPositiveSeq(items: readonly SeqMessageLike[]): number {
   return min;
 }
 
+export function maxPositiveSeq(items: readonly SeqMessageLike[]): number {
+  let max = 0;
+  for (const m of items) {
+    if (m.seq > max) max = m.seq;
+  }
+  return max;
+}
+
+export async function fetchMessagesToSeq<T extends SeqMessageLike>(opts: {
+  targetSeq: number;
+  oldestSeq: number;
+  hasMore: boolean;
+  fetchPage: (params: { afterSeq: number; beforeSeq: number; limit: number }) => Promise<{ messages: T[]; hasMore?: boolean }>;
+  isStale: () => boolean;
+}): Promise<{ status: SeqLoadResult; messages: T[]; hasMore: boolean; oldestSeq: number }> {
+  const { targetSeq, oldestSeq, hasMore, fetchPage, isStale } = opts;
+  if (!hasMore || oldestSeq <= targetSeq) return { status: "missing", messages: [], hasMore, oldestSeq };
+  const afterSeq = Math.max(0, targetSeq - SEQ_JUMP_CONTEXT);
+  let beforeSeq = oldestSeq;
+  const pages: T[][] = [];
+  let more = true;
+  try {
+    while (pages.length < SEQ_JUMP_MAX_PAGES && more && beforeSeq > targetSeq) {
+      const res = await fetchPage({ afterSeq, beforeSeq, limit: SEQ_JUMP_PAGE_LIMIT });
+      if (isStale()) return { status: "stale", messages: [], hasMore, oldestSeq };
+      more = Boolean(res.hasMore);
+      const firstSeq = minPositiveSeq(res.messages);
+      if (!res.messages.length || firstSeq <= 0 || firstSeq >= beforeSeq) break;
+      pages.push(res.messages);
+      beforeSeq = firstSeq;
+    }
+    const messages = pages.reverse().flat();
+    const nextHasMore = afterSeq > 0 || more;
+    const status: SeqLoadResult = messages.some((m) => m.seq === targetSeq)
+      ? "found"
+      : pages.length >= SEQ_JUMP_MAX_PAGES && more && beforeSeq > targetSeq
+        ? "capped"
+        : "missing";
+    return { status, messages, hasMore: nextHasMore, oldestSeq: beforeSeq };
+  } catch {
+    return { status: isStale() ? "stale" : "error", messages: [], hasMore, oldestSeq };
+  }
+}
+
+export function dismissSeqJumpToast(): void {
+  toast.dismiss(CHAT_JUMP_TOAST_ID);
+}
+
+export function showSeqJumpFeedback(
+  result: SeqLoadResult,
+  targetSeq: number,
+  maxLoadedSeq: number,
+  onRetry?: () => void,
+): void {
+  if (result === "found" || result === "stale") return;
+  const newerMissing = result === "missing" && targetSeq > maxLoadedSeq;
+  if (result === "missing" && !newerMissing) {
+    toast.warning(tr("未找到目标消息，可能已被删除", "Target message not found; it may have been deleted"), { id: CHAT_JUMP_TOAST_ID });
+    return;
+  }
+  const title = newerMissing
+    ? tr("目标消息尚未同步到当前视图，请稍后重试", "Target message hasn't synced to this view yet; please try again")
+    : result === "error"
+      ? tr("加载历史消息失败", "Failed to load history")
+      : tr("单次最多补齐 2,000 条，目标仍在更早历史", "Loaded 2,000 messages; target is further back");
+  toast.show({
+    id: CHAT_JUMP_TOAST_ID,
+    tone: result === "error" ? "error" : newerMissing ? "warning" : "info",
+    title,
+    ...(onRetry ? { action: { label: result === "capped" ? tr("继续定位", "Continue") : tr("重试", "Retry"), onClick: onRetry } } : {}),
+  });
+}
+
+export function runSeqJumpBackfill(opts: {
+  targetSeq: number;
+  hasSeqLoaded: boolean;
+  loadToSeq?: (seq: number) => Promise<SeqLoadResult>;
+  isCurrent: () => boolean;
+  onStale: () => void;
+  onHandled: () => void;
+  getMaxLoadedSeq: () => number;
+  onRetry?: () => void;
+}): void {
+  dismissSeqJumpToast();
+  const finish = (result: SeqLoadResult) => {
+    if (!opts.isCurrent()) return;
+    if (result === "stale") return opts.onStale();
+    if (result === "found") return;
+    opts.onHandled();
+    showSeqJumpFeedback(result, opts.targetSeq, opts.getMaxLoadedSeq(), opts.onRetry);
+  };
+  if (!opts.loadToSeq || opts.hasSeqLoaded) finish("missing");
+  else void opts.loadToSeq(opts.targetSeq).then(finish);
+}
+
 export function mergePrependedMessages<T extends SeqMessageLike>(
   older: readonly T[],
   current: readonly T[],
@@ -33,12 +135,12 @@ export function mergePrependedMessages<T extends SeqMessageLike>(
   if (current.length === 0) return [...older];
   const seen = new Set<string>();
   const out: T[] = [];
-  for (const m of older) {
+  for (const m of current) {
     if (seen.has(m.id)) continue;
     seen.add(m.id);
     out.push(m);
   }
-  for (const m of current) {
+  for (const m of older) {
     if (seen.has(m.id)) continue;
     seen.add(m.id);
     out.push(m);
