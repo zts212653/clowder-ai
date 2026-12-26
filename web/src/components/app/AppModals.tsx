@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type React from "react";
 import { HarnessLoginModal } from "../../ui/HarnessLoginModal";
+import { EvolutionDetailModal } from "../EvolutionDetailModal";
 import { InboxDrawer } from "../InboxDrawer";
 import { SearchModal } from "../SearchModal";
 import { SettingsModal } from "../SettingsModal";
@@ -11,7 +13,8 @@ import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndB
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, type Topic } from "../../lib/api";
+import { api, type Approval, type Topic } from "../../lib/api";
+import { EVOLUTION_APPLY_ACTION } from "../../lib/approvalCard";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "../../lib/paneWidth";
 import { returnToApproval } from "../../lib/workbenchTabs";
 
@@ -92,6 +95,7 @@ function AppSettingsModalSlot({
         modals.settingsInitialTab === "plugins" ? modals.settingsPluginId : undefined
       }
       initialMemberId={modals.settingsMemberId}
+      initialMemberDetailTab={modals.settingsMemberDetailTab}
       initialFocusMemberAdd={modals.settingsFocusMemberAdd}
       initialOpenRoleTemplates={modals.settingsMemberOpenTemplates}
       initialFeedbackDraft={
@@ -135,6 +139,8 @@ export function AppModals(props: AppModalsProps) {
     workbench,
   } = props;
 
+  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
+
   return (
     <>
       {inboxOpen && (
@@ -148,6 +154,11 @@ export function AppModals(props: AppModalsProps) {
           anchorRef={inboxButtonRef}
           onSelectEntry={(entry) => {
             onSetActiveInboxKey(entry.key);
+            if (entry.approval?.actionType === EVOLUTION_APPLY_ACTION) {
+              setEvolutionDetail(entry.approval);
+              onCloseInbox();
+              return;
+            }
             openTopicById(entry.topicId);
             if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) {
               workbench.applyTopicWorkbench(entry.topicId, (curr) => returnToApproval(curr, true));
@@ -160,6 +171,30 @@ export function AppModals(props: AppModalsProps) {
             workspace.updateKnownTopic(updated);
           }}
           onClose={onCloseInbox}
+        />
+      )}
+
+      {evolutionDetail && (
+        <EvolutionDetailModal
+          approval={evolutionDetail}
+          agents={workspace.agents}
+          onClose={() => setEvolutionDetail(null)}
+          onUpdated={(updated) => {
+            workspace.upsertApproval(updated);
+            setEvolutionDetail(updated);
+          }}
+          onJumpToMessage={(topicId, msgId) => {
+            openTopicById(topicId);
+            workbench.setSceneExpanded(false);
+            workbench.requestFocusMessage(topicId, msgId);
+          }}
+          onManageTarget={(targetType, targetId) => {
+            if (targetType === "profile") {
+              modals.openMemberSettings(targetId, "profile");
+            } else {
+              extras.handleOpenCompanionMemory(targetId);
+            }
+          }}
         />
       )}
 

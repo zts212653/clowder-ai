@@ -153,10 +153,10 @@ function useCompanionState({
     [companion?.config.topicId, openTopicById, activeTopicIdRef],
   );
 
-  const handleOpenCompanionSettings = useCallback(() => {
+  const [focusCompanionMemoryId, setFocusCompanionMemoryId] = useState<string | null>(null);
+  const openCompanionTopic = useCallback(() => {
     closeSettings();
     setCompanionPanelOpen(true);
-    setFocusCompanionRhythm(true);
     void (async () => {
       let snap = companion;
       if (!snap || !snap.config.topicId) {
@@ -173,6 +173,19 @@ function useCompanionState({
       openTopicById(tid);
     })();
   }, [companion, refreshTopics, openTopicById, closeSettings, topicsRef]);
+
+  const handleOpenCompanionSettings = useCallback(() => {
+    setFocusCompanionRhythm(true);
+    openCompanionTopic();
+  }, [openCompanionTopic]);
+
+  const handleOpenCompanionMemory = useCallback(
+    (memoryId: string) => {
+      setFocusCompanionMemoryId(memoryId);
+      openCompanionTopic();
+    },
+    [openCompanionTopic],
+  );
 
   const handleOrganizeCompanion = useCallback(async () => {
     if (companion?.organizing) return;
@@ -191,9 +204,10 @@ function useCompanionState({
 
   return {
     companion, setCompanion, companionPanelOpen, setCompanionPanelOpen,
+    focusCompanionMemoryId, setFocusCompanionMemoryId,
     focusCompanionLoopId, setFocusCompanionLoopId, focusCompanionRhythm, setFocusCompanionRhythm,
     refreshCompanion, loopTitles, handleSelectCompanionLoop, handleOpenCompanionSettings,
-    handleOrganizeCompanion, handleEnableCompanionAutoOrganize,
+    handleOpenCompanionMemory, handleOrganizeCompanion, handleEnableCompanionAutoOrganize,
   };
 }
 
