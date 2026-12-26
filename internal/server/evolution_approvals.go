@@ -102,6 +102,11 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 		{Label: "目标", Value: state.Label},
 		{Label: "变更", Value: fmt.Sprintf("草案 v%d → 更新为 %d 字", payload.BaseVersion, utf8.RuneCountInString(payload.AfterText))},
 	}
+	if state.Locked {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "保护状态", Value: "目标已锁定，需本人授权修改"})
+	} else if state.Pinned {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "保护状态", Value: "目标已固定（或已有分工），需本人授权修改"})
+	}
 	if payload.Move != nil {
 		summary += fmt.Sprintf("；含转存长期记忆（%s · %s，%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))
 		preview = append(preview, store.ApprovalPreviewRow{Label: "转存去向", Value: fmt.Sprintf("长期记忆 · %s · %s（%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))})

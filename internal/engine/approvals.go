@@ -188,9 +188,7 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
 			return created, nil
 		}
-		// Evolution never creates human approval cards anymore: hard walls return
-		// errors from the policy, and eligible writes execute silently.
-		return store.Approval{}, &ApprovalCreateError{Status: 400, Code: "evolution_card_disabled", Message: "自动进化不再创建人工审批卡"}
+		e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
 	}
 
 	created, err := e.store.CreateApproval(ctx, record)
@@ -207,6 +205,30 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		"action", created.ActionType,
 	)
 	return created, nil
+}
+
+func (e *Engine) supersedePendingEvolutionApprovals(ctx context.Context, payloadJSON string) {
+	var target struct {
+		TargetType string `json:"targetType"`
+		TargetID   string `json:"targetId"`
+		Field      string `json:"field"`
+	}
+	if json.Unmarshal([]byte(payloadJSON), &target) != nil || target.TargetType == "" || target.TargetID == "" {
+		return
+	}
+	canceled, err := e.store.CancelPendingEvolutionApprovals(ctx, target.TargetType, target.TargetID, target.Field, "已被更新的提案取代")
+	if err != nil {
+		applog.Warn("engine", "approval.supersede_failed", "target", target.TargetType+":"+target.TargetID, "err", err)
+		return
+	}
+	topics := map[string]bool{}
+	for _, apr := range canceled {
+		e.publishApprovalUpdated(apr)
+		topics[apr.TopicID] = true
+	}
+	for tid := range topics {
+		e.reconcileTopicAfterApprovalChange(ctx, tid)
+	}
 }
 
 func (e *Engine) createSilentEvolutionApproval(ctx context.Context, record store.Approval) (store.Approval, error) {
