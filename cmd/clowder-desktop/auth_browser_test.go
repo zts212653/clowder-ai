@@ -146,6 +146,35 @@ process.stdin.on("end", () => {
 	if stInteractive.SourceName != "内网发布源" || stInteractive.AuthRequired {
 		t.Fatalf("unexpected source metadata: %+v", stInteractive)
 	}
+
+	// 3. If login completes but retry check still returns authRequired, clear invalid session and surface actionable error.
+	if err := prov.ClearAuthSession(); err != nil {
+		t.Fatal(err)
+	}
+	u.captureAuthFn = func(_ context.Context, _ plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {
+		return &plugins.AppUpdateAuthSession{
+			Cookies: []plugins.AppUpdateCookie{{Name: "sso", Value: "incomplete-cookie"}},
+		}, nil
+	}
+	stStillAuth := u.CheckSync(true)
+	if stStillAuth.State != updater.UpdateStateAuthRequired || !stStillAuth.AuthRequired {
+		t.Fatalf("expected auth_required state on post-login rejection, got %+v", stStillAuth)
+	}
+	if !strings.Contains(stStillAuth.Error, "请登录内网") {
+		t.Fatalf("expected actionable post-login auth error, got %q", stStillAuth.Error)
+	}
+	if sess, _ := prov.LoadAuthSession(); sess != nil {
+		t.Fatalf("expected rejected auth session cleared, got %+v", sess)
+	}
+
+	// 4. User cancelling login browser should keep auth_required cleanly without an error banner.
+	u.captureAuthFn = func(_ context.Context, _ plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {
+		return nil, errAuthBrowserCancelled
+	}
+	stCancelled := u.CheckSync(true)
+	if stCancelled.State != updater.UpdateStateAuthRequired || !stCancelled.AuthRequired || stCancelled.Error != "" {
+		t.Fatalf("expected clean auth_required without error on cancel, got %+v", stCancelled)
+	}
 }
 
 func TestDesktopUpdaterDownloadAuthRequiredTransitionsCleanlyAndClearsSession(t *testing.T) {
