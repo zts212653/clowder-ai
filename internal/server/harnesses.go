@@ -49,18 +49,28 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if perTopic > 5 {
 		perTopic = 5
 	}
+	sender := strings.TrimSpace(r.URL.Query().Get("sender_type"))
+	if sender != "" && sender != "user" && sender != "agent" {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid sender_type"))
+		return
+	}
+	speakers := r.URL.Query().Get("include_speakers")
 	rawWorks := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_works")))
 	res, err := s.store.Search(r.Context(), store.SearchOptions{
 		Query:        q,
 		ProjectID:    strings.TrimSpace(r.URL.Query().Get("project_id")),
 		ProjectPath:  strings.TrimSpace(r.URL.Query().Get("project_path")),
 		TopicID:      strings.TrimSpace(r.URL.Query().Get("topic_id")),
-		Channel:      strings.TrimSpace(r.URL.Query().Get("channel")),
+		Channel:      "public", // HTTP has no authenticated agent viewer.
 		Archived:     strings.TrimSpace(r.URL.Query().Get("archived")),
 		Limit:        queryInt(r, "limit", 30),
 		Offset:       queryInt(r, "offset", 0),
 		PerTopic:     perTopic,
 		IncludeWorks: rawWorks == "1" || rawWorks == "true",
+
+		SenderType:      sender,
+		AgentID:         strings.TrimSpace(r.URL.Query().Get("agent_id")),
+		IncludeSpeakers: speakers == "1" || speakers == "true",
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

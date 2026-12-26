@@ -362,7 +362,7 @@ func matchRemoteTopicRoute(method string, rest []string) bool {
 		return method == http.MethodGet || method == http.MethodPatch || method == http.MethodDelete
 	case 1:
 		switch sub[0] {
-		case "events", "relations", "file", "message-search":
+		case "events", "relations", "file":
 			return method == http.MethodGet
 		case "messages":
 			return method == http.MethodGet || method == http.MethodPost

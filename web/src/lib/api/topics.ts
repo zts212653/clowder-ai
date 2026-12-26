@@ -40,8 +40,6 @@ import type {
   TopicAutoArchiveStatus,
   TopicAutoArchiveSweepResult,
   TopicFileSearchHit,
-  TopicMessageContextResult,
-  TopicMessageSearchResult,
   TopicQueueSnapshot,
   TopicRelation,
   TopicStatus,
@@ -275,11 +273,12 @@ export const topicsApi = {
   // Messages, Decisions & Routing
   listMessages: (
     topicId: string,
-    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; steps?: "summary" },
+    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; afterSeq?: number; steps?: "summary" },
   ) => {
     const qs = new URLSearchParams();
     if (opts?.compact) qs.set("compact", "1");
     if (opts?.limit && opts.limit > 0) qs.set("limit", String(opts.limit));
+    if (opts?.afterSeq) qs.set("afterSeq", String(opts.afterSeq));
     if (opts?.beforeSeq && opts.beforeSeq > 0) qs.set("beforeSeq", String(opts.beforeSeq));
     if (opts?.steps) qs.set("steps", opts.steps);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -575,6 +574,10 @@ export const topicsApi = {
     offset?: number;
     perTopic?: number;
     includeWorks?: boolean;
+    senderType?: "user" | "agent";
+    agentId?: string;
+    includeSpeakers?: boolean;
+    channel?: "public";
   }) => {
     const qs = new URLSearchParams();
     qs.set("q", params.q);
@@ -584,54 +587,15 @@ export const topicsApi = {
     if (params.limit) qs.set("limit", String(params.limit));
     if (params.offset && params.offset > 0) qs.set("offset", String(params.offset));
     if (params.perTopic && params.perTopic > 0) qs.set("per_topic", String(params.perTopic));
+    if (params.senderType) qs.set("sender_type", params.senderType);
+    if (params.agentId) qs.set("agent_id", params.agentId);
+    if (params.includeSpeakers) qs.set("include_speakers", "1");
+    if (params.channel) qs.set("channel", params.channel);
     if (params.includeWorks) qs.set("include_works", "1");
     return req<SearchResult>(`/api/v1/search?${qs.toString()}`);
   },
 
-  searchTopicMessages: (
-    topicId: string,
-    params: {
-      senderType?: "user" | "agent";
-      agentId?: string;
-      q?: string;
-      beforeSeq?: number;
-      limit?: number;
-    },
-  ) => {
-    const qs = new URLSearchParams();
-    if (params.senderType) qs.set("senderType", params.senderType);
-    if (params.agentId) qs.set("agentId", params.agentId);
-    if (params.q) qs.set("q", params.q);
-    if (params.beforeSeq && params.beforeSeq > 0) qs.set("beforeSeq", String(params.beforeSeq));
-    if (params.limit && params.limit > 0) qs.set("limit", String(params.limit));
-    const query = qs.toString();
-    return req<TopicMessageSearchResult>(
-      `/api/v1/topics/${encodeURIComponent(topicId)}/message-search${query ? `?${query}` : ""}`,
-    );
-  },
 
-  getTopicMessageContext: (
-    topicId: string,
-    params: {
-      aroundSeq?: number;
-      beforeSeq?: number;
-      afterSeq?: number;
-      window?: number;
-    },
-  ) => {
-    const qs = new URLSearchParams();
-    if (params.aroundSeq && params.aroundSeq > 0) {
-      qs.set("aroundSeq", String(params.aroundSeq));
-    } else {
-      qs.set("mode", "context");
-      if (params.beforeSeq && params.beforeSeq > 0) qs.set("beforeSeq", String(params.beforeSeq));
-      if (params.afterSeq && params.afterSeq > 0) qs.set("afterSeq", String(params.afterSeq));
-    }
-    if (params.window && params.window > 0) qs.set("window", String(params.window));
-    return req<TopicMessageContextResult>(
-      `/api/v1/topics/${encodeURIComponent(topicId)}/message-search?${qs.toString()}`,
-    );
-  },
 };
 
 export const STATUS_META: Record<

@@ -892,7 +892,6 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/groups/g1/files/f1"},
 		{http.MethodPost, "/api/v1/friends/requests/r1/accept"},
 		{http.MethodPost, "/api/v1/friends/requests/r1/reject"},
-		{http.MethodGet, "/api/v1/topics/t1/message-search?q=hi"},
 		{http.MethodPut, "/api/v1/topics/t1/projects"},
 		{http.MethodDelete, "/api/v1/topics/t1"},
 		{http.MethodPost, "/api/v1/topics/t1/archive-subtree"},

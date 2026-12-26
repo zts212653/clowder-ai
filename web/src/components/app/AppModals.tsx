@@ -224,11 +224,11 @@ export function AppModals(props: AppModalsProps) {
           initialQuery={modals.searchInitialQuery}
           projects={workspace.projects}
           agents={workspace.agents}
-          onJump={(topicId, msgId) => {
+          onJump={(topicId, msgId, seq) => {
             openTopicById(topicId);
             workbench.setSceneExpanded(false);
             modals.setSearchTarget(msgId ?? null);
-            workbench.requestFocusMessage(topicId, msgId);
+            workbench.requestFocusMessage(topicId, msgId, seq);
           }}
           onOpenWork={(workId, version) => openWorkLibrary(workId, version)}
           onClose={() => modals.setSearchOpen(false)}

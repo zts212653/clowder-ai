@@ -450,6 +450,9 @@ function useScrollRestoreAndFollow(
   redirects: Map<string, string>,
   visibleStartIndex: number,
   actions: ReturnType<typeof useScrollActions>,
+  loadingOlderMessages: boolean,
+  focusTargetSeq?: number,
+  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">,
   focusMessageId?: string | null,
   focusMessageSeq = 0,
   onFocusMessageHandled?: (seq?: number) => void,
@@ -460,7 +463,7 @@ function useScrollRestoreAndFollow(
   useEffect(() => {
     if (!messagesLoaded || !messagesAuthoritative) return;
     if (rt.restoredTopicId === topicId && rt.restoredAuthoritative) return;
-    if (!hasMoreOnServer || !rt.onBackfillToAnchor) return;
+    if (focusTargetSeq || loadingOlderMessages || !hasMoreOnServer || !rt.onBackfillToAnchor) return;
     const saved = getTopicScrollSnapshot(topicId);
     const neededAnchorId = focusMessageId ?? (saved && !saved.atBottom ? saved.anchorId : undefined);
     if (!neededAnchorId || findTimelineItemIndex(timelineItems, neededAnchorId) >= 0) return;
@@ -474,7 +477,7 @@ function useScrollRestoreAndFollow(
     });
   }, [
     rt, topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch,
-    focusMessageId, timelineItems, hasMoreOnServer,
+    focusMessageId, timelineItems, hasMoreOnServer, focusTargetSeq, loadingOlderMessages,
   ]);
 
   useLayoutEffect(() => {
@@ -538,7 +541,19 @@ function useScrollRestoreAndFollow(
 
   useEffect(() => {
     if (!focusMessageId || !messagesLoaded) return;
-    if (!orderedMessages.some((m) => m.id === focusMessageId)) {
+    if (focusTargetSeq && findTimelineItemIndex(timelineItems, redirects.get(focusMessageId) ?? focusMessageId) < 0) {
+      if (!messagesAuthoritative || loadingOlderMessages) return;
+      rt.pendingJump = null;
+      if (!onLoadMessagesToSeq || orderedMessages.some(m => m.seq === focusTargetSeq)) {
+        onFocusMessageHandled?.(focusMessageSeq);
+      } else {
+        void onLoadMessagesToSeq(focusTargetSeq).then(result => {
+          if (result === "exhausted") onFocusMessageHandled?.(focusMessageSeq);
+        });
+      }
+      return;
+    }
+    if (!focusTargetSeq && !orderedMessages.some((m) => m.id === focusMessageId)) {
       if (rt.hasMoreOnServer && rt.onEnsureAllMessagesLoaded) rt.onEnsureAllMessagesLoaded();
       return;
     }
@@ -556,7 +571,7 @@ function useScrollRestoreAndFollow(
       }
     });
     return () => { cancelled = true; window.cancelAnimationFrame(raf); };
-  }, [rt, focusMessageId, focusMessageSeq, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleStartIndex, topicId]);
+  }, [rt, focusMessageId, focusMessageSeq, focusTargetSeq, onLoadMessagesToSeq, messagesAuthoritative, loadingOlderMessages, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleStartIndex, topicId]);
 
   useLayoutEffect(() => {
     const nextTail: TailMessageMarker = {
@@ -592,7 +607,7 @@ export function useChatTimelineScroll({
   onEnsureAllMessagesLoaded,
   onBackfillToAnchor,
   focusMessageId,
-  focusMessageSeq = 0,
+  focusMessageSeq = 0, focusTargetSeq, onLoadMessagesToSeq,
   onFocusMessageHandled,
 }: {
   topicId: string;
@@ -608,6 +623,8 @@ export function useChatTimelineScroll({
   onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   focusMessageId?: string | null;
+  focusTargetSeq?: number;
+  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
 }) {
@@ -691,7 +708,7 @@ export function useChatTimelineScroll({
   useScrollRestoreAndFollow(
     rt, topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch,
     hasMoreOnServer, orderedMessages, timelineItems, redirects,
-    visibleStartIndex, actions, focusMessageId, focusMessageSeq, onFocusMessageHandled,
+    visibleStartIndex, actions, loadingOlderMessages, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
   );
 
   return {

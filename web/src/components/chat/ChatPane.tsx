@@ -116,6 +116,9 @@ interface ChatPaneProps {
   onDeleteTopicPermanently?: () => Promise<void>;
   searchTarget?: string | null;
   focusMessageId?: string | null;
+  focusTargetSeq?: number;
+  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">;
+  onSearchHit: (id: string, seq: number) => void;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
   onSelectTopic?: (topicId: string) => void;
@@ -645,6 +648,8 @@ export function ChatPane(props: ChatPaneProps) {
     onEnsureAllMessagesLoaded: props.onEnsureAllMessagesLoaded,
     onBackfillToAnchor: props.onBackfillToAnchor,
     focusMessageId: props.focusMessageId,
+    focusTargetSeq: props.focusTargetSeq,
+    onLoadMessagesToSeq: props.onLoadMessagesToSeq,
     focusMessageSeq: props.focusMessageSeq,
     onFocusMessageHandled: props.onFocusMessageHandled,
   });
@@ -719,9 +724,7 @@ export function ChatPane(props: ChatPaneProps) {
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
           agents={agents}
-          timelineItems={scroll.timelineItems}
-          redirects={scroll.redirects}
-          onJumpLoaded={(messageId) => scroll.handleJumpToMessage(messageId, "smooth", "center")}
+          onJump={props.onSearchHit}
           onClose={() => setFinderOpen(false)}
         />
       )}
