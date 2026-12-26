@@ -29,6 +29,16 @@ export function focusQuotaCard(id: string) {
   return true;
 }
 
+export function resolveQuotaLocateAction(
+  tab: string,
+  quotaTarget: string | undefined,
+  focusCard: (id: string) => boolean = focusQuotaCard,
+): "none" | "switch_overview" | "clear" {
+  if (!quotaTarget) return "none";
+  if (tab !== "overview") return "switch_overview";
+  return focusCard("quota-" + quotaTarget) ? "clear" : "none";
+}
+
 export function quotaTone(used: number) {
   return used >= 90 ? "danger" : used >= 75 ? "warn" : "ok";
 }

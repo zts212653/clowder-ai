@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { usageRequestsCsvUrl, type Agent, type UsageModelGroup } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { focusQuotaCard, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
+import { resolveQuotaLocateAction, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { ModelPriceModal } from "./usage/ModelPriceModal";
 import { OverviewTab } from "./usage/OverviewTab";
@@ -180,17 +180,21 @@ export function UsagePage({
   });
 
   useEffect(() => {
-    if (!quotaTarget) return;
-    if (tab !== "overview") setTab("overview");
-    else if (focusQuotaCard("quota-" + quotaTarget)) onQuotaLocated?.();
+    const action = resolveQuotaLocateAction(tab, quotaTarget);
+    if (action === "switch_overview") setTab("overview");
+    else if (action === "clear") onQuotaLocated?.();
   }, [tab, quotaTarget, data.quotas, onQuotaLocated]);
 
   const currency = data.settings.currency;
   const usdToCny = data.settings.usdToCny || 7.25;
+  const changeTab = (next: UsageTab) => {
+    if (quotaTarget) onQuotaLocated?.();
+    setTab(next);
+  };
   const handleDrillDay = (dateKey: string) => {
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
       filterState.updateFilter("day", dateKey);
-      setTab("requests");
+      changeTab("requests");
     }
   };
   const activeTotals = tab === "requests" && data.ledger ? data.ledger.totals : data.summary?.totals;
@@ -199,7 +203,7 @@ export function UsagePage({
   return (
     <div className="usage-page">
       <UsageTopbar
-        tab={tab} onChangeTab={setTab} filterState={filterState} currency={currency} heroCost={heroCost}
+        tab={tab} onChangeTab={changeTab} filterState={filterState} currency={currency} heroCost={heroCost}
         refreshing={data.summaryLoading || data.refreshingAllQuotas}
         onToggleCurrency={() => void data.toggleCurrency()} onRefreshAll={data.refreshAll}
       />
@@ -211,7 +215,7 @@ export function UsagePage({
             currency={currency} usdToCny={usdToCny}
             onToggleMask={() => setMaskAccounts((v) => !v)}
             onEditModelPrice={setEditingModel} onDrillDay={handleDrillDay}
-            onSwitchTab={setTab} onJumpToTopic={onJumpToTopic}
+            onSwitchTab={changeTab} onJumpToTopic={onJumpToTopic}
             onOpenAccountSettings={onOpenAccountSettings}
           />
         </div>

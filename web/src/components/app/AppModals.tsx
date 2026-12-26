@@ -66,8 +66,8 @@ function AppSettingsModalSlot({
       onOpenTrend={(id) => {
         modals.setSettingsOpen(false);
         modals.setSettingsProvider(undefined);
-        modals.setQuotaTarget(id);
         openUsageView();
+        modals.setQuotaTarget(id);
       }}
       onOpenWorks={() => {
         modals.setSettingsOpen(false);
