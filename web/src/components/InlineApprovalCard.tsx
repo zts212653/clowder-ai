@@ -1,4 +1,4 @@
-import { Check, CheckSquare, Pencil, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, CheckSquare, Pencil, ShieldCheck, X } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -8,13 +8,18 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { Agent, Approval, ApprovalResolveDecision, WorkCardRef } from "../lib/api";
+import type { Agent, Approval, ApprovalResolveBody, ApprovalResolveDecision, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
   EVOLUTION_APPLY_ACTION,
   appendReplacementRequest,
   buildDecisionSkipSubmission,
+  approvalWorks,
   classifyApprovalState,
+  classifyApprovalRisk,
+  partitionApprovalPreview,
+  stripLegacyRecSuffix,
+  useApprovalAttention,
   resolveApprovalDraftKey,
   resolveDecisionForm,
   resolvePickedOptionId,
@@ -24,7 +29,7 @@ import {
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
-import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
+import { ApprovalPreview, ApprovalPreviewRows, ApprovalRiskBanner, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
 import { EvolutionApprovalFooter } from "./EvolutionDetailModal";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
@@ -41,7 +46,7 @@ type Props = (
   agents: Agent[];
   onResolve: (
     approvalId: string,
-    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
+    body: ApprovalResolveBody,
   ) => Promise<Approval | void>;
 };
 
@@ -99,6 +104,7 @@ function ApprovalStatusChip({
   if (approvalState === "auto_updated") return <span className="inline-apr-chip is-approved"><Check size={11} /> {L("自动更新", "Auto-updated")}</span>;
   if (approvalState === "undone") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Undone")}</span>;
   if (approvalState === "canceled") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
+  if (classifyApprovalRisk(approval)) return <span className="inline-apr-chip is-risk"><AlertTriangle size={12} />{L("有风险", "Risk")}</span>;
   if (approval.kind === "decision") {
     return (
       <span className="inline-apr-chip is-decision">
@@ -138,7 +144,7 @@ function ApprovalDecisionNoteBox({
       {picked && (
         <div className="inline-apr-note-ctx">
           <span className="inline-apr-note-ctx-opt">
-            {L(`附意见至「${picked.label}」`, `Comment on “${picked.label}”`)}
+            {L(`附意见至「${stripLegacyRecSuffix(picked.label)}」`, `Comment on “${stripLegacyRecSuffix(picked.label)}”`)}
           </span>
           <button
             type="button"
@@ -227,8 +233,8 @@ function ApprovalDecisionOptions({
             <span className="inline-apr-radio" aria-hidden="true" />
             <span>
               <div className="inline-apr-opt-label">
-                {opt.label}
-                {opt.recommended && (
+                {stripLegacyRecSuffix(opt.label)}
+                {opt.recommended && !classifyApprovalRisk(approval) && (
                   <small className="inline-apr-rec">{L("推荐", "Recommended")}</small>
                 )}
               </div>
@@ -479,22 +485,6 @@ function ApprovalSettledSummary({
   );
 }
 
-function ApprovalPreviewRows({ rows }: { rows: NonNullable<Approval["preview"]> }) {
-  if (rows.length === 0) return null;
-  return (
-    <div className="inline-apr-kv">
-      {rows.map((row, idx) => (
-        <div className="inline-apr-kv-row" key={`${row.label}-${idx}`}>
-          <span className="inline-apr-kv-k">{row.label}</span>
-          <span className="inline-apr-kv-v">
-            {row.mono ? <span className="inline-apr-mono">{row.value}</span> : row.value}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function useApprovalCardController({
   approval,
   agents,
@@ -502,6 +492,7 @@ function useApprovalCardController({
   hostId,
 }: Pick<Props, "approval" | "agents" | "onResolve"> & { hostId?: string }) {
   const { L } = useI18n();
+  const attention = useApprovalAttention(approval.status === "pending");
   const [preview, setPreview] = useState<WorkCardRef | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const agent = useMemo(
@@ -560,13 +551,13 @@ function useApprovalCardController({
 
   const submitting = submittingAction !== null;
   const runResolve = async (
-    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
+    body: ApprovalResolveBody,
   ): Promise<{ ok: boolean; approval?: Approval }> => {
     if (submitting) return { ok: false };
     setSubmittingAction(body.decision);
     setErrMsg("");
     try {
-      const settled = await onResolve(approval.id, body);
+      const settled = await onResolve(approval.id, { ...body, attention: attention.sample() });
       clearDraft();
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
@@ -578,7 +569,7 @@ function useApprovalCardController({
   };
 
   return {
-    agent,
+    agent, attention,
     preview,
     setPreview,
     noteRef,
@@ -712,6 +703,8 @@ function ApprovalCard({
     approval.actionType === FEEDBACK_DRAFT_ACTION
       ? localizeFeedbackDraftPreview(approval, L)
       : (approval.preview ?? []);
+  const { risks, rest } = partitionApprovalPreview(previewRows);
+  const highlight = isPending && classifyApprovalRisk(approval);
   const targetName = ctrl.agent?.displayName || approval.agentName || L("成员", "member");
 
   const submitDecision = () => {
@@ -720,7 +713,7 @@ function ApprovalCard({
   };
 
   return (
-    <div className="inline-apr-card" data-approval-id={approval.id}>
+    <div ref={ctrl.attention.card} className={highlight ? "inline-apr-card is-risk" : "inline-apr-card"} data-approval-id={approval.id}>
       <div className="inline-apr-head">
         <div className="inline-apr-head-left">
           {ctrl.agent && <AgentAvatar agent={ctrl.agent} size={AVATAR_SIZE.inline} />}
@@ -729,10 +722,12 @@ function ApprovalCard({
         <ApprovalStatusChip approval={approval} approvalState={approvalState} label={label} />
       </div>
 
+      <ApprovalRiskBanner rows={risks} highlight={highlight} action={approval.actionType} />
       {approval.summary && <div className="inline-apr-summary">{approval.summary}</div>}
-      <ApprovalWorks
+      <ApprovalWorks opened={ctrl.attention.opened}
         approval={approval}
         onOpen={(item) => {
+          ctrl.attention.markOpened(item.workId);
           if (onOpenWork) onOpenWork(item.workId, item.version, item, approval.id);
           else ctrl.setPreview(item);
         }}
@@ -751,7 +746,7 @@ function ApprovalCard({
         />
       )}
 
-      <ApprovalPreviewRows rows={previewRows} />
+      <ApprovalPreviewRows rows={rest} />
 
       <ApprovalDecisionOptions
         approval={approval}
@@ -767,6 +762,9 @@ function ApprovalCard({
         onSubmitDecision={submitDecision}
       />
 
+      {highlight && !ctrl.attention.opened.length && approvalWorks(approval).length > 0 && (
+        <span className="inline-apr-gate-hint">{L("还没打开附带作品", "Attached work not opened yet")}</span>
+      )}
       <ApprovalCardFooter
         approval={approval}
         approvalState={approvalState}

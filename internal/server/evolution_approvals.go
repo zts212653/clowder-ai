@@ -80,7 +80,7 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 	title, _ = store.ClipRunes(title, store.MaxTitleRunes)
 	if payload.Delete {
 		return engine.ApprovalValidation{Title: title, Summary: summary, OverrideMetadata: true,
-			Preview:           []store.ApprovalPreviewRow{{Label: "目标", Value: state.Label}, {Label: "变更", Value: "永久删除该活记忆"}},
+			Preview:           []store.ApprovalPreviewRow{{Label: "目标", Value: state.Label}, {Label: "变更", Value: "永久删除该活记忆", Tone: "risk"}},
 			NormalizedPayload: encoded}, nil
 	}
 	preview := []store.ApprovalPreviewRow{

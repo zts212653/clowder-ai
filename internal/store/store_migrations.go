@@ -17,6 +17,7 @@ import (
 // columnMigrationStatements holds idempotent ALTER/INDEX/backfill statements
 // executed in strict historical order on existing Clowder-L SQLite databases.
 var columnMigrationStatements = []string{
+	`ALTER TABLE approvals ADD COLUMN attention_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN external_key TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN schedule_id TEXT NOT NULL DEFAULT ''`,
 	`CREATE INDEX IF NOT EXISTS idx_topics_schedule_id ON topics(schedule_id) WHERE schedule_id != ''`,

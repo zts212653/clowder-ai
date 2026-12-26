@@ -96,6 +96,7 @@ func (e *Engine) SetApprovalCreatePolicy(fn ApprovalCreatePolicy) {
 // receipt without interrupting or waking the agent. Legacy "reject" maps to
 // "steer" with a non-empty reason and "skip" otherwise.
 type ResolveApprovalInput struct {
+	Attention  *store.ApprovalAttention
 	ApprovalID string
 	Decision   string // "approve" | "reject" | "choose" | "steer" | "skip"
 	Option     string // option ID or label (for decision kind)
@@ -373,7 +374,12 @@ func (e *Engine) populateDecisionApproval(ctx context.Context, record *store.App
 			return err
 		}
 	}
+	risk := false
 	for _, row := range record.Preview {
+		if row.Tone != "" && row.Tone != "risk" {
+			return errors.New("invalid preview tone")
+		}
+		risk = risk || row.Tone == "risk"
 		if err := store.CheckMaxRunes("preview.label", row.Label, store.MaxTitleRunes); err != nil {
 			return err
 		}
@@ -413,6 +419,11 @@ func (e *Engine) populateDecisionApproval(ctx context.Context, record *store.App
 		}
 		if len(options) == 0 {
 			return errors.New("至少需要一个有效选项")
+		}
+	}
+	if risk {
+		for i := range options {
+			options[i].Recommended = false
 		}
 	}
 	record.Options = options

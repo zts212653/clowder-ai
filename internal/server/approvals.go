@@ -55,11 +55,12 @@ type createApprovalRequest struct {
 }
 
 type resolveApprovalRequest struct {
-	Decision        string `json:"decision"` // "approve" | "reject" | "choose" | "steer" | "skip"
-	Option          string `json:"option"`
-	Reason          string `json:"reason"`
-	DecidedBy       string `json:"decidedBy"`
-	ExpectedVersion *int64 `json:"expectedVersion,omitempty"`
+	Attention       *store.ApprovalAttention `json:"attention,omitempty"`
+	Decision        string                   `json:"decision"` // "approve" | "reject" | "choose" | "steer" | "skip"
+	Option          string                   `json:"option"`
+	Reason          string                   `json:"reason"`
+	DecidedBy       string                   `json:"decidedBy"`
+	ExpectedVersion *int64                   `json:"expectedVersion,omitempty"`
 }
 
 type cancelApprovalRequest struct {
@@ -179,6 +180,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settled, err := s.engine.ResolveApproval(r.Context(), engine.ResolveApprovalInput{
+		Attention:       body.Attention,
 		ApprovalID:      id,
 		Decision:        body.Decision,
 		Option:          body.Option,

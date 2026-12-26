@@ -374,3 +374,24 @@ func TestApprovedActionMissingHandlerMarksFailedAndReceiptsBothLocales(t *testin
 		t.Fatalf("expected English failure receipt in topic messages")
 	}
 }
+
+func TestApprovalAttentionWithPinnedWork(t *testing.T) {
+	t.Parallel()
+	eng, st, tp, _ := setupApprovalEngineTest(t)
+	ctx := context.Background()
+	publishApprovalTestWork(t, st, store.PublishWorkParams{Slug: "approval-attention", Title: "交互稿"})
+	for _, opened := range []bool{true, false} {
+		a, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, Kind: store.ApprovalKindDecision, Title: "确认", Payload: json.RawMessage(`{"works":["approval-attention"]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := int64(3000)
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: a.ID, Decision: "skip", Attention: &store.ApprovalAttention{VisibleMS: &ms, WorkOpened: &opened}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.SummarizeApprovalAttention(ctx, 14, 200)
+	if err != nil || len(rows) != 1 || rows[0].Valid != 2 || rows[0].Short != 0 || rows[0].Unopened != 1 {
+		t.Fatal(rows, err)
+	}
+}

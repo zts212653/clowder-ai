@@ -552,3 +552,37 @@ func TestApprovalFieldLimitCompatibilityAndEnforcement(t *testing.T) {
 		t.Fatalf("rejected decision cards must not persist: before=%d after=%d err=%v", len(beforeCount), len(afterCount), err)
 	}
 }
+
+func TestApprovalAttentionPrivateSettlement(t *testing.T) {
+	t.Parallel()
+	st, _, ts, tp := setupApprovalServerTest(t)
+	h := ts.Config.Handler
+	row := map[string]any{"tone": "invalid", "label": "风险", "value": "无法撤回"}
+	body := map[string]any{"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "decision", "title": "继续吗", "preview": []any{row}}
+	postJSON(t, h, "/api/v1/approvals", body, http.StatusBadRequest, nil)
+	row["tone"] = "risk"
+	var a store.Approval
+	postJSON(t, h, "/api/v1/approvals", body, http.StatusCreated, &a)
+	if a.Options[0].Recommended || a.Preview[0].Tone != "risk" {
+		t.Fatal(a)
+	}
+	var response map[string]any
+	path := "/api/v1/approvals/" + a.ID + "/resolve"
+	postJSON(t, h, path, map[string]any{"decision": "skip", "attention": map[string]any{"visibleMs": 2999, "activeTopics": 10, "workOpened": false}}, http.StatusOK, &response)
+	if _, ok := response["attention"]; ok {
+		t.Fatal(response)
+	}
+	postJSON(t, h, path, map[string]any{"decision": "skip", "attention": map[string]any{"visibleMs": 9000}}, http.StatusOK, nil)
+	rows, err := st.SummarizeApprovalAttention(context.Background(), 14, 200)
+	if err != nil || len(rows) != 1 || rows[0].Kind != "risk" || rows[0].Load != "0-3" || rows[0].Short != 1 || rows[0].Unopened != 0 {
+		t.Fatal(rows, err)
+	}
+	delete(body, "preview")
+	var ordinary store.Approval
+	postJSON(t, h, "/api/v1/approvals", body, http.StatusCreated, &ordinary)
+	postJSON(t, h, "/api/v1/approvals/"+ordinary.ID+"/resolve", map[string]any{"decision": "choose", "option": "opt-1"}, http.StatusOK, nil)
+	rows, err = st.SummarizeApprovalAttention(context.Background(), 14, 1)
+	if err != nil || len(rows) != 1 || rows[0].Unknown != 1 || rows[0].Short != 0 || rows[0].Hits != 1 {
+		t.Fatal(rows, err)
+	}
+}

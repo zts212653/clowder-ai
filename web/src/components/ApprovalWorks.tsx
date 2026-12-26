@@ -16,11 +16,12 @@ export const InboxFeedback = createContext<{
   consume: () => void;
 } | null>(null);
 
-export function ApprovalWorks({ approval, onOpen }: {
+export function ApprovalWorks({ approval, onOpen, opened = [] }: {
+  opened?: string[];
   approval?: Approval;
   onOpen: (ref: WorkCardRef) => void;
 }) {
-  const { resolvedLocale } = useI18n();
+  const { resolvedLocale, L } = useI18n();
   const refs = approval && approvalWorks(approval);
   if (!refs?.length) return null;
   return <div className="approval-works">
@@ -32,6 +33,7 @@ export function ApprovalWorks({ approval, onOpen }: {
           <span>{ref.title}</span>
           <span>{ref.kind === "image" ? format : getWorkKindLabel(ref.kind, resolvedLocale)}{ref.agentName && " · " + ref.agentName}</span>
         </span>
+        {opened.includes(ref.workId) && <small style={{ color: "var(--green)" }}>{L("已看", "Opened")}</small>}
         <small>v{ref.version}</small><ArrowUpRight size={14} />
       </button>;
     })}
@@ -71,4 +73,33 @@ export function ApprovalHistoryWorks({ approval, agents, hostId }: {
     <ApprovalWorks approval={approval} onOpen={setItem} />
     {item && <ApprovalPreview item={item} agents={agents} hostId={hostId} onClose={() => setItem(null)} />}
   </>;
+}
+
+export function ApprovalPreviewRows({ rows }: { rows: NonNullable<Approval["preview"]> }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="inline-apr-kv">
+      {rows.map((row, idx) => (
+        <div className="inline-apr-kv-row" key={`${row.label}-${idx}`}>
+          <span className="inline-apr-kv-k">{row.label}</span>
+          <span className="inline-apr-kv-v">
+            {row.mono ? <span className="inline-apr-mono">{row.value}</span> : row.value}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ApprovalRiskBanner({ rows, highlight, action }: {
+  rows: NonNullable<Approval["preview"]>; highlight: boolean; action: string;
+}) {
+  const { L } = useI18n();
+  if (!rows.length && highlight) {
+    const send = action === "friend.send" || action === "group.send";
+    rows = [{ label: L("风险提示", "Risk"), value: send
+      ? L("将向外发送内容，请核对收件人和正文。", "Check recipients and content before sending.")
+      : L("将删除目标，请核对删除范围。", "Check what will be deleted.") }];
+  }
+  return <ApprovalPreviewRows rows={rows} />;
 }

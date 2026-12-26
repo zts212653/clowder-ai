@@ -5,7 +5,7 @@ import {
   appendReplacementRequest,
   approvalWorks,
   buildDecisionSkipSubmission,
-  classifyApprovalState,
+  classifyApprovalState, classifyApprovalRisk, partitionApprovalPreview, stripLegacyRecSuffix,
   clearApprovalDraft,
   getApprovalDraft,
   hasPinnedWork,
@@ -164,4 +164,18 @@ test("approval draft storage isolates hosts, reads persisted drafts, clears clea
     assert.equal(getApprovalDraft(k), undefined);
     assert.doesNotThrow(() => clearApprovalDraft(k));
   });
+});
+
+test("risk rows lead without changing legacy option identity or ordinary action previews", () => {
+  const row = { label: "Cost", value: "Irreversible", tone: "risk" as const };
+  const detail = { label: "Target", value: "Memory" };
+  const preview = [detail, row];
+  assert.deepEqual(partitionApprovalPreview(preview), { risks: [row], rest: [detail] });
+  assert.equal(classifyApprovalRisk({ actionType: "evolution.apply", preview }), true);
+  assert.equal(classifyApprovalRisk({ actionType: "evolution.apply", preview: [detail] }), false);
+  assert.equal(classifyApprovalRisk({ actionType: "friend.send" }), true);
+  assert.equal(classifyApprovalRisk({ actionType: "decision.choice" }), false);
+  assert.equal(stripLegacyRecSuffix("方案 A（推荐）"), "方案 A");
+  assert.equal(stripLegacyRecSuffix("A (Recommended)"), "A");
+  assert.equal(stripLegacyRecSuffix("推荐算法"), "推荐算法");
 });
