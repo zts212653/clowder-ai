@@ -8,7 +8,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -30,9 +29,7 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 				return false
 			}
 			if resumeMidTurn {
-				tr.requestedSessID = tr.newSessID
-				tr.currentPrompt = buildTransientContinuePrompt(retryCls, runErr.Error())
-				tr.currentAttachments = nil
+				tr.resumeWith(buildTransientContinuePrompt(retryCls, runErr.Error()))
 				tr.seg.markSegSep()
 			}
 			return true
@@ -48,7 +45,7 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 // with no visible reply text and no explicit non-prose side effect.
 // Returns true if an automatic retry attempt should proceed.
 func (tr *turnRunner) handleEmptyReplyGuard() bool {
-	if tr.channel != store.ChannelPublic || tr.hasNonWhitespaceText {
+	if tr.channel != store.ChannelPublic || tr.hasVisibleReply {
 		return false
 	}
 	tr.e.mu.Lock()
@@ -89,9 +86,7 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 		}
 		tr.seg.clearWhitespaceOnlyContent()
 		if canResume {
-			tr.requestedSessID = tr.newSessID
-			tr.currentPrompt = buildEmptyReplyContinuePrompt(tr.hasThinking || tr.toolUseCount > 0)
-			tr.currentAttachments = nil
+			tr.resumeWith(buildEmptyReplyContinuePrompt(tr.hasThinking || tr.toolUseCount > 0))
 		}
 		tr.seg.markSegSep()
 		return true
@@ -110,7 +105,7 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 // tryQuotaFailover performs one reactive backup-account switch when an unbound
 // member hits HTTP 429 / quota exhaustion before emitting final text.
 func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
-	if cls.Kind != ErrorKindQuotaExhausted || tr.quotaFailoverTried || tr.hasNonWhitespaceText {
+	if cls.Kind != ErrorKindQuotaExhausted || tr.quotaFailoverTried || tr.hasVisibleReply {
 		return false
 	}
 	tr.quotaFailoverTried = true
@@ -144,8 +139,7 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	tr.newSessID = ""
 	tr.persistedSessID = ""
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	tr.currentPrompt = tr.promptRes.Prompt
-	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
+	tr.resetPrompt()
 	stepMsg := "当前账号额度已耗尽，已自动切换至备用账号重试"
 	if tr.executedAccount != "" {
 		stepMsg = fmt.Sprintf("当前账号额度已耗尽，已自动切换至「%s」重试", tr.executedAccount)
@@ -166,8 +160,7 @@ func (tr *turnRunner) trySessionRebuild(runReqSessID string, cls ClassifiedError
 	tr.sessLastEffort = ""
 	tr.retriedFresh = true
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	tr.currentPrompt = tr.promptRes.Prompt
-	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
+	tr.resetPrompt()
 	tr.recordRecoveryStep("session-rebuild-1", "会话重建", "历史会话不可恢复，已使用有限的话题历史重建", detail, 0)
 	applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", phase, "err", detail)
 	return true
@@ -204,9 +197,7 @@ func (tr *turnRunner) tryTransientErrorRetry(runReqSessID string, cls Classified
 			return false
 		}
 		if resumeMidTurn {
-			tr.requestedSessID = tr.newSessID
-			tr.currentPrompt = buildTransientContinuePrompt(retryCls, tr.errText)
-			tr.currentAttachments = nil
+			tr.resumeWith(buildTransientContinuePrompt(retryCls, tr.errText))
 		}
 		tr.seg.markSegSep()
 		return true
@@ -218,7 +209,7 @@ func (tr *turnRunner) tryTransientErrorRetry(runReqSessID string, cls Classified
 // when another topic is concurrently running on the same (adapter, account) and the upstream
 // message does not unambiguously indicate billing exhaustion or a known plan reset window.
 func (tr *turnRunner) retryClassForError(cls ClassifiedError, rawErr string) ClassifiedError {
-	if cls.Kind != ErrorKindQuotaExhausted || tr.hasNonWhitespaceText || isHardQuotaUnmistakable(rawErr) {
+	if cls.Kind != ErrorKindQuotaExhausted || tr.hasVisibleReply || isHardQuotaUnmistakable(rawErr) {
 		return cls
 	}
 	if !tr.e.hasConcurrentSameAccountTurn(tr.task.topicID, tr.agent.ID, tr.agent.Adapter, tr.agent.AccountID) {

@@ -103,10 +103,16 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 
 		switch req.Method {
 		case "initialize":
+			result := map[string]any{"protocolVersion": 1}
+			if scenario == "trigger_meta" {
+				result["agentCapabilities"] = map[string]any{
+					"_meta": map[string]any{"clowder": map[string]any{"trigger": true}},
+				}
+			}
 			writeMsg(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      req.ID,
-				"result":  map[string]any{"protocolVersion": 1},
+				"result":  result,
 			})
 
 		case "session/new":
@@ -965,4 +971,48 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
 		}
 	})
+}
+
+// serial: runACPOptionsScenario redirects global applog output
+func TestACPRunnerPromptTriggerMeta(t *testing.T) {
+	trig := &TriggerMeta{
+		MessageID: "m-1", TopicID: "t-1", Channel: "public",
+		SenderType: "user", SenderName: "刘政东", Content: "@gemini 画一只猫", ExplicitMention: true,
+	}
+	for _, tc := range []struct {
+		scenario string
+		trigger  *TriggerMeta
+		wantMeta bool
+	}{
+		{"default", trig, false},
+		{"trigger_meta", nil, false},
+		{"trigger_meta", trig, true},
+	} {
+		records, _, _ := runACPOptionsScenario(t, tc.scenario, "", RunRequest{Trigger: tc.trigger})
+		var params map[string]any
+		for _, rec := range records {
+			if rec.Method == "session/prompt" {
+				params = rec.Params
+				break
+			}
+		}
+		if params == nil {
+			t.Fatalf("%s: missing session/prompt", tc.scenario)
+		}
+		rawMeta, exists := params["_meta"]
+		if !tc.wantMeta {
+			if exists {
+				t.Errorf("%s: expected no _meta, got %+v", tc.scenario, rawMeta)
+			}
+			continue
+		}
+		meta, _ := rawMeta.(map[string]any)
+		clowderMeta, _ := meta["clowder"].(map[string]any)
+		got, _ := clowderMeta["trigger"].(map[string]any)
+		if got["messageId"] != "m-1" || got["topicId"] != "t-1" || got["channel"] != "public" ||
+			got["senderType"] != "user" || got["senderName"] != "刘政东" || got["content"] != trig.Content ||
+			got["explicitMention"] != true || got["groupMention"] != false {
+			t.Errorf("unexpected _meta.clowder.trigger: %+v", got)
+		}
+	}
 }
