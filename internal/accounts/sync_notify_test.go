@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -312,7 +313,11 @@ func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
 	}
 	m.mu.Unlock()
 
-	var wg sync.WaitGroup
+	var (
+		wg       sync.WaitGroup
+		switchOK atomic.Int32
+		importOK atomic.Int32
+	)
 	for i := 0; i < 8; i++ {
 		wg.Add(2)
 		go func(idx int) {
@@ -321,15 +326,25 @@ func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
 			if idx%2 == 1 {
 				target = idA
 			}
-			_, _ = m.Switch(ctx, target)
+			if _, err := m.Switch(ctx, target); err == nil {
+				switchOK.Add(1)
+			}
 		}(i)
 		go func() {
 			defer wg.Done()
-			_, _ = m.saveImportedAccount(ctx, Account{
+			if _, err := m.saveImportedAccount(ctx, Account{
 				ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
 				Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
-			}, "work")
+			}, "work"); err == nil {
+				importOK.Add(1)
+			}
 		}()
 	}
 	wg.Wait()
+	if switchOK.Load() == 0 {
+		t.Fatal("expected at least one successful concurrent Switch")
+	}
+	if importOK.Load() == 0 {
+		t.Fatal("expected at least one successful concurrent saveImportedAccount")
+	}
 }

@@ -36,30 +36,30 @@ type Manager struct {
 	directQuotaObserver func(usage.QuotaCard)
 	goKeyFlights        map[string]*goKeyFlight
 
-	mu                  sync.Mutex
-	switchMu            sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
-	lifeCtx             context.Context
-	lifeCancel          context.CancelFunc
-	closed              bool
-	bgWG                sync.WaitGroup
-	quotas              map[string]AccountQuota
-	providerProbes      map[string]APIProviderKeyProbe
-	profileMu           sync.Mutex
-	profileActiveCount  map[string]int
-	profileLocks        map[string]*sync.Mutex
-	onSwitchFns         []func(SwitchEvent)
-	liveSyncTTL         time.Duration
-	capsCacheTTL        time.Duration
-	liveSyncedAt        time.Time
-	liveSyncSpecSig     string
+	mu                     sync.Mutex
+	switchMu               sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
+	lifeCtx                context.Context
+	lifeCancel             context.CancelFunc
+	closed                 bool
+	bgWG                   sync.WaitGroup
+	quotas                 map[string]AccountQuota
+	providerProbes         map[string]APIProviderKeyProbe
+	profileMu              sync.Mutex
+	profileActiveCount     map[string]int
+	profileLocks           map[string]*sync.Mutex
+	onSwitchFns            []func(SwitchEvent)
+	liveSyncTTL            time.Duration
+	capsCacheTTL           time.Duration
+	liveSyncedAt           time.Time
+	liveSyncSpecSig        string
 	cachedLiveIDs          map[string]string
 	lastConfirmedActiveIDs map[string]string
-	cachedDismissedLive map[string]int
-	lastDismissedLive   map[string]int
-	lastLiveFoundIDs    map[string]map[string]bool
-	capsCachedAt        time.Time
-	capsCacheSpecSig    string
-	capsCache           []AdapterCapability
+	cachedDismissedLive    map[string]int
+	lastDismissedLive      map[string]int
+	lastLiveFoundIDs       map[string]map[string]bool
+	capsCachedAt           time.Time
+	capsCacheSpecSig       string
+	capsCache              []AdapterCapability
 
 	drivers      map[string]AccountDriver
 	adapterOrder map[string]int

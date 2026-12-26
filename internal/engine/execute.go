@@ -523,6 +523,7 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		tr.accountBindErr = bErr
 		return
 	}
+	tr.addCleanup(binding.Cleanup)
 	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
 	resetSession := binding.ResetSession && tr.requestedSessID != ""
 	if !resetSession && tr.requestedSessID != "" {
@@ -547,7 +548,6 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		}
 	}
 	tr.stripEnv = binding.StripEnv
-	tr.addCleanup(binding.Cleanup)
 }
 
 const streamPersistInterval = 2500 * time.Millisecond

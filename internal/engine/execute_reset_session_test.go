@@ -84,3 +84,62 @@ func TestPrepareBeforeRunResetsSessionWhenHookSignalsOrClearsDB(t *testing.T) {
 		t.Fatalf("case 2 expected both session ids cleared after DB wipe, got req=%q persisted=%q", tr2.requestedSessID, tr2.persistedSessID)
 	}
 }
+
+func TestPrepareBeforeRunRunsCleanupOnSessionLookupError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := New(st, nil)
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "cleanup-on-err"}, nil)
+	if err != nil {
+		_ = st.Close()
+		t.Fatal(err)
+	}
+	ag, err := st.CreateAgent(ctx, store.Agent{
+		ID: "ag-cleanup", Name: "ag-cleanup", DisplayName: "AG Cleanup", Adapter: "codex", Available: true,
+	})
+	if err != nil {
+		_ = st.Close()
+		t.Fatal(err)
+	}
+	msg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderUser, SenderName: "human", Content: "ping", Status: store.StatusComplete,
+	})
+	if err != nil {
+		_ = st.Close()
+		t.Fatal(err)
+	}
+	// Close the store so GetAgentSession returns a real lookup error after beforeHook succeeds.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupCalls := 0
+	eng.SetBeforeRunHook(func(context.Context, store.Agent) (TurnAccountBinding, error) {
+		return TurnAccountBinding{
+			Cleanup: func() { cleanupCalls++ },
+		}, nil
+	})
+	tr := &turnRunner{
+		e:               eng,
+		ctx:             ctx,
+		task:            queuedTask{topicID: tp.ID, agentID: ag.ID, trigger: msg},
+		agent:           ag,
+		tp:              tp,
+		requestedSessID: "old-sess-err",
+		persistedSessID: "old-sess-err",
+	}
+	tr.applyBeforeRunHook()
+	if tr.accountBindErr == nil {
+		t.Fatal("expected session lookup error to be stored in accountBindErr")
+	}
+	for _, fn := range tr.cleanups {
+		fn()
+	}
+	if cleanupCalls != 1 {
+		t.Fatalf("binding.Cleanup calls = %d, want 1", cleanupCalls)
+	}
+}
