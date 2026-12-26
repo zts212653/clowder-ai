@@ -117,6 +117,29 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 
 		case "session/new":
 			switch scenario {
+			case "empty_default_model":
+				writeMsg(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"sessionId": "acp-opt-sess",
+						"models": map[string]any{
+							"currentModelId": "",
+							"availableModels": []map[string]any{
+								{"modelId": "glm-5.4", "name": "GLM 5.4"},
+								{"modelId": "MiniMax-M4", "name": "MiniMax M4"},
+							},
+						},
+						"configOptions": []map[string]any{
+							{
+								"id":           "model",
+								"category":     "model",
+								"currentValue": "",
+								"options":      initialModelOptions,
+							},
+						},
+					},
+				})
 			case "flat_set_model_refreshes_config":
 				writeMsg(map[string]any{
 					"jsonrpc": "2.0",
@@ -971,6 +994,79 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
 		}
 	})
+}
+
+// serial: runACPOptionsScenario redirects global applog output
+func TestFallbackACPDefaultModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		rawMeta   string
+		wantModel string
+		wantForce bool
+	}{
+		{
+			name:      "empty or unlisted configOption currentValue falls back to first choice",
+			rawMeta:   `{"configOptions":[{"id":"model","category":"model","currentValue":"MODEL_UNSPECIFIED","options":[{"value":"gemini-4-neon"},{"value":"claude-opus-5-5"}]}]}`,
+			wantModel: "gemini-4-neon", wantForce: true,
+		},
+		{
+			name:      "valid configOption with empty flat currentModelId forces apply",
+			rawMeta:   `{"models":{"currentModelId":"","availableModels":[{"modelId":"gemini-4-neon-high"}]},"configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon"}]}]}`,
+			wantModel: "gemini-4-neon", wantForce: true,
+		},
+		{
+			name:      "valid configOption and flat currentModelId skips redundant set",
+			rawMeta:   `{"models":{"currentModelId":"gemini-4-neon-high","availableModels":[{"modelId":"gemini-4-neon-high"}]},"configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon"}]}]}`,
+			wantModel: "", wantForce: false,
+		},
+		{
+			name:      "empty configOption preserves valid flat currentModelId instead of forcing first",
+			rawMeta:   `{"models":{"currentModelId":"chosen","availableModels":[{"modelId":"first"},{"modelId":"chosen"}]},"configOptions":[{"id":"model","category":"model","currentValue":"","options":[{"value":"first"},{"value":"chosen"}]}]}`,
+			wantModel: "chosen", wantForce: true,
+		},
+		{
+			name:      "legacy effort-suffixed configOption currentValue resolves matching base choice",
+			rawMeta:   `{"configOptions":[{"id":"model","category":"model","currentValue":"chosen-high","options":[{"value":"first"},{"value":"chosen"}]}]}`,
+			wantModel: "chosen-high", wantForce: true,
+		},
+		{
+			name:      "flat models only skips empty first item and falls back to first usable model",
+			rawMeta:   `{"models":{"currentModelId":"","availableModels":[{"modelId":"","id":""},{"modelId":"usable"}]}}`,
+			wantModel: "usable", wantForce: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var meta acpSessionMeta
+			if err := json.Unmarshal([]byte(tc.rawMeta), &meta); err != nil {
+				t.Fatalf("unmarshal meta: %v", err)
+			}
+			gotModel, gotForce := fallbackACPDefaultModel(&meta)
+			if gotModel != tc.wantModel || gotForce != tc.wantForce {
+				t.Fatalf("fallbackACPDefaultModel = (%q, %v), want (%q, %v)", gotModel, gotForce, tc.wantModel, tc.wantForce)
+			}
+		})
+	}
+
+	// End-to-end JSON-RPC verification: empty req.Model with unset session default explicitly sets first option.
+	records, events, _ := runACPOptionsScenario(t, "empty_default_model", "", RunRequest{})
+	setModel := false
+	for _, rec := range records {
+		if rec.Method == "session/set_config_option" && rec.Params["configId"] == "model" && rec.Params["value"] == "glm-5.4" {
+			setModel = true
+		}
+	}
+	if !setModel {
+		t.Fatalf("expected session/set_config_option(model=glm-5.4) for empty default, got records: %+v", records)
+	}
+	var initModel string
+	for _, ev := range events {
+		if ev.Kind == EventSessionInit {
+			initModel = ev.Model
+		}
+	}
+	if initModel != "glm-5.4" {
+		t.Fatalf("EventSessionInit.Model = %q, want glm-5.4", initModel)
+	}
 }
 
 // serial: runACPOptionsScenario redirects global applog output

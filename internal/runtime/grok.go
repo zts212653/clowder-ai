@@ -89,7 +89,7 @@ func probeGrokModelsViaACPInit(ctx context.Context, binPath string) (probedModel
 		cwd = os.TempDir()
 	}
 
-	conn, err := startJSONRPCConn(tctx, binPath, []string{"agent", "--no-leader", "stdio"}, cwd, probeEnv(), nil, jsonrpcHandlers{})
+	conn, err := startJSONRPCConn(tctx, binPath, []string{"agent", "--no-leader", "stdio"}, cwd, probeEnvForContext(tctx), nil, jsonrpcHandlers{})
 	if err != nil {
 		return probedModelsResult{}, false
 	}

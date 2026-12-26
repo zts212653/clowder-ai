@@ -26,8 +26,13 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 	}
 	mgr.OnSwitch(func(ev accounts.SwitchEvent) {
 		adapter := ev.Adapter
-		s.ClearAdapterAuthFailures(adapter)
-		s.ClearAdapterQuotaExhaustions(adapter)
+		if ev.AccountID != "" && ev.Reason == accounts.SwitchReasonCredentialRefresh {
+			s.ClearAccountAuthFailure(adapter, ev.AccountID)
+			s.ClearAccountQuotaExhaustion(adapter, ev.AccountID)
+		} else {
+			s.ClearAdapterAuthFailures(adapter)
+			s.ClearAdapterQuotaExhaustions(adapter)
+		}
 		switch ev.Reason {
 		case accounts.SwitchReasonActiveSwitch, accounts.SwitchReasonProviderChange:
 			if s.store != nil {
@@ -41,7 +46,7 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 		default:
 			log.Printf("accounts: preserved unbound sessions adapter=%s reason=%s affected_agents=0 deleted_sessions=0", adapter, ev.Reason)
 		}
-		s.invalidateHarnessesCache()
+		s.supersedeHarnessesProbeForAdapter(adapter)
 		if s.quotas != nil {
 			s.quotas.InvalidateProvider(adapter)
 			s.quotas.TriggerBackgroundRefresh(adapter, true)
@@ -451,7 +456,9 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.harnessState.autoProvisionMu.Lock()
 	_ = s.store.ClearAgentAccountID(r.Context(), id)
+	s.harnessState.autoProvisionMu.Unlock()
 	s.publishAgentsChanged(r.Context(), nil)
 	s.publishEnrichedUsageQuotas(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{

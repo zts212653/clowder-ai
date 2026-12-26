@@ -100,14 +100,14 @@ func (s *Server) EvaluateAgentsReadiness(ctx context.Context, agents []store.Age
 	if s.store != nil {
 		loc = s.store.GetResolvedLocale(ctx)
 	}
-	harnessMap := s.snapshotHarnessesMap()
+	harnessMap, hostLoggedOut := s.snapshotHarnessesAndHostAuth()
 	failures := s.snapshotAuthFailures()
 	now := time.Now().UTC()
 	quotaExhaustions := s.snapshotQuotaExhaustions(now)
 
 	out := make([]store.Agent, len(agents))
 	for i, a := range agents {
-		evaluated := s.evaluateSingleAgentReadiness(a, loc, harnessMap, failures)
+		evaluated := s.evaluateSingleAgentReadinessWithHostAuth(a, loc, harnessMap, hostLoggedOut, failures)
 		if !evaluated.RuntimeUnavailable {
 			evaluated = s.evaluateSingleAgentQuota(evaluated, loc, now, quotaExhaustions)
 		}
@@ -208,16 +208,28 @@ func formatProvisionalQuotaReason(loc i18n.Locale, resumeAt *time.Time, now time
 }
 
 func (s *Server) snapshotHarnessesMap() map[string]runtime.DetectedHarness {
+	m, _ := s.snapshotHarnessesAndHostAuth()
+	return m
+}
+
+func (s *Server) snapshotHarnessesAndHostAuth() (map[string]runtime.DetectedHarness, map[string]string) {
 	s.harnessState.mu.Lock()
 	defer s.harnessState.mu.Unlock()
-	if len(s.harnessState.cache) == 0 {
-		return nil
+	var m map[string]runtime.DetectedHarness
+	if len(s.harnessState.cache) > 0 {
+		m = make(map[string]runtime.DetectedHarness, len(s.harnessState.cache))
+		for _, h := range s.harnessState.cache {
+			m[strings.ToLower(strings.TrimSpace(h.ID))] = h
+		}
 	}
-	m := make(map[string]runtime.DetectedHarness, len(s.harnessState.cache))
-	for _, h := range s.harnessState.cache {
-		m[strings.ToLower(strings.TrimSpace(h.ID))] = h
+	var hostOut map[string]string
+	if len(s.harnessState.hostLoggedOutDetail) > 0 {
+		hostOut = make(map[string]string, len(s.harnessState.hostLoggedOutDetail))
+		for k, v := range s.harnessState.hostLoggedOutDetail {
+			hostOut[k] = v
+		}
 	}
-	return m
+	return m, hostOut
 }
 
 func (s *Server) snapshotAuthFailures() map[agentAuthFailureKey]string {
@@ -237,6 +249,16 @@ func (s *Server) evaluateSingleAgentReadiness(
 	a store.Agent,
 	loc i18n.Locale,
 	harnessMap map[string]runtime.DetectedHarness,
+	failures map[agentAuthFailureKey]string,
+) store.Agent {
+	return s.evaluateSingleAgentReadinessWithHostAuth(a, loc, harnessMap, nil, failures)
+}
+
+func (s *Server) evaluateSingleAgentReadinessWithHostAuth(
+	a store.Agent,
+	loc i18n.Locale,
+	harnessMap map[string]runtime.DetectedHarness,
+	hostLoggedOut map[string]string,
 	failures map[agentAuthFailureKey]string,
 ) store.Agent {
 	a.RuntimeUnavailable = false
@@ -269,7 +291,9 @@ func (s *Server) evaluateSingleAgentReadiness(
 		return a
 	}
 
-	// Default (unbound) member: consult cached CLI auth probe, vault lapsed state, and live turn auth failures.
+	// Default (unbound) member: consult host CLI auth probe (including when a managed
+	// vault account supplied harness models while the host itself remains logged out),
+	// vault lapsed state, and live turn auth failures.
 	if harnessMap != nil {
 		if h, ok := harnessMap[adapter]; ok && h.AuthStatus == runtime.AuthStateLoggedOut {
 			reason := strings.TrimSpace(h.AuthDetail)
@@ -280,6 +304,15 @@ func (s *Server) evaluateSingleAgentReadiness(
 			a.RuntimeUnavailableReason = reason
 			return a
 		}
+	}
+	if detail, hostOut := hostLoggedOut[adapter]; hostOut {
+		reason := strings.TrimSpace(detail)
+		if reason == "" {
+			reason = i18n.Pick(loc, "未登录或未配置有效凭证", "Not signed in or missing valid credentials")
+		}
+		a.RuntimeUnavailable = true
+		a.RuntimeUnavailableReason = reason
+		return a
 	}
 	h := harnessMap[adapter]
 	providerReady := h.AuthStatus == runtime.AuthStateLoggedIn && strings.TrimSpace(h.AuthProvider) != ""
@@ -350,14 +383,24 @@ func (s *Server) ClearAgentAuthFailure(agent store.Agent) {
 // ClearAdapterAuthFailures drops runtime auth failures for an adapter (or all adapters when empty)
 // after credentials, accounts, or API providers change.
 func (s *Server) ClearAdapterAuthFailures(adapter string) bool {
+	return s.clearAuthFailures(adapter, "")
+}
+
+// ClearAccountAuthFailure drops runtime auth failure state for a single bound account only.
+func (s *Server) ClearAccountAuthFailure(adapter, accountID string) bool {
+	return s.clearAuthFailures(adapter, accountID)
+}
+
+func (s *Server) clearAuthFailures(adapter, accountID string) bool {
 	if s == nil {
 		return false
 	}
 	needle := strings.ToLower(strings.TrimSpace(adapter))
+	acct := strings.TrimSpace(accountID)
 	s.harnessState.authFailureMu.Lock()
 	changed := false
 	for k := range s.harnessState.authFailures {
-		if needle == "" || k.adapter == needle {
+		if (needle == "" || k.adapter == needle) && (acct == "" || k.accountID == acct) {
 			delete(s.harnessState.authFailures, k)
 			changed = true
 		}
@@ -533,14 +576,24 @@ func (s *Server) ClearAgentQuotaExhausted(agent store.Agent) {
 // ClearAdapterQuotaExhaustions drops runtime quota exhaustion markers for an adapter (or all when empty)
 // after accounts switch or credentials change.
 func (s *Server) ClearAdapterQuotaExhaustions(adapter string) bool {
+	return s.clearQuotaExhaustions(adapter, "")
+}
+
+// ClearAccountQuotaExhaustion drops runtime quota exhaustion markers for a single bound account only.
+func (s *Server) ClearAccountQuotaExhaustion(adapter, accountID string) bool {
+	return s.clearQuotaExhaustions(adapter, accountID)
+}
+
+func (s *Server) clearQuotaExhaustions(adapter, accountID string) bool {
 	if s == nil {
 		return false
 	}
 	needle := strings.ToLower(strings.TrimSpace(adapter))
+	acct := strings.TrimSpace(accountID)
 	s.harnessState.quotaExhaustedMu.Lock()
 	changed := false
 	for k := range s.harnessState.quotaExhaustions {
-		if needle == "" || k.adapter == needle {
+		if (needle == "" || k.adapter == needle) && (acct == "" || k.accountID == acct) {
 			delete(s.harnessState.quotaExhaustions, k)
 			changed = true
 		}

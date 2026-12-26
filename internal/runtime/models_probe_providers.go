@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,7 +45,7 @@ func probeCodexModels(ctx context.Context, binPath string) (probedModelsResult, 
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 
-	conn, err := startJSONRPCConn(tctx, binPath, []string{"app-server", "--stdio"}, "", probeEnv(), nil, jsonrpcHandlers{})
+	conn, err := startJSONRPCConn(tctx, binPath, []string{"app-server", "--stdio"}, "", probeEnvForContext(tctx), nil, jsonrpcHandlers{})
 	if err != nil {
 		return probedModelsResult{}, false
 	}
@@ -167,20 +168,49 @@ func parseCodexModelsPayload(items []codexModelPayload) (probedModelsResult, boo
 	return res, true
 }
 
+func antigravityProbeContext(ctx context.Context) (acpArgs []string, acpCtx, homeCtx context.Context) {
+	acpArgs = []string{"acp"}
+	gdir := strings.TrimSpace(probeEnvLookup(ctx, AntigravityGeminiDirEnv))
+	if gdir == "" {
+		return acpArgs, ctx, ctx
+	}
+	acpArgs = []string{"acp", "--gemini-dir", gdir, "--app-data-dir", "antigravity-cli"}
+	ov := probeEnvOverrides(ctx)
+	cleanExtra := maps.Clone(ov.ExtraEnv)
+	for k := range cleanExtra {
+		if strings.EqualFold(k, AntigravityGeminiDirEnv) {
+			delete(cleanExtra, k)
+		}
+	}
+	strip := append(append([]string(nil), ov.StripEnv...), AntigravityGeminiDirEnv)
+	acpCtx = withProbeEnv(ctx, ProbeEnvOverrides{ExtraEnv: cleanExtra, StripEnv: strip})
+
+	homeDir := filepath.Dir(filepath.Clean(gdir))
+	homeExtra := maps.Clone(cleanExtra)
+	if homeExtra == nil {
+		homeExtra = make(map[string]string, 2)
+	}
+	homeExtra["HOME"] = homeDir
+	homeExtra["USERPROFILE"] = homeDir
+	homeCtx = withProbeEnv(ctx, ProbeEnvOverrides{ExtraEnv: homeExtra, StripEnv: strip})
+	return acpArgs, acpCtx, homeCtx
+}
+
 // probeAntigravityModels prefers querying `agy acp` session/new configOptions (which returns
 // curated base models and thought_level options without combined-suffix duplicates),
 // falling back to `agy models` text parsing within the same shared probe budget if ACP fails.
 func probeAntigravityModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
-	if res, ok := probeACPModels(tctx, binPath, []string{"acp"}, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue}); ok {
+	acpArgs, acpCtx, homeCtx := antigravityProbeContext(tctx)
+	if res, ok := probeACPModels(acpCtx, binPath, acpArgs, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue}); ok {
 		return res, true
 	}
 	if tctx.Err() != nil {
 		return probedModelsResult{}, false
 	}
 
-	raw, ok := runProbeStdout(tctx, binPath, "models")
+	raw, ok := runProbeStdout(homeCtx, binPath, "models")
 	if !ok && len(raw) == 0 {
 		return probedModelsResult{}, false
 	}
@@ -317,14 +347,15 @@ func parseDevinModelsOutput(raw string) (probedModelsResult, bool) {
 // GEMINI_API_KEY / GOOGLE_API_KEY is available, combined with any default model
 // configured in ~/.gemini/settings.json or GEMINI_MODEL.
 func probeGeminiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
-	defaultModel := readGeminiDefaultModel()
+	getenv := probeGetenv(ctx)
+	defaultModel := readGeminiDefaultModel(getenv)
 
-	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	apiKey := strings.TrimSpace(getenv("GEMINI_API_KEY"))
 	if apiKey == "" {
-		apiKey = strings.TrimSpace(os.Getenv("GOOGLE_API_KEY"))
+		apiKey = strings.TrimSpace(getenv("GOOGLE_API_KEY"))
 	}
 	if apiKey != "" {
-		baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("GEMINI_API_BASE")), "/")
+		baseURL := strings.TrimRight(strings.TrimSpace(getenv("GEMINI_API_BASE")), "/")
 		if baseURL == "" {
 			baseURL = "https://generativelanguage.googleapis.com/v1beta"
 		}
@@ -366,11 +397,11 @@ func probeGeminiModels(ctx context.Context, _ string) (probedModelsResult, bool)
 	}, true
 }
 
-func readGeminiDefaultModel() string {
-	if env := strings.TrimSpace(os.Getenv("GEMINI_MODEL")); env != "" {
+func readGeminiDefaultModel(getenv func(string) string) string {
+	if env := strings.TrimSpace(getenv("GEMINI_MODEL")); env != "" {
 		return env
 	}
-	geminiHome := GeminiConfigDir()
+	geminiHome := geminiConfigDir(getenv)
 	if geminiHome == "" {
 		return ""
 	}

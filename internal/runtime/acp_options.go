@@ -263,15 +263,12 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSes
 		applyACPExtraConfigOptions(ctx, conn, meta, extraConfig[0])
 	}
 
-	if model == "" && meta.Models != nil && strings.TrimSpace(meta.Models.CurrentModelID) == "" && len(meta.Models.AvailableModels) > 0 {
-		if firstID := strings.TrimSpace(meta.Models.AvailableModels[0].ModelID); firstID != "" {
-			model = firstID
-		} else if firstID := strings.TrimSpace(meta.Models.AvailableModels[0].ID); firstID != "" {
-			model = firstID
-		}
+	forceModelApply := false
+	if model == "" {
+		model, forceModelApply = fallbackACPDefaultModel(meta)
 	}
 
-	model, effort, err := applyACPModelOption(ctx, conn, meta, model, effort)
+	model, effort, err := applyACPModelOption(ctx, conn, meta, model, effort, forceModelApply)
 	if strict && err != nil {
 		return acpAppliedOptions{}, err
 	}
@@ -337,7 +334,7 @@ func applyACPExtraConfigOptions(ctx context.Context, conn *jsonrpcConn, meta *ac
 	}
 }
 
-func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string) (string, string, error) {
+func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string, forceApply bool) (string, string, error) {
 	var err error
 	if model == "" {
 		return model, effort, err
@@ -350,7 +347,7 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessio
 				effort = inferredEffort
 			}
 		}
-		if strings.TrimSpace(opt.CurrentValue) != model {
+		if forceApply || strings.TrimSpace(opt.CurrentValue) != model {
 			_, err = setACPConfigOption(ctx, conn, meta, opt.ID, model)
 		}
 		return model, effort, err
@@ -358,7 +355,7 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessio
 	if meta.Models != nil && len(meta.Models.AvailableModels) > 0 {
 		model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
 	}
-	if meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
+	if forceApply || meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
 		var raw json.RawMessage
 		raw, err = conn.Call(ctx, "session/set_model", map[string]any{
 			"sessionId": meta.SessionID,
@@ -435,12 +432,7 @@ func applyACPEffortOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessi
 	return resolvedEffort, resolvedEffort != effort
 }
 
-func resolveACPFlatModelID(available []struct {
-	ModelID     string `json:"modelId"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}, requested string) string {
+func resolveACPFlatModelID(available []acpFlatModel, requested string) string {
 	req := strings.TrimSpace(requested)
 	if req == "" || len(available) == 0 {
 		return requested

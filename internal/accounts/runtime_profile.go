@@ -129,9 +129,28 @@ func (m *Manager) PrepareAccountRuntime(ctx context.Context, adapter, accountID 
 	if err != nil {
 		return PreparedRuntime{}, err
 	}
+	return m.prepareAccountRuntimeForAccount(ctx, drv, adp, acc, profileDir)
+}
 
+var errAccountUnavailable = errors.New("account removed or lapsed")
+
+func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv AccountDriver, adp string, acc Account, profileDir string) (PreparedRuntime, error) {
+	// Lock order shared with Remove: profileLock(profileDir) -> m.mu.
+	// Re-verify the account still exists and is non-lapsed inside the profile lock
+	// so a concurrent Remove cannot have its deleted token files resurrected.
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	idx := findAccountIndex(v.Accounts, acc.ID, adp)
+	if idx < 0 || strings.TrimSpace(v.Accounts[idx].Lapsed) != "" {
+		m.mu.Unlock()
+		pmu.Unlock()
+		return PreparedRuntime{}, fmt.Errorf("%w: %s", errAccountUnavailable, acc.DisplayAlias())
+	}
+	acc = v.Accounts[idx]
+	m.mu.Unlock()
+
 	m.acquireProfileTurn(profileDir)
 	extraEnv, stripEnv, syncBack, err := drv.PrepareRuntime(ctx, m, acc, profileDir)
 	if err != nil {

@@ -52,14 +52,7 @@ func TestResolveModelOption(t *testing.T) {
 func TestResolveACPFlatModelID(t *testing.T) {
 	t.Parallel()
 
-	type availItem = struct {
-		ModelID     string `json:"modelId"`
-		ID          string `json:"id"`
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
-
-	singlePrefixed := []availItem{
+	singlePrefixed := []acpFlatModel{
 		{ModelID: "vendor/alpha-pro-v1", Name: "Alpha Pro"},
 	}
 	if got := resolveACPFlatModelID(singlePrefixed, "alpha-pro-v1"); got != "vendor/alpha-pro-v1" {
@@ -69,7 +62,7 @@ func TestResolveACPFlatModelID(t *testing.T) {
 		t.Fatalf("exact match: want vendor/alpha-pro-v1, got %q", got)
 	}
 
-	ambiguous := []availItem{
+	ambiguous := []acpFlatModel{
 		{ModelID: "vendor-a/alpha-pro-v1"},
 		{ModelID: "vendor-b/alpha-pro-v1"},
 	}

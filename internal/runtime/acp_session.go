@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -447,4 +448,65 @@ func formatACPTurnError(promptErr error, stderrTail string) string {
 		return fmt.Sprintf("%s: %s", msg, tail)
 	}
 	return msg
+}
+
+func fallbackACPDefaultModel(meta *acpSessionMeta) (string, bool) {
+	if meta == nil {
+		return "", false
+	}
+	flatCur := ""
+	hasFlatAvail, flatValid := false, false
+	if meta.Models != nil {
+		flatCur = strings.TrimSpace(meta.Models.CurrentModelID)
+		resolvedFlat := resolveACPFlatModelID(meta.Models.AvailableModels, flatCur)
+		for _, m := range meta.Models.AvailableModels {
+			if id := firstNonEmptyStr(m.ModelID, m.ID); id != "" {
+				hasFlatAvail = true
+				if resolvedFlat != "" && strings.EqualFold(id, resolvedFlat) {
+					flatValid = true
+				}
+			}
+		}
+	}
+	if opt := findACPConfigOption(meta.ConfigOptions, "model"); opt != nil {
+		if choices := opt.flatChoices(); len(choices) > 0 {
+			matchesChoice := func(raw string) (string, bool) {
+				raw = strings.TrimSpace(raw)
+				if raw == "" {
+					return "", false
+				}
+				norm, _ := resolveACPModelOption(opt, raw)
+				if slices.ContainsFunc(choices, func(c acpSelectChoice) bool { return strings.TrimSpace(c.Value) == norm }) {
+					return norm, true
+				}
+				return "", false
+			}
+			cur := strings.TrimSpace(opt.CurrentValue)
+			if norm, ok := matchesChoice(cur); ok {
+				if norm != cur {
+					return cur, true
+				}
+				if hasFlatAvail && !flatValid {
+					return norm, true
+				}
+				return "", false
+			}
+			if _, ok := matchesChoice(flatCur); ok {
+				return flatCur, true
+			}
+			for _, c := range choices {
+				if val := strings.TrimSpace(c.Value); val != "" {
+					return val, true
+				}
+			}
+		}
+	}
+	if hasFlatAvail && !flatValid {
+		for _, m := range meta.Models.AvailableModels {
+			if id := firstNonEmptyStr(m.ModelID, m.ID); id != "" {
+				return id, true
+			}
+		}
+	}
+	return "", false
 }

@@ -86,6 +86,7 @@ type agentReadinessState struct {
 type serverHarnessState struct {
 	mu                      sync.Mutex
 	cache                   []runtime.DetectedHarness
+	hostLoggedOutDetail     map[string]string
 	generation              uint64
 	inFlight                chan struct{}
 	detectFn                func(context.Context) []runtime.DetectedHarness

@@ -9,18 +9,23 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-func applyExtraEnv(base []string, extra map[string]string) []string {
-	if len(extra) == 0 {
+func applyExtraEnv(base []string, extra map[string]string, strip ...string) []string {
+	if len(extra) == 0 && len(strip) == 0 {
 		return base
 	}
-	override := make(map[string]bool, len(extra))
+	drop := make(map[string]bool, len(extra)+len(strip))
 	for k := range extra {
-		override[strings.ToUpper(k)] = true
+		drop[strings.ToUpper(k)] = true
+	}
+	for _, k := range strip {
+		if t := strings.TrimSpace(k); t != "" {
+			drop[strings.ToUpper(t)] = true
+		}
 	}
 	out := make([]string, 0, len(base)+len(extra))
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
-		if ok && override[strings.ToUpper(k)] {
+		if ok && drop[strings.ToUpper(k)] {
 			continue
 		}
 		out = append(out, kv)
@@ -44,7 +49,7 @@ func probeACPModels(ctx context.Context, binary string, args []string, extraEnv 
 		cwd = os.TempDir()
 	}
 
-	env := probeEnv()
+	env := probeEnvForContext(ctx)
 	if len(extraEnv) > 0 && len(extraEnv[0]) > 0 {
 		env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(env, extraEnv[0]))
 	}
@@ -152,13 +157,8 @@ func appendACPConfigModelOptions(res *probedModelsResult, modelOpt *acpConfigOpt
 }
 
 func appendACPFlatModelOptions(res *probedModelsResult, models *struct {
-	CurrentModelID  string `json:"currentModelId"`
-	AvailableModels []struct {
-		ModelID     string `json:"modelId"`
-		ID          string `json:"id"`
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	} `json:"availableModels"`
+	CurrentModelID  string         `json:"currentModelId"`
+	AvailableModels []acpFlatModel `json:"availableModels"`
 }, efforts []string, defaultEffort string) {
 	seen := map[string]bool{}
 	cur := strings.TrimSpace(models.CurrentModelID)

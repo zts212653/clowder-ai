@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CLOWDER_FAKE_GH") == "1" {
 		os.Exit(runFakeGH())
 	}
+	if cli := os.Getenv("GO_WANT_MANAGED_PROBE_CLI"); cli != "" {
+		os.Exit(runManagedProbeCLIHelper(cli))
+	}
 	restoreHome := procutil.IsolateTestHome()
 	restore := i18n.SetHostLocaleForTest(i18n.LocaleZhCN)
 	code := m.Run()

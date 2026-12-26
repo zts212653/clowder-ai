@@ -23,8 +23,10 @@ func ClaudeConfigDir() string {
 }
 
 // CodexHomeDir resolves the active Codex home directory (CODEX_HOME or ~/.codex).
-func CodexHomeDir() string {
-	if v := strings.TrimSpace(os.Getenv("CODEX_HOME")); v != "" {
+func CodexHomeDir() string { return codexHomeDir(os.Getenv) }
+
+func codexHomeDir(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("CODEX_HOME")); v != "" {
 		return v
 	}
 	home := procutil.HostHomeDir()
@@ -44,8 +46,10 @@ func AgyTokenPath() string {
 }
 
 // GrokHomeDir resolves the active Grok CLI directory (GROK_HOME or ~/.grok).
-func GrokHomeDir() string {
-	if v := strings.TrimSpace(os.Getenv("GROK_HOME")); v != "" {
+func GrokHomeDir() string { return grokHomeDir(os.Getenv) }
+
+func grokHomeDir(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("GROK_HOME")); v != "" {
 		return v
 	}
 	home := procutil.HostHomeDir()
@@ -56,13 +60,15 @@ func GrokHomeDir() string {
 }
 
 // DevinCredPath resolves the active Devin credentials.toml path.
-func DevinCredPath() string {
+func DevinCredPath() string { return devinCredPath(os.Getenv) }
+
+func devinCredPath(getenv func(string) string) string {
 	if goruntime.GOOS == "windows" {
-		if app := strings.TrimSpace(os.Getenv("APPDATA")); app != "" {
+		if app := strings.TrimSpace(getenv("APPDATA")); app != "" {
 			return filepath.Join(app, "devin", "credentials.toml")
 		}
 	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); xdg != "" {
 		return filepath.Join(xdg, "devin", "credentials.toml")
 	}
 	home := procutil.HostHomeDir()
@@ -74,11 +80,13 @@ func DevinCredPath() string {
 
 // KimiHomeDir resolves the active Kimi CLI data directory, supporting both
 // modern KIMI_CODE_HOME (~/.kimi-code) and legacy KIMI_SHARE_DIR (~/.kimi).
-func KimiHomeDir() string {
-	if v := strings.TrimSpace(os.Getenv("KIMI_CODE_HOME")); v != "" {
+func KimiHomeDir() string { return kimiHomeDir(os.Getenv) }
+
+func kimiHomeDir(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("KIMI_CODE_HOME")); v != "" {
 		return v
 	}
-	if v := strings.TrimSpace(os.Getenv("KIMI_SHARE_DIR")); v != "" {
+	if v := strings.TrimSpace(getenv("KIMI_SHARE_DIR")); v != "" {
 		return v
 	}
 	home := procutil.HostHomeDir()
@@ -105,8 +113,10 @@ func KimiHomeDir() string {
 // compatibility with callers that point GEMINI_CLI_HOME directly at a `.gemini`
 // directory or flat test fixture directory, direct `.gemini` paths or flat
 // directories containing Gemini files (without a nested `.gemini`) are accepted.
-func GeminiConfigDir() string {
-	if v := strings.TrimSpace(os.Getenv("GEMINI_CLI_HOME")); v != "" {
+func GeminiConfigDir() string { return geminiConfigDir(os.Getenv) }
+
+func geminiConfigDir(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("GEMINI_CLI_HOME")); v != "" {
 		clean := filepath.Clean(v)
 		if filepath.Base(clean) == ".gemini" {
 			return clean
@@ -152,8 +162,10 @@ func OpenCodeAuthPath() string {
 }
 
 // PiAgentDir resolves the active Pi coding agent directory (PI_CODING_AGENT_DIR or ~/.pi/agent).
-func PiAgentDir() string {
-	if v := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); v != "" {
+func PiAgentDir() string { return piAgentDir(os.Getenv) }
+
+func piAgentDir(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("PI_CODING_AGENT_DIR")); v != "" {
 		return v
 	}
 	home := procutil.HostHomeDir()

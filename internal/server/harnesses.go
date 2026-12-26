@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -78,6 +79,46 @@ func queryInt(r *http.Request, key string, def int) int {
 func (s *Server) invalidateHarnessesCache() {
 	s.harnessState.mu.Lock()
 	s.harnessState.cache = nil
+	s.harnessState.hostLoggedOutDetail = nil
+	s.harnessState.generation++
+	s.harnessState.inFlight = nil
+	s.harnessState.mu.Unlock()
+}
+
+// supersedeHarnessesProbeForAdapter resets cached auth/model state for adapter back to its
+// fallback skeleton and cancels any stale in-flight probe while preserving Installed/Path/Version
+// and other adapters' cached entries until the replacement probe finishes.
+func (s *Server) supersedeHarnessesProbeForAdapter(adapter string) {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	s.harnessState.mu.Lock()
+	if adp != "" && len(s.harnessState.cache) > 0 {
+		next := make([]runtime.DetectedHarness, len(s.harnessState.cache))
+		copy(next, s.harnessState.cache)
+		for i := range next {
+			if strings.EqualFold(next[i].ID, adp) {
+				if skel, ok := runtime.BuildHarnessSkeleton(next[i].ID); ok {
+					skel.Installed = next[i].Installed
+					skel.Path = next[i].Path
+					skel.Version = next[i].Version
+					next[i] = skel
+				} else {
+					next[i].ModelsSource = "fallback"
+					next[i].Models = nil
+					next[i].ModelOptions = nil
+					next[i].DefaultModel = ""
+					next[i].DefaultModelLabel = ""
+					next[i].AuthStatus = runtime.AuthStateUnknown
+					next[i].AuthAccount = ""
+					next[i].AuthDetail = ""
+					next[i].AuthProvider = ""
+				}
+			}
+		}
+		s.harnessState.cache = next
+	}
+	if adp != "" && s.harnessState.hostLoggedOutDetail != nil {
+		delete(s.harnessState.hostLoggedOutDetail, adp)
+	}
 	s.harnessState.generation++
 	s.harnessState.inFlight = nil
 	s.harnessState.mu.Unlock()
@@ -219,10 +260,17 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen 
 	s.harnessState.mu.Unlock()
 
 	var detected []runtime.DetectedHarness
+	var managedBindings map[string]string
+	var hostLoggedOut map[string]string
 	if detectFn != nil {
 		detected = detectFn(probeCtx)
 	} else {
 		detected = runtime.DetectLocalHarnesses(probeCtx)
+		if baseCtx.Err() == nil && s.accounts != nil {
+			managedCtx, managedCancel := context.WithTimeout(baseCtx, 15*time.Second)
+			managedBindings, hostLoggedOut = s.enrichHarnessesFromManagedAccounts(managedCtx, detected)
+			managedCancel()
+		}
 	}
 	if baseCtx.Err() != nil {
 		return
@@ -234,6 +282,7 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen 
 	current := s.harnessState.generation == gen
 	if current {
 		s.harnessState.cache = detected
+		s.harnessState.hostLoggedOutDetail = hostLoggedOut
 	}
 	if s.harnessState.inFlight == ch {
 		s.harnessState.inFlight = nil
@@ -245,19 +294,97 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen 
 		return
 	}
 
-	// A CLI probe verifies only the default identity, not bound accounts or per-member providers.
+	// Clear auth failures only for the identity actually verified by this probe.
 	s.harnessState.authFailureMu.Lock()
 	for _, h := range detected {
 		if h.Installed && h.AuthStatus == runtime.AuthStateLoggedIn {
-			delete(s.harnessState.authFailures, makeAuthFailureKey(h.ID, ""))
+			delete(s.harnessState.authFailures, makeAuthFailureKey(h.ID, managedBindings[h.ID]))
 		}
 	}
 	s.harnessState.authFailureMu.Unlock()
 
 	closeDone()
 	s.syncNewLibraryTargets()
-	s.maybeAutoProvisionAgents(baseCtx, readyAdaptersFromHarnesses(detected))
+	s.maybeAutoProvisionAgentsWithAccounts(baseCtx, readyAdaptersFromHarnesses(detected), managedBindings)
 	s.publishAgentsChanged(context.Background(), nil)
+}
+
+// enrichHarnessesFromManagedAccounts falls back to the best non-lapsed vault account
+// ONLY when an installed CLI's host probe explicitly reported logged_out, and replaces
+// the harness auth & model catalog ONLY when the managed account itself verifies logged_in.
+func (s *Server) enrichHarnessesFromManagedAccounts(ctx context.Context, detected []runtime.DetectedHarness) (map[string]string, map[string]string) {
+	if s == nil || s.accounts == nil || len(detected) == 0 || ctx.Err() != nil {
+		return nil, nil
+	}
+	type probeOutcome struct {
+		applied    bool
+		managed    runtime.DetectedHarness
+		accountID  string
+		hostDetail string
+	}
+	outcomes := make([]probeOutcome, len(detected))
+	var wg sync.WaitGroup
+	for i := range detected {
+		h := detected[i]
+		if !h.Installed || h.AuthStatus != runtime.AuthStateLoggedOut {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, orig runtime.DetectedHarness) {
+			defer wg.Done()
+			prep, ok, err := s.accounts.PrepareProbeRuntime(ctx, orig.ID)
+			if err != nil || !ok {
+				return
+			}
+			if prep.Cleanup != nil {
+				defer prep.Cleanup()
+			}
+			managed := runtime.DetectedHarness{
+				ID:        orig.ID,
+				Installed: orig.Installed,
+				Path:      orig.Path,
+			}
+			if !runtime.ProbeHarnessWithEnv(ctx, &managed, runtime.ProbeEnvOverrides{
+				ExtraEnv: prep.ExtraEnv,
+				StripEnv: prep.StripEnv,
+			}) || managed.AuthStatus != runtime.AuthStateLoggedIn {
+				return
+			}
+			if strings.TrimSpace(managed.AuthAccount) == "" {
+				managed.AuthAccount = prep.AccountAlias
+			}
+			outcomes[idx] = probeOutcome{
+				applied:    true,
+				managed:    managed,
+				accountID:  prep.AccountID,
+				hostDetail: orig.AuthDetail,
+			}
+		}(i, h)
+	}
+	wg.Wait()
+
+	var bindings, hostLoggedOut map[string]string
+	for i, out := range outcomes {
+		if !out.applied {
+			continue
+		}
+		dst := &detected[i]
+		if out.managed.ModelsSource == "live" && len(out.managed.ModelOptions) > 0 {
+			copyLiveModelFields(dst, out.managed)
+		}
+		dst.AuthStatus = runtime.AuthStateLoggedIn
+		dst.AuthAccount = out.managed.AuthAccount
+		dst.AuthDetail = out.managed.AuthDetail
+		dst.AuthProvider = out.managed.AuthProvider
+		if bindings == nil {
+			bindings = map[string]string{}
+			hostLoggedOut = map[string]string{}
+		}
+		adp := strings.ToLower(strings.TrimSpace(dst.ID))
+		bindings[dst.ID] = out.accountID
+		hostLoggedOut[adp] = out.hostDetail
+	}
+	return bindings, hostLoggedOut
 }
 
 func (s *Server) lifeCtxOrBg() context.Context {
@@ -320,6 +447,24 @@ func (s *Server) maybeAutoProvisionAgentsWithAccounts(ctx context.Context, ready
 	}
 	s.harnessState.autoProvisionMu.Lock()
 	defer s.harnessState.autoProvisionMu.Unlock()
+	if s.accounts != nil && len(accountByAdapter) > 0 {
+		filteredAdapters := make([]string, 0, len(readyAdapters))
+		filteredBindings := make(map[string]string, len(accountByAdapter))
+		for _, adp := range readyAdapters {
+			if accID := strings.TrimSpace(accountByAdapter[adp]); accID != "" {
+				if s.accounts.CheckAgentAccountReadiness(adp, accID).ExplicitlyInvalid {
+					continue
+				}
+				filteredBindings[adp] = accID
+			}
+			filteredAdapters = append(filteredAdapters, adp)
+		}
+		if len(filteredAdapters) == 0 {
+			return 0
+		}
+		readyAdapters = filteredAdapters
+		accountByAdapter = filteredBindings
+	}
 	created, err := s.store.AutoProvisionAgentsWithAccounts(ctx, readyAdapters, accountByAdapter)
 	if err != nil {
 		log.Printf("warn: auto-provision agents: %v", err)
@@ -360,6 +505,20 @@ func (s *Server) maybeAutoProvisionForAdaptersWithAccounts(ctx context.Context, 
 	return s.maybeAutoProvisionAgentsWithAccounts(ctx, installed, accountByAdapter)
 }
 
+func copyLiveModelFields(dst *runtime.DetectedHarness, src runtime.DetectedHarness) {
+	dst.Models = src.Models
+	dst.ModelOptions = src.ModelOptions
+	dst.ModelsSource = src.ModelsSource
+	dst.DefaultModel = src.DefaultModel
+	dst.DefaultModelLabel = src.DefaultModelLabel
+	if len(src.DefaultEffortLevels) > 0 {
+		dst.DefaultEffortLevels = src.DefaultEffortLevels
+	}
+	if src.DefaultEffort != "" {
+		dst.DefaultEffort = src.DefaultEffort
+	}
+}
+
 func preserveCachedLiveModels(detected, cached []runtime.DetectedHarness) {
 	if len(cached) == 0 {
 		return
@@ -374,13 +533,7 @@ func preserveCachedLiveModels(detected, cached []runtime.DetectedHarness) {
 			continue
 		}
 		if prev, ok := prevByID[cur.ID]; ok && prev.Installed && prev.ModelsSource == "live" {
-			detected[i].Models = prev.Models
-			detected[i].ModelOptions = prev.ModelOptions
-			detected[i].ModelsSource = prev.ModelsSource
-			detected[i].DefaultModel = prev.DefaultModel
-			detected[i].DefaultModelLabel = prev.DefaultModelLabel
-			detected[i].DefaultEffortLevels = prev.DefaultEffortLevels
-			detected[i].DefaultEffort = prev.DefaultEffort
+			copyLiveModelFields(&detected[i], prev)
 		}
 	}
 }
