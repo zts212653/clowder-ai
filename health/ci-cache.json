@@ -1190,14 +1190,11 @@
   },
   "07475751fbad70018a706df7709acb149fe6c7dd": {
     "runId": 51940956890,
-    "runAttempt": 1,
-    "conclusion": "failure",
-    "failedJobs": [
-      "go-test (windows-latest)"
-    ],
+    "runAttempt": 2,
+    "conclusion": "success",
     "goSec": 277,
     "webSec": 81,
     "totalSec": 358,
-    "at": "2026-12-26T11:34:09Z"
+    "at": "2026-12-26T11:49:10Z"
   }
 }
