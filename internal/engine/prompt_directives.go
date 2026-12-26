@@ -289,7 +289,7 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, loc i18n.Locale) string {
 	var eb strings.Builder
 	if i18n.IsEnglish(loc) {
-		fmt.Fprintf(&eb, "[Endless Mode · Auto-continue Round %d] You completed the previous milestone, but human-authorized Endless Mode is active and will not stop. Do not ask the user questions or wait for input—verify current progress and advance to the next highest-value task.", round)
+		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per `.agents/skills/rsi-evolution/SKILL.md` (no decision/help cards; use `clowder topic wait` for long waits).", round)
 		if freshSession {
 			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
 			if hasGoal {
@@ -298,7 +298,7 @@ func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, l
 		}
 		return eb.String()
 	}
-	fmt.Fprintf(&eb, "[无穷模式 · 第 %d 轮自动续推] 你上一轮已完成阶段输出，但当前处于人类授权的无穷死磕模式，系统不会停止。请不要向人类提问或等待指示，直接核验当前真实进展并推进下一步最高价值的工作。", round)
+	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `.agents/skills/rsi-evolution/SKILL.md` 推进科学内外环（禁发决策/求助卡；长等待用 `clowder topic wait`）。", round)
 	if freshSession {
 		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
 		if hasGoal {

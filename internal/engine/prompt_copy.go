@@ -66,7 +66,6 @@ type systemPromptCopy struct {
 	endlessIntroFmt          string
 	endlessNoStop            string
 	endlessKeepPushing       string
-	endlessAnchorGoal        string
 	protocolHeading          string
 	protocolNaturalReply     string
 	protocolHandoffHead      string
@@ -250,11 +249,10 @@ var zhSystemCopy = systemPromptCopy{
 	peerLeadInfoFmt:          "- 当前话题的**统筹**是 **%s（`%s`）**（负责整体协调、关键闸口把关与统一收口）。\n",
 	peerCollabFmt:            "- 平时平等讨论；接统筹派单或共同交付时，把负责的一棒做扎实并给清结论与证据，**不要另立山头向人类输出互相打架的完整方案**，阶段成果交由统筹 `%s`（调用 `handoff`，若已设 `--then` 自动回交则正常回复即可）验收综合。\n",
 	peerDissent:              "- **保留独立判断与异议权**：发现统筹拆解有误、方案有盲区或分歧被抹平时，直接明确提出异议与理由。\n",
-	endlessHeading:           "\n# 无穷模式运行铁律（仅人类可控，禁止停机）\n",
-	endlessIntroFmt:          "- 本话题已开启**无穷模式（第 %d 轮起）**：人类未手动关闭前系统不会停止，你汇报后也会立刻进入下一轮。\n",
-	endlessNoStop:            "- **严禁停机与提问**：禁止调用 `ping`，禁止向人类提问、请求拍板或说“全部完成、请指示/随时待命”。\n",
-	endlessKeepPushing:       "- **自主持续推进**：阶段完成后立刻推进下一项最高价值的验证、深化、实验、巡检或修复；后台任务运行时自主查日志与产物，不干等。\n",
-	endlessAnchorGoal:        "- **锚定唯一目标**：严格遵循每轮开头的本话题目标与红线（仅允许统筹在为空时首次起草一次，之后对 Agent 只读、仅人类可改）。\n",
+	endlessHeading:           "\n# RSI 模式硬边界\n",
+	endlessIntroFmt:          "- 本话题处于 **RSI 模式（第 %d 轮起）**：自主演进禁发 `ask`/`ping` 决策或求助卡，人类只读底线与既有高危审批门禁不可绕过。\n",
+	endlessNoStop:            "- 长等待或外部资源阻塞用 `clowder topic wait <10s–6h> --reason \"...\"` 零 Token 休眠，严禁空轮干烧或假装推进。\n",
+	endlessKeepPushing:       "- 科学内外环（可证伪假设/干净基线回退、`evolution.md`、`e1→e2` 与看板发布）按需读 `.agents/skills/rsi-evolution/SKILL.md`，不在 L0 重复展开。\n",
 	protocolHeading:          "\n# 显式协作动作协议（Layer 1）\n",
 	protocolNaturalReply:     "- 正常汇报结论。正文 `@某人` 不会唤醒同伴或标记「等你回复」。\n",
 	protocolHandoffHead:      "- **显式交接**%s：\n",
@@ -383,11 +381,10 @@ var enSystemCopy = systemPromptCopy{
 	peerLeadInfoFmt:          "- The **Topic Lead** is **%s (`%s`)** (responsible for coordination, quality gates, and final synthesis).\n",
 	peerCollabFmt:            "- Discuss as equals; when delegated a sub-task, deliver solid conclusions and evidence without outputting competing full proposals directly to the user—hand back to Lead `%s` (via `handoff`, or simply reply if `--then` auto-return is set).\n",
 	peerDissent:              "- **Independent judgment**: If you spot flawed assumptions, gaps, or glossed-over disagreements in the Lead's plan, voice your objection clearly with reasons.\n",
-	endlessHeading:           "\n# Endless Mode Iron Rules (Human-controlled only; do not stop)\n",
-	endlessIntroFmt:          "- This topic is in **Endless Mode (from round %d)**: until the user turns it off, **the system will keep running** and immediately start the next round after your report.\n",
-	endlessNoStop:            "- **Never stop or ask the user**: Do not call `ping`, ask questions, request sign-off, or say \"all done / awaiting instructions\".\n",
-	endlessKeepPushing:       "- **Keep pushing autonomously**: Immediately advance to the highest-value next verification, ablation, fix, or check; inspect background task logs/artifacts instead of waiting idly.\n",
-	endlessAnchorGoal:        "- **Anchor to the single topic goal**: Strictly follow the goal and red lines injected at the top of each turn (only the Lead may draft it once when empty; afterwards it is read-only to agents).\n",
+	endlessHeading:           "\n# RSI Mode Hard Boundaries\n",
+	endlessIntroFmt:          "- This topic is in **RSI Mode (from round %d)**: autonomous evolution must not create `ask`/`ping` decisions or help cards, and must respect human read-only limits and existing ADR 017a high-risk approval gates.\n",
+	endlessNoStop:            "- For long waits or external blockers use `clowder topic wait <10s–6h> --reason \"...\"` for zero-token sleep; never burn empty rounds or fake progress.\n",
+	endlessKeepPushing:       "- **For the scientific inner/outer loop**: read `.agents/skills/rsi-evolution/SKILL.md` on demand (falsifiable hypothesis/clean-baseline revert, `evolution.md`, `e1→e2`, report publishing); do not duplicate it in L0.\n",
 	protocolHeading:          "\n# Explicit Collaboration Protocol (Layer 1)\n",
 	protocolNaturalReply:     "- Reply naturally. Plain `@mentions` neither wake agents nor mark a topic as awaiting reply.\n",
 	protocolHandoffHead:      "- **Explicit CLI handoff**%s:\n",
@@ -505,8 +502,8 @@ var zhTurnCopy = turnPromptCopy{
 	workPublishedFmt:           "[发布作品：%s（slug=%s, v%d）]",
 	goalLockRound1:             "首轮已起草，仅人类可修改，你仅只读遵循",
 	goalLockManual:             "人类已锁定，仅只读遵循，不可自行改写",
-	goalSetFmt:                 "[无穷模式 · 本话题唯一目标（%s）]\n%s",
-	goalDraftFmt:               "[无穷模式 · 首次起草本话题唯一目标]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后该目标将每轮开头自动注入全员且对你只读，之后仅人类可查看和修改。",
+	goalSetFmt:                 "[RSI 模式 · 本话题唯一目标（%s）]\n%s",
+	goalDraftFmt:               "[RSI 模式 · 首次起草本话题唯一目标]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后该目标将每轮开头自动注入全员且对你只读，之后仅人类可查看和修改。",
 	newTopicFallback:           "新话题",
 	titleAutoFmt:               "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
 	titleNamedFmt:              "[话题标题] 当前标题为「%s」（仅当讨论重心已明显切换时，调用 `%s topic title \"新标题\"` 刷新；否则无需调用）。",
@@ -561,8 +558,8 @@ var enTurnCopy = turnPromptCopy{
 	workPublishedFmt:           "[Published Work: %s (slug=%s, v%d)]",
 	goalLockRound1:             "drafted in round 1; read-only to agents, human-editable only",
 	goalLockManual:             "locked by human; read-only, do not overwrite",
-	goalSetFmt:                 "[Endless Mode · Single Topic Goal (%s)]\n%s",
-	goalDraftFmt:               "[Endless Mode · Draft Single Topic Goal]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it becomes read-only to agents and is injected at the top of every round.",
+	goalSetFmt:                 "[RSI Mode · Single Topic Goal (%s)]\n%s",
+	goalDraftFmt:               "[RSI Mode · Draft Single Topic Goal]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it becomes read-only to agents and is injected at the top of every round.",
 	newTopicFallback:           "New Topic",
 	titleAutoFmt:               "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
 	titleNamedFmt:              "[Topic Title] Current title is \"%s\" (call `%s topic title \"New Title\"` only if the topic focus has clearly shifted; otherwise no need).",

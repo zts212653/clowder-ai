@@ -63,7 +63,7 @@ func TestEndlessModeLoopsThroughDoneAndStopsOnlyOnCancel(t *testing.T) {
 	topicID = tp.ID
 	mustPost(t, eng, tp.ID, "开始持续跑实验")
 
-	waitUntil(t, 4*time.Second, func() bool {
+	waitUntil(t, 15*time.Second, func() bool {
 		cur, gErr := st.GetTopic(context.Background(), tp.ID)
 		return gErr == nil && !cur.EndlessMode && cur.Status == store.TopicIdle
 	}, "topic canceled and settled to idle")
@@ -118,8 +118,9 @@ func TestEndlessModeLongBackoffRetriesUntilSuccess(t *testing.T) {
 	waitUntil(t, 4*time.Second, func() bool { return attempts.Load() >= 5 }, "5th attempt after 4x 429 retries")
 
 	cur := mustGetTopic(t, st, tp.ID)
-	cur.EndlessMode = false
-	_, _ = st.UpdateTopic(context.Background(), cur)
+	if _, err := st.SetTopicEndlessMode(context.Background(), cur.ID, false); err != nil {
+		t.Fatalf("disable endless: %v", err)
+	}
 	eng.Wait()
 
 	var foundSuccess bool
@@ -172,7 +173,7 @@ func TestEndlessModePromptHidesHumanInputAndInjectsIronRules(t *testing.T) {
 					t.Errorf("%s %s: endless prompt contains %q", goos, agent.ID, fragment)
 				}
 			}
-			if agent.ID == tp.LeadAgentID && !strings.Contains(sys, "无穷模式运行铁律") {
+			if agent.ID == tp.LeadAgentID && !strings.Contains(sys, "RSI 模式硬边界") {
 				t.Errorf("%s: missing coordinator iron rules", goos)
 			}
 		}
@@ -329,8 +330,7 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	waitSignal(t, doneCh, "timed out waiting for round 2")
 
 	cur := mustGetTopic(t, st, tp.ID)
-	cur.EndlessMode = false
-	if _, err := st.UpdateTopic(ctx, cur); err != nil {
+	if _, err := st.SetTopicEndlessMode(ctx, cur.ID, false); err != nil {
 		t.Fatalf("disable endless: %v", err)
 	}
 	eng.OnEndlessDisabled(tp.ID)
@@ -347,13 +347,13 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	if len(captured) < 3 {
 		t.Fatalf("expected at least 3 turns (claude1, codex1, claude2), got %d", len(captured))
 	}
-	if !strings.HasPrefix(captured[0].prompt, "[无穷模式 · 首次起草本话题唯一目标]") {
+	if !strings.HasPrefix(captured[0].prompt, "[RSI 模式 · 首次起草本话题唯一目标]") {
 		t.Fatalf("expected round 1 coordinator prompt to request first draft at top, got:\n%s", captured[0].prompt)
 	}
-	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[无穷模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[1].prompt, wantGoal) {
+	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
 	}
-	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[无穷模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") {
+	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[RSI 模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") {
 		t.Fatalf("expected round 2 coordinator prompt with goal + drift self-check, got:\n%s", captured[2].prompt)
 	}
 }

@@ -172,7 +172,7 @@ func TestDeleteAgentCleansUpActiveReferencesEndToEnd(t *testing.T) {
 			break
 		}
 	}
-	if foundTopic == nil || foundTopic.LeadAgentID != "" || foundTopic.EndlessMode ||
+	if foundTopic == nil || foundTopic.LeadAgentID != "" || foundTopic.EndlessMode || foundTopic.EndlessRounds != 2 ||
 		!reflect.DeepEqual(foundTopic.PreferredAgentIDs, []string{"backup-cat"}) ||
 		!reflect.DeepEqual(foundTopic.AgentEfforts, map[string]string{"backup-cat": "medium"}) {
 		t.Fatalf("unexpected cleaned topic: %+v", foundTopic)

@@ -233,6 +233,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/peers/topics":                          relayPolicyLocalOnly,
 	"GET /api/v1/peers/topics/{id}":                     relayPolicyLocalOnly,
 	"POST /api/v1/topics/{id}/ping":                     relayPolicyLocalOnly,
+	"POST /api/v1/topics/{id}/wait":                     relayPolicyLocalOnly,
 	"POST /api/v1/topics/{id}/handoff":                  relayPolicyLocalOnly,
 	"POST /api/v1/topics/{id}/read":                     relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/unread":                   relayPolicyAllowed,

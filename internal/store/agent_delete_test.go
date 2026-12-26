@@ -236,8 +236,8 @@ func TestDeleteAgentWithCleanupAtomicallyClearsActiveRefsAndPreservesHistory(t *
 	if err != nil {
 		t.Fatalf("get parentTopic: %v", err)
 	}
-	if gotParent.LeadAgentID != "" || gotParent.EndlessMode || gotParent.EndlessRounds != 0 {
-		t.Fatalf("expected lead & endless cleared, got lead=%q endless=%v rounds=%d", gotParent.LeadAgentID, gotParent.EndlessMode, gotParent.EndlessRounds)
+	if gotParent.LeadAgentID != "" || gotParent.EndlessMode || gotParent.EndlessRounds != 3 {
+		t.Fatalf("expected lead & endless disabled with rounds preserved, got lead=%q endless=%v rounds=%d", gotParent.LeadAgentID, gotParent.EndlessMode, gotParent.EndlessRounds)
 	}
 	if !reflect.DeepEqual(gotParent.PreferredAgentIDs, []string{"cat-2"}) {
 		t.Fatalf("expected preferred=[cat-2], got %v", gotParent.PreferredAgentIDs)

@@ -498,9 +498,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 						if scenario == "endless" && !strings.Contains(msgs[len(msgs)-2].Content, "@gemini") {
 							t.Error("lead ran before summary")
 						}
-						cur, _ := st.GetTopic(ctx, tp.ID)
-						cur.EndlessMode = false
-						if _, err := st.UpdateTopic(ctx, cur); err != nil {
+						if _, err := st.SetTopicEndlessMode(ctx, tp.ID, false); err != nil {
 							t.Error(err)
 						}
 					}
@@ -550,9 +548,13 @@ func TestPlannedRestartParallel(t *testing.T) {
 				}
 				cur, _ := st.GetTopic(ctx, tp.ID)
 				cur.Archived = scenario == "archive"
-				cur.EndlessMode = strings.HasPrefix(scenario, "endless")
 				if _, err := st.UpdateTopic(ctx, cur); err != nil {
 					t.Fatal(err)
+				}
+				if strings.HasPrefix(scenario, "endless") {
+					if _, err := st.SetTopicEndlessMode(ctx, tp.ID, true); err != nil {
+						t.Fatalf("enable endless scenario %s: %v", scenario, err)
+					}
 				}
 			}
 			if ok {

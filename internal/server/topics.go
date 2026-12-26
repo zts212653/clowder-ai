@@ -267,6 +267,10 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
+		writePermissionDenied(w, "remote tunnel is not allowed to enable RSI/endless mode or set its goal")
+		return
+	}
 
 	leadID := ""
 	if body.LeadAgentID != nil {
@@ -388,6 +392,11 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	leadCleared := body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == ""
+	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
+		writePermissionDenied(w, "remote tunnel is not allowed to change RSI/endless control fields")
+		return
+	}
 	if body.LeadAgentID != nil {
 		leadID, err := s.validateTopicLeadAgentID(r.Context(), *body.LeadAgentID, existing.LeadAgentID)
 		if err != nil {
@@ -418,6 +427,35 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("cannot set topic status to idle while agents are active; use POST /api/v1/topics/{id}/cancel"))
 		return
 	}
+	modeChange, targetMode := false, wasEndless
+	if body.EndlessMode != nil {
+		modeChange, targetMode = true, *body.EndlessMode
+	} else if leadCleared && wasEndless {
+		modeChange, targetMode = true, false
+	}
+	goalChanged := body.EndlessGoal != nil
+	nextGoal := ""
+	if goalChanged {
+		nextGoal = strings.TrimSpace(strings.ReplaceAll(*body.EndlessGoal, "\r\n", "\n"))
+		if err := store.CheckMaxRunes("endlessGoal", nextGoal, store.MaxSummaryRunes); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if modeChange && targetMode {
+		wantArchived := existing.Archived
+		if body.Archived != nil {
+			wantArchived = *body.Archived
+		}
+		if wantArchived {
+			writeErr(w, http.StatusBadRequest, errors.New("话题已归档，无法开启无穷模式"))
+			return
+		}
+		if strings.TrimSpace(existing.LeadAgentID) == "" {
+			writeErr(w, http.StatusBadRequest, errors.New("开启无穷模式必须先指定统筹成员"))
+			return
+		}
+	}
 
 	if body.Archived != nil && *body.Archived && !existing.Archived {
 		if body.Title != nil || body.LeadAgentID != nil || body.PreferredAgentIDs != nil || body.AgentEfforts != nil {
@@ -444,6 +482,20 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if modeChange {
+		updated, err = s.store.SetTopicEndlessMode(r.Context(), id, targetMode)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if goalChanged {
+		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
 	}
 	ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
 	s.engine.Broker().Publish(updated.ID, ev)
@@ -485,33 +537,6 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	}
 	if body.LeadAgentID != nil {
 		existing.LeadAgentID = strings.TrimSpace(*body.LeadAgentID)
-		if existing.LeadAgentID == "" && existing.EndlessMode {
-			existing.EndlessMode = false
-			existing.EndlessRounds = 0
-		}
-	}
-	if body.EndlessMode != nil {
-		if *body.EndlessMode {
-			if strings.TrimSpace(existing.LeadAgentID) == "" {
-				return errors.New("开启无穷模式必须先指定统筹成员")
-			}
-			existing.EndlessMode = true
-		} else {
-			existing.EndlessMode = false
-			existing.EndlessRounds = 0
-		}
-	}
-	if body.EndlessGoal != nil {
-		nextGoal := strings.TrimSpace(strings.ReplaceAll(*body.EndlessGoal, "\r\n", "\n"))
-		if err := store.CheckMaxRunes("endlessGoal", nextGoal, store.MaxSummaryRunes); err != nil {
-			return err
-		}
-		existing.EndlessGoal = nextGoal
-		if nextGoal != "" {
-			existing.EndlessGoalSource = store.EndlessGoalSourceManual
-		} else {
-			existing.EndlessGoalSource = ""
-		}
 	}
 	if body.PreferredAgentIDs != nil {
 		existing.PreferredAgentIDs = body.PreferredAgentIDs

@@ -34,9 +34,11 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 		return runTopicTitleCLI(rest, defaultDB, out)
 	case "goal", "endless-goal":
 		return runTopicGoalCLI(rest, defaultDB, stdin, out)
+	case "wait":
+		return runTopicWaitCLI(rest, defaultDB, out)
 	default:
 		printTopicUsage(out)
-		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal)", sub)
+		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | wait)", sub)
 	}
 }
 
@@ -47,6 +49,7 @@ func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
 	fmt.Fprintln(w, "  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]")
+	fmt.Fprintln(w, "  clowder topic wait <duration e.g. 10m|300s> [--reason \"...\"] [--topic <id>] [--from <agentId>] [--json]")
 }
 
 type multiStringFlag []string
@@ -439,5 +442,41 @@ func runTopicGoalCLI(args []string, defaultDB string, stdin io.Reader, out io.Wr
 	} else {
 		fmt.Fprintln(out, "本话题无穷模式目标已锁定且对 Agent 只读，未覆盖。")
 	}
+	return nil
+}
+
+func runTopicWaitCLI(args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("topic wait", flag.ContinueOnError)
+	fs.SetOutput(out)
+	api := fs.String("api", "", "Clowder API base URL")
+	topic := fs.String("topic", os.Getenv("CLOWDER_TOPIC_ID"), "Topic ID")
+	from := fs.String("from", os.Getenv("CLOWDER_AGENT_ID"), "Sender agent ID")
+	reason := fs.String("reason", "", "Why the topic is sleeping")
+	args = reorderFlagsFirst(args, map[string]bool{"-api": true, "--api": true, "-topic": true, "--topic": true, "-from": true, "--from": true, "-reason": true, "--reason": true}, map[string]bool{"-h": true, "--help": true})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: clowder topic wait <duration e.g. 10m|300s> [--reason \"...\"] [--topic <id>]")
+	}
+	delay, err := time.ParseDuration(strings.TrimSpace(fs.Arg(0)))
+	if err != nil || delay < 10*time.Second || delay > 6*time.Hour {
+		return fmt.Errorf("invalid wait duration %q (expected 10s–6h)", fs.Arg(0))
+	}
+	apiURL, topicID := resolvePeerAPIURL(*api, defaultDB), strings.TrimSpace(*topic)
+	if apiURL == "" || topicID == "" {
+		return fmt.Errorf("missing topic ID or CLOWDER_API_URL")
+	}
+	raw, _ := json.Marshal(map[string]any{"durationSec": int64(delay / time.Second), "reason": strings.TrimSpace(*reason), "fromAgentId": strings.TrimSpace(*from)})
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(apiURL+"/api/v1/topics/"+url.PathEscape(topicID)+"/wait", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return parsePeerHTTPError("topic wait", resp.StatusCode, body)
+	}
+	fmt.Fprintf(out, "已请求 RSI 休眠等待 %s，当前回合收口后生效。\n", delay.String())
 	return nil
 }

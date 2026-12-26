@@ -206,6 +206,7 @@ func (s *Server) registerTopicInteractionRoutes() {
 	s.mux.HandleFunc("GET /api/v1/peers/topics", s.handleListPeerTopics)
 	s.mux.HandleFunc("GET /api/v1/peers/topics/{id}", s.handlePeekPeerTopic)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/ping", s.handlePingHuman)
+	s.mux.HandleFunc("POST /api/v1/topics/{id}/wait", s.handleTopicWait)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/handoff", s.handleQueueHandoff)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/read", s.handleMarkTopicRead)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/unread", s.handleMarkTopicUnread)

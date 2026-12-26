@@ -150,13 +150,21 @@ type enginePlannedRestartState struct {
 	stagger         time.Duration
 }
 
+type endlessWaitReq struct {
+	delay       time.Duration
+	reason      string
+	fromAgentID string
+}
+
 // engineEndlessState groups endless-mode tuning and cooldown timers guarded by Engine.mu
 // (shares atomic invariants with Engine.slots and Engine.handover.shuttingDown).
 type engineEndlessState struct {
-	tuning      endlessTuning
-	timers      map[string]endlessTimerEntry
-	cancelEpoch map[string]uint64
-	timerSeq    uint64
+	tuning       endlessTuning
+	timers       map[string]endlessTimerEntry
+	cancelEpoch  map[string]uint64
+	timerSeq     uint64
+	pendingWait  map[string]endlessWaitReq
+	noToolStreak map[string]int
 }
 
 type accountLaunchKey struct {
@@ -335,9 +343,11 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 		retryCountdownTick:   defaultRetryCountdownTick,
 		stallCfg:             defaultTurnStallConfig(),
 		endless: engineEndlessState{
-			tuning:      defaultEndlessTuning(),
-			timers:      map[string]endlessTimerEntry{},
-			cancelEpoch: map[string]uint64{},
+			tuning:       defaultEndlessTuning(),
+			timers:       map[string]endlessTimerEntry{},
+			cancelEpoch:  map[string]uint64{},
+			pendingWait:  map[string]endlessWaitReq{},
+			noToolStreak: map[string]int{},
 		},
 		slotCoord: engineSlotCoord{
 			pendingParallelFinals: map[string]int{},

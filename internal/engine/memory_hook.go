@@ -17,34 +17,42 @@ type TurnRecord struct {
 	UserText  string
 }
 
-// isLocalPublicUserMessage reports whether msg is a genuine local user public message:
-// persisted SenderUser, public channel, complete, with text, no friend/schedule/external-event
-// metadata. Attachments-only messages are skipped (their contents are never read here).
-func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
-	if msg.ID == "" || msg.SenderType != store.SenderUser {
+// isDirectHumanMessage reports whether msg is a genuine direct local human message.
+// Agent-spawned prompts and migration-generated prompts carry a non-empty AgentID; webhook,
+// schedule, friend and group messages carry event/schedule metadata or excluded topic keys.
+func isDirectHumanMessage(tp store.Topic, msg store.Message) bool {
+	if msg.SenderType != store.SenderUser {
 		return false
 	}
-	// Whitelist the local public channels instead of blocklisting DM: any future
-	// non-public channel must fail closed rather than silently feed the extractor.
-	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.Status != store.StatusComplete {
+	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || (msg.Status != "" && msg.Status != store.StatusComplete) {
 		return false
 	}
-	if msg.EventMeta != nil || msg.ScheduleMeta != nil {
+	if strings.TrimSpace(msg.AgentID) != "" || msg.EventMeta != nil || msg.ScheduleMeta != nil {
 		return false
 	}
-	if strings.TrimSpace(msg.Content) == "" {
-		return false
-	}
-	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		return false
-	}
-	if tp.ExternalKey == store.CompanionTopicExternalKey {
+	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) || tp.ExternalKey == store.CompanionTopicExternalKey {
 		return false
 	}
 	if fd, tid := extractFriendTriggerContext(msg); fd != "" || tid != "" {
 		return false
 	}
+	// Read-only legacy fallback: pre-fix spawned prompts had empty AgentID and only a name suffix.
+	if tp.SourceTopicID != "" && msg.Seq == 1 {
+		for _, suffix := range []string{"（派生任务）", "（伙伴转派）", "（转派任务）", " (Spawned)", " (Companion handoff)", " (Delegated)"} {
+			if strings.Contains(msg.SenderName, suffix) {
+				return false
+			}
+		}
+	}
 	return true
+}
+
+// isLocalPublicUserMessage reports whether msg is a genuine local user public message with text.
+func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
+	if msg.ID == "" || strings.TrimSpace(msg.Content) == "" {
+		return false
+	}
+	return isDirectHumanMessage(tp, msg)
 }
 
 func projectPathOfTopic(tp store.Topic) string {

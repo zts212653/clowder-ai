@@ -77,6 +77,7 @@ type TurnPromptResult struct {
 
 func buildTurnPromptForChannel(
 	self store.Agent,
+	tp store.Topic,
 	agentNames map[string]string,
 	allMessages []store.Message,
 	seenIDs map[string]bool,
@@ -101,7 +102,7 @@ func buildTurnPromptForChannel(
 	filtered, activePeers := filterTurnHistoryMessages(self.ID, agentNames, allMessages, trigger.ID, c)
 	result.ActivePeers = activePeers
 	if len(filtered) > 0 {
-		result.OmittedHistoryCount, result.DeliveredMessageIDs = writeTurnHistorySection(&b, self.ID, agentNames, allMessages, filtered, seenIDs, hasSession, trigger, historyBudgetRunes, perMsgBudgetRunes, loc, c)
+		result.OmittedHistoryCount, result.DeliveredMessageIDs = writeTurnHistorySection(&b, self.ID, tp, agentNames, allMessages, filtered, seenIDs, hasSession, trigger, historyBudgetRunes, perMsgBudgetRunes, loc, c)
 	}
 	if trigger.ID != "" {
 		result.DeliveredMessageIDs = append(result.DeliveredMessageIDs, trigger.ID)
@@ -196,6 +197,7 @@ func historyTime(m *store.Message) time.Time {
 func writeTurnHistorySection(
 	b *strings.Builder,
 	selfID string,
+	tp store.Topic,
 	agentNames map[string]string,
 	allMessages []store.Message,
 	filtered []*store.Message,
@@ -253,7 +255,7 @@ func writeTurnHistorySection(
 			return true
 		}
 		limit := 1500
-		if m.SenderType != store.SenderUser {
+		if !isDirectHumanMessage(tp, *m) {
 			if m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
 				return true
 			}
@@ -281,7 +283,7 @@ func writeTurnHistorySection(
 	}
 	if reserve > 0 {
 		for _, m := range filtered[start:] {
-			if m.Channel != store.ChannelDM && m.SenderType == store.SenderUser && !seenIDs[m.ID] {
+			if isDirectHumanMessage(tp, *m) && !seenIDs[m.ID] {
 				addHuman(m)
 				break
 			}

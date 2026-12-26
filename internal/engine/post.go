@@ -107,10 +107,15 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 		}
 	}
 
+	userAgentID := ""
+	if in.SystemGenerated {
+		userAgentID = "system:generated"
+	}
 	userMsg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:     in.TopicID,
 		SenderType:  store.SenderUser,
 		SenderName:  strings.TrimSpace(in.SenderName),
+		AgentID:     userAgentID,
 		Content:     content,
 		Attachments: in.Attachments,
 		Status:      store.StatusComplete,
@@ -199,7 +204,9 @@ func (e *Engine) updateTopicOnUserPost(
 		tp.StatusNote = ""
 	}
 	if tp.EndlessMode && tp.EndlessRounds == 0 && strings.TrimSpace(tp.LeadAgentID) != "" {
-		tp.EndlessRounds = 1
+		if bumped, ok, bErr := e.store.IncrementTopicEndlessRound(ctx, tp.ID, tp.LeadAgentID); bErr == nil && ok {
+			tp.EndlessRounds = bumped.EndlessRounds
+		}
 	}
 	if isFirstMessage && tp.TitleSource != store.TitleSourceManual && isPlaceholderTitle(tp.Title) {
 		tp.Title = deriveTitleForLocale(content, attachments, loc)

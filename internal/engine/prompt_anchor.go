@@ -38,11 +38,11 @@ func (e *Engine) buildTopicAnchor(ctx context.Context, tp store.Topic, allMsgs [
 		decisions = nil
 	}
 	var b strings.Builder
-	writeTopicAnchor(&b, allMsgs, trigger, decisions, loc)
+	writeTopicAnchorForTopic(&b, tp, allMsgs, trigger, decisions, loc)
 	return b.String()
 }
 
-func scanAnchorMessages(allMsgs []store.Message, trigger store.Message) anchorScan {
+func scanAnchorMessages(tp store.Topic, allMsgs []store.Message, trigger store.Message) anchorScan {
 	scan := anchorScan{firstHuman: -1, recentHuman: [2]int{-1, -1}, cardRefs: map[string]anchorItem{}, receiptRefs: map[string]anchorItem{}}
 	cardApprovalByMsgID := map[string]string{}
 	for i := range allMsgs {
@@ -54,7 +54,7 @@ func scanAnchorMessages(allMsgs []store.Message, trigger store.Message) anchorSc
 		if id := cardApprovalByMsgID[m.TriggerMessageID]; m.SenderType == store.SenderSystem && m.TriggerMessageID != "" && id != "" {
 			scan.receiptRefs[id] = anchorItem{seq: m.Seq, at: m.CreatedAt}
 		}
-		if m.Channel == store.ChannelDM || m.SenderType != store.SenderUser || (trigger.ID != "" && m.ID == trigger.ID) || strings.TrimSpace(m.Content) == "" {
+		if !isDirectHumanMessage(tp, *m) || (trigger.ID != "" && m.ID == trigger.ID) || strings.TrimSpace(m.Content) == "" {
 			continue
 		}
 		if scan.firstHuman < 0 {
@@ -108,8 +108,12 @@ func fillAnchor(rem int, fields ...*anchorField) int {
 }
 
 func writeTopicAnchor(b *strings.Builder, msgs []store.Message, trigger store.Message, decisions []store.Approval, loc i18n.Locale) {
+	writeTopicAnchorForTopic(b, store.Topic{}, msgs, trigger, decisions, loc)
+}
+
+func writeTopicAnchorForTopic(b *strings.Builder, tp store.Topic, msgs []store.Message, trigger store.Message, decisions []store.Approval, loc i18n.Locale) {
 	c := turnCopyForLocale(loc)
-	scan := scanAnchorMessages(msgs, trigger)
+	scan := scanAnchorMessages(tp, msgs, trigger)
 	rem := maxAnchorRunes - utf8.RuneCountInString(c.anchorHeader)
 	items := make([]anchorItem, 0, 5)
 	human := func(idx int, format string, floor, cap int) (anchorItem, anchorField) {

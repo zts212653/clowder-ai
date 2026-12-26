@@ -152,7 +152,6 @@ func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now str
 			changed = true
 			if r.endlessMode != 0 {
 				r.endlessMode = 0
-				r.endlessRounds = 0
 				cleanup.EndlessDisabledIDs = append(cleanup.EndlessDisabledIDs, r.id)
 			}
 		}

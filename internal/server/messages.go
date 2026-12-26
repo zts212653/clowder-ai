@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -556,7 +557,41 @@ func (s *Server) handleSetTopicTitle(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleTopicWait(w http.ResponseWriter, r *http.Request) {
+	if relay.IsRemoteTunnel(r.Context()) {
+		writePermissionDenied(w, "remote tunnel is not allowed to schedule RSI sleep")
+		return
+	}
+	topicID := r.PathValue("id")
+	var body struct {
+		DurationSec int64  `json:"durationSec"`
+		Reason      string `json:"reason"`
+		FromAgentID string `json:"fromAgentId"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.DurationSec < 10 || body.DurationSec > 21600 {
+		writeErr(w, http.StatusBadRequest, errors.New("durationSec must be between 10 and 21600 (10s–6h)"))
+		return
+	}
+	if err := store.CheckMaxRunes("reason", body.Reason, store.MaxSummaryRunes); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.engine.SetEndlessWait(r.Context(), topicID, time.Duration(body.DurationSec)*time.Second, body.Reason, body.FromAgentID); err != nil {
+		writeErrOrNotFound(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "topicId": topicID, "durationSec": body.DurationSec})
+}
+
 func (s *Server) handleSetTopicEndlessGoal(w http.ResponseWriter, r *http.Request) {
+	if relay.IsRemoteTunnel(r.Context()) {
+		writePermissionDenied(w, "remote tunnel is not allowed to change the RSI goal")
+		return
+	}
 	topicID := r.PathValue("id")
 	var body struct {
 		Goal        string `json:"goal"`

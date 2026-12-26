@@ -157,9 +157,6 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	if tp.Archived {
 		return store.Approval{}, errors.New("话题已归档，无法发起审批或拍板")
 	}
-	if tp.EndlessMode {
-		return store.Approval{}, errors.New("当前话题处于无穷模式，禁止请求人类审批或拍板，请自行决策继续推进")
-	}
 
 	if err := store.CheckMaxRunes("actionType", in.ActionType, store.MaxTitleRunes); err != nil {
 		return store.Approval{}, err
@@ -190,9 +187,30 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		}
 		e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
 	}
+	pausedRSI := false
+	if tp.EndlessMode {
+		if record.Kind != store.ApprovalKindAction || record.ActionType == "" || record.ActionType == ActionEvolutionApply {
+			return store.Approval{}, errors.New("当前话题处于 RSI/无穷模式，禁止请求人类拍板或提问，请自行决策继续推进")
+		}
+		if _, registered := e.lookupApprovalHandler(record.ActionType); !registered {
+			return store.Approval{}, errors.New("当前话题处于 RSI/无穷模式，仅已注册高危副作用审批可按原门禁挂起")
+		}
+		// High-risk ADR 017a action: stop RSI autonomy (preserving rounds) before creating the approval card.
+		updated, uErr := e.store.SetTopicEndlessMode(ctx, topicID, false)
+		if uErr != nil {
+			return store.Approval{}, uErr
+		}
+		e.CancelEndlessTimer(topicID)
+		pausedRSI = true
+		tp = updated
+		e.publishTopicUpdated(updated)
+	}
 
 	created, err := e.store.CreateApproval(ctx, record)
 	if err != nil {
+		if pausedRSI {
+			_, _ = e.store.SetTopicEndlessMode(ctx, topicID, true)
+		}
 		return store.Approval{}, err
 	}
 

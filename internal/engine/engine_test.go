@@ -2034,8 +2034,7 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 		seenPromptMu.Unlock()
 		if stRef != nil && topicID != "" {
 			if cur, err := stRef.GetTopic(ctx, topicID); err == nil && cur.EndlessMode {
-				cur.EndlessMode = false
-				_, _ = stRef.UpdateTopic(ctx, cur)
+				_, _ = stRef.SetTopicEndlessMode(ctx, cur.ID, false)
 			}
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
@@ -2072,9 +2071,8 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 		}
 	}
 
-	tp.EndlessMode = true
-	if _, err := st.UpdateTopic(ctx, tp); err != nil {
-		t.Fatal(err)
+	if _, err := st.SetTopicEndlessMode(ctx, tp.ID, true); err != nil {
+		t.Fatalf("enable endless: %v", err)
 	}
 	if started, err := eng.StartEndlessTopic(ctx, tp.ID); err != nil || !started {
 		t.Fatalf("expected StartEndlessTopic to schedule a round, got started=%v err=%v", started, err)
