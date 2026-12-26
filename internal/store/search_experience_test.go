@@ -581,29 +581,50 @@ func TestSearchProductionExplainPlans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	for i := 0; i < 200; i++ {
-		if _, err := s.CreateMessage(ctx, Message{
-			TopicID: tp.ID, SenderType: SenderUser, Status: StatusComplete,
-			Content: fmt.Sprintf("普通消息第 %d 条", i),
-		}); err != nil {
-			t.Fatalf("seed msg %d: %v", i, err)
-		}
-	}
-	// Add unrelated topics so the topic_id predicate is selectively indexed under ANALYZE.
-	for i := 0; i < 20; i++ {
+	// Seed in a single transaction so SQLite does not fsync 1,200 separate commits under -race.
+	otherIDs := make([]string, 20)
+	for i := range otherIDs {
 		other, err := s.CreateTopic(ctx, Topic{Title: fmt.Sprintf("其他话题 %d", i)}, nil)
 		if err != nil {
 			t.Fatalf("CreateTopic filler %d: %v", i, err)
 		}
+		otherIDs[i] = other.ID
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("BeginTx: %v", err)
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, status, created_at)
+		VALUES (?, ?, ?, 'public', 'user', ?, 'complete', ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("Prepare: %v", err)
+	}
+	for i := 0; i < 200; i++ {
+		if _, err := stmt.ExecContext(ctx,
+			fmt.Sprintf("plan-msg-%d", i), tp.ID, int64(i+1), fmt.Sprintf("普通消息第 %d 条", i),
+			formatSortableTimestamp(time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC))); err != nil {
+			stmt.Close()
+			_ = tx.Rollback()
+			t.Fatalf("seed msg %d: %v", i, err)
+		}
+	}
+	// Add unrelated topics so the topic_id predicate is selectively indexed under ANALYZE.
+	for i, otherID := range otherIDs {
 		for j := 0; j < 50; j++ {
-			if _, err := s.db.ExecContext(ctx, `
-				INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, status, created_at)
-				VALUES (?, ?, ?, 'public', 'user', ?, 'complete', ?)`,
-				fmt.Sprintf("filler-%d-%d", i, j), other.ID, int64(j+1), fmt.Sprintf("填充消息 %d-%d", i, j),
+			if _, err := stmt.ExecContext(ctx,
+				fmt.Sprintf("filler-%d-%d", i, j), otherID, int64(j+1), fmt.Sprintf("填充消息 %d-%d", i, j),
 				formatSortableTimestamp(time.Date(2026, 1, 1, 0, 0, j, 0, time.UTC))); err != nil {
+				stmt.Close()
+				_ = tx.Rollback()
 				t.Fatalf("seed filler %d-%d: %v", i, j, err)
 			}
 		}
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit: %v", err)
 	}
 	if _, err := s.CreateMessage(ctx, Message{
 		TopicID: tp.ID, SenderType: SenderUser, Content: "带附件", Status: StatusComplete,

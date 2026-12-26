@@ -24,13 +24,8 @@ import (
 func TestHotReloadPreservesRunningSession(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
-	binOld := filepath.Join(tmpDir, "clowder-v1")
-	binNew := filepath.Join(tmpDir, "clowder-v2")
-
-	buildBinsParallel(t, [][2]string{
-		{binOld, "v2.0.0-old"},
-		{binNew, "v2.0.0-new"},
-	})
+	binOld := buildVersionedTestBinary(t, tmpDir, "v2.0.0-old")
+	binNew := buildVersionedTestBinary(t, tmpDir, "v2.0.0-new")
 
 	dbPath := filepath.Join(tmpDir, "clowder.db")
 	fakeHome := filepath.Join(tmpDir, "home")
@@ -197,38 +192,12 @@ func TestHotReloadPreservesRunningSession(t *testing.T) {
 // TestHotReloadChainedPreservesRunningSession verifies back-to-back hot reloads (v1 -> v2 -> v3)
 // while an agent turn in v1 is still draining: v2 exits cleanly with 0 local turns, v3 spares
 // v1's active slot during startup recovery, and v1 finishes cleanly without interrupting the topic.
-func buildBinsParallel(t *testing.T, specs [][2]string) {
-	t.Helper()
-	errs := make(chan error, len(specs))
-	for _, spec := range specs {
-		go func(outPath, ver string) {
-			cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version="+ver, "-o", outPath, ".")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				errs <- &exec.Error{Name: ver + ": " + string(out), Err: err}
-				return
-			}
-			errs <- nil
-		}(spec[0], spec[1])
-	}
-	for range specs {
-		if err := <-errs; err != nil {
-			t.Fatalf("build binary failed: %v", err)
-		}
-	}
-}
-
 func TestHotReloadChainedPreservesRunningSession(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
-	binV1 := filepath.Join(tmpDir, "clowder-v1")
-	binV2 := filepath.Join(tmpDir, "clowder-v2")
-	binV3 := filepath.Join(tmpDir, "clowder-v3")
-
-	buildBinsParallel(t, [][2]string{
-		{binV1, "v1.0.0"},
-		{binV2, "v2.0.0"},
-		{binV3, "v3.0.0"},
-	})
+	binV1 := buildVersionedTestBinary(t, tmpDir, "v1.0.0")
+	binV2 := buildVersionedTestBinary(t, tmpDir, "v2.0.0")
+	binV3 := buildVersionedTestBinary(t, tmpDir, "v3.0.0")
 
 	dbPath := filepath.Join(tmpDir, "clowder.db")
 	fakeHome := filepath.Join(tmpDir, "home")

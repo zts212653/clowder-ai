@@ -13,7 +13,13 @@ const RETIRED_STYLESHEETS = new Set([
   "styles/usage.css",
 ]);
 
+const walkCache = new Map<string, string[]>();
+const textCache = new Map<string, string>();
+
 function walkFiles(dir: string, exts: string[]): string[] {
+  const key = `${dir}::${exts.join(",")}`;
+  const cached = walkCache.get(key);
+  if (cached) return cached;
   const results: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -23,7 +29,18 @@ function walkFiles(dir: string, exts: string[]): string[] {
       results.push(full);
     }
   }
-  return results.sort();
+  results.sort();
+  walkCache.set(key, results);
+  return results;
+}
+
+function readCached(filePath: string): string {
+  let txt = textCache.get(filePath);
+  if (txt === undefined) {
+    txt = fs.readFileSync(filePath, "utf8");
+    textCache.set(filePath, txt);
+  }
+  return txt;
 }
 
 function relSrc(filePath: string): string {
@@ -60,7 +77,7 @@ test("CSS files stay within per-file line budgets and monolithic sheets stay ret
   const violations: string[] = [];
   for (const file of cssFiles) {
     const rel = relSrc(file);
-    const lines = fs.readFileSync(file, "utf8").split("\n").length;
+    const lines = readCached(file).split("\n").length;
     if (lines > MAX_LINES_PER_FILE) {
       violations.push(`${rel}: ${lines} lines > cap ${MAX_LINES_PER_FILE}`);
     }
@@ -164,15 +181,16 @@ test("colocated component CSS and base layers do not accumulate dead classes", (
     "katex-display",
   ]);
 
+  // Single-pass token extraction is equivalent to `(?<![a-zA-Z0-9_-])${cls}(?![a-zA-Z0-9_-])`
+  // in O(N + M) instead of scanning multi-MB source once per CSS class.
+  const codeTokens = new Set<string>(allCode.match(/[a-zA-Z0-9_-]+/g) ?? []);
   const dead: string[] = [];
   for (const file of checkedCss) {
     const rel = relSrc(file);
-    const classes = extractCssClasses(fs.readFileSync(file, "utf8"));
+    const classes = extractCssClasses(readCached(file));
     for (const cls of classes) {
       if (DYNAMIC_MODIFIERS.has(cls)) continue;
-      const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`);
-      if (!re.test(allCode)) {
+      if (!codeTokens.has(cls)) {
         dead.push(`${rel}: .${cls}`);
       }
     }
@@ -185,7 +203,7 @@ test("every overflow-y scroll container explicitly declares overflow-x", () => {
   const violations: string[] = [];
   for (const file of cssFiles) {
     const rel = relSrc(file);
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = stripCssComments(readCached(file));
     for (const m of clean.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
       const sel = m[1].replace(/\s+/g, " ").trim();
       const body = m[2];
@@ -215,7 +233,7 @@ test("CSS guard: disallow scrollbar-gutter: stable on overflow-y: auto panes and
   const violations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = stripCssComments(readCached(file));
     for (const m of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
       const body = m[2];
       if (/\boverflow-y\s*:\s*auto\b/.test(body) && /\bscrollbar-gutter\s*:\s*stable\b/.test(body)) {
@@ -266,7 +284,7 @@ test("style guard: disallow left vertical accent stripes across web/src (blockqu
 
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = stripCssComments(readCached(file));
     for (const m of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
       const sel = m[1].replace(/\s+/g, " ").trim();
       const body = m[2];
@@ -282,7 +300,7 @@ test("style guard: disallow left vertical accent stripes across web/src (blockqu
 
   for (const file of walkFiles(SRC_DIR, [".ts", ".tsx"])) {
     const rel = relSrc(file);
-    const lines = fs.readFileSync(file, "utf8").split("\n");
+    const lines = readCached(file).split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       if (LEFT_ACCENT_STRIPE_INLINE_RE.test(lines[i])) {
         violations.push(`${rel}:${i + 1}: ${lines[i].trim()}`);
@@ -302,7 +320,7 @@ test("CSS guard: disallow flex containers with text-overflow: ellipsis (CSS spec
   const violations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = stripCssComments(readCached(file));
     for (const m of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
       const sel = m[1].replace(/\s+/g, " ").trim();
       const body = m[2];
@@ -391,7 +409,7 @@ test("CSS guard: prevent unintended text-select and I-beam cursor leakage on UI 
 
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
-    const clean = stripCssComments(fs.readFileSync(file, "utf8"));
+    const clean = stripCssComments(readCached(file));
     for (const m of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
       const sel = m[1].replace(/\s+/g, " ").trim();
       const body = m[2];
@@ -432,7 +450,7 @@ test("CSS guard: prevent unintended text-select and I-beam cursor leakage on UI 
 
   for (const file of walkFiles(SRC_DIR, [".ts", ".tsx"])) {
     const rel = relSrc(file);
-    const lines = fs.readFileSync(file, "utf8").split("\n");
+    const lines = readCached(file).split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       if (INLINE_USER_SELECT_AUTO_RE.test(lines[i])) {
         violations.push(`${rel}:${i + 1}: disallowed inline userSelect: "auto"`);
@@ -459,7 +477,7 @@ test("CSS guard: disallow duplicate button or segmented control selector familie
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
     if (rel === "styles/primitives.css") continue;
-    const withoutDecls = stripCssComments(fs.readFileSync(file, "utf8")).replace(/\{[^{}]*\}/g, "{}");
+    const withoutDecls = stripCssComments(readCached(file)).replace(/\{[^{}]*\}/g, "{}");
     const btnHit = withoutDecls.match(FORBIDDEN_BTN_RE);
     if (btnHit) styleViolations.push(`${rel}: duplicate button selector ${btnHit[0]} (use .btn / .btn-sm from primitives.css)`);
     const segHit = withoutDecls.match(FORBIDDEN_SEG_RE);
@@ -470,7 +488,7 @@ test("CSS guard: disallow duplicate button or segmented control selector familie
 
 test("text sizes follow interface or content preferences", () => {
   for (const file of walkFiles(SRC_DIR, [".css"])) {
-    assert.doesNotMatch(stripCssComments(fs.readFileSync(file, "utf8")), /\bfont-size\s*:\s*[\d.]+px\b/i, relSrc(file));
+    assert.doesNotMatch(stripCssComments(readCached(file)), /\bfont-size\s*:\s*[\d.]+px\b/i, relSrc(file));
   }
 });
 
@@ -480,7 +498,7 @@ test("CSS guard: custom-pop primitives and menu rows prevent long-text wrap over
   const menuViolations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
-    const css = stripCssComments(fs.readFileSync(file, "utf8"));
+    const css = stripCssComments(readCached(file));
     const blockRe = /([^{}@]+)\{([^{}]+)\}/g;
     let m: RegExpExecArray | null;
     while ((m = blockRe.exec(css))) {
@@ -504,7 +522,7 @@ test("TSX/CSS guard: disallow bare flex:1 text spans and narrow fixed-width cust
 
   for (const file of walkFiles(SRC_DIR, [".tsx"])) {
     const rel = relSrc(file);
-    const content = fs.readFileSync(file, "utf8");
+    const content = readCached(file);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];

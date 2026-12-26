@@ -149,28 +149,32 @@ func TestUnreadAndParallelPingPreservation(t *testing.T) {
 func TestParallelSimultaneousFinishNeverLeavesWorking(t *testing.T) {
 	t.Parallel()
 	for i := 0; i < 20; i++ {
-		var topicID string
-		var startWG sync.WaitGroup
-		startWG.Add(2)
+		i := i
+		t.Run(fmt.Sprintf("iter_%02d", i), func(t *testing.T) {
+			t.Parallel()
+			var topicID string
+			var startWG sync.WaitGroup
+			startWG.Add(2)
 
-		eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-			startWG.Done()
-			startWG.Wait()
-			if req.AgentID == "claude" {
-				_, _ = eng.PingHuman(context.Background(), PingHumanInput{
-					TopicID: topicID, FromAgentID: "claude", Reason: "同步确认",
-				})
+			eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				startWG.Done()
+				startWG.Wait()
+				if req.AgentID == "claude" {
+					_, _ = eng.PingHuman(context.Background(), PingHumanInput{
+						TopicID: topicID, FromAgentID: "claude", Reason: "同步确认",
+					})
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+			})
+
+			tp := mustTopicTitle(t, st, "并发同时收工")
+			topicID = tp.ID
+			mustPostWait(t, eng, tp.ID, "@claude @codex 一起看")
+
+			if after := mustGetTopic(t, st, tp.ID); after.Status != store.TopicNeedsReply {
+				t.Fatalf("iter %d: expected needs_reply after simultaneous finish, got %q (%q)", i, after.Status, after.StatusNote)
 			}
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 		})
-
-		tp := mustTopicTitle(t, st, "并发同时收工")
-		topicID = tp.ID
-		mustPostWait(t, eng, tp.ID, "@claude @codex 一起看")
-
-		if after := mustGetTopic(t, st, tp.ID); after.Status != store.TopicNeedsReply {
-			t.Fatalf("iter %d: expected needs_reply after simultaneous finish, got %q (%q)", i, after.Status, after.StatusNote)
-		}
 	}
 }
 

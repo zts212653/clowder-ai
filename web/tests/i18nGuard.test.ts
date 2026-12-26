@@ -68,6 +68,7 @@ test("frontend source contains no bare CJK user-facing literals outside i18n hel
     if (DICTIONARY_FILES.has(rel)) continue;
     const allowed = PROTOCOL_CJK_ALLOWLIST[rel];
     const source = fs.readFileSync(full, "utf8");
+    if (!CJK_RE.test(source)) continue;
     const sf = ts.createSourceFile(
       full,
       source,
@@ -133,6 +134,7 @@ test("frontend source never hardcodes zh-CN in date/number/collation formatting"
     const rel = path.relative(srcRoot, full).replace(/\\/g, "/");
     if (rel === "lib/i18n.ts") continue;
     const source = fs.readFileSync(full, "utf8");
+    if (!source.includes("zh-CN")) continue;
     const sf = ts.createSourceFile(
       full,
       source,

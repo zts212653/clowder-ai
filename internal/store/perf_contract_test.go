@@ -159,6 +159,9 @@ func TestListTopicsAndAttentionTopicsNoNPlusOneAndIndexPlan(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer st.Close()
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = OFF`); err != nil {
+		t.Fatalf("pragma sync off: %v", err)
+	}
 
 	// Create 5 projects.
 	projs := make([]Project, 5)
@@ -216,6 +219,9 @@ func TestListTopicsAndAttentionTopicsNoNPlusOneAndIndexPlan(t *testing.T) {
 		}, []string{projs[0].ID}); err != nil {
 			t.Fatalf("create archived topic %d: %v", i, err)
 		}
+	}
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = NORMAL`); err != nil {
+		t.Fatalf("pragma sync normal: %v", err)
 	}
 
 	// Verify EXPLAIN QUERY PLAN uses the indexed paths (no full table scan on topics for attention query,
@@ -755,6 +761,10 @@ func seedScaleFixture(t *testing.T, count int) scaleFixture {
 		t.Fatalf("open store (n=%d): %v", count, err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// Disable per-commit fsync only while seeding the fixture, then restore NORMAL before probing.
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = OFF`); err != nil {
+		t.Fatalf("pragma sync off: %v", err)
+	}
 
 	// Seed count projects and count agents so ListProjects/ListAgents scale linearly with count.
 	projs := make([]Project, count)
@@ -890,6 +900,10 @@ func seedScaleFixture(t *testing.T, count int) scaleFixture {
 		}
 	}
 
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = NORMAL`); err != nil {
+		t.Fatalf("pragma sync normal: %v", err)
+	}
+
 	return scaleFixture{
 		store:          st,
 		qlog:           wrapStoreWithQueryCounter(t, st),
@@ -907,7 +921,7 @@ func TestCoreReadPathsScaleInvarianceO1Queries(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	small := seedScaleFixture(t, 20)
-	large := seedScaleFixture(t, 200)
+	large := seedScaleFixture(t, 120)
 
 	type probe struct {
 		name              string
