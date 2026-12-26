@@ -100,7 +100,7 @@ func (e *Engine) SetApprovalCreatePolicy(fn ApprovalCreatePolicy) {
 //     user's next chat message).
 type ResolveApprovalInput struct {
 	ApprovalID string
-	Decision   string // "approve" | "reject" | "choose"
+	Decision   string // "approve" | "reject" | "choose" | "steer" | "skip"
 	Option     string // option ID or label (for decision kind)
 	Reason     string // rejection reason, custom decision response, or optional human note
 	DecidedBy  string

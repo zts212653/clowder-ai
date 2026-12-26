@@ -402,6 +402,8 @@ export interface ApprovalOption {
   recommended?: boolean;
 }
 
+export type ApprovalResolveDecision = "approve" | "reject" | "choose" | "steer" | "skip";
+
 export interface Approval {
   id: string;
   topicId: string;
@@ -419,7 +421,7 @@ export interface Approval {
   preview?: ApprovalPreviewRow[];
   options?: ApprovalOption[];
   allowNote: boolean;
-  status: "pending" | "approved" | "rejected" | "canceled";
+  status: "pending" | "approved" | "steered" | "skipped" | "rejected" | "canceled";
   chosenOption?: string;
   decisionReason?: string;
   decidedBy?: string;

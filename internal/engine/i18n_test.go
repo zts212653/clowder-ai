@@ -201,7 +201,7 @@ func TestResolveNamedTargetsActiveDefaultBeatsImplicitCrossLocale(t *testing.T) 
 	}
 	customEn := formatApprovalReceiptForLocale(store.Approval{
 		Kind:           store.ApprovalKindDecision,
-		Status:         store.ApprovalRejected,
+		Status:         store.ApprovalSteered,
 		Title:          "Choose i18n strategy",
 		DecisionReason: "Need a third approach",
 	}, i18n.LocaleEn)
@@ -210,7 +210,7 @@ func TestResolveNamedTargetsActiveDefaultBeatsImplicitCrossLocale(t *testing.T) 
 	}
 	skippedEn := formatApprovalReceiptForLocale(store.Approval{
 		Kind:   store.ApprovalKindDecision,
-		Status: store.ApprovalRejected,
+		Status: store.ApprovalSkipped,
 		Title:  "Choose i18n strategy",
 	}, i18n.LocaleEn)
 	if skippedEn != `[Decision Receipt] Skipped "Choose i18n strategy"` {

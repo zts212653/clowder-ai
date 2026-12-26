@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, ArrowUpRight, Check, History, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
-import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
+import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
 import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
   classifyEvolutionLoadError,
@@ -529,7 +529,7 @@ export function EvolutionApprovalFooter({
   hostId?: string;
   hostName?: string;
   submitting: boolean;
-  submittingAction: "approve" | "reject" | "choose" | "skip" | null;
+  submittingAction: ApprovalResolveDecision | null;
   settledSummary: ReactNode;
   onRunResolve: (body: { decision: "approve" | "reject" }) => Promise<unknown>;
 }) {
@@ -565,7 +565,7 @@ export function EvolutionApprovalFooter({
           </button>
         )}
         <button type="button" className="btn" disabled={submitting} onClick={() => void onRunResolve({ decision: "reject" })}>
-          {submitting && submittingAction === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
+          {submitting && submittingAction === "steer" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
         </button>
         <button type="button" className="btn primary" disabled={submitting} onClick={() => void onRunResolve({ decision: "approve" })}>
           {submitting && submittingAction === "approve" ? L("批准中…", "Approving…") : L("批准", "Approve")}

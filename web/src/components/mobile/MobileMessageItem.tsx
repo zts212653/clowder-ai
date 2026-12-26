@@ -6,7 +6,7 @@ import {
   isAutoAuthorizedGroupReply,
   type ActiveAgentState,
   type Agent,
-  type Approval,
+  type Approval, type ApprovalResolveDecision,
   type Attachment,
   type CatGroupMember,
   type Message,
@@ -68,7 +68,7 @@ export interface MobileMessageItemProps {
   approval?: Approval;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;

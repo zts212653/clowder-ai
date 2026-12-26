@@ -8,7 +8,7 @@ import type {
   AgentProfilePatch,
   AgentProfileRestoreInput,
   AgentTemplatesCatalog,
-  Approval,
+  Approval, ApprovalResolveDecision,
   ArchiveSubtreeResult,
   Attachment,
   DeleteQueueResult,
@@ -520,7 +520,7 @@ export const topicsApi = {
   resolveApproval: (
     approvalId: string,
     body: {
-      decision: "approve" | "reject" | "choose";
+      decision: ApprovalResolveDecision;
       option?: string;
       reason?: string;
       decidedBy?: string;

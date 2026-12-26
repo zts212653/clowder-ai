@@ -169,7 +169,7 @@ func TestSessionClowderEvidence(t *testing.T) {
 	}})
 	add(store.Message{SenderType: store.SenderAgent, Status: store.StatusInterrupted, ErrorText: "probe stopped"})
 	add(store.Message{SenderType: store.SenderAgent, Content: "ordinary reply"})
-	a, err := st.CreateApproval(ctx, store.Approval{TopicID: topic.ID, Kind: store.ApprovalKindDecision, ActionType: "decision.choice", Title: "Next step", Status: store.ApprovalRejected, DecisionReason: "review previous sessions", PayloadJSON: `{"private":"hidden payload"}`})
+	a, err := st.CreateApproval(ctx, store.Approval{TopicID: topic.ID, Kind: store.ApprovalKindDecision, ActionType: "decision.choice", Title: "Next step", Status: store.ApprovalSteered, DecisionReason: "review previous sessions", PayloadJSON: `{"private":"hidden payload"}`})
 	if err != nil {
 		t.Fatal(err)
 	}

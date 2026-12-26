@@ -138,12 +138,12 @@ func printApproveUsage(w io.Writer) {
 	fmt.Fprint(w, cliT(`用法:
   clowder approve propose --action <actionType> --title "<title>" [--summary "..."] [--payload '{...}'] [--preview "键=值"] [--wake always|on_reject|never] [--json]
   clowder approve list [--status pending|handled] [--topic <id>] [--json]
-  clowder approve resolve <id> [--approve | --reject | --option "<opt>"] [--reason "..."] [--json]
+  clowder approve resolve <id> [--approve | --reject | --steer | --skip | --option "<opt>"] [--reason "..."] [--json]
   clowder approve cancel <id> [--reason "..."]
 `, `Usage:
   clowder approve propose --action <actionType> --title "<title>" [--summary "..."] [--payload '{...}'] [--preview "key=value"] [--wake always|on_reject|never] [--json]
   clowder approve list [--status pending|handled] [--topic <id>] [--json]
-  clowder approve resolve <id> [--approve | --reject | --option "<opt>"] [--reason "..."] [--json]
+  clowder approve resolve <id> [--approve | --reject | --steer | --skip | --option "<opt>"] [--reason "..."] [--json]
   clowder approve cancel <id> [--reason "..."]
 `))
 }
@@ -297,11 +297,13 @@ func runApproveResolveCLI(args []string, defaultDB string, out io.Writer) error 
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	approve := fs.Bool("approve", false, "Approve the proposal")
 	reject := fs.Bool("reject", false, "Reject the proposal")
+	steer := fs.Bool("steer", false, "Reply to a decision with --reason")
+	skip := fs.Bool("skip", false, "Skip a decision")
 	option := fs.String("option", "", "Chosen option (for decision approvals)")
 	reason := fs.String("reason", "", "Rejection reason or human note")
 	asJSON := fs.Bool("json", false, "Output JSON")
 
-	reordered := reorderFlagsFirst(args, flagPairSet("api", "option", "reason"), flagPairSet("approve", "reject", "json"))
+	reordered := reorderFlagsFirst(args, flagPairSet("api", "option", "reason"), flagPairSet("approve", "reject", "steer", "skip", "json"))
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
@@ -310,12 +312,16 @@ func runApproveResolveCLI(args []string, defaultDB string, out io.Writer) error 
 	}
 	id := strings.TrimSpace(fs.Arg(0))
 	decision := "approve"
-	if *reject {
+	if *skip {
+		decision = "skip"
+	} else if *steer {
+		decision = "steer"
+	} else if *reject {
 		decision = "reject"
 	} else if strings.TrimSpace(*option) != "" {
 		decision = "choose"
 	} else if !*approve {
-		return fmt.Errorf("specify --approve, --reject, or --option")
+		return fmt.Errorf("specify --approve, --reject, --steer, --skip, or --option")
 	}
 	apiBase := resolvePeerAPIURL(*apiFlag, defaultDB)
 	if apiBase == "" {

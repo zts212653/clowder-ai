@@ -333,9 +333,9 @@ func TestDeleteAgentApprovalGuardsAndScheduleAgentValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rejSettled store.Approval
-	postJSON(t, h, "/api/v1/approvals/"+orphanRejectTarget.ID+"/resolve", `{"decision":"reject","reason":"obsolete"}`, http.StatusOK, &rejSettled)
-	if rejSettled.Status != store.ApprovalRejected {
-		t.Fatalf("reject orphan approval: want rejected, got %+v", rejSettled)
+	postJSON(t, h, "/api/v1/approvals/"+orphanRejectTarget.ID+"/resolve", `{"decision":"steer","reason":"obsolete"}`, http.StatusOK, &rejSettled)
+	if rejSettled.Status != store.ApprovalSteered {
+		t.Fatalf("reply to orphan decision: want steered, got %+v", rejSettled)
 	}
 
 	// 2. Unknown agentIds rejected consistently across schedule.create proposal, POST /schedules, and PATCH /schedules.

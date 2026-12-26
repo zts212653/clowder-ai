@@ -643,6 +643,8 @@ type ApprovalStatus string
 const (
 	ApprovalPending  ApprovalStatus = "pending"
 	ApprovalApproved ApprovalStatus = "approved"
+	ApprovalSteered  ApprovalStatus = "steered"
+	ApprovalSkipped  ApprovalStatus = "skipped"
 	ApprovalRejected ApprovalStatus = "rejected"
 	ApprovalCanceled ApprovalStatus = "canceled"
 )

@@ -443,7 +443,7 @@ func sessionEvidence(m store.Message, cards map[string]store.Approval, seq map[s
 	if m.SenderType == store.SenderSystem && m.Channel == store.ChannelPublic {
 		if a, ok := cards[m.TriggerMessageID]; ok {
 			label := string(a.Status)
-			if a.Kind == store.ApprovalKindDecision && a.Status == store.ApprovalRejected && a.DecisionReason != "" {
+			if a.Kind == store.ApprovalKindDecision && (a.Status == store.ApprovalSteered || a.Status == store.ApprovalRejected) && strings.TrimSpace(a.DecisionReason) != "" {
 				label = "自定义回复"
 			}
 			notes = append(notes, fmt.Sprintf("approval=%s %s %s %s", a.ID, label, a.Title, a.ChosenOption))

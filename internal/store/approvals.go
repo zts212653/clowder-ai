@@ -260,7 +260,13 @@ func (s *Store) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval
 	return out, rows.Err()
 }
 
-// ResolveApprovalCAS atomically transitions an approval from pending to approved/rejected.
+// IsSkippedDecision also recognizes skips recorded by older clients.
+func (a Approval) IsSkippedDecision() bool {
+	return a.Kind == ApprovalKindDecision && (a.Status == ApprovalSkipped ||
+		(a.Status == ApprovalRejected && strings.TrimSpace(a.DecisionReason) == ""))
+}
+
+// ResolveApprovalCAS atomically settles a pending approval.
 // Returns changed=false when another caller already settled it.
 func (s *Store) ResolveApprovalCAS(
 	ctx context.Context,

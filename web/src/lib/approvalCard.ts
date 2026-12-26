@@ -43,7 +43,7 @@ export function isEvolutionUndone(
  * Classifies an approval/decision into its canonical display state so inline
  * cards, desktop inbox history, and mobile inbox history stay strictly aligned.
  *
- * For `kind === "decision"`, `status === "rejected"` encodes two outcomes:
+ * For legacy decision cards, `status === "rejected"` encodes two outcomes:
  * - non-empty `decisionReason` -> user submitted a custom response (`custom_reply`)
  * - empty `decisionReason` -> user skipped the decision card (`skipped`)
  *
@@ -69,6 +69,8 @@ export function classifyApprovalState(
   }
   if (approval.status === "canceled") return "canceled";
   if (approval.kind === "decision") {
+    if (approval.status === "steered") return "custom_reply";
+    if (approval.status === "skipped") return "skipped";
     return approval.decisionReason?.trim() ? "custom_reply" : "skipped";
   }
   return "rejected";
@@ -83,7 +85,8 @@ export interface DecisionFormState {
 
 export type DecisionSubmission =
   | { decision: "choose"; option: string; reason?: string }
-  | { decision: "reject"; reason: string };
+  | { decision: "steer"; reason: string }
+  | { decision: "skip" };
 
 export const DECISION_NOTE_MAX_RUNES = 500;
 
@@ -96,12 +99,10 @@ export function resolvePickedOptionId(
   storedPickedOptId?: string,
 ): string {
   const options = approval.options ?? [];
-  if (storedPickedOptId === "" && approval.allowNote) return "";
   if (storedPickedOptId && options.some((o) => o.id === storedPickedOptId)) {
     return storedPickedOptId;
   }
-  if (approval.allowNote) return "";
-  return (options.find((o) => o.recommended) ?? options[0])?.id ?? "";
+  return "";
 }
 
 export function resolveDecisionForm(state: DecisionFormState) {
@@ -113,17 +114,14 @@ export function resolveDecisionForm(state: DecisionFormState) {
     if (picked) {
       submission = { decision: "choose", option: picked.id, ...(reason && { reason }) };
     } else if (reason) {
-      submission = { decision: "reject", reason };
+      submission = { decision: "steer", reason };
     }
   }
   return { picked, count, canSubmit: !!submission, submission };
 }
 
 export function buildDecisionSkipSubmission(): DecisionSubmission {
-  return {
-    decision: "reject",
-    reason: "",
-  };
+  return { decision: "skip" };
 }
 
 export function approvalWorks(approval: Approval): WorkCardRef[] {

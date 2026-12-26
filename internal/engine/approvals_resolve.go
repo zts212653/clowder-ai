@@ -138,11 +138,21 @@ func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store
 			chosenOption = opt
 		}
 		return store.ApprovalApproved, chosenOption, reason, decidedBy, nil
-	case "reject":
-		return store.ApprovalRejected, "", reason, decidedBy, nil
-	default:
-		return "", "", "", "", fmt.Errorf("不支持的决议类型 %q（仅支持 approve / reject / choose）", in.Decision)
+	case "reject", "steer", "skip":
+		if cur.Kind == store.ApprovalKindDecision {
+			if decision == "skip" || (decision == "reject" && reason == "") {
+				return store.ApprovalSkipped, "", "", decidedBy, nil
+			}
+			if reason == "" {
+				return "", "", "", "", errors.New("回复不能为空")
+			}
+			return store.ApprovalSteered, "", reason, decidedBy, nil
+		}
+		if decision == "reject" {
+			return store.ApprovalRejected, "", reason, decidedBy, nil
+		}
 	}
+	return "", "", "", "", fmt.Errorf("当前审批不支持决议类型 %q", in.Decision)
 }
 
 func resolveApprovalDecisionOption(options []store.ApprovalOption, optInput string) (string, error) {
@@ -150,15 +160,7 @@ func resolveApprovalDecisionOption(options []store.ApprovalOption, optInput stri
 		return optInput, nil
 	}
 	if optInput == "" {
-		// Pick recommended or first option when approving without explicit option.
-		picked := options[0]
-		for _, o := range options {
-			if o.Recommended {
-				picked = o
-				break
-			}
-		}
-		return picked.Label, nil
+		return "", errors.New("请选择一个选项")
 	}
 	for _, o := range options {
 		if o.ID == optInput || o.Label == optInput {
@@ -306,6 +308,9 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 }
 
 func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) {
+	if settled.IsSkippedDecision() {
+		return
+	}
 	// Never wake or steer a cat inside a cat-group topic for outbound/wake approval receipts:
 	// any resulting public reply in a group topic is automatically broadcast to remote peers.
 	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" {
@@ -323,18 +328,11 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	case store.ApprovalWakeAlways:
 		shouldWake = true
 	case store.ApprovalWakeOnReject:
-		shouldWake = settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
+		shouldWake = settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
 	case store.ApprovalWakeNever:
 		shouldWake = false
 	default:
 		shouldWake = settled.Kind == store.ApprovalKindDecision
-	}
-	// Empty-reason reject on a decision card means "Skip": clear the pending
-	// card and leave a receipt in history without waking the agent to guess.
-	if settled.Kind == store.ApprovalKindDecision &&
-		settled.Status == store.ApprovalRejected &&
-		strings.TrimSpace(settled.DecisionReason) == "" {
-		shouldWake = false
 	}
 	if !shouldWake {
 		return
@@ -345,7 +343,7 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	}
 	loc := e.resolvedLocale(context.Background())
 	note := i18n.Pick(loc, "人类已完成审批/拍板，请按回执结果继续处理", "The user has resolved the approval/decision—proceed according to the receipt.")
-	if settled.Status == store.ApprovalRejected {
+	if settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected {
 		if settled.Kind == store.ApprovalKindDecision {
 			note = i18n.Pick(loc, "人类未选预设方案并给出了自定义回复，请按人类意见调整方案", "The user provided a custom response instead of the preset options—revise your plan based on their feedback.")
 		} else {
@@ -372,7 +370,7 @@ func formatApprovalReceiptForLocale(a store.Approval, loc i18n.Locale) string {
 				}
 				return strings.Join(parts, " · ")
 			}
-			if strings.TrimSpace(a.DecisionReason) != "" {
+			if !a.IsSkippedDecision() {
 				return fmt.Sprintf("[Decision Receipt] Custom response (for \"%s\"): %s", a.Title, strings.TrimSpace(a.DecisionReason))
 			}
 			return fmt.Sprintf("[Decision Receipt] Skipped \"%s\"", a.Title)
@@ -412,7 +410,7 @@ func formatApprovalReceiptForLocale(a store.Approval, loc i18n.Locale) string {
 			}
 			return strings.Join(parts, " · ")
 		}
-		if strings.TrimSpace(a.DecisionReason) != "" {
+		if !a.IsSkippedDecision() {
 			return fmt.Sprintf("【拍板回执】自定义回复（针对「%s」）：%s", a.Title, strings.TrimSpace(a.DecisionReason))
 		}
 		return fmt.Sprintf("【拍板回执】已跳过「%s」", a.Title)

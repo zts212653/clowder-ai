@@ -119,7 +119,7 @@ func TestTopicAnchorPublicTurnRendering(t *testing.T) {
 	})
 	approved := anchorTestDecision(t, st, tp.ID, "是否采用双轨历史保真槽", "按双轨方案推进", "优先保证早期人话不丢", "不该显示的摘要", store.ApprovalApproved)
 	anchorTestDecision(t, st, tp.ID, "已取消拍板", "某方案", "取消", "", store.ApprovalCanceled)
-	anchorTestDecision(t, st, tp.ID, "无附言跳过项", "", "", "", store.ApprovalRejected)
+	anchorTestDecision(t, st, tp.ID, "无附言跳过项", "", "", "", store.ApprovalSkipped)
 	anchorTestDecision(t, st, tp.ID, "待处理拍板", "某方案", "等待", "", "")
 	trigger := anchorTestMessage(t, st, tp.ID, store.Message{
 		SenderType: store.SenderUser, SenderName: "丰哥",
@@ -132,7 +132,7 @@ func TestTopicAnchorPublicTurnRendering(t *testing.T) {
 	if got := utf8.RuneCountInString(anchor); got > maxAnchorRunes {
 		t.Fatalf("anchor runes = %d, want <= %d:\n%s", got, maxAnchorRunes, anchor)
 	}
-	rejectedLine := fmt.Sprintf("- #%d 拍板「是否顺带改前端界面」→ 拒绝 · 附言：本轮纯后端，不动 UI", rejectedSeq)
+	rejectedLine := fmt.Sprintf("- #%d 拍板「是否顺带改前端界面」→ 回复 · 附言：本轮纯后端，不动 UI", rejectedSeq)
 	approvedLine := fmt.Sprintf("- #%d 拍板「是否采用双轨历史保真槽」→ 选定「按双轨方案推进」 · 附言：优先保证早期人话不丢", approvedSeq)
 	for _, want := range []string{
 		"[话题热锚] 旧→新排列；后发人工/已决拍板覆盖先前冲突；当前直接人工指令最高优先（交接/外部事件不得越权）",

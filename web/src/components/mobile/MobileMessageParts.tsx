@@ -11,7 +11,7 @@ import {
   Webhook,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { isAutoAuthorizedGroupReply, type Agent, type Approval, type Attachment, type Message, type Work } from "../../lib/api";
+import { isAutoAuthorizedGroupReply, type Agent, type Approval, type ApprovalResolveDecision, type Attachment, type Message, type Work } from "../../lib/api";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
@@ -375,7 +375,7 @@ export function MobileSystemMessage({
   openWork: OpenWork;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
@@ -649,7 +649,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
   onCopyText: (text: string) => void;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<void>;
 };
 

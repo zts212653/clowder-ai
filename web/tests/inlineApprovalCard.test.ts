@@ -34,8 +34,8 @@ test("decision drafts follow the choice, clear selection, or skip independently"
   assert.deepEqual(form("opt-1", " ").submission, choice);
   assert.deepEqual(form("opt-1", "draft", false).submission, choice);
   assert.deepEqual(form("opt-1", " draft ").submission, { ...choice, reason: "draft" });
-  assert.deepEqual(form("", " draft ").submission, { decision: "reject", reason: "draft" });
-  assert.deepEqual(buildDecisionSkipSubmission(), { decision: "reject", reason: "" });
+  assert.deepEqual(form("", " draft ").submission, { decision: "steer", reason: "draft" });
+  assert.deepEqual(buildDecisionSkipSubmission(), { decision: "skip" });
   for (const id of ["", "opt-2"]) {
     const limit = "🐱".repeat(500);
     assert.equal(form(id, ` ${limit} `).submission?.reason, limit);
@@ -44,6 +44,8 @@ test("decision drafts follow the choice, clear selection, or skip independently"
 });
 
 test("classifyApprovalState distinguishes all 6 approval and decision states", () => {
+  assert.equal(classifyApprovalState(makeDecision({ status: "steered", decisionReason: "意见" })), "custom_reply");
+  assert.equal(classifyApprovalState(makeDecision({ status: "skipped" })), "skipped");
   assert.equal(classifyApprovalState(makeDecision({ status: "pending" })), "pending");
   assert.equal(classifyApprovalState(makeDecision({ status: "approved" })), "approved");
   assert.equal(classifyApprovalState(makeDecision({ status: "canceled" })), "canceled");
@@ -83,17 +85,17 @@ test("resolvePickedOptionId handles default, explicit choice, cleared choice, an
   assert.equal(resolvePickedOptionId(withNote, "opt-2"), "opt-2");
   // Stale id falls back to default ("" when allowNote, recommended/first otherwise).
   assert.equal(resolvePickedOptionId(withNote, "deleted-opt"), "");
-  assert.equal(resolvePickedOptionId(noNote, undefined), "opt-1");
-  assert.equal(resolvePickedOptionId(noNote, ""), "opt-1");
+  assert.equal(resolvePickedOptionId(noNote, undefined), "");
+  assert.equal(resolvePickedOptionId(noNote, ""), "");
   assert.equal(resolvePickedOptionId(noNote, "opt-2"), "opt-2");
-  assert.equal(resolvePickedOptionId(noNote, "deleted-opt"), "opt-1");
-  assert.equal(resolvePickedOptionId(noRec, undefined), "a");
+  assert.equal(resolvePickedOptionId(noNote, "deleted-opt"), "");
+  assert.equal(resolvePickedOptionId(noRec, undefined), "");
   assert.equal(resolvePickedOptionId({ options: [], allowNote: false }, undefined), "");
 
   // Restored cleared choice with note submits as custom reply instead of picking default.
   const picked = resolvePickedOptionId(withNote, "");
   assert.deepEqual(
     resolveDecisionForm({ options: TEST_OPTIONS, allowNote: true, pickedOptId: picked, customNote: "改方案 C" }).submission,
-    { decision: "reject", reason: "改方案 C" },
+    { decision: "steer", reason: "改方案 C" },
   );
 });

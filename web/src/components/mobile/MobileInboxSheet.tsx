@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { api, type Agent, type Approval } from "../../lib/api";
+import { api, type Agent, type Approval, type ApprovalResolveDecision } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
@@ -26,7 +26,7 @@ export interface MobileInboxSheetProps {
 }
 
 type InboxResolveBody = {
-  decision: "approve" | "reject" | "choose";
+  decision: ApprovalResolveDecision;
   option?: string;
   reason?: string;
 };
@@ -61,7 +61,7 @@ function formatResolveToast(
   if (selected) return L(`已选：${selected}`, `Selected: ${selected}`);
   if (body.decision === "approve") return L("已批准", "Approved");
   if (apr.kind === "decision") {
-    return body.reason?.trim() ? L("已回复", "Responded") : L("已跳过", "Skipped");
+    return body.decision === "steer" || (body.decision === "reject" && body.reason?.trim()) ? L("已回复", "Responded") : L("已跳过", "Skipped");
   }
   return L("已拒绝", "Rejected");
 }

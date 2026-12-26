@@ -55,7 +55,7 @@ type createApprovalRequest struct {
 }
 
 type resolveApprovalRequest struct {
-	Decision        string `json:"decision"` // "approve" | "reject" | "choose"
+	Decision        string `json:"decision"` // "approve" | "reject" | "choose" | "steer" | "skip"
 	Option          string `json:"option"`
 	Reason          string `json:"reason"`
 	DecidedBy       string `json:"decidedBy"`
