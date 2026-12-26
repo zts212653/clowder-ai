@@ -578,8 +578,7 @@ function ChatPaneTimelineSlot({
       entryReadState={entryReadState}
       timelineItems={scroll.timelineItems}
       visibleItems={scroll.visibleItems}
-      visibleStartIndex={scroll.visibleStartIndex}
-      hiddenCount={scroll.hiddenCount}
+      visibleRange={scroll.visibleRange}
       hasMoreOnServer={props.hasMoreMessages}
       loadingOlderMessages={props.loadingOlderMessages}
       highlightedMsgId={scroll.highlightedMsgId}
@@ -589,9 +588,12 @@ function ChatPaneTimelineSlot({
       timelineRef={scroll.timelineRef}
       timelineInnerRef={scroll.timelineInnerRef}
       historyGateRef={scroll.historyGateRef}
+      tailGateRef={scroll.tailGateRef}
       onTimelineScroll={scroll.handleTimelineScroll}
       onUserScrollIntent={scroll.handleUserScrollIntent}
       onLoadEarlier={scroll.handleLoadEarlier}
+      onLoadNewer={scroll.handleLoadNewer}
+      onLoadOlderMessages={props.onLoadOlderMessages}
       onJumpToBottom={scroll.handleJumpToBottom}
       onQuoteSelection={dragCopy.handleQuoteBlock}
       timelineActions={timelineActions}

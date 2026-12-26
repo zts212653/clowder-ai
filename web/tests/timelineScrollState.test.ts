@@ -18,6 +18,10 @@ import {
   transitionUserIntent,
 } from "../src/lib/timelineScrollState.ts";
 import {
+  findActiveTurnIndex,
+  sliceVisibleRailTicks,
+} from "../src/lib/chatTurnIndex.ts";
+import {
   applyTimelineAnchor,
   captureTimelineSnapshot,
   readElementTranslateY,
@@ -442,6 +446,12 @@ test("anchor measurement & restoration compensate active CSS translateY on timel
     assert.equal(snap.anchorId, "m2");
     assert.equal(snap.anchorOffset, 20);
 
+    // When newer items are hidden below the window, reaching local bottom still saves an anchor, never atBottom=true.
+    const bottomScroller = { ...scroller, scrollHeight: 1360 } as unknown as HTMLElement;
+    const boundedSnap = captureTimelineSnapshot(bottomScroller, inner, true);
+    assert.equal(boundedSnap.atBottom, false);
+    assert.equal(boundedSnap.anchorId, "m2");
+
     // Restoring that anchor during +12px animation keeps scrollTop exact (750) instead of drifting by 12px.
     const res = applyTimelineAnchor(scroller, inner, "m2", 20);
     assert.equal(res.found, true);
@@ -454,4 +464,57 @@ test("anchor measurement & restoration compensate active CSS translateY on timel
     if (prevWindow === undefined) delete g.window;
     else g.window = prevWindow;
   }
+});
+
+test("findActiveTurnIndex handles bidirectional windows, sparse turns without mounted user rows, and rail tick slicing", () => {
+  const denseTurns = Array.from({ length: 200 }, (_, i) => ({ itemIndex: i * 2 }));
+  const sparseTurns = Array.from({ length: 25 }, (_, i) => ({ itemIndex: i * 100 }));
+  const cases: Array<{
+    name: string;
+    turns: Array<{ itemIndex: number }>;
+    start: number;
+    end: number;
+    getTop: (idx: number) => number | null;
+    atBottom?: boolean;
+    expected: number;
+  }> = [
+    {
+      name: "middle mounted slice picks last turn above probe",
+      turns: denseTurns,
+      start: 100,
+      end: 140,
+      getTop: (idx) => (idx >= 50 && idx <= 69 ? (idx - 58) * 100 : null),
+      expected: 58,
+    },
+    {
+      name: "sparse window with no mounted user row resolves preceding turn instead of tail",
+      turns: sparseTurns,
+      start: 440,
+      end: 480,
+      getTop: () => null,
+      expected: 4,
+    },
+    {
+      name: "window before first turn clamps to 0",
+      turns: [{ itemIndex: 50 }, { itemIndex: 150 }],
+      start: 0,
+      end: 40,
+      getTop: () => null,
+      expected: 0,
+    },
+    {
+      name: "atBottom returns final turn",
+      turns: denseTurns,
+      start: 360,
+      end: 400,
+      getTop: () => null,
+      atBottom: true,
+      expected: 199,
+    },
+  ];
+  for (const c of cases) {
+    assert.equal(findActiveTurnIndex(c.turns, c.start, c.end, c.getTop, 88, Boolean(c.atBottom)), c.expected, c.name);
+  }
+  assert.deepEqual(sliceVisibleRailTicks(200, 100, 60), { start: 70, end: 130 });
+  assert.deepEqual(sliceVisibleRailTicks(12, 5, 60), { start: 0, end: 12 });
 });

@@ -1,6 +1,9 @@
 export const HISTORY_WINDOW_INITIAL = 16;
 export const HISTORY_WINDOW_STEP = 40;
 export const HISTORY_WINDOW_CONTEXT = 10;
+export const HISTORY_WINDOW_AFTER_CONTEXT = 30;
+export const HISTORY_WINDOW_MAX_JUMP_SPAN = 120;
+export const HISTORY_WINDOW_TRIM_LIMIT = 240;
 export const DESKTOP_MESSAGES_PAGE_LIMIT = 60;
 
 export type SeqLoadResult = "found" | "capped" | "error" | "missing" | "stale";
@@ -121,6 +124,15 @@ export interface TimelineWindowAnchor {
   startSeq?: number;
   /** Number of newly prepended older items to reveal once a server page arrives before startId. */
   revealOlderStep?: number;
+  /** Exclusive upper-bound ID (first hidden newer item); null/undefined means attached to live tail. */
+  endId?: string | null;
+  /** Fallback sequence boundary if endId is removed from the timeline. */
+  endSeq?: number;
+}
+
+export interface TimelineWindowRange {
+  startIndex: number;
+  endIndex: number;
 }
 
 export function getTimelineItemId(item: WindowableItem | undefined): string | null {
@@ -137,19 +149,26 @@ export function createInitialWindowAnchor(topicId: string): TimelineWindowAnchor
   return { topicId, startId: null };
 }
 
-export function makeWindowAnchorAtIndex(
+export function makeWindowAnchorAtRange(
   topicId: string,
   items: readonly WindowableItem[],
   startIndex: number,
+  endIndex?: number,
   revealOlderStep?: number,
 ): TimelineWindowAnchor {
-  const clamped = Math.max(0, Math.min(startIndex, items.length - 1));
-  const item = items[clamped];
+  const clampedStart = Math.max(0, Math.min(startIndex, items.length - 1));
+  const startItem = items[clampedStart];
+  const hasTailBound =
+    endIndex !== undefined && endIndex > clampedStart && endIndex < items.length;
+  const endItem = hasTailBound ? items[endIndex] : undefined;
   return {
     topicId,
-    startId: getTimelineItemId(item),
-    startSeq: getTimelineItemSeq(item),
+    startId: getTimelineItemId(startItem),
+    startSeq: getTimelineItemSeq(startItem),
     ...(revealOlderStep ? { revealOlderStep } : {}),
+    ...(endItem
+      ? { endId: getTimelineItemId(endItem), endSeq: getTimelineItemSeq(endItem) }
+      : {}),
   };
 }
 
@@ -171,51 +190,137 @@ export function findTimelineItemIndex(
   return -1;
 }
 
+function resolveAnchorIndex(
+  items: readonly WindowableItem[],
+  id: string | null | undefined,
+  seq?: number,
+): number {
+  if (!id) return -1;
+  const idx = findTimelineItemIndex(items, id);
+  if (idx >= 0) return idx;
+  if (seq !== undefined) {
+    return items.findIndex((item) => {
+      const itemSeq = getTimelineItemSeq(item);
+      return itemSeq !== undefined && itemSeq >= seq;
+    });
+  }
+  return -1;
+}
+
 /**
- * Resolves the first visible index from a top-boundary anchor so tail appends and
- * background front prepends never shift or evict currently mounted top rows.
+ * Resolves the visible [startIndex, endIndex) window from top/bottom anchors so
+ * tail appends and background prepends never shift or evict currently mounted rows.
  */
-export function resolveWindowStartIndex(
+export function resolveWindowRange(
   anchor: TimelineWindowAnchor,
   topicId: string,
   items: readonly WindowableItem[],
-): number {
-  if (items.length === 0) return 0;
-  const defaultStart = Math.max(0, items.length - HISTORY_WINDOW_INITIAL);
-  if (anchor.topicId !== topicId || anchor.startId === null) return defaultStart;
+): TimelineWindowRange {
+  const total = items.length;
+  if (total === 0) return { startIndex: 0, endIndex: 0 };
+  const defaultRange = { startIndex: Math.max(0, total - HISTORY_WINDOW_INITIAL), endIndex: total };
+  if (anchor.topicId !== topicId || anchor.startId === null) return defaultRange;
 
-  let idx = findTimelineItemIndex(items, anchor.startId);
-  if (idx < 0 && anchor.startSeq !== undefined) {
-    idx = items.findIndex((item) => {
-      const seq = getTimelineItemSeq(item);
-      return seq !== undefined && seq >= anchor.startSeq!;
-    });
+  let startIndex = resolveAnchorIndex(items, anchor.startId, anchor.startSeq);
+  if (startIndex < 0) return defaultRange;
+  if (anchor.revealOlderStep && startIndex > 0) {
+    startIndex = Math.max(0, startIndex - anchor.revealOlderStep);
   }
-  if (idx < 0) return defaultStart;
-  if (anchor.revealOlderStep && idx > 0) {
-    return Math.max(0, idx - anchor.revealOlderStep);
+
+  let endIndex = total;
+  if (anchor.endId) {
+    const resolvedEnd = resolveAnchorIndex(items, anchor.endId, anchor.endSeq);
+    if (resolvedEnd >= 0 && resolvedEnd < total) {
+      endIndex =
+        resolvedEnd > startIndex
+          ? resolvedEnd
+          : Math.min(total, startIndex + HISTORY_WINDOW_INITIAL);
+    }
   }
-  return idx;
+  return { startIndex, endIndex };
 }
 
-export function expandStartIndexForTarget(
-  currentStartIndex: number,
+function snapNearTailEnd(endIndex: number, totalLength: number): number {
+  return totalLength - endIndex <= HISTORY_WINDOW_INITIAL ? totalLength : endIndex;
+}
+
+/**
+ * Computes the next mounted [startIndex, endIndex) window for jumping to `targetIndex`.
+ * Returns null if `targetIndex` is already inside `current`; expands in-place for nearby
+ * jumps (<= HISTORY_WINDOW_MAX_JUMP_SPAN) and recenters a bounded slice for deep jumps.
+ */
+export function resolveJumpWindowRange(
+  current: TimelineWindowRange,
   targetIndex: number,
-): number | null {
-  if (targetIndex < 0 || targetIndex >= currentStartIndex) return null;
-  return Math.max(0, targetIndex - HISTORY_WINDOW_CONTEXT);
+  totalLength: number,
+): TimelineWindowRange | null {
+  if (targetIndex < 0 || targetIndex >= totalLength) return null;
+  if (targetIndex >= current.startIndex && targetIndex < current.endIndex) return null;
+
+  const expandedStart =
+    targetIndex < current.startIndex
+      ? Math.max(0, targetIndex - HISTORY_WINDOW_CONTEXT)
+      : current.startIndex;
+  const expandedEnd = snapNearTailEnd(
+    targetIndex >= current.endIndex
+      ? Math.min(totalLength, targetIndex + HISTORY_WINDOW_AFTER_CONTEXT + 1)
+      : current.endIndex,
+    totalLength,
+  );
+  if (expandedEnd - expandedStart <= HISTORY_WINDOW_MAX_JUMP_SPAN) {
+    return { startIndex: expandedStart, endIndex: expandedEnd };
+  }
+
+  const endIndex = snapNearTailEnd(
+    Math.min(totalLength, targetIndex + HISTORY_WINDOW_AFTER_CONTEXT + 1),
+    totalLength,
+  );
+  let startIndex = Math.max(0, targetIndex - HISTORY_WINDOW_CONTEXT);
+  if (endIndex === totalLength && endIndex - startIndex < HISTORY_WINDOW_INITIAL) {
+    startIndex = Math.max(0, totalLength - HISTORY_WINDOW_INITIAL);
+  }
+  return { startIndex, endIndex };
 }
 
-export function focusWindowStartIndex(
+export function focusWindowRange(
   items: readonly WindowableItem[],
-  currentStartIndex: number,
+  current: TimelineWindowRange,
   id: string,
   redirects: ReadonlyMap<string, string>,
-): { target: string; nextStartIndex: number | null } {
+): { target: string; nextRange: TimelineWindowRange | null } {
   const target = redirects.get(id) ?? id;
   const index = findTimelineItemIndex(items, target);
   return {
     target,
-    nextStartIndex: expandStartIndexForTarget(currentStartIndex, index),
+    nextRange: resolveJumpWindowRange(current, index, items.length),
   };
+}
+
+export function stepWindowEarlier(
+  current: TimelineWindowRange,
+  totalLength: number,
+  allowTrimTail: boolean,
+): TimelineWindowRange {
+  const startIndex = Math.max(0, current.startIndex - HISTORY_WINDOW_STEP);
+  let endIndex = Math.min(totalLength, current.endIndex);
+  if (allowTrimTail && endIndex - startIndex > HISTORY_WINDOW_TRIM_LIMIT) {
+    endIndex = startIndex + HISTORY_WINDOW_TRIM_LIMIT;
+  }
+  return { startIndex, endIndex: snapNearTailEnd(endIndex, totalLength) };
+}
+
+export function stepWindowNewer(
+  current: TimelineWindowRange,
+  totalLength: number,
+  allowTrimHead: boolean,
+): TimelineWindowRange {
+  const endIndex = snapNearTailEnd(
+    Math.min(totalLength, current.endIndex + HISTORY_WINDOW_STEP),
+    totalLength,
+  );
+  let startIndex = current.startIndex;
+  if (allowTrimHead && endIndex - startIndex > HISTORY_WINDOW_TRIM_LIMIT) {
+    startIndex = endIndex - HISTORY_WINDOW_TRIM_LIMIT;
+  }
+  return { startIndex, endIndex };
 }
