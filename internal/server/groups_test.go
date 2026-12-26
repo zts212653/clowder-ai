@@ -1201,12 +1201,19 @@ func TestGroupSafetyAuditRegressions(t *testing.T) {
 	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "conflict", "directHuman": true, "agentId": "banban"}, http.StatusBadRequest, nil)
 	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "bad-agent", "agentId": "no-such-cat"}, http.StatusBadRequest, nil)
 
-	// 2) Rejecting group.send inside a group topic must NOT wake the cat to broadcast an extra reply to peer.
+	// 2) Rejecting group.send or friend.send inside a group topic must NOT wake the cat to broadcast an extra reply to peer.
 	var rejPending struct {
 		ApprovalID string `json:"approvalId"`
 	}
 	postJSON(t, hA, "/api/v1/groups/"+room1.ID+"/messages", map[string]any{"text": "blocked-text", "agentId": "banban"}, http.StatusAccepted, &rejPending)
 	if _, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: rejPending.ApprovalID, Decision: "reject", Reason: "不要发"}); err != nil {
+		t.Fatal(err)
+	}
+	var rejFriendPending struct {
+		ApprovalID string `json:"approvalId"`
+	}
+	postJSON(t, hA, "/api/v1/friends/send", map[string]any{"friend": rmB.Identity().DeviceID(), "text": "blocked-friend-text", "topicId": room1.TopicID, "agentId": "banban"}, http.StatusAccepted, &rejFriendPending)
+	if _, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: rejFriendPending.ApprovalID, Decision: "reject", Reason: "不要发"}); err != nil {
 		t.Fatal(err)
 	}
 	srvA.engine.Wait()
@@ -1216,7 +1223,7 @@ func TestGroupSafetyAuditRegressions(t *testing.T) {
 	if msgsB, _ := stB.ListMessages(ctx, gmB.Snapshot(ctx).Groups[0].TopicID, 0); len(msgsB) > 0 {
 		for _, m := range msgsB {
 			if m.SenderType == store.SenderEvent && m.EventMeta != nil && strings.Contains(m.EventMeta.Title, "kind=cat|") {
-				t.Fatalf("rejecting group.send inside group topic triggered unexpected remote cat reply: %+v", m)
+				t.Fatalf("rejecting group.send/friend.send inside group topic triggered unexpected remote cat reply: %+v", m)
 			}
 		}
 	}

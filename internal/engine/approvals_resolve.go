@@ -309,9 +309,9 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 }
 
 func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) {
-	// Never wake or steer a cat inside a cat-group topic for group outbound/wake approval receipts:
+	// Never wake or steer a cat inside a cat-group topic for outbound/wake approval receipts:
 	// any resulting public reply in a group topic is automatically broadcast to remote peers.
-	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" {
+	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" {
 		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
 			return
 		}

@@ -146,6 +146,9 @@ func TestWorkShareCLIAndFriendSendWorkFlag(t *testing.T) {
 	if lastPayload["targetKind"] != "friend" || lastPayload["targetId"] != "泽丰" || lastPayload["text"] != "最新版" {
 		t.Fatalf("unexpected work share payload: %+v", lastPayload)
 	}
+	if _, hasDirectHuman := lastPayload["directHuman"]; hasDirectHuman {
+		t.Fatalf("work share CLI must not infer directHuman when agentId is empty: %+v", lastPayload)
+	}
 
 	out.Reset()
 	if err := runFriendSendCLI([]string{"泽丰", "--work", "q4-deck:v2", "请确认"}, "", nil, &out); err != nil {
