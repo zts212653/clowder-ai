@@ -1148,5 +1148,17 @@
     "webSec": 81,
     "totalSec": 172,
     "at": "2026-12-26T11:05:06Z"
+  },
+  "3e369727107bf2dec6e9c220a467a3a1f5915a88": {
+    "runId": 51937914084,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (windows-latest)"
+    ],
+    "goSec": 71,
+    "webSec": 82,
+    "totalSec": 153,
+    "at": "2026-12-26T11:09:28Z"
   }
 }
