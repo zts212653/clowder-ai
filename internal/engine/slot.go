@@ -35,6 +35,7 @@ type queuedTask struct {
 	replyToTopicTitle   string
 	endlessRound        int
 	endlessFreshSession bool
+	groupAutoWake       bool
 	prioritize          bool
 	requireStopEpoch    bool
 	stopEpoch           uint64

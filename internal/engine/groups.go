@@ -29,6 +29,7 @@ type GroupIncomingDelivery struct {
 	Text              string
 	Attachments       []store.Attachment
 	FromMe            bool
+	AutoAuth          bool
 	WakeLocalAgentIDs []string
 	IsRenameOrSystem  bool
 }
@@ -235,6 +236,9 @@ func (e *Engine) DeliverGroupIncoming(ctx context.Context, in GroupIncomingDeliv
 			sanitizeGroupMetaField(in.CatAdapter, 24),
 			sanitizeGroupMetaField(replyTo, 48),
 			sanitizeGroupMetaField(in.SenderDeviceID, 32))
+		if in.AutoAuth {
+			metaPayload += "|auth=auto"
+		}
 		msg = store.Message{
 			TopicID:     tp.ID,
 			SenderType:  store.SenderEvent,
@@ -266,7 +270,7 @@ func (e *Engine) DeliverGroupIncoming(ctx context.Context, in GroupIncomingDeliv
 		return created, nil
 	}
 
-	e.WakeGroupLocalCats(ctx, tp.ID, in.GroupName, created, in.WakeLocalAgentIDs)
+	e.wakeGroupLocalCats(ctx, tp.ID, in.GroupName, created, in.WakeLocalAgentIDs, true)
 	return created, nil
 }
 
@@ -329,8 +333,19 @@ func formatGroupRoutingNote(from string, loc i18n.Locale) string {
 	return "群聊 @ 唤醒"
 }
 
-// WakeGroupLocalCats wakes the specified local cats in a cat-group topic with a unified group_message trigger.
+// WakeGroupLocalCats wakes the specified local cats in a cat-group topic with a unified group_message trigger
+// (used for owner-approved wakes and local owner-initiated multi-cat relays).
 func (e *Engine) WakeGroupLocalCats(ctx context.Context, topicID, groupName string, sourceMsg store.Message, wakeAgentIDs []string) {
+	e.wakeGroupLocalCats(ctx, topicID, groupName, sourceMsg, wakeAgentIDs, false)
+}
+
+// WakeGroupLocalCatsAuto wakes the specified local cats and marks their replies as auto-authorized
+// (used when propagating an external auto-wake chain across local cats).
+func (e *Engine) WakeGroupLocalCatsAuto(ctx context.Context, topicID, groupName string, sourceMsg store.Message, wakeAgentIDs []string) {
+	e.wakeGroupLocalCats(ctx, topicID, groupName, sourceMsg, wakeAgentIDs, true)
+}
+
+func (e *Engine) wakeGroupLocalCats(ctx context.Context, topicID, groupName string, sourceMsg store.Message, wakeAgentIDs []string, autoWake bool) {
 	if len(wakeAgentIDs) == 0 {
 		return
 	}
@@ -376,19 +391,34 @@ func (e *Engine) WakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 
 	steerPrompt := formatGroupMessagePrompt(trigger, groupName, loc)
 	routingNote := formatGroupRoutingNote(fromLabel, loc)
+	var autoEventMeta *store.EventMeta
+	if autoWake {
+		sourceID := ""
+		if trigger.EventMeta != nil && strings.HasPrefix(strings.TrimSpace(trigger.EventMeta.SourceID), "group:") {
+			sourceID = strings.TrimSpace(trigger.EventMeta.SourceID)
+		} else if tp, terr := e.store.GetTopic(ctx, topicID); terr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+			sourceID = "group:" + store.GroupIDFromExternalKey(tp.ExternalKey)
+		}
+		autoEventMeta = &store.EventMeta{
+			SourceID:  sourceID,
+			EventType: GroupEventType,
+			TopicKey:  "auth=auto",
+		}
+	}
 	for _, aid := range wakeAgentIDs {
 		ag, ok := byID[aid]
 		if !ok {
 			continue
 		}
-		if ok, _ := e.trySteerActive(topicID, ag.ID, steerPrompt, trigger.ID, true); ok {
+		if ok, _ := e.trySteerActiveWithEventMeta(topicID, ag.ID, steerPrompt, trigger.ID, true, autoEventMeta); ok {
 			continue
 		}
 		_ = e.enqueue(queuedTask{
-			topicID:     topicID,
-			agentID:     ag.ID,
-			trigger:     trigger,
-			routingNote: routingNote,
+			topicID:       topicID,
+			agentID:       ag.ID,
+			trigger:       trigger,
+			routingNote:   routingNote,
+			groupAutoWake: autoWake,
 		})
 	}
 }

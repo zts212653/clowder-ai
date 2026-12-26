@@ -319,7 +319,7 @@ CREATE TABLE IF NOT EXISTS cat_groups (
 	epoch INTEGER NOT NULL DEFAULT 1,
 	last_synced_seq INTEGER NOT NULL DEFAULT 0,
 	my_cat_ids_json TEXT NOT NULL DEFAULT '[]',
-	wake_policy TEXT NOT NULL DEFAULT 'all',
+	wake_policy TEXT NOT NULL DEFAULT 'confirm',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );

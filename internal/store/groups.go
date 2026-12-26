@@ -11,10 +11,10 @@ import (
 
 func normalizeWakePolicy(p CatGroupWakePolicy) CatGroupWakePolicy {
 	switch p {
-	case GroupWakeFriends, GroupWakeConfirm:
+	case GroupWakeAll, GroupWakeFriends, GroupWakeConfirm:
 		return p
 	default:
-		return GroupWakeAll
+		return GroupWakeConfirm
 	}
 }
 
@@ -355,5 +355,18 @@ func (s *Store) UpdateMessageAttachments(ctx context.Context, messageID string, 
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE messages SET attachments_json = ?, updated_at = ? WHERE id = ?
 	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
+	return err
+}
+
+// UpdateMessageEventMeta updates the event_meta_json column on an existing message
+// (used when a running group turn is steered by an external auto-wake before producing output).
+func (s *Store) UpdateMessageEventMeta(ctx context.Context, messageID string, meta *EventMeta) error {
+	raw := ""
+	if meta != nil {
+		raw = marshalJSON(meta, "")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE messages SET event_meta_json = ?, updated_at = ? WHERE id = ?
+	`, raw, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
 	return err
 }

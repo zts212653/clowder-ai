@@ -51,12 +51,24 @@ func TestFriendSendApproval(t *testing.T) {
 		}
 		return rr.Body.Bytes()
 	}
-	// New friends default to automatic delivery without requiring approval.
-	var autoRes friends.SendResult
-	if err := json.Unmarshal(post("friends/send", map[string]string{"friend": id, "text": "hello default auto"}, 200), &autoRes); err != nil || !autoRes.Delivered {
-		t.Fatalf("expected new friend default auto send to deliver immediately, got %+v err=%v", autoRes, err)
+	// New friends default to ask_before_send; explicitly switching to auto allows direct delivery
+	// and marks the outbound trace with auth=auto.
+	autoPolicy := friends.ReplyPolicyAuto
+	if _, err := fm.UpdateFriendFields(ctx, id, nil, nil, &autoPolicy, nil, nil); err != nil {
+		t.Fatal(err)
 	}
-	// Switching the friend to ask_before_send enables the approval gate.
+	autoTopic, err := st.CreateTopic(ctx, store.Topic{Title: "自动放行留痕测试"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var autoRes friends.SendResult
+	if err := json.Unmarshal(post("friends/send", map[string]string{"friend": id, "text": "hello explicit auto", "topicId": autoTopic.ID, "agentId": "banban"}, 200), &autoRes); err != nil || !autoRes.Delivered {
+		t.Fatalf("expected explicit auto send to deliver immediately, got %+v err=%v", autoRes, err)
+	}
+	if autoMsgs, merr := st.ListMessages(ctx, autoTopic.ID, 0); merr != nil || len(autoMsgs) == 0 || autoMsgs[len(autoMsgs)-1].EventMeta == nil || !strings.Contains(autoMsgs[len(autoMsgs)-1].EventMeta.TopicKey, "|auth=auto") {
+		t.Fatalf("expected auth=auto marker on auto-sent friend outbound, got %+v (err=%v)", autoMsgs, merr)
+	}
+	// Switching the friend back to ask_before_send enables the approval gate.
 	askPolicy := friends.ReplyPolicyAskBeforeSend
 	if _, err := fm.UpdateFriendFields(ctx, id, nil, nil, &askPolicy, nil, nil); err != nil {
 		t.Fatal(err)

@@ -270,7 +270,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		RoomKeyB64: inv.RoomKeyB64,
 		Epoch:      inv.Epoch,
 		MyCatIDs:   myCatIDs,
-		WakePolicy: store.GroupWakeFriends,
+		WakePolicy: store.GroupWakeConfirm,
 	})
 	if err != nil {
 		return err

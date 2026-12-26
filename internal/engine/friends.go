@@ -102,6 +102,7 @@ type FriendOutboundRecord struct {
 	DisplayContent string
 	Attachments    []store.Attachment
 	DirectHuman    bool
+	Approved       bool
 	Offline        bool
 	ErrorText      string
 }
@@ -297,6 +298,10 @@ func (e *Engine) RecordFriendOutbound(ctx context.Context, rec FriendOutboundRec
 			body = fmt.Sprintf("【未送达 · %s】", errTxt)
 		}
 	}
+	authMode := "auto"
+	if rec.Approved {
+		authMode = "approved"
+	}
 	msg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:        topicID,
 		Channel:        store.ChannelDM,
@@ -313,7 +318,7 @@ func (e *Engine) RecordFriendOutbound(ctx context.Context, rec FriendOutboundRec
 			SourceID:   "friend:" + strings.TrimSpace(rec.FriendDeviceID),
 			SourceName: strings.TrimSpace(rec.FriendName),
 			EventType:  FriendEventType,
-			TopicKey:   encodeFriendEventTopicKey(rec.ThreadID, rec.Via, rec.TargetCatName),
+			TopicKey:   encodeFriendEventTopicKeyWithAuth(rec.ThreadID, rec.Via, rec.TargetCatName, "", "", authMode),
 		},
 	})
 	if err != nil {
@@ -613,12 +618,19 @@ func encodeFriendEventTopicKey(threadID, via, catName string) string {
 }
 
 func encodeFriendEventTopicKeyFull(threadID, via, catName, src, reply string) string {
+	return encodeFriendEventTopicKeyWithAuth(threadID, via, catName, src, reply, "")
+}
+
+func encodeFriendEventTopicKeyWithAuth(threadID, via, catName, src, reply, auth string) string {
 	key := strings.TrimSpace(threadID) + "|via=" + strings.TrimSpace(via) + "|cat=" + strings.TrimSpace(catName)
 	if s := strings.TrimSpace(src); s != "" {
 		key += "|src=" + s
 	}
 	if r := strings.TrimSpace(reply); r != "" {
 		key += "|reply=" + r
+	}
+	if a := strings.TrimSpace(auth); a != "" {
+		key += "|auth=" + a
 	}
 	return key
 }
