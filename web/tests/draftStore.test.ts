@@ -15,6 +15,20 @@ import {
   subscribeTopicDraft,
   updateTopicDraft,
 } from "../src/lib/draftStore.ts";
+import {
+  APPROVAL_DRAFT_STORAGE_KEY,
+  MAX_APPROVAL_DRAFTS,
+  applyDraftUpdate,
+  clearApprovalDraft,
+  flushApprovalDrafts,
+  getApprovalDraftSnapshot,
+  isDraftEmpty,
+  resetApprovalDraftStoreForTest,
+  resolveApprovalDraftKey,
+  subscribeApprovalDraft,
+  updateApprovalDraft,
+} from "../src/lib/approvalCard.ts";
+import { relayClient } from "../src/lib/relayClient.ts";
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
@@ -85,6 +99,7 @@ function installMockBrowser(
     },
     restore() {
       resetDraftStoreForTest();
+      resetApprovalDraftStoreForTest();
       if (prevWindow === undefined) {
         delete (globalThis as Record<string, unknown>).window;
       } else {
@@ -132,6 +147,7 @@ function installMockBrowser(
   };
 
   resetDraftStoreForTest();
+  resetApprovalDraftStoreForTest();
   return env;
 }
 
@@ -742,4 +758,178 @@ test("sending tray delay gates fast sends, shows immediately on retry recovery, 
   assert.equal(getDraftSend("a").sending, false);
   assert.equal(getDraftSend("a").sendingStartedAt, null);
   assert.equal(getSendingTrayRemainingDelayMs(getDraftSend("a"), t0), 0);
+});
+
+test("approval draft key isolation, empty semantics, and empty-key fallback", () => {
+  const origRemote = relayClient.isRemoteMode;
+  const origActive = relayClient.getActiveHostId;
+  try {
+    relayClient.isRemoteMode = () => false;
+    relayClient.getActiveHostId = () => "";
+    assert.equal(resolveApprovalDraftKey(""), "");
+    assert.equal(resolveApprovalDraftKey("apr-1"), JSON.stringify(["", "apr-1"]));
+    assert.equal(resolveApprovalDraftKey("apr-1", "host-A"), JSON.stringify(["host-A", "apr-1"]));
+    relayClient.isRemoteMode = () => true;
+    relayClient.getActiveHostId = () => "";
+    assert.equal(resolveApprovalDraftKey("apr-1"), "");
+    relayClient.getActiveHostId = () => "host-C";
+    assert.equal(resolveApprovalDraftKey("apr-1"), JSON.stringify(["host-C", "apr-1"]));
+  } finally {
+    relayClient.isRemoteMode = origRemote;
+    relayClient.getActiveHostId = origActive;
+  }
+
+  assert.equal(isDraftEmpty(undefined), true);
+  assert.equal(isDraftEmpty({ customNote: "", rejectReason: "", rejectOpen: false }), true);
+  assert.equal(isDraftEmpty({ pickedOptId: "" }), false);
+  assert.equal(isDraftEmpty({ customNote: "  " }), false);
+  assert.equal(isDraftEmpty({ rejectReason: "\n" }), false);
+  assert.equal(isDraftEmpty({ rejectOpen: true }), false);
+
+  let local = applyDraftUpdate(undefined, () => ({ pickedOptId: "", customNote: "  mem " }));
+  assert.equal(local?.pickedOptId, "");
+  assert.equal(local?.customNote, "  mem ");
+  local = applyDraftUpdate(local, () => ({ customNote: "" }));
+  assert.equal(local, undefined);
+});
+
+test("approval drafts persist across reload, keep cleared options/whitespace, and never resurrect", async () => {
+  const env = installMockBrowser();
+  try {
+    const k = resolveApprovalDraftKey("apr-1", "host-1");
+    updateApprovalDraft(k, () => ({ pickedOptId: "", customNote: "  keep\n", rejectOpen: true, rejectReason: "  " }));
+    flushApprovalDrafts();
+    resetApprovalDraftStoreForTest();
+
+    const restored = getApprovalDraftSnapshot(k);
+    assert.equal(restored?.pickedOptId, "");
+    assert.equal(restored?.customNote, "  keep\n");
+    assert.equal(restored?.rejectOpen, true);
+    assert.equal(restored?.rejectReason, "  ");
+
+    updateApprovalDraft(k, (prev) => ({ ...prev, customNote: "pending" }));
+    clearApprovalDraft(k);
+    assert.equal(getApprovalDraftSnapshot(k), undefined);
+    assert.equal(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY), null);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(getApprovalDraftSnapshot(k), undefined);
+    assert.equal(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY), null);
+  } finally {
+    env.restore();
+  }
+});
+
+test("approval draft clear flushes uncached keys and syncs subscribers per key", () => {
+  const env = installMockBrowser();
+  try {
+    const kA = JSON.stringify(["host-1", "same"]);
+    const kB = JSON.stringify(["host-2", "same"]);
+    env.localStorage.setItem(APPROVAL_DRAFT_STORAGE_KEY, JSON.stringify({ [kA]: { customNote: "stale", updatedAt: 10 } }));
+    let hitsA1 = 0;
+    let hitsA2 = 0;
+    let hitsB = 0;
+    const u1 = subscribeApprovalDraft(kA, () => { hitsA1 += 1; });
+    const u2 = subscribeApprovalDraft(kA, () => { hitsA2 += 1; });
+    const u3 = subscribeApprovalDraft(kB, () => { hitsB += 1; });
+
+    updateApprovalDraft(kA, () => ({ customNote: "hi" }));
+    const snap = getApprovalDraftSnapshot(kA);
+    assert.equal(hitsA1, 1);
+    assert.equal(hitsA2, 1);
+    assert.equal(hitsB, 0);
+    updateApprovalDraft(kA, (prev) => ({ ...prev }));
+    assert.equal(hitsA1, 1);
+    assert.equal(getApprovalDraftSnapshot(kA), snap);
+
+    resetApprovalDraftStoreForTest();
+    clearApprovalDraft(kA);
+    assert.equal(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY), null);
+    u1();
+    u2();
+    u3();
+  } finally {
+    env.restore();
+  }
+});
+
+test("approval drafts merge cross-tab dirty keys and degrade when storage throws", () => {
+  const env = installMockBrowser();
+  try {
+    const kA = JSON.stringify(["", "apr-A"]);
+    const kB = JSON.stringify(["", "apr-B"]);
+    updateApprovalDraft(kA, () => ({ customNote: "init-A" }));
+    flushApprovalDrafts();
+
+    env.localStorage.setItem(
+      APPROVAL_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        [kA]: { customNote: "stale-A", updatedAt: 10 },
+        [kB]: { customNote: "tab-B", updatedAt: 20 },
+      }),
+    );
+    updateApprovalDraft(kA, () => ({ customNote: "edit-A" }));
+    flushApprovalDrafts();
+    const afterMerge = JSON.parse(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, { customNote?: string }>;
+    assert.equal(afterMerge[kA]?.customNote, "edit-A");
+    assert.equal(afterMerge[kB]?.customNote, "tab-B");
+
+    clearApprovalDraft(kA);
+    const afterClear = JSON.parse(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, { customNote?: string }>;
+    assert.equal(afterClear[kA], undefined);
+    assert.equal(afterClear[kB]?.customNote, "tab-B");
+
+    // Storage event updates clean remote key without overwriting local dirty key.
+    updateApprovalDraft(kA, () => ({ customNote: "dirty-A" }));
+    env.dispatchWindow("storage", {
+      key: APPROVAL_DRAFT_STORAGE_KEY,
+      storageArea: env.localStorage,
+      newValue: JSON.stringify({
+        [kA]: { customNote: "stale-remote-A", updatedAt: 10 },
+        [kB]: { customNote: "remote-B", updatedAt: 30 },
+      }),
+    });
+    assert.equal(getApprovalDraftSnapshot(kA)?.customNote, "dirty-A");
+    assert.equal(getApprovalDraftSnapshot(kB)?.customNote, "remote-B");
+
+    // Storage unavailable falls back to in-memory cache.
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      get() { return { get localStorage() { throw new Error("SecurityError"); }, addEventListener() {}, removeEventListener() {} }; },
+    });
+    try {
+      resetApprovalDraftStoreForTest();
+      updateApprovalDraft(kA, () => ({ customNote: "mem-only" }));
+      assert.equal(getApprovalDraftSnapshot(kA)?.customNote, "mem-only");
+      flushApprovalDrafts();
+      clearApprovalDraft(kA);
+      assert.equal(getApprovalDraftSnapshot(kA), undefined);
+    } finally {
+      Object.defineProperty(globalThis, "window", { configurable: true, value: prevWin });
+    }
+  } finally {
+    env.restore();
+  }
+});
+
+test("approval drafts and topic drafts enforce separate 100-entry caps without evicting each other", () => {
+  const env = installMockBrowser();
+  try {
+    updateTopicDraft("topic-keep", { text: "stay alive", attachments: [] });
+    flushPersistedDrafts();
+
+    for (let i = 0; i < MAX_APPROVAL_DRAFTS + 5; i += 1) {
+      updateApprovalDraft(JSON.stringify(["", `apr-${i}`]), () => ({ customNote: `n-${i}` }));
+    }
+    flushApprovalDrafts();
+
+    const approvals = JSON.parse(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    assert.equal(Object.keys(approvals).length, MAX_APPROVAL_DRAFTS);
+    assert.equal(getApprovalDraftSnapshot(JSON.stringify(["", "apr-0"])), undefined);
+    assert.equal(getTopicDraft("topic-keep").text, "stay alive");
+    const topics = JSON.parse(env.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}") as Record<string, { text: string }>;
+    assert.equal(topics["topic-keep"]?.text, "stay alive");
+  } finally {
+    env.restore();
+  }
 });

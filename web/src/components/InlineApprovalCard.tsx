@@ -15,14 +15,12 @@ import {
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   classifyApprovalState,
-  resolveDecisionForm,
-  resolvePickedOptionId,
-} from "../lib/approvalCard";
-import {
   clearApprovalDraft,
   resolveApprovalDraftKey,
+  resolveDecisionForm,
+  resolvePickedOptionId,
   useApprovalDraft,
-} from "../lib/approvalDraftStore";
+} from "../lib/approvalCard";
 
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";

@@ -1,4 +1,7 @@
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
+import { createPersistedDraftBucket } from "./draftStore.ts";
+import { relayClient } from "./relayClient.ts";
 
 export const EVOLUTION_APPLY_ACTION = "evolution.apply";
 export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
@@ -146,3 +149,109 @@ export function hasPinnedWork(work: { id: string; versions?: { version: number }
 export function appendReplacementRequest(draft: string, line: string) {
   return draft.endsWith(line) ? draft : [draft, line].filter(Boolean).join("\n");
 }
+
+export const APPROVAL_DRAFT_STORAGE_KEY = "clowder-approval-drafts-v1";
+export const MAX_APPROVAL_DRAFTS = 100;
+
+export interface ApprovalDraft {
+  pickedOptId?: string;
+  customNote?: string;
+  rejectReason?: string;
+  rejectOpen?: boolean;
+  updatedAt: number;
+}
+
+type DraftPatch = Partial<Omit<ApprovalDraft, "updatedAt">>;
+
+export function resolveApprovalDraftKey(approvalId: string, hostId?: string): string {
+  if (!approvalId) return "";
+  let scope = "";
+  if (hostId !== undefined && hostId !== "") scope = hostId;
+  else if (relayClient.isRemoteMode()) {
+    const active = relayClient.getActiveHostId();
+    if (!active) return "";
+    scope = active;
+  }
+  return JSON.stringify([scope, approvalId]);
+}
+
+export function isDraftEmpty(d: DraftPatch | null | undefined): boolean {
+  return !d || (d.pickedOptId === undefined && !d.customNote && !d.rejectReason && !d.rejectOpen);
+}
+
+function normalizeApprovalDraft(raw: unknown): ApprovalDraft | null {
+  if (!raw || typeof raw !== "object") return null;
+  const src = raw as Record<string, unknown>;
+  const draft: ApprovalDraft = {
+    updatedAt: typeof src.updatedAt === "number" && Number.isFinite(src.updatedAt) ? src.updatedAt : 0,
+  };
+  if (typeof src.pickedOptId === "string") draft.pickedOptId = src.pickedOptId;
+  if (typeof src.customNote === "string" && src.customNote.length > 0) draft.customNote = src.customNote;
+  if (typeof src.rejectReason === "string" && src.rejectReason.length > 0) draft.rejectReason = src.rejectReason;
+  if (src.rejectOpen === true) draft.rejectOpen = true;
+  return isDraftEmpty(draft) ? null : draft;
+}
+
+export function applyDraftUpdate(
+  prev: ApprovalDraft | undefined,
+  updater: (prev: ApprovalDraft | undefined) => DraftPatch,
+): ApprovalDraft | undefined {
+  return normalizeApprovalDraft({ ...updater(prev), updatedAt: Date.now() }) ?? undefined;
+}
+
+function sameApprovalDraft(a: ApprovalDraft | undefined, b: ApprovalDraft | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.pickedOptId === b.pickedOptId &&
+    a.customNote === b.customNote &&
+    a.rejectReason === b.rejectReason &&
+    a.rejectOpen === b.rejectOpen
+  );
+}
+
+const approvalDraftBucket = createPersistedDraftBucket<ApprovalDraft>({
+  storageKey: APPROVAL_DRAFT_STORAGE_KEY,
+  maxEntries: MAX_APPROVAL_DRAFTS,
+  pruneMemoryOnSet: true,
+  parseEntry: normalizeApprovalDraft,
+  serializeEntry: (val, updatedAt) => ({ ...val, updatedAt }),
+  equal: sameApprovalDraft,
+});
+
+export const flushApprovalDrafts = (): void => approvalDraftBucket.flush();
+export const getApprovalDraftSnapshot = (key: string): ApprovalDraft | undefined => approvalDraftBucket.get(key);
+export const subscribeApprovalDraft = (key: string, listener: () => void): (() => void) =>
+  approvalDraftBucket.subscribe(key, listener);
+
+export function updateApprovalDraft(key: string, updater: (prev: ApprovalDraft | undefined) => DraftPatch): void {
+  if (!key) return;
+  const next = applyDraftUpdate(approvalDraftBucket.get(key), updater);
+  if (next) approvalDraftBucket.set(key, next);
+  else approvalDraftBucket.clear(key);
+}
+
+export function clearApprovalDraft(key: string): void {
+  approvalDraftBucket.clear(key, { flushIfMissing: true });
+}
+
+export function useApprovalDraft(key: string) {
+  const [localDraft, setLocalDraft] = useState<ApprovalDraft | undefined>(undefined);
+  const subscribe = useCallback((cb: () => void) => subscribeApprovalDraft(key, cb), [key]);
+  const getSnapshot = useCallback(() => getApprovalDraftSnapshot(key), [key]);
+  const storeDraft = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const update = useCallback(
+    (updater: (prev: ApprovalDraft | undefined) => DraftPatch) => {
+      if (key) updateApprovalDraft(key, updater);
+      else setLocalDraft((prev) => applyDraftUpdate(prev, updater));
+    },
+    [key],
+  );
+  const clear = useCallback(() => {
+    if (key) clearApprovalDraft(key);
+    else setLocalDraft(undefined);
+  }, [key]);
+  return { draft: key ? storeDraft : localDraft, update, clear };
+}
+
+export const resetApprovalDraftStoreForTest = (): void => approvalDraftBucket.resetForTest();

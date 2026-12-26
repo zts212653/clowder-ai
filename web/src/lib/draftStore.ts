@@ -28,10 +28,26 @@ export interface TopicDraft {
   attachments: DraftAttachment[];
 }
 
-interface PersistedDraftEntry {
-  text: string;
-  attachments: DraftAttachment[];
-  updatedAt?: number;
+export interface PersistedDraftBucketOptions<T> {
+  storageKey: string;
+  maxEntries?: number;
+  debounceMs?: number;
+  migrateSession?: boolean;
+  fallbackSession?: boolean;
+  pruneMemoryOnSet?: boolean;
+  parseEntry(raw: unknown): (T & { updatedAt?: number }) | null;
+  serializeEntry(value: T, updatedAt: number): Record<string, unknown> | null;
+  equal(a: T | undefined, b: T | undefined): boolean;
+}
+
+export interface PersistedDraftBucket<T> {
+  get(key: string): T | undefined;
+  set(key: string, value: T, opts?: { skipEqualCheck?: boolean }): void;
+  clear(key: string, opts?: { flushIfMissing?: boolean }): void;
+  subscribe(key: string, listener: () => void): () => void;
+  notify(key: string): void;
+  flush(): void;
+  resetForTest(): void;
 }
 
 export const EMPTY_DRAFT: TopicDraft = { text: "", attachments: [] };
@@ -40,62 +56,305 @@ export const NEW_TOPIC_DRAFT_KEY = "__new__";
 export const DRAFTS_STORAGE_KEY = "clowder-drafts-v1";
 const PERSIST_DEBOUNCE_MS = 120;
 const MAX_SAVED_DRAFTS = 100;
+const FLUSH_EVENTS = ["pagehide", "beforeunload", "blur"] as const;
 
-let draftsMap: Record<string, TopicDraft> | null = null;
-const updatedAtByKey = new Map<string, number>();
-const dirtyKeys = new Set<string>();
-const listenersByKey = new Map<string, Set<() => void>>();
 const inlineInsertersByKey = new Map<string, (tokens: readonly string[]) => void>();
 const quoteInsertersByKey = new Map<string, (quoteBlock: string) => void>();
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-let windowListenersInstalled = false;
 
 function getStorage(kind: "local" | "session"): Storage | null {
-  if (typeof window === "undefined") return null;
+  const name = kind === "local" ? "localStorage" : "sessionStorage";
   try {
-    return kind === "local" ? window.localStorage : window.sessionStorage;
+    const win = typeof window !== "undefined" ? (window as unknown as Record<string, unknown>) : null;
+    if (win && name in win) return (win[name] as Storage | null | undefined) ?? null;
+    return (globalThis as Record<string, unknown>)[name] as Storage | undefined ?? null;
   } catch {
     return null;
   }
 }
 
-function sanitizePersistedMap(raw: string | null): Record<string, PersistedDraftEntry> {
-  if (!raw) return {};
+type BucketEntry<T> = { value: T; updatedAt: number };
+
+function parseBucketMap<T>(
+  raw: string | null,
+  parseEntry: (raw: unknown) => (T & { updatedAt?: number }) | null,
+): Map<string, BucketEntry<T>> {
+  const out = new Map<string, BucketEntry<T>>();
+  if (!raw) return out;
   try {
-    const parsed = JSON.parse(raw) as Record<
-      string,
-      { text?: unknown; attachments?: unknown; updatedAt?: unknown }
-    >;
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, PersistedDraftEntry> = {};
-    for (const [key, val] of Object.entries(parsed)) {
-      if (!key || !val || typeof val !== "object") continue;
-      const text = typeof val.text === "string" ? val.text : "";
-      const atts: DraftAttachment[] = Array.isArray(val.attachments)
-        ? (val.attachments as DraftAttachment[])
-            .filter((a) => a && a.status === "ready" && a.server?.id)
-            .map((a) => ({
-              ...a,
-              previewUrl: a.server?.isImage ? a.server.url : undefined,
-            }))
-        : [];
-      const updatedAt =
-        typeof val.updatedAt === "number" && Number.isFinite(val.updatedAt) ? val.updatedAt : 0;
-      if (text || atts.length > 0) {
-        out[key] = { text, attachments: atts, updatedAt };
-      }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!k) continue;
+      const entry = parseEntry(v);
+      if (!entry) continue;
+      const ts = typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+      out.set(k, { value: entry, updatedAt: ts });
     }
-    return out;
-  } catch {
-    return {};
+  } catch { /* ignore corrupt persisted drafts */ }
+  return out;
+}
+
+function bucketEvictionOrder(
+  map: Map<string, unknown>,
+  protectedKeys: ReadonlySet<string>,
+  getTs: (k: string) => number,
+): string[] {
+  return Array.from(map.keys()).sort(
+    (a, b) => (Number(protectedKeys.has(a)) - Number(protectedKeys.has(b))) || getTs(a) - getTs(b),
+  );
+}
+
+function pruneBucketEntries<V>(
+  map: Map<string, V>,
+  maxEntries: number,
+  protectedKeys: ReadonlySet<string>,
+  getTs: (k: string) => number,
+  onDelete?: (k: string) => void,
+): void {
+  if (map.size <= maxEntries) return;
+  const removable = bucketEvictionOrder(map, protectedKeys, getTs);
+  for (let i = 0; i < removable.length && map.size > maxEntries; i += 1) {
+    map.delete(removable[i]);
+    onDelete?.(removable[i]);
   }
 }
 
-function serializeDraftEntry(
-  draft: TopicDraft | undefined,
-  updatedAt: number,
-): PersistedDraftEntry | null {
-  if (!draft) return null;
+function writeBucketWithQuotaEviction<T>(
+  target: Storage,
+  merged: Map<string, BucketEntry<T>>,
+  pendingDirty: ReadonlySet<string>,
+  opts: Pick<PersistedDraftBucketOptions<T>, "storageKey" | "serializeEntry">,
+  onEvict?: (key: string) => void,
+): boolean {
+  const tryWrite = (): void => {
+    if (merged.size === 0) {
+      target.removeItem(opts.storageKey);
+      return;
+    }
+    const payload: Record<string, Record<string, unknown>> = {};
+    for (const [k, entry] of merged.entries()) {
+      const serialized = opts.serializeEntry(entry.value, entry.updatedAt);
+      if (serialized) payload[k] = serialized;
+    }
+    if (Object.keys(payload).length === 0) target.removeItem(opts.storageKey);
+    else target.setItem(opts.storageKey, JSON.stringify(payload));
+  };
+  try {
+    tryWrite();
+    return true;
+  } catch { /* quota or write error: evict oldest non-dirty entries first */ }
+  for (const oldest of bucketEvictionOrder(merged, pendingDirty, (k) => merged.get(k)?.updatedAt ?? 0)) {
+    merged.delete(oldest);
+    onEvict?.(oldest);
+    try {
+      tryWrite();
+      return true;
+    } catch { /* keep evicting until write succeeds or storage proves unusable */ }
+  }
+  return false;
+}
+
+export function createPersistedDraftBucket<T>(opts: PersistedDraftBucketOptions<T>): PersistedDraftBucket<T> {
+  const maxEntries = opts.maxEntries ?? MAX_SAVED_DRAFTS;
+  const debounceMs = opts.debounceMs ?? PERSIST_DEBOUNCE_MS;
+  const cache = new Map<string, T>();
+  const updatedAtByKey = new Map<string, number>();
+  const dirtyKeys = new Set<string>();
+  const listenersByKey = new Map<string, Set<() => void>>();
+  let hydrated = false;
+  let listenersInstalled = false;
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const notify = (key: string): void => {
+    const subs = listenersByKey.get(key);
+    if (!subs) return;
+    for (const listener of Array.from(subs)) listener();
+  };
+
+  const flush = (): void => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    if (dirtyKeys.size === 0) return;
+    const target = getStorage("local") ?? (opts.fallbackSession ? getStorage("session") : null);
+    if (!target) {
+      dirtyKeys.clear();
+      return;
+    }
+    let merged = new Map<string, BucketEntry<T>>();
+    try {
+      merged = parseBucketMap(target.getItem(opts.storageKey), opts.parseEntry);
+    } catch { /* proceed with dirty keys if existing storage cannot be read */ }
+    const pendingDirty = new Set(dirtyKeys);
+    for (const key of pendingDirty) {
+      const val = cache.get(key);
+      if (val !== undefined) merged.set(key, { value: val, updatedAt: updatedAtByKey.get(key) ?? Date.now() });
+      else merged.delete(key);
+    }
+    pruneBucketEntries(merged, maxEntries, pendingDirty, (k) => merged.get(k)?.updatedAt ?? 0);
+    const ok = writeBucketWithQuotaEviction(target, merged, pendingDirty, opts, (oldest) => {
+      if (opts.pruneMemoryOnSet && cache.delete(oldest)) {
+        updatedAtByKey.delete(oldest);
+        notify(oldest);
+      }
+    });
+    if (ok) dirtyKeys.clear();
+  };
+
+  const onVisibilityChange = (): void => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") flush();
+  };
+
+  const onStorageEvent = (e: StorageEvent): void => {
+    if (!hydrated || (e.key !== null && e.key !== opts.storageKey)) return;
+    const local = getStorage("local");
+    if (e.storageArea && local && e.storageArea !== local) return;
+    const incoming = e.key === null ? new Map<string, BucketEntry<T>>() : parseBucketMap(e.newValue, opts.parseEntry);
+    for (const key of new Set([...cache.keys(), ...incoming.keys()])) {
+      if (dirtyKeys.has(key)) continue;
+      const next = incoming.get(key);
+      if (opts.equal(cache.get(key), next?.value)) continue;
+      if (next) {
+        cache.set(key, next.value);
+        updatedAtByKey.set(key, next.updatedAt);
+      } else {
+        cache.delete(key);
+        updatedAtByKey.delete(key);
+      }
+      notify(key);
+    }
+  };
+
+  const ensureReady = (): void => {
+    if (!hydrated) {
+      hydrated = true;
+      const local = getStorage("local");
+      try {
+        const localEntries = parseBucketMap(local?.getItem(opts.storageKey) ?? null, opts.parseEntry);
+        pruneBucketEntries(localEntries, maxEntries, new Set(), (k) => localEntries.get(k)?.updatedAt ?? 0);
+        for (const [k, entry] of localEntries.entries()) {
+          cache.set(k, entry.value);
+          updatedAtByKey.set(k, entry.updatedAt);
+        }
+      } catch { /* fall back to in-memory cache when storage reads throw */ }
+      if (opts.migrateSession) {
+        const session = getStorage("session");
+        const sessionRaw = session?.getItem(opts.storageKey) ?? null;
+        let migrated = false;
+        for (const [k, entry] of parseBucketMap(sessionRaw, opts.parseEntry).entries()) {
+          if (!cache.has(k)) {
+            cache.set(k, entry.value);
+            updatedAtByKey.set(k, entry.updatedAt || Date.now());
+            dirtyKeys.add(k);
+            migrated = true;
+          }
+        }
+        if (sessionRaw) {
+          try { session?.removeItem(opts.storageKey); } catch { /* ignore */ }
+        }
+        if (migrated) flush();
+      }
+    }
+    if (!listenersInstalled && typeof window !== "undefined") {
+      listenersInstalled = true;
+      for (const ev of FLUSH_EVENTS) window.addEventListener(ev, flush);
+      window.addEventListener("storage", onStorageEvent);
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
+
+  const scheduleFlush = (): void => {
+    if (typeof window === "undefined") return;
+    ensureReady();
+    if (persistTimer !== null) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      flush();
+    }, debounceMs);
+  };
+
+  return {
+    get(key) {
+      if (!key) return undefined;
+      ensureReady();
+      return cache.get(key);
+    },
+    set(key, value, setOpts) {
+      if (!key) return;
+      ensureReady();
+      if (!setOpts?.skipEqualCheck && opts.equal(cache.get(key), value)) return;
+      cache.set(key, value);
+      updatedAtByKey.set(key, Date.now());
+      dirtyKeys.add(key);
+      if (opts.pruneMemoryOnSet) {
+        pruneBucketEntries(cache, maxEntries, dirtyKeys, (k) => updatedAtByKey.get(k) ?? 0, (k) => {
+          updatedAtByKey.delete(k);
+          notify(k);
+        });
+      }
+      notify(key);
+      scheduleFlush();
+    },
+    clear(key, clearOpts) {
+      if (!key) return;
+      ensureReady();
+      const existed = cache.delete(key);
+      if (!existed && !clearOpts?.flushIfMissing) return;
+      updatedAtByKey.delete(key);
+      dirtyKeys.add(key);
+      // Flush clears synchronously so a cleared draft never resurrects on restart.
+      flush();
+      if (existed) notify(key);
+    },
+    subscribe(key, listener) {
+      if (!key) return () => {};
+      ensureReady();
+      let subs = listenersByKey.get(key);
+      if (!subs) listenersByKey.set(key, (subs = new Set()));
+      subs.add(listener);
+      return () => {
+        subs?.delete(listener);
+        if (subs?.size === 0) listenersByKey.delete(key);
+      };
+    },
+    notify,
+    flush,
+    resetForTest() {
+      if (persistTimer !== null) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      if (typeof window !== "undefined" && listenersInstalled) {
+        for (const ev of FLUSH_EVENTS) window.removeEventListener(ev, flush);
+        window.removeEventListener("storage", onStorageEvent);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+        listenersInstalled = false;
+      }
+      cache.clear();
+      updatedAtByKey.clear();
+      dirtyKeys.clear();
+      listenersByKey.clear();
+      hydrated = false;
+    },
+  };
+}
+
+function parseTopicDraftEntry(raw: unknown): (TopicDraft & { updatedAt?: number }) | null {
+  if (!raw || typeof raw !== "object") return null;
+  const val = raw as { text?: unknown; attachments?: unknown; updatedAt?: unknown };
+  const text = typeof val.text === "string" ? val.text : "";
+  const atts: DraftAttachment[] = Array.isArray(val.attachments)
+    ? (val.attachments as DraftAttachment[])
+        .filter((a) => a && a.status === "ready" && a.server?.id)
+        .map((a) => ({ ...a, previewUrl: a.server?.isImage ? a.server.url : undefined }))
+    : [];
+  if (!text && atts.length === 0) return null;
+  const updatedAt = typeof val.updatedAt === "number" && Number.isFinite(val.updatedAt) ? val.updatedAt : 0;
+  return { text, attachments: atts, updatedAt };
+}
+
+function serializeTopicDraftEntry(draft: TopicDraft, updatedAt: number): Record<string, unknown> | null {
   const readyAtts = draft.attachments
     .filter((a) => a.status === "ready" && a.server?.id)
     .map(({ pastedText: _omit, preserveOnRemove: _memory, ...rest }) => rest);
@@ -106,201 +365,34 @@ function serializeDraftEntry(
 function draftsEqual(a: TopicDraft | undefined, b: TopicDraft | undefined): boolean {
   const left = a ?? EMPTY_DRAFT;
   const right = b ?? EMPTY_DRAFT;
-  if (left.text !== right.text) return false;
-  if (left.attachments.length !== right.attachments.length) return false;
+  if (left.text !== right.text || left.attachments.length !== right.attachments.length) return false;
   for (let i = 0; i < left.attachments.length; i += 1) {
     const la = left.attachments[i];
     const ra = right.attachments[i];
-    if (
-      la.localId !== ra.localId ||
-      la.status !== ra.status ||
-      la.server?.id !== ra.server?.id ||
-      la.name !== ra.name
-    ) {
+    if (la.localId !== ra.localId || la.status !== ra.status || la.server?.id !== ra.server?.id || la.name !== ra.name) {
       return false;
     }
   }
   return true;
 }
 
-function onVisibilityChange(): void {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-    flushPersistedDrafts();
-  }
-}
-
-function onStorageEvent(e: StorageEvent): void {
-  if (!draftsMap) return;
-  if (e.key !== null && e.key !== DRAFTS_STORAGE_KEY) return;
-  const local = getStorage("local");
-  if (e.storageArea && local && e.storageArea !== local) return;
-
-  const incoming = sanitizePersistedMap(e.newValue);
-  const allKeys = new Set([...Object.keys(draftsMap), ...Object.keys(incoming)]);
-  for (const key of allKeys) {
-    if (dirtyKeys.has(key)) continue;
-    const prev = draftsMap[key];
-    const nextEntry = incoming[key];
-    const nextDraft = nextEntry
-      ? { text: nextEntry.text, attachments: nextEntry.attachments }
-      : undefined;
-    if (draftsEqual(prev, nextDraft)) continue;
-    if (nextDraft) {
-      draftsMap[key] = nextDraft;
-      updatedAtByKey.set(key, nextEntry.updatedAt ?? 0);
-    } else {
-      delete draftsMap[key];
-      updatedAtByKey.delete(key);
-    }
-    notifyKey(key);
-  }
-}
-
-function installWindowListeners(): void {
-  if (typeof window === "undefined" || windowListenersInstalled) return;
-  windowListenersInstalled = true;
-  window.addEventListener("pagehide", flushPersistedDrafts);
-  window.addEventListener("beforeunload", flushPersistedDrafts);
-  window.addEventListener("blur", flushPersistedDrafts);
-  window.addEventListener("storage", onStorageEvent);
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-  }
-}
-
-function loadPersistedDrafts(): Record<string, TopicDraft> {
-  if (typeof window === "undefined") return {};
-  const local = getStorage("local");
-  const session = getStorage("session");
-
-  const localEntries = sanitizePersistedMap(local?.getItem(DRAFTS_STORAGE_KEY) ?? null);
-  const sessionRaw = session?.getItem(DRAFTS_STORAGE_KEY) ?? null;
-  const sessionEntries = sanitizePersistedMap(sessionRaw);
-
-  const out: Record<string, TopicDraft> = {};
-  for (const [key, entry] of Object.entries(localEntries)) {
-    out[key] = { text: entry.text, attachments: entry.attachments };
-    updatedAtByKey.set(key, entry.updatedAt ?? 0);
-  }
-
-  let migratedFromSession = false;
-  for (const [key, entry] of Object.entries(sessionEntries)) {
-    if (!(key in out)) {
-      out[key] = { text: entry.text, attachments: entry.attachments };
-      updatedAtByKey.set(key, entry.updatedAt || Date.now());
-      dirtyKeys.add(key);
-      migratedFromSession = true;
-    }
-  }
-
-  if (sessionRaw) {
-    try {
-      session?.removeItem(DRAFTS_STORAGE_KEY);
-    } catch {
-      // ignore storage cleanup errors
-    }
-  }
-
-  draftsMap = out;
-  if (migratedFromSession) {
-    flushPersistedDrafts();
-  }
-  return out;
-}
-
-function writeMergedDraftsWithEviction(
-  target: Storage,
-  merged: Record<string, PersistedDraftEntry>,
-  protectedKeys: Set<string>,
-): void {
-  const keys = Object.keys(merged);
-  if (keys.length > MAX_SAVED_DRAFTS) {
-    const removable = keys
-      .filter((k) => !protectedKeys.has(k))
-      .sort((a, b) => (merged[a].updatedAt ?? 0) - (merged[b].updatedAt ?? 0));
-    const excess = keys.length - MAX_SAVED_DRAFTS;
-    for (let i = 0; i < excess && i < removable.length; i += 1) {
-      delete merged[removable[i]];
-    }
-  }
-
-  const evictOrder = Object.keys(merged)
-    .filter((k) => !protectedKeys.has(k))
-    .sort((a, b) => (merged[a].updatedAt ?? 0) - (merged[b].updatedAt ?? 0));
-
-  while (true) {
-    try {
-      if (Object.keys(merged).length === 0) {
-        target.removeItem(DRAFTS_STORAGE_KEY);
-      } else {
-        target.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
-      }
-      return;
-    } catch {
-      const oldest = evictOrder.shift();
-      if (!oldest) return;
-      delete merged[oldest];
-    }
-  }
-}
+const topicBucket = createPersistedDraftBucket<TopicDraft>({
+  storageKey: DRAFTS_STORAGE_KEY,
+  maxEntries: MAX_SAVED_DRAFTS,
+  debounceMs: PERSIST_DEBOUNCE_MS,
+  migrateSession: true,
+  fallbackSession: true,
+  parseEntry: parseTopicDraftEntry,
+  serializeEntry: serializeTopicDraftEntry,
+  equal: draftsEqual,
+});
 
 export function flushPersistedDrafts(): void {
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-  }
-  if (typeof window === "undefined" || !draftsMap || dirtyKeys.size === 0) return;
-
-  const target = getStorage("local") ?? getStorage("session");
-  if (!target) return;
-
-  const merged = sanitizePersistedMap(target.getItem(DRAFTS_STORAGE_KEY));
-  const pendingDirty = new Set(dirtyKeys);
-
-  for (const key of pendingDirty) {
-    const entry = serializeDraftEntry(draftsMap[key], updatedAtByKey.get(key) ?? Date.now());
-    if (entry) {
-      merged[key] = entry;
-    } else {
-      delete merged[key];
-    }
-  }
-
-  writeMergedDraftsWithEviction(target, merged, pendingDirty);
-  dirtyKeys.clear();
-}
-
-function schedulePersistDrafts(): void {
-  if (typeof window === "undefined") return;
-  installWindowListeners();
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-  }
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    flushPersistedDrafts();
-  }, PERSIST_DEBOUNCE_MS);
-}
-
-function ensureDraftsMap(): Record<string, TopicDraft> {
-  if (!draftsMap) {
-    draftsMap = loadPersistedDrafts();
-    installWindowListeners();
-  }
-  return draftsMap;
-}
-
-function notifyKey(key: string): void {
-  const subs = listenersByKey.get(key);
-  if (!subs) return;
-  for (const listener of subs) {
-    listener();
-  }
+  topicBucket.flush();
 }
 
 export function getTopicDraft(key: string): TopicDraft {
-  if (!key) return EMPTY_DRAFT;
-  return ensureDraftsMap()[key] ?? EMPTY_DRAFT;
+  return topicBucket.get(key) ?? EMPTY_DRAFT;
 }
 
 export function updateTopicDraft(
@@ -308,25 +400,14 @@ export function updateTopicDraft(
   updater: TopicDraft | ((prev: TopicDraft) => TopicDraft),
 ): void {
   if (!key) return;
-  const map = ensureDraftsMap();
-  const current = map[key] ?? EMPTY_DRAFT;
+  const current = topicBucket.get(key) ?? EMPTY_DRAFT;
   const next = typeof updater === "function" ? updater(current) : updater;
   if (!next.text && next.attachments.length === 0) {
-    if (!(key in map)) return;
-    delete map[key];
-    updatedAtByKey.delete(key);
-    dirtyKeys.add(key);
-    notifyKey(key);
-    // Flush clears synchronously so a just-sent message draft never resurrects on restart.
-    flushPersistedDrafts();
+    topicBucket.clear(key);
     return;
   }
   if (next === current) return;
-  map[key] = next;
-  updatedAtByKey.set(key, Date.now());
-  dirtyKeys.add(key);
-  notifyKey(key);
-  schedulePersistDrafts();
+  topicBucket.set(key, next, { skipEqualCheck: true });
 }
 
 /**
@@ -405,34 +486,12 @@ export function insertDraftQuoteBlock(key: string, quoteBlock: string): boolean 
 }
 
 export function deleteTopicDraft(key: string): void {
-  if (sends.delete(key)) notifyKey(key);
-  if (!key) return;
-  const map = ensureDraftsMap();
-  if (!(key in map)) return;
-  delete map[key];
-  updatedAtByKey.delete(key);
-  dirtyKeys.add(key);
-  notifyKey(key);
-  flushPersistedDrafts();
+  if (sends.delete(key)) topicBucket.notify(key);
+  topicBucket.clear(key);
 }
 
 export function subscribeTopicDraft(key: string, listener: () => void): () => void {
-  if (!key) return () => {};
-  ensureDraftsMap();
-  let subs = listenersByKey.get(key);
-  if (!subs) {
-    subs = new Set();
-    listenersByKey.set(key, subs);
-  }
-  subs.add(listener);
-  return () => {
-    const cur = listenersByKey.get(key);
-    if (!cur) return;
-    cur.delete(listener);
-    if (cur.size === 0) {
-      listenersByKey.delete(key);
-    }
-  };
+  return topicBucket.subscribe(key, listener);
 }
 
 export function useTopicDraft(
@@ -455,24 +514,7 @@ export function useTopicDraft(
 
 export function resetDraftStoreForTest(): void {
   sends.clear();
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-  }
-  if (typeof window !== "undefined" && windowListenersInstalled) {
-    window.removeEventListener("pagehide", flushPersistedDrafts);
-    window.removeEventListener("beforeunload", flushPersistedDrafts);
-    window.removeEventListener("blur", flushPersistedDrafts);
-    window.removeEventListener("storage", onStorageEvent);
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
-    windowListenersInstalled = false;
-  }
-  draftsMap = null;
-  updatedAtByKey.clear();
-  dirtyKeys.clear();
-  listenersByKey.clear();
+  topicBucket.resetForTest();
   inlineInsertersByKey.clear();
   quoteInsertersByKey.clear();
 }
@@ -541,7 +583,7 @@ function setSend(key: string, state: SendState) {
   if (!key) return;
   if (state.sending || state.pendingDraft || state.recovery) sends.set(key, state);
   else sends.delete(key);
-  notifyKey(key);
+  topicBucket.notify(key);
 }
 
 export function reportTopicRefreshFailure(key: string, error: unknown) {
