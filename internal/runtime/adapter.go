@@ -228,7 +228,8 @@ func builtinSecondaryAdapterSpecs() []AdapterSpec {
 			ProbeModels:      probeKimiModels,
 			Auth: &AuthSpec{
 				Methods: []AuthMethodSpec{
-					{ID: "oauth", Label: "浏览器登录", Args: []string{"login"}},
+					{ID: "mainland-cn", Label: "国内区 (kimi.com)", Args: []string{"login", "--region", "mainland-cn"}},
+					{ID: "global", Label: "国际区 (kimi.ai)", Args: []string{"login", "--region", "global"}},
 				},
 				CheckAuth: checkKimiAuth,
 			},

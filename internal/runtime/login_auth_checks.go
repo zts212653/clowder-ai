@@ -336,17 +336,12 @@ func checkKimiAuth(ctx context.Context, _ string) AuthStatus {
 	if shareDir == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
-	for _, credName := range []string{"credentials.json", "auth.json"} {
-		if raw, err := os.ReadFile(filepath.Join(shareDir, credName)); err == nil {
-			var m map[string]any
-			if json.Unmarshal(raw, &m) == nil && hasNonEmptyStringField(m, "access_token", "accessToken", "token", "refresh_token", "api_key", "key") {
-				acct, _ := m["email"].(string)
-				if strings.TrimSpace(acct) == "" {
-					acct = "Kimi"
-				}
-				return AuthStatus{State: AuthStateLoggedIn, Account: strings.TrimSpace(acct)}
-			}
+	if cred, ok := ResolveKimiCredential(shareDir); ok {
+		acct := strings.TrimSpace(cred.Email)
+		if acct == "" {
+			acct = "Kimi"
 		}
+		return AuthStatus{State: AuthStateLoggedIn, Account: acct}
 	}
 	if raw, err := os.ReadFile(filepath.Join(shareDir, "config.toml")); err == nil {
 		if kimiConfigHasAPIKey(string(raw)) {
