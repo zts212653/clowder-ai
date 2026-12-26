@@ -124,6 +124,8 @@ jobs:
             rest)
               make test-fmt
               go vet ./cmd/clowder ./internal/...
+              # Pre-warm non-race build cache so cmd/clowder's shared test binary never compiles stdlib under per-test timers.
+              go build -tags testversion -o /dev/null ./cmd/clowder
               mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine|runtime)$')
               node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 "${REST_PKGS[@]}"
               ;;
@@ -305,11 +307,11 @@ jobs:
           $env:CGO_ENABLED = "0"
           switch ("${{ matrix.shard }}") {
             "server-a" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-M]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-P]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "server-b" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-M]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-P]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "io" {
@@ -319,11 +321,15 @@ jobs:
             default {
               go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              # Build release targets + testversion binary first so cmd/clowder tests reuse warm GOCACHE.
+              go build ./cmd/clowder ./cmd/clowder-desktop
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              go build -tags testversion -o "$env:RUNNER_TEMP\clowder-prewarm.exe" ./cmd/clowder
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Remove-Item "$env:RUNNER_TEMP\clowder-prewarm.exe" -Force -ErrorAction SilentlyContinue
               $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver)$' })
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              go build ./cmd/clowder ./cmd/clowder-desktop
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
