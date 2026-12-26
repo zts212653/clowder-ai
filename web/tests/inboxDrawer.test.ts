@@ -25,7 +25,8 @@ test("buildInboxPendingEntries deduplicates approvals, propagates attention IDs,
   ];
   const topics = [
     makeTopic({ id: "t-1", status: "needs_reply", needsReplyNote: "待审批", updatedAt: "2026-12-17T06:10:00Z" }),
-    makeTopic({ id: "t-2", status: "error", statusNote: "额度耗尽", attentionMessageId: "msg-err-99", attentionAgentId: "claude", updatedAt: "2026-12-17T06:20:00Z" }),
+    makeTopic({ id: "t-2", status: "error", statusNote: "额度耗尽", attentionMessageId: "msg-err-99", attentionAgentId: "claude", attentionAt: "2026-12-17T06:18:00Z", updatedAt: "2026-12-17T06:20:00Z" }),
+    makeTopic({ id: "t-err-dm", status: "error", statusNote: "私聊出错", leadAgentId: "antigravity", attentionAt: "2026-12-17T06:11:00Z", updatedAt: "2026-12-17T06:24:00Z" }),
     makeTopic({ id: "t-3", status: "needs_reply", needsReplyNote: "@了你", attentionMessageId: "msg-ping-42", attentionAgentId: "codex", updatedAt: "2026-12-17T06:12:00Z" }),
     makeTopic({ id: "t-4", status: "needs_reply", archived: true, updatedAt: "2026-12-17T06:25:00Z" }),
     makeTopic({ id: "t-grp-ping", externalKey: "clowder:group:rg_1", status: "needs_reply", needsReplyNote: "群 ping", updatedAt: "2026-12-17T06:21:00Z" }),
@@ -35,12 +36,16 @@ test("buildInboxPendingEntries deduplicates approvals, propagates attention IDs,
   const entries = buildInboxPendingEntries(pending, topics);
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["apr:apr-grp", "err:t-2", "apr:apr-2", "ping:t-3", "apr:apr-1"],
+    ["apr:apr-grp", "err:t-2", "apr:apr-2", "ping:t-3", "err:t-err-dm", "apr:apr-1"],
   );
   assert.equal(entries[1].focusMessageId, "msg-err-99");
   assert.equal(entries[1].agentId, "claude");
+  assert.equal(entries[1].timestamp, "2026-12-17T06:18:00Z");
   assert.equal(entries[3].focusMessageId, "msg-ping-42");
   assert.equal(entries[3].agentId, "codex");
+  assert.equal(entries[4].focusMessageId, undefined);
+  assert.equal(entries[4].agentId, undefined);
+  assert.equal(entries[4].timestamp, "2026-12-17T06:11:00Z");
 });
 
 test("resolveTopicAttentionTargets prioritizes newest pending approvals, attentionMessageId, and timeline fallbacks", () => {

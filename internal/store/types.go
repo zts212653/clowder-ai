@@ -355,6 +355,7 @@ type Topic struct {
 	NeedsReplyNote      string            `json:"needsReplyNote,omitempty"`
 	AttentionMessageID  string            `json:"attentionMessageId,omitempty"`
 	AttentionAgentID    string            `json:"attentionAgentId,omitempty"`
+	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`
 	LastReadSeq         int64             `json:"lastReadSeq"`
 	UnreadCount         int               `json:"unreadCount"`
 	LeadAgentID         string            `json:"leadAgentId"`
