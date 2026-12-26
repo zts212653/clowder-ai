@@ -839,7 +839,7 @@ func TestConcurrentStreamingPresenceHintAndLateDelivery(t *testing.T) {
 	mu.Lock()
 	p1, p2 := codexTurn1Prompt, codexTurn2Prompt
 	mu.Unlock()
-	if !strings.Contains(p1, "[本话题并发状态]") || !strings.Contains(p1, "Claude 正在回复中") {
+	if !strings.Contains(p1, "[本话题并发状态]") || !strings.Contains(p1, "Claude（`claude`） 正在回复中") {
 		t.Fatalf("expected codex turn 1 to see streaming presence hint for Claude, got:\n%s", p1)
 	}
 	if !strings.Contains(p2, "Claude 的完整回答内容") {

@@ -1143,3 +1143,18 @@ func TestEngineTriggerMetaAndImageOnlyReply(t *testing.T) {
 		t.Fatalf("RetryAgent on DB history should omit TriggerMeta, got %+v", tr)
 	}
 }
+
+func TestConcurrentPeerIdentity(t *testing.T) {
+	t.Parallel()
+	names := map[string]string{"a": "Twin", "b": "Twin"}
+	var msgs []store.Message
+	for _, id := range []string{"a", "a", "b", "private"} {
+		msgs = append(msgs, store.Message{AgentID: id, SenderType: store.SenderAgent, Channel: store.ChannelPublic, Status: store.StatusStreaming})
+	}
+	msgs[3].Channel = store.ChannelDM
+	trigger := store.Message{ID: "trigger", SenderType: store.SenderUser}
+	got := testBuildTurnPrompt(store.Agent{ID: "self"}, names, msgs, nil, false, trigger, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
+	if strings.Count(got.Prompt, "`a`") != 1 || strings.Count(got.Prompt, "`b`") != 1 || strings.Contains(got.Prompt, "private") {
+		t.Fatalf("unexpected concurrent peers: %s", got.Prompt)
+	}
+}

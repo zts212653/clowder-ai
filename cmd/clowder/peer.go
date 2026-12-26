@@ -382,9 +382,9 @@ func postPeerDM(apiURL, targetTopic, originTopic, sender, toAgent, content strin
 	case "steered":
 		fmt.Fprintf(out, "已实时注入 %s 当前执行步骤（steered）\n", targetLabel)
 	case "queued":
-		fmt.Fprintf(out, "对方暂不支持中途注入，已排入 %s 私聊队列（本轮结束后立即处理）\n", targetLabel)
+		fmt.Fprintf(out, "本次未能实时注入，已排入 %s 私聊队列（queued；本轮结束后立即处理）\n", targetLabel)
 	case "woken":
-		fmt.Fprintf(out, "已唤醒空闲中的 %s 处理私聊（仅记录在私聊折叠区，回复默认不回公屏；如需公屏派单请用 handoff）\n", targetLabel)
+		fmt.Fprintf(out, "已唤醒空闲中的 %s 处理私聊（woken；仅记录在私聊折叠区，回复默认不回公屏；如需公屏派单请用 handoff）\n", targetLabel)
 	default:
 		fmt.Fprintf(out, "已发送私聊给 %s\n", targetLabel)
 	}

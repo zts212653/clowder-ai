@@ -98,7 +98,7 @@ func buildTurnPromptForChannel(
 
 	writeConcurrentPeers(&b, concurrentPeers, c)
 
-	filtered, activePeers := filterTurnHistoryMessages(self.ID, agentNames, allMessages, trigger.ID)
+	filtered, activePeers := filterTurnHistoryMessages(self.ID, agentNames, allMessages, trigger.ID, c)
 	result.ActivePeers = activePeers
 	if len(filtered) > 0 {
 		result.OmittedHistoryCount, result.DeliveredMessageIDs = writeTurnHistorySection(&b, self.ID, agentNames, allMessages, filtered, seenIDs, hasSession, trigger, historyBudgetRunes, perMsgBudgetRunes, loc, c)
@@ -153,6 +153,7 @@ func filterTurnHistoryMessages(
 	agentNames map[string]string,
 	allMessages []store.Message,
 	triggerID string,
+	c *turnPromptCopy,
 ) (filtered []*store.Message, activePeers []string) {
 	activePeerSeen := map[string]bool{}
 	for i := range allMessages {
@@ -162,13 +163,13 @@ func filterTurnHistoryMessages(
 		}
 		if m.Status == store.StatusStreaming {
 			if m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID != "" && m.AgentID != selfID {
-				label := m.AgentID
-				if n, ok := agentNames[m.AgentID]; ok && n != "" {
-					label = n
-				}
-				if !activePeerSeen[label] {
-					activePeerSeen[label] = true
-					activePeers = append(activePeers, label)
+				if !activePeerSeen[m.AgentID] {
+					activePeerSeen[m.AgentID] = true
+					entry := "`" + m.AgentID + "`"
+					if n := strings.TrimSpace(agentNames[m.AgentID]); n != "" && n != m.AgentID {
+						entry = fmt.Sprintf(c.peerAgentFmt, n, m.AgentID)
+					}
+					activePeers = append(activePeers, entry)
 				}
 			}
 			continue
