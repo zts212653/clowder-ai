@@ -191,7 +191,21 @@ func TestGroupsEndToEndOwnerlessSyncAndEncryptedFile(t *testing.T) {
 	if gmA.Snapshot(ctx).Groups[0].Name != newName {
 		t.Fatalf("A group name = %q, want %q", gmA.Snapshot(ctx).Groups[0].Name, newName)
 	}
-	_ = rmA
+	// A late notification from before C joined must not erase C's profile.
+	stale, _ := json.Marshal(map[string]any{
+		"roomId": viewA.ID, "action": "joined",
+		"members": []relay.RoomMemberRecord{{DeviceID: rmA.Identity().DeviceID()}, {DeviceID: rmB.Identity().DeviceID()}},
+	})
+	var wg sync.WaitGroup
+	wg.Go(func() { gmA.handleRelayRoomEvent("room_member", stale) })
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Error(err)
+	}
+	wg.Wait()
+	members := gmA.Snapshot(ctx).Groups[0].Members
+	if got := ParseGroupMentions("@林溪/团子", members); len(got) != 1 || got[0].DeviceID != rmC.Identity().DeviceID() {
+		t.Fatalf("lost C's profile after stale roster: %+v", members)
+	}
 	muC.Lock()
 	cCount := len(*recvC)
 	muC.Unlock()
@@ -203,6 +217,24 @@ func TestGroupsEndToEndOwnerlessSyncAndEncryptedFile(t *testing.T) {
 	dA, err := gmA.LeaveGroup(ctx, viewA.ID)
 	if err != nil || dA {
 		t.Fatalf("A leave: dissolved=%v err=%v", dA, err)
+	}
+	// Replaying A's final system message must not put A back in any snapshot.
+	checkLeave := func(s GroupSnapshotView) {
+		if len(s.Groups) != 1 || len(s.Groups[0].Members) != 2 {
+			t.Fatalf("unexpected groups after A left: %+v", s.Groups)
+		}
+		for _, member := range s.Groups[0].Members {
+			if member.DeviceID == rmA.Identity().DeviceID() {
+				t.Fatal("A reappeared in roster after leaving")
+			}
+		}
+	}
+	gmB.SetObservers(checkLeave, nil)
+	gmB.handleRelayRoomEvent("room_member", stale)
+	gmB.SetObservers(nil, nil)
+	checkLeave(gmB.Snapshot(ctx))
+	if last := (*recvB)[len(*recvB)-1]; last.SenderDeviceID != rmA.Identity().DeviceID() || last.Wire.Kind != "system" {
+		t.Fatalf("missing A's leave message, last message: %q", last.Wire.Text)
 	}
 	dB, err := gmB.LeaveGroup(ctx, viewA.ID)
 	if err != nil || dB {
@@ -315,9 +347,12 @@ func TestGroupEmptyMyCatIDsClearsPeerCatsAndPreservesPartialUpsert(t *testing.T)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if err := gmB.SyncAll(ctx); err != nil {
-		t.Fatalf("B initial sync: %v", err)
+	var mine struct{ Rooms []relay.RoomSummary }
+	if err := gmB.doHubJSON(ctx, srv.URL, http.MethodGet, "/relay/rooms/mine", nil, &mine); err != nil || len(mine.Rooms) != 1 || mine.Rooms[0].SealedInvite == "" {
+		t.Fatalf("missing pending invite: %v", err)
 	}
+	invite, _ := json.Marshal(map[string]string{"roomId": viewA.ID, "sealedInvite": mine.Rooms[0].SealedInvite})
+	gmB.handleRelayRoomEvent("room_invite", invite)
 
 	findMember := func(members []store.CatGroupMember, devID string) (store.CatGroupMember, bool) {
 		for _, m := range members {
@@ -330,6 +365,9 @@ func TestGroupEmptyMyCatIDsClearsPeerCatsAndPreservesPartialUpsert(t *testing.T)
 
 	// Verify B initially sees A's two cats.
 	snapB := gmB.Snapshot(ctx)
+	if len(snapB.Groups) != 1 {
+		t.Fatal("pending invite did not create a group")
+	}
 	memAOnB, ok := findMember(snapB.Groups[0].Members, rmA.Identity().DeviceID())
 	if !ok || len(memAOnB.Cats) != 2 {
 		t.Fatalf("expected B to initially see 2 cats for A, got ok=%v cats=%+v", ok, memAOnB.Cats)
@@ -401,13 +439,30 @@ func TestGroupEmptyMyCatIDsClearsPeerCatsAndPreservesPartialUpsert(t *testing.T)
 	if err := gmB.SyncAll(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Neither a repeated invite after an ACK failure nor inviting an existing
+	// member again may restore stale hints over a newer profile.
+	if err := gmB.acceptSealedInvite(ctx, mine.Rooms[0].SealedInvite); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.InviteMember(ctx, viewA.ID, InviteTarget{
+		DeviceID: rmA.Identity().DeviceID(), SignPub: relay.B64U(rmA.Identity().PublicBytes()), Cats: catsA,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	snapB = gmB.Snapshot(ctx)
 	if snapB.Groups[0].Name != newName2 {
 		t.Fatalf("expected B group renamed to %q, got %q", newName2, snapB.Groups[0].Name)
 	}
-	memAOnB, _ = findMember(snapB.Groups[0].Members, rmA.Identity().DeviceID())
-	if len(memAOnB.Cats) != 0 {
+	memAOnB, ok = findMember(snapB.Groups[0].Members, rmA.Identity().DeviceID())
+	if !ok || len(memAOnB.Cats) != 0 {
 		t.Fatalf("expected B to see A's cats cleared after combined rename+clear, got %+v", memAOnB.Cats)
+	}
+	if _, err := gmB.LeaveGroup(ctx, viewA.ID); err != nil {
+		t.Fatal(err)
+	}
+	gmB.handleRelayRoomEvent("room_invite", invite)
+	if len(gmB.Snapshot(ctx).Groups) != 0 {
+		t.Fatal("late invite restored a group B already left")
 	}
 }
 
@@ -513,7 +568,7 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 		Epoch:          g.Epoch,
 		Ciphertext:     staleCt,
 		CreatedAt:      time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("process stale record: %v", err)
 	}
 	if cur := gm.activeWorking(g.ID); len(cur) != 1 {
@@ -542,7 +597,7 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 		Epoch:          g.Epoch,
 		Ciphertext:     recentCt,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("process recent record: %v", err)
 	}
 	waitWorkingCount(0, "recent cat reply clears working")
