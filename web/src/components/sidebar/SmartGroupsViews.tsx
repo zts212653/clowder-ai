@@ -48,7 +48,7 @@ function getSmartGroupErrorMessage(
   L: (zh: string, en: string) => string,
 ) {
   const messages: Record<string, string> = {
-    timeout: L("本批整理超时，请换用轻量成员或重试", "Batch timed out. Retry or switch members."),
+    timeout: L("等待响应超时，可重试或改用更快成员", "Response timed out. Retry or switch to a faster member."),
     auth_or_quota: L("请检查成员登录状态与可用额度", "Check member sign-in and quota."),
     context_overflow: L("归组内容超出上下文上限，请减少话题后重试", "Context limit exceeded. Retry with fewer topics."),
     agent_unavailable: L("当前成员或模型不可用", "Member or model unavailable."),
@@ -68,7 +68,10 @@ interface SmartGroupsProgressViewProps {
   elapsed: number;
   available: Agent[];
   agent: Agent | undefined;
+  fast: Agent | undefined;
+  pending: boolean;
   onSelectMember: (id: string) => void;
+  onSwitchFast: () => void;
 }
 
 export function SmartGroupsProgressView({
@@ -80,7 +83,10 @@ export function SmartGroupsProgressView({
   elapsed,
   available,
   agent,
+  fast,
+  pending,
   onSelectMember,
+  onSwitchFast,
 }: SmartGroupsProgressViewProps) {
   const { L } = useI18n();
   const labels = [
@@ -135,6 +141,23 @@ export function SmartGroupsProgressView({
               </span>
             ))}
           </div>
+        )}
+        {loading && elapsed >= 60_000 && (
+          <small>
+            {L(
+              "当前模型响应较慢，仍在等待返回。可点「后台继续」先忙别的，或随时取消。",
+              "This model is taking longer than usual. You can continue in background or cancel anytime.",
+            )}
+            {fast && fast.id !== task.agentId && (
+              <>
+                {" "}
+                <button type="button" className="sg-link" disabled={pending} onClick={onSwitchFast}>
+                  {L("改用 ", "Switch to ")}
+                  {fast.displayName || fast.name}
+                </button>
+              </>
+            )}
+          </small>
         )}
         {failed && (
           <details>
