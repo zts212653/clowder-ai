@@ -157,21 +157,25 @@ func TestEndlessModeAuthFailureStillStops(t *testing.T) {
 	}
 }
 
-func TestEndlessModePromptHidesPingAndInjectsIronRules(t *testing.T) {
+func TestEndlessModePromptHidesHumanInputAndInjectsIronRules(t *testing.T) {
 	t.Parallel()
 	lead := store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "claude", Available: true}
 	peer := store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "codex", Available: true}
 	tp := store.Topic{ID: "t1", LeadAgentID: "claude", EndlessMode: true, EndlessRounds: 4}
 
-	sysLead := testBuildSystemPrompt(lead, tp, []store.Agent{lead, peer}, true, nil)
-	if strings.Contains(sysLead, "主动 @ 人类") || strings.Contains(sysLead, `"$CLOWDER_BIN" ping`) {
-		t.Fatalf("expected ping protocol hidden in endless mode system prompt, got:\n%s", sysLead)
-	}
-	if !strings.Contains(sysLead, "无穷模式运行铁律") {
-		t.Fatalf("expected endless iron rules in coordinator prompt")
-	}
-	if sysPeer := testBuildSystemPrompt(peer, tp, []store.Agent{lead, peer}, true, nil); strings.Contains(sysPeer, `"$CLOWDER_BIN" ping`) {
-		t.Fatalf("expected peer prompt in endless mode to also hide ping command")
+	for _, goos := range []string{"windows", "darwin"} {
+		cmd := cliCommandForOS(goos)
+		for _, agent := range []store.Agent{lead, peer} {
+			sys := buildSystemPromptForOS(agent, tp, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, goos)
+			for _, fragment := range []string{"主动 @ 人类", cmd + " ask", cmd + " ping"} {
+				if strings.Contains(sys, fragment) {
+					t.Errorf("%s %s: endless prompt contains %q", goos, agent.ID, fragment)
+				}
+			}
+			if agent.ID == tp.LeadAgentID && !strings.Contains(sys, "无穷模式运行铁律") {
+				t.Errorf("%s: missing coordinator iron rules", goos)
+			}
+		}
 	}
 }
 
