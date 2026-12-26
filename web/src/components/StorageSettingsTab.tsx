@@ -152,7 +152,7 @@ function useStorageSnapshot(setError: (err: string) => void) {
 function useStorageActions(
   reasons: Record<string, string>,
   refresh: (reportError?: boolean) => Promise<void>,
-  setError: (err: string) => void,
+  setError: (err: string | null) => void,
 ) {
   const [operation, setOperation] = useState<StorageOperation>();
   const [targets, setTargets] = useState<StorageEntry[]>([]);
@@ -194,7 +194,7 @@ function useStorageActions(
         }
         setReceipt(buildCleanupReceipt(targets, results));
       } catch (err) {
-        setError(err instanceof ApiError ? (err.status ? reasons[cleanupReason(err.code)] : err.message) : String(err));
+        setError(err instanceof ApiError && err.status ? reasons[cleanupReason(err.code)] : null);
       } finally {
         await refresh(false);
       }
@@ -519,7 +519,7 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
   const [group, setGroup] = useState("");
   const [only, setOnly] = useState<boolean | "review">(false);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>("");
   const [dismissedError, setDismissedError] = useState("");
   const [picking, setPicking] = useState(false);
   const { labels, reasons, warnings } = buildStorageCopy(L);
@@ -580,8 +580,11 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
 
   return <>
     <SettingsHeader title={t("settings.tab.storage")} onClose={onClose} />
-    {error && <div className="storage-error" role="alert">
-      <span>{L("操作失败", "Operation failed")} · {error}</span>
+    {error !== "" && <div className="storage-error" role="alert">
+      {error === null ? <>
+        <span>{L("未收到清理结果，请重新扫描确认", "Cleanup result not received; rescan to verify")}</span>
+        <button className="storage-link" disabled={busy} onClick={() => triggerScan()}>{L("重新扫描", "Rescan")}</button>
+      </> : <span>{L("操作失败", "Operation failed")} · {error}</span>}
       <button className="icon-btn" aria-label={t("common.close")} onClick={() => setError("")}><X size={14} /></button>
     </div>}
     {picking && <div className="storage-picker">
