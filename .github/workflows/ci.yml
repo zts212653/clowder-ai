@@ -362,7 +362,7 @@ jobs:
             fi
             if ! jq -e 'index("rfc-approved") != null' <<< "$LABELS" >/dev/null; then
               if (( NET_BIZ_LOC > 800 )); then
-                echo "::error::业务源码净增 $NET_BIZ_LOC 行，超过 800 行。请拆分 PR 或取得 rfc-approved 标签后重新运行。"
+                echo "::error::业务源码净增 $NET_BIZ_LOC 行，超过 800 行。请优先删除冗余、复用既有通道，收敛到最小可用闭环。确需超限请先通过 RFC 评审，取得 rfc-approved 标签后重新运行。"
               fi
               if (( TEST_BLOAT_FLAG == 1 )); then
                 echo "::error::测试代码净增膨胀（≥250 行且 >3× 业务净增）。请优先复用表驱动/共享夹具做减法，或取得 rfc-approved 标签后重新运行。"
