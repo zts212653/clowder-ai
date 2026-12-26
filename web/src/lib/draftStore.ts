@@ -119,37 +119,35 @@ function pruneBucketEntries<V>(
   }
 }
 
-function writeBucketWithQuotaEviction<T>(
+function writeBucketWithQuotaEviction(
   target: Storage,
-  merged: Map<string, BucketEntry<T>>,
+  merged: Map<string, { payload: Record<string, unknown>; updatedAt: number }>,
   pendingDirty: ReadonlySet<string>,
-  opts: Pick<PersistedDraftBucketOptions<T>, "storageKey" | "serializeEntry">,
+  storageKey: string,
   onEvict?: (key: string) => void,
 ): boolean {
   const tryWrite = (): void => {
     if (merged.size === 0) {
-      target.removeItem(opts.storageKey);
+      target.removeItem(storageKey);
       return;
     }
-    const payload: Record<string, Record<string, unknown>> = {};
-    for (const [k, entry] of merged.entries()) {
-      const serialized = opts.serializeEntry(entry.value, entry.updatedAt);
-      if (serialized) payload[k] = serialized;
-    }
-    if (Object.keys(payload).length === 0) target.removeItem(opts.storageKey);
-    else target.setItem(opts.storageKey, JSON.stringify(payload));
+    const body: Record<string, Record<string, unknown>> = {};
+    for (const [k, entry] of merged.entries()) body[k] = entry.payload;
+    target.setItem(storageKey, JSON.stringify(body));
   };
   try {
     tryWrite();
     return true;
-  } catch { /* quota or write error: evict oldest non-dirty entries first */ }
-  for (const oldest of bucketEvictionOrder(merged, pendingDirty, (k) => merged.get(k)?.updatedAt ?? 0)) {
+  } catch { /* quota or write error: evict oldest non-dirty entries only */ }
+  const nonDirty = bucketEvictionOrder(merged, pendingDirty, (k) => merged.get(k)?.updatedAt ?? 0)
+    .filter((k) => !pendingDirty.has(k));
+  for (const oldest of nonDirty) {
     merged.delete(oldest);
     onEvict?.(oldest);
     try {
       tryWrite();
       return true;
-    } catch { /* keep evicting until write succeeds or storage proves unusable */ }
+    } catch { /* keep evicting until write succeeds or only dirty entries remain */ }
   }
   return false;
 }
@@ -182,18 +180,28 @@ export function createPersistedDraftBucket<T>(opts: PersistedDraftBucketOptions<
       dirtyKeys.clear();
       return;
     }
-    let merged = new Map<string, BucketEntry<T>>();
+    let existing: Map<string, BucketEntry<T>>;
     try {
-      merged = parseBucketMap(target.getItem(opts.storageKey), opts.parseEntry);
-    } catch { /* proceed with dirty keys if existing storage cannot be read */ }
+      existing = parseBucketMap(target.getItem(opts.storageKey), opts.parseEntry);
+    } catch {
+      // Abort write-back when existing storage cannot be read so unknown entries are never wiped.
+      return;
+    }
+    const merged = new Map<string, { payload: Record<string, unknown>; updatedAt: number }>();
+    for (const [key, entry] of existing.entries()) {
+      const payload = opts.serializeEntry(entry.value, entry.updatedAt);
+      if (payload) merged.set(key, { payload, updatedAt: entry.updatedAt });
+    }
     const pendingDirty = new Set(dirtyKeys);
     for (const key of pendingDirty) {
       const val = cache.get(key);
-      if (val !== undefined) merged.set(key, { value: val, updatedAt: updatedAtByKey.get(key) ?? Date.now() });
+      const ts = updatedAtByKey.get(key) ?? Date.now();
+      const payload = val !== undefined ? opts.serializeEntry(val, ts) : null;
+      if (payload) merged.set(key, { payload, updatedAt: ts });
       else merged.delete(key);
     }
     pruneBucketEntries(merged, maxEntries, pendingDirty, (k) => merged.get(k)?.updatedAt ?? 0);
-    const ok = writeBucketWithQuotaEviction(target, merged, pendingDirty, opts, (oldest) => {
+    const ok = writeBucketWithQuotaEviction(target, merged, pendingDirty, opts.storageKey, (oldest) => {
       if (opts.pruneMemoryOnSet && cache.delete(oldest)) {
         updatedAtByKey.delete(oldest);
         notify(oldest);
@@ -240,7 +248,10 @@ export function createPersistedDraftBucket<T>(opts: PersistedDraftBucketOptions<
       } catch { /* fall back to in-memory cache when storage reads throw */ }
       if (opts.migrateSession) {
         const session = getStorage("session");
-        const sessionRaw = session?.getItem(opts.storageKey) ?? null;
+        let sessionRaw: string | null = null;
+        try {
+          sessionRaw = session?.getItem(opts.storageKey) ?? null;
+        } catch { /* ignore unreadable sessionStorage */ }
         let migrated = false;
         for (const [k, entry] of parseBucketMap(sessionRaw, opts.parseEntry).entries()) {
           if (!cache.has(k)) {

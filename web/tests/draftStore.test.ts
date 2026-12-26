@@ -933,3 +933,46 @@ test("approval drafts and topic drafts enforce separate 100-entry caps without e
     env.restore();
   }
 });
+
+test("uploading-only topic drafts never evict 100 saved drafts, and unreadable storage never wipes data", () => {
+  const env = installMockBrowser();
+  try {
+    // P1-1: 100 persisted topic drafts + 1 uploading-only draft keeps all 100 saved entries.
+    const seed: Record<string, { text: string; attachments: []; updatedAt: number }> = {};
+    for (let i = 0; i < 100; i += 1) seed[`t-${i}`] = { text: `d-${i}`, attachments: [], updatedAt: i + 1 };
+    env.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(seed));
+    updateTopicDraft("t-uploading", {
+      text: "",
+      attachments: [{ localId: "u1", name: "a.png", size: 1, mimeType: "image/png", isImage: true, isText: false, status: "uploading" }],
+    });
+    flushPersistedDrafts();
+    const afterUploading = JSON.parse(env.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    assert.equal(Object.keys(afterUploading).length, 100);
+    assert.ok("t-0" in afterUploading);
+
+    // P1-2: read failure during flush aborts write-back instead of overwriting existing entries.
+    env.localStorage.setItem(APPROVAL_DRAFT_STORAGE_KEY, JSON.stringify({ before: { customNote: "keep", updatedAt: 1 } }));
+    const origGet = env.localStorage.getItem.bind(env.localStorage);
+    env.localStorage.getItem = () => { throw new Error("read failed"); };
+    updateApprovalDraft("after", () => ({ customNote: "new" }));
+    flushApprovalDrafts();
+    env.localStorage.getItem = origGet;
+    const afterReadErr = JSON.parse(env.localStorage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, { customNote?: string }>;
+    assert.equal(afterReadErr.before?.customNote, "keep");
+    assert.equal(getApprovalDraftSnapshot("after")?.customNote, "new");
+
+    // P1-3: quota failure on every write preserves dirty approval draft in memory.
+    env.localStorage.quotaBytes = 0;
+    updateApprovalDraft("active-mem", () => ({ customNote: "precious" }));
+    flushApprovalDrafts();
+    assert.equal(getApprovalDraftSnapshot("active-mem")?.customNote, "precious");
+    env.localStorage.quotaBytes = null;
+
+    // P2: unreadable sessionStorage during migration does not throw out of getTopicDraft.
+    resetDraftStoreForTest();
+    env.sessionStorage.getItem = () => { throw new Error("session read failed"); };
+    assert.deepEqual(getTopicDraft("t-0").text, "d-0");
+  } finally {
+    env.restore();
+  }
+});
