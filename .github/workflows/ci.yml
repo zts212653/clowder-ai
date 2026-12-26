@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server, engine, rest]
+        shard: [server, engine, core, rest]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -121,13 +121,16 @@ jobs:
             engine)
               node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/engine ./internal/runtime
               ;;
+            core)
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/store ./internal/memory ./internal/friends ./internal/companion ./internal/plugins
+              ;;
             rest)
               make test-fmt
               go vet ./cmd/clowder ./internal/...
               # Pre-build shared testversion binary once outside per-test budget timers.
               go build -tags testversion -trimpath -o "$RUNNER_TEMP/clowder-testbin" ./cmd/clowder
               export CLOWDER_TEST_PREBUILT_BIN="$RUNNER_TEMP/clowder-testbin"
-              mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine|runtime)$')
+              mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine|runtime|store|memory|friends|companion|plugins)$')
               node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 "${REST_PKGS[@]}"
               rm -f "$RUNNER_TEMP/clowder-testbin"
               ;;
@@ -141,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server-a, server-b, io, rest]
+        shard: [server-a, server-b, io, engine, rest]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -194,6 +197,7 @@ jobs:
         if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.nsis == 'true')
         shell: pwsh
         run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue
           $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, $env:LOCALAPPDATA, "$env:USERPROFILE\go") | Where-Object { $_ }
           Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
           Add-MpPreference -ExclusionProcess "go.exe","compile.exe","link.exe","asm.exe","cgo.exe","node.exe","tar.exe","zstd.exe","makensis.exe" -ErrorAction SilentlyContinue
@@ -307,17 +311,22 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $env:CGO_ENABLED = "0"
+          $env:PATHEXT = ".EXE;.CMD;.BAT;.COM"
           switch ("${{ matrix.shard }}") {
             "server-a" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-P]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-L]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "server-b" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-P]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-L]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "io" {
               node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 ./internal/accounts ./internal/library ./internal/cliupdate ./internal/localserver
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "engine" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 ./internal/engine ./internal/runtime ./internal/plugins ./internal/friends
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             default {
@@ -330,7 +339,7 @@ jobs:
               go build -tags testversion -trimpath -o $prebuilt ./cmd/clowder
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               $env:CLOWDER_TEST_PREBUILT_BIN = $prebuilt
-              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver)$' })
+              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends)$' })
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
               $testExit = $LASTEXITCODE
@@ -427,6 +436,7 @@ jobs:
         if: matrix.os == 'windows-latest' && steps.changes.outputs.web == 'true'
         shell: pwsh
         run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue
           $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:LOCALAPPDATA) | Where-Object { $_ }
           Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
           Add-MpPreference -ExclusionProcess "node.exe","pnpm.exe" -ErrorAction SilentlyContinue
