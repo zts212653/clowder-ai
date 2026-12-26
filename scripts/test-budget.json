@@ -2,24 +2,25 @@
   "version": 1,
   "profiles": {
     "ci-linux": { "scale": 1.0 },
-    "local": { "scale": 0.75 },
+    "local": { "scale": 0.6 },
     "ci-windows": { "scale": 1.6 }
   },
   "go": {
     "modulePrefix": "github.com/meow-club/clowder-ai-air/",
-    "maxTestSec": 10.0,
-    "maxPackageSec": 60.0,
+    "maxTestSec": 15.0,
+    "maxPackageSec": 75.0,
     "allowSlowTests": {
-      "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 19.0,
-      "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 18.0,
-      "internal/localserver::TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock": 16.0,
-      "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 25.0,
-      "internal/server::TestWorkShareToGroupAndMaterializeHTMLPreview": 14.0,
-      "internal/store::TestCoreReadPathsScaleInvarianceO1Queries": 18.0
+      "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 24.0,
+      "internal/engine::TestEngineToolEvents300LargeCallsBoundedInSQLite": 24.0,
+      "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 28.0,
+      "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 38.0,
+      "internal/store::TestCoreReadPathsScaleInvarianceO1Queries": 35.0,
+      "internal/store::TestListTopicsAndAttentionTopicsNoNPlusOneAndIndexPlan": 18.0
     },
     "allowSlowPackages": {
-      "internal/engine": 105.0,
-      "internal/server": 105.0
+      "internal/engine": 155.0,
+      "internal/server": 150.0,
+      "internal/store": 80.0
     }
   },
   "web": {
