@@ -87,14 +87,15 @@ func TestQueueDeliveryDeferredRecallReorderAndDrain(t *testing.T) {
 	}
 
 	// 5. Release codex -> q3 must execute before q2!
+	// drainSlot calls tryDrainTopic synchronously before wg.Done, so eng.Wait deterministically
+	// covers the full queued drain chain without wall-clock polling timeouts.
 	close(releaseA)
-	waitUntil(t, 4*time.Second, func() bool {
-		mu.Lock()
-		n := len(prompts)
-		mu.Unlock()
-		qNow, _ := eng.GetTopicQueue(ctx, tp.ID)
-		return n >= 3 && len(qNow.Items) == 0 && len(eng.ActiveAgents(tp.ID)) == 0
-	}, "reordered queue drained")
+	eng.Wait()
+
+	qNow, err := eng.GetTopicQueue(ctx, tp.ID)
+	if err != nil || len(qNow.Items) != 0 || len(eng.ActiveAgents(tp.ID)) != 0 {
+		t.Fatalf("expected reordered queue drained, got queue=%+v active=%v err=%v", qNow, eng.ActiveAgents(tp.ID), err)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()

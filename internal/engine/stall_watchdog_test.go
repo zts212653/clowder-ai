@@ -175,9 +175,13 @@ func TestTurnStallModelTimeoutAutoRetriesOnce(t *testing.T) {
 func TestTurnStallToolTimeoutDoesNotRetryAndDiscardsHandoff(t *testing.T) {
 	t.Parallel()
 
+	clk := newFakeStallClock(time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC))
 	var claudeCalls, codexCalls atomic.Int32
 	var toolSurvivedModelTimeout atomic.Bool
 	var topicID string
+	handoffQueued := make(chan struct{})
+	emitRealProgress := make(chan struct{})
+	emitEmptyProgress := make(chan struct{})
 
 	eng, st := setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		if req.AgentID == "codex" {
@@ -193,36 +197,52 @@ func TestTurnStallToolTimeoutDoesNotRetryAndDiscardsHandoff(t *testing.T) {
 		}); err != nil {
 			t.Errorf("queue handoff: %v", err)
 		}
+		close(handoffQueued)
 
-		// Wait past modelTimeout (200ms) to confirm active tool wait uses toolTimeout (600ms),
-		// emit one real progress update, then only empty progress ticks that must NOT extend the deadline.
+		// Wait past modelTimeout (200ms) on the deterministic clock, emit one real progress update,
+		// then emit an empty progress update that must NOT extend toolTimeout (600ms).
 		select {
-		case <-time.After(300 * time.Millisecond):
+		case <-emitRealProgress:
 			toolSurvivedModelTimeout.Store(true)
 			emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "decoding", ToolOutputReplace: true})
 		case <-runCtx.Done():
 			return
 		}
-		ticker := time.NewTicker(50 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "", ToolOutputReplace: true})
-			case <-runCtx.Done():
-				emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
-				return
-			}
+		select {
+		case <-emitEmptyProgress:
+			emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "", ToolOutputReplace: true})
+		case <-runCtx.Done():
+			return
 		}
+		<-runCtx.Done()
+		emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
 	},
 		store.Agent{ID: "claude", Name: "Claude", DisplayName: "克劳德", Adapter: "mock", Available: true},
 		store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true},
 	)
-	eng.SetTurnStallConfigForTest(200*time.Millisecond, 600*time.Millisecond, 200*time.Millisecond, time.Second, 20*time.Millisecond, nil)
+	eng.SetTurnStallConfigForTest(200*time.Millisecond, 600*time.Millisecond, 200*time.Millisecond, time.Second, 10*time.Millisecond, clk.Now)
 
 	tp := mustTopicTitle(t, st, "工具超时不重试且丢弃交接")
 	topicID = tp.ID
-	mustPostWait(t, eng, tp.ID, "@claude 读一下截图")
+	sseCh, unsub := eng.broker.Subscribe(tp.ID)
+	defer unsub()
+	mustPost(t, eng, tp.ID, "@claude 读一下截图")
+	waitSignal(t, handoffQueued, "timed out waiting for tool handoff queued")
+	waitForSSECondition(t, sseCh, func(ev SSEEvent) bool { return ev.Type == "tool_event" })
+	clk.AdvanceAndWait(t, 0)
+
+	clk.AdvanceAndWait(t, 300*time.Millisecond)
+	close(emitRealProgress)
+	waitForSSECondition(t, sseCh, func(ev SSEEvent) bool { return ev.Type == "tool_progress" })
+	clk.AdvanceAndWait(t, 0)
+
+	clk.AdvanceAndWait(t, 400*time.Millisecond)
+	close(emitEmptyProgress)
+	waitForSSECondition(t, sseCh, func(ev SSEEvent) bool { return ev.Type == "agent_status" })
+	clk.AdvanceAndWait(t, 0)
+
+	clk.AdvanceAndWait(t, 300*time.Millisecond)
+	eng.Wait()
 
 	if !toolSurvivedModelTimeout.Load() {
 		t.Fatalf("tool wait was prematurely killed at modelTimeout")

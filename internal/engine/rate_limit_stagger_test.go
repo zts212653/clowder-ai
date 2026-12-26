@@ -69,14 +69,51 @@ func TestRateLimitRetryScheduleDistinctFromTransient(t *testing.T) {
 	}
 }
 
+func waitStaggerStatusSSE(t *testing.T, evCh <-chan SSEEvent, agentID string) {
+	t.Helper()
+	waitSSE(t, evCh, 10*time.Second, func(ev SSEEvent) bool {
+		if ev.Type != "agent_status" {
+			return false
+		}
+		m, ok := ev.Data.(map[string]any)
+		if !ok {
+			return false
+		}
+		if agentID != "" && m["agentId"] != agentID {
+			return false
+		}
+		act, _ := m["activity"].(string)
+		return strings.Contains(act, "同账号错峰等待") || strings.Contains(act, "Staggering same-account launch")
+	}, "stagger agent_status")
+}
+
 func TestParallelSameAccountLaunchStaggerAndIsolation(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	starts := map[string]time.Time{}
+	var isoPhase, a2IsoStarted atomic.Bool
+	a1Started, b1Done := make(chan struct{}, 1), make(chan struct{}, 1)
+
 	eng, st := setupTestEngineWithAgents(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		mu.Lock()
-		starts[req.AgentID] = time.Now()
-		mu.Unlock()
+		if isoPhase.Load() {
+			switch req.AgentID {
+			case "a1":
+				a1Started <- struct{}{}
+				<-ctx.Done()
+				return
+			case "a2":
+				a2IsoStarted.Store(true)
+			case "b1":
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done b1"})
+				emit(runtime.Event{Kind: runtime.EventDone})
+				b1Done <- struct{}{}
+				return
+			}
+		} else {
+			mu.Lock()
+			starts[req.AgentID] = time.Now()
+			mu.Unlock()
+		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done " + req.AgentID})
 		emit(runtime.Event{Kind: runtime.EventDone})
 	},
@@ -95,24 +132,44 @@ func TestParallelSameAccountLaunchStaggerAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.dispatchTargets(tp.ID, []string{"a1", "a2", "a3", "a4", "b1"}, ModeIdeate, trig, false, "并行干活", "", 0, "human"); err != nil {
+	if err := eng.dispatchTargets(tp.ID, []string{"a1", "a2", "a3", "a4"}, ModeIdeate, trig, false, "并行干活", "", 0, "human"); err != nil {
 		t.Fatal(err)
 	}
 	eng.Wait()
 
 	mu.Lock()
-	defer mu.Unlock()
-	if len(starts) != 5 {
-		t.Fatalf("expected all 5 agents to start, got %d", len(starts))
+	if len(starts) != 4 {
+		mu.Unlock()
+		t.Fatalf("expected all 4 same-account agents to start, got %d", len(starts))
 	}
 	sharedTimes := []time.Time{starts["a1"], starts["a2"], starts["a3"], starts["a4"]}
+	mu.Unlock()
 	slices.SortFunc(sharedTimes, func(a, b time.Time) int { return a.Compare(b) })
 	if span := sharedTimes[len(sharedTimes)-1].Sub(sharedTimes[0]); span < 280*time.Millisecond {
 		t.Fatalf("expected 4 same-account launches to stagger across >=280ms (3x120ms), got span=%v", span)
 	}
-	if !starts["b1"].Before(sharedTimes[len(sharedTimes)-1]) {
-		t.Fatalf("expected distinct account b1 (%v) to start before acct-shared tail (%v)", starts["b1"], sharedTimes[len(sharedTimes)-1])
+
+	// Distinct-account isolation: hold a1 on a 5s same-account stagger window so a2 is
+	// deterministically blocked in stagger while distinct-account b1 finishes immediately.
+	isoPhase.Store(true)
+	eng.SetAccountLaunchStagger(5 * time.Second)
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
+	if err := eng.dispatchTargets(tp.ID, []string{"a1"}, ModeIdeate, trig, false, "占槽", "", 0, "human"); err != nil {
+		t.Fatal(err)
 	}
+	waitSignal(t, a1Started, "timed out waiting for a1 to occupy acct-shared slot")
+	if err := eng.dispatchTargets(tp.ID, []string{"a2", "b1"}, ModeIdeate, trig, false, "隔离验证", "", 0, "human"); err != nil {
+		t.Fatal(err)
+	}
+	waitStaggerStatusSSE(t, evCh, "a2")
+	waitSignal(t, b1Done, "timed out waiting for distinct-account b1 to complete without waiting on acct-shared stagger")
+	if a2IsoStarted.Load() {
+		t.Fatalf("expected same-account a2 to remain staggered while distinct-account b1 completed")
+	}
+	eng.Cancel(tp.ID, "")
+	eng.Wait()
+
 	if d := eng.reserveAccountLaunchSlot(slotKey{topicID: tp.ID, agentID: "a1"}, "mock", "acct-solo"); d != 0 {
 		t.Fatalf("first launch on fresh account should have zero delay, got %v", d)
 	}
@@ -121,6 +178,9 @@ func TestParallelSameAccountLaunchStaggerAndIsolation(t *testing.T) {
 	}
 	if d := eng.reserveAccountLaunchSlot(slotKey{topicID: tp.ID, agentID: "a2"}, "mock", "acct-solo"); d <= 0 {
 		t.Fatalf("different slot on same account should stagger, got %v", d)
+	}
+	if d := eng.reserveAccountLaunchSlot(slotKey{topicID: tp.ID, agentID: "b1"}, "mock", "acct-other"); d != 0 {
+		t.Fatalf("distinct account should not stagger behind acct-solo, got %v", d)
 	}
 }
 
@@ -143,17 +203,20 @@ func TestCancelDuringAccountLaunchStaggerStopsImmediately(t *testing.T) {
 	trig, _ := st.CreateMessage(context.Background(), store.Message{
 		TopicID: tp.ID, SenderType: store.SenderUser, Content: "开始", Status: store.StatusComplete,
 	})
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
 
-	start := time.Now()
 	if err := eng.dispatchTargets(tp.ID, []string{"a1", "a2"}, ModeIdeate, trig, false, "并行", "", 0, "human"); err != nil {
 		t.Fatal(err)
 	}
-	waitSignalTimeout(t, firstStarted, 2*time.Second, "timed out waiting for first staggered agent to start")
-	time.Sleep(40 * time.Millisecond)
+	waitSignal(t, firstStarted, "timed out waiting for first staggered agent to start")
+	waitStaggerStatusSSE(t, evCh, "")
+
+	cancelStart := time.Now()
 	eng.Cancel(tp.ID, "")
 	eng.Wait()
 
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	if elapsed := time.Since(cancelStart); elapsed > 2*time.Second {
 		t.Fatalf("expected immediate cancellation during launch stagger, took %v", elapsed)
 	}
 	if got := totalRuns.Load(); got != 1 {
@@ -172,7 +235,7 @@ func TestRateLimitBackoffEmitsLiveCountdownProgress(t *testing.T) {
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "倒计时结束后重试成功"})
 		emit(runtime.Event{Kind: runtime.EventDone})
 	}, store.Agent{ID: "worker", Name: "Worker", DisplayName: "Worker", Adapter: "mock", Available: true})
-	eng.SetRateLimitRetryDelays([]time.Duration{140 * time.Millisecond})
+	eng.SetRateLimitRetryDelays([]time.Duration{240 * time.Millisecond})
 	eng.SetRetryCountdownTickForTest(30 * time.Millisecond)
 
 	tp := mustTopicTitle(t, st, "限流倒计时可视化")
