@@ -171,7 +171,7 @@ function MobileInboxHistoryList({
   onOpenEvolution: (apr: Approval) => void;
 }) {
   if (handledApprovals.length === 0) {
-    return <div className="m-bs-empty">{L("暂无历史审批记录", "No approval history yet")}</div>;
+    return <div className="m-bs-empty">{L("暂无历史记录（自动更新与审批都会留档）", "No history yet (auto-updates and approvals appear here)")}</div>;
   }
   return (
     <div className="m-bs-group">
@@ -384,6 +384,7 @@ export function MobileInboxSheet({
           approval={evolutionDetail}
           agents={agents}
           hostId={activeHost?.deviceId}
+          hostName={activeHost?.deviceName}
           onClose={() => setEvolutionDetail(null)}
           onUpdated={() => void refreshAllHostsInbox()}
           onJumpToMessage={(tid, mid) => { onSelectTopic(tid, undefined, mid); setEvolutionDetail(null); onClose(); }}

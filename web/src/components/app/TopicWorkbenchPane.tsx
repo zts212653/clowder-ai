@@ -466,6 +466,8 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
                   }}
                 />
               }
+              focusMemoryId={extras.focusCompanionMemoryId}
+              onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
               focusLoopId={extras.focusCompanionLoopId}
               onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
               focusRhythm={extras.focusCompanionRhythm}

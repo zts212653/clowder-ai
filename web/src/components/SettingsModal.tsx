@@ -78,6 +78,7 @@ interface SettingsModalProps {
   initialFocusAdapter?: string;
   initialPluginId?: string;
   initialMemberId?: string;
+  initialMemberDetailTab?: "config" | "profile";
   initialFocusMemberAdd?: boolean;
   initialOpenRoleTemplates?: boolean;
   initialFeedbackDraft?: FeedbackDraft | null;
@@ -625,7 +626,7 @@ function useSettingsModalController(props: SettingsModalProps) {
   const {
     agents, uiStyle, localePref, resolvedLocale, initialTab = "general",
     initialFocusAdapter,
-    initialMemberId, initialFocusMemberAdd = false, harnessesRefreshTick = 0,
+    initialMemberId, initialMemberDetailTab, initialFocusMemberAdd = false, harnessesRefreshTick = 0,
     onChangeUIStyle, onChangeLocale, onAgentsChanged, onHarnessesLoaded, onClose,
   } = props;
   const { presets } = useUIStyle();
@@ -658,7 +659,7 @@ function useSettingsModalController(props: SettingsModalProps) {
   }, [initialTab, initialFocusMemberAdd]);
 
   const members = useMembersDraft({
-    agents, harnesses, presets, uiStyle, initialMemberId, onAgentsChanged, loadHarnesses, L,
+    agents, harnesses, presets, uiStyle, initialMemberId, initialMemberDetailTab, onAgentsChanged, loadHarnesses, L,
   });
 
   const styleSwitch = useSettingsStyleSwitch({

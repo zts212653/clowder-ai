@@ -97,6 +97,62 @@ export function formatEvolutionUndoBlockedReason(reason: string | undefined, L: 
     case "snapshot_missing": return L("改前快照已不在保留窗口内，无法自动恢复。", "The previous snapshot is no longer available for safe rollback.");
     case "evolution_target_missing": return L("目标条目已被删除或不存在，无法撤回。", "The target entry no longer exists.");
     case "delete_not_undoable": return L("永久删除活记忆无法一键撤回。", "Permanent deletion of working memory cannot be undone.");
+    case "approval_changed": return L("记录状态已变化，请刷新后重试。", "Record state changed. Refresh and try again.");
     default: return L("当前状态不支持撤回。", "This record cannot be undone in its current state.");
   }
+}
+
+export function formatEvolutionVersionLabel(
+  opts: { baseVersion?: number; afterVersion?: number; undoVersion?: number; failed?: boolean; remote?: boolean },
+  L: EvolutionLFn,
+): string {
+  if (opts.failed) {
+    return opts.baseVersion != null ? L(`基于 v${opts.baseVersion}（未生效）`, `Based on v${opts.baseVersion} (not applied)`) : "";
+  }
+  if (opts.remote && (opts.baseVersion == null || opts.afterVersion == null || opts.afterVersion <= 0)) {
+    return "";
+  }
+  if (opts.baseVersion == null && (opts.afterVersion == null || opts.afterVersion <= 0)) return "";
+  const after = opts.afterVersion != null && opts.afterVersion > 0 ? opts.afterVersion : undefined;
+  if (opts.baseVersion == null && after == null) return "";
+  const base = opts.baseVersion != null ? `v${opts.baseVersion}` : "v?";
+  const next = after != null ? `v${after}` : "v?";
+  const undo = opts.undoVersion != null && opts.undoVersion > 0 ? ` → v${opts.undoVersion}` : "";
+  return `${base} → ${next}${undo}`;
+}
+
+export interface EvolutionUndoErrorResult {
+  blockedReason?: string;
+  conflict?: { currentVersion?: number; currentContent?: string };
+  message: string;
+}
+
+export function classifyEvolutionUndoError(
+  status: number,
+  code: string | undefined,
+  rawMessage: string,
+  data: Record<string, unknown> | undefined,
+  L: EvolutionLFn,
+): EvolutionUndoErrorResult {
+  if (status === 404 || code === "evolution_target_missing") {
+    return { blockedReason: "evolution_target_missing", message: formatEvolutionUndoBlockedReason("evolution_target_missing", L) };
+  }
+  if (status === 409) {
+    if (code === "auto_rollback_manual_override" || code === "undo_version_conflict") {
+      return {
+        blockedReason: code,
+        conflict: {
+          currentVersion: typeof data?.currentVersion === "number" ? data.currentVersion : undefined,
+          currentContent: typeof data?.currentContent === "string" ? data.currentContent : undefined,
+        },
+        message: formatEvolutionUndoBlockedReason(code, L),
+      };
+    }
+    const known = code === "already_undone" || code === "snapshot_missing" || code === "auto_rollback_not_latest" || code === "approval_changed" || code === "delete_not_undoable";
+    if (known) {
+      return { blockedReason: code, message: formatEvolutionUndoBlockedReason(code, L) };
+    }
+    return { blockedReason: code || "approval_not_undoable", message: rawMessage || formatEvolutionUndoBlockedReason("approval_not_undoable", L) };
+  }
+  return { message: rawMessage || L("撤回失败，请稍后重试。", "Undo failed. Please try again.") };
 }

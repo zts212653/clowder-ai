@@ -9,9 +9,11 @@ import {
   parseEvolutionExecResult,
 } from "../src/lib/approvalCard.ts";
 import {
+  classifyEvolutionUndoError,
   diffEvolutionText,
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
+  formatEvolutionVersionLabel,
 } from "../src/lib/evolutionDiff.ts";
 
 const L = (zh: string, _en: string) => zh;
@@ -113,4 +115,32 @@ test("evolution fallback labels and blocked undo reasons use human Chinese text"
   assert.match(formatEvolutionUndoBlockedReason("snapshot_missing", L), /快照/);
   assert.match(formatEvolutionUndoBlockedReason("delete_not_undoable", L), /永久删除/);
   assert.match(formatEvolutionUndoBlockedReason("already_undone", L), /已经撤回/);
+});
+
+test("formatEvolutionVersionLabel hides fake versions on failure and unknown versions on remote", () => {
+  assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 0, failed: true }, L), "基于 v15（未生效）");
+  assert.equal(formatEvolutionVersionLabel({ afterVersion: 0, failed: true }, L), "");
+  assert.equal(formatEvolutionVersionLabel({ afterVersion: 16, remote: true }, L), "");
+  assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 16, remote: true }, L), "v15 → v16");
+  assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 16, undoVersion: 17 }, L), "v15 → v16 → v17");
+});
+
+test("classifyEvolutionUndoError routes 409/404 by ApiError.code and isolates conflict content", () => {
+  const manual = classifyEvolutionUndoError(409, "auto_rollback_manual_override", "raw", { currentVersion: 18, currentContent: "手改内容" }, L);
+  assert.equal(manual.blockedReason, "auto_rollback_manual_override");
+  assert.equal(manual.conflict?.currentVersion, 18);
+  assert.equal(manual.conflict?.currentContent, "手改内容");
+
+  const already = classifyEvolutionUndoError(409, "already_undone", "raw", undefined, L);
+  assert.equal(already.blockedReason, "already_undone");
+  assert.equal(already.conflict, undefined);
+  assert.match(already.message, /已经撤回/);
+
+  const missingSnap = classifyEvolutionUndoError(409, "snapshot_missing", "raw", undefined, L);
+  assert.equal(missingSnap.blockedReason, "snapshot_missing");
+  assert.equal(missingSnap.conflict, undefined);
+
+  const notFound = classifyEvolutionUndoError(404, "evolution_target_missing", "raw", undefined, L);
+  assert.equal(notFound.blockedReason, "evolution_target_missing");
+  assert.equal(notFound.conflict, undefined);
 });

@@ -95,6 +95,7 @@ function AppSettingsModalSlot({
         modals.settingsInitialTab === "plugins" ? modals.settingsPluginId : undefined
       }
       initialMemberId={modals.settingsMemberId}
+      initialMemberDetailTab={modals.settingsMemberDetailTab}
       initialFocusMemberAdd={modals.settingsFocusMemberAdd}
       initialOpenRoleTemplates={modals.settingsMemberOpenTemplates}
       initialFeedbackDraft={
@@ -189,9 +190,9 @@ export function AppModals(props: AppModalsProps) {
           }}
           onManageTarget={(targetType, targetId) => {
             if (targetType === "profile") {
-              modals.openMemberSettings(targetId);
+              modals.openMemberSettings(targetId, "profile");
             } else {
-              extras.handleOpenCompanionSettings();
+              extras.handleOpenCompanionMemory(targetId);
             }
           }}
         />

@@ -464,7 +464,7 @@ function InboxDrawerList({
       <div className="inbox-empty">
         <div className="inbox-empty-title">{L("暂无已处理记录", "No history yet")}</div>
         <div className="inbox-empty-sub">
-          {L("你批准、拒绝或拍板过的审批单会留档在这里。", "Past approvals and decisions will appear here.")}
+          {L("自动更新以及你批准、拒绝或拍板过的记录会留档在这里。", "Auto-updates and past approvals or decisions will appear here.")}
         </div>
       </div>
     );
