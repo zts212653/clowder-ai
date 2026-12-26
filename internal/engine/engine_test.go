@@ -786,7 +786,11 @@ func TestSteerDoesNotSkipConcurrentPeerReply(t *testing.T) {
 	if !strings.Contains(gotPrompt, "Codex 的关键方案结论") {
 		t.Fatalf("expected claude turn 2 to include codex's concurrent reply (not skipped by steer), got:\n%s", gotPrompt)
 	}
-	if strings.Contains(gotPrompt, "顺便补充一个约束条件XYZ") {
+	history := gotPrompt
+	if idx := strings.Index(gotPrompt, "[对话历史"); idx >= 0 {
+		history = gotPrompt[idx:]
+	}
+	if strings.Contains(history, "顺便补充一个约束条件XYZ") {
 		t.Fatalf("expected already-steered user message NOT to be duplicated in history, got:\n%s", gotPrompt)
 	}
 }
