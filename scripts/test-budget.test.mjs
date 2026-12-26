@@ -87,6 +87,17 @@ test("parseNodeTapLines parses top-level TAP durations and ignores nested subtes
   assert.equal(parsed.passCount, 1);
   assert.equal(parsed.skipCount, 1);
   assert.equal(parsed.failedTests, 1);
+  assert.deepEqual(parsed.summary, { passed: null, skipped: null, failed: null });
+  const nested = parseNodeTapLines([
+    "ok 1 - suite",
+    "    ok 1 - a",
+    "    ok 2 - b",
+    "    ok 3 - c # SKIP",
+    "# pass 2",
+    "# fail 0",
+    "# skipped 1",
+  ]);
+  assert.deepEqual(nested.summary, { passed: 2, skipped: 1, failed: 0 });
   assert.equal(parsed.totalSec, 2.3);
   assert.deepEqual(
     parsed.tests.map((t) => [t.key, t.sec, t.failed]),

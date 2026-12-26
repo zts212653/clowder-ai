@@ -121,6 +121,7 @@ export function parseNodeTapLines(lines) {
   let failedTests = 0;
   let passCount = 0;
   let skipCount = 0;
+  const summary = { passed: null, skipped: null, failed: null };
 
   for (const raw of lines) {
     const line = String(raw || "");
@@ -153,8 +154,10 @@ export function parseNodeTapLines(lines) {
     }
     const totMatch = /^#\s+duration_ms\s+([\d.]+)/.exec(line);
     if (totMatch) totalSec = round2(Number(totMatch[1]) / 1000);
+    const sumMatch = /^#\s+(pass|fail|skipped)\s+(\d+)/.exec(line);
+    if (sumMatch) summary[sumMatch[1] === "pass" ? "passed" : sumMatch[1] === "fail" ? "failed" : "skipped"] = Number(sumMatch[2]);
   }
-  return { tests, totalSec, passCount, skipCount, failedTests };
+  return { tests, totalSec, passCount, skipCount, failedTests, summary };
 }
 
 function validatePositiveNumber(v, label) {
@@ -396,7 +399,8 @@ async function runWeb(opts, budget) {
   }
   const evalRes = evaluateBudget({ mode: "web", tests: parsed.tests, budget, profile: opts.profile });
   console.log(formatSummary("web", evalRes, totalSec));
-  console.log(`[test-budget-counts:web] passed=${parsed.passCount} skipped=${parsed.skipCount} failed=${parsed.failedTests}`);
+  const s = parsed.summary;
+  console.log(`[test-budget-counts:web] passed=${s.passed ?? "null"} skipped=${s.skipped ?? "null"} failed=${s.failed ?? "null"}`);
   if (opts.githubSummary) appendGithubSummary("web", evalRes, totalSec);
   if (exitCode !== 0) process.exit(exitCode);
   if (opts.enforce && !evalRes.passed) process.exit(1);

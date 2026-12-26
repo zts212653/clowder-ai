@@ -131,11 +131,10 @@ test("PR-3b: shared probe targets stay public/sorted and parse CI counts without
   assert.deepEqual([parseTestBudgetCounts("[test-budget-counts:go] passed=10 skipped=2 failed=0", "go"), parseTestBudgetCounts("[web-tests] 602 passed (12.0s)", "web"), parseTestBudgetCounts("68 tests passed", "go")],
     [{ passed: 10, skipped: 2, failed: 0 }, { passed: 602, skipped: null, failed: null }, { passed: null, skipped: null, failed: null }]);
   assert.deepEqual([buildCiCountsSummary({ old: { conclusion: "success", goPassed: 1, at: "2026-01-01T00:00:00Z", runId: 1 } }, "head", true).stale, buildCiCountsSummary({}, "head", false).status], [true, "error"]);
-  const { cache } = await collectCIDurations(
-    [{ id: 9, run_attempt: 2, head_sha: "s1", conclusion: "success", updated_at: "2026-01-02T00:00:00Z" }],
-    async () => ({ jobs: [{ name: "go-test (ubuntu-latest)", steps: [{ name: "Run Go tests (Linux)", started_at: "2026-01-02T00:00:00Z", completed_at: "2026-01-02T00:00:10Z" }] }] }),
-    { s1: { runId: 9, runAttempt: 1, conclusion: "success", goSec: 5, webSec: 5, at: "2026-01-01T00:00:00Z" } },
-    async () => ({ goPassed: 5, goSkipped: 1, goFailed: 0, webPassed: 8, webSkipped: 0, webFailed: 0 }),
-  );
-  assert.deepEqual([cache.s1.runAttempt, cache.s1.goPassed], [2, 5]);
+  const oldRuns = Array.from({ length: 100 }, (_, i) => ({ id: 100 - i, run_attempt: 1, head_sha: `s${i}`, conclusion: "success", updated_at: "2026-01-01T00:00:00Z" }));
+  const oldCache = Object.fromEntries(oldRuns.map((r) => [r.head_sha, { runId: r.id, runAttempt: 1, conclusion: "success", goSec: 5, webSec: 5, at: r.updated_at }]));
+  let calls = 0;
+  const r1 = await collectCIDurations(oldRuns, async () => { calls++; return null; }, oldCache, async () => null, "s0");
+  assert.deepEqual([calls, r1.countsError], [1, true]);
+  assert.equal(buildCiCountsSummary({ s0: { conclusion: "success", goPassed: 1, at: "2026-01-01T00:00:00Z", runId: 100 } }, "s0", true, r1.countsError).status, "error");
 });

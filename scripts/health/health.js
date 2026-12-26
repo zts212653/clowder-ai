@@ -305,10 +305,10 @@ function renderHeader() {
 
   const chip = document.getElementById("healthChip"), ci = DATA.ciCounts;
   if (chip && latest) {
-    const ciFlag = ci?.status === "error" ? " · CI采集失败" : ci?.stale ? " · CI滞后" : "";
-    const over = latest.complexity >= 1.8 || ci?.status === "error" || Boolean(ci?.stale);
+    const ciState = ci?.status === "error" ? "CI 采集失败" : ci?.stale ? "CI 滞后" : !ci || ci.status === "missing" ? "CI 未采集" : "";
+    const over = latest.complexity >= 1.8 || Boolean(ciState);
     chip.classList.toggle("is-warn", over);
-    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(2)}x${ciFlag}` : `状态健康 · ${latest.complexity.toFixed(2)}x / 1.80x`}`;
+    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(2)}x${ciState ? ` · ${ciState}` : ""}` : `状态健康 · ${latest.complexity.toFixed(2)}x / 1.80x`}`;
   }
   const footer = document.getElementById("siteFooter");
   if (footer && latest) {
@@ -575,14 +575,17 @@ function renderEvoCabin() {
     const cls = f.headroom <= 0 ? "is-over" : f.headroom <= 15 ? "is-tight" : "";
     const bCls = f.headroom <= 0 ? "badge-red" : f.headroom <= 15 ? "badge-amber" : "badge-green";
     return evoRow(`${blobBase}/${encodeURI(f.path)}`, renderEvoPathHtml(f.path),
-      `<div class="evo-headroom-bar" title="${pct}% (${f.loc}/${f.limit})"><div class="evo-headroom-fill ${cls}" style="width:${pct}%"></div></div>${monoSpan(`${f.loc.toLocaleString("zh-CN")}/${f.limit.toLocaleString("zh-CN")}`, "color:var(--ink-2);min-width:86px")}<span class="badge ${bCls} mono" style="min-width:68px;justify-content:center">${f.headroom <= 0 ? `超 ${Math.abs(f.headroom)} 行` : `余 ${f.headroom} 行`}</span>`);
+      `<div class="evo-headroom-bar" title="${pct}% (${f.loc}/${f.limit})"><div class="evo-headroom-fill ${cls}" style="width:${pct}%"></div></div>`
+      + monoSpan(`${f.loc.toLocaleString("zh-CN")}/${f.limit.toLocaleString("zh-CN")}`, "color:var(--ink-2);min-width:86px")
+      + `<span class="badge ${bCls} mono" style="min-width:68px;justify-content:center">${f.headroom <= 0 ? `超 ${Math.abs(f.headroom)} 行` : `余 ${f.headroom} 行`}</span>`);
   }).join("") || quietMsg("当前无超长豁免文件 🎉");
   const targetRowsHtml = targets.map((t) => {
     const [bCls, bLabel] = kindBadge[t.kind] || ["badge-blue", t.kind || "靶点"];
-    const ev = Array.isArray(t.evidence) ? t.evidence[0] || "" : "";
-    return evoRow(`${blobBase}/${encodeURI(t.path)}${t.line > 1 ? `#L${t.line}` : ""}`,
-      `${renderEvoPathHtml(t.path)}<div style="font-size:11.5px;color:var(--ink-3);margin-top:1px">${escapeHtml(t.reason || "")}</div>`,
-      monoSpan(escapeHtml(ev), "color:var(--ink-strong)"), `<span class="badge ${bCls}" style="flex-shrink:0">${bLabel}</span>`);
+    const rawEv = Array.isArray(t.evidence) ? t.evidence[0] || "" : "";
+    const ev = rawEv.startsWith(t.path) ? rawEv.slice(t.path.length).replace(/^[\s·:]+/, "") : rawEv;
+    const body = `${renderEvoPathHtml(t.path)}<div style="font-size:11.5px;color:var(--ink-3);margin-top:1px">${escapeHtml(t.reason || "")}</div>`
+      + (ev ? `<div class="mono" style="font-size:11.5px;color:var(--ink-2);margin-top:2px;white-space:normal">${escapeHtml(ev)}</div>` : "");
+    return evoRow(`${blobBase}/${encodeURI(t.path)}${t.line > 1 ? `#L${t.line}` : ""}`, body, "", `<span class="badge ${bCls}" style="flex-shrink:0">${bLabel}</span>`);
   }).join("") || quietMsg("当前无进化候选 🎉");
   const targetPaths = new Set(targets.map((t) => t.path));
   const displayHotspots = hotspots.filter((h) => !targetPaths.has(h.path));
@@ -595,10 +598,19 @@ function renderEvoCabin() {
     ["历史棘轮更新", r.tightenCount100 ?? 0, `业务债务上限 ${r.maxCodeDebtMarkers ?? 0}`], ["守卫规则 / 复盘", `${meta.guardRules ?? 0} / ${meta.postmortems ?? 0}`, "check.mjs + Guard · postmortem"],
     ["Web 基准覆盖率", `${meta.webBenchCoverage ?? 0}%`, meta.benchTotal > 0 ? `${meta.webBenchCount ?? 0}/${meta.benchTotal} (${meta.webBenchCoverage ?? 0}%)` : "0/0"],
   ];
-  const boundaryBox = (cls, title, items) => `<div class="evo-boundary-box"><div class="evo-boundary-title"><span class="badge ${cls}">${title}</span></div><ul class="evo-boundary-list">${items.map((x) => `<li>${x}</li>`).join("")}</ul></div>`;
-  host.innerHTML = `<div class="evo-summary-grid">${statCards.map(([l, v, s]) => `<div class="evo-stat-card"><div class="evo-stat-label">${l}</div><div class="evo-stat-val">${v}</div><div class="evo-stat-sub">${s}</div></div>`).join("")}</div>`
-    + `<div class="grid-2" style="margin-bottom:14px">${evoCard("棘轮毕业与豁免余量", `<span class="mono">缓冲 +${r.fileBuffer ?? 50} 行 · 源码固定 ${escapeHtml(commitRef.slice(0, 7))}</span>`, `<div class="clean-list">${fileRowsHtml}</div>`)}${evoCard(`下一进化靶点 Top ${targets.length}`, "确定性只读筛选 · 无综合假总分", `<div class="clean-list">${targetRowsHtml}</div>`)}</div>`
-    + `<div class="grid-2">${evoCard(`高频修复热点 Top ${hotspots.length}（近 100 提交）`, "仅统计非测试源码", `<div class="clean-list">${hotspotRowsHtml}</div>`)}${evoCard("守卫与复盘 · 公私闭环边界", "0 新表 · 物理隔离", `<div class="evo-boundary-grid">${boundaryBox("badge-green", "公开只读真源", ["仓库结构、棘轮水位、公开 CI 与基准趋势", "所有靶点直链对应 commit 源码行号", "不含本机 Token、费用、会话或私有记忆"])}${boundaryBox("badge-blue", "本机零出机 L3 闭环", ["确定性探针低噪筛选（无命中 0 Token）", "命中经 <code>clowder ask</code> 人工拍板后开 worktree", "验收通过后由 <code>make health-ratchet</code> 单向收紧"])}</div>`)}</div>`;
+  const box = (cls, title, items) => `<div class="evo-boundary-box"><div class="evo-boundary-title"><span class="badge ${cls}">${title}</span></div><ul class="evo-boundary-list">${items.map((x) => `<li>${x}</li>`).join("")}</ul></div>`;
+  const cards = [
+    evoCard("棘轮毕业与豁免余量", `<span class="mono">缓冲 +${r.fileBuffer ?? 50} 行 · 源码 ${escapeHtml(commitRef.slice(0, 7))}</span>`, `<div class="clean-list">${fileRowsHtml}</div>`),
+    evoCard(`下一进化靶点 Top ${targets.length}`, "确定性只读筛选 · 无假总分", `<div class="clean-list">${targetRowsHtml}</div>`),
+    evoCard(`高频修复热点 Top ${hotspots.length}`, "近 100 提交 · 仅非测试源码", `<div class="clean-list">${hotspotRowsHtml}</div>`),
+    evoCard("守卫与复盘 · 公私边界", "0 新表 · 物理隔离", `<div class="evo-boundary-grid">`
+      + box("badge-green", "公开只读真源", ["仓库结构、棘轮水位、公开 CI 与基准", "靶点直链对应 commit 源码行号", "不含 Token、费用、会话或私密记忆"])
+      + box("badge-blue", "本机 L3 闭环", ["确定性探针低噪筛选（无命中 0 Token）", "命中经 <code>clowder ask</code> 拍板", "验收后由 <code>make health-ratchet</code> 收紧"])
+      + `</div>`),
+  ];
+  host.innerHTML = `<div class="evo-summary-grid">${statCards.map(([l, v, s]) =>
+    `<div class="evo-stat-card"><div class="evo-stat-label">${l}</div><div class="evo-stat-val">${v}</div><div class="evo-stat-sub">${s}</div></div>`).join("")}</div>`
+    + `<div class="grid-2" style="margin-bottom:14px">${cards[0]}${cards[1]}</div><div class="grid-2">${cards[2]}${cards[3]}</div>`;
 }
 
 function renderAll() {

@@ -9,32 +9,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseNodeArgs } from "node:util";
 import {
-  BOOT_DOCS,
-  COMPLEXITY_BASE,
-  DuplicationTracker,
-  analyzeCouplingGraph,
-  analyzeGoSources,
-  analyzeSourceBuffer,
-  analyzeWebCouplingGraph,
-  batchReadGitBlobs,
-  buildWebModuleEdgeSet,
-  classifyFile,
-  computeComplexityIndex,
-  countCodeDebtMarkers,
-  countInnerFixCommits,
-  countLines,
-  countTestSkips,
-  execGit,
-  isAdrOrRulesDoc,
-  isComplexityTracked,
-  isDebtTracked,
-  isNonTestSource,
-  isTestFile,
-  median,
-  readJsonFile,
-  subsystemOf,
-  topModule,
-  tryExecGit,
+  BOOT_DOCS, COMPLEXITY_BASE, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer,
+  analyzeWebCouplingGraph, batchReadGitBlobs, buildWebModuleEdgeSet, classifyFile, computeComplexityIndex,
+  countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
+  isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
@@ -224,8 +202,9 @@ function countSnapshotDebtViaAnalyzer(hash, fileAnalysis) {
 const countOrNull = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const EMPTY_COUNTS = { passed: null, skipped: null, failed: null };
 export function parseTestBudgetCounts(logText, mode) {
-  const m = String(logText || "").match(new RegExp(`\\[test-budget-counts:${mode}\\]\\s+passed=(\\d+)\\s+skipped=(\\d+)\\s+failed=(\\d+)`));
-  if (m) return { passed: Number(m[1]), skipped: Number(m[2]), failed: Number(m[3]) };
+  const m = String(logText || "").match(new RegExp(`\\[test-budget-counts:${mode}\\]\\s+passed=(\\d+|null)\\s+skipped=(\\d+|null)\\s+failed=(\\d+|null)`));
+  const v = (s) => (s === "null" ? null : Number(s));
+  if (m) return { passed: v(m[1]), skipped: v(m[2]), failed: v(m[3]) };
   const w = mode === "web" ? String(logText || "").match(/\[web-tests\]\s+(\d+)\s+passed/) : null;
   return w ? { passed: Number(w[1]), skipped: null, failed: null } : EMPTY_COUNTS;
 }
@@ -285,27 +264,30 @@ export function extractCIJobDurations(jobs) {
   return { goSec: best.go.linux ?? best.go.fb, webSec: best.web.linux ?? best.web.fb, failedJobs: failedJobs.sort() };
 }
 
-export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, fetchCountsFn = null) {
-  const cache = { ...(initialCache || {}) }, seenShas = new Set();
-  let fetched = 0;
-  for (const r of Array.isArray(runs) ? runs : []) {
-    const conclusion = String(r?.conclusion || ""), sha = r?.head_sha;
+export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, fetchCountsFn = null, targetSha = "") {
+  const list = Array.isArray(runs) ? runs : [], cache = { ...(initialCache || {}) }, seenShas = new Set();
+  const pickTarget = (fn) => list.find((x) => x?.conclusion === "success" && x?.head_sha && fn(x));
+  const countsTarget = fetchCountsFn ? ((targetSha && pickTarget((x) => x.head_sha === targetSha)) || pickTarget(() => true)) : null;
+  let fetched = 0, countsError = false;
+  for (const r of list) {
+    const conclusion = String(r?.conclusion || ""), sha = r?.head_sha, attempt = r?.run_attempt || 1;
     if (!conclusion || CI_SKIPPED_CONCLUSIONS.has(conclusion) || !sha || seenShas.has(sha)) continue;
     seenShas.add(sha);
-    const existing = cache[sha];
+    const existing = cache[sha], isTarget = countsTarget && r.id === countsTarget.id && attempt === (countsTarget.run_attempt || 1);
     const hasNewerRun = existing && typeof r.id === "number" && r.id > (existing.runId || 0);
     const sameRunChanged = existing && r.id === existing.runId && (
-      r.run_attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)
+      attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)
     );
-    const needsCounts = Boolean(fetchCountsFn) && conclusion === "success" && (!existing || !("goPassed" in existing));
+    const needsCounts = Boolean(isTarget) && (!existing || !("goPassed" in existing) || existing.runId !== r.id || (existing.runAttempt || 1) !== attempt);
     const needsLegacyRefresh = existing && (!existing.conclusion || (existing.conclusion === "success" && (existing.webSec === 0 || existing.webSec === null)) || needsCounts);
     if (existing && !hasNewerRun && !sameRunChanged && !needsLegacyRefresh) continue;
 
-    const jobsData = await fetchJobsFn(r.id);
+    const jobsData = await fetchJobsFn(r.id, attempt);
     const jobs = Array.isArray(jobsData?.jobs) ? jobsData.jobs : null;
-    if (!jobs && conclusion === "success") continue;
+    const mismatch = isTarget && jobsData && ((jobsData.run_id && jobsData.run_id !== r.id) || (jobsData.run_attempt && jobsData.run_attempt !== attempt));
+    if (!jobs || mismatch) { if (isTarget) countsError = true; if (conclusion === "success") continue; }
     const { goSec, webSec, failedJobs } = extractCIJobDurations(jobs || []);
-    const counts = fetchCountsFn && jobs && conclusion === "success" ? await fetchCountsFn(r, jobs) : null;
+    const counts = isTarget && jobs && !mismatch ? await fetchCountsFn(r, jobs) : null;
     if (goSec !== null || webSec !== null || conclusion !== "success") {
       cache[sha] = {
         runId: r.id, ...(r.run_attempt ? { runAttempt: r.run_attempt } : {}), conclusion,
@@ -315,15 +297,22 @@ export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, f
       fetched++;
     }
   }
-  return { cache, fetched };
+  return { cache, fetched, countsError };
 }
 
-export function buildCiCountsSummary(ciMap, headSha, fetchOk = true) {
-  const rows = Object.entries(ciMap || {}).filter(([, r]) => r?.conclusion === "success" && (r.goPassed != null || r.webPassed != null))
+export function buildCiCountsSummary(ciMap, headSha, fetchOk = true, countsError = false) {
+  const rows = Object.entries(ciMap || {})
+    .filter(([, r]) => r?.conclusion === "success" && (r.goPassed != null || r.webPassed != null))
     .sort((a, b) => (Date.parse(b[1].at) || 0) - (Date.parse(a[1].at) || 0));
-  if (!rows.length) return { status: fetchOk ? "missing" : "error", headSha, measuredSha: null, stale: false, goPassed: null, goSkipped: null, webPassed: null, webSkipped: null };
-  const [measuredSha, r] = rows[0], stale = Boolean(headSha && measuredSha !== headSha);
-  return { status: !fetchOk ? "error" : stale ? "stale" : "ok", headSha, measuredSha, runId: r.runId, runAttempt: r.runAttempt || 1, stale, goPassed: r.goPassed ?? null, goSkipped: r.goSkipped ?? null, goFailed: r.goFailed ?? null, webPassed: r.webPassed ?? null, webSkipped: r.webSkipped ?? null, webFailed: r.webFailed ?? null };
+  const [measuredSha = null, r] = rows[0] || [];
+  const stale = Boolean(rows.length && headSha && measuredSha !== headSha);
+  const status = !fetchOk || countsError ? "error" : !rows.length ? "missing" : stale ? "stale" : "ok";
+  return {
+    status, headSha, measuredSha, stale,
+    ...(r ? { runId: r.runId, runAttempt: r.runAttempt || 1 } : {}),
+    goPassed: r?.goPassed ?? null, goSkipped: r?.goSkipped ?? null, goFailed: r?.goFailed ?? null,
+    webPassed: r?.webPassed ?? null, webSkipped: r?.webSkipped ?? null, webFailed: r?.webFailed ?? null,
+  };
 }
 
 async function fetchGithubJSON(urlPath) {
@@ -356,12 +345,9 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes, hea
   const runsData = await fetchGithubJSON(buildCIWorkflowRunsPath(repoSlug, limit));
   if (!runsData || !Array.isArray(runsData.workflow_runs)) {
     console.error("[health] GitHub Actions API unavailable; using cached CI durations only.");
-    return { cache: applyNormalizedCiMap(cache), fetchOk: false };
+    return { cache: applyNormalizedCiMap(cache), fetchOk: false, countsError: false };
   }
-  let countsTargetSha = null;
-  const fetchCountsFn = (r, jobs) => {
-    if (countsTargetSha !== null || (headSha && r.head_sha !== headSha && r.conclusion !== "success")) return null;
-    countsTargetSha = r.head_sha;
+  const fetchCountsFn = (_r, jobs) => {
     const read = (base, mode) => {
       const job = jobs.find((j) => j.name === `${base} (ubuntu-latest)` || j.name === base);
       return parseTestBudgetCounts(job?.id ? tryGhText(["api", `repos/${repoSlug}/actions/jobs/${job.id}/logs`]) : "", mode);
@@ -369,11 +355,10 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes, hea
     const go = read("go-test", "go"), web = read("web-test", "web");
     return { goPassed: go.passed, goSkipped: go.skipped, goFailed: go.failed, webPassed: web.passed, webSkipped: web.skipped, webFailed: web.failed };
   };
-  const { cache: updatedCache, fetched } = await collectCIDurations(
+  const { cache: updatedCache, fetched, countsError } = await collectCIDurations(
     filterMainlineCIRuns(runsData.workflow_runs, validHashes),
-    (runId) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/jobs`),
-    cache,
-    fetchCountsFn,
+    (runId, attempt = 1) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/attempts/${attempt}/jobs`),
+    cache, fetchCountsFn, headSha,
   );
   cache = updatedCache;
   if (fetched > 0) {
@@ -381,7 +366,7 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes, hea
     fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2), "utf8");
     console.error(`[health] Fetched ${fetched} new CI duration records (total cached: ${Object.keys(cache).length}).`);
   }
-  return { cache: applyNormalizedCiMap(cache), fetchOk: true };
+  return { cache: applyNormalizedCiMap(cache), fetchOk: true, countsError };
 }
 
 function writeBrandAssets(repoRoot, outDir) {
@@ -510,8 +495,8 @@ async function main() {
   console.error(`[health] Batch-read ${blobs.size} tracked blobs in ${((Date.now() - tBatch) / 1000).toFixed(2)}s`);
 
   const headSha = commitsRaw.at(-1)?.hash || "";
-  const { cache: ciMap, fetchOk } = args.skipCI ? { cache: {}, fetchOk: true } : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes, headSha);
-  const ciCounts = buildCiCountsSummary(ciMap, headSha, fetchOk);
+  const { cache: ciMap, fetchOk, countsError } = args.skipCI ? { cache: {}, fetchOk: true, countsError: false } : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes, headSha);
+  const ciCounts = buildCiCountsSummary(ciMap, headSha, fetchOk, countsError);
   const authors = { ...KNOWN_AUTHORS }, st = createTrackerState();
   const { fileLines, fileAnalysis, knownWebFiles, webImportsByFile, dupTracker, subsystemLines, serverRoutesByFile, sqliteTablesByFile } = st;
   let curGoDeps = 0, curWebDeps = 0, curGoTests = 0, curWebTests = 0, curDebt = 0, curCodeDebt = 0, curTestSkips = 0;
@@ -522,7 +507,8 @@ async function main() {
 
   const fixWindow = [], reworkWindow = [], recentBizFilesWindow = [], wsBytesWindow = [], bizNetWindow = [], churnWindow = [], adrWindow = [];
   const lastTouchIdx = new Map(), records = [];
-  const recentChurn = recentBusinessChurn(gitText(churnLogArgs), classifyFile);
+  const rawChurn = gitText(churnLogArgs);
+  const recentChurn = recentBusinessChurn(rawChurn, classifyFile);
 
   if (since?.parent) {
     applyBaseTreeState(since.parent, st);
@@ -701,11 +687,18 @@ async function main() {
     .slice(0, 8);
 
   const benchHistory = loadNormalizedBenchHistory(args.benchHistory);
-  const { collectProbeCandidates, compareProbeCandidates } = await import("./rsi_probe.mjs");
+  const { collectProbeCandidates, compareProbeCandidates, collectCiMeta, collectBenchHistoryMeta, collectConservedWindow } = await import("./rsi_probe.mjs");
   const { buildHotspotReport, evaluateRatchet, scanWorkspace } = await import("./check.mjs");
+  const { parseChurnLog } = await import("./churn.mjs");
   const ratchet = readJsonFile(path.join(REPO_ROOT, "scripts/health/ratchet.json"), { version: 1, limits: { fileBuffer: 50 }, files: {} });
-  const scan = scanWorkspace(REPO_ROOT);
-  const { candidates } = collectProbeCandidates({ cache: ciMap, benchHistory, files: new Map(scan.bizFiles), ratchet, result: evaluateRatchet(scan, ratchet), churn: recentChurn, hotspots: new Set(buildHotspotReport(scan).hotspots.map((h) => h.path)) });
+  const scan = scanWorkspace(REPO_ROOT), files = new Map(scan.bizFiles);
+  for (const [f, e] of recentChurn) if (f.endsWith(".css") && (e.fixCount >= 3 || e.reworkCount >= 2) && fileLines.has(f)) files.set(f, { loc: fileLines.get(f) });
+  const { candidates } = collectProbeCandidates({
+    cache: ciMap, benchHistory, files, ratchet, result: evaluateRatchet(scan, ratchet), churn: recentChurn,
+    hotspots: new Set(buildHotspotReport(scan).hotspots.map((h) => h.path)),
+    ciMeta: args.skipCI ? null : collectCiMeta(ciMap), benchMeta: collectBenchHistoryMeta(args.benchHistory, REPO_ROOT),
+    conserved: collectConservedWindow(REPO_ROOT, parseChurnLog(rawChurn).reverse()),
+  });
   const rsi = buildRsiSummary({ repoRoot: REPO_ROOT, fileLines, topBigFiles, fixHotspots, benchHistory, probeTargets: selectPublicProbeTargets(candidates, compareProbeCandidates), ratchet });
   const subsystemLocs = Object.fromEntries([...subsystemLines.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]));
   const ciMeasuredCount = records.filter((r) => r.testSec !== null || r.goTestSec !== null || r.webTestSec !== null).length;
