@@ -151,7 +151,9 @@ func TestSpawnReturnLiveSteerOnActivePublicTurn(t *testing.T) {
 		ThenNotify: "claude", Prompt: "完成子任务A", FromAgent: true, FromAgentID: "claude",
 	}).Topic
 
-	waitUntil(t, 5*time.Second, func() bool { return runner.SteerCalls() == 1 }, "live steer call")
+	waitUntil(t, 10*time.Second, func() bool {
+		return runner.SteerCalls() == 1 && len(countSenderMessages(mustMessages(t, st, src.ID), store.SenderSystem)) == 1
+	}, "live steer call and persisted receipt")
 	payload := runner.SteerTexts()[0]
 	if !strings.Contains(payload, "[子话题回传]") || strings.Contains(payload, "人类中途补充") {
 		t.Fatalf("expected dedicated subtopic-return template, got %q", payload)

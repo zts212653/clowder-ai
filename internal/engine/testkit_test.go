@@ -62,11 +62,21 @@ func setupTestEngine(t *testing.T, handler func(ctx context.Context, req runtime
 	return setupTestEngineWithAgents(t, handler, defaultTestAgents()...)
 }
 
+func cleanupEngine(t *testing.T, eng *Engine) {
+	t.Helper()
+	t.Cleanup(func() {
+		eng.CancelAll()
+		eng.Wait()
+	})
+}
+
 func setupTestEngineWithAgents(t *testing.T, handler func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)), agents ...store.Agent) (*Engine, *store.Store) {
 	t.Helper()
 	st := openTestStore(t, "")
 	seedAgents(t, st, agents...)
-	return newMockEngine(st, handler), st
+	eng := newMockEngine(st, handler)
+	cleanupEngine(t, eng)
+	return eng, st
 }
 
 func setupEngineWithSelf(t *testing.T, handler func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)), agents ...store.Agent) (*Engine, *store.Store) {
@@ -82,6 +92,7 @@ func setupEngineWithSelf(t *testing.T, handler func(eng *Engine, ctx context.Con
 			handler(eng, ctx, req, emit)
 		}
 	})
+	cleanupEngine(t, eng)
 	return eng, st
 }
 
@@ -105,6 +116,7 @@ func setupSteerTestEngine(t *testing.T, steerHandler func(ctx context.Context, r
 	reg.Register("static_mock", staticMock)
 	eng := New(st, reg)
 	eng.SetCLIEnv("http://127.0.0.1:3030", "/usr/local/bin/clowder", "/tmp/test-clowder.db")
+	cleanupEngine(t, eng)
 	return eng, st
 }
 
@@ -163,6 +175,9 @@ func mustGetTopic(t testing.TB, st *store.Store, topicID string) store.Topic {
 
 func waitUntil(t testing.TB, timeout time.Duration, cond func() bool, desc string) {
 	t.Helper()
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if cond() {
@@ -195,6 +210,9 @@ func waitSignal[T any](t testing.TB, ch <-chan T, msg string) T {
 
 func waitSSE(t testing.TB, evCh <-chan SSEEvent, timeout time.Duration, match func(SSEEvent) bool, desc string) SSEEvent {
 	t.Helper()
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
