@@ -607,33 +607,54 @@ func (s *Store) ClearAgentAccountID(ctx context.Context, accountID string) error
 	return nil
 }
 
-// ClearUnboundAdapterSessions clears cached CLI sessions for all agents using
-// adapter without a dedicated account_id binding (called when the host active
-// account for that adapter is switched so turns start cleanly on the new account).
-func (s *Store) ClearUnboundAdapterSessions(ctx context.Context, adapter string) error {
+// ClearUnboundAdapterSessions clears cached CLI sessions and seen-message markers
+// for all agents using adapter without a dedicated account_id binding (called when
+// the host active account for that adapter changes so turns start cleanly).
+func (s *Store) ClearUnboundAdapterSessions(ctx context.Context, adapter string) (affectedAgents int, deletedSessions int, err error) {
 	adapter = strings.ToLower(strings.TrimSpace(adapter))
 	if adapter == "" {
-		return nil
+		return 0, 0, nil
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = ''`,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var affected int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = ''`,
+		adapter,
+	).Scan(&affected); err != nil {
+		return 0, 0, err
+	}
+	if affected == 0 {
+		if err := tx.Commit(); err != nil {
+			return 0, 0, err
+		}
+		return 0, 0, nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM agent_seen_messages WHERE agent_id IN (SELECT id FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = '')`,
+		adapter,
+	); err != nil {
+		return 0, 0, err
+	}
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM agent_sessions WHERE agent_id IN (SELECT id FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = '')`,
 		adapter,
 	)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	var affected []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			affected = append(affected, id)
-		}
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		return 0, 0, err
 	}
-	_ = rows.Close()
-	for _, agentID := range affected {
-		_ = s.ClearAllAgentSessions(ctx, agentID)
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
 	}
-	return nil
+	return int(affected), int(deleted), nil
 }
 
 // --- Agent Sessions & Seen Messages ---
