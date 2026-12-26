@@ -170,6 +170,7 @@ export interface Topic {
   needsReplyNote?: string;
   attentionMessageId?: string;
   attentionAgentId?: string;
+  attentionAt?: string;
   lastReadSeq: number;
   unreadCount: number;
   leadAgentId: string;

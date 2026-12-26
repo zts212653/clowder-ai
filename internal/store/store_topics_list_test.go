@@ -106,6 +106,35 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 		t.Fatalf("create dm ping: %v", err)
 	}
 
+	// 7. dm-error: newer DM error overrides older public error without leaking DM ID or drifting with topic updated_at.
+	dmErr, err := st.CreateTopic(ctx, Topic{Title: "dm-error", Status: TopicError, LeadAgentID: "antigravity"}, projectIDs)
+	if err != nil {
+		t.Fatalf("create dm-error: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: dmErr.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "claude", Content: "old pub err", ErrorText: "old boom", Status: StatusError,
+	}); err != nil {
+		t.Fatalf("create old pub err: %v", err)
+	}
+	dmErrMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: dmErr.ID, Channel: ChannelDM, SenderType: SenderAgent,
+		AgentID: "deepseek", RecipientAgentID: "codex", Content: "secret dm error", ErrorText: "transport failed", Status: StatusError,
+	})
+	if err != nil {
+		t.Fatalf("create dm err msg: %v", err)
+	}
+	wantDMErrAt := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	if _, err := st.db.ExecContext(ctx, `UPDATE messages SET created_at = ?, updated_at = ? WHERE id = ?`,
+		wantDMErrAt.Format(time.RFC3339Nano), wantDMErrAt.Format(time.RFC3339Nano), dmErrMsg.ID); err != nil {
+		t.Fatalf("pin dm err timestamp: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: dmErr.ID, Channel: ChannelPublic, SenderType: SenderUser, Content: "later follow-up", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("create follow-up msg: %v", err)
+	}
+
 	listed, err := st.ListTopics(ctx)
 	if err != nil {
 		t.Fatalf("ListTopics: %v", err)
@@ -114,8 +143,8 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 	for _, tp := range listed {
 		byID[tp.ID] = tp
 	}
-	if len(listed) != 5 {
-		t.Fatalf("ListTopics returned %d active topics, want 5 (archived excluded)", len(listed))
+	if len(listed) != 6 {
+		t.Fatalf("ListTopics returned %d active topics, want 6 (archived excluded)", len(listed))
 	}
 	if _, ok := byID[archived.ID]; ok {
 		t.Fatalf("archived topic %s must not appear in ListTopics", archived.ID)
@@ -127,6 +156,7 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 		errTopic.ID:   {errMsg.ID, "claude"},
 		noteOnly.ID:   {noteMsg.ID, ""},
 		dmOnly.ID:     {"", ""},
+		dmErr.ID:      {"", "deepseek"},
 	}
 	for id, want := range wantTargets {
 		got, ok := byID[id]
@@ -149,6 +179,9 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 			t.Fatalf("project hydration mismatch for %s: list=%d get=%d", id, len(got.Projects), len(single.Projects))
 		}
 	}
+	if got := byID[dmErr.ID]; got.AttentionAt == nil || !got.AttentionAt.Equal(wantDMErrAt) {
+		t.Fatalf("dm-error AttentionAt = %v, want %v", got.AttentionAt, wantDMErrAt)
+	}
 
 	attention, err := st.ListAttentionTopics(ctx)
 	if err != nil {
@@ -158,8 +191,8 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 	for _, tp := range attention {
 		attByID[tp.ID] = tp
 	}
-	if len(attention) != 3 {
-		t.Fatalf("ListAttentionTopics returned %d topics, want 3 (needs_reply + error + dm-only)", len(attention))
+	if len(attention) != 4 {
+		t.Fatalf("ListAttentionTopics returned %d topics, want 4 (needs_reply + error + dm-only + dm-error)", len(attention))
 	}
 	if _, ok := attByID[noteOnly.ID]; ok {
 		t.Fatalf("ListAttentionTopics must not include note-only topic %s", noteOnly.ID)
@@ -181,6 +214,10 @@ func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
 	}
 	if dmEntry.AttentionMessageID != "" || dmEntry.AttentionAgentID != "" {
 		t.Fatalf("ListAttentionTopics dm-only target = (%q, %q), want empty", dmEntry.AttentionMessageID, dmEntry.AttentionAgentID)
+	}
+	if got := attByID[dmErr.ID]; got.AttentionMessageID != "" || got.AttentionAgentID != "deepseek" || got.AttentionAt == nil || !got.AttentionAt.Equal(wantDMErrAt) {
+		t.Fatalf("ListAttentionTopics dm-error = (%q, %q, %v), want ('', 'deepseek', %v)",
+			got.AttentionMessageID, got.AttentionAgentID, got.AttentionAt, wantDMErrAt)
 	}
 }
 

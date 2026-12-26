@@ -524,7 +524,7 @@ export interface PRHint {
 }
 export interface WorktreeCleanupResult extends BranchResult {
   pathExists?: boolean;
-  targetId: string;
+  path: string;
   removed: boolean;
   reason?: string;
   file?: string;
@@ -570,7 +570,6 @@ export interface StorageEntry {
   cleanKind: string;
   singleOnly?: boolean;
   detached?: boolean;
-  cleanTargetId: string;
   projectId: string;
   lifecycle: string;
   topicId: string;
@@ -585,7 +584,6 @@ export interface CleanupProgress {
   removed: number;
   skipped: number;
   stopping?: boolean;
-  currentTargetId?: string;
   currentPath?: string;
 }
 
@@ -599,7 +597,6 @@ export interface StorageScanProgress {
 
 export interface StorageSnapshot extends PRHint {
   cleanup?: CleanupProgress;
-  cleanupResults?: WorktreeCleanupResult[];
   worktreeCheckFailed?: boolean;
   status: "idle" | "scanning" | "done" | "canceled" | "error";
   current: string;

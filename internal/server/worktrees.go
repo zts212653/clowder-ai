@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -532,13 +531,16 @@ func (s *Server) handleTopicWorktrees(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoveTopicWorktrees(w http.ResponseWriter, r *http.Request) {
+	if !localStorageRequest(r) {
+		writeErr(w, 403, storage.ErrUnsafe)
+		return
+	}
 	topicID := strings.TrimSpace(r.PathValue("id"))
 	tp, err := s.store.GetTopic(r.Context(), topicID)
 	if err != nil {
 		writeErrOrNotFound(w, http.StatusInternalServerError, err)
 		return
 	}
-
 	var body struct {
 		ProjectID     string            `json:"projectId"`
 		Path          string            `json:"path"`
@@ -562,22 +564,16 @@ func (s *Server) handleRemoveTopicWorktrees(w http.ResponseWriter, r *http.Reque
 
 	// Re-inspect live state on server before removing anything.
 	requested := removalPathKey(reqPaths[0])
-	var current projectWorktreesView
+	var current discoveredRepo
 	inspection, _ := s.prepareRepos(r.Context(), []store.Project{*targetProj}, tp.ID)
-	for _, repo := range inspection.views(r.Context(), tp.ID, nil) {
-		for _, wt := range repo.Worktrees {
-			if removalPathKey(wt.Path) == requested {
-				current = repo
-				break
-			}
+	for _, repo := range inspection.repos {
+		if slices.ContainsFunc(repo.list, func(w parsedWorktree) bool { return removalPathKey(w.Path) == requested }) {
+			current = repo
+			break
 		}
 	}
-	if !current.IsGitRepo {
+	if current.path == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("project is not a git repository"))
-		return
-	}
-	if len(body.VerifiedHeads) > 0 && !localStorageRequest(r) {
-		writeErr(w, 403, errors.New("仅本机支持核验"))
 		return
 	}
 	runCtx := context.Background()
@@ -645,79 +641,47 @@ type topicRemoval struct {
 	storage.BranchResult
 }
 
-func (inspection repoInspection) removeTopicWorktreeBatch(ctx, runCtx context.Context, current projectWorktreesView, reqPaths []string, heads map[string]string, verify func(context.Context, []storage.PRKey) storage.Verification) ([]string, []worktreeRemoveFailure, []topicRemoval) {
-	mainPath := current.RepoPath
-	results := []topicRemoval{}
-	byCanon := map[string]worktreeEntryView{}
-	for _, wt := range current.Worktrees {
-		if wt.IsMain {
-			mainPath = wt.Path
-		}
-		byCanon[removalPathKey(wt.Path)] = wt
+func (inspection repoInspection) removeTopicWorktreeBatch(ctx, runCtx context.Context, current discoveredRepo, reqPaths []string, heads map[string]string, verify func(context.Context, []storage.PRKey) storage.Verification) ([]string, []worktreeRemoveFailure, []topicRemoval) {
+	byPath := map[string]parsedWorktree{}
+	var base, owner string
+	if len(heads) > 0 {
+		owner = githubOrigin(ctx, current.path)
 	}
-
-	removed := []string{}
-	failed := []worktreeRemoveFailure{}
-	var keys []storage.PRKey
+	for _, wt := range current.list {
+		if wt.IsMain {
+			base = wt.Branch
+		}
+		byPath[removalPathKey(wt.Path)] = wt
+	}
+	removed, failed, results := []string{}, []worktreeRemoveFailure{}, []topicRemoval{}
+	var items []storage.Entry
 	for _, path := range reqPaths {
-		wt := byCanon[removalPathKey(path)]
-		if head := heads[wt.Path]; head != "" && head == wt.Head {
-			keys = append(keys, current.prKey(wt))
-		}
-	}
-	started := time.Now()
-	proofs := verify(ctx, keys).Proofs
-	if len(keys) > 0 {
-		log.Printf("topic verify targets=%d elapsed=%s", len(keys), time.Since(started))
-	}
-	pruned := false
-	for _, rawPath := range reqPaths {
-		if ctx.Err() != nil || runCtx.Err() != nil {
-			break
-		}
-		wt, ok := byCanon[removalPathKey(rawPath)]
-		if !ok {
-			failed = append(failed, worktreeRemoveFailure{Path: rawPath, Error: "未找到该 worktree"})
-			continue
-		}
-		if wt.IsMain {
-			failed = append(failed, worktreeRemoveFailure{Path: wt.Path, Error: "不能移除主仓"})
-			continue
-		}
-		if wt.Prunable && pruned {
-			removed = append(removed, wt.Path)
-			continue
-		}
-		target := storage.Entry{RepoPath: current.RepoPath, ProjectID: current.ProjectID, Path: wt.Path}
+		wt, ok := byPath[removalPathKey(path)]
 		expected := heads[wt.Path]
-		k := current.prKey(wt)
-		wt.Removable = false
-		for _, fresh := range inspection.views(ctx, "", &target) {
-			if fresh.MainBranch != current.MainBranch {
-				continue
-			}
-			for _, candidate := range fresh.Worktrees {
-				if removalPathKey(candidate.Path) != removalPathKey(wt.Path) || candidate.Branch != wt.Branch || candidate.Head != wt.Head || candidate.Prunable != wt.Prunable {
-					continue
-				}
-				if expected != "" && (expected != wt.Head || !applyProof(ctx, fresh, &candidate, k, proofs[k])) {
-					continue
-				}
-				wt = candidate
-			}
-		}
-		if !wt.Removable {
-			failed = append(failed, worktreeRemoveFailure{Path: rawPath, Error: "无法确认工位空闲且已合入，请刷新后重试"})
+		if !ok || wt.IsMain || expected != "" && expected != wt.Head {
+			failed = append(failed, worktreeRemoveFailure{path, removalMessage(storage.WorktreeResult{})})
 			continue
 		}
-		result := topicRemoval{Path: wt.Path}
-		if err := removeWorktree(runCtx, mainPath, current.MainBranch, wt, &result.BranchResult, inspection.recheck(target, wt, current.MainBranch, k, proofs[k])); err != nil {
-			failed = append(failed, worktreeRemoveFailure{Path: wt.Path, Error: removalMessage(err)})
+		e := storage.Entry{RepoPath: current.path, ProjectID: current.project.ID, MainBranch: base,
+			Path: wt.Path, Name: wt.Branch, Head: wt.Head, Detached: wt.Detached, Prunable: wt.Prunable}
+		if expected != "" {
+			e.RequireProof = true
+			e.PRKey = storage.PRKey{Repo: current.path, Owner: owner, Base: base, Head: wt.Head, Branch: wt.Branch}
+			if wt.Detached {
+				e.PRKey.Branch = ""
+			}
+		}
+		items = append(items, e)
+	}
+	src := storage.Sources{Verify: verify}
+	batch, _ := src.RemoveBatch(ctx, runCtx, items, inspection.removeEntry, nil)
+	for _, r := range batch.Results {
+		if !r.Removed {
+			failed = append(failed, worktreeRemoveFailure{r.Path, removalMessage(r)})
 			continue
 		}
-		results = append(results, result)
-		pruned = pruned || wt.Prunable
-		removed = append(removed, wt.Path)
+		results = append(results, topicRemoval{r.Path, r.BranchResult})
+		removed = append(removed, r.Path)
 	}
 	return removed, failed, results
 }

@@ -317,6 +317,7 @@ export function mergeTopicReadSnapshot(existing: Topic, incoming: Topic): Topic 
     needsReplyNote: incoming.needsReplyNote,
     attentionMessageId: incoming.attentionMessageId,
     attentionAgentId: incoming.attentionAgentId,
+    attentionAt: incoming.attentionAt,
   };
 }
 

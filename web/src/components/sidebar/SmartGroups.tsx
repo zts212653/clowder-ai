@@ -235,7 +235,10 @@ function SmartGroupsBody({
         elapsed={s.elapsed}
         available={s.available}
         agent={s.agent}
+        fast={s.fast}
+        pending={s.pending}
         onSelectMember={s.setMember}
+        onSwitchFast={() => void s.generate(s.fixed, s.fast)}
       />
     );
   }

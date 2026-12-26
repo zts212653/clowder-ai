@@ -30,7 +30,7 @@ func resolveCacheFile(dataPath string) string {
 	return filepath.Join(filepath.Dir(dataPath), cacheFile)
 }
 
-// sanitizeForCache strips all live deletion tokens, file identities, and transient
+// sanitizeForCache strips file identities, and transient
 // runtime state so restored snapshots can never grant deletion or reveal authority.
 func sanitizeForCache(v Snapshot) Snapshot {
 	out := v
@@ -39,7 +39,6 @@ func sanitizeForCache(v Snapshot) Snapshot {
 	out.Current = ""
 	out.Error = ""
 	out.Cleanup = nil
-	out.CleanupResults = nil
 	out.Scan = nil
 	out.Volumes = slices.Clone(v.Volumes)
 	if v.Groups != nil {
@@ -53,7 +52,6 @@ func sanitizeForCache(v Snapshot) Snapshot {
 	if v.Entries != nil {
 		entries := make([]Entry, len(v.Entries))
 		for i, e := range v.Entries {
-			e.CleanTargetID = ""
 			e.PRKey = PRKey{}
 			e.MergeOID = ""
 			e.original = nil

@@ -112,33 +112,6 @@ func (m *Manager) resolveProactiveCue(ctx context.Context, rawCue string, loops 
 	return c
 }
 
-type proactiveReservation struct {
-	seq uint64
-	at  string
-	ts  time.Time
-}
-
-func (m *Manager) recomputeLastProactiveAtLocked() {
-	bestAt := m.proactiveCommittedAt
-	bestTS := m.proactiveCommittedTS
-	for _, p := range m.proactivePending {
-		if bestAt == "" || !p.ts.Before(bestTS) {
-			bestAt = p.at
-			bestTS = p.ts
-		}
-	}
-	m.cfg.LastProactiveAt = bestAt
-}
-
-func (m *Manager) removeProactivePendingLocked(seq uint64) {
-	for i, p := range m.proactivePending {
-		if p.seq == seq {
-			m.proactivePending = append(m.proactivePending[:i], m.proactivePending[i+1:]...)
-			return
-		}
-	}
-}
-
 // PostProactiveMessage delivers a proactive short message from the main cat into the daily companion topic,
 // enforcing daily cap and cooldown gates.
 func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string) (SayResult, error) {
@@ -170,25 +143,12 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 
 	now := m.nowFn()
 	today := now.In(time.Local).Format("2006-01-02")
-	prevDay := m.cfg.ProactiveDay
-	prevSent := m.cfg.ProactiveSentToday
-	prevLastAt := m.cfg.LastProactiveAt
-
-	if len(m.proactivePending) == 0 {
-		m.proactiveCommittedAt = m.cfg.LastProactiveAt
-		if parsed, err := time.Parse(time.RFC3339, m.cfg.LastProactiveAt); err == nil {
-			m.proactiveCommittedTS = parsed
-		} else {
-			m.proactiveCommittedTS = time.Time{}
-		}
-	}
-
+	sentToday := m.cfg.ProactiveSentToday
 	if m.cfg.ProactiveDay != today {
-		m.cfg.ProactiveDay = today
-		m.cfg.ProactiveSentToday = 0
+		sentToday = 0
 	}
-	if m.cfg.MaxProactivePerDay > 0 && m.cfg.ProactiveSentToday >= m.cfg.MaxProactivePerDay {
-		reason := fmt.Sprintf("今日主动开口已达上限（%d/%d）", m.cfg.ProactiveSentToday, m.cfg.MaxProactivePerDay)
+	if m.cfg.MaxProactivePerDay > 0 && sentToday >= m.cfg.MaxProactivePerDay {
+		reason := fmt.Sprintf("今日主动开口已达上限（%d/%d）", sentToday, m.cfg.MaxProactivePerDay)
 		m.mu.Unlock()
 		return SayResult{Sent: false, Gated: true, GateReason: reason}, nil
 	}
@@ -204,53 +164,12 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		}
 	}
 
-	// Atomically reserve daily quota and cooldown slot inside the same critical section
-	// to prevent concurrent callers from bypassing the gate (TOCTOU).
-	reservedTS := now.UTC().Truncate(time.Second)
-	reservedAt := reservedTS.Format(time.RFC3339)
-	m.proactiveSeq++
-	reserveSeq := m.proactiveSeq
-	m.proactivePending = append(m.proactivePending, proactiveReservation{
-		seq: reserveSeq,
-		at:  reservedAt,
-		ts:  reservedTS,
-	})
-	m.cfg.ProactiveDay = today
-	m.cfg.ProactiveSentToday++
-	m.recomputeLastProactiveAtLocked()
-	if err := m.saveConfigLocked(); err != nil {
-		m.removeProactivePendingLocked(reserveSeq)
-		m.cfg.ProactiveDay = prevDay
-		m.cfg.ProactiveSentToday = prevSent
-		m.cfg.LastProactiveAt = prevLastAt
-		m.mu.Unlock()
-		return SayResult{}, err
-	}
-	loopsSnap := append([]OpenLoop(nil), m.loops...)
-	memsSnap := append([]Memory(nil), m.memories...)
-	m.mu.Unlock()
-
-	rollbackReservation := func() {
-		m.mu.Lock()
-		m.removeProactivePendingLocked(reserveSeq)
-		if m.cfg.ProactiveDay == today && m.cfg.ProactiveSentToday > 0 {
-			m.cfg.ProactiveSentToday--
-		}
-		m.recomputeLastProactiveAtLocked()
-		if m.cfg.ProactiveDay == today && m.cfg.ProactiveSentToday == 0 && len(m.proactivePending) == 0 && prevDay != today {
-			m.cfg.ProactiveDay = prevDay
-			m.cfg.ProactiveSentToday = prevSent
-		}
-		_ = m.saveConfigLocked()
-		m.mu.Unlock()
-	}
-
 	senderName := mainID
 	if a, err := m.store.GetAgent(ctx, mainID); err == nil && a.DisplayName != "" {
 		senderName = a.DisplayName
 	}
 	routingNote := "proactive"
-	if c := m.resolveProactiveCue(ctx, cue, loopsSnap, memsSnap); c != "" {
+	if c := m.resolveProactiveCue(ctx, cue, m.loops, m.memories); c != "" {
 		routingNote = "proactive:" + c
 	}
 	msg, err := m.store.CreateMessage(ctx, store.Message{
@@ -264,21 +183,21 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		Channel:     store.ChannelPublic,
 	})
 	if err != nil {
-		rollbackReservation()
+		m.mu.Unlock()
 		return SayResult{}, err
 	}
-	tp, _ := m.store.TouchTopicActivity(ctx, topicID)
-
-	m.mu.Lock()
-	m.removeProactivePendingLocked(reserveSeq)
-	if m.proactiveCommittedAt == "" || !reservedTS.Before(m.proactiveCommittedTS) {
-		m.proactiveCommittedAt = reservedAt
-		m.proactiveCommittedTS = reservedTS
-	}
+	m.cfg.ProactiveDay = today
+	m.cfg.ProactiveSentToday = sentToday + 1
+	m.cfg.LastProactiveAt = now.UTC().Format(time.RFC3339)
 	if m.organizing {
 		m.runSentSay = true
 	}
+	err = m.saveConfigLocked()
 	m.mu.Unlock()
+	if err != nil {
+		return SayResult{}, err
+	}
+	tp, _ := m.store.TouchTopicActivity(ctx, topicID)
 
 	if m.engine != nil {
 		m.engine.Broker().Publish(topicID, engine.SSEEvent{Type: "message_created", Data: msg})

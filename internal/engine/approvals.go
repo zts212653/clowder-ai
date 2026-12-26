@@ -104,8 +104,6 @@ type ResolveApprovalInput struct {
 	DecidedBy  string
 	// Optional confirmation baselines forwarded to preflight handlers.
 	ExpectedVersion *int64
-	ExpectedDigest  string
-	BackupCurrent   bool
 }
 
 // RegisterApprovalHandler registers or replaces a server-side action executor.

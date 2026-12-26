@@ -62,18 +62,16 @@ type GroupMeta struct {
 }
 
 type CleanupProgress struct {
-	Phase           string `json:"phase"`
-	Total           int    `json:"total"`
-	Completed       int    `json:"completed"`
-	Removed         int    `json:"removed"`
-	Skipped         int    `json:"skipped"`
-	Stopping        bool   `json:"stopping,omitempty"`
-	CurrentTargetID string `json:"currentTargetId,omitempty"`
-	CurrentPath     string `json:"currentPath,omitempty"`
+	Phase       string `json:"phase"`
+	Total       int    `json:"total"`
+	Completed   int    `json:"completed"`
+	Removed     int    `json:"removed"`
+	Skipped     int    `json:"skipped"`
+	Stopping    bool   `json:"stopping,omitempty"`
+	CurrentPath string `json:"currentPath,omitempty"`
 }
 type Snapshot struct {
-	CleanupResults []WorktreeResult `json:"cleanupResults,omitempty"`
-	Cleanup        *CleanupProgress `json:"cleanup,omitempty"`
+	Cleanup *CleanupProgress `json:"cleanup,omitempty"`
 	PRHint
 	WorktreeCheckFailed bool                 `json:"worktreeCheckFailed,omitempty"`
 	Status              string               `json:"status"`
@@ -117,38 +115,41 @@ const (
 )
 
 type Entry struct {
-	Head          string          `json:"-"`
-	Detached      bool            `json:"detached,omitempty"`
-	SingleOnly    bool            `json:"singleOnly,omitempty"`
-	Status        *WorktreeStatus `json:"worktreeStatus,omitempty"`
-	PR            *PRFact         `json:"pr,omitempty"`
-	PathExists    *bool           `json:"pathExists,omitempty"`
-	PRKey         PRKey           `json:"-"`
-	PRNumber      int             `json:"prNumber,omitempty"`
-	MergeOID      string          `json:"-"`
-	Orphan        bool            `json:"orphan,omitempty"`
-	Cached        bool            `json:"cached,omitempty"`
-	RepoName      string          `json:"repoName,omitempty"`
-	RepoPath      string          `json:"repoPath,omitempty"`
-	SizeState     string          `json:"sizeState"`
-	Group         string          `json:"group"`
-	Category      string          `json:"category"`
-	Name          string          `json:"name"`
-	Path          string          `json:"path"`
-	TopChildren   []Child         `json:"topChildren"`
-	CleanKind     string          `json:"cleanKind"`
-	CleanTargetID string          `json:"cleanTargetId"`
-	ProjectID     string          `json:"projectId"`
-	Lifecycle     string          `json:"lifecycle"`
-	TopicID       string          `json:"topicId"`
-	AgentIDs      []string        `json:"agentIds"`
+	RequireProof bool            `json:"-"`
+	Prunable     bool            `json:"-"`
+	MainBranch   string          `json:"-"`
+	Head         string          `json:"-"`
+	Detached     bool            `json:"detached,omitempty"`
+	SingleOnly   bool            `json:"singleOnly,omitempty"`
+	Status       *WorktreeStatus `json:"worktreeStatus,omitempty"`
+	PR           *PRFact         `json:"pr,omitempty"`
+	PathExists   *bool           `json:"pathExists,omitempty"`
+	PRKey        PRKey           `json:"-"`
+	PRNumber     int             `json:"prNumber,omitempty"`
+	MergeOID     string          `json:"-"`
+	Orphan       bool            `json:"orphan,omitempty"`
+	Cached       bool            `json:"cached,omitempty"`
+	RepoName     string          `json:"repoName,omitempty"`
+	RepoPath     string          `json:"repoPath,omitempty"`
+	SizeState    string          `json:"sizeState"`
+	Group        string          `json:"group"`
+	Category     string          `json:"category"`
+	Name         string          `json:"name"`
+	Path         string          `json:"path"`
+	TopChildren  []Child         `json:"topChildren"`
+	CleanKind    string          `json:"cleanKind"`
+
+	ProjectID string   `json:"projectId"`
+	Lifecycle string   `json:"lifecycle"`
+	TopicID   string   `json:"topicId"`
+	AgentIDs  []string `json:"agentIds"`
 	Counts
 	original os.FileInfo
 }
 
 type Target struct {
 	Kind      string `json:"kind"`
-	TargetID  string `json:"targetId"`
+	Path      string `json:"path"`
 	ProjectID string `json:"projectId"`
 }
 

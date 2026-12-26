@@ -78,8 +78,6 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 			if preflight, ok := handler.(ApprovalPreflightHandler); ok {
 				if err := preflight.Preflight(ctx, cur, ApprovalPreflightRequest{
 					ExpectedVersion: in.ExpectedVersion,
-					ExpectedDigest:  strings.TrimSpace(in.ExpectedDigest),
-					BackupCurrent:   in.BackupCurrent,
 				}); err != nil {
 					return store.Approval{}, err
 				}

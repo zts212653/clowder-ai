@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -197,10 +196,9 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 		if e.Group != "untracked" {
 			continue
 		}
-		if e.CleanKind == CleanKindUntrackedShell && e.CleanTargetID != "" {
+		if e.CleanKind == CleanKindUntrackedShell {
 			result.CleanBytes -= e.Bytes
 			e.CleanKind = ""
-			e.CleanTargetID = ""
 		}
 		if result.WorktreeCheckFailed || e.SizeState != SizeComplete || e.original == nil || e.UnreadableCount > 0 || ctx.Err() != nil {
 			if e.Category == "" {
@@ -209,10 +207,7 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 			continue
 		}
 		e.Category = ClassifyUntrackedCtx(ctx, e.Path, e.original)
-		if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 {
-			e.CleanKind = CleanKindUntrackedShell
-			result.grantCleanup(e)
-		} else if e.Category == UntrackedLinkShell {
+		if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 || e.Category == UntrackedLinkShell {
 			e.CleanKind = CleanKindUntrackedShell
 			result.grantCleanup(e)
 		}
@@ -452,7 +447,7 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 			e.Lifecycle = "merged"
 			e.PRNumber = proof.Number
 			e.MergeOID = proof.MergeOID
-			if e.SizeState == SizeComplete && e.original != nil && e.original.IsDir() && e.CleanTargetID == "" {
+			if e.SizeState == SizeComplete && e.original != nil && e.original.IsDir() {
 				e.CleanKind = "merged_worktree"
 				w.result.grantCleanup(e)
 			}
@@ -491,7 +486,6 @@ func (w *walker) finish(e Entry) {
 }
 
 func (s *Snapshot) grantCleanup(e *Entry) {
-	e.CleanTargetID = rand.Text()
 	s.CleanBytes += e.cleanBytes()
 }
 

@@ -110,8 +110,7 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 		}
 		return err
 	}
-	drift := state.Version != payload.BaseVersion
-	if state.Version != expected || (drift && !req.BackupCurrent) {
+	if state.Version != expected {
 		return evolutionPreflightError(payload.TargetType+"_version_conflict",
 			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, state.Version), payload, expected, state)
 	}
@@ -134,13 +133,7 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	if err != nil {
 		return nil, "", err
 	}
-	drift := state.Version != payload.BaseVersion
-	if state.Version != expected || (drift && !opts.BackupCurrent) {
-		return nil, "", fmt.Errorf("目标版本已变化（期望 v%d，当前 v%d）", expected, state.Version)
-	}
-	if !payload.Delete && state.Text == payload.AfterText {
-		return nil, "", errors.New("当前内容已符合提案建议，无需重复应用")
-	}
+
 	if payload.Delete {
 		if err := h.server.companionMgr().DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
 			return nil, "", err
@@ -186,12 +179,7 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 	if err := json.Unmarshal(raw, &probe); err != nil || probe == nil {
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案载荷格式无效")
 	}
-	if rawSamples, ok := probe["samples"]; ok {
-		var samples []json.RawMessage
-		if json.Unmarshal(rawSamples, &samples) != nil || len(samples) > 0 {
-			return evolutionPayload{}, evolutionTargetState{}, errors.New("固定样张校验暂未启用，请先不要传入 samples")
-		}
-	}
+
 	var in evolutionPayload
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案载荷格式无效")
@@ -218,9 +206,7 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 	if evErr != nil {
 		return evolutionPayload{}, evolutionTargetState{}, evErr
 	}
-	if rawMove, ok := probe["move"]; ok && strings.TrimSpace(string(rawMove)) != "null" {
-		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案已不再支持 move 复合转存，请单独调用 clowder memory save")
-	}
+
 	if in.Delete {
 		if in.TargetType != "memory" || in.Field != "" {
 			return evolutionPayload{}, evolutionTargetState{}, errors.New("仅支持删除活记忆（targetType=memory）")
