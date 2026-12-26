@@ -1,12 +1,43 @@
-import type { Approval, ApprovalOption, WorkCardRef } from "./api";
+import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
+
+export const EVOLUTION_APPLY_ACTION = "evolution.apply";
+export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
 
 export type ApprovalSettledState =
   | "pending"
   | "approved"
+  | "auto_updated"
+  | "undone"
   | "custom_reply"
   | "skipped"
   | "rejected"
   | "canceled";
+
+export function parseEvolutionExecResult(raw?: string): EvolutionExecResult | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as EvolutionExecResult;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAutoEvolutionApproval(
+  approval: Pick<Approval, "actionType" | "decidedBy">,
+): boolean {
+  return (
+    approval.actionType === EVOLUTION_APPLY_ACTION &&
+    approval.decidedBy === EVOLUTION_AUTO_DECIDER
+  );
+}
+
+export function isEvolutionUndone(
+  approval: Pick<Approval, "actionType" | "execResultJson">,
+): boolean {
+  if (approval.actionType !== EVOLUTION_APPLY_ACTION) return false;
+  return Boolean(parseEvolutionExecResult(approval.execResultJson)?.undone);
+}
 
 /**
  * Classifies an approval/decision into its canonical display state so inline
@@ -15,12 +46,27 @@ export type ApprovalSettledState =
  * For `kind === "decision"`, `status === "rejected"` encodes two outcomes:
  * - non-empty `decisionReason` -> user submitted a custom response (`custom_reply`)
  * - empty `decisionReason` -> user skipped the decision card (`skipped`)
+ *
+ * For `actionType === "evolution.apply"`:
+ * - succeeded & `execResultJson.undone` -> `undone`
+ * - succeeded & `decidedBy === "system:evolution-auto"` -> `auto_updated`
  */
 export function classifyApprovalState(
-  approval: Pick<Approval, "kind" | "status" | "decisionReason">,
+  approval: Pick<Approval, "kind" | "status" | "decisionReason"> &
+    Partial<Pick<Approval, "actionType" | "decidedBy" | "execStatus" | "execResultJson">>,
 ): ApprovalSettledState {
   if (approval.status === "pending") return "pending";
-  if (approval.status === "approved") return "approved";
+  if (approval.status === "approved") {
+    if (approval.actionType === EVOLUTION_APPLY_ACTION && approval.execStatus === "succeeded") {
+      if (isEvolutionUndone(approval as Pick<Approval, "actionType" | "execResultJson">)) {
+        return "undone";
+      }
+      if (approval.decidedBy === EVOLUTION_AUTO_DECIDER) {
+        return "auto_updated";
+      }
+    }
+    return "approved";
+  }
   if (approval.status === "canceled") return "canceled";
   if (approval.kind === "decision") {
     return approval.decisionReason?.trim() ? "custom_reply" : "skipped";

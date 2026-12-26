@@ -11,11 +11,13 @@ import {
 import type { Agent, Approval, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
+  EVOLUTION_APPLY_ACTION,
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   classifyApprovalState,
   resolveDecisionForm,
 } from "../lib/approvalCard";
+import { EvolutionApprovalCardSection } from "./EvolutionApprovalCardBody";
 
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
@@ -36,7 +38,12 @@ type Props = (
   agents: Agent[];
   onResolve: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: {
+      decision: "approve" | "reject" | "choose";
+      option?: string;
+      reason?: string;
+      expectedVersion?: number;
+    },
   ) => Promise<Approval | void>;
 };
 
@@ -56,6 +63,16 @@ function ApprovalStatusChip({
   label: string;
 }) {
   const { L } = useI18n();
+  if (approvalState === "auto_updated") {
+    return (
+      <span className="inline-apr-chip is-approved">
+        <Check size={11} /> {L("自动更新", "Auto-updated")}
+      </span>
+    );
+  }
+  if (approvalState === "undone") {
+    return <span className="inline-apr-chip is-rejected">{L("已撤回", "Undone")}</span>;
+  }
   if (approvalState === "approved") {
     if (approval.execStatus === "failed") {
       return (
@@ -82,7 +99,25 @@ function ApprovalStatusChip({
     return <span className="inline-apr-chip is-rejected">{L("已跳过", "Skipped")}</span>;
   }
   if (approvalState === "rejected") {
-    if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
+    if (approval.actionType === EVOLUTION_APPLY_ACTION) {
+    return (
+      <>
+        {!isPending && (
+          <ApprovalSettledSummary approval={approval} approvalState={approvalState} />
+        )}
+        <EvolutionApprovalCardSection
+          approval={approval}
+          agents={agents}
+          isPending={isPending}
+          isRemoteHost={isRemoteHost}
+          submitting={ctrl.submitting}
+          submittingAction={ctrl.submittingAction}
+          onRunResolve={ctrl.runResolve}
+        />
+      </>
+    );
+  }
+  if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
       return <span className="inline-apr-chip is-rejected">{L("已跳过", "Skipped")}</span>;
     }
     return (
@@ -425,19 +460,23 @@ function ApprovalSettledSummary({
   return (
     <div className="inline-apr-settled">
       <div className="inline-apr-settled-main">
-        {approvalState === "approved"
-          ? approval.chosenOption
-            ? L(`已拍板：${approval.chosenOption}`, `Decided: ${approval.chosenOption}`)
-            : approval.execStatus === "failed"
-              ? L("已批准 · 执行失败", "Approved · Execution failed")
-              : L("已批准", "Approved")
-          : approvalState === "custom_reply"
-            ? L("自定义回复", "Custom response")
-            : approvalState === "skipped"
-              ? L("已跳过", "Skipped")
-              : approvalState === "rejected"
-                ? L("已拒绝", "Rejected")
-                : L("已撤回", "Canceled")}
+        {approvalState === "auto_updated"
+          ? L("已自动更新", "Auto-updated")
+          : approvalState === "undone"
+            ? L("已撤回这次更新", "Update undone")
+            : approvalState === "approved"
+              ? approval.chosenOption
+                ? L(`已拍板：${approval.chosenOption}`, `Decided: ${approval.chosenOption}`)
+                : approval.execStatus === "failed"
+                  ? L("已批准 · 执行失败", "Approved · Execution failed")
+                  : L("已批准", "Approved")
+              : approvalState === "custom_reply"
+                ? L("自定义回复", "Custom response")
+                : approvalState === "skipped"
+                  ? L("已跳过", "Skipped")
+                  : approvalState === "rejected"
+                    ? L("已拒绝", "Rejected")
+                    : L("已撤回", "Canceled")}
       </div>
       {approval.execStatus === "succeeded" && approval.execSummary && (
         <div className="inline-apr-settled-sub">{approval.execSummary}</div>
@@ -530,9 +569,14 @@ function useApprovalCardController({
 
   const submitting = submittingAction !== null;
   const runResolve = async (
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: {
+      decision: "approve" | "reject" | "choose";
+      option?: string;
+      reason?: string;
+      expectedVersion?: number;
+    },
     actionKey: Exclude<SubmittingAction, null> = body.decision,
-  ): Promise<{ ok: boolean; approval?: Approval }> => {
+  ): Promise<{ ok: boolean; approval?: Approval; error?: unknown }> => {
     if (submitting) return { ok: false };
     setSubmittingAction(actionKey);
     setErrMsg("");
@@ -542,7 +586,7 @@ function useApprovalCardController({
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
-      return { ok: false };
+      return { ok: false, error: e };
     } finally {
       setSubmittingAction(null);
     }
@@ -590,6 +634,24 @@ function ApprovalCardFooter({
   isRemoteHost: boolean;
   onSubmitDecision: () => void;
 }) {
+  if (approval.actionType === EVOLUTION_APPLY_ACTION) {
+    return (
+      <>
+        {!isPending && (
+          <ApprovalSettledSummary approval={approval} approvalState={approvalState} />
+        )}
+        <EvolutionApprovalCardSection
+          approval={approval}
+          agents={agents}
+          isPending={isPending}
+          isRemoteHost={isRemoteHost}
+          submitting={ctrl.submitting}
+          submittingAction={ctrl.submittingAction}
+          onRunResolve={ctrl.runResolve}
+        />
+      </>
+    );
+  }
   if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
     return (
       <FeedbackDraftFooter

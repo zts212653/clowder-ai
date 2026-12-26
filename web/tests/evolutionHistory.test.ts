@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  EVOLUTION_APPLY_ACTION,
+  EVOLUTION_AUTO_DECIDER,
+  classifyApprovalState,
+  isAutoEvolutionApproval,
+  isEvolutionUndone,
+  parseEvolutionExecResult,
+} from "../src/lib/approvalCard.ts";
+import {
+  diffEvolutionText,
+  formatEvolutionTargetFallback,
+  formatEvolutionUndoBlockedReason,
+} from "../src/lib/evolutionDiff.ts";
+
+const L = (zh: string, _en: string) => zh;
+
+test("diffEvolutionText handles Chinese char-level edits, clear, initial, and emoji", () => {
+  const same = diffEvolutionText("你好世界", "你好世界");
+  assert.equal(same.isUnchanged, true);
+  assert.equal(same.addedChars, 0);
+  assert.equal(same.removedChars, 0);
+
+  const edit = diffEvolutionText("喜欢用 Go 写后端服务", "喜欢用 Go 和 TS 写全栈服务");
+  assert.equal(edit.isUnchanged, false);
+  assert.equal(edit.isCleared, false);
+  assert.equal(edit.isInitial, false);
+  assert.equal(edit.segments.filter((s) => s.kind !== "del").map((s) => s.text).join(""), "喜欢用 Go 和 TS 写全栈服务");
+  assert.equal(edit.segments.filter((s) => s.kind !== "add").map((s) => s.text).join(""), "喜欢用 Go 写后端服务");
+
+  const cleared = diffEvolutionText("旧记忆内容", "");
+  assert.equal(cleared.isCleared, true);
+  assert.equal(cleared.removedChars, 5);
+  assert.equal(cleared.addedChars, 0);
+
+  const initial = diffEvolutionText("", "新偏好：先看源码再下结论");
+  assert.equal(initial.isInitial, true);
+  assert.equal(initial.addedChars, 12);
+  assert.equal(initial.removedChars, 0);
+
+  const emoji = diffEvolutionText("猫咖🐱真香", "猫咖🐶真香");
+  assert.equal(emoji.removedChars, 1);
+  assert.equal(emoji.addedChars, 1);
+  assert.equal(emoji.segments.find((s) => s.kind === "del")?.text, "🐱");
+  assert.equal(emoji.segments.find((s) => s.kind === "add")?.text, "🐶");
+});
+
+test("diffEvolutionText falls back safely on very large inputs without O(N^2) blowup", () => {
+  const a = "甲".repeat(500) + "乙";
+  const b = "丙".repeat(500) + "丁";
+  const res = diffEvolutionText(a, b);
+  assert.equal(res.isUnchanged, false);
+  assert.equal(res.removedChars, 501);
+  assert.equal(res.addedChars, 501);
+});
+
+test("classifyApprovalState distinguishes auto_updated, undone, failed, and legacy approved", () => {
+  const autoApr = {
+    kind: "action" as const,
+    status: "approved" as const,
+    actionType: EVOLUTION_APPLY_ACTION,
+    decidedBy: EVOLUTION_AUTO_DECIDER,
+    execStatus: "succeeded" as const,
+    execResultJson: JSON.stringify({ targetType: "memory", targetId: "m1", beforeSnapshotVersion: 1, afterVersion: 2 }),
+  };
+  assert.equal(isAutoEvolutionApproval(autoApr), true);
+  assert.equal(isEvolutionUndone(autoApr), false);
+  assert.equal(classifyApprovalState(autoApr), "auto_updated");
+
+  const undoneApr = {
+    ...autoApr,
+    execResultJson: JSON.stringify({
+      targetType: "memory",
+      targetId: "m1",
+      beforeSnapshotVersion: 1,
+      afterVersion: 2,
+      undone: true,
+      undoVersion: 3,
+    }),
+  };
+  assert.equal(isEvolutionUndone(undoneApr), true);
+  assert.equal(classifyApprovalState(undoneApr), "undone");
+
+  const failedApr = {
+    ...autoApr,
+    execStatus: "failed" as const,
+    execResultJson: JSON.stringify({
+      targetType: "memory",
+      targetId: "m1",
+      moveId: "mem_123",
+    }),
+  };
+  assert.equal(classifyApprovalState(failedApr), "approved");
+  assert.equal(parseEvolutionExecResult(failedApr.execResultJson)?.moveId, "mem_123");
+
+  const legacyHumanApr = {
+    kind: "action" as const,
+    status: "approved" as const,
+    actionType: EVOLUTION_APPLY_ACTION,
+    decidedBy: "human",
+    execStatus: "succeeded" as const,
+  };
+  assert.equal(isAutoEvolutionApproval(legacyHumanApr), false);
+  assert.equal(classifyApprovalState(legacyHumanApr), "approved");
+});
+
+test("evolution fallback labels and blocked undo reasons use human Chinese text", () => {
+  assert.equal(formatEvolutionTargetFallback("memory", L), "活记忆");
+  assert.equal(formatEvolutionTargetFallback("profile", L), "成员画像");
+  assert.match(formatEvolutionUndoBlockedReason("auto_rollback_not_latest", L), /管理页/);
+  assert.match(formatEvolutionUndoBlockedReason("auto_rollback_manual_override", L), /手动编辑/);
+  assert.match(formatEvolutionUndoBlockedReason("snapshot_missing", L), /快照/);
+  assert.match(formatEvolutionUndoBlockedReason("delete_not_undoable", L), /永久删除/);
+  assert.match(formatEvolutionUndoBlockedReason("already_undone", L), /已经撤回/);
+});

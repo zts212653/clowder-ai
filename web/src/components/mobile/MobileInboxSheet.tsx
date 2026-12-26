@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, type Agent, type Approval } from "../../lib/api";
-import { classifyApprovalState } from "../../lib/approvalCard";
+import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
+import { EvolutionDetailModal } from "../EvolutionDetailModal";
 import { InlineApprovalCard } from "../InlineApprovalCard";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import type { MultiHostInboxEntry } from "./mobileTypes";
@@ -32,6 +33,8 @@ type InboxResolveBody = {
 function formatApprovalStateLabel(apr: Approval, L: (zh: string, en: string) => string): string {
   if (apr.chosenOption) return apr.chosenOption;
   const st = classifyApprovalState(apr);
+  if (st === "auto_updated") return L("自动更新", "Auto-updated");
+  if (st === "undone") return L("已撤回", "Undone");
   if (st === "approved") {
     return apr.execStatus === "failed" ? L("执行失败", "Failed") : L("已通过", "Approved");
   }
@@ -158,41 +161,53 @@ function MobileInboxHistoryList({
   activeHostId,
   L,
   onSelectTopic,
+  onOpenEvolution,
 }: {
   handledApprovals: Approval[];
   agents: Agent[];
   activeHostId: string | undefined;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
+  onOpenEvolution: (apr: Approval) => void;
 }) {
   if (handledApprovals.length === 0) {
     return <div className="m-bs-empty">{L("暂无历史审批记录", "No approval history yet")}</div>;
   }
   return (
     <div className="m-bs-group">
-      {handledApprovals.map((apr, idx) => (
-        <div className="approval-history-row" key={apr.id}>
-          {idx > 0 && <div className="m-bs-div" />}
-          <button
-            type="button"
-            className="m-bs-row"
-            onClick={() =>
-              onSelectTopic(apr.topicId, undefined, apr.cardMessageId || apr.sourceMessageId || undefined)
-            }
-          >
-            <span className="m-bs-row-main">
-              <span className="m-bs-row-title">{apr.title}</span>
-              <span className="m-bs-row-sub">
-                {apr.topicTitle || L("未命名话题", "Untitled topic")}
+      {handledApprovals.map((apr, idx) => {
+        const isEvolution = apr.actionType === EVOLUTION_APPLY_ACTION;
+        const st = classifyApprovalState(apr);
+        const isErr = apr.execStatus === "failed";
+        const isUndone = st === "undone";
+        return (
+          <div className="approval-history-row" key={apr.id}>
+            {idx > 0 && <div className="m-bs-div" />}
+            <button
+              type="button"
+              className="m-bs-row"
+              onClick={() => {
+                if (isEvolution) {
+                  onOpenEvolution(apr);
+                  return;
+                }
+                onSelectTopic(apr.topicId, undefined, apr.cardMessageId || apr.sourceMessageId || undefined);
+              }}
+            >
+              <span className="m-bs-row-main">
+                <span className="m-bs-row-title">{apr.title}</span>
+                <span className="m-bs-row-sub">
+                  {apr.topicTitle || L("未命名话题", "Untitled topic")}
+                </span>
               </span>
-            </span>
-            <span className={`m-inbox-kind ${apr.execStatus === "failed" ? "is-err" : "is-done"}`}>
-              {formatApprovalStateLabel(apr, L)}
-            </span>
-          </button>
-          <ApprovalHistoryWorks approval={apr} agents={agents} hostId={activeHostId} />
-        </div>
-      ))}
+              <span className={`m-inbox-kind ${isErr ? "is-err" : isUndone ? "" : "is-done"}`}>
+                {formatApprovalStateLabel(apr, L)}
+              </span>
+            </button>
+            <ApprovalHistoryWorks approval={apr} agents={agents} hostId={activeHostId} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -288,6 +303,7 @@ export function MobileInboxSheet({
 }: MobileInboxSheetProps) {
   const [inboxTab, setInboxTab] = useState<"pending" | "history">("pending");
   const [inboxScope, setInboxScope] = useState<"all" | "current">("all");
+  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
 
   const visibleInboxEntries = useMemo(() => {
     const all =
@@ -360,6 +376,15 @@ export function MobileInboxSheet({
           activeHostId={activeHost?.deviceId}
           L={L}
           onSelectTopic={onSelectTopic}
+          onOpenEvolution={setEvolutionDetail}
+        />
+      )}
+      {evolutionDetail && (
+        <EvolutionDetailModal
+          approval={evolutionDetail}
+          agents={agents}
+          hostId={activeHost?.deviceId}
+          onClose={() => setEvolutionDetail(null)}
         />
       )}
     </MobileBottomSheet>
