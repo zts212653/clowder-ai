@@ -461,18 +461,30 @@ func (e *Engine) hasRemoteSlot(topicID, agentID string) bool {
 	return false
 }
 
-func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
+func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, splitSegment, publicOnly bool, attachments ...runtime.Attachment) (bool, error) {
 	key := slotKey{topicID: topicID, agentID: agentID}
 	e.mu.Lock()
 	list := e.remoteSlots[key]
 	clients := make([]*handoff.BridgeClient, 0, len(list))
+	notPublic, hasPublic := false, false
 	for _, rs := range list {
-		if rs != nil && rs.client != nil {
+		if rs == nil {
+			continue
+		}
+		if publicOnly && normalizeChannel(rs.channel) != store.ChannelPublic {
+			notPublic = true
+			continue
+		}
+		hasPublic = true
+		if rs.client != nil {
 			clients = append(clients, rs.client)
 		}
 	}
 	e.mu.Unlock()
 	if len(clients) == 0 {
+		if publicOnly && notPublic && !hasPublic {
+			return false, errSteerNotPublicTurn
+		}
 		return false, runtime.ErrSteerClosed
 	}
 

@@ -202,7 +202,7 @@ func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if activeByTopic := s.engine.ActiveAgentsByTopic(); len(activeByTopic) > 0 {
+	if activeByTopic := s.engine.ActivePublicAgentsByTopic(); len(activeByTopic) > 0 {
 		for i := range topics {
 			if active := activeByTopic[topics[i].ID]; len(active) > 0 {
 				topics[i].ActiveAgentIDs = active
@@ -351,7 +351,7 @@ func (s *Server) handleGetTopic(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFound(w, http.StatusInternalServerError, err)
 		return
 	}
-	activeAgents := s.engine.ActiveAgents(tp.ID)
+	activeAgents := s.engine.ActivePublicAgents(tp.ID)
 	tp.ActiveAgentIDs = activeAgents
 	clipTopicForRead(&tp)
 	writeJSON(w, http.StatusOK, map[string]any{

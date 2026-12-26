@@ -293,7 +293,7 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 	}
 	tp.NeedsReplyNote = ""
 	if tp.Status == store.TopicNeedsReply {
-		if len(e.ActiveAgents(topicID)) > 0 {
+		if len(e.ActivePublicAgents(topicID)) > 0 {
 			tp.Status = store.TopicWorking
 		} else {
 			tp.Status = store.TopicIdle
@@ -316,8 +316,8 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 			return
 		}
 	}
-	// 1. If the proposing agent is actively running in this topic right now, push via Steer.
-	if ok, _ := e.trySteerActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
+	// 1. If the proposing agent is actively running a public turn in this topic right now, push via Steer.
+	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.

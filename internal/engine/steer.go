@@ -29,6 +29,8 @@ func summarizeSteerPreview(content string, attachments []store.Attachment) strin
 	return ""
 }
 
+var errSteerNotPublicTurn = errors.New("steer target is running a non-public turn")
+
 // trySteerActive attempts a live mid-turn Steer() on an active agent run (local or
 // draining remotely in a predecessor instance) without holding e.mu across I/O.
 // On success, it marks ONLY the steered message ID as seen so concurrent peer messages are never skipped.
@@ -38,9 +40,33 @@ func (e *Engine) trySteerActive(topicID, agentID, steerText, seenMsgID string, s
 
 func (e *Engine) trySteerActiveWithEventMeta(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
 	if e.hasRemoteSlot(topicID, agentID) {
-		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, attachments...)
+		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, false, attachments...)
 	}
 	return e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, eventMeta, attachments...)
+}
+
+// trySteerPublicActive steers only into a public-channel turn; busy DM turns return errSteerNotPublicTurn.
+func (e *Engine) trySteerPublicActive(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
+	return e.trySteerPublicActiveWithEventMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, attachments...)
+}
+
+func (e *Engine) trySteerPublicActiveWithEventMeta(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
+	if e.hasRemoteSlot(topicID, agentID) {
+		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, true, attachments...)
+	}
+	notPublic := false
+	allowLocked := func(s *agentSlot) bool {
+		if normalizeChannel(s.activeChannel) != store.ChannelPublic {
+			notPublic = true
+			return false
+		}
+		return true
+	}
+	ok, err := e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, allowLocked, eventMeta, attachments...)
+	if !ok && notPublic && (err == nil || errors.Is(err, runtime.ErrSteerClosed)) {
+		return false, errSteerNotPublicTurn
+	}
+	return ok, err
 }
 
 func (e *Engine) trySteerLocal(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {

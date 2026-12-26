@@ -466,7 +466,7 @@ func (e *Engine) deliverEventToTargets(
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, eventMsg.ID, true); ok {
+			if ok, _ := e.trySteerPublicActive(tp.ID, id, steerPayload, eventMsg.ID, true); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}
@@ -689,7 +689,7 @@ func (e *Engine) resolveEventTargets(
 	}
 
 	// Local CLI events can fall back gracefully; untrusted remote events without explicit targets fail closed to record-only.
-	if active := e.ActiveAgents(tp.ID); len(active) > 0 && in.Local {
+	if active := e.ActivePublicAgents(tp.ID); len(active) > 0 && in.Local {
 		return active, ModeIdeate, "", "注入当前干活中的成员"
 	}
 	if in.Local {
