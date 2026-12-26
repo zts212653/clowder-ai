@@ -66,9 +66,9 @@ func (s *Server) evolutionTopicCached(ctx context.Context, cache map[string]stor
 	return tp, true
 }
 
-// evolutionCleanEvidence drops untrusted evidence entries and persists the cleaned
-// list back onto the pending record. It falls back to tracing sourceMessageId when
-// the caller did not supply explicit evidence; no usable local evidence rejects.
+// evolutionCleanEvidence rejects the whole proposal when any evidence entry is
+// untrusted, polluted, missing, or outside scope. It falls back to tracing
+// sourceMessageId when the caller did not supply explicit evidence.
 func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, record *store.Approval, p *evolutionPayload) error {
 	cache := map[string]store.Topic{tp.ID: tp}
 	now := time.Now().UTC()
@@ -82,32 +82,37 @@ func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, rec
 			}
 		}
 	}
+	if srcID := strings.TrimSpace(record.SourceMessageID); srcID != "" {
+		if !s.evolutionSourceTurnClean(ctx, cache, tp, srcID) {
+			return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "提案发起回合来源不可信，已跳过自动更新")
+		}
+	}
 	if len(p.Evidence) > 0 {
 		cleaned := make([]evolutionEvidence, 0, len(p.Evidence))
 		seen := map[string]bool{}
 		for _, ev := range p.Evidence {
 			ev.TopicID, ev.MessageID = strings.TrimSpace(ev.TopicID), strings.TrimSpace(ev.MessageID)
-			if ev.MessageID == "" || seen[ev.MessageID] {
+			if ev.MessageID == "" {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据条目缺少消息引用，已跳过自动更新")
+			}
+			if seen[ev.MessageID] {
 				continue
 			}
 			msg, err := s.store.GetMessage(ctx, ev.MessageID)
 			if err != nil {
-				continue
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据消息不存在或不可读，已跳过自动更新")
 			}
 			if ev.TopicID != "" && ev.TopicID != msg.TopicID {
-				continue
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据话题与消息不匹配，已跳过自动更新")
 			}
 			if organizeActive && !organizeIDs[msg.ID] {
-				continue
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据不在本轮整理范围内，已跳过自动更新")
 			}
 			if !s.evolutionMessageTrusted(ctx, cache, msg, organizeActive, organizeIDs, since, now) {
-				continue
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据包含不可信或外部污染来源，已跳过自动更新")
 			}
 			seen[msg.ID] = true
 			cleaned = append(cleaned, evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID})
-		}
-		if len(cleaned) == 0 {
-			return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "缺少本机公开协作的有效依据，已跳过自动更新")
 		}
 		p.Evidence = cleaned
 		return rewriteEvolutionRecordPayload(record, p)
@@ -118,6 +123,20 @@ func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, rec
 	}
 	p.Evidence = []evolutionEvidence{ev}
 	return rewriteEvolutionRecordPayload(record, p)
+}
+
+// evolutionSourceTurnClean verifies the originating turn message of a proposal
+// exists in the current topic and is free of event/schedule pollution.
+func (s *Server) evolutionSourceTurnClean(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string) bool {
+	msg, err := s.store.GetMessage(ctx, sourceMsgID)
+	if err != nil || msg.TopicID != tp.ID {
+		return false
+	}
+	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.EventMeta != nil || msg.ScheduleMeta != nil ||
+		msg.SenderType == store.SenderEvent || msg.SenderType == store.SenderSchedule {
+		return false
+	}
+	return s.evolutionTriggerChainClean(ctx, cache, msg)
 }
 
 func rewriteEvolutionRecordPayload(record *store.Approval, p *evolutionPayload) error {
@@ -165,11 +184,11 @@ func (s *Server) evolutionTriggerChainClean(ctx context.Context, cache map[strin
 		seen[curID] = true
 		anc, err := s.store.GetMessage(ctx, curID)
 		if err != nil {
-			return true
+			return false
 		}
 		tp, ok := s.evolutionTopicCached(ctx, cache, anc.TopicID)
 		if !ok {
-			return true
+			return false
 		}
 		if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
 			return false

@@ -19,61 +19,45 @@ type evolutionEvidenceDetail struct {
 	MessageID  string `json:"messageId"`
 	SenderType string `json:"senderType,omitempty"`
 	SenderName string `json:"senderName,omitempty"`
+	AgentID    string `json:"agentId,omitempty"`
 	CreatedAt  string `json:"createdAt,omitempty"`
 	Snippet    string `json:"snippet,omitempty"`
 	Missing    bool   `json:"missing,omitempty"`
 }
 
 // evolutionEvidenceDetails enriches up to 10 evidence references with public,
-// local-topic excerpts. Topic titles are batch-loaded (no N+1) and friend/group,
-// DM, incomplete or missing messages are reported as missing without leaking text.
+// local-topic excerpts in one batched query. Friend/group, DM, incomplete or
+// missing messages are reported as missing without leaking text.
 func (s *Server) evolutionEvidenceDetails(ctx context.Context, p evolutionPayload) []evolutionEvidenceDetail {
-	out := make([]evolutionEvidenceDetail, 0, min(len(p.Evidence), evolutionEvidenceDetailLimit))
-	if len(p.Evidence) == 0 {
+	limit := min(len(p.Evidence), evolutionEvidenceDetailLimit)
+	out := make([]evolutionEvidenceDetail, 0, limit)
+	if limit == 0 {
 		return out
 	}
-	type candidate struct {
-		ev      evolutionEvidence
-		message store.Message
-		found   bool
-	}
-	limit := min(len(p.Evidence), evolutionEvidenceDetailLimit)
-	cands := make([]candidate, 0, limit)
-	topicIDs := make([]string, 0, limit)
-	seenTopic := map[string]bool{}
+	ids := make([]string, 0, limit)
 	for _, ev := range p.Evidence[:limit] {
-		item := candidate{ev: ev}
-		msg, err := s.store.GetMessage(ctx, strings.TrimSpace(ev.MessageID))
-		if err == nil && msg.ID != "" {
-			item.message, item.found = msg, true
-			if (msg.Channel == "" || msg.Channel == store.ChannelPublic) && msg.Status == store.StatusComplete && !seenTopic[msg.TopicID] {
-				seenTopic[msg.TopicID] = true
-				topicIDs = append(topicIDs, msg.TopicID)
-			}
-		}
-		cands = append(cands, item)
+		ids = append(ids, strings.TrimSpace(ev.MessageID))
 	}
-	titles, err := s.store.TopicTitlesByIDs(ctx, topicIDs)
+	msgs, err := s.store.GetPublicMessagesByIDs(ctx, ids)
 	if err != nil {
-		titles = map[string]string{}
+		msgs = map[string]store.PublicEvidenceMessage{}
 	}
-	for _, item := range cands {
-		detail := evolutionEvidenceDetail{TopicID: strings.TrimSpace(item.ev.TopicID), MessageID: strings.TrimSpace(item.ev.MessageID)}
-		msg := item.message
-		title, local := titles[msg.TopicID]
-		if !item.found || (title == "" && !local) || (msg.Channel != "" && msg.Channel != store.ChannelPublic) ||
-			msg.Status != store.StatusComplete || strings.TrimSpace(msg.Content) == "" {
+	for _, ev := range p.Evidence[:limit] {
+		id := strings.TrimSpace(ev.MessageID)
+		detail := evolutionEvidenceDetail{TopicID: strings.TrimSpace(ev.TopicID), MessageID: id}
+		msg, ok := msgs[id]
+		if !ok {
 			detail.Missing = true
 			out = append(out, detail)
 			continue
 		}
-		detail.TopicID = msg.TopicID
-		detail.TopicTitle = title
+		detail.TopicID, detail.TopicTitle = msg.TopicID, msg.TopicTitle
 		detail.SenderType = string(msg.SenderType)
 		detail.SenderName = strings.TrimSpace(msg.SenderName)
 		if detail.SenderName == "" {
 			detail.SenderName = strings.TrimSpace(msg.AgentID)
 		}
+		detail.AgentID = strings.TrimSpace(msg.AgentID)
 		detail.CreatedAt = msg.CreatedAt.UTC().Format(time.RFC3339)
 		snippet := strings.Join(strings.Fields(msg.Content), " ")
 		snippet, _ = store.ClipRunes(snippet, evolutionEvidenceSnippetLen)

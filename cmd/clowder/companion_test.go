@@ -238,6 +238,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 
 	// Simulate exact environment injected into organizer subprocess by organizer.go.
 	orgEnv := eng.BuildCLISubprocessEnv(snap.Config.TopicID, "antigravity")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	for k, v := range orgEnv {
 		t.Setenv(k, v)
 	}
@@ -265,9 +266,28 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("agent memory silent set failed: %v", err)
 	}
 	initialDecisions = "保留原拍板口径"
+	// Agent mode requires explicit --expected-version for set/clear.
+	preLimitSnap, err := compMgr.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preLimitVer int64
+	for _, m := range preLimitSnap.Memories {
+		if m.ID == "decisions" {
+			preLimitVer = m.Version
+		}
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "漏传版本不应写入", "--evidence", evidenceArg}, "", &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("memory set without --expected-version must error: err=%v out=%s", err, out.String())
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "clear", "decisions", "--evidence", evidenceArg}, "", &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("memory clear without --expected-version must error: err=%v out=%s", err, out.String())
+	}
 	out.Reset()
 	overText := strings.Repeat("拍", 251)
-	err = runCompanionCLI([]string{"memory", "set", "decisions", "--content", overText, "--evidence", evidenceArg}, "", &out)
+	err = runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(preLimitVer, 10), "--content", overText, "--evidence", evidenceArg}, "", &out)
 	if err == nil {
 		t.Fatalf("expected non-nil error for over-limit companion memory set")
 	}
@@ -300,8 +320,11 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("stale --expected-version should report skipped: %s", out.String())
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "0", "--evidence", evidenceArg, "--content", "should skip"}, "", &out); err != nil && decisionsVer != 0 {
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "0", "--evidence", evidenceArg, "--content", "should skip"}, "", &out); err != nil {
 		t.Fatalf("stale --expected-version 0 should skip: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale --expected-version 0 should report skipped: %s", out.String())
 	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(decisionsVer, 10), "--evidence", evidenceArg, "--content", "已按版本更新"}, "", &out); err != nil {
@@ -311,9 +334,31 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("matching version should auto-apply silently: %s", out.String())
 	}
 	appliedSnap, _ := compMgr.Snapshot(ctx)
+	var appliedVer int64
 	for _, m := range appliedSnap.Memories {
 		if m.ID == "decisions" && m.Content != "已按版本更新" {
 			t.Fatalf("matching version did not update decisions: %q", m.Content)
+		}
+		if m.ID == "decisions" {
+			appliedVer = m.Version
+		}
+	}
+	// Stale baseline after manual edit skips 409 and preserves manual content.
+	manualDecisions := "用户手改后的拍板口径"
+	if _, err := compMgr.UpdateMemory(ctx, "decisions", companion.UpdateMemoryInput{Content: &manualDecisions, ExpectedVersion: &appliedVer}); err != nil {
+		t.Fatalf("manual decisions edit: %v", err)
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(appliedVer, 10), "--evidence", evidenceArg, "--content", "旧基线覆盖应跳过"}, "", &out); err != nil {
+		t.Fatalf("stale baseline after manual edit should skip: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale baseline after manual edit should report skipped: %s", out.String())
+	}
+	manualSnap, _ := compMgr.Snapshot(ctx)
+	for _, m := range manualSnap.Memories {
+		if m.ID == "decisions" && m.Content != manualDecisions {
+			t.Fatalf("stale baseline overwrote manual decisions: %q want %q", m.Content, manualDecisions)
 		}
 	}
 	// 1c. Agent CLI memory rm is rejected with 423 (no approval card) and never deletes.

@@ -28,7 +28,7 @@ const publicMessageEffectiveTSExpr = `COALESCE(NULLIF(m.updated_at, ''), m.creat
 // publicCollaborationSenderFilter selects user/agent messages plus settled local
 // approval/decision receipts (SenderSystem with a known receipt marker) while
 // excluding unrelated system noise.
-const publicCollaborationSenderFilter = `(m.sender_type IN ('user', 'agent') OR (m.sender_type = 'system' AND TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%'))`
+const publicCollaborationSenderFilter = `(m.sender_type IN ('user', 'agent') OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
 
 // nonDMTopicScopeFilter rejects friend and cat-group conversation topics from
 // cross-topic reads (long-term memory ingestion / companion organizer) whose

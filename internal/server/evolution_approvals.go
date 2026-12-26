@@ -193,6 +193,10 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		}
 		result.MoveID = back.ID
 	}
+	kind := "成员画像"
+	if payload.TargetType == "memory" {
+		kind = "活记忆"
+	}
 	if payload.TargetType == "profile" {
 		result.AfterVersion, err = h.server.updateEvolutionProfileField(ctx, payload.TargetID, payload.Field, payload.AfterText, expected, approval.DecidedBy == engine.EvolutionAutoDecider, payload.Sources)
 		if err == nil && approval.DecidedBy == engine.EvolutionAutoDecider && h.server.companionMgr() != nil {
@@ -211,11 +215,10 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		err = uErr
 	}
 	if err != nil {
+		if result.MoveID != "" {
+			return result, fmt.Sprintf("长期记忆已转存（%s），但更新%s正文失败", result.MoveID, kind), err
+		}
 		return nil, "", err
-	}
-	kind := "成员画像"
-	if payload.TargetType == "memory" {
-		kind = "活记忆"
 	}
 	summary := fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion)
 	if result.MoveID != "" {
@@ -546,11 +549,8 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	resp := map[string]any{"approval": approval, "payload": payload, "undoable": false}
-	var currentVersion int64
-	targetFound := false
 	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
-		currentVersion, targetFound = state.Version, true
-		resp["currentVersion"], resp["currentText"] = state.Version, state.Text
+		resp["currentVersion"], resp["currentText"], resp["targetLabel"] = state.Version, state.Text, state.Label
 	} else if !errors.Is(stateErr, store.ErrNotFound) {
 		writeErr(w, http.StatusInternalServerError, stateErr)
 		return
@@ -559,11 +559,18 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	}
 	if strings.TrimSpace(approval.ExecResultJSON) != "" {
 		resp["execResult"] = json.RawMessage(approval.ExecResultJSON)
-		var res evolutionExecResult
-		if json.Unmarshal([]byte(approval.ExecResultJSON), &res) == nil {
-			resp["undoable"] = approval.Status == store.ApprovalApproved && approval.ExecStatus == store.ApprovalExecSucceeded && !res.Undone && targetFound && currentVersion == res.AfterVersion
-		}
 	}
+	check, checkErr := s.checkEvolutionUndo(r.Context(), approval)
+	if checkErr != nil {
+		writeErr(w, http.StatusInternalServerError, checkErr)
+		return
+	}
+	resp["undoable"] = check.Undoable
+	if check.Reason != "" {
+		resp["undoBlockedReason"] = check.Reason
+	}
+	resp["hasMove"] = payload.Move != nil || check.Result.MoveID != ""
+	resp["moveRetained"] = check.Result.MoveRetained
 	resp["evidenceDetails"] = s.evolutionEvidenceDetails(r.Context(), payload)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -577,54 +584,42 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFoundMsg(w, http.StatusNotFound, err, "审批单不存在")
 		return
 	}
-	if approval.ActionType != engine.ActionEvolutionApply || approval.Status != store.ApprovalApproved || approval.ExecStatus != store.ApprovalExecSucceeded {
-		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
-		return
-	}
-	var result evolutionExecResult
-	if err := json.Unmarshal([]byte(approval.ExecResultJSON), &result); err != nil || result.TargetType == "" {
-		writeErr(w, http.StatusInternalServerError, errors.New("审批执行结果无法解析"))
-		return
-	}
-	if result.Undone {
-		writeErrWithFields(w, http.StatusConflict, errors.New("该进化提案已撤回"), map[string]any{"code": "already_undone"})
-		return
-	}
-	if approval.DecidedBy == engine.EvolutionAutoDecider {
-		payload, pErr := parseEvolutionPayload(approval.PayloadJSON)
-		if pErr != nil {
-			writeErr(w, http.StatusInternalServerError, errors.New("审批载荷无法解析"))
-			return
-		}
-		latest, ok, lErr := s.store.LatestAutoEvolutionApproval(r.Context(), engine.EvolutionAutoDecider, payload.TargetType, payload.TargetID, payload.Field)
-		if lErr != nil {
-			writeErr(w, http.StatusInternalServerError, lErr)
-			return
-		}
-		if !ok || latest.ID != approval.ID {
-			writeErrWithFields(w, http.StatusConflict, errors.New("仅允许撤回最近一次自动写入"), map[string]any{"code": "auto_rollback_not_latest"})
-			return
-		}
-	}
-	state, err := s.readEvolutionTarget(r.Context(), result.TargetType, result.TargetID, result.Field)
+	check, err := s.checkEvolutionUndo(r.Context(), approval)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErrWithFields(w, http.StatusNotFound, errors.New("提案目标已不存在，无法撤回"), map[string]any{"code": "evolution_target_missing"})
-			return
-		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if state.Version != result.AfterVersion {
-		code := "undo_version_conflict"
-		if approval.DecidedBy == engine.EvolutionAutoDecider {
-			code = "auto_rollback_manual_override"
-		}
+	switch check.Reason {
+	case "":
+	case "approval_not_undoable":
+		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
+		return
+	case "delete_not_undoable":
+		writeErrWithFields(w, http.StatusConflict, errors.New("永久删除活记忆无法撤回"), map[string]any{"code": "delete_not_undoable"})
+		return
+	case "already_undone":
+		writeErrWithFields(w, http.StatusConflict, errors.New("该进化提案已撤回"), map[string]any{"code": "already_undone"})
+		return
+	case "auto_rollback_not_latest":
+		writeErrWithFields(w, http.StatusConflict, errors.New("仅允许撤回最近一次自动写入"), map[string]any{"code": "auto_rollback_not_latest"})
+		return
+	case "evolution_target_missing":
+		writeErrWithFields(w, http.StatusNotFound, errors.New("提案目标已不存在，无法撤回"), map[string]any{"code": "evolution_target_missing"})
+		return
+	case "auto_rollback_manual_override", "undo_version_conflict":
 		writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), map[string]any{
-			"code": code, "currentVersion": state.Version, "currentContent": state.Text,
+			"code": check.Reason, "currentVersion": check.State.Version, "currentContent": check.State.Text,
 		})
 		return
+	case "snapshot_missing":
+		writeErrWithFields(w, http.StatusConflict, errors.New("改前快照不存在，无法安全撤回"), map[string]any{"code": "snapshot_missing"})
+		return
 	}
+	if !check.Undoable {
+		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
+		return
+	}
+	result := check.Result
 	exp := result.AfterVersion
 	var newVersion int64
 	if result.TargetType == "profile" {

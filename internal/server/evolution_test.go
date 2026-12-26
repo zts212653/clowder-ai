@@ -212,6 +212,8 @@ type evolutionTestFailHandler struct {
 	overrideMetadata bool
 	err              error
 	execs            *atomic.Int32
+	result           any
+	summary          string
 }
 
 func (h *evolutionTestFailHandler) ActionType() string  { return h.actionType }
@@ -226,7 +228,7 @@ func (h *evolutionTestFailHandler) Execute(_ context.Context, _ store.Approval) 
 	if h.execs != nil {
 		h.execs.Add(1)
 	}
-	return nil, "", h.err
+	return h.result, h.summary, h.err
 }
 
 func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
@@ -274,6 +276,38 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 		ev["senderType"] != "user" || ev["senderName"] != "丰哥" || ev["snippet"] == "" || ev["createdAt"] == "" || ev["missing"] != nil {
 		t.Fatalf("unexpected evidence detail: %#v", ev)
 	}
+	if detail["targetLabel"] != "活记忆 · 近期项目与看法" || detail["hasMove"] != false || detail["moveRetained"] != false {
+		t.Fatalf("unexpected detail target/move metadata: %s", body)
+	}
+
+	// Agent report evidence exposes agentId for PR-B avatar rendering.
+	agentReport, err := env.st.CreateMessage(env.ctx, store.Message{
+		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, SenderName: "提案猫",
+		AgentID: "proposer", Content: "已完成实测并回报进展", Status: store.StatusComplete, TriggerMessageID: msg.ID,
+	})
+	if err != nil {
+		t.Fatalf("create agent report: %v", err)
+	}
+	code, agentCreated, body := env.propose(autoApprovalPayload(0, "profile", "member-pe", "cautions", "成员画像证据写入", agentReport))
+	if code != http.StatusCreated {
+		t.Fatalf("agent evidence profile propose: %d %s", code, body)
+	}
+	agentStored := assertAutoSilent(t, env, agentCreated)
+	code, agentDetail, agentBody := env.evolutionDetail(agentStored.ID, nil)
+	if code != http.StatusOK {
+		t.Fatalf("agent detail: %d %s", code, agentBody)
+	}
+	if agentDetail["targetLabel"] != "member-pe · 注意" {
+		t.Fatalf("expected human profile targetLabel: %s", agentBody)
+	}
+	agentDetails, _ := agentDetail["evidenceDetails"].([]any)
+	if len(agentDetails) != 1 {
+		t.Fatalf("expected 1 agent evidence detail: %s", agentBody)
+	}
+	agentEv, _ := agentDetails[0].(map[string]any)
+	if agentEv["agentId"] != "proposer" || agentEv["senderType"] != "agent" || agentEv["senderName"] != "提案猫" {
+		t.Fatalf("agent evidence detail missing agentId: %#v", agentEv)
+	}
 
 	// Seed a legacy pending record whose evidence references a missing message and a friend message.
 	friend, err := env.st.CreateTopic(env.ctx, store.Topic{Title: "好友隐私话题", ExternalKey: store.FriendTopicExternalKeyPrefix + "dev2"}, nil)
@@ -287,9 +321,10 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create friend message: %v", err)
 	}
+	legacyAgent, _ := env.st.GetAgent(env.ctx, "member-pe")
 	legacyPayload := map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": 0, "afterText": "旧待审修改",
+		"baseVersion": legacyAgent.Profile.Version, "afterText": "旧待审修改",
 		"evidence": []map[string]any{
 			{"messageId": "msg_missing_xyz"},
 			{"topicId": friend.ID, "messageId": friendMsg.ID},
@@ -342,6 +377,10 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if detail["undoable"] == true {
 		t.Fatalf("pending approval must not be undoable: %s", detailBody)
 	}
+	if detail["undoBlockedReason"] != "approval_not_undoable" || detail["hasMove"] != true || detail["moveRetained"] != false ||
+		detail["targetLabel"] != "member-pe · 注意" {
+		t.Fatalf("pending detail metadata mismatch: %s", detailBody)
+	}
 
 	// Agent/CLI/remote cannot view, adopt, or undo historical evolution cards.
 	headersList := []map[string]string{
@@ -390,6 +429,11 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if after.Profile.Cautions != "机密新正文" {
 		t.Fatalf("legacy human resolve did not apply: %+v", after.Profile)
 	}
+	code, appliedDetail, appliedBody := env.evolutionDetail(approval.ID, nil)
+	if code != http.StatusOK || appliedDetail["undoable"] != true || appliedDetail["undoBlockedReason"] != nil ||
+		appliedDetail["targetLabel"] != "member-pe · 注意" || appliedDetail["hasMove"] != true || appliedDetail["moveRetained"] != false {
+		t.Fatalf("applied detail undo metadata mismatch: %d %s", code, appliedBody)
+	}
 	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("undo legacy update: %d %s", code, body)
@@ -400,6 +444,11 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	}
 	if res := decodeExecResult(t, settledAfter(t, env, approval.ID)); !res.Undone || !res.MoveRetained {
 		t.Fatalf("undo result not recorded: %+v", res)
+	}
+	code, undoneDetail, undoneBody := env.evolutionDetail(approval.ID, nil)
+	if code != http.StatusOK || undoneDetail["undoable"] != false || undoneDetail["undoBlockedReason"] != "already_undone" ||
+		undoneDetail["hasMove"] != true || undoneDetail["moveRetained"] != true {
+		t.Fatalf("undone detail metadata mismatch: %d %s", code, undoneBody)
 	}
 
 	// Historical pending delete still executes for a human approver.
@@ -416,6 +465,10 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	code, settledDel, body := env.resolve(delPending.ID, map[string]any{"decision": "approve"}, nil)
 	if code != http.StatusOK || settledDel.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("legacy human delete failed: %d %s", code, body)
+	}
+	code, delDetail, delBody := env.evolutionDetail(delPending.ID, nil)
+	if code != http.StatusOK || delDetail["undoable"] != false || delDetail["undoBlockedReason"] != "delete_not_undoable" {
+		t.Fatalf("deleted approval detail must block undo: %d %s", code, delBody)
 	}
 	snap, _ := env.mgr.Snapshot(env.ctx)
 	for _, m := range snap.Memories {
@@ -520,6 +573,9 @@ func TestEvolutionLegacyPendingPreflightAndFailureRedaction(t *testing.T) {
 	if code != http.StatusOK || detail["undoable"] == true {
 		t.Fatalf("failed approval detail must not be undoable: %d %s", code, detailBody)
 	}
+	if detail["undoBlockedReason"] != "approval_not_undoable" {
+		t.Fatalf("failed approval detail reason mismatch: %d %s", code, detailBody)
+	}
 	if !strings.Contains(string(detailBody), "Administrator") || !strings.Contains(string(detailBody), "私有正文泄露") {
 		t.Fatalf("local detail must retain raw execError: %d %s", code, detailBody)
 	}
@@ -548,6 +604,10 @@ func TestEvolutionUndoSnapshotMissingAndBeforeEmpty(t *testing.T) {
 	code, body := env.do(http.MethodPost, "/api/v1/approvals/"+crafted.ID+"/undo", nil, nil)
 	if code != http.StatusConflict || !strings.Contains(string(body), "snapshot_missing") {
 		t.Fatalf("missing snapshot with non-empty before must reject undo: %d %s", code, body)
+	}
+	code, missingDetail, missingBody := env.evolutionDetail(crafted.ID, nil)
+	if code != http.StatusOK || missingDetail["undoable"] != false || missingDetail["undoBlockedReason"] != "snapshot_missing" {
+		t.Fatalf("missing snapshot detail must block undo: %d %s", code, missingBody)
 	}
 	if afterRejected, _ := env.st.GetAgent(env.ctx, "agent-a"); afterRejected.Profile.Cautions != "当前不可清空正文" {
 		t.Fatalf("rejected undo must retain current text: %+v", afterRejected.Profile)
@@ -712,5 +772,77 @@ func TestEvolutionNoChangeAfterManualEditRejectsWithoutCard(t *testing.T) {
 	_ = ag
 	if pending, _ := env.st.ListApprovals(env.ctx, store.ApprovalFilter{Status: "pending"}); len(pending) != 0 {
 		t.Fatalf("no-change must not create pending cards: %+v", pending)
+	}
+}
+
+func TestEvolutionPartialMoveFailureRetainsLedger(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	autoOn := true
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "部分转存记忆", Prompt: "p", MaxChars: 60, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "旧正文",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory: %v", err)
+	}
+	payload := evolutionPayload{
+		TargetType: "memory", TargetID: mem.ID, BaseVersion: mem.Version, BaseText: "旧正文",
+		AfterText: strings.Repeat("超", 80),
+		Move:      &evolutionMove{Scope: memory.ScopeGlobal, Kind: memory.KindFact, Text: "转存成功但正文失败"},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	approval := store.Approval{
+		ID: "apr_partial_move", TopicID: env.topic.ID, Kind: store.ApprovalKindAction,
+		ActionType: engine.ActionEvolutionApply, PayloadJSON: string(raw), DecidedBy: engine.EvolutionAutoDecider,
+	}
+	res, summary, execErr := (&evolutionApplyHandler{server: env.srv}).Execute(env.ctx, approval)
+	if execErr == nil {
+		t.Fatal("expected正文 step to fail after successful move")
+	}
+	execRes, ok := res.(*evolutionExecResult)
+	if !ok || execRes.MoveID == "" {
+		t.Fatalf("partial move result lost MoveID: res=%#v summary=%q err=%v", res, summary, execErr)
+	}
+	if !strings.Contains(summary, execRes.MoveID) || !strings.Contains(summary, "转存") {
+		t.Fatalf("partial summary must mention move ledger: %q", summary)
+	}
+	moved, err := env.srv.memoryService().GetVisible(env.ctx, memory.Actor{}, execRes.MoveID)
+	if err != nil || moved.Text != "转存成功但正文失败" {
+		t.Fatalf("moved memory missing: %+v err=%v", moved, err)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "旧正文" {
+		t.Fatalf("failed body update must keep original content: %+v", got)
+	}
+
+	// The shared engine executor persists partial result + summary when a handler
+	// returns both a result value and an execution error.
+	env.eng.RegisterApprovalHandler(&evolutionTestFailHandler{
+		actionType:       engine.ActionEvolutionApply,
+		overrideMetadata: true,
+		err:              errors.New("正文写入冲突"),
+		result:           &evolutionExecResult{TargetType: "memory", TargetID: mem.ID, MoveID: "mem_cold_partial"},
+		summary:          "长期记忆已转存（mem_cold_partial），但更新活记忆正文失败",
+	})
+	failApproval, err := env.st.CreateApproval(env.ctx, store.Approval{
+		TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply,
+		Title: "部分转存失败", PayloadJSON: `{"targetType":"memory","targetId":"mem_unknown","baseVersion":1,"afterText":"新正文"}`,
+		Status: store.ApprovalPending, ExecStatus: store.ApprovalExecNone, WakePolicy: store.ApprovalWakeOnReject,
+	})
+	if err != nil {
+		t.Fatalf("seed pending partial approval: %v", err)
+	}
+	code, settled, body := env.resolve(failApproval.ID, map[string]any{"decision": "approve"}, nil)
+	if code != http.StatusOK || settled.Status != store.ApprovalApproved || settled.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("partial failure settlement mismatch: %d %s", code, body)
+	}
+	if !strings.Contains(settled.ExecResultJSON, "mem_cold_partial") || !strings.Contains(settled.ExecSummary, "长期记忆已转存") {
+		t.Fatalf("engine lost partial move ledger: result=%q summary=%q", settled.ExecResultJSON, settled.ExecSummary)
+	}
+	storedPartial, err := env.st.GetApproval(env.ctx, failApproval.ID)
+	if err != nil || !strings.Contains(storedPartial.ExecError, "正文写入冲突") {
+		t.Fatalf("engine lost failure error: %+v err=%v", storedPartial, err)
 	}
 }

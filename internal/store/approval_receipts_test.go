@@ -46,6 +46,18 @@ func TestPublicCollaborationQueriesIncludeOnlyReceiptSystemMessages(t *testing.T
 		}
 		expected = append(expected, msg.ID)
 	}
+	// External event/schedule senders must never bypass the system-only receipt filter.
+	for _, sender := range []SenderType{SenderEvent, SenderSchedule} {
+		for _, text := range receipts {
+			time.Sleep(2 * time.Millisecond)
+			if _, err := st.CreateMessage(ctx, Message{
+				TopicID: tp.ID, Channel: ChannelPublic, SenderType: sender, SenderName: "external",
+				Content: text, Status: StatusComplete,
+			}); err != nil {
+				t.Fatalf("create spoof receipt sender=%s %q: %v", sender, text, err)
+			}
+		}
+	}
 	noise := []struct {
 		name, content string
 	}{
@@ -137,5 +149,62 @@ func TestPublicCollaborationQueriesIncludeOnlyReceiptSystemMessages(t *testing.T
 		if wantReceipt := tc.msg.SenderType == SenderSystem && (tc.msg.ID == "m1" || tc.msg.ID == "m2"); IsApprovalReceiptMessage(tc.msg) != wantReceipt {
 			t.Errorf("IsApprovalReceiptMessage(%s) = %v, want %v", tc.msg.ID, IsApprovalReceiptMessage(tc.msg), wantReceipt)
 		}
+	}
+}
+
+func TestGetPublicMessagesByIDsBatchFiltersVisibility(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	tp, err := st.CreateTopic(ctx, Topic{Title: "批量证据话题"}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+	report, err := st.CreateMessage(ctx, Message{
+		TopicID: tp.ID, Channel: ChannelPublic, SenderType: SenderAgent, SenderName: "砚砚",
+		AgentID: "codex", Content: "已完成实测与回归验证", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create report: %v", err)
+	}
+	dm, err := st.CreateMessage(ctx, Message{
+		TopicID: tp.ID, Channel: ChannelDM, SenderType: SenderAgent, AgentID: "codex",
+		RecipientAgentID: "deepseek", Content: "私聊不可见", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create dm: %v", err)
+	}
+	streaming, err := st.CreateMessage(ctx, Message{
+		TopicID: tp.ID, Channel: ChannelPublic, SenderType: SenderUser, SenderName: "用户",
+		Content: "未完成内容", Status: StatusStreaming,
+	})
+	if err != nil {
+		t.Fatalf("create streaming: %v", err)
+	}
+	friend, err := st.CreateTopic(ctx, Topic{Title: "好友话题", ExternalKey: FriendTopicExternalKeyPrefix + "dev9"}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic friend: %v", err)
+	}
+	friendMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: friend.ID, Channel: ChannelPublic, SenderType: SenderUser, SenderName: "好友",
+		Content: "好友正文", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create friend msg: %v", err)
+	}
+	got, err := st.GetPublicMessagesByIDs(ctx, []string{report.ID, report.ID, dm.ID, streaming.ID, friendMsg.ID, "msg_missing"})
+	if err != nil {
+		t.Fatalf("GetPublicMessagesByIDs: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected only 1 public message, got %+v", got)
+	}
+	item, ok := got[report.ID]
+	if !ok || item.TopicTitle != "批量证据话题" || item.AgentID != "codex" || item.SenderName != "砚砚" || item.SenderType != SenderAgent || item.CreatedAt.IsZero() {
+		t.Fatalf("unexpected batch projection: %+v", item)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 
 func TestAgentProfileCLI(t *testing.T) {
 	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -87,6 +89,68 @@ func TestAgentProfileCLI(t *testing.T) {
 		"--api", ts.URL,
 		"--as-agent",
 		"--evidence", evidenceArg,
+		"--strengths", "漏传基线不应写入",
+	}, "", nil, &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("agent profile set without --expected-version must error: err=%v out=%s", err, out.String())
+	}
+	beforeAgent, _ := st.GetAgent(context.Background(), "codex")
+	if beforeAgent.Profile.Strengths != "擅长边界检查" {
+		t.Fatalf("missing version must not mutate profile: %+v", beforeAgent.Profile)
+	}
+
+	// Legal initial baseline 0 is accepted when explicitly passed.
+	if _, err := st.CreateAgent(context.Background(), store.Agent{
+		ID: "fresh0", Name: "fresh0", DisplayName: "fresh0", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatalf("create fresh0: %v", err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "set", "fresh0",
+		"--api", ts.URL,
+		"--as-agent",
+		"--expected-version", "0",
+		"--evidence", evidenceArg,
+		"--strengths", "初始版本零合法写入",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("legal --expected-version 0 should succeed: %v", err)
+	}
+	if !strings.Contains(out.String(), "已自动应用") {
+		t.Fatalf("expected silent apply on legal version 0: %s", out.String())
+	}
+	if fresh, _ := st.GetAgent(context.Background(), "fresh0"); fresh.Profile.Strengths != "初始版本零合法写入" {
+		t.Fatalf("version 0 update did not apply: %+v", fresh.Profile)
+	}
+	if _, err := st.CreateAgent(context.Background(), store.Agent{
+		ID: "freshclear0", Name: "freshclear0", DisplayName: "freshclear0", Adapter: "mock", Available: true,
+		Profile: store.AgentProfile{Strengths: "初始可清空", AutoUpdate: true},
+	}); err != nil {
+		t.Fatalf("create freshclear0: %v", err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "clear", "freshclear0",
+		"--api", ts.URL,
+		"--as-agent",
+		"--expected-version", "0",
+		"--evidence", evidenceArg,
+	}, "", nil, &out); err != nil {
+		t.Fatalf("legal clear --expected-version 0 should succeed: %v", err)
+	}
+	if !strings.Contains(out.String(), "已自动应用") {
+		t.Fatalf("expected silent clear on legal version 0: %s", out.String())
+	}
+	if freshClear, _ := st.GetAgent(context.Background(), "freshclear0"); freshClear.Profile.Strengths != "" {
+		t.Fatalf("legal version 0 clear did not apply: %+v", freshClear.Profile)
+	}
+
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "set", "codex",
+		"--api", ts.URL,
+		"--as-agent",
+		"--expected-version", strconv.FormatInt(beforeAgent.Profile.Version, 10),
+		"--evidence", evidenceArg,
 		"--summary", "单次搬家任务流水账",
 		"--strengths", "擅长边界检查与回归审计",
 	}, "", nil, &out); err != nil {
@@ -101,6 +165,31 @@ func TestAgentProfileCLI(t *testing.T) {
 	}
 	if mid.Profile.Strengths != "擅长边界检查与回归审计" {
 		t.Fatalf("agent unlocked field should apply silently, got %q", mid.Profile.Strengths)
+	}
+
+	// Stale baseline skips 409 and preserves the manual/current content.
+	manualStrengths := "人工手改后的擅长"
+	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{
+		Strengths: &manualStrengths, ExpectedVersion: &mid.Profile.Version,
+	}); err != nil {
+		t.Fatalf("manual profile edit: %v", err)
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "set", "codex",
+		"--api", ts.URL,
+		"--as-agent",
+		"--expected-version", strconv.FormatInt(beforeAgent.Profile.Version, 10),
+		"--evidence", evidenceArg,
+		"--strengths", "旧基线覆盖应跳过",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("stale baseline should skip without error: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale baseline should report skipped: %s", out.String())
+	}
+	if afterStale, _ := st.GetAgent(context.Background(), "codex"); afterStale.Profile.Strengths != manualStrengths {
+		t.Fatalf("stale baseline overwrote current profile: %+v", afterStale.Profile)
 	}
 
 	// Oversized field -> 400 error surfaced by CLI, no success output, profile unchanged.
@@ -119,7 +208,7 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("CLI must not print success on 400: %s", out.String())
 	}
 	afterReject, _ := st.GetAgent(context.Background(), "codex")
-	if afterReject.Profile.Summary != mid.Profile.Summary || afterReject.Profile.Strengths != mid.Profile.Strengths {
+	if afterReject.Profile.Summary != mid.Profile.Summary || afterReject.Profile.Strengths != manualStrengths {
 		t.Fatalf("rejected CLI write mutated profile: %+v", afterReject.Profile)
 	}
 
@@ -128,8 +217,9 @@ func TestAgentProfileCLI(t *testing.T) {
 	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &locked}); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
+	beforeLocked, _ := st.GetAgent(context.Background(), "codex")
 	out.Reset()
-	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--evidence", evidenceArg, "--summary", "非法改写"}, "", nil, &out); err != nil {
+	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(beforeLocked.Profile.Version, 10), "--evidence", evidenceArg, "--summary", "非法改写"}, "", nil, &out); err != nil {
 		t.Fatalf("locked profile should skip quietly: %v", err)
 	}
 	if !strings.Contains(out.String(), "已锁定") || !strings.Contains(out.String(), "已跳过") {
@@ -138,14 +228,19 @@ func TestAgentProfileCLI(t *testing.T) {
 	if afterLocked, _ := st.GetAgent(context.Background(), "codex"); afterLocked.Profile.Summary != mid.Profile.Summary {
 		t.Fatalf("locked profile mutated: %+v", afterLocked.Profile)
 	}
+	out.Reset()
+	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--evidence", evidenceArg}, "", nil, &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("agent profile clear without --expected-version must error: err=%v out=%s", err, out.String())
+	}
 
 	// Unlocked multi-field agent clear skips protected summary and clears the rest silently.
 	unlocked := true
 	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &unlocked}); err != nil {
 		t.Fatalf("unlock: %v", err)
 	}
+	beforeClear, _ := st.GetAgent(context.Background(), "codex")
 	out.Reset()
-	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--evidence", evidenceArg}, "", nil, &out); err != nil {
+	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(beforeClear.Profile.Version, 10), "--evidence", evidenceArg}, "", nil, &out); err != nil {
 		t.Fatalf("agent profile clear updates: %v", err)
 	}
 	if !strings.Contains(out.String(), "本次已逐项处理 5 项独立字段更新") || !strings.Contains(out.String(), "已跳过") {

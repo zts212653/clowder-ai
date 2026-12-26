@@ -194,6 +194,18 @@ func TestEvolutionZeroApprovalSilentApplyAndSwapScenarios(t *testing.T) {
 	if after2.Profile.Cautions != "同日再次静默更新" {
 		t.Fatalf("same-day same-field update not applied: %+v", after2.Profile)
 	}
+	// Only the newest successful auto write for a target/field is undoable.
+	code, firstDetail, firstDetailBody := env.evolutionDetail(first.ID, nil)
+	if code != http.StatusOK || firstDetail["undoable"] != false || firstDetail["undoBlockedReason"] != "auto_rollback_not_latest" {
+		t.Fatalf("older auto update must report not latest: %d %s", code, firstDetailBody)
+	}
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+first.ID+"/undo", nil, nil); code != http.StatusConflict || !strings.Contains(string(body), "auto_rollback_not_latest") {
+		t.Fatalf("older auto undo must conflict: %d %s", code, body)
+	}
+	code, secondDetail, secondDetailBody := env.evolutionDetail(second.ID, nil)
+	if code != http.StatusOK || secondDetail["undoable"] != true {
+		t.Fatalf("latest auto update should be undoable: %d %s", code, secondDetailBody)
+	}
 
 	// Memory: settled system approval receipt is valid evidence; clearing stale content is silent and undoable.
 	receipt := autoTestReceipt(t, env, env.topic.ID)
@@ -245,14 +257,11 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version,
 		"afterText": "参考 https://example.com/setup 与 powershell 技术词，保留 `clowder db` 说明",
 		"move":      map[string]any{"kind": "fact", "text": "转存的长期事实细则"},
-		"evidence": []map[string]any{
-			{"topicId": friend.ID, "messageId": invalid.ID},
-			{"topicId": valid.TopicID, "messageId": valid.ID},
-		},
+		"evidence":  []map[string]any{{"topicId": valid.TopicID, "messageId": valid.ID}},
 	}
 	code, created, body := env.propose(payload)
 	if code != http.StatusCreated {
-		t.Fatalf("mixed evidence silent propose: %d %s", code, body)
+		t.Fatalf("valid evidence silent propose: %d %s", code, body)
 	}
 	stored := assertAutoSilent(t, env, created)
 	assertStoredEvidence(t, env, stored.ID, valid.ID)
@@ -277,6 +286,24 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 	}
 	if moved, err := svc.GetVisible(env.ctx, memory.Actor{}, res.MoveID); err != nil || moved.Text != "转存的长期事实细则" {
 		t.Fatalf("undo must retain moved cold memory: %+v err=%v", moved, err)
+	}
+
+	// Mixed evidence with any untrusted entry rejects the whole proposal (no partial wash).
+	mixed := autoApprovalPayload(restored.Version, "memory", mem.ID, "", "混合污染不应应用", valid)
+	mixed["evidence"] = []map[string]any{
+		{"topicId": friend.ID, "messageId": invalid.ID},
+		{"topicId": valid.TopicID, "messageId": valid.ID},
+	}
+	beforeMsgs, _ := env.st.ListMessages(env.ctx, env.topic.ID, 0)
+	code, rejected, body := env.propose(mixed)
+	if code != http.StatusForbidden || !strings.Contains(string(body), "evolution_evidence_untrusted") || rejected.ID != "" {
+		t.Fatalf("mixed evidence must reject whole proposal: %d %s", code, body)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "旧内容" || got.Version != restored.Version {
+		t.Fatalf("mixed evidence rejection mutated memory: %+v", got)
+	}
+	if afterMsgs, _ := env.st.ListMessages(env.ctx, env.topic.ID, 0); len(afterMsgs) != len(beforeMsgs) {
+		t.Fatalf("mixed evidence rejection created messages: before=%d after=%d", len(beforeMsgs), len(afterMsgs))
 	}
 
 	// Reserved marker escape is rejected with 400 (both afterText and move.text).
@@ -444,9 +471,39 @@ func TestEvolutionUntrustedEvidenceAnd409NoCards(t *testing.T) {
 	}
 	assertForbidden("6-hop event chain", autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "六跳污染证据", store.Message{ID: prev, TopicID: env.topic.ID}))
 
+	// Originating turn (SourceMessageID) must exist, belong to the topic, and be unpolluted
+	// even when explicit local evidence is supplied.
+	assertForbiddenTurn := func(label, sourceID string) {
+		t.Helper()
+		code, created, body := env.proposeInTopicFrom(env.topic.ID, sourceID,
+			autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "发起回合污染不应自动", valid))
+		if code != http.StatusForbidden || !strings.Contains(string(body), "evolution_evidence_untrusted") || created.ID != "" {
+			t.Fatalf("%s: got %d %s (want 403)", label, code, body)
+		}
+	}
+	assertForbiddenTurn("event source turn", eventMsg.ID)
+	assertForbiddenTurn("schedule source turn", schedMsg.ID)
+	assertForbiddenTurn("missing source turn", "msg_missing_source_turn")
+	assertForbiddenTurn("friend source turn", friendMsg.ID)
+	orphanReport := autoTestAgentReport(t, env, env.topic.ID, "msg_missing_ancestor", "基于缺失祖先的成员汇报")
+	assertForbidden("missing ancestor evidence", autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "缺失祖先证据", orphanReport))
+	assertForbiddenTurn("missing ancestor source turn", orphanReport.ID)
+
+	// Normal long local A2A trigger chain (clean) keeps working.
+	longChain := valid.ID
+	for i := 0; i < 7; i++ {
+		longChain = autoTestAgentTrigger(t, env, env.topic.ID, longChain).ID
+	}
+	code, chainCreated, body := env.propose(autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "长链本地汇报自动更新", store.Message{ID: longChain, TopicID: env.topic.ID}))
+	if code != http.StatusCreated {
+		t.Fatalf("clean long local chain should apply silently: %d %s", code, body)
+	}
+	assertAutoSilent(t, env, chainCreated)
+	agAfterChain, _ := env.st.GetAgent(env.ctx, "member-pe")
+
 	// Valid local report still works after all rejections (proof of no card side effects).
 	validReport := autoTestAgentReport(t, env, env.topic.ID, valid.ID, "本地成员完成进展汇报并可自动沉淀")
-	code, created, body := env.propose(autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "合法汇报自动更新", validReport))
+	code, created, body := env.propose(autoApprovalPayload(agAfterChain.Profile.Version, "profile", "member-pe", "cautions", "合法汇报自动更新", validReport))
 	if code != http.StatusCreated {
 		t.Fatalf("valid report should apply silently: %d %s", code, body)
 	}
@@ -571,10 +628,10 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	if _, err := mgr.OrganizeNow(ctx, true); err != nil {
 		t.Fatalf("second OrganizeNow: %v", err)
 	}
-	if !strings.Contains(outsideErr, "缺少本机公开协作的有效依据") {
+	if !strings.Contains(outsideErr, "证据不在本轮整理范围内") {
 		t.Fatalf("forged scope evidence must reject: %q", outsideErr)
 	}
-	if !strings.Contains(lateErr, "缺少本机公开协作的有效依据") {
+	if !strings.Contains(lateErr, "证据不在本轮整理范围内") {
 		t.Fatalf("late message outside organizer scope must reject: %q", lateErr)
 	}
 	if silentID == "" {

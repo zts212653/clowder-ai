@@ -102,6 +102,7 @@ func evolutionSkipStatus(err error) (int, bool) {
 
 type apiStatusError struct {
 	Status  int
+	Code    string
 	Message string
 }
 
@@ -113,8 +114,12 @@ func (e *apiStatusError) Error() string {
 }
 
 func formatEvolutionSkippedResult(status int, err error) string {
-	if status == http.StatusLocked && (strings.Contains(err.Error(), "锁定") || strings.Contains(err.Error(), "固定") || strings.Contains(err.Error(), "分工")) {
-		return fmt.Sprintf("已锁定，已跳过：%s", err.Error())
+	var statusErr *apiStatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.Code {
+		case "evolution_locked", "evolution_pinned":
+			return fmt.Sprintf("已锁定，已跳过：%s", err.Error())
+		}
 	}
 	return fmt.Sprintf("已跳过：%s", err.Error())
 }
@@ -127,6 +132,9 @@ func formatApprovalProposalResult(created store.Approval) string {
 		return fmt.Sprintf("已自动应用进化提案（id=%s）", created.ID)
 	}
 	if created.Status == store.ApprovalApproved && created.ExecStatus == store.ApprovalExecFailed {
+		if created.ExecSummary != "" {
+			return fmt.Sprintf("自动进化执行失败（id=%s）：%s", created.ID, created.ExecSummary)
+		}
 		return fmt.Sprintf("自动进化执行失败（id=%s）", created.ID)
 	}
 	return fmt.Sprintf("未应用（id=%s, action=%s, status=%s）：%s", created.ID, created.ActionType, created.Status, created.Title)
