@@ -11,6 +11,7 @@ import {
 import type { Agent, Approval, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
+  EVOLUTION_APPLY_ACTION,
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   classifyApprovalState,
@@ -22,6 +23,7 @@ import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
+import { EvolutionApprovalFooter } from "./EvolutionDetailModal";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import "./InlineApprovalCard.css";
@@ -91,9 +93,9 @@ function ApprovalStatusChip({
       </span>
     );
   }
-  if (approvalState === "canceled") {
-    return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
-  }
+  if (approvalState === "auto_updated") return <span className="inline-apr-chip is-approved"><Check size={11} /> {L("自动更新", "Auto-updated")}</span>;
+  if (approvalState === "undone") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Undone")}</span>;
+  if (approvalState === "canceled") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
   if (approval.kind === "decision") {
     return (
       <span className="inline-apr-chip is-decision">
@@ -431,7 +433,11 @@ function ApprovalSettledSummary({
             : approval.execStatus === "failed"
               ? L("已批准 · 执行失败", "Approved · Execution failed")
               : L("已批准", "Approved")
-          : approvalState === "custom_reply"
+          : approvalState === "auto_updated"
+            ? L("已自动更新", "Auto-updated")
+            : approvalState === "undone"
+              ? L("已撤回", "Undone")
+              : approvalState === "custom_reply"
             ? L("自定义回复", "Custom response")
             : approvalState === "skipped"
               ? L("已跳过", "Skipped")
@@ -599,6 +605,19 @@ function ApprovalCardFooter({
         isRemoteHost={isRemoteHost}
         submitting={ctrl.submitting}
         submittingAction={ctrl.submittingAction}
+        onRunResolve={(body) => ctrl.runResolve(body)}
+      />
+    );
+  }
+  if (approval.actionType === EVOLUTION_APPLY_ACTION) {
+    return (
+      <EvolutionApprovalFooter
+        approval={approval}
+        isPending={isPending}
+        isRemoteHost={isRemoteHost}
+        submitting={ctrl.submitting}
+        submittingAction={ctrl.submittingAction}
+        settledSummary={<ApprovalSettledSummary approval={approval} approvalState={approvalState} />}
         onRunResolve={(body) => ctrl.runResolve(body)}
       />
     );

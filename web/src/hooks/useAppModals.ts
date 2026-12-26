@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import type { SettingsTab } from "../components/SettingsModal";
-import type { ProviderFocus } from "../lib/api";
+import type { Approval, ProviderFocus } from "../lib/api";
 import type { FeedbackDraft } from "../lib/feedback";
 
 export function useAppModals() {
@@ -12,6 +12,7 @@ export function useAppModals() {
   const [settingsFocusAdapter, setSettingsFocusAdapter] = useState<string>();
   const [settingsPluginId, setSettingsPluginId] = useState<string>();
   const [settingsMemberId, setSettingsMemberId] = useState<string>();
+  const [settingsMemberDetailTab, setSettingsMemberDetailTab] = useState<"config" | "profile">();
   const [settingsFocusMemberAdd, setSettingsFocusMemberAdd] = useState(false);
   const [settingsMemberOpenTemplates, setSettingsMemberOpenTemplates] = useState(false);
   const [settingsFeedbackPrefill, setSettingsFeedbackPrefill] = useState<FeedbackDraft | null>(null);
@@ -19,6 +20,7 @@ export function useAppModals() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<string | null>(null);
   const [searchInitialQuery, setSearchInitialQuery] = useState("");
+  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
 
   const openPreviewPlugins = useCallback((fileName: string) => {
     setSettingsPluginId(/\.(docx|pptx|xlsx)$/i.test(fileName) ? "genoffice" : undefined);
@@ -26,8 +28,9 @@ export function useAppModals() {
     setSettingsOpen(true);
   }, []);
 
-  const openMemberSettings = useCallback((id?: string) => {
+  const openMemberSettings = useCallback((id?: string, detailTab?: "config" | "profile") => {
     setSettingsMemberId(id);
+    setSettingsMemberDetailTab(detailTab);
     setSettingsFocusAdapter(undefined);
     setSettingsInitialTab("members");
     setSettingsFocusMemberAdd(!id);
@@ -37,6 +40,7 @@ export function useAppModals() {
 
   const openMemberTemplates = useCallback((id?: string) => {
     setSettingsMemberId(id);
+    setSettingsMemberDetailTab(undefined);
     setSettingsFocusAdapter(undefined);
     setSettingsInitialTab("members");
     setSettingsFocusMemberAdd(false);
@@ -75,6 +79,7 @@ export function useAppModals() {
     setSettingsProvider(undefined);
     setSettingsFocusAdapter(undefined);
     setSettingsMemberId(undefined);
+    setSettingsMemberDetailTab(undefined);
     setSettingsFocusMemberAdd(false);
     setSettingsMemberOpenTemplates(false);
     setSettingsFeedbackPrefill(null);
@@ -105,6 +110,7 @@ export function useAppModals() {
     setSettingsPluginId,
     settingsMemberId,
     setSettingsMemberId,
+    settingsMemberDetailTab,
     settingsFocusMemberAdd,
     setSettingsFocusMemberAdd,
     settingsMemberOpenTemplates,
@@ -120,6 +126,8 @@ export function useAppModals() {
     setSearchTarget,
     searchInitialQuery,
     setSearchInitialQuery,
+    evolutionDetail,
+    setEvolutionDetail,
     openPreviewPlugins,
     openMemberSettings,
     openMemberTemplates,

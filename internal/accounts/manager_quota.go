@@ -73,7 +73,7 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 		return AccountView{}, context.Canceled
 	}
 	v := m.readVaultLocked()
-	live, adapters, changed := m.applyLiveProbeLocked(&v, results)
+	live, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
 		_ = m.writeVaultLocked(v)
 	}
@@ -113,7 +113,7 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 		m.bgWG.Add(1)
 	}
 	m.mu.Unlock()
-	m.notifySwitchAdapters(adapters)
+	m.notifySwitchEvents(switchEvents)
 	if len(jobs) > 0 {
 		for _, j := range jobs {
 			waits = append(waits, j.quotaFlight)
@@ -311,14 +311,19 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 		m.mu.Unlock()
 		return nil, false
 	}
-	liveIDs, _, _ := m.applyLiveProbeLocked(&v, results)
+	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
+	if changed {
+		_ = m.writeVaultLocked(v)
+	}
 	activeID := liveIDs[adp]
 	if activeID == "" {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return nil, false
 	}
 	activeQuota := m.quotas[activeID]
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 
 	now := time.Now().UTC()
 	if !force {

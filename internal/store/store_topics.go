@@ -519,17 +519,35 @@ func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {
 	}
 
 	archivedAtRaw := resolveArchivedAtRaw(t, existing)
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE topics SET
-			title = ?, title_source = ?, external_key = ?, schedule_id = ?, status = ?, status_note = ?, needs_reply_note = ?, last_read_seq = ?,
-			lead_agent_id = ?, endless_mode = ?, endless_rounds = ?, endless_goal = ?, endless_goal_source = ?, source_topic_id = ?, source_message_id = ?, spawn_depth = ?, preferred_agent_ids_json = ?, agent_efforts_json = ?,
-			pinned = ?, sort_order = ?, archived_at = ?, dm_count_used = ?, updated_at = ?, last_activity_at = ?
-		WHERE id = ?`,
+	setSQL := `title = ?, title_source = ?, external_key = ?, schedule_id = ?, status = ?, status_note = ?, needs_reply_note = ?, last_read_seq = ?,
+		lead_agent_id = ?, endless_mode = ?, endless_rounds = ?, endless_goal = ?, endless_goal_source = ?, source_topic_id = ?, source_message_id = ?, spawn_depth = ?, preferred_agent_ids_json = ?, agent_efforts_json = ?,
+		pinned = ?, sort_order = ?, archived_at = ?, dm_count_used = ?, updated_at = ?, last_activity_at = ?`
+	args := []any{
 		t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq,
 		t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
-		boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, t.DMCountUsed, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt), t.ID,
-	)
-	if err != nil {
+		boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, t.DMCountUsed, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt),
+	}
+	if s.hasTitleHistoryCol.Load() && flattenTitle(existing.Title) != flattenTitle(t.Title) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return Topic{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		var prevTitle, prevHistory string
+		if err := tx.QueryRowContext(ctx, `SELECT title, title_history FROM topics WHERE id = ?`, t.ID).Scan(&prevTitle, &prevHistory); err != nil {
+			return Topic{}, err
+		}
+		setSQL += `, title_history = ?`
+		args = append(args, appendTitleHistory(prevHistory, prevTitle, t.Title))
+		if _, err := tx.ExecContext(ctx, `UPDATE topics SET `+setSQL+` WHERE id = ?`, append(args, t.ID)...); err != nil {
+			return Topic{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return Topic{}, err
+		}
+		return s.GetTopic(ctx, t.ID)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE topics SET `+setSQL+` WHERE id = ?`, append(args, t.ID)...); err != nil {
 		return Topic{}, err
 	}
 	return s.GetTopic(ctx, t.ID)

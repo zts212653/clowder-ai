@@ -108,7 +108,7 @@ func (s *Store) SearchTopicMessages(ctx context.Context, opts TopicMessageSearch
 		limit = maxTopicSearchLimit
 	}
 
-	hasAttCol := s.hasAttachmentsColumn(ctx)
+	hasAttCol := s.hasAttachmentsCol.Load()
 	attSelect := `'[]'`
 	if hasAttCol {
 		attSelect = `m.attachments_json`
@@ -203,7 +203,7 @@ func nonEmptyMessagePredicate(hasAttCol bool, prefix string) string {
 // ListTopicPublicSpeakers returns distinct local agent speakers who posted finalized public messages.
 // Uses a single aggregate query scoped strictly to the topic.
 func (s *Store) ListTopicPublicSpeakers(ctx context.Context, topicID string) ([]TopicSpeaker, error) {
-	hasAttCol := s.hasAttachmentsColumn(ctx)
+	hasAttCol := s.hasAttachmentsCol.Load()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT agent_id, sender_name, MAX(seq) AS last_seq
 		FROM messages
@@ -243,7 +243,7 @@ func (s *Store) GetTopicMessageContext(ctx context.Context, opts TopicMessageCon
 		return res, nil
 	}
 
-	hasAttCol := s.hasAttachmentsColumn(ctx)
+	hasAttCol := s.hasAttachmentsCol.Load()
 	attSelect := `'[]'`
 	if hasAttCol {
 		attSelect = `attachments_json`

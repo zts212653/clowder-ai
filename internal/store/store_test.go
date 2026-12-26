@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -2436,5 +2437,65 @@ func TestTopicTitlesByIDsBatchingAcrossBatches(t *testing.T) {
 		if got[id] != title {
 			t.Fatalf("title mismatch for %s: %q != %q", id, got[id], title)
 		}
+	}
+}
+
+func TestReplaceCatGroupMembersConcurrentProfile(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, err := Open(filepath.Join(t.TempDir(), "groups.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const gid = "group"
+	if _, err := s.UpsertCatGroup(ctx, CatGroup{ID: gid}); err != nil {
+		t.Fatal(err)
+	}
+	joined := time.Unix(100, 0)
+	if err := s.ReplaceCatGroupMembers(ctx, gid, []CatGroupMember{
+		{DeviceID: "old"}, {DeviceID: "a", JoinedAt: joined}, {DeviceID: "b", JoinedAt: joined.Add(time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each profile is sent only once. Repeating the same write can hide a lost update.
+	roster := []CatGroupMember{{DeviceID: "a", SignPub: "pub"}, {DeviceID: "b", JoinedAt: joined.Add(time.Minute)}}
+	for i := range 20 {
+		name := fmt.Sprintf("profile-%d", i)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := s.UpsertCatGroupMember(ctx, CatGroupMember{
+				GroupID: gid, DeviceID: "a", DisplayName: name, Avatar: "emoji:🐱",
+				Cats: []CatGroupCat{{Name: name}}, Online: true,
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.ReplaceCatGroupMembers(ctx, gid, roster); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+		got, err := s.ListCatGroupMembers(ctx, gid)
+		if err != nil || len(got) != 2 || got[1].DeviceID != "b" || !got[1].JoinedAt.Equal(roster[1].JoinedAt) {
+			t.Fatalf("after %s: members=%+v, err=%v", name, got, err)
+		}
+		a := got[0]
+		if a.DeviceID != "a" || a.SignPub != "pub" || !a.Online || !a.JoinedAt.Equal(joined) ||
+			a.DisplayName != name || a.Avatar != "emoji:🐱" || len(a.Cats) != 1 || a.Cats[0].Name != name {
+			t.Fatalf("lost profile %s: %+v", name, a)
+		}
+	}
+	if err := s.ReplaceCatGroupMembers(ctx, gid, []CatGroupMember{{}, {DeviceID: "a"}, {DeviceID: " a "}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ListCatGroupMembers(ctx, gid); err != nil || len(got) != 1 || got[0].DeviceID != "a" {
+		t.Fatalf("blank and duplicate IDs: members=%+v, err=%v", got, err)
+	}
+	if err := s.ReplaceCatGroupMembers(ctx, gid, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ListCatGroupMembers(ctx, gid); err != nil || len(got) != 0 {
+		t.Fatalf("empty roster: members=%+v, err=%v", got, err)
 	}
 }

@@ -34,6 +34,7 @@ export interface UseMembersDraftOptions {
   presets: CatCafePreset[];
   uiStyle: UIStyle;
   initialMemberId?: string;
+  initialMemberDetailTab?: "config" | "profile";
   onAgentsChanged: (nextAgents?: Agent[]) => Promise<void> | void;
   loadHarnesses: (refresh?: boolean) => Promise<boolean>;
   L: (zh: string, en: string) => string;
@@ -497,10 +498,10 @@ function useMemberHarnessBuckets(harnesses: DetectedHarness[], agents: Agent[]) 
 }
 
 export function useMembersDraft({
-  agents, harnesses, presets, uiStyle, initialMemberId, onAgentsChanged, loadHarnesses, L,
+  agents, harnesses, presets, uiStyle, initialMemberId, initialMemberDetailTab, onAgentsChanged, loadHarnesses, L,
 }: UseMembersDraftOptions) {
   const [selectedId, setSelectedId] = useState<string>(() => initialMemberId ?? agents[0]?.id ?? "");
-  const [memberDetailTab, setMemberDetailTab] = useState<"config" | "profile">("config");
+  const [memberDetailTab, setMemberDetailTab] = useState<"config" | "profile">(initialMemberDetailTab ?? "config");
   const [draft, setDraft] = useState<Agent | null>(null);
   const [aliasesText, setAliasesText] = useState("");
   const [openPop, setOpenPop] = useState<MemberPopover>("none");

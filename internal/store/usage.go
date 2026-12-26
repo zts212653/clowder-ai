@@ -19,22 +19,6 @@ const usageRowsSelectPrefix = `
 		COALESCE(a.color, ''),
 		COALESCE(a.adapter, ''),
 		COALESCE(a.model, ''),
-		COALESCE((
-			SELECT p.id
-			FROM topic_projects tp
-			JOIN projects p ON p.id = tp.project_id
-			WHERE tp.topic_id = m.topic_id
-			ORDER BY tp.position ASC, tp.added_at ASC
-			LIMIT 1
-		), ''),
-		COALESCE((
-			SELECT p.name
-			FROM topic_projects tp
-			JOIN projects p ON p.id = tp.project_id
-			WHERE tp.topic_id = m.topic_id
-			ORDER BY tp.position ASC, tp.added_at ASC
-			LIMIT 1
-		), ''),
 		m.status,
 		m.error_text,
 		m.usage_json,
@@ -61,6 +45,10 @@ func parseStoredTime(raw string) time.Time {
 // ListUsageRows returns finished agent messages (and errors/interruptions) joined with
 // topic, agent, and primary project metadata. Both since and until are optional (zero = unbounded).
 func (s *Store) ListUsageRows(ctx context.Context, since, until time.Time) ([]UsageCallRow, error) {
+	projects, err := s.primaryUsageProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
 	where := []string{`m.sender_type = 'agent'`, `m.status != 'streaming'`}
 	var args []any
 	if !since.IsZero() {
@@ -85,9 +73,33 @@ func (s *Store) ListUsageRows(ctx context.Context, since, until time.Time) ([]Us
 		if err != nil {
 			return nil, err
 		}
+		p := projects[r.TopicID]
+		r.ProjectID, r.ProjectName = p.ID, p.Name
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) primaryUsageProjects(ctx context.Context) (map[string]Project, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT tp.topic_id, p.id, p.name
+ FROM topic_projects tp JOIN projects p ON p.id = tp.project_id
+ ORDER BY tp.topic_id ASC, tp.position ASC, tp.added_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	projects := make(map[string]Project)
+	for rows.Next() {
+		var topicID string
+		var p Project
+		if err := rows.Scan(&topicID, &p.ID, &p.Name); err != nil {
+			return nil, err
+		}
+		if _, ok := projects[topicID]; !ok {
+			projects[topicID] = p
+		}
+	}
+	return projects, rows.Err()
 }
 
 func scanUsageCallRow(rows *sql.Rows) (UsageCallRow, error) {
@@ -101,7 +113,7 @@ func scanUsageCallRow(rows *sql.Rows) (UsageCallRow, error) {
 	if err := rows.Scan(
 		&r.MessageID, &r.TopicID, &r.TopicTitle, &channelRaw,
 		&r.AgentID, &r.AgentName, &r.AgentAvatar, &r.AgentColor, &r.AgentAdapter, &r.AgentModel,
-		&r.ProjectID, &r.ProjectName, &statusRaw, &r.ErrorText, &usageRaw, &createdRaw,
+		&statusRaw, &r.ErrorText, &usageRaw, &createdRaw,
 	); err != nil {
 		return UsageCallRow{}, err
 	}

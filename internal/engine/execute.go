@@ -530,9 +530,20 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		tr.accountBindErr = bErr
 		return
 	}
+	tr.addCleanup(binding.Cleanup)
 	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
-	if binding.ResetSession && tr.requestedSessID != "" {
+	resetSession := binding.ResetSession && tr.requestedSessID != ""
+	if !resetSession && tr.requestedSessID != "" {
+		latest, err := e.store.GetAgentSession(tr.ctx, tr.task.topicID, tr.agent.ID)
+		if err != nil {
+			tr.accountBindErr = err
+			return
+		}
+		resetSession = latest.CLISessionID == ""
+	}
+	if resetSession {
 		tr.requestedSessID = ""
+		tr.persistedSessID = ""
 		tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
 	}
 	if len(binding.ExtraEnv) > 0 {
@@ -544,7 +555,6 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		}
 	}
 	tr.stripEnv = binding.StripEnv
-	tr.addCleanup(binding.Cleanup)
 }
 
 const streamPersistInterval = 2500 * time.Millisecond

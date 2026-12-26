@@ -32,6 +32,10 @@ type Store struct {
 	lastNowUnixNano      atomic.Int64
 	hasStreamRevCol      bool
 	hasWorkRefCol        atomic.Bool
+	hasTitleHistoryCol   atomic.Bool
+	hasTopicArchivedCol  atomic.Bool
+	hasProjectPathKeyCol atomic.Bool
+	hasAttachmentsCol    atomic.Bool
 	lastQuotaPruneUnix   atomic.Int64
 	lastReceiptPruneUnix atomic.Int64
 	publicSeqMu          sync.Mutex
@@ -124,9 +128,20 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s.hasStreamRevCol = true
-	s.hasWorkRefCol.Store(s.hasMessageColumn(context.Background(), "work_ref_json"))
+	s.initSchemaCapabilities()
 	return s, nil
+}
+
+// initSchemaCapabilities caches one-time PRAGMA column probes at Open/OpenReadOnly
+// so search and list hot paths never re-query table structure per request.
+func (s *Store) initSchemaCapabilities() {
+	ctx := context.Background()
+	s.hasStreamRevCol = s.hasMessageColumn(ctx, "stream_rev")
+	s.hasWorkRefCol.Store(s.hasMessageColumn(ctx, "work_ref_json"))
+	s.hasTitleHistoryCol.Store(s.hasTableColumn(ctx, "topics", "title_history"))
+	s.hasTopicArchivedCol.Store(s.hasTableColumn(ctx, "topics", "archived_at"))
+	s.hasProjectPathKeyCol.Store(s.hasTableColumn(ctx, "projects", "path_key"))
+	s.hasAttachmentsCol.Store(s.hasTableColumn(ctx, "messages", "attachments_json"))
 }
 
 // Path returns the underlying database path passed to Open.

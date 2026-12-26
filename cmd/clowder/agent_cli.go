@@ -500,6 +500,15 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	if !visited["summary"] && !visited["strengths"] && !visited["cautions"] && !visited["personality"] && !visited["moments"] && !visited["sources"] {
 		return fmt.Errorf("at least one of --summary / --strengths / --cautions / --personality / --moments / --sources is required")
 	}
+	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
+	if byAgent {
+		if !visited["expected-version"] {
+			return fmt.Errorf("Agent 写入成员画像必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
+		}
+		if *expectedVersion < 0 {
+			return fmt.Errorf("--expected-version must be >= 0")
+		}
+	}
 
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
 	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
@@ -507,7 +516,6 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 		return err
 	}
 
-	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
 	patch := store.AgentProfilePatch{ByAgent: byAgent}
 	if visited["expected-version"] {
 		if *expectedVersion < 0 {
@@ -549,11 +557,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	}
 
 	if byAgent {
-		current, err := fetchAgentByID(base, agentID)
-		if err != nil {
-			return err
-		}
-		return submitAgentProfileProposals(base, agentID, current, patch, evidenceFlags, *asJSON, out)
+		return submitAgentProfileProposals(base, agentID, store.Agent{}, patch, evidenceFlags, *asJSON, out)
 	}
 
 	headers := map[string]string{}
@@ -596,22 +600,26 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
+	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
+	if byAgent {
+		if !visited["expected-version"] {
+			return fmt.Errorf("Agent 清空成员画像必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
+		}
+		if *expectedVersion < 0 {
+			return fmt.Errorf("--expected-version must be >= 0")
+		}
+	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
 	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
 	if err != nil {
 		return err
 	}
-	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
 	if byAgent {
 		current, err := fetchAgentByID(base, agentID)
 		if err != nil {
 			return err
 		}
-		var expected *int64
-		if visited["expected-version"] {
-			expected = expectedVersion
-		}
-		return submitAgentProfileClearProposals(base, agentID, current, expected, evidenceFlags, *asJSON, out)
+		return submitAgentProfileClearProposals(base, agentID, current, expectedVersion, evidenceFlags, *asJSON, out)
 	}
 
 	headers := map[string]string{}

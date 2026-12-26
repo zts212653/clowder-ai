@@ -135,6 +135,7 @@
   font-size: 0.78571rem;
   color: var(--ink-3);
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .inbox-item-meta {

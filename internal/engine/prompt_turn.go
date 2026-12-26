@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -95,12 +97,13 @@ func buildTurnPromptForChannel(
 
 	writeConcurrentPeers(&b, concurrentPeers, c)
 
-	filtered, activePeers := filterTurnHistoryMessages(self.ID, agentNames, allMessages, seenIDs, hasSession, trigger.ID)
+	filtered, activePeers := filterTurnHistoryMessages(self.ID, agentNames, allMessages, trigger.ID)
 	result.ActivePeers = activePeers
-	result.DeliveredMessageIDs = collectDeliveredMessageIDs(filtered, trigger.ID)
-
 	if len(filtered) > 0 {
-		result.OmittedHistoryCount = writeTurnHistorySection(&b, self.ID, agentNames, allMessages, filtered, hasSession, trigger, historyBudgetRunes, perMsgBudgetRunes, loc, c)
+		result.OmittedHistoryCount, result.DeliveredMessageIDs = writeTurnHistorySection(&b, self.ID, agentNames, allMessages, filtered, seenIDs, hasSession, trigger, historyBudgetRunes, perMsgBudgetRunes, loc, c)
+	}
+	if trigger.ID != "" {
+		result.DeliveredMessageIDs = append(result.DeliveredMessageIDs, trigger.ID)
 	}
 	if len(result.ActivePeers) > 0 {
 		fmt.Fprintf(&b, c.activePeersFmt, strings.Join(result.ActivePeers, c.activePeersSep))
@@ -148,12 +151,11 @@ func filterTurnHistoryMessages(
 	selfID string,
 	agentNames map[string]string,
 	allMessages []store.Message,
-	seenIDs map[string]bool,
-	hasSession bool,
 	triggerID string,
-) (filtered []store.Message, activePeers []string) {
+) (filtered []*store.Message, activePeers []string) {
 	activePeerSeen := map[string]bool{}
-	for _, m := range allMessages {
+	for i := range allMessages {
+		m := &allMessages[i]
 		if m.ID == triggerID {
 			continue
 		}
@@ -170,16 +172,10 @@ func filterTurnHistoryMessages(
 			}
 			continue
 		}
-		if m.Channel == store.ChannelDM && !dmVisibleToAgent(m, selfID) {
+		if m.Channel == store.ChannelDM && !dmVisibleToAgent(*m, selfID) {
 			continue
 		}
-		if hasSession && m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID == selfID {
-			continue
-		}
-		if seenIDs != nil && seenIDs[m.ID] {
-			continue
-		}
-		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 && len(m.WorkRefs) == 0 && !isTerminalAgentMessage(m) {
+		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 && len(m.WorkRefs) == 0 && !isTerminalAgentMessage(*m) {
 			continue
 		}
 		filtered = append(filtered, m)
@@ -187,17 +183,12 @@ func filterTurnHistoryMessages(
 	return filtered, activePeers
 }
 
-func collectDeliveredMessageIDs(filtered []store.Message, triggerID string) []string {
-	delivered := make([]string, 0, len(filtered)+1)
-	for _, m := range filtered {
-		if m.ID != "" {
-			delivered = append(delivered, m.ID)
-		}
+// Only completed agent replies can arrive late. Other updates include attachment and restart maintenance.
+func historyTime(m *store.Message) time.Time {
+	if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete && !m.UpdatedAt.IsZero() {
+		return m.UpdatedAt
 	}
-	if triggerID != "" {
-		delivered = append(delivered, triggerID)
-	}
-	return delivered
+	return m.CreatedAt
 }
 
 func writeTurnHistorySection(
@@ -205,16 +196,19 @@ func writeTurnHistorySection(
 	selfID string,
 	agentNames map[string]string,
 	allMessages []store.Message,
-	filtered []store.Message,
+	filtered []*store.Message,
+	seenIDs map[string]bool,
 	hasSession bool,
 	trigger store.Message,
 	historyBudgetRunes int,
 	perMsgBudgetRunes int,
 	loc i18n.Locale,
 	c *turnPromptCopy,
-) int {
-	msgByID := make(map[string]store.Message, len(allMessages))
-	for _, m := range allMessages {
+) (int, []string) {
+	slices.SortStableFunc(filtered, func(a, b *store.Message) int { return historyTime(a).Compare(historyTime(b)) })
+	msgByID := make(map[string]*store.Message, len(allMessages))
+	for i := range allMessages {
+		m := &allMessages[i]
 		if m.ID != "" {
 			msgByID[m.ID] = m
 		}
@@ -224,25 +218,124 @@ func writeTurnHistorySection(
 		refTime = time.Now()
 	}
 
-	var entries []string
-	totalRunes := 0
+	// Only the unread suffix is new work. Own output cannot crowd it out.
+	// Keep older slots in the window for unseen gaps, without counting old
+	// history as a fresh omission on every resume.
+	own := func(m *store.Message) bool {
+		return hasSession && m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID == selfID
+	}
+	type rendered struct {
+		msg  *store.Message
+		text string
+	}
+	var selected []rendered
+	start, pending := 0, 0
 	for i := len(filtered) - 1; i >= 0; i-- {
-		entry := formatHistoryEntryForLocale(filtered[i], selfID, agentNames, msgByID, refTime, perMsgBudgetRunes, loc)
-		entryRunes := utf8.RuneCountInString(entry)
-		sepRunes := 0
-		if len(entries) > 0 {
-			sepRunes = 2
+		m := filtered[i]
+		if own(m) {
+			continue
 		}
-		if historyBudgetRunes > 0 && totalRunes+sepRunes+entryRunes > historyBudgetRunes && len(entries) > 0 {
+		if hasSession && seenIDs[m.ID] {
+			start = i + 1
 			break
 		}
-		entries = append(entries, entry)
-		totalRunes += sepRunes + entryRunes
+		pending++
 	}
-	for l, r := 0, len(entries)-1; l < r; l, r = l+1, r-1 {
-		entries[l], entries[r] = entries[r], entries[l]
+	// Reserve space for the first request and newest public user inputs or receipts.
+	// Leave room for at least one ordinary entry even with a reduced budget.
+	reserve := min(6000, historyBudgetRunes*3/10, max(0, historyBudgetRunes-perMsgBudgetRunes))
+	humanUsed := 0
+	humanSelected := make(map[*store.Message]bool)
+	addHuman := func(m *store.Message) bool {
+		if m.Channel == store.ChannelDM || seenIDs[m.ID] {
+			return true
+		}
+		limit := 1500
+		if m.SenderType != store.SenderUser {
+			if m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
+				return true
+			}
+			card := msgByID[m.TriggerMessageID]
+			if card == nil || card.ApprovalID == "" {
+				return true
+			}
+			limit = 1000
+		}
+		if perMsgBudgetRunes > 0 {
+			limit = min(limit, perMsgBudgetRunes)
+		}
+		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, limit, 70, loc)
+		size := utf8.RuneCountInString(entry)
+		if humanUsed > 0 {
+			size += 2
+		}
+		if humanUsed+size > reserve {
+			return false
+		}
+		humanUsed += size
+		humanSelected[m] = true
+		selected = append(selected, rendered{m, entry})
+		return true
 	}
-	omitted := len(filtered) - len(entries)
+	if reserve > 0 {
+		for _, m := range filtered[start:] {
+			if m.Channel != store.ChannelDM && m.SenderType == store.SenderUser && !seenIDs[m.ID] {
+				addHuman(m)
+				break
+			}
+		}
+		for i := len(filtered) - 1; i >= start; i-- {
+			if !humanSelected[filtered[i]] && !addHuman(filtered[i]) {
+				break
+			}
+		}
+	}
+	total, ownRunes := humanUsed, 0
+	for i := len(filtered) - 1; i >= 0; i-- {
+		m := filtered[i]
+		if i >= start && humanSelected[m] {
+			continue
+		}
+		if i == start-1 {
+			// Do not backfill a previous turn’s reserved space with omitted history.
+			total = max(total, reserve)
+			total += ownRunes
+		}
+		if i >= start && own(m) && historyBudgetRunes > 0 && ownRunes >= historyBudgetRunes-humanUsed {
+			continue
+		}
+		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, perMsgBudgetRunes, 40, loc)
+		size := utf8.RuneCountInString(entry)
+		if i >= start && own(m) {
+			ownRunes += size + 2
+			continue
+		}
+		if total > 0 {
+			size += 2
+			if historyBudgetRunes > 0 && total+size > historyBudgetRunes {
+				break
+			}
+		}
+		total += size
+		if seenIDs[m.ID] || own(m) {
+			continue
+		}
+		selected = append(selected, rendered{m, entry})
+	}
+	if len(selected) == 0 {
+		return 0, nil
+	}
+	omitted := max(0, pending-len(selected))
+	slices.Reverse(selected)
+	slices.SortStableFunc(selected, func(a, b rendered) int { return cmp.Compare(a.msg.Seq, b.msg.Seq) })
+	entries := make([]string, 0, len(selected))
+	ids := make([]string, 0, len(selected)+1)
+	for _, item := range selected {
+		entries = append(entries, item.text)
+		if item.msg.ID != "" {
+			ids = append(ids, item.msg.ID)
+		}
+	}
 	joined := strings.Join(entries, "\n\n")
 	switch {
 	case omitted > 0:
@@ -252,7 +345,7 @@ func writeTurnHistorySection(
 	default:
 		fmt.Fprintf(b, c.historyIncrementalFmt, len(entries), joined)
 	}
-	return omitted
+	return omitted, ids
 }
 
 func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[string]string, trigger store.Message, replyChannel store.MessageChannel, loc i18n.Locale, c *turnPromptCopy, renderEvent func(store.Message, i18n.Locale) string) {
@@ -390,7 +483,7 @@ func formatHistoryHeaderForLocale(
 	m store.Message,
 	selfID string,
 	agentNames map[string]string,
-	msgByID map[string]store.Message,
+	msgByID map[string]*store.Message,
 	refTime time.Time,
 	loc i18n.Locale,
 ) string {
@@ -411,7 +504,7 @@ func formatHistoryHeaderForLocale(
 	parts = append(parts, formatMessageSpeakerForLocale(m, selfID, agentNames, loc))
 	if m.TriggerMessageID != "" {
 		if ref, ok := msgByID[m.TriggerMessageID]; ok {
-			refWho := formatMessageSpeakerForLocale(ref, "", agentNames, loc)
+			refWho := formatMessageSpeakerForLocale(*ref, "", agentNames, loc)
 			if ref.Seq > 0 {
 				parts = append(parts, fmt.Sprintf(c.replySeqFmt, ref.Seq, refWho))
 			} else {
@@ -446,16 +539,16 @@ func formatHistoryEntryForLocale(
 	m store.Message,
 	selfID string,
 	agentNames map[string]string,
-	msgByID map[string]store.Message,
+	msgByID map[string]*store.Message,
 	refTime time.Time,
-	perMsgBudgetRunes int,
+	perMsgBudgetRunes, headPct int,
 	loc i18n.Locale,
 ) string {
 	c := turnCopyForLocale(loc)
 	lines := make([]string, 0, 4)
 	lines = append(lines, formatHistoryHeaderForLocale(m, selfID, agentNames, msgByID, refTime, loc))
 	if strings.TrimSpace(m.Content) != "" {
-		body := strings.Trim(truncateHeadTailForLocale(m.Content, perMsgBudgetRunes, loc), "\r\n")
+		body := strings.Trim(truncateHeadTailPctForLocale(m.Content, perMsgBudgetRunes, headPct, loc), "\r\n")
 		if body != "" {
 			if m.SenderType == store.SenderEvent {
 				lines = append(lines, formatExternalEventHistoryBody(body, loc))

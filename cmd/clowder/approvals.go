@@ -785,9 +785,10 @@ func postApprovalRequest(apiBase string, body map[string]any) (store.Approval, e
 func parseAPIError(status int, body []byte) error {
 	var errResp struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	if json.Unmarshal(body, &errResp) == nil && strings.TrimSpace(errResp.Error) != "" {
-		return fmt.Errorf("%s", errResp.Error)
+		return &apiStatusError{Status: status, Code: strings.TrimSpace(errResp.Code), Message: errResp.Error}
 	}
-	return fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body)))
+	return &apiStatusError{Status: status, Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))}
 }

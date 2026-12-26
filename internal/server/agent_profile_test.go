@@ -291,7 +291,7 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 		t.Fatalf("OrganizeNow #2 should not count no-op: %+v err=%v", res2, err)
 	}
 
-	// Pass 3: clearing profile not counted as update.
+	// Pass 3: clearing unlocked profile field applies silently and is counted.
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 		raw, _ := json.Marshal(map[string]any{
 			"targetType": "profile", "targetId": "codex", "field": "strengths",
@@ -304,7 +304,10 @@ func TestAgentProfileHTTPUpdateRecordedInOrganizeSummary(t *testing.T) {
 		})
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
-	if res3, err := mgr.OrganizeNow(ctx, true); err != nil || len(res3.UpdatedProfileIDs) != 0 {
-		t.Fatalf("OrganizeNow #3 should not count clear: %+v err=%v", res3, err)
+	if res3, err := mgr.OrganizeNow(ctx, true); err != nil || len(res3.UpdatedProfileIDs) != 1 {
+		t.Fatalf("OrganizeNow #3 should count silent clear: %+v err=%v", res3, err)
+	}
+	if cleared, _ := st.GetAgent(ctx, "codex"); cleared.Profile.Strengths != "" {
+		t.Fatalf("silent clear should empty strengths: %+v", cleared.Profile)
 	}
 }

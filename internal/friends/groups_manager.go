@@ -566,14 +566,39 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 
 // InviteMember invites a friend into an existing group equally (no owner role required).
 func (m *GroupManager) InviteMember(ctx context.Context, groupID string, target InviteTarget) error {
-	g, err := m.store.GetCatGroup(ctx, groupID)
-	if err != nil {
-		return err
-	}
 	if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(target.SignPub) == "" {
 		return errors.New("缺少好友设备公钥信息")
 	}
 	myName, myAvatar, _ := m.localProfile(ctx)
+	g, added, err := m.addGroupMember(ctx, groupID, target, myName)
+	if err != nil {
+		return err
+	}
+	if added {
+		_, _ = m.sendWireMessage(ctx, g, WireMessage{
+			Version:      1,
+			Kind:         "system",
+			SenderName:   myName,
+			SenderAvatar: myAvatar,
+			SenderCats:   m.filterMyCats(ctx, g.MyCatIDs),
+			Text:         fmt.Sprintf("%s 邀请了新成员加入群聊", myName),
+		})
+	}
+	m.reconcileRelayWatch(ctx)
+	m.notifyUpdated(ctx)
+	return nil
+}
+
+func (m *GroupManager) addGroupMember(ctx context.Context, groupID string, target InviteTarget, myName string) (store.CatGroup, bool, error) {
+	// Read hints under the same lock as the join. Otherwise sync can ACK and
+	// prune newer profiles before the invitee is on the relay's recipient list.
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return g, false, err
+	}
 	members := m.resolvedMembers(ctx, g)
 	hints := make([]InviteMemberHint, 0, len(members)+1)
 	for _, mem := range members {
@@ -595,44 +620,31 @@ func (m *GroupManager) InviteMember(ctx context.Context, groupID string, target 
 		Members:     hints,
 	})
 	if err != nil {
-		return err
+		return g, false, err
 	}
 	sealed, err := SealInviteForPeer(m.relayMgr.Identity(), target.DeviceID, target.SignPub, inviteBytes)
 	if err != nil {
-		return err
+		return g, false, err
 	}
 	var resp struct {
-		Added   bool                     `json:"added"`
-		Members []relay.RoomMemberRecord `json:"members"`
+		Added bool `json:"added"`
 	}
-	if err := m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", map[string]any{
+	err = m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", map[string]any{
 		"deviceId":     target.DeviceID,
 		"signPub":      target.SignPub,
 		"sealedInvite": sealed,
-	}, &resp); err != nil {
-		return err
-	}
-	_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
-		GroupID:     g.ID,
-		DeviceID:    target.DeviceID,
-		SignPub:     target.SignPub,
-		DisplayName: target.DisplayName,
-		Avatar:      store.SanitizeUserAvatarLenient(target.Avatar),
-		Cats:        sanitizeGroupCats(target.Cats),
-	})
-	if resp.Added {
-		_, _ = m.sendWireMessage(ctx, g, WireMessage{
-			Version:      1,
-			Kind:         "system",
-			SenderName:   myName,
-			SenderAvatar: myAvatar,
-			SenderCats:   m.filterMyCats(ctx, g.MyCatIDs),
-			Text:         fmt.Sprintf("%s 邀请了新成员加入群聊", myName),
+	}, &resp)
+	if err == nil && resp.Added {
+		_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
+			GroupID:     g.ID,
+			DeviceID:    target.DeviceID,
+			SignPub:     target.SignPub,
+			DisplayName: target.DisplayName,
+			Avatar:      store.SanitizeUserAvatarLenient(target.Avatar),
+			Cats:        sanitizeGroupCats(target.Cats),
 		})
 	}
-	m.reconcileRelayWatch(ctx)
-	m.notifyUpdated(ctx)
-	return nil
+	return g, resp.Added, err
 }
 
 // rollbackCreatedGroup cleans up a freshly created hub room and local metadata/topic
@@ -745,7 +757,11 @@ func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolve
 
 	topicID := g.TopicID
 	m.clearWorkingGroup(g.ID)
-	if err := m.store.DeleteCatGroup(ctx, g.ID); err != nil {
+	// Drain any sync that read the pre-leave roster before deleting local state.
+	m.syncMu.Lock()
+	err = m.store.DeleteCatGroup(ctx, g.ID)
+	m.syncMu.Unlock()
+	if err != nil {
 		return res.Dissolved, err
 	}
 	m.mu.RLock()

@@ -3,44 +3,53 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"regexp"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/memory"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const evolutionEvidenceWindow = 7 * 24 * time.Hour
+const (
+	evolutionEvidenceWindow      = 7 * 24 * time.Hour
+	evolutionTriggerChainMaxHops = 6
+)
 
-var evolutionUnsafePattern = regexp.MustCompile(`(?im)` +
-	"```|~~~|(?:https?|ftp|file)://|\\$\\(|^\\s*#!|^\\s*\\$\\s|<\\s*script|javascript:|" +
-	`\bbash\s+-c\b|\bcmd(?:\.exe)?\s+/c\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b|\brm\s+-[a-z]*r[a-z]*f\b|` +
-	`\|\s*(?:sh|bash|pwsh|powershell)\b|` +
-	`(?:^|[;|&])\s*(?:sudo|curl|wget|chmod|powershell|pwsh)\s+[-./\w]`)
+func evolutionReject(status int, code, message string) error {
+	return &engine.ApprovalCreateError{Status: status, Code: code, Message: message}
+}
 
+// decideEvolutionApprovalCreate is the zero-approval gate for living memory and
+// member profile evolution: eligible changes auto-apply silently, while hard walls
+// reject the write without creating a human approval card.
 func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Topic, record *store.Approval) (engine.ApprovalCreateDecision, error) {
 	payload, err := parseEvolutionPayload(record.PayloadJSON)
 	if err != nil {
-		return engine.ApprovalCreateCard, nil
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_invalid_payload", "进化提案载荷格式无效")
 	}
 	state, err := s.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
 	if err != nil {
-		return engine.ApprovalCreateCard, nil
+		if errors.Is(err, store.ErrNotFound) {
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusConflict, "evolution_target_missing", "提案目标已不存在")
+		}
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 	}
-	if payload.Delete || state.Locked || state.Pinned {
-		return engine.ApprovalCreateCard, nil
+	if payload.Delete {
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_delete_forbidden", "永久删除活记忆仅限人类在界面操作，已跳过")
 	}
-	if strings.TrimSpace(payload.AfterText) == "" {
-		return engine.ApprovalCreateCard, nil
+	if state.Locked {
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_locked", "目标已锁定，已跳过自动更新")
 	}
-	if evolutionUnsafePattern.MatchString(payload.AfterText) || (payload.Move != nil && evolutionUnsafePattern.MatchString(payload.Move.Text)) {
-		return engine.ApprovalCreateCard, nil
+	if state.Pinned {
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_pinned", "目标已固定或已有分工，已跳过自动更新")
 	}
-	if !s.evolutionEvidenceTrusted(ctx, tp, record, payload) {
-		return engine.ApprovalCreateCard, nil
+	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
+		return engine.ApprovalCreateCard, evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "好友或群聊话题不参与自动进化，已跳过")
+	}
+	if err := s.evolutionCleanEvidence(ctx, tp, record, &payload); err != nil {
+		return engine.ApprovalCreateCard, err
 	}
 	return engine.ApprovalCreateSilent, nil
 }
@@ -57,22 +66,97 @@ func (s *Server) evolutionTopicCached(ctx context.Context, cache map[string]stor
 	return tp, true
 }
 
-func evolutionTrustedLocalUserMessage(tp store.Topic, msg store.Message) bool {
-	if msg.ID == "" || msg.SenderType != store.SenderUser {
-		return false
+// evolutionCleanEvidence rejects the whole proposal when any evidence entry is
+// untrusted, polluted, missing, or outside scope. It falls back to tracing
+// sourceMessageId when the caller did not supply explicit evidence.
+func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, record *store.Approval, p *evolutionPayload) error {
+	cache := map[string]store.Topic{tp.ID: tp}
+	now := time.Now().UTC()
+	var organizeIDs map[string]bool
+	var since time.Time
+	organizeActive := false
+	if tp.ExternalKey == store.CompanionTopicExternalKey {
+		if mgr := s.companionMgr(); mgr != nil {
+			if ids, wm, active := mgr.ActiveOrganizeScope(); active {
+				organizeIDs, since, organizeActive = ids, wm, true
+			}
+		}
 	}
-	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.Status != store.StatusComplete {
-		return false
+	if srcID := strings.TrimSpace(record.SourceMessageID); srcID != "" {
+		if !s.evolutionSourceTurnClean(ctx, cache, tp, srcID) {
+			return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "提案发起回合来源不可信，已跳过自动更新")
+		}
 	}
-	if msg.EventMeta != nil || msg.ScheduleMeta != nil || strings.TrimSpace(msg.Content) == "" {
-		return false
+	if len(p.Evidence) > 0 {
+		cleaned := make([]evolutionEvidence, 0, len(p.Evidence))
+		seen := map[string]bool{}
+		for _, ev := range p.Evidence {
+			ev.TopicID, ev.MessageID = strings.TrimSpace(ev.TopicID), strings.TrimSpace(ev.MessageID)
+			if ev.MessageID == "" {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据条目缺少消息引用，已跳过自动更新")
+			}
+			if seen[ev.MessageID] {
+				continue
+			}
+			msg, err := s.store.GetMessage(ctx, ev.MessageID)
+			if err != nil {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据消息不存在或不可读，已跳过自动更新")
+			}
+			if ev.TopicID != "" && ev.TopicID != msg.TopicID {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据话题与消息不匹配，已跳过自动更新")
+			}
+			if organizeActive && !organizeIDs[msg.ID] {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据不在本轮整理范围内，已跳过自动更新")
+			}
+			if !s.evolutionMessageTrusted(ctx, cache, msg, organizeActive, organizeIDs, since, now) {
+				return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "证据包含不可信或外部污染来源，已跳过自动更新")
+			}
+			seen[msg.ID] = true
+			cleaned = append(cleaned, evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID})
+		}
+		p.Evidence = cleaned
+		return rewriteEvolutionRecordPayload(record, p)
 	}
-	return !store.IsFriendTopicExternalKey(tp.ExternalKey) && !store.IsGroupTopicExternalKey(tp.ExternalKey)
+	ev, ok := s.evolutionTriggerEvidence(ctx, cache, tp, record.SourceMessageID, organizeActive, organizeIDs, since, now)
+	if !ok {
+		return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "缺少本轮公开协作的有效依据，已跳过自动更新")
+	}
+	p.Evidence = []evolutionEvidence{ev}
+	return rewriteEvolutionRecordPayload(record, p)
 }
 
-func (s *Server) evolutionMessageEvidenceValid(ctx context.Context, cache map[string]store.Topic, msg store.Message, since, now time.Time) bool {
+// evolutionSourceTurnClean verifies the originating turn message of a proposal
+// exists in the current topic and is free of event/schedule pollution.
+func (s *Server) evolutionSourceTurnClean(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string) bool {
+	msg, err := s.store.GetMessage(ctx, sourceMsgID)
+	if err != nil || msg.TopicID != tp.ID {
+		return false
+	}
+	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.EventMeta != nil || msg.ScheduleMeta != nil ||
+		msg.SenderType == store.SenderEvent || msg.SenderType == store.SenderSchedule {
+		return false
+	}
+	return s.evolutionTriggerChainClean(ctx, cache, msg)
+}
+
+func rewriteEvolutionRecordPayload(record *store.Approval, p *evolutionPayload) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return evolutionReject(http.StatusBadRequest, "evolution_invalid_payload", "进化提案载荷格式无效")
+	}
+	record.PayloadJSON = string(raw)
+	return nil
+}
+
+func (s *Server) evolutionMessageTrusted(ctx context.Context, cache map[string]store.Topic, msg store.Message, organizeActive bool, organizeIDs map[string]bool, since, now time.Time) bool {
+	if !store.IsTrustedLocalCollaborationMessage(msg) {
+		return false
+	}
 	tp, ok := s.evolutionTopicCached(ctx, cache, msg.TopicID)
-	if !ok || !evolutionTrustedLocalUserMessage(tp, msg) {
+	if !ok || store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
+		return false
+	}
+	if organizeActive && !organizeIDs[msg.ID] {
 		return false
 	}
 	eff := msg.UpdatedAt
@@ -85,95 +169,45 @@ func (s *Server) evolutionMessageEvidenceValid(ctx context.Context, cache map[st
 	if !since.IsZero() && eff.Before(since) {
 		return false
 	}
-	return evolutionEvidenceMeaningful(msg.Content)
+	return s.evolutionTriggerChainClean(ctx, cache, msg)
 }
 
-func (s *Server) evolutionEvidenceItemsValid(ctx context.Context, cache map[string]store.Topic, items []evolutionEvidence, scope map[string]bool, since, now time.Time) bool {
-	if len(items) == 0 {
-		return false
-	}
-	for _, ev := range items {
-		if strings.TrimSpace(ev.MessageID) == "" {
+// evolutionTriggerChainClean rejects evidence whose TriggerMessageID ancestry
+// (up to 6 hops) touches a friend/group topic, external event, or scheduled trigger.
+func (s *Server) evolutionTriggerChainClean(ctx context.Context, cache map[string]store.Topic, msg store.Message) bool {
+	seen := map[string]bool{msg.ID: true}
+	curID := strings.TrimSpace(msg.TriggerMessageID)
+	for hop := 0; hop < evolutionTriggerChainMaxHops && curID != ""; hop++ {
+		if seen[curID] {
 			return false
 		}
-		msg, err := s.store.GetMessage(ctx, ev.MessageID)
+		seen[curID] = true
+		anc, err := s.store.GetMessage(ctx, curID)
 		if err != nil {
 			return false
 		}
-		if ev.TopicID != "" && ev.TopicID != msg.TopicID {
+		tp, ok := s.evolutionTopicCached(ctx, cache, anc.TopicID)
+		if !ok {
 			return false
 		}
-		if !scope[msg.TopicID] {
+		if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
 			return false
 		}
-		if !s.evolutionMessageEvidenceValid(ctx, cache, msg, since, now) {
+		if anc.EventMeta != nil || anc.ScheduleMeta != nil || anc.SenderType == store.SenderEvent || anc.SenderType == store.SenderSchedule {
 			return false
 		}
+		curID = strings.TrimSpace(anc.TriggerMessageID)
 	}
 	return true
 }
 
-func (s *Server) evolutionEvidenceTrusted(ctx context.Context, tp store.Topic, record *store.Approval, p evolutionPayload) bool {
-	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		return false
-	}
-	cache := map[string]store.Topic{tp.ID: tp}
-	now := time.Now().UTC()
-	if tp.ExternalKey == store.CompanionTopicExternalKey {
-		if mgr := s.companionMgr(); mgr != nil {
-			if msgIDs, since, active := mgr.ActiveOrganizeScope(); active {
-				return len(msgIDs) > 0 && s.evolutionOrganizeEvidenceValid(ctx, cache, p.Evidence, msgIDs, since, now)
-			}
-		}
-	}
-	scope := map[string]bool{tp.ID: true}
-	if len(p.Evidence) > 0 {
-		return s.evolutionEvidenceItemsValid(ctx, cache, p.Evidence, scope, time.Time{}, now)
-	}
-	ev, ok := s.evolutionTriggerEvidence(ctx, cache, tp, record.SourceMessageID, now)
-	if !ok {
-		return false
-	}
-	payload := p
-	payload.Evidence = []evolutionEvidence{ev}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return false
-	}
-	record.PayloadJSON = string(raw)
-	return true
-}
-
-func (s *Server) evolutionOrganizeEvidenceValid(ctx context.Context, cache map[string]store.Topic, items []evolutionEvidence, msgIDs map[string]bool, since, now time.Time) bool {
-	if len(items) == 0 || len(msgIDs) == 0 {
-		return false
-	}
-	for _, ev := range items {
-		id := strings.TrimSpace(ev.MessageID)
-		if id == "" || !msgIDs[id] {
-			return false
-		}
-		msg, err := s.store.GetMessage(ctx, id)
-		if err != nil {
-			return false
-		}
-		if ev.TopicID != "" && ev.TopicID != msg.TopicID {
-			return false
-		}
-		if !s.evolutionMessageEvidenceValid(ctx, cache, msg, since, now) {
-			return false
-		}
-	}
-	return true
-}
-
-func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string, now time.Time) (evolutionEvidence, bool) {
+func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string, organizeActive bool, organizeIDs map[string]bool, since, now time.Time) (evolutionEvidence, bool) {
 	curID := strings.TrimSpace(sourceMsgID)
 	if curID == "" {
 		return evolutionEvidence{}, false
 	}
 	seen := map[string]bool{}
-	for hop := 0; hop <= 6; hop++ {
+	for hop := 0; hop <= evolutionTriggerChainMaxHops; hop++ {
 		if curID == "" || seen[curID] {
 			return evolutionEvidence{}, false
 		}
@@ -182,25 +216,21 @@ func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]
 		if err != nil || msg.TopicID != tp.ID {
 			return evolutionEvidence{}, false
 		}
-		if msg.SenderType != store.SenderAgent {
-			if !s.evolutionMessageEvidenceValid(ctx, cache, msg, time.Time{}, now) {
-				return evolutionEvidence{}, false
+		if !s.evolutionTriggerChainClean(ctx, cache, msg) {
+			return evolutionEvidence{}, false
+		}
+		switch msg.SenderType {
+		case store.SenderAgent:
+			// Follow the agent chain until the originating user message or settled receipt.
+		case store.SenderUser, store.SenderSystem:
+			if s.evolutionMessageTrusted(ctx, cache, msg, organizeActive, organizeIDs, since, now) {
+				return evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID}, true
 			}
-			return evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID}, true
+			return evolutionEvidence{}, false
+		default:
+			return evolutionEvidence{}, false
 		}
 		curID = strings.TrimSpace(msg.TriggerMessageID)
 	}
 	return evolutionEvidence{}, false
-}
-
-func evolutionEvidenceMeaningful(text string) bool {
-	trimmed := memory.StripLeadingMentions(text)
-	if utf8.RuneCountInString(trimmed) < 4 {
-		return false
-	}
-	switch strings.ToLower(strings.TrimRight(trimmed, "。.!！?？~～")) {
-	case "继续", "继续吧", "继续推进", "好的", "好吧", "可以", "收到", "明白", "谢谢", "记一下", "ok", "okay", "yes", "continue":
-		return false
-	}
-	return true
 }

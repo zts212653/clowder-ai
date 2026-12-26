@@ -439,6 +439,62 @@ export interface InboxSnapshot {
   attentionTopics: Topic[];
 }
 
+export interface EvolutionPayload {
+  targetType: "memory" | "profile" | string;
+  targetId: string;
+  field?: string;
+  baseVersion: number;
+  baseText?: string;
+  afterText: string;
+  sources?: string[];
+  delete?: boolean;
+  evidence?: { topicId?: string; messageId?: string }[];
+  move?: { scope?: string; kind?: string; text: string; owner?: string };
+}
+export interface EvolutionExecResult {
+  targetType: string;
+  targetId: string;
+  field?: string;
+  beforeSnapshotVersion: number;
+  afterVersion: number;
+  beforeEmpty?: boolean;
+  deleted?: boolean;
+  moveId?: string;
+  moveRetained?: boolean;
+  undone?: boolean;
+  undoVersion?: number;
+}
+export interface EvolutionEvidenceDetail {
+  topicId?: string;
+  topicTitle?: string;
+  messageId: string;
+  senderType?: string;
+  senderName?: string;
+  agentId?: string;
+  createdAt?: string;
+  snippet?: string;
+  missing?: boolean;
+}
+export interface EvolutionDetailResponse {
+  approval: Approval;
+  payload: EvolutionPayload;
+  targetLabel?: string;
+  targetMissing?: boolean;
+  currentVersion?: number;
+  currentText?: string;
+  execResult?: EvolutionExecResult;
+  undoable: boolean;
+  undoBlockedReason?: string;
+  hasMove?: boolean;
+  moveRetained?: boolean;
+  evidenceDetails?: EvolutionEvidenceDetail[];
+}
+export interface EvolutionUndoResult {
+  approval: Approval;
+  undoVersion: number;
+  moveRetained: boolean;
+}
+
 export interface TopicAutoPinConfig {
   enabled: boolean;
 }

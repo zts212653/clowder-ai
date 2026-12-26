@@ -17,6 +17,8 @@ import type {
   DispatchQueueResult,
   DispatchTargetAction,
   EventMode,
+  EvolutionDetailResponse,
+  EvolutionUndoResult,
   GroupResult,
   InboxSnapshot,
   IngressSource,
@@ -517,11 +519,25 @@ export const topicsApi = {
 
   resolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; decidedBy?: string },
+    body: {
+      decision: "approve" | "reject" | "choose";
+      option?: string;
+      reason?: string;
+      decidedBy?: string;
+      expectedVersion?: number;
+    },
   ) =>
     req<Approval>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  getApprovalEvolution: (approvalId: string) =>
+    req<EvolutionDetailResponse>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/evolution`),
+
+  undoApproval: (approvalId: string) =>
+    req<EvolutionUndoResult>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/undo`, {
+      method: "POST",
     }),
 
   cancelApproval: (approvalId: string, reason?: string) =>

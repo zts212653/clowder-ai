@@ -47,7 +47,6 @@ func setupFriendsTestServer(t *testing.T, relayURL, hostName string) (*Server, *
 	}
 	srv.SetFriendsManager(fm)
 	fm.Start()
-	t.Cleanup(func() { fm.Close(); rm.Close(); _ = srv.Close() })
 	return srv, st, rm, fm
 }
 

@@ -238,25 +238,56 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 
 	// Simulate exact environment injected into organizer subprocess by organizer.go.
 	orgEnv := eng.BuildCLISubprocessEnv(snap.Config.TopicID, "antigravity")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	for k, v := range orgEnv {
 		t.Setenv(k, v)
 	}
+	evMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: snap.Config.TopicID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+		Content: "继续", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create evidence message: %v", err)
+	}
+	evidenceArg := snap.Config.TopicID + ":" + evMsg.ID
 
 	// 1. clowder companion memory set rejects over-limit writes with rune count + limit and leaves existing content intact.
 	var out bytes.Buffer
 	initialDecisions := ""
+	var initialDecisionsVer int64
 	for _, m := range snap.Memories {
 		if m.ID == "decisions" {
 			initialDecisions = m.Content
+			initialDecisionsVer = m.Version
 			break
 		}
 	}
-	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "保留原拍板口径"}, "", &out); err != nil {
-		t.Fatalf("agent memory set proposal failed: %v", err)
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "保留原拍板口径", "--expected-version", strconv.FormatInt(initialDecisionsVer, 10), "--evidence", evidenceArg}, "", &out); err != nil {
+		t.Fatalf("agent memory silent set failed: %v", err)
+	}
+	initialDecisions = "保留原拍板口径"
+	// Agent mode requires explicit --expected-version for set/clear.
+	preLimitSnap, err := compMgr.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preLimitVer int64
+	for _, m := range preLimitSnap.Memories {
+		if m.ID == "decisions" {
+			preLimitVer = m.Version
+		}
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "漏传版本不应写入", "--evidence", evidenceArg}, "", &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("memory set without --expected-version must error: err=%v out=%s", err, out.String())
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "clear", "decisions", "--evidence", evidenceArg}, "", &out); err == nil || !strings.Contains(err.Error(), "--expected-version") {
+		t.Fatalf("memory clear without --expected-version must error: err=%v out=%s", err, out.String())
 	}
 	out.Reset()
 	overText := strings.Repeat("拍", 251)
-	err = runCompanionCLI([]string{"memory", "set", "decisions", "--content", overText}, "", &out)
+	err = runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(preLimitVer, 10), "--content", overText, "--evidence", evidenceArg}, "", &out)
 	if err == nil {
 		t.Fatalf("expected non-nil error for over-limit companion memory set")
 	}
@@ -273,7 +304,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		}
 	}
 
-	// 1b. --expected-version is passed through: stale version fails, current version succeeds.
+	// 1b. --expected-version is passed through: stale version skips with 409, current version succeeds.
 	var decisionsVer int64
 	for _, m := range snapAfter.Memories {
 		if m.ID == "decisions" {
@@ -282,18 +313,55 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "999", "--content", "should fail"}, "", &out); err == nil {
-		t.Fatalf("expected error for stale --expected-version")
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "999", "--evidence", evidenceArg, "--content", "should skip"}, "", &out); err != nil {
+		t.Fatalf("stale --expected-version should skip without error: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale --expected-version should report skipped: %s", out.String())
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "0", "--content", "should fail"}, "", &out); err == nil && decisionsVer != 0 {
-		t.Fatalf("expected error for stale --expected-version 0 when current=%d", decisionsVer)
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", "0", "--evidence", evidenceArg, "--content", "should skip"}, "", &out); err != nil {
+		t.Fatalf("stale --expected-version 0 should skip: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale --expected-version 0 should report skipped: %s", out.String())
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(decisionsVer, 10), "--content", "已按版本更新"}, "", &out); err != nil {
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(decisionsVer, 10), "--evidence", evidenceArg, "--content", "已按版本更新"}, "", &out); err != nil {
 		t.Fatalf("expected matching --expected-version %d to succeed: %v", decisionsVer, err)
 	}
-	// 1c. Agent CLI memory rm submits delete proposals (cards) instead of deleting directly.
+	if !strings.Contains(out.String(), "已自动应用") {
+		t.Fatalf("matching version should auto-apply silently: %s", out.String())
+	}
+	appliedSnap, _ := compMgr.Snapshot(ctx)
+	var appliedVer int64
+	for _, m := range appliedSnap.Memories {
+		if m.ID == "decisions" && m.Content != "已按版本更新" {
+			t.Fatalf("matching version did not update decisions: %q", m.Content)
+		}
+		if m.ID == "decisions" {
+			appliedVer = m.Version
+		}
+	}
+	// Stale baseline after manual edit skips 409 and preserves manual content.
+	manualDecisions := "用户手改后的拍板口径"
+	if _, err := compMgr.UpdateMemory(ctx, "decisions", companion.UpdateMemoryInput{Content: &manualDecisions, ExpectedVersion: &appliedVer}); err != nil {
+		t.Fatalf("manual decisions edit: %v", err)
+	}
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--expected-version", strconv.FormatInt(appliedVer, 10), "--evidence", evidenceArg, "--content", "旧基线覆盖应跳过"}, "", &out); err != nil {
+		t.Fatalf("stale baseline after manual edit should skip: %v", err)
+	}
+	if !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("stale baseline after manual edit should report skipped: %s", out.String())
+	}
+	manualSnap, _ := compMgr.Snapshot(ctx)
+	for _, m := range manualSnap.Memories {
+		if m.ID == "decisions" && m.Content != manualDecisions {
+			t.Fatalf("stale baseline overwrote manual decisions: %q want %q", m.Content, manualDecisions)
+		}
+	}
+	// 1c. Agent CLI memory rm is rejected with 423 (no approval card) and never deletes.
 	autoOn, autoOff := true, false
 	unlocked, err := compMgr.CreateMemory(ctx, companion.CreateMemoryInput{
 		Title: "Temp Note", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "note",
@@ -309,31 +377,39 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, "--json"}, "", &out); err != nil {
-		t.Fatalf("agent memory rm proposal: %v", err)
+		t.Fatalf("agent memory rm: %v", err)
 	}
-	var rmJSON store.Approval
-	if err := json.Unmarshal(out.Bytes(), &rmJSON); err != nil || rmJSON.ID == "" {
-		t.Fatalf("agent memory rm --json must emit one approval JSON: err=%v out=%s", err, out.String())
+	var rmJSON struct {
+		Proposals []store.Approval `json:"proposals"`
+		Skipped   []struct {
+			ID      string `json:"id"`
+			Status  int    `json:"status"`
+			Message string `json:"message"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &rmJSON); err != nil || len(rmJSON.Proposals) != 0 || len(rmJSON.Skipped) != 1 || rmJSON.Skipped[0].Status != 423 {
+		t.Fatalf("agent memory rm --json must report skipped 423: err=%v out=%s", err, out.String())
 	}
 	if strings.Contains(out.String(), `"removed"`) {
 		t.Fatalf("agent memory rm --json must not claim removed: %s", out.String())
 	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "rm", locked.ID}, "", &out); err != nil {
-		t.Fatalf("agent locked memory rm proposal: %v", err)
+		t.Fatalf("agent locked memory rm: %v", err)
 	}
-	if !strings.Contains(out.String(), "已提交审批提案") || !strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已删除记忆") {
-		t.Fatalf("agent memory rm text must await approval without false success: %s", out.String())
+	if !strings.Contains(out.String(), "已跳过") || strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已删除记忆") {
+		t.Fatalf("agent memory rm text must skip without false success: %s", out.String())
 	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, locked.ID, "--json"}, "", &out); err != nil {
-		t.Fatalf("agent multi memory rm proposal: %v", err)
+		t.Fatalf("agent multi memory rm: %v", err)
 	}
 	var multi struct {
 		Proposals []store.Approval `json:"proposals"`
+		Skipped   []map[string]any `json:"skipped"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &multi); err != nil || len(multi.Proposals) != 2 {
-		t.Fatalf("agent multi memory rm --json must emit proposals only: err=%v out=%s", err, out.String())
+	if err := json.Unmarshal(out.Bytes(), &multi); err != nil || len(multi.Proposals) != 0 || len(multi.Skipped) != 2 {
+		t.Fatalf("agent multi memory rm --json must report skipped only: err=%v out=%s", err, out.String())
 	}
 	if strings.Contains(out.String(), `"removed"`) {
 		t.Fatalf("multi rm JSON must not claim removed: %s", out.String())
@@ -347,11 +423,11 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		seenMem[m.ID] = true
 	}
 	if !seenMem[unlocked.ID] || !seenMem[locked.ID] {
-		t.Fatalf("agent memory rm must await approval before deleting: %+v", afterRmSnap.Memories)
+		t.Fatalf("agent memory rm must skip without deleting: %+v", afterRmSnap.Memories)
 	}
 	pendingDel, _ := st.ListApprovals(ctx, store.ApprovalFilter{Status: "pending"})
-	if len(pendingDel) < 2 {
-		t.Fatalf("expected delete approval cards, got %+v", pendingDel)
+	if len(pendingDel) != 0 {
+		t.Fatalf("agent memory rm must not create approval cards, got %+v", pendingDel)
 	}
 
 	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.

@@ -177,8 +177,11 @@ func (s *Store) DeleteCatGroup(ctx context.Context, groupID string) error {
 	return err
 }
 
-// UpsertCatGroupMember inserts or updates one member entry inside a cat group.
-func (s *Store) UpsertCatGroupMember(ctx context.Context, m CatGroupMember) error {
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func execCatGroupMemberUpsert(ctx context.Context, exec sqlExecer, m CatGroupMember, fromRoster bool) error {
 	m.GroupID = strings.TrimSpace(m.GroupID)
 	m.DeviceID = strings.TrimSpace(m.DeviceID)
 	if m.GroupID == "" || m.DeviceID == "" {
@@ -187,23 +190,11 @@ func (s *Store) UpsertCatGroupMember(ctx context.Context, m CatGroupMember) erro
 	if m.Cats == nil {
 		m.Cats = []CatGroupCat{}
 	}
-	if m.JoinedAt.IsZero() {
-		m.JoinedAt = time.Now().UTC()
+	joined := m.JoinedAt
+	if joined.IsZero() {
+		joined = time.Now().UTC()
 	}
-	onlineInt := 0
-	if m.Online {
-		onlineInt = 1
-	}
-	replaceAvatarInt := 0
-	if m.ReplaceAvatar {
-		replaceAvatarInt = 1
-	}
-	replaceCatsInt := 0
-	if m.ReplaceCats {
-		replaceCatsInt = 1
-	}
-	cleanAvatar := SanitizeUserAvatarLenient(m.Avatar)
-	_, err := s.db.ExecContext(ctx, `
+	_, err := exec.ExecContext(ctx, `
 		INSERT INTO cat_group_members (group_id, device_id, sign_pub, display_name, avatar, cats_json, online, joined_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(group_id, device_id) DO UPDATE SET
@@ -211,74 +202,47 @@ func (s *Store) UpsertCatGroupMember(ctx context.Context, m CatGroupMember) erro
 			display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE cat_group_members.display_name END,
 			avatar = CASE WHEN ? = 1 OR excluded.avatar != '' THEN excluded.avatar ELSE cat_group_members.avatar END,
 			cats_json = CASE WHEN ? = 1 OR excluded.cats_json != '[]' THEN excluded.cats_json ELSE cat_group_members.cats_json END,
-			online = excluded.online
+			online = CASE WHEN ? = 1 THEN MAX(cat_group_members.online, excluded.online) ELSE excluded.online END,
+			joined_at = CASE WHEN ? = 1 THEN excluded.joined_at ELSE cat_group_members.joined_at END
 	`, m.GroupID, m.DeviceID, strings.TrimSpace(m.SignPub), strings.TrimSpace(m.DisplayName),
-		cleanAvatar, marshalJSON(m.Cats, "[]"), onlineInt, formatSortableTimestamp(m.JoinedAt), replaceAvatarInt, replaceCatsInt)
+		SanitizeUserAvatarLenient(m.Avatar), marshalJSON(m.Cats, "[]"), boolToInt(m.Online), formatSortableTimestamp(joined),
+		boolToInt(m.ReplaceAvatar), boolToInt(m.ReplaceCats), boolToInt(fromRoster), boolToInt(fromRoster && !m.JoinedAt.IsZero()))
 	return err
 }
 
-// ReplaceCatGroupMembers reconciles the membership list for a group against the authoritative relay roster,
-// preserving known display names, avatars, cats and online flags for continuing members.
+// UpsertCatGroupMember inserts or updates one member entry inside a cat group.
+func (s *Store) UpsertCatGroupMember(ctx context.Context, m CatGroupMember) error {
+	return execCatGroupMemberUpsert(ctx, s.db, m, false)
+}
+
+// ReplaceCatGroupMembers atomically removes departed devices and merges the relay
+// roster without reading a stale copy of a continuing member's profile.
 func (s *Store) ReplaceCatGroupMembers(ctx context.Context, groupID string, roster []CatGroupMember) error {
 	groupID = strings.TrimSpace(groupID)
-	existing, err := s.ListCatGroupMembers(ctx, groupID)
-	if err != nil {
-		return err
-	}
-	prevMap := make(map[string]CatGroupMember, len(existing))
-	for _, m := range existing {
-		prevMap[m.DeviceID] = m
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM cat_group_members WHERE group_id = ?`, groupID); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	for _, item := range roster {
-		prev := prevMap[item.DeviceID]
-		displayName := strings.TrimSpace(item.DisplayName)
-		if displayName == "" {
-			displayName = prev.DisplayName
+	args := []any{groupID}
+	for _, member := range roster {
+		member.GroupID = groupID
+		member.DeviceID = strings.TrimSpace(member.DeviceID)
+		if member.DeviceID == "" {
+			continue
 		}
-		avatar := SanitizeUserAvatarLenient(item.Avatar)
-		if !item.ReplaceAvatar && avatar == "" {
-			avatar = prev.Avatar
-		}
-		cats := item.Cats
-		if !item.ReplaceCats && len(cats) == 0 && len(prev.Cats) > 0 {
-			cats = prev.Cats
-		}
-		if cats == nil {
-			cats = []CatGroupCat{}
-		}
-		online := item.Online || prev.Online
-		onlineInt := 0
-		if online {
-			onlineInt = 1
-		}
-		joined := item.JoinedAt
-		if joined.IsZero() {
-			joined = prev.JoinedAt
-		}
-		if joined.IsZero() {
-			joined = now
-		}
-		signPub := strings.TrimSpace(item.SignPub)
-		if signPub == "" {
-			signPub = prev.SignPub
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO cat_group_members (group_id, device_id, sign_pub, display_name, avatar, cats_json, online, joined_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, groupID, item.DeviceID, signPub, displayName, avatar, marshalJSON(cats, "[]"), onlineInt, formatSortableTimestamp(joined)); err != nil {
+		if err := execCatGroupMemberUpsert(ctx, tx, member, true); err != nil {
 			return err
 		}
+		args = append(args, member.DeviceID)
+	}
+	query := "DELETE FROM cat_group_members WHERE group_id = ?"
+	if len(args) > 1 {
+		query += " AND device_id NOT IN (" + placeholders(len(args)-1) + ")"
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

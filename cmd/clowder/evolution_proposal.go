@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/meow-club/clowder-ai-air/internal/companion"
@@ -65,6 +66,16 @@ func createEvolutionProposal(apiBase string, d evolutionDraft) (store.Approval, 
 func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSON bool) (store.Approval, error) {
 	created, err := createEvolutionProposal(apiBase, d)
 	if err != nil {
+		if status, ok := evolutionSkipStatus(err); ok {
+			if asJSON {
+				enc := json.NewEncoder(out)
+				enc.SetIndent("", "  ")
+				_ = enc.Encode(map[string]any{"skipped": true, "status": status, "message": err.Error()})
+			} else {
+				fmt.Fprintln(out, formatEvolutionSkippedResult(status, err))
+			}
+			return store.Approval{}, nil
+		}
 		return store.Approval{}, err
 	}
 	if asJSON {
@@ -75,6 +86,44 @@ func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSO
 	fmt.Fprintln(out, formatApprovalProposalResult(created))
 	return created, nil
 }
+
+func evolutionSkipStatus(err error) (int, bool) {
+	var statusErr *apiStatusError
+	if !errors.As(err, &statusErr) {
+		return 0, false
+	}
+	switch statusErr.Status {
+	case http.StatusForbidden, http.StatusConflict, http.StatusLocked:
+		return statusErr.Status, true
+	default:
+		return 0, false
+	}
+}
+
+type apiStatusError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *apiStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+func formatEvolutionSkippedResult(status int, err error) string {
+	var statusErr *apiStatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.Code {
+		case "evolution_locked", "evolution_pinned":
+			return fmt.Sprintf("已锁定，已跳过：%s", err.Error())
+		}
+	}
+	return fmt.Sprintf("已跳过：%s", err.Error())
+}
+
 func formatApprovalProposalResult(created store.Approval) string {
 	if created.Status == store.ApprovalApproved && created.ExecStatus == store.ApprovalExecSucceeded {
 		if created.ExecSummary != "" {
@@ -83,9 +132,12 @@ func formatApprovalProposalResult(created store.Approval) string {
 		return fmt.Sprintf("已自动应用进化提案（id=%s）", created.ID)
 	}
 	if created.Status == store.ApprovalApproved && created.ExecStatus == store.ApprovalExecFailed {
+		if created.ExecSummary != "" {
+			return fmt.Sprintf("自动进化执行失败（id=%s）：%s", created.ID, created.ExecSummary)
+		}
 		return fmt.Sprintf("自动进化执行失败（id=%s）", created.ID)
 	}
-	return fmt.Sprintf("已提交审批提案（id=%s, action=%s, status=%s）：%s（等待人类批准）", created.ID, created.ActionType, created.Status, created.Title)
+	return fmt.Sprintf("未应用（id=%s, action=%s, status=%s）：%s", created.ID, created.ActionType, created.Status, created.Title)
 }
 func fetchAgentByID(apiBase, id string) (store.Agent, error) {
 	var resp struct {
@@ -198,7 +250,7 @@ func submitAgentProfileClearProposals(apiBase, agentID string, current store.Age
 		}
 	}
 	if !asJSON && len(nonEmpty) > 1 {
-		fmt.Fprintf(out, "本次共生成 %d 项独立提案；若首项被采纳导致画像版本递增，其余提案确认时需刷新版本。\n", len(nonEmpty))
+		fmt.Fprintf(out, "本次已逐项处理 %d 项独立字段更新。\n", len(nonEmpty))
 	}
 	return nil
 }
@@ -228,7 +280,13 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
 	if evolutionProposalEnv() != "" {
+		type skippedItem struct {
+			ID      string `json:"id"`
+			Status  int    `json:"status"`
+			Message string `json:"message"`
+		}
 		proposals := make([]store.Approval, 0, len(ids))
+		skipped := make([]skippedItem, 0)
 		for _, id := range ids {
 			cur, err := fetchCompanionMemory(base, id)
 			if err != nil {
@@ -238,15 +296,22 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 				TargetType: "memory", TargetID: id, BaseVersion: cur.Version, Delete: true, Evidences: evidenceFlags,
 			})
 			if err != nil {
+				if status, ok := evolutionSkipStatus(err); ok {
+					if !*asJSON {
+						fmt.Fprintln(out, formatEvolutionSkippedResult(status, err))
+					}
+					skipped = append(skipped, skippedItem{ID: id, Status: status, Message: err.Error()})
+					continue
+				}
 				return err
 			}
 			proposals = append(proposals, created)
 		}
 		if *asJSON {
-			if len(proposals) == 1 {
+			if len(proposals) == 1 && len(skipped) == 0 {
 				return encodeIndentedJSON(out, proposals[0])
 			}
-			return encodeIndentedJSON(out, map[string]any{"proposals": proposals})
+			return encodeIndentedJSON(out, map[string]any{"proposals": proposals, "skipped": skipped})
 		}
 		for _, created := range proposals {
 			fmt.Fprintln(out, formatApprovalProposalResult(created))

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS topics (
 	id TEXT PRIMARY KEY,
 	title TEXT NOT NULL,
 	title_source TEXT NOT NULL DEFAULT '',
+	title_history TEXT NOT NULL DEFAULT '',
 	external_key TEXT NOT NULL DEFAULT '',
 	schedule_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'idle',
@@ -364,3 +365,8 @@ var sortableTimestampColumns = []struct {
 	{"cat_groups", []string{"created_at", "updated_at"}},
 	{"cat_group_members", []string{"joined_at"}},
 }
+
+// Older databases acquire messages.channel during column migration.
+const usageIndexSQL = `CREATE INDEX IF NOT EXISTS idx_messages_agent_usage_cover
+ ON messages(sender_type, created_at, seq, topic_id, channel, agent_id, sender_name, status, error_text, usage_json, id)
+ WHERE sender_type = 'agent' AND status != 'streaming'`

@@ -119,9 +119,6 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store.ApprovalStatus, string, string, string, error) {
 	decision := strings.ToLower(strings.TrimSpace(in.Decision))
 	reason := strings.TrimSpace(in.Reason)
-	if len([]rune(reason)) > 500 {
-		reason = string([]rune(reason)[:500])
-	}
 	decidedBy := strings.TrimSpace(in.DecidedBy)
 	if decidedBy == "" {
 		decidedBy = "用户"
@@ -193,8 +190,14 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		return updated, nil
 	}
 	resVal, execSummary, execErr := handler.Execute(ctx, settled)
+	resJSON := ""
+	if resVal != nil {
+		if raw, mErr := json.Marshal(resVal); mErr == nil {
+			resJSON = string(raw)
+		}
+	}
 	if execErr != nil {
-		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", execErr.Error())
+		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error())
 		if uErr != nil {
 			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
@@ -203,12 +206,6 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		}
 		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
 		return updated, nil
-	}
-	resJSON := ""
-	if resVal != nil {
-		if raw, mErr := json.Marshal(resVal); mErr == nil {
-			resJSON = string(raw)
-		}
 	}
 	updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
 	if uErr != nil {

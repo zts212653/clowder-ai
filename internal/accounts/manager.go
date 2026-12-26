@@ -36,29 +36,30 @@ type Manager struct {
 	directQuotaObserver func(usage.QuotaCard)
 	goKeyFlights        map[string]*goKeyFlight
 
-	mu                  sync.Mutex
-	switchMu            sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
-	lifeCtx             context.Context
-	lifeCancel          context.CancelFunc
-	closed              bool
-	bgWG                sync.WaitGroup
-	quotas              map[string]AccountQuota
-	providerProbes      map[string]APIProviderKeyProbe
-	profileMu           sync.Mutex
-	profileActiveCount  map[string]int
-	profileLocks        map[string]*sync.Mutex
-	onSwitchFns         []func(adapter string)
-	liveSyncTTL         time.Duration
-	capsCacheTTL        time.Duration
-	liveSyncedAt        time.Time
-	liveSyncSpecSig     string
-	cachedLiveIDs       map[string]string
-	cachedDismissedLive map[string]int
-	lastDismissedLive   map[string]int
-	lastLiveFoundIDs    map[string]map[string]bool
-	capsCachedAt        time.Time
-	capsCacheSpecSig    string
-	capsCache           []AdapterCapability
+	mu                     sync.Mutex
+	switchMu               sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
+	lifeCtx                context.Context
+	lifeCancel             context.CancelFunc
+	closed                 bool
+	bgWG                   sync.WaitGroup
+	quotas                 map[string]AccountQuota
+	providerProbes         map[string]APIProviderKeyProbe
+	profileMu              sync.Mutex
+	profileActiveCount     map[string]int
+	profileLocks           map[string]*sync.Mutex
+	onSwitchFns            []func(SwitchEvent)
+	liveSyncTTL            time.Duration
+	capsCacheTTL           time.Duration
+	liveSyncedAt           time.Time
+	liveSyncSpecSig        string
+	cachedLiveIDs          map[string]string
+	lastConfirmedActiveIDs map[string]string
+	cachedDismissedLive    map[string]int
+	lastDismissedLive      map[string]int
+	lastLiveFoundIDs       map[string]map[string]bool
+	capsCachedAt           time.Time
+	capsCacheSpecSig       string
+	capsCache              []AdapterCapability
 
 	drivers      map[string]AccountDriver
 	adapterOrder map[string]int
@@ -301,8 +302,48 @@ func (m *Manager) Capabilities() []AdapterCapability {
 	return out
 }
 
-// OnSwitch registers a callback fired whenever an adapter switches active account.
-func (m *Manager) OnSwitch(fn func(adapter string)) {
+// SwitchReason distinguishes why an adapter notification was emitted so listeners
+// can refresh auth/quota state without unnecessarily resetting agent sessions.
+type SwitchReason string
+
+const (
+	SwitchReasonCredentialRefresh SwitchReason = "credential_refresh"
+	SwitchReasonActiveSwitch      SwitchReason = "active_switch"
+	SwitchReasonProviderChange    SwitchReason = "provider_change"
+)
+
+// SwitchEvent describes a credential, active-account, or provider change for one adapter.
+type SwitchEvent struct {
+	Adapter string
+	Reason  SwitchReason
+}
+
+func mergeSwitchReason(prev, next SwitchReason) SwitchReason {
+	if next == SwitchReasonActiveSwitch || prev == SwitchReasonActiveSwitch {
+		return SwitchReasonActiveSwitch
+	}
+	if next == SwitchReasonProviderChange || prev == SwitchReasonProviderChange {
+		return SwitchReasonProviderChange
+	}
+	return SwitchReasonCredentialRefresh
+}
+
+func mergeSwitchEvent(events []SwitchEvent, adapter string, reason SwitchReason) []SwitchEvent {
+	if adapter == "" {
+		return events
+	}
+	for i := range events {
+		if events[i].Adapter == adapter {
+			events[i].Reason = mergeSwitchReason(events[i].Reason, reason)
+			return events
+		}
+	}
+	return append(events, SwitchEvent{Adapter: adapter, Reason: reason})
+}
+
+// OnSwitch registers a callback fired whenever an adapter refreshes credentials,
+// switches active account, or updates provider configuration.
+func (m *Manager) OnSwitch(fn func(SwitchEvent)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if fn != nil {
@@ -310,19 +351,34 @@ func (m *Manager) OnSwitch(fn func(adapter string)) {
 	}
 }
 
-func (m *Manager) notifySwitch(adapter string) {
+func (m *Manager) notifySwitch(adapter string, reason SwitchReason) {
+	if adapter == "" {
+		return
+	}
+	ev := SwitchEvent{Adapter: adapter, Reason: reason}
 	m.mu.Lock()
-	fns := append([]func(string){}, m.onSwitchFns...)
+	fns := append([]func(SwitchEvent){}, m.onSwitchFns...)
 	m.mu.Unlock()
 	for _, fn := range fns {
-		fn(adapter)
+		fn(ev)
 	}
 }
 
-func (m *Manager) notifySwitchAdapters(adapters []string) {
-	for _, adapter := range adapters {
-		m.notifySwitch(adapter)
+func (m *Manager) notifySwitchEvents(events []SwitchEvent) {
+	for _, ev := range events {
+		m.notifySwitch(ev.Adapter, ev.Reason)
 	}
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return map[string]string{}
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func (m *Manager) readVaultLocked() VaultFile {
