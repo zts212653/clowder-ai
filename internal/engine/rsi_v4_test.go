@@ -47,11 +47,8 @@ func TestRSIV4ThreeRoundPause(t *testing.T) {
 	mustPost(t, eng, tp.ID, "开始")
 	waitUntil(t, 15*time.Second, func() bool {
 		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.EndlessMode && cur.Status == store.TopicNeedsReply
+		return err == nil && !cur.EndlessMode && cur.Status == store.TopicNeedsReply && cur.EndlessRounds == 3 && calls.Load() == 3 && strings.Contains(cur.StatusNote, "连续 3 轮无工具")
 	}, "3-round pause")
-	if cur := mustGetTopic(t, st, tp.ID); cur.EndlessRounds != 3 || calls.Load() != 3 || !strings.Contains(cur.StatusNote, "连续 3 轮无工具") {
-		t.Fatalf("paused calls=%d: %+v", calls.Load(), cur)
-	}
 }
 func TestRSIV4SubtopicYield(t *testing.T) {
 	t.Parallel()
@@ -104,17 +101,13 @@ func TestRSIGoalSteerRefresh(t *testing.T) {
 	var engRef *Engine
 	var topicID string
 	var calls atomic.Int32
-	var finished atomic.Bool
-	ready := make(chan struct{})
 	eng, st := setupSteerTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		switch calls.Add(1) {
 		case 2:
-			close(ready)
 			<-steerCh
 			engRef.SetTopicEndlessGoal(ctx, topicID, "claude", "HUMAN_NEW")
 		case 3:
 			engRef.SetTopicEndlessGoal(ctx, topicID, "claude", "AUTO_BAD")
-			finished.Store(true)
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})
@@ -123,9 +116,9 @@ func TestRSIGoalSteerRefresh(t *testing.T) {
 	tp := mustTopic(t, st, store.Topic{Title: "steer", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "OLD", EndlessGoalSource: store.EndlessGoalSourceAgent})
 	topicID = tp.ID
 	mustPost(t, eng, tp.ID, "开始")
-	<-ready
+	waitUntil(t, 15*time.Second, func() bool { return calls.Load() >= 2 }, "round2 running")
 	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 实时纠偏"})
-	waitUntil(t, 15*time.Second, func() bool { return finished.Load() }, "autonomous reject")
+	waitUntil(t, 15*time.Second, func() bool { return mustGetTopic(t, st, tp.ID).Status == store.TopicNeedsReply }, "autonomous reject")
 	if mustGetTopic(t, st, tp.ID).EndlessGoal != "HUMAN_NEW" {
 		t.Fatal("human steer must refresh; next autonomous round must not")
 	}
