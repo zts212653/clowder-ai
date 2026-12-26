@@ -190,7 +190,8 @@ func TestPeerSendCLIDoubleDashPreservesDashMessage(t *testing.T) {
 		gotTo = append(gotTo, body.ToAgentID)
 		gotContents = append(gotContents, body.Content)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"delivery":"queued"}`))
+		delivery := map[string]string{"- 进展 1": "queued", "--help": "steered", "hello": "woken"}[body.Content]
+		_ = json.NewEncoder(w).Encode(map[string]string{"delivered": delivery, "toAgentId": body.ToAgentID})
 	}))
 	defer ts.Close()
 
@@ -198,14 +199,24 @@ func TestPeerSendCLIDoubleDashPreservesDashMessage(t *testing.T) {
 	t.Setenv("CLOWDER_TOPIC_ID", "topic-1")
 	t.Setenv("CLOWDER_AGENT_ID", "claude")
 
-	var out bytes.Buffer
-	if err := runPeerCLI([]string{"send", "codex", "--", "- 进展 1"}, "", nil, &out); err != nil {
-		t.Fatalf("peer send -- - 进展 1 failed: %v", err)
+	for _, tc := range []struct {
+		state string
+		args  []string
+	}{
+		{"queued", []string{"send", "codex", "--", "- 进展 1"}},
+		{"steered", []string{"send", "--topic", "topic-2", "--", "codex", "--help"}},
+		{"woken", []string{"send", "codex", "hello"}},
+	} {
+		state, args := tc.state, tc.args
+		var out bytes.Buffer
+		if err := runPeerCLI(args, "", nil, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), state) {
+			t.Errorf("missing %s in %s", state, out.String())
+		}
 	}
-	if err := runPeerCLI([]string{"send", "--topic", "topic-2", "--", "codex", "--help"}, "", nil, &out); err != nil {
-		t.Fatalf("peer send -- codex --help failed: %v", err)
-	}
-	if len(gotContents) != 2 || gotTo[0] != "codex" || gotContents[0] != "- 进展 1" || gotTo[1] != "codex" || gotContents[1] != "--help" {
+	if len(gotContents) != 3 || gotTo[0] != "codex" || gotContents[0] != "- 进展 1" || gotTo[1] != "codex" || gotContents[1] != "--help" {
 		t.Fatalf("unexpected peer send payloads: to=%v contents=%v", gotTo, gotContents)
 	}
 }
