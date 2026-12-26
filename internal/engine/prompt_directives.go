@@ -289,7 +289,7 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, loc i18n.Locale) string {
 	var eb strings.Builder
 	if i18n.IsEnglish(loc) {
-		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per `.agents/skills/rsi-evolution/SKILL.md` (no decision/help cards, no empty rounds).", round)
+		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per the `rsi-evolution` skill (no decision/help cards, no empty rounds).", round)
 		if freshSession {
 			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
 			if hasGoal {
@@ -298,7 +298,7 @@ func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, l
 		}
 		return eb.String()
 	}
-	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `.agents/skills/rsi-evolution/SKILL.md` 推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
+	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `rsi-evolution` 技能推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
 	if freshSession {
 		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
 		if hasGoal {
