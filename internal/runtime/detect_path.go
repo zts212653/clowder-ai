@@ -139,8 +139,9 @@ func ResolveCLIBinary(name string, extraDirs ...string) (string, bool) {
 		}
 	}
 
+	checked := make(map[string]bool, len(preferred)+16)
 	// 1. Official / preferred installer directories first (e.g. ~/.grok/bin beats stray npm grok.cmd).
-	if p, ok := findBinaryInDirs(name, preferred); ok {
+	if p, ok := findBinaryInDirsSeen(name, preferred, checked); ok {
 		return p, true
 	}
 
@@ -148,16 +149,21 @@ func ResolveCLIBinary(name string, extraDirs ...string) (string, bool) {
 	if p, err := exec.LookPath(name); err == nil && p != "" {
 		return p, true
 	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir = strings.TrimSpace(dir); dir != "" {
+			checked[procutil.PathKey(filepath.Clean(dir))] = true
+		}
+	}
 
 	// 3. Live OS user/machine PATH (Windows registry Path or Unix login-shell PATH).
 	if regOrShellDirs := platformExtraPATHDirs(); len(regOrShellDirs) > 0 {
-		if p, ok := findBinaryInDirs(name, regOrShellDirs); ok {
+		if p, ok := findBinaryInDirsSeen(name, regOrShellDirs, checked); ok {
 			return p, true
 		}
 	}
 
 	// 4. Common user / package-manager / version-manager bin directories omitted in minimal daemon or GUI app PATH.
-	return findBinaryInDirs(name, collectFallbackBinDirs(home))
+	return findBinaryInDirsSeen(name, collectFallbackBinDirs(home), checked)
 }
 
 // kimiNativeInstallBinDirs returns the official Kimi Code installer bin directories
@@ -542,19 +548,35 @@ func pathIncludesSystemDirs(pathEnv string) bool {
 }
 
 func findBinaryInDirs(name string, dirs []string) (string, bool) {
+	return findBinaryInDirsSeen(name, dirs, nil)
+}
+
+func findBinaryInDirsSeen(name string, dirs []string, seen map[string]bool) (string, bool) {
 	candidates := []string{name}
 	if goruntime.GOOS == "windows" && filepath.Ext(name) == "" {
 		candidates = []string{name + ".exe", name + ".cmd", name + ".bat", name}
 	}
-	seen := map[string]bool{}
+	if seen == nil {
+		seen = make(map[string]bool, len(dirs))
+	}
 	for _, dir := range dirs {
 		dir = strings.TrimSpace(dir)
-		if dir == "" || seen[dir] {
+		if dir == "" {
 			continue
 		}
-		seen[dir] = true
+		clean := filepath.Clean(dir)
+		key := procutil.PathKey(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if len(candidates) > 1 {
+			if st, err := os.Stat(clean); err != nil || !st.IsDir() {
+				continue
+			}
+		}
 		for _, cand := range candidates {
-			p := filepath.Join(dir, cand)
+			p := filepath.Join(clean, cand)
 			if isExecutableFile(p) {
 				return p, true
 			}
