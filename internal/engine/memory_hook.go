@@ -17,16 +17,16 @@ type TurnRecord struct {
 	UserText  string
 }
 
-// isLocalPublicUserMessage reports whether msg is a genuine local user public message:
+// isDirectHumanMessage reports whether msg is a genuine direct human public message:
 // persisted SenderUser, public channel, complete, with text, no friend/schedule/external-event
 // metadata. Attachments-only messages are skipped (their contents are never read here).
-func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
-	if msg.ID == "" || msg.SenderType != store.SenderUser {
+func isDirectHumanMessage(tp store.Topic, msg store.Message) bool {
+	if msg.ID == "" || msg.SenderType != store.SenderUser || strings.TrimSpace(msg.AgentID) != "" {
 		return false
 	}
 	// Whitelist the local public channels instead of blocklisting DM: any future
 	// non-public channel must fail closed rather than silently feed the extractor.
-	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.Status != store.StatusComplete {
+	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || (msg.Status != "" && msg.Status != store.StatusComplete) {
 		return false
 	}
 	if msg.EventMeta != nil || msg.ScheduleMeta != nil {
@@ -60,7 +60,7 @@ func projectPathOfTopic(tp store.Topic) string {
 // materialization. Never call it from dispatch, reply finalization, agent spawn, handoff,
 // schedule or event paths.
 func (e *Engine) recordPublicUserMessage(tp store.Topic, msg store.Message) {
-	if !isLocalPublicUserMessage(tp, msg) {
+	if !isDirectHumanMessage(tp, msg) {
 		return
 	}
 	e.notifyTurnRecord(TurnRecord{

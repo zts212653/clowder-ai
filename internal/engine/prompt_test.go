@@ -53,7 +53,7 @@ func testBuildTurnPrompt(
 		renderEvent = testExternalEventPrompt
 	}
 	return buildTurnPromptForChannel(
-		self, agentNames, allMessages, seenIDs, hasSession, trigger,
+		self, store.Topic{}, agentNames, allMessages, seenIDs, hasSession, trigger,
 		replyCh, critique, handoffGoal, historyBudgetRunes, perMsgBudgetRunes, loc, renderEvent, concurrentPeers...,
 	)
 }
@@ -571,7 +571,7 @@ func TestBuildSystemPromptLeadCoordinatorAndTeammateEffort(t *testing.T) {
 	solo := topic
 	solo.EndlessMode = true
 	single := buildSystemPromptForOS(lead, solo, []store.Agent{lead}, true, nil, "", TopicLineageContext{}, "darwin")
-	if strings.Contains(single, "主动协调与闭环验收") || !strings.Contains(single, "无穷模式运行铁律") {
+	if strings.Contains(single, "主动协调与闭环验收") || !strings.Contains(single, "RSI 模式硬边界") {
 		t.Fatal(single)
 	}
 	peerPrompt := buildSystemPromptForOS(peer, topic, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, "darwin")

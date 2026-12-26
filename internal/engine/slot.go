@@ -40,6 +40,8 @@ type queuedTask struct {
 	prioritize          bool
 	requireStopEpoch    bool
 	stopEpoch           uint64
+	endlessEpoch        uint64
+	endlessTimerID      uint64
 	done                chan store.MessageStatus
 }
 
@@ -524,6 +526,10 @@ func (e *Engine) enqueue(task queuedTask) error {
 		return errors.New("engine is shutting down")
 	}
 	if task.requireStopEpoch && task.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
+		e.mu.Unlock()
+		return context.Canceled
+	}
+	if task.endlessRound > 0 && (e.endless.cancelEpoch[task.topicID] != task.endlessEpoch || e.endless.timers[task.topicID].id != task.endlessTimerID) {
 		e.mu.Unlock()
 		return context.Canceled
 	}

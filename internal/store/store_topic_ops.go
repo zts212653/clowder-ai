@@ -73,10 +73,10 @@ func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, s
 
 // IncrementTopicEndlessRound atomically increments endless_rounds for an active endless topic.
 // Returns (topic, true, nil) when endless_mode is still active, or (zero, false, nil) if disabled concurrently.
-func (s *Store) IncrementTopicEndlessRound(ctx context.Context, topicID string) (Topic, bool, error) {
+func (s *Store) IncrementTopicEndlessRound(ctx context.Context, topicID, expectedLeadID string) (Topic, bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE topics SET endless_rounds = endless_rounds + 1, updated_at = ? WHERE id = ? AND endless_mode = 1 AND archived_at = ''`,
-		formatSortableTimestamp(s.nowUTC()), topicID,
+		`UPDATE topics SET endless_rounds = endless_rounds + 1, updated_at = ? WHERE id = ? AND endless_mode = 1 AND archived_at = '' AND lead_agent_id = ?`,
+		formatSortableTimestamp(s.nowUTC()), topicID, expectedLeadID,
 	)
 	if err != nil {
 		return Topic{}, false, err
@@ -87,6 +87,76 @@ func (s *Store) IncrementTopicEndlessRound(ctx context.Context, topicID string) 
 	}
 	tp, err := s.GetTopic(ctx, topicID)
 	return tp, err == nil, err
+}
+
+func (s *Store) SetTopicEndlessMode(ctx context.Context, topicID string, enabled bool) (Topic, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	query := `UPDATE topics SET endless_mode = 0, updated_at = ? WHERE id = ?`
+	if enabled {
+		query = `UPDATE topics SET endless_mode = 1, updated_at = ? WHERE id = ? AND lead_agent_id != '' AND archived_at = ''`
+	}
+	res, err := s.db.ExecContext(ctx, query, now, topicID)
+	if err != nil {
+		return Topic{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if !enabled {
+			return Topic{}, ErrNotFound
+		}
+		var lead, archived string
+		qErr := s.db.QueryRowContext(ctx, `SELECT lead_agent_id, archived_at FROM topics WHERE id = ?`, topicID).Scan(&lead, &archived)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return Topic{}, ErrNotFound
+		}
+		if qErr != nil {
+			return Topic{}, qErr
+		}
+		if strings.TrimSpace(archived) != "" {
+			return Topic{}, errors.New("话题已归档，无法开启 RSI 模式")
+		}
+		return Topic{}, errors.New("开启 RSI 模式必须先指定统筹成员")
+	}
+	return s.GetTopic(ctx, topicID)
+}
+
+func (s *Store) SetTopicEndlessGoalManual(ctx context.Context, topicID, goal string) (Topic, error) {
+	goal = strings.TrimSpace(goal)
+	source := ""
+	if goal != "" {
+		source = EndlessGoalSourceManual
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ?`,
+		goal, source, formatSortableTimestamp(s.nowUTC()), topicID,
+	); err != nil {
+		return Topic{}, err
+	}
+	return s.GetTopic(ctx, topicID)
+}
+
+func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expectedLeadID, note string) (Topic, bool, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET endless_mode = 0, status = ?, status_note = ?, needs_reply_note = ?, updated_at = ? WHERE id = ? AND endless_mode = 1 AND lead_agent_id = ? AND archived_at = ''`,
+		string(TopicNeedsReply), note, note, now, topicID, expectedLeadID,
+	)
+	if err != nil {
+		return Topic{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Topic{}, false, nil
+	}
+	tp, err := s.GetTopic(ctx, topicID)
+	return tp, err == nil, err
+}
+
+func (s *Store) CountPendingReturnSubtopics(ctx context.Context, parentTopicID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM topics c WHERE c.return_topic_id = ? AND c.return_agent_id != '' AND c.archived_at = '' AND (c.status = 'working' OR EXISTS(SELECT 1 FROM queue_entries q WHERE q.topic_id = c.id))`,
+		parentTopicID,
+	).Scan(&n)
+	return n, err
 }
 
 // UpdateTopicStatus atomically updates only status, status_note, needs_reply_note and updated_at

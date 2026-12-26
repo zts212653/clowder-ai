@@ -429,8 +429,7 @@ func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 		return
 	}
 	if stopEndless {
-		tp.EndlessMode = false
-		tp.EndlessRounds = 0
+		_, _ = e.store.SetTopicEndlessMode(ctx, topicID, false)
 	}
 	loc := e.resolvedLocale(ctx)
 	if len(remainingIDs) > 0 {

@@ -2038,15 +2038,12 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 		seenPrompts = append(seenPrompts, req.Prompt)
 		seenPromptMu.Unlock()
 		if stRef != nil && topicID != "" {
-			if cur, err := stRef.GetTopic(ctx, topicID); err == nil && cur.EndlessMode {
-				cur.EndlessMode = false
-				_, _ = stRef.UpdateTopic(ctx, cur)
-			}
+			_, _ = stRef.SetTopicEndlessMode(ctx, topicID, false)
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})
 	stRef = st
-	tp := mustTopic(t, st, store.Topic{Title: "WorkRefs Prompt & Endless", LeadAgentID: "claude"})
+	tp := mustTopic(t, st, store.Topic{Title: "WorkRefs Prompt & Endless", LeadAgentID: "claude", EndlessMode: true})
 	topicID = tp.ID
 	workMsg, err := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderSystem, SenderName: "砚砚", AgentID: "codex",
@@ -2077,10 +2074,6 @@ func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 		}
 	}
 
-	tp.EndlessMode = true
-	if _, err := st.UpdateTopic(ctx, tp); err != nil {
-		t.Fatal(err)
-	}
 	if started, err := eng.StartEndlessTopic(ctx, tp.ID); err != nil || !started {
 		t.Fatalf("expected StartEndlessTopic to schedule a round, got started=%v err=%v", started, err)
 	}
