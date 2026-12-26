@@ -28,7 +28,6 @@ interface UseSceneFilesArgs {
   watchClientId: string;
   fsReconnectTick: number;
   subscribeFSTree: (listener: (listing: TreeListing) => void) => () => void;
-  setFSWatchPaths: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   revealTarget?: { path: string; seq: number } | null;
   browseWorktree?: BrowsingWorktree | null;
   sceneBodyRef: RefObject<HTMLDivElement | null>;
@@ -80,7 +79,6 @@ function useSceneFSWatch({
   watchClientId,
   fsReconnectTick,
   watchedDirsKey,
-  setFSWatchPaths,
   treeCacheRef,
   applyTreeListings,
   setLoadingPaths,
@@ -90,7 +88,6 @@ function useSceneFSWatch({
   watchClientId: string;
   fsReconnectTick: number;
   watchedDirsKey: string;
-  setFSWatchPaths: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   treeCacheRef: RefObject<Record<string, TreeEntry[]>>;
   applyTreeListings: (listings: TreeListing[]) => void;
   setLoadingPaths: Dispatch<SetStateAction<Record<string, boolean>>>;
@@ -113,7 +110,8 @@ function useSceneFSWatch({
       });
     }
 
-    void setFSWatchPaths("tree", paths)
+    void api
+      .setTopicFSWatch(topicId, watchClientId, paths)
       .then((trees) => {
         if (cancelled || watchSeqRef.current !== seq) return;
         applyTreeListings(Object.values(trees));
@@ -141,22 +139,24 @@ function useSceneFSWatch({
     return () => {
       cancelled = true;
     };
-  }, [topicId, watchClientId, watchedDirsKey, fsReconnectTick, setFSWatchPaths, applyTreeListings, setLoadingPaths, setTreeErrors, treeCacheRef]);
+  }, [topicId, watchClientId, watchedDirsKey, fsReconnectTick, applyTreeListings, setLoadingPaths, setTreeErrors, treeCacheRef]);
 
   useEffect(() => {
     if (!watchClientId) return;
+    const tid = topicId;
+    const cid = watchClientId;
     return () => {
-      void setFSWatchPaths("tree", []).catch(() => {});
+      void api.setTopicFSWatch(tid, cid, []).catch(() => {});
     };
-  }, [topicId, watchClientId, setFSWatchPaths]);
+  }, [topicId, watchClientId]);
 
   return useCallback(async () => {
     const paths = watchedDirsKey ? watchedDirsKey.split("\0") : [];
     if (watchClientId && paths.length > 0) {
-      const trees = await setFSWatchPaths("tree", paths);
+      const trees = await api.setTopicFSWatch(topicId, watchClientId, paths);
       applyTreeListings(Object.values(trees));
     }
-  }, [watchedDirsKey, watchClientId, setFSWatchPaths, applyTreeListings]);
+  }, [watchedDirsKey, watchClientId, topicId, applyTreeListings]);
 }
 
 function useSceneFSSearch({
@@ -497,7 +497,6 @@ export function useSceneFiles(args: UseSceneFilesArgs) {
     watchClientId: args.watchClientId,
     fsReconnectTick: args.fsReconnectTick,
     watchedDirsKey,
-    setFSWatchPaths: args.setFSWatchPaths,
     treeCacheRef: tree.treeCacheRef,
     applyTreeListings: tree.applyTreeListings,
     setLoadingPaths: tree.setLoadingPaths,

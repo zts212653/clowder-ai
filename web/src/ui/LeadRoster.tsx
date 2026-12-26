@@ -22,7 +22,6 @@ interface LeadRosterProps {
   onSelect: (agentId: string) => void | Promise<void>;
   onToggleEndless?: (enabled: boolean) => void | Promise<void>;
   onSaveEndlessGoal?: (goal: string) => void | Promise<void>;
-  onOpenFileTab?: (fileRef: string) => void;
 }
 
 const MAX_INLINE_OTHERS = 5;
@@ -165,7 +164,7 @@ function LeadEndlessButton({
         );
 
   const ariaLabel = hasGoalPopover
-    ? L("查看 RSI 模式目标与看板", "View RSI mode goal and radar")
+    ? L("查看 RSI 模式目标与控制", "View RSI mode goal and controls")
     : endlessMode
       ? L("关闭 RSI 模式", "Disable RSI mode")
       : L("开启 RSI 模式", "Enable RSI mode");
@@ -399,7 +398,7 @@ export function LeadRoster(props: LeadRosterProps) {
     topicId, agents, harnesses = [], agentEfforts, leadAgentId,
     endlessMode = false, endlessRounds = 0, endlessRetrying = false,
     endlessGoal = "", endlessGoalSource = "", placement, popUp = false,
-    onSelect, onToggleEndless, onSaveEndlessGoal, onOpenFileTab,
+    onSelect, onToggleEndless, onSaveEndlessGoal,
   } = props;
   const { L } = useI18n();
   const [goalOpen, setGoalOpen] = useState(false);
@@ -478,7 +477,6 @@ export function LeadRoster(props: LeadRosterProps) {
 
       {hasGoalPopover && goalOpen && onSaveEndlessGoal && (
         <EndlessGoalPopover
-          topicId={topicId}
           anchorRef={endlessBtnRef}
           endlessRounds={endlessRounds}
           endlessRetrying={endlessRetrying}
@@ -488,7 +486,6 @@ export function LeadRoster(props: LeadRosterProps) {
           onClose={() => setGoalOpen(false)}
           onStopEndless={() => void handleToggleEndless(false)}
           onSaveEndlessGoal={onSaveEndlessGoal}
-          onOpenFileTab={onOpenFileTab}
         />
       )}
     </div>

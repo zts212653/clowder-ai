@@ -30,7 +30,6 @@ interface ScenePanelProps {
   watchClientId: string;
   fsReconnectTick: number;
   subscribeFSTree: (listener: (listing: TreeListing) => void) => () => void;
-  setFSWatchPaths: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   refPickerOpen: boolean;
   onRefPickerOpenChange: (open: boolean) => void;
   onAttachRefProject: (projectId: string) => Promise<void>;
@@ -450,7 +449,6 @@ export function ScenePanel(props: ScenePanelProps) {
     watchClientId: props.watchClientId,
     fsReconnectTick: props.fsReconnectTick,
     subscribeFSTree: props.subscribeFSTree,
-    setFSWatchPaths: props.setFSWatchPaths,
     revealTarget: props.revealTarget,
     browseWorktree: props.browseWorktree,
     sceneBodyRef,

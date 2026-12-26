@@ -1,7 +1,6 @@
 import { Check, Lock, Target } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 
@@ -241,7 +240,6 @@ function useEndlessGoalEditState(onSaveEndlessGoal: (goal: string) => void | Pro
 }
 
 export interface EndlessGoalPopoverProps {
-  topicId?: string;
   anchorRef: RefObject<HTMLButtonElement | null>;
   endlessRounds: number;
   endlessRetrying: boolean;
@@ -251,11 +249,9 @@ export interface EndlessGoalPopoverProps {
   onClose: () => void;
   onStopEndless: () => void;
   onSaveEndlessGoal: (goal: string) => void | Promise<void>;
-  onOpenFileTab?: (fileRef: string) => void;
 }
 
 export function EndlessGoalPopover({
-  topicId,
   anchorRef,
   endlessRounds,
   endlessRetrying,
@@ -265,13 +261,10 @@ export function EndlessGoalPopover({
   onClose,
   onStopEndless,
   onSaveEndlessGoal,
-  onOpenFileTab,
 }: EndlessGoalPopoverProps) {
   const { L } = useI18n();
   const goalPopRef = useRef<HTMLDivElement>(null);
   const edit = useEndlessGoalEditState(onSaveEndlessGoal);
-  const [reportState, setReportState] = useState<"checking" | "ready" | "missing" | "error">("checking");
-  const hasOpenHandler = Boolean(onOpenFileTab);
   const goalPos = useEndlessGoalPopoverPosition(
     anchorRef,
     goalPopRef,
@@ -279,24 +272,6 @@ export function EndlessGoalPopover({
     edit.cancelEdit,
     onClose,
   );
-
-  useEffect(() => {
-    if (!topicId || !hasOpenHandler) {
-      setReportState("missing");
-      return;
-    }
-    let cancelled = false;
-    setReportState("checking");
-    api
-      .getTopicFile(topicId, "rsi/index.html")
-      .then((res) => !cancelled && setReportState(res.isDir ? "missing" : "ready"))
-      .catch((err) => {
-        if (!cancelled) setReportState(err instanceof ApiError && err.status === 404 ? "missing" : "error");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [topicId, hasOpenHandler]);
 
   if (!goalPos) return null;
   const trimmedGoal = endlessGoal.trim();
@@ -368,31 +343,6 @@ export function EndlessGoalPopover({
             goalSavedFlash={edit.goalSavedFlash}
             onStartEdit={() => edit.startEdit(endlessGoal)}
           />
-        )}
-
-        {onOpenFileTab && (
-          <div className="endless-goal-actions">
-            {reportState === "ready" ? (
-              <button
-                type="button"
-                className="btn ghost btn-sm"
-                onClick={() => {
-                  onOpenFileTab("rsi/index.html");
-                  onClose();
-                }}
-              >
-                {L("打开 RSI 透视看板", "Open RSI radar")}
-              </button>
-            ) : (
-              <span className={reportState === "error" ? "endless-goal-err" : "endless-goal-foot"}>
-                {reportState === "checking"
-                  ? L("检测 rsi/index.html…", "Checking…")
-                  : reportState === "error"
-                    ? L("读取 rsi/index.html 失败", "Failed to read rsi/index.html")
-                    : L("尚未生成 rsi/index.html", "rsi/index.html not generated yet")}
-              </span>
-            )}
-          </div>
         )}
       </div>
     </div>,
