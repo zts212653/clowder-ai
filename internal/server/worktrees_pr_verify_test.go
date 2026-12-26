@@ -94,15 +94,7 @@ func TestWorktreePRProofAndRemoval(t *testing.T) {
 		t.Fatal("changed HEAD allowed")
 	}
 	var branch storage.BranchResult
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, err := st.EnsureProject(ctx, "repo", repo); err != nil {
-		t.Fatal(err)
-	}
-	s.store = st
+	s = storageRepo(t, repo)
 	src := storage.Sources{Scope: storage.ScopeWorktrees, DataPath: filepath.Join(t.TempDir(), "db"), Worktrees: s.storageWorktrees, Verify: func(context.Context, []storage.PRKey) storage.Verification { return result }}
 	snap, err := src.Scan(ctx, nil)
 	if err != nil {
@@ -110,7 +102,7 @@ func TestWorktreePRProofAndRemoval(t *testing.T) {
 	}
 	var target storage.Entry
 	for _, e := range snap.Entries {
-		if e.CleanTargetID != "" && e.PRNumber == 129 {
+		if e.CleanKind != "" && e.PRNumber == 129 {
 			target = e
 		}
 	}
@@ -186,9 +178,9 @@ func TestWorktreeMixedRemovalRechecksActivity(t *testing.T) {
 	}
 	var live []engine.WorktreeAgentSignal
 	ins.signals = func() ([]engine.WorktreeAgentSignal, error) { return live, nil }
-	v := ins.views(ctx, "", nil)[0]
+	v := ins.repos[0]
 	heads := map[string]string{}
-	for _, w := range v.Worktrees {
+	for _, w := range v.list {
 		if w.Branch == "squash" {
 			heads[w.Path] = w.Head
 		}
