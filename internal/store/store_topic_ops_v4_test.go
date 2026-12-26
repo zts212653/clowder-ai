@@ -21,8 +21,7 @@ func TestRSIV4NarrowWritesCASAndPause(t *testing.T) {
 		return out
 	}
 	tp := mk(Topic{Title: "RSI", LeadAgentID: "lead", EndlessMode: true, EndlessRounds: 2})
-	stale := tp
-	stale.EndlessMode, stale.EndlessRounds, stale.EndlessGoal, stale.EndlessGoalSource = false, 0, "篡改", "manual"
+	stale := Topic{ID: tp.ID, Title: "RSI", LeadAgentID: "lead", EndlessMode: false, EndlessRounds: 0, EndlessGoal: "篡改", EndlessGoalSource: "manual"}
 	if _, err := st.UpdateTopic(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,18 @@ func TestRSIV4NarrowWritesCASAndPause(t *testing.T) {
 	if n, err := st.CountPendingReturnSubtopics(ctx, parent.ID); err != nil || n != 1 {
 		t.Fatalf("pending count=%d err=%v want 1", n, err)
 	}
-	if got, ok, err := st.PauseEndlessTopicIfActive(ctx, parent.ID, "lead", "暂停纠偏"); err != nil || !ok || got.EndlessMode || got.Status != TopicNeedsReply || got.NeedsReplyNote != "暂停纠偏" || got.EndlessRounds != 2 {
+	for _, m := range []Message{
+		{TopicID: parent.ID, SenderType: SenderUser, Channel: ChannelPublic, Content: "u1", Status: StatusComplete},
+		{TopicID: parent.ID, SenderType: SenderUser, Channel: ChannelPublic, Content: "u2", Status: StatusComplete},
+	} {
+		if _, err := st.CreateMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := st.PauseEndlessTopicIfActive(ctx, parent.ID, "lead", 1, "过期暂停"); err != nil || ok {
+		t.Fatalf("human after seq must invalidate pause: ok=%v err=%v", ok, err)
+	}
+	if got, ok, err := st.PauseEndlessTopicIfActive(ctx, parent.ID, "lead", 2, "暂停纠偏"); err != nil || !ok || got.EndlessMode || got.Status != TopicNeedsReply || got.NeedsReplyNote != "暂停纠偏" || got.EndlessRounds != 2 {
 		t.Fatalf("pause must disable and keep rounds: %+v ok=%v err=%v", got, ok, err)
 	}
 }

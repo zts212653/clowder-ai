@@ -134,11 +134,11 @@ func (s *Store) SetTopicEndlessGoalManual(ctx context.Context, topicID, goal str
 	return s.GetTopic(ctx, topicID)
 }
 
-func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expectedLeadID, note string) (Topic, bool, error) {
+func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expectedLeadID string, afterSeq int64, note string) (Topic, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE topics SET endless_mode = 0, status = ?, status_note = ?, needs_reply_note = ?, updated_at = ? WHERE id = ? AND endless_mode = 1 AND lead_agent_id = ? AND archived_at = ''`,
-		string(TopicNeedsReply), note, note, now, topicID, expectedLeadID,
+		`UPDATE topics SET endless_mode = 0, status = ?, status_note = ?, needs_reply_note = ?, updated_at = ? WHERE id = ? AND endless_mode = 1 AND lead_agent_id = ? AND archived_at = '' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.topic_id = topics.id AND m.seq > ? AND m.sender_type = 'user' AND m.agent_id = '' AND m.channel IN ('', 'public'))`,
+		string(TopicNeedsReply), note, note, now, topicID, expectedLeadID, afterSeq,
 	)
 	if err != nil {
 		return Topic{}, false, err

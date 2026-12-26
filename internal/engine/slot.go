@@ -609,6 +609,9 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 		aborted := e.waitForPredecessorSlots(runCtx, key)
 		status, suppress := store.StatusInterrupted, false
 		if !aborted {
+			if task.endlessFreshSession {
+				_ = e.store.ClearAgentSession(runCtx, task.topicID, task.agentID)
+			}
 			status, suppress = e.executeTask(runCtx, s, task)
 		}
 		cancel()

@@ -53,7 +53,7 @@ func testBuildTurnPrompt(
 		renderEvent = testExternalEventPrompt
 	}
 	return buildTurnPromptForChannel(
-		self, store.Topic{}, agentNames, allMessages, seenIDs, hasSession, trigger,
+		self, agentNames, allMessages, seenIDs, hasSession, trigger,
 		replyCh, critique, handoffGoal, historyBudgetRunes, perMsgBudgetRunes, loc, renderEvent, concurrentPeers...,
 	)
 }
