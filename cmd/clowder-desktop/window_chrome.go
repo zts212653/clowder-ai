@@ -78,7 +78,12 @@ func buildMainWindowOptionsForOS(goos, windowURL string) application.WebviewWind
 		Windows: application.WindowsWindow{
 			Theme:                             application.SystemDefault,
 			DisableFramelessWindowDecorations: false,
-			NonClientRegionSupport:            true,
+			// Keep HWND-hosted WebView2 (WebView2CompositionHosting=false): visual
+			// hosting renders a topmost DComp target that occludes the embedded
+			// browser child HWND, drops OLE EnableFileDrop, and still lacks
+			// NonClientRegion support on WebView2 < 131. Drag and 8-edge resize
+			// instead use Wails's native wails:drag / wails:resize:* bridge.
+			NonClientRegionSupport: false,
 		},
 		KeyBindings: map[string]func(window application.Window){
 			"CmdOrCtrl+R": func(w application.Window) {

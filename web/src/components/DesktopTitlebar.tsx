@@ -12,9 +12,11 @@ import {
   minimiseDesktopWindow,
   subscribeDesktopWindowState,
   toggleMaximiseDesktopWindow,
+  triggerNativeResize,
   triggerNativeTitlebarDoubleClick,
   triggerNativeWindowDrag,
   type DesktopWindowState,
+  type NativeResizeEdge,
 } from "../lib/desktopBridge";
 import { projectTitlebarUpdate, type TitlebarUpdateTone } from "../lib/titlebarUpdate";
 import { useI18n } from "../lib/i18n";
@@ -29,6 +31,28 @@ interface DesktopTitlebarProps {
 }
 
 const INTERACTIVE_SELECTOR = "button, a, input, textarea, select, [data-no-drag='true']";
+const WIN_DRAG_THRESHOLD_PX = 3;
+const RESIZE_EDGES: readonly NativeResizeEdge[] = ["n", "s", "w", "e", "nw", "ne", "sw", "se"];
+
+function DesktopWindowResizeEdges() {
+  return (
+    <>
+      {RESIZE_EDGES.map((edge) => (
+        <div
+          key={edge}
+          className="dt-resize-edge"
+          data-edge={edge}
+          aria-hidden="true"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            triggerNativeResize(edge);
+          }}
+        />
+      ))}
+    </>
+  );
+}
 
 const UPDATE_ICON: Record<TitlebarUpdateTone, typeof ArrowUp | null> = {
   update: ArrowUp, busy: null, warn: AlertCircle, ready: CheckCircle2, reload: RefreshCw, error: AlertCircle,
@@ -269,21 +293,60 @@ export function DesktopTitlebar({
   const update = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
   const view = projectTitlebarUpdate(update);
   const applyingRef = useRef(false);
+  const cancelPendingWinDragRef = useRef<(() => void) | null>(null);
   const winState = useDesktopWindowState();
+
+  useEffect(() => () => {
+    cancelPendingWinDragRef.current?.();
+  }, []);
 
   const isInteractiveTarget = (target: EventTarget | null): boolean =>
     target instanceof Element && target.closest(INTERACTIVE_SELECTOR) !== null;
 
+  const armWindowsDrag = (startX: number, startY: number) => {
+    cancelPendingWinDragRef.current?.();
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove, true);
+      window.removeEventListener("mouseup", cleanup, true);
+      window.removeEventListener("blur", cleanup);
+      if (cancelPendingWinDragRef.current === cleanup) {
+        cancelPendingWinDragRef.current = null;
+      }
+    };
+    const onMove = (ev: globalThis.MouseEvent) => {
+      if ((ev.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < WIN_DRAG_THRESHOLD_PX) return;
+      cleanup();
+      triggerNativeWindowDrag();
+    };
+    cancelPendingWinDragRef.current = cleanup;
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("mouseup", cleanup, true);
+    window.addEventListener("blur", cleanup);
+  };
+
   const handleMouseDown = (e: MouseEvent<HTMLElement>) => {
     if (e.button !== 0 || e.detail !== 1 || isInteractiveTarget(e.target)) return;
-    // Windows relies on native WebView2 app-region: drag (NonClientRegionSupport).
-    // macOS WKWebView triggers native NSWindow drag through Wails' message bridge.
-    if (isMac) triggerNativeWindowDrag();
+    if (isMac) {
+      triggerNativeWindowDrag();
+      return;
+    }
+    // Defer Windows native drag until pointer moves so single focus clicks and
+    // double-click maximize never enter Win32's modal SC_MOVE loop prematurely.
+    if (isWindows) armWindowsDrag(e.clientX, e.clientY);
   };
 
   const handleDoubleClick = (e: MouseEvent<HTMLElement>) => {
     if (e.button !== 0 || isInteractiveTarget(e.target)) return;
-    if (isMac) triggerNativeTitlebarDoubleClick();
+    cancelPendingWinDragRef.current?.();
+    if (isMac) {
+      triggerNativeTitlebarDoubleClick();
+    } else if (isWindows) {
+      void toggleMaximiseDesktopWindow();
+    }
   };
 
   const shortcutLabel = isMac ? "⌘K" : "Ctrl+K";
@@ -304,38 +367,41 @@ export function DesktopTitlebar({
   };
 
   return (
-    <header
-      className={`desktop-titlebar${isMac ? " is-mac" : ""}${isWindows ? " is-win" : ""}${winState.fullscreen ? " is-fullscreen" : ""}${winState.focused ? "" : " is-unfocused"}`}
-      onMouseDown={handleMouseDown}
-      onDoubleClick={handleDoubleClick}
-    >
-      <DesktopTitlebarLeft isMac={isMac} />
-
-      <button
-        type="button"
-        className="dt-search-pill"
-        data-no-drag="true"
-        title={L(`全局搜索话题与消息（${shortcutLabel}）`, `Search topics and messages (${shortcutLabel})`)}
-        aria-label={L(`全局搜索话题与消息（${shortcutLabel}）`, `Search topics and messages (${shortcutLabel})`)}
-        onClick={onOpenSearch}
+    <>
+      <header
+        className={`desktop-titlebar${isMac ? " is-mac" : ""}${isWindows ? " is-win" : ""}${winState.fullscreen ? " is-fullscreen" : ""}${winState.focused ? "" : " is-unfocused"}`}
+        onMouseDown={handleMouseDown}
+        onDoubleClick={handleDoubleClick}
       >
-        <span className="dt-search-pill-l">
-          <Search size={12.5} strokeWidth={1.9} className="dt-search-ico" />
-          <span className="dt-search-placeholder">{L("查找话题与消息…", "Search topics and messages…")}</span>
-        </span>
-        <kbd className="dt-search-kbd">{shortcutLabel}</kbd>
-      </button>
+        <DesktopTitlebarLeft isMac={isMac} />
 
-      <DesktopTitlebarRightActions
-        view={view}
-        quickBrowserShortcutLabel={quickBrowserShortcutLabel}
-        notificationsMuted={notificationsMuted}
-        isWindows={isWindows}
-        maximised={winState.maximised}
-        onHandleUpdate={handleUpdate}
-        onOpenQuickBrowser={onOpenQuickBrowser}
-        onToggleMute={onToggleMute}
-      />
-    </header>
+        <button
+          type="button"
+          className="dt-search-pill"
+          data-no-drag="true"
+          title={L(`全局搜索话题与消息（${shortcutLabel}）`, `Search topics and messages (${shortcutLabel})`)}
+          aria-label={L(`全局搜索话题与消息（${shortcutLabel}）`, `Search topics and messages (${shortcutLabel})`)}
+          onClick={onOpenSearch}
+        >
+          <span className="dt-search-pill-l">
+            <Search size={12.5} strokeWidth={1.9} className="dt-search-ico" />
+            <span className="dt-search-placeholder">{L("查找话题与消息…", "Search topics and messages…")}</span>
+          </span>
+          <kbd className="dt-search-kbd">{shortcutLabel}</kbd>
+        </button>
+
+        <DesktopTitlebarRightActions
+          view={view}
+          quickBrowserShortcutLabel={quickBrowserShortcutLabel}
+          notificationsMuted={notificationsMuted}
+          isWindows={isWindows}
+          maximised={winState.maximised}
+          onHandleUpdate={handleUpdate}
+          onOpenQuickBrowser={onOpenQuickBrowser}
+          onToggleMute={onToggleMute}
+        />
+      </header>
+      {isWindows && !winState.maximised && !winState.fullscreen && <DesktopWindowResizeEdges />}
+    </>
   );
 }

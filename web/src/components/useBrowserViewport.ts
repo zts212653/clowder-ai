@@ -15,7 +15,7 @@ export function useBrowserViewport(tabId: string, enabled: boolean, fail: (e: Er
     let previous = "";
     const layers = new Set<Element>();
     const scan = (el: Element) => {
-      if (el.contains(node) || node.contains(el) || el.matches(".browser-edge")) return;
+      if (el.contains(node) || node.contains(el) || el.matches(".dt-resize-edge")) return;
       const position = getComputedStyle(el).position;
       if (position === "fixed" || el.matches('dialog,[aria-modal=true],[role=menu],body > :not(#root),.fp-pop')) layers.add(el);
       else layers.delete(el);

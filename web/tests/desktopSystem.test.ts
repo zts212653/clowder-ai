@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
+import {
+  setDesktopBridgeForTest,
+  triggerNativeResize,
+  triggerNativeTitlebarDoubleClick,
+  triggerNativeWindowDrag,
+  type NativeResizeEdge,
+} from "../src/lib/desktopBridge.ts";
 import {
   fetchDesktopSystemState,
   openLocalSystemPath,
@@ -138,4 +144,31 @@ test("desktopSystem falls back to server HTTP APIs in pure Web mode", async (t) 
   assert.equal(opened.target, "data_dir");
 
   assert.deepEqual(urls, ["/api/v1/system/restart", "/api/v1/system/open"]);
+});
+
+test("native Wails drag and 8-edge resize messages post through WebView2 and WKWebView bridges", (t) => {
+  const origWindow = (globalThis as { window?: unknown }).window;
+  t.after(() => {
+    if (origWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = origWindow;
+  });
+
+  const winMsgs: string[] = [];
+  (globalThis as { window?: unknown }).window = {
+    chrome: { webview: { postMessage: (msg: string) => winMsgs.push(msg) } },
+  };
+  const edges: readonly NativeResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+  assert.equal(triggerNativeWindowDrag(), true);
+  for (const edge of edges) {
+    assert.equal(triggerNativeResize(edge), true);
+  }
+  assert.deepEqual(winMsgs, ["wails:drag", ...edges.map((e) => `wails:resize:${e}-resize`)]);
+
+  const macMsgs: string[] = [];
+  (globalThis as { window?: unknown }).window = {
+    webkit: { messageHandlers: { external: { postMessage: (msg: string) => macMsgs.push(msg) } } },
+  };
+  assert.equal(triggerNativeWindowDrag(), true);
+  assert.equal(triggerNativeTitlebarDoubleClick(), true);
+  assert.deepEqual(macMsgs, ["wails:drag", "wails:drag:doubleclick"]);
 });

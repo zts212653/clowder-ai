@@ -16,7 +16,6 @@ import { WorkbenchTabContent } from "./WorkbenchTabContent";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
-import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
@@ -57,7 +56,6 @@ export interface TopicWorkbenchPaneProps {
   stream: ReturnType<typeof useTopicStream>;
   worktrees: ReturnType<typeof useTopicWorktrees>;
   actions: ReturnType<typeof useTopicActions>;
-  windowState: ReturnType<typeof useDesktopWindowAndBadges>;
   openTopicById: (id: string) => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onMigrationStarted: (topic: Topic) => void;
@@ -66,7 +64,7 @@ export interface TopicWorkbenchPaneProps {
 
 type TopicChatSlotProps = Omit<
   TopicWorkbenchPaneProps,
-  "activeTopicWorks" | "windowState" | "openWorkLibrary" | "onOpenTopic"
+  "activeTopicWorks" | "openWorkLibrary" | "onOpenTopic"
 >;
 
 function buildTopicChatHandlers(props: TopicChatSlotProps) {
@@ -319,7 +317,6 @@ function TopicSceneSlot({
   stream,
   worktrees,
   actions,
-  windowState,
   openTopicById,
   openWorkLibrary,
 }: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onMigrationStarted" | "onOpenTopic">) {
@@ -344,7 +341,6 @@ function TopicSceneSlot({
           agents={workspace.agents}
           works={workspace.works}
           worktreeRepos={worktrees.worktreeRepos}
-          windowFixed={windowState.windowFixed}
           approvalPin={workbench.approvalPin}
           sourceApproval={workbench.sourceApproval}
           workbenchByTopicRef={workbench.workbenchByTopicRef}
