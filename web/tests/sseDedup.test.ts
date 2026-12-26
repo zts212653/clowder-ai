@@ -9,8 +9,10 @@ import {
 } from "../src/lib/desktopBridge.ts";
 
 class FakeEventSource {
+  static readonly CLOSED = 2;
   static instances: FakeEventSource[] = [];
   readonly url: string;
+  readyState = 1;
   closed = false;
   private listeners = new Map<string, Set<(e: Event) => void>>();
 
@@ -41,6 +43,7 @@ class FakeEventSource {
 
   close(): void {
     this.closed = true;
+    this.readyState = 2;
   }
 }
 
@@ -252,6 +255,18 @@ test("SSE resync dispatches to onResync and falls back to onReconnect for both t
     assert.equal(topicFallbackReconnect, 1);
     unsubTopic2();
 
+    const topicErrors: boolean[] = [];
+    const unsubTopicErr = subscribeTopicEvents("tp-err", {
+      onError: ({ closed }) => topicErrors.push(closed),
+    });
+    const esErr = FakeEventSource.instances[2];
+    esErr.readyState = 0;
+    esErr.emit("error", "");
+    esErr.readyState = 2;
+    esErr.emit("error", "");
+    assert.deepEqual(topicErrors, [false, true]);
+    unsubTopicErr();
+
     let globalResync = 0;
     let globalFallbackReconnect = 0;
     const unsubGlobal1 = subscribeGlobalEvents({
@@ -260,7 +275,7 @@ test("SSE resync dispatches to onResync and falls back to onReconnect for both t
     const unsubGlobal2 = subscribeGlobalEvents({
       onReconnect: () => { globalFallbackReconnect += 1; },
     });
-    const esGlobal = FakeEventSource.instances[2];
+    const esGlobal = FakeEventSource.instances[3];
     esGlobal.emit("resync", '{"reason":"lagged","scope":"global"}');
     assert.equal(globalResync, 1);
     assert.equal(globalFallbackReconnect, 1);

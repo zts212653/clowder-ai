@@ -189,10 +189,13 @@ function TopicChatSlot(
       projects={workspace.projects}
       messages={stream.resolvedTopicMessages}
       messagesLoaded={stream.resolvedTopicMessagesLoaded}
+      messagesAuthoritative={stream.resolvedTopicMessagesAuthoritative}
+      messagesSyncEpoch={stream.resolvedTopicMessagesSyncEpoch}
       hasMoreMessages={stream.resolvedHasMoreMessages}
       loadingOlderMessages={stream.resolvedLoadingOlderMessages}
       onLoadOlderMessages={stream.loadOlderMessages}
       onEnsureAllMessagesLoaded={stream.ensureAllMessagesLoaded}
+      onBackfillToAnchor={stream.backfillToAnchor}
       agents={workspace.agents}
       harnesses={extras.harnesses}
       activeAgents={stream.resolvedActiveAgents}

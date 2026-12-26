@@ -108,19 +108,18 @@ function useTopicReadState(params: {
   }, [knownTopicsRef, lastPingNoteByTopicRef, setTopics]);
 
   const markReadIfVisible = useCallback(
-    (topicId: string, upToSeq?: number) => {
-      if (manuallyUnreadTopicIdRef.current === topicId) return;
+    async (topicId: string, upToSeq?: number): Promise<boolean> => {
+      if (manuallyUnreadTopicIdRef.current === topicId) return false;
       const ctx = getCurrentFocusContext();
-      if (!ctx.windowFocused || ctx.viewedTopicId !== topicId) return;
-      void api
-        .markTopicRead(topicId, upToSeq)
-        .then((updated) => {
-          syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
-          setTopics((prev) => mergeTopicListByRead(prev, updated));
-        })
-        .catch(() => {
-          // ignore transient read-sync errors
-        });
+      if (!ctx.windowFocused || ctx.viewedTopicId !== topicId) return false;
+      try {
+        const updated = await api.markTopicRead(topicId, upToSeq);
+        syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
+        setTopics((prev) => mergeTopicListByRead(prev, updated));
+        return true;
+      } catch {
+        return false;
+      }
     },
     [getCurrentFocusContext, knownTopicsRef, lastPingNoteByTopicRef, setTopics],
   );

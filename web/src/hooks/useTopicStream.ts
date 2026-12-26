@@ -1,7 +1,6 @@
 import { dshAuthHint } from "../lib/dshAuth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
-import { touchActiveAgentEvent } from "../lib/agentSilence";
 import {
   api,
   subscribeTopicEvents,
@@ -17,32 +16,28 @@ import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
   mergePrependedMessages,
-  reconcilePagedSnapshot,
+  minPositiveSeq,
 } from "../lib/historyWindow";
 import { tr } from "../lib/i18n";
+import { mergeMonotonicTopicQueue } from "../lib/mobileSyncReconcile";
+import type { TopicStreamEvent } from "../lib/topicStream";
+import type { StreamAgentTouch } from "../lib/topicStreamBatcher";
 import {
-  applyTopicStreamEvent,
-  reconcileTopicMessagesSnapshot,
-  stabilizeReconciledMessages,
-  type TopicStreamEvent,
-} from "../lib/topicStream";
-import {
-  createTopicStreamBatcher,
-  type StreamAgentTouch,
-} from "../lib/topicStreamBatcher";
-import {
+  applyAgentStatusChange,
   applySentMessageResult,
-  buildCachedTopicSnapshot,
+  createTopicStreamController,
   refreshTopicMessagesAndQueue,
   type CachedTopicData,
+  type TopicActiveState,
+  type TopicAgentStatusEvent,
   type TopicMessagesState,
 } from "./topicStreamEcho";
-import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache";
+import { VIEW_CACHE_KEYS, getCached } from "../lib/viewCache";
 
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_STRING_LIST: string[] = [];
 const EMPTY_ACTIVE_AGENT_STATES: Record<string, ActiveAgentState> = {};
-const TOPIC_CACHE_MAX_ENTRIES = 5;
+const MAX_ANCHOR_BACKFILL_PAGES = 5;
 
 function makeWatchClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -59,289 +54,30 @@ export interface UseTopicStreamOptions {
   topicsRef: React.RefObject<Topic[]>;
   externalTopicRef: React.RefObject<Topic | null>;
   activeViewedTopicId: string | null;
+  manuallyUnreadTopicId?: string | null;
   topics: Topic[];
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoginRequest: React.Dispatch<React.SetStateAction<HarnessLoginRequest | null>>;
-  markReadIfVisible: (topicId: string, upToSeq?: number) => void;
+  markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
   refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
   removeKnownTopic: (topicId: string) => void;
 }
 
-interface TopicActiveState {
-  topicId: string | null;
-  agents: string[];
-  states: Record<string, ActiveAgentState>;
-}
-
-function applyAgentStatusChange(
-  prev: TopicActiveState,
-  topicId: string,
-  topicCacheKey: string,
-  st: Parameters<NonNullable<Parameters<typeof subscribeTopicEvents>[1]["onAgentStatus"]>>[0],
-): TopicActiveState {
-  const baseAgents = prev.topicId === topicId ? prev.agents : [];
-  const baseStates = prev.topicId === topicId ? prev.states : {};
-  const set = new Set(baseAgents);
-  if (st.status === "working") set.add(st.agentId);
-  else set.delete(st.agentId);
-  const nextAgents = Array.from(set);
-
-  let nextStates = baseStates;
-  if (st.status !== "working") {
-    if (st.agentId in baseStates) {
-      nextStates = { ...baseStates };
-      delete nextStates[st.agentId];
-    }
-  } else {
-    const cur = baseStates[st.agentId];
-    nextStates = {
-      ...baseStates,
-      [st.agentId]: {
-        agentId: st.agentId,
-        messageId: st.messageId ?? cur?.messageId,
-        activity: cur?.activity,
-        startedAt: st.startedAt ?? cur?.startedAt,
-        lastEventAt: st.lastEventAt ?? cur?.lastEventAt,
-      },
-    };
-  }
-
-  const prevCached = getCached<CachedTopicData>(topicCacheKey);
-  if (prevCached) {
-    setCached(
-      topicCacheKey,
-      buildCachedTopicSnapshot(
-        prevCached.items,
-        Boolean(prevCached.hasMore),
-        nextAgents,
-        nextStates,
-      ),
-      { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
-    );
-  }
-  return { topicId, agents: nextAgents, states: nextStates };
-}
-
-function applyBatchedTopicStreamFlush(params: {
-  topicId: string;
-  topicCacheKey: string;
-  isCancelled: () => boolean;
-  setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
-  setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
-  events: TopicStreamEvent[];
-  touches: StreamAgentTouch[];
-}) {
-  const { topicId, topicCacheKey, isCancelled, setTopicMessages, setTopicActive, events, touches } =
-    params;
-  if (isCancelled()) return;
-  if (events.length > 0) {
-    setTopicMessages((prev) => {
-      if (prev.topicId !== topicId) return prev;
-      let nextItems = prev.items;
-      for (const ev of events) {
-        nextItems = applyTopicStreamEvent(nextItems, ev);
-      }
-      if (nextItems === prev.items) return prev;
-      const nextOldestSeq = nextItems[0]?.seq ?? prev.oldestSeq;
-      if (prev.loaded) {
-        const prevCached = getCached<CachedTopicData>(topicCacheKey);
-        setCached(
-          topicCacheKey,
-          buildCachedTopicSnapshot(
-            nextItems,
-            prev.hasMore,
-            prevCached?.activeAgents ?? [],
-            prevCached?.activeAgentStates,
-          ),
-          { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
-        );
-      }
-      return { ...prev, items: nextItems, oldestSeq: nextOldestSeq };
-    });
-  }
-  if (touches.length > 0) {
-    setTopicActive((prev) => {
-      if (prev.topicId !== topicId) return prev;
-      let nextStates = prev.states;
-      for (const t of touches) {
-        nextStates = touchActiveAgentEvent(nextStates, t.agentId, t.timestamp, t.messageId);
-      }
-      return nextStates === prev.states ? prev : { ...prev, states: nextStates };
-    });
-  }
-}
-
-function isSameActiveState(
-  prev: TopicActiveState,
-  topicId: string,
-  agents: string[],
-  states: Record<string, ActiveAgentState>,
-): boolean {
-  if (prev.topicId !== topicId || prev.agents.length !== agents.length) return false;
-  for (let i = 0; i < agents.length; i += 1) {
-    if (prev.agents[i] !== agents[i]) return false;
-  }
-  const prevKeys = Object.keys(prev.states);
-  const nextKeys = Object.keys(states);
-  if (prevKeys.length !== nextKeys.length) return false;
-  for (const k of nextKeys) {
-    const a = prev.states[k];
-    const b = states[k];
-    if (
-      !a ||
-      a.messageId !== b.messageId ||
-      a.activity !== b.activity ||
-      a.startedAt !== b.startedAt ||
-      a.lastEventAt !== b.lastEventAt
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function createTopicStreamController(params: {
-  topicId: string;
-  topicCacheKey: string;
-  isCancelled: () => boolean;
-  activeTopicIdRef: React.RefObject<string | null>;
-  setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
-  setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
-  setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
-  setTopicApprovals: React.Dispatch<React.SetStateAction<Approval[]>>;
-}) {
-  const {
-    topicId, topicCacheKey, isCancelled, activeTopicIdRef,
-    setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
-  } = params;
-  let syncToken = 0;
-  let activeSync: { token: number; events: TopicStreamEvent[] } | null = { token: 0, events: [] };
-
-  const batcher = createTopicStreamBatcher({
-    onFlush: (events, touches) =>
-      applyBatchedTopicStreamFlush({
-        topicId, topicCacheKey, isCancelled, setTopicMessages, setTopicActive, events, touches,
-      }),
-  });
-
-  const syncMessagesSnapshot = async (): Promise<boolean> => {
-    batcher.flush();
-    const token = ++syncToken;
-    const priorEvents = activeSync && activeSync.token === 0 ? activeSync.events : [];
-    activeSync = { token, events: priorEvents };
-    try {
-      const msgRes = await api.listMessages(topicId, {
-        limit: DESKTOP_MESSAGES_PAGE_LIMIT,
-        steps: "summary",
-      });
-      if (isCancelled() || activeTopicIdRef.current !== topicId || token !== syncToken) {
-        return false;
-      }
-      const buffered = activeSync && activeSync.token === token ? activeSync.events : [];
-      if (activeSync && activeSync.token === token) {
-        activeSync = null;
-        batcher.clearPending();
-      }
-      const latestItems = reconcileTopicMessagesSnapshot(msgRes.messages, buffered);
-      const latestHasMore = Boolean(msgRes.hasMore);
-      const nextStates = msgRes.activeAgentStates ?? {};
-      setTopicMessages((prev) => {
-        const sameTopic = prev.topicId === topicId;
-        const merged =
-          sameTopic && prev.items.length > 0
-            ? reconcilePagedSnapshot(prev.items, prev.hasMore, latestItems, latestHasMore)
-            : {
-                items: latestItems,
-                hasMore: latestHasMore,
-                oldestSeq: msgRes.oldestSeq ?? latestItems[0]?.seq ?? 0,
-              };
-        const stabilizedItems = sameTopic
-          ? stabilizeReconciledMessages(prev.items, merged.items)
-          : merged.items;
-        setCached(
-          topicCacheKey,
-          buildCachedTopicSnapshot(stabilizedItems, merged.hasMore, msgRes.activeAgents, nextStates),
-          { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
-        );
-        if (
-          sameTopic &&
-          prev.loaded &&
-          !prev.loadingOlder &&
-          prev.items === stabilizedItems &&
-          prev.hasMore === merged.hasMore &&
-          prev.oldestSeq === merged.oldestSeq
-        ) {
-          return prev;
-        }
-        return {
-          topicId,
-          items: stabilizedItems,
-          loaded: true,
-          hasMore: merged.hasMore,
-          oldestSeq: merged.oldestSeq,
-          loadingOlder: false,
-        };
-      });
-      setTopicActive((prev) =>
-        isSameActiveState(prev, topicId, msgRes.activeAgents, nextStates)
-          ? prev
-          : { topicId, agents: msgRes.activeAgents, states: nextStates },
-      );
-      if (msgRes.queue) {
-        const nextQueue = msgRes.queue;
-        setTopicQueue((prev) =>
-          prev &&
-          prev.topicId === nextQueue.topicId &&
-          prev.revision === nextQueue.revision &&
-          prev.paused === nextQueue.paused &&
-          (prev.pauseReason ?? "") === (nextQueue.pauseReason ?? "") &&
-          prev.items.length === nextQueue.items.length
-            ? prev
-            : nextQueue,
-        );
-      }
-      if (latestHasMore || latestItems.some((m) => Boolean(m.approvalId))) {
-        void api
-          .listApprovals({ topicId })
-          .then((res) => {
-            if (!isCancelled() && activeTopicIdRef.current === topicId) {
-              const nextApprovals = res.approvals ?? [];
-              setTopicApprovals((prev) =>
-                prev.length === 0 && nextApprovals.length === 0 ? prev : nextApprovals,
-              );
-            }
-          })
-          .catch(() => {});
-      } else {
-        setTopicApprovals((prev) => (prev.length === 0 ? prev : []));
-      }
-      return true;
-    } catch {
-      if (activeSync && activeSync.token === token) activeSync = null;
-      return false;
-    }
-  };
-
-  const dispatchStreamEvent = (ev: TopicStreamEvent, touch?: StreamAgentTouch) => {
-    if (activeSync) activeSync.events.push(ev);
-    batcher.enqueue(ev, touch);
-  };
-
-  return { syncMessagesSnapshot, dispatchStreamEvent, disposeStream: () => batcher.dispose() };
-}
-
 interface TopicEventHandlersParams {
   topicId: string;
   topicCacheKey: string;
   isCancelled: () => boolean;
-  syncMessagesSnapshot: () => Promise<boolean>;
+  onStreamReady?: () => void;
+  onStreamReconnect?: () => void;
+  onStreamResync?: () => void;
+  onStreamError?: (info: { closed: boolean }) => void;
   dispatchStreamEvent: (ev: TopicStreamEvent, touch?: StreamAgentTouch) => void;
+  recordAgentStatus?: (st: TopicAgentStatusEvent) => void;
   creatingNewTopicRef: React.RefObject<boolean>;
   promptedAuthMsgIdsRef: React.RefObject<Set<string>>;
   fsTreeListenerRef: React.RefObject<((listing: TreeListing) => void) | null>;
-  markReadIfVisible: (topicId: string, upToSeq?: number) => void;
   refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
@@ -350,7 +86,6 @@ interface TopicEventHandlersParams {
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
   setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
-  setFsReconnectTick: React.Dispatch<React.SetStateAction<number>>;
   setLoginRequest: React.Dispatch<React.SetStateAction<HarnessLoginRequest | null>>;
 }
 
@@ -359,6 +94,7 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
     topicId, topicCacheKey, isCancelled, creatingNewTopicRef, promptedAuthMsgIdsRef,
     fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, topicsRef,
     setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
+    recordAgentStatus,
   } = params;
 
   return {
@@ -370,7 +106,9 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
         curr === deletedId ? (topicsRef.current.find((t) => t.id !== deletedId)?.id ?? null) : curr,
       );
     },
-    onAgentStatus: (st: Parameters<NonNullable<Parameters<typeof subscribeTopicEvents>[1]["onAgentStatus"]>>[0]) => {
+    onAgentStatus: (st: TopicAgentStatusEvent) => {
+      if (isCancelled()) return;
+      recordAgentStatus?.(st);
       setTopicActive((prev) => applyAgentStatusChange(prev, topicId, topicCacheKey, st));
       scheduleWorktreeRefresh(topicId);
     },
@@ -403,23 +141,17 @@ function buildTopicEventHandlers(
   params: TopicEventHandlersParams,
 ): Parameters<typeof subscribeTopicEvents>[1] {
   const {
-    topicId, isCancelled, syncMessagesSnapshot,
-    dispatchStreamEvent, creatingNewTopicRef, markReadIfVisible, refreshTopics,
-    scheduleWorktreeRefresh, setFsReconnectTick,
+    topicId, onStreamReady, onStreamReconnect, onStreamResync, onStreamError,
+    dispatchStreamEvent, refreshTopics, scheduleWorktreeRefresh,
   } = params;
 
   return {
-    onReconnect: () => {
-      if (!isCancelled()) {
-        void syncMessagesSnapshot();
-        setFsReconnectTick((n) => n + 1);
-      }
-    },
+    onReady: onStreamReady,
+    onReconnect: onStreamReconnect,
+    onResync: onStreamResync,
+    onError: onStreamError,
     onMessageCreated: (m) => {
       dispatchStreamEvent({ type: "message_created", message: m });
-      if (!creatingNewTopicRef.current && m.senderType === "event" && m.channel !== "dm" && m.status === "complete") {
-        markReadIfVisible(topicId, m.seq);
-      }
       void refreshTopics();
     },
     onDelta: (d) => {
@@ -448,9 +180,6 @@ function buildTopicEventHandlers(
     onMessageDone: (done) => {
       dispatchStreamEvent({ type: "message_done", message: done });
       scheduleWorktreeRefresh(topicId);
-      if (!creatingNewTopicRef.current && done.senderType === "agent" && done.channel !== "dm" && done.status === "complete") {
-        markReadIfVisible(topicId, done.seq);
-      }
     },
     onMessageDeleted: ({ messageId }) => dispatchStreamEvent({ type: "message_deleted", messageId }),
     ...buildTopicMetaEventHandlers(params),
@@ -477,6 +206,18 @@ function resolveTopicStreamView(
     : topicMessages.topicId === activeTopic.id
       ? topicMessages.loaded
       : Boolean(activeTopicCache);
+
+  const resolvedTopicMessagesAuthoritative = !activeTopic
+    ? false
+    : topicMessages.topicId === activeTopic.id
+      ? Boolean(topicMessages.authoritative)
+      : false;
+
+  const resolvedTopicMessagesSyncEpoch = !activeTopic
+    ? 0
+    : topicMessages.topicId === activeTopic.id
+      ? (topicMessages.syncEpoch ?? 0)
+      : 0;
 
   const resolvedActiveAgents = !activeTopic
     ? EMPTY_STRING_LIST
@@ -511,6 +252,8 @@ function resolveTopicStreamView(
   return {
     resolvedTopicMessages,
     resolvedTopicMessagesLoaded,
+    resolvedTopicMessagesAuthoritative,
+    resolvedTopicMessagesSyncEpoch,
     resolvedHasMoreMessages,
     resolvedLoadingOlderMessages,
     resolvedActiveAgents,
@@ -521,6 +264,7 @@ function resolveTopicStreamView(
 function seedTopicStreamStateFromCache({
   topicId,
   topicCacheKey,
+  syncEpoch,
   topics,
   externalTopic,
   setTopicMessages,
@@ -529,12 +273,13 @@ function seedTopicStreamStateFromCache({
 }: {
   topicId: string;
   topicCacheKey: string;
+  syncEpoch: number;
   topics: Topic[];
   externalTopic: Topic | null;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
   setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
   setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
-}) {
+}): { items: Message[]; hasMore: boolean } {
   const cachedTopic = getCached<CachedTopicData>(topicCacheKey);
   const topicMeta =
     topics.find((t) => t.id === topicId) ??
@@ -555,11 +300,22 @@ function seedTopicStreamStateFromCache({
             topicId,
             items: cachedTopic.items,
             loaded: true,
+            authoritative: false,
             hasMore: Boolean(cachedTopic.hasMore),
-            oldestSeq: cachedTopic.oldestSeq ?? cachedTopic.items[0]?.seq ?? 0,
+            oldestSeq: cachedTopic.oldestSeq ?? minPositiveSeq(cachedTopic.items),
             loadingOlder: false,
+            syncEpoch,
           }
-        : { topicId, items: [], loaded: false, hasMore: false, oldestSeq: 0, loadingOlder: false },
+        : {
+            topicId,
+            items: [],
+            loaded: false,
+            authoritative: false,
+            hasMore: false,
+            oldestSeq: 0,
+            loadingOlder: false,
+            syncEpoch,
+          },
   );
   setTopicActive((prev) =>
     prev.topicId === topicId
@@ -567,31 +323,258 @@ function seedTopicStreamStateFromCache({
       : { topicId, agents: initialActiveAgents, states: initialActiveStates },
   );
   setTopicQueue((prev) => (prev?.topicId === topicId ? prev : null));
+  return cachedTopic
+    ? { items: cachedTopic.items, hasMore: Boolean(cachedTopic.hasMore) }
+    : { items: [], hasMore: false };
+}
+
+function useTopicPagination(params: {
+  activeTopicIdRef: React.RefObject<string | null>;
+  topicMessagesRef: React.RefObject<TopicMessagesState>;
+  paginationEpochRef: React.MutableRefObject<number>;
+  paginationLockRef: React.MutableRefObject<{ topicId: string; token: number } | null>;
+  updateBaselineRef: React.RefObject<((items: Message[], hasMore: boolean) => void) | null>;
+  setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
+}) {
+  const {
+    activeTopicIdRef, topicMessagesRef, paginationEpochRef, paginationLockRef,
+    updateBaselineRef, setTopicMessages,
+  } = params;
+  const paginationTokenRef = useRef(0);
+
+  const runWithPaginationLock = useCallback(
+    async <R,>(tid: string, busyFallback: R, task: (isStale: () => boolean) => Promise<R>): Promise<R> => {
+      if (paginationLockRef.current?.topicId === tid) return busyFallback;
+      const epoch = paginationEpochRef.current;
+      const token = ++paginationTokenRef.current;
+      paginationLockRef.current = { topicId: tid, token };
+      const isStale = () =>
+        activeTopicIdRef.current !== tid ||
+        paginationEpochRef.current !== epoch ||
+        paginationLockRef.current?.token !== token;
+      setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: true } : prev));
+      try {
+        return await task(isStale);
+      } finally {
+        if (paginationLockRef.current?.token === token) paginationLockRef.current = null;
+        if (activeTopicIdRef.current === tid && paginationEpochRef.current === epoch) {
+          setTopicMessages((prev) => (prev.topicId === tid && prev.loadingOlder ? { ...prev, loadingOlder: false } : prev));
+        }
+      }
+    },
+    [activeTopicIdRef, paginationEpochRef, paginationLockRef, setTopicMessages],
+  );
+
+  const applyPrependedPage = useCallback(
+    (tid: string, incoming: Message[], nextHasMore: boolean, resOldestSeq: number | undefined, loadingOlder: boolean) => {
+      setTopicMessages((prev) => {
+        if (prev.topicId !== tid) return prev;
+        const merged = mergePrependedMessages(incoming, prev.items);
+        updateBaselineRef.current?.(merged, nextHasMore);
+        return {
+          ...prev,
+          items: merged,
+          hasMore: nextHasMore,
+          oldestSeq: resOldestSeq ?? (minPositiveSeq(merged) || prev.oldestSeq),
+          loadingOlder,
+        };
+      });
+    },
+    [setTopicMessages, updateBaselineRef],
+  );
+
+  const loadOlderMessages = useCallback(async () => {
+    const st = topicMessagesRef.current;
+    const tid = st.topicId;
+    if (!tid || !st.loaded || !st.hasMore || st.oldestSeq <= 0) return;
+    await runWithPaginationLock(tid, undefined, async (isStale) => {
+      try {
+        const res = await api.listMessages(tid, {
+          limit: DESKTOP_MESSAGES_PAGE_LIMIT,
+          beforeSeq: st.oldestSeq,
+          steps: "summary",
+        });
+        if (!isStale()) applyPrependedPage(tid, res.messages, Boolean(res.hasMore), res.oldestSeq, false);
+      } catch {
+        // finally clears loadingOlder when still current
+      }
+    });
+  }, [applyPrependedPage, runWithPaginationLock, topicMessagesRef]);
+
+  const ensureAllMessagesLoaded = useCallback(async () => {
+    const tid = activeTopicIdRef.current;
+    if (!tid) return;
+    const st = topicMessagesRef.current;
+    const cached = getCached<CachedTopicData>(`${VIEW_CACHE_KEYS.topicMessagesPrefix}${tid}`);
+    const hasMore = st.topicId === tid ? st.hasMore : Boolean(cached?.hasMore);
+    if (!hasMore) return;
+    await runWithPaginationLock(tid, undefined, async (isStale) => {
+      try {
+        const res = await api.listMessages(tid, { steps: "summary" });
+        if (isStale()) return;
+        setTopicMessages((prev) => {
+          const baseItems = prev.topicId === tid ? prev.items : (cached?.items ?? []);
+          const merged = mergePrependedMessages(res.messages, baseItems);
+          updateBaselineRef.current?.(merged, false);
+          return {
+            ...prev,
+            topicId: tid,
+            items: merged,
+            loaded: true,
+            hasMore: false,
+            oldestSeq: minPositiveSeq(merged),
+            loadingOlder: false,
+          };
+        });
+      } catch {
+        // finally clears loadingOlder when still current
+      }
+    });
+  }, [activeTopicIdRef, runWithPaginationLock, setTopicMessages, topicMessagesRef, updateBaselineRef]);
+
+  const backfillToAnchor = useCallback(
+    async (targetId: string): Promise<"found" | "exhausted" | "stale"> => {
+      const tid = activeTopicIdRef.current;
+      if (!tid || !targetId) return "stale";
+      const cur = topicMessagesRef.current;
+      if (cur.topicId !== tid || !cur.loaded) return "stale";
+      if (cur.items.some((m) => m.id === targetId)) return "found";
+      if (!cur.hasMore || cur.oldestSeq <= 0) return "exhausted";
+      return runWithPaginationLock<"found" | "exhausted" | "stale">(tid, "stale", async (isStale) => {
+        let beforeSeq = cur.oldestSeq;
+        let hasMore = cur.hasMore;
+        for (let page = 0; page < MAX_ANCHOR_BACKFILL_PAGES && hasMore && beforeSeq > 0; page += 1) {
+          try {
+            const res = await api.listMessages(tid, {
+              limit: DESKTOP_MESSAGES_PAGE_LIMIT,
+              beforeSeq,
+              steps: "summary",
+            });
+            if (isStale()) return "stale";
+            const nextHasMore = Boolean(res.hasMore);
+            const nextOldest = res.oldestSeq ?? (minPositiveSeq(res.messages) || beforeSeq);
+            const found = res.messages.some((m) => m.id === targetId);
+            const stop = found || !nextHasMore || res.messages.length === 0 || nextOldest >= beforeSeq;
+            hasMore = nextHasMore;
+            beforeSeq = nextOldest;
+            applyPrependedPage(tid, res.messages, nextHasMore, res.oldestSeq, !stop);
+            if (found) return "found";
+            if (stop) return "exhausted";
+          } catch {
+            return isStale() ? "stale" : "exhausted";
+          }
+        }
+        return "exhausted";
+      });
+    },
+    [activeTopicIdRef, applyPrependedPage, runWithPaginationLock, topicMessagesRef],
+  );
+
+  return { loadOlderMessages, ensureAllMessagesLoaded, backfillToAnchor };
+}
+
+function useAuthoritativeTopicRead(params: {
+  activeViewedTopicId: string | null;
+  activeTopic: Topic | null;
+  topics: Topic[];
+  topicMessages: TopicMessagesState;
+  creatingNewTopicRef: React.RefObject<boolean>;
+  manuallyUnreadTopicId?: string | null;
+  lastReadSyncRef: React.MutableRefObject<{ topicId: string; seq: number } | null>;
+  markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
+}) {
+  const {
+    activeViewedTopicId, activeTopic, topics, topicMessages,
+    creatingNewTopicRef, manuallyUnreadTopicId, lastReadSyncRef, markReadIfVisible,
+  } = params;
+  const inFlightReadRef = useRef<{ topicId: string; seq: number } | null>(null);
+
+  const authoritativeReadState = useMemo(() => {
+    if (!activeViewedTopicId) return null;
+    if (topicMessages.topicId !== activeViewedTopicId || !topicMessages.authoritative) return null;
+    let maxNonStreaming = 0;
+    let maxIncoming = 0;
+    for (const m of topicMessages.items) {
+      if (m.status === "streaming" || m.seq <= 0) continue;
+      if (m.seq > maxNonStreaming) maxNonStreaming = m.seq;
+      if (m.channel !== "dm" && m.senderType !== "user" && m.seq > maxIncoming) maxIncoming = m.seq;
+    }
+    return { maxNonStreaming, maxIncoming };
+  }, [activeViewedTopicId, topicMessages.topicId, topicMessages.authoritative, topicMessages.items]);
+
+  useEffect(() => {
+    if (!activeViewedTopicId || creatingNewTopicRef.current) return;
+    if (manuallyUnreadTopicId === activeViewedTopicId) {
+      if (lastReadSyncRef.current?.topicId === activeViewedTopicId) lastReadSyncRef.current = null;
+      return;
+    }
+    if (!authoritativeReadState) return;
+    const targetSeq = authoritativeReadState.maxNonStreaming;
+    // Never issue a watermark-less POST /read {} from automatic view sync.
+    if (targetSeq <= 0) return;
+    const viewedTopic =
+      topics.find((t) => t.id === activeViewedTopicId) ??
+      (activeTopic?.id === activeViewedTopicId ? activeTopic : undefined);
+    if (!viewedTopic) return;
+    const needsSync = topicNeedsReadSync(viewedTopic);
+    const hasNewIncoming = authoritativeReadState.maxIncoming > (viewedTopic.lastReadSeq ?? 0);
+    if (!needsSync && !hasNewIncoming) return;
+    const prev = lastReadSyncRef.current;
+    if (prev && prev.topicId === activeViewedTopicId && prev.seq >= targetSeq) return;
+    const inFlight = inFlightReadRef.current;
+    if (inFlight && inFlight.topicId === activeViewedTopicId && inFlight.seq >= targetSeq) return;
+    const req = { topicId: activeViewedTopicId, seq: targetSeq };
+    inFlightReadRef.current = req;
+    void Promise.resolve(markReadIfVisible(activeViewedTopicId, targetSeq)).then((ok) => {
+      if (inFlightReadRef.current === req) inFlightReadRef.current = null;
+      if (ok !== false) {
+        const cur = lastReadSyncRef.current;
+        if (!cur || cur.topicId !== activeViewedTopicId || cur.seq < targetSeq) {
+          lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq };
+        }
+      }
+    });
+  }, [
+    activeViewedTopicId, activeTopic, authoritativeReadState, creatingNewTopicRef,
+    manuallyUnreadTopicId, lastReadSyncRef, markReadIfVisible, topics, topicMessages.syncEpoch,
+  ]);
 }
 
 export function useTopicStream(options: UseTopicStreamOptions) {
   const {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
-    externalTopicRef, activeViewedTopicId, topics,
+    externalTopicRef, activeViewedTopicId, manuallyUnreadTopicId, topics,
     setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic,
   } = options;
   const [topicMessages, setTopicMessages] = useState<TopicMessagesState>({
-    topicId: null, items: [], loaded: false, hasMore: false, oldestSeq: 0, loadingOlder: false,
+    topicId: null, items: [], loaded: false, authoritative: false, hasMore: false, oldestSeq: 0, loadingOlder: false, syncEpoch: 0,
   });
   const topicMessagesRef = useRef(topicMessages);
   topicMessagesRef.current = topicMessages;
-  const loadingOlderTopicRef = useRef<string | null>(null);
+  const paginationEpochRef = useRef(0);
+  const paginationLockRef = useRef<{ topicId: string; token: number } | null>(null);
+  const lastReadSyncRef = useRef<{ topicId: string; seq: number } | null>(null);
   const [topicActive, setTopicActive] = useState<TopicActiveState>({
     topicId: null, agents: [], states: {},
   });
-  const [topicQueue, setTopicQueue] = useState<TopicQueueSnapshot | null>(null);
+  const [topicQueue, setTopicQueueRaw] = useState<TopicQueueSnapshot | null>(null);
+  const setTopicQueue = useCallback<React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>>(
+    (next) => {
+      setTopicQueueRaw((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        return mergeMonotonicTopicQueue(prev, resolved);
+      });
+    },
+    [],
+  );
   const [topicApprovals, setTopicApprovals] = useState<Approval[]>([]);
   const [fsReconnectTick, setFsReconnectTick] = useState(0);
 
   const promptedAuthMsgIdsRef = useRef<Set<string>>(new Set());
   const fsTreeListenerRef = useRef<((listing: TreeListing) => void) | null>(null);
   const syncMessagesSnapshotRef = useRef<(() => Promise<boolean>) | null>(null);
+  const updateBaselineRef = useRef<((items: Message[], hasMore: boolean) => void) | null>(null);
   const watchClientId = useMemo(() => (activeTopicId ? makeWatchClientId() : ""), [activeTopicId]);
 
   const subscribeFSTree = useCallback((listener: (listing: TreeListing) => void) => {
@@ -601,162 +584,116 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     };
   }, []);
 
-  const loadOlderMessages = useCallback(async () => {
-    const st = topicMessagesRef.current;
-    const tid = st.topicId;
-    if (!tid || !st.loaded || !st.hasMore || st.oldestSeq <= 0 || loadingOlderTopicRef.current === tid) {
-      return;
-    }
-    loadingOlderTopicRef.current = tid;
-    setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: true } : prev));
-    try {
-      const res = await api.listMessages(tid, {
-        limit: DESKTOP_MESSAGES_PAGE_LIMIT,
-        beforeSeq: st.oldestSeq,
-        steps: "summary",
-      });
-      if (activeTopicIdRef.current !== tid) return;
-      const nextHasMore = Boolean(res.hasMore);
-      setTopicMessages((prev) => {
-        if (prev.topicId !== tid) return prev;
-        const merged = mergePrependedMessages(res.messages, prev.items);
-        return {
-          ...prev,
-          items: merged,
-          hasMore: nextHasMore,
-          oldestSeq: res.oldestSeq ?? merged[0]?.seq ?? prev.oldestSeq,
-          loadingOlder: false,
-        };
-      });
-    } catch {
-      setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: false } : prev));
-    } finally {
-      if (loadingOlderTopicRef.current === tid) loadingOlderTopicRef.current = null;
-    }
-  }, [activeTopicIdRef]);
-
-  const ensureAllMessagesLoaded = useCallback(async () => {
-    const tid = activeTopicIdRef.current;
-    if (!tid || loadingOlderTopicRef.current === tid) return;
-    const st = topicMessagesRef.current;
-    const cached = getCached<CachedTopicData>(`${VIEW_CACHE_KEYS.topicMessagesPrefix}${tid}`);
-    const hasMore = st.topicId === tid ? st.hasMore : Boolean(cached?.hasMore);
-    if (!hasMore) return;
-    loadingOlderTopicRef.current = tid;
-    setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: true } : prev));
-    try {
-      const res = await api.listMessages(tid, { steps: "summary" });
-      if (activeTopicIdRef.current !== tid) return;
-      setTopicMessages((prev) => {
-        const baseItems = prev.topicId === tid ? prev.items : (cached?.items ?? []);
-        const merged = mergePrependedMessages(res.messages, baseItems);
-        return {
-          topicId: tid,
-          items: merged,
-          loaded: true,
-          hasMore: false,
-          oldestSeq: merged[0]?.seq ?? 0,
-          loadingOlder: false,
-        };
-      });
-    } catch {
-      setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: false } : prev));
-    } finally {
-      if (loadingOlderTopicRef.current === tid) loadingOlderTopicRef.current = null;
-    }
-  }, [activeTopicIdRef]);
+  const { loadOlderMessages, ensureAllMessagesLoaded, backfillToAnchor } = useTopicPagination({
+    activeTopicIdRef, topicMessagesRef, paginationEpochRef, paginationLockRef, updateBaselineRef, setTopicMessages,
+  });
 
   useEffect(() => {
+    paginationEpochRef.current += 1;
+    paginationLockRef.current = null;
+    lastReadSyncRef.current = null;
+    const initialSyncEpoch = paginationEpochRef.current;
     if (!activeTopicId) {
-      setTopicMessages({ topicId: null, items: [], loaded: false, hasMore: false, oldestSeq: 0, loadingOlder: false });
+      setTopicMessages({
+        topicId: null, items: [], loaded: false, authoritative: false, hasMore: false, oldestSeq: 0, loadingOlder: false, syncEpoch: initialSyncEpoch,
+      });
       setTopicActive({ topicId: null, agents: [], states: {} });
       setTopicQueue(null);
       return;
     }
     const topicId = activeTopicId;
     let cancelled = false;
+    let sseReadyOnce = false;
+    let initialFallbackTried = false;
     const topicCacheKey = `${VIEW_CACHE_KEYS.topicMessagesPrefix}${topicId}`;
-    seedTopicStreamStateFromCache({
-      topicId, topicCacheKey, topics: topicsRef.current, externalTopic: externalTopicRef.current,
+    const initialBaseline = seedTopicStreamStateFromCache({
+      topicId, topicCacheKey, syncEpoch: initialSyncEpoch,
+      topics: topicsRef.current, externalTopic: externalTopicRef.current,
       setTopicMessages, setTopicActive, setTopicQueue,
     });
 
-    const { syncMessagesSnapshot, dispatchStreamEvent, disposeStream } = createTopicStreamController({
-      topicId, topicCacheKey, isCancelled: () => cancelled, activeTopicIdRef,
+    const controller = createTopicStreamController({
+      topicId, topicCacheKey, initialBaseline, isCancelled: () => cancelled,
+      activeTopicIdRef, paginationEpochRef, paginationLockRef,
       setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
     });
-    syncMessagesSnapshotRef.current = syncMessagesSnapshot;
-    const fetchAndMarkRead = () => {
-      void syncMessagesSnapshot().then((ok) => {
-        if (!cancelled && ok && !creatingNewTopicRef.current) markReadIfVisible(topicId);
-      });
-    };
+    updateBaselineRef.current = controller.updateConfirmedBaseline;
+    syncMessagesSnapshotRef.current = () =>
+      controller.syncMessagesSnapshot({ authoritative: sseReadyOnce });
 
     const unsub = subscribeTopicEvents(
       topicId,
       buildTopicEventHandlers({
         topicId, topicCacheKey, isCancelled: () => cancelled,
-        syncMessagesSnapshot, dispatchStreamEvent,
+        onStreamReady: () => {
+          if (cancelled) return;
+          sseReadyOnce = true;
+          void controller.syncMessagesSnapshot({ authoritative: true });
+        },
+        onStreamReconnect: () => {
+          if (cancelled) return;
+          sseReadyOnce = true;
+          void controller.syncMessagesSnapshot({ authoritative: true, suspendAuthoritative: true });
+          setFsReconnectTick((n) => n + 1);
+        },
+        onStreamResync: () => {
+          if (!cancelled) {
+            void controller.syncMessagesSnapshot({ authoritative: sseReadyOnce, suspendAuthoritative: true });
+          }
+        },
+        onStreamError: () => {
+          if (cancelled || sseReadyOnce || initialFallbackTried) return;
+          initialFallbackTried = true;
+          void controller.syncMessagesSnapshot({ authoritative: false });
+        },
+        dispatchStreamEvent: controller.dispatchStreamEvent,
+        recordAgentStatus: controller.recordAgentStatus,
         creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
-        markReadIfVisible, refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic,
-        topicsRef, setActiveTopicId, setTopicActive,
-        setTopicQueue, setFsReconnectTick, setLoginRequest,
+        refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic,
+        topicsRef, setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
       }),
       watchClientId,
     );
-    // Start snapshot fetch in parallel with SSE subscription instead of waiting for SSE ready.
-    fetchAndMarkRead();
     return () => {
       cancelled = true;
-      if (syncMessagesSnapshotRef.current === syncMessagesSnapshot) {
-        syncMessagesSnapshotRef.current = null;
-      }
-      disposeStream();
+      paginationEpochRef.current += 1;
+      paginationLockRef.current = null;
+      syncMessagesSnapshotRef.current = null;
+      updateBaselineRef.current = null;
+      controller.disposeStream();
       unsub();
     };
   }, [
-    activeTopicId, watchClientId, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
+    activeTopicId, watchClientId, refreshTopics, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
-    setActiveTopicId, setLoginRequest,
+    setActiveTopicId, setLoginRequest, setTopicQueue,
   ]);
 
-  const activeViewedTopicNeedsReadSync = useMemo(() => {
-    if (!activeViewedTopicId) return false;
-    return topicNeedsReadSync(topics.find((t) => t.id === activeViewedTopicId));
-  }, [activeViewedTopicId, topics]);
-
-  useEffect(() => {
-    if (!activeViewedTopicId || !activeViewedTopicNeedsReadSync) return;
-    markReadIfVisible(activeViewedTopicId);
-  }, [activeViewedTopicId, activeViewedTopicNeedsReadSync, markReadIfVisible]);
+  useAuthoritativeTopicRead({
+    activeViewedTopicId, activeTopic, topics, topicMessages,
+    creatingNewTopicRef, manuallyUnreadTopicId, lastReadSyncRef, markReadIfVisible,
+  });
 
   const applySentResult = useCallback(
     (topicId: string, res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) =>
       applySentMessageResult({
-        topicId,
-        res,
-        activeTopicId: activeTopicIdRef.current,
-        setTopicQueue,
-        setTopicMessages,
+        topicId, res, activeTopicId: activeTopicIdRef.current, setTopicQueue, setTopicMessages,
       }),
-    [activeTopicIdRef],
+    [activeTopicIdRef, setTopicQueue],
   );
 
   const refreshTopicSnapshot = useCallback(
     (topicId: string) =>
       refreshTopicMessagesAndQueue({
-        topicId,
-        pageLimit: DESKTOP_MESSAGES_PAGE_LIMIT,
-        activeTopicIdRef,
-        syncActiveMessages: syncMessagesSnapshotRef.current,
-        setTopicQueue,
+        topicId, pageLimit: DESKTOP_MESSAGES_PAGE_LIMIT, activeTopicIdRef,
+        syncActiveMessages: syncMessagesSnapshotRef.current, setTopicQueue,
       }),
-    [activeTopicIdRef],
+    [activeTopicIdRef, setTopicQueue],
   );
 
   return {
     topicQueue, setTopicQueue, applySentResult, refreshTopicSnapshot, topicApprovals, fsReconnectTick, watchClientId, subscribeFSTree,
-    loadOlderMessages, ensureAllMessagesLoaded,
+    loadOlderMessages, ensureAllMessagesLoaded, backfillToAnchor,
     ...resolveTopicStreamView(activeTopic, topicMessages, topicActive),
   };
 }

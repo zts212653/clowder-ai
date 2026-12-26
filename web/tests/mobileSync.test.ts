@@ -11,6 +11,7 @@ import {
 import { MobileStartupStream } from "../src/lib/mobileStartupStream.ts";
 import {
   mergeMobileReconciledSnapshot,
+  mergeMonotonicTopicQueue,
   reconcileHostTopicsSnapshot,
   reconcileTopicActiveAgentsSnapshot,
   reconcileTopicApprovalsSnapshot,
@@ -84,6 +85,12 @@ test("mergeMobileReconciledSnapshot prevents gaps across page boundaries, mid-fe
   const outStuck = mergeMobileReconciledSnapshot(stuckOld, "tp-1", overlap, true);
   assert.equal(outStuck.keptOlder, false);
   assert.equal(outStuck.merged[0].seq, 21);
+
+  // 5. Full window (latestHasMore=false) never resurrects server-deleted leading messages.
+  const afterDelete = cached.slice(1);
+  const outFull = mergeMobileReconciledSnapshot(cached, "tp-1", afterDelete, true, afterDelete, false);
+  assert.equal(outFull.keptOlder, false);
+  assert.equal(outFull.merged[0].seq, 2);
 });
 
 test("SSE-over-slow-HTTP reconciliation preserves newer agents, queue, approvals, and topic status", () => {
@@ -95,11 +102,23 @@ test("SSE-over-slow-HTTP reconciliation preserves newer agents, queue, approvals
   assert.deepEqual(agentsRes.activeAgents, []);
   assert.deepEqual(agentsRes.activeStates, {});
 
+  // Buffered earlier working timestamp for same message must not regress newer snapshot lastEventAt.
+  const monoAgents = reconcileTopicActiveAgentsSnapshot(
+    ["claude"],
+    { claude: { agentId: "claude", messageId: "m1", startedAt: "2026-12-21T03:15:00Z", lastEventAt: "2026-12-21T03:15:30Z" } },
+    [{ type: "agent_status", status: { agentId: "claude", status: "working", messageId: "m1", lastEventAt: "2026-12-21T03:15:10Z" } }],
+  );
+  assert.equal(monoAgents.activeStates.claude?.lastEventAt, "2026-12-21T03:15:30Z");
+
   const staleQ: TopicQueueSnapshot = { topicId: "tp-1", revision: 1, paused: false, items: [], activeAgentIds: ["claude"] };
   const newerQ: TopicQueueSnapshot = { topicId: "tp-1", revision: 2, paused: true, items: [], activeAgentIds: [] };
   const qOut = reconcileTopicQueueSnapshot(staleQ, newerQ);
   assert.equal(qOut?.revision, 2);
   assert.equal(qOut?.paused, true);
+  assert.equal(mergeMonotonicTopicQueue(newerQ, staleQ), newerQ);
+  assert.equal(mergeMonotonicTopicQueue(newerQ, null), null);
+  const otherTopicQ: TopicQueueSnapshot = { topicId: "tp-2", revision: 1, paused: false, items: [], activeAgentIds: [] };
+  assert.equal(mergeMonotonicTopicQueue(newerQ, otherTopicQ), otherTopicQ);
 
   const staleApr = makeApproval({ id: "apr-1", topicId: "tp-1", kind: "decision", updatedAt: "2026-12-21T00:00:01.000000000Z" });
   const newerApr = makeApproval({ id: "apr-1", topicId: "tp-1", kind: "decision", status: "approved", chosenOption: "A", updatedAt: "2026-12-21T00:00:02.000000000Z" });

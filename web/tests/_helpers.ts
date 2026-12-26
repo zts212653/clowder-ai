@@ -117,6 +117,7 @@ export function makeMemoryStorage(initial?: Record<string, string>): Storage & {
 }
 
 export class FakeEventSource {
+  static readonly CLOSED = 2;
   static instances: FakeEventSource[] = [];
   readonly url: string;
   readyState = 1;
