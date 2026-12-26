@@ -23,7 +23,7 @@ func TestGroupFileIDAndRoomIDTraversalBlocked(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(dir, "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestGroupUploadBlocksSensitivePathsAndSymlinks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(attDir, "topic1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(dataDir, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(dataDir, "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ func TestGroupFileFormatFreshMemberProtoCheck(t *testing.T) {
 	idV1, _ := relay.GenerateIdentityKey()
 
 	stDir := t.TempDir()
-	stA, err := store.Open(filepath.Join(stDir, "a.db"))
+	stA, err := store.OpenTest(filepath.Join(stDir, "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

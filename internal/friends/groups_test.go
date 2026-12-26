@@ -23,7 +23,7 @@ import (
 func setupTestGroupPeer(t *testing.T, relayURL, displayName string, cats []store.CatGroupCat) (*GroupManager, *store.Store, *relay.Manager, *[]IncomingMessageEvent, *sync.Mutex) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(dir, "clowder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

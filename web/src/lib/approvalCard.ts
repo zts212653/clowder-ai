@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useState } from "react";
 import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
 import { relayClient } from "./relayClient.ts";
 
@@ -148,10 +148,7 @@ export function appendReplacementRequest(draft: string, line: string) {
 }
 
 export interface ApprovalDraft { pickedOptId?: string; customNote?: string; rejectReason?: string; rejectOpen?: boolean; }
-const draftCache = new Map<string, ApprovalDraft>();
-const draftListeners = new Map<string, Set<() => void>>();
 const getDraftStorage = (): Storage | null => { try { return typeof localStorage !== "undefined" ? localStorage : null; } catch { return null; } };
-const emitDraftKey = (key: string): void => { draftListeners.get(key)?.forEach((fn) => fn()); };
 
 export function resolveApprovalDraftKey(approvalId: string, hostId?: string): string {
   if (!approvalId) return "";
@@ -172,53 +169,37 @@ function normalizeDraft(raw: unknown): ApprovalDraft | undefined {
 
 export function getApprovalDraft(key: string): ApprovalDraft | undefined {
   if (!key) return undefined;
-  if (draftCache.has(key)) return draftCache.get(key);
   try {
     const raw = getDraftStorage()?.getItem(key);
-    const d = raw ? normalizeDraft(JSON.parse(raw)) : undefined;
-    if (d) draftCache.set(key, d);
-    return d;
+    return raw ? normalizeDraft(JSON.parse(raw)) : undefined;
   } catch { return undefined; }
-}
-
-export function subscribeApprovalDraft(key: string, cb: () => void): () => void {
-  if (!key) return () => {};
-  const set = draftListeners.get(key) ?? new Set<() => void>();
-  draftListeners.set(key, set);
-  set.add(cb);
-  return () => { set.delete(cb); if (set.size === 0) draftListeners.delete(key); };
 }
 
 export function clearApprovalDraft(key: string): void {
   if (!key) return;
-  draftCache.delete(key);
   try { getDraftStorage()?.removeItem(key); } catch { /* ignore */ }
-  emitDraftKey(key);
-}
-
-export function updateApprovalDraft(key: string, updater: (prev: ApprovalDraft | undefined) => Partial<ApprovalDraft>): void {
-  if (!key) return;
-  const prev = getApprovalDraft(key), next = normalizeDraft(updater(prev));
-  if (prev === next || (!!prev && !!next && prev.pickedOptId === next.pickedOptId &&
-    prev.customNote === next.customNote && prev.rejectReason === next.rejectReason && prev.rejectOpen === next.rejectOpen)) return;
-  if (next) { draftCache.set(key, next); try { getDraftStorage()?.setItem(key, JSON.stringify(next)); } catch { /* keep memory */ } }
-  else { draftCache.delete(key); try { getDraftStorage()?.removeItem(key); } catch { /* ignore */ } }
-  emitDraftKey(key);
 }
 
 export function useApprovalDraft(key: string) {
-  const [local, setLocal] = useState<ApprovalDraft | undefined>(undefined);
-  const draft = useSyncExternalStore(
-    useCallback((cb: () => void) => subscribeApprovalDraft(key, cb), [key]),
-    useCallback(() => getApprovalDraft(key), [key]),
-    useCallback(() => getApprovalDraft(key), [key]),
-  );
+  const [draft, setDraft] = useState<ApprovalDraft | undefined>(() => getApprovalDraft(key));
   const update = useCallback(
-    (u: (prev: ApprovalDraft | undefined) => Partial<ApprovalDraft>) => key ? updateApprovalDraft(key, u) : setLocal((p) => normalizeDraft(u(p))),
+    (u: (prev: ApprovalDraft | undefined) => Partial<ApprovalDraft>) => {
+      setDraft((prev) => {
+        const next = normalizeDraft(u(prev));
+        if (key) {
+          try {
+            if (next) getDraftStorage()?.setItem(key, JSON.stringify(next));
+            else getDraftStorage()?.removeItem(key);
+          } catch { /* keep memory */ }
+        }
+        return next;
+      });
+    },
     [key],
   );
-  const clear = useCallback(() => key ? clearApprovalDraft(key) : setLocal(undefined), [key]);
-  return { draft: key ? draft : local, update, clear };
+  const clear = useCallback(() => {
+    clearApprovalDraft(key);
+    setDraft(undefined);
+  }, [key]);
+  return { draft, update, clear };
 }
-
-export const resetApprovalDraftStoreForTest = (): void => { draftCache.clear(); draftListeners.clear(); };

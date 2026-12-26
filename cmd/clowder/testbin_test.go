@@ -36,6 +36,12 @@ func TestMain(m *testing.M) {
 func buildVersionedTestBinary(t *testing.T, dir, ver string) string {
 	t.Helper()
 	sharedTestBinOnce.Do(func() {
+		if prebuilt := os.Getenv("CLOWDER_TEST_PREBUILT_BIN"); prebuilt != "" {
+			if info, err := os.Stat(prebuilt); err == nil && !info.IsDir() {
+				sharedTestBinPath = prebuilt
+				return
+			}
+		}
 		if sharedTestBinDir == "" {
 			sharedTestBinErr = fmt.Errorf("shared test binary temp dir unavailable")
 			return

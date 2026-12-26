@@ -7,8 +7,7 @@ import {
 } from "../../lib/composerHighlight";
 import {
   mergeRestoredDraft,
-  registerDraftInlineInserter,
-  registerDraftQuoteInserter,
+  registerDraftInserters,
   type DraftAttachment,
   type TopicDraft,
 } from "../../lib/draftStore";
@@ -350,13 +349,14 @@ function useComposerTextInserters({
     [draftRef, editorRef, onSetSendError, onClearNotice, onDraftChange],
   );
 
-  useEffect(() => {
-    return registerDraftInlineInserter(draftKey, (tokens) => insertInlineTokensAtRange(tokens));
-  }, [draftKey, insertInlineTokensAtRange]);
-
-  useEffect(() => {
-    return registerDraftQuoteInserter(draftKey, insertQuoteBlock);
-  }, [draftKey, insertQuoteBlock]);
+  useEffect(
+    () =>
+      registerDraftInserters(draftKey, {
+        inlineTokens: (tokens) => insertInlineTokensAtRange(tokens),
+        quoteBlock: insertQuoteBlock,
+      }),
+    [draftKey, insertInlineTokensAtRange, insertQuoteBlock],
+  );
 
   const handlePickFilesClick = useCallback(() => {
     if (pickingFilesRef.current) return;
