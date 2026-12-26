@@ -183,6 +183,37 @@
   gap: 6px;
 }
 
+/* Header-level red pill for Cat Group topbar */
+.grp-topbar-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 0.82143rem;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease;
+}
+
+.grp-topbar-warn:hover {
+  background: color-mix(in srgb, var(--danger) 17%, transparent);
+}
+
+.grp-topbar-warn.is-high {
+  background: var(--danger-solid);
+  color: var(--blue-on-solid);
+}
+
+.grp-topbar-warn.is-high:hover {
+  background: var(--danger-solid-hover);
+}
+
 .grp-radio-risk {
   font-size: 0.75rem;
   color: var(--danger);
@@ -197,6 +228,18 @@
 .grp-scene-sec.is-safety-flash {
   background: var(--danger-tint);
   transition: background 240ms ease;
+}
+
+.friend-glass-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.friend-glass-right .friend-glass-time {
+  margin-left: 0;
 }
 
 .dm-item-head .safety-badge-pop,

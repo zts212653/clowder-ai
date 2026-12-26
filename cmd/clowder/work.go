@@ -562,14 +562,13 @@ func runWorkShareCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	aid := strings.TrimSpace(*agentID)
 	payload := map[string]any{
-		"targetKind":  targetKind,
-		"targetId":    targetID,
-		"version":     *version,
-		"text":        strings.TrimSpace(*note),
-		"cat":         strings.TrimSpace(*catName),
-		"topicId":     strings.TrimSpace(*topicID),
-		"agentId":     aid,
-		"directHuman": aid == "" && strings.TrimSpace(*catName) == "",
+		"targetKind": targetKind,
+		"targetId":   targetID,
+		"version":    *version,
+		"text":       strings.TrimSpace(*note),
+		"cat":        strings.TrimSpace(*catName),
+		"topicId":    strings.TrimSpace(*topicID),
+		"agentId":    aid,
 	}
 	bodyBytes, _ := json.Marshal(payload)
 	req, err := http.NewRequest(http.MethodPost, apiURL+"/api/v1/works/"+url.PathEscape(strings.TrimSpace(fs.Arg(0)))+"/share", bytes.NewReader(bodyBytes))

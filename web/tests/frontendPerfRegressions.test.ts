@@ -199,12 +199,12 @@ test("suggestTaskRefreshController polls each active project independently so a 
 });
 
 test("desktop message pagination merges prepended pages without duplicates and preserves loaded history across reconnect snapshots", () => {
-  const older = [streamMsg({ id: "m1", seq: 1 }), streamMsg({ id: "m2", seq: 2 }), streamMsg({ id: "m3", seq: 3 })];
-  const current = [streamMsg({ id: "m3", seq: 3 }), streamMsg({ id: "m4", seq: 4 }), streamMsg({ id: "m5", seq: 5 })];
+  const older = [makeMessage({ id: "m1", seq: 1 }), makeMessage({ id: "m2", seq: 2 }), makeMessage({ id: "m3", seq: 3 })];
+  const current = [makeMessage({ id: "m3", seq: 3 }), makeMessage({ id: "m4", seq: 4 }), makeMessage({ id: "m5", seq: 5 })];
   const merged = mergePrependedMessages(older, current);
   assert.deepEqual(merged.map((m) => m.id), ["m1", "m2", "m3", "m4", "m5"]);
 
-  const latestPage = [streamMsg({ id: "m4", seq: 4 }), streamMsg({ id: "m5", seq: 5 }), streamMsg({ id: "m6", seq: 6 })];
+  const latestPage = [makeMessage({ id: "m4", seq: 4 }), makeMessage({ id: "m5", seq: 5 }), makeMessage({ id: "m6", seq: 6 })];
   const rec = reconcilePagedSnapshot(merged, false, latestPage, true);
   assert.deepEqual(rec.items.map((m) => m.id), ["m1", "m2", "m3", "m4", "m5", "m6"]);
   assert.equal(rec.hasMore, false);

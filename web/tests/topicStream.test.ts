@@ -163,6 +163,28 @@ test("applyTopicStreamEvent upserts promoted message_created seq and removes mes
     items.map((m) => m.id),
     ["u1", "u2"],
   );
+
+  // Stale message_created never downgrades a finalized message or a higher-seq/higher-rev streaming message.
+  let finalized: Message[] = [
+    makeMsg({ id: "m9", seq: 9, status: "complete", content: "final answer", streamRev: 5 }),
+    makeMsg({ id: "m10", seq: 11, status: "streaming", content: "live text", streamRev: 3 }),
+  ];
+  finalized = applyTopicStreamEvent(finalized, {
+    type: "message_created",
+    message: makeMsg({ id: "m9", seq: 8, status: "streaming", content: "" }),
+  });
+  finalized = applyTopicStreamEvent(finalized, {
+    type: "message_created",
+    message: makeMsg({ id: "m10", seq: 10, status: "streaming", content: "" }),
+  });
+  finalized = applyTopicStreamEvent(finalized, {
+    type: "message_created",
+    message: makeMsg({ id: "m10", seq: 11, status: "streaming", content: "", streamRev: 1 }),
+  });
+  assert.equal(finalized[0].status, "complete");
+  assert.equal(finalized[0].content, "final answer");
+  assert.equal(finalized[1].seq, 11);
+  assert.equal(finalized[1].content, "live text");
 });
 
 test("applyTopicStreamEvent preserves server timestamp and tracks durationMs on streaming thinking deltas", () => {

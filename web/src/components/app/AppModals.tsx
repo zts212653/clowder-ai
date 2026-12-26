@@ -1,11 +1,14 @@
 import { openQuotaTrendFlow } from "../../lib/quotaDisplay";
-import type React from "react";
+import React, { Suspense, lazy } from "react";
 import { HarnessLoginModal } from "../../ui/HarnessLoginModal";
 import { EvolutionDetailModal } from "../EvolutionDetailModal";
 import { InboxDrawer } from "../InboxDrawer";
 import { SearchModal } from "../SearchModal";
-import { SettingsModal } from "../SettingsModal";
 import { UpdateNotice } from "../UpdateNotice";
+
+const SettingsModal = lazy(() =>
+  import("../SettingsModal").then((m) => ({ default: m.SettingsModal })),
+);
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
@@ -196,7 +199,11 @@ export function AppModals(props: AppModalsProps) {
         />
       )}
 
-      {modals.settingsOpen && <AppSettingsModalSlot {...props} />}
+      {modals.settingsOpen && (
+        <Suspense fallback={null}>
+          <AppSettingsModalSlot {...props} />
+        </Suspense>
+      )}
 
       {modals.loginRequest && (
         <HarnessLoginModal

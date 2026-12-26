@@ -6,6 +6,21 @@ export const DESKTOP_MESSAGES_PAGE_LIMIT = 60;
 export interface SeqMessageLike {
   id: string;
   seq: number;
+  status?: string;
+}
+
+export interface ReconcilePagedSnapshotOptions<T extends SeqMessageLike> {
+  rawSnapshot?: readonly T[];
+  latestOldestSeq?: number;
+  preserveOlder?: boolean;
+}
+
+export function minPositiveSeq(items: readonly SeqMessageLike[]): number {
+  let min = 0;
+  for (const m of items) {
+    if (m.seq > 0 && (min === 0 || m.seq < min)) min = m.seq;
+  }
+  return min;
 }
 
 export function mergePrependedMessages<T extends SeqMessageLike>(
@@ -35,24 +50,57 @@ export function reconcilePagedSnapshot<T extends SeqMessageLike>(
   prevHasMore: boolean,
   latestItems: readonly T[],
   latestHasMore: boolean,
-): { items: T[]; hasMore: boolean; oldestSeq: number } {
+  opts?: ReconcilePagedSnapshotOptions<T>,
+): { items: T[]; hasMore: boolean; oldestSeq: number; keptOlder: boolean } {
   if (latestItems.length === 0) {
-    return { items: [], hasMore: false, oldestSeq: 0 };
+    return { items: [], hasMore: false, oldestSeq: 0, keptOlder: false };
   }
-  const latestOldestSeq = latestItems[0].seq;
-  const keptOlder = prevItems.filter((m) => m.seq > 0 && m.seq < latestOldestSeq);
-  if (keptOlder.length === 0) {
-    return {
-      items: latestItems as T[],
-      hasMore: latestHasMore,
-      oldestSeq: latestOldestSeq,
-    };
+  const rawWindow = opts?.rawSnapshot ?? latestItems;
+  const rawOldestSeq =
+    opts?.latestOldestSeq && opts.latestOldestSeq > 0
+      ? opts.latestOldestSeq
+      : minPositiveSeq(rawWindow);
+  const fallbackOldest = rawOldestSeq || minPositiveSeq(latestItems);
+  const replaceResult = {
+    items: latestItems as T[],
+    hasMore: latestHasMore,
+    oldestSeq: fallbackOldest,
+    keptOlder: false,
+  };
+  if (
+    opts?.preserveOlder === false ||
+    !latestHasMore ||
+    rawWindow.length === 0 ||
+    rawOldestSeq <= 1 ||
+    prevItems.length === 0
+  ) {
+    return replaceResult;
   }
-  const merged = mergePrependedMessages(keptOlder, latestItems);
+
+  // Require an exact (id, seq) anchor match between baseline and raw server tail page
+  // so page gaps or mid-sync SSE arrivals cannot fabricate false continuity.
+  const rawAnchors = new Map<string, number>();
+  for (const m of rawWindow) {
+    if (m.seq > 0) rawAnchors.set(m.id, m.seq);
+  }
+  if (!prevItems.some((m) => m.seq > 0 && rawAnchors.get(m.id) === m.seq)) {
+    return replaceResult;
+  }
+
+  const latestIds = new Set(latestItems.map((m) => m.id));
+  const retainedOlder = prevItems.filter(
+    (m) => m.seq > 0 && m.seq < rawOldestSeq && !latestIds.has(m.id),
+  );
+  if (retainedOlder.length === 0 || retainedOlder.some((m) => m.status === "streaming")) {
+    return replaceResult;
+  }
+  const sortedOlder = [...retainedOlder].sort((a, b) => a.seq - b.seq);
+  const merged = [...sortedOlder, ...latestItems];
   return {
     items: merged,
     hasMore: prevHasMore,
-    oldestSeq: merged[0]?.seq ?? latestOldestSeq,
+    oldestSeq: minPositiveSeq(merged) || fallbackOldest,
+    keptOlder: true,
   };
 }
 

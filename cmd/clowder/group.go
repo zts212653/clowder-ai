@@ -185,11 +185,17 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 			payload["workRefs"] = []string(works)
 		}
 		var res struct {
-			Seq   int64 `json:"seq"`
-			Files int   `json:"files"`
+			Status     string `json:"status"`
+			ApprovalID string `json:"approvalId"`
+			Seq        int64  `json:"seq"`
+			Files      int    `json:"files"`
 		}
 		if err := groupCLIRequest(http.MethodPost, apiBase+"/api/v1/groups/"+url.PathEscape(groupQuery)+"/messages", payload, &res); err != nil {
 			return err
+		}
+		if res.Status == "pending_approval" {
+			fmt.Fprintf(out, "已提交给主人确认（审批单：%s），批准后将自动发往猫猫群，请勿重复发送。\n", res.ApprovalID)
+			return nil
 		}
 		fmt.Fprintf(out, "已发送至猫猫群（seq=%d，附件=%d）\n", res.Seq, res.Files)
 		return nil

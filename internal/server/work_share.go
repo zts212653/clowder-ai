@@ -35,10 +35,11 @@ func groupSendHTTPStatus(err error) int {
 }
 
 type stagedWorkShareFile struct {
-	Path     string
-	Name     string
-	MimeType string
-	Size     int64
+	Path           string
+	Name           string
+	MimeType       string
+	Size           int64
+	ApprovedSHA256 string
 }
 
 // parseWorkShareSelector parses "<id|slug>" or "<id|slug>:v<N>" into (query, version).
@@ -291,6 +292,17 @@ func (s *Server) sendStagedFilesToGroup(
 	files []stagedWorkShareFile,
 	agentID string,
 ) (seq int64, topicID string, err error) {
+	return s.sendStagedFilesToGroupWithOpts(ctx, g, text, files, agentID, false)
+}
+
+func (s *Server) sendStagedFilesToGroupWithOpts(
+	ctx context.Context,
+	g store.CatGroup,
+	text string,
+	files []stagedWorkShareFile,
+	agentID string,
+	approved bool,
+) (seq int64, topicID string, err error) {
 	if s.remoteState.groups == nil {
 		return 0, "", errors.New("cat groups unavailable")
 	}
@@ -302,7 +314,7 @@ func (s *Server) sendStagedFilesToGroup(
 	refs := make([]friends.GroupFileRef, 0, len(files))
 	localAtts := make([]store.Attachment, 0, len(files))
 	for _, f := range files {
-		ref, uerr := s.remoteState.groups.UploadGroupFile(ctx, g.ID, f.Path, f.Name, f.MimeType)
+		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256)
 		if uerr != nil {
 			return 0, g.TopicID, uerr
 		}
@@ -325,7 +337,9 @@ func (s *Server) sendStagedFilesToGroup(
 			return 0, g.TopicID, serr
 		}
 		if rec.Seq > 0 && s.engine != nil {
-			_, _ = s.engine.DeliverGroupIncoming(ctx, engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts))
+			delivery := engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts)
+			delivery.AutoAuth = !approved
+			_, _ = s.engine.DeliverGroupIncoming(ctx, delivery)
 		}
 		return rec.Seq, g.TopicID, nil
 	}
@@ -426,6 +440,10 @@ func (s *Server) handleShareWork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("targetId 不能为空"))
 		return
 	}
+	if body.DirectHuman && strings.TrimSpace(body.AgentID) != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("directHuman 与 agentId 不能同时指定"))
+		return
+	}
 	body.Text = strings.TrimSpace(body.Text)
 	if body.Text != "" {
 		if err := store.CheckMaxRunes("text", body.Text, store.MaxSummaryRunes); err != nil {
@@ -455,14 +473,44 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		writeErr(w, http.StatusNotFound, gerr)
 		return
 	}
-	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
+	aid := strings.TrimSpace(body.AgentID)
+	if aid != "" {
+		if _, aerr := s.store.GetAgent(r.Context(), aid); aerr != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本机猫成员"))
+			return
+		}
+	}
+	isHumanUI := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
+	needApproval := !isHumanUI && g.WakePolicy == store.GroupWakeConfirm
+	approvalTopicID := strings.TrimSpace(body.TopicID)
+	if needApproval && approvalTopicID == "" {
+		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
+			approvalTopicID = tp.ID
+		}
+	}
+	stageDir := stagingDir
+	if needApproval && approvalTopicID != "" {
+		attDir, derr := s.engine.TopicAttachmentsDir(approvalTopicID)
+		if derr != nil {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
+			return
+		}
+		stageDir = attDir
+	}
+	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stageDir)
 	if stErr != nil {
 		writeErr(w, stStatus, stErr)
 		return
 	}
-	defer cleanup()
+	if !needApproval {
+		defer cleanup()
+	}
+	if needApproval {
+		s.requestGroupSendApprovalFromStaged(w, r, g, body.Text, files, approvalTopicID, aid, cleanup)
+		return
+	}
 
-	seq, topicID, serr := s.sendStagedFilesToGroup(r.Context(), g, body.Text, files, body.AgentID)
+	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, false)
 	if serr != nil {
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
@@ -491,7 +539,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 		return
 	}
 
-	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == ""
+	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == "" && !isAgentOrCLIRequest(r)
 	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.HasHub() {
 		work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
 		if stErr != nil {

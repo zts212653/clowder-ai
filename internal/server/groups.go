@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -193,7 +192,11 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 					}
 				}
 				if len(relayTargets) > 0 {
-					s.engine.WakeGroupLocalCats(sendCtx, topicID, g.Name, msg, relayTargets)
+					if msg.EventMeta != nil && msg.EventMeta.TopicKey == "auth=auto" {
+						s.engine.WakeGroupLocalCatsAuto(sendCtx, topicID, g.Name, msg, relayTargets)
+					} else {
+						s.engine.WakeGroupLocalCats(sendCtx, topicID, g.Name, msg, relayTargets)
+					}
 				}
 			},
 		)
@@ -352,13 +355,7 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 		return err
 	}
 	if needConfirm && msg.ID != "" && len(wakeIDs) > 0 {
-		_, _ = s.store.CreateMessage(ctx, store.Message{
-			TopicID:    msg.TopicID,
-			SenderType: store.SenderSystem,
-			SenderName: "system",
-			Content:    fmt.Sprintf("收到群内 @ 唤醒请求（来自 %s），当前设为「需确认」模式，请在群内手动 @ 本机猫放行。", ev.Wire.SenderName),
-			Status:     store.StatusComplete,
-		})
+		s.proposeGroupWakeApproval(ctx, msg.TopicID, msg.ID, ev.Group.ID, ev.Wire.SenderName, ev.SenderDeviceID, wakeIDs)
 	}
 	return nil
 }
@@ -621,15 +618,27 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var body struct {
-		Text      string   `json:"text"`
-		FilePaths []string `json:"filePaths"`
-		WorkRefs  []string `json:"workRefs"`
-		AgentID   string   `json:"agentId"`
-		TopicID   string   `json:"topicId"`
+		Text        string   `json:"text"`
+		FilePaths   []string `json:"filePaths"`
+		WorkRefs    []string `json:"workRefs"`
+		AgentID     string   `json:"agentId"`
+		TopicID     string   `json:"topicId"`
+		DirectHuman bool     `json:"directHuman"`
 	}
 	if err := decodeJSONWithLimit(r, &body, largeJSONBodyLimitBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	aid := strings.TrimSpace(body.AgentID)
+	if body.DirectHuman && aid != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("directHuman 与 agentId 不能同时指定"))
+		return
+	}
+	if aid != "" {
+		if _, aerr := s.store.GetAgent(r.Context(), aid); aerr != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本机猫成员"))
+			return
+		}
 	}
 	g, err := s.resolveGroupByIDOrName(r.Context(), id)
 	if err != nil {
@@ -642,7 +651,13 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	aid := strings.TrimSpace(body.AgentID)
+	isExplicitHuman := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
+	needApproval := !isExplicitHuman && g.WakePolicy == store.GroupWakeConfirm
+	approvalTopicID := strings.TrimSpace(body.TopicID)
+	if needApproval && approvalTopicID == "" {
+		approvalTopicID = g.TopicID
+	}
+
 	var stagedFiles []stagedWorkShareFile
 	for _, fp := range body.FilePaths {
 		fp = strings.TrimSpace(fp)
@@ -656,30 +671,47 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		}
 		stagedFiles = append(stagedFiles, stagedWorkShareFile{Path: realPath})
 	}
+	workCleanup := func() {}
 	if len(body.WorkRefs) > 0 {
 		if s.engine == nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("work storage unavailable"))
 			return
 		}
-		stagingDir, derr := s.engine.StagingAttachmentsDir()
+		var stageDir string
+		var derr error
+		if needApproval && approvalTopicID != "" {
+			stageDir, derr = s.engine.TopicAttachmentsDir(approvalTopicID)
+		} else {
+			stageDir, derr = s.engine.StagingAttachmentsDir()
+		}
 		if derr != nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
 			return
 		}
-		workFiles, cleanupWorks, stStatus, stErr := s.stageWorkRefsForTransfer(r.Context(), body.WorkRefs, stagingDir)
+		workFiles, cleanupWorks, stStatus, stErr := s.stageWorkRefsForTransfer(r.Context(), body.WorkRefs, stageDir)
 		if stErr != nil {
 			writeErr(w, stStatus, stErr)
 			return
 		}
-		defer cleanupWorks()
+		workCleanup = cleanupWorks
+		if !needApproval {
+			defer cleanupWorks()
+		}
 		stagedFiles = append(stagedFiles, workFiles...)
 	}
 	if strings.TrimSpace(body.Text) == "" && len(stagedFiles) == 0 {
+		if needApproval {
+			workCleanup()
+		}
 		writeErr(w, http.StatusBadRequest, errors.New("消息内容和附件不能同时为空"))
 		return
 	}
+	if needApproval {
+		s.requestGroupSendApprovalFromStaged(w, r, g, body.Text, stagedFiles, approvalTopicID, aid, workCleanup)
+		return
+	}
 
-	seq, _, serr := s.sendStagedFilesToGroup(r.Context(), g, body.Text, stagedFiles, aid)
+	seq, _, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, stagedFiles, aid, false)
 	if serr != nil {
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return

@@ -69,6 +69,15 @@ func acpSupportsAntigravitySystemPromptAppend(meta map[string]any) bool {
 	return ok && v
 }
 
+func acpSupportsTriggerMeta(meta map[string]any) bool {
+	clowder, ok := meta["clowder"].(map[string]any)
+	if !ok {
+		return false
+	}
+	v, ok := clowder["trigger"].(bool)
+	return ok && v
+}
+
 func acpIsAuthError(err error) bool {
 	if err == nil {
 		return false

@@ -3,6 +3,11 @@ import { useState } from "react";
 import { api, ApiError, type Agent, type Message, type Topic } from "../lib/api";
 import type { FriendChipTarget } from "../lib/composerHighlight";
 import {
+  extractFriendDeviceId,
+  isAutoAuthorizedFriendOutbound,
+} from "../lib/friendDm";
+import {
+  effectiveReplyPolicy,
   isFriendDMMessage,
   parseFriendDeviceIdFromPeerTopic,
   resolveFriendOutboundAvatar,
@@ -12,6 +17,7 @@ import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { formatTime, MessageAttachmentsStrip, summarizeDMPreview } from "./ChatTimelineRowParts";
+import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 export function FriendPeerTopicChip({
@@ -85,6 +91,8 @@ export function FriendGlassBoxRow({
   friendTargets,
   agentMap,
   isHighlighted,
+  friendReplyPolicy,
+  onTightenFriendPolicy,
   onOpenFile,
   onOpenWork,
   onOpenLightbox,
@@ -96,6 +104,8 @@ export function FriendGlassBoxRow({
   friendTargets?: readonly FriendChipTarget[];
   agentMap: Map<string, Agent>;
   isHighlighted?: boolean;
+  friendReplyPolicy?: string;
+  onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   onOpenFile: (fileRef: string) => void;
   onOpenWork?: OpenWork;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
@@ -104,6 +114,10 @@ export function FriendGlassBoxRow({
   const { L } = useI18n();
   const isIncoming = m.channel !== "dm" || m.peerDirection === "in";
   const outboundAvatar = resolveFriendOutboundAvatar(m, agentMap);
+  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(m);
+  const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(m) : "";
+  const friendAlreadyTightened =
+    friendReplyPolicy !== undefined && effectiveReplyPolicy(friendReplyPolicy) === "ask_before_send";
   const fromName =
     (m.agentId ? agentMap.get(m.agentId)?.displayName : undefined) ??
     m.senderName ??
@@ -131,7 +145,20 @@ export function FriendGlassBoxRow({
             {toName ? ` → ${toName}` : !isIncoming && peerLabel ? ` → ${peerLabel}` : ""}
           </span>
         </span>
-        <span className="friend-glass-time">{formatTime(m.createdAt)}</span>
+        <span className="friend-glass-right">
+          {showAutoAllowBadge && (
+            <AutoAllowWarningBadge
+              kind="friend"
+              alreadyTightened={friendAlreadyTightened}
+              onTighten={
+                friendDeviceId && onTightenFriendPolicy
+                  ? () => onTightenFriendPolicy(friendDeviceId)
+                  : undefined
+              }
+            />
+          )}
+          <span className="friend-glass-time">{formatTime(m.createdAt)}</span>
+        </span>
       </div>
       {m.content && (
         <div className="friend-glass-body">

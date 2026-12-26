@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type acpEventParser struct {
 	emittedInputs  map[string]json.RawMessage // toolCallId -> initial rawInput
 	defaultModel   string
 	toolObserver   acpToolObserver
+	msgImgSeq      int
 	turnTextMu     sync.Mutex
 	turnTail       []byte // bounded tail for extractACPExecutorError (avoids duplicating multi-MB replies)
 	turnTailDrop   bool   // true when current line exceeded maxACPTurnTailBytes without a newline
@@ -55,6 +57,10 @@ func (c *acpContent) UnmarshalJSON(data []byte) error {
 	}
 	switch trimmed[0] {
 	case '"':
+		if len(trimmed) > 12 && bytes.EqualFold(trimmed[1:12], []byte("data:image/")) {
+			c.raw = append(c.raw[:0], trimmed...)
+			return nil
+		}
 		return json.Unmarshal(trimmed, &c.text)
 	case '{':
 		// Fast path for agent_message_chunk / agent_thought_chunk: {"type":"text","text":"..."}
@@ -73,14 +79,14 @@ func (c *acpContent) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (c *acpContent) extractText() string {
+func (c *acpContent) extractTextAndImages() (string, []ToolImage) {
 	if c.text != "" {
-		return c.text
+		return c.text, nil
 	}
 	if len(c.raw) == 0 {
-		return ""
+		return "", nil
 	}
-	return extractACPText(c.raw)
+	return extractToolResultTextAndImages(c.raw)
 }
 
 type acpSessionUpdate struct {
@@ -377,12 +383,25 @@ func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID stri
 
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
-		if text := u.Content.extractText(); text != "" {
+		text, imgs := u.Content.extractTextAndImages()
+		if text != "" {
 			p.handleAssistantText(text, emit)
+		}
+		if len(imgs) > 0 {
+			p.flushPendingWarn(emit)
+			p.msgImgSeq++
+			emit(Event{
+				Kind:       EventToolResult,
+				ToolUseID:  fmt.Sprintf("acp-msg-img-%d", p.msgImgSeq),
+				ToolName:   "image",
+				ToolStatus: "ok",
+				ToolImages: imgs,
+				ReplyImage: true,
+			})
 		}
 	case "agent_thought_chunk":
 		p.flushPendingWarn(emit)
-		if text := u.Content.extractText(); text != "" {
+		if text, _ := u.Content.extractTextAndImages(); text != "" {
 			emit(Event{Kind: EventThinkingDelta, Text: text})
 		}
 	case "tool_call":
@@ -460,10 +479,7 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 		p.emitToolCallResult(u, name, st, emit)
 		return
 	}
-	out := u.Content.text
-	if out == "" && len(u.Content.raw) > 0 {
-		out, _ = extractToolResultTextAndImages(u.Content.raw)
-	}
+	out, _ := u.Content.extractTextAndImages()
 	if out == "" && len(u.RawOutput) > 0 {
 		out, _ = extractToolResultTextAndImages(u.RawOutput)
 		if out == "" {
@@ -486,13 +502,7 @@ func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st string
 	if st == "failed" || st == "error" {
 		toolStatus = "error"
 	}
-	var out string
-	var imgs []ToolImage
-	if u.Content.text != "" {
-		out = u.Content.text
-	} else if len(u.Content.raw) > 0 {
-		out, imgs = extractToolResultTextAndImages(u.Content.raw)
-	}
+	out, imgs := u.Content.extractTextAndImages()
 	if len(u.RawOutput) > 0 {
 		rawOut, rawImgs := extractToolResultTextAndImages(u.RawOutput)
 		if out == "" {
@@ -657,45 +667,6 @@ func firstPositiveInt64(vals ...int64) int64 {
 		}
 	}
 	return 0
-}
-
-func extractACPText(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	switch trimmed[0] {
-	case '"':
-		var s string
-		if json.Unmarshal(trimmed, &s) == nil {
-			return s
-		}
-	case '{':
-		var obj struct {
-			Text    string          `json:"text"`
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(trimmed, &obj) == nil {
-			if obj.Text != "" {
-				return obj.Text
-			}
-			if len(obj.Content) > 0 {
-				return extractACPText(obj.Content)
-			}
-		}
-	case '[':
-		var arr []json.RawMessage
-		if json.Unmarshal(trimmed, &arr) == nil {
-			var parts []string
-			for _, item := range arr {
-				if t := extractACPText(item); t != "" {
-					parts = append(parts, t)
-				}
-			}
-			return strings.Join(parts, "\n")
-		}
-	}
-	return ""
 }
 
 func compactJSONOrEmpty(raw json.RawMessage) string {

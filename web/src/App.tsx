@@ -38,7 +38,6 @@ import {
   supportsEmbeddedBrowser,
 } from "./lib/desktopBridge";
 import { I18nContext } from "./lib/i18n";
-import { topicNeedsReadSync } from "./lib/inbox";
 import type { FocusContext } from "./lib/notifications";
 import { openQuickBrowserLink } from "./lib/openRouter";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "./lib/paneWidth";
@@ -276,6 +275,7 @@ function useAppTopicCoordination(params: {
     activeTopic, activeTopicId: nav.activeTopicId, activeTopicIdRef: nav.activeTopicIdRef,
     creatingNewTopicRef: nav.creatingNewTopicRef, topicsRef: workspace.topicsRef,
     externalTopicRef: workspace.externalTopicRef, activeViewedTopicId: windowState.activeViewedTopicId,
+    manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     topics: workspace.topics,
     setActiveTopicId: nav.setActiveTopicId, setLoginRequest: modals.setLoginRequest,
     markReadIfVisible: workspace.markReadIfVisible, refreshTopics: workspace.refreshTopics,
@@ -368,11 +368,8 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
 
   const {
     clearManualUnread,
-    externalTopicRef,
-    handleMarkTopicRead,
     refreshSchedules,
     refreshInbox,
-    topicsRef,
   } = workspace;
   const { resetSecondaryViews, openSimpleView, setInboxOpen, setCreatingNewTopic, setActiveTopicId } = nav;
 
@@ -383,22 +380,13 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
       resetSecondaryViews();
       setCreatingNewTopic(false);
       setActiveTopicId(id);
-      const target =
-        topicsRef.current.find((t) => t.id === id) ??
-        (externalTopicRef.current?.id === id ? externalTopicRef.current : undefined);
-      if (target && topicNeedsReadSync(target)) {
-        void handleMarkTopicRead(target);
-      }
     },
     [
       clearManualUnread,
-      externalTopicRef,
-      handleMarkTopicRead,
       resetSecondaryViews,
       setInboxOpen,
       setCreatingNewTopic,
       setActiveTopicId,
-      topicsRef,
     ],
   );
 

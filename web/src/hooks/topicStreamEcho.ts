@@ -1,14 +1,49 @@
-import { api, type ActiveAgentState, type Message, type TopicQueueSnapshot } from "../lib/api";
-import { applyTopicStreamEvent } from "../lib/topicStream";
+import { touchActiveAgentEvent } from "../lib/agentSilence";
+import {
+  api,
+  type ActiveAgentState,
+  type Approval,
+  type Message,
+  type TopicQueueSnapshot,
+  type subscribeTopicEvents,
+} from "../lib/api";
+import {
+  DESKTOP_MESSAGES_PAGE_LIMIT,
+  minPositiveSeq,
+  reconcilePagedSnapshot,
+} from "../lib/historyWindow";
+import {
+  applyMobileAgentStatusChange,
+  reconcileTopicActiveAgentsSnapshot,
+  type MobileBufferedAgentEvent,
+} from "../lib/mobileSyncReconcile";
+import {
+  applyTopicStreamEvent,
+  reconcileTopicMessagesSnapshot,
+  stabilizeReconciledMessages,
+  type TopicStreamEvent,
+} from "../lib/topicStream";
+import {
+  createTopicStreamBatcher,
+  type StreamAgentTouch,
+} from "../lib/topicStreamBatcher";
 import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache";
 
 export interface TopicMessagesState {
   topicId: string | null;
   items: Message[];
   loaded: boolean;
+  authoritative?: boolean;
   hasMore: boolean;
   oldestSeq: number;
   loadingOlder: boolean;
+  syncEpoch?: number;
+}
+
+export interface TopicActiveState {
+  topicId: string | null;
+  agents: string[];
+  states: Record<string, ActiveAgentState>;
 }
 
 export interface CachedTopicData {
@@ -37,7 +72,7 @@ export function buildCachedTopicSnapshot(
     activeAgents,
     activeAgentStates,
     hasMore: hasMore || trimmed.length < items.length,
-    oldestSeq: trimmed[0]?.seq ?? 0,
+    oldestSeq: minPositiveSeq(trimmed),
   };
 }
 
@@ -52,7 +87,7 @@ export function applyPostMessageEcho(
     message: res.message,
   });
   if (nextItems === prev.items) return prev;
-  return { ...prev, items: nextItems, oldestSeq: nextItems[0]?.seq ?? prev.oldestSeq };
+  return { ...prev, items: nextItems, oldestSeq: minPositiveSeq(nextItems) || prev.oldestSeq };
 }
 
 export function applySentMessageResult(params: {
@@ -113,4 +148,315 @@ export async function refreshTopicMessagesAndQueue(params: {
     queueRes.status === "fulfilled" &&
     queueRes.value
   );
+}
+
+export type TopicAgentStatusEvent = Parameters<
+  NonNullable<Parameters<typeof subscribeTopicEvents>[1]["onAgentStatus"]>
+>[0];
+
+export function applyAgentStatusChange(
+  prev: TopicActiveState,
+  topicId: string,
+  topicCacheKey: string,
+  st: TopicAgentStatusEvent,
+): TopicActiveState {
+  const baseAgents = prev.topicId === topicId ? prev.agents : [];
+  const baseStates = prev.topicId === topicId ? prev.states : {};
+  const { activeAgents: nextAgents, activeStates: nextStates } = applyMobileAgentStatusChange(
+    baseAgents,
+    baseStates,
+    st,
+  );
+  const prevCached = getCached<CachedTopicData>(topicCacheKey);
+  if (prevCached) {
+    setCached(
+      topicCacheKey,
+      buildCachedTopicSnapshot(
+        prevCached.items,
+        Boolean(prevCached.hasMore),
+        nextAgents,
+        nextStates,
+      ),
+      { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
+    );
+  }
+  return { topicId, agents: nextAgents, states: nextStates };
+}
+
+function applyBatchedTopicStreamFlush(params: {
+  topicId: string;
+  topicCacheKey: string;
+  isCancelled: () => boolean;
+  onStableItemsUpdated?: (items: Message[], hasMore: boolean) => void;
+  setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
+  setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
+  events: TopicStreamEvent[];
+  touches: StreamAgentTouch[];
+}) {
+  const {
+    topicId, topicCacheKey, isCancelled, onStableItemsUpdated,
+    setTopicMessages, setTopicActive, events, touches,
+  } = params;
+  if (isCancelled()) return;
+  if (events.length > 0) {
+    setTopicMessages((prev) => {
+      if (prev.topicId !== topicId) return prev;
+      let nextItems = prev.items;
+      for (const ev of events) nextItems = applyTopicStreamEvent(nextItems, ev);
+      if (nextItems === prev.items) return prev;
+      const nextOldestSeq = minPositiveSeq(nextItems) || prev.oldestSeq;
+      onStableItemsUpdated?.(nextItems, prev.hasMore);
+      if (prev.loaded) {
+        const prevCached = getCached<CachedTopicData>(topicCacheKey);
+        setCached(
+          topicCacheKey,
+          buildCachedTopicSnapshot(
+            nextItems,
+            prev.hasMore,
+            prevCached?.activeAgents ?? [],
+            prevCached?.activeAgentStates,
+          ),
+          { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
+        );
+      }
+      return { ...prev, items: nextItems, oldestSeq: nextOldestSeq };
+    });
+  }
+  if (touches.length > 0) {
+    setTopicActive((prev) => {
+      if (prev.topicId !== topicId) return prev;
+      let nextStates = prev.states;
+      for (const t of touches) {
+        nextStates = touchActiveAgentEvent(nextStates, t.agentId, t.timestamp, t.messageId);
+      }
+      return nextStates === prev.states ? prev : { ...prev, states: nextStates };
+    });
+  }
+}
+
+function isSameActiveState(
+  prev: TopicActiveState,
+  topicId: string,
+  agents: string[],
+  states: Record<string, ActiveAgentState>,
+): boolean {
+  if (prev.topicId !== topicId || prev.agents.length !== agents.length) return false;
+  for (let i = 0; i < agents.length; i += 1) {
+    if (prev.agents[i] !== agents[i]) return false;
+  }
+  const prevKeys = Object.keys(prev.states);
+  const nextKeys = Object.keys(states);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const k of nextKeys) {
+    const a = prev.states[k];
+    const b = states[k];
+    if (
+      !a ||
+      a.messageId !== b.messageId ||
+      a.activity !== b.activity ||
+      a.startedAt !== b.startedAt ||
+      a.lastEventAt !== b.lastEventAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+interface ActiveDesktopSync {
+  token: number;
+  events: TopicStreamEvent[];
+  agentEvents: MobileBufferedAgentEvent[];
+}
+
+function createEmptyDesktopSync(token: number): ActiveDesktopSync {
+  return { token, events: [], agentEvents: [] };
+}
+
+export function createTopicStreamController(params: {
+  topicId: string;
+  topicCacheKey: string;
+  initialBaseline: { items: Message[]; hasMore: boolean };
+  isCancelled: () => boolean;
+  activeTopicIdRef: React.RefObject<string | null>;
+  paginationEpochRef: React.MutableRefObject<number>;
+  paginationLockRef: React.MutableRefObject<{ topicId: string; token: number } | null>;
+  setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
+  setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
+  setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
+  setTopicApprovals: React.Dispatch<React.SetStateAction<Approval[]>>;
+}) {
+  const {
+    topicId, topicCacheKey, initialBaseline, isCancelled, activeTopicIdRef,
+    paginationEpochRef, paginationLockRef,
+    setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
+  } = params;
+  let syncToken = 0;
+  let activeSync: ActiveDesktopSync | null = createEmptyDesktopSync(0);
+  // Confirmed continuous window for next snapshot overlap checks; never polluted by mid-sync SSE events.
+  let confirmedBaseline = { items: initialBaseline.items, hasMore: initialBaseline.hasMore };
+
+  const batcher = createTopicStreamBatcher({
+    onFlush: (events, touches) =>
+      applyBatchedTopicStreamFlush({
+        topicId,
+        topicCacheKey,
+        isCancelled,
+        onStableItemsUpdated: (items, hasMore) => {
+          if (!activeSync) confirmedBaseline = { items, hasMore };
+        },
+        setTopicMessages,
+        setTopicActive,
+        events,
+        touches,
+      }),
+  });
+
+  const syncMessagesSnapshot = async (opts?: {
+    authoritative?: boolean;
+    suspendAuthoritative?: boolean;
+  }): Promise<boolean> => {
+    const markAuthoritative = opts?.authoritative !== false;
+    const suspendAuthoritative = Boolean(opts?.suspendAuthoritative);
+    batcher.flush();
+    if (suspendAuthoritative) {
+      setTopicMessages((prev) =>
+        prev.topicId === topicId && prev.authoritative ? { ...prev, authoritative: false } : prev,
+      );
+    }
+    const baselineItems = confirmedBaseline.items;
+    const baselineHasMore = confirmedBaseline.hasMore;
+    const token = ++syncToken;
+    const prior = activeSync && activeSync.token === 0 ? activeSync : null;
+    const sync = createEmptyDesktopSync(token);
+    if (prior) {
+      sync.events = prior.events;
+      sync.agentEvents = prior.agentEvents;
+    }
+    activeSync = sync;
+    try {
+      const msgRes = await api.listMessages(topicId, {
+        limit: DESKTOP_MESSAGES_PAGE_LIMIT,
+        steps: "summary",
+      });
+      if (isCancelled() || activeTopicIdRef.current !== topicId || token !== syncToken) {
+        return false;
+      }
+      const captured = activeSync && activeSync.token === token ? activeSync : null;
+      if (activeSync && activeSync.token === token) {
+        activeSync = null;
+        batcher.clearPending();
+      }
+      const rawMsgs = msgRes.messages ?? [];
+      const latestItems = reconcileTopicMessagesSnapshot(rawMsgs, captured?.events ?? []);
+      const latestHasMore = Boolean(msgRes.hasMore);
+      const { activeAgents: nextAgents, activeStates: nextStates } = reconcileTopicActiveAgentsSnapshot(
+        msgRes.activeAgents ?? [],
+        msgRes.activeAgentStates ?? {},
+        captured?.agentEvents ?? [],
+      );
+      const merged = reconcilePagedSnapshot(baselineItems, baselineHasMore, latestItems, latestHasMore, {
+        rawSnapshot: rawMsgs,
+        latestOldestSeq: msgRes.oldestSeq,
+      });
+      confirmedBaseline = { items: merged.items, hasMore: merged.hasMore };
+      if (!merged.keptOlder) {
+        paginationEpochRef.current += 1;
+        paginationLockRef.current = null;
+      }
+      const nextSyncEpoch = paginationEpochRef.current;
+      setTopicMessages((prev) => {
+        const sameTopic = prev.topicId === topicId;
+        const stabilizedItems = sameTopic
+          ? stabilizeReconciledMessages(prev.items, merged.items)
+          : merged.items;
+        const nextAuthoritative =
+          markAuthoritative || (sameTopic && !suspendAuthoritative && Boolean(prev.authoritative));
+        const nextLoadingOlder = merged.keptOlder && sameTopic ? prev.loadingOlder : false;
+        setCached(
+          topicCacheKey,
+          buildCachedTopicSnapshot(stabilizedItems, merged.hasMore, nextAgents, nextStates),
+          { bucketPrefix: VIEW_CACHE_KEYS.topicMessagesPrefix, maxBucketEntries: TOPIC_CACHE_MAX_ENTRIES },
+        );
+        if (
+          sameTopic &&
+          prev.loaded &&
+          Boolean(prev.authoritative) === nextAuthoritative &&
+          prev.loadingOlder === nextLoadingOlder &&
+          prev.items === stabilizedItems &&
+          prev.hasMore === merged.hasMore &&
+          prev.oldestSeq === merged.oldestSeq &&
+          (prev.syncEpoch ?? 0) === nextSyncEpoch
+        ) {
+          return prev;
+        }
+        return {
+          topicId,
+          items: stabilizedItems,
+          loaded: true,
+          authoritative: nextAuthoritative,
+          hasMore: merged.hasMore,
+          oldestSeq: merged.oldestSeq,
+          loadingOlder: nextLoadingOlder,
+          syncEpoch: nextSyncEpoch,
+        };
+      });
+      setTopicActive((prev) =>
+        isSameActiveState(prev, topicId, nextAgents, nextStates)
+          ? prev
+          : { topicId, agents: nextAgents, states: nextStates },
+      );
+      if (msgRes.queue) setTopicQueue(msgRes.queue);
+      if (latestHasMore || latestItems.some((m) => Boolean(m.approvalId))) {
+        void api
+          .listApprovals({ topicId })
+          .then((res) => {
+            if (!isCancelled() && activeTopicIdRef.current === topicId) {
+              const nextApprovals = res.approvals ?? [];
+              setTopicApprovals((prev) =>
+                prev.length === 0 && nextApprovals.length === 0 ? prev : nextApprovals,
+              );
+            }
+          })
+          .catch(() => {});
+      } else {
+        setTopicApprovals((prev) => (prev.length === 0 ? prev : []));
+      }
+      return true;
+    } catch {
+      if (activeSync && activeSync.token === token) activeSync = null;
+      return false;
+    }
+  };
+
+  const dispatchStreamEvent = (ev: TopicStreamEvent, touch?: StreamAgentTouch) => {
+    if (activeSync) {
+      activeSync.events.push(ev);
+      if (touch) {
+        activeSync.agentEvents.push({
+          type: "touch",
+          agentId: touch.agentId,
+          timestamp: touch.timestamp,
+          messageId: touch.messageId,
+        });
+      }
+    }
+    batcher.enqueue(ev, touch);
+  };
+
+  const recordAgentStatus = (st: TopicAgentStatusEvent) => {
+    if (activeSync) activeSync.agentEvents.push({ type: "agent_status", status: st });
+  };
+
+  const updateConfirmedBaseline = (items: Message[], hasMore: boolean) => {
+    if (!activeSync) confirmedBaseline = { items, hasMore };
+  };
+
+  return {
+    syncMessagesSnapshot,
+    dispatchStreamEvent,
+    recordAgentStatus,
+    updateConfirmedBaseline,
+    disposeStream: () => batcher.dispose(),
+  };
 }
