@@ -31,7 +31,6 @@ func TestTopicWaitCLIValidationAndPayload(t *testing.T) {
 		t.Fatalf("payload=%+v output=%s", got, out.String())
 	}
 	for _, args := range [][]string{{"wait"}, {"wait", "5s"}, {"wait", "24h"}, {"wait", "bad"}} {
-		out.Reset()
 		if err := runTopicCLI(args, "", nil, &out); err == nil {
 			t.Fatalf("expected error for args %v", args)
 		}

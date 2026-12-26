@@ -49,7 +49,7 @@ func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
 	fmt.Fprintln(w, "  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]")
-	fmt.Fprintln(w, "  clowder topic wait <duration e.g. 10m|300s> [--reason \"...\"] [--topic <id>] [--from <agentId>] [--json]")
+	fmt.Fprintln(w, "  clowder topic wait <duration e.g. 10m|300s> [--reason \"...\"] [--topic <id>] [--from <agentId>]")
 }
 
 type multiStringFlag []string

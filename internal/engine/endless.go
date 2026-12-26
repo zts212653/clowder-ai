@@ -17,6 +17,7 @@ const (
 	defaultEndlessNoToolCooldown    = 3 * time.Second
 	defaultEndlessStepDelay         = 200 * time.Millisecond
 	defaultEndlessNoToolPause       = 3
+	defaultEndlessReturnRecheck     = 5 * time.Second
 )
 
 var defaultEndlessRetrySchedule = []time.Duration{
@@ -33,6 +34,7 @@ type endlessTuning struct {
 	noToolCooldown   time.Duration
 	stepDelay        time.Duration
 	sessionResetKeep int
+	returnRecheck    time.Duration
 }
 
 func defaultEndlessTuning() endlessTuning {
@@ -41,17 +43,23 @@ func defaultEndlessTuning() endlessTuning {
 		noToolCooldown:   defaultEndlessNoToolCooldown,
 		stepDelay:        defaultEndlessStepDelay,
 		sessionResetKeep: defaultEndlessSessionResetEvery,
+		returnRecheck:    defaultEndlessReturnRecheck,
 	}
 }
 
 // SetEndlessTuningForTest overrides endless-mode delays and session reset cadence for deterministic tests.
-func (e *Engine) SetEndlessTuningForTest(retrySchedule []time.Duration, noToolCooldown, stepDelay time.Duration, sessionResetEvery int) {
+func (e *Engine) SetEndlessTuningForTest(retrySchedule []time.Duration, noToolCooldown, stepDelay time.Duration, sessionResetEvery int, returnRecheck ...time.Duration) {
+	recheck := defaultEndlessReturnRecheck
+	if len(returnRecheck) > 0 && returnRecheck[0] > 0 {
+		recheck = returnRecheck[0]
+	}
 	e.mu.Lock()
 	e.endless.tuning = endlessTuning{
 		retrySchedule:    append([]time.Duration(nil), retrySchedule...),
 		noToolCooldown:   noToolCooldown,
 		stepDelay:        stepDelay,
 		sessionResetKeep: sessionResetEvery,
+		returnRecheck:    recheck,
 	}
 	e.mu.Unlock()
 }
@@ -86,6 +94,25 @@ type endlessTimerEntry struct {
 	cancel context.CancelFunc
 }
 
+func (e *Engine) replaceEndlessTimerLocked(topicID string) (uint64, context.Context, context.CancelFunc) {
+	if prev, ok := e.endless.timers[topicID]; ok {
+		prev.cancel()
+	}
+	e.endless.timerSeq++
+	entryID := e.endless.timerSeq
+	ctx, cancel := context.WithCancel(context.Background())
+	e.endless.timers[topicID] = endlessTimerEntry{id: entryID, cancel: cancel}
+	return entryID, ctx, cancel
+}
+
+func (e *Engine) clearEndlessTimer(topicID string, entryID uint64) {
+	e.mu.Lock()
+	if cur, ok := e.endless.timers[topicID]; ok && cur.id == entryID {
+		delete(e.endless.timers, topicID)
+	}
+	e.mu.Unlock()
+}
+
 // CancelEndlessTimer cancels any pending cooldown timer waiting to schedule the next endless round.
 func (e *Engine) CancelEndlessTimer(topicID string) {
 	e.mu.Lock()
@@ -102,6 +129,8 @@ func (e *Engine) CancelEndlessTimer(topicID string) {
 // OnEndlessDisabled cancels any pending cooldown timer and settles the topic to idle
 // immediately if no agent is actively executing a final round.
 func (e *Engine) OnEndlessDisabled(topicID string) {
+	e.endlessTransition.Lock()
+	defer e.endlessTransition.Unlock()
 	e.CancelEndlessTimer(topicID)
 	e.settleWorkingTopicIfIdle(topicID)
 }
@@ -142,6 +171,8 @@ func (e *Engine) IsTopicBusy(topicID string) bool {
 // StartEndlessTopic immediately wakes the coordinator for an endless topic if it already has
 // conversation history and no agent is currently running or queued in that topic.
 func (e *Engine) StartEndlessTopic(ctx context.Context, topicID string) (bool, error) {
+	e.endlessTransition.Lock()
+	defer e.endlessTransition.Unlock()
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {
 		return false, err
@@ -161,6 +192,10 @@ func (e *Engine) StartEndlessTopic(ctx context.Context, topicID string) (bool, e
 		if saved, ok, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
 			e.publishTopicUpdated(saved)
 		}
+		e.mu.Lock()
+		epoch := e.endless.cancelEpoch[topicID]
+		e.mu.Unlock()
+		e.scheduleEndlessPendingReturnRecheck(topicID, e.getEndlessTuning().returnRecheck, epoch)
 		return false, nil
 	}
 	loc := e.resolvedLocale(ctx)
@@ -339,6 +374,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 		if saved, ok, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
 			e.publishTopicUpdated(saved)
 		}
+		e.scheduleEndlessPendingReturnRecheck(topicID, e.getEndlessTuning().returnRecheck, startEpoch)
 		return true
 	}
 	e.mu.Lock()
@@ -356,6 +392,8 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 	e.endless.noToolStreak[topicID] = streak
 	e.mu.Unlock()
 	if streak >= defaultEndlessNoToolPause {
+		e.endlessTransition.Lock()
+		defer e.endlessTransition.Unlock()
 		if !e.endlessEpochCurrent(topicID, startEpoch) {
 			return true
 		}
@@ -438,6 +476,9 @@ func (e *Engine) launchNextEndlessRound(
 	wait, hasWait := e.endless.pendingWait[topicID]
 	delete(e.endless.pendingWait, topicID)
 	e.mu.Unlock()
+	if hasWait && wait.fromAgentID != lead.ID {
+		hasWait = false
+	}
 
 	loc := e.resolvedLocale(ctx)
 	statusNote := i18n.Pick(loc,
@@ -495,23 +536,11 @@ func (e *Engine) scheduleEndlessDispatch(
 		e.mu.Unlock()
 		return
 	}
-	if prev, ok := e.endless.timers[topicID]; ok {
-		prev.cancel()
-		delete(e.endless.timers, topicID)
-	}
-	e.endless.timerSeq++
-	entryID := e.endless.timerSeq
-	timerCtx, cancel := context.WithCancel(context.Background())
-	e.endless.timers[topicID] = endlessTimerEntry{id: entryID, cancel: cancel}
+	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
+	entryID, timerCtx, _ := e.replaceEndlessTimerLocked(topicID)
 	e.mu.Unlock()
 
-	clearTimer := func() {
-		e.mu.Lock()
-		if cur, ok := e.endless.timers[topicID]; ok && cur.id == entryID {
-			delete(e.endless.timers, topicID)
-		}
-		e.mu.Unlock()
-	}
+	clearTimer := func() { e.clearEndlessTimer(topicID, entryID) }
 
 	dispatch := func() {
 		if timerCtx.Err() != nil {
@@ -537,9 +566,14 @@ func (e *Engine) scheduleEndlessDispatch(
 			endlessRound:        round,
 			endlessFreshSession: freshSession,
 			routingNote:         i18n.Pick(loc, fmt.Sprintf("RSI 第 %d 轮", round), fmt.Sprintf("RSI round %d", round)),
+			requireStopEpoch:    true,
+			stopEpoch:           stopEpoch,
 		})
 		clearTimer()
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
 			e.updateTopicStatus(
 				topicID,
 				store.TopicError,
@@ -571,6 +605,50 @@ func (e *Engine) scheduleEndlessDispatch(
 	}()
 }
 
+func (e *Engine) scheduleEndlessPendingReturnRecheck(topicID string, delay time.Duration, expectedEpoch uint64) {
+	e.mu.Lock()
+	if e.handover.shuttingDown || e.endless.cancelEpoch[topicID] != expectedEpoch {
+		e.mu.Unlock()
+		return
+	}
+	entryID, timerCtx, _ := e.replaceEndlessTimerLocked(topicID)
+	e.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			e.mu.Lock()
+			matched := e.endless.timers[topicID].id == entryID
+			if matched {
+				delete(e.endless.timers, topicID)
+			}
+			e.mu.Unlock()
+			if !matched {
+				return
+			}
+			ctx := context.Background()
+			tp, err := e.store.GetTopic(ctx, topicID)
+			if err != nil || tp.Archived || !tp.EndlessMode || strings.TrimSpace(tp.LeadAgentID) == "" {
+				return
+			}
+			n, err := e.store.CountPendingReturnSubtopics(ctx, topicID)
+			if err != nil {
+				return
+			}
+			if n > 0 {
+				e.scheduleEndlessPendingReturnRecheck(topicID, delay, expectedEpoch)
+				return
+			}
+			_, _ = e.StartEndlessTopic(ctx, topicID)
+		case <-timerCtx.Done():
+			e.clearEndlessTimer(topicID, entryID)
+		}
+	}()
+}
+
 func maxInt(a, b int) int {
 	if a > b {
 		return a
@@ -598,7 +676,7 @@ func (e *Engine) SetEndlessWait(ctx context.Context, topicID string, delay time.
 		return errors.New("等待时长需在 10s–6h 之间")
 	}
 	from := strings.TrimSpace(fromAgentID)
-	if from != "" && (e.isAgentInActiveDMTurn(topicID, from) || strings.TrimSpace(tp.LeadAgentID) != from) {
+	if from == "" || e.isAgentInActiveDMTurn(topicID, from) || strings.TrimSpace(tp.LeadAgentID) != from {
 		return errors.New("仅本话题统筹成员可在非私聊回合设置休眠等待")
 	}
 	e.mu.Lock()

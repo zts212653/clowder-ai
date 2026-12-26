@@ -206,6 +206,7 @@ type Engine struct {
 	handover                engineHandoverState
 	plannedRestart          enginePlannedRestartState
 	endless                 engineEndlessState
+	endlessTransition       sync.Mutex
 	slotCoord               engineSlotCoord
 	transientRetryDelays    []time.Duration
 	rateLimitRetryDelays    []time.Duration

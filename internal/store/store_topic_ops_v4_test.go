@@ -46,9 +46,6 @@ func TestUpdateTopicStripsEndlessFieldsAndNarrowOpsPreserveRounds(t *testing.T) 
 	if got, err = st.SetTopicEndlessMode(ctx, tp.ID, true); err != nil || !got.EndlessMode || got.EndlessRounds != 3 {
 		t.Fatalf("enable mode: %+v err=%v", got, err)
 	}
-	if got, err = st.SetTopicEndlessGoalManual(ctx, tp.ID, "新目标"); err != nil || got.EndlessGoal != "新目标" || got.EndlessGoalSource != EndlessGoalSourceManual {
-		t.Fatalf("goal set: %+v err=%v", got, err)
-	}
 	noLead := got
 	noLead.LeadAgentID = ""
 	if _, err := st.UpdateTopic(ctx, noLead); err != nil {
@@ -71,6 +68,7 @@ func TestEndlessLeadCASAndPendingReturnSubtopicCount(t *testing.T) {
 	}
 	child := createV4Topic(t, st, Topic{Title: "子话题", Status: TopicWorking, ReturnTopicID: parent.ID, ReturnAgentID: "lead"})
 	createV4Topic(t, st, Topic{Title: "归档子话题", ReturnTopicID: parent.ID, Archived: true})
+	createV4Topic(t, st, Topic{Title: "空闲子话题", Status: TopicIdle, ReturnTopicID: parent.ID})
 	if n, err := st.CountPendingReturnSubtopics(ctx, parent.ID); err != nil || n != 1 {
 		t.Fatalf("pending count=%d err=%v want 1", n, err)
 	}

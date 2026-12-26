@@ -387,6 +387,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wasEndless := existing.EndlessMode
+	prevLeadID := existing.LeadAgentID
 	var body topicUpdatePayload
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -501,7 +502,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	s.engine.Broker().Publish(updated.ID, ev)
 	s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 
-	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, updated)
+	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -550,8 +551,12 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	return nil
 }
 
-func (s *Server) applyTopicEndlessTransition(ctx context.Context, wasEndless bool, updated store.Topic) store.Topic {
-	if !wasEndless && updated.EndlessMode {
+func (s *Server) applyTopicEndlessTransition(ctx context.Context, wasEndless bool, prevLeadID string, updated store.Topic) store.Topic {
+	leadChanged := updated.EndlessMode && updated.LeadAgentID != "" && updated.LeadAgentID != prevLeadID
+	if (!wasEndless && updated.EndlessMode) || leadChanged {
+		if leadChanged {
+			s.engine.CancelEndlessTimer(updated.ID)
+		}
 		if _, sErr := s.engine.StartEndlessTopic(context.Background(), updated.ID); sErr == nil {
 			if refreshed, gErr := s.store.GetTopic(ctx, updated.ID); gErr == nil {
 				return refreshed

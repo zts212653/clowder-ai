@@ -580,7 +580,12 @@ func (s *Server) handleTopicWait(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.engine.SetEndlessWait(r.Context(), topicID, time.Duration(body.DurationSec)*time.Second, body.Reason, body.FromAgentID); err != nil {
+	fromAgentID := strings.TrimSpace(body.FromAgentID)
+	if fromAgentID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("fromAgentId is required"))
+		return
+	}
+	if err := s.engine.SetEndlessWait(r.Context(), topicID, time.Duration(body.DurationSec)*time.Second, body.Reason, fromAgentID); err != nil {
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
