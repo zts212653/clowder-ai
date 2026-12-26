@@ -14,6 +14,9 @@ import {
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
   formatEvolutionVersionLabel,
+  getEvolutionApprovalGate,
+  getEvolutionApprovalStatusLabel,
+  parseEvolutionPayloadDelete,
 } from "../src/lib/evolutionDiff.ts";
 
 const L = (zh: string, _en: string) => zh;
@@ -144,4 +147,96 @@ test("classifyEvolutionUndoError routes 409/404 by ApiError.code and isolates co
   const notFound = classifyEvolutionUndoError(404, "evolution_target_missing", "raw", undefined, L);
   assert.equal(notFound.blockedReason, "evolution_target_missing");
   assert.equal(notFound.conflict, undefined);
+});
+
+test("parseEvolutionPayloadDelete safely detects permanent deletion flags", () => {
+  assert.equal(parseEvolutionPayloadDelete(undefined), false);
+  assert.equal(parseEvolutionPayloadDelete(""), false);
+  assert.equal(parseEvolutionPayloadDelete("{bad json"), false);
+  assert.equal(parseEvolutionPayloadDelete(JSON.stringify({ delete: false })), false);
+  assert.equal(parseEvolutionPayloadDelete(JSON.stringify({ delete: "true" })), false);
+  assert.equal(parseEvolutionPayloadDelete(JSON.stringify({ targetType: "memory", delete: true })), true);
+});
+
+test("getEvolutionApprovalGate separates remote restrictions and prevents blind approval", () => {
+  // Remote delete is independently flagged so ordinary remote approvals can be toggled separately later.
+  const remoteDelete = getEvolutionApprovalGate({
+    isRemote: true,
+    isDelete: true,
+    loading: false,
+    loadError: "",
+    hasDetail: true,
+    expectedVersion: 5,
+  });
+  assert.equal(remoteDelete.canApprove, false);
+  assert.equal(remoteDelete.remoteDeleteBlocked, true);
+  assert.equal(remoteDelete.remoteBlocked, true);
+  assert.equal(remoteDelete.blockReason, "remote_delete");
+
+  const remoteEdit = getEvolutionApprovalGate({
+    isRemote: true,
+    isDelete: false,
+    loading: false,
+    loadError: "",
+    hasDetail: false,
+    expectedVersion: undefined,
+  });
+  assert.equal(remoteEdit.canApprove, false);
+  assert.equal(remoteEdit.remoteDeleteBlocked, false);
+  assert.equal(remoteEdit.remoteBlocked, true);
+  assert.equal(remoteEdit.blockReason, "remote_readonly");
+
+  const localLoading = getEvolutionApprovalGate({
+    isRemote: false,
+    isDelete: false,
+    loading: true,
+    loadError: "",
+    hasDetail: false,
+    expectedVersion: undefined,
+  });
+  assert.equal(localLoading.canApprove, false);
+  assert.equal(localLoading.blockReason, "loading");
+
+  const localErr = getEvolutionApprovalGate({
+    isRemote: false,
+    isDelete: false,
+    loading: false,
+    loadError: "403 forbidden",
+    hasDetail: false,
+    expectedVersion: undefined,
+  });
+  assert.equal(localErr.canApprove, false);
+  assert.equal(localErr.blockReason, "load_error");
+
+  const localMissingVer = getEvolutionApprovalGate({
+    isRemote: false,
+    isDelete: false,
+    loading: false,
+    loadError: "",
+    hasDetail: true,
+    expectedVersion: undefined,
+  });
+  assert.equal(localMissingVer.canApprove, false);
+  assert.equal(localMissingVer.blockReason, "load_error");
+
+  const localReady = getEvolutionApprovalGate({
+    isRemote: false,
+    isDelete: false,
+    loading: false,
+    loadError: "",
+    hasDetail: true,
+    expectedVersion: 7,
+  });
+  assert.equal(localReady.canApprove, true);
+  assert.equal(localReady.blockReason, null);
+});
+
+test("getEvolutionApprovalStatusLabel maps auto_updated and undone consistently", () => {
+  assert.equal(getEvolutionApprovalStatusLabel("auto_updated", "succeeded", L), "自动更新");
+  assert.equal(getEvolutionApprovalStatusLabel("undone", "succeeded", L), "已撤回");
+  assert.equal(getEvolutionApprovalStatusLabel("approved", "failed", L), "已批准 · 执行失败");
+  assert.equal(getEvolutionApprovalStatusLabel("approved", "succeeded", L), "已批准");
+  assert.equal(getEvolutionApprovalStatusLabel("rejected", undefined, L), "已拒绝");
+  assert.equal(getEvolutionApprovalStatusLabel("canceled", undefined, L), "已撤回");
+  assert.equal(getEvolutionApprovalStatusLabel("pending", undefined, L), "待审批");
 });

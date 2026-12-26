@@ -65,7 +65,7 @@ export interface MobileMessageItemProps {
   approval?: Approval;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;

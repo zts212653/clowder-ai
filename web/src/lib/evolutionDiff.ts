@@ -149,3 +149,61 @@ export function classifyEvolutionUndoError(
   }
   return { message: rawMessage || L("撤回失败，请稍后重试。", "Undo failed. Please try again.") };
 }
+
+export function parseEvolutionPayloadDelete(payloadJson?: string): boolean {
+  if (!payloadJson || !payloadJson.trim()) return false;
+  try {
+    const parsed = JSON.parse(payloadJson) as { delete?: unknown };
+    return Boolean(parsed && typeof parsed === "object" && parsed.delete === true);
+  } catch {
+    return false;
+  }
+}
+
+export type EvolutionApprovalBlockReason = "remote_delete" | "remote_readonly" | "loading" | "load_error" | null;
+
+export function getEvolutionApprovalGate(opts: {
+  isRemote: boolean;
+  isDelete: boolean;
+  loading: boolean;
+  loadError: string;
+  hasDetail: boolean;
+  expectedVersion?: number;
+}): {
+  canApprove: boolean;
+  remoteBlocked: boolean;
+  remoteDeleteBlocked: boolean;
+  blockReason: EvolutionApprovalBlockReason;
+} {
+  // Keep permanent-delete restriction independent so ordinary remote approvals can be toggled separately later.
+  const remoteDeleteBlocked = opts.isRemote && opts.isDelete;
+  const remoteBlocked = opts.isRemote;
+  if (remoteDeleteBlocked) {
+    return { canApprove: false, remoteBlocked, remoteDeleteBlocked, blockReason: "remote_delete" };
+  }
+  if (remoteBlocked) {
+    return { canApprove: false, remoteBlocked, remoteDeleteBlocked, blockReason: "remote_readonly" };
+  }
+  if (opts.loading && !opts.hasDetail) {
+    return { canApprove: false, remoteBlocked, remoteDeleteBlocked, blockReason: "loading" };
+  }
+  if (opts.loadError || !opts.hasDetail || opts.expectedVersion == null) {
+    return { canApprove: false, remoteBlocked, remoteDeleteBlocked, blockReason: "load_error" };
+  }
+  return { canApprove: true, remoteBlocked, remoteDeleteBlocked, blockReason: null };
+}
+
+export function getEvolutionApprovalStatusLabel(
+  approvalState: string,
+  execStatus: string | undefined,
+  L: EvolutionLFn,
+): string {
+  if (approvalState === "auto_updated") return L("自动更新", "Auto-updated");
+  if (approvalState === "undone") return L("已撤回", "Undone");
+  if (approvalState === "approved") {
+    return execStatus === "failed" ? L("已批准 · 执行失败", "Approved · Failed") : L("已批准", "Approved");
+  }
+  if (approvalState === "rejected") return L("已拒绝", "Rejected");
+  if (approvalState === "canceled") return L("已撤回", "Canceled");
+  return L("待审批", "Pending");
+}

@@ -692,7 +692,7 @@ function useTopicResolutionActions({
   const handleResolveApproval = useCallback(
     async (
       approvalId: string,
-      body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+      body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
     ) => {
       const updated = await api.resolveApproval(approvalId, {
         ...body,

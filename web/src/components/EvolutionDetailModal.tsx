@@ -48,7 +48,7 @@ function formatEvidenceTime(iso?: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function EvolutionDiffView({ beforeText, afterText, isDelete, failed }: { beforeText: string; afterText: string; isDelete?: boolean; failed?: boolean }) {
+export function EvolutionDiffView({ beforeText, afterText, isDelete, failed }: { beforeText: string; afterText: string; isDelete?: boolean; failed?: boolean }) {
   const { L } = useI18n();
   const diff = useMemo(() => diffEvolutionText(beforeText, isDelete ? "" : afterText), [beforeText, afterText, isDelete]);
   return (
@@ -72,7 +72,7 @@ function EvolutionDiffView({ beforeText, afterText, isDelete, failed }: { before
   );
 }
 
-function EvolutionEvidenceList({ details, agents, onJump }: { details: EvolutionEvidenceDetail[]; agents: Agent[]; onJump?: (tid: string, mid?: string) => void }) {
+export function EvolutionEvidenceList({ details, agents, onJump }: { details: EvolutionEvidenceDetail[]; agents: Agent[]; onJump?: (tid: string, mid?: string) => void }) {
   const { L } = useI18n();
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   if (details.length === 0) return null;
@@ -109,7 +109,7 @@ function EvolutionEvidenceList({ details, agents, onJump }: { details: Evolution
   );
 }
 
-function EvolutionMoveNotice({ detail, approval }: { detail: EvolutionDetailResponse; approval: Approval }) {
+export function EvolutionMoveNotice({ detail, approval }: { detail: EvolutionDetailResponse; approval: Approval }) {
   const { L } = useI18n();
   const moveId = detail.execResult?.moveId;
   if (!detail.hasMove && !detail.payload.move && !moveId) return null;

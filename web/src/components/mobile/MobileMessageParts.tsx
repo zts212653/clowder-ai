@@ -374,7 +374,7 @@ export function MobileSystemMessage({
   openWork: OpenWork;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
@@ -647,7 +647,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
   onCopyText: (text: string) => void;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
   ) => Promise<void>;
 };
 

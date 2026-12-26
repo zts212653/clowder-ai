@@ -28,6 +28,7 @@ type InboxResolveBody = {
   decision: "approve" | "reject" | "choose";
   option?: string;
   reason?: string;
+  expectedVersion?: number;
 };
 
 function formatApprovalStateLabel(apr: Approval, L: (zh: string, en: string) => string): string {

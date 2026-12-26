@@ -78,7 +78,7 @@ export interface MobileTimelineViewProps {
   onSelectFriendTopic: (topic: Topic) => void;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
   ) => Promise<void>;
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;

@@ -11,6 +11,7 @@ import {
 import type { Agent, Approval, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
+  EVOLUTION_APPLY_ACTION,
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   classifyApprovalState,
@@ -22,6 +23,7 @@ import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
+import { EvolutionApprovalCardBody } from "./EvolutionApprovalCardBody";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import "./InlineApprovalCard.css";
@@ -36,7 +38,7 @@ type Props = (
   agents: Agent[];
   onResolve: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
   ) => Promise<Approval | void>;
 };
 
@@ -91,9 +93,9 @@ function ApprovalStatusChip({
       </span>
     );
   }
-  if (approvalState === "canceled") {
-    return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
-  }
+  if (approvalState === "auto_updated") return <span className="inline-apr-chip is-approved"><Check size={11} /> {L("自动更新", "Auto-updated")}</span>;
+  if (approvalState === "undone") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Undone")}</span>;
+  if (approvalState === "canceled") return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
   if (approval.kind === "decision") {
     return (
       <span className="inline-apr-chip is-decision">
@@ -431,7 +433,11 @@ function ApprovalSettledSummary({
             : approval.execStatus === "failed"
               ? L("已批准 · 执行失败", "Approved · Execution failed")
               : L("已批准", "Approved")
-          : approvalState === "custom_reply"
+          : approvalState === "auto_updated"
+            ? L("已自动更新", "Auto-updated")
+            : approvalState === "undone"
+              ? L("已撤回", "Undone")
+              : approvalState === "custom_reply"
             ? L("自定义回复", "Custom response")
             : approvalState === "skipped"
               ? L("已跳过", "Skipped")
@@ -530,9 +536,9 @@ function useApprovalCardController({
 
   const submitting = submittingAction !== null;
   const runResolve = async (
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string; expectedVersion?: number },
     actionKey: Exclude<SubmittingAction, null> = body.decision,
-  ): Promise<{ ok: boolean; approval?: Approval }> => {
+  ): Promise<{ ok: boolean; approval?: Approval; error?: unknown }> => {
     if (submitting) return { ok: false };
     setSubmittingAction(actionKey);
     setErrMsg("");
@@ -542,7 +548,7 @@ function useApprovalCardController({
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
-      return { ok: false };
+      return { ok: false, error: e };
     } finally {
       setSubmittingAction(null);
     }
@@ -667,6 +673,7 @@ function ApprovalCard({
       : (approval.preview ?? []);
   const targetName = ctrl.agent?.displayName || approval.agentName || L("成员", "member");
 
+  const isEvolution = approval.actionType === EVOLUTION_APPLY_ACTION;
   const submitDecision = () => {
     if (!decisionForm.submission) return;
     void ctrl.runResolve(decisionForm.submission, decisionForm.submission.decision);
@@ -682,55 +689,70 @@ function ApprovalCard({
         <ApprovalStatusChip approval={approval} approvalState={approvalState} label={label} />
       </div>
 
-      {approval.summary && <div className="inline-apr-summary">{approval.summary}</div>}
-      <ApprovalWorks
-        approval={approval}
-        onOpen={(item) => {
-          if (onOpenWork) onOpenWork(item.workId, item.version, item, approval.id);
-          else ctrl.setPreview(item);
-        }}
-      />
-      {ctrl.preview && (
-        <ApprovalPreview
-          item={ctrl.preview}
+      {isEvolution ? (
+        <EvolutionApprovalCardBody
+          approval={approval}
           agents={agents}
           hostId={hostId}
           hostName={hostName}
-          onFillComposer={onFillComposer}
-          onClose={() => ctrl.setPreview(null)}
-          onFeedback={
-            isPending && approval.allowNote ? () => ctrl.requestReplacement(ctrl.preview!) : undefined
-          }
+          targetName={targetName}
+          submitting={ctrl.submitting}
+          submittingAction={ctrl.submittingAction}
+          onRunResolve={ctrl.runResolve}
         />
+      ) : (
+        <>
+          {approval.summary && <div className="inline-apr-summary">{approval.summary}</div>}
+          <ApprovalWorks
+            approval={approval}
+            onOpen={(item) => {
+              if (onOpenWork) onOpenWork(item.workId, item.version, item, approval.id);
+              else ctrl.setPreview(item);
+            }}
+          />
+          {ctrl.preview && (
+            <ApprovalPreview
+              item={ctrl.preview}
+              agents={agents}
+              hostId={hostId}
+              hostName={hostName}
+              onFillComposer={onFillComposer}
+              onClose={() => ctrl.setPreview(null)}
+              onFeedback={
+                isPending && approval.allowNote ? () => ctrl.requestReplacement(ctrl.preview!) : undefined
+              }
+            />
+          )}
+
+          <ApprovalPreviewRows rows={previewRows} />
+
+          <ApprovalDecisionOptions
+            approval={approval}
+            isPending={isPending}
+            submitting={ctrl.submitting}
+            pickedOptId={ctrl.pickedOptId}
+            setPickedOptId={ctrl.setPickedOptId}
+            customNote={ctrl.customNote}
+            setCustomNote={ctrl.setCustomNote}
+            picked={decisionForm.picked}
+            excess={excess}
+            noteRef={ctrl.noteRef}
+            onSubmitDecision={submitDecision}
+          />
+
+          <ApprovalCardFooter
+            approval={approval}
+            approvalState={approvalState}
+            isPending={isPending}
+            targetName={targetName}
+            decisionForm={decisionForm}
+            excess={excess}
+            ctrl={ctrl}
+            isRemoteHost={Boolean(hostId)}
+            onSubmitDecision={submitDecision}
+          />
+        </>
       )}
-
-      <ApprovalPreviewRows rows={previewRows} />
-
-      <ApprovalDecisionOptions
-        approval={approval}
-        isPending={isPending}
-        submitting={ctrl.submitting}
-        pickedOptId={ctrl.pickedOptId}
-        setPickedOptId={ctrl.setPickedOptId}
-        customNote={ctrl.customNote}
-        setCustomNote={ctrl.setCustomNote}
-        picked={decisionForm.picked}
-        excess={excess}
-        noteRef={ctrl.noteRef}
-        onSubmitDecision={submitDecision}
-      />
-
-      <ApprovalCardFooter
-        approval={approval}
-        approvalState={approvalState}
-        isPending={isPending}
-        targetName={targetName}
-        decisionForm={decisionForm}
-        excess={excess}
-        ctrl={ctrl}
-        isRemoteHost={Boolean(hostId)}
-        onSubmitDecision={submitDecision}
-      />
 
       {ctrl.errMsg && <div className="inline-apr-settled-err">{ctrl.errMsg}</div>}
     </div>
