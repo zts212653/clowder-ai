@@ -6,7 +6,9 @@ import {
   type Agent,
   type Approval,
   type CatGroupMember,
+  type CatGroupView,
   type DetectedHarness,
+  type FriendView,
   type Message,
   type Topic,
   type Work,
@@ -66,6 +68,8 @@ interface ChatTimelineViewProps {
   isCompanionTopic: boolean;
   isFriendTopic: boolean;
   groupMembers?: readonly CatGroupMember[];
+  activeGroup?: CatGroupView | null;
+  friendsById?: ReadonlyMap<string, FriendView>;
   friendHostCatName?: string;
   friendTargets?: readonly FriendDirectTarget[];
   orderedMessages?: readonly Message[];
@@ -318,6 +322,9 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
   const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
   const canContinueDirect = Boolean(viewProps.timelineActions.onContinueDirect);
   const canRelayViaLocalCat = Boolean(viewProps.timelineActions.onRelayViaLocalCat);
+  const canTightenFriendPolicy = Boolean(viewProps.timelineActions.onTightenFriendPolicy);
+  const canTightenGroupWakePolicy = Boolean(viewProps.timelineActions.onTightenGroupWakePolicy);
+  const canOpenGroupSafetySettings = Boolean(viewProps.timelineActions.onOpenGroupSafetySettings);
 
   const resolveChatQuoteSource = useCallback(
     (range: Range) =>
@@ -342,6 +349,8 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
       works: viewProps.works,
       worksById: viewProps.worksById,
       groupMembers: viewProps.groupMembers,
+      activeGroup: viewProps.activeGroup,
+      friendsById: viewProps.friendsById,
       friendTargets: viewProps.friendTargets,
       friendHostCatName: viewProps.friendHostCatName,
       canResolveApproval,
@@ -350,25 +359,18 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
       canSelectTopic,
       canContinueDirect,
       canRelayViaLocalCat,
+      canTightenFriendPolicy,
+      canTightenGroupWakePolicy,
+      canOpenGroupSafetySettings,
     }),
     [
-      viewProps.topic.id,
-      viewProps.topic.externalKey,
-      viewProps.replyFoldMode,
-      viewProps.agents,
-      viewProps.mentionAgents,
-      viewProps.agentMap,
-      viewProps.works,
-      viewProps.worksById,
-      viewProps.groupMembers,
-      viewProps.friendTargets,
-      viewProps.friendHostCatName,
-      canResolveApproval,
-      canRequestLogin,
-      canSpawnFromMessage,
-      canSelectTopic,
-      canContinueDirect,
-      canRelayViaLocalCat,
+      viewProps.topic.id, viewProps.topic.externalKey, viewProps.replyFoldMode,
+      viewProps.agents, viewProps.mentionAgents, viewProps.agentMap,
+      viewProps.works, viewProps.worksById, viewProps.groupMembers, viewProps.activeGroup,
+      viewProps.friendsById, viewProps.friendTargets, viewProps.friendHostCatName,
+      canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic,
+      canContinueDirect, canRelayViaLocalCat, canTightenFriendPolicy,
+      canTightenGroupWakePolicy, canOpenGroupSafetySettings,
     ],
   );
 

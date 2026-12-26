@@ -2,12 +2,15 @@ import { Check, Copy, GitBranch, Info } from "lucide-react";
 import { FriendGlassBoxRow } from "./FriendTimelineRows";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
+  isAutoAuthorizedGroupReply,
   type ActiveAgentState,
   type Approval,
   type Message,
   type Topic,
   type WorkCardRef,
 } from "../lib/api";
+import { extractFriendDeviceId } from "../lib/friendDm";
+import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { resolveAgentLastEventMs } from "../lib/agentSilence";
 import { isAuthErrorText } from "../lib/authError";
 import { useI18n } from "../lib/i18n";
@@ -391,6 +394,22 @@ function AgentMessageRow({
           isWaitingFirstToken={view.isWaitingFirstToken}
           hasLiveTrailingSteps={view.hasLiveTrailingSteps}
           silentHint={silentHint}
+          autoAllowBadge={
+            isAutoAuthorizedGroupReply(m) ? (
+              <AutoAllowWarningBadge
+                kind="group"
+                alreadyTightened={env.activeGroup?.wakePolicy === "confirm"}
+                onTighten={
+                  env.activeGroup && env.canTightenGroupWakePolicy
+                    ? () => actions.onTightenGroupWakePolicy(env.activeGroup!.id)
+                    : undefined
+                }
+                onOpenSettings={
+                  env.canOpenGroupSafetySettings ? actions.onOpenGroupSafetySettings : undefined
+                }
+              />
+            ) : undefined
+          }
         />
         <AgentMessageReplyAndNotes
           m={m}
@@ -477,6 +496,8 @@ function GroupSpeakerRow({
   const atts = m.attachments ?? [];
   const isCat = group.kind === "cat";
   const senderLabel = isCat ? group.catName : group.ownerName;
+  const showGroupAutoBadge = isCat && isAutoAuthorizedGroupReply(m);
+  const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
   const metaText = isCat
     ? `${formatGroupCatByline(group, resolvedLocale)} · ${formatTime(m.createdAt)}`
     : formatTime(m.createdAt);
@@ -531,6 +552,20 @@ function GroupSpeakerRow({
         <div className="msg-agent-head">
           <div className="msg-agent-head-left">
             <span className="msg-sender">{senderLabel}</span>
+            {showGroupAutoBadge && (
+              <AutoAllowWarningBadge
+                kind="group"
+                alreadyTightened={groupAlreadyTightened}
+                onTighten={
+                  env.activeGroup && env.canTightenGroupWakePolicy
+                    ? () => actions.onTightenGroupWakePolicy(env.activeGroup!.id)
+                    : undefined
+                }
+                onOpenSettings={
+                  env.canOpenGroupSafetySettings ? actions.onOpenGroupSafetySettings : undefined
+                }
+              />
+            )}
             <span className="msg-meta">{metaText}</span>
           </div>
         </div>
@@ -605,6 +640,10 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
   const silentHint = useAgentSilenceHint(isAgentStreaming, agentLastEventMs);
 
   if (classified.kind === "friend_glass") {
+    const friendDevId = extractFriendDeviceId(m);
+    const friendReplyPolicy = friendDevId
+      ? env.friendsById?.get(friendDevId)?.replyPolicy
+      : undefined;
     return (
       <FriendGlassBoxRow
         m={m}
@@ -613,6 +652,10 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         friendTargets={env.friendTargets}
         agentMap={env.agentMap}
         isHighlighted={props.isHighlighted}
+        friendReplyPolicy={friendReplyPolicy}
+        onTightenFriendPolicy={
+          env.canTightenFriendPolicy ? actions.onTightenFriendPolicy : undefined
+        }
         onOpenFile={actions.onOpenFile}
         onOpenWork={actions.onOpenWork}
         onOpenLightbox={actions.onOpenLightbox}

@@ -3,6 +3,7 @@ import { Check, ChevronRight, Copy, MessageSquare } from "lucide-react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import {
   api,
+  isAutoAuthorizedGroupReply,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -13,8 +14,10 @@ import {
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
+import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
+import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/messageCopy";
 import {
   classifyTimelineMessage,
@@ -163,6 +166,7 @@ function MobileGroupMessage({
         )}
       </div>
       <div className="m-msg-agent-acts">
+        {isCat && isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
         <span className="m-msg-agent-time">{formatMsgTime(msg.createdAt)}</span>
         {msg.content?.trim() && (
           <button
@@ -256,6 +260,10 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         topicId={topicId}
         agents={effectiveMentionAgents}
         agentMap={agentById}
+        onTightenFriendPolicy={async (deviceId) => {
+          await api.updateFriend(deviceId, { replyPolicy: "ask_before_send" });
+          onToast(L("已切回「发送前问我」", "Switched to \"Ask before sending\""));
+        }}
         onOpenFile={onOpenFile}
         onOpenLightbox={onOpenLightbox}
         onFillComposer={onFillComposer}
@@ -396,6 +404,8 @@ function MobileDmEntryCard({
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
   const isFriendDM = isFriendDMMessage(dm);
+  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+  const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
   const peerChip = dm.peerTopicId ? (
     isFriendDM ? (
       <FriendPeerTopicChip className="m-dm-peer-btn"
@@ -420,7 +430,21 @@ function MobileDmEntryCard({
           </span>
           {dm.peerDirection === "out" && peerChip}
         </span>
-        <span className="m-msg-agent-time">{formatMsgTime(dm.createdAt)}</span>
+        <span className="friend-glass-right">
+          {showAutoAllowBadge && (
+            <AutoAllowWarningBadge
+              kind="friend"
+              onTighten={
+                friendDeviceId
+                  ? async () => {
+                      await api.updateFriend(friendDeviceId, { replyPolicy: "ask_before_send" });
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <span className="m-msg-agent-time">{formatMsgTime(dm.createdAt)}</span>
+        </span>
       </div>
       {dm.content && (
         <div className="m-dm-item-body">
