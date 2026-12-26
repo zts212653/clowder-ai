@@ -10,6 +10,19 @@
   min-width: 0;
 }
 
+.inline-apr-card.is-risk,
+.inline-apr-chip.is-risk {
+  background: var(--amber-tint);
+}
+
+.inline-apr-chip.is-risk {
+  color: var(--amber);
+}
+
+.inline-apr-card.is-risk > .inline-apr-head + .inline-apr-kv {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 22%, transparent);
+}
+
 .inline-apr-head {
   display: flex;
   align-items: center;
@@ -108,6 +121,7 @@
 }
 
 .inline-apr-kv-k {
+  overflow-wrap: anywhere;
   width: 78px;
   flex-shrink: 0;
   font-size: 0.85714rem;

@@ -5,7 +5,7 @@ import {
   subscribeTopicEvents,
   type ActiveAgentState,
   type Approval,
-  type ApprovalResolveDecision,
+  type ApprovalResolveBody,
   type DeliveryMode,
   type Message,
   type Topic,
@@ -709,7 +709,7 @@ function useTopicResolutionActions({
   const handleResolveApproval = useCallback(
     async (
       approvalId: string,
-      body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
+      body: ApprovalResolveBody,
     ) => {
       const updated = await api.resolveApproval(approvalId, {
         ...body,

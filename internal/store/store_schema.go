@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS approvals (
 	title TEXT NOT NULL,
 	summary TEXT NOT NULL DEFAULT '',
 	payload_json TEXT NOT NULL DEFAULT '{}',
+	attention_json TEXT NOT NULL DEFAULT '',
 	preview_json TEXT NOT NULL DEFAULT '[]',
 	options_json TEXT NOT NULL DEFAULT '[]',
 	allow_note INTEGER NOT NULL DEFAULT 1,

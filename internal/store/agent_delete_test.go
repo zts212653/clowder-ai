@@ -106,7 +106,7 @@ func TestDeleteAgentWithCleanupAtomicallyClearsActiveRefsAndPreservesHistory(t *
 	if err != nil {
 		t.Fatalf("create settled approval: %v", err)
 	}
-	if _, _, err := st.ResolveApprovalCAS(ctx, settledApr.ID, ApprovalApproved, "Yes", "audit note", "用户"); err != nil {
+	if _, _, err := st.ResolveApprovalCAS(ctx, settledApr.ID, ApprovalApproved, "Yes", "audit note", "用户", ""); err != nil {
 		t.Fatalf("resolve settled approval: %v", err)
 	}
 	pendingCatApr, err := st.CreateApproval(ctx, Approval{

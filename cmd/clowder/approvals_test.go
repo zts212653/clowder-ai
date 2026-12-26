@@ -69,6 +69,21 @@ func TestAskAndScheduleProposeCLI(t *testing.T) {
 		t.Fatalf("unexpected ask approval: %+v", askRes)
 	}
 
+	if askRes.Options[0].Label != "方案A" {
+		t.Fatal(askRes.Options)
+	}
+	askOut.Reset()
+	if err := runAskCLI([]string{"--api", ts.URL, "--topic", tp.ID, "--from", "mock-cli", "继续吗？", "--option", "A (Recommended)", "--risk", "无法撤回", "--risk", "盲区::未测", "--json"}, dbPath, &askOut); err != nil {
+		t.Fatal(err)
+	}
+	var risk store.Approval
+	if err := json.Unmarshal(askOut.Bytes(), &risk); err != nil || len(risk.Preview) != 2 || risk.Preview[0].Tone != "risk" || risk.Preview[1].Label != "盲区" || risk.Options[0].Recommended || risk.Options[0].Label != "A" {
+		t.Fatal(askOut.String())
+	}
+	askOut.Reset()
+	if err := runApproveCLI([]string{"audit", "--json"}, dbPath, &askOut); err != nil || strings.TrimSpace(askOut.String()) != "[]" {
+		t.Fatal(err, askOut.String())
+	}
 	// 2. clowder schedule propose --json
 	var schedOut bytes.Buffer
 	err = runScheduleCLI([]string{

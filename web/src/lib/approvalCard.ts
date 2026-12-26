@@ -1,9 +1,62 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
 import { relayClient } from "./relayClient.ts";
 
 export const EVOLUTION_APPLY_ACTION = "evolution.apply";
 export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
+
+export function stripLegacyRecSuffix(label: string) {
+  return label.replace(/\s*[（(](推荐|recommended)[）)]$/i, "") || label;
+}
+
+export function classifyApprovalRisk(a: Pick<Approval, "preview" | "actionType">) {
+  return a.preview?.some(row => row.tone === "risk") ||
+    ["friend.send", "group.send", "schedule.delete", "agent.delete"].includes(a.actionType);
+}
+
+export function partitionApprovalPreview(rows: NonNullable<Approval["preview"]>) {
+  return { risks: rows.filter(r => r.tone === "risk"), rest: rows.filter(r => r.tone !== "risk") };
+}
+
+// One mounted card only. No observation means unknown, including submissions before the first intersection.
+export function useApprovalAttention(pending: boolean) {
+  const card = useRef<HTMLDivElement>(null);
+  const [opened, setOpened] = useState<string[]>([]);
+  const read = useRef<() => number | undefined>(() => undefined);
+  useEffect(() => {
+    if (!pending || !card.current || typeof IntersectionObserver === "undefined") return;
+    let intersecting = false, elapsed = 0;
+    let since: number | undefined;
+    const sync = () => {
+      const now = performance.now();
+      if (since !== undefined) elapsed += now - since;
+      since = intersecting && !document.hidden ? now : undefined;
+    };
+    const observer = new IntersectionObserver(entries => {
+      intersecting = entries[entries.length - 1].isIntersecting;
+      sync();
+    });
+    observer.observe(card.current);
+    document.addEventListener("visibilitychange", sync);
+    read.current = () => {
+      sync();
+      return elapsed || since !== undefined ? Math.round(elapsed) : undefined;
+    };
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+      read.current = () => undefined;
+    };
+  }, [pending]);
+  return {
+    card, opened,
+    markOpened: (id: string) => setOpened(prev => prev.includes(id) ? prev : [...prev, id]),
+    sample() {
+      const visibleMs = read.current();
+      return visibleMs === undefined ? undefined : { visibleMs, workOpened: opened.length > 0 };
+    },
+  };
+}
 
 export type ApprovalSettledState =
   | "pending"

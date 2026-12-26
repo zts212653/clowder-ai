@@ -390,6 +390,7 @@ export interface Message {
 }
 
 export interface ApprovalPreviewRow {
+  tone?: "risk";
   label: string;
   value: string;
   mono?: boolean;
@@ -400,6 +401,13 @@ export interface ApprovalOption {
   label: string;
   description?: string;
   recommended?: boolean;
+}
+
+export interface ApprovalResolveBody {
+  decision: ApprovalResolveDecision;
+  option?: string;
+  reason?: string;
+  attention?: { visibleMs: number; workOpened: boolean };
 }
 
 export type ApprovalResolveDecision = "approve" | "reject" | "choose" | "steer" | "skip";

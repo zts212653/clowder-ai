@@ -87,7 +87,20 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		}
 	}
 
-	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy)
+	attention := ""
+	if a := in.Attention; a != nil && a.VisibleMS != nil {
+		if pending, err := e.store.CountOtherPendingApprovals(ctx, id); err == nil {
+			ms := max(int64(0), min(*a.VisibleMS, 86_400_000))
+			sample := store.ApprovalAttention{VisibleMS: &ms, ActiveTopics: len(e.ActiveTopicIDs()), PendingApprovals: pending}
+			var payload struct{ WorkRefs []json.RawMessage }
+			if cur.Kind == store.ApprovalKindDecision && json.Unmarshal([]byte(cur.PayloadJSON), &payload) == nil && len(payload.WorkRefs) > 0 {
+				sample.WorkOpened = a.WorkOpened
+			}
+			raw, _ := json.Marshal(sample)
+			attention = string(raw)
+		}
+	}
+	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy, attention)
 	if err != nil {
 		return store.Approval{}, err
 	}

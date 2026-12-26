@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,6 +25,8 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
+var recommendationSuffix = regexp.MustCompile(`(?i)\s*[（(](推荐|recommended)[）)]$`)
+
 // runAskCLI submits a structured human decision card (`clowder ask`).
 func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
@@ -36,7 +40,8 @@ func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 	var rawOpts stringSliceFlag
 	fs.Var(&rawOpts, "option", `Selectable option (repeatable; use "Label::Description" for details)`)
 	fs.Var(&rawOpts, "opt", "Alias for --option")
-	var rawWorks stringSliceFlag
+	var rawWorks, risks stringSliceFlag
+	fs.Var(&risks, "risk", "Risk or Label::Risk (repeatable)")
 	fs.Var(&rawWorks, "work", "Attach a published work by slug or ID (repeatable)")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
@@ -46,6 +51,7 @@ func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 		"-summary": true, "--summary": true,
 		"-option": true, "--option": true,
 		"-opt": true, "--opt": true,
+		"-risk": true, "--risk": true,
 		"-work": true, "--work": true,
 	}, map[string]bool{
 		"-no-note": true, "--no-note": true,
@@ -56,7 +62,7 @@ func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(out, `usage: clowder ask "<question>" --option "选项一（推荐）" --option "选项二::补充说明" [--summary "..."] [--work <slug|id>]... [--no-note] [--json]`)
+		fmt.Fprintln(out, `usage: clowder ask "<question>" --option "选项一（推荐）" --option "选项二::补充说明" [--summary "..."] [--risk "标签::内容"]... [--work <slug|id>]... [--no-note] [--json]`)
 		return fmt.Errorf("missing question title")
 	}
 
@@ -72,17 +78,14 @@ func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 			continue
 		}
 		label, desc, _ := strings.Cut(raw, "::")
-		label = strings.TrimSpace(label)
-		desc = strings.TrimSpace(desc)
-		rec := strings.Contains(label, "推荐") || strings.Contains(strings.ToLower(label), "recommended")
-		opts = append(opts, store.ApprovalOption{
-			ID:          fmt.Sprintf("opt-%d", i+1),
-			Label:       label,
-			Description: desc,
-			Recommended: rec,
-		})
+		label, desc = strings.TrimSpace(label), strings.TrimSpace(desc)
+		plain := recommendationSuffix.ReplaceAllString(label, "")
+		rec := plain != label && plain != ""
+		if rec {
+			label = plain
+		}
+		opts = append(opts, store.ApprovalOption{ID: fmt.Sprintf("opt-%d", i+1), Label: label, Description: desc, Recommended: rec && len(risks) == 0})
 	}
-	allowNote := !*noNote
 	body := map[string]any{
 		"topicId":     strings.TrimSpace(*topicID),
 		"fromAgentId": strings.TrimSpace(*fromAgent),
@@ -91,21 +94,29 @@ func runAskCLI(args []string, defaultDB string, out io.Writer) error {
 		"title":       title,
 		"summary":     strings.TrimSpace(*summary),
 		"options":     opts,
-		"allowNote":   allowNote,
+		"allowNote":   !*noNote,
 	}
+	var preview []store.ApprovalPreviewRow
+	for _, r := range risks {
+		label, value, ok := strings.Cut(r, "::")
+		if !ok {
+			label, value = "风险提示", r
+		}
+		if strings.TrimSpace(value) == "" || strings.TrimSpace(label) == "" {
+			return fmt.Errorf("empty --risk label or value")
+		}
+		preview = append(preview, store.ApprovalPreviewRow{Label: strings.TrimSpace(label), Value: strings.TrimSpace(value), Tone: "risk"})
+	}
+	body["preview"] = preview
 	if len(rawWorks) > 0 {
-		works := make([]string, len(rawWorks))
-		copy(works, rawWorks)
-		body["payload"] = map[string]any{"works": works}
+		body["payload"] = map[string]any{"works": rawWorks}
 	}
 	created, err := postApprovalRequest(apiBase, body)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(created)
+		return writeJSONOut(out, created)
 	}
 	fmt.Fprintf(out, "已发出结构化拍板卡（id=%s）：%s（已进入收件箱与当前话题，等待人类确认）\n", created.ID, created.Title)
 	return nil
@@ -126,22 +137,58 @@ func runApproveCLI(args []string, defaultDB string, out io.Writer) error {
 		return runApproveListCLI(rest, defaultDB, out)
 	case "resolve", "decide":
 		return runApproveResolveCLI(rest, defaultDB, out)
+	case "audit":
+		return runApprovalAudit(rest, defaultDB, out)
 	case "cancel":
 		return runApproveCancelCLI(rest, defaultDB, out)
 	default:
 		printApproveUsage(out)
-		return fmt.Errorf("unknown approve subcommand %q (expected: propose | list | resolve | cancel)", sub)
+		return fmt.Errorf("unknown approve subcommand %q (expected: propose | list | resolve | cancel | audit)", sub)
 	}
+}
+
+func runApprovalAudit(args []string, path string, out io.Writer) error {
+	fs := flag.NewFlagSet("approve audit", flag.ContinueOnError)
+	fs.SetOutput(out)
+	days := fs.Int("days", 14, "Lookback days")
+	limit := fs.Int("limit", 200, "Latest decisions")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *days <= 0 || *limit <= 0 || fs.NArg() != 0 {
+		return fmt.Errorf("usage: clowder approve audit [--days 14] [--limit 200] [--json]")
+	}
+	db, err := store.OpenReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	rows, err := db.SummarizeApprovalAttention(context.Background(), *days, *limit)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return writeJSONOut(out, rows)
+	}
+	fmt.Fprintf(out, "近 %d 天最近 %d 条人工决策 · 短停留决策仅指卡片可见不足 3 秒，? 表示未知\n", *days, *limit)
+	for _, r := range rows {
+		kind := map[string]string{"decision": "普通拍板", "risk": "风险拍板", "action": "动作审批"}[r.Kind]
+		fmt.Fprintf(out, "%s 活跃话题 %s · 共 %d 有效 %d 未知 %d 短停留 %d 推荐命中 %d/%d 作品未打开 %d\n", kind, r.Load, r.Total, r.Valid, r.Unknown, r.Short, r.Hits, r.Recommended, r.Unopened)
+	}
+	return nil
 }
 
 func printApproveUsage(w io.Writer) {
 	fmt.Fprint(w, cliT(`用法:
   clowder approve propose --action <actionType> --title "<title>" [--summary "..."] [--payload '{...}'] [--preview "键=值"] [--wake always|on_reject|never] [--json]
+  clowder approve audit [--days 14] [--limit 200] [--json]
   clowder approve list [--status pending|handled] [--topic <id>] [--json]
   clowder approve resolve <id> [--approve | --reject | --steer | --skip | --option "<opt>"] [--reason "..."] [--json]
   clowder approve cancel <id> [--reason "..."]
 `, `Usage:
   clowder approve propose --action <actionType> --title "<title>" [--summary "..."] [--payload '{...}'] [--preview "key=value"] [--wake always|on_reject|never] [--json]
+  clowder approve audit [--days 14] [--limit 200] [--json]
   clowder approve list [--status pending|handled] [--topic <id>] [--json]
   clowder approve resolve <id> [--approve | --reject | --steer | --skip | --option "<opt>"] [--reason "..."] [--json]
   clowder approve cancel <id> [--reason "..."]
@@ -221,9 +268,7 @@ func runApproveProposeCLI(args []string, defaultDB string, out io.Writer) error 
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(created)
+		return writeJSONOut(out, created)
 	}
 	fmt.Fprintln(out, formatApprovalProposalResult(created))
 	return nil
@@ -255,13 +300,9 @@ func runApproveListCLI(args []string, defaultDB string, out io.Writer) error {
 		endpoint += "?" + enc
 	}
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(endpoint)
+	body, err := readApprovalResponse(resp, err, 2<<20)
 	if err != nil {
 		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
 	}
 	var payload struct {
 		Approvals []store.Approval `json:"approvals"`
@@ -270,9 +311,7 @@ func runApproveListCLI(args []string, defaultDB string, out io.Writer) error {
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(payload.Approvals)
+		return writeJSONOut(out, payload.Approvals)
 	}
 	if len(payload.Approvals) == 0 {
 		fmt.Fprintln(out, "暂无符合条件的审批记录")
@@ -340,20 +379,14 @@ func runApproveResolveCLI(args []string, defaultDB string, out io.Writer) error 
 		req.Header.Set("X-Clowder-Agent-Id", agentID)
 	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	body, err := readApprovalResponse(resp, err, 1<<20)
 	if err != nil {
 		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
 	}
 	var settled store.Approval
 	_ = json.Unmarshal(body, &settled)
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(settled)
+		return writeJSONOut(out, settled)
 	}
 	if settled.ExecStatus == store.ApprovalExecFailed {
 		if settled.ExecError != "" {
@@ -392,13 +425,9 @@ func runApproveCancelCLI(args []string, defaultDB string, out io.Writer) error {
 	raw, _ := json.Marshal(map[string]string{"reason": strings.TrimSpace(*reason)})
 	endpoint := strings.TrimRight(apiBase, "/") + "/api/v1/approvals/" + url.PathEscape(id) + "/cancel"
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(endpoint, "application/json", bytes.NewReader(raw))
+	_, err = readApprovalResponse(resp, err, 1<<20)
 	if err != nil {
 		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
 	}
 	fmt.Fprintf(out, "已撤回审批提案 %s\n", id)
 	return nil
@@ -417,10 +446,8 @@ func runScheduleCLI(args []string, defaultDB string, out io.Writer) error {
 		return runScheduleProposeCLI(rest, defaultDB, out)
 	case "list", "ls":
 		return runScheduleListCLI(rest, defaultDB, out)
-	case "test":
-		return runScheduleTestCLI(rest, defaultDB, out)
-	case "run":
-		return runScheduleRunCLI(rest, defaultDB, out)
+	case "test", "run":
+		return runScheduleCheckCLI(sub, rest, defaultDB, out)
 	default:
 		printScheduleCLIUsage(out)
 		return fmt.Errorf("unknown schedule subcommand %q (expected: propose | list | test | run)", sub)
@@ -458,13 +485,9 @@ func runScheduleListCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("cannot locate running Clowder server")
 	}
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(strings.TrimRight(apiBase, "/") + "/api/v1/schedules")
+	body, err := readApprovalResponse(resp, err, 2<<20)
 	if err != nil {
 		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
 	}
 	var payload struct {
 		Schedules []store.Schedule `json:"schedules"`
@@ -473,9 +496,7 @@ func runScheduleListCLI(args []string, defaultDB string, out io.Writer) error {
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(payload.Schedules)
+		return writeJSONOut(out, payload.Schedules)
 	}
 	if len(payload.Schedules) == 0 {
 		fmt.Fprintln(out, "当前暂无定时任务")
@@ -498,36 +519,43 @@ func runScheduleListCLI(args []string, defaultDB string, out io.Writer) error {
 	return nil
 }
 
-func runScheduleTestCLI(args []string, defaultDB string, out io.Writer) error {
-	fs := flag.NewFlagSet("schedule test", flag.ContinueOnError)
+func runScheduleCheckCLI(sub string, args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("schedule "+sub, flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
+	var force bool
+	if sub == "run" {
+		fs.BoolVar(&force, "force", false, "Skip pre-flight check script and wake agents directly")
+	}
 	asJSON := fs.Bool("json", false, "Output JSON")
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
 	}, map[string]bool{
+		"-force": true, "--force": true,
 		"-json": true, "--json": true,
 	})
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return fmt.Errorf("missing schedule ID (usage: clowder schedule test <scheduleId> [--json])")
+		return fmt.Errorf("missing schedule ID (usage: clowder schedule %s <scheduleId> [--json])", sub)
 	}
 	id := strings.TrimSpace(fs.Arg(0))
 	apiBase := resolvePeerAPIURL(*apiFlag, defaultDB)
 	if apiBase == "" {
 		return fmt.Errorf("cannot locate running Clowder server")
 	}
-	endpoint := strings.TrimRight(apiBase, "/") + "/api/v1/schedules/" + url.PathEscape(id) + "/test-check"
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Post(endpoint, "application/json", bytes.NewReader([]byte("{}")))
+	raw := []byte("{}")
+	if sub == "run" {
+		raw, _ = json.Marshal(map[string]bool{"skipCheck": force})
+	} else {
+		sub = "test-check"
+	}
+	endpoint := strings.TrimRight(apiBase, "/") + "/api/v1/schedules/" + url.PathEscape(id) + "/" + sub
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Post(endpoint, "application/json", bytes.NewReader(raw))
+	body, err := readApprovalResponse(resp, err, 2<<20)
 	if err != nil {
 		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
 	}
 	if *asJSON {
 		var pretty bytes.Buffer
@@ -538,6 +566,39 @@ func runScheduleTestCLI(args []string, defaultDB string, out io.Writer) error {
 		fmt.Fprintln(out, string(body))
 		return nil
 	}
+	if sub == "test-check" {
+		return printScheduleTest(out, body)
+	}
+	var res struct {
+		Triggered   bool   `json:"triggered"`
+		TopicID     string `json:"topicId"`
+		MessageID   string `json:"messageId"`
+		CheckResult *struct {
+			Status   string `json:"status"`
+			ExitCode int    `json:"exitCode"`
+			Summary  string `json:"summary"`
+		} `json:"checkResult"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return err
+	}
+	if res.Triggered {
+		if res.CheckResult != nil && res.CheckResult.Status == "error" {
+			fmt.Fprintf(out, "前置脚本异常，已唤醒成员排查修复（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
+			return nil
+		}
+		fmt.Fprintf(out, "已触发唤醒（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
+		return nil
+	}
+	if res.CheckResult != nil {
+		fmt.Fprintf(out, "未唤醒成员（status=%s, exit=%d）：%s（如需跳过条件强制唤醒，请加 --force）\n", res.CheckResult.Status, res.CheckResult.ExitCode, res.CheckResult.Summary)
+		return nil
+	}
+	fmt.Fprintln(out, "未触发唤醒")
+	return nil
+}
+
+func printScheduleTest(out io.Writer, body []byte) error {
 	var res struct {
 		Status     string `json:"status"`
 		ExitCode   int    `json:"exitCode"`
@@ -570,78 +631,6 @@ func runScheduleTestCLI(args []string, defaultDB string, out io.Writer) error {
 	if strings.TrimSpace(res.Stderr) != "" {
 		fmt.Fprintf(out, "--- stderr ---\n%s\n", res.Stderr)
 	}
-	return nil
-}
-
-func runScheduleRunCLI(args []string, defaultDB string, out io.Writer) error {
-	fs := flag.NewFlagSet("schedule run", flag.ContinueOnError)
-	fs.SetOutput(out)
-	apiFlag := fs.String("api", "", "Clowder API base URL")
-	force := fs.Bool("force", false, "Skip pre-flight check script and wake agents directly")
-	asJSON := fs.Bool("json", false, "Output JSON")
-	reordered := reorderFlagsFirst(args, map[string]bool{
-		"-api": true, "--api": true,
-	}, map[string]bool{
-		"-force": true, "--force": true,
-		"-json": true, "--json": true,
-	})
-	if err := fs.Parse(reordered); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("missing schedule ID (usage: clowder schedule run <scheduleId> [--force] [--json])")
-	}
-	id := strings.TrimSpace(fs.Arg(0))
-	apiBase := resolvePeerAPIURL(*apiFlag, defaultDB)
-	if apiBase == "" {
-		return fmt.Errorf("cannot locate running Clowder server")
-	}
-	raw, _ := json.Marshal(map[string]any{"skipCheck": *force})
-	endpoint := strings.TrimRight(apiBase, "/") + "/api/v1/schedules/" + url.PathEscape(id) + "/run"
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Post(endpoint, "application/json", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, body)
-	}
-	if *asJSON {
-		var pretty bytes.Buffer
-		if json.Indent(&pretty, body, "", "  ") == nil {
-			fmt.Fprintln(out, pretty.String())
-			return nil
-		}
-		fmt.Fprintln(out, string(body))
-		return nil
-	}
-	var res struct {
-		Triggered   bool   `json:"triggered"`
-		TopicID     string `json:"topicId"`
-		MessageID   string `json:"messageId"`
-		CheckResult *struct {
-			Status   string `json:"status"`
-			ExitCode int    `json:"exitCode"`
-			Summary  string `json:"summary"`
-		} `json:"checkResult"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return err
-	}
-	if res.Triggered {
-		if res.CheckResult != nil && res.CheckResult.Status == "error" {
-			fmt.Fprintf(out, "前置脚本异常，已唤醒成员排查修复（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
-			return nil
-		}
-		fmt.Fprintf(out, "已触发唤醒（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
-		return nil
-	}
-	if res.CheckResult != nil {
-		fmt.Fprintf(out, "未唤醒成员（status=%s, exit=%d）：%s（如需跳过条件强制唤醒，请加 --force）\n", res.CheckResult.Status, res.CheckResult.ExitCode, res.CheckResult.Summary)
-		return nil
-	}
-	fmt.Fprintln(out, "未触发唤醒")
 	return nil
 }
 
@@ -701,9 +690,7 @@ func runScheduleProposeCLI(args []string, defaultDB string, out io.Writer) error
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(created)
+		return writeJSONOut(out, created)
 	}
 	fmt.Fprintf(out, "已提交定时任务审批提案（id=%s, action=%s, status=pending）：%s（等待人类批准后生效）\n", created.ID, created.ActionType, created.Title)
 	return nil
@@ -773,19 +760,27 @@ func postApprovalRequest(apiBase string, body map[string]any) (store.Approval, e
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(apiBase), "/") + "/api/v1/approvals"
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(endpoint, "application/json", bytes.NewReader(raw))
+	respBody, err := readApprovalResponse(resp, err, 1<<20)
 	if err != nil {
 		return store.Approval{}, fmt.Errorf("submit approval: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return store.Approval{}, parseAPIError(resp.StatusCode, respBody)
 	}
 	var created store.Approval
 	if err := json.Unmarshal(respBody, &created); err != nil {
 		return store.Approval{}, err
 	}
 	return created, nil
+}
+
+func readApprovalResponse(resp *http.Response, err error, limit int64) ([]byte, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err == nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		err = parseAPIError(resp.StatusCode, body)
+	}
+	return body, err
 }
 
 func parseAPIError(status int, body []byte) error {

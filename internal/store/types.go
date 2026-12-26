@@ -667,6 +667,7 @@ const (
 
 // ApprovalPreviewRow is one structured key-value row rendered inside an approval card.
 type ApprovalPreviewRow struct {
+	Tone  string `json:"tone,omitempty"`
 	Label string `json:"label"`
 	Value string `json:"value"`
 	Mono  bool   `json:"mono,omitempty"`
