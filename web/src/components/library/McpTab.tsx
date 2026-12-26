@@ -1,9 +1,9 @@
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { Plus } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, type Agent, type LibraryDiscoveredMCPGroup, type LibraryMCPServer, type LibraryTargetInfo, type LibraryViewData } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { useDialogFocusTrap } from "../../lib/useDialogFocusTrap";
+import { ModalDialog } from "../../ui/ModalDialog";
 import { groupTwinTargets } from "./LibraryAgentIcons";
 import { WebSearchConfigModal } from "./WebSearchConfigModal";
 import { BrowserMcpModals } from "./BrowserMcpModals";
@@ -364,8 +364,6 @@ export function McpTab({
   const [routerRefreshing, setRouterRefreshing] = useState(false);
   const [mcpFormTarget, setMcpFormTarget] = useState<McpFormTarget | null>(null);
   const [externalConfirm, setExternalConfirm] = useState<ExternalConfirmState | null>(null);
-  const confirmDialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(confirmDialogRef, { active: Boolean(externalConfirm) });
 
   const mcpTargets = useMemo(() => data.targets.filter((t) => t.canMcp), [data]);
   const mcpTargetGroups = useMemo(() => groupTwinTargets(mcpTargets), [mcpTargets]);
@@ -456,8 +454,10 @@ export function McpTab({
       />
 
       {externalConfirm && (
-        <div className="modal-backdrop" onClick={() => !busy && setExternalConfirm(null)} onKeyDown={(e) => { if (e.key === "Escape" && !busy) setExternalConfirm(null); }}>
-          <div ref={confirmDialogRef} className="lib-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <ModalDialog
+          onRequestClose={() => { if (!busy) setExternalConfirm(null); }}
+        >
+          <div className="lib-modal">
             <div className="modal-head lib-modal-head">
               <span className="modal-title">{externalConfirm.action === "disable" ? L(`停用「${externalConfirm.name}」`, `Disable "${externalConfirm.name}"`) : L(`移除「${externalConfirm.name}」`, `Remove "${externalConfirm.name}"`)}</span>
             </div>
@@ -475,7 +475,7 @@ export function McpTab({
               </div>
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
     </>
   );

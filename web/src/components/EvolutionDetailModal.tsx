@@ -14,7 +14,7 @@ import {
 } from "../lib/evolutionDiff";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
-import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
+import { ModalDialog } from "../ui/ModalDialog";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import "./EvolutionDetailModal.css";
 
@@ -356,8 +356,6 @@ export function EvolutionDetailModal({
   approval: initialApproval, agents, hostId, hostName, onClose, onUpdated, onJumpToMessage, onManageTarget,
 }: EvolutionDetailModalProps) {
   const { L } = useI18n();
-  const modalRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(modalRef);
 
   const isRemoteContext = Boolean(hostId) || relayClient.isRemoteMode();
   const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, onUpdated, L });
@@ -370,12 +368,6 @@ export function EvolutionDetailModal({
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);
   const statusDisplay = getStatusDisplay(approval, L);
   const notApplied = approval.status !== "approved" || isFailed;
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const title = detail?.targetLabel || approval.title || formatEvolutionTargetFallback(detail?.payload.targetType ?? parsedExec?.targetType, L);
   const versionLabel = legacy403 ? "" : formatEvolutionVersionLabel({
@@ -401,8 +393,8 @@ export function EvolutionDetailModal({
         : isFailed ? L("拟议改动（未生效）", "Proposed changes (not applied)") : L("内容变化", "Changes");
 
   const modal = (
-    <div className="evo-scrim" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={modalRef} className="evo-modal" tabIndex={-1}>
+    <ModalDialog className="evo-scrim" ariaLabel={title} onRequestClose={onClose}>
+      <div className="evo-modal">
         <div className="evo-head">
           <div className="evo-head-main">
             <div className="evo-title-row">
@@ -483,7 +475,7 @@ export function EvolutionDetailModal({
           L={L}
         />
       </div>
-    </div>
+    </ModalDialog>
   );
   return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }

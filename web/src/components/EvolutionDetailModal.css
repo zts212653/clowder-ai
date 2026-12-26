@@ -1,5 +1,5 @@
 /* Evolution auto-update detail modal */
-.evo-scrim { position: fixed; inset: 0; z-index: var(--z-modal); background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.evo-scrim { position: fixed; inset: 0; z-index: var(--z-modal); background: transparent; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .evo-modal { width: min(620px, 100%); max-height: min(86vh, 760px); display: flex; flex-direction: column; border-radius: var(--r-lg); background: var(--elevated); box-shadow: var(--shadow-pop); overflow: hidden; color: var(--ink); }
 .evo-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--hairline); flex-shrink: 0; }
 .evo-head-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }

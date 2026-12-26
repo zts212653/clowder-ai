@@ -167,6 +167,7 @@ interface SelectFieldPopoverProps<T extends string> {
   listboxId: string;
   ariaLabel?: string;
   popRef: RefObject<HTMLDivElement | null>;
+  anchorEl: HTMLElement | null;
   listRef: RefObject<HTMLDivElement | null>;
   searchRef: RefObject<HTMLInputElement | null>;
   popPos: { top: number; left: number; minWidth: number };
@@ -288,7 +289,7 @@ function SelectFieldPopover<T extends string>(p: SelectFieldPopoverProps<T>) {
         )}
       </div>
     </div>,
-    document.body,
+    p.anchorEl?.closest("dialog") ?? document.body,
   );
 }
 
@@ -511,6 +512,7 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
           listboxId={listboxId}
           ariaLabel={props.ariaLabel}
           popRef={ctrl.popRef}
+          anchorEl={ctrl.triggerRef.current}
           listRef={ctrl.listRef}
           searchRef={ctrl.searchRef}
           popPos={ctrl.popPos}

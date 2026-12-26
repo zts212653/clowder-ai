@@ -1,12 +1,11 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, type Project, type Topic } from "../../lib/api";
-import { recoverFocusAfterDisable } from "../../lib/dialogFocus";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
-import { useDialogFocusTrap } from "../../lib/useDialogFocusTrap";
 import { LocalFolderPicker, shortenHomePath } from "../../ui/FolderPickerPopover";
+import { ModalDialog, recoverFocusAfterDisable } from "../../ui/ModalDialog";
 import { SelectField } from "../../ui/SelectField";
 
 export function restoreTopicProjectFocus(sidebar: HTMLElement, topicId: string, trigger?: HTMLElement | null) {
@@ -39,7 +38,6 @@ export function TopicProjectDialog({ onSave, onRegisterProjectPath, ...props }: 
 }) {
   const { L } = useI18n();
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(dialog, { restoreFocus: false });
   const [selected, setSelected] = useState("");
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
@@ -106,9 +104,13 @@ export function TopicProjectForm({
   const busy = topic.status === "working";
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (!saving && e.target === e.currentTarget) onClose(); }}>
-      <div ref={dialogRef} className="modal sb-topic-project" role="dialog" aria-modal="true" aria-label={label}
-        onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing && !saving) { e.stopPropagation(); onClose(); } }}>
+    <ModalDialog
+      ariaLabel={label}
+      restoreFocus={false}
+      backdropCloseEvent="mousedown"
+      onRequestClose={() => { if (!saving) onClose(); }}
+    >
+      <div ref={dialogRef} className="modal sb-topic-project">
         <header><h3>{label}</h3><strong>{getTopicDisplayTitle(topic.title, L)}</strong></header>
         {options.length > 0 ? <div>
           {/* Close the portaled list when work starts. The chosen project lives in the dialog. */}
@@ -137,6 +139,6 @@ export function TopicProjectForm({
           </button>
         </footer>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

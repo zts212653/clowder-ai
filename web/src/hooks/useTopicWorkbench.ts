@@ -357,7 +357,7 @@ function useSceneExpandedEffects(params: {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (document.querySelector(".modal-backdrop, .md-lightbox-backdrop")) return;
+      if (document.querySelector(".modal-backdrop, dialog[open], .md-lightbox-backdrop")) return;
       setSceneExpanded(false);
     };
     window.addEventListener("keydown", onKey);

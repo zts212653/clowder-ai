@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
-import { recoverFocusAfterDisable } from "../lib/dialogFocus";
+import { recoverFocusAfterDisable } from "./ModalDialog";
 import { relayClient } from "../lib/relayClient";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
 import { buildTopicDeepLink, buildTopicMarkdownLink } from "../lib/topicLink";

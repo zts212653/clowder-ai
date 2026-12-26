@@ -380,6 +380,6 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps) {
         onClose={props.onClose}
       />
     </div>,
-    document.body,
+    props.anchorRef.current?.closest("dialog") ?? document.body,
   );
 }

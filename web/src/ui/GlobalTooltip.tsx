@@ -368,9 +368,26 @@ export function GlobalTooltip() {
 
   const show = tipState.visible && parsed.main.length > 0;
 
+  // Promote visible tooltip into browser top-layer so it stays above native <dialog showModal()>.
+  useEffect(() => {
+    const el = tipRef.current;
+    if (!el || typeof el.showPopover !== "function") return;
+    try {
+      if (show) {
+        if (el.matches(":popover-open")) el.hidePopover();
+        el.showPopover();
+      } else if (el.matches(":popover-open")) {
+        el.hidePopover();
+      }
+    } catch {
+      // Fallback gracefully to fixed z-index positioning when Popover API is unavailable.
+    }
+  }, [show, tipState.anchor, tipState.text]);
+
   return createPortal(
     <div
       ref={tipRef}
+      popover="manual"
       role="tooltip"
       aria-hidden={!show}
       className={show ? "clowder-tooltip clowder-tooltip-visible" : "clowder-tooltip"}

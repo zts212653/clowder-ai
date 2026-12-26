@@ -110,6 +110,8 @@ function usePresetPopoverDismiss({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         escCancelRef.current = true;
         customDirtyRef.current = false;
         setOpen(false);
@@ -132,6 +134,7 @@ function usePresetPopoverDismiss({
 
 interface PresetNumberPopoverProps {
   popRef: RefObject<HTMLDivElement | null>;
+  anchorEl: HTMLElement | null;
   pos: { top: number; left: number };
   popTitle?: string;
   rangeHint?: string;
@@ -257,7 +260,7 @@ function PresetNumberPopover(p: PresetNumberPopoverProps) {
       )}
       <PresetNumberCustomRow {...p} />
     </div>,
-    document.body,
+    p.anchorEl?.closest("dialog") ?? document.body,
   );
 }
 
@@ -395,6 +398,7 @@ function PresetNumberField(props: PresetNumberFieldProps) {
       {ctrl.open && (
         <PresetNumberPopover
           popRef={ctrl.popRef}
+          anchorEl={ctrl.triggerRef.current}
           pos={ctrl.pos}
           popTitle={props.popTitle}
           rangeHint={props.rangeHint}

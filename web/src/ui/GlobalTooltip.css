@@ -1,7 +1,13 @@
 .clowder-tooltip {
   position: fixed;
+  inset: auto;
   top: 0;
   left: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
   z-index: var(--z-tooltip);
   pointer-events: none;
   max-width: min(296px, calc(100vw - 16px));

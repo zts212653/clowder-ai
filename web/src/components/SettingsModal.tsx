@@ -36,7 +36,7 @@ import type { FeedbackDraft } from "../lib/feedback";
 import type { NewTopicButtonPosition } from "../lib/newTopicPrefs";
 import type { NotificationPrefs } from "../lib/notifications";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
-import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
+import { ModalDialog } from "../ui/ModalDialog";
 import { VIEW_CACHE_KEYS, fetchCached, getCached, setCached, subscribeCached, type HostRelayPolicyCache } from "../lib/viewCache";
 import { AccountsSettingsTab } from "./AccountsSettingsTab";
 import { syncDetectedHarnesses } from "../ui/AgentAvatar";
@@ -545,7 +545,7 @@ function useSettingsModalNavigation({
   const [accountsFocusAdapter, setAccountsFocusAdapter] = useState<string>(() =>
     initialTab === "accounts" ? initialFocusAdapter ?? "" : "",
   );
-  const { flushPendingMemberSave, openPop, setOpenPop } = members;
+  const { flushPendingMemberSave, setOpenPop } = members;
 
   useEffect(() => {
     if (remoteDevicesDisabled && tab === "devices") {
@@ -598,21 +598,6 @@ function useSettingsModalNavigation({
     [flushPendingMemberSave, L, membersLeaveGuardRef, remoteDevicesDisabled, setOpenPop, tab],
   );
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if (e.key === "Escape") {
-        if (openPop !== "none") {
-          setOpenPop("none");
-          return;
-        }
-        handleCloseModal();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [handleCloseModal, openPop, setOpenPop]);
-
   return {
     tab,
     cliFocusAdapter,
@@ -633,15 +618,10 @@ function useSettingsModalController(props: SettingsModalProps) {
   const { L } = useI18n();
   const styleCopy = getStyleCopy(uiStyle, resolvedLocale);
 
-  const dialogRef = useRef<HTMLDivElement>(null);
   const memberAddRef = useRef<HTMLButtonElement>(null);
   const membersLeaveGuardRef = useRef<MembersLeaveGuardHandle | null>(null);
   const onAgentsChangedRef = useRef(onAgentsChanged);
   onAgentsChangedRef.current = onAgentsChanged;
-
-  useDialogFocusTrap(dialogRef, {
-    initialFocusRef: initialTab === "members" && initialFocusMemberAdd ? memberAddRef : undefined,
-  });
 
   const cliUpdateView = useSyncExternalStore(
     subscribeCLIUpdateState, getCLIUpdateState, getCLIUpdateState,
@@ -676,7 +656,7 @@ function useSettingsModalController(props: SettingsModalProps) {
   });
 
   return {
-    dialogRef, presets, styleCopy, memberAddRef, membersLeaveGuardRef, onAgentsChangedRef, cliUpdatableCount,
+    presets, styleCopy, memberAddRef, membersLeaveGuardRef, onAgentsChangedRef, cliUpdatableCount,
     harnesses, accountsSnap, scanning, remoteDevicesDisabled, loadHarnesses, members, styleSwitch, nav,
   };
 }
@@ -686,9 +666,10 @@ export function SettingsModal(props: SettingsModalProps) {
   const c = useSettingsModalController(props);
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => {
+    <ModalDialog
+      ariaLabel={t("settings.title")}
+      initialFocusRef={props.initialTab === "members" && props.initialFocusMemberAdd ? c.memberAddRef : undefined}
+      onRequestClose={() => {
         if (c.members.openPop !== "none") {
           c.members.setOpenPop("none");
           return;
@@ -697,16 +678,11 @@ export function SettingsModal(props: SettingsModalProps) {
       }}
     >
       <div
-        ref={c.dialogRef}
         className={`settings-modal${c.nav.tab === "feedback" ? " is-feedback" : ""}`}
         onClick={(e) => {
           e.stopPropagation();
           if (c.members.openPop !== "none") c.members.setOpenPop("none");
         }}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("settings.title")}
-        tabIndex={-1}
       >
         <SettingsNav
           tab={c.nav.tab}
@@ -744,6 +720,6 @@ export function SettingsModal(props: SettingsModalProps) {
           />
         </section>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

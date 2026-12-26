@@ -33,7 +33,7 @@ export function useWindowFullscreenShell(
       ) {
         return;
       }
-      if (document.querySelector(".modal-backdrop, .md-lightbox-backdrop, .work-share-pop")) return;
+      if (document.querySelector(".modal-backdrop, dialog[open], .md-lightbox-backdrop, .work-share-pop")) return;
       onEscape();
       e.preventDefault();
       e.stopPropagation();
