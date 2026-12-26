@@ -11,16 +11,18 @@ export const isFixCommitSubject = (subject) =>
   /^(fix|hotfix|bugfix)(\(|:|\s)/i.test(subject) || subject.includes("修复");
 
 export const churnLogArgs = [
-  "log", "--first-parent", "-100", "--raw", "--numstat", "-M", "-z", "--format=%x00%x01%s",
+  "log", "--first-parent", "-100", "--raw", "--numstat", "-M", "-z", "--format=%x00%x01%H %s",
 ];
 
 /**
- * Parse `git log --first-parent --raw --numstat -M -z --format=%x00%x01%s`
+ * Parse `git log --first-parent --raw --numstat -M -z --format=%x00%x01%H %s`
  * (or `--numstat -M -z` without `--raw`). Each tuple is [oldPath, newPathOrNull, added, deleted].
  */
 export function parseChurnLog(log) {
   return log.split("\0\x01").slice(1).map((commit) => {
-    const [subject, ...fields] = commit.split("\0");
+    const [header, ...fields] = commit.split("\0");
+    const sha = header.match(/^([a-f0-9]{40}) /)?.[1];
+    const subject = sha ? header.slice(41) : header;
     const deletedPaths = new Set(), files = [];
     for (let i = 0; i < fields.length;) {
       const f = fields[i++];
@@ -39,7 +41,7 @@ export function parseChurnLog(log) {
       const oldPath = num[3] || fields[i++], rawNew = num[3] || fields[i++];
       files.push([oldPath, deletedPaths.has(rawNew) ? null : rawNew, added, deleted]);
     }
-    return { subject, files };
+    return sha ? { subject, files, sha } : { subject, files };
   });
 }
 
@@ -77,6 +79,8 @@ export function summarizeRecentChurn(commits, { windowSize = 100, reworkWindowSi
         const withinRework = prevIdx !== undefined && index - prevIdx <= reworkWindowSize;
         if (fix) {
           entry.fixCount++;
+          if (commit.sha) entry.lastFixSha = commit.sha;
+          else delete entry.lastFixSha;
           if (withinRework) entry.reworkCount++;
         } else if (withinRework && stats.hasStats && stats.deleted >= MIN_REWRITE_DEL_LINES) {
           entry.reworkCount++;

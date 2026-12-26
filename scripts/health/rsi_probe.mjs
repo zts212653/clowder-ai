@@ -35,7 +35,7 @@ const DURATION_UNITS_MS = { ns: 1e-6, us: 1e-3, "µs": 1e-3, "μs": 1e-3, ms: 1,
 
 const LAYER = {
   "ratchet-violation": 0, "runtime-slow": 1, "bench-mem-regression": 1, "ci-duration-regression": 1,
-  "monitor-stale": 2, "collection-integrity": 2, "rework-hotspot": 3, "conserved-spike": 3, "ratchet-tighten": 4,
+  "monitor-stale": 2, "collection-integrity": 2, "rework-hotspot": 3, "conserved-spike": 3, "compat-sunset-soon": 4, "ratchet-tighten": 4,
 };
 const LAYER_PRIORITY = { "runtime-slow": 0, "bench-mem-regression": 1, "ci-duration-regression": 2 };
 const medianOf = (nums) => (nums.length % 2 ? median(nums) : Math.round(median(nums)));
@@ -55,7 +55,8 @@ export function collectRecentFixChurn(root, { logOverride, commits } = {}) {
 function churnEntry(churn, file) {
   const v = churn?.get?.(file);
   if (v == null) return { fixCount: 0, reworkCount: 0 };
-  return typeof v === "number" ? { fixCount: v, reworkCount: 0 } : { fixCount: Number(v.fixCount) || 0, reworkCount: Number(v.reworkCount) || 0 };
+  if (typeof v === "number") return { fixCount: v, reworkCount: 0 };
+  return { fixCount: Number(v.fixCount) || 0, reworkCount: Number(v.reworkCount) || 0, lastFixSha: v.lastFixSha };
 }
 
 export function collectConservedWindow(root, parsedCommits) {
@@ -352,10 +353,10 @@ const STRENGTH_BY_KIND = {
   "ratchet-tighten": (f) => [(f.improvements || []).length, 0],
 };
 
-export function evaluateRsiProbe({
-  head, cache = {}, benchHistory = [], files, ratchet, result, churn,
+export function collectProbeCandidates({
+  cache = {}, benchHistory = [], files, ratchet, result, churn,
   hotspots = new Set(), maxHeadroom = 15, now = Date.now(),
-  benchMeta = null, ciMeta = null, missingL1 = [], conserved = null, runtimeSlow = null, state = {}, cooldown = 0,
+  benchMeta = null, ciMeta = null, missingL1 = [], conserved = null, runtimeSlow = null,
 }) {
   const candidates = [], violations = new Map();
   const add = (kind, file, reason, evidence, nextStep, key = file, facts = {}, verify = null) => {
@@ -372,10 +373,13 @@ export function evaluateRsiProbe({
     hit.facts.rules.push(v.rule);
     hit.facts.count++;
   }
-
+  for (const w of result.warnings || []) {
+    if (w.rule === "compat-sunset-soon") add(w.rule, w.target, "兼容代码即将退役", [w.message],
+      "核对兼容期限和调用方", w.target, { daysLeft: w.actual });
+  }
   if (runtimeSlow) {
     add("runtime-slow", "internal/server/http_log.go", runtimeSlow.reason, runtimeSlow.evidence,
-      "定位慢路由根因并补充查询计划/回归测试，升级后观察 24h 确认消除", "runtime-slow", runtimeSlow.facts);
+      "定位慢路由根因并补充查询计划/回归测试，升级后观察 24h 确认消除", "runtime-slow", runtimeSlow.facts, ["clowder logs -grep request.slow"]);
   }
 
   const memRegressions = Array.isArray(benchHistory?.at?.(-1)?.memRegressions) ? benchHistory.at(-1).memRegressions : [];
@@ -385,7 +389,7 @@ export function evaluateRsiProbe({
       `核心基准 ${worst.key} 内存分配回归 +${worst.deltaPct.toFixed(1)}%（单项最差）`,
       memRegressions.map((r) => `${r.key}: ${r.baseBytes} -> ${r.curBytes} B/op (${r.ratio.toFixed(2)}x, +${r.deltaPct.toFixed(1)}%)`),
       "定位堆分配增涨提交并运行 make bench 复核", `bench-mem:${worst.key}`,
-      { deltas: Object.fromEntries(memRegressions.map((r) => [r.key, r.deltaPct])), worst: worst.key, deltaPct: worst.deltaPct });
+      { deltas: Object.fromEntries(memRegressions.map((r) => [r.key, r.deltaPct])), worst: worst.key, deltaPct: worst.deltaPct }, ["make bench"]);
   }
 
   const monitor = monitorStatus({ now, benchMeta, ciMeta, missingL1 });
@@ -424,26 +428,42 @@ export function evaluateRsiProbe({
     }
   }
 
-  const hotspotFiles = new Set(hotspots || []);
+  const hotspotFiles = new Set(hotspots || []), groups = new Map();
   for (const [file, info] of files) {
     const loc = info?.loc ?? 0;
     const limit = Object.hasOwn(ratchet.files, file) ? ratchet.files[file] + ratchet.limits.fileBuffer : ratchet.limits.newFileMaxLoc ?? DEFAULT_LIMITS.newFileMaxLoc;
     const left = limit - loc;
-    const { fixCount, reworkCount } = churnEntry(churn, file);
+    const { fixCount, reworkCount, lastFixSha } = churnEntry(churn, file);
     const tight = !file.endsWith(".css") && left >= 0 && left <= maxHeadroom;
     const isHotspot = hotspotFiles.has(file);
     if (!((fixCount >= RECENT_FIX_LIMIT || reworkCount >= RECENT_REWORK_LIMIT) && (loc >= SMALL_FILE_LOC || isHotspot || tight)) && !violations.has(file)) continue;
     const signals = [tight && "headroom-tight", isHotspot && "complexity"].filter(Boolean);
     const evidence = [
-      `近 100 提交修复 ${fixCount} 次 · 返修 ${reworkCount} 次 · 余量 ${left} 行`,
+      `${file} 近 100 提交修复 ${fixCount} 次 · 返修 ${reworkCount} 次 · 余量 ${left} 行`,
       ...(loc < SMALL_FILE_LOC ? [`小文件 ${loc} 行`] : []),
       ...(tight ? [`接近上限（余量 ${left} 行）`] : []),
       ...(isHotspot ? ["复杂度 Top 热点文件"] : []),
     ];
     if (violations.has(file)) { violations.get(file).evidence.push(...evidence); continue; }
     const reason = signals.length > 1 ? "同一文件高频返修且余量紧张/复杂度偏高" : fixCount < RECENT_FIX_LIMIT ? "同一文件短期反复重写返工" : "同一文件多次修复";
-    add("rework-hotspot", file, reason,
-      evidence, "复查修复与重写记录、回归用例与职责拆分", file, { fixCount, reworkCount, left, merged: signals });
+    const group = groups.get(lastFixSha);
+    if (group) {
+      if (group.key !== lastFixSha) {
+        group.key = lastFixSha;
+        group.fingerprint = fingerprintOf(group.kind, lastFixSha);
+        group.reason = "同一修复提交涉及多个返修热点";
+        group.evidence = [group.evidence.join(" · ")];
+      }
+      group.evidence.push(evidence.join(" · "));
+      group.facts.fixCount = Math.max(group.facts.fixCount, fixCount);
+      group.facts.reworkCount = Math.max(group.facts.reworkCount, reworkCount);
+      group.facts.left = Math.min(group.facts.left, left);
+      continue;
+    }
+    const verify = lastFixSha ? ["git show --stat " + lastFixSha] : ["git log -100 --stat -- " + JSON.stringify(file)];
+    const hit = add("rework-hotspot", file, reason, evidence, "复查修复与重写记录、回归用例与职责拆分",
+      file, { fixCount, reworkCount, left, merged: signals }, verify);
+    if (lastFixSha) groups.set(lastFixSha, hit);
   }
 
   if (conserved) {
@@ -464,24 +484,30 @@ export function evaluateRsiProbe({
     add("ratchet-tighten", baseline, "发现可收紧的水位", result.improvements,
       "复核后运行 make health-ratchet", result.improvements.join("\n"), { improvements: result.improvements });
   }
+  return { candidates, monitor };
+}
 
-  candidates.sort((a, b) => {
+export function evaluateRsiProbe(input) {
+  const { state = {}, cooldown = 0, head, now = Date.now() } = input;
+  const { candidates, monitor } = collectProbeCandidates({ ...input, now });
+  const reported = normalizeProbeState(state), nowMs = Number.isFinite(now) ? now : Date.now();
+  const eligible = candidates.filter(c => {
+    const prev = reported.get(c.fingerprint);
+    c.worse = isDeteriorated(c.kind, prev, c);
+    c.last = prev?.at ?? -Infinity;
+    return !prev || cooldown <= 0 || nowMs - prev.at >= cooldown || c.worse;
+  });
+  eligible.sort((a, b) => {
     if (a.layer !== b.layer) return a.layer - b.layer;
     const p = (LAYER_PRIORITY[a.kind] ?? 9) - (LAYER_PRIORITY[b.kind] ?? 9);
     if (p) return p;
+    if (a.worse !== b.worse) return Number(b.worse) - Number(a.worse);
+    if (a.last !== b.last) return a.last - b.last;
     const sa = STRENGTH_BY_KIND[a.kind]?.(a.facts) || [0, 0], sb = STRENGTH_BY_KIND[b.kind]?.(b.facts) || [0, 0];
     for (let i = 0; i < sa.length; i++) if ((sb[i] || 0) - (sa[i] || 0)) return (sb[i] || 0) - (sa[i] || 0);
     return String(a.path).localeCompare(String(b.path)) || String(a.key).localeCompare(String(b.key));
   });
-
-  const reported = normalizeProbeState(state), nowMs = Number.isFinite(now) ? now : Date.now();
-  let selected = null, skipped = 0;
-  for (const c of candidates) {
-    const prev = reported.get(c.fingerprint);
-    if (prev && cooldown > 0 && nowMs - prev.at < cooldown && !isDeteriorated(c.kind, prev, c)) { skipped++; continue; }
-    selected = c;
-    break;
-  }
+  const selected = eligible[0];
   if (!selected) return null;
 
   const nextState = {
@@ -491,10 +517,11 @@ export function evaluateRsiProbe({
   const extraNotes = [...monitor.notes, ...(selected.kind !== "monitor-stale" && monitor.missingNote ? [monitor.missingNote] : [])];
   return {
     report: {
-      schemaVersion: 2, head, runnerUpCount: Math.max(0, candidates.length - 1 - skipped),
+      schemaVersion: 2, head, runnerUpCount: eligible.length - 1,
       candidate: {
         kind: selected.kind, fingerprint: selected.fingerprint, path: selected.path,
-        reason: selected.reason, evidence: [...selected.evidence, ...extraNotes], verify: selected.verify, nextStep: selected.nextStep,
+        reason: selected.reason, evidence: [...selected.evidence, ...extraNotes], verify: selected.verify,
+        nextStep: selected.nextStep + "；复核后可按无需修复／误报结案",
       },
     },
     nextState,
@@ -583,6 +610,7 @@ export function runProbe(root, defaultRatchet, args) {
     throw Error("Invalid CI cache");
   }
   const benchMeta = collectBenchHistoryMeta(benchSrc.path, root);
+  opts.state ??= process.env.CLOWDER_CHECK_STATE;
   const state = opts.state && fs.existsSync(opts.state) ? readJsonStrict(opts.state) : {};
   if (!isObject(state) || ("reported" in state && !isObject(state.reported))) throw Error("Invalid probe state");
 
@@ -610,7 +638,7 @@ export function runProbe(root, defaultRatchet, args) {
   if (!evaluated) return 1;
   const output = compactReport(evaluated.report, limit);
   const stateOut = opts["state-out"] ?? opts.state;
-  if (stateOut) {
+  if (stateOut && process.env.CLOWDER_SCHEDULE_DRY_RUN !== "1") {
     fs.mkdirSync(path.dirname(stateOut), { recursive: true });
     const temp = `${stateOut}.${process.pid}.tmp`;
     try {
