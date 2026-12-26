@@ -34,11 +34,6 @@
 .evo-banner.is-info { background: var(--blue-tint); border-color: color-mix(in srgb, var(--blue) 22%, transparent); color: var(--ink-strong); }
 .evo-banner-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-strong); }
 .evo-banner.is-danger .evo-banner-title { color: var(--danger); }
-.evo-quote-box {
-  margin-top: 2px; padding: 6px 9px; border-radius: var(--r-sm); background: var(--paper);
-  border: 1px solid var(--hairline); color: var(--ink-strong); font-size: 0.85714rem; white-space: pre-wrap; word-break: break-word;
-}
-.evo-mono { font-family: var(--font-code); font-size: 0.78571rem; padding: 1px 5px; border-radius: 4px; background: var(--selected); color: var(--ink-strong); }
 .evo-ev-item { display: flex; flex-direction: column; gap: 5px; padding: 9px 11px; border-radius: var(--r-md); background: var(--paper); border: 1px solid var(--hairline); }
 .evo-ev-top { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 0.82143rem; }
 .evo-ev-sender { font-weight: 600; color: var(--ink-strong); white-space: nowrap; }
