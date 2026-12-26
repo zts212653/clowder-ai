@@ -159,7 +159,7 @@ function EndlessGoalReadView({
       >
         {trimmedGoal ||
           L(
-            "当前尚未设定目标。开启无穷模式后，统筹 Agent 会在首轮自动起草初稿；你也可以现在点击这里提前写下目标与红线。",
+            "当前尚未设定目标。开启 RSI 模式后，统筹 Agent 会在首轮自动起草初稿；你也可以现在点击这里提前写下目标与红线。",
             "No goal set yet. The Lead will draft one on the first round, or click here to write your own goal and constraints now.",
           )}
         <span className="endless-goal-read-hint">
@@ -286,14 +286,14 @@ export function EndlessGoalPopover({
       ref={goalPopRef}
       className="endless-goal-popover"
       role="dialog"
-      aria-label={L("无穷模式与话题目标", "Endless mode & topic goal")}
+      aria-label={L("RSI 模式与话题目标", "RSI mode & topic goal")}
       style={{ top: goalPos.top, right: goalPos.right, width: goalPos.width }}
     >
       <div className="endless-goal-head">
         <div className="endless-goal-head-title">
           <Target size={14} strokeWidth={2} className="endless-goal-ico" />
           <span>
-            {L("无穷模式", "Endless mode")}
+            {L("RSI 模式", "RSI mode")}
             {endlessRetrying
               ? L(" · 重试中", " · Retrying")
               : endlessRounds > 0
@@ -307,7 +307,7 @@ export function EndlessGoalPopover({
           disabled={busy || edit.goalSaving}
           onClick={onStopEndless}
         >
-          {L("关闭无穷", "Stop")}
+          {L("关闭 RSI", "Stop")}
         </button>
       </div>
 

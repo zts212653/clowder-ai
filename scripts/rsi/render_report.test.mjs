@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { countLockedSteers, detectDriftAlert, parseEvolutionMarkdown, renderEvolutionHtml } from "./render_report.mjs";
+
+const RENDER = path.join(path.dirname(fileURLToPath(import.meta.url)), "render_report.mjs");
+
+function assertCleanHtml(html) {
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /<meta name="generator" content="clowder-rsi-v4">/);
+  for (const tag of ["button", "input", "form", "select", "textarea", "script"]) {
+    assert.doesNotMatch(html, new RegExp(`<${tag}\\b`, "i"));
+  }
+  assert.doesNotMatch(html, /<[^>]*\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html, /\b(?:src|href)\s*=\s*["']https?:\/\//i);
+}
+
+const OP_MD = `---
+title: S10 算子长程自进化 · RLSE
+subtitle: 9 维精度与吞吐联合演进
+status: 等待远端 NPU 复验
+status_tone: amber
+champion_ref: git:9a4f2c1
+epoch: e2
+last_progress: R7
+---
+## 约束锁尺
+| seq | source | state | tone | quote | effect |
+| --- | --- | --- | --- | --- | --- |
+| #14 | 本机人类发言 | 已锁入验收尺子 e2 | green | 4800 次随机精度全对 | 底线 W >= 1.00× |
+| #21 | 本机人类发言 | 待下一轮切轨执行 | blue | 换 Host 正交路线 | R8 执行 |
+## 轮次
+| id | epoch | layer | result | note |
+| --- | --- | --- | --- | --- |
+| R5 | e2 | 同层调参 | 回退 | W 退化 |
+| R6 | e2 | 同层调参 | 回退 | 冷启动退化 |
+| R7 | e2 | 同层调参 | 未晋级 | M10 1.015198× 但 W 退化 |
+## 棘轮
+### e2（当前生效）
+> 精度 4800/4800 · W >= 1.00×
+| 候选 | 设备 M10 | 整进程 W | 裁决 | role |
+| --- | --- | --- | --- | --- |
+| R4 基线 | 1.000000× | 1.000000× | 当前冠军 | champ |
+| R7 双缓冲 | 1.015198× | 0.985838× | 保留矛盾证据·未晋级 | |
+## 谱系
+| id | parent | label | state | tone |
+| --- | --- | --- | --- | --- |
+| R4 | | champion git:9a4f2c1 | 当前冠军 | green |
+| R7 | R4 | R7 研究分支 | 矛盾保留 | amber |
+## 死路
+| title | badge | tone | reason | reopen |
+| --- | --- | --- | --- | --- |
+| UB 微调 | 已物理回退 | danger | 冷启动上升 | 持久池后再测 |
+## 复验
+| mutator | judge | state | tone | detail |
+| --- | --- | --- | --- | --- |
+| Astra 2 | Carbon | 已复验·驳回 | amber | W 破底线 |
+`;
+
+test("renders 3 heterogeneous scenes cleanly with accurate locked count and tail stall alert", () => {
+  const op = parseEvolutionMarkdown(OP_MD);
+  assert.equal(op.driftAlert.tone, "warn");
+  assert.equal(countLockedSteers(op.steers), 1);
+  const opHtml = renderEvolutionHtml(op);
+  assertCleanHtml(opHtml);
+  assert.match(opHtml, />1 条已锁尺</);
+  assert.match(opHtml, /data-label="整进程 W"/);
+
+  const perfHtml = renderEvolutionHtml(parseEvolutionMarkdown("---\ntitle: 工程防腐\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R2 | 升尺子 | 晋级 |\n## 棘轮\n### e2\n| 样本 | 覆盖率 | 裁决 |\n| --- | --- | --- |\n| R4 | 6/6 | 晋级 |\n"));
+  assertCleanHtml(perfHtml);
+  assert.match(perfHtml, /6\/6/);
+
+  const skillsHtml = renderEvolutionHtml(parseEvolutionMarkdown("---\ntitle: Skills 演化\n---\n## 复验\n| mutator | judge | state | tone | detail |\n| --- | --- | --- | --- | --- |\n| A | B | 待独立盲评 | blue | 无假百分比 |\n"));
+  assertCleanHtml(skillsHtml);
+  assert.match(skillsHtml, /待独立盲评/);
+});
+
+test("tail drift alert clears after arch switch and treats baseline as progress", () => {
+  assert.equal(detectDriftAlert([
+    { id: "R5", layer: "同层调参", result: "回退" },
+    { id: "R6", layer: "同层调参", result: "回退" },
+    { id: "R7", layer: "同层调参", result: "未晋级" },
+    { id: "R8", layer: "换架构", result: "晋级" },
+  ]).tone, "ok");
+  assert.equal(detectDriftAlert([
+    { id: "R1", layer: "同层调参", result: "基线" },
+    { id: "R2", layer: "同层调参", result: "回退" },
+    { id: "R3", layer: "同层调参", result: "未晋级" },
+  ]).tone, "ok");
+});
+
+test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes atomic output via CLI", () => {
+  const xssHtml = renderEvolutionHtml(parseEvolutionMarkdown("\uFEFF---\ntitle: <script>alert(1)</script>\nsubtitle: \"><img src=x onerror=alert(2)>\n---\n## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| A | 保留矛盾证据·未晋级 |\n| B | 未通过门禁 |\n| C | 物理回退 |\n| D | 新冠军晋级 |\n"));
+  assertCleanHtml(xssHtml);
+  assert.match(xssHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(xssHtml, /class="is-amber">保留矛盾证据·未晋级</);
+  assert.match(xssHtml, /class="is-danger">未通过门禁</);
+  assert.match(xssHtml, /class="is-danger">物理回退</);
+  assert.match(xssHtml, /class="is-green">新冠军晋级</);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-slim-"));
+  const md = path.join(tmp, "evolution.md");
+  const out = path.join(tmp, "index.html");
+  try {
+    fs.writeFileSync(md, OP_MD, "utf8");
+    execFileSync(process.execPath, [RENDER, md, "-o", out], { stdio: "pipe" });
+    assertCleanHtml(fs.readFileSync(out, "utf8"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

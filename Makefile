@@ -17,7 +17,7 @@ WIN_ARCH ?= amd64
 LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
 	go test -trimpath -race -parallel 4 ./...

@@ -1,0 +1,55 @@
+---
+name: rsi-evolution
+description: >-
+  跨场景通用递归自进化（RSI）实验协议：覆盖多维算子长跑、工程防腐 Meta-Loop 与无脚本 Skills/文档演化。定义 rsi/evolution.md 磁盘契约、物理基线棘轮、异构盲审（变异者 ≠ 评判者）、递归外环升尺（e1→e2）与离线透视看板（rsi/index.html）生成/发布流程。
+---
+
+<!-- ENCODING-GUARD: This file is UTF-8. In Windows PowerShell 5.1, use `Get-Content -Encoding UTF8`. -->
+
+# 通用 RSI 递归自进化协议
+
+> 核心判据：**清掉当前会话换气后，下一只 Agent 还能不能借助磁盘上的基线、反例、验收脚本和规约，自动避开同一颗雷？**
+
+**会话（左栏消息 / 实时 Steer）是唯一控制面，磁盘上的 `rsi/evolution.md` 是唯一事实账本，`rsi/index.html` 是零按钮只读透视报告。**
+
+## 一、科学双环
+
+1. **科学内环**：每轮变更前先写可证伪假设；从干净基线 `champion_ref`（`git:<sha>` / worktree / 文件快照 `snap:<id>`）分叉实验；跑输先记录死路根因与重开信号，再**仅在独立分支 / 独立 worktree** 上物理回退（严禁覆盖用户脏工作区）；坚持**变异者 ≠ 评判者**（独立脚本复跑或异构队友盲评，未复验只能标 `待独立复验`，禁自报百分比）。等待长任务时在猫咖内可选用 `clowder topic wait <时长> --reason "..."` 休眠。
+2. **递归外环（Meta-Loop）**：遇到尾部连续 ≥3 轮 `同层调参` 无推进、刷分漏洞或人类新纠偏时，先升级机制——把新反例/底线焊进验收脚本升代 `e_k → e_{k+1}`（拿旧冠军与旧坏样本重测新尺子，严禁跨代混比），并将防偏经验固化为单测/守卫/Skill。切入 `换架构` / `升尺子` / `改势场` 或取得净收益后黄牌自动解除。
+
+## 二、`rsi/evolution.md` 契约
+
+固定路径：`rsi/evolution.md` → `rsi/index.html`（UTF-8；隔离脏文件可用独立 worktree 或 `.git/info/exclude`；表格单元格内禁裸 `|`）。
+
+```yaml
+---
+title: S10 算子长程自进化 · RLSE
+subtitle: 9 维精度与吞吐联合演进
+status: 等待远端 NPU 复验
+status_tone: amber          # green | amber | blue | danger
+champion_ref: git:9a4f2c1
+epoch: e2
+last_progress: R7 · 14 分钟前
+---
+```
+
+六个二级章节：
+1. `## 约束锁尺`：`seq | source | state | tone | quote | effect`（`state` 含 `已锁`/`已升代`/`已焊` 且不含 `待` 才计入「已锁尺」）。
+2. `## 轮次`：`id | epoch | layer | result | note`（`layer`：`同层调参|换架构|升尺子|改势场`；`result` 含 `净收益|晋级|基线` 算推进）。
+3. `## 棘轮`：按 `### e2（当前生效）` / `### e1（已封存）` 分块，可选 `> 尺子：...`，表格末列 `裁决`（可附 `role` 标记 `champ`/`rejected`）。
+4. `## 谱系`：`id | parent | label | state | tone`。
+5. `## 死路`：`title | badge | tone | reason | reopen`。
+6. `## 复验`：`mutator | judge | state | tone | detail`。
+
+## 三、渲染与发布（复用猫咖 Works）
+
+1. 生成零依赖自包含离线报告（CSP `default-src 'none'`，0 按钮 / 0 `<script>` / 0 网络请求）：
+   ```bash
+   node scripts/rsi/render_report.mjs rsi/evolution.md -o rsi/index.html
+   ```
+2. **猫咖宿主内**直接复用现成作品库（自动获得严格 CSP 沙箱、`v1→vN` 历史叠版、SSE 自动刷新、右栏「产出」直达与手机查看）。因 `slug` 全局唯一，**必须带话题/任务短标识防多话题串版**（如取 `$CLOWDER_TOPIC_ID` 前 8 位或稳定任务名）：
+   ```bash
+   clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "第 N 轮 ..."
+   ```
+   建议阶段里程碑正式发布；若需逐轮叠版请务必带 `--silent --note "第 N 轮 ..."` 避免刷屏时间线。
+3. **脱离猫咖纯 CLI** 运行时，直接用浏览器双击打开离线 `rsi/index.html`。

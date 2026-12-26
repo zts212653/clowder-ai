@@ -405,7 +405,7 @@ function UrgentTopicRow({
           <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
         )}
         {t.endlessMode && !t.archived && (
-          <InfinityIcon size={12} className="topic-row-endless" aria-label={L("无穷模式", "Endless mode")} />
+          <InfinityIcon size={12} className="topic-row-endless" aria-label={L("RSI 模式", "RSI mode")} />
         )}
         {hasActiveSchedule && (
           <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
@@ -548,7 +548,7 @@ export function SidebarTopicRow({
           <InfinityIcon
             size={12}
             className="topic-row-endless"
-            aria-label={L("无穷模式持续推进中", "Endless mode active")}
+            aria-label={L("RSI 模式持续推进中", "RSI mode active")}
           />
         )}
         {hasActiveSchedule && (

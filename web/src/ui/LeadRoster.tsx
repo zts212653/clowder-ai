@@ -150,24 +150,24 @@ function LeadEndlessButton({
   const { L } = useI18n();
   const title = hasGoalPopover
     ? L(
-        `无穷死磕中${endlessRounds > 0 ? `（第 ${endlessRounds} 轮）` : ""} · 点击查看/修改话题目标或关闭无穷`,
-        `Endless mode active${endlessRounds > 0 ? ` (Round ${endlessRounds})` : ""} · Click to view/edit topic goal or stop`,
+        `RSI 模式运行中${endlessRounds > 0 ? `（第 ${endlessRounds} 轮）` : ""} · 点击查看/修改话题目标或关闭 RSI`,
+        `RSI mode active${endlessRounds > 0 ? ` (Round ${endlessRounds})` : ""} · Click to view/edit topic goal or stop`,
       )
     : endlessMode
       ? L(
-          `无穷死磕中${endlessRounds > 0 ? `（第 ${endlessRounds} 轮）` : ""} · 仅人可控，禁 ping / 提问；点击关闭`,
-          `Endless mode active${endlessRounds > 0 ? ` (Round ${endlessRounds})` : ""} · Runs autonomously without pings; click to stop`,
+          `RSI 模式运行中${endlessRounds > 0 ? `（第 ${endlessRounds} 轮）` : ""} · 仅人可控，禁 ping / 提问；点击关闭`,
+          `RSI mode active${endlessRounds > 0 ? ` (Round ${endlessRounds})` : ""} · Runs autonomously without pings; click to stop`,
         )
       : L(
-          "开启无穷模式：统筹汇报后不收工，持续推进直到手动停止",
-          "Enable Endless mode: Lead keeps iterating autonomously until you stop it",
+          "开启 RSI 模式：统筹汇报后不收工，持续推进直到手动停止",
+          "Enable RSI mode: Lead keeps iterating autonomously until you stop it",
         );
 
   const ariaLabel = hasGoalPopover
-    ? L("查看无穷模式目标与控制", "View Endless mode goal and controls")
+    ? L("查看 RSI 模式目标与控制", "View RSI mode goal and controls")
     : endlessMode
-      ? L("关闭无穷模式", "Disable Endless mode")
-      : L("开启无穷模式", "Enable Endless mode");
+      ? L("关闭 RSI 模式", "Disable RSI mode")
+      : L("开启 RSI 模式", "Enable RSI mode");
 
   return (
     <button
@@ -189,10 +189,10 @@ function LeadEndlessButton({
             ? L("重试", "Retry")
             : endlessRounds > 0
               ? L(`第${endlessRounds}轮`, `R${endlessRounds}`)
-              : L("无穷", "Endless")}
+              : L("RSI", "RSI")}
         </span>
       ) : (
-        placement === "hero" && <span className="lead-endless-label">{L("无穷", "Endless")}</span>
+        placement === "hero" && <span className="lead-endless-label">{L("RSI", "RSI")}</span>
       )}
       {hasGoalPopover && <span className="lead-endless-dot" aria-hidden="true" />}
     </button>
