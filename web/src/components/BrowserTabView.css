@@ -39,10 +39,6 @@
 .browser-quota-hint { font-size: .75rem; color: var(--green); margin-top: 2px; }
 .browser-quota-hint.is-amber { color: var(--amber); }
 .browser-slot { margin: 0 5px 5px 6px; flex: 1; min-height: 0; display: grid; place-items: center; font-size: .929rem; text-align: center; color: var(--ink-2); overflow: auto; overflow-wrap: anywhere; }
-.browser-edge { position: fixed; z-index: 40; }
-.browser-edge[data-edge="e"] { right: 0; bottom: 5px; width: 5px; cursor: e-resize; }
-.browser-edge[data-edge="s"] { bottom: 0; right: 5px; height: 5px; cursor: s-resize; }
-.browser-edge[data-edge="se"] { bottom: 0; right: 0; width: 5px; height: 5px; cursor: se-resize; }
 .browser-status { display: grid; justify-items: center; gap: 8px; padding: 16px; min-width: 0; max-width: 100%; }
 .browser-status > svg { width: 26px; height: 26px; color: var(--ink-3); stroke-width: 1.5; }
 .browser-status strong { color: var(--ink); font-weight: 500; font-size: 1rem; }

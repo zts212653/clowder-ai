@@ -484,7 +484,10 @@ function postNativeWailsMessage(message: string): boolean {
   return false;
 }
 
-export const triggerNativeResize = (edge: "e" | "s" | "se") => postNativeWailsMessage(`wails:resize:${edge}-resize`);
+export type NativeResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export const triggerNativeResize = (edge: NativeResizeEdge): boolean =>
+  postNativeWailsMessage(`wails:resize:${edge}-resize`);
 export const triggerNativeWindowDrag = (): boolean => postNativeWailsMessage("wails:drag");
 export const triggerNativeTitlebarDoubleClick = (): boolean => postNativeWailsMessage("wails:drag:doubleclick");
 

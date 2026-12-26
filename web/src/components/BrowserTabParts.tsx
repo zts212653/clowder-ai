@@ -3,10 +3,9 @@ import {
   Layers, MessageSquareQuote, PauseCircle, RotateCw, WifiOff, X,
 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
-import { createPortal } from "react-dom";
 import type { Agent } from "../lib/api";
 import { classifyBrowserError } from "../lib/browserViewport";
-import { triggerNativeResize, type BrowserState } from "../lib/desktopBridge";
+import type { BrowserState } from "../lib/desktopBridge";
 import { useI18n } from "../lib/i18n";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 
@@ -355,20 +354,5 @@ export function BrowserStatusOverlay(props: {
         </div>
       )}
     </div>
-  );
-}
-
-export function BrowserEdgeResizers({ edge }: { edge: { left: number; top: number } }) {
-  return createPortal(
-    (["e", "s", "se"] as const).map((side) => (
-      <div
-        key={side}
-        className="browser-edge"
-        data-edge={side}
-        style={side === "e" ? { top: edge.top } : side === "s" ? { left: edge.left } : undefined}
-        onMouseDown={(event) => { if (event.button === 0) triggerNativeResize(side); }}
-      />
-    )),
-    document.body,
   );
 }
