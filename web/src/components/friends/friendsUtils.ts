@@ -1,4 +1,65 @@
 import type { Agent, FriendCat, FriendView } from "../../lib/api";
+import { effectiveReplyPolicy } from "../../lib/friendPrivacy.ts";
+
+export type FriendReplyPolicy = "ask_before_send" | "auto";
+
+export interface ReplyPolicyTransition {
+  friendName: string;
+  fromPolicy: FriendReplyPolicy;
+  toPolicy: FriendReplyPolicy;
+  isEscalation: boolean;
+}
+
+export function buildReplyPolicyTransition(
+  friendName: string,
+  currentRawPolicy: string | undefined,
+  targetPolicy: FriendReplyPolicy,
+): ReplyPolicyTransition | null {
+  const fromPolicy = effectiveReplyPolicy(currentRawPolicy);
+  if (fromPolicy === targetPolicy) return null;
+  return {
+    friendName: friendName.trim(),
+    fromPolicy,
+    toPolicy: targetPolicy,
+    isEscalation: targetPolicy === "auto",
+  };
+}
+
+export interface FriendPrivacyEntryTarget {
+  autoAllowFriends: Array<{ deviceId: string; name: string }>;
+  targetFriendId: string | null;
+}
+
+export function resolveFriendPrivacyEntryTarget(
+  friends: ReadonlyArray<{ deviceId: string; name: string; replyPolicy?: string }>,
+  selectedFriendId?: string | null,
+): FriendPrivacyEntryTarget {
+  const autoAllowFriends = friends
+    .filter((f) => effectiveReplyPolicy(f.replyPolicy) === "auto")
+    .map((f) => ({ deviceId: f.deviceId, name: f.name }));
+
+  if (friends.length === 0) {
+    return { autoAllowFriends, targetFriendId: null };
+  }
+
+  const selectedExists = Boolean(
+    selectedFriendId && friends.some((f) => f.deviceId === selectedFriendId),
+  );
+  if (autoAllowFriends.length > 0) {
+    const selectedIsAuto = Boolean(
+      selectedFriendId && autoAllowFriends.some((f) => f.deviceId === selectedFriendId),
+    );
+    return {
+      autoAllowFriends,
+      targetFriendId: selectedIsAuto && selectedFriendId ? selectedFriendId : autoAllowFriends[0].deviceId,
+    };
+  }
+
+  return {
+    autoAllowFriends,
+    targetFriendId: selectedExists && selectedFriendId ? selectedFriendId : friends[0].deviceId,
+  };
+}
 
 export function formatFriendStatusLabel(
   status: FriendView["status"],

@@ -1358,3 +1358,131 @@ func mustServerTopicMsgs(t *testing.T, st *store.Store, topicID string) []store.
 	}
 	return msgs
 }
+
+func TestRemovedFriendCannotAutoWakeExistingGroupUnderFriendsOnlyPolicy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, _ := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	nameA, nameB := "政东", "老王"
+	_, _ = stA.SetUserProfile(ctx, &nameA, nil)
+	_, _ = stB.SetUserProfile(ctx, &nameB, nil)
+
+	devA, devB := rmA.Identity().DeviceID(), rmB.Identity().DeviceID()
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "政东", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{{
+			DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "老王",
+		}},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "老王", ExposedCatIDs: []string{"xiaoju"}},
+		Friends: []friends.Friend{{
+			DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "政东",
+		}},
+	})
+
+	// 1. Establish a 2-person friend group, sync B's published profile back to A, and switch both sides to "friends" (仅我的猫咖好友).
+	var tpA store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpA)
+	gid := store.GroupIDFromExternalKey(tpA.ExternalKey)
+	postJSON(t, srvB.Handler(), "/api/v1/groups/sync", "{}", http.StatusOK, nil)
+	postJSON(t, srvA.Handler(), "/api/v1/groups/sync", "{}", http.StatusOK, nil)
+
+	gB, err := stB.GetCatGroup(ctx, gid)
+	if err != nil {
+		t.Fatalf("expected B to join group %s: %v", gid, err)
+	}
+	if len(gB.MyCatIDs) != 1 || gB.MyCatIDs[0] != "xiaoju" {
+		t.Fatalf("expected B to bring exposed cat xiaoju into group, got %v", gB.MyCatIDs)
+	}
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "friends"}, http.StatusOK, nil)
+	var updated friends.GroupView
+	doJSON(t, srvB.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "friends"}, http.StatusOK, &updated)
+	if updated.WakePolicy != store.GroupWakeFriends {
+		t.Fatalf("updated WakePolicy = %q, want %q", updated.WakePolicy, store.GroupWakeFriends)
+	}
+
+	countAgentReplies := func() int {
+		msgs := mustServerTopicMsgs(t, stB, gB.TopicID)
+		n := 0
+		for _, m := range msgs {
+			if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 2. Positive control: while A is still a trusted friend, @老王/小橘 directly wakes B's local cat.
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+tpA.ID+"/messages", map[string]any{
+		"content": "@老王/小橘 好友状态唤醒自检",
+	}, http.StatusCreated, nil)
+	postJSON(t, srvB.Handler(), "/api/v1/groups/sync", "{}", http.StatusOK, nil)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if countAgentReplies() >= 1 && len(srvB.engine.ActiveAgents(gB.TopicID)) == 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	beforeCount := countAgentReplies()
+	if beforeCount < 1 {
+		t.Fatalf("expected trusted friend @-mention to wake B's cat under GroupWakeFriends, got %d replies", beforeCount)
+	}
+
+	// 3. B removes A as a friend; existing group stays joined locally, but IsFriend(devA) immediately becomes false.
+	delReq(t, srvB.Handler(), "/api/v1/friends/"+devA, http.StatusOK)
+	if gmB.IsFriend(devA) {
+		t.Fatalf("expected gmB.IsFriend(%s) == false immediately after RemoveFriend", devA)
+	}
+	if _, err := stB.GetCatGroup(ctx, gid); err != nil {
+		t.Fatalf("expected existing group %s to remain joined after RemoveFriend: %v", gid, err)
+	}
+
+	// 4. Removed friend A sends both a human @-mention and a cat @-mention (with attachment) in the existing group.
+	tmpFile := filepath.Join(t.TempDir(), "after-remove.txt")
+	if err := os.WriteFile(tmpFile, []byte("untrusted after remove"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+tpA.ID+"/messages", map[string]any{
+		"content": "@老王/小橘 移除好友后的人类群唤醒尝试",
+	}, http.StatusCreated, nil)
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+gid+"/messages", map[string]any{
+		"text": "@老王/小橘 移除好友后的猫群唤醒尝试", "filePaths": []string{tmpFile}, "agentId": "banban",
+	}, http.StatusCreated, nil)
+
+	postJSON(t, srvB.Handler(), "/api/v1/groups/sync", "{}", http.StatusOK, nil)
+	time.Sleep(200 * time.Millisecond)
+
+	msgsB := mustServerTopicMsgs(t, stB, gB.TopicID)
+	var sawHuman, sawCat, attAutoDownloaded bool
+	for _, m := range msgsB {
+		if strings.Contains(m.Content, "移除好友后的人类群唤醒尝试") {
+			sawHuman = true
+		}
+		if strings.Contains(m.Content, "移除好友后的猫群唤醒尝试") {
+			sawCat = true
+			for _, att := range m.Attachments {
+				if strings.TrimSpace(att.Path) != "" {
+					attAutoDownloaded = true
+				}
+			}
+		}
+	}
+	if !sawHuman || !sawCat {
+		t.Fatalf("expected both post-removal group messages on B timeline (sawHuman=%v sawCat=%v)", sawHuman, sawCat)
+	}
+	if attAutoDownloaded {
+		t.Fatalf("expected post-removal group attachment to stay lazy (not auto-downloaded for a blocked wake)")
+	}
+	if active := srvB.engine.ActiveAgents(gB.TopicID); len(active) != 0 {
+		t.Fatalf("expected 0 active local cats after removed friend @-mention, got %v", active)
+	}
+	if afterCount := countAgentReplies(); afterCount != beforeCount {
+		t.Fatalf("SECURITY REGRESSION: removed friend woke B's local cat under GroupWakeFriends (before=%d after=%d)", beforeCount, afterCount)
+	}
+}

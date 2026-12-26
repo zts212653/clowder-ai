@@ -1,3 +1,4 @@
+import { AlertTriangle, Shield, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -10,6 +11,7 @@ import {
   type SocialReportTargetType,
   type SocialStateView,
 } from "../lib/api";
+import { resolveFriendPrivacyEntryTarget } from "./friends/friendsUtils";
 import { useI18n } from "../lib/i18n";
 import {
   isSocialPlazaAvailable,
@@ -468,6 +470,81 @@ function useFriendsViewSelection({
   };
 }
 
+function FriendsEntryNotice({
+  exposedAgents,
+  autoAllowFriends,
+  hasFriends,
+  onOpenPrivacy,
+  onDismiss,
+}: {
+  exposedAgents: Agent[];
+  autoAllowFriends: Array<{ deviceId: string; name: string }>;
+  hasFriends: boolean;
+  onOpenPrivacy: () => void;
+  onDismiss: () => void;
+}) {
+  const { L } = useI18n();
+  const catNames = exposedAgents.map((a) => a.displayName || a.name);
+  const shownCats =
+    catNames.length === 0
+      ? L("暂未开放接待猫", "None yet")
+      : catNames.length <= 3
+        ? catNames.join("、")
+        : L(`${catNames.slice(0, 3).join("、")} 等 ${catNames.length} 只`, `${catNames.slice(0, 3).join(", ")} +${catNames.length - 3}`);
+  const autoNames =
+    autoAllowFriends.length <= 2
+      ? autoAllowFriends.map((f) => f.name).join("、")
+      : L(
+          `${autoAllowFriends.slice(0, 2).map((f) => f.name).join("、")} 等 ${autoAllowFriends.length} 位`,
+          `${autoAllowFriends.slice(0, 2).map((f) => f.name).join(", ")} +${autoAllowFriends.length - 2}`,
+        );
+
+  return (
+    <div className="friends-entry-notice" role="region" aria-label={L("好友隐私说明", "Friend privacy notice")}>
+      <span className="friends-entry-notice-ico" aria-hidden="true">
+        <Shield size={15} strokeWidth={1.9} />
+      </span>
+      <div className="friends-entry-notice-body">
+        <div className="friends-entry-notice-line">
+          <strong>{L("对好友开放的猫：", "Cats open to friends: ")}</strong>
+          <span>{shownCats}</span>
+        </div>
+        <div className="friends-entry-notice-sub">
+          {L(
+            "你本人直接发送的消息无需确认；本机猫向好友代发消息或文件默认「发送前问我」，可按好友单独设置。",
+            "Direct messages you send need no confirmation. Messages and files relayed by local cats default to \"Ask before sending\" and can be configured per friend.",
+          )}
+        </div>
+        {autoAllowFriends.length > 0 && (
+          <div className="friends-entry-notice-warn">
+            <AlertTriangle size={12} strokeWidth={2.15} aria-hidden="true" />
+            <span>
+              {L(
+                `当前有 ${autoAllowFriends.length} 位好友（${autoNames}）为「自动放行」，建议前往「好友隐私」核对。`,
+                `${autoAllowFriends.length} friend(s) (${autoNames}) currently use "Automatic" — please review in Friend Privacy.`,
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+      <div className="friends-entry-notice-actions">
+        <button type="button" className="btn btn-sm" onClick={onOpenPrivacy}>
+          {hasFriends ? L("好友隐私", "Friend Privacy") : L("开放猫设置", "Exposed Cats")}
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onDismiss}
+          aria-label={L("关闭提示", "Dismiss notice")}
+          title={L("关闭提示", "Dismiss notice")}
+        >
+          <X size={14} strokeWidth={1.9} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function FriendsView({
   remoteMode = false,
   agents,
@@ -479,6 +556,8 @@ export function FriendsView({
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
   const [railQuery, setRailQuery] = useState("");
+  const [entryNoticeDismissed, setEntryNoticeDismissed] = useState(false);
+  const [focusPrivacyTick, setFocusPrivacyTick] = useState(0);
   const modals = useFriendsViewModalsState();
 
   const flashNotice = useCallback((text: string, isError = false) => {
@@ -511,6 +590,19 @@ export function FriendsView({
 
   const myDeviceId = socialState?.deviceId || snapshot?.deviceId || "";
   const defaultDisplayName = userProfile.name.trim() || snapshot?.profile.displayName || "";
+  const privacyEntryTarget = useMemo(
+    () => resolveFriendPrivacyEntryTarget(snapshot?.friends ?? [], sel.selectedFriend?.deviceId ?? null),
+    [snapshot?.friends, sel.selectedFriend?.deviceId],
+  );
+  const handleOpenFriendPrivacy = useCallback(() => {
+    if (privacyEntryTarget.targetFriendId) {
+      sel.selectFriendById(privacyEntryTarget.targetFriendId);
+      setFocusPrivacyTick((n) => n + 1);
+      return;
+    }
+    sel.setHighlightExposedCats(true);
+    sel.setSocialSelection({ kind: "me" });
+  }, [privacyEntryTarget.targetFriendId, sel]);
 
   if (plazaMode === "loading") {
     return (
@@ -544,6 +636,15 @@ export function FriendsView({
 
       <section className="friends-detail-pane">
         <div className="friends-detail-inner">
+          {!entryNoticeDismissed && snapshot && (
+            <FriendsEntryNotice
+              exposedAgents={sel.localExposedAgents}
+              autoAllowFriends={privacyEntryTarget.autoAllowFriends}
+              hasFriends={snapshot.friends.length > 0}
+              onOpenPrivacy={handleOpenFriendPrivacy}
+              onDismiss={() => setEntryNoticeDismissed(true)}
+            />
+          )}
           <FriendsDetailContent
             plazaAvailable={plazaAvailable}
             socialState={socialState}
@@ -558,6 +659,7 @@ export function FriendsView({
             localExposedAgents={sel.localExposedAgents}
             defaultLocalAgent={sel.defaultLocalAgent}
             highlightExposedCats={sel.highlightExposedCats}
+            focusPrivacyTick={focusPrivacyTick}
             returnFriend={sel.returnFriend}
             refreshTick={refreshTick}
             loadingCard={actions.loadingCard}

@@ -150,6 +150,7 @@ export interface FriendsDetailContentProps {
   localExposedAgents: Agent[];
   defaultLocalAgent: Agent | null;
   highlightExposedCats: boolean;
+  focusPrivacyTick?: number;
   returnFriend: FriendView | null;
   refreshTick: number;
   loadingCard: boolean;
@@ -193,6 +194,7 @@ export function FriendsDetailContent({
   localExposedAgents,
   defaultLocalAgent,
   highlightExposedCats,
+  focusPrivacyTick,
   returnFriend,
   refreshTick,
   loadingCard,
@@ -291,6 +293,7 @@ export function FriendsDetailContent({
       publicRelayDisabled={Boolean(snapshot?.publicRelayDisabled)}
       probing={probingId === selectedFriend.deviceId}
       openingTopic={openingTopicId === selectedFriend.deviceId}
+      focusPrivacyTick={focusPrivacyTick}
       onProbe={onProbe}
       onOpenTopic={onOpenTopic}
       onGoToMyProfile={onGoToMyProfile}

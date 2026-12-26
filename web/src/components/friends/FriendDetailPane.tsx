@@ -1,5 +1,5 @@
-import { AlertTriangle, ArrowUpRight, Check, Copy, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Check, Copy, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type Agent, type FriendsSnapshot, type FriendView } from "../../lib/api";
 import {
   MAX_SHARE_NOTE_RUNES,
@@ -11,8 +11,14 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
-import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
-import { formatFriendStatusLabel, friendCatToAgent, shellQuote } from "./friendsUtils";
+import "../../ui/OutboundSafetyUI.css";
+import {
+  buildReplyPolicyTransition,
+  formatFriendStatusLabel,
+  friendCatToAgent,
+  shellQuote,
+  type ReplyPolicyTransition,
+} from "./friendsUtils";
 
 export interface FriendDetailPaneProps {
   friend: FriendView;
@@ -23,6 +29,7 @@ export interface FriendDetailPaneProps {
   publicRelayDisabled?: boolean;
   probing: boolean;
   openingTopic: boolean;
+  focusPrivacyTick?: number;
   onProbe?: (deviceId: string) => void;
   onOpenTopic: (deviceId: string) => void;
   onGoToMyProfile: (returnFriendId: string) => void;
@@ -78,7 +85,7 @@ function FriendExposedCatsCard({ friend, onCopyText }: { friend: FriendView; onC
 
 function FriendReachabilityCard({
   friend, fallbackRelayUrl, publicRelayDisabled, aliasDraft, onAliasDraftChange, onSaveAlias,
-  manualLanDraft, onManualLanDraftChange, onSaveManualLan, confirmRemoveId, onRemove,
+  manualLanDraft, onManualLanDraftChange, onSaveManualLan, onRequestRemove,
 }: {
   friend: FriendView;
   fallbackRelayUrl?: string;
@@ -89,8 +96,7 @@ function FriendReachabilityCard({
   manualLanDraft: string;
   onManualLanDraftChange: (v: string) => void;
   onSaveManualLan: () => void;
-  confirmRemoveId: string | null;
-  onRemove: () => void;
+  onRequestRemove: () => void;
 }) {
   const { L } = useI18n();
   return (
@@ -138,11 +144,16 @@ function FriendReachabilityCard({
       <div className="friends-row-item">
         <div>
           <div className="friends-row-label">{L("信任关系", "Trust")}</div>
-          <div className="friends-row-sub-text">{L("移除后对方公钥立即作废，无法再发消息", "Removing revokes their key immediately")}</div>
+          <div className="friends-row-sub-text">
+            {L(
+              "移除后对方公钥立即作废；不会自动退出已有双人对话群或共同群聊",
+              "Removing revokes their key immediately; it does not auto-leave existing chats or groups",
+            )}
+          </div>
         </div>
-        <button type="button" className="btn danger-ghost btn-sm" onClick={onRemove}>
+        <button type="button" className="btn danger-ghost btn-sm" onClick={onRequestRemove}>
           <Trash2 size={13} strokeWidth={1.85} />
-          <span>{confirmRemoveId === friend.deviceId ? L("再点确认移除", "Confirm Remove") : L("移除好友", "Remove")}</span>
+          <span>{L("移除好友", "Remove")}</span>
         </button>
       </div>
     </div>
@@ -187,14 +198,250 @@ function FriendDetailHero({
   );
 }
 
-function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChange, onFlashNotice, onGoToMyProfile }:
-  Pick<FriendDetailPaneProps, "friend" | "agents" | "globalExposedCatIds" | "onSnapshotChange" | "onFlashNotice" | "onGoToMyProfile">) {
+function FriendConfirmDialog({
+  open,
+  busy,
+  confirmDisabled = false,
+  icon,
+  title,
+  subtitle,
+  children,
+  errorMessage,
+  cancelLabel,
+  confirmLabel,
+  confirmClassName,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  busy: boolean;
+  confirmDisabled?: boolean;
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  children: ReactNode;
+  errorMessage: string | null;
+  cancelLabel: string;
+  confirmLabel: string;
+  confirmClassName: string;
+  onCancel: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const titleId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    cancelRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, busy, onCancel]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="modal safety-danger-modal">
+        <div className="safety-modal-head">
+          {icon}
+          <div className="safety-modal-head-text">
+            <h3 id={titleId} className="modal-title">{title}</h3>
+            <p className="safety-modal-sub">{subtitle}</p>
+          </div>
+        </div>
+        {children}
+        {errorMessage && (
+          <div className="friends-modal-err" role="alert">{errorMessage}</div>
+        )}
+        <div className="safety-modal-foot">
+          <button ref={cancelRef} type="button" className="btn" disabled={busy} onClick={onCancel}>
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={confirmClassName}
+            disabled={busy || confirmDisabled}
+            onClick={() => void onConfirm()}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FriendPolicyConfirmModal({
+  transition,
+  busy,
+  errorMessage,
+  onCancel,
+  onConfirm,
+}: {
+  transition: ReplyPolicyTransition | null;
+  busy: boolean;
+  errorMessage: string | null;
+  onCancel: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const { L } = useI18n();
+  const [acked, setAcked] = useState(false);
+
+  useEffect(() => {
+    if (transition) setAcked(false);
+  }, [transition]);
+
+  if (!transition) return null;
+  const labelTarget = transition.friendName || L("该好友", "this friend");
+  const policyLabel = (p: ReplyPolicyTransition["fromPolicy"]) =>
+    p === "auto" ? L("自动放行", "Automatic") : L("发送前问我", "Ask before sending");
+  const isEscalation = transition.isEscalation;
+
+  return (
+    <FriendConfirmDialog
+      open
+      busy={busy}
+      confirmDisabled={isEscalation && !acked}
+      icon={
+        isEscalation ? (
+          <span className="safety-modal-icon" aria-hidden="true"><AlertTriangle size={17} strokeWidth={2.1} /></span>
+        ) : (
+          <span className="friends-modal-shield-icon" aria-hidden="true"><Shield size={17} strokeWidth={2.05} /></span>
+        )
+      }
+      title={
+        isEscalation
+          ? L(`对「${labelTarget}」开启自动放行？`, `Enable automatic sending for "${labelTarget}"?`)
+          : L(`对「${labelTarget}」切回「发送前问我」？`, `Switch "${labelTarget}" back to "Ask before sending"?`)
+      }
+      subtitle={
+        isEscalation
+          ? L(
+              "开启后，本机猫向这位好友代发消息时，将不再逐条征求你的确认，存在隐私泄露风险。",
+              "Your local cats will relay messages and files to this friend without asking for confirmation each time.",
+            )
+          : L(
+              "切回后，本机猫向这位好友代发消息或文件时，将恢复逐条征求你的确认；你本人直接发送的消息不受影响。",
+              "Your local cats will ask for your confirmation before relaying messages or files to this friend. Direct messages you send are unaffected.",
+            )
+      }
+      errorMessage={errorMessage}
+      cancelLabel={isEscalation ? L("保持发送前问我", "Keep Ask Before Sending") : L("取消", "Cancel")}
+      confirmLabel={
+        busy
+          ? L("保存中…", "Saving…")
+          : isEscalation
+            ? L("仍要开启自动放行", "Enable Automatic")
+            : L("确认切回", "Confirm Switch")
+      }
+      confirmClassName={isEscalation ? "btn safety-danger-solid" : "btn primary"}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    >
+      <div className="friends-modal-transition">
+        <div className="friends-modal-transition-row">
+          <span className="friends-modal-transition-k">{L("好友", "Friend")}</span>
+          <span className="friends-modal-transition-v">{labelTarget}</span>
+        </div>
+        <div className="friends-modal-transition-row">
+          <span className="friends-modal-transition-k">{L("原选项 → 新选项", "Policy change")}</span>
+          <span className="friends-modal-transition-v">
+            {policyLabel(transition.fromPolicy)} → <strong>{policyLabel(transition.toPolicy)}</strong>
+          </span>
+        </div>
+      </div>
+      {isEscalation && (
+        <>
+          <ul className="safety-modal-list">
+            <li>{L("猫猫可能会把你不想公开的对话内容、项目细节或个人隐私直接发给对方。", "Your cats may disclose private conversations, project details, or personal info directly.")}</li>
+            <li>{L("通过 CLI 代发本地文件或作品时也会跳过审批，直接加密传出。", "Files and works relayed via CLI will also skip approval and transmit immediately.")}</li>
+            <li>{L("你本人直接发送的消息本来就无需确认；此设置仅影响本机猫代发。", "Direct messages you send never require confirmation; this only affects local cat relays.")}</li>
+          </ul>
+          <label className="safety-modal-ack">
+            <input type="checkbox" checked={acked} disabled={busy} onChange={(e) => setAcked(e.target.checked)} />
+            <span>{L("我已了解隐私外泄风险，允许本机猫无需我确认直接向该好友代发消息和文件", "I understand the privacy risks and allow my cats to relay messages and files without confirmation")}</span>
+          </label>
+        </>
+      )}
+    </FriendConfirmDialog>
+  );
+}
+
+function RemoveFriendConfirmModal({
+  open,
+  friendName,
+  busy,
+  errorMessage,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  friendName: string;
+  busy: boolean;
+  errorMessage: string | null;
+  onCancel: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const { L } = useI18n();
+  const labelTarget = friendName.trim() || L("该好友", "this friend");
+  return (
+    <FriendConfirmDialog
+      open={open}
+      busy={busy}
+      icon={<span className="safety-modal-icon" aria-hidden="true"><AlertTriangle size={17} strokeWidth={2.1} /></span>}
+      title={L(`移除好友「${labelTarget}」？`, `Remove "${labelTarget}"?`)}
+      subtitle={L(
+        "移除好友不会自动退出已有双人对话群或共同群聊。",
+        "Removing a friend does not automatically leave existing 2-person chat groups or shared cat groups.",
+      )}
+      errorMessage={errorMessage}
+      cancelLabel={L("取消", "Cancel")}
+      confirmLabel={busy ? L("移除中…", "Removing…") : L("确认移除", "Confirm Remove")}
+      confirmClassName="btn safety-danger-solid"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    >
+      <ul className="safety-modal-list">
+        <li>{L("对方公钥将立即作废，无法再与你互发点对点好友消息。", "Their public key is revoked immediately, blocking further direct peer messages.")}</li>
+        <li>{L("如需停止群内联系，请前往对应对话或共同群聊右上角的「群设置」手动退出群聊。", "To stop group contact, open the chat or shared group and leave it from Group Settings.")}</li>
+        <li>{L("若已有群聊的唤醒策略为「仅我的猫咖好友」，移除后原好友将无法直接 @ 唤醒本机猫。", "If a shared group uses \"Only my Cat Friends\" wake policy, this former friend can no longer auto-wake your local cats.")}</li>
+      </ul>
+    </FriendConfirmDialog>
+  );
+}
+
+function FriendPrivacyCard({ friend, agents, globalExposedCatIds, focusPrivacyTick, onSnapshotChange, onFlashNotice, onGoToMyProfile }:
+  Pick<FriendDetailPaneProps, "friend" | "agents" | "globalExposedCatIds" | "focusPrivacyTick" | "onSnapshotChange" | "onFlashNotice" | "onGoToMyProfile">) {
   const { L } = useI18n();
   const policy = effectiveReplyPolicy(friend.replyPolicy);
   const [draft, setDraft] = useState(friend.shareNote ?? "");
   const [saving, setSaving] = useState(false);
-  const [confirmAutoOpen, setConfirmAutoOpen] = useState(false);
+  const [pendingTransition, setPendingTransition] = useState<ReplyPolicyTransition | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [highlightPolicy, setHighlightPolicy] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => setDraft(friend.shareNote ?? ""), [friend.shareNote]);
+  useEffect(() => {
+    if (!focusPrivacyTick) return;
+    cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setHighlightPolicy(true);
+    const timer = window.setTimeout(() => setHighlightPolicy(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [focusPrivacyTick]);
   const count = countUnicodeRunes(draft);
   const over = count > MAX_SHARE_NOTE_RUNES;
   const global = new Set(globalExposedCatIds);
@@ -202,13 +449,16 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
   const inherit = !friend.exposedCatIds?.length;
   const selected = cats.filter(a => inherit || friend.exposedCatIds?.includes(a.id)).map(a => a.id);
 
-  async function save(patch: Parameters<typeof api.updateFriend>[1]) {
+  async function save(patch: Parameters<typeof api.updateFriend>[1]): Promise<{ ok: boolean; error?: string }> {
     setSaving(true);
     try {
       onSnapshotChange(await api.updateFriend(friend.deviceId, patch));
       onFlashNotice(L("好友隐私设置已保存", "Privacy settings saved"));
+      return { ok: true };
     } catch (err) {
-      onFlashNotice(err instanceof Error ? err.message : L("保存失败", "Save failed"), true);
+      const msg = err instanceof Error ? err.message : L("保存失败", "Save failed");
+      onFlashNotice(msg, true);
+      return { ok: false, error: msg };
     } finally {
       setSaving(false);
     }
@@ -221,21 +471,44 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
     if (shareNote !== (friend.shareNote ?? "")) void save({ shareNote });
   }
 
+  async function confirmPendingPolicy() {
+    if (!pendingTransition) return;
+    setPolicyError(null);
+    const res = await save({ replyPolicy: pendingTransition.toPolicy });
+    if (res.ok) {
+      setPendingTransition(null);
+    } else {
+      setPolicyError(res.error || L("保存失败，已保留原设置", "Save failed; original setting kept"));
+    }
+  }
+
   return (
-    <div className="friends-card">
+    <div ref={cardRef} className={`friends-card${highlightPolicy ? " is-highlight-card" : ""}`}>
       <div className="friends-row-item">
         <div>
-          <div className="friends-row-label">{L("本机猫代发消息", "Local cat relays")}</div>
+          <div className="friends-row-label-row">
+            <span className="friends-row-label">{L("本机猫代发消息", "Local cat relays")}</span>
+            <span className={`friends-tag${policy === "auto" ? " is-danger" : ""}`}>
+              {policy === "auto"
+                ? L("当前生效：自动放行", "Active: Automatic")
+                : L("当前生效：发送前问我", "Active: Ask before sending")}
+            </span>
+          </div>
           <div className="friends-row-sub-text">
             {L(
-              "新好友默认「发送前问我」；你直传给对方猫的消息无需确认",
-              "New friends default to \"Ask before sending\". Direct sends never require confirmation.",
+              "你本人直接发送的消息无需确认；此策略仅控制本机猫代发消息和文件。新好友及未设置记录默认「发送前问我」。",
+              "Direct messages you send never require confirmation. This only governs messages and files relayed by your local cats (new or unset records default to \"Ask before sending\").",
             )}
           </div>
           {policy === "auto" && (
             <div className="safety-policy-warn-hint">
               <AlertTriangle size={12} strokeWidth={2.2} aria-hidden="true" />
-              <span>{L("当前为自动放行，本机猫可能直接发出敏感信息", "Automatic sending enabled — local cats may share sensitive context directly")}</span>
+              <span>
+                {L(
+                  "当前按已保存的「自动放行」生效（含旧版沿用，请核对），代发不再逐条确认",
+                  "Active as saved \"Automatic\" (including legacy records — please review); local cats relay without asking",
+                )}
+              </span>
             </div>
           )}
         </div>
@@ -244,28 +517,25 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
             <button key={replyPolicy} type="button" disabled={saving} aria-pressed={policy === replyPolicy}
               className={policy === replyPolicy ? "seg-btn is-active" : "seg-btn"}
               onClick={() => {
-                if (policy === replyPolicy) return;
-                if (replyPolicy === "auto") {
-                  setConfirmAutoOpen(true);
-                  return;
-                }
-                void save({ replyPolicy });
+                const transition = buildReplyPolicyTransition(friend.name, friend.replyPolicy, replyPolicy);
+                if (!transition) return;
+                setPolicyError(null);
+                setPendingTransition(transition);
               }}>
               {replyPolicy === "auto" ? L("自动放行", "Automatic") : L("发送前问我", "Ask before sending")}
             </button>
           ))}
         </div>
       </div>
-      <AutoAllowDangerModal
-        open={confirmAutoOpen}
-        kind="friend_auto"
-        targetName={friend.name}
+      <FriendPolicyConfirmModal
+        transition={pendingTransition}
+        errorMessage={policyError}
         busy={saving}
-        onCancel={() => setConfirmAutoOpen(false)}
-        onConfirm={async () => {
-          await save({ replyPolicy: "auto" });
-          setConfirmAutoOpen(false);
+        onCancel={() => {
+          setPolicyError(null);
+          setPendingTransition(null);
         }}
+        onConfirm={confirmPendingPolicy}
       />
       <div className="friends-row-item">
         <div>
@@ -324,13 +594,15 @@ function FriendPrivacyCard({ friend, agents, globalExposedCatIds, onSnapshotChan
 
 export function FriendDetailPane({
   friend, agents, globalExposedCatIds, remoteMode, fallbackRelayUrl, publicRelayDisabled,
-  probing, openingTopic, onProbe, onOpenTopic, onGoToMyProfile,
+  probing, openingTopic, focusPrivacyTick, onProbe, onOpenTopic, onGoToMyProfile,
   onCopyText, onSnapshotChange, onAfterRemove, onFlashNotice,
 }: FriendDetailPaneProps) {
   const { L } = useI18n();
   const [aliasDraft, setAliasDraft] = useState(friend.name || "");
   const [manualLanDraft, setManualLanDraft] = useState((friend.manualLanAddrs || []).join(", "));
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removeModalOpen, setRemoveModalOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const syncedDeviceRef = useRef(friend.deviceId);
   const syncedNameRef = useRef(friend.name || "");
@@ -341,7 +613,8 @@ export function FriendDetailPane({
     const switchedDevice = syncedDeviceRef.current !== friend.deviceId;
     if (switchedDevice) {
       syncedDeviceRef.current = friend.deviceId;
-      setConfirmRemoveId(null);
+      setRemoveModalOpen(false);
+      setRemoveError(null);
     }
     if (switchedDevice || syncedNameRef.current !== (friend.name || "")) {
       syncedNameRef.current = friend.name || "";
@@ -375,20 +648,27 @@ export function FriendDetailPane({
     }
   }, [friend.deviceId, friend.manualLanAddrs, manualLanDraft, onSnapshotChange, onFlashNotice, L]);
 
-  const handleRemove = useCallback(async () => {
-    if (confirmRemoveId !== friend.deviceId) {
-      setConfirmRemoveId(friend.deviceId);
-      return;
-    }
+  const handleConfirmRemove = useCallback(async () => {
+    setRemoving(true);
+    setRemoveError(null);
     try {
       const next = await api.removeFriend(friend.deviceId);
-      setConfirmRemoveId(null);
+      setRemoveModalOpen(false);
       onAfterRemove(next);
-      onFlashNotice(L(`已移除好友「${friend.name}」，其公钥已失效`, `Removed ${friend.name}; public key revoked`));
+      onFlashNotice(
+        L(
+          `已移除好友「${friend.name}」，其公钥已失效（已有群聊需在群设置中单独退出）`,
+          `Removed ${friend.name}; public key revoked (leave existing groups from Group Settings if needed)`,
+        ),
+      );
     } catch (err) {
-      onFlashNotice(err instanceof Error ? err.message : L("移除失败", "Remove failed"), true);
+      const msg = err instanceof Error ? err.message : L("移除失败", "Remove failed");
+      setRemoveError(msg);
+      onFlashNotice(msg, true);
+    } finally {
+      setRemoving(false);
     }
-  }, [confirmRemoveId, friend.deviceId, friend.name, onAfterRemove, onFlashNotice, L]);
+  }, [friend.deviceId, friend.name, onAfterRemove, onFlashNotice, L]);
 
   return (
     <>
@@ -404,6 +684,7 @@ export function FriendDetailPane({
         <span>{L("好友隐私", "Privacy")}</span>
       </div>
       <FriendPrivacyCard key={friend.deviceId} friend={friend} agents={agents} globalExposedCatIds={globalExposedCatIds}
+        focusPrivacyTick={focusPrivacyTick}
         onSnapshotChange={onSnapshotChange} onFlashNotice={onFlashNotice} onGoToMyProfile={onGoToMyProfile} />
 
       <div className="friends-sec-label">
@@ -425,7 +706,21 @@ export function FriendDetailPane({
           friend={friend} fallbackRelayUrl={fallbackRelayUrl} publicRelayDisabled={publicRelayDisabled}
           aliasDraft={aliasDraft} onAliasDraftChange={setAliasDraft} onSaveAlias={() => void handleSaveAlias()}
           manualLanDraft={manualLanDraft} onManualLanDraftChange={setManualLanDraft} onSaveManualLan={() => void handleSaveManualLan()}
-          confirmRemoveId={confirmRemoveId} onRemove={() => void handleRemove()}
+          onRequestRemove={() => {
+            setRemoveError(null);
+            setRemoveModalOpen(true);
+          }}
+        />
+        <RemoveFriendConfirmModal
+          open={removeModalOpen}
+          friendName={friend.name}
+          busy={removing}
+          errorMessage={removeError}
+          onCancel={() => {
+            setRemoveError(null);
+            setRemoveModalOpen(false);
+          }}
+          onConfirm={handleConfirmRemove}
         />
       </>}
     </>
