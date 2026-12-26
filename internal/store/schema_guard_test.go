@@ -465,7 +465,8 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 	_ = s.Close()
 
 	// 4. Re-open via Open: legacy work_ref_json is backfilled before
-	// decision_json / work_ref_json / dm_count_used are dropped.
+	// messages.decision_json / messages.work_ref_json are dropped, while
+	// topics.dm_count_used stays on legacy DBs for ADR 014 hot handover.
 	s2, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("re-open migrated store: %v", err)
@@ -473,16 +474,28 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 	defer s2.Close()
 
 	topicCols = queryTableColumns(t, s2.db, "topics")
-	for _, gone := range []string{"auto_hops_used", "dm_count_used"} {
-		if topicCols[gone] {
-			t.Fatalf("expected topics.%s to be dropped on re-open", gone)
-		}
+	if topicCols["auto_hops_used"] {
+		t.Fatalf("expected topics.auto_hops_used to be dropped on re-open")
+	}
+	if !topicCols["dm_count_used"] {
+		t.Fatalf("expected topics.dm_count_used to remain on legacy DB for ADR 014 hot handover")
 	}
 	msgCols = queryTableColumns(t, s2.db, "messages")
 	for _, gone := range []string{"decision_json", "work_ref_json"} {
 		if msgCols[gone] {
 			t.Fatalf("expected messages.%s to be dropped on re-open", gone)
 		}
+	}
+	var dmCount int
+	if err := s2.db.QueryRowContext(ctx, `SELECT dm_count_used FROM topics WHERE id = ?`, tp.ID).Scan(&dmCount); err != nil {
+		t.Fatalf("query legacy topics.dm_count_used: %v", err)
+	}
+	createdTopic, err := s2.CreateTopic(ctx, Topic{Title: "Legacy dm column compat"}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic on legacy dm_count_used DB: %v", err)
+	}
+	if _, err := s2.UpdateTopic(ctx, Topic{ID: createdTopic.ID, Title: "Legacy dm column compat updated"}); err != nil {
+		t.Fatalf("UpdateTopic on legacy dm_count_used DB: %v", err)
 	}
 	var backfilled string
 	if err := s2.db.QueryRowContext(ctx, `SELECT work_refs_json FROM messages WHERE id = 'm-legacy'`).Scan(&backfilled); err != nil {
@@ -513,5 +526,70 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 	roBoth, err := ro.GetMessage(ctx, "m-both")
 	if err != nil || len(roBoth.WorkRefs) != 1 || roBoth.WorkRefs[0].Version != 2 {
 		t.Fatalf("OpenReadOnly preserved v2 GetMessage failed: got=%+v err=%v", roBoth.WorkRefs, err)
+	}
+}
+
+func TestMigrateDropLegacyWorkRefColumnFailsClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "workref-fail.db")
+
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	tp, err := s.CreateTopic(ctx, Topic{Title: "Backfill fail"}, nil)
+	if err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN work_ref_json TEXT NOT NULL DEFAULT ''`); err != nil {
+		t.Fatalf("add legacy work_ref_json column: %v", err)
+	}
+	legacyV1 := `{"workId":"wk-legacy","slug":"legacy","title":"Legacy","kind":"html","version":1,"fileName":"old.html"}`
+	newerV2 := `[{"workId":"wk-both","slug":"both","title":"Both","kind":"html","version":2,"fileName":"v2.html"}]`
+	nowStr := formatSortableTimestamp(s.nowUTC())
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, work_ref_json, work_refs_json, status, created_at)
+		VALUES ('m-legacy', ?, 1, 'public', 'system', '', ?, '[]', 'complete', ?)`,
+		tp.ID, legacyV1, nowStr,
+	); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, work_ref_json, work_refs_json, status, created_at)
+		VALUES ('m-both', ?, 2, 'public', 'agent', 'hi', ?, ?, 'complete', ?)`,
+		tp.ID, legacyV1, newerV2, nowStr,
+	); err != nil {
+		t.Fatalf("insert both row: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_messages_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'injected backfill failure'); END`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	_ = s.Close()
+
+	if _, err := Open(dbPath); err == nil {
+		t.Fatalf("expected Open to fail when work_ref_json backfill errors")
+	}
+
+	rawDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", dbPath))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	defer rawDB.Close()
+	if !queryTableColumns(t, rawDB, "messages")["work_ref_json"] {
+		t.Fatalf("expected messages.work_ref_json to be preserved after failed backfill")
+	}
+	var legacyRaw, legacyRefs, bothRefs string
+	if err := rawDB.QueryRowContext(ctx, `SELECT work_ref_json, work_refs_json FROM messages WHERE id = 'm-legacy'`).Scan(&legacyRaw, &legacyRefs); err != nil {
+		t.Fatalf("query m-legacy after failed backfill: %v", err)
+	}
+	if !strings.Contains(legacyRaw, "wk-legacy") || legacyRefs != "[]" {
+		t.Fatalf("unexpected m-legacy state after failed backfill: work_ref_json=%q work_refs_json=%q", legacyRaw, legacyRefs)
+	}
+	if err := rawDB.QueryRowContext(ctx, `SELECT work_refs_json FROM messages WHERE id = 'm-both'`).Scan(&bothRefs); err != nil {
+		t.Fatalf("query m-both after failed backfill: %v", err)
+	}
+	if !strings.Contains(bothRefs, "wk-both") {
+		t.Fatalf("expected m-both work_refs_json preserved, got %q", bothRefs)
 	}
 }
