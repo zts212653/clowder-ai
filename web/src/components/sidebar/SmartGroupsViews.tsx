@@ -148,7 +148,7 @@ export function SmartGroupsProgressView({
               "当前模型响应较慢，仍在等待返回。可点「后台继续」先忙别的，或随时取消。",
               "This model is taking longer than usual. You can continue in background or cancel anytime.",
             )}
-            {fast && fast.id !== task.agentId && (
+            {fast && fast.id !== task.agentId && !(active && lightMember(active)) && (
               <>
                 {" "}
                 <button type="button" className="sg-link" disabled={pending} onClick={onSwitchFast}>
@@ -663,7 +663,7 @@ export function SmartGroupsFooter(props: {
   if (loading) {
     return (
       <footer>
-        <button type="button" onClick={props.onCancel}>
+        <button type="button" disabled={pending} onClick={props.onCancel}>
           {L("取消整理", "Cancel grouping")}
         </button>
         <button type="button" className="sg-primary" onClick={props.onClose}>

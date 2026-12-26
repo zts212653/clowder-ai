@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -676,7 +675,7 @@ func TestSuggestAndAutoTimeoutsAndStages(t *testing.T) {
 		t.Fatalf("manual suggest should have no deadline, got %v", dl)
 	}
 	var stRes suggestResult
-	for deadline := time.Now().Add(5 * time.Second); stRes.Stage != "generating"; goruntime.Gosched() {
+	for deadline := time.Now().Add(5 * time.Second); stRes.Stage != "generating"; time.Sleep(10 * time.Millisecond) {
 		getJSON(t, h, base+"/suggest/status", &stRes)
 		if time.Now().After(deadline) {
 			t.Fatalf("expected generating stage before text delta, got %q", stRes.Stage)
@@ -695,8 +694,8 @@ func TestSuggestAndAutoTimeoutsAndStages(t *testing.T) {
 	var autoTopic store.Topic
 	postJSON(t, h, "/api/v1/topics", map[string]any{"projectIds": []string{p.ID}, "title": "Auto slow"}, http.StatusCreated, &autoTopic)
 	srv.publicCompleted(autoTopic.ID)
-	if dl, ok := awaitCtx().Deadline(); !ok || time.Until(dl) <= 5*time.Minute {
-		t.Fatalf("expected auto-group deadline >5m, got ok=%v remaining=%v", ok, time.Until(dl))
+	if dl, ok := awaitCtx().Deadline(); !ok || time.Until(dl) <= autoGroupSafetyTimeout-time.Minute {
+		t.Fatalf("expected auto-group deadline near %v, got ok=%v remaining=%v", autoGroupSafetyTimeout, ok, time.Until(dl))
 	}
 	close(release)
 	srv.lifecycle.bgWG.Wait()
