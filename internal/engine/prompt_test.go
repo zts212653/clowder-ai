@@ -1145,6 +1145,7 @@ func TestEngineTriggerMetaAndImageOnlyReply(t *testing.T) {
 }
 
 func TestConcurrentPeerIdentity(t *testing.T) {
+	t.Parallel()
 	names := map[string]string{"a": "Twin", "b": "Twin"}
 	var msgs []store.Message
 	for _, id := range []string{"a", "a", "b", "private"} {
