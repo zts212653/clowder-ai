@@ -63,6 +63,24 @@ const (
 	ApprovalCreateSilent
 )
 
+// ApprovalCreateError reports a rejected approval request that must not create a
+// pending card (e.g. evolution hard walls return 423/403/409 directly).
+type ApprovalCreateError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *ApprovalCreateError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if strings.TrimSpace(e.Message) != "" {
+		return e.Message
+	}
+	return e.Code
+}
+
 type ApprovalCreatePolicy func(ctx context.Context, tp store.Topic, record *store.Approval) (ApprovalCreateDecision, error)
 
 const EvolutionAutoDecider = "system:evolution-auto"
@@ -170,6 +188,9 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
 			return created, nil
 		}
+		// Evolution never creates human approval cards anymore: hard walls return
+		// errors from the policy, and eligible writes execute silently.
+		return store.Approval{}, &ApprovalCreateError{Status: 400, Code: "evolution_card_disabled", Message: "自动进化不再创建人工审批卡"}
 	}
 
 	created, err := e.store.CreateApproval(ctx, record)
@@ -194,18 +215,9 @@ func (e *Engine) createSilentEvolutionApproval(ctx context.Context, record store
 	record.AllowNote = false
 	record.DecidedBy = EvolutionAutoDecider
 	record.DecidedAt = nil
-	var target struct {
-		TargetType string `json:"targetType"`
-		TargetID   string `json:"targetId"`
-		Field      string `json:"field"`
-	}
-	_ = json.Unmarshal([]byte(record.PayloadJSON), &target)
-	created, ok, err := e.store.CreateAutoEvolutionApproval(ctx, record, EvolutionAutoDecider, target.TargetType, target.TargetID, target.Field)
+	created, err := e.store.CreateApproval(ctx, record)
 	if err != nil {
 		return store.Approval{}, err
-	}
-	if !ok {
-		return store.Approval{}, store.ErrApprovalAutoDailyLimit
 	}
 	settled, execErr := e.executeApprovedAction(ctx, created)
 	if execErr != nil {

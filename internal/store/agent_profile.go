@@ -555,12 +555,12 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 		if patch.Clear {
 			return existing, ErrAgentProfileLocked
 		}
+		if patch.Summary != nil && strings.TrimSpace(*patch.Summary) == "" && strings.TrimSpace(cur.Summary) != "" {
+			return existing, ErrAgentProfileLocked
+		}
 		if patch.Sources != nil {
 			merged := append(append([]string{}, cur.Sources...), normalizeProfileSources(*patch.Sources)...)
 			patch.Sources = &merged
-		}
-		if agentProfilePatchClearsField(cur, patch) {
-			return existing, ErrAgentProfileLocked
 		}
 	}
 	next, changed, err := applyAgentProfilePatch(cur, patch)
@@ -589,21 +589,6 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 		reason = "agent"
 	}
 	return s.commitProfileCAS(ctx, &existing, rawProfile, cur, next, reason, changed)
-}
-
-func agentProfilePatchClearsField(cur AgentProfile, patch AgentProfilePatch) bool {
-	for _, pair := range []struct {
-		next *string
-		cur  string
-	}{
-		{patch.Summary, cur.Summary}, {patch.Strengths, cur.Strengths}, {patch.Cautions, cur.Cautions},
-		{patch.Personality, cur.Personality}, {patch.Moments, cur.Moments},
-	} {
-		if pair.next != nil && strings.TrimSpace(*pair.next) == "" && strings.TrimSpace(pair.cur) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // ProfileRestoreRequest restores selected fields (or all when Field is empty)

@@ -61,6 +61,7 @@ type evolutionExecResult struct {
 type evolutionTargetState struct {
 	Version        int64
 	Text, Label    string
+	Display        string
 	VisibleAgents  []string
 	Sources        []string
 	MaxChars       int
@@ -83,12 +84,12 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 	if err != nil {
 		return engine.ApprovalValidation{}, err
 	}
-	title, summary := "改进活记忆："+payload.TargetID, fmt.Sprintf("起草基线 v%d，当前 %d 字 → 提案 %d 字", payload.BaseVersion, utf8.RuneCountInString(state.Text), utf8.RuneCountInString(payload.AfterText))
+	title, summary := "更新活记忆："+state.Display, fmt.Sprintf("起草基线 v%d，当前 %d 字 → 提案 %d 字", payload.BaseVersion, utf8.RuneCountInString(state.Text), utf8.RuneCountInString(payload.AfterText))
 	if payload.TargetType == "profile" {
-		title = "改进成员画像：" + state.Label
+		title = "更新成员画像：" + state.Label
 	}
 	if payload.Delete {
-		title = "删除活记忆：" + payload.TargetID
+		title = "删除活记忆：" + state.Display
 		summary = fmt.Sprintf("永久删除该活记忆（当前 %d 字）", utf8.RuneCountInString(state.Text))
 	}
 	title, _ = store.ClipRunes(title, store.MaxTitleRunes)
@@ -291,6 +292,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 			return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("活记忆内容超出字数上限（当前 %d 字，上限 %d 字）", utf8.RuneCountInString(afterText), limit)
 		}
 	}
+	if strings.Contains(afterText, "<!-- clowder:") {
+		return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusBadRequest, "evolution_marker_escape", "内容包含保留标记，已拒绝")
+	}
 	if afterText == state.Text {
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("提案内容与当前正文一致，无需修改")
 	}
@@ -303,6 +307,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		text := strings.TrimSpace(in.Move.Text)
 		if text == "" || len(text) > 4096 {
 			return evolutionPayload{}, evolutionTargetState{}, errors.New("move.text 需为 1–4096 字节")
+		}
+		if strings.Contains(text, "<!-- clowder:") {
+			return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusBadRequest, "evolution_marker_escape", "内容包含保留标记，已拒绝")
 		}
 		kind := strings.ToLower(strings.TrimSpace(in.Move.Kind))
 		if kind == "" {
@@ -401,8 +408,9 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 			name = agent.ID
 		}
 		text := profileFieldText(agent.Profile, field)
+		display := fmt.Sprintf("%s · %s", name, evolutionProfileFields[field])
 		return evolutionTargetState{Version: agent.Profile.Version, Text: text, Sources: append([]string{}, agent.Profile.Sources...),
-			Label:  fmt.Sprintf("%s · %s", name, evolutionProfileFields[field]),
+			Label: display, Display: display,
 			Locked: !agent.Profile.AutoUpdate,
 			Pinned: slices.Contains(agent.Profile.PinnedFields, field) || (field == "summary" && text != "")}, nil
 	}
@@ -418,7 +426,8 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 	}
 	for _, mem := range snap.Memories {
 		if mem.ID == targetID {
-			return evolutionTargetState{Version: mem.Version, Text: mem.Content, Label: "活记忆 · " + mem.ID,
+			title, _ := companion.LocalizedMemoryDisplay(mem, s.store.GetResolvedLocale(ctx))
+			return evolutionTargetState{Version: mem.Version, Text: mem.Content, Label: "活记忆 · " + title, Display: title,
 				VisibleAgents: append([]string{}, mem.VisibleAgents...), Sources: append([]string{}, mem.Sources...),
 				MaxChars: mem.MaxChars, Locked: !mem.AutoUpdate, Pinned: mem.Pinned}, nil
 		}
@@ -555,6 +564,7 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 			resp["undoable"] = approval.Status == store.ApprovalApproved && approval.ExecStatus == store.ApprovalExecSucceeded && !res.Undone && targetFound && currentVersion == res.AfterVersion
 		}
 	}
+	resp["evidenceDetails"] = s.evolutionEvidenceDetails(r.Context(), payload)
 	writeJSON(w, http.StatusOK, resp)
 }
 func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {

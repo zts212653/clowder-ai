@@ -312,9 +312,9 @@ func TestOrganizerPromptsFoldLockedAgentProfiles(t *testing.T) {
 
 	_, zhUsr := buildOrganizerPrompts(now, i18n.LocaleZhCN, Config{}, nil, nil, agents, nil, nil, store.CommonsLessonsSnapshot{})
 	for _, want := range []string{
-		"- `locked-with-summary` **砚砚**（`codex × gpt-6.3-astra` · 锁定·只读）：严谨审校与反例打假\n",
-		"- `locked-no-summary` **黑豆**（`grok` · 锁定·只读）\n",
-		"- `unlocked-member` **斑斑·丰**（`antigravity × gemini-4-neon` · 可自动更新）\n",
+		"- `locked-with-summary` **砚砚**（`codex × gpt-6.3-astra` · [v0] · [已锁定·勿改]）：严谨审校与反例打假\n",
+		"- `locked-no-summary` **黑豆**（`grok` · [v0] · [已锁定·勿改]）\n",
+		"- `unlocked-member` **斑斑·丰**（`antigravity × gemini-4-neon` · [v0] · 可自动更新）\n",
 		"一句话分工（已设定，自动整理保留不覆写）：全栈主力与快速落地",
 		"UNLOCKED_STRENGTHS_VISIBLE",
 		"UNLOCKED_CAUTIONS_VISIBLE",
@@ -340,9 +340,9 @@ func TestOrganizerPromptsFoldLockedAgentProfiles(t *testing.T) {
 
 	_, enUsr := buildOrganizerPrompts(now, i18n.LocaleEn, Config{}, nil, nil, agents, nil, nil, store.CommonsLessonsSnapshot{})
 	for _, want := range []string{
-		"- `locked-with-summary` **砚砚** (`codex × gpt-6.3-astra` · Locked · Read-only): 严谨审校与反例打假\n",
-		"- `locked-no-summary` **黑豆** (`grok` · Locked · Read-only)\n",
-		"- `unlocked-member` **斑斑·丰** (`antigravity × gemini-4-neon` · Auto-update)\n",
+		"- `locked-with-summary` **砚砚** (`codex × gpt-6.3-astra` · [v0] · [Locked · Do not modify]): 严谨审校与反例打假\n",
+		"- `locked-no-summary` **黑豆** (`grok` · [v0] · [Locked · Do not modify])\n",
+		"- `unlocked-member` **斑斑·丰** (`antigravity × gemini-4-neon` · [v0] · Auto-update)\n",
 		"Role summary (set · preserved on auto-update): 全栈主力与快速落地",
 		"UNLOCKED_STRENGTHS_VISIBLE",
 		"UNLOCKED_CAUTIONS_VISIBLE",

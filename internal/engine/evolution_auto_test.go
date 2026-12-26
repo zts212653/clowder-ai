@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -99,8 +98,5 @@ func TestSilentEvolutionWritebackFailureReturnsError(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("writeback failure must not report success")
-	}
-	if errors.Is(err, store.ErrApprovalAutoDailyLimit) {
-		t.Fatalf("unexpected daily limit error: %v", err)
 	}
 }

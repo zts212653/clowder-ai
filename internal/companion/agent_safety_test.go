@@ -39,11 +39,14 @@ func TestAgentMemoryGuardAndManualSnapshotProtection(t *testing.T) {
 		{"prompt", UpdateMemoryInput{Prompt: strPtr("新提示")}},
 		{"maxchars", UpdateMemoryInput{MaxChars: intPtr(300)}},
 		{"sync", UpdateMemoryInput{SyncCLI: boolPtr(true)}},
-		{"clear content", UpdateMemoryInput{Content: strPtr("")}},
 	} {
 		if _, err := updateMemoryByAgent(mgr, ctx, created.ID, tc.in); !errors.Is(err, ErrMemoryLocked) {
 			t.Fatalf("%s: expected ErrMemoryLocked, got %v", tc.name, err)
 		}
+	}
+	cleared, err := updateMemoryByAgent(mgr, ctx, created.ID, UpdateMemoryInput{Content: strPtr("")})
+	if err != nil || cleared.Content != "" {
+		t.Fatalf("agent clear unlocked memory content: content=%q err=%v", cleared.Content, err)
 	}
 	appended, err := updateMemoryByAgent(mgr, ctx, created.ID, UpdateMemoryInput{Sources: &[]string{"话题B", "话题C", "话题C"}})
 	if err != nil {

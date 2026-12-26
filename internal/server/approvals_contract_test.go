@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -182,6 +183,13 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 	}
 
 	// 2. For every registered actionType, forged Preview/options/decision kind must be discarded.
+	evolutionEvidence, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+		Content: "契约测试用的本地公开协作依据", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, actionType := range registered {
 		fx, ok := fixtures[actionType]
 		if !ok {
@@ -193,6 +201,18 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		} {
 			t.Run(actionType+"/"+mode.name, func(t *testing.T) {
 				var created store.Approval
+				payload := fx.payload
+				if actionType == engine.ActionEvolutionApply {
+					cur, gErr := st.GetAgent(ctx, "mock-cat")
+					if gErr != nil {
+						t.Fatal(gErr)
+					}
+					payload = map[string]any{
+						"targetType": "profile", "targetId": "mock-cat", "field": "cautions",
+						"baseVersion": cur.Profile.Version, "afterText": "契约测试注意条款-" + mode.name,
+						"evidence": []map[string]any{{"topicId": tp.ID, "messageId": evolutionEvidence.ID}},
+					}
+				}
 				postJSON(t, h, "/api/v1/approvals", map[string]any{
 					"topicId":     tp.ID,
 					"fromAgentId": "mock-cat",
@@ -203,7 +223,7 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 					"summary":     "伪造摘要-FORGED-SUMMARY",
 					"options":     []map[string]any{{"id": "opt-fake", "label": "伪造选项-FORGED-OPTION"}},
 					"preview":     []map[string]any{{"label": "伪造预览", "value": "FORGED-PREVIEW-VALUE"}},
-					"payload":     fx.payload,
+					"payload":     payload,
 				}, http.StatusCreated, &created)
 				if actionType == store.ActionFeedbackDraft {
 					t.Cleanup(func() { _, _, _ = st.CancelApprovalCAS(ctx, created.ID, "contract test cleanup") })

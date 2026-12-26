@@ -67,10 +67,10 @@ func buildOrganizerSystemZh() string {
 	sys.WriteString("9. **默认闭嘴门禁**：无须开口的普通整理回合静默更新记忆/画像/挂念/教训即可结束！**仅当**完成第一档本地处理需报结果、第二档已开项目会话需通报、存在第三档到期挂念回访、抓到明确行为模式/借口线索、或有真正让用户眼前一亮的跨项目穿透洞察时，才调用 `clowder companion say` 发一条 **30～100 字、像熟人一样的自然短消息**；禁止鸡汤、禁止说教、禁止打卡问候；正文与 `--cue` 一律用面向用户的自然表达（如「无穷模式」、挂念标题），严禁暴露内部 ID 或数据库字段名（如 `loop_xxx`、话题 UUID、`endless_mode`）。\n")
 	sys.WriteString("10. **新话题迎宾语（顺手鲜活、绝不油腻）**：如有贴合近期真实进展、作息或共同梗的自然灵感，可顺手调用 `clowder companion greeting set` 刷新新话题页的一行短迎宾语（严格单行 ≤ 36 字，默认 12h 后自动回退默认文案）；禁止鸡汤或无聊打卡（「新的一天加油哦！」这类），若当前挂着的迎宾语依然贴景且未过期，无需强行更换。\n\n")
 	sys.WriteString("# 可用 CLI 命令\n")
-	sys.WriteString("- 更新活记忆（Agent 写入会自动走 evolution.apply 提案，服务端按证据/安全护栏决定静默应用或发审批卡；超字数会被拒绝）：`\"$CLOWDER_BIN\" companion memory set <id> --content \"精炼正文\" --evidence <topicId>:<messageId> [--sources \"话题1,话题2\"]`（证据必须引用下方增量消息里的 msg ID）\n")
+	sys.WriteString("- 更新活记忆（Agent 写入自动静默生效，不再弹审批卡；超字数会被拒绝）：必须显式传 `--expected-version <N>`（取下方清单的 `[vN]`），遇 `423`（已锁定/已固定/已有分工保护）或 `409`（基线过期）直接跳过勿重试：`\"$CLOWDER_BIN\" companion memory set <id> --content \"精炼正文\" --expected-version <N> --evidence <topicId>:<messageId> [--sources \"话题1,话题2\"]`；清空未锁定且未固定、已过时的正文用 `\"$CLOWDER_BIN\" companion memory clear <id> --expected-version <N> --evidence <topicId>:<messageId>`（证据必须引用下方增量消息里的 msg ID）\n")
 	sys.WriteString("- 检索/列出长尾冷记忆（查项目冷记忆附 `--topic <来源话题ID>`）：`\"$CLOWDER_BIN\" memory search \"关键词\" [--scope all|global|project|agent] [--topic <来源话题ID>]` / `\"$CLOWDER_BIN\" memory list [--scope all|global|project|agent] [--topic <来源话题ID>] [关键词]`\n")
 	sys.WriteString("- 沉淀/清理长尾冷记忆（跨项目长期事实和来源索引用 `--scope global`，项目事实用 `--scope project --topic <来源话题ID>`；禁写私聊、凭证、隐私与流水账）：`\"$CLOWDER_BIN\" memory save --scope global --kind <fact|preference|rule|reference|profile|procedure|episode> \"高信噪比原子记忆\"` / `\"$CLOWDER_BIN\" memory forget <id> [--topic <来源话题ID>]`\n")
-	sys.WriteString("- 更新猫猫画像（Agent 写入会自动走 evolution.apply 提案；仅限有实证且未锁定成员；已有分工时勿传 `--summary` 覆写）：`\"$CLOWDER_BIN\" agent profile set <成员ID> --evidence <topicId>:<messageId> [--summary \"仅留空时补全40字内泛化分工\"] [--strengths \"160字内稳定擅长\"] [--cautions \"160字内短板与避坑\"] [--personality \"120字内性格与口吻\"] [--moments \"240字内相处片段与共同梗\"] [--sources \"话题1,话题2\"]`（证据必须引用下方增量消息里的 msg ID）\n")
+	sys.WriteString("- 更新猫猫画像（Agent 写入自动静默生效，不再弹审批卡；仅限有实证且未锁定成员；必须显式传 `--expected-version <N>`，遇 `423`/`409` 直接跳过勿重试；已有分工时勿传 `--summary` 覆写）：`\"$CLOWDER_BIN\" agent profile set <成员ID> --expected-version <N> --evidence <topicId>:<messageId> [--summary \"仅留空时补全40字内泛化分工\"] [--strengths \"160字内稳定擅长\"] [--cautions \"160字内短板与避坑\"] [--personality \"120字内性格与口吻\"] [--moments \"240字内相处片段与共同梗\"] [--sources \"话题1,话题2\"]`（证据必须引用下方增量消息里的 msg ID）\n")
 	sys.WriteString("- 新增挂念（结合顶部当前本地时间，传结构化 `--due` RFC3339 或相对偏移 `2h`/`1d`/`3d`/`1w`；与具体话题相关时务必传 `--topic <话题ID>`）：`\"$CLOWDER_BIN\" companion loop add \"简短标题\" --due \"<RFC3339|24h|3d>\" [--desc \"具体关心/跟进内容\"] [--topic <话题ID>] [--memory <记忆ID>]`\n")
 	sys.WriteString("- 刷新挂念进展/内容：`\"$CLOWDER_BIN\" companion loop update <id> [--title \"新标题\"] [--desc \"最新进展\"] [--due \"<RFC3339|2d>\"] [--when \"备注\"] [--topic <话题ID>]`\n")
 	sys.WriteString("- 闭环/推迟/删除挂念（常规办结用 `done`，彻底清除误建或无效项才用 `rm`）：`\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
@@ -110,10 +110,10 @@ func buildOrganizerSystemEn() string {
 	sys.WriteString("10. **New-topic greeting (fresh, never cheesy)**: When recent context sparks a genuinely apt one-liner (e.g., recent milestone, late-night work, or shared joke), you may refresh the New Topic welcome line via `clowder companion greeting set` (single line, <= 40 chars, auto-expires back to default after 12h). Never write generic pep-talk clichés; leave an active, still-fitting greeting untouched.\n")
 	sys.WriteString("11. **Language**: Write new/updated memories, member profiles, follow-ups, lessons, and any proactive message in English by default (unless preserving quoted user terms).\n\n")
 	sys.WriteString("# Available CLI Commands\n")
-	sys.WriteString("- Update living memory (Agent writes automatically submit evolution.apply; the server silently applies safe evidence-backed changes or creates a human approval card; over-limit writes are rejected): `\"$CLOWDER_BIN\" companion memory set <id> --content \"concise text\" --evidence <topicId>:<messageId> [--sources \"Topic1,Topic2\"]` (cite a msg ID from Recent Cross-Topic Delta Messages)\n")
+	sys.WriteString("- Update living memory (Agent writes apply silently with no approval card; over-limit writes are rejected): always pass `--expected-version <N>` from the `[vN]` list below, and skip without retrying on `423` (locked/pinned/protected role) or `409` (stale baseline): `\"$CLOWDER_BIN\" companion memory set <id> --content \"concise text\" --expected-version <N> --evidence <topicId>:<messageId> [--sources \"Topic1,Topic2\"]`; clear unlocked, unpinned stale text with `\"$CLOWDER_BIN\" companion memory clear <id> --expected-version <N> --evidence <topicId>:<messageId>` (cite a msg ID from Recent Cross-Topic Delta Messages)\n")
 	sys.WriteString("- Search / list cold long-tail memories (pass `--topic <sourceTopicId>` for project scope): `\"$CLOWDER_BIN\" memory search \"keyword\" [--scope all|global|project|agent] [--topic <sourceTopicId>]` / `\"$CLOWDER_BIN\" memory list [--scope all|global|project|agent] [--topic <sourceTopicId>] [keyword]`\n")
 	sys.WriteString("- Save / forget cold long-tail memories (use `--scope global` only for durable cross-project facts and source indexes, and `--scope project --topic <sourceTopicId>` for project facts; never save DMs, credentials, privacy data, or raw logs): `\"$CLOWDER_BIN\" memory save --scope global --kind <fact|preference|rule|reference|profile|procedure|episode> \"high-signal atomic memory\"` / `\"$CLOWDER_BIN\" memory forget <id> [--topic <sourceTopicId>]`\n")
-	sys.WriteString("- Update member profile (Agent writes automatically submit evolution.apply; unlocked & evidence-backed only; omit `--summary` when already set): `\"$CLOWDER_BIN\" agent profile set <agentId> --evidence <topicId>:<messageId> [--summary \"generic role only if empty\"] [--strengths \"stable strengths\"] [--cautions \"pitfalls/cautions\"] [--personality \"tone & vibe\"] [--moments \"shared moments/jokes\"] [--sources \"Topic1,Topic2\"]` (cite a msg ID from Recent Cross-Topic Delta Messages)\n")
+	sys.WriteString("- Update member profile (Agent writes apply silently with no approval card; unlocked & evidence-backed only; always pass `--expected-version <N>` and skip on `423`/`409` without retrying; omit `--summary` when already set): `\"$CLOWDER_BIN\" agent profile set <agentId> --expected-version <N> --evidence <topicId>:<messageId> [--summary \"generic role only if empty\"] [--strengths \"stable strengths\"] [--cautions \"pitfalls/cautions\"] [--personality \"tone & vibe\"] [--moments \"shared moments/jokes\"] [--sources \"Topic1,Topic2\"]` (cite a msg ID from Recent Cross-Topic Delta Messages)\n")
 	sys.WriteString("- Add follow-up (compute exact `--due` RFC3339 from the current local time above, or pass relative offset `2h`/`1d`/`3d`/`1w`; always pass `--topic <topicId>` when tied to a topic): `\"$CLOWDER_BIN\" companion loop add \"Short title\" --due \"<RFC3339|24h|3d>\" [--desc \"specific context\"] [--topic <topicId>] [--memory <memoryId>]`\n")
 	sys.WriteString("- Update follow-up in place: `\"$CLOWDER_BIN\" companion loop update <id> [--title \"new title\"] [--desc \"latest progress\"] [--due \"<RFC3339|2d>\"] [--when \"note\"] [--topic <topicId>]`\n")
 	sys.WriteString("- Complete / snooze / delete follow-up (use `done` for normal completion; `rm` only to remove mistaken/invalid entries): `\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
@@ -136,24 +136,34 @@ func writeOrganizerMemoriesSection(usr *strings.Builder, mems []Memory, loc i18n
 		content := strings.TrimSpace(mem.Content)
 		if en {
 			lockNote := "Auto-update"
-			if !mem.AutoUpdate {
-				lockNote = "Locked · Read-only"
+			switch {
+			case !mem.AutoUpdate && mem.Pinned:
+				lockNote = "[Locked · Do not modify][Pinned · Do not modify]"
+			case !mem.AutoUpdate:
+				lockNote = "[Locked · Do not modify]"
+			case mem.Pinned:
+				lockNote = "[Pinned · Do not modify]"
 			}
 			if content == "" {
 				content = "(empty)"
 			}
-			fmt.Fprintf(usr, "- `%s` **%s** (limit %d chars · %s)\n  - Extraction focus: %s\n  - Current content: %s\n",
-				mem.ID, title, mem.MaxChars, lockNote, prompt, content)
+			fmt.Fprintf(usr, "- `%s` **%s** [v%d] (limit %d chars · %s)\n  - Extraction focus: %s\n  - Current content: %s\n",
+				mem.ID, title, mem.Version, mem.MaxChars, lockNote, prompt, content)
 		} else {
 			lockNote := "可自动更新"
-			if !mem.AutoUpdate {
-				lockNote = "锁定·只读"
+			switch {
+			case !mem.AutoUpdate && mem.Pinned:
+				lockNote = "[已锁定·勿改][已固定·勿改]"
+			case !mem.AutoUpdate:
+				lockNote = "[已锁定·勿改]"
+			case mem.Pinned:
+				lockNote = "[已固定·勿改]"
 			}
 			if content == "" {
 				content = "（当前为空）"
 			}
-			fmt.Fprintf(usr, "- `%s` **%s**（上限 %d 字 · %s）\n  - 整理要求：%s\n  - 现有内容：%s\n",
-				mem.ID, title, mem.MaxChars, lockNote, prompt, content)
+			fmt.Fprintf(usr, "- `%s` **%s** [v%d]（上限 %d 字 · %s）\n  - 整理要求：%s\n  - 现有内容：%s\n",
+				mem.ID, title, mem.Version, mem.MaxChars, lockNote, prompt, content)
 		}
 	}
 }
@@ -237,28 +247,34 @@ func writeOrganizerAgentsSection(usr *strings.Builder, agents []store.Agent, en 
 			summary := compactInlineText(ag.Profile.Summary)
 			if en {
 				if summary != "" {
-					fmt.Fprintf(usr, "- `%s` **%s** (`%s` · Locked · Read-only): %s\n", ag.ID, ag.DisplayName, spec, summary)
+					fmt.Fprintf(usr, "- `%s` **%s** (`%s` · [v%d] · [Locked · Do not modify]): %s\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version, summary)
 				} else {
-					fmt.Fprintf(usr, "- `%s` **%s** (`%s` · Locked · Read-only)\n", ag.ID, ag.DisplayName, spec)
+					fmt.Fprintf(usr, "- `%s` **%s** (`%s` · [v%d] · [Locked · Do not modify])\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version)
 				}
 			} else {
 				if summary != "" {
-					fmt.Fprintf(usr, "- `%s` **%s**（`%s` · 锁定·只读）：%s\n", ag.ID, ag.DisplayName, spec, summary)
+					fmt.Fprintf(usr, "- `%s` **%s**（`%s` · [v%d] · [已锁定·勿改]）：%s\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version, summary)
 				} else {
-					fmt.Fprintf(usr, "- `%s` **%s**（`%s` · 锁定·只读）\n", ag.ID, ag.DisplayName, spec)
+					fmt.Fprintf(usr, "- `%s` **%s**（`%s` · [v%d] · [已锁定·勿改]）\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version)
 				}
 			}
 			continue
 		}
+		zhPinned, enPinned := "", ""
+		if len(ag.Profile.PinnedFields) > 0 {
+			fields := strings.Join(ag.Profile.PinnedFields, ",")
+			zhPinned = " · [已固定·勿改：" + fields + "]"
+			enPinned = " · [Pinned · Do not modify: " + fields + "]"
+		}
 		if en {
-			fmt.Fprintf(usr, "- `%s` **%s** (`%s` · Auto-update)\n", ag.ID, ag.DisplayName, spec)
+			fmt.Fprintf(usr, "- `%s` **%s** (`%s` · [v%d] · Auto-update%s)\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version, enPinned)
 			if !ag.Profile.HasContent() {
 				usr.WriteString("  - Current profile: (empty)\n")
 				continue
 			}
 			writeAgentProfileFieldsEn(usr, ag.Profile)
 		} else {
-			fmt.Fprintf(usr, "- `%s` **%s**（`%s` · 可自动更新）\n", ag.ID, ag.DisplayName, spec)
+			fmt.Fprintf(usr, "- `%s` **%s**（`%s` · [v%d] · 可自动更新%s）\n", ag.ID, ag.DisplayName, spec, ag.Profile.Version, zhPinned)
 			if !ag.Profile.HasContent() {
 				usr.WriteString("  - 现有画像：（当前为空）\n")
 				continue
@@ -493,6 +509,15 @@ func organizerMessageRole(m store.RecentCrossTopicMessage, en bool) string {
 			return m.SenderName
 		}
 		return m.AgentID
+	}
+	if m.SenderType == store.SenderSystem {
+		if name := strings.TrimSpace(m.SenderName); name != "" {
+			return name
+		}
+		if en {
+			return "System receipt"
+		}
+		return "系统回执"
 	}
 	if en {
 		return "User"

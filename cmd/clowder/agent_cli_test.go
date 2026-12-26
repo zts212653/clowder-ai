@@ -44,6 +44,14 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("CreateTopic: %v", err)
 	}
 	t.Setenv("CLOWDER_TOPIC_ID", tp.ID)
+	evMsg, err := st.CreateMessage(context.Background(), store.Message{
+		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+		Content: "继续推进协作实证沉淀", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create evidence message: %v", err)
+	}
+	evidenceArg := tp.ID + ":" + evMsg.ID
 
 	var out bytes.Buffer
 	if err := runAgentCLI([]string{
@@ -72,26 +80,27 @@ func TestAgentProfileCLI(t *testing.T) {
 		}
 	}
 
-	// Agent profile writes now submit evolution.apply proposals instead of direct PATCH.
+	// Agent profile writes apply silently; protected summary is skipped without a card.
 	out.Reset()
 	if err := runAgentCLI([]string{
 		"profile", "set", "codex",
 		"--api", ts.URL,
 		"--as-agent",
+		"--evidence", evidenceArg,
 		"--summary", "单次搬家任务流水账",
 		"--strengths", "擅长边界检查与回归审计",
 	}, "", nil, &out); err != nil {
-		t.Fatalf("agent profile proposal on unlocked profile: %v", err)
+		t.Fatalf("agent profile silent update on unlocked profile: %v", err)
 	}
-	if !strings.Contains(out.String(), "已提交审批提案") {
+	if !strings.Contains(out.String(), "已跳过") || !strings.Contains(out.String(), "已自动应用") {
 		t.Fatal(out.String())
 	}
 	mid, _ := st.GetAgent(context.Background(), "codex")
 	if mid.Profile.Summary != "审校把关手" {
 		t.Fatalf("expected human summary preserved on --as-agent update, got %q", mid.Profile.Summary)
 	}
-	if mid.Profile.Strengths != "擅长边界检查" {
-		t.Fatalf("agent proposal must wait for approval, got %q", mid.Profile.Strengths)
+	if mid.Profile.Strengths != "擅长边界检查与回归审计" {
+		t.Fatalf("agent unlocked field should apply silently, got %q", mid.Profile.Strengths)
 	}
 
 	// Oversized field -> 400 error surfaced by CLI, no success output, profile unchanged.
@@ -114,26 +123,38 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("rejected CLI write mutated profile: %+v", afterReject.Profile)
 	}
 
-	// Lock profile -> --as-agent fails with locked error.
+	// Lock profile -> --as-agent skips quietly with a locked message.
 	locked := false
 	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &locked}); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
 	out.Reset()
-	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--summary", "非法改写"}, "", nil, &out); err != nil {
-		t.Fatalf("locked profile should escalate to approval proposal: %v", err)
+	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--evidence", evidenceArg, "--summary", "非法改写"}, "", nil, &out); err != nil {
+		t.Fatalf("locked profile should skip quietly: %v", err)
 	}
-	if !strings.Contains(out.String(), "已提交审批提案") {
-		t.Fatalf("locked profile should create approval card: %s", out.String())
+	if !strings.Contains(out.String(), "已锁定") || !strings.Contains(out.String(), "已跳过") {
+		t.Fatalf("locked profile should report skipped/locked: %s", out.String())
+	}
+	if afterLocked, _ := st.GetAgent(context.Background(), "codex"); afterLocked.Profile.Summary != mid.Profile.Summary {
+		t.Fatalf("locked profile mutated: %+v", afterLocked.Profile)
 	}
 
-	// Multi-field agent clear reports every independent proposal and version-refresh caveat.
-	out.Reset()
-	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent"}, "", nil, &out); err != nil {
-		t.Fatalf("agent profile clear proposals: %v", err)
+	// Unlocked multi-field agent clear skips protected summary and clears the rest silently.
+	unlocked := true
+	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &unlocked}); err != nil {
+		t.Fatalf("unlock: %v", err)
 	}
-	if !strings.Contains(out.String(), "本次共生成 5 项独立提案") || !strings.Contains(out.String(), "刷新版本") {
+	out.Reset()
+	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--evidence", evidenceArg}, "", nil, &out); err != nil {
+		t.Fatalf("agent profile clear updates: %v", err)
+	}
+	if !strings.Contains(out.String(), "本次已逐项处理 5 项独立字段更新") || !strings.Contains(out.String(), "已跳过") {
 		t.Fatalf("multi-field clear feedback missing: %s", out.String())
+	}
+	cleared, _ := st.GetAgent(context.Background(), "codex")
+	if cleared.Profile.Summary != mid.Profile.Summary || cleared.Profile.Strengths != "" || cleared.Profile.Cautions != "" ||
+		cleared.Profile.Personality != "" || cleared.Profile.Moments != "" {
+		t.Fatalf("agent clear should preserve summary and clear unlocked fields: %+v", cleared.Profile)
 	}
 
 	// Human clear succeeds.

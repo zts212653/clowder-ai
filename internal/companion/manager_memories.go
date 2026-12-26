@@ -178,10 +178,6 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 			merged := dedupeStrings(append(append([]string{}, cur.Sources...), *in.Sources...))
 			in.Sources = &merged
 		}
-		if in.Content != nil && strings.TrimSpace(*in.Content) == "" && strings.TrimSpace(cur.Content) != "" {
-			m.mu.Unlock()
-			return Memory{}, ErrMemoryLocked
-		}
 	}
 	effectiveMaxChars := clampMaxChars(cur.MaxChars)
 	if in.MaxChars != nil {

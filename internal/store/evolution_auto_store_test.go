@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestCreateAutoEvolutionApprovalDailyLimitAndLatest(t *testing.T) {
+func TestAutoEvolutionApprovalAllowsSameDayAndTracksLatest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(":memory:")
@@ -25,36 +25,27 @@ func TestCreateAutoEvolutionApprovalDailyLimitAndLatest(t *testing.T) {
 		PayloadJSON: `{"targetType":"profile","targetId":"a","field":"cautions","baseVersion":0,"afterText":"x"}`,
 		Status:      ApprovalApproved, DecidedBy: "system:evolution-auto", WakePolicy: ApprovalWakeNever,
 	}
-	first, ok, err := st.CreateAutoEvolutionApproval(ctx, base, "system:evolution-auto", "profile", "a", "cautions")
-	if err != nil || !ok {
-		t.Fatalf("first auto approval: ok=%v err=%v", ok, err)
+	first, err := st.CreateApproval(ctx, base)
+	if err != nil {
+		t.Fatalf("first auto approval: %v", err)
 	}
 	if got := first.CreatedAt.UTC().Format("2006-01-02"); got != "2026-12-25" {
 		t.Fatalf("first auto approval should honor injected clock day, got %s", got)
 	}
 	second := base
 	second.Title = "同日第二次"
-	if _, ok, err := st.CreateAutoEvolutionApproval(ctx, second, "system:evolution-auto", "profile", "a", "cautions"); err != nil || ok {
-		t.Fatalf("same UTC day same field must be rejected: ok=%v err=%v", ok, err)
-	}
-	first, err = st.UpdateApprovalExecution(ctx, first.ID, ApprovalExecSucceeded, `{"afterVersion":1}`, "done", "")
+	secondRec, err := st.CreateApproval(ctx, second)
 	if err != nil {
+		t.Fatalf("same UTC day same field must auto-apply again: %v", err)
+	}
+	if _, err := st.UpdateApprovalExecution(ctx, first.ID, ApprovalExecSucceeded, `{"afterVersion":1}`, "done", ""); err != nil {
 		t.Fatalf("mark first succeeded: %v", err)
 	}
+	if _, err := st.UpdateApprovalExecution(ctx, secondRec.ID, ApprovalExecSucceeded, `{"afterVersion":2}`, "done", ""); err != nil {
+		t.Fatalf("mark second succeeded: %v", err)
+	}
 	latest, found, err := st.LatestAutoEvolutionApproval(ctx, "system:evolution-auto", "profile", "a", "cautions")
-	if err != nil || !found || latest.ID != first.ID {
+	if err != nil || !found || latest.ID != secondRec.ID {
 		t.Fatalf("latest auto record mismatch: found=%v latest=%+v err=%v", found, latest, err)
-	}
-	now = now.Add(24 * time.Hour)
-	nextDay, ok, err := st.CreateAutoEvolutionApproval(ctx, base, "system:evolution-auto", "profile", "a", "cautions")
-	if err != nil || !ok {
-		t.Fatalf("next UTC day should allow auto write: ok=%v err=%v", ok, err)
-	}
-	if _, err := st.UpdateApprovalExecution(ctx, nextDay.ID, ApprovalExecSucceeded, `{"afterVersion":2}`, "done", ""); err != nil {
-		t.Fatalf("mark next day succeeded: %v", err)
-	}
-	latest, found, err = st.LatestAutoEvolutionApproval(ctx, "system:evolution-auto", "profile", "a", "cautions")
-	if err != nil || !found || latest.ID != nextDay.ID {
-		t.Fatalf("latest should move to next day record: found=%v latest=%+v err=%v", found, latest, err)
 	}
 }

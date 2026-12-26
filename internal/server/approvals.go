@@ -139,6 +139,11 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		WakePolicy:      body.WakePolicy,
 	})
 	if err != nil {
+		var reject *engine.ApprovalCreateError
+		if errors.As(err, &reject) {
+			writeErrWithFields(w, reject.Status, errors.New(reject.Message), map[string]any{"code": reject.Code})
+			return
+		}
 		var pre *engine.ApprovalPreflightError
 		if errors.As(err, &pre) {
 			writeApprovalPreflightError(w, pre, false)
@@ -150,10 +155,6 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, store.ErrApprovalTopicRejected) {
 			writeErr(w, http.StatusConflict, errors.New("当前话题已跳过问题反馈，不再重复弹出"))
-			return
-		}
-		if errors.Is(err, store.ErrApprovalAutoDailyLimit) {
-			writeErrWithFields(w, http.StatusConflict, err, map[string]any{"code": "auto_daily_limit"})
 			return
 		}
 		writeErrOrNotFound(w, http.StatusBadRequest, err)

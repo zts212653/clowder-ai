@@ -787,7 +787,7 @@ func parseAPIError(status int, body []byte) error {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(body, &errResp) == nil && strings.TrimSpace(errResp.Error) != "" {
-		return fmt.Errorf("%s", errResp.Error)
+		return &apiStatusError{Status: status, Message: errResp.Error}
 	}
-	return fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body)))
+	return &apiStatusError{Status: status, Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))}
 }
