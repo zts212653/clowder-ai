@@ -1,3 +1,4 @@
+import { clearHiddenQuotaTarget, openUsageViewFlow } from "./lib/quotaDisplay";
 import type React from "react";
 import {
   useCallback,
@@ -451,7 +452,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
 
   const { clearQuotaTarget } = modals;
   useEffect(() => {
-    if (!nav.usageOpen) clearQuotaTarget();
+    clearHiddenQuotaTarget(nav.usageOpen, clearQuotaTarget);
   }, [nav.usageOpen, clearQuotaTarget]);
 
   useEffect(() => {
@@ -500,10 +501,7 @@ function buildAppShellNavProp(params: {
     newTopicPresetProject: nav.newTopicPresetProject, resolvingTopic, showDraftCanvas,
     cliUpdatableCount, customDesktopTitlebar, openTopicById: rt.openTopicById,
     openWorkLibrary: nav.openWorkLibrary, openLibraryView: nav.openLibraryView,
-    openUsageView: () => {
-      rt.modals.clearQuotaTarget();
-      nav.openUsageView();
-    }, openDataView: nav.openDataView,
+    openUsageView: () => openUsageViewFlow(rt.modals.clearQuotaTarget, nav.openUsageView), openDataView: nav.openDataView,
     openLibraryMemory: rt.openLibraryMemory, openSchedulesView: rt.openSchedulesView,
     openFriendsView: rt.openFriendsView, openPluginSlot: nav.openPluginSlot,
     returnToChatView: nav.returnToChatView, toggleInboxDrawer: rt.toggleInboxDrawer,

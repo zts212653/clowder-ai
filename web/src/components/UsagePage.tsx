@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { usageRequestsCsvUrl, type Agent, type UsageModelGroup } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { resolveQuotaLocateAction, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
+import { drillUsageDay, resolveQuotaLocateAction, selectUsageTab, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { ModelPriceModal } from "./usage/ModelPriceModal";
 import { OverviewTab } from "./usage/OverviewTab";
@@ -187,16 +187,9 @@ export function UsagePage({
 
   const currency = data.settings.currency;
   const usdToCny = data.settings.usdToCny || 7.25;
-  const changeTab = (next: UsageTab) => {
-    if (quotaTarget) onQuotaLocated?.();
-    setTab(next);
-  };
-  const handleDrillDay = (dateKey: string) => {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
-      filterState.updateFilter("day", dateKey);
-      changeTab("requests");
-    }
-  };
+  const changeTab = (next: UsageTab) => selectUsageTab(next, quotaTarget, onQuotaLocated, setTab);
+  const handleDrillDay = (dateKey: string) =>
+    drillUsageDay(dateKey, (day) => filterState.updateFilter("day", day), changeTab);
   const activeTotals = tab === "requests" && data.ledger ? data.ledger.totals : data.summary?.totals;
   const heroCost = activeTotals ? fmtMoney(activeTotals.costUsd, currency, usdToCny) : "—";
 

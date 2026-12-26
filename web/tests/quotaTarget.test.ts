@@ -1,136 +1,56 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveQuotaLocateAction } from "../src/lib/quotaDisplay.ts";
+import {
+  clearHiddenQuotaTarget, drillUsageDay, openQuotaTrendFlow, openUsageViewFlow,
+  resolveQuotaLocateAction, selectUsageTab,
+} from "../src/lib/quotaDisplay.ts";
 
-type UsageTab = "overview" | "requests" | "topics";
-
-/**
- * Minimal state driver mirroring UsagePage + App navigation lifecycle for quotaTarget:
- * - onOpenTrend calls openUsageView() (clears stale target) then sets the new target.
- * - manual tab switches / drill-downs clear any pending quotaTarget before switching.
- * - leaving usage or re-entering from sidebar clears any residual quotaTarget.
- */
-function createQuotaNavDriver(initialCards: string[] = []) {
-  let tab: UsageTab = "overview";
-  let quotaTarget: string | undefined;
-  let usageOpen = false;
-  const cards = new Set(initialCards);
-  const focused: string[] = [];
-
-  const focusCard = (id: string) => {
-    if (!cards.has(id)) return false;
-    focused.push(id);
-    return true;
-  };
-
-  const runEffect = () => {
-    if (!usageOpen) return;
-    const action = resolveQuotaLocateAction(tab, quotaTarget, focusCard);
-    if (action === "switch_overview") {
-      tab = "overview";
-      runEffect();
-    } else if (action === "clear") {
-      quotaTarget = undefined;
-    }
-  };
-
-  const resetSecondaryViews = () => {
-    usageOpen = false;
-    quotaTarget = undefined;
-  };
-
-  return {
-    get state() {
-      return { tab, quotaTarget, usageOpen, focused: [...focused] };
-    },
-    openUsageFromSidebar() {
-      resetSecondaryViews();
-      usageOpen = true;
-      runEffect();
-    },
-    openTrend(id: string) {
-      resetSecondaryViews();
-      usageOpen = true;
-      quotaTarget = id;
-      runEffect();
-    },
-    leaveUsage() {
-      resetSecondaryViews();
-    },
-    manualSwitchTab(next: UsageTab) {
-      if (quotaTarget) quotaTarget = undefined;
-      tab = next;
-      runEffect();
-    },
-    quotasArrive(ids: string[]) {
-      for (const id of ids) cards.add(id);
-      runEffect();
-    },
-  };
+for (const tab of ["topics", "requests"]) {
+  test(`manual switch to ${tab} cancels a pending trend before late cards arrive`, () => {
+    let target: string | undefined = "account";
+    assert.equal(resolveQuotaLocateAction("overview", target, () => false), "none");
+    selectUsageTab(tab, target, () => { target = undefined; }, (next) => {
+      assert.equal(target, undefined);
+      assert.equal(next, tab);
+    });
+    assert.equal(resolveQuotaLocateAction(tab, target, () => true), "none");
+  });
 }
 
-test("quotaTarget: manual tab switch while quotas are pending cancels hijack on late arrival", () => {
-  const nav = createQuotaNavDriver();
-  nav.openTrend("acc-slow");
-  assert.equal(nav.state.quotaTarget, "acc-slow");
-  assert.equal(nav.state.tab, "overview");
-
-  // User switches to topics and requests before quota response arrives.
-  nav.manualSwitchTab("topics");
-  assert.equal(nav.state.tab, "topics");
-  assert.equal(nav.state.quotaTarget, undefined);
-
-  // Late quota arrival must not bounce the user back to overview.
-  nav.quotasArrive(["quota-acc-slow"]);
-  assert.equal(nav.state.tab, "topics");
-  assert.deepEqual(nav.state.focused, []);
-
-  // Same guarantee for drilling into requests tab.
-  nav.openTrend("acc-drill");
-  nav.manualSwitchTab("requests");
-  nav.quotasArrive(["quota-acc-drill"]);
-  assert.equal(nav.state.tab, "requests");
-  assert.deepEqual(nav.state.focused, []);
+test("day drill filters requests and cancels pending location before switching", () => {
+  const events: string[] = [];
+  drillUsageDay("2026-12-26", day => events.push(day), tab =>
+    selectUsageTab(tab, "account", () => events.push("clear"), next => events.push(next)));
+  assert.deepEqual(events, ["2026-12-26", "clear", "requests"]);
 });
 
-test("quotaTarget: missing target card is cleared on leave and sidebar re-entry", () => {
-  const nav = createQuotaNavDriver();
-  nav.openTrend("acc-missing");
-  assert.equal(nav.state.quotaTarget, "acc-missing");
-  assert.deepEqual(nav.state.focused, []);
-
-  // Leave usage page and re-enter via normal sidebar entry.
-  nav.leaveUsage();
-  assert.equal(nav.state.quotaTarget, undefined);
-
-  nav.openUsageFromSidebar();
-  assert.equal(nav.state.quotaTarget, undefined);
-
-  nav.manualSwitchTab("topics");
-  nav.quotasArrive(["quota-acc-missing"]);
-  assert.equal(nav.state.tab, "topics");
-  assert.deepEqual(nav.state.focused, []);
+test("missing card cannot carry a target across leaving or sidebar entry", () => {
+  const events: string[] = [];
+  const clear = () => events.push("clear");
+  assert.equal(resolveQuotaLocateAction("overview", "missing", () => false), "none");
+  clearHiddenQuotaTarget(true, clear);
+  assert.deepEqual(events, []);
+  clearHiddenQuotaTarget(false, clear);
+  assert.deepEqual(events, ["clear"]);
+  openUsageViewFlow(clear, () => events.push("open"));
+  assert.deepEqual(events, ["clear", "clear", "open"]);
 });
 
-test("quotaTarget: uninterrupted trend navigation switches to overview, highlights card, and clears", () => {
-  const nav = createQuotaNavDriver();
-  // Start on a non-overview tab inside UsagePage.
-  nav.openUsageFromSidebar();
-  nav.manualSwitchTab("topics");
-  assert.equal(nav.state.tab, "topics");
+test("opening a trend from requests retains the new target after resetting the old one", () => {
+  const events: string[] = [];
+  openQuotaTrendFlow("new", () => openUsageViewFlow(
+    () => events.push("clear"), () => events.push("open"),
+  ), id => events.push(id));
+  assert.deepEqual(events, ["clear", "open", "new"]);
+  assert.equal(resolveQuotaLocateAction("requests", events.at(-1)), "switch_overview");
+});
 
-  // Trend entry sets target, switches back to overview, and waits for card.
-  nav.openTrend("acc-ok");
-  assert.equal(nav.state.tab, "overview");
-  assert.equal(nav.state.quotaTarget, "acc-ok");
-  assert.deepEqual(nav.state.focused, []);
-
-  // When card renders, it is focused once and target is cleared.
-  nav.quotasArrive(["quota-acc-ok"]);
-  assert.deepEqual(nav.state.focused, ["quota-acc-ok"]);
-  assert.equal(nav.state.quotaTarget, undefined);
-
-  // Subsequent manual tab switch stays put.
-  nav.manualSwitchTab("requests");
-  assert.equal(nav.state.tab, "requests");
+test("normal trend only clears after focusing the matching quota card", () => {
+  const focused: string[] = [];
+  const action = resolveQuotaLocateAction("overview", "account", id => {
+    focused.push(id);
+    return true;
+  });
+  assert.deepEqual(focused, ["quota-account"]);
+  assert.equal(action, "clear");
 });

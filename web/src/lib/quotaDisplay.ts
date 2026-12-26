@@ -29,6 +29,32 @@ export function focusQuotaCard(id: string) {
   return true;
 }
 
+export function clearHiddenQuotaTarget(visible: boolean, clear: () => void) {
+  if (!visible) clear();
+}
+
+export function openUsageViewFlow(clear: () => void, open: () => void) {
+  clear();
+  open();
+}
+
+export function openQuotaTrendFlow(id: string, open: () => void, target: (id: string) => void) {
+  // Opening the view clears stale targets, so set the new one afterwards.
+  open();
+  target(id);
+}
+
+export function selectUsageTab<T extends string>(next: T, target: string | undefined, clear: (() => void) | undefined, select: (tab: T) => void) {
+  if (target) clear?.();
+  select(next);
+}
+
+export function drillUsageDay(day: string, filter: (day: string) => void, select: (tab: "requests") => void) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+  filter(day);
+  select("requests");
+}
+
 export function resolveQuotaLocateAction(
   tab: string,
   quotaTarget: string | undefined,
