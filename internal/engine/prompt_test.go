@@ -921,6 +921,7 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 }
 
 func TestHistoryWindowInterruptedResume(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, st := setupTestEngine(t, nil)
 	topic := mustTopicTitle(t, st, "history")
@@ -960,9 +961,18 @@ func TestHistoryWindowInterruptedResume(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		next := store.Message{ID: fmt.Sprintf("next%d", i), SenderType: store.SenderUser, Content: "继续"}
 		hot := zhHistoryPrompt(t, msgs, next, true, seen, maxHistoryRunes, maxPerMsgRunes)
-		if len(hot.DeliveredMessageIDs) != 1 || hot.DeliveredMessageIDs[0] != next.ID || strings.Contains(hot.Prompt, "[#") {
+		if hot.OmittedHistoryCount != 0 || len(hot.DeliveredMessageIDs) != 1 || hot.DeliveredMessageIDs[0] != next.ID || strings.Contains(hot.Prompt, "[#") {
 			t.Fatalf("resume %d: %v", i, hot.DeliveredMessageIDs)
 		}
+	}
+	rebuilt := zhHistoryPrompt(t, msgs, trigger, false, nil, maxHistoryRunes, maxPerMsgRunes)
+	if rebuilt.Prompt != cold.Prompt {
+		t.Fatal("cold rebuild lost history")
+	}
+	fresh := append(msgs, store.Message{ID: "fresh", Seq: 27, SenderType: store.SenderUser, Content: "补充", CreatedAt: time.Now()})
+	resumed := zhHistoryPrompt(t, fresh, trigger, true, seen, maxHistoryRunes, maxPerMsgRunes)
+	if resumed.OmittedHistoryCount != 0 || !strings.Contains(resumed.Prompt, "本轮补充 1 条") || !containsID(resumed.DeliveredMessageIDs, "fresh") {
+		t.Fatal(resumed.DeliveredMessageIDs)
 	}
 	other := testBuildTurnPrompt(store.Agent{ID: "gemini"}, historyTestNames(), msgs, nil, false, trigger, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	if !containsID(other.DeliveredMessageIDs, msgs[24].ID) {
@@ -971,6 +981,7 @@ func TestHistoryWindowInterruptedResume(t *testing.T) {
 }
 
 func TestHistoryWindowLatePeer(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	msgs := []store.Message{
 		{ID: "late", Seq: 1, SenderType: store.SenderAgent, AgentID: "codex", Status: store.StatusStreaming, CreatedAt: now, Content: "迟到结果"},
@@ -985,6 +996,11 @@ func TestHistoryWindowLatePeer(t *testing.T) {
 	msgs[0].Status = store.StatusComplete
 	msgs[0].UpdatedAt = now.Add(3 * time.Second)
 	seen := map[string]bool{"recent": true}
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("own%d", i)
+		msgs = append(msgs, store.Message{ID: id, Seq: int64(i + 4), SenderType: store.SenderAgent, AgentID: "claude", Status: store.StatusComplete, CreatedAt: now.Add(time.Duration(4+i) * time.Second), Content: strings.Repeat("长", 4000)})
+		seen[id] = true
+	}
 	hot := zhHistoryPrompt(t, msgs, trigger, true, seen, 135, 120)
 	if !strings.Contains(hot.Prompt, "迟到结果") || len(hot.DeliveredMessageIDs) != 2 || !containsID(hot.DeliveredMessageIDs, "late") {
 		t.Fatal(hot.Prompt)
@@ -992,5 +1008,20 @@ func TestHistoryWindowLatePeer(t *testing.T) {
 	seen["late"] = true
 	if again := zhHistoryPrompt(t, msgs, trigger, true, seen, 135, 120); len(again.DeliveredMessageIDs) != 1 {
 		t.Fatal(again.DeliveredMessageIDs)
+	}
+}
+
+func TestHistoryWindowMaintenanceAndTies(t *testing.T) {
+	t.Parallel()
+	for _, stamp := range []time.Time{{}, time.Now()} {
+		msgs := []store.Message{
+			{ID: "attachment", Seq: 1, SenderType: store.SenderUser, CreatedAt: stamp, UpdatedAt: stamp.Add(time.Hour), Content: "附件"},
+			{ID: "restart", Seq: 2, SenderType: store.SenderAgent, AgentID: "codex", Status: store.StatusInterrupted, CreatedAt: stamp, UpdatedAt: stamp.Add(time.Hour), Content: "重启"},
+			{ID: "latest", Seq: 3, SenderType: store.SenderUser, CreatedAt: stamp, Content: "最新"},
+		}
+		res := zhHistoryPrompt(t, msgs, store.Message{ID: "trigger"}, false, nil, 10, 10)
+		if res.OmittedHistoryCount != 2 || !containsID(res.DeliveredMessageIDs, "latest") {
+			t.Fatal(res.Prompt)
+		}
 	}
 }

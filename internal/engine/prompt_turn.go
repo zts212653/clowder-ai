@@ -183,9 +183,9 @@ func filterTurnHistoryMessages(
 	return filtered, activePeers
 }
 
-// Match the store's effective completion time for out-of-order peer replies.
+// Only completed agent replies can arrive late. Other updates include attachment and restart maintenance.
 func historyTime(m *store.Message) time.Time {
-	if !m.UpdatedAt.IsZero() {
+	if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete && !m.UpdatedAt.IsZero() {
 		return m.UpdatedAt
 	}
 	return m.CreatedAt
@@ -218,33 +218,60 @@ func writeTurnHistorySection(
 		refTime = time.Now()
 	}
 
-	// Seen and own turns occupy their original slots so resumes cannot backfill old pages.
+	// Only the unread suffix is new work. Own output cannot crowd it out.
+	// Keep older slots in the window for unseen gaps, without counting old
+	// history as a fresh omission on every resume.
+	own := func(m *store.Message) bool {
+		return hasSession && m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID == selfID
+	}
 	type rendered struct {
 		msg  *store.Message
 		text string
 	}
 	var selected []rendered
-	total, omitted := 0, 0
+	start, pending := 0, 0
 	for i := len(filtered) - 1; i >= 0; i-- {
 		m := filtered[i]
+		if own(m) {
+			continue
+		}
+		if hasSession && seenIDs[m.ID] {
+			start = i + 1
+			break
+		}
+		pending++
+	}
+	total, ownRunes := 0, 0
+	for i := len(filtered) - 1; i >= 0; i-- {
+		m := filtered[i]
+		if i == start-1 {
+			total += ownRunes
+		}
+		if i >= start && own(m) && historyBudgetRunes > 0 && ownRunes >= historyBudgetRunes {
+			continue
+		}
 		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, perMsgBudgetRunes, loc)
 		size := utf8.RuneCountInString(entry)
-		if i < len(filtered)-1 {
+		if i >= start && own(m) {
+			ownRunes += size + 2
+			continue
+		}
+		if total > 0 {
 			size += 2
 			if historyBudgetRunes > 0 && total+size > historyBudgetRunes {
-				omitted = i + 1
 				break
 			}
 		}
 		total += size
-		if seenIDs[m.ID] || (hasSession && m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID == selfID) {
+		if seenIDs[m.ID] || own(m) {
 			continue
 		}
 		selected = append(selected, rendered{m, entry})
 	}
 	if len(selected) == 0 {
-		return omitted, nil
+		return 0, nil
 	}
+	omitted := max(0, pending-len(selected))
 	slices.Reverse(selected)
 	slices.SortStableFunc(selected, func(a, b rendered) int { return cmp.Compare(a.msg.Seq, b.msg.Seq) })
 	entries := make([]string, 0, len(selected))
