@@ -216,9 +216,9 @@ func jitterDuration(base time.Duration) time.Duration {
 	return time.Duration(float64(base) * (0.75 + frac*0.5))
 }
 
-func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string) (*websocket.Conn, error) {
+func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string, isCustom bool) (*websocket.Conn, error) {
 	baseHeaders := http.Header{}
-	if IsCustomRelayURL(cfg.RelayURL) && cfg.Token != "" {
+	if isCustom && cfg.Token != "" {
 		baseHeaders.Set("Authorization", "Bearer "+cfg.Token)
 	}
 	dialWith := func(useProxy bool, timeout time.Duration) (*websocket.Conn, error) {
@@ -231,10 +231,11 @@ func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string) (*websock
 		dcancel()
 		return conn, err
 	}
-	// For the built-in official relay, prefer a direct TCP connection when an environment proxy
-	// is configured so long-lived WebSocket tunnels are not periodically reset by proxy node switches,
-	// falling back seamlessly to the environment proxy if direct egress is blocked.
-	if !IsCustomRelayURL(cfg.RelayURL) && hasEnvProxyForURL(wsURL) {
+	// For the default relay (built-in official or plugin-provided), prefer a direct TCP connection
+	// when an environment proxy is configured so long-lived WebSocket tunnels are not periodically
+	// reset by proxy node switches (or blocked for intranet relays), falling back seamlessly to
+	// the environment proxy if direct egress is blocked.
+	if !isCustom && hasEnvProxyForURL(wsURL) {
 		if conn, err := dialWith(false, 6*time.Second); err == nil {
 			return conn, nil
 		}

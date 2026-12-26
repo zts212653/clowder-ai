@@ -698,13 +698,19 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 	}
 
 	writePlugin("corp-remote", &HostRelaySpec{DisableRemoteDevices: true})
-	writePlugin("corp-public-relay", &HostRelaySpec{DisablePublicRelay: true})
+	writePlugin("corp-public-relay", &HostRelaySpec{
+		DisablePublicRelay: true,
+		DefaultRelayURL:    "HTTPS://Relay.Intranet.Example:8443/",
+	})
+	writePlugin("corp-secondary-relay", &HostRelaySpec{
+		DefaultRelayURL: "http://10.0.0.9:8787",
+	})
 
 	mgr := NewManager(pluginsDir, nil)
 	mgr.SetBundledDirs()
 	list := mgr.Reload()
-	if len(list) != 2 {
-		t.Fatalf("expected 2 plugins, got %d", len(list))
+	if len(list) != 3 {
+		t.Fatalf("expected 3 plugins, got %d", len(list))
 	}
 	for _, info := range list {
 		if info.Error != "" {
@@ -722,23 +728,54 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 	}
 
 	policy := mgr.EffectiveHostRelayPolicy()
-	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay {
-		t.Fatalf("expected both relay restrictions enabled via OR aggregation, got %+v", policy)
+	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+		t.Fatalf("expected aggregated relay policy with normalized defaultRelayUrl, got %+v", policy)
 	}
 
 	if _, err := mgr.SetEnabled("corp-remote", false); err != nil {
 		t.Fatalf("disable corp-remote: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || !policy.DisablePublicRelay {
-		t.Fatalf("expected only DisablePublicRelay after disabling corp-remote, got %+v", policy)
+	if policy.DisableRemoteDevices || !policy.DisablePublicRelay || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+		t.Fatalf("expected only DisablePublicRelay + defaultRelayUrl after disabling corp-remote, got %+v", policy)
 	}
 
 	if _, err := mgr.SetEnabled("corp-public-relay", false); err != nil {
 		t.Fatalf("disable corp-public-relay: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || policy.DisablePublicRelay {
+	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.DefaultRelayURL != "http://10.0.0.9:8787" {
+		t.Fatalf("expected fallback to secondary plugin defaultRelayUrl, got %+v", policy)
+	}
+
+	if _, err := mgr.SetEnabled("corp-secondary-relay", false); err != nil {
+		t.Fatalf("disable corp-secondary-relay: %v", err)
+	}
+	policy = mgr.EffectiveHostRelayPolicy()
+	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.DefaultRelayURL != "" {
 		t.Fatalf("expected empty policy after disabling all plugins, got %+v", policy)
+	}
+
+	// Table-driven validation for invalid host.relay.defaultRelayUrl values.
+	for _, bad := range []string{
+		"ws://relay.internal:8080",
+		"https://user:pass@relay.internal",
+		"https://relay.internal/relay/rooms",
+		"https://relay.internal?token=abc",
+		"https://relay.internal#frag",
+		"http://relay.internal:",
+		"not-a-url",
+	} {
+		m := Manifest{
+			SchemaVersion: ExtensionSchemaVer,
+			ID:            "bad-relay",
+			Name:          "Bad Relay",
+			Version:       "1.0.0",
+			Kind:          "extension",
+			Host:          &HostSpec{Relay: &HostRelaySpec{DefaultRelayURL: bad}},
+		}
+		if err := m.Validate(); err == nil {
+			t.Fatalf("expected invalid defaultRelayUrl %q to fail validation", bad)
+		}
 	}
 }

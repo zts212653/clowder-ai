@@ -81,7 +81,7 @@ export function FriendsViewModals({
       )}
       {addModalOpen && (
         <AddFriendModal
-          publicRelayDisabled={Boolean(snapshot?.publicRelayDisabled)}
+          publicRelayDisabled={Boolean(snapshot?.publicRelayDisabled && !snapshot?.relayUrl)}
           onClose={onCloseAdd}
           onCompleted={(deviceId, next) => {
             onSnapshotChange(next);

@@ -44,9 +44,12 @@ func (m *Manager) SetPeerMailboxHandler(onNotify func(), onConnected func()) {
 	}
 }
 
-// RelayAuthToken returns the configured optional bearer token for the active relay.
+// RelayAuthToken returns the configured optional bearer token for the active custom relay.
 func (m *Manager) RelayAuthToken() string {
 	cfg, _ := m.store.snapshot()
+	if !isCustomRelayURLWithPolicy(cfg.RelayURL, m.Policy()) {
+		return ""
+	}
 	return strings.TrimSpace(cfg.Token)
 }
 

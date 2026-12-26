@@ -21,10 +21,12 @@ var (
 	ErrPublicRelayDisabled   = errors.New("公网中继已被当前宿主插件策略禁用")
 )
 
-// Policy enforces host-level restrictions on remote device access and built-in public relay usage.
+// Policy enforces host-level restrictions on remote device access, built-in public relay usage,
+// and an optional plugin-provided default relay URL.
 type Policy struct {
-	DisableRemoteDevices bool `json:"disableRemoteDevices"`
-	DisablePublicRelay   bool `json:"disablePublicRelay"`
+	DisableRemoteDevices bool   `json:"disableRemoteDevices"`
+	DisablePublicRelay   bool   `json:"disablePublicRelay"`
+	DefaultRelayURL      string `json:"defaultRelayUrl,omitempty"`
 }
 
 // DefaultOfficialRelayURL is the built-in official Clowder E2EE blind relay.
@@ -48,29 +50,51 @@ func EffectiveRelayURL(customURL string) string {
 	return effectiveRelayURLWithPolicy(customURL, Policy{})
 }
 
-func effectiveRelayURLWithPolicy(customURL string, p Policy) string {
-	norm := NormalizeRelayHTTPBase(customURL)
-	def := DefaultRelayHTTPBase()
-	if p.DisablePublicRelay {
-		if norm == "" || (def != "" && norm == def) {
+// EffectiveDefaultRelayURL returns the normalized default relay HTTP base URL under policy:
+// plugin-provided DefaultRelayURL takes precedence (unless blocked by DisablePublicRelay),
+// falling back to the built-in official relay when public relay is allowed.
+func EffectiveDefaultRelayURL(p Policy) string {
+	official := DefaultRelayHTTPBase()
+	if norm := NormalizeRelayHTTPBase(p.DefaultRelayURL); norm != "" {
+		if p.DisablePublicRelay && official != "" && norm == official {
 			return ""
 		}
 		return norm
 	}
-	if norm != "" {
-		return norm
+	if p.DisablePublicRelay {
+		return ""
 	}
-	return def
+	return official
 }
 
-// IsCustomRelayURL reports whether customURL points to a non-default user-configured relay.
-func IsCustomRelayURL(customURL string) bool {
+func effectiveRelayURLWithPolicy(customURL string, p Policy) string {
+	norm := NormalizeRelayHTTPBase(customURL)
+	if norm != "" {
+		official := DefaultRelayHTTPBase()
+		if p.DisablePublicRelay && official != "" && norm == official {
+			return EffectiveDefaultRelayURL(p)
+		}
+		return norm
+	}
+	return EffectiveDefaultRelayURL(p)
+}
+
+func isCustomRelayURLWithPolicy(customURL string, p Policy) bool {
 	norm := NormalizeRelayHTTPBase(customURL)
 	if norm == "" {
 		return false
 	}
-	def := DefaultRelayHTTPBase()
+	official := DefaultRelayHTTPBase()
+	if p.DisablePublicRelay && official != "" && norm == official {
+		return false
+	}
+	def := EffectiveDefaultRelayURL(p)
 	return def == "" || norm != def
+}
+
+// IsCustomRelayURL reports whether customURL points to a non-default user-configured relay.
+func IsCustomRelayURL(customURL string) bool {
+	return isCustomRelayURLWithPolicy(customURL, Policy{})
 }
 
 // PairedClient represents an authorized remote browser/phone identity.
@@ -234,6 +258,11 @@ func (cs *configStore) snapshot() (Config, *IdentityKey) {
 
 // UpdateConfig updates enabled/relayUrl/token/deviceName. Passing token=nil preserves the existing token.
 func (cs *configStore) UpdateConfig(enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
+	return cs.UpdateConfigWithPolicy(Policy{}, enabled, relayURL, token, deviceName)
+}
+
+// UpdateConfigWithPolicy updates relay config respecting the active host policy default relay URL.
+func (cs *configStore) UpdateConfigWithPolicy(p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
@@ -250,7 +279,7 @@ func (cs *configStore) UpdateConfig(enabled *bool, relayURL *string, token *stri
 			if norm == "" {
 				return Config{}, ErrInvalidRelayURL
 			}
-			if def := DefaultRelayHTTPBase(); def != "" && norm == def {
+			if def := EffectiveDefaultRelayURL(p); def != "" && norm == def {
 				next.RelayURL = ""
 				if token == nil {
 					next.Token = ""
@@ -274,7 +303,7 @@ func (cs *configStore) UpdateConfig(enabled *bool, relayURL *string, token *stri
 		next.DeviceName = name
 	}
 	if enabled != nil {
-		if *enabled && EffectiveRelayURL(next.RelayURL) == "" {
+		if *enabled && effectiveRelayURLWithPolicy(next.RelayURL, p) == "" {
 			return Config{}, fmt.Errorf("请先填写中继服务器地址")
 		}
 		next.Enabled = *enabled
@@ -316,7 +345,7 @@ func (cs *configStore) CreatePairingWithPolicy(p Policy) (ActivePairing, error) 
 	}
 	devID := cs.identity.DeviceID()
 	pairToken := ""
-	if IsCustomRelayURL(cs.cfg.RelayURL) {
+	if isCustomRelayURLWithPolicy(cs.cfg.RelayURL, p) {
 		pairToken = cs.cfg.Token
 	}
 	payload := PairingPayload{

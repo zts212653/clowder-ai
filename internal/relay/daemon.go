@@ -332,17 +332,14 @@ func (m *Manager) Status() StatusView {
 	if clients == nil {
 		clients = []PairedClient{}
 	}
-	usingCustom := IsCustomRelayURL(cfg.RelayURL)
+	usingCustom := isCustomRelayURLWithPolicy(cfg.RelayURL, p)
 	customURL := ""
 	hasToken := false
 	if usingCustom {
 		customURL = NormalizeRelayHTTPBase(cfg.RelayURL)
 		hasToken = cfg.Token != ""
 	}
-	defaultURL := DefaultRelayHTTPBase()
-	if p.DisablePublicRelay {
-		defaultURL = ""
-	}
+	defaultURL := EffectiveDefaultRelayURL(p)
 	return StatusView{
 		Enabled:             !p.DisableRemoteDevices && cfg.Enabled,
 		RemoteDisabled:      p.DisableRemoteDevices,
@@ -391,7 +388,7 @@ func (m *Manager) UpdateConfig(enabled *bool, relayURL *string, token *string, d
 			return StatusView{}, ErrPublicRelayDisabled
 		}
 	}
-	cfg, err := m.store.UpdateConfig(enabled, relayURL, token, deviceName)
+	cfg, err := m.store.UpdateConfigWithPolicy(p, enabled, relayURL, token, deviceName)
 	if err != nil {
 		return StatusView{}, err
 	}
@@ -542,7 +539,7 @@ func (m *Manager) connectLoop(ctx context.Context) {
 		if ((p.DisableRemoteDevices || !cfg.Enabled) && !demand) || effURL == "" {
 			return
 		}
-		wasConnected, err := m.runSingleConn(ctx, cfg, effURL, id)
+		wasConnected, err := m.runSingleConn(ctx, cfg, effURL, isCustomRelayURLWithPolicy(cfg.RelayURL, p), id)
 		if ctx.Err() != nil {
 			return
 		}
@@ -571,7 +568,7 @@ func (m *Manager) connectLoop(ctx context.Context) {
 	}
 }
 
-func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL string, id *IdentityKey) (bool, error) {
+func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL string, isCustom bool, id *IdentityKey) (bool, error) {
 	wsURL := BuildDaemonWSURL(effURL)
 	if wsURL == "" {
 		return false, ErrInvalidRelayURL
@@ -579,7 +576,7 @@ func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL st
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
-	conn, err := m.dialAndRegisterRelay(ctx, cfg, wsURL, id)
+	conn, err := m.dialAndRegisterRelay(ctx, cfg, wsURL, isCustom, id)
 	if err != nil {
 		return false, err
 	}
@@ -605,8 +602,8 @@ func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL st
 	}
 }
 
-func (m *Manager) dialAndRegisterRelay(ctx context.Context, cfg Config, wsURL string, id *IdentityKey) (*websocket.Conn, error) {
-	conn, err := dialRelayWebSocket(ctx, cfg, wsURL)
+func (m *Manager) dialAndRegisterRelay(ctx context.Context, cfg Config, wsURL string, isCustom bool, id *IdentityKey) (*websocket.Conn, error) {
+	conn, err := dialRelayWebSocket(ctx, cfg, wsURL, isCustom)
 	if err != nil {
 		return nil, fmt.Errorf("连接中继失败: %w", err)
 	}

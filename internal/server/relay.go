@@ -44,6 +44,7 @@ func (s *Server) currentHostRelayPolicy() relay.Policy {
 	return relay.Policy{
 		DisableRemoteDevices: hp.DisableRemoteDevices,
 		DisablePublicRelay:   hp.DisablePublicRelay,
+		DefaultRelayURL:      hp.DefaultRelayURL,
 	}
 }
 
@@ -80,9 +81,12 @@ func writeRelayError(w http.ResponseWriter, err error) {
 func (s *Server) handleGetRelayStatus(w http.ResponseWriter, r *http.Request) {
 	if s.remoteState.relay == nil {
 		p := s.currentHostRelayPolicy()
+		defURL := relay.EffectiveDefaultRelayURL(p)
 		writeJSON(w, http.StatusOK, relay.StatusView{
 			RemoteDisabled:      p.DisableRemoteDevices,
 			PublicRelayDisabled: p.DisablePublicRelay,
+			RelayURL:            defURL,
+			DefaultRelayURL:     defURL,
 			Clients:             []relay.PairedClient{},
 		})
 		return
