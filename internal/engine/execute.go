@@ -440,6 +440,13 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		createRec.PeerTopicTitle = task.replyToTopicTitle
 		createRec.PeerDirection = store.PeerDirOut
 	}
+	if task.groupAutoWake && tr.channel != store.ChannelDM && store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
+		createRec.EventMeta = &store.EventMeta{
+			SourceID:  "group:" + store.GroupIDFromExternalKey(tr.tp.ExternalKey),
+			EventType: GroupEventType,
+			TopicKey:  "auth=auto",
+		}
+	}
 	msg, err := e.store.CreateMessage(context.Background(), createRec)
 	if err != nil {
 		return store.Message{}, false

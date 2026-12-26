@@ -145,8 +145,8 @@ func TestGroupsEndToEndOwnerlessSyncAndEncryptedFile(t *testing.T) {
 	if len(snapB.Groups) != 1 || snapB.Groups[0].Name != "联调小群" {
 		t.Fatalf("B expected 1 group named 联调小群, got %+v", snapB.Groups)
 	}
-	if snapB.Groups[0].WakePolicy != store.GroupWakeFriends {
-		t.Fatalf("newly invited group default WakePolicy = %q, want %q", snapB.Groups[0].WakePolicy, store.GroupWakeFriends)
+	if snapB.Groups[0].WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("newly invited group default WakePolicy = %q, want %q", snapB.Groups[0].WakePolicy, store.GroupWakeConfirm)
 	}
 	muB.Lock()
 	var gotFileID string

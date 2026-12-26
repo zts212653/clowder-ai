@@ -86,6 +86,12 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 	}
 	hA, hB := srvA.Handler(), srvB.Handler()
 
+	// Explicitly enable auto policy for the direct LAN file-transfer leg (new friends default to ask_before_send).
+	autoPolicy := friends.ReplyPolicyAuto
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, nil, &autoPolicy, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// 1) Agent sends message + 3 files over LAN from work topic.
 	recSend := doReq(t, hA, http.MethodPost, "/api/v1/friends/send", map[string]any{
 		"friend": "泽丰", "text": "请帮忙看下设计文档和架构图",

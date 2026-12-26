@@ -70,33 +70,12 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 	if !ok {
 		return result, friends.ErrFriendNotFound
 	}
-	p.FileSHA256 = nil
-	resolvedFiles := make([]string, 0, len(rawFiles))
-	fileLabels := make([]string, 0, len(rawFiles))
-	for _, fp := range rawFiles {
-		realPath, err := h.s.validateFriendUploadPath(fp)
-		if err != nil {
-			return result, err
-		}
-		resolvedFiles = append(resolvedFiles, realPath)
-		src, err := os.Open(realPath)
-		if err != nil {
-			return result, err
-		}
-		digest := sha256.New()
-		size, err := io.Copy(digest, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
-		_ = src.Close()
-		if err != nil {
-			return result, err
-		}
-		if size > relay.DefaultMaxRoomFileBytes {
-			return result, relay.ErrRoomFileTooLarge
-		}
-		p.FileSHA256 = append(p.FileSHA256, fmt.Sprintf("%x", digest.Sum(nil)))
-		label := fmt.Sprintf("%s (%s)", friendAttachmentName(realPath), formatApprovalFileSize(size))
-		fileLabels = append(fileLabels, label)
+	resolvedFiles, fileHashes, fileLabels, err := h.s.validateAndHashApprovalFiles(rawFiles)
+	if err != nil {
+		return result, err
 	}
 	p.FilePaths = resolvedFiles
+	p.FileSHA256 = fileHashes
 
 	resolvedThreadID, err := fm.ResolveOutgoingThread(friends.SendRequest{
 		FriendDeviceID: f.DeviceID,
@@ -134,6 +113,43 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 	result.Preview = preview
 	result.NormalizedPayload, err = json.Marshal(p)
 	return result, err
+}
+
+func (s *Server) validateAndHashApprovalFiles(rawFiles []string) (resolvedFiles, fileHashes, fileLabels []string, err error) {
+	resolvedFiles = make([]string, 0, len(rawFiles))
+	fileHashes = make([]string, 0, len(rawFiles))
+	fileLabels = make([]string, 0, len(rawFiles))
+	for _, fp := range rawFiles {
+		realPath, verr := s.validateFriendUploadPath(fp)
+		if verr != nil {
+			return nil, nil, nil, verr
+		}
+		digestHex, size, herr := hashApprovalFile(realPath)
+		if herr != nil {
+			return nil, nil, nil, herr
+		}
+		resolvedFiles = append(resolvedFiles, realPath)
+		fileHashes = append(fileHashes, digestHex)
+		fileLabels = append(fileLabels, fmt.Sprintf("%s (%s)", friendAttachmentName(realPath), formatApprovalFileSize(size)))
+	}
+	return resolvedFiles, fileHashes, fileLabels, nil
+}
+
+func hashApprovalFile(realPath string) (string, int64, error) {
+	src, err := os.Open(realPath)
+	if err != nil {
+		return "", 0, err
+	}
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
+	_ = src.Close()
+	if err != nil {
+		return "", 0, err
+	}
+	if size > relay.DefaultMaxRoomFileBytes {
+		return "", 0, relay.ErrRoomFileTooLarge
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil)), size, nil
 }
 
 func formatApprovalFileSize(n int64) string {
