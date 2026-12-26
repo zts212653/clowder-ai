@@ -67,6 +67,40 @@ func (s *Store) querySingleMessage(ctx context.Context, qr queryRunner, buildQue
 
 func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	now := s.nowUTC()
+	m = normalizeMessageForWrite(m, now)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var nextSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE topic_id = ?`, m.TopicID).Scan(&nextSeq); err != nil {
+		return Message{}, err
+	}
+	m.Seq = nextSeq
+
+	if err := insertMessageRowTx(ctx, tx, m, now); err != nil {
+		return Message{}, err
+	}
+
+	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, m.Channel == ChannelPublic); err != nil {
+		return Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	if m.Channel == ChannelPublic && m.Status != StatusStreaming {
+		s.NotifyVisiblePublicSeq(m.TopicID, m.Seq)
+	}
+	return m, nil
+}
+
+// normalizeMessageForWrite applies the write-path defaults shared by
+// CreateMessage and the migration importer: generated ID, status/channel
+// fill-ins and empty collection slices, plus the write timestamp.
+func normalizeMessageForWrite(m Message, now time.Time) Message {
 	if strings.TrimSpace(m.ID) == "" {
 		m.ID = uuid.NewString()
 	}
@@ -86,46 +120,26 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 		m.WorkRefs = []WorkCardRef{}
 	}
 	m.CreatedAt = now
+	return m
+}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Message{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var nextSeq int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE topic_id = ?`, m.TopicID).Scan(&nextSeq); err != nil {
-		return Message{}, err
-	}
-	m.Seq = nextSeq
-
+// insertMessageRowTx appends one already-sequenced message inside an open
+// transaction. Shared by the hot append path (CreateMessage) and the
+// migration importer so the row shape lives in exactly one place.
+func insertMessageRowTx(ctx context.Context, tx *sql.Tx, m Message, now time.Time) error {
 	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON := marshalMessageMetaColumns(m)
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO messages (
-			id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
-			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
-			tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
-			trigger_message_id, hop_depth, usage_json, error_text, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := tx.ExecContext(ctx, `INSERT INTO messages (
+		id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
+		peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
+		tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
+		trigger_message_id, hop_depth, usage_json, error_text, created_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.TopicID, m.Seq, string(m.Channel), string(m.SenderType), m.SenderName, m.AgentID, m.RecipientAgentID,
 		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking,
 		marshalBoundedToolEvents(m.ToolEvents), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
 		m.TriggerMessageID, m.HopDepth, usageJSON, m.ErrorText, formatSortableTimestamp(now),
 	)
-	if err != nil {
-		return Message{}, err
-	}
-
-	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, m.Channel == ChannelPublic); err != nil {
-		return Message{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Message{}, err
-	}
-	if m.Channel == ChannelPublic && m.Status != StatusStreaming {
-		s.NotifyVisiblePublicSeq(m.TopicID, m.Seq)
-	}
-	return m, nil
+	return err
 }
 
 func marshalMessageMetaColumns(m Message) (usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON string) {

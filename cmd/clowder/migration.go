@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,10 +36,13 @@ func hasHelpFlag(args []string) bool {
 }
 
 func runMigrateCLI(args []string, db string, out io.Writer) error {
-	const usage = "clowder migrate detect [dir] [--include-profiles] | start [dir] | import-providers <dir> | import-avatar <dir> <catId> <agentId>"
+	const usage = "clowder migrate detect [dir] [--include-profiles] | start [dir] | import-providers <dir> | import-avatar <dir> <catId> <agentId> | import-transcripts <dir>"
 	if len(args) == 0 || isHelpFlag(args[0]) || args[0] == "help" {
 		fmt.Fprintln(out, usage)
 		return nil
+	}
+	if args[0] == "import-transcripts" {
+		return runImportTranscriptsCLI(args[1:], db, out, usage)
 	}
 	if args[0] == "import-avatar" {
 		return runImportAvatarCLI(args[1:], db, out, usage)
@@ -168,6 +173,69 @@ func runImportAvatarCLI(args []string, db string, out io.Writer, usage string) e
 		}
 	}
 	return encodeIndentedJSON(out, resp)
+}
+
+func runImportTranscriptsCLI(args []string, db string, out io.Writer, usage string) error {
+	dir := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			if i+1 < len(args) {
+				dir = args[i+1]
+			}
+			break
+		}
+		if isHelpFlag(args[i]) {
+			fmt.Fprintln(out, usage)
+			return nil
+		}
+		switch args[i] {
+		case "--from", "-from":
+			if i+1 >= len(args) || dir != "" {
+				return fmt.Errorf("usage: %s", usage)
+			}
+			i++
+			dir = args[i]
+		default:
+			if dir != "" {
+				return fmt.Errorf("usage: %s", usage)
+			}
+			dir = args[i]
+		}
+	}
+	if dir == "" {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	if db == "" {
+		return errors.New("missing database path")
+	}
+	if db != ":memory:" {
+		if info, err := os.Stat(db); err != nil || info.IsDir() {
+			return fmt.Errorf("database not found: %s (start the instance once, or pass the db path)", db)
+		}
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	res, err := migration.ImportTranscripts(context.Background(), st, abs)
+	if err != nil {
+		return err
+	}
+	if err := encodeIndentedJSON(out, res); err != nil {
+		return err
+	}
+	if res.Sessions == 0 {
+		return fmt.Errorf("no v1 session directories found under %s; a wrong source directory would otherwise pass silently", abs)
+	}
+	if len(res.SessionErrors) > 0 {
+		return fmt.Errorf("import reported %d session error(s); see sessionErrors in the output above", len(res.SessionErrors))
+	}
+	return nil
 }
 
 func writeAPIResult(db, apiFlag string, out io.Writer, method, path string, body any) error {
