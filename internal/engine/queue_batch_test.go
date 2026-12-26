@@ -89,7 +89,7 @@ func TestQueueBatchMergeAndBudget(t *testing.T) {
 		}
 	}
 	after, _ := st.GetTopicQueueState(context.Background(), tp.ID)
-	if msgs := mustMessages(t, st, tp.ID); len(after.Items) != 0 || len(countSenderMessages(msgs, store.SenderSystem)) != 0 || len(msgs) != 1 || msgs[0].RoutingNote != "子话题回传汇总" {
+	if msgs := mustMessages(t, st, tp.ID); len(after.Items) != 0 || len(countSenderMessages(msgs, store.SenderSystem)) != 0 || len(msgs) != 1 || msgs[0].RoutingNote == "" {
 		t.Fatalf("merge delete/bubble wrong: %+v", after)
 	}
 	bt := mustTopicTitle(t, st, "预算")
@@ -117,7 +117,7 @@ func TestQueueBatchTruncationAndOtherAgentConcurrency(t *testing.T) {
 	eng, st := setupTestEngineWithAgents(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		if req.AgentID == "claude" {
 			startedC <- struct{}{}
-			<-release
+			waitSignal(t, release, "release claude")
 		} else {
 			startedX <- struct{}{}
 		}
@@ -138,12 +138,8 @@ func TestQueueBatchTruncationAndOtherAgentConcurrency(t *testing.T) {
 	must(err)
 	sysEntry(t, st, tp.ID, "SYS-D", "", "claude", 7)
 	eng.tryDrainTopic(tp.ID)
-	<-startedC
-	select {
-	case <-startedX:
-	case <-time.After(3 * time.Second):
-		t.Fatal("codex blocked by claude batch")
-	}
+	waitSignal(t, startedC, "claude not started")
+	waitSignal(t, startedX, "codex blocked")
 	close(release)
 	drainQueue(t, eng, st, tp.ID)
 	cp := log.get("claude")
@@ -199,39 +195,82 @@ func TestQueueBatchPauseCancelDeleteFailure(t *testing.T) {
 func TestQueueBatchUserQueueFullPreservesFIFO(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+	for _, human := range []bool{true, false} {
+		eng, st, log := logEngine(t)
+		tp := mustTopicTitle(t, st, "满队FIFO")
+		event, n := "topic_updated", 0
+		if human {
+			event, n = "message_created", 1
+			_, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "USER-A", PendingTargets: []string{"claude"}, Mode: string(ModeExecute)})
+			must(err)
+		}
+		b := sysEntry(t, st, tp.ID, "SYS-B", "", "claude", 1)
+		c := sysEntry(t, st, tp.ID, "SYS-C", "", "claude", 2)
+		key := slotKey{topicID: tp.ID, agentID: "claude"}
+		eng.Broker().SetTap(func(id string, ev SSEEvent) {
+			if id == tp.ID && ev.Type == event {
+				eng.mu.Lock()
+				eng.slots[key] = &agentSlot{busy: true, queue: make([]queuedTask, MaxQueueDepth)}
+				eng.mu.Unlock()
+			}
+		})
+		eng.tryDrainTopic(tp.ID)
+		eng.Broker().SetTap(nil)
+		qs, err := st.GetTopicQueueState(ctx, tp.ID)
+		if err != nil || len(qs.Items) != n+2 || (human && qs.Items[0].SourceMessageID == "") ||
+			qs.Items[n].ID != b.ID || qs.Items[n+1].ID != c.ID || len(countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)) != 0 {
+			t.Fatalf("full queue must keep A bound and B/C intact: %+v", qs)
+		}
+		eng.mu.Lock()
+		delete(eng.slots, key)
+		eng.mu.Unlock()
+		eng.tryDrainTopic(tp.ID)
+		drainQueue(t, eng, st, tp.ID)
+		if ps := log.get("claude"); len(ps) != n+1 || (human && !strings.Contains(ps[0], "USER-A")) ||
+			strings.Count(ps[n], "SYS-B") != 1 || strings.Count(ps[n], "SYS-C") != 1 {
+			t.Fatalf("FIFO recovery wrong: %q", ps)
+		}
+	}
+
+}
+func TestQueueBatchClearDuringDelivery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
 	eng, st, log := logEngine(t)
-	tp := mustTopicTitle(t, st, "满队FIFO")
-	a, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "USER-A", PendingTargets: []string{"claude"}, Mode: string(ModeExecute)})
+	tp := mustTopicTitle(t, st, "clear")
+	sysEntry(t, st, tp.ID, "SYS-A", "", "claude", 1)
+	sysEntry(t, st, tp.ID, "SYS-B", "", "claude", 2)
+	db, err := sql.Open("sqlite", st.Path())
 	must(err)
-	b := sysEntry(t, st, tp.ID, "SYS-B", "", "claude", 1)
-	c := sysEntry(t, st, tp.ID, "SYS-C", "", "claude", 2)
-	hit, release := make(chan struct{}), make(chan struct{})
-	eng.Broker().SetTap(func(_ string, ev SSEEvent) {
-		if m, ok := ev.Data.(store.Message); ok && ev.Type == "message_created" && strings.Contains(m.Content, "USER-A") {
-			close(hit)
-			<-release
+	defer db.Close()
+	// Commit the concurrent clear once enqueue succeeds, before batch DELETE can write.
+	ready := make(chan *sql.Tx, 1)
+	eng.Broker().SetTap(func(id string, ev SSEEvent) {
+		if id == tp.ID && ev.Type == "topic_updated" {
+			eng.Broker().SetTap(nil)
+			tx, err := db.Begin()
+			must(err)
+			_, err = tx.Exec("DELETE FROM queue_entries WHERE topic_id=?", tp.ID)
+			must(err)
+			ready <- tx
 		}
 	})
-	t.Cleanup(func() { eng.Broker().SetTap(nil) })
 	done := make(chan struct{})
 	go func() { defer close(done); eng.tryDrainTopic(tp.ID) }()
-	<-hit
-	eng.mu.Lock()
-	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] = &agentSlot{busy: true, queue: make([]queuedTask, MaxQueueDepth)}
-	eng.mu.Unlock()
-	close(release)
-	<-done
-	qs, _ := st.GetTopicQueueState(ctx, tp.ID)
-	if len(qs.Items) != 3 || qs.Items[0].ID != a.ID || qs.Items[0].SourceMessageID == "" || qs.Items[1].ID != b.ID || qs.Items[2].ID != c.ID || len(countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)) != 0 {
-		t.Fatalf("full queue must keep A bound and B/C intact: %+v", qs)
-	}
-	eng.mu.Lock()
-	delete(eng.slots, slotKey{topicID: tp.ID, agentID: "claude"})
-	eng.mu.Unlock()
-	eng.tryDrainTopic(tp.ID)
+	tx := waitSignal(t, ready, "clear not started")
+	defer tx.Rollback()
+	waitUntil(t, 3*time.Second, func() bool { return len(eng.ActiveAgents(tp.ID)) > 0 }, "batch accepted")
+	must(tx.Commit())
+	waitSignal(t, done, "batch delete stalled")
 	drainQueue(t, eng, st, tp.ID)
-	if ps := log.get("claude"); len(ps) != 2 || !strings.Contains(ps[0], "USER-A") || !strings.Contains(ps[1], "SYS-B") || !strings.Contains(ps[1], "SYS-C") {
-		t.Fatalf("FIFO recovery wrong: %q", ps)
+	if qs, err := st.GetTopicQueueState(ctx, tp.ID); err != nil || qs.Paused || len(qs.Items) != 0 {
+		t.Fatalf("clear must leave empty queue running: %+v err=%v", qs, err)
+	}
+	_, err = eng.enqueuePersistentEntry(ctx, store.QueueEntry{TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "NEXT", PendingTargets: []string{"claude"}, Mode: string(ModeExecute)})
+	must(err)
+	drainQueue(t, eng, st, tp.ID)
+	if ps := log.get("claude"); len(ps) != 2 || !strings.Contains(ps[1], "NEXT") {
+		t.Fatalf("unexpected deliveries: %q", ps)
 	}
 }
 

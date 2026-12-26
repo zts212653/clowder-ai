@@ -686,8 +686,14 @@ func (e *Engine) launchQueueBatch(ctx context.Context, topicID string, stopEpoch
 		ids[i], skip[item.ID] = item.ID, true
 	}
 	if err := e.store.DeleteQueueEntries(ctx, topicID, ids); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return true, !e.topicDrainStopped(topicID, stopEpoch)
+		}
 		applog.Warn("engine", "queue.batch_delete_failed", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(ids), "err", err)
-		_, _ = e.store.SetTopicQueuePaused(ctx, topicID, true, i18n.Pick(loc, "合批投递后删除原队列项失败，已自动暂停待发队列", "Failed to delete batched queue entries after dispatch; queue paused"))
+		reason := i18n.Pick(loc, "已投递但删除失败，手动恢复可能重复投递", "Delivered but removal failed. Resuming may duplicate delivery.")
+		if _, pErr := e.store.SetTopicQueuePaused(ctx, topicID, true, reason); pErr != nil {
+			applog.Warn("engine", "queue.batch_pause_failed", "topic", applog.ShortID(topicID), "err", pErr)
+		}
 		return true, false
 	}
 	return true, !e.topicDrainStopped(topicID, stopEpoch)
