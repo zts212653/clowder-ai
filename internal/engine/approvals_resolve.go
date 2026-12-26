@@ -119,9 +119,6 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store.ApprovalStatus, string, string, string, error) {
 	decision := strings.ToLower(strings.TrimSpace(in.Decision))
 	reason := strings.TrimSpace(in.Reason)
-	if len([]rune(reason)) > 500 {
-		reason = string([]rune(reason)[:500])
-	}
 	decidedBy := strings.TrimSpace(in.DecidedBy)
 	if decidedBy == "" {
 		decidedBy = "用户"
