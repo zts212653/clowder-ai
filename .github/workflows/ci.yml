@@ -65,13 +65,13 @@ jobs:
           echo "[changes] complete=$COMPLETE go=$GO_RUN"
 
       - name: Setup Node.js
-        if: matrix.shard == 'rest' || steps.changes.outputs.go == 'true'
+        if: matrix.shard == 'engine' || steps.changes.outputs.go == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Anti-rot complexity ratchet gate
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'engine'
         run: |
           node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
           # Semantic review runs with full history in arch-guard.
@@ -106,10 +106,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            gobuild-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
-            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
 
       - name: Run Go tests (Linux with race detector · ${{ matrix.shard }})
         if: steps.changes.outputs.go == 'true'
@@ -120,16 +119,16 @@ jobs:
               node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/server
               ;;
             engine)
-              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/engine
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/engine ./internal/runtime
               ;;
             rest)
               make test-fmt
               go vet ./cmd/clowder ./internal/...
-              mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine)$')
+              mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine|runtime)$')
               node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 "${REST_PKGS[@]}"
               ;;
           esac
-          find "${{ steps.go-cache-dirs.outputs.gocache }}" -type f -mtime +2 -delete 2>/dev/null || true
+          find "${{ steps.go-cache-dirs.outputs.gocache }}" -type f -mtime +1 -delete 2>/dev/null || true
 
   go-windows-shard:
     permissions:
@@ -138,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server, rest]
+        shard: [server-a, server-b, io, rest]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -230,10 +229,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            gobuild-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
-            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
 
       - name: Verify Windows installer upgrades
         if: matrix.shard == 'rest' && steps.changes.outputs.nsis == 'true'
@@ -305,20 +303,31 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $env:CGO_ENABLED = "0"
-          if ("${{ matrix.shard }}" -eq "server") {
-            node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 ./internal/server
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/server$' })
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            go build ./cmd/clowder ./cmd/clowder-desktop
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          switch ("${{ matrix.shard }}") {
+            "server-a" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-M]" ./internal/server
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "server-b" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-M]" ./internal/server
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "io" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 ./internal/accounts ./internal/library ./internal/cliupdate ./internal/localserver
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            default {
+              go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver)$' })
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              go build ./cmd/clowder ./cmd/clowder-desktop
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
           }
-          $cutoff = (Get-Date).AddDays(-2)
+          $cutoff = (Get-Date).AddDays(-1)
           $gocache = (go env GOCACHE)
           if ($gocache -and (Test-Path $gocache)) {
             Get-ChildItem -Path $gocache -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } | Remove-Item -Force -ErrorAction SilentlyContinue
