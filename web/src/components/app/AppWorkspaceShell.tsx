@@ -299,7 +299,7 @@ function AppKnowledgeSecondaryView({
     return (
       <UsagePage
         quotaTarget={modals.quotaTarget}
-        onQuotaLocated={() => modals.setQuotaTarget(undefined)}
+        onQuotaLocated={modals.clearQuotaTarget}
         onOpenAccountSettings={(target) => {
           modals.setSettingsProvider(target);
           modals.setSettingsInitialTab("accounts");

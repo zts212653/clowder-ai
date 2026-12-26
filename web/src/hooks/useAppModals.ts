@@ -88,6 +88,10 @@ export function useAppModals() {
     setSettingsFeedbackPrefill(null);
   }, []);
 
+  const clearQuotaTarget = useCallback(() => {
+    setQuotaTarget(undefined);
+  }, []);
+
   const setSidebarQuery = useCallback((q: string) => {
     sidebarQueryRef.current = q;
   }, []);
@@ -109,6 +113,7 @@ export function useAppModals() {
   return {
     quotaTarget,
     setQuotaTarget,
+    clearQuotaTarget,
     settingsProvider,
     setSettingsProvider,
     settingsOpen,

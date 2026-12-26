@@ -1,3 +1,4 @@
+import { openQuotaTrendFlow } from "../../lib/quotaDisplay";
 import type React from "react";
 import { HarnessLoginModal } from "../../ui/HarnessLoginModal";
 import { EvolutionDetailModal } from "../EvolutionDetailModal";
@@ -66,8 +67,7 @@ function AppSettingsModalSlot({
       onOpenTrend={(id) => {
         modals.setSettingsOpen(false);
         modals.setSettingsProvider(undefined);
-        modals.setQuotaTarget(id);
-        openUsageView();
+        openQuotaTrendFlow(id, openUsageView, modals.setQuotaTarget);
       }}
       onOpenWorks={() => {
         modals.setSettingsOpen(false);

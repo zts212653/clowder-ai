@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { usageRequestsCsvUrl, type Agent, type UsageModelGroup } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { focusQuotaCard, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
+import { drillUsageDay, resolveQuotaLocateAction, selectUsageTab, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { ModelPriceModal } from "./usage/ModelPriceModal";
 import { OverviewTab } from "./usage/OverviewTab";
@@ -180,26 +180,23 @@ export function UsagePage({
   });
 
   useEffect(() => {
-    if (!quotaTarget) return;
-    if (tab !== "overview") setTab("overview");
-    else if (focusQuotaCard("quota-" + quotaTarget)) onQuotaLocated?.();
+    const action = resolveQuotaLocateAction(tab, quotaTarget);
+    if (action === "switch_overview") setTab("overview");
+    else if (action === "clear") onQuotaLocated?.();
   }, [tab, quotaTarget, data.quotas, onQuotaLocated]);
 
   const currency = data.settings.currency;
   const usdToCny = data.settings.usdToCny || 7.25;
-  const handleDrillDay = (dateKey: string) => {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
-      filterState.updateFilter("day", dateKey);
-      setTab("requests");
-    }
-  };
+  const changeTab = (next: UsageTab) => selectUsageTab(next, quotaTarget, onQuotaLocated, setTab);
+  const handleDrillDay = (dateKey: string) =>
+    drillUsageDay(dateKey, (day) => filterState.updateFilter("day", day), changeTab);
   const activeTotals = tab === "requests" && data.ledger ? data.ledger.totals : data.summary?.totals;
   const heroCost = activeTotals ? fmtMoney(activeTotals.costUsd, currency, usdToCny) : "—";
 
   return (
     <div className="usage-page">
       <UsageTopbar
-        tab={tab} onChangeTab={setTab} filterState={filterState} currency={currency} heroCost={heroCost}
+        tab={tab} onChangeTab={changeTab} filterState={filterState} currency={currency} heroCost={heroCost}
         refreshing={data.summaryLoading || data.refreshingAllQuotas}
         onToggleCurrency={() => void data.toggleCurrency()} onRefreshAll={data.refreshAll}
       />
@@ -211,7 +208,7 @@ export function UsagePage({
             currency={currency} usdToCny={usdToCny}
             onToggleMask={() => setMaskAccounts((v) => !v)}
             onEditModelPrice={setEditingModel} onDrillDay={handleDrillDay}
-            onSwitchTab={setTab} onJumpToTopic={onJumpToTopic}
+            onSwitchTab={changeTab} onJumpToTopic={onJumpToTopic}
             onOpenAccountSettings={onOpenAccountSettings}
           />
         </div>
