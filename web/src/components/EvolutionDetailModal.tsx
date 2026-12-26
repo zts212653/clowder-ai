@@ -233,13 +233,29 @@ function EvolutionFooter({
   );
 }
 
+function applySettledDetail(
+  prev: EvolutionDetailResponse | null,
+  approval: Approval,
+  extra?: Partial<EvolutionDetailResponse>,
+): EvolutionDetailResponse | null {
+  if (!prev) return prev;
+  const nextExec = parseEvolutionExecResult(approval.execResultJson);
+  return {
+    ...prev,
+    ...extra,
+    approval,
+    execResult: nextExec ?? prev.execResult,
+    currentText: undefined,
+    currentVersion: undefined,
+  };
+}
+
 function useEvolutionDetailController({
-  initialApproval, hostId, isRemoteContext, canManageRef, onUpdated, L,
+  initialApproval, hostId, isRemoteContext, onUpdated, L,
 }: {
   initialApproval: Approval;
   hostId?: string;
   isRemoteContext: boolean;
-  canManageRef: { current: boolean };
   onUpdated?: (approval: Approval) => void;
   L: LFn;
 }) {
@@ -247,10 +263,9 @@ function useEvolutionDetailController({
   const reqSeqRef = useRef(0);
   const [detail, setDetail] = useState<EvolutionDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [fetchError, setFetchError] = useState("");
   const [legacy403, setLegacy403] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [refreshError, setRefreshError] = useState("");
   const [busy, setBusy] = useState<"undo" | "approve" | "reject" | null>(null);
   const [actionError, setActionError] = useState("");
   const [conflict, setConflict] = useState<ConflictInfo | null>(null);
@@ -266,15 +281,13 @@ function useEvolutionDetailController({
   const loadDetail = useCallback(async (mode: "init" | "refresh" | "retry" = "init") => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
-    if (mode === "refresh") setRefreshError("");
-    else setLoadError("");
+    setFetchError("");
     try {
       const resp = await api.getApprovalEvolution(initialApproval.id, hostId);
       if (!mountedRef.current || reqSeqRef.current !== seq) return;
       setDetail(resp);
       setLegacy403(null);
-      setRefreshError("");
-      setLoadError("");
+      setFetchError("");
     } catch (e) {
       if (!mountedRef.current || reqSeqRef.current !== seq) return;
       const status = e instanceof ApiError ? e.status : undefined;
@@ -282,13 +295,11 @@ function useEvolutionDetailController({
       const block = classifyEvolutionLoadError(status, msg, isRemoteContext);
       if (block.isLegacyHost403) {
         setLegacy403(block.rawMessage);
-        setLoadError("");
+        setFetchError("");
         if (mode === "retry") setRetryCount((c) => c + 1);
-      } else if (mode === "refresh") {
-        setRefreshError(msg);
       } else {
         setLegacy403(null);
-        setLoadError(msg);
+        setFetchError(msg);
       }
     } finally {
       if (mountedRef.current && reqSeqRef.current === seq) setLoading(false);
@@ -307,7 +318,7 @@ function useEvolutionDetailController({
   const handleResolve = async (decision: "approve" | "reject") => {
     if (!detail || busy || legacy403) return;
     if (decision === "approve" && isDelete && isRemoteContext) return;
-    setBusy(decision); setActionError(""); setConflict(null); setRefreshError("");
+    setBusy(decision); setActionError(""); setConflict(null); setFetchError("");
     try {
       const updated = await api.resolveApproval(approval.id, {
         decision,
@@ -315,7 +326,7 @@ function useEvolutionDetailController({
         decidedBy: isRemoteContext ? L("手机端", "Mobile") : undefined,
       }, hostId);
       if (!mountedRef.current) return;
-      setDetail((prev) => prev ? { ...prev, approval: updated } : prev);
+      setDetail((prev) => decision === "approve" ? applySettledDetail(prev, updated) : prev ? { ...prev, approval: updated } : prev);
       onUpdated?.(updated);
       await loadDetail("refresh");
     } catch (e) {
@@ -334,24 +345,19 @@ function useEvolutionDetailController({
     }
   };
 
-  const handleUndo = async () => {
+  const handleUndo = async (canManage: boolean) => {
     if (legacy403 || !detail?.undoable || busy) return;
-    setBusy("undo"); setActionError(""); setConflict(null); setRefreshError("");
+    setBusy("undo"); setActionError(""); setConflict(null); setFetchError("");
     try {
       const res = await api.undoApproval(approval.id, hostId);
       if (!mountedRef.current) return;
-      const nextExec = parseEvolutionExecResult(res.approval.execResultJson);
-      setDetail((prev) => prev ? {
-        ...prev, approval: res.approval, execResult: nextExec ?? prev.execResult,
-        currentText: undefined, currentVersion: undefined,
-        undoable: false, undoBlockedReason: "already_undone", moveRetained: res.moveRetained,
-      } : prev);
+      setDetail((prev) => applySettledDetail(prev, res.approval, { undoable: false, undoBlockedReason: "already_undone", moveRetained: res.moveRetained }));
       onUpdated?.(res.approval);
       await loadDetail("refresh");
     } catch (e) {
       if (!mountedRef.current) return;
       if (e instanceof ApiError) {
-        const res = classifyEvolutionUndoError(e.status, e.code, e.message, e.data, L, { canManage: canManageRef.current });
+        const res = classifyEvolutionUndoError(e.status, e.code, e.message, e.data, L, { canManage });
         if (res.blockedReason) setDetail((prev) => prev ? { ...prev, undoable: false, undoBlockedReason: res.blockedReason } : prev);
         if (res.conflict) setConflict(res.conflict);
         setActionError(res.message);
@@ -365,8 +371,8 @@ function useEvolutionDetailController({
   };
 
   return {
-    detail, approval, isDelete, loading, loadError, legacy403, retryCount,
-    refreshError, busy, actionError, conflict, loadDetail, handleResolve, handleUndo,
+    detail, approval, isDelete, loading, fetchError, legacy403, retryCount,
+    busy, actionError, conflict, loadDetail, handleResolve, handleUndo,
   };
 }
 
@@ -378,9 +384,8 @@ export function EvolutionDetailModal({
   useDialogFocusTrap(modalRef);
 
   const isRemoteContext = Boolean(hostId) || relayClient.isRemoteMode();
-  const canManageRef = useRef(false);
-  const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, canManageRef, onUpdated, L });
-  const { detail, approval, isDelete, loading, loadError, legacy403, retryCount, refreshError, busy, actionError, conflict } = ctrl;
+  const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, onUpdated, L });
+  const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict } = ctrl;
 
   const approvalState = classifyApprovalState(approval);
   const isPending = approvalState === "pending";
@@ -405,7 +410,6 @@ export function EvolutionDetailModal({
     remote: isRemoteContext,
   }, L);
   const canManage = !isRemoteContext && Boolean(onManageTarget && detail?.payload.targetType && detail.payload.targetId && !detail.targetMissing);
-  canManageRef.current = canManage;
   const showNotLatestJump = detail?.undoBlockedReason === "auto_rollback_not_latest" && canManage;
   const currentVersion = conflict?.currentVersion ?? detail?.currentVersion;
   const currentContent = conflict?.currentContent ?? detail?.currentText;
@@ -443,10 +447,10 @@ export function EvolutionDetailModal({
         <div className="evo-body">
           {legacy403 !== null ? <LegacyHost403Banner rawMessage={legacy403} retryCount={retryCount} />
             : loading && !detail ? <div className="evo-loading">{L("正在加载详情…", "Loading details…")}</div>
-              : loadError && !detail ? (
+              : fetchError && !detail ? (
                 <div className="evo-banner is-danger" role="alert">
                   <div className="evo-banner-title"><AlertCircle size={13} />{L("加载失败", "Failed to load")}</div>
-                  <div>{loadError}</div>
+                  <div>{fetchError}</div>
                   <div><button type="button" className="btn btn-sm" onClick={() => void ctrl.loadDetail("retry")}>{L("重试", "Retry")}</button></div>
                 </div>
               ) : detail ? (
@@ -476,9 +480,9 @@ export function EvolutionDetailModal({
                   <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
                 </>
               ) : null}
-          {refreshError && (
-            <div className="evo-banner is-warn">
-              <div>{L(`状态已更新，但详情刷新失败：${refreshError}`, `State updated, but failed to refresh details: ${refreshError}`)}</div>
+          {fetchError && detail && (
+            <div className="evo-banner is-warn" role="alert">
+              <div>{L(`状态已更新，但详情刷新失败：${fetchError}`, `State updated, but failed to refresh details: ${fetchError}`)}</div>
               <div><button type="button" className="btn btn-sm" onClick={() => void ctrl.loadDetail("refresh")}>{L("重试刷新", "Retry refresh")}</button></div>
             </div>
           )}
@@ -497,7 +501,7 @@ export function EvolutionDetailModal({
           busy={busy}
           onRetry={() => void ctrl.loadDetail("retry")}
           onResolve={(d) => void ctrl.handleResolve(d)}
-          onUndo={() => void ctrl.handleUndo()}
+          onUndo={() => void ctrl.handleUndo(canManage)}
           onManage={showNotLatestJump ? () => { onManageTarget!(detail!.payload.targetType, detail!.payload.targetId); onClose(); } : undefined}
           onJumpTopic={approval.topicId && onJumpToMessage ? () => { onJumpToMessage(approval.topicId, approval.cardMessageId || approval.sourceMessageId || undefined); onClose(); } : undefined}
           onClose={onClose}
