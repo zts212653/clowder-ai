@@ -40,7 +40,7 @@ func newTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Store, 
 func newMockTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Store, *engine.Engine, *runtime.MockRunner, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

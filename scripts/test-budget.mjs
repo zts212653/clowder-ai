@@ -29,6 +29,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
   const nonJsonLines = [];
   let failedTests = 0;
   let failedPackages = 0;
+  let skippedTests = 0;
 
   function feedLine(raw, { onFailOutput, onPackageDone } = {}) {
     const line = String(raw || "");
@@ -71,6 +72,8 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
         if (action === "fail") {
           failedTests++;
           if (out?.length) onFailOutput?.(out.join(""));
+        } else if (action === "skip" && !test.includes("/")) {
+          skippedTests++;
         }
         testOutputs.delete(k);
         if ((action === "pass" || action === "fail") && !test.includes("/")) {
@@ -106,7 +109,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
 
   return {
     feedLine,
-    result: () => ({ tests, packages, failedTests, failedPackages, nonJsonLines }),
+    result: () => ({ tests, packages, failedTests, failedPackages, skippedTests, nonJsonLines }),
   };
 }
 
@@ -117,6 +120,8 @@ export function parseNodeTapLines(lines) {
   let inYaml = false;
   let failedTests = 0;
   let passCount = 0;
+  let skipCount = 0;
+  const summary = { passed: null, skipped: null, failed: null };
 
   for (const raw of lines) {
     const line = String(raw || "");
@@ -126,9 +131,10 @@ export function parseNodeTapLines(lines) {
       const failed = topMatch[1] === "not ok";
       const name = topMatch[2].trim();
       if (failed) failedTests++;
+      else if (/#\s*SKIP\b/i.test(name)) skipCount++;
       else passCount++;
       current = { key: name, name, sec: 0, failed };
-      tests.push(current);
+      if (!/#\s*SKIP\b/i.test(name) || failed) tests.push(current);
       inYaml = false;
       continue;
     }
@@ -148,8 +154,10 @@ export function parseNodeTapLines(lines) {
     }
     const totMatch = /^#\s+duration_ms\s+([\d.]+)/.exec(line);
     if (totMatch) totalSec = round2(Number(totMatch[1]) / 1000);
+    const sumMatch = /^#\s+(pass|fail|skipped)\s+(\d+)/.exec(line);
+    if (sumMatch) summary[sumMatch[1] === "pass" ? "passed" : sumMatch[1] === "fail" ? "failed" : "skipped"] = Number(sumMatch[2]);
   }
-  return { tests, totalSec, passCount, failedTests };
+  return { tests, totalSec, passCount, skipCount, failedTests, summary };
 }
 
 function validatePositiveNumber(v, label) {
@@ -347,6 +355,9 @@ async function runGo(opts, budget) {
   const parsed = parser.result();
   const evalRes = evaluateBudget({ mode: "go", tests: parsed.tests, packages: parsed.packages, budget, profile: opts.profile });
   console.log(formatSummary("go", evalRes, totalSec));
+  const goPassed = parsed.tests.filter((t) => !t.failed).length;
+  const goFailed = parsed.tests.filter((t) => t.failed).length;
+  console.log(`[test-budget-counts:go] passed=${goPassed} skipped=${parsed.skippedTests} failed=${goFailed}`);
   if (opts.githubSummary) appendGithubSummary("go", evalRes, totalSec);
   if (exitCode !== 0) process.exit(exitCode);
   if (opts.enforce && !evalRes.passed) process.exit(1);
@@ -388,6 +399,8 @@ async function runWeb(opts, budget) {
   }
   const evalRes = evaluateBudget({ mode: "web", tests: parsed.tests, budget, profile: opts.profile });
   console.log(formatSummary("web", evalRes, totalSec));
+  const s = parsed.summary;
+  console.log(`[test-budget-counts:web] passed=${s.passed ?? "null"} skipped=${s.skipped ?? "null"} failed=${s.failed ?? "null"}`);
   if (opts.githubSummary) appendGithubSummary("web", evalRes, totalSec);
   if (exitCode !== 0) process.exit(exitCode);
   if (opts.enforce && !evalRes.passed) process.exit(1);

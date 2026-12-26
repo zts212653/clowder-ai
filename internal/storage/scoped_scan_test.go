@@ -42,67 +42,21 @@ func TestDefaultFastScanSkipsCLIAndKeepsUnmeasuredInventory(t *testing.T) {
 
 func TestScopedScanIncrementalMergeAndCrossGroupRevocation(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
-	dir := t.TempDir()
-	wtPath := filepath.Join(dir, "wt-a")
-	clowderPath := filepath.Join(dir, "server.log.1")
-	if err := os.MkdirAll(wtPath, 0o755); err != nil {
-		t.Fatal(err)
+	path := t.TempDir()
+	prev := Snapshot{Groups: map[string]GroupMeta{ScopeClowder: {Cached: true}}, Entries: []Entry{
+		{Group: ScopeClowder, Path: filepath.Join(t.TempDir(), "server.log.1"), Cached: true},
+		{Group: ScopeWorktrees, Path: path, CleanKind: "merged_worktree", Cached: true},
+	}}
+	next := Snapshot{Entries: []Entry{{Group: ScopeUntracked, Path: path, Category: UntrackedEmptyDir, CleanKind: CleanKindUntrackedShell, SizeState: SizeComplete}}}
+	got := mergeSnapshot(prev, next, ScopeUntracked, time.Now())
+	if len(got.Entries) != 2 || !got.Groups[ScopeClowder].Cached || got.Groups[ScopeUntracked].Cached {
+		t.Fatal(got)
 	}
-	if err := os.WriteFile(clowderPath, []byte("logdata"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wtInfo, _ := os.Lstat(wtPath)
-	clInfo, _ := os.Lstat(clowderPath)
-
-	prev := Snapshot{
-		Status:    "done",
-		Cached:    true,
-		ScannedAt: &now,
-		Groups: map[string]GroupMeta{
-			"clowder":   {ScannedAt: &now, Cached: true, CompleteCount: 1, TotalCount: 1},
-			"worktrees": {ScannedAt: &now, Cached: true, CompleteCount: 1, TotalCount: 1},
-		},
-		Entries: []Entry{
-			{Group: "clowder", Category: "logs", Path: clowderPath, CleanKind: "rotated_log", CleanTargetID: "", Cached: true, SizeState: SizeComplete, Counts: Counts{Bytes: 7, Files: 1}, original: clInfo},
-			{Group: "worktrees", Category: "", Path: wtPath, CleanKind: "merged_worktree", CleanTargetID: "old-wt", Cached: true, SizeState: SizeComplete, Counts: Counts{Bytes: 100, Files: 2}, original: wtInfo},
-		},
-	}
-
-	// Simulate scoped scan of untracked discovering wtPath moved into untracked.
-	later := now.Add(time.Minute)
-	next := Snapshot{
-		Status: "done",
-		Entries: []Entry{
-			{Group: "untracked", Category: UntrackedEmptyDir, Path: wtPath, CleanKind: CleanKindUntrackedShell, CleanTargetID: "new-shell", Cached: false, SizeState: SizeComplete, original: wtInfo},
-		},
-	}
-	merged := mergeSnapshot(prev, next, ScopeUntracked, later)
-	var sawWT, sawUntracked, sawClowder bool
-	for _, e := range merged.Entries {
-		switch e.Group {
-		case "worktrees":
-			sawWT = true
-		case "untracked":
-			sawUntracked = true
-			if e.Cached || e.CleanTargetID != "new-shell" {
-				t.Fatalf("expected fresh untracked credential, got cached=%v id=%s", e.Cached, e.CleanTargetID)
-			}
-		case "clowder":
-			sawClowder = true
-			if !e.Cached {
-				t.Fatal("expected untouched clowder group to remain cached")
-			}
+	for _, e := range got.Entries {
+		if e.Group == ScopeClowder && e.Cached || e.Group == ScopeUntracked && !e.Cached && e.CleanKind == CleanKindUntrackedShell {
+			continue
 		}
-	}
-	if sawWT {
-		t.Fatal("expected cross-group conflict path to be revoked from worktrees")
-	}
-	if !sawUntracked || !sawClowder {
-		t.Fatalf("expected untracked and clowder to be present: untracked=%v clowder=%v", sawUntracked, sawClowder)
-	}
-	if !merged.Groups["clowder"].Cached || merged.Groups["untracked"].Cached {
-		t.Fatalf("expected mixed group cache flags, got %+v", merged.Groups)
+		t.Fatal("cross-group conflict or stale cache status", e)
 	}
 }
 
@@ -147,38 +101,19 @@ func TestClassifyUntrackedStructures(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 
-	// Empty directory
-	empty := filepath.Join(root, "empty")
-	if err := os.Mkdir(empty, 0o755); err != nil {
+	check := func(want string) {
+		fi, err := os.Lstat(root)
+		if err != nil || ClassifyUntracked(root, fi) != want {
+			t.Fatal(want, err)
+		}
+	}
+	check(UntrackedEmptyDir)
+	if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	efi, _ := os.Lstat(empty)
-	if got := ClassifyUntracked(empty, efi); got != UntrackedEmptyDir {
-		t.Fatalf("empty dir: got %s, want %s", got, UntrackedEmptyDir)
-	}
-
-	// Real web/node_modules dependency residue -> read-only
-	deps := filepath.Join(root, "deps")
-	if err := os.MkdirAll(filepath.Join(deps, "web", "node_modules"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dfi, _ := os.Lstat(deps)
-	if got := ClassifyUntracked(deps, dfi); got != UntrackedDepsResidue {
-		t.Fatalf("deps residue: got %s, want %s", got, UntrackedDepsResidue)
-	}
-
-	// Normal directory with extra file -> read-only
-	normal := filepath.Join(root, "normal")
-	if err := os.MkdirAll(filepath.Join(normal, "web", "node_modules"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(normal, "notes.txt"), []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	nfi, _ := os.Lstat(normal)
-	if got := ClassifyUntracked(normal, nfi); got != UntrackedNormal {
-		t.Fatalf("normal dir: got %s, want %s", got, UntrackedNormal)
-	}
+	check(UntrackedDepsResidue)
+	file(t, filepath.Join(root, "notes.txt"))
+	check(UntrackedNormal)
 }
 
 func TestScopedScanZeroEntriesResetsTruncatedAndCachedMeta(t *testing.T) {

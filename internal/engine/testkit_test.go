@@ -23,7 +23,7 @@ func openTestStore(t testing.TB, dbPath string) *store.Store {
 	if dbPath == "" {
 		dbPath = filepath.Join(t.TempDir(), "test.db")
 	}
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store %s: %v", dbPath, err)
 	}

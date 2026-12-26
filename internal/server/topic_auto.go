@@ -11,6 +11,8 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+const autoGroupSafetyTimeout = 10 * time.Minute
+
 type autoStatus struct {
 	Code    string `json:"lastErrorCode,omitempty"`
 	Message string `json:"lastErrorMessage,omitempty"`
@@ -250,7 +252,7 @@ func (s *Server) startAuto() {
 		s.scheduleAutoLocked()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), autoGroupSafetyTimeout)
 	a.running, a.cancel = project, cancel
 	s.lifecycle.bgWG.Add(1)
 	go func() {

@@ -13,15 +13,139 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  go-test:
+  go-linux-shard:
     permissions:
       contents: read
       pull-requests: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        shard: [server, engine, core, rest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect Go changes
+        id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          FILES=""
+          COMPLETE=1
+          if [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]]; then
+            if ! FILES="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' 2>/dev/null)"; then
+              COMPLETE=0
+            fi
+          elif [[ "$EVENT_NAME" == push && -n "$BEFORE" && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            if ! OUT="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${SHA}" --jq 'if (.files | length) >= 250 then "__TRUNCATED__" else (.files[].filename) end' 2>/dev/null)"; then
+              COMPLETE=0
+            elif [[ "$OUT" == "__TRUNCATED__" ]]; then
+              COMPLETE=0
+            else
+              FILES="$OUT"
+            fi
+          else
+            COMPLETE=0
+          fi
+
+          GO_RUN=true
+          if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
+              GO_RUN=false
+            fi
+          fi
+          echo "go=$GO_RUN" >> "$GITHUB_OUTPUT"
+          echo "[changes] complete=$COMPLETE go=$GO_RUN"
+
+      - name: Setup Node.js
+        if: matrix.shard == 'engine' || steps.changes.outputs.go == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Anti-rot complexity ratchet gate
+        if: matrix.shard == 'engine'
+        run: |
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+          # Semantic review runs with full history in arch-guard.
+          node scripts/health/check.mjs --base none --github-summary
+
+      - name: Setup Go
+        if: steps.changes.outputs.go == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Resolve Go cache directories
+        if: steps.changes.outputs.go == 'true'
+        id: go-cache-dirs
+        shell: bash
+        run: |
+          printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go modules
+        if: steps.changes.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-${{ runner.os }}-
+
+      - name: Cache Go build artifacts (shard rolling)
+        if: steps.changes.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
+
+      - name: Run Go tests (Linux with race detector · ${{ matrix.shard }})
+        if: steps.changes.outputs.go == 'true'
+        run: |
+          set -euo pipefail
+          case "${{ matrix.shard }}" in
+            server)
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/server
+              ;;
+            engine)
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/engine ./internal/runtime
+              ;;
+            core)
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./internal/store ./internal/memory ./internal/friends ./internal/companion ./internal/plugins
+              ;;
+            rest)
+              make test-fmt
+              go vet ./cmd/clowder ./internal/...
+              # Pre-build shared testversion binary once outside per-test budget timers.
+              go build -tags testversion -trimpath -o "$RUNNER_TEMP/clowder-testbin" ./cmd/clowder
+              export CLOWDER_TEST_PREBUILT_BIN="$RUNNER_TEMP/clowder-testbin"
+              mapfile -t REST_PKGS < <(go list ./cmd/clowder ./internal/... | grep -Ev '/internal/(server|engine|runtime|store|memory|friends|companion|plugins)$')
+              node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 "${REST_PKGS[@]}"
+              rm -f "$RUNNER_TEMP/clowder-testbin"
+              ;;
+          esac
+          find "${{ steps.go-cache-dirs.outputs.gocache }}" -type f -mtime +1 -delete 2>/dev/null || true
+
+  go-windows-shard:
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [server-a, server-b, io, engine, rest]
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,7 +182,7 @@ jobs:
           GO_RUN=true
           NSIS_RUN=true
           if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
-            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/|^\.github/workflows/ci\.yml$)'; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
               GO_RUN=false
             fi
             if ! printf '%s\n' "$FILES" | grep -Eq '(^build/desktop/windows/nsis/|^\.github/workflows/ci\.yml$)'; then
@@ -69,12 +193,27 @@ jobs:
           echo "nsis=$NSIS_RUN" >> "$GITHUB_OUTPUT"
           echo "[changes] complete=$COMPLETE go=$GO_RUN nsis=$NSIS_RUN"
 
+      - name: Configure Windows Defender build exclusions
+        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.nsis == 'true')
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, $env:LOCALAPPDATA, "$env:USERPROFILE\go") | Where-Object { $_ }
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionProcess "go.exe","compile.exe","link.exe","asm.exe","cgo.exe","node.exe","tar.exe","zstd.exe","makensis.exe" -ErrorAction SilentlyContinue
+
       - name: Setup Go
         if: steps.changes.outputs.go == 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.go == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Resolve Go cache directories
         if: steps.changes.outputs.go == 'true'
@@ -93,38 +232,17 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      - name: Cache Go build artifacts (rolling)
+      - name: Cache Go build artifacts (shard rolling)
         if: steps.changes.outputs.go == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            gobuild-${{ runner.os }}-
-
-      - name: Setup Node.js
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Anti-rot complexity ratchet gate
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
-          # Semantic review runs with full history in arch-guard.
-          node scripts/health/check.mjs --base none --github-summary
-
-      - name: Run Go tests (Linux with race detector)
-        if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.go == 'true'
-        run: |
-          make test-fmt
-          go vet ./cmd/clowder ./internal/...
-          node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./cmd/clowder ./internal/...
+            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
 
       - name: Verify Windows installer upgrades
-        if: matrix.os == 'windows-latest' && steps.changes.outputs.nsis == 'true'
+        if: matrix.shard == 'rest' && steps.changes.outputs.nsis == 'true'
         shell: pwsh
         working-directory: build/desktop/windows/nsis
         run: |
@@ -186,19 +304,82 @@ jobs:
             throw 'Unsafe or incomplete uninstall'
           }
 
-      - name: Run Go tests (Windows native)
-        if: matrix.os == 'windows-latest' && steps.changes.outputs.go == 'true'
+      - name: Run Go tests (Windows native · ${{ matrix.shard }})
+        if: steps.changes.outputs.go == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $env:CGO_ENABLED = "0"
-          go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test -parallel 4 ./cmd/clowder ./cmd/clowder-desktop ./internal/...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build ./cmd/clowder ./cmd/clowder-desktop
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATHEXT = ".EXE;.CMD;.BAT;.COM"
+          switch ("${{ matrix.shard }}") {
+            "server-a" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-L]" ./internal/server
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "server-b" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-L]" ./internal/server
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "io" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 ./internal/accounts ./internal/library ./internal/cliupdate ./internal/localserver
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "engine" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 ./internal/engine ./internal/runtime ./internal/plugins ./internal/friends
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            default {
+              go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              # Build release targets + shared testversion binary first so cmd/clowder tests reuse it directly.
+              go build ./cmd/clowder ./cmd/clowder-desktop
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $prebuilt = "$env:RUNNER_TEMP\clowder-testbin.exe"
+              go build -tags testversion -trimpath -o $prebuilt ./cmd/clowder
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $env:CLOWDER_TEST_PREBUILT_BIN = $prebuilt
+              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends)$' })
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
+              $testExit = $LASTEXITCODE
+              Remove-Item $prebuilt -Force -ErrorAction SilentlyContinue
+              if ($testExit -ne 0) { exit $testExit }
+            }
+          }
+          $cutoff = (Get-Date).AddDays(-1)
+          $gocache = (go env GOCACHE)
+          if ($gocache -and (Test-Path $gocache)) {
+            Get-ChildItem -Path $gocache -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } | Remove-Item -Force -ErrorAction SilentlyContinue
+          }
+
+  go-test-linux-gate:
+    name: go-test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    needs: [go-linux-shard]
+    if: ${{ always() && !cancelled() }}
+    steps:
+      - name: Verify Linux Go shards passed
+        run: |
+          if [[ "${{ needs.go-linux-shard.result }}" != "success" ]]; then
+            echo "::error::Linux Go shards failed (${{ needs.go-linux-shard.result }})."
+            exit 1
+          fi
+          echo "All Linux Go test shards passed."
+
+  go-test-windows-gate:
+    name: go-test (windows-latest)
+    runs-on: ubuntu-latest
+    needs: [go-windows-shard]
+    if: ${{ always() && !cancelled() }}
+    steps:
+      - name: Verify Windows Go shards passed
+        run: |
+          if [[ "${{ needs.go-windows-shard.result }}" != "success" ]]; then
+            echo "::error::Windows Go shards failed (${{ needs.go-windows-shard.result }})."
+            exit 1
+          fi
+          echo "All Windows Go test shards passed."
 
   web-test:
     permissions:
@@ -250,6 +431,15 @@ jobs:
           fi
           echo "web=$WEB_RUN" >> "$GITHUB_OUTPUT"
           echo "[changes] complete=$COMPLETE web=$WEB_RUN"
+
+      - name: Configure Windows Defender build exclusions
+        if: matrix.os == 'windows-latest' && steps.changes.outputs.web == 'true'
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:LOCALAPPDATA) | Where-Object { $_ }
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionProcess "node.exe","pnpm.exe" -ErrorAction SilentlyContinue
 
       - name: Setup pnpm
         if: steps.changes.outputs.web == 'true'

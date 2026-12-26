@@ -9,32 +9,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseNodeArgs } from "node:util";
 import {
-  BOOT_DOCS,
-  COMPLEXITY_BASE,
-  DuplicationTracker,
-  analyzeCouplingGraph,
-  analyzeGoSources,
-  analyzeSourceBuffer,
-  analyzeWebCouplingGraph,
-  batchReadGitBlobs,
-  buildWebModuleEdgeSet,
-  classifyFile,
-  computeComplexityIndex,
-  countCodeDebtMarkers,
-  countInnerFixCommits,
-  countLines,
-  countTestSkips,
-  execGit,
-  isAdrOrRulesDoc,
-  isComplexityTracked,
-  isDebtTracked,
-  isNonTestSource,
-  isTestFile,
-  median,
-  readJsonFile,
-  subsystemOf,
-  topModule,
-  tryExecGit,
+  BOOT_DOCS, COMPLEXITY_BASE, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer,
+  analyzeWebCouplingGraph, batchReadGitBlobs, buildWebModuleEdgeSet, classifyFile, computeComplexityIndex,
+  countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
+  isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
@@ -221,22 +199,36 @@ function countSnapshotDebtViaAnalyzer(hash, fileAnalysis) {
   return { codeDebt, testSkips, debt: codeDebt + testSkips };
 }
 
+const countOrNull = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+const EMPTY_COUNTS = { passed: null, skipped: null, failed: null };
+export function parseTestBudgetCounts(logText, mode) {
+  const m = String(logText || "").match(new RegExp(`\\[test-budget-counts:${mode}\\]\\s+passed=(\\d+|null)\\s+skipped=(\\d+|null)\\s+failed=(\\d+|null)`));
+  const v = (s) => (s === "null" ? null : Number(s));
+  if (m) return { passed: v(m[1]), skipped: v(m[2]), failed: v(m[3]) };
+  const w = mode === "web" ? String(logText || "").match(/\[web-tests\]\s+(\d+)\s+passed/) : null;
+  return w ? { passed: Number(w[1]), skipped: null, failed: null } : EMPTY_COUNTS;
+}
+export const selectPublicProbeTargets = (candidates, compareFn, limit = 5) =>
+  [...(candidates || [])].map((c) => ({ ...c, worse: false, last: -Infinity })).sort(compareFn).slice(0, limit).map((c) => {
+    const m = String(c.path || "").match(/^(.*?):(\d+)$/);
+    return { kind: c.kind, path: m ? m[1] : String(c.path || ""), line: m ? Number(m[2]) : 1, reason: c.reason, evidence: Array.isArray(c.evidence) ? c.evidence : [] };
+  });
+
+const CI_COUNT_KEYS = ["goPassed", "goSkipped", "goFailed", "webPassed", "webSkipped", "webFailed"];
 export function normalizeCacheEntry(entry) {
   if (!entry || typeof entry !== "object") return entry;
   const goSec = typeof entry.goSec === "number" && entry.goSec > 0 ? entry.goSec : null;
   const webSec = typeof entry.webSec === "number" && entry.webSec > 0 ? entry.webSec : null;
   const conclusion = typeof entry.conclusion === "string" && entry.conclusion ? entry.conclusion : "success";
   const failedJobs = Array.isArray(entry.failedJobs) ? entry.failedJobs.filter(Boolean) : [];
-  return {
-    ...entry, conclusion, ...(failedJobs.length ? { failedJobs } : {}),
-    goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null,
-  };
+  const counts = Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in entry).map((k) => [k, countOrNull(entry[k])]));
+  return { ...entry, ...counts, conclusion, ...(failedJobs.length ? { failedJobs } : {}), goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null };
 }
 
 const CI_SKIPPED_CONCLUSIONS = new Set(["cancelled", "skipped"]);
 const CI_FAILED_JOB_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
 const JOB_SPECS = [
-  { key: "go", base: "go-test", linuxRe: /Run Go tests \(Linux/i, anyRe: /Run Go tests/i },
+  { key: "go", base: "go-test", linuxJobRe: /^go-linux-shard\b/, anyJobRe: /^go-(?:linux|windows)-shard\b/, linuxRe: /Run Go tests \(Linux/i, anyRe: /Run Go tests/i },
   { key: "web", base: "web-test", linuxRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget/i, anyRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget|Run web tests/i },
 ];
 
@@ -255,49 +247,74 @@ export function extractCIJobDurations(jobs) {
     if (!Array.isArray(j?.steps)) continue;
     for (const spec of JOB_SPECS) {
       const slot = best[spec.key];
-      const isLinux = name === `${spec.base} (ubuntu-latest)` || name === spec.base;
-      const isAny = isLinux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`);
+      const isLinux = name === `${spec.base} (ubuntu-latest)` || name === spec.base || (spec.linuxJobRe?.test(name) ?? false);
+      const isAny = isLinux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`) || (spec.anyJobRe?.test(name) ?? false);
       if (isLinux) {
         const sec = stepDurationSec(j.steps.find((s) => spec.linuxRe.test(s.name || "")));
-        if (sec !== null) slot.linux = sec;
-      } else if (isAny && slot.fb === null) {
+        if (sec !== null) slot.linux = slot.linux === null ? sec : Math.max(slot.linux, sec);
+      } else if (isAny) {
         const sec = stepDurationSec(j.steps.find((s) => spec.anyRe.test(s.name || "")));
-        if (sec !== null) slot.fb = sec;
+        if (sec !== null) slot.fb = slot.fb === null ? sec : Math.max(slot.fb, sec);
       }
     }
   }
   return { goSec: best.go.linux ?? best.go.fb, webSec: best.web.linux ?? best.web.fb, failedJobs: failedJobs.sort() };
 }
 
-export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}) {
-  const cache = { ...(initialCache || {}) }, seenShas = new Set();
-  let fetched = 0;
-  for (const r of Array.isArray(runs) ? runs : []) {
-    const conclusion = String(r?.conclusion || ""), sha = r?.head_sha;
+export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, fetchCountsFn = null, targetSha = "") {
+  const list = Array.isArray(runs) ? runs : [], cache = { ...(initialCache || {}) }, seenShas = new Set();
+  const pickTarget = (fn) => list.find((x) => x?.conclusion === "success" && x?.head_sha && fn(x));
+  const countsTarget = fetchCountsFn ? ((targetSha && pickTarget((x) => x.head_sha === targetSha)) || pickTarget(() => true)) : null;
+  let fetched = 0, countsError = false;
+  for (const r of list) {
+    const conclusion = String(r?.conclusion || ""), sha = r?.head_sha, attempt = r?.run_attempt || 1;
     if (!conclusion || CI_SKIPPED_CONCLUSIONS.has(conclusion) || !sha || seenShas.has(sha)) continue;
     seenShas.add(sha);
-    const existing = cache[sha];
+    const existing = cache[sha], isTarget = countsTarget && r.id === countsTarget.id && attempt === (countsTarget.run_attempt || 1);
     const hasNewerRun = existing && typeof r.id === "number" && r.id > (existing.runId || 0);
     const sameRunChanged = existing && r.id === existing.runId && (
-      r.run_attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)
+      attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)
     );
-    const needsLegacyRefresh = existing && (!existing.conclusion || (existing.conclusion === "success" && (existing.webSec === 0 || existing.webSec === null)));
+    const needsCounts = Boolean(isTarget) && (!existing || !("goPassed" in existing) || !("webPassed" in existing) || existing.runId !== r.id || (existing.runAttempt || 1) !== attempt);
+    const needsLegacyRefresh = existing && (!existing.conclusion || (existing.conclusion === "success" && (existing.webSec === 0 || existing.webSec === null)) || needsCounts);
     if (existing && !hasNewerRun && !sameRunChanged && !needsLegacyRefresh) continue;
 
-    const jobsData = await fetchJobsFn(r.id);
+    const jobsData = await fetchJobsFn(r.id, attempt);
     const jobs = Array.isArray(jobsData?.jobs) ? jobsData.jobs : null;
-    if (!jobs && conclusion === "success") continue;
+    const badJob = (j) => (j?.run_id && j.run_id !== r.id) || (j?.run_attempt && j.run_attempt !== attempt) || (j?.head_sha && j.head_sha !== sha);
+    const mismatch = isTarget && (!jobs?.length || jobs.some(badJob));
+    if (!jobs || mismatch) { if (isTarget) countsError = true; if (conclusion === "success") continue; }
     const { goSec, webSec, failedJobs } = extractCIJobDurations(jobs || []);
+    const rawCounts = isTarget && jobs && !mismatch ? await fetchCountsFn(r, jobs) : null;
+    if (rawCounts?.countsError) countsError = true;
+    const { countsError: _drop, ...cleanCounts } = rawCounts || {};
+    const kept = existing?.runId === r.id && (existing.runAttempt || 1) === attempt
+      ? Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in existing).map((k) => [k, existing[k]])) : {};
     if (goSec !== null || webSec !== null || conclusion !== "success") {
       cache[sha] = {
         runId: r.id, ...(r.run_attempt ? { runAttempt: r.run_attempt } : {}), conclusion,
-        ...(failedJobs.length ? { failedJobs } : {}), goSec, webSec,
+        ...(failedJobs.length ? { failedJobs } : {}), ...kept, ...cleanCounts, goSec, webSec,
         totalSec: goSec !== null && webSec !== null ? goSec + webSec : null, at: r.updated_at || r.created_at,
       };
       fetched++;
     }
   }
-  return { cache, fetched };
+  return { cache, fetched, countsError };
+}
+
+export function buildCiCountsSummary(ciMap, headSha, fetchOk = true, countsError = false) {
+  const rows = Object.entries(ciMap || {})
+    .filter(([, r]) => r?.conclusion === "success" && (r.goPassed != null || r.webPassed != null))
+    .sort((a, b) => (Date.parse(b[1].at) || 0) - (Date.parse(a[1].at) || 0));
+  const [measuredSha = null, r] = rows[0] || [];
+  const stale = Boolean(rows.length && headSha && measuredSha !== headSha);
+  const status = !fetchOk || countsError ? "error" : !rows.length ? "missing" : stale ? "stale" : "ok";
+  return {
+    status, headSha, measuredSha, stale,
+    ...(r ? { runId: r.runId, runAttempt: r.runAttempt || 1 } : {}),
+    goPassed: r?.goPassed ?? null, goSkipped: r?.goSkipped ?? null, goFailed: r?.goFailed ?? null,
+    webPassed: r?.webPassed ?? null, webSkipped: r?.webSkipped ?? null, webFailed: r?.webFailed ?? null,
+  };
 }
 
 async function fetchGithubJSON(urlPath) {
@@ -325,17 +342,28 @@ export function filterMainlineCIRuns(runs, validHashes) {
   return runs.filter((r) => r && typeof r.head_sha === "string" && valid.has(r.head_sha));
 }
 
-async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes) {
+async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes, headSha) {
   let cache = readJsonFile(cachePath, {});
   const runsData = await fetchGithubJSON(buildCIWorkflowRunsPath(repoSlug, limit));
   if (!runsData || !Array.isArray(runsData.workflow_runs)) {
     console.error("[health] GitHub Actions API unavailable; using cached CI durations only.");
-    return applyNormalizedCiMap(cache);
+    return { cache: applyNormalizedCiMap(cache), fetchOk: false, countsError: false };
   }
-  const { cache: updatedCache, fetched } = await collectCIDurations(
+  const fetchCountsFn = (_r, jobs) => {
+    const out = {};
+    for (const [base, mode] of [["go-test", "go"], ["web-test", "web"]]) {
+      const job = jobs.find((j) => j.name === `${base} (ubuntu-latest)` || j.name === base);
+      const log = job?.id ? tryGhText(["api", `repos/${repoSlug}/actions/jobs/${job.id}/logs`]) : "";
+      if (!log) { out.countsError = true; continue; }
+      const c = parseTestBudgetCounts(log, mode);
+      Object.assign(out, { [`${mode}Passed`]: c.passed, [`${mode}Skipped`]: c.skipped, [`${mode}Failed`]: c.failed });
+    }
+    return out;
+  };
+  const { cache: updatedCache, fetched, countsError } = await collectCIDurations(
     filterMainlineCIRuns(runsData.workflow_runs, validHashes),
-    (runId) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/jobs`),
-    cache,
+    (runId, attempt = 1) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/attempts/${attempt}/jobs`),
+    cache, fetchCountsFn, headSha,
   );
   cache = updatedCache;
   if (fetched > 0) {
@@ -343,7 +371,7 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes) {
     fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2), "utf8");
     console.error(`[health] Fetched ${fetched} new CI duration records (total cached: ${Object.keys(cache).length}).`);
   }
-  return applyNormalizedCiMap(cache);
+  return { cache: applyNormalizedCiMap(cache), fetchOk: true, countsError };
 }
 
 function writeBrandAssets(repoRoot, outDir) {
@@ -471,7 +499,9 @@ async function main() {
   const go = analyzeGoSources(blobs, { historical: true });
   console.error(`[health] Batch-read ${blobs.size} tracked blobs in ${((Date.now() - tBatch) / 1000).toFixed(2)}s`);
 
-  const ciMap = args.skipCI ? {} : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes);
+  const headSha = commitsRaw.at(-1)?.hash || "";
+  const { cache: ciMap, fetchOk, countsError } = args.skipCI ? { cache: {}, fetchOk: true, countsError: false } : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes, headSha);
+  const ciCounts = buildCiCountsSummary(ciMap, headSha, fetchOk, countsError);
   const authors = { ...KNOWN_AUTHORS }, st = createTrackerState();
   const { fileLines, fileAnalysis, knownWebFiles, webImportsByFile, dupTracker, subsystemLines, serverRoutesByFile, sqliteTablesByFile } = st;
   let curGoDeps = 0, curWebDeps = 0, curGoTests = 0, curWebTests = 0, curDebt = 0, curCodeDebt = 0, curTestSkips = 0;
@@ -482,7 +512,8 @@ async function main() {
 
   const fixWindow = [], reworkWindow = [], recentBizFilesWindow = [], wsBytesWindow = [], bizNetWindow = [], churnWindow = [], adrWindow = [];
   const lastTouchIdx = new Map(), records = [];
-  const recentChurn = recentBusinessChurn(gitText(churnLogArgs), classifyFile);
+  const rawChurn = gitText(churnLogArgs);
+  const recentChurn = recentBusinessChurn(rawChurn, classifyFile);
 
   if (since?.parent) {
     applyBaseTreeState(since.parent, st);
@@ -641,8 +672,9 @@ async function main() {
 
   const goFuncHotspots = [], webFuncHotspots = [], webStateHotspots = [];
   for (const [p, info] of fileAnalysis.entries()) {
-    for (const fn of info.goFuncDetails || []) goFuncHotspots.push({ kind: "Go 函数", path: p, line: fn.line, label: `${fn.displayName}()`, metric: `${fn.loc.toLocaleString("zh-CN")} 行`, score: fn.loc, severity: fn.loc >= 300 ? "high" : "med" });
-    for (const fn of info.webFuncDetails || []) webFuncHotspots.push({ kind: "Web 函数", path: p, line: fn.line, label: `${fn.displayName}()`, metric: `${fn.loc.toLocaleString("zh-CN")} 行`, score: fn.loc, severity: fn.loc >= 300 ? "high" : "med" });
+    for (const [kind, list, out] of [["Go 函数", info.goFuncDetails, goFuncHotspots], ["Web 函数", info.webFuncDetails, webFuncHotspots]]) {
+      for (const fn of list || []) out.push({ kind, path: p, line: fn.line, label: `${fn.displayName}()`, metric: `${fn.loc.toLocaleString("zh-CN")} 行`, score: fn.loc, severity: fn.loc >= 300 ? "high" : "med" });
+    }
     const totalStates = info.states + (info.refs || 0);
     if (totalStates + info.effects >= 15) {
       webStateHotspots.push({ kind: "Web 状态", path: p, line: 1, label: p.split("/").pop(), metric: `${info.states} state · ${info.refs || 0} ref · ${info.effects} effect`, score: (totalStates + info.effects) * 12, severity: totalStates >= 25 ? "high" : "med" });
@@ -660,14 +692,26 @@ async function main() {
     .slice(0, 8);
 
   const benchHistory = loadNormalizedBenchHistory(args.benchHistory);
-  const rsi = buildRsiSummary({ repoRoot: REPO_ROOT, fileLines, topBigFiles, topDuplicates, fixHotspots, benchHistory });
+  const { collectProbeCandidates, compareProbeCandidates, collectCiMeta, collectBenchHistoryMeta, collectConservedWindow } = await import("./rsi_probe.mjs");
+  const { buildHotspotReport, evaluateRatchet, scanWorkspace } = await import("./check.mjs");
+  const { parseChurnLog } = await import("./churn.mjs");
+  const ratchet = readJsonFile(path.join(REPO_ROOT, "scripts/health/ratchet.json"), { version: 1, limits: { fileBuffer: 50 }, files: {} });
+  const scan = scanWorkspace(REPO_ROOT), files = new Map(scan.bizFiles);
+  for (const [f, e] of recentChurn) if (f.endsWith(".css") && (e.fixCount >= 3 || e.reworkCount >= 2) && fileLines.has(f)) files.set(f, { loc: fileLines.get(f) });
+  const { candidates } = collectProbeCandidates({
+    cache: ciMap, benchHistory, files, ratchet, result: evaluateRatchet(scan, ratchet), churn: recentChurn,
+    hotspots: new Set(buildHotspotReport(scan).hotspots.map((h) => h.path)),
+    ciMeta: args.skipCI ? null : collectCiMeta(ciMap), benchMeta: collectBenchHistoryMeta(args.benchHistory, REPO_ROOT),
+    conserved: collectConservedWindow(REPO_ROOT, parseChurnLog(rawChurn).reverse()),
+  });
+  const rsi = buildRsiSummary({ repoRoot: REPO_ROOT, fileLines, topBigFiles, fixHotspots, benchHistory, probeTargets: selectPublicProbeTargets(candidates, compareProbeCandidates), ratchet });
   const subsystemLocs = Object.fromEntries([...subsystemLines.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]));
   const ciMeasuredCount = records.filter((r) => r.testSec !== null || r.goTestSec !== null || r.webTestSec !== null).length;
   const ciFailedCount = records.filter((r) => r.ciConclusion && r.ciConclusion !== "success").length;
 
   const payload = {
     repo: args.repoSlug, branch: "main", generatedAt: Math.floor(Date.now() / 1000),
-    ciMeasuredCount, ciFailedCount, benchCount: benchHistory.length, benchHistory,
+    ciMeasuredCount, ciFailedCount, ciCounts, benchCount: benchHistory.length, benchHistory,
     complexityBaseline: COMPLEXITY_BASE, authors: Object.values(authors), subsystemLocs,
     topBigFiles: topBigFiles.slice(0, 15), complexityHotspots, topDuplicates, rsi, commits: records,
   };
@@ -679,18 +723,10 @@ async function main() {
   const css = fs.readFileSync(path.join(__dirname, "health.css"), "utf8");
   const js = fs.readFileSync(path.join(__dirname, "health.js"), "utf8");
   const tpl = fs.readFileSync(path.join(__dirname, "template.html"), "utf8");
-  let rendered;
-  if (args.inline) {
-    const safeJson = JSON.stringify(payload).replace(/<\//g, "<\\/");
-    rendered = tpl.replace("<!--__HEALTH_STYLE__-->", () => `<style>\n${css}\n</style>`)
-      .replace("<!--__HEALTH_SCRIPT__-->", () => `<script>\nconst INLINE_DATA = ${safeJson};\n${js}\n</script>`);
-  } else {
-    fs.writeFileSync(path.join(args.outDir, "health.css"), css, "utf8");
-    fs.writeFileSync(path.join(args.outDir, "health.js"), js, "utf8");
-    rendered = tpl.replace("<!--__HEALTH_STYLE__-->", () => `<link rel="stylesheet" href="./health.css" />`)
-      .replace("<!--__HEALTH_SCRIPT__-->", () => `<script>const INLINE_DATA = null;</script>\n<script src="./health.js" defer></script>`);
-  }
-  fs.writeFileSync(path.join(args.outDir, "index.html"), rendered, "utf8");
+  const styleTag = args.inline ? `<style>\n${css}\n</style>` : `<link rel="stylesheet" href="./health.css" />`;
+  const scriptTag = args.inline ? `<script>\nconst INLINE_DATA = ${JSON.stringify(payload).replace(/<\//g, "<\\/")};\n${js}\n</script>` : `<script>const INLINE_DATA = null;</script>\n<script src="./health.js" defer></script>`;
+  if (!args.inline) { fs.writeFileSync(path.join(args.outDir, "health.css"), css, "utf8"); fs.writeFileSync(path.join(args.outDir, "health.js"), js, "utf8"); }
+  fs.writeFileSync(path.join(args.outDir, "index.html"), tpl.replace("<!--__HEALTH_STYLE__-->", () => styleTag).replace("<!--__HEALTH_SCRIPT__-->", () => scriptTag), "utf8");
 
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2), last = records.at(-1);
   console.log(
@@ -701,33 +737,18 @@ async function main() {
 }
 
 function countGuardRules(repoRoot) {
-  let count = 0;
-  const checkPath = path.join(repoRoot, "scripts/health/check.mjs");
-  if (fs.existsSync(checkPath)) {
-    const rules = new Set([...fs.readFileSync(checkPath, "utf8").matchAll(/rule:\s*["'`]([a-z0-9:_-]+)["'`]/gi)].map((m) => m[1]));
-    count += rules.size;
-  }
-  const webTestsDir = path.join(repoRoot, "web/tests");
-  if (fs.existsSync(webTestsDir)) {
-    count += fs.readdirSync(webTestsDir).filter((f) => /guard/i.test(f) && /\.(ts|tsx|js|mjs|test\.ts)$/.test(f)).length;
-  }
-  return count;
+  const checkPath = path.join(repoRoot, "scripts/health/check.mjs"), webDir = path.join(repoRoot, "web/tests");
+  const rules = fs.existsSync(checkPath) ? new Set([...fs.readFileSync(checkPath, "utf8").matchAll(/rule:\s*["'`]([a-z0-9:_-]+)["'`]/gi)].map((m) => m[1])).size : 0;
+  return rules + (fs.existsSync(webDir) ? fs.readdirSync(webDir).filter((f) => /guard/i.test(f) && /\.(ts|tsx|js|mjs|test\.ts)$/.test(f)).length : 0);
 }
-
 function computeRatchetHistoryStats(repoRoot, currentRatchet) {
-  const currentFiles = new Set(Object.keys(currentRatchet?.files || {}));
+  const cur = new Set(Object.keys(currentRatchet?.files || {})), seen = new Set(cur);
   const shas = tryGitText(["log", "-n", "100", "--format=%H", "--", "scripts/health/ratchet.json"], repoRoot).split("\n").map((s) => s.trim()).filter(Boolean);
-  const seenFiles = new Set(currentFiles);
-  for (const sha of shas) {
-    const raw = tryGitText(["show", `${sha}:scripts/health/ratchet.json`], repoRoot);
-    if (!raw) continue;
-    try { for (const k of Object.keys(JSON.parse(raw)?.files || {})) seenFiles.add(k); } catch { /* ignore */ }
-  }
-  return { tightenCount100: shas.length, graduated: [...seenFiles].filter((k) => !currentFiles.has(k)).length };
+  for (const sha of shas) try { for (const k of Object.keys(JSON.parse(tryGitText(["show", `${sha}:scripts/health/ratchet.json`], repoRoot))?.files || {})) seen.add(k); } catch { /* ignore */ }
+  return { tightenCount100: shas.length, graduated: [...seen].filter((k) => !cur.has(k)).length };
 }
 
-function buildRsiSummary({ repoRoot, fileLines, topBigFiles, topDuplicates, fixHotspots, benchHistory }) {
-  const ratchet = readJsonFile(path.join(repoRoot, "scripts/health/ratchet.json"));
+function buildRsiSummary({ repoRoot, fileLines, topBigFiles, fixHotspots, benchHistory, probeTargets = [], ratchet }) {
   const lim = ratchet?.limits || {}, fileBuffer = typeof lim.fileBuffer === "number" ? lim.fileBuffer : 50;
   const files = Object.entries(ratchet?.files || {})
     .map(([p, base]) => { const loc = fileLines.get(p) || 0, limit = base + fileBuffer; return { path: p, loc, base, limit, headroom: limit - loc }; })
@@ -735,34 +756,7 @@ function buildRsiSummary({ repoRoot, fileLines, topBigFiles, topDuplicates, fixH
   const { tightenCount100, graduated } = computeRatchetHistoryStats(repoRoot, ratchet);
   const webBenchCount = benchHistory.filter((r) => r?.web && Object.keys(r.web).length > 0).length;
   const benchTotal = benchHistory.length;
-  const fixCountMap = new Map(fixHotspots.map((h) => [h.path, h.fixCount]));
   const benchRegressions = Array.isArray(benchHistory.at(-1)?.memRegressions) ? benchHistory.at(-1).memRegressions : [];
-  const targets = [], usedPaths = new Set();
-  const pushTarget = (t) => { if (targets.length < 5) targets.push({ rank: targets.length + 1, ...t }); };
-  const addHotspots = (cap, reason) => {
-    for (const h of fixHotspots) {
-      if (targets.length >= cap) break;
-      if (usedPaths.has(h.path)) continue;
-      usedPaths.add(h.path);
-      pushTarget({ kind: "rework_hotspot", path: h.path, line: 1, metric: `近 100 提交修复 ${h.fixCount} 次 · 返修 ${h.reworkCount ?? 0} 次 · 共改 ${h.totalCount} 次`, fixCount100: h.fixCount, reason });
-    }
-  };
-
-  if (benchRegressions.length > 0) {
-    const w = benchRegressions[0];
-    pushTarget({ kind: "bench_regression", path: w.key, line: 1, metric: `${w.ratio.toFixed(2)}x (+${w.deltaPct.toFixed(1)}%)`, fixCount100: 0, reason: `核心基准 ${w.key} 单项堆分配相对基线回归 +${w.deltaPct.toFixed(1)}%（共 ${benchRegressions.length} 项超 +10%）` });
-  }
-  for (const f of files.slice(0, 2)) {
-    usedPaths.add(f.path);
-    pushTarget({ kind: "monolith", path: f.path, line: 1, metric: `${f.loc.toLocaleString("zh-CN")} / ${f.limit.toLocaleString("zh-CN")} 行`, fixCount100: fixCountMap.get(f.path) || 0, reason: f.headroom <= 0 ? "已触及豁免上限" : `豁免余量仅剩 ${f.headroom} 行` });
-  }
-  addHotspots(4, "高频修复聚集非测试文件，建议排查重复根因");
-  if (topDuplicates.length > 0) {
-    const d = topDuplicates[0];
-    pushTarget({ kind: "duplicate", path: d.fileA, line: d.sampleLineA || 1, metric: `${d.dupLines} 行重复 · ${d.similarity}% 相似`, fixCount100: fixCountMap.get(d.fileA) || 0, reason: `与 ${d.fileB.split("/").pop()} 存在跨文件相似块` });
-  }
-  addHotspots(5, "高频修复聚集非测试文件");
-
   const pmDir = path.join(repoRoot, "docs/postmortem");
   const postmortems = fs.existsSync(pmDir) ? fs.readdirSync(pmDir).filter((f) => f.endsWith(".md") && f.toLowerCase() !== "readme.md").length : 0;
 
@@ -774,7 +768,7 @@ function buildRsiSummary({ repoRoot, fileLines, topBigFiles, topDuplicates, fixH
       maxCodeDebtMarkers: typeof lim.maxCodeDebtMarkers === "number" ? lim.maxCodeDebtMarkers : null,
       maxDupLines: typeof lim.maxDupLines === "number" ? lim.maxDupLines : null,
     },
-    benchRegressions, targets, fixHotspots,
+    benchRegressions, targets: probeTargets, fixHotspots,
     meta: {
       guardRules: countGuardRules(repoRoot), postmortems, webBenchCount, benchTotal,
       webBenchCoverage: benchTotal > 0 ? Number(((webBenchCount / benchTotal) * 100).toFixed(1)) : 0,
