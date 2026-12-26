@@ -306,7 +306,7 @@ export function FeedbackDraftFooter({
             disabled={busy || isRemoteHost}
             onClick={() => void onRunResolve({ decision: "reject", reason: "" })}
           >
-            {submittingAction === "steer" ? L("处理中…", "Skipping…") : L("暂不提交", "Not now")}
+            {submittingAction === "reject" ? L("处理中…", "Skipping…") : L("暂不提交", "Not now")}
           </button>
           <button
             type="button"

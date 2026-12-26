@@ -12,7 +12,8 @@ import type React from "react";
 import type {
   ActiveAgentState,
   Agent,
-  Approval, ApprovalResolveDecision,
+  Approval,
+  ApprovalResolveDecision,
   CatGroupMember,
   DeliveryMode,
   DetectedHarness,

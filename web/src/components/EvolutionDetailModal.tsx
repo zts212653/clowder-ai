@@ -565,7 +565,7 @@ export function EvolutionApprovalFooter({
           </button>
         )}
         <button type="button" className="btn" disabled={submitting} onClick={() => void onRunResolve({ decision: "reject" })}>
-          {submitting && submittingAction === "steer" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
+          {submitting && submittingAction === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
         </button>
         <button type="button" className="btn primary" disabled={submitting} onClick={() => void onRunResolve({ decision: "approve" })}>
           {submitting && submittingAction === "approve" ? L("批准中…", "Approving…") : L("批准", "Approve")}
