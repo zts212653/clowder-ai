@@ -48,17 +48,17 @@ func (s *Store) ConsumeTopicReturnHook(ctx context.Context, topicID string) (ret
 	return returnTopicID, returnAgentID, true, nil
 }
 
-// SetTopicEndlessGoalIfEmpty atomically populates endless_goal only when it is currently empty.
-// Used for agent first-round drafting so an agent can never overwrite an existing or human-edited goal.
-func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, source string) (Topic, bool, error) {
+// SetTopicEndlessGoalIfEmpty populates endless_goal when empty, or refreshes an agent-sourced draft
+// when allowOverwriteAgent is true (manual sources remain immutable).
+func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, source string, allowOverwriteAgent bool) (Topic, bool, error) {
 	goal = strings.TrimSpace(goal)
 	source = strings.TrimSpace(source)
 	if goal == "" || source == "" {
 		return Topic{}, false, nil
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ? AND endless_goal = '' AND endless_goal_source = ''`,
-		goal, source, formatSortableTimestamp(s.nowUTC()), topicID,
+		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ? AND ((endless_goal = '' AND endless_goal_source = '') OR (? = 1 AND endless_goal_source = 'agent'))`,
+		goal, source, formatSortableTimestamp(s.nowUTC()), topicID, boolToInt(allowOverwriteAgent),
 	)
 	if err != nil {
 		return Topic{}, false, err
@@ -88,7 +88,6 @@ func (s *Store) IncrementTopicEndlessRound(ctx context.Context, topicID, expecte
 	tp, err := s.GetTopic(ctx, topicID)
 	return tp, err == nil, err
 }
-
 func (s *Store) SetTopicEndlessMode(ctx context.Context, topicID string, enabled bool) (Topic, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	query := `UPDATE topics SET endless_mode = 0, updated_at = ? WHERE id = ?`
@@ -118,7 +117,6 @@ func (s *Store) SetTopicEndlessMode(ctx context.Context, topicID string, enabled
 	}
 	return s.GetTopic(ctx, topicID)
 }
-
 func (s *Store) SetTopicEndlessGoalManual(ctx context.Context, topicID, goal string) (Topic, error) {
 	goal = strings.TrimSpace(goal)
 	source := ""
@@ -133,7 +131,6 @@ func (s *Store) SetTopicEndlessGoalManual(ctx context.Context, topicID, goal str
 	}
 	return s.GetTopic(ctx, topicID)
 }
-
 func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expectedLeadID string, afterSeq int64, note string) (Topic, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx,
@@ -149,7 +146,6 @@ func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expected
 	tp, err := s.GetTopic(ctx, topicID)
 	return tp, err == nil, err
 }
-
 func (s *Store) CountPendingReturnSubtopics(ctx context.Context, parentTopicID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,

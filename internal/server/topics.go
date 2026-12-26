@@ -436,19 +436,11 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if modeChange && targetMode {
-		wantArchived := existing.Archived
-		if body.Archived != nil {
-			wantArchived = *body.Archived
-		}
-		wantLead := strings.TrimSpace(existing.LeadAgentID)
-		if body.LeadAgentID != nil {
-			wantLead = strings.TrimSpace(*body.LeadAgentID)
-		}
-		if wantArchived {
+		if (body.Archived != nil && *body.Archived) || (body.Archived == nil && existing.Archived) {
 			writeErr(w, http.StatusBadRequest, errors.New("话题已归档，无法开启 RSI 模式"))
 			return
 		}
-		if wantLead == "" {
+		if (body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == "") || (body.LeadAgentID == nil && strings.TrimSpace(existing.LeadAgentID) == "") {
 			writeErr(w, http.StatusBadRequest, errors.New("开启 RSI 模式必须先指定统筹成员"))
 			return
 		}

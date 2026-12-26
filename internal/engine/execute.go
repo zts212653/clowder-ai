@@ -370,7 +370,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		latestTP = fresh
 	}
 	var prefix []string
-	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" {
+	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "") {
 		prefix = append(prefix, goalPrefix)
 	}
 	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {

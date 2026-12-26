@@ -23,9 +23,9 @@ description: >-
 
 ```yaml
 ---
-title: S10 算子长程自进化 · RLSE
-subtitle: 9 维精度与吞吐联合演进
-status: 等待远端 NPU 复验
+title: SQLite / HTTP 服务性能优化
+subtitle: P99 延迟与冷启动耗时联合演进
+status: 等待独立复验
 status_tone: amber          # green | amber | blue | danger
 champion_ref: git:9a4f2c1
 epoch: e2

@@ -53,8 +53,8 @@ func (e *Engine) SetTopicTitle(ctx context.Context, topicID, fromAgentID, rawTit
 }
 
 // SetTopicEndlessGoal writes the topic's endless-mode goal. When fromAgentID != "",
-// the goal can only be drafted once while empty (and only by the topic lead when set),
-// remaining read-only for all agents afterwards.
+// the topic lead may draft an empty goal or refresh an agent-sourced baseline only when
+// the turn was directly triggered by a verified human public message; manual goals stay read-only.
 func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, rawGoal string) (store.Topic, bool, error) {
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {
@@ -78,13 +78,15 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 		if e.isAgentInActiveDMTurn(topicID, agentID) {
 			return tp, false, errors.New("私聊（dm）回合不能设定无穷模式目标")
 		}
-		if strings.TrimSpace(tp.EndlessGoal) != "" || strings.TrimSpace(tp.EndlessGoalSource) != "" {
+		source := strings.TrimSpace(tp.EndlessGoalSource)
+		allowOverwrite := source == store.EndlessGoalSourceAgent && e.isDirectHumanTurn(topicID, agentID)
+		if (strings.TrimSpace(tp.EndlessGoal) != "" || source != "") && !allowOverwrite {
 			return tp, false, nil
 		}
 		if strings.TrimSpace(tp.LeadAgentID) != "" && agentID != strings.TrimSpace(tp.LeadAgentID) {
 			return tp, false, errors.New("仅本话题统筹成员可首次起草无穷模式目标")
 		}
-		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent)
+		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent, allowOverwrite)
 		if err != nil {
 			return store.Topic{}, false, err
 		}
@@ -104,6 +106,13 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 	}
 	e.publishTopicUpdated(updated)
 	return updated, true, nil
+}
+
+func (e *Engine) isDirectHumanTurn(topicID, agentID string) bool {
+	e.mu.Lock()
+	s := e.slots[slotKey{topicID: topicID, agentID: agentID}]
+	e.mu.Unlock()
+	return s != nil && s.busy && s.activeDirectHuman
 }
 
 func sanitizeEndlessGoal(raw string) string {

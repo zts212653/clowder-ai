@@ -293,7 +293,7 @@ func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, l
 		if freshSession {
 			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
 			if hasGoal {
-				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the Single Topic Goal and red lines at the top; if drifting into side tangents, pivot back to the main goal immediately.")
+				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the latest human public corrections, the initial task baseline, and red lines; if drifting into side tangents, pivot back to the main goal immediately.")
 			}
 		}
 		return eb.String()
@@ -302,7 +302,7 @@ func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, l
 	if freshSession {
 		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
 		if hasGoal {
-			eb.WriteString("\n[周期偏航自检] 请先对照最上方「本话题唯一目标」与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
+			eb.WriteString("\n[周期偏航自检] 请先对照最新人类公屏纠偏、初始任务基线与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
 		}
 	}
 	return eb.String()

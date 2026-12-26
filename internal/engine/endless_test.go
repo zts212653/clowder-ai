@@ -309,6 +309,8 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 					t.Errorf("round 2 SetTopicEndlessGoal should be read-only: applied=%v err=%v", applied, err)
 				}
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "继续推进。"})
+			case 3:
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收尾。"})
 				closeOnce.Do(func() { close(doneCh) })
 			default:
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收尾"})
@@ -342,16 +344,16 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	mu.Lock()
 	captured := append([]struct{ agent, prompt string }(nil), prompts...)
 	mu.Unlock()
-	if len(captured) < 3 {
-		t.Fatalf("expected at least 3 turns (claude1, codex1, claude2), got %d", len(captured))
+	if len(captured) < 4 {
+		t.Fatalf("expected at least 4 turns (claude1, codex1, claude2, claude3), got %d", len(captured))
 	}
-	if !strings.HasPrefix(captured[0].prompt, "[无穷模式 · 首次起草本话题唯一目标]") {
+	if !strings.HasPrefix(captured[0].prompt, "[RSI 模式 · 首次起草初始任务基线]") {
 		t.Fatalf("expected round 1 coordinator prompt to request first draft at top, got:\n%s", captured[0].prompt)
 	}
-	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[无穷模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[1].prompt, wantGoal) {
+	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
 	}
-	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[无穷模式 · 本话题唯一目标（首轮已起草") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") {
+	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") || captured[3].agent != "claude" || strings.Contains(captured[3].prompt, "[RSI 模式 · 初始任务基线") {
 		t.Fatalf("expected round 2 coordinator prompt with goal + drift self-check, got:\n%s", captured[2].prompt)
 	}
 }
