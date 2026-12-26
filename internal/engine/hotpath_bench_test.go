@@ -237,24 +237,3 @@ func BenchmarkBuildTurnPrompt(b *testing.B) {
 		b.Fatal("empty turn prompt")
 	}
 }
-
-func BenchmarkWriteTopicAnchor(b *testing.B) {
-	msgs := make([]store.Message, 200)
-	long := strings.Repeat("讨论", 250)
-	for i := range msgs {
-		msgs[i] = store.Message{ID: fmt.Sprint(i), Seq: int64(i + 1), SenderType: store.SenderAgent, Content: long}
-		if i%4 == 0 {
-			msgs[i].SenderType = store.SenderUser
-		}
-	}
-	approvals := make([]store.Approval, 5)
-	for i := range approvals {
-		approvals[i] = store.Approval{ID: fmt.Sprint(i), Status: store.ApprovalApproved, Title: long, ChosenOption: long, DecisionReason: long}
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		var out strings.Builder
-		writeTopicAnchor(&out, msgs, store.Message{}, approvals, i18n.LocaleEn)
-	}
-}

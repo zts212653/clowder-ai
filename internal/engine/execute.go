@@ -373,14 +373,14 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" {
 		prefix = append(prefix, goalPrefix)
 	}
-	if anchor := e.buildTopicAnchor(ctx, latestTP, allMsgs, task.trigger, isDMTurn, tr.turnLocale); anchor != "" {
-		prefix = append(prefix, anchor)
-	}
 	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {
 		prefix = append(prefix, quotaNotice)
 	}
 	if len(prefix) > 0 {
-		res.Prompt = prependPromptBlocks(strings.Join(prefix, "\n\n"), res.Prompt)
+		if strings.TrimSpace(res.Prompt) != "" {
+			prefix = append(prefix, res.Prompt)
+		}
+		res.Prompt = strings.Join(prefix, "\n\n")
 	}
 	if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
 		if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
