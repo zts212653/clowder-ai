@@ -137,6 +137,9 @@ func formatApprovalProposalResult(created store.Approval) string {
 		}
 		return fmt.Sprintf("自动进化执行失败（id=%s）", created.ID)
 	}
+	if created.Status == store.ApprovalPending {
+		return fmt.Sprintf("已提交审批授权卡（id=%s, action=%s, status=%s）：%s（等待人类批准）", created.ID, created.ActionType, created.Status, created.Title)
+	}
 	return fmt.Sprintf("未应用（id=%s, action=%s, status=%s）：%s", created.ID, created.ActionType, created.Status, created.Title)
 }
 func fetchAgentByID(apiBase, id string) (store.Agent, error) {

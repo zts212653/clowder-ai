@@ -423,6 +423,8 @@ func runAgentProfileListCLI(args []string, defaultDB string, out io.Writer) erro
 		lock := "自动更新"
 		if !a.Profile.AutoUpdate {
 			lock = "已锁定"
+		} else if len(a.Profile.PinnedFields) > 0 {
+			lock = "自动更新 · 已固定: " + strings.Join(a.Profile.PinnedFields, ",")
 		}
 		spec := a.Adapter
 		if a.Model != "" {

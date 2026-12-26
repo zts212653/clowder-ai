@@ -43,7 +43,7 @@ func (m *Manager) BuildPromptContext(agentID, topicID string) string {
 	en := i18n.IsEnglish(loc)
 
 	var b strings.Builder
-	writeLivingMemoriesSection(&b, visible, loc, en)
+	writeLivingMemoriesSection(&b, visible, loc, en, isDaily && isMain)
 	if isDaily && isMain {
 		if b.Len() > 0 {
 			b.WriteString("\n")
@@ -53,7 +53,7 @@ func (m *Manager) BuildPromptContext(agentID, topicID string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func writeLivingMemoriesSection(b *strings.Builder, visible []Memory, loc i18n.Locale, en bool) {
+func writeLivingMemoriesSection(b *strings.Builder, visible []Memory, loc i18n.Locale, en, showMeta bool) {
 	if len(visible) == 0 {
 		return
 	}
@@ -66,10 +66,22 @@ func writeLivingMemoriesSection(b *strings.Builder, visible []Memory, loc i18n.L
 	}
 	for _, mem := range visible {
 		title, _ := LocalizedMemoryDisplay(mem, loc)
+		meta := ""
+		if showMeta {
+			var tags []string
+			tags = append(tags, fmt.Sprintf("`%s` v%d", mem.ID, mem.Version))
+			if !mem.AutoUpdate {
+				tags = append(tags, i18n.Pick(loc, "已锁定", "Locked"))
+			}
+			if mem.Pinned {
+				tags = append(tags, i18n.Pick(loc, "已固定", "Pinned"))
+			}
+			meta = " (" + strings.Join(tags, " · ") + ")"
+		}
 		if en {
-			fmt.Fprintf(b, "- **%s**: %s\n", title, strings.TrimSpace(mem.Content))
+			fmt.Fprintf(b, "- **%s**%s: %s\n", title, meta, strings.TrimSpace(mem.Content))
 		} else {
-			fmt.Fprintf(b, "- **%s**：%s\n", title, strings.TrimSpace(mem.Content))
+			fmt.Fprintf(b, "- **%s**%s：%s\n", title, meta, strings.TrimSpace(mem.Content))
 		}
 	}
 }
@@ -92,16 +104,16 @@ func (m *Manager) writeDailyCompanionSection(b *strings.Builder, loops []OpenLoo
 	writePromptPendingLoops(b, loops, en)
 	if en {
 		b.WriteString("- When you notice a worthwhile new cue, user correction, or something to follow up on later, maintain it via local CLI:\n")
-		b.WriteString("  - List all living memories: `\"$CLOWDER_BIN\" companion list`\n")
-		b.WriteString("  - Update a living memory (stay within char limit; over-limit writes are rejected; never fabricate): `\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"Topic1,Topic2\"] [--evidence <topicId>:<messageId>]`\n")
-		b.WriteString("  - View/update member profiles (unlocked & evidence-backed only; existing `--summary` is preserved): `\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"Topic1\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - List all living memories (shows lock/pin flags & `vN`): `\"$CLOWDER_BIN\" companion list`\n")
+		b.WriteString("  - Update/delete a living memory (pass `--expected-version <N>`; unlocked & unpinned items apply silently; do not touch locked/pinned items on your own—only submit when the user explicitly asks to edit/delete them, which pops up an authorization card): `\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" --expected-version <N> [--sources \"Topic1,Topic2\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - View/update member profiles (pass `--expected-version <N>` from `profile list`; unlocked & unpinned fields apply silently; locked/pinned fields or existing `--summary` require explicit user request to trigger an authorization card): `\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> --expected-version <N> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"Topic1\"] [--evidence <topicId>:<messageId>]`\n")
 		b.WriteString("  - `--evidence` is optional for ordinary daily chat (the current topic's latest user message is used); during organizer runs cite the source message from this batch when possible.\n")
 		b.WriteString("  - Manage follow-ups (always pass structured `--due` RFC3339 or relative offset `2h`/`1d`/`3d`; `done` to close, `snooze` to defer, `rm` to delete): `\"$CLOWDER_BIN\" companion loop add \"Title\" --due \"<RFC3339|24h|3d>\" [--desc \"Details\"] [--topic <topicId>]` / `\"$CLOWDER_BIN\" companion loop update <id> [--title \"...\"] [--desc \"...\"] [--due \"...\"] [--topic <topicId>]` / `\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
 	} else {
 		b.WriteString("- 聊天中若捕获到值得记住的新线索、用户的纠偏或需要改日回访的挂念，可直接调用本机 CLI 顺手维护：\n")
-		b.WriteString("  - 查看全部记忆项：`\"$CLOWDER_BIN\" companion list`\n")
-		b.WriteString("  - 更新某条记忆（严守字数上限，超限会被拒写而非截断；无依据勿编造）：`\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" [--sources \"话题1,话题2\"] [--evidence <topicId>:<messageId>]`\n")
-		b.WriteString("  - 查看/更新猫猫画像（仅限未锁定且有实证的成员；已有分工自动保留不覆写）：`\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"话题1\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - 查看全部记忆项（含锁定/固定状态与版本号 `vN`）：`\"$CLOWDER_BIN\" companion list`\n")
+		b.WriteString("  - 更新某条记忆（必传 `--expected-version <N>`，超字数会被拒写；未锁定/未固定自动静默生效，标有已锁定/已固定的平时勿动，仅当用户当面明确要求修改或删除时提交，服务端会自动弹出授权卡等用户确认）：`\"$CLOWDER_BIN\" companion memory set <id> --content \"...\" --expected-version <N> [--sources \"话题1,话题2\"] [--evidence <topicId>:<messageId>]`\n")
+		b.WriteString("  - 查看/更新猫猫画像（必传 `--expected-version <N>`，先用 `profile list` 看版本与锁定/固定字段；未锁定字段自动静默生效，已锁定/已固定字段或已有分工平时勿动，仅在用户当面要求修改时提交触发授权卡）：`\"$CLOWDER_BIN\" agent profile list` / `\"$CLOWDER_BIN\" agent profile set <id> --expected-version <N> [--summary \"...\"] [--strengths \"...\"] [--cautions \"...\"] [--personality \"...\"] [--moments \"...\"] [--sources \"话题1\"] [--evidence <topicId>:<messageId>]`\n")
 		b.WriteString("  - `--evidence` 在普通日常对话中可选（默认取当前话题最新一条用户公开消息）；定时整理时请尽量引用本轮输入里的来源消息。\n")
 		b.WriteString("  - 维护挂念（一律传结构化 `--due` RFC3339 或相对偏移 `2h`/`1d`/`3d`；完成闭环用 `done`，推迟用 `snooze`，彻底删除用 `rm`）：`\"$CLOWDER_BIN\" companion loop add \"标题\" --due \"<RFC3339|24h|3d>\" [--desc \"说明\"] [--topic <话题ID>]` / `\"$CLOWDER_BIN\" companion loop update <id> [--title \"...\"] [--desc \"...\"] [--due \"...\"] [--topic <话题ID>]` / `\"$CLOWDER_BIN\" companion loop done <id>` / `\"$CLOWDER_BIN\" companion loop snooze <id> --due \"<RFC3339|2d>\"` / `\"$CLOWDER_BIN\" companion loop rm <id>...`\n")
 	}

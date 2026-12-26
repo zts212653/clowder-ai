@@ -327,51 +327,70 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 	assertNoPendingApprovals(t, env)
 }
 
-func TestEvolutionHardWallsReturn423WithoutCards(t *testing.T) {
+func TestEvolutionProtectedTargetsCardInChatAndSupersede(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
-	msg := autoTestMessage(t, env, env.topic.ID, "请更新画像注意与记忆内容", store.ChannelPublic, store.SenderUser, nil)
-	assertRejected := func(label string, payload map[string]any, wantCode string) {
+	msg := autoTestMessage(t, env, env.topic.ID, "请帮我改一下这个已锁定画像和记忆", store.ChannelPublic, store.SenderUser, nil)
+	assertCarded := func(label string, payload map[string]any, wantPreview string) store.Approval {
 		t.Helper()
-		beforeMsgs, _ := env.st.ListMessages(env.ctx, env.topic.ID, 0)
 		code, created, body := env.propose(payload)
-		if code != http.StatusLocked || !strings.Contains(string(body), wantCode) {
-			t.Fatalf("%s: got %d %s (want 423 %s)", label, code, body, wantCode)
+		if code != http.StatusCreated || created.Status != store.ApprovalPending {
+			t.Fatalf("%s: got %d %s (want 201 pending card)", label, code, body)
 		}
-		if created.ID != "" {
-			t.Fatalf("%s must not persist an approval record: %+v", label, created)
+		if created.CardMessageID == "" {
+			t.Fatalf("%s expected inline card message: %+v", label, created)
 		}
-		afterMsgs, _ := env.st.ListMessages(env.ctx, env.topic.ID, 0)
-		if len(afterMsgs) != len(beforeMsgs) {
-			t.Fatalf("%s created card/receipt messages: before=%d after=%d", label, len(beforeMsgs), len(afterMsgs))
+		if wantPreview != "" && !strings.Contains(string(body), wantPreview) {
+			t.Fatalf("%s expected preview %q in %s", label, wantPreview, body)
 		}
-		assertNoPendingApprovals(t, env)
+		return created
 	}
 
+	// 1. Locked profile -> creates expected approval card; second proposal supersedes the first.
 	ag := env.setProfileField("member-pe", "cautions", "人工旧值", nil)
 	locked := false
 	cur, err := env.st.UpdateAgentProfile(env.ctx, "member-pe", store.AgentProfilePatch{AutoUpdate: &locked, ExpectedVersion: &ag.Profile.Version})
 	if err != nil {
 		t.Fatalf("lock profile: %v", err)
 	}
-	assertRejected("locked profile", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "锁定时不改", msg), "evolution_locked")
+	first := assertCarded("locked profile #1", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "当面改锁定第一次", msg), "目标已锁定")
+	second := assertCarded("locked profile #2", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "当面改锁定第二次", msg), "目标已锁定")
+	if prev, err := env.st.GetApproval(env.ctx, first.ID); err != nil || prev.Status != store.ApprovalCanceled {
+		t.Fatalf("older pending evolution card should be superseded/canceled: err=%v got=%+v", err, prev)
+	}
+	if pending, _ := env.st.ListApprovals(env.ctx, store.ApprovalFilter{TopicID: env.topic.ID, Status: "pending"}); len(pending) != 1 || pending[0].ID != second.ID {
+		t.Fatalf("expected only latest pending card, got %+v", pending)
+	}
+	if _, err := env.eng.ResolveApproval(env.ctx, engine.ResolveApprovalInput{ApprovalID: second.ID, Decision: "approve", DecidedBy: "用户"}); err != nil {
+		t.Fatalf("approve locked profile card: %v", err)
+	}
+	if after, _ := env.st.GetAgent(env.ctx, "member-pe"); after.Profile.Cautions != "当面改锁定第二次" {
+		t.Fatalf("approved locked profile did not apply: %+v", after.Profile)
+	}
 
+	// 2. Pinned field & existing summary -> carded without mutating until approved.
 	unlocked := true
+	cur, _ = env.st.GetAgent(env.ctx, "member-pe")
 	cur, _ = env.st.UpdateAgentProfile(env.ctx, "member-pe", store.AgentProfilePatch{AutoUpdate: &unlocked, ExpectedVersion: &cur.Profile.Version})
 	pins := []string{"cautions"}
 	cur, _ = env.st.UpdateAgentProfile(env.ctx, "member-pe", store.AgentProfilePatch{PinnedFields: &pins, ExpectedVersion: &cur.Profile.Version})
-	assertRejected("pinned field", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "固定时不改", msg), "evolution_pinned")
+	pinnedCard := assertCarded("pinned field", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "固定字段新值", msg), "目标已固定")
+	if _, err := env.eng.ResolveApproval(env.ctx, engine.ResolveApprovalInput{ApprovalID: pinnedCard.ID, Decision: "reject", DecidedBy: "用户"}); err != nil {
+		t.Fatalf("reject pinned card: %v", err)
+	}
 
 	env.setProfileField("member-pe", "summary", "人工分工", nil)
 	cur, _ = env.st.GetAgent(env.ctx, "member-pe")
-	assertRejected("protected summary", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "summary", "自动分工", msg), "evolution_pinned")
+	sumCard := assertCarded("protected summary", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "summary", "自动分工", msg), "目标已固定")
 	if after, _ := env.st.GetAgent(env.ctx, "member-pe"); after.Profile.Summary != "人工分工" {
-		t.Fatalf("protected summary was mutated: %+v", after.Profile)
+		t.Fatalf("protected summary mutated before approval: %+v", after.Profile)
 	}
+	_, _ = env.eng.ResolveApproval(env.ctx, engine.ResolveApprovalInput{ApprovalID: sumCard.ID, Decision: "reject", DecidedBy: "用户"})
 
+	// 3. Delete memory -> carded, stays intact until human approves deletion.
 	autoOn := true
 	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "不可删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a"}, AutoUpdate: &autoOn, Content: "保留正文",
+		Title: "需授权删除记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a"}, AutoUpdate: &autoOn, Content: "保留正文",
 	})
 	if err != nil {
 		t.Fatalf("CreateMemory: %v", err)
@@ -380,9 +399,19 @@ func TestEvolutionHardWallsReturn423WithoutCards(t *testing.T) {
 		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "delete": true,
 		"evidence": []map[string]any{{"topicId": env.topic.ID, "messageId": msg.ID}},
 	}
-	assertRejected("delete memory", delPayload, "evolution_delete_forbidden")
+	delCard := assertCarded("delete memory", delPayload, "永久删除该活记忆")
 	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "保留正文" {
-		t.Fatalf("forbidden delete removed/mutated memory: %+v", got)
+		t.Fatalf("delete mutated memory before approval: %+v", got)
+	}
+	if _, err := env.eng.ResolveApproval(env.ctx, engine.ResolveApprovalInput{ApprovalID: delCard.ID, Decision: "approve", DecidedBy: "用户"}); err != nil {
+		t.Fatalf("approve delete card: %v", err)
+	}
+	if snap, _ := env.mgr.Snapshot(env.ctx); len(snap.Memories) > 0 {
+		for _, m := range snap.Memories {
+			if m.ID == mem.ID {
+				t.Fatalf("approved delete did not remove memory %s", mem.ID)
+			}
+		}
 	}
 }
 
@@ -575,8 +604,25 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAgent: %v", err)
 	}
-	var outsideErr, lateErr, silentID string
+	var outsideErr, lateErr, lockedOrgErr, silentID string
+	lockedOff := false
+	lockedMem, err := mgr.CreateMemory(ctx, companion.CreateMemoryInput{
+		Title: "后台锁定记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &lockedOff, Content: "锁住不变",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory locked: %v", err)
+	}
 	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		rawLocked, _ := json.Marshal(map[string]any{
+			"targetType": "memory", "targetId": lockedMem.ID, "baseVersion": lockedMem.Version,
+			"afterText": "后台整理偷改锁定记忆", "evidence": []map[string]any{{"topicId": inside.ID, "messageId": insideMsg.ID}},
+		})
+		if _, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
+			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
+			ActionType: engine.ActionEvolutionApply, Payload: rawLocked,
+		}); err != nil {
+			lockedOrgErr = err.Error()
+		}
 		rawOutside, _ := json.Marshal(map[string]any{
 			"targetType": "profile", "targetId": "codex", "field": "strengths", "baseVersion": cur.Profile.Version,
 			"afterText": "范围外话题证据不应自动", "evidence": []map[string]any{{"topicId": outside.ID, "messageId": outsideMsg.ID}},
@@ -627,6 +673,9 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	}
 	if _, err := mgr.OrganizeNow(ctx, true); err != nil {
 		t.Fatalf("second OrganizeNow: %v", err)
+	}
+	if !strings.Contains(lockedOrgErr, "后台整理已跳过") {
+		t.Fatalf("background organize on locked memory must reject silently without card: %q", lockedOrgErr)
 	}
 	if !strings.Contains(outsideErr, "证据不在本轮整理范围内") {
 		t.Fatalf("forged scope evidence must reject: %q", outsideErr)

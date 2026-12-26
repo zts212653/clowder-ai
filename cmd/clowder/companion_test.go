@@ -361,7 +361,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 			t.Fatalf("stale baseline overwrote manual decisions: %q want %q", m.Content, manualDecisions)
 		}
 	}
-	// 1c. Agent CLI memory rm is rejected with 423 (no approval card) and never deletes.
+	// 1c. Agent CLI memory rm: without trusted evidence rejects with 403; with direct chat evidence creates pending authorization card and never deletes until approved.
 	autoOn, autoOff := true, false
 	unlocked, err := compMgr.CreateMemory(ctx, companion.CreateMemoryInput{
 		Title: "Temp Note", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "note",
@@ -377,7 +377,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	}
 	out.Reset()
 	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, "--json"}, "", &out); err != nil {
-		t.Fatalf("agent memory rm: %v", err)
+		t.Fatalf("agent memory rm without evidence: %v", err)
 	}
 	var rmJSON struct {
 		Proposals []store.Approval `json:"proposals"`
@@ -387,29 +387,29 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 			Message string `json:"message"`
 		} `json:"skipped"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &rmJSON); err != nil || len(rmJSON.Proposals) != 0 || len(rmJSON.Skipped) != 1 || rmJSON.Skipped[0].Status != 423 {
-		t.Fatalf("agent memory rm --json must report skipped 423: err=%v out=%s", err, out.String())
+	if err := json.Unmarshal(out.Bytes(), &rmJSON); err != nil || len(rmJSON.Proposals) != 0 || len(rmJSON.Skipped) != 1 || rmJSON.Skipped[0].Status != 403 {
+		t.Fatalf("agent memory rm without evidence must report skipped 403: err=%v out=%s", err, out.String())
 	}
 	if strings.Contains(out.String(), `"removed"`) {
 		t.Fatalf("agent memory rm --json must not claim removed: %s", out.String())
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "rm", locked.ID}, "", &out); err != nil {
-		t.Fatalf("agent locked memory rm: %v", err)
+	if err := runCompanionCLI([]string{"memory", "rm", locked.ID, "--evidence", evidenceArg}, "", &out); err != nil {
+		t.Fatalf("agent interactive memory rm: %v", err)
 	}
-	if !strings.Contains(out.String(), "已跳过") || strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已删除记忆") {
-		t.Fatalf("agent memory rm text must skip without false success: %s", out.String())
+	if !strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已删除记忆") {
+		t.Fatalf("agent interactive memory rm must create authorization card without deleting: %s", out.String())
 	}
 	out.Reset()
-	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, locked.ID, "--json"}, "", &out); err != nil {
+	if err := runCompanionCLI([]string{"memory", "rm", unlocked.ID, locked.ID, "--evidence", evidenceArg, "--json"}, "", &out); err != nil {
 		t.Fatalf("agent multi memory rm: %v", err)
 	}
 	var multi struct {
 		Proposals []store.Approval `json:"proposals"`
 		Skipped   []map[string]any `json:"skipped"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &multi); err != nil || len(multi.Proposals) != 0 || len(multi.Skipped) != 2 {
-		t.Fatalf("agent multi memory rm --json must report skipped only: err=%v out=%s", err, out.String())
+	if err := json.Unmarshal(out.Bytes(), &multi); err != nil || len(multi.Proposals) != 2 || len(multi.Skipped) != 0 {
+		t.Fatalf("agent interactive multi memory rm --json must return 2 pending cards: err=%v out=%s", err, out.String())
 	}
 	if strings.Contains(out.String(), `"removed"`) {
 		t.Fatalf("multi rm JSON must not claim removed: %s", out.String())
@@ -426,8 +426,8 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("agent memory rm must skip without deleting: %+v", afterRmSnap.Memories)
 	}
 	pendingDel, _ := st.ListApprovals(ctx, store.ApprovalFilter{Status: "pending"})
-	if len(pendingDel) != 0 {
-		t.Fatalf("agent memory rm must not create approval cards, got %+v", pendingDel)
+	if len(pendingDel) != 2 {
+		t.Fatalf("interactive agent memory rm should keep 1 latest pending card per target (2 total), got %+v", pendingDel)
 	}
 
 	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.

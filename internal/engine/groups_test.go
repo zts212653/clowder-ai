@@ -227,10 +227,13 @@ func TestBusyGroupExternalAutoWakeStampsRotatedSegmentMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var broadcastMeta *store.EventMeta
+	broadcastMetaCh := make(chan *store.EventMeta, 1)
 	eng.SetGroupTurnHooks(nil, func(_ context.Context, _ string, _ store.Agent, _ string, m store.Message) {
 		if strings.Contains(m.Content, "after-remote") {
-			broadcastMeta = m.EventMeta
+			select {
+			case broadcastMetaCh <- m.EventMeta:
+			default:
+			}
 		}
 	})
 	ev, cleanup := eng.Broker().Subscribe(tp.ID)
@@ -277,7 +280,12 @@ func TestBusyGroupExternalAutoWakeStampsRotatedSegmentMeta(t *testing.T) {
 	if !sawOwnerSeg || !sawAutoSeg {
 		t.Fatalf("expected both owner segment (%v) and external auto-wake segment (%v)", sawOwnerSeg, sawAutoSeg)
 	}
-	if broadcastMeta == nil || broadcastMeta.TopicKey != "auth=auto" {
-		t.Fatalf("expected broadcast hook to receive auth=auto EventMeta, got %+v", broadcastMeta)
+	select {
+	case broadcastMeta := <-broadcastMetaCh:
+		if broadcastMeta == nil || broadcastMeta.TopicKey != "auth=auto" {
+			t.Fatalf("expected broadcast hook to receive auth=auto EventMeta, got %+v", broadcastMeta)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for broadcast hook")
 	}
 }

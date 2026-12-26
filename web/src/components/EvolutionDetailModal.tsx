@@ -336,7 +336,7 @@ export function EvolutionApprovalFooter({
   submitting: boolean;
   submittingAction: "approve" | "reject" | "choose" | "skip" | null;
   settledSummary: ReactNode;
-  onRunResolve: (body: { decision: "reject" }) => Promise<unknown>;
+  onRunResolve: (body: { decision: "approve" | "reject" }) => Promise<unknown>;
 }) {
   const { L } = useI18n();
   const openEvolutionDetail = useContext(EvolutionDetailOpenerContext);
@@ -372,7 +372,7 @@ export function EvolutionApprovalFooter({
   return (
     <div className="inline-apr-foot">
       <span className="inline-apr-gate-hint">
-        {L("已升级为零审批自动更新 · 历史提案可查看后拒绝关闭", "Upgraded to auto-update · Review and reject this legacy proposal to close")}
+        {L("目标受保护（锁定 / 固定 / 删除），需本人授权确认", "Protected target (locked / pinned / delete) — requires your approval")}
       </span>
       <div className="inline-apr-btns">
         {openEvolutionDetail && (
@@ -382,6 +382,9 @@ export function EvolutionApprovalFooter({
         )}
         <button type="button" className="btn" disabled={submitting} onClick={() => void onRunResolve({ decision: "reject" })}>
           {submitting && submittingAction === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
+        </button>
+        <button type="button" className="btn primary" disabled={submitting} onClick={() => void onRunResolve({ decision: "approve" })}>
+          {submitting && submittingAction === "approve" ? L("批准中…", "Approving…") : L("批准", "Approve")}
         </button>
       </div>
     </div>
