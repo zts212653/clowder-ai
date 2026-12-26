@@ -179,7 +179,7 @@ export function applyTopicStreamEvent(items: Message[], ev: TopicStreamEvent): M
       const existing = items.find((x) => x.id === msg.id);
       if (existing) {
         if (existing.status !== "streaming" && msg.status === "streaming") return items;
-        if ((msg.streamRev ?? 0) < (existing.streamRev ?? 0)) return items;
+        if (msg.status === "streaming" && (msg.streamRev ?? 0) < (existing.streamRev ?? 0)) return items;
       }
       const next = existing ? items.map((x) => (x.id === msg.id ? msg : x)) : [...items, msg];
       return sortTimelineMessages(next);

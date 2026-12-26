@@ -11,9 +11,11 @@ import {
   type TopicQueueSnapshot,
   type TreeListing,
 } from "../lib/api";
+import { topicNeedsReadSync } from "../lib/inbox";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
+  maxPositiveSeq,
   mergePrependedMessages,
 } from "../lib/historyWindow";
 import { tr } from "../lib/i18n";
@@ -311,12 +313,30 @@ function seedTopicStreamStateFromCache({
   setTopicQueue((prev) => (prev?.topicId === topicId ? prev : null));
 }
 
-async function backfillToScrollAnchor(params: {
+export interface PaginationLock {
+  topicId: string | null;
+  token: number;
+}
+
+function acquirePaginationLock(ref: React.RefObject<PaginationLock>, topicId: string): number | null {
+  if (ref.current.topicId === topicId) return null;
+  const token = ref.current.token + 1;
+  ref.current = { topicId, token };
+  return token;
+}
+
+function releasePaginationLock(ref: React.RefObject<PaginationLock>, topicId: string, token: number): void {
+  if (ref.current.topicId === topicId && ref.current.token === token) {
+    ref.current = { topicId: null, token };
+  }
+}
+
+export async function backfillToScrollAnchor(params: {
   topicId: string;
   initial: SyncSnapshotResult;
   isCancelled: () => boolean;
   activeTopicIdRef: React.RefObject<string | null>;
-  loadingOlderTopicRef: React.RefObject<string | null>;
+  loadingOlderTopicRef: React.RefObject<PaginationLock>;
   historyEpochRef: React.RefObject<number>;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
 }) {
@@ -332,11 +352,11 @@ async function backfillToScrollAnchor(params: {
   const saved = getTopicScrollSnapshot(topicId);
   if (!saved || saved.atBottom || !saved.anchorId) return;
   if (initial.items.some((m) => m.id === saved.anchorId)) return;
-  if (loadingOlderTopicRef.current === topicId) return;
+  const lockToken = acquirePaginationLock(loadingOlderTopicRef, topicId);
+  if (lockToken === null) return;
   let cursor = initial.oldestSeq;
   let hasMore = initial.hasMore;
   const epoch = historyEpochRef.current;
-  loadingOlderTopicRef.current = topicId;
   setTopicMessages((prev) => (prev.topicId === topicId ? { ...prev, loadingOlder: true } : prev));
   try {
     for (let page = 0; page < MAX_ANCHOR_BACKFILL_PAGES && hasMore && cursor > 0; page += 1) {
@@ -365,16 +385,16 @@ async function backfillToScrollAnchor(params: {
   } catch {
     // Keep partial backfilled pages and clear loadingOlder below.
   } finally {
-    if (loadingOlderTopicRef.current === topicId) loadingOlderTopicRef.current = null;
+    releasePaginationLock(loadingOlderTopicRef, topicId, lockToken);
     if (historyEpochRef.current === epoch) {
       setTopicMessages((prev) => (prev.topicId === topicId ? { ...prev, loadingOlder: false } : prev));
     }
   }
 }
 
-async function fetchOlderTopicPage(params: {
+export async function fetchOlderTopicPage(params: {
   topicMessagesRef: React.RefObject<TopicMessagesState>;
-  loadingOlderTopicRef: React.RefObject<string | null>;
+  loadingOlderTopicRef: React.RefObject<PaginationLock>;
   activeTopicIdRef: React.RefObject<string | null>;
   historyEpochRef: React.RefObject<number>;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
@@ -383,11 +403,10 @@ async function fetchOlderTopicPage(params: {
     params;
   const st = topicMessagesRef.current;
   const tid = st.topicId;
-  if (!tid || !st.loaded || !st.hasMore || st.oldestSeq <= 0 || loadingOlderTopicRef.current === tid) {
-    return;
-  }
+  if (!tid || !st.loaded || !st.hasMore || st.oldestSeq <= 0) return;
+  const lockToken = acquirePaginationLock(loadingOlderTopicRef, tid);
+  if (lockToken === null) return;
   const epoch = historyEpochRef.current;
-  loadingOlderTopicRef.current = tid;
   setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: true } : prev));
   try {
     const res = await api.listMessages(tid, {
@@ -413,13 +432,13 @@ async function fetchOlderTopicPage(params: {
       setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: false } : prev));
     }
   } finally {
-    if (loadingOlderTopicRef.current === tid) loadingOlderTopicRef.current = null;
+    releasePaginationLock(loadingOlderTopicRef, tid, lockToken);
   }
 }
 
-async function fetchAllTopicMessages(params: {
+export async function fetchAllTopicMessages(params: {
   topicMessagesRef: React.RefObject<TopicMessagesState>;
-  loadingOlderTopicRef: React.RefObject<string | null>;
+  loadingOlderTopicRef: React.RefObject<PaginationLock>;
   activeTopicIdRef: React.RefObject<string | null>;
   historyEpochRef: React.RefObject<number>;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
@@ -427,13 +446,14 @@ async function fetchAllTopicMessages(params: {
   const { topicMessagesRef, loadingOlderTopicRef, activeTopicIdRef, historyEpochRef, setTopicMessages } =
     params;
   const tid = activeTopicIdRef.current;
-  if (!tid || loadingOlderTopicRef.current === tid) return;
+  if (!tid) return;
   const st = topicMessagesRef.current;
   const cached = getCached<CachedTopicData>(`${VIEW_CACHE_KEYS.topicMessagesPrefix}${tid}`);
   const hasMore = st.topicId === tid ? st.hasMore : Boolean(cached?.hasMore);
   if (!hasMore) return;
+  const lockToken = acquirePaginationLock(loadingOlderTopicRef, tid);
+  if (lockToken === null) return;
   const epoch = historyEpochRef.current;
-  loadingOlderTopicRef.current = tid;
   setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: true } : prev));
   try {
     const res = await api.listMessages(tid, { steps: "summary" });
@@ -456,14 +476,14 @@ async function fetchAllTopicMessages(params: {
       setTopicMessages((prev) => (prev.topicId === tid ? { ...prev, loadingOlder: false } : prev));
     }
   } finally {
-    if (loadingOlderTopicRef.current === tid) loadingOlderTopicRef.current = null;
+    releasePaginationLock(loadingOlderTopicRef, tid, lockToken);
   }
 }
 
 export function useTopicStream(options: UseTopicStreamOptions) {
   const {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
-    externalTopicRef,
+    externalTopicRef, activeViewedTopicId, topics,
     setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic,
   } = options;
@@ -472,7 +492,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
   });
   const topicMessagesRef = useRef(topicMessages);
   topicMessagesRef.current = topicMessages;
-  const loadingOlderTopicRef = useRef<string | null>(null);
+  const loadingOlderTopicRef = useRef<PaginationLock>({ topicId: null, token: 0 });
   const [topicActive, setTopicActive] = useState<TopicActiveState>({
     topicId: null, agents: [], states: {},
   });
@@ -551,22 +571,13 @@ export function useTopicStream(options: UseTopicStreamOptions) {
         setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
       });
 
-    let readyFired = false;
-    let fallbackTimer: number | null = null;
     const syncAndRecover = (triggerFsReconnect: boolean) => {
-      readyFired = true;
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
       void syncMessagesSnapshot().then((res) => {
         if (cancelled || !res.ok) return;
-        if (res.replaced) {
-          void backfillToScrollAnchor({
-            topicId, initial: res, isCancelled: () => cancelled,
-            activeTopicIdRef, loadingOlderTopicRef, historyEpochRef, setTopicMessages,
-          });
-        }
+        void backfillToScrollAnchor({
+          topicId, initial: res, isCancelled: () => cancelled,
+          activeTopicIdRef, loadingOlderTopicRef, historyEpochRef, setTopicMessages,
+        });
         if (!creatingNewTopicRef.current && res.maxSeq > 0) markReadIfVisible(topicId, res.maxSeq);
       });
       if (triggerFsReconnect) setFsReconnectTick((n) => n + 1);
@@ -586,15 +597,12 @@ export function useTopicStream(options: UseTopicStreamOptions) {
       }),
       watchClientId,
     );
-    // Avoid duplicate fetch with onReady; fall back only if initial SSE ready is delayed/offline.
-    fallbackTimer = window.setTimeout(() => {
-      if (!cancelled && !readyFired) syncAndRecover(false);
-    }, 1500);
     return () => {
       cancelled = true;
-      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       historyEpochRef.current += 1;
-      if (loadingOlderTopicRef.current === topicId) loadingOlderTopicRef.current = null;
+      if (loadingOlderTopicRef.current.topicId === topicId) {
+        loadingOlderTopicRef.current = { topicId: null, token: loadingOlderTopicRef.current.token + 1 };
+      }
       if (syncMessagesSnapshotRef.current === activeSyncFn) syncMessagesSnapshotRef.current = null;
       disposeStream();
       unsub();
@@ -604,6 +612,18 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     onTopicUpdated, removeKnownTopic, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
     setActiveTopicId, setLoginRequest, setTopicQueue,
   ]);
+
+  const activeViewedTopicNeedsReadSync = useMemo(() => {
+    if (!activeViewedTopicId) return false;
+    return topicNeedsReadSync(topics.find((t) => t.id === activeViewedTopicId));
+  }, [activeViewedTopicId, topics]);
+
+  useEffect(() => {
+    if (!activeViewedTopicId || !activeViewedTopicNeedsReadSync) return;
+    if (topicMessages.topicId !== activeViewedTopicId || !topicMessages.loaded) return;
+    const maxSeq = maxPositiveSeq(topicMessages.items);
+    if (maxSeq > 0) markReadIfVisible(activeViewedTopicId, maxSeq);
+  }, [activeViewedTopicId, activeViewedTopicNeedsReadSync, topicMessages, markReadIfVisible]);
 
   const applySentResult = useCallback(
     (topicId: string, res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) =>
