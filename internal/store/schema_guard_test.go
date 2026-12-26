@@ -383,11 +383,12 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 		t.Fatalf("open fresh store: %v", err)
 	}
 
-	// 1. Fresh DB: auto_hops_used is gone, queue_* columns exist, and deprecated
-	// work_ref_json / decision_json columns stay present during two-version removal (ADR 014).
+	// 1. Fresh DB: legacy columns are gone and queue_* columns exist.
 	topicCols := queryTableColumns(t, s.db, "topics")
-	if topicCols["auto_hops_used"] {
-		t.Fatalf("expected topics.auto_hops_used to be removed")
+	for _, gone := range []string{"auto_hops_used", "dm_count_used"} {
+		if topicCols[gone] {
+			t.Fatalf("expected topics.%s to be removed", gone)
+		}
 	}
 	for _, want := range []string{"queue_paused", "queue_pause_reason", "queue_revision"} {
 		if !topicCols[want] {
@@ -395,13 +396,16 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 		}
 	}
 	msgCols := queryTableColumns(t, s.db, "messages")
-	for _, keep := range []string{"work_ref_json", "decision_json", "work_refs_json"} {
-		if !msgCols[keep] {
-			t.Fatalf("expected messages.%s to remain present for ADR 014 hot-handover compatibility", keep)
+	for _, gone := range []string{"decision_json", "work_ref_json"} {
+		if msgCols[gone] {
+			t.Fatalf("expected messages.%s to be dropped", gone)
 		}
 	}
+	if !msgCols["work_refs_json"] {
+		t.Fatalf("expected messages.work_refs_json to exist")
+	}
 
-	// 2. New writes stop populating work_ref_json and decision_json, writing only work_refs_json.
+	// 2. New writes persist work refs in work_refs_json.
 	tp, err := s.CreateTopic(ctx, Topic{Title: "Plan A"}, nil)
 	if err != nil {
 		t.Fatalf("create topic: %v", err)
@@ -417,71 +421,68 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create message: %v", err)
 	}
-	var rawWorkRef, rawWorkRefs, rawDecision string
-	if err := s.db.QueryRowContext(ctx, `SELECT work_ref_json, work_refs_json, decision_json FROM messages WHERE id = ?`, created.ID).
-		Scan(&rawWorkRef, &rawWorkRefs, &rawDecision); err != nil {
-		t.Fatalf("query raw columns: %v", err)
-	}
-	if rawWorkRef != "" || rawDecision != "" {
-		t.Fatalf("expected deprecated columns to stay empty on new writes, got work_ref_json=%q decision_json=%q", rawWorkRef, rawDecision)
+	var rawWorkRefs string
+	if err := s.db.QueryRowContext(ctx, `SELECT work_refs_json FROM messages WHERE id = ?`, created.ID).Scan(&rawWorkRefs); err != nil {
+		t.Fatalf("query work_refs_json: %v", err)
 	}
 	if !strings.Contains(rawWorkRefs, `"wk-new"`) {
 		t.Fatalf("expected work_refs_json to contain wk-new, got %q", rawWorkRefs)
 	}
 
-	// 3. Simulate legacy DB rows:
-	// - re-add auto_hops_used on topics
+	// 3. Simulate a legacy DB that still has the deprecated columns and rows:
+	// - re-add auto_hops_used and dm_count_used on topics
+	// - re-add decision_json and work_ref_json on messages
 	// - insert legacy row with only work_ref_json populated
 	// - insert row with both work_ref_json (v1) and work_refs_json (v2) to ensure backfill never downgrades
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE topics ADD COLUMN auto_hops_used INTEGER NOT NULL DEFAULT 3`); err != nil {
-		t.Fatalf("simulate legacy auto_hops_used: %v", err)
+	for _, stmt := range []string{
+		`ALTER TABLE topics ADD COLUMN auto_hops_used INTEGER NOT NULL DEFAULT 3`,
+		`ALTER TABLE topics ADD COLUMN dm_count_used INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE messages ADD COLUMN decision_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN work_ref_json TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("simulate legacy column (%s): %v", stmt, err)
+		}
 	}
 	legacyV1 := `{"workId":"wk-legacy","slug":"legacy","title":"Legacy","kind":"html","version":1,"fileName":"old.html"}`
 	newerV2 := `[{"workId":"wk-both","slug":"both","title":"Both","kind":"html","version":2,"fileName":"v2.html"}]`
 	olderV1 := `{"workId":"wk-both","slug":"both","title":"Both","kind":"html","version":1,"fileName":"v1.html"}`
 	nowStr := formatSortableTimestamp(created.CreatedAt)
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, work_ref_json, work_refs_json, status, created_at)
-		VALUES ('m-legacy', ?, 2, 'public', 'system', '', ?, '[]', 'complete', ?)`,
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, decision_json, work_ref_json, work_refs_json, status, created_at)
+		VALUES ('m-legacy', ?, 2, 'public', 'system', '', 'legacy-decision', ?, '[]', 'complete', ?)`,
 		tp.ID, legacyV1, nowStr,
 	); err != nil {
 		t.Fatalf("insert legacy row: %v", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, work_ref_json, work_refs_json, status, created_at)
-		VALUES ('m-both', ?, 3, 'public', 'agent', 'hi', ?, ?, 'complete', ?)`,
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, content, decision_json, work_ref_json, work_refs_json, status, created_at)
+		VALUES ('m-both', ?, 3, 'public', 'agent', 'hi', 'legacy-decision', ?, ?, 'complete', ?)`,
 		tp.ID, olderV1, newerV2, nowStr,
 	); err != nil {
 		t.Fatalf("insert both row: %v", err)
 	}
 	_ = s.Close()
 
-	// 4. OpenReadOnly before migration still surfaces legacy work_ref_json via scan fallback.
-	ro, err := OpenReadOnly(dbPath)
-	if err != nil {
-		t.Fatalf("open read-only: %v", err)
-	}
-	roLegacy, err := ro.GetMessage(ctx, "m-legacy")
-	if err != nil || len(roLegacy.WorkRefs) != 1 || roLegacy.WorkRefs[0].WorkID != "wk-legacy" {
-		_ = ro.Close()
-		t.Fatalf("OpenReadOnly should fall back to work_ref_json, got %+v err=%v", roLegacy.WorkRefs, err)
-	}
-	roBoth, err := ro.GetMessage(ctx, "m-both")
-	if err != nil || len(roBoth.WorkRefs) != 1 || roBoth.WorkRefs[0].Version != 2 {
-		_ = ro.Close()
-		t.Fatalf("OpenReadOnly should keep work_refs_json v2 without duplicating v1, got %+v err=%v", roBoth.WorkRefs, err)
-	}
-	_ = ro.Close()
-
-	// 5. Re-open via Open: auto_hops_used is dropped and m-legacy is backfilled into work_refs_json idempotently.
+	// 4. Re-open via Open: legacy work_ref_json is backfilled before
+	// decision_json / work_ref_json / dm_count_used are dropped.
 	s2, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("re-open migrated store: %v", err)
 	}
 	defer s2.Close()
 
-	if queryTableColumns(t, s2.db, "topics")["auto_hops_used"] {
-		t.Fatalf("expected auto_hops_used to be dropped on re-open")
+	topicCols = queryTableColumns(t, s2.db, "topics")
+	for _, gone := range []string{"auto_hops_used", "dm_count_used"} {
+		if topicCols[gone] {
+			t.Fatalf("expected topics.%s to be dropped on re-open", gone)
+		}
+	}
+	msgCols = queryTableColumns(t, s2.db, "messages")
+	for _, gone := range []string{"decision_json", "work_ref_json"} {
+		if msgCols[gone] {
+			t.Fatalf("expected messages.%s to be dropped on re-open", gone)
+		}
 	}
 	var backfilled string
 	if err := s2.db.QueryRowContext(ctx, `SELECT work_refs_json FROM messages WHERE id = 'm-legacy'`).Scan(&backfilled); err != nil {
@@ -499,56 +500,18 @@ func TestSchemaPlanAMigrationsAndHotHandoverCompat(t *testing.T) {
 		t.Fatalf("expected existing work_refs_json v2 preserved, got %+v err=%v", gotBoth.WorkRefs, err)
 	}
 
-	// 6. Cross-connection next-release simulation (ADR 014): while s2 (this release) is alive and
-	// draining on the same WAL DB, a successor connection drops decision_json and work_ref_json.
-	// Every live read/update projection on s2 must degrade cleanly to work_refs_json-only.
-	nextDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", dbPath))
+	// 5. OpenReadOnly reads the migrated database cleanly.
+	ro, err := OpenReadOnly(dbPath)
 	if err != nil {
-		t.Fatalf("open simulated successor connection: %v", err)
+		t.Fatalf("OpenReadOnly post-migration: %v", err)
 	}
-	defer nextDB.Close()
-	if _, err := nextDB.ExecContext(ctx, `ALTER TABLE messages DROP COLUMN decision_json`); err != nil {
-		t.Fatalf("successor DROP COLUMN decision_json: %v", err)
+	defer ro.Close()
+	roLegacy, err := ro.GetMessage(ctx, "m-legacy")
+	if err != nil || len(roLegacy.WorkRefs) != 1 || roLegacy.WorkRefs[0].WorkID != "wk-legacy" {
+		t.Fatalf("OpenReadOnly backfilled GetMessage failed: got=%+v err=%v", roLegacy.WorkRefs, err)
 	}
-	if _, err := nextDB.ExecContext(ctx, `ALTER TABLE messages DROP COLUMN work_ref_json`); err != nil {
-		t.Fatalf("successor DROP COLUMN work_ref_json: %v", err)
-	}
-
-	afterGet, err := s2.GetMessage(ctx, "m-legacy")
-	if err != nil || len(afterGet.WorkRefs) != 1 || afterGet.WorkRefs[0].WorkID != "wk-legacy" {
-		t.Fatalf("live GetMessage after successor DROP work_ref_json failed: msg=%+v err=%v", afterGet, err)
-	}
-	afterList, err := s2.ListMessages(ctx, tp.ID, 0)
-	if err != nil || len(afterList) != 3 {
-		t.Fatalf("live ListMessages after successor DROP work_ref_json failed: n=%d err=%v", len(afterList), err)
-	}
-	afterPage, err := s2.ListMessagesPage(ctx, tp.ID, MessagePageOptions{Limit: 10})
-	if err != nil || len(afterPage.Messages) != 3 {
-		t.Fatalf("live ListMessagesPage after successor DROP work_ref_json failed: n=%d err=%v", len(afterPage.Messages), err)
-	}
-	afterRecent, err := s2.ListRecentMessages(ctx, tp.ID, 5)
-	if err != nil || len(afterRecent) != 3 {
-		t.Fatalf("live ListRecentMessages after successor DROP work_ref_json failed: n=%d err=%v", len(afterRecent), err)
-	}
-	afterLatest, err := s2.LatestPublicMessagesByTopic(ctx)
-	if err != nil || afterLatest[tp.ID].ID != "m-both" {
-		t.Fatalf("live LatestPublicMessagesByTopic after successor DROP work_ref_json failed: got=%+v err=%v", afterLatest, err)
-	}
-	afterUpsert, err := s2.UpsertMessageWorkRef(ctx, created.ID, WorkCardRef{
-		WorkID: "wk-new", Slug: "new-work", Title: "New Work v2", Kind: WorkKindHTML, Version: 2, FileName: "b.html",
-	})
-	if err != nil || len(afterUpsert.WorkRefs) != 1 || afterUpsert.WorkRefs[0].Version != 2 {
-		t.Fatalf("live UpsertMessageWorkRef after successor DROP work_ref_json failed: got=%+v err=%v", afterUpsert, err)
-	}
-
-	// OpenReadOnly on a post-DROP database also initializes hasWorkRefCol=false and reads cleanly.
-	roPostDrop, err := OpenReadOnly(dbPath)
-	if err != nil {
-		t.Fatalf("OpenReadOnly post-drop: %v", err)
-	}
-	defer roPostDrop.Close()
-	roGot, err := roPostDrop.GetMessage(ctx, created.ID)
-	if err != nil || len(roGot.WorkRefs) != 1 || roGot.WorkRefs[0].Version != 2 {
-		t.Fatalf("OpenReadOnly post-drop GetMessage failed: got=%+v err=%v", roGot, err)
+	roBoth, err := ro.GetMessage(ctx, "m-both")
+	if err != nil || len(roBoth.WorkRefs) != 1 || roBoth.WorkRefs[0].Version != 2 {
+		t.Fatalf("OpenReadOnly preserved v2 GetMessage failed: got=%+v err=%v", roBoth.WorkRefs, err)
 	}
 }

@@ -377,7 +377,6 @@ type Topic struct {
 	SortOrder           int64             `json:"sortOrder"`
 	Archived            bool              `json:"archived"`
 	ArchivedAt          *time.Time        `json:"archivedAt,omitempty"`
-	DMCountUsed         int               `json:"dmCountUsed"`
 	Truncated           bool              `json:"truncated,omitempty"`
 	CreatedAt           time.Time         `json:"createdAt"`
 	UpdatedAt           time.Time         `json:"updatedAt"`

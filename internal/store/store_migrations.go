@@ -30,7 +30,6 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE topics ADD COLUMN endless_goal TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN endless_goal_source TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN agent_efforts_json TEXT NOT NULL DEFAULT '{}'`,
-	`ALTER TABLE topics ADD COLUMN dm_count_used INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE topics ADD COLUMN queue_paused INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE topics ADD COLUMN queue_pause_reason TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN queue_revision INTEGER NOT NULL DEFAULT 0`,
@@ -70,7 +69,6 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE messages ADD COLUMN ping_reason TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'`,
 	`CREATE INDEX IF NOT EXISTS idx_messages_with_attachments ON messages(topic_id) WHERE attachments_json != '' AND attachments_json != '[]'`,
-	`ALTER TABLE messages ADD COLUMN work_ref_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE messages ADD COLUMN work_refs_json TEXT NOT NULL DEFAULT '[]'`,
 	// compat(sunset: 2027-03-01): drop work_ref_json backfill once pre-2.0.50 databases have migrated.
 	// Keep this backfill ahead of any next-release DROP COLUMN work_ref_json so late writes
@@ -98,6 +96,9 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE agents DROP COLUMN role`,
 	`ALTER TABLE agents DROP COLUMN persona`,
 	`ALTER TABLE topics DROP COLUMN auto_hops_used`,
+	`ALTER TABLE topics DROP COLUMN dm_count_used`,
+	`ALTER TABLE messages DROP COLUMN decision_json`,
+	`ALTER TABLE messages DROP COLUMN work_ref_json`,
 	`ALTER TABLE cat_group_members ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,

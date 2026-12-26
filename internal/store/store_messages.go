@@ -11,14 +11,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// messageSelectSQL builds the message column projection dynamically so a live instance
-// remains compatible both with legacy DBs (missing stream_rev) and with a successor
-// instance that drops deprecated work_ref_json mid-handover (ADR 014).
+// messageSelectSQL builds the message column projection dynamically so legacy DBs
+// missing stream_rev remain readable.
 func (s *Store) messageSelectSQL() string {
-	workRefExpr := "'' AS work_ref_json"
-	if s.hasWorkRefCol.Load() {
-		workRefExpr = "work_ref_json"
-	}
 	streamRevExpr := "0 AS stream_rev"
 	if s.hasStreamRevCol {
 		streamRevExpr = "stream_rev"
@@ -26,7 +21,7 @@ func (s *Store) messageSelectSQL() string {
 	return `
 	id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
 	peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
-	tool_events_json, action_json, approval_id, ` + workRefExpr + `, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
+	tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
 	trigger_message_id, hop_depth, usage_json, error_text, ` + streamRevExpr + `, created_at, updated_at`
 }
 
@@ -34,20 +29,9 @@ type queryRunner interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func isMissingWorkRefColErr(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such column: work_ref_json")
-}
-
-// queryMessageRows executes a SELECT built with s.messageSelectSQL() and transparently
-// degrades to the work_refs_json-only projection if a successor drops work_ref_json
-// while this instance is still draining during hot handover (ADR 014).
+// queryMessageRows executes a SELECT built with s.messageSelectSQL().
 func (s *Store) queryMessageRows(ctx context.Context, qr queryRunner, buildQuery func(selectCols string) string, args ...any) (*sql.Rows, error) {
-	rows, err := qr.QueryContext(ctx, buildQuery(s.messageSelectSQL()), args...)
-	if err != nil && s.hasWorkRefCol.Load() && isMissingWorkRefColErr(err) {
-		s.hasWorkRefCol.Store(false)
-		return qr.QueryContext(ctx, buildQuery(s.messageSelectSQL()), args...)
-	}
-	return rows, err
+	return qr.QueryContext(ctx, buildQuery(s.messageSelectSQL()), args...)
 }
 
 func (s *Store) querySingleMessage(ctx context.Context, qr queryRunner, buildQuery func(selectCols string) string, args ...any) (Message, error) {
@@ -552,12 +536,12 @@ func scanMessage(r scanner) (Message, error) {
 
 func scanMessageWithOpts(r scanner, rawToolEvents bool) (Message, error) {
 	var m Message
-	var channelRaw, peerDirRaw, senderRaw, statusRaw, attachmentsRaw, toolsRaw, actionRaw, workRefRaw, workRefsRaw, eventMetaRaw, scheduleMetaRaw, usageRaw, createdRaw, updatedRaw string
+	var channelRaw, peerDirRaw, senderRaw, statusRaw, attachmentsRaw, toolsRaw, actionRaw, workRefsRaw, eventMetaRaw, scheduleMetaRaw, usageRaw, createdRaw, updatedRaw string
 	var streamRev int64
 	err := r.Scan(
 		&m.ID, &m.TopicID, &m.Seq, &channelRaw, &senderRaw, &m.SenderName, &m.AgentID, &m.RecipientAgentID,
 		&m.PeerTopicID, &m.PeerTopicTitle, &peerDirRaw, &m.Content, &attachmentsRaw, &m.Thinking,
-		&toolsRaw, &actionRaw, &m.ApprovalID, &workRefRaw, &workRefsRaw, &eventMetaRaw, &scheduleMetaRaw, &m.RoutingNote, &m.PingReason, &statusRaw,
+		&toolsRaw, &actionRaw, &m.ApprovalID, &workRefsRaw, &eventMetaRaw, &scheduleMetaRaw, &m.RoutingNote, &m.PingReason, &statusRaw,
 		&m.TriggerMessageID, &m.HopDepth, &usageRaw, &m.ErrorText, &streamRev, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
@@ -597,24 +581,6 @@ func scanMessageWithOpts(r scanner, rawToolEvents bool) (Message, error) {
 	}
 	if workRefsRaw != "" && workRefsRaw != "[]" {
 		unmarshalJSON(workRefsRaw, &m.WorkRefs)
-	}
-	// Legacy singular work_ref_json fallback during two-version removal (ADR 014):
-	// covers rows written by a draining predecessor or read via OpenReadOnly before migration.
-	if workRefRaw != "" {
-		var wr WorkCardRef
-		unmarshalJSON(workRefRaw, &wr)
-		if wr.WorkID != "" || wr.Slug != "" {
-			exists := false
-			for _, existing := range m.WorkRefs {
-				if (wr.WorkID != "" && existing.WorkID == wr.WorkID) || (wr.Slug != "" && existing.Slug == wr.Slug) {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				m.WorkRefs = append(m.WorkRefs, wr)
-			}
-		}
 	}
 	if eventMetaRaw != "" {
 		var em EventMeta
