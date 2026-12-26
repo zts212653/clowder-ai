@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { installGlobals, makeProject, makeTopic, withViteSSR } from "./_helpers.ts";
+
+test("worktree scans follow chat visibility without losing cleanup receipts", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { useTopicWorktrees } = await vite.ssrLoadModule("/src/hooks/useTopicWorktrees.ts");
+    const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+    const restore = installGlobals({ window: globalThis, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
+
+    // The probe renders null. React only needs an event target for its root.
+    const root = createRoot(Object.assign(new EventTarget(), {
+      nodeType: 1, tagName: "DIV", ownerDocument: new EventTarget(),
+    }) as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); restore(); });
+    const scans: string[] = [];
+    const pending = Promise.withResolvers<unknown[]>();
+    const removal = Promise.withResolvers<unknown>();
+    let signal: AbortSignal | undefined;
+    api.getTopicWorktrees = async (id: string, abort: AbortSignal) => {
+      scans.push(id);
+      signal = abort;
+      return id === "B" ? pending.promise : [{ projectId: "p1" }];
+    };
+    api.removeTopicWorktrees = () => removal.promise;
+    let state: ReturnType<typeof import("../src/hooks/useTopicWorktrees.ts").useTopicWorktrees>;
+    function Probe({ id, visible, tick }: { id: string; visible: boolean; tick: number }) {
+      state = useTopicWorktrees({
+        activeTopic: makeTopic({ id, projects: [makeProject()] }), activeTopicId: id,
+        creatingNewTopic: false, viewingActiveChat: visible, fsReconnectTick: tick,
+      });
+      return null;
+    }
+    const render = async (id: string, visible: boolean, tick = 0) => {
+      await act(async () => root.render(createElement(Probe, { id, visible, tick })));
+    };
+    await render("A", true);
+    const { loadWorktrees, scheduleWorktreeRefresh } = state!;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    // Usage and works both pass visible=false. Reconnect while each is hidden.
+    for (const tick of [1, 2]) {
+      scheduleWorktreeRefresh("A");
+      await render("A", false, tick - 1);
+      await render("A", false, tick);
+      // Global topic.updated schedules the current topic, even for unrelated updates.
+      scheduleWorktreeRefresh(state!.worktreeTopicRef.current);
+      scheduleWorktreeRefresh("A");
+      scheduleWorktreeRefresh("B");
+      await loadWorktrees("A");
+      await act(async () => { t.mock.timers.runAll(); });
+      assert.equal(scans.length, tick);
+      assert.equal(state!.worktreeRepos.length, 1);
+      await render("A", true, tick);
+      assert.equal(scans.length, tick + 1);
+      assert.equal(state!.loadWorktrees, loadWorktrees);
+      assert.equal(state!.scheduleWorktreeRefresh, scheduleWorktreeRefresh);
+    }
+
+    await act(async () => state!.setBrowseWorktree({ projectId: "p1", path: "/removed", branch: "fix", dirName: "removed" }));
+    const receipt = state!.handleRemoveWorktrees("p1", ["/removed"]);
+    await render("A", false, 2);
+    await act(async () => {
+      removal.resolve({ repos: [], removed: ["/removed"] });
+      await receipt;
+    });
+    assert.equal(state!.browseWorktree, null);
+    assert.deepEqual(state!.worktreeRepos, []);
+
+    await render("A", true, 2);
+    scheduleWorktreeRefresh("A");
+    await render("B", true, 2);
+    const bSignal = signal;
+    await act(async () => { t.mock.timers.runAll(); });
+    assert.equal(bSignal?.aborted, false);
+    await loadWorktrees("B");
+    await render("B", false, 2);
+    assert.equal(bSignal?.aborted, true);
+    await act(async () => { pending.resolve([]); });
+    assert.deepEqual(scans, ["A", "A", "A", "A", "B"]);
+  });
+});
