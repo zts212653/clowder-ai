@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
+import { EvolutionDetailOpenerContext } from "../EvolutionDetailModal";
 import { makeFileCenterTab } from "../CenterTabViewer";
 import { ChatPane } from "../chat/ChatPane";
 import { CompanionPanel } from "../CompanionPanel";
@@ -178,6 +179,7 @@ function TopicChatSlot(
         openFeedbackTab: () => modals.openSettingsTab("feedback"),
       }}
     >
+    <EvolutionDetailOpenerContext.Provider value={modals.setEvolutionDetail}>
     <ChatPane
       readingWidth={prefs.readingWidth}
       onReadingWidth={prefs.setReadingWidth}
@@ -265,6 +267,7 @@ function TopicChatSlot(
       }
       onSwitchCompanionMainCat={h.onSwitchCompanionMainCat}
     />
+    </EvolutionDetailOpenerContext.Provider>
     </FeedbackDraftOpenerContext.Provider>
   );
 }

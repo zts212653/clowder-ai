@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, ArrowUpRight, Check, History, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
 import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
@@ -18,6 +18,8 @@ import "./EvolutionDetailModal.css";
 
 type LFn = (zh: string, en: string) => string;
 interface ConflictInfo { currentVersion?: number; currentContent?: string; }
+
+export const EvolutionDetailOpenerContext = createContext<((approval: Approval) => void) | null>(null);
 
 export interface EvolutionDetailModalProps {
   approval: Approval;
@@ -115,7 +117,7 @@ function EvolutionMoveNotice({ detail, approval }: { detail: EvolutionDetailResp
   if (!detail.hasMove && !detail.payload.move && !moveId) return null;
   const isPartialFailure = approval.execStatus === "failed" && Boolean(moveId);
   const retained = Boolean(detail.moveRetained || detail.execResult?.moveRetained);
-  const isProposalOnly = approval.execStatus === "failed" && !moveId;
+  const isProposalOnly = (approval.status !== "approved" || approval.execStatus === "failed") && !moveId;
   const scopeLabel = detail.payload.move?.scope === "global" ? L("全局长期记忆", "Global long-term memory") : L("成员长期记忆", "Member long-term memory");
   return (
     <div className={`evo-banner${isPartialFailure ? " is-warn" : " is-info"}`}>
@@ -159,6 +161,7 @@ export function EvolutionDetailModal({
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);
   const statusDisplay = getStatusDisplay(approval, L);
   const isFailed = approval.execStatus === "failed";
+  const notApplied = approval.status !== "approved" || isFailed;
 
   const loadDetail = useCallback(async (isRefresh = false) => {
     if (isRemoteReadOnly) return;
@@ -223,7 +226,7 @@ export function EvolutionDetailModal({
     baseVersion: detail?.payload.baseVersion,
     afterVersion: parsedExec?.afterVersion,
     undoVersion: parsedExec?.undoVersion,
-    failed: isFailed,
+    failed: notApplied,
     remote: isRemoteReadOnly,
   }, L);
   const canManage = Boolean(onManageTarget && detail?.payload.targetType && detail.payload.targetId && !detail.targetMissing);
@@ -271,7 +274,7 @@ export function EvolutionDetailModal({
                   </div>
                 )}
                 <EvolutionMoveNotice detail={detail} approval={approval} />
-                <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={detail.payload.delete} failed={isFailed} />
+                <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={detail.payload.delete} failed={notApplied} />
                 <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
               </>
             ) : null}
@@ -316,4 +319,71 @@ export function EvolutionDetailModal({
     </div>
   );
   return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
+}
+
+export function EvolutionApprovalFooter({
+  approval,
+  isPending,
+  isRemoteHost,
+  submitting,
+  submittingAction,
+  settledSummary,
+  onRunResolve,
+}: {
+  approval: Approval;
+  isPending: boolean;
+  isRemoteHost: boolean;
+  submitting: boolean;
+  submittingAction: "approve" | "reject" | "choose" | "skip" | null;
+  settledSummary: ReactNode;
+  onRunResolve: (body: { decision: "reject" }) => Promise<unknown>;
+}) {
+  const { L } = useI18n();
+  const openEvolutionDetail = useContext(EvolutionDetailOpenerContext);
+  const isRemote = isRemoteHost || relayClient.isRemoteMode();
+  if (isRemote && isPending) {
+    return (
+      <div className="inline-apr-foot">
+        <span className="inline-apr-gate-hint">
+          {L("进化提案仅限电脑本机查看与处理", "Evolution proposals can only be reviewed on the local desktop")}
+        </span>
+      </div>
+    );
+  }
+  if (!isPending) {
+    return (
+      <>
+        {settledSummary}
+        <div className="inline-apr-foot">
+          <span className="inline-apr-gate-hint">
+            {isRemote ? L("仅限电脑本机查看与操作", "Local desktop only") : ""}
+          </span>
+          {!isRemote && openEvolutionDetail && (
+            <div className="inline-apr-btns">
+              <button type="button" className="btn" onClick={() => openEvolutionDetail(approval)}>
+                {L("查看改动详情", "View details")}
+              </button>
+            </div>
+          )}
+        </div>
+      </>
+    );
+  }
+  return (
+    <div className="inline-apr-foot">
+      <span className="inline-apr-gate-hint">
+        {L("已升级为零审批自动更新 · 历史提案可查看后拒绝关闭", "Upgraded to auto-update · Review and reject this legacy proposal to close")}
+      </span>
+      <div className="inline-apr-btns">
+        {openEvolutionDetail && (
+          <button type="button" className="btn" onClick={() => openEvolutionDetail(approval)}>
+            {L("查看改动详情", "View details")}
+          </button>
+        )}
+        <button type="button" className="btn" disabled={submitting} onClick={() => void onRunResolve({ decision: "reject" })}>
+          {submitting && submittingAction === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
+        </button>
+      </div>
+    </div>
+  );
 }
