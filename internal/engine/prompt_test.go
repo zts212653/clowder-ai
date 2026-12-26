@@ -171,6 +171,28 @@ func TestBuildSystemPromptWindowsSilentBackgroundRule(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPromptHumanInput(t *testing.T) {
+	t.Parallel()
+	self := store.Agent{ID: "codex", Name: "codex", Available: true}
+	for _, goos := range []string{"windows", "darwin"} {
+		for _, enabled := range []bool{true, false} {
+			for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+				prompt := buildSystemPromptForOSLocale(self, store.Topic{}, []store.Agent{self}, enabled, nil, "", TopicLineageContext{}, goos, loc)
+				rule := "禁止只写正文"
+				if loc == i18n.LocaleEn {
+					rule = "Never wait on the user via prose alone"
+				}
+				cmd := cliCommandForOS(goos)
+				for _, fragment := range []string{rule, cmd + " ask ", cmd + " ping "} {
+					if strings.Contains(prompt, fragment) != enabled {
+						t.Errorf("%s %v CLI=%t: unexpected presence of %q", goos, loc, enabled, fragment)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestBuildSystemPromptWithFallbackInstructions(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "codex", Name: "codex", DisplayName: "砚砚", Adapter: "codex", Available: true}

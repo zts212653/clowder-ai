@@ -315,3 +315,111 @@ func TestServerHostPluginRelayPolicyEnforcementAndFriendsLANOnly(t *testing.T) {
 		t.Fatalf("expected 0 public relay requests under LAN-only policy, got %d", hits)
 	}
 }
+
+// serial: mutates package-level relay.DefaultOfficialRelayURL
+func TestServerHostPluginDefaultRelayURL(t *testing.T) {
+	var publicHits atomic.Int32
+	srv, st, mgr, officialURL, _ := setupOfficialRelayServer(t, func() { publicHits.Add(1) })
+	tmpDir := t.TempDir()
+
+	// Spin up an intranet relay hub with room storage enabled.
+	intranetHub := relay.NewHub("", nil, "intranet-1.0")
+	if err := intranetHub.EnableRooms(filepath.Join(tmpDir, "rooms"), relay.RoomStoreOptions{}); err != nil {
+		t.Fatalf("enable intranet rooms: %v", err)
+	}
+	t.Cleanup(intranetHub.Close)
+	intranetSrv := httptest.NewServer(intranetHub.Handler())
+	t.Cleanup(intranetSrv.Close)
+
+	// Seed a host extension declaring disableRemoteDevices + disablePublicRelay + defaultRelayUrl.
+	bundledDir := filepath.Join(tmpDir, "bundled-plugins")
+	extDir := filepath.Join(bundledDir, "intranet-relay")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mfBytes, _ := json.Marshal(plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer, ID: "intranet-relay", Name: "Intranet Relay", Version: "1.0.0", Kind: "extension",
+		Host: &plugins.HostSpec{Relay: &plugins.HostRelaySpec{
+			DisableRemoteDevices: true,
+			DisablePublicRelay:   true,
+			DefaultRelayURL:      intranetSrv.URL + "/",
+		}},
+	})
+	if err := os.WriteFile(filepath.Join(extDir, plugins.ManifestFileName), mfBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pm := plugins.NewManager(filepath.Join(tmpDir, "plugins"), nil)
+	pm.SetBundledDirs(bundledDir)
+	pm.Reload()
+	srv.SetPluginsManager(pm)
+	srv.SetRelayManager(mgr)
+
+	friendsMgr, err := friends.NewManager(filepath.Join(tmpDir, "friends.json"), mgr, st.ListAgents)
+	if err != nil {
+		t.Fatalf("new friends manager: %v", err)
+	}
+	defer friendsMgr.Close()
+	srv.SetFriendsManager(friendsMgr)
+	srv.SetGroupsManager(friends.NewGroupManager(st, mgr, filepath.Join(tmpDir, "attachments")))
+
+	publicHits.Store(0)
+	h := srv.Handler()
+
+	// 1. Relay status exposes plugin defaultRelayUrl as active default without marking UsingCustom.
+	var rStatus relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/relay/status", nil), http.StatusOK, &rStatus)
+	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.UsingCustom || rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL {
+		t.Fatalf("unexpected relay status with plugin defaultRelayUrl: %+v", rStatus)
+	}
+
+	// 2. Friends snapshot & card carry the intranet default relay URL, never hitting official relay.
+	var fSnap friends.SnapshotView
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/friends", nil), http.StatusOK, &fSnap)
+	if !fSnap.PublicRelayDisabled || fSnap.RelayURL != intranetSrv.URL {
+		t.Fatalf("unexpected friends snapshot: %+v", fSnap)
+	}
+	var card friends.FriendCard
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/friends/card", nil), http.StatusOK, &card)
+	if card.RelayURL != intranetSrv.URL {
+		t.Fatalf("expected card relayUrl=%q, got %q", intranetSrv.URL, card.RelayURL)
+	}
+
+	// 3. Cat Groups work out of the box against the plugin's intranet relay, while cross-origin hubUrl stays blocked.
+	var gSnap friends.GroupSnapshotView
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
+	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled {
+		t.Fatalf("expected groups enabled via plugin default relay, got %+v", gSnap)
+	}
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/groups", map[string]any{"name": "内网群"}); rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/groups expected 201 via plugin default relay, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/groups", map[string]any{"name": "绕过尝试", "hubUrl": officialURL}); rec.Code != http.StatusForbidden {
+		t.Fatalf("POST /api/v1/groups with official public hubUrl expected 403, got %d %s", rec.Code, rec.Body.String())
+	}
+	if hits := publicHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 outbound hits to official public relay, got %d", hits)
+	}
+
+	// 4. When remote devices are allowed, user custom override & reset back to plugin default work cleanly without leaking tokens.
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: intranetSrv.URL})
+	customURL := "http://127.0.0.1:19999"
+	tok := "secret-custom-tok"
+	stCustom, err := mgr.UpdateConfig(nil, &customURL, &tok, nil)
+	if err != nil || !stCustom.UsingCustom || stCustom.RelayURL != customURL || !stCustom.HasToken || mgr.RelayAuthToken() != tok {
+		t.Fatalf("custom override failed: st=%+v tok=%q err=%v", stCustom, mgr.RelayAuthToken(), err)
+	}
+	sameAsPluginDefault := intranetSrv.URL
+	stReset, err := mgr.UpdateConfig(nil, &sameAsPluginDefault, nil, nil)
+	if err != nil || stReset.UsingCustom || stReset.RelayURL != intranetSrv.URL || stReset.HasToken || mgr.RelayAuthToken() != "" {
+		t.Fatalf("reset to plugin default failed: st=%+v tok=%q err=%v", stReset, mgr.RelayAuthToken(), err)
+	}
+	if _, err := mgr.UpdateConfig(nil, &officialURL, nil, nil); err == nil {
+		t.Fatalf("expected official public relay URL to be rejected when DisablePublicRelay=true")
+	}
+	// Policy pointing defaultRelayUrl back at the blocked official relay must not bypass DisablePublicRelay.
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: officialURL})
+	if eff := mgr.EffectiveRelayURL(); eff != "" {
+		t.Fatalf("expected empty effective relay when plugin defaultRelayUrl points to blocked official relay, got %q", eff)
+	}
+}

@@ -4,7 +4,6 @@ import {
   BrowserCommandError,
   browserCommand,
   browserControl,
-  isWindowsDesktopChrome,
   reconnectDesktopBridge,
   retryLimitedPage,
   subscribeBrowser,
@@ -18,7 +17,6 @@ import { openExternalLink } from "../lib/openRouter";
 import type { BrowserTab } from "../lib/workbenchTabs";
 import {
   BrowserAgentBar,
-  BrowserEdgeResizers,
   BrowserStatusOverlay,
   BrowserToolbar,
   type BrowserEventBanner,
@@ -27,27 +25,6 @@ import { useBrowserViewport } from "./useBrowserViewport";
 import "./BrowserTabView.css";
 
 export { BrowserAgentBar } from "./BrowserTabParts";
-
-function useBrowserEdgeResize(slot: RefObject<HTMLDivElement | null>, enabled: boolean) {
-  const [edge, setEdge] = useState<{ left: number; top: number }>();
-  useLayoutEffect(() => {
-    const node = slot.current;
-    if (!node || !enabled) return;
-    const measure = () => {
-      const { left, top } = node.getBoundingClientRect();
-      setEdge({ left, top });
-    };
-    const resize = new ResizeObserver(measure);
-    resize.observe(node);
-    window.addEventListener("resize", measure);
-    measure();
-    return () => {
-      resize.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [slot, enabled]);
-  return edge;
-}
 
 function useBrowserTransientFlags(loading: boolean, navigationId: number | undefined) {
   const [slow, setSlow] = useState(false);
@@ -272,12 +249,10 @@ export function BrowserTabView({
   onQuote,
   onReleased,
   onPendingUrl,
-  windowFixed,
 }: {
   tab: BrowserTab;
   topicId?: string;
   agents?: Agent[];
-  windowFixed: boolean;
   onReleased: (id: string) => void;
   onPendingUrl?: (url: string) => void;
   onQuote: (url: string, title: string) => void;
@@ -297,8 +272,6 @@ export function BrowserTabView({
   const issue = error || state?.error;
   const waiting = loading && ((!state?.canBack && !state?.title) || slow);
   const { slot, covered } = useBrowserViewport(tab.id, supported && !!current && !issue && !waiting && !limit, fail);
-  const useEdgeResize = supported && isWindowsDesktopChrome() && !windowFixed;
-  const edge = useBrowserEdgeResize(slot, useEdgeResize);
 
   const external = () => void openExternalLink(current);
   const copy = () => {
@@ -309,7 +282,6 @@ export function BrowserTabView({
 
   return (
     <div className="browser-view">
-      {useEdgeResize && edge && <BrowserEdgeResizers edge={edge} />}
       <BrowserToolbar
         addressRef={address}
         url={url}

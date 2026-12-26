@@ -237,10 +237,11 @@ func effectiveSystemCAModeLocked(loaded map[string]*loadedPlugin, order []string
 }
 
 // HostRelayPolicy summarizes the effective host-level relay/remote-device restrictions
-// declared by enabled extension plugins (logical OR across all healthy enabled plugins).
+// and optional default relay URL declared by enabled extension plugins.
 type HostRelayPolicy struct {
 	DisableRemoteDevices bool
 	DisablePublicRelay   bool
+	DefaultRelayURL      string
 }
 
 // EffectiveHostRelayPolicy returns the aggregated relay policy from enabled host extensions.
@@ -258,6 +259,9 @@ func (m *Manager) EffectiveHostRelayPolicy() HostRelayPolicy {
 		}
 		if lp.Manifest.Host.Relay.DisablePublicRelay {
 			policy.DisablePublicRelay = true
+		}
+		if policy.DefaultRelayURL == "" && lp.Manifest.Host.Relay.DefaultRelayURL != "" {
+			policy.DefaultRelayURL = lp.Manifest.Host.Relay.DefaultRelayURL
 		}
 	}
 	return policy

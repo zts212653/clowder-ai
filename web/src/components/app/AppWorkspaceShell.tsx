@@ -601,7 +601,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             stream={stream}
             worktrees={worktrees}
             actions={actions}
-            windowState={windowState}
             openTopicById={nav.openTopicById}
             openWorkLibrary={nav.openWorkLibrary}
             onMigrationStarted={onMigrationStarted}

@@ -27,7 +27,6 @@ export interface WorkbenchTabContentProps {
   agents: Agent[];
   works: Work[];
   worktreeRepos?: ProjectWorktrees[];
-  windowFixed: boolean;
   approvalPin: WorkApprovalPin;
   sourceApproval: Approval | undefined;
   workbenchByTopicRef: React.RefObject<Record<string, TopicWorkbench>>;
@@ -96,7 +95,6 @@ function BrowserTabContent({
   tab,
   topicId,
   agents,
-  windowFixed,
   workbenchByTopicRef,
   applyTopicWorkbench,
   quoteInlineInChatRef,
@@ -104,7 +102,6 @@ function BrowserTabContent({
   tab: BrowserTab;
   topicId: string;
   agents: Agent[];
-  windowFixed: boolean;
   workbenchByTopicRef: WorkbenchTabContentProps["workbenchByTopicRef"];
   applyTopicWorkbench: WorkbenchTabContentProps["applyTopicWorkbench"];
   quoteInlineInChatRef: WorkbenchTabContentProps["quoteInlineInChatRef"];
@@ -115,7 +112,6 @@ function BrowserTabContent({
       tab={tab}
       topicId={topicId}
       agents={agents}
-      windowFixed={windowFixed}
       onPendingUrl={(url) =>
         applyTopicWorkbench(
           topicId,
@@ -212,7 +208,7 @@ function WorkTabContent({
 
 export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
   const {
-    activeTopic, activeWorkbenchTab, agents, works, worktreeRepos = [], windowFixed, approvalPin, sourceApproval,
+    activeTopic, activeWorkbenchTab, agents, works, worktreeRepos = [], approvalPin, sourceApproval,
     workbenchByTopicRef, applyTopicWorkbench, openWorkbenchTab, openWorkView, openWorkLibrary,
     openPreviewPlugins, focusApproval, quoteInlineInChat, quoteInlineInChatRef, quoteInChat, quoteBlockInChat, shareContext,
   } = props;
@@ -236,7 +232,6 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
         tab={activeWorkbenchTab}
         topicId={activeTopic.id}
         agents={agents}
-        windowFixed={windowFixed}
         workbenchByTopicRef={workbenchByTopicRef}
         applyTopicWorkbench={applyTopicWorkbench}
         quoteInlineInChatRef={quoteInlineInChatRef}

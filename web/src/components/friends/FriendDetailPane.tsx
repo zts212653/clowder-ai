@@ -108,7 +108,7 @@ function FriendReachabilityCard({
           <div className="friends-row-sub-text friends-mono">
             {friend.lanAddrs.length > 0
               ? friend.lanAddrs.join(" · ")
-              : publicRelayDisabled
+              : publicRelayDisabled && !fallbackRelayUrl
                 ? L("未通告内网地址，请手动补充", "None announced — add manually")
                 : L("未通告内网地址，自动走中继", "None announced — uses relay")}
           </div>
@@ -125,7 +125,11 @@ function FriendReachabilityCard({
       {(!publicRelayDisabled || Boolean(fallbackRelayUrl)) && (
         <div className="friends-row-item">
           <div style={{ minWidth: 0 }}>
-            <div className="friends-row-label">{L("公网中继", "Blind Relay")}</div>
+            <div className="friends-row-label">
+              {publicRelayDisabled && fallbackRelayUrl
+                ? L("盲转中继", "Blind Relay")
+                : L("公网中继", "Blind Relay")}
+            </div>
             <div className="friends-row-sub-text friends-mono">{friend.relayUrl || fallbackRelayUrl || "—"}</div>
           </div>
           <span className="friends-tag">{friend.status === "relay" ? L("当前使用", "Active") : L("兜底通道", "Fallback")}</span>

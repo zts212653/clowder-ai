@@ -43,9 +43,7 @@ func writeDSHPatch(dir string, overlay []any) (string, error) {
 		map[string]any{"id": "acp", "disabled": true},
 		map[string]any{"insert": []any{map[string]any{"id": "clowder-dsh-turn", "name": dshFileURL(module), "inject": []string{"acpAppStartup", "permissionPresets", "sandboxPolicy"}}}},
 	}
-	if len(overlay) > 0 {
-		entries = append(entries, map[string]any{"insert": overlay})
-	}
+	entries = append(entries, overlay...)
 	return cacheDSHPatch(dir, entries)
 }
 func cacheDSHPatch(dir string, entries []any) (string, error) {

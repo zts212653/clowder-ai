@@ -91,8 +91,8 @@ func TestBuildMainWindowOptionsForOS(t *testing.T) {
 	if winOpts.Windows.DisableFramelessWindowDecorations {
 		t.Fatalf("Windows window must retain native rounded corners & shadow decorations")
 	}
-	if !winOpts.Windows.NonClientRegionSupport {
-		t.Fatalf("Windows window must enable NonClientRegionSupport for native drag/snap")
+	if winOpts.Windows.NonClientRegionSupport || winOpts.Windows.WebView2CompositionHosting {
+		t.Fatalf("Windows window must stay on HWND-hosted WebView2 (drag/resize use wails:drag & wails:resize:* across all WebView2 runtimes)")
 	}
 
 	linuxOpts := buildMainWindowOptionsForOS("linux", "http://127.0.0.1:4321")

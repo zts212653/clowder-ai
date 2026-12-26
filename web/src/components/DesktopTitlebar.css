@@ -12,8 +12,6 @@
   color: var(--ink-2);
   user-select: none;
   position: relative;
-  -webkit-app-region: drag;
-  app-region: drag;
 }
 
 .desktop-titlebar.is-mac {
@@ -84,8 +82,6 @@
   font-size: min(0.85714rem, 14px);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 
 :root[data-ui-style="catcafe"] .dt-search-pill {
@@ -162,7 +158,6 @@
   display: inline-flex; align-items: center;
   height: 24px; max-width: clamp(112px, 15vw, 170px); min-width: 0;
   padding: 0 2px; border-radius: 999px; color: var(--blue-hover); background: var(--blue-tint);
-  -webkit-app-region: no-drag; app-region: no-drag;
 }
 
 .dt-update[data-tone="warn"] { color: var(--amber); background: var(--amber-tint); }
@@ -173,7 +168,6 @@
 .dt-update button {
   display: inline-flex; align-items: center; justify-content: center; height: 20px;
   border-radius: 999px; transition: background 120ms ease, opacity 120ms ease;
-  -webkit-app-region: no-drag; app-region: no-drag;
 }
 
 .dt-update-main {
@@ -206,8 +200,6 @@
   color: var(--ink-3);
   flex-shrink: 0;
   transition: background 120ms ease, color 120ms ease;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 
 .desktop-titlebar.is-win .dt-tool-btn {
@@ -235,8 +227,6 @@
   align-items: stretch;
   height: 100%;
   flex-shrink: 0;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 
 .dt-win-btn {
@@ -297,3 +287,14 @@
 @media (prefers-reduced-motion: reduce) {
   .dt-update button { transition: none; }
 }
+
+/* Windows frameless 8-direction resize hit zones (active when not maximised/fullscreen) */
+.dt-resize-edge { position: fixed; z-index: 300; }
+.dt-resize-edge[data-edge="n"] { top: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.dt-resize-edge[data-edge="s"] { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.dt-resize-edge[data-edge="w"] { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.dt-resize-edge[data-edge="e"] { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.dt-resize-edge[data-edge="nw"] { top: 0; left: 0; width: 8px; height: 8px; cursor: nwse-resize; }
+.dt-resize-edge[data-edge="ne"] { top: 0; right: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.dt-resize-edge[data-edge="sw"] { bottom: 0; left: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.dt-resize-edge[data-edge="se"] { bottom: 0; right: 0; width: 8px; height: 8px; cursor: nwse-resize; }

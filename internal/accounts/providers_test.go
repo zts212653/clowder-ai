@@ -424,7 +424,7 @@ func TestDSHSettingsYAMLBlockInjectionDefense(t *testing.T) {
 		{ID: "gw", Name: "GW\nevil: true", BaseURL: "https://gw.example.com/v1", Protocol: ProviderProtocolOpenAI},
 	}
 	for i, bad := range badProviders {
-		if _, err := renderDSHProvidersYAMLBlock(map[string]APIProvider{"gw": bad}); err == nil {
+		if _, err := renderDSHProvidersYAMLBlock(map[string]APIProvider{"gw": bad}, nil); err == nil {
 			t.Fatalf("renderDSHProvidersYAMLBlock accepted injection case #%d: %+v", i, bad)
 		}
 		if err := patchDSHSettingsYAML(settingsPath, map[string]APIProvider{"gw": bad}); err == nil {

@@ -71,12 +71,12 @@ func (u *desktopUpdater) checkWithPluginProvider(
 	var authErr *plugins.ErrAppUpdateAuthRequired
 	if errors.As(err, &authErr) {
 		if !interactive {
-			return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error())
+			return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error(), "")
 		}
 		sess, capErr := u.capturePluginAuth(ctx, prov)
 		if capErr != nil {
 			if errors.Is(capErr, errAuthBrowserCancelled) {
-				return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error())
+				return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error(), "")
 			}
 			u.setMenuLabel(prov.EffectiveAuthLabel(), true)
 			return u.handleCheckSyncError(channel, time.Now().UTC().Format(time.RFC3339), interactive, capErr)
@@ -86,13 +86,18 @@ func (u *desktopUpdater) checkWithPluginProvider(
 		}
 		res, err = prov.Check(ctx, req)
 		if errors.As(err, &authErr) {
+			_ = prov.ClearAuthSession()
 			applog.Warn("desktop", "update.plugin_auth_still_required",
 				"plugin", prov.PluginID,
 				"cookies", len(sess.Cookies),
 				"storageKeys", len(sess.Storage),
 				"hint", authErr.Error(),
 			)
-			return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error())
+			postAuthErr := dt(
+				"已完成登录但更新源仍未通过认证："+authErr.Error(),
+				"Sign-in completed, but the update source still rejected the session: "+authErr.Error(),
+			)
+			return u.handleCheckSyncAuthRequired(prov, channel, authErr.Error(), postAuthErr)
 		}
 	}
 
@@ -121,6 +126,7 @@ func (u *desktopUpdater) handleCheckSyncAuthRequired(
 	prov plugins.ActiveAppUpdateProvider,
 	channel updater.ReleaseChannel,
 	hint string,
+	errMsg string,
 ) updater.UpdateStatus {
 	label := prov.EffectiveAuthLabel()
 	u.setMenuLabel(label, true)
@@ -135,7 +141,7 @@ func (u *desktopUpdater) handleCheckSyncAuthRequired(
 		st.Available = false
 		st.ReleaseURL = strings.TrimSpace(prov.Spec.ReleaseURL)
 		st.Progress = nil
-		st.Error = ""
+		st.Error = strings.TrimSpace(errMsg)
 	})
 }
 
