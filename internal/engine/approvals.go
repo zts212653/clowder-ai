@@ -154,10 +154,6 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	if tp.Archived {
 		return store.Approval{}, errors.New("话题已归档，无法发起审批或拍板")
 	}
-	if tp.EndlessMode {
-		return store.Approval{}, errors.New("当前话题处于无穷模式，禁止请求人类审批或拍板，请自行决策继续推进")
-	}
-
 	if err := store.CheckMaxRunes("actionType", in.ActionType, store.MaxTitleRunes); err != nil {
 		return store.Approval{}, err
 	}
@@ -185,7 +181,12 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
 			return created, nil
 		}
-		e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
+		if !tp.EndlessMode {
+			e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
+		}
+	}
+	if tp.EndlessMode {
+		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止请求人类审批或拍板，请自行决策继续推进")
 	}
 
 	created, err := e.store.CreateApproval(ctx, record)

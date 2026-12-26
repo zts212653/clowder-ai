@@ -62,6 +62,7 @@ func (e *Engine) maybeReturnSingleHandoff(topicID string, speaker store.Agent, r
 			return true
 		}
 	}
+	e.resetEndlessNoToolStreak(topicID)
 	returnGoal := fmt.Sprintf("验收 %s 的产出，决定下一步推进或向人类统一汇报", speaker.DisplayName)
 	applog.Info("engine", "handoff.return", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", returnTo, "hop", reply.HopDepth+1)
 	if err := e.dispatchHandoffReturn(topicID, returnTo, speaker.DisplayName, returnGoal, reply, reply.HopDepth+1); err != nil {
@@ -128,6 +129,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 				}
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", reply.Action.Targets[0], "mode", "handoff", "hop", reply.HopDepth+1)
+			e.resetEndlessNoToolStreak(topicID)
 			handoffTarget := reply.Action.Targets[0]
 			paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
 			if qErr != nil {
@@ -174,6 +176,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 				then = speaker.ID
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", strings.Join(reply.Action.Targets, ","), "mode", "parallel", "then", then, "hop", reply.HopDepth+1)
+			e.resetEndlessNoToolStreak(topicID)
 			_ = e.dispatchTargetsWithDispatches(topicID, reply.Action.Targets, ModeIdeate, reply, false, reply.Action.Goal, reply.Action.Effort, "", reply.HopDepth+1, then, nil, reply.Action.Dispatches)
 			return
 		}

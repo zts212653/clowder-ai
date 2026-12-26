@@ -183,7 +183,7 @@ func (e *Engine) interruptSlotForReplace(topicID, agentID string) bool {
 
 // cancelSlots stops running agent(s) and clears pending queues without touching topic DB state.
 // It returns true if at least one matching busy/queued slot was canceled.
-func (e *Engine) cancelSlots(topicID, agentID string) bool {
+func (e *Engine) cancelSlots(topicID, agentID string, revokeEndless ...bool) bool {
 	matched := false
 	e.mu.Lock()
 	if agentID == "" {
@@ -191,6 +191,14 @@ func (e *Engine) cancelSlots(topicID, agentID string) bool {
 			e.slotCoord.topicStopEpoch = map[string]uint64{}
 		}
 		e.slotCoord.topicStopEpoch[topicID]++
+	}
+	if agentID == "" || (len(revokeEndless) > 0 && revokeEndless[0]) {
+		e.endless.cancelEpoch[topicID]++
+		if entry, ok := e.endless.timers[topicID]; ok {
+			entry.cancel()
+			delete(e.endless.timers, topicID)
+		}
+		delete(e.endless.noToolStreak, topicID)
 	}
 	for k, s := range e.slots {
 		if k.topicID != topicID {
@@ -406,12 +414,14 @@ func (e *Engine) otherActiveAgentIDs(topicID, excludedAgentID string) []string {
 
 func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 	agentID = strings.TrimSpace(agentID)
-	canceledLocal := e.cancelSlots(topicID, agentID)
+	ctx := context.Background()
+	tp, err := e.store.GetTopic(ctx, topicID)
+	stopEndless := err == nil && !tp.Archived && (agentID == "" || (tp.LeadAgentID != "" && tp.LeadAgentID == agentID))
+	canceledLocal := e.cancelSlots(topicID, agentID, stopEndless)
 	canceledRemote := e.cancelRemote(topicID, agentID)
 	canceledTarget := canceledLocal || canceledRemote
 	remainingIDs := e.otherActiveAgentIDs(topicID, agentID)
 
-	ctx := context.Background()
 	if !keepQueue && agentID == "" {
 		_, _, _ = e.store.ClearTopicQueue(ctx, topicID)
 		_, _ = e.store.SetTopicQueuePaused(ctx, topicID, false, "")
@@ -420,17 +430,14 @@ func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 		e.pausePendingQueueOnCancel(ctx, topicID, "已停止当前运行，排队项已暂挂，点击恢复继续")
 	}
 
-	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived {
 		return
 	}
-	stopEndless := agentID == "" || (tp.LeadAgentID != "" && tp.LeadAgentID == agentID)
 	if agentID != "" && !canceledTarget && !(stopEndless && tp.EndlessMode) {
 		return
 	}
 	if stopEndless {
-		tp.EndlessMode = false
-		tp.EndlessRounds = 0
+		_, _ = e.store.SetTopicEndlessMode(ctx, topicID, false)
 	}
 	loc := e.resolvedLocale(ctx)
 	if len(remainingIDs) > 0 {

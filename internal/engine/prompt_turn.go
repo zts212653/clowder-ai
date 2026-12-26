@@ -253,7 +253,7 @@ func writeTurnHistorySection(
 			return true
 		}
 		limit := 1500
-		if m.SenderType != store.SenderUser {
+		if !isDirectHumanMessage(*m) {
 			if m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
 				return true
 			}
@@ -281,7 +281,7 @@ func writeTurnHistorySection(
 	}
 	if reserve > 0 {
 		for _, m := range filtered[start:] {
-			if m.Channel != store.ChannelDM && m.SenderType == store.SenderUser && !seenIDs[m.ID] {
+			if isDirectHumanMessage(*m) && !seenIDs[m.ID] {
 				addHuman(m)
 				break
 			}

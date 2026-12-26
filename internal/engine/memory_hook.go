@@ -17,19 +17,19 @@ type TurnRecord struct {
 	UserText  string
 }
 
-// isLocalPublicUserMessage reports whether msg is a genuine local user public message:
-// persisted SenderUser, public channel, complete, with text, no friend/schedule/external-event
-// metadata. Attachments-only messages are skipped (their contents are never read here).
-func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
-	if msg.ID == "" || msg.SenderType != store.SenderUser {
-		return false
-	}
+func isDirectHumanMessage(msg store.Message) bool {
 	// Whitelist the local public channels instead of blocklisting DM: any future
 	// non-public channel must fail closed rather than silently feed the extractor.
-	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.Status != store.StatusComplete {
+	if msg.SenderType != store.SenderUser || strings.TrimSpace(msg.AgentID) != "" ||
+		(msg.Channel != "" && msg.Channel != store.ChannelPublic) || (msg.Status != "" && msg.Status != store.StatusComplete) ||
+		msg.EventMeta != nil || msg.ScheduleMeta != nil {
 		return false
 	}
-	if msg.EventMeta != nil || msg.ScheduleMeta != nil {
+	return true
+}
+
+func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
+	if msg.ID == "" || !isDirectHumanMessage(msg) {
 		return false
 	}
 	if strings.TrimSpace(msg.Content) == "" {

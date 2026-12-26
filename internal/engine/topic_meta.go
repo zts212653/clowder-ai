@@ -98,9 +98,7 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 		e.publishTopicUpdated(updated)
 		return updated, true, nil
 	}
-	tp.EndlessGoal = nextGoal
-	tp.EndlessGoalSource = store.EndlessGoalSourceManual
-	updated, err := e.store.UpdateTopic(ctx, tp)
+	updated, err := e.store.SetTopicEndlessGoalManual(ctx, topicID, nextGoal)
 	if err != nil {
 		return store.Topic{}, false, err
 	}

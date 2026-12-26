@@ -267,6 +267,10 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
+		writePermissionDenied(w, "remote tunnel is not allowed to enable RSI/endless mode or set its goal")
+		return
+	}
 
 	leadID := ""
 	if body.LeadAgentID != nil {
@@ -383,9 +387,15 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wasEndless := existing.EndlessMode
+	prevLeadID := existing.LeadAgentID
 	var body topicUpdatePayload
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	leadCleared := body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == ""
+	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
+		writePermissionDenied(w, "remote tunnel is not allowed to change RSI/endless control fields")
 		return
 	}
 	if body.LeadAgentID != nil {
@@ -407,6 +417,39 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	if body.AgentEfforts != nil {
 		if err := s.validateTopicAgentEfforts(r.Context(), body.AgentEfforts, existing.AgentEfforts); err != nil {
 			writeTopicValidationErr(w, err)
+			return
+		}
+	}
+	modeChange, targetMode := false, wasEndless
+	if body.EndlessMode != nil {
+		modeChange, targetMode = true, *body.EndlessMode
+	} else if leadCleared && wasEndless {
+		modeChange, targetMode = true, false
+	}
+	goalChanged := body.EndlessGoal != nil
+	nextGoal := ""
+	if goalChanged {
+		nextGoal = strings.TrimSpace(strings.ReplaceAll(*body.EndlessGoal, "\r\n", "\n"))
+		if err := store.CheckMaxRunes("endlessGoal", nextGoal, store.MaxSummaryRunes); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if modeChange && targetMode {
+		wantArchived := existing.Archived
+		if body.Archived != nil {
+			wantArchived = *body.Archived
+		}
+		wantLead := strings.TrimSpace(existing.LeadAgentID)
+		if body.LeadAgentID != nil {
+			wantLead = strings.TrimSpace(*body.LeadAgentID)
+		}
+		if wantArchived {
+			writeErr(w, http.StatusBadRequest, errors.New("话题已归档，无法开启 RSI 模式"))
+			return
+		}
+		if wantLead == "" {
+			writeErr(w, http.StatusBadRequest, errors.New("开启 RSI 模式必须先指定统筹成员"))
 			return
 		}
 	}
@@ -445,11 +488,25 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	if modeChange {
+		updated, err = s.store.SetTopicEndlessMode(r.Context(), id, targetMode)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if goalChanged {
+		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+	}
 	ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
 	s.engine.Broker().Publish(updated.ID, ev)
 	s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 
-	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, updated)
+	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -485,33 +542,6 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	}
 	if body.LeadAgentID != nil {
 		existing.LeadAgentID = strings.TrimSpace(*body.LeadAgentID)
-		if existing.LeadAgentID == "" && existing.EndlessMode {
-			existing.EndlessMode = false
-			existing.EndlessRounds = 0
-		}
-	}
-	if body.EndlessMode != nil {
-		if *body.EndlessMode {
-			if strings.TrimSpace(existing.LeadAgentID) == "" {
-				return errors.New("开启无穷模式必须先指定统筹成员")
-			}
-			existing.EndlessMode = true
-		} else {
-			existing.EndlessMode = false
-			existing.EndlessRounds = 0
-		}
-	}
-	if body.EndlessGoal != nil {
-		nextGoal := strings.TrimSpace(strings.ReplaceAll(*body.EndlessGoal, "\r\n", "\n"))
-		if err := store.CheckMaxRunes("endlessGoal", nextGoal, store.MaxSummaryRunes); err != nil {
-			return err
-		}
-		existing.EndlessGoal = nextGoal
-		if nextGoal != "" {
-			existing.EndlessGoalSource = store.EndlessGoalSourceManual
-		} else {
-			existing.EndlessGoalSource = ""
-		}
 	}
 	if body.PreferredAgentIDs != nil {
 		existing.PreferredAgentIDs = body.PreferredAgentIDs
@@ -525,8 +555,12 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	return nil
 }
 
-func (s *Server) applyTopicEndlessTransition(ctx context.Context, wasEndless bool, updated store.Topic) store.Topic {
-	if !wasEndless && updated.EndlessMode {
+func (s *Server) applyTopicEndlessTransition(ctx context.Context, wasEndless bool, prevLeadID string, updated store.Topic) store.Topic {
+	leadChanged := updated.EndlessMode && updated.LeadAgentID != "" && updated.LeadAgentID != prevLeadID
+	if (!wasEndless && updated.EndlessMode) || leadChanged {
+		if leadChanged {
+			s.engine.CancelEndlessTimer(updated.ID)
+		}
 		if _, sErr := s.engine.StartEndlessTopic(context.Background(), updated.ID); sErr == nil {
 			if refreshed, gErr := s.store.GetTopic(ctx, updated.ID); gErr == nil {
 				return refreshed

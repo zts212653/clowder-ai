@@ -14,7 +14,7 @@ description: >-
 
 ## 一、科学双环
 
-1. **科学内环**：每轮变更前先写可证伪假设；从干净基线 `champion_ref`（`git:<sha>` / worktree / 文件快照 `snap:<id>`）分叉实验；跑输先记录死路根因与重开信号，再**仅在独立分支 / 独立 worktree** 上物理回退（严禁覆盖用户脏工作区）；坚持**变异者 ≠ 评判者**（独立脚本复跑或异构队友盲评，未复验只能标 `待独立复验`，禁自报百分比）。等待长任务时在猫咖内可选用 `clowder topic wait <时长> --reason "..."` 休眠。
+1. **科学内环**：每轮变更前先写可证伪假设；从干净基线 `champion_ref`（`git:<sha>` / worktree / 文件快照 `snap:<id>`）分叉实验；跑输先记录死路根因与重开信号，再**仅在独立分支 / 独立 worktree** 上物理回退（严禁覆盖用户脏工作区）；坚持**变异者 ≠ 评判者**（独立脚本复跑或异构队友盲评，未复验只能标 `待独立复验`，禁自报百分比）。
 2. **递归外环（Meta-Loop）**：遇到尾部连续 ≥3 轮 `同层调参` 无推进、刷分漏洞或人类新纠偏时，先升级机制——把新反例/底线焊进验收脚本升代 `e_k → e_{k+1}`（拿旧冠军与旧坏样本重测新尺子，严禁跨代混比），并将防偏经验固化为单测/守卫/Skill。切入 `换架构` / `升尺子` / `改势场` 或取得净收益后黄牌自动解除。
 
 ## 二、`rsi/evolution.md` 契约
@@ -43,9 +43,9 @@ last_progress: R7 · 14 分钟前
 
 ## 三、渲染与发布（复用猫咖 Works）
 
-1. 生成零依赖自包含离线报告（CSP `default-src 'none'`，0 按钮 / 0 `<script>` / 0 网络请求）：
+1. 生成零依赖自包含离线报告（CSP `default-src 'none'`，0 按钮 / 0 `<script>` / 0 网络请求）；渲染器随技能目录提供（同技能目录 `scripts/render_report.mjs`）：
    ```bash
-   node scripts/rsi/render_report.mjs rsi/evolution.md -o rsi/index.html
+   node "<rsi-evolution 技能目录>/scripts/render_report.mjs" rsi/evolution.md -o rsi/index.html
    ```
 2. **猫咖宿主内**直接复用现成作品库（自动获得严格 CSP 沙箱、`v1→vN` 历史叠版、SSE 自动刷新、右栏「产出」直达与手机查看）。因 `slug` 全局唯一，**必须带话题/任务短标识防多话题串版**（如取 `$CLOWDER_TOPIC_ID` 前 8 位或稳定任务名）：
    ```bash
@@ -53,3 +53,9 @@ last_progress: R7 · 14 分钟前
    ```
    建议阶段里程碑正式发布；若需逐轮叠版请务必带 `--silent --note "第 N 轮 ..."` 避免刷屏时间线。
 3. **脱离猫咖纯 CLI** 运行时，直接用浏览器双击打开离线 `rsi/index.html`。
+
+## 四、通用经验
+
+1. **非 Git 伞形目录**：先定位实际改动的子仓根，在子仓的独立分支 / 独立 worktree 做实验与物理回退，严禁在伞形父目录直接覆盖或就地回退。
+2. **单任务单看板**：同一任务只维护唯一看板 slug（不同任务用话题/题目短标识隔离）；仅阶段里程碑用 `clowder work publish rsi/index.html --slug "<唯一 slug>" --title "RSI 演化看板" --silent --note "..."` 叠版，停更旧门户防双写。
+3. **多子题 / 多算子分块立尺**：`## 棘轮` 下按「子题 + 代际」分别分块（每块独立尺子说明与表格），严禁混表跨代比指标。
