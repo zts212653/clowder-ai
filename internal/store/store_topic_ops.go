@@ -50,15 +50,15 @@ func (s *Store) ConsumeTopicReturnHook(ctx context.Context, topicID string) (ret
 
 // SetTopicEndlessGoalIfEmpty populates endless_goal when empty, or refreshes an agent-sourced draft
 // when allowOverwriteAgent is true (manual sources remain immutable).
-func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, source string, allowOverwriteAgent bool) (Topic, bool, error) {
+func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, source, expectedLeadID string, allowOverwriteAgent bool) (Topic, bool, error) {
 	goal = strings.TrimSpace(goal)
 	source = strings.TrimSpace(source)
 	if goal == "" || source == "" {
 		return Topic{}, false, nil
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ? AND ((endless_goal = '' AND endless_goal_source = '') OR (? = 1 AND endless_goal_source = 'agent'))`,
-		goal, source, formatSortableTimestamp(s.nowUTC()), topicID, boolToInt(allowOverwriteAgent),
+		`UPDATE topics SET endless_goal = ?, endless_goal_source = ?, updated_at = ? WHERE id = ? AND endless_mode = 1 AND archived_at = '' AND lead_agent_id = ? AND ((endless_goal = '' AND endless_goal_source = '') OR (? = 1 AND endless_goal_source = 'agent'))`,
+		goal, source, formatSortableTimestamp(s.nowUTC()), topicID, expectedLeadID, boolToInt(allowOverwriteAgent),
 	)
 	if err != nil {
 		return Topic{}, false, err

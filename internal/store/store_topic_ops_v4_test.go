@@ -45,4 +45,7 @@ func TestRSIV4NarrowWritesCASAndPause(t *testing.T) {
 	if _, ok, err := st.PauseEndlessTopicIfActive(ctx, tp.ID, "lead", 1, "过期暂停"); err != nil || ok {
 		t.Fatalf("human after seq must invalidate pause: ok=%v err=%v", ok, err)
 	}
+	if _, ok, err := st.SetTopicEndlessGoalIfEmpty(ctx, tp.ID, "新", EndlessGoalSourceAgent, "other", false); err != nil || ok {
+		t.Fatalf("stale lead CAS: ok=%v err=%v", ok, err)
+	}
 }

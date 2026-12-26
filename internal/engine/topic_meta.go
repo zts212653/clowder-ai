@@ -86,7 +86,7 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 		if strings.TrimSpace(tp.LeadAgentID) != "" && agentID != strings.TrimSpace(tp.LeadAgentID) {
 			return tp, false, errors.New("仅本话题统筹成员可首次起草无穷模式目标")
 		}
-		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent, allowOverwrite)
+		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent, strings.TrimSpace(tp.LeadAgentID), allowOverwrite)
 		if err != nil {
 			return store.Topic{}, false, err
 		}
@@ -110,9 +110,9 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 
 func (e *Engine) isDirectHumanTurn(topicID, agentID string) bool {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	s := e.slots[slotKey{topicID: topicID, agentID: agentID}]
-	e.mu.Unlock()
-	return s != nil && s.busy && s.activeDirectHuman
+	return s != nil && s.active != nil && s.activeDirectHuman
 }
 
 func sanitizeEndlessGoal(raw string) string {

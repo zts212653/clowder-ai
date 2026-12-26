@@ -463,9 +463,6 @@ func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 	if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
 		e.publishTopicUpdated(updated)
 	}
-	if stopEndless {
-		e.CancelEndlessTimer(topicID)
-	}
 }
 
 // Cancel stops running agent(s) and clears pending queues when agentID is empty.
