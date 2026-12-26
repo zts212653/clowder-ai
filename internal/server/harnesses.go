@@ -88,9 +88,11 @@ func (s *Server) invalidateHarnessesCache() {
 // supersedeHarnessesProbeForAdapter resets cached auth/model state for adapter back to its
 // fallback skeleton and cancels any stale in-flight probe while preserving Installed/Path/Version
 // and other adapters' cached entries until the replacement probe finishes.
-func (s *Server) supersedeHarnessesProbeForAdapter(adapter string) {
+// It reports whether any prior cache or in-flight probe existed and should be refreshed.
+func (s *Server) supersedeHarnessesProbeForAdapter(adapter string) bool {
 	adp := strings.ToLower(strings.TrimSpace(adapter))
 	s.harnessState.mu.Lock()
+	hadState := len(s.harnessState.cache) > 0 || s.harnessState.inFlight != nil
 	if adp != "" && len(s.harnessState.cache) > 0 {
 		next := make([]runtime.DetectedHarness, len(s.harnessState.cache))
 		copy(next, s.harnessState.cache)
@@ -122,6 +124,7 @@ func (s *Server) supersedeHarnessesProbeForAdapter(adapter string) {
 	s.harnessState.generation++
 	s.harnessState.inFlight = nil
 	s.harnessState.mu.Unlock()
+	return hadState
 }
 
 // triggerAsyncHarnessRefresh schedules a tracked background harness refresh that is

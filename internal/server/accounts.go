@@ -46,13 +46,15 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 		default:
 			log.Printf("accounts: preserved unbound sessions adapter=%s reason=%s affected_agents=0 deleted_sessions=0", adapter, ev.Reason)
 		}
-		s.supersedeHarnessesProbeForAdapter(adapter)
+		shouldRefresh := s.supersedeHarnessesProbeForAdapter(adapter)
 		if s.quotas != nil {
 			s.quotas.InvalidateProvider(adapter)
 			s.quotas.TriggerBackgroundRefresh(adapter, true)
 		}
 		s.publishAgentsChanged(context.Background(), nil)
-		s.triggerAsyncHarnessRefresh(true, 12*time.Second)
+		if shouldRefresh {
+			s.triggerAsyncHarnessRefresh(true, 12*time.Second)
+		}
 	})
 	if s.webSearch != nil {
 		s.webSearch.SetCodexAuthProvider(mgr.BestCodexAuth)
