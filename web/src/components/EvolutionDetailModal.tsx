@@ -150,7 +150,10 @@ export function EvolutionDetailModal({
   const [undoError, setUndoError] = useState("");
   const [conflict, setConflict] = useState<ConflictInfo | null>(null);
 
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const approval = detail?.approval ?? initialApproval;
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);

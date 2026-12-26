@@ -109,16 +109,9 @@ export function formatEvolutionVersionLabel(
   if (opts.failed) {
     return opts.baseVersion != null ? L(`基于 v${opts.baseVersion}（未生效）`, `Based on v${opts.baseVersion} (not applied)`) : "";
   }
-  if (opts.remote && (opts.baseVersion == null || opts.afterVersion == null || opts.afterVersion <= 0)) {
-    return "";
-  }
-  if (opts.baseVersion == null && (opts.afterVersion == null || opts.afterVersion <= 0)) return "";
-  const after = opts.afterVersion != null && opts.afterVersion > 0 ? opts.afterVersion : undefined;
-  if (opts.baseVersion == null && after == null) return "";
-  const base = opts.baseVersion != null ? `v${opts.baseVersion}` : "v?";
-  const next = after != null ? `v${after}` : "v?";
+  if (opts.baseVersion == null || opts.afterVersion == null || opts.afterVersion <= 0) return "";
   const undo = opts.undoVersion != null && opts.undoVersion > 0 ? ` → v${opts.undoVersion}` : "";
-  return `${base} → ${next}${undo}`;
+  return `v${opts.baseVersion} → v${opts.afterVersion}${undo}`;
 }
 
 export interface EvolutionUndoErrorResult {

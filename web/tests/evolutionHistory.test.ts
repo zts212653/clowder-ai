@@ -117,9 +117,10 @@ test("evolution fallback labels and blocked undo reasons use human Chinese text"
   assert.match(formatEvolutionUndoBlockedReason("already_undone", L), /已经撤回/);
 });
 
-test("formatEvolutionVersionLabel hides fake versions on failure and unknown versions on remote", () => {
+test("formatEvolutionVersionLabel hides fake versions on failure and incomplete versions everywhere", () => {
   assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 0, failed: true }, L), "基于 v15（未生效）");
   assert.equal(formatEvolutionVersionLabel({ afterVersion: 0, failed: true }, L), "");
+  assert.equal(formatEvolutionVersionLabel({ afterVersion: 16 }, L), "");
   assert.equal(formatEvolutionVersionLabel({ afterVersion: 16, remote: true }, L), "");
   assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 16, remote: true }, L), "v15 → v16");
   assert.equal(formatEvolutionVersionLabel({ baseVersion: 15, afterVersion: 16, undoVersion: 17 }, L), "v15 → v16 → v17");
