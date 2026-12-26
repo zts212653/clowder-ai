@@ -17,10 +17,10 @@ WIN_ARCH ?= amd64
 LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
-	go test -trimpath -race -parallel 4 ./...
+	node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
 
 test-fmt:
 	@unformatted=$$(gofmt -l *.go ./cmd ./internal ./scripts); \
@@ -32,7 +32,7 @@ test-fmt:
 	@echo "[gofmt] PASS"
 
 test-web:
-	cd web && pnpm lint && pnpm test && pnpm build
+	cd web && pnpm lint && node ../scripts/test-budget.mjs web --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- tests/*.test.ts && pnpm build
 
 test-windows-compile:
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath ./cmd/clowder ./cmd/clowder-desktop ./internal/...

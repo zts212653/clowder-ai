@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   go-test:
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -23,13 +26,58 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Detect Go / NSIS changes
+        id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          FILES=""
+          COMPLETE=1
+          if [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]]; then
+            if ! FILES="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' 2>/dev/null)"; then
+              COMPLETE=0
+            fi
+          elif [[ "$EVENT_NAME" == push && -n "$BEFORE" && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            if ! OUT="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${SHA}" --jq 'if (.files | length) >= 250 then "__TRUNCATED__" else (.files[].filename) end' 2>/dev/null)"; then
+              COMPLETE=0
+            elif [[ "$OUT" == "__TRUNCATED__" ]]; then
+              COMPLETE=0
+            else
+              FILES="$OUT"
+            fi
+          else
+            COMPLETE=0
+          fi
+
+          GO_RUN=true
+          NSIS_RUN=true
+          if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/|^\.github/workflows/ci\.yml$)'; then
+              GO_RUN=false
+            fi
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^build/desktop/windows/nsis/|^\.github/workflows/ci\.yml$)'; then
+              NSIS_RUN=false
+            fi
+          fi
+          echo "go=$GO_RUN" >> "$GITHUB_OUTPUT"
+          echo "nsis=$NSIS_RUN" >> "$GITHUB_OUTPUT"
+          echo "[changes] complete=$COMPLETE go=$GO_RUN nsis=$NSIS_RUN"
+
       - name: Setup Go
+        if: steps.changes.outputs.go == 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Resolve Go cache directories
+        if: steps.changes.outputs.go == 'true'
         id: go-cache-dirs
         shell: bash
         run: |
@@ -37,6 +85,7 @@ jobs:
           printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Go modules
+        if: steps.changes.outputs.go == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
@@ -45,6 +94,7 @@ jobs:
             gomod-${{ runner.os }}-
 
       - name: Cache Go build artifacts (rolling)
+        if: steps.changes.outputs.go == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
@@ -62,19 +112,19 @@ jobs:
       - name: Anti-rot complexity ratchet gate
         if: matrix.os == 'ubuntu-latest'
         run: |
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/health/check.mjs --base none --github-summary
 
       - name: Run Go tests (Linux with race detector)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.go == 'true'
         run: |
           make test-fmt
           go vet ./cmd/clowder ./internal/...
-          go test -race -parallel 4 ./cmd/clowder ./internal/...
+          node scripts/test-budget.mjs go --profile ci-linux --enforce --github-summary -- -race -parallel 4 ./cmd/clowder ./internal/...
 
       - name: Verify Windows installer upgrades
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && steps.changes.outputs.nsis == 'true'
         shell: pwsh
         working-directory: build/desktop/windows/nsis
         run: |
@@ -137,7 +187,7 @@ jobs:
           }
 
       - name: Run Go tests (Windows native)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && steps.changes.outputs.go == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -151,6 +201,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   web-test:
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -160,26 +213,75 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Detect Web changes
+        id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          FILES=""
+          COMPLETE=1
+          if [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]]; then
+            if ! FILES="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' 2>/dev/null)"; then
+              COMPLETE=0
+            fi
+          elif [[ "$EVENT_NAME" == push && -n "$BEFORE" && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            if ! OUT="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${SHA}" --jq 'if (.files | length) >= 250 then "__TRUNCATED__" else (.files[].filename) end' 2>/dev/null)"; then
+              COMPLETE=0
+            elif [[ "$OUT" == "__TRUNCATED__" ]]; then
+              COMPLETE=0
+            else
+              FILES="$OUT"
+            fi
+          else
+            COMPLETE=0
+          fi
+
+          WEB_RUN=true
+          if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^web/|^Makefile$|^\.github/workflows/ci\.yml$|^scripts/health/bundle_budget\.mjs$|^scripts/test-budget\.)'; then
+              WEB_RUN=false
+            fi
+          fi
+          echo "web=$WEB_RUN" >> "$GITHUB_OUTPUT"
+          echo "[changes] complete=$COMPLETE web=$WEB_RUN"
+
       - name: Setup pnpm
+        if: steps.changes.outputs.web == 'true'
         uses: pnpm/action-setup@v4
         with:
           version: 10
 
       - name: Setup Node.js
+        if: steps.changes.outputs.web == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "pnpm"
           cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Lint, typecheck, test, and verify entry bundle budget (Linux)
-        if: matrix.os == 'ubuntu-latest'
+      - name: Install web dependencies (Linux)
+        if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.web == 'true'
         run: |
           (cd web && (pnpm install --frozen-lockfile || pnpm install))
-          make test-web
+
+      - name: Lint and unit test web (Linux)
+        if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.web == 'true'
+        run: |
+          cd web && pnpm lint && node ../scripts/test-budget.mjs web --profile ci-linux --enforce --github-summary -- tests/*.test.ts
+
+      - name: Typecheck, build, and verify entry bundle budget (Linux)
+        if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.web == 'true'
+        run: |
+          cd web && pnpm build
 
       - name: Run web tests (Windows native)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && steps.changes.outputs.web == 'true'
         shell: pwsh
         working-directory: web
         run: |
@@ -269,7 +371,7 @@ jobs:
             SCHEMA_FLAG=1
           fi
 
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs|review_warn\.mjs|rsi_probe\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/test-budget\.(mjs|json)|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs|review_warn\.mjs|rsi_probe\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
           ENGINE_ADDED="$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- 'internal/engine/*.go' ':(exclude)*_test.go' | awk '{sum += $1} END {print sum + 0}')"
 
           {

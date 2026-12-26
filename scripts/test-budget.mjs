@@ -1,0 +1,406 @@
+#!/usr/bin/env node
+/**
+ * Zero-overhead physical test-duration budget guard for Go (`go test -json`)
+ * and Web (`node --test --test-reporter=tap`).
+ *
+ * Parses the real timing stream produced while tests already run, prints the
+ * slowest tests/packages on every run, and fails PRs when any test or package
+ * exceeds its physical duration budget (or its explicitly ratcheted allowlist).
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DEFAULT_MODULE_PREFIX = "github.com/meow-club/clowder-ai-air/";
+const round2 = (n) => Math.round(n * 100) / 100;
+const round1 = (n) => Math.round(n * 10) / 10;
+
+export function shortPkgName(pkg, prefix = DEFAULT_MODULE_PREFIX) {
+  const s = String(pkg || "");
+  return prefix && s.startsWith(prefix) ? s.slice(prefix.length) : s;
+}
+
+export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
+  const tests = [];
+  const packages = [];
+  const testOutputs = new Map();
+  const pkgOutputs = new Map();
+  const nonJsonLines = [];
+  let failedTests = 0;
+  let failedPackages = 0;
+
+  function feedLine(raw, { onFailOutput, onPackageDone } = {}) {
+    const line = String(raw || "");
+    if (!line.trim()) return;
+    if (!line.startsWith("{")) {
+      nonJsonLines.push(line);
+      onFailOutput?.(line + "\n");
+      return;
+    }
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      nonJsonLines.push(line);
+      onFailOutput?.(line + "\n");
+      return;
+    }
+    const pkg = shortPkgName(ev.Package, prefix);
+    const test = typeof ev.Test === "string" ? ev.Test : "";
+    const action = ev.Action;
+
+    if (action === "output" && typeof ev.Output === "string") {
+      if (test) {
+        const k = `${pkg}::${test}`;
+        const buf = testOutputs.get(k) || [];
+        buf.push(ev.Output);
+        testOutputs.set(k, buf);
+      } else {
+        const buf = pkgOutputs.get(pkg) || [];
+        buf.push(ev.Output);
+        pkgOutputs.set(pkg, buf);
+      }
+      return;
+    }
+
+    if (test) {
+      if (action === "pass" || action === "fail" || action === "skip") {
+        const k = `${pkg}::${test}`;
+        const out = testOutputs.get(k);
+        if (action === "fail") {
+          failedTests++;
+          if (out?.length) onFailOutput?.(out.join(""));
+        }
+        testOutputs.delete(k);
+        if ((action === "pass" || action === "fail") && !test.includes("/")) {
+          tests.push({
+            key: k,
+            pkg,
+            test,
+            sec: round2(Number(ev.Elapsed) || 0),
+            failed: action === "fail",
+          });
+        }
+      }
+      return;
+    }
+
+    if (action === "pass" || action === "fail" || action === "skip") {
+      const out = pkgOutputs.get(pkg) || [];
+      const joined = out.join("");
+      const cached = Boolean(ev.Cached) || joined.includes("(cached)");
+      const sec = round2(Number(ev.Elapsed) || 0);
+      if (action === "fail") {
+        failedPackages++;
+        if (joined) onFailOutput?.(joined);
+      }
+      pkgOutputs.delete(pkg);
+      if (action === "pass" || action === "fail") {
+        const rec = { pkg, sec, cached, failed: action === "fail" };
+        packages.push(rec);
+        onPackageDone?.(rec);
+      }
+    }
+  }
+
+  return {
+    feedLine,
+    result: () => ({ tests, packages, failedTests, failedPackages, nonJsonLines }),
+  };
+}
+
+export function parseNodeTapLines(lines) {
+  const tests = [];
+  let totalSec = 0;
+  let current = null;
+  let inYaml = false;
+  let failedTests = 0;
+  let passCount = 0;
+
+  for (const raw of lines) {
+    const line = String(raw || "");
+    // Top-level TAP result line starts at column 0: `ok 1 - name` or `not ok 2 - name`
+    const topMatch = /^(ok|not ok)\s+\d+\s+-\s+(.*)$/.exec(line);
+    if (topMatch) {
+      const failed = topMatch[1] === "not ok";
+      const name = topMatch[2].trim();
+      if (failed) failedTests++;
+      else passCount++;
+      current = { key: name, name, sec: 0, failed };
+      tests.push(current);
+      inYaml = false;
+      continue;
+    }
+    if (current && /^\s{2}---\s*$/.test(line)) {
+      inYaml = true;
+      continue;
+    }
+    if (current && inYaml && /^\s{2}\.\.\.\s*$/.test(line)) {
+      inYaml = false;
+      current = null;
+      continue;
+    }
+    if (current && inYaml) {
+      const dm = /^\s+duration_ms:\s*([\d.]+)/.exec(line);
+      if (dm) current.sec = round2(Number(dm[1]) / 1000);
+      continue;
+    }
+    const totMatch = /^#\s+duration_ms\s+([\d.]+)/.exec(line);
+    if (totMatch) totalSec = round2(Number(totMatch[1]) / 1000);
+  }
+  return { tests, totalSec, passCount, failedTests };
+}
+
+function validatePositiveNumber(v, label) {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+    throw new Error(`Invalid test-budget config: ${label} must be a positive number`);
+  }
+}
+
+export function evaluateBudget({ mode, tests = [], packages = [], budget, profile = "local" }) {
+  if (!budget || typeof budget !== "object") throw new Error("Missing test-budget configuration");
+  const spec = budget[mode];
+  if (!spec || typeof spec !== "object") throw new Error(`Missing test-budget.${mode} section`);
+  validatePositiveNumber(spec.maxTestSec, `${mode}.maxTestSec`);
+  if (spec.maxPackageSec !== undefined && spec.maxPackageSec !== null) {
+    validatePositiveNumber(spec.maxPackageSec, `${mode}.maxPackageSec`);
+  }
+
+  const profileCfg = budget.profiles?.[profile] || {};
+  const scale = typeof profileCfg.scale === "number" && profileCfg.scale > 0 ? profileCfg.scale : 1;
+  const maxTestSec = round1(spec.maxTestSec * scale);
+  const maxPackageSec = spec.maxPackageSec ? round1(spec.maxPackageSec * scale) : null;
+  const allowTests = spec.allowSlowTests || {};
+  const allowPkgs = spec.allowSlowPackages || {};
+
+  for (const [k, v] of Object.entries(allowTests)) validatePositiveNumber(v, `${mode}.allowSlowTests[${k}]`);
+  for (const [k, v] of Object.entries(allowPkgs)) validatePositiveNumber(v, `${mode}.allowSlowPackages[${k}]`);
+
+  const violations = [];
+  const tightenable = [];
+
+  for (const t of tests) {
+    const baseCap = allowTests[t.key];
+    const limit = baseCap !== undefined ? round1(baseCap * scale) : maxTestSec;
+    if (t.sec > limit) {
+      violations.push({
+        kind: "slow-test",
+        key: t.key,
+        sec: t.sec,
+        limit,
+        allowlisted: baseCap !== undefined,
+        message: `单条测试超时：${t.key} 耗时 ${t.sec.toFixed(2)}s > 上限 ${limit.toFixed(1)}s${baseCap !== undefined ? "（已达白名单封顶）" : ""}`,
+      });
+    } else if (baseCap !== undefined && t.sec > 0 && t.sec <= round1(maxTestSec * 0.8)) {
+      tightenable.push(`${t.key}（实测 ${t.sec.toFixed(2)}s，已低于默认红线 ${maxTestSec.toFixed(1)}s，可移出白名单）`);
+    }
+  }
+
+  if (maxPackageSec !== null) {
+    for (const p of packages) {
+      if (p.cached) continue;
+      const baseCap = allowPkgs[p.pkg];
+      const limit = baseCap !== undefined ? round1(baseCap * scale) : maxPackageSec;
+      if (p.sec > limit) {
+        violations.push({
+          kind: "slow-package",
+          key: p.pkg,
+          sec: p.sec,
+          limit,
+          allowlisted: baseCap !== undefined,
+          message: `单包测试超时：${p.pkg} 耗时 ${p.sec.toFixed(2)}s > 上限 ${limit.toFixed(1)}s${baseCap !== undefined ? "（已达白名单封顶）" : ""}`,
+        });
+      }
+    }
+  }
+
+  const topTests = [...tests].sort((a, b) => b.sec - a.sec).slice(0, 8);
+  const topPackages = [...packages].filter((p) => !p.cached).sort((a, b) => b.sec - a.sec).slice(0, 6);
+
+  return {
+    passed: violations.length === 0,
+    violations,
+    tightenable,
+    topTests,
+    topPackages,
+    limits: { profile, scale, maxTestSec, maxPackageSec },
+  };
+}
+
+export function expandSimpleGlobs(args, cwd = process.cwd()) {
+  const out = [];
+  for (const arg of args) {
+    if (!arg.includes("*") || arg.startsWith("-")) {
+      out.push(arg);
+      continue;
+    }
+    const dir = path.dirname(arg);
+    const base = path.basename(arg);
+    const absDir = path.resolve(cwd, dir);
+    if (!fs.existsSync(absDir)) {
+      out.push(arg);
+      continue;
+    }
+    const re = new RegExp("^" + base.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+    const matched = fs.readdirSync(absDir)
+      .filter((name) => re.test(name))
+      .sort()
+      .map((name) => path.join(dir, name));
+    if (matched.length > 0) out.push(...matched);
+    else out.push(arg);
+  }
+  return out;
+}
+
+function formatSummary(mode, evalRes, totalSec) {
+  const { limits, topTests, topPackages, violations, tightenable } = evalRes;
+  const lines = [];
+  const capDesc = limits.maxPackageSec
+    ? `单条≤${limits.maxTestSec}s · 单包≤${limits.maxPackageSec}s`
+    : `单条≤${limits.maxTestSec}s`;
+  lines.push(`[test-budget:${mode}] profile=${limits.profile} (${capDesc}) · wall=${totalSec.toFixed(1)}s · ${evalRes.passed ? "PASS" : `FAIL (${violations.length})`}`);
+  if (topPackages.length > 0) {
+    lines.push("  最慢包: " + topPackages.slice(0, 5).map((p) => `${p.pkg} ${p.sec.toFixed(1)}s`).join(" | "));
+  }
+  if (topTests.length > 0) {
+    lines.push("  最慢单测 Top 5:");
+    for (const t of topTests.slice(0, 5)) {
+      lines.push(`    ${t.sec.toFixed(2).padStart(6)}s  ${t.key}`);
+    }
+  }
+  for (const v of violations) lines.push(`  ✗ ${v.message}`);
+  for (const tip of tightenable.slice(0, 3)) lines.push(`  ↓ ${tip}`);
+  return lines.join("\n");
+}
+
+function appendGithubSummary(mode, evalRes, totalSec) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  const rows = evalRes.topTests.slice(0, 8)
+    .map((t) => `| \`${t.key.replace(/\|/g, "\\|")}\` | ${t.sec.toFixed(2)}s |`)
+    .join("\n");
+  const md = [
+    `### Test Duration Budget (\`${mode}\` · ${evalRes.limits.profile} · ${evalRes.passed ? "PASS" : "FAIL"} · ${totalSec.toFixed(1)}s)`,
+    "",
+    "| Slowest Test | Duration |",
+    "|---|---:|",
+    rows || "| (none) | 0.00s |",
+    "",
+  ].join("\n");
+  fs.appendFileSync(summaryPath, md, "utf8");
+}
+
+function parseCliArgs(argv) {
+  const sep = argv.indexOf("--");
+  const head = sep >= 0 ? argv.slice(0, sep) : argv;
+  const cmdArgs = sep >= 0 ? argv.slice(sep + 1) : [];
+  const mode = head[0];
+  let budgetPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "test-budget.json");
+  let profile = "local";
+  let enforce = false;
+  let githubSummary = false;
+  for (let i = 1; i < head.length; i++) {
+    const a = head[i];
+    if (a === "--budget" && head[i + 1]) budgetPath = path.resolve(head[++i]);
+    else if (a === "--profile" && head[i + 1]) profile = head[++i];
+    else if (a === "--enforce") enforce = true;
+    else if (a === "--github-summary") githubSummary = true;
+  }
+  return { mode, budgetPath, profile, enforce, githubSummary, cmdArgs };
+}
+
+async function runGo(opts, budget) {
+  const args = opts.cmdArgs.includes("-json") ? [...opts.cmdArgs] : ["-json", ...opts.cmdArgs];
+  const parser = createGoStreamParser(budget.go?.modulePrefix || DEFAULT_MODULE_PREFIX);
+  const t0 = Date.now();
+
+  const exitCode = await new Promise((resolve, reject) => {
+    const child = spawn("go", ["test", ...args], { stdio: ["inherit", "pipe", "pipe"] });
+    let buf = "";
+    const flush = (chunk) => {
+      buf += chunk.toString("utf8");
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        parser.feedLine(line, {
+          onFailOutput: (txt) => process.stderr.write(txt),
+          onPackageDone: (rec) => {
+            const status = rec.failed ? "FAIL" : "ok  ";
+            const dur = rec.cached ? "(cached)" : `${rec.sec.toFixed(2)}s`;
+            process.stdout.write(`${status}\t${rec.pkg}\t${dur}\n`);
+          },
+        });
+      }
+    };
+    child.stdout.on("data", flush);
+    child.stderr.on("data", (d) => process.stderr.write(d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (buf.trim()) parser.feedLine(buf.trim(), { onFailOutput: (txt) => process.stderr.write(txt) });
+      resolve(code ?? 1);
+    });
+  });
+
+  const totalSec = (Date.now() - t0) / 1000;
+  const parsed = parser.result();
+  const evalRes = evaluateBudget({ mode: "go", tests: parsed.tests, packages: parsed.packages, budget, profile: opts.profile });
+  console.log(formatSummary("go", evalRes, totalSec));
+  if (opts.githubSummary) appendGithubSummary("go", evalRes, totalSec);
+  if (exitCode !== 0) process.exit(exitCode);
+  if (opts.enforce && !evalRes.passed) process.exit(1);
+}
+
+async function runWeb(opts, budget) {
+  const expanded = expandSimpleGlobs(opts.cmdArgs);
+  const hasReporter = expanded.some((a) => a.startsWith("--test-reporter"));
+  const nodeArgs = ["--test", ...(hasReporter ? [] : ["--test-reporter=tap"]), ...expanded];
+  const t0 = Date.now();
+  const lines = [];
+
+  const exitCode = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, nodeArgs, { stdio: ["inherit", "pipe", "pipe"] });
+    let buf = "";
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        lines.push(line);
+      }
+    });
+    child.stderr.on("data", (d) => process.stderr.write(d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (buf.trim()) lines.push(buf.trim());
+      resolve(code ?? 1);
+    });
+  });
+
+  const totalSec = (Date.now() - t0) / 1000;
+  const parsed = parseNodeTapLines(lines);
+  if (exitCode !== 0) {
+    process.stderr.write(lines.join("\n") + "\n");
+  } else {
+    console.log(`[web-tests] ${parsed.passCount} passed (${parsed.totalSec.toFixed(2)}s)`);
+  }
+  const evalRes = evaluateBudget({ mode: "web", tests: parsed.tests, budget, profile: opts.profile });
+  console.log(formatSummary("web", evalRes, totalSec));
+  if (opts.githubSummary) appendGithubSummary("web", evalRes, totalSec);
+  if (exitCode !== 0) process.exit(exitCode);
+  if (opts.enforce && !evalRes.passed) process.exit(1);
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.mode !== "go" && opts.mode !== "web") {
+    console.error("Usage: node scripts/test-budget.mjs <go|web> [--budget path] [--profile name] [--enforce] [--github-summary] -- <args...>");
+    process.exit(2);
+  }
+  const budget = JSON.parse(fs.readFileSync(opts.budgetPath, "utf8"));
+  if (opts.mode === "go") await runGo(opts, budget);
+  else await runWeb(opts, budget);
+}

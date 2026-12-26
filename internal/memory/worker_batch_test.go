@@ -285,6 +285,7 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("survives_frequent_restarts", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
 			var calls atomic.Int32
@@ -295,22 +296,22 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 			svc := openSvc(t, dir, WithCompleter(comp))
 			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "restart-pair alpha"})
 			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "restart-pair-alpha"})
-			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 5, AgentID: "agent-a"})
 			must(t, err == nil, "set config: %v", err)
 
-			// Restart every 2h for 8h total; none of the single uptimes reach 10h.
+			// Restart every 1m for 4m total; none of the single uptimes reach 5m.
 			for range 4 {
-				time.Sleep(2 * time.Hour)
+				time.Sleep(1 * time.Minute)
 				synctest.Wait()
 				must(t, calls.Load() == 0, "dream fired early after restart loop: calls=%d", calls.Load())
 				must(t, svc.Close() == nil, "close before restart")
 				svc = openSvc(t, dir, WithCompleter(comp))
 			}
 
-			// Final 2h reaches 10h elapsed since enable despite only 2h uptime after last restart.
-			time.Sleep(2*time.Hour + defaultWorkerTickInterval)
+			// Final 1m reaches 5m elapsed since enable despite only 1m uptime after last restart.
+			time.Sleep(1*time.Minute + defaultWorkerTickInterval)
 			synctest.Wait()
-			must(t, calls.Load() == 1, "expected 1 auto dream after 10h across restarts, got %d", calls.Load())
+			must(t, calls.Load() == 1, "expected 1 auto dream after 5m across restarts, got %d", calls.Load())
 			runs, err := svc.ListDreams(ctx)
 			must(t, err == nil && len(runs) == 1 && runs[0].Reason == "idle", "runs=%+v err=%v", runs, err)
 			items, err := svc.ListItems(ctx, "", ScopeGlobal)
@@ -319,6 +320,7 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 	})
 
 	t.Run("legacy_enabled_without_anchor_runs_promptly", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
 			var calls atomic.Int32
@@ -345,6 +347,7 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 	})
 
 	t.Run("config_update_preserves_elapsed_interval", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
 			var calls atomic.Int32
@@ -355,15 +358,15 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 			svc := openSvc(t, dir, WithCompleter(comp))
 			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "shorten-pair one"})
 			save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "shorten-pair-one"})
-			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+			_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 10, AgentID: "agent-a"})
 			must(t, err == nil, "enable dream: %v", err)
 
-			time.Sleep(2 * time.Hour)
+			time.Sleep(3 * time.Minute)
 			synctest.Wait()
-			must(t, calls.Load() == 0, "should not fire before 10h")
+			must(t, calls.Load() == 0, "should not fire before 10m")
 
-			// Toggling Enabled restarts the worker and lowering interval to 60m makes 2h elapsed immediately due.
-			_, err = svc.SetConfig(ctx, Config{Enabled: true, DreamEnabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
+			// Toggling Enabled restarts the worker and lowering interval to 2m makes 3m elapsed immediately due.
+			_, err = svc.SetConfig(ctx, Config{Enabled: true, DreamEnabled: true, DreamIntervalMinutes: 2, AgentID: "agent-a"})
 			must(t, err == nil, "update config: %v", err)
 			time.Sleep(defaultWorkerTickInterval)
 			synctest.Wait()
@@ -392,13 +395,13 @@ func TestAutoDreamLogsFailureAndRetriesAfterBackoff(t *testing.T) {
 		svc := openSvc(t, dir, WithCompleter(comp))
 		save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "retry-pair one"})
 		save(t, svc, Actor{}, Input{Scope: ScopeGlobal, Text: "retry-pair-one"})
-		_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 600, AgentID: "agent-a"})
+		_, err := svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 		must(t, err == nil, "set config: %v", err)
 
-		// First attempt at 10h fails, logs without leaking raw text, and backs off 15m instead of 10h.
-		time.Sleep(600*time.Minute + defaultWorkerTickInterval)
+		// First attempt at 1h fails, logs without leaking raw text, and backs off 15m instead of 1h.
+		time.Sleep(60*time.Minute + defaultWorkerTickInterval)
 		synctest.Wait()
-		must(t, calls.Load() == 1, "expected 1st attempt at 10h, got %d", calls.Load())
+		must(t, calls.Load() == 1, "expected 1st attempt at 1h, got %d", calls.Load())
 		logged := logBuf.String()
 		must(t, strings.Contains(logged, "dream.auto_failed") && strings.Contains(logged, "reason=dream_failed"), "expected dream.auto_failed log, got %q", logged)
 		must(t, !strings.Contains(logged, secretErr), "dream failure log leaked detail: %q", logged)

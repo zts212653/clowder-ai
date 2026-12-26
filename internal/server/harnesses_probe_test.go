@@ -332,18 +332,108 @@ func runManagedProbeCLIHelper(cli string) int {
 
 func writeHelperCLIWrapper(t *testing.T, dir, cli string) {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if goruntime.GOOS == "windows" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
 		body := "@echo off\r\nset GO_WANT_MANAGED_PROBE_CLI=" + cli + "\r\n\"" + exe + "\" %*\r\n"
 		if err := os.WriteFile(filepath.Join(dir, cli+".cmd"), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	body := "#!/bin/sh\nGO_WANT_MANAGED_PROBE_CLI=" + cli + " exec \"" + exe + "\" \"$@\"\n"
+	// Pure POSIX sh avoids exec'ing the ~65MB -race test binary repeatedly on Unix.
+	var body string
+	switch cli {
+	case "agy":
+		body = `#!/bin/sh
+has_tok() {
+  [ -f "$1" ] || return 1
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in *vault-agy-tok*) return 0;; esac
+  done < "$1"
+  return 1
+}
+extract_id() {
+  rest="${1#*\"id\":}"
+  [ "$rest" = "$1" ] && return 1
+  rest="${rest%%,*}"
+  rest="${rest%%\}*}"
+  printf '%s' "$rest"
+}
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  if has_tok "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then
+    printf 'Signed in as vault-agy@example.com (Google OAuth).\n'
+    exit 0
+  fi
+  printf 'Not signed in.\n'
+  exit 1
+fi
+if [ "$1" = "acp" ]; then
+  gdir=""
+  shift
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--gemini-dir" ] && [ $# -ge 2 ]; then gdir="$2"; shift 2; continue; fi
+    shift
+  done
+  ok=0
+  [ -n "$gdir" ] && has_tok "$gdir/antigravity-cli/antigravity-oauth-token" && ok=1
+  while IFS= read -r line; do
+    id="$(extract_id "$line")" || continue
+    case "$line" in
+      *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+      *'"session/new"'*)
+        if [ "$ok" = "1" ]; then
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"claude-opus-5-5","name":"Claude Opus 5.5"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}]}}\n' "$id"
+        else
+          printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"not signed in"}}\n' "$id"
+        fi ;;
+    esac
+  done
+  exit 0
+fi
+exit 1
+`
+	case "codex":
+		body = `#!/bin/sh
+ch="${CODEX_HOME:-$HOME/.codex}"
+has_tok=0; unk_tok=0
+if [ -f "$ch/auth.json" ]; then
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in *vault-codex-tok*) has_tok=1;; esac
+    case "$l" in *unknown-codex-tok*) unk_tok=1;; esac
+  done < "$ch/auth.json"
+fi
+extract_id() {
+  rest="${1#*\"id\":}"
+  [ "$rest" = "$1" ] && return 1
+  rest="${rest%%,*}"
+  rest="${rest%%\}*}"
+  printf '%s' "$rest"
+}
+if [ "$1" = "login" ] && [ "$2" = "status" ]; then
+  [ "$has_tok" = "1" ] && { printf 'Logged in using ChatGPT\n'; exit 0; }
+  [ "$unk_tok" = "1" ] && exit 1
+  printf 'Not logged in\n'; exit 1
+fi
+if [ "$1" = "app-server" ]; then
+  mid="gpt-default-logged-out"
+  [ "$has_tok" = "1" ] && mid="gpt-vault-account-model"
+  while IFS= read -r line; do
+    id="$(extract_id "$line")" || continue
+    case "$line" in
+      *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+      *'"model/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"data":[{"id":"%s","model":"%s","displayName":"%s","isDefault":true}]}}\n' "$id" "$mid" "$mid" "$mid" ;;
+    esac
+  done
+  exit 0
+fi
+exit 1
+`
+	default:
+		t.Fatalf("unsupported helper cli %q", cli)
+	}
 	if err := os.WriteFile(filepath.Join(dir, cli), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}

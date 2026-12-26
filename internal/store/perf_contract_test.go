@@ -755,6 +755,10 @@ func seedScaleFixture(t *testing.T, count int) scaleFixture {
 		t.Fatalf("open store (n=%d): %v", count, err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// Disable per-commit fsync only while seeding the fixture, then restore NORMAL before probing.
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = OFF`); err != nil {
+		t.Fatalf("pragma sync off: %v", err)
+	}
 
 	// Seed count projects and count agents so ListProjects/ListAgents scale linearly with count.
 	projs := make([]Project, count)
@@ -888,6 +892,10 @@ func seedScaleFixture(t *testing.T, count int) scaleFixture {
 		}); err != nil {
 			t.Fatalf("publish hot work %d: %v", i, err)
 		}
+	}
+
+	if _, err := st.db.ExecContext(ctx, `PRAGMA synchronous = NORMAL`); err != nil {
+		t.Fatalf("pragma sync normal: %v", err)
 	}
 
 	return scaleFixture{

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "profiles": {
+    "ci-linux": { "scale": 1.0 },
+    "local": { "scale": 0.75 },
+    "ci-windows": { "scale": 1.6 }
+  },
+  "go": {
+    "modulePrefix": "github.com/meow-club/clowder-ai-air/",
+    "maxTestSec": 10.0,
+    "maxPackageSec": 60.0,
+    "allowSlowTests": {
+      "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 32.0,
+      "cmd/clowder::TestHotReloadChainedPreservesRunningSession": 22.0,
+      "cmd/clowder::TestHotReloadPreservesRunningSession": 18.0,
+      "internal/engine::TestEngineToolEvents300LargeCallsBoundedInSQLite": 20.0,
+      "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 20.0,
+      "internal/localserver::TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock": 18.0,
+      "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 28.0,
+      "internal/server::TestWorkShareToGroupAndMaterializeHTMLPreview": 16.0,
+      "internal/store::TestCoreReadPathsScaleInvarianceO1Queries": 18.0
+    },
+    "allowSlowPackages": {
+      "cmd/clowder": 70.0,
+      "internal/engine": 115.0,
+      "internal/runtime": 70.0,
+      "internal/server": 120.0
+    }
+  },
+  "web": {
+    "maxTestSec": 3.0,
+    "allowSlowTests": {}
+  }
+}

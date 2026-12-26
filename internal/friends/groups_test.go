@@ -927,8 +927,8 @@ func TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage(t *testing.
 
 	// 2) Offline catch-up must halve pageLimit when a 200-message pull exceeds maxHubResponseBytes (4 MiB),
 	// so large bursts (e.g. legacy peers sending big payloads) never deadlock sync.
-	const burstCount = 75
-	bigText := strings.Repeat("A", 60*1024) // ~80 KiB base64 ciphertext per record -> ~6 MiB total > 4 MiB
+	const burstCount = 40
+	bigText := strings.Repeat("A", 90*1024) // ~120 KiB base64 ciphertext per record (<=128 KiB cap) -> ~4.8 MiB total > 4 MiB
 	var lastSeq int64
 	for i := 0; i < burstCount; i++ {
 		rec, _, err := gmA.SendHumanMessage(ctx, viewA.ID, bigText, nil)

@@ -375,6 +375,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"reverse", "stagger", "human", "paused", "invalid", "late", "backfill", "summarized", "ping", "approval", "approvalFinished", "resolved", "handoff", "missing", "user", "archive", "cancel", "stop", "clear", "endless", "endlessFallback"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			started := make(chan string, 4)
 			releases := map[string]chan struct{}{"codex": make(chan struct{}), "gemini": make(chan struct{}), "extra": make(chan struct{})}
