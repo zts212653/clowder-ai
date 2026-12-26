@@ -44,26 +44,35 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	limit := 30
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
-		}
+	perTopic := queryInt(r, "per_topic", 0)
+	if perTopic > 5 {
+		perTopic = 5
 	}
+	rawWorks := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_works")))
 	res, err := s.store.Search(r.Context(), store.SearchOptions{
-		Query:       q,
-		ProjectID:   strings.TrimSpace(r.URL.Query().Get("project_id")),
-		ProjectPath: strings.TrimSpace(r.URL.Query().Get("project_path")),
-		TopicID:     strings.TrimSpace(r.URL.Query().Get("topic_id")),
-		Channel:     strings.TrimSpace(r.URL.Query().Get("channel")),
-		Archived:    strings.TrimSpace(r.URL.Query().Get("archived")),
-		Limit:       limit,
+		Query:        q,
+		ProjectID:    strings.TrimSpace(r.URL.Query().Get("project_id")),
+		ProjectPath:  strings.TrimSpace(r.URL.Query().Get("project_path")),
+		TopicID:      strings.TrimSpace(r.URL.Query().Get("topic_id")),
+		Channel:      strings.TrimSpace(r.URL.Query().Get("channel")),
+		Archived:     strings.TrimSpace(r.URL.Query().Get("archived")),
+		Limit:        queryInt(r, "limit", 30),
+		Offset:       queryInt(r, "offset", 0),
+		PerTopic:     perTopic,
+		IncludeWorks: rawWorks == "1" || rawWorks == "true",
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get(key))); err == nil && n > 0 {
+		return n
+	}
+	return def
 }
 
 func (s *Server) invalidateHarnessesCache() {

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS topics (
 	id TEXT PRIMARY KEY,
 	title TEXT NOT NULL,
 	title_source TEXT NOT NULL DEFAULT '',
+	title_history TEXT NOT NULL DEFAULT '',
 	external_key TEXT NOT NULL DEFAULT '',
 	schedule_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'idle',
