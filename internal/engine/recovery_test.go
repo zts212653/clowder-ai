@@ -32,6 +32,8 @@ func TestClassifyRuntimeError(t *testing.T) {
 		{name: "ended the response before it was complete", errText: "ended the response before it was complete", wantKind: ErrorKindTransient, wantRetryable: true},
 		{name: "Google interaction ended with status cancelled", errText: "Google interaction ended with status cancelled", wantKind: ErrorKindTransient, wantRetryable: true},
 		{name: "Google interaction ended with status failed", errText: "Google interaction ended with status failed", wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "DSH transport", errText: "DeepSeek Messages transport failed", wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "DSH permanent error", errText: "DeepSeek Messages transport failed: permission denied", wantKind: ErrorKindPermission},
 		{name: "ECONNRESET", errText: "ECONNRESET", wantKind: ErrorKindTransient, wantRetryable: true},
 		{name: "quota exceeded", errText: "quota exceeded: stream closed before response.completed", wantKind: ErrorKindQuotaExhausted},
 		{name: "permission denied", errText: "permission denied: stream ended before message_stop", wantKind: ErrorKindPermission},

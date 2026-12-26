@@ -48,10 +48,14 @@ func TestDSHLocalRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".credentials.yaml"), []byte("version: 1\nrefs:\n  TEST_ROUTE_KEY: fake-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("DEEPSEEK_API_KEY", "fixture")
 	routes := loadDSHRoutes(nil, nil)
 	ids := []string{`["zebra","local"]`, `["alpha","flash"]`}
 	if chosen := routes.choose("", ids); chosen != ids[1] {
 		t.Fatal(chosen)
+	}
+	if chosen := routes.choose(`["deepseek-official","deepseek-v4-flash"]`, ids); chosen != ids[1] {
+		t.Fatalf("unavailable official model displaced local route: %s", chosen)
 	}
 	t.Setenv("LocalAppData", home)
 	t.Setenv("XDG_CACHE_HOME", home)

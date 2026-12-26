@@ -244,6 +244,7 @@ var (
 
 	transientErrorPatterns = []string{
 		"requested entity was not found",
+		"transport failed",
 		"transport error (notfound, http 404)",
 		"http 500",
 		"http 502",

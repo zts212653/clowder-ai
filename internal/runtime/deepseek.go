@@ -523,6 +523,10 @@ func probeDSHModels(ctx context.Context, binPath string) (probedModelsResult, bo
 	_, before := os.Stat(legacy)
 	for attempt := 0; attempt < 2; attempt++ {
 		routes := loadDSHRoutes(ov.ExtraEnv, ov.StripEnv)
+		// DSH rc.4 adds its obsolete ACP default to the advertised choices.
+		routes.overlay = append(routes.overlay, map[string]any{
+			"id": "acp", "config": map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
+		})
 		launch, err := routes.withOverlay(plan)
 		if err != nil {
 			return res, false
