@@ -149,3 +149,53 @@ func TestIsTopicQueuePausedReportsPauseAndMissingTopic(t *testing.T) {
 	// Closed store must surface the underlying SQLite error.
 	_ = tp
 }
+
+func TestDeleteQueueEntriesBatchIsTopicScoped(t *testing.T) {
+	t.Parallel()
+	st, err := Open(filepath.Join(t.TempDir(), "queue-delete-batch.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	tp1, _ := st.CreateTopic(ctx, Topic{Title: "batch-delete-1"}, nil)
+	tp2, _ := st.CreateTopic(ctx, Topic{Title: "batch-delete-2"}, nil)
+	a, _, err := st.EnqueueTopicEntry(ctx, QueueEntry{TopicID: tp1.ID, SourceType: QueueSourceSystem, Content: "A", PendingTargets: []string{"claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := st.EnqueueTopicEntry(ctx, QueueEntry{TopicID: tp1.ID, SourceType: QueueSourceSystem, Content: "B", PendingTargets: []string{"claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := st.EnqueueTopicEntry(ctx, QueueEntry{TopicID: tp2.ID, SourceType: QueueSourceSystem, Content: "OTHER", PendingTargets: []string{"claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before1, _ := st.GetTopicQueueState(ctx, tp1.ID)
+	before2, _ := st.GetTopicQueueState(ctx, tp2.ID)
+
+	if err := st.DeleteQueueEntries(ctx, tp2.ID, []string{a.ID}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-topic id must return ErrNotFound, got %v", err)
+	}
+	if qs, _ := st.GetTopicQueueState(ctx, tp1.ID); len(qs.Items) != 2 || qs.Revision != before1.Revision {
+		t.Fatalf("cross-topic delete must not affect topic1: %+v", qs)
+	}
+	if err := st.DeleteQueueEntries(ctx, tp1.ID, nil); err != nil {
+		t.Fatalf("empty ids must be no-op, got %v", err)
+	}
+	if err := st.DeleteQueueEntries(ctx, tp1.ID, []string{a.ID, b.ID}); err != nil {
+		t.Fatalf("batch delete: %v", err)
+	}
+	after1, _ := st.GetTopicQueueState(ctx, tp1.ID)
+	if len(after1.Items) != 0 || after1.Revision != before1.Revision+1 {
+		t.Fatalf("expected topic1 drained with one revision bump, got %+v", after1)
+	}
+	after2, _ := st.GetTopicQueueState(ctx, tp2.ID)
+	if len(after2.Items) != 1 || after2.Items[0].ID != other.ID || after2.Revision != before2.Revision {
+		t.Fatalf("topic2 must stay intact, got %+v", after2)
+	}
+	if err := st.DeleteQueueEntries(ctx, tp1.ID, []string{"q_missing"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing id must return ErrNotFound, got %v", err)
+	}
+}
