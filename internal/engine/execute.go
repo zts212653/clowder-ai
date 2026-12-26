@@ -368,19 +368,18 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	if fresh, gErr := e.store.GetTopic(ctx, task.topicID); gErr == nil {
 		latestTP = fresh
 	}
-	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {
-		if strings.TrimSpace(res.Prompt) != "" {
-			res.Prompt = quotaNotice + "\n\n" + res.Prompt
-		} else {
-			res.Prompt = quotaNotice
-		}
-	}
+	var prefix []string
 	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" {
-		if strings.TrimSpace(res.Prompt) != "" {
-			res.Prompt = goalPrefix + "\n\n" + res.Prompt
-		} else {
-			res.Prompt = goalPrefix
-		}
+		prefix = append(prefix, goalPrefix)
+	}
+	if anchor := e.buildTopicAnchor(ctx, latestTP, allMsgs, task.trigger, isDMTurn, tr.turnLocale); anchor != "" {
+		prefix = append(prefix, anchor)
+	}
+	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {
+		prefix = append(prefix, quotaNotice)
+	}
+	if len(prefix) > 0 {
+		res.Prompt = prependPromptBlocks(strings.Join(prefix, "\n\n"), res.Prompt)
 	}
 	if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
 		if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
