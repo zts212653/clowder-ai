@@ -203,10 +203,14 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 	if !startedAt.IsZero() {
 		statusData["startedAt"] = startedAt.Format(time.RFC3339Nano)
 	}
-	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-		Type: "agent_status",
-		Data: statusData,
-	})
+	tr.publishAgentStatus(statusData)
+}
+
+// publishAgentStatus keeps quiet DM turns invisible to the public active-agent UI.
+func (tr *turnRunner) publishAgentStatus(data map[string]any) {
+	if tr.channel != store.ChannelDM {
+		tr.e.broker.Publish(tr.task.topicID, SSEEvent{Type: "agent_status", Data: data})
+	}
 }
 
 func (tr *turnRunner) handleModelUpdate(st *attemptStreamState, ev runtime.Event) {
@@ -394,10 +398,7 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 		if !lastEventAt.IsZero() {
 			statusData["lastEventAt"] = lastEventAt.Format(time.RFC3339Nano)
 		}
-		tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-			Type: "agent_status",
-			Data: statusData,
-		})
+		tr.publishAgentStatus(statusData)
 	}
 	return false
 }

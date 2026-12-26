@@ -328,7 +328,7 @@ func (e *Engine) deliverScheduleMessage(
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, schedMsg.ID, true); ok {
+			if ok, _ := e.trySteerPublicActive(tp.ID, id, steerPayload, schedMsg.ID, true); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}

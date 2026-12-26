@@ -135,6 +135,7 @@ type SteerRequest struct {
 	Text         string            `json:"text"`
 	SeenMsgID    string            `json:"seenMsgId,omitempty"`
 	SplitSegment bool              `json:"splitSegment,omitempty"`
+	PublicOnly   bool              `json:"publicOnly,omitempty"`
 	SteerSender  string            `json:"steerSender,omitempty"`  // legacy hot-handover compat
 	SteerPreview string            `json:"steerPreview,omitempty"` // legacy hot-handover compat
 	Attachments  []SteerAttachment `json:"attachments,omitempty"`
@@ -145,6 +146,7 @@ type SteerResponse struct {
 	OK          bool   `json:"ok"`
 	Unsupported bool   `json:"unsupported,omitempty"`
 	Closed      bool   `json:"closed,omitempty"`
+	NotPublic   bool   `json:"notPublic,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 

@@ -279,7 +279,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{
 		"messages":          wrapMessagesForHTTP(msgs),
-		"activeAgents":      s.engine.ActiveAgents(topicID),
+		"activeAgents":      s.engine.ActivePublicAgents(topicID),
 		"activeAgentStates": s.engine.ActiveAgentStates(topicID),
 		"queue":             queueSnap,
 	}

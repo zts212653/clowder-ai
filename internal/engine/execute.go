@@ -460,10 +460,7 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 	if !initStartedAt.IsZero() {
 		workingData["startedAt"] = initStartedAt.Format(time.RFC3339Nano)
 	}
-	e.broker.Publish(task.topicID, SSEEvent{
-		Type: "agent_status",
-		Data: workingData,
-	})
+	tr.publishAgentStatus(workingData)
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_created", Data: msg})
 
 	apiURL, binPath, dataPath := tr.apiURL, tr.binPath, tr.dataPath

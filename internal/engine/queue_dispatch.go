@@ -152,7 +152,7 @@ func (e *Engine) dispatchSingleQueueTarget(
 	if busy && (act.Mode == DispatchModeNow || act.Mode == DispatchModeSteer) {
 		// Probe live handle directly rather than short-circuiting on static adapter table,
 		// so mock runners and plugin adapters that implement Steer work seamlessly.
-		if ok, _ := e.trySteerActive(topicID, act.AgentID, steerPayload, "", true, rtAttachments...); ok {
+		if ok, _ := e.trySteerPublicActive(topicID, act.AgentID, steerPayload, "", true, rtAttachments...); ok {
 			msg, mErr := e.ensureQueueMessageMaterialized(ctx, entry, state)
 			if mErr != nil {
 				return mErr
