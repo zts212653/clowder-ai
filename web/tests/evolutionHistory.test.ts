@@ -9,6 +9,7 @@ import {
   parseEvolutionExecResult,
 } from "../src/lib/approvalCard.ts";
 import {
+  classifyEvolutionLoadError,
   classifyEvolutionUndoError,
   diffEvolutionText,
   formatEvolutionTargetFallback,
@@ -144,4 +145,20 @@ test("classifyEvolutionUndoError routes 409/404 by ApiError.code and isolates co
   const notFound = classifyEvolutionUndoError(404, "evolution_target_missing", "raw", undefined, L);
   assert.equal(notFound.blockedReason, "evolution_target_missing");
   assert.equal(notFound.conflict, undefined);
+});
+
+test("classifyEvolutionLoadError detects remote 403 legacy hosts and preserves raw message", () => {
+  const blocked = classifyEvolutionLoadError(403, " endpoint blocked over remote tunnel ", true);
+  assert.equal(blocked.isLegacyHost403, true);
+  assert.equal(blocked.rawMessage, "endpoint blocked over remote tunnel");
+
+  const empty403 = classifyEvolutionLoadError(403, "", true);
+  assert.equal(empty403.isLegacyHost403, true);
+  assert.equal(empty403.rawMessage, "HTTP 403");
+
+  const local403 = classifyEvolutionLoadError(403, "Agent/CLI forbidden", false);
+  assert.equal(local403.isLegacyHost403, false);
+
+  const remote500 = classifyEvolutionLoadError(500, "boom", true);
+  assert.equal(remote500.isLegacyHost403, false);
 });

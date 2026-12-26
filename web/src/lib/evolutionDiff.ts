@@ -149,3 +149,20 @@ export function classifyEvolutionUndoError(
   }
   return { message: rawMessage || L("撤回失败，请稍后重试。", "Undo failed. Please try again.") };
 }
+
+export interface EvolutionRemoteBlockInfo {
+  isLegacyHost403: boolean;
+  rawMessage: string;
+}
+
+export function classifyEvolutionLoadError(
+  status: number | undefined,
+  rawMessage: string,
+  isRemoteContext: boolean,
+): EvolutionRemoteBlockInfo {
+  const trimmed = (rawMessage || "").trim();
+  if (isRemoteContext && status === 403) {
+    return { isLegacyHost403: true, rawMessage: trimmed || "HTTP 403" };
+  }
+  return { isLegacyHost403: false, rawMessage: trimmed };
+}

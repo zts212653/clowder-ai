@@ -584,6 +584,8 @@ function ApprovalCardFooter({
   excess,
   ctrl,
   isRemoteHost,
+  hostId,
+  hostName,
   onSubmitDecision,
 }: {
   approval: Approval;
@@ -594,6 +596,8 @@ function ApprovalCardFooter({
   excess: number;
   ctrl: ReturnType<typeof useApprovalCardController>;
   isRemoteHost: boolean;
+  hostId?: string;
+  hostName?: string;
   onSubmitDecision: () => void;
 }) {
   if (approval.actionType === FEEDBACK_DRAFT_ACTION) {
@@ -615,6 +619,8 @@ function ApprovalCardFooter({
         approval={approval}
         isPending={isPending}
         isRemoteHost={isRemoteHost}
+        hostId={hostId}
+        hostName={hostName}
         submitting={ctrl.submitting}
         submittingAction={ctrl.submittingAction}
         settledSummary={<ApprovalSettledSummary approval={approval} approvalState={approvalState} />}
@@ -748,6 +754,8 @@ function ApprovalCard({
         excess={excess}
         ctrl={ctrl}
         isRemoteHost={Boolean(hostId)}
+        hostId={hostId}
+        hostName={hostName}
         onSubmitDecision={submitDecision}
       />
 

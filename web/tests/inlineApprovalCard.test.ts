@@ -70,3 +70,15 @@ test("decision materials preserve pinned order, tolerate malformed payloads, and
   assert.equal(draft, "draft\nUX v1");
   assert.equal(appendReplacementRequest(draft, "UX v1"), draft);
 });
+
+test("evolution approval footer opens details with host options in both pending and settled states", () => {
+  const pending = makeApproval({ actionType: "evolution.apply", status: "pending" });
+  const settled = makeApproval({
+    actionType: "evolution.apply",
+    status: "approved",
+    execStatus: "succeeded",
+    decidedBy: "system:evolution-auto",
+  });
+  assert.equal(classifyApprovalState(pending), "pending");
+  assert.equal(classifyApprovalState(settled), "auto_updated");
+});

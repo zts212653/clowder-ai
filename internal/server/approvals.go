@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -170,7 +171,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if s.guardApprovalResolve(w, r, id) {
+	if s.guardApprovalResolve(w, r, id, body.Decision) {
 		return
 	}
 	settled, err := s.engine.ResolveApproval(r.Context(), engine.ResolveApprovalInput{
@@ -208,7 +209,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))
 }
 
-func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id string) bool {
+func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id, decision string) bool {
 	approval, err := s.store.GetApproval(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -220,7 +221,16 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 	}
 	switch approval.ActionType {
 	case engine.ActionEvolutionApply:
-		return s.rejectNonHumanRequest(w, r, "进化提案仅限本机人类采纳，Agent/CLI 不能自行批准")
+		if s.rejectAgentOrCLIRequest(w, r, "进化提案仅限人类界面审批，Agent/CLI 不能自行操作") {
+			return true
+		}
+		if payload, pErr := parseEvolutionPayload(approval.PayloadJSON); pErr == nil &&
+			payload.Delete && relay.IsRemoteTunnel(r.Context()) &&
+			!strings.EqualFold(strings.TrimSpace(decision), "reject") {
+			writeErr(w, http.StatusForbidden, errors.New("永久删除活记忆仅限本机桌面端批准，手机远程端可查看详情或拒绝"))
+			return true
+		}
+		return false
 	case store.ActionFeedbackDraft:
 		if !isLoopbackRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))

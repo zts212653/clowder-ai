@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, groupIdFromTopic, type Topic, type TopicFilePreview } from "../../lib/api";
+import { api, groupIdFromTopic, type Approval, type Topic, type TopicFilePreview } from "../../lib/api";
 import { openFriendTopicIfHostActive } from "../../lib/friendPrivacy";
 import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
 import { I18nContext } from "../../lib/i18n";
@@ -15,6 +15,7 @@ import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { GlobalToast } from "../../ui/GlobalToast";
 import { TopicLinkProvider } from "../../ui/TopicLinkContext";
 import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
+import { EvolutionDetailModal, EvolutionDetailOpenerContext, type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
 import { MobileFilePreviewSheet } from "./MobileFilePreviewSheet";
@@ -118,6 +119,7 @@ interface MobileRelayOverlaysProps {
   showToast: (msg: string) => void;
   onSelectInboxTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
   onOpenFriendTopic: (topic: Topic) => void;
+  evo: ReturnType<typeof useMobileEvolutionDetail>;
 }
 
 function MobileRelayTopicSheets({
@@ -177,7 +179,7 @@ function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
   const {
     sheet, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
     resolvedLightbox, L, closeSheet, setSheet, setLightboxImg,
-    handleOpenFilePreview, showToast, onSelectInboxTopic, onOpenFriendTopic,
+    handleOpenFilePreview, showToast, onSelectInboxTopic, onOpenFriendTopic, evo,
   } = props;
   return (
     <>
@@ -198,7 +200,29 @@ function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         handledApprovals={host.handledApprovals} L={L} onClose={closeSheet}
         onSelectTopic={onSelectInboxTopic} setTopicApprovals={session.setTopicApprovals}
         refreshAllHostsInbox={host.refreshAllHostsInbox} showToast={showToast}
+        onOpenEvolution={evo.open}
       />
+      {evo.target && (
+        <EvolutionDetailModal
+          key={`${evo.target.hostId ?? ""}:${evo.target.approval.id}`}
+          approval={evo.target.approval}
+          agents={evo.target.hostId === host.activeHostId ? host.agents : []}
+          hostId={evo.target.hostId}
+          hostName={evo.target.hostName}
+          onClose={() => evo.setTarget(null)}
+          onUpdated={(updated) => {
+            if (evo.target?.hostId === host.activeHostId) {
+              session.setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
+            }
+            void host.refreshAllHostsInbox();
+          }}
+          onJumpToMessage={(tid, mid) => {
+            onSelectInboxTopic(tid, evo.target?.hostId, mid);
+            evo.setTarget(null);
+            closeSheet();
+          }}
+        />
+      )}
       <MobileDevicesSheet
         open={sheet === "devices"} initialPairError={initialPairError} hosts={host.snap.hosts}
         activeHost={host.activeHost} themeChoice={host.themeChoice}
@@ -361,6 +385,36 @@ function useMobileRelayDerived(
   return { resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status };
 }
 
+function useMobileEvolutionDetail(
+  activeHostId: string,
+  activeHost: ReturnType<typeof useMobileHostSync>["activeHost"],
+  showToast: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+) {
+  const [target, setTarget] = useState<{ approval: Approval; hostId?: string; hostName?: string } | null>(null);
+  const open = useCallback(
+    (approval: Approval, opts?: EvolutionDetailOpenOptions) => {
+      setTarget({
+        approval,
+        hostId: opts?.hostId ?? (activeHost?.deviceId || undefined),
+        hostName: opts?.hostName ?? (activeHost?.deviceName || undefined),
+      });
+    },
+    [activeHost?.deviceId, activeHost?.deviceName],
+  );
+  const prevActiveHostIdRef = useRef(activeHostId);
+  useEffect(() => {
+    const prev = prevActiveHostIdRef.current;
+    prevActiveHostIdRef.current = activeHostId;
+    if (prev && activeHostId && prev !== activeHostId && target) {
+      setTarget(null);
+      const nextName = activeHost?.deviceName || activeHostId;
+      showToast(L(`已切换到 ${nextName}，原详情已关闭。`, `Switched to ${nextName}. Closed previous details.`));
+    }
+  }, [activeHostId, activeHost?.deviceName, target, showToast, L]);
+  return { target, setTarget, open };
+}
+
 export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [sheet, setSheet] = useState<MobileSheet>(() =>
     relayClient.getSnapshot().hosts.length === 0 ? "devices" : "none",
@@ -402,6 +456,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const selectMobileTopic = session.selectTopic;
   const setHostTopics = host.setTopics;
   const activeHostId = host.activeHostId;
+  const evo = useMobileEvolutionDetail(activeHostId, host.activeHost, showToast, L);
   const handleSelectInboxTopic = useCallback(
     (tid: string, hostId?: string, focusMessageId?: string) => {
       selectMobileTopic(tid, hostId);
@@ -487,6 +542,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     <I18nContext.Provider value={host.i18nCtxValue}>
       <UIStyleContext.Provider value={host.styleCtxVal}>
         <TopicLinkProvider value={mobileTopicLinkCtxValue}>
+        <EvolutionDetailOpenerContext.Provider value={evo.open}>
         <div className="m-shell" style={host.viewportStyle}>
           <MobileHeader
             activeHost={host.activeHost} activeTopic={session.activeTopic} leadAgent={leadAgent}
@@ -546,8 +602,10 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
             handleOpenFilePreview={handleOpenFilePreview} showToast={showToast}
             onSelectInboxTopic={handleSelectInboxTopic}
             onOpenFriendTopic={handleOpenFriendTopic}
+            evo={evo}
           />
         </div>
+        </EvolutionDetailOpenerContext.Provider>
         </TopicLinkProvider>
       </UIStyleContext.Provider>
     </I18nContext.Provider>

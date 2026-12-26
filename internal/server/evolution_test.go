@@ -400,11 +400,8 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 			t.Fatalf("undo with %v should be 403, got %d", headers, code)
 		}
 	}
-	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/resolve", map[string]any{"decision": "approve"}); code != http.StatusForbidden {
-		t.Fatalf("remote resolve should be 403: %d %s", code, body)
-	}
-	if code, _ := env.doRemote(http.MethodGet, "/api/v1/approvals/"+approval.ID+"/evolution", nil); code != http.StatusForbidden {
-		t.Fatalf("remote detail should be 403, got %d", code)
+	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+approval.ID+"/evolution", nil); code != http.StatusOK {
+		t.Fatalf("remote detail should be 200: %d %s", code, body)
 	}
 	if pending, _ := env.st.GetApproval(env.ctx, approval.ID); pending.Status != store.ApprovalPending {
 		t.Fatalf("guarded resolve must leave approval pending: %+v", pending)
@@ -897,5 +894,137 @@ func TestEvolutionMoveReadbackMismatchKeepsMoveLedger(t *testing.T) {
 	}
 	if got, err := svc.GetVisible(env.ctx, memory.Actor{}, existing.ID); err != nil || got.Text != "项目已完成。" {
 		t.Fatalf("cold memory existing record missing: %+v err=%v", got, err)
+	}
+}
+
+func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	autoOn := true
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "远程进化记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "旧正文",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory: %v", err)
+	}
+	msg, err := env.st.CreateMessage(env.ctx, store.Message{
+		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+		Content: "任务完成后先汇报结果再附证据", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create evidence: %v", err)
+	}
+
+	// 1. Remote: pending normal evolution proposal supports GET / approve / undo.
+	pending := env.seedPending(autoApprovalPayload(mem.Version, "memory", mem.ID, "", "远程批准正文", msg))
+	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+pending.ID+"/evolution", nil); code != http.StatusOK {
+		t.Fatalf("remote GET pending evolution failed: %d %s", code, body)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+pending.ID+"/resolve", map[string]any{"decision": "approve"}); code != http.StatusOK {
+		t.Fatalf("remote approve pending evolution failed: %d %s", code, body)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "远程批准正文" {
+		t.Fatalf("remote approve did not apply: %+v", got)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+pending.ID+"/undo", nil); code != http.StatusOK {
+		t.Fatalf("remote undo approved evolution failed: %d %s", code, body)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "旧正文" {
+		t.Fatalf("remote undo did not restore: %+v", got)
+	}
+
+	// 1b. Remote: auto-applied evolution supports GET and undo.
+	latestMem := findEvolutionMemory(t, env, mem.ID)
+	code, autoAp, body := env.propose(autoApprovalPayload(latestMem.Version, "memory", mem.ID, "", "自动更新正文", msg))
+	if code != http.StatusCreated {
+		t.Fatalf("propose auto evolution failed: %d %s", code, body)
+	}
+	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+autoAp.ID+"/evolution", nil); code != http.StatusOK {
+		t.Fatalf("remote GET auto evolution failed: %d %s", code, body)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+autoAp.ID+"/undo", nil); code != http.StatusOK {
+		t.Fatalf("remote undo auto evolution failed: %d %s", code, body)
+	}
+
+	// 2. Remote: delete:true can GET and reject, cannot approve (stays pending).
+	delMem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "待删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "待删内容",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory delMem: %v", err)
+	}
+	delPayload := map[string]any{
+		"targetType": "memory", "targetId": delMem.ID, "baseVersion": delMem.Version, "baseText": "待删内容",
+		"delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
+	}
+	delAp := env.seedPending(delPayload)
+	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+delAp.ID+"/evolution", nil); code != http.StatusOK {
+		t.Fatalf("remote GET delete evolution failed: %d %s", code, body)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+delAp.ID+"/resolve", map[string]any{"decision": "approve"}); code != http.StatusForbidden {
+		t.Fatalf("remote approve delete must 403: %d %s", code, body)
+	}
+	if got, _ := env.st.GetApproval(env.ctx, delAp.ID); got.Status != store.ApprovalPending {
+		t.Fatalf("delete approval must stay pending after 403: %+v", got)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+delAp.ID+"/resolve", map[string]any{"decision": "reject"}); code != http.StatusOK {
+		t.Fatalf("remote reject delete failed: %d %s", code, body)
+	}
+	if got, _ := env.st.GetApproval(env.ctx, delAp.ID); got.Status != store.ApprovalRejected {
+		t.Fatalf("delete approval should be rejected: %+v", got)
+	}
+
+	// 3. All four Agent/CLI headers must be blocked with 403 on both local and remote requests.
+	agentHeaders := []map[string]string{
+		{"X-Clowder-CLI": "1"},
+		{"X-Clowder-Actor": "agent"},
+		{"X-Clowder-Agent-Id": "proposer"},
+		{"X-Clowder-Topic-Id": env.topic.ID},
+	}
+	delMem2, _ := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "隔离测试记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "原内容",
+	})
+	guardAp := env.seedPending(autoApprovalPayload(delMem2.Version, "memory", delMem2.ID, "", "新内容", msg))
+	for _, hdr := range agentHeaders {
+		for _, remote := range []bool{false, true} {
+			doReqFn := func(method, path string, reqBody any) int {
+				opts := []func(*http.Request){func(r *http.Request) {
+					for k, v := range hdr {
+						r.Header.Set(k, v)
+					}
+				}}
+				if remote {
+					opts = append(opts, withRemoteTunnel)
+				} else {
+					opts = append(opts, withLocal)
+				}
+				return doReq(env.t, env.srv.Handler(), method, path, reqBody, opts...).Code
+			}
+			if c := doReqFn(http.MethodGet, "/api/v1/approvals/"+guardAp.ID+"/evolution", nil); c != http.StatusForbidden {
+				t.Fatalf("hdr=%v remote=%v GET evolution expected 403 got %d", hdr, remote, c)
+			}
+			if c := doReqFn(http.MethodPost, "/api/v1/approvals/"+guardAp.ID+"/resolve", map[string]any{"decision": "approve"}); c != http.StatusForbidden {
+				t.Fatalf("hdr=%v remote=%v resolve expected 403 got %d", hdr, remote, c)
+			}
+			if c := doReqFn(http.MethodPost, "/api/v1/approvals/"+autoAp.ID+"/undo", nil); c != http.StatusForbidden {
+				t.Fatalf("hdr=%v remote=%v undo expected 403 got %d", hdr, remote, c)
+			}
+		}
+	}
+
+	// 4. feedback.draft must remain 403 over remote tunnel.
+	fbAp, err := env.st.CreateApproval(env.ctx, store.Approval{
+		TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: store.ActionFeedbackDraft,
+		Title: "问题反馈草稿", PayloadJSON: `{"type":"bug","title":"t","description":"d"}`,
+		Status: store.ApprovalPending, ExecStatus: store.ApprovalExecNone, WakePolicy: store.ApprovalWakeOnReject,
+	})
+	if err != nil {
+		t.Fatalf("seed feedback approval: %v", err)
+	}
+	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+fbAp.ID+"/feedback-draft", nil); code != http.StatusForbidden {
+		t.Fatalf("remote feedback-draft GET must 403: %d %s", code, body)
+	}
+	if code, body := env.doRemote(http.MethodPost, "/api/v1/approvals/"+fbAp.ID+"/resolve", map[string]any{"decision": "approve"}); code != http.StatusForbidden {
+		t.Fatalf("remote feedback-draft resolve must 403: %d %s", code, body)
 	}
 }
