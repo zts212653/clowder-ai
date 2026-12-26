@@ -610,8 +610,8 @@ func TestSchedulePreviewEndpoint(t *testing.T) {
 }
 
 // TestServerTestScheduleCheckIsReadOnlyTrial proves the HTTP test-check endpoint
-// calls the read-only trial path (CLOWDER_SCHEDULE_DRY_RUN=1, no CLOWDER_CHECK_PENDING,
-// saved schedule receives store-derived CLOWDER_CHECK_STATE, and no state file is written).
+// calls the read-only trial path (CLOWDER_SCHEDULE_DRY_RUN=1, saved schedule receives
+// store-derived CLOWDER_CHECK_STATE, and no state file is written).
 // serial: spawns PowerShell check script with wall-clock timeout on Windows
 func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 	srv, st, _, dbPath := newTestServer(t, store.Agent{
@@ -622,13 +622,10 @@ func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 
 	wd := t.TempDir()
 	dryMarker := filepath.Join(wd, "dry.txt")
-	pendingMarker := filepath.Join(wd, "pending.txt")
 	script := "if [ -n \"$CLOWDER_SCHEDULE_DRY_RUN\" ]; then printf 'dry-set' > '" + dryMarker + "'; else printf 'dry-unset' > '" + dryMarker + "'; fi; " +
-		"if [ -n \"$CLOWDER_CHECK_PENDING\" ]; then printf 'pending-set' > '" + pendingMarker + "'; else printf 'pending-unset' > '" + pendingMarker + "'; fi; " +
 		"printf 'state=[%s]\\n' \"$CLOWDER_CHECK_STATE\"; exit 0"
 	if goruntime.GOOS == "windows" {
 		script = "if ($env:CLOWDER_SCHEDULE_DRY_RUN) { Set-Content -Path '" + dryMarker + "' -Value 'dry-set' } else { Set-Content -Path '" + dryMarker + "' -Value 'dry-unset' }; " +
-			"if ($env:CLOWDER_CHECK_PENDING) { Set-Content -Path '" + pendingMarker + "' -Value 'pending-set' } else { Set-Content -Path '" + pendingMarker + "' -Value 'pending-unset' }; " +
 			"Write-Output ('state=[' + $env:CLOWDER_CHECK_STATE + ']'); exit 0"
 	}
 
@@ -636,9 +633,6 @@ func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 		t.Helper()
 		if got, _ := os.ReadFile(dryMarker); strings.TrimSpace(string(got)) != "dry-set" {
 			t.Fatalf("%s must pass CLOWDER_SCHEDULE_DRY_RUN=1, got %q", label, string(got))
-		}
-		if got, _ := os.ReadFile(pendingMarker); strings.TrimSpace(string(got)) != "pending-unset" {
-			t.Fatalf("%s must not pass CLOWDER_CHECK_PENDING, got %q", label, string(got))
 		}
 	}
 

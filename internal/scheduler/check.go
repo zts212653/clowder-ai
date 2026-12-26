@@ -3,10 +3,13 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -31,9 +34,10 @@ const (
 )
 
 const (
-	envCheckState   = "CLOWDER_CHECK_STATE"
-	envCheckPending = "CLOWDER_CHECK_PENDING"
-	envScheduleDry  = "CLOWDER_SCHEDULE_DRY_RUN"
+	envCheckState     = "CLOWDER_CHECK_STATE"
+	envScheduleDry    = "CLOWDER_SCHEDULE_DRY_RUN"
+	checkStateDirName = "schedule-checks"
+	checkStateSuffix  = ".state.json"
 )
 
 // CheckResult captures the outcome of running a schedule's pre-flight check script.
@@ -113,9 +117,49 @@ func resolveCheckWorkingDir(projectPaths []string) (string, error) {
 	return "", nil
 }
 
+// ScheduleCheckStatePath returns the host-owned check-state file path for
+// scheduleID derived from the SQLite database path. It returns "" for a missing
+// schedule ID or a non-file database (":memory:").
+func ScheduleCheckStatePath(dbPath, scheduleID string) string {
+	dbPath = strings.TrimSpace(dbPath)
+	scheduleID = strings.TrimSpace(scheduleID)
+	if dbPath == "" || dbPath == ":memory:" || scheduleID == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		abs = dbPath
+	}
+	return scheduleCheckStatePath(filepath.Dir(abs), scheduleID)
+}
+
+// scheduleCheckStatePath returns the deterministic state file path for one schedule
+// inside dir. The schedule ID is hashed into the file name so arbitrary IDs can
+// never escape the directory.
+func scheduleCheckStatePath(dir, scheduleID string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(scheduleID)))
+	return filepath.Join(dir, checkStateDirName, hex.EncodeToString(sum[:16])+checkStateSuffix)
+}
+
+// scheduleStatePath resolves the host-owned state path from the scheduler's store
+// so trial and formal checks always share the same real data directory.
+func (s *Scheduler) scheduleStatePath(scheduleID string) (string, error) {
+	if strings.TrimSpace(scheduleID) == "" {
+		return "", fmt.Errorf("schedule id is required for check state isolation")
+	}
+	if s.store == nil {
+		return "", fmt.Errorf("scheduler store is not configured")
+	}
+	statePath := ScheduleCheckStatePath(s.store.Path(), scheduleID)
+	if statePath == "" {
+		return "", fmt.Errorf("schedule check state requires a file-backed database")
+	}
+	return statePath, nil
+}
+
 // RunCheck executes a schedule's pre-flight condition script locally without waking any agent.
-// It is the read-only trial path: the script receives CLOWDER_SCHEDULE_DRY_RUN=1, never
-// CLOWDER_CHECK_PENDING, and writes no state.
+// It is the read-only trial path: the script receives CLOWDER_SCHEDULE_DRY_RUN=1
+// and writes no state.
 func RunCheck(ctx context.Context, sc store.Schedule) CheckResult {
 	return runCheckWithEnv(ctx, sc, checkEnvOptions{dryRun: true})
 }
@@ -128,9 +172,8 @@ func RunCheckWithState(ctx context.Context, sc store.Schedule, statePath string)
 }
 
 type checkEnvOptions struct {
-	dryRun      bool
-	statePath   string
-	pendingPath string
+	dryRun    bool
+	statePath string
 }
 
 func runCheckWithEnv(ctx context.Context, sc store.Schedule, opts checkEnvOptions) CheckResult {
@@ -187,12 +230,12 @@ func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd
 		cmd.Dir = wd
 	}
 	// Never inherit the host process's own protocol variables: a trial run must not
-	// see a leftover pending path, and a formal run must not inherit dry-run mode.
+	// inherit a stale state path, and a formal run must not inherit dry-run mode.
 	base := os.Environ()
 	env := make([]string, 0, len(base)+8)
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.EqualFold(name, envCheckState) || strings.EqualFold(name, envCheckPending) || strings.EqualFold(name, envScheduleDry) {
+		if strings.EqualFold(name, envCheckState) || strings.EqualFold(name, envScheduleDry) {
 			continue
 		}
 		env = append(env, kv)
@@ -214,9 +257,6 @@ func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd
 	}
 	if opts.statePath != "" {
 		env = append(env, envCheckState+"="+opts.statePath)
-	}
-	if opts.pendingPath != "" {
-		env = append(env, envCheckPending+"="+opts.pendingPath)
 	}
 	cmd.Env = env
 	return cmd
