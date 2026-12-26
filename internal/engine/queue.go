@@ -344,6 +344,7 @@ func (e *Engine) materializeQueueMessage(ctx context.Context, entry store.QueueE
 			}
 		}
 		e.CancelEndlessTimer(entry.TopicID)
+		e.markEndlessGoalRefreshOpen(entry.TopicID, msg)
 	}
 	e.broker.Publish(entry.TopicID, SSEEvent{Type: "message_created", Data: msg})
 	return msg, nil

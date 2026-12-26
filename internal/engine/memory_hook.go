@@ -18,8 +18,6 @@ type TurnRecord struct {
 }
 
 func isDirectHumanMessage(msg store.Message) bool {
-	// Whitelist the local public channels instead of blocklisting DM: any future
-	// non-public channel must fail closed rather than silently feed the extractor.
 	if msg.SenderType != store.SenderUser || strings.TrimSpace(msg.AgentID) != "" ||
 		(msg.Channel != "" && msg.Channel != store.ChannelPublic) || (msg.Status != "" && msg.Status != store.StatusComplete) ||
 		msg.EventMeta != nil || msg.ScheduleMeta != nil {

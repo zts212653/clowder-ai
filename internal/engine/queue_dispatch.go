@@ -71,6 +71,10 @@ func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID s
 	if err := e.finalizeDispatchedQueueEntry(ctx, topicID, entry, agentMap, state); err != nil {
 		return DispatchQueueResult{}, err
 	}
+	if len(state.consumedIDs) > 0 && isDirectHumanMessage(state.triggerMsg) {
+		e.CancelEndlessTimer(topicID)
+		e.markEndlessGoalRefreshOpen(topicID, state.triggerMsg)
+	}
 
 	e.publishQueueUpdated(topicID)
 	snap, err := e.buildQueueSnapshot(ctx, topicID)

@@ -216,6 +216,7 @@ func (e *Engine) updateTopicOnUserPost(
 		e.publishTopicUpdated(updated)
 	}
 	e.CancelEndlessTimer(tp.ID)
+	e.markEndlessGoalRefreshOpen(tp.ID, userMsg)
 }
 
 func (e *Engine) tryDeferQueuedUserMessage(

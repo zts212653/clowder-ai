@@ -92,7 +92,6 @@ type agentSlot struct {
 	handle               runtime.RunHandle
 	handleReady          chan struct{}
 	activeChannel        store.MessageChannel
-	activeDirectHuman    bool
 	activeCrossTopicDM   bool
 	activeAdapter        string
 	activeAccountID      string
@@ -658,7 +657,6 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	s.handle = nil
 	s.handleReady = make(chan struct{})
 	s.activeChannel = task.replyChannel
-	s.activeDirectHuman = task.endlessRound == 0 && isDirectHumanMessage(task.trigger)
 	s.activeCrossTopicDM = task.replyChannel == store.ChannelDM && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
 	s.activeAdapter = ""
 	s.activeAccountID = ""

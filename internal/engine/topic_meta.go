@@ -52,9 +52,7 @@ func (e *Engine) SetTopicTitle(ctx context.Context, topicID, fromAgentID, rawTit
 	return updated, true, nil
 }
 
-// SetTopicEndlessGoal writes the topic's endless-mode goal. When fromAgentID != "",
-// the topic lead may draft an empty goal or refresh an agent-sourced baseline only when
-// the turn was directly triggered by a verified human public message; manual goals stay read-only.
+// SetTopicEndlessGoal writes the topic's endless-mode goal; manual goals stay read-only to agents.
 func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, rawGoal string) (store.Topic, bool, error) {
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {
@@ -79,7 +77,9 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 			return tp, false, errors.New("私聊（dm）回合不能设定无穷模式目标")
 		}
 		source := strings.TrimSpace(tp.EndlessGoalSource)
-		allowOverwrite := source == store.EndlessGoalSourceAgent && e.isDirectHumanTurn(topicID, agentID)
+		e.mu.Lock()
+		allowOverwrite := source == store.EndlessGoalSourceAgent && e.endless.goalRefreshOpen[topicID]
+		e.mu.Unlock()
 		if (strings.TrimSpace(tp.EndlessGoal) != "" || source != "") && !allowOverwrite {
 			return tp, false, nil
 		}
@@ -97,6 +97,9 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 			}
 			return tp, false, nil
 		}
+		e.mu.Lock()
+		delete(e.endless.goalRefreshOpen, topicID)
+		e.mu.Unlock()
 		e.publishTopicUpdated(updated)
 		return updated, true, nil
 	}
@@ -106,13 +109,6 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 	}
 	e.publishTopicUpdated(updated)
 	return updated, true, nil
-}
-
-func (e *Engine) isDirectHumanTurn(topicID, agentID string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	s := e.slots[slotKey{topicID: topicID, agentID: agentID}]
-	return s != nil && s.active != nil && s.activeDirectHuman
 }
 
 func sanitizeEndlessGoal(raw string) string {

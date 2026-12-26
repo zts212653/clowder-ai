@@ -61,11 +61,8 @@ func TestRSIV4SubtopicYield(t *testing.T) {
 	mustPost(t, eng, parent.ID, "开始")
 	waitUntil(t, 15*time.Second, func() bool {
 		cur, err := st.GetTopic(t.Context(), parent.ID)
-		return err == nil && strings.Contains(cur.StatusNote, "等待 1 个子话题回传")
+		return err == nil && strings.Contains(cur.StatusNote, "等待 1 个子话题回传") && calls.Load() == 1
 	}, "parent yields")
-	if calls.Load() != 1 {
-		t.Fatalf("parent should yield, calls=%d", calls.Load())
-	}
 }
 func TestRSIV4SingleLeadCancelStopsRevival(t *testing.T) {
 	t.Parallel()
@@ -102,29 +99,38 @@ func TestRSIV4ApprovalGateAllowsSilentOnly(t *testing.T) {
 		t.Fatalf("RSI rejection must not supersede normal pending card: %+v", after)
 	}
 }
-func TestRSIGoalDirectHumanRefresh(t *testing.T) {
+func TestRSIGoalSteerRefresh(t *testing.T) {
 	t.Parallel()
+	var engRef *Engine
 	var topicID string
-	got := make(chan bool, 2)
-	eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		_, ok, err := eng.SetTopicEndlessGoal(ctx, topicID, "claude", "NEW")
-		if err != nil {
-			t.Errorf("SetTopicEndlessGoal: %v", err)
+	var calls atomic.Int32
+	var finished atomic.Bool
+	ready := make(chan struct{})
+	eng, st := setupSteerTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+		switch calls.Add(1) {
+		case 2:
+			close(ready)
+			<-steerCh
+			engRef.SetTopicEndlessGoal(ctx, topicID, "claude", "HUMAN_NEW")
+		case 3:
+			engRef.SetTopicEndlessGoal(ctx, topicID, "claude", "AUTO_BAD")
+			finished.Store(true)
 		}
-		got <- ok
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 10*time.Minute, 10*time.Minute, 0)
-	agent := mustTopic(t, st, store.Topic{Title: "a", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "OLD", EndlessGoalSource: store.EndlessGoalSourceAgent})
-	topicID = agent.ID
-	mustPost(t, eng, agent.ID, "人类公屏纠偏")
-	if !<-got || mustGetTopic(t, st, agent.ID).EndlessGoal != "NEW" {
-		t.Fatal("direct human turn must refresh agent draft")
+	engRef = eng
+	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 20*time.Millisecond, 20*time.Millisecond, 0)
+	tp := mustTopic(t, st, store.Topic{Title: "steer", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "OLD", EndlessGoalSource: store.EndlessGoalSourceAgent})
+	topicID = tp.ID
+	mustPost(t, eng, tp.ID, "开始")
+	<-ready
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 实时纠偏"})
+	waitUntil(t, 15*time.Second, func() bool { return finished.Load() }, "autonomous reject")
+	if mustGetTopic(t, st, tp.ID).EndlessGoal != "HUMAN_NEW" {
+		t.Fatal("human steer must refresh; next autonomous round must not")
 	}
-	manual := mustTopic(t, st, store.Topic{Title: "m", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "LOCKED", EndlessGoalSource: store.EndlessGoalSourceManual})
-	topicID = manual.ID
-	mustPost(t, eng, manual.ID, "人类公屏纠偏")
-	if <-got || mustGetTopic(t, st, manual.ID).EndlessGoal != "LOCKED" {
-		t.Fatal("manual goal must remain read-only on direct human turn")
+	manual := mustTopic(t, st, store.Topic{Title: "manual", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "LOCKED", EndlessGoalSource: store.EndlessGoalSourceManual})
+	if _, ok, _ := eng.SetTopicEndlessGoal(context.Background(), manual.ID, "claude", "LOCKED2"); ok || mustGetTopic(t, st, manual.ID).EndlessGoal != "LOCKED" {
+		t.Fatal("manual goal must stay read-only")
 	}
 }

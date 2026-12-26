@@ -94,9 +94,17 @@ func (e *Engine) CancelEndlessTimer(topicID string) {
 		delete(e.endless.timers, topicID)
 	}
 	delete(e.endless.noToolStreak, topicID)
+	delete(e.endless.goalRefreshOpen, topicID)
 	e.mu.Unlock()
 }
 
+func (e *Engine) markEndlessGoalRefreshOpen(topicID string, msg store.Message) {
+	if isDirectHumanMessage(msg) {
+		e.mu.Lock()
+		e.endless.goalRefreshOpen[topicID] = true
+		e.mu.Unlock()
+	}
+}
 func (e *Engine) resetEndlessNoToolStreak(topicID string) {
 	e.mu.Lock()
 	delete(e.endless.noToolStreak, topicID)
@@ -333,6 +341,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 		streak = 0
 	}
 	e.endless.noToolStreak[topicID] = streak
+	delete(e.endless.goalRefreshOpen, topicID)
 	e.mu.Unlock()
 	if streak >= 3 {
 		if !e.endlessEpochCurrent(topicID, startEpoch) {

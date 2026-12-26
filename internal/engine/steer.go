@@ -199,6 +199,7 @@ func (e *Engine) cancelSlots(topicID, agentID string, revokeEndless ...bool) boo
 			delete(e.endless.timers, topicID)
 		}
 		delete(e.endless.noToolStreak, topicID)
+		delete(e.endless.goalRefreshOpen, topicID)
 	}
 	for k, s := range e.slots {
 		if k.topicID != topicID {

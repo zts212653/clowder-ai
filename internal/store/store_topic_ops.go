@@ -48,8 +48,7 @@ func (s *Store) ConsumeTopicReturnHook(ctx context.Context, topicID string) (ret
 	return returnTopicID, returnAgentID, true, nil
 }
 
-// SetTopicEndlessGoalIfEmpty populates endless_goal when empty, or refreshes an agent-sourced draft
-// when allowOverwriteAgent is true (manual sources remain immutable).
+// SetTopicEndlessGoalIfEmpty writes endless_goal with active-mode/lead CAS and optional agent-draft overwrite.
 func (s *Store) SetTopicEndlessGoalIfEmpty(ctx context.Context, topicID, goal, source, expectedLeadID string, allowOverwriteAgent bool) (Topic, bool, error) {
 	goal = strings.TrimSpace(goal)
 	source = strings.TrimSpace(source)
