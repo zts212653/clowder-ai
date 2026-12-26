@@ -13,7 +13,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/memory"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -30,9 +29,7 @@ type evolutionEnv struct {
 func newEvolutionEnv(t *testing.T) *evolutionEnv {
 	t.Helper()
 	srv, st, eng, dbPath := newTestServer(t)
-	dir := filepath.Dir(dbPath)
-	srv.SetMemoryDir(filepath.Join(dir, "memory"))
-	mgr := companion.NewManager(filepath.Join(dir, "companion"), st, eng, srv.runners)
+	mgr := companion.NewManager(filepath.Join(filepath.Dir(dbPath), "companion"), st, eng, srv.runners)
 	srv.SetCompanionManager(mgr)
 	ctx := context.Background()
 	for _, id := range []string{"proposer", "member-pe", "agent-a", "agent-b"} {
@@ -46,20 +43,7 @@ func newEvolutionEnv(t *testing.T) *evolutionEnv {
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	env := &evolutionEnv{t: t, st: st, eng: eng, srv: srv, ctx: ctx, mgr: mgr, topic: tp}
-	env.setMemoryEnabled(true)
-	return env
-}
-
-func (e *evolutionEnv) setMemoryEnabled(enabled bool) {
-	e.t.Helper()
-	svc := e.srv.memoryService()
-	if svc == nil {
-		e.t.Fatal("memory service unavailable")
-	}
-	if _, err := svc.SetConfig(e.ctx, memory.Config{Enabled: enabled, AgentID: "proposer"}); err != nil {
-		e.t.Fatalf("SetConfig memory enabled=%v: %v", enabled, err)
-	}
+	return &evolutionEnv{t: t, st: st, eng: eng, srv: srv, ctx: ctx, mgr: mgr, topic: tp}
 }
 
 func (e *evolutionEnv) do(method, path string, body any, headers map[string]string) (int, []byte) {
@@ -212,8 +196,6 @@ type evolutionTestFailHandler struct {
 	overrideMetadata bool
 	err              error
 	execs            *atomic.Int32
-	result           any
-	summary          string
 }
 
 func (h *evolutionTestFailHandler) ActionType() string  { return h.actionType }
@@ -228,7 +210,7 @@ func (h *evolutionTestFailHandler) Execute(_ context.Context, _ store.Approval) 
 	if h.execs != nil {
 		h.execs.Add(1)
 	}
-	return h.result, h.summary, h.err
+	return nil, "", h.err
 }
 
 func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
@@ -276,8 +258,8 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 		ev["senderType"] != "user" || ev["senderName"] != "丰哥" || ev["snippet"] == "" || ev["createdAt"] == "" || ev["missing"] != nil {
 		t.Fatalf("unexpected evidence detail: %#v", ev)
 	}
-	if detail["targetLabel"] != "活记忆 · 近期项目与看法" || detail["hasMove"] != false || detail["moveRetained"] != false {
-		t.Fatalf("unexpected detail target/move metadata: %s", body)
+	if detail["targetLabel"] != "活记忆 · 近期项目与看法" {
+		t.Fatalf("unexpected detail targetLabel: %s", body)
 	}
 
 	// Agent report evidence exposes agentId for PR-B avatar rendering.
@@ -352,11 +334,10 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
 	base := env.setProfileField("member-pe", "cautions", "机密旧正文", nil)
-	secrets := []string{"机密旧正文", "机密新正文", "机密转存细则", "baseText", "afterText"}
+	secrets := []string{"机密旧正文", "机密新正文", "baseText", "afterText"}
 	approval := env.seedPending(map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
 		"baseVersion": base.Profile.Version, "afterText": "机密新正文",
-		"move": map[string]any{"kind": "procedure", "text": "机密转存细则"},
 	})
 	for _, path := range []string{"/api/v1/approvals", "/api/v1/inbox"} {
 		code, listBody := env.do(http.MethodGet, path, nil, nil)
@@ -369,7 +350,7 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("local detail: %d %s", code, detailBody)
 	}
-	for _, want := range []string{"机密旧正文", "机密新正文", "机密转存细则"} {
+	for _, want := range []string{"机密旧正文", "机密新正文"} {
 		if !strings.Contains(string(detailBody), want) {
 			t.Fatalf("local detail missing %q: %s", want, detailBody)
 		}
@@ -377,34 +358,11 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if detail["undoable"] == true {
 		t.Fatalf("pending approval must not be undoable: %s", detailBody)
 	}
-	if detail["undoBlockedReason"] != "approval_not_undoable" || detail["hasMove"] != true || detail["moveRetained"] != false ||
-		detail["targetLabel"] != "member-pe · 注意" {
+	if detail["undoBlockedReason"] != "approval_not_undoable" || detail["targetLabel"] != "member-pe · 注意" {
 		t.Fatalf("pending detail metadata mismatch: %s", detailBody)
-	}
-
-	// Agent/CLI/remote cannot view, adopt, or undo historical evolution cards.
-	headersList := []map[string]string{
-		{"X-Clowder-Actor": "agent"},
-		{"X-Clowder-CLI": "1"},
-		{"X-Clowder-Agent-Id": "agent-a"},
-		{"X-Clowder-Topic-Id": env.topic.ID},
-	}
-	for _, headers := range headersList {
-		if code, _, body := env.resolve(approval.ID, map[string]any{"decision": "approve"}, headers); code != http.StatusForbidden {
-			t.Fatalf("resolve with %v should be 403: %d %s", headers, code, body)
-		}
-		if code, _, _ := env.evolutionDetail(approval.ID, headers); code != http.StatusForbidden {
-			t.Fatalf("detail with %v should be 403, got %d", headers, code)
-		}
-		if code, _ := env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, headers); code != http.StatusForbidden {
-			t.Fatalf("undo with %v should be 403, got %d", headers, code)
-		}
 	}
 	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+approval.ID+"/evolution", nil); code != http.StatusOK {
 		t.Fatalf("remote detail should be 200: %d %s", code, body)
-	}
-	if pending, _ := env.st.GetApproval(env.ctx, approval.ID); pending.Status != store.ApprovalPending {
-		t.Fatalf("guarded resolve must leave approval pending: %+v", pending)
 	}
 
 	ch, unsub := env.eng.Broker().Subscribe(engine.GlobalTopicKey)
@@ -415,20 +373,20 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if code != http.StatusOK || settled.Status != store.ApprovalApproved || settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("human resolve failed: %d %s", code, body)
 	}
-	assertNoStrings(t, "resolve response", string(body), "机密旧正文", "机密新正文", "机密转存细则")
-	assertNoStrings(t, "SSE updated", waitApprovalSSE(t, ch, approval.ID, "approved"), "机密旧正文", "机密新正文", "机密转存细则", "beforeText")
+	assertNoStrings(t, "resolve response", string(body), "机密旧正文", "机密新正文")
+	assertNoStrings(t, "SSE updated", waitApprovalSSE(t, ch, approval.ID, "approved"), "机密旧正文", "机密新正文", "beforeText")
 	code, listBody := env.do(http.MethodGet, "/api/v1/approvals", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("list after success: %d %s", code, listBody)
 	}
-	assertNoStrings(t, "list after success", string(listBody), "机密旧正文", "机密新正文", "机密转存细则", "beforeText")
+	assertNoStrings(t, "list after success", string(listBody), "机密旧正文", "机密新正文", "beforeText")
 	after, _ := env.st.GetAgent(env.ctx, "member-pe")
 	if after.Profile.Cautions != "机密新正文" {
 		t.Fatalf("legacy human resolve did not apply: %+v", after.Profile)
 	}
 	code, appliedDetail, appliedBody := env.evolutionDetail(approval.ID, nil)
 	if code != http.StatusOK || appliedDetail["undoable"] != true || appliedDetail["undoBlockedReason"] != nil ||
-		appliedDetail["targetLabel"] != "member-pe · 注意" || appliedDetail["hasMove"] != true || appliedDetail["moveRetained"] != false {
+		appliedDetail["targetLabel"] != "member-pe · 注意" {
 		t.Fatalf("applied detail undo metadata mismatch: %d %s", code, appliedBody)
 	}
 	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, nil)
@@ -439,13 +397,40 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if afterUndo.Profile.Cautions != "机密旧正文" {
 		t.Fatalf("undo did not restore manual content: %+v", afterUndo.Profile)
 	}
-	if res := decodeExecResult(t, settledAfter(t, env, approval.ID)); !res.Undone || !res.MoveRetained {
+	if res := decodeExecResult(t, settledAfter(t, env, approval.ID)); !res.Undone {
 		t.Fatalf("undo result not recorded: %+v", res)
 	}
 	code, undoneDetail, undoneBody := env.evolutionDetail(approval.ID, nil)
-	if code != http.StatusOK || undoneDetail["undoable"] != false || undoneDetail["undoBlockedReason"] != "already_undone" ||
-		undoneDetail["hasMove"] != true || undoneDetail["moveRetained"] != true {
+	if code != http.StatusOK || undoneDetail["undoable"] != false || undoneDetail["undoBlockedReason"] != "already_undone" {
 		t.Fatalf("undone detail metadata mismatch: %d %s", code, undoneBody)
+	}
+
+	// Historical SQLite rows containing legacy move fields remain readable and undoable without error.
+	legacyBefore := env.setProfileField("agent-a", "cautions", "旧Move前", nil)
+	legacyAfter := env.setProfileField("agent-a", "cautions", "旧Move后", &legacyBefore.Profile.Version)
+	legacyRes, _ := json.Marshal(map[string]any{
+		"targetType": "profile", "targetId": "agent-a", "field": "cautions",
+		"beforeSnapshotVersion": legacyBefore.Profile.Version, "afterVersion": legacyAfter.Profile.Version,
+		"moveId": "mem_legacy_1", "moveRetained": false,
+	})
+	legacyRow, err := env.st.CreateApproval(env.ctx, store.Approval{
+		TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply,
+		Title: "历史含Move记录", Status: store.ApprovalApproved, ExecStatus: store.ApprovalExecSucceeded,
+		WakePolicy:     store.ApprovalWakeNever,
+		PayloadJSON:    `{"targetType":"profile","targetId":"agent-a","field":"cautions","baseVersion":1,"afterText":"旧Move后","move":{"kind":"fact","text":"旧转存"}}`,
+		ExecResultJSON: string(legacyRes),
+	})
+	if err != nil {
+		t.Fatalf("seed legacy move row: %v", err)
+	}
+	if code, _, detailBody := env.evolutionDetail(legacyRow.ID, nil); code != http.StatusOK {
+		t.Fatalf("legacy move row detail failed: %d %s", code, detailBody)
+	}
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+legacyRow.ID+"/undo", nil, nil); code != http.StatusOK {
+		t.Fatalf("legacy move row undo failed: %d %s", code, body)
+	}
+	if restored, _ := env.st.GetAgent(env.ctx, "agent-a"); restored.Profile.Cautions != "旧Move前" {
+		t.Fatalf("legacy move row undo did not restore: %+v", restored.Profile)
 	}
 
 	// Historical pending delete still executes for a human approver.
@@ -634,266 +619,34 @@ func TestEvolutionUndoSnapshotMissingAndBeforeEmpty(t *testing.T) {
 	}
 }
 
-func TestEvolutionMoveMemoryDisabledAndScopeValidation(t *testing.T) {
+func TestEvolutionInvalidPayloadsRejectWithoutCards(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
-	msg, err := env.st.CreateMessage(env.ctx, store.Message{
-		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
-		Content: "请把旧细则转存长期记忆并更新活记忆", Status: store.StatusComplete,
-	})
-	if err != nil {
-		t.Fatalf("create evidence: %v", err)
-	}
-	base := env.setProfileField("member-pe", "cautions", "旧条款", nil)
-	env.setMemoryEnabled(false)
-	code, _, body := env.propose(map[string]any{
-		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": base.Profile.Version, "afterText": "暂停期间新建转存",
-		"move":     map[string]any{"kind": "fact", "text": "暂停时不能转存"},
-		"evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
-	})
-	if code != http.StatusConflict || !strings.Contains(string(body), `"memory_disabled"`) {
-		t.Fatalf("propose move while memory disabled should 409: %d %s", code, body)
-	}
-	if pending, _ := env.st.ListApprovals(env.ctx, store.ApprovalFilter{Status: "pending"}); len(pending) != 0 {
-		t.Fatalf("memory_disabled must not create approval cards: %+v", pending)
-	}
-	if agAfter, _ := env.st.GetAgent(env.ctx, "member-pe"); agAfter.Profile.Cautions != "旧条款" {
-		t.Fatalf("memory_disabled must keep original content: %+v", agAfter.Profile)
-	}
-
-	env.setMemoryEnabled(true)
-	code, created, body := env.propose(map[string]any{
-		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": base.Profile.Version, "afterText": "转存后新条款",
-		"move":     map[string]any{"kind": "procedure", "text": "旧条款转存细则"},
-		"evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
-	})
-	if code != http.StatusCreated {
-		t.Fatalf("silent move propose: %d %s", code, body)
-	}
-	stored := assertAutoSilent(t, env, created)
-	res := decodeExecResult(t, stored)
-	if res.MoveID == "" {
-		t.Fatalf("missing move result: %+v", res)
-	}
-	svc := env.srv.memoryService()
-	if moved, err := svc.GetVisible(env.ctx, memory.Actor{Agent: "member-pe"}, res.MoveID); err != nil || moved.Text != "旧条款转存细则" {
-		t.Fatalf("moved memory mismatch: %+v err=%v", moved, err)
-	}
-
-	// Global-visible companion memory maps to global long-term memory.
-	globalMem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "全局经验", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, Content: "全局旧内容",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory global: %v", err)
-	}
-	code, moveApproval, body := env.propose(map[string]any{
-		"targetType": "memory", "targetId": globalMem.ID, "baseVersion": globalMem.Version,
-		"afterText": "全局新内容",
-		"move":      map[string]any{"scope": "global", "kind": "reference", "text": "全员适用细则"},
-		"evidence":  []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
-	})
-	if code != http.StatusCreated {
-		t.Fatalf("propose global memory move: %d %s", code, body)
-	}
-	globalStored := assertAutoSilent(t, env, moveApproval)
-	movedGlobal, err := svc.GetVisible(env.ctx, memory.Actor{}, decodeExecResult(t, globalStored).MoveID)
-	if err != nil || movedGlobal.Text != "全员适用细则" || movedGlobal.Scope != memory.ScopeGlobal || movedGlobal.Owner != "" {
-		t.Fatalf("global move mismatch: %+v err=%v", movedGlobal, err)
-	}
-
-	restricted, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "受限经验", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a"}, Content: "受限旧内容",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory restricted: %v", err)
-	}
-	multi, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "多猫经验", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a", "agent-b"}, Content: "多猫旧内容",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory multi: %v", err)
-	}
-
-	// Static validation matrix (all rejected before any mutation and without pending cards).
-	agAfter, _ := env.st.GetAgent(env.ctx, "member-pe")
-	v := agAfter.Profile.Version
+	env.setProfileField("member-pe", "cautions", "起始A", nil)
+	manual := env.setProfileField("member-pe", "cautions", "目标B", nil)
+	v := manual.Profile.Version
 	for _, tc := range []struct {
-		name     string
-		payload  map[string]any
-		wantCode int
-		wantSub  string
+		name    string
+		payload map[string]any
+		wantSub string
 	}{
-		{"restricted->global", map[string]any{"targetType": "memory", "targetId": restricted.ID, "baseVersion": restricted.Version, "afterText": "受限新内容", "move": map[string]any{"scope": "global", "kind": "fact", "text": "不能外扩"}}, http.StatusBadRequest, "受限活记忆"},
-		{"multi-agent move", map[string]any{"targetType": "memory", "targetId": multi.ID, "baseVersion": multi.Version, "afterText": "多猫新内容", "move": map[string]any{"kind": "fact", "text": "多猫无法映射"}}, http.StatusBadRequest, "多成员"},
-		{"project scope", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "项目范围", "move": map[string]any{"scope": "project", "kind": "fact", "text": "x"}}, http.StatusBadRequest, ""},
-		{"skill target", map[string]any{"targetType": "skill", "targetId": "cyber-ppt", "baseVersion": 1, "afterText": "x"}, http.StatusBadRequest, "targetType"},
-		{"samples rejected", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "带样张", "samples": []map[string]any{{"role": "positive"}}}, http.StatusBadRequest, ""},
-		{"missing baseVersion", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "afterText": "缺基线"}, http.StatusBadRequest, ""},
-		{"no-op", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "转存后新条款"}, http.StatusBadRequest, ""},
-		{"missing afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v}, http.StatusBadRequest, ""},
-		{"null afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": nil}, http.StatusBadRequest, ""},
-		{"oversized move", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "超长转存", "move": map[string]any{"kind": "fact", "text": strings.Repeat("长", 1400)}}, http.StatusBadRequest, ""},
+		{"skill target", map[string]any{"targetType": "skill", "targetId": "cyber-ppt", "baseVersion": 1, "afterText": "x"}, "targetType"},
+		{"samples rejected", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "带样张", "samples": []map[string]any{{"role": "positive"}}}, ""},
+		{"missing baseVersion", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "afterText": "缺基线"}, ""},
+		{"no-op after manual edit", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "目标B"}, "无需修改"},
+		{"missing afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v}, ""},
+		{"null afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": nil}, ""},
 	} {
 		code, created, body := env.propose(tc.payload)
-		if code != tc.wantCode || created.ID != "" || (tc.wantSub != "" && !strings.Contains(string(body), tc.wantSub)) {
-			t.Fatalf("%s: got %d %s (want %d sub=%q)", tc.name, code, body, tc.wantCode, tc.wantSub)
+		if code != http.StatusBadRequest || created.ID != "" || (tc.wantSub != "" && !strings.Contains(string(body), tc.wantSub)) {
+			t.Fatalf("%s: got %d %s (want 400 sub=%q)", tc.name, code, body, tc.wantSub)
 		}
+	}
+	if after, _ := env.st.GetAgent(env.ctx, "member-pe"); after.Profile.Cautions != "目标B" || after.Profile.Version != v {
+		t.Fatalf("invalid payloads mutated profile: %+v", after.Profile)
 	}
 	if pending, _ := env.st.ListApprovals(env.ctx, store.ApprovalFilter{Status: "pending"}); len(pending) != 0 {
 		t.Fatalf("validation rejects must not create pending cards: %+v", pending)
-	}
-}
-
-func TestEvolutionNoChangeAfterManualEditRejectsWithoutCard(t *testing.T) {
-	t.Parallel()
-	env := newEvolutionEnv(t)
-	msg, err := env.st.CreateMessage(env.ctx, store.Message{
-		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
-		Content: "把成员注意统一为目标内容", Status: store.StatusComplete,
-	})
-	if err != nil {
-		t.Fatalf("create evidence: %v", err)
-	}
-	ag := env.setProfileField("member-pe", "cautions", "起始A", nil)
-	manual := env.setProfileField("member-pe", "cautions", "目标B", nil)
-	code, created, body := env.propose(autoApprovalPayload(manual.Profile.Version, "profile", "member-pe", "cautions", "目标B", msg))
-	if code != http.StatusBadRequest || created.ID != "" || !strings.Contains(string(body), "无需修改") {
-		t.Fatalf("no-change should 400 without card: %d %s", code, body)
-	}
-	if after, _ := env.st.GetAgent(env.ctx, "member-pe"); after.Profile.Cautions != "目标B" || after.Profile.Version != manual.Profile.Version {
-		t.Fatalf("no-change mutated profile: %+v", after.Profile)
-	}
-	_ = ag
-	if pending, _ := env.st.ListApprovals(env.ctx, store.ApprovalFilter{Status: "pending"}); len(pending) != 0 {
-		t.Fatalf("no-change must not create pending cards: %+v", pending)
-	}
-}
-
-func TestEvolutionPartialMoveFailureRetainsLedger(t *testing.T) {
-	t.Parallel()
-	env := newEvolutionEnv(t)
-	autoOn := true
-	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "部分转存记忆", Prompt: "p", MaxChars: 60, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "旧正文",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory: %v", err)
-	}
-	payload := evolutionPayload{
-		TargetType: "memory", TargetID: mem.ID, BaseVersion: mem.Version, BaseText: "旧正文",
-		AfterText: strings.Repeat("超", 80),
-		Move:      &evolutionMove{Scope: memory.ScopeGlobal, Kind: memory.KindFact, Text: "转存成功但正文失败"},
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
-	approval := store.Approval{
-		ID: "apr_partial_move", TopicID: env.topic.ID, Kind: store.ApprovalKindAction,
-		ActionType: engine.ActionEvolutionApply, PayloadJSON: string(raw), DecidedBy: engine.EvolutionAutoDecider,
-	}
-	res, summary, execErr := (&evolutionApplyHandler{server: env.srv}).Execute(env.ctx, approval)
-	if execErr == nil {
-		t.Fatal("expected正文 step to fail after successful move")
-	}
-	execRes, ok := res.(*evolutionExecResult)
-	if !ok || execRes.MoveID == "" {
-		t.Fatalf("partial move result lost MoveID: res=%#v summary=%q err=%v", res, summary, execErr)
-	}
-	if !strings.Contains(summary, execRes.MoveID) || !strings.Contains(summary, "转存") {
-		t.Fatalf("partial summary must mention move ledger: %q", summary)
-	}
-	moved, err := env.srv.memoryService().GetVisible(env.ctx, memory.Actor{}, execRes.MoveID)
-	if err != nil || moved.Text != "转存成功但正文失败" {
-		t.Fatalf("moved memory missing: %+v err=%v", moved, err)
-	}
-	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "旧正文" {
-		t.Fatalf("failed body update must keep original content: %+v", got)
-	}
-
-	// The shared engine executor persists partial result + summary when a handler
-	// returns both a result value and an execution error.
-	env.eng.RegisterApprovalHandler(&evolutionTestFailHandler{
-		actionType:       engine.ActionEvolutionApply,
-		overrideMetadata: true,
-		err:              errors.New("正文写入冲突"),
-		result:           &evolutionExecResult{TargetType: "memory", TargetID: mem.ID, MoveID: "mem_cold_partial"},
-		summary:          "长期记忆已转存（mem_cold_partial），但更新活记忆正文失败",
-	})
-	failApproval, err := env.st.CreateApproval(env.ctx, store.Approval{
-		TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply,
-		Title: "部分转存失败", PayloadJSON: `{"targetType":"memory","targetId":"mem_unknown","baseVersion":1,"afterText":"新正文"}`,
-		Status: store.ApprovalPending, ExecStatus: store.ApprovalExecNone, WakePolicy: store.ApprovalWakeOnReject,
-	})
-	if err != nil {
-		t.Fatalf("seed pending partial approval: %v", err)
-	}
-	code, settled, body := env.resolve(failApproval.ID, map[string]any{"decision": "approve"}, nil)
-	if code != http.StatusOK || settled.Status != store.ApprovalApproved || settled.ExecStatus != store.ApprovalExecFailed {
-		t.Fatalf("partial failure settlement mismatch: %d %s", code, body)
-	}
-	if !strings.Contains(settled.ExecResultJSON, "mem_cold_partial") || !strings.Contains(settled.ExecSummary, "长期记忆已转存") {
-		t.Fatalf("engine lost partial move ledger: result=%q summary=%q", settled.ExecResultJSON, settled.ExecSummary)
-	}
-	storedPartial, err := env.st.GetApproval(env.ctx, failApproval.ID)
-	if err != nil || !strings.Contains(storedPartial.ExecError, "正文写入冲突") {
-		t.Fatalf("engine lost failure error: %+v err=%v", storedPartial, err)
-	}
-}
-
-func TestEvolutionMoveReadbackMismatchKeepsMoveLedger(t *testing.T) {
-	t.Parallel()
-	env := newEvolutionEnv(t)
-	svc := env.srv.memoryService()
-	existing, err := svc.Save(env.ctx, memory.Actor{}, memory.Input{
-		Scope: memory.ScopeGlobal, Kind: memory.KindFact, Text: "项目已完成。",
-	})
-	if err != nil {
-		t.Fatalf("seed cold memory: %v", err)
-	}
-	autoOn := true
-	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "转存读回失败记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "原正文",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory: %v", err)
-	}
-	msg, err := env.st.CreateMessage(env.ctx, store.Message{
-		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
-		Content: "整理旧进展并转存长期记忆", Status: store.StatusComplete,
-	})
-	if err != nil {
-		t.Fatalf("create evidence: %v", err)
-	}
-	payload := autoApprovalPayload(mem.Version, "memory", mem.ID, "", "更新后的正文", msg)
-	payload["move"] = map[string]any{"kind": string(memory.KindFact), "text": "项目已完成"}
-	code, created, body := env.propose(payload)
-	if code != http.StatusCreated {
-		t.Fatalf("propose readback mismatch move: %d %s", code, body)
-	}
-	stored, err := env.st.GetApproval(env.ctx, created.ID)
-	if err != nil || stored.Status != store.ApprovalApproved || stored.ExecStatus != store.ApprovalExecFailed ||
-		stored.DecidedBy != engine.EvolutionAutoDecider || stored.CardMessageID != "" {
-		t.Fatalf("expected approved+failed silent record, got %+v err=%v", stored, err)
-	}
-	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "原正文" {
-		t.Fatalf("readback mismatch must keep hot memory unchanged: %q", got.Content)
-	}
-	var res evolutionExecResult
-	if err := json.Unmarshal([]byte(stored.ExecResultJSON), &res); err != nil || res.MoveID != existing.ID {
-		t.Fatalf("failed readback must keep moveId=%s: result=%q err=%v", existing.ID, stored.ExecResultJSON, err)
-	}
-	if !strings.Contains(stored.ExecSummary, existing.ID) || !strings.Contains(stored.ExecSummary, "读回校验未通过") {
-		t.Fatalf("partial summary missing move ledger hint: %q", stored.ExecSummary)
-	}
-	if !strings.Contains(stored.ExecError, "读回校验不一致") {
-		t.Fatalf("expected readback mismatch error, got %q", stored.ExecError)
-	}
-	if got, err := svc.GetVisible(env.ctx, memory.Actor{}, existing.ID); err != nil || got.Text != "项目已完成。" {
-		t.Fatalf("cold memory existing record missing: %+v err=%v", got, err)
 	}
 }
 

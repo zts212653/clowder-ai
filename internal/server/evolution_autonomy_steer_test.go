@@ -29,7 +29,7 @@ func waitSteerSSE(t *testing.T, ch <-chan engine.SSEEvent, desc string, match fu
 	}
 }
 
-func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string, wantSilent bool) (a1ID, a2ID, u1ID, u2ID string, stored store.Approval) {
+func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string) {
 	t.Helper()
 	ctx := context.Background()
 	srv, st, eng, mock, _ := newMockTestServer(t,
@@ -68,13 +68,13 @@ func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string, 
 	if err != nil {
 		t.Fatalf("post U1: %v", err)
 	}
-	u1ID = u1Res.Message.ID
+	u1ID := u1Res.Message.ID
 	createdA1 := waitSteerSSE(t, evCh, "initial agent message_created", func(ev engine.SSEEvent) bool {
 		m, ok := ev.Data.(store.Message)
 		return ev.Type == "message_created" && ok && m.TopicID == tp.ID &&
 			m.SenderType == store.SenderAgent && m.AgentID == "claude"
 	})
-	a1ID = createdA1.Data.(store.Message).ID
+	a1ID := createdA1.Data.(store.Message).ID
 	waitSteerSSE(t, evCh, "first progress delta for A1", func(ev engine.SSEEvent) bool {
 		if ev.Type != "delta" {
 			return false
@@ -91,13 +91,13 @@ func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string, 
 	if steerRes.Queued {
 		t.Fatalf("expected mid-turn steer, got queued")
 	}
-	u2ID = steerRes.Message.ID
+	u2ID := steerRes.Message.ID
 	createdA2 := waitSteerSSE(t, evCh, "new segment message_created A2", func(ev engine.SSEEvent) bool {
 		m, ok := ev.Data.(store.Message)
 		return ev.Type == "message_created" && ok && m.TopicID == tp.ID &&
 			m.SenderType == store.SenderAgent && m.AgentID == "claude" && m.ID != a1ID
 	})
-	a2ID = createdA2.Data.(store.Message).ID
+	a2ID := createdA2.Data.(store.Message).ID
 	if a2ID == "" || a2ID == a1ID {
 		t.Fatalf("new active segment must differ from A1: a1=%s a2=%s", a1ID, a2ID)
 	}
@@ -118,7 +118,7 @@ func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string, 
 	if resp.ID == "" {
 		t.Fatal("approval id missing")
 	}
-	stored, err = st.GetApproval(ctx, resp.ID)
+	stored, err := st.GetApproval(ctx, resp.ID)
 	if err != nil {
 		t.Fatalf("GetApproval: %v", err)
 	}
@@ -131,51 +131,40 @@ func runMidTurnSteerEvolutionCase(t *testing.T, interjection, afterText string, 
 	if err != nil {
 		t.Fatalf("GetAgent: %v", err)
 	}
-	if wantSilent {
-		if stored.Status != store.ApprovalApproved || stored.ExecStatus != store.ApprovalExecSucceeded {
-			t.Fatalf("valid interjection should auto-apply: %+v", stored)
-		}
-		if afterAgent.Profile.Cautions != afterText {
-			t.Fatalf("silent update did not apply: %+v", afterAgent.Profile)
-		}
-		var payload struct {
-			Evidence []struct {
-				MessageID string `json:"messageId"`
-			} `json:"evidence"`
-		}
-		if err := json.Unmarshal([]byte(stored.PayloadJSON), &payload); err != nil {
-			t.Fatalf("decode stored payload: %v", err)
-		}
-		if len(payload.Evidence) != 1 || payload.Evidence[0].MessageID != u2ID {
-			t.Fatalf("persisted evidence must bind U2=%s: %s", u2ID, stored.PayloadJSON)
-		}
-		if strings.Contains(stored.PayloadJSON, u1ID) {
-			t.Fatalf("persisted evidence must not reference old U1=%s: %s", u1ID, stored.PayloadJSON)
-		}
-	} else {
-		if stored.Status != store.ApprovalPending || stored.CardMessageID == "" {
-			t.Fatalf("trivial interjection must downgrade to a real approval card: %+v", stored)
-		}
-		if afterAgent.Profile.Cautions != oldValue {
-			t.Fatalf("trivial interjection must not silently mutate profile: %+v", afterAgent.Profile)
-		}
+	if stored.Status != store.ApprovalApproved || stored.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("valid interjection should auto-apply: %+v", stored)
 	}
-	return a1ID, a2ID, u1ID, u2ID, stored
+	if afterAgent.Profile.Cautions != afterText {
+		t.Fatalf("silent update did not apply: %+v", afterAgent.Profile)
+	}
+	var payload struct {
+		Evidence []struct {
+			MessageID string `json:"messageId"`
+		} `json:"evidence"`
+	}
+	if err := json.Unmarshal([]byte(stored.PayloadJSON), &payload); err != nil {
+		t.Fatalf("decode stored payload: %v", err)
+	}
+	if len(payload.Evidence) != 1 || payload.Evidence[0].MessageID != u2ID {
+		t.Fatalf("persisted evidence must bind U2=%s: %s", u2ID, stored.PayloadJSON)
+	}
+	if strings.Contains(stored.PayloadJSON, u1ID) {
+		t.Fatalf("persisted evidence must not reference old U1=%s: %s", u1ID, stored.PayloadJSON)
+	}
 }
 
 func TestEvolutionMidTurnSteerContinueAppliesSilently(t *testing.T) {
 	t.Parallel()
 	// Active-agent implicit routing keeps the persisted user text exactly "继续".
-	runMidTurnSteerEvolutionCase(t, "继续", "继续也自动应用", true)
+	runMidTurnSteerEvolutionCase(t, "继续", "继续也自动应用")
 }
 
 func TestEvolutionMidTurnSteerMentionContinueAppliesSilently(t *testing.T) {
 	t.Parallel()
-	runMidTurnSteerEvolutionCase(t, "@claude 继续", "提及继续也自动应用", true)
+	runMidTurnSteerEvolutionCase(t, "@claude 继续", "提及继续也自动应用")
 }
 
 func TestEvolutionMidTurnSteerValidBindsNewInterjection(t *testing.T) {
 	t.Parallel()
-	interjection := "@claude 请把成员注意改成安全优先不要跳过审查"
-	runMidTurnSteerEvolutionCase(t, interjection, "安全优先", true)
+	runMidTurnSteerEvolutionCase(t, "@claude 请把成员注意改成安全优先不要跳过审查", "安全优先")
 }

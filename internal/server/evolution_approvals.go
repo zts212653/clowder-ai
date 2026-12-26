@@ -12,26 +12,15 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/memory"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-var (
-	errEvolutionMemoryDisabled = errors.New("长期记忆未开启或不可用，无法转存")
-	errEvolutionMoveScope      = errors.New("活记忆可见范围无法映射为等价的长期记忆范围")
-	evolutionProfileFields     = map[string]string{"summary": "分工摘要", "strengths": "擅长", "cautions": "注意", "personality": "性格", "moments": "相处片段"}
-)
+var evolutionProfileFields = map[string]string{"summary": "分工摘要", "strengths": "擅长", "cautions": "注意", "personality": "性格", "moments": "相处片段"}
 
 type evolutionEvidence struct {
 	TopicID   string `json:"topicId,omitempty"`
 	MessageID string `json:"messageId,omitempty"`
-}
-type evolutionMove struct {
-	Scope string `json:"scope,omitempty"`
-	Kind  string `json:"kind,omitempty"`
-	Text  string `json:"text"`
-	Owner string `json:"owner,omitempty"`
 }
 type evolutionPayload struct {
 	TargetType  string              `json:"targetType"`
@@ -43,7 +32,6 @@ type evolutionPayload struct {
 	Sources     []string            `json:"sources,omitempty"`
 	Delete      bool                `json:"delete,omitempty"`
 	Evidence    []evolutionEvidence `json:"evidence,omitempty"`
-	Move        *evolutionMove      `json:"move,omitempty"`
 }
 type evolutionExecResult struct {
 	TargetType            string `json:"targetType"`
@@ -53,8 +41,6 @@ type evolutionExecResult struct {
 	AfterVersion          int64  `json:"afterVersion"`
 	BeforeEmpty           bool   `json:"beforeEmpty,omitempty"`
 	Deleted               bool   `json:"deleted,omitempty"`
-	MoveID                string `json:"moveId,omitempty"`
-	MoveRetained          bool   `json:"moveRetained,omitempty"`
 	Undone                bool   `json:"undone,omitempty"`
 	UndoVersion           int64  `json:"undoVersion,omitempty"`
 }
@@ -62,7 +48,6 @@ type evolutionTargetState struct {
 	Version        int64
 	Text, Label    string
 	Display        string
-	VisibleAgents  []string
 	Sources        []string
 	MaxChars       int
 	Locked, Pinned bool
@@ -107,10 +92,6 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 	} else if state.Pinned {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "保护状态", Value: "目标已固定（或已有分工），需本人授权修改"})
 	}
-	if payload.Move != nil {
-		summary += fmt.Sprintf("；含转存长期记忆（%s · %s，%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))
-		preview = append(preview, store.ApprovalPreviewRow{Label: "转存去向", Value: fmt.Sprintf("长期记忆 · %s · %s（%d 字）", payload.Move.Scope, payload.Move.Kind, utf8.RuneCountInString(payload.Move.Text))})
-	}
 	return engine.ApprovalValidation{Title: title, Summary: summary, Preview: preview, NormalizedPayload: encoded, OverrideMetadata: true}, nil
 }
 func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Approval, req engine.ApprovalPreflightRequest) error {
@@ -136,15 +117,6 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 	}
 	if !payload.Delete && state.Text == payload.AfterText {
 		return evolutionPreflightError("evolution_no_change", "当前内容已符合提案建议，无需重复应用", payload, expected, state)
-	}
-	if payload.Move != nil {
-		if _, _, _, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil {
-			code := "move_scope_invalid"
-			if errors.Is(err, errEvolutionMemoryDisabled) {
-				code = "memory_disabled"
-			}
-			return evolutionPreflightError(code, err.Error(), payload, expected, state)
-		}
 	}
 	return nil
 }
@@ -176,28 +148,6 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil
 	}
 	result := &evolutionExecResult{TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field, BeforeSnapshotVersion: state.Version, BeforeEmpty: state.Text == ""}
-	if payload.Move != nil {
-		scope, owner, svc, err := h.server.evolutionMoveDestination(ctx, payload, state.VisibleAgents)
-		if err != nil {
-			return nil, "", err
-		}
-		actor := memory.Actor{}
-		if scope == memory.ScopeAgent {
-			actor.Agent = owner
-		}
-		saved, err := svc.Save(ctx, actor, memory.Input{Scope: scope, Kind: payload.Move.Kind, Text: payload.Move.Text})
-		if err != nil {
-			return nil, "", fmt.Errorf("长期记忆转存失败: %w", err)
-		}
-		result.MoveID = saved.ID
-		back, err := svc.GetVisible(ctx, actor, saved.ID)
-		if err != nil {
-			return result, fmt.Sprintf("已写入长期记忆 %s，但读回校验未通过，原正文未改", saved.ID), fmt.Errorf("长期记忆转存读回失败: %w", err)
-		}
-		if back.ID != saved.ID || back.Text != payload.Move.Text || back.Scope != scope || back.Owner != owner || back.Kind != payload.Move.Kind {
-			return result, fmt.Sprintf("已写入长期记忆 %s，但读回校验未通过，原正文未改", saved.ID), errors.New("长期记忆转存读回校验不一致")
-		}
-	}
 	kind := "成员画像"
 	if payload.TargetType == "memory" {
 		kind = "活记忆"
@@ -220,16 +170,9 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		err = uErr
 	}
 	if err != nil {
-		if result.MoveID != "" {
-			return result, fmt.Sprintf("长期记忆已转存（%s），但更新%s正文失败", result.MoveID, kind), err
-		}
 		return nil, "", err
 	}
-	summary := fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion)
-	if result.MoveID != "" {
-		summary += "，并转存长期记忆 " + result.MoveID
-	}
-	return result, summary, nil
+	return result, fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion), nil
 }
 func parseEvolutionPayload(raw string) (evolutionPayload, error) {
 	var p evolutionPayload
@@ -310,30 +253,6 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		BaseVersion: state.Version, BaseText: state.Text, AfterText: afterText, Evidence: evidence}
 	if len(in.Sources) > 0 {
 		payload.Sources = normalizeStringList(append(append([]string{}, state.Sources...), in.Sources...))
-	}
-	if in.Move != nil {
-		text := strings.TrimSpace(in.Move.Text)
-		if text == "" || len(text) > 4096 {
-			return evolutionPayload{}, evolutionTargetState{}, errors.New("move.text 需为 1–4096 字节")
-		}
-		if strings.Contains(text, "<!-- clowder:") {
-			return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusBadRequest, "evolution_marker_escape", "内容包含保留标记，已拒绝")
-		}
-		kind := strings.ToLower(strings.TrimSpace(in.Move.Kind))
-		if kind == "" {
-			kind = memory.KindFact
-		}
-		if !slices.Contains(memory.Kinds, kind) {
-			return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("不支持的长期记忆类型 %q", in.Move.Kind)
-		}
-		scope, owner, err := resolveEvolutionMoveTarget(in.TargetType, in.TargetID, state.VisibleAgents, in.Move.Scope)
-		if err != nil {
-			return evolutionPayload{}, evolutionTargetState{}, err
-		}
-		payload.Move = &evolutionMove{Scope: scope, Kind: kind, Text: text, Owner: owner}
-		if _, _, _, err := s.evolutionMoveDestination(ctx, payload, state.VisibleAgents); err != nil && errors.Is(err, errEvolutionMemoryDisabled) {
-			return evolutionPayload{}, evolutionTargetState{}, evolutionPreflightError("memory_disabled", err.Error(), payload, state.Version, state)
-		}
 	}
 	return payload, state, nil
 }
@@ -436,7 +355,7 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 		if mem.ID == targetID {
 			title, _ := companion.LocalizedMemoryDisplay(mem, s.store.GetResolvedLocale(ctx))
 			return evolutionTargetState{Version: mem.Version, Text: mem.Content, Label: "活记忆 · " + title, Display: title,
-				VisibleAgents: append([]string{}, mem.VisibleAgents...), Sources: append([]string{}, mem.Sources...),
+				Sources:  append([]string{}, mem.Sources...),
 				MaxChars: mem.MaxChars, Locked: !mem.AutoUpdate, Pinned: mem.Pinned}, nil
 		}
 	}
@@ -457,60 +376,6 @@ func (s *Server) updateEvolutionProfileField(ctx context.Context, targetID, fiel
 		return 0, err
 	}
 	return updated.Profile.Version, nil
-}
-func resolveEvolutionMoveTarget(targetType, targetID string, visible []string, requested string) (scope, owner string, err error) {
-	req := strings.ToLower(strings.TrimSpace(requested))
-	if req != "" && req != memory.ScopeGlobal && req != memory.ScopeAgent {
-		return "", "", fmt.Errorf("转存范围仅支持 global / agent（当前 %q）", requested)
-	}
-	if targetType == "profile" {
-		if req == memory.ScopeGlobal {
-			return memory.ScopeGlobal, "", nil
-		}
-		return memory.ScopeAgent, targetID, nil
-	}
-	if targetType != "memory" {
-		return "", "", fmt.Errorf("不支持的 targetType %q", targetType)
-	}
-	if slices.Contains(visible, companion.AllAgentsToken) {
-		if req == "" || req == memory.ScopeGlobal {
-			return memory.ScopeGlobal, "", nil
-		}
-		return "", "", fmt.Errorf("%w：全员可见的活记忆只能转存为全局长期记忆", errEvolutionMoveScope)
-	}
-	switch len(visible) {
-	case 0:
-		return "", "", fmt.Errorf("%w：活记忆未对任何成员可见", errEvolutionMoveScope)
-	case 1:
-		if req == memory.ScopeGlobal {
-			return "", "", fmt.Errorf("%w：受限活记忆不能扩大为全局长期记忆", errEvolutionMoveScope)
-		}
-		if owner = strings.TrimSpace(visible[0]); owner == "" {
-			return "", "", fmt.Errorf("%w：受限活记忆缺少有效成员", errEvolutionMoveScope)
-		}
-		return memory.ScopeAgent, owner, nil
-	default:
-		return "", "", fmt.Errorf("%w：多成员受限活记忆无法映射到单一长期记忆范围", errEvolutionMoveScope)
-	}
-}
-func (s *Server) evolutionMoveDestination(ctx context.Context, p evolutionPayload, visible []string) (scope, owner string, svc *memory.Service, err error) {
-	if p.Move == nil {
-		return "", "", nil, errors.New("缺少 move")
-	}
-	if svc = s.memoryService(); svc == nil || svc.Store == nil {
-		return "", "", nil, errEvolutionMemoryDisabled
-	}
-	status, err := svc.Status(ctx)
-	if err != nil || !status.Config.Enabled {
-		return "", "", nil, errEvolutionMemoryDisabled
-	}
-	if scope, owner, err = resolveEvolutionMoveTarget(p.TargetType, p.TargetID, visible, p.Move.Scope); err != nil {
-		return "", "", nil, err
-	}
-	if scope != p.Move.Scope || owner != p.Move.Owner {
-		return "", "", nil, fmt.Errorf("%w：活记忆可见成员已变化，转存去向需重新确认", errEvolutionMoveScope)
-	}
-	return scope, owner, svc, nil
 }
 func isAgentOrCLIRequest(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" ||
@@ -581,8 +446,6 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	if check.Reason != "" {
 		resp["undoBlockedReason"] = check.Reason
 	}
-	resp["hasMove"] = payload.Move != nil || check.Result.MoveID != ""
-	resp["moveRetained"] = check.Result.MoveRetained
 	resp["evidenceDetails"] = s.evolutionEvidenceDetails(r.Context(), payload)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -669,7 +532,7 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	result.Undone, result.UndoVersion, result.MoveRetained = true, newVersion, result.MoveID != ""
+	result.Undone, result.UndoVersion = true, newVersion
 	nextResult, err := json.Marshal(result)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -687,5 +550,5 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 	if s.engine != nil {
 		s.engine.PublishApprovalUpdated(updatedApproval)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"approval": engine.SanitizeApprovalForPublic(updatedApproval), "undoVersion": newVersion, "moveRetained": result.MoveRetained})
+	writeJSON(w, http.StatusOK, map[string]any{"approval": engine.SanitizeApprovalForPublic(updatedApproval), "undoVersion": newVersion})
 }
