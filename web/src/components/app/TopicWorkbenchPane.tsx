@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionDetailModal";
@@ -158,6 +158,11 @@ function TopicChatSlot(
     activeTopic,
     extras.companion?.config.topicId,
   );
+  const handleOpenFileTab = useCallback(
+    (fileRef: string) =>
+      workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects)),
+    [activeTopic.id, activeTopic.projects, workbench.openWorkbenchTab],
+  );
   const handleRename = activeGroup
     ? async (nextTitle: string) => {
         const clean = nextTitle.trim();
@@ -201,9 +206,7 @@ function TopicChatSlot(
       onQueueChange={stream.setTopicQueue}
       sceneOpen={workbench.showCompanion ? extras.companionPanelOpen : workbench.sceneOpen}
       openWorkbenchTabCount={workbench.showCompanion ? 0 : workbench.workbenchTabs.length}
-      onOpenFileTab={(fileRef) =>
-        workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
-      }
+      onOpenFileTab={handleOpenFileTab}
       onToggleScene={h.onToggleScene}
       onOpenFilesPanel={h.onOpenFilesPanel}
       onAttachRefProject={actions.handleAttachRefProject}
@@ -343,9 +346,9 @@ function TopicSceneSlot({
           activeWorkbenchTab={workbench.activeWorkbenchTab}
           agents={workspace.agents}
           works={workspace.works}
-          watchClientId={stream.watchClientId}
           fsReconnectTick={stream.fsReconnectTick}
           subscribeFSTree={stream.subscribeFSTree}
+          setFSWatchPaths={stream.setFSWatchPaths}
           worktreeRepos={worktrees.worktreeRepos}
           approvalPin={workbench.approvalPin}
           sourceApproval={workbench.sourceApproval}
@@ -382,6 +385,7 @@ function TopicSceneSlot({
       watchClientId={stream.watchClientId}
       fsReconnectTick={stream.fsReconnectTick}
       subscribeFSTree={stream.subscribeFSTree}
+      setFSWatchPaths={stream.setFSWatchPaths}
       refPickerOpen={workbench.refPickerOpen}
       onRefPickerOpenChange={workbench.setRefPickerOpen}
       onAttachRefProject={actions.handleAttachRefProject}

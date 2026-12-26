@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { createPortal } from "react-dom";
 import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
 import { ApiError, api, type Agent, type TopicFilePreview, type TreeListing } from "../lib/api";
+import { isRSIReportPath } from "../lib/fsWatchCoordinator";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import {
@@ -65,9 +66,9 @@ interface CenterTabViewerProps {
   topicId: string;
   tab: DocumentTab;
   agents: Agent[];
-  watchClientId?: string;
   fsReconnectTick?: number;
   subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
+  setFSWatchPaths?: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   onOpenFile: (fileRef: string) => void;
   onQuoteFile: (refText: string) => void;
   onQuoteSelection?: (quoteBlock: string) => void;
@@ -78,9 +79,9 @@ export function CenterTabViewer({
   topicId,
   tab,
   agents,
-  watchClientId,
   fsReconnectTick,
   subscribeFSTree,
+  setFSWatchPaths,
   onOpenFile,
   onQuoteFile,
   onQuoteSelection,
@@ -118,9 +119,9 @@ export function CenterTabViewer({
       topicId={topicId}
       tab={tab}
       agents={agents}
-      watchClientId={watchClientId}
       fsReconnectTick={fsReconnectTick}
       subscribeFSTree={subscribeFSTree}
+      setFSWatchPaths={setFSWatchPaths}
       softWrap={softWrap}
       onToggleWrap={toggleWrap}
       onOpenFile={onOpenFile}
@@ -138,9 +139,9 @@ function normWatchDir(p: string): string {
 function useFileTabData(
   topicId: string,
   fileRef: string,
-  watchClientId?: string,
   fsReconnectTick = 0,
   subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void,
+  setFSWatchPaths?: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>,
 ) {
   const [data, setData] = useState<TopicFilePreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -199,13 +200,15 @@ function useFileTabData(
     };
   }, [topicId, fileRef, refreshSeq]);
 
-  const watchDir = data?.path && !data.isDir ? parentDirOfPath(data.path) : "";
+  const watchDir =
+    data?.path && !data.isDir && isRSIReportPath(data.path)
+      ? parentDirOfPath(data.path)
+      : "";
   useEffect(() => {
-    if (!watchDir || !watchClientId || !subscribeFSTree || relayClient.isRemoteMode()) return;
+    if (!watchDir || !setFSWatchPaths || !subscribeFSTree || relayClient.isRemoteMode()) return;
     const targetNorm = normWatchDir(watchDir);
-    const viewerClientId = `${watchClientId}:viewer`;
     let debounceTimer: number | null = null;
-    void api.setTopicFSWatch(topicId, viewerClientId, [watchDir]).catch(() => {});
+    void setFSWatchPaths("rsi-viewer", [watchDir]).catch(() => {});
     const unsubscribe = subscribeFSTree((listing) => {
       if (normWatchDir(listing.path) !== targetNorm) return;
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
@@ -217,9 +220,9 @@ function useFileTabData(
     return () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       unsubscribe();
-      void api.setTopicFSWatch(topicId, viewerClientId, []).catch(() => {});
+      void setFSWatchPaths("rsi-viewer", []).catch(() => {});
     };
-  }, [topicId, watchDir, watchClientId, fsReconnectTick, subscribeFSTree]);
+  }, [watchDir, fsReconnectTick, subscribeFSTree, setFSWatchPaths]);
 
   return {
     data,
@@ -428,9 +431,9 @@ interface FileTabContentProps {
   topicId: string;
   tab: FileCenterTab;
   agents: Agent[];
-  watchClientId?: string;
   fsReconnectTick?: number;
   subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
+  setFSWatchPaths?: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   softWrap: boolean;
   onToggleWrap: () => void;
   onOpenFile: (fileRef: string) => void;
@@ -545,13 +548,13 @@ function readCodeLineNumber(node: Node): number | null {
 
 function FileTabContent(props: FileTabContentProps) {
   const {
-    topicId, tab, watchClientId, fsReconnectTick, subscribeFSTree,
+    topicId, tab, fsReconnectTick, subscribeFSTree, setFSWatchPaths,
     softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork,
   } = props;
   const { L } = useI18n();
   const focusRowRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const state = useFileTabData(topicId, tab.fileRef, watchClientId, fsReconnectTick, subscribeFSTree);
+  const state = useFileTabData(topicId, tab.fileRef, fsReconnectTick, subscribeFSTree, setFSWatchPaths);
   const { data, loading, errorInfo, richMode, setRichMode, lightboxOpen, setLightboxOpen } = state;
   const fs = useCenterViewerFullscreen(`${topicId}:${tab.fileRef}`);
 

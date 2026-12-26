@@ -145,42 +145,47 @@ function layerClassOf(layer) {
   return "lvl-tune";
 }
 
-function detectDriftAlert(rounds) {
+export function isLockedSteer(steer) {
+  const st = String(steer?.state ?? "");
+  return /已锁|已升代|已焊/.test(st) && !/待/.test(st);
+}
+
+export function countLockedSteers(steers) {
+  return (Array.isArray(steers) ? steers : []).filter(isLockedSteer).length;
+}
+
+export function detectDriftAlert(rounds) {
   let streak = 0;
-  let maxStreak = 0;
-  let tailIds = [];
-  let maxIds = [];
-  for (const r of rounds) {
+  const tailIds = [];
+  for (let i = rounds.length - 1; i >= 0; i--) {
+    const r = rounds[i];
     const isTune = /同层调参/.test(r.layer);
-    const hasGain = !/未晋级|无净收益|回退|退化|破底线|失败/.test(r.result) && /净收益|晋级/.test(r.result);
+    const hasGain =
+      !/未晋级|无净收益|回退|退化|破底线|失败/.test(r.result) &&
+      /净收益|晋级|基线/.test(r.result);
     if (isTune && !hasGain) {
       streak += 1;
-      tailIds.push(r.id);
-      if (streak > maxStreak) {
-        maxStreak = streak;
-        maxIds = [...tailIds];
-      }
+      tailIds.unshift(r.id);
     } else {
-      streak = 0;
-      tailIds = [];
+      break;
     }
   }
-  if (maxStreak >= 3) {
+  if (streak >= 3) {
     return {
       tone: "warn",
-      title: `同层内卷黄牌预警：${maxIds.join(" → ")} 连续 ${maxStreak} 轮停在「同层调参」且冠军无净收益`,
+      title: `同层内卷黄牌预警：${tailIds.join(" → ")} 连续 ${streak} 轮停在「同层调参」且冠军无净收益`,
       body: "建议立即触发外环：停止同层参数微调，改为从干净基线切出正交架构分叉，或先升级验收尺子并焊入反例守卫。",
     };
   }
-  const hasMeta = rounds.some((r) => /升尺子|改势场|焊守卫|消融/.test(r.layer));
+  const hasMeta = rounds.some((r) => /换架构|升尺子|改势场|焊守卫|消融/.test(r.layer));
   return {
     tone: "ok",
     title: hasMeta
-      ? "机制进化健康（无同层内卷）：已出现升尺子 / 改势场 / 消融动作"
+      ? "机制进化健康（无同层内卷）：已切入换架构 / 升尺子 / 改势场 / 消融动作"
       : "当前轮次未触发同层内卷预警",
     body: hasMeta
       ? "换气后将依靠磁盘上的基线快照、反例与守卫规则自动防复发，不依赖对话记忆。"
-      : "持续观察改动层级分布，连续 3 轮同层调参无净收益时将自动亮黄牌。",
+      : "持续观察改动层级分布，最新尾部连续 3 轮同层调参无净收益时将自动亮黄牌。",
   };
 }
 
@@ -331,7 +336,20 @@ function renderLineageSvg(nodes) {
     }
   }
 
-  return `<svg class="lineage-svg" viewBox="0 0 600 ${height}" role="img" aria-label="基线分支与死路谱系图">${edges.join("")}${circles.join("")}</svg>`;
+  return `<div class="lineage-desktop"><svg class="lineage-svg" viewBox="0 0 600 ${height}" role="img" aria-label="基线分支与死路谱系图">${edges.join("")}${circles.join("")}</svg></div>${renderLineageMobile(nodes)}`;
+}
+
+function renderLineageMobile(nodes) {
+  const items = nodes.map((n) => `
+    <div class="lineage-m-item is-${esc(n.tone)}">
+      <div class="lineage-m-top">
+        <span class="dot is-${esc(n.tone)}"></span>
+        <span class="lineage-m-label">${esc(n.label)}</span>
+        ${n.state ? `<span class="status-chip is-${esc(n.tone)}">${esc(n.state)}</span>` : ""}
+      </div>
+      ${n.parent ? `<div class="lineage-m-parent">分叉自 <span class="mono">${esc(n.parent)}</span></div>` : `<div class="lineage-m-parent">主干起点</div>`}
+    </div>`).join("");
+  return `<div class="lineage-mobile" aria-label="窄屏分支谱系列表">${items}</div>`;
 }
 
 const REPORT_CSS = `
@@ -406,6 +424,11 @@ html, body { margin: 0; padding: 0; background: var(--shell); color: var(--ink);
 .verdict-text.is-green { color: var(--green); } .verdict-text.is-amber { color: var(--amber); } .verdict-text.is-danger { color: var(--danger); } .verdict-text.is-blue { color: var(--blue-solid); }
 .lineage-svg-wrap { background: var(--scene-bg); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 10px; margin-bottom: 10px; overflow-x: auto; }
 .lineage-svg { display: block; width: 100%; height: auto; }
+.lineage-mobile { display: none; flex-direction: column; gap: 6px; }
+.lineage-m-item { border: 1px solid var(--hairline); background: var(--paper); border-radius: var(--r-sm); padding: 8px 10px; }
+.lineage-m-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lineage-m-label { font-size: 13px; font-weight: 600; color: var(--ink-strong); }
+.lineage-m-parent { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
 .dead-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pair-avatars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-strong); }
 .pair-arrow { color: var(--ink-3); }
@@ -415,6 +438,15 @@ html, body { margin: 0; padding: 0; background: var(--shell); color: var(--ink);
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dead-grid { grid-template-columns: 1fr; }
   .spectrum-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lineage-desktop { display: none; }
+  .lineage-mobile { display: flex; }
+  .ratchet-table thead { display: none; }
+  .ratchet-table, .ratchet-table tbody, .ratchet-table tr, .ratchet-table td { display: block; width: 100%; }
+  .ratchet-table tr { border-bottom: 1px solid var(--hairline-strong); padding: 8px 10px; }
+  .ratchet-table tr:last-child { border-bottom: none; }
+  .ratchet-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0; border-bottom: none; text-align: right; white-space: normal; }
+  .ratchet-table td.is-num { text-align: right; }
+  .ratchet-table td::before { content: attr(data-label); color: var(--ink-3); font-size: 12px; font-weight: 500; text-align: left; flex-shrink: 0; }
 }
 `;
 
@@ -448,10 +480,11 @@ export function renderEvolutionHtml(data) {
         const trs = ep.rows.map((r) => {
           const cls = r.isChamp ? "is-champ" : (r.isRejected ? "is-rejected" : "");
           const tds = r.cells.map((val, idx) => {
+            const label = esc(ep.cols[idx] ?? "");
             if (idx === r.verdictIdx) {
-              return `<td><span class="verdict-text is-${esc(r.vTone)}">${esc(val)}</span></td>`;
+              return `<td data-label="${label}"><span class="verdict-text is-${esc(r.vTone)}">${esc(val)}</span></td>`;
             }
-            return `<td class="${idx > 0 ? "is-num" : ""}">${esc(val)}</td>`;
+            return `<td data-label="${label}" class="${idx > 0 ? "is-num" : ""}">${esc(val)}</td>`;
           }).join("");
           return `<tr class="${cls}">${tds}</tr>`;
         }).join("");
@@ -501,6 +534,7 @@ export function renderEvolutionHtml(data) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+<meta name="generator" content="clowder-rsi-v4">
 <title>${esc(data.title)}</title>
 <style>${REPORT_CSS}</style>
 </head>
@@ -520,7 +554,7 @@ export function renderEvolutionHtml(data) {
       <div class="kpi-strip">
         <div><div class="kpi-label">冻结基线 champion_ref</div><div class="kpi-val mono">${esc(data.championRef)}</div></div>
         <div><div class="kpi-label">当前尺子代际</div><div class="kpi-val num">${esc(data.epoch)}</div></div>
-        <div><div class="kpi-label">只读人类约束</div><div class="kpi-val num">${data.steers.length} 条已锁尺</div></div>
+        <div><div class="kpi-label">只读人类约束</div><div class="kpi-val num">${countLockedSteers(data.steers)} 条已锁尺</div></div>
         <div><div class="kpi-label">最近客观推进</div><div class="kpi-val num">${esc(data.lastProgress)}</div></div>
       </div>
     </section>
@@ -585,15 +619,48 @@ function parseArgs(argv) {
   return { input, output };
 }
 
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function writeFileAtomic(outputPath, content, options = {}) {
+  const resolved = path.resolve(outputPath);
+  const retries = options.retries ?? 5;
+  const renameFn = options.renameFn ?? fs.renameSync;
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf8");
+  try {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        renameFn(tmpPath, resolved);
+        return resolved;
+      } catch (err) {
+        lastErr = err;
+        if (!RETRYABLE_RENAME_CODES.has(err?.code) || attempt === retries) {
+          throw err;
+        }
+        sleepSync(20 * (attempt + 1));
+      }
+    }
+    throw lastErr;
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const { input, output } = parseArgs(process.argv.slice(2));
   const markdown = fs.readFileSync(input, "utf8");
   const html = renderEvolutionHtml(parseEvolutionMarkdown(markdown));
-  const resolvedOutput = path.resolve(output);
-  fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
-  const tmpPath = `${resolvedOutput}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, html, "utf8");
-  fs.renameSync(tmpPath, resolvedOutput);
+  writeFileAtomic(output, html);
   console.log(`rendered ${output} (${Buffer.byteLength(html, "utf8")} bytes)`);
 }

@@ -26,9 +26,9 @@ export interface WorkbenchTabContentProps {
   activeWorkbenchTab: WorkbenchTab | null;
   agents: Agent[];
   works: Work[];
-  watchClientId?: string;
   fsReconnectTick?: number;
   subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
+  setFSWatchPaths?: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   worktreeRepos?: ProjectWorktrees[];
   approvalPin: WorkApprovalPin;
   sourceApproval: Approval | undefined;
@@ -160,9 +160,9 @@ function WorkTabContent({
   tab: WorkTab;
   agents: Agent[];
   works: Work[];
-  watchClientId?: string;
   fsReconnectTick?: number;
   subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
+  setFSWatchPaths?: (sourceKey: string, paths: string[]) => Promise<Record<string, TreeListing>>;
   approvalPin: WorkApprovalPin;
   sourceApproval: Approval | undefined;
   applyTopicWorkbench: WorkbenchTabContentProps["applyTopicWorkbench"];
@@ -286,9 +286,9 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
       topicId={activeTopic.id}
       tab={activeWorkbenchTab}
       agents={agents}
-      watchClientId={props.watchClientId}
       fsReconnectTick={props.fsReconnectTick}
       subscribeFSTree={props.subscribeFSTree}
+      setFSWatchPaths={props.setFSWatchPaths}
       onOpenFile={(fileRef) =>
         openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
       }

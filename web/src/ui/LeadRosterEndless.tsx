@@ -1,7 +1,7 @@
 import { Check, ExternalLink, Lock, Target } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 
@@ -270,7 +270,8 @@ export function EndlessGoalPopover({
   const { L } = useI18n();
   const goalPopRef = useRef<HTMLDivElement>(null);
   const edit = useEndlessGoalEditState(onSaveEndlessGoal);
-  const [reportState, setReportState] = useState<"checking" | "ready" | "missing">("checking");
+  const [reportState, setReportState] = useState<"checking" | "ready" | "missing" | "error">("checking");
+  const hasOpenHandler = Boolean(onOpenFileTab);
   const goalPos = useEndlessGoalPopoverPosition(
     anchorRef,
     goalPopRef,
@@ -280,7 +281,7 @@ export function EndlessGoalPopover({
   );
 
   useEffect(() => {
-    if (!topicId || !onOpenFileTab) {
+    if (!topicId || !hasOpenHandler) {
       setReportState("missing");
       return;
     }
@@ -291,13 +292,15 @@ export function EndlessGoalPopover({
       .then((res) => {
         if (!cancelled) setReportState(res.isDir ? "missing" : "ready");
       })
-      .catch(() => {
-        if (!cancelled) setReportState("missing");
+      .catch((err) => {
+        if (cancelled) return;
+        const isNotFound = err instanceof ApiError && err.status === 404;
+        setReportState(isNotFound ? "missing" : "error");
       });
     return () => {
       cancelled = true;
     };
-  }, [topicId, onOpenFileTab]);
+  }, [topicId, hasOpenHandler]);
 
   if (!goalPos) return null;
   const trimmedGoal = endlessGoal.trim();
@@ -386,13 +389,18 @@ export function EndlessGoalPopover({
                 {L("打开 RSI 透视看板（rsi/index.html）", "Open RSI radar (rsi/index.html)")}
               </button>
             ) : (
-              <span className="endless-goal-foot">
+              <span className={reportState === "error" ? "endless-goal-err" : "endless-goal-foot"}>
                 {reportState === "checking"
                   ? L("正在检测 rsi/index.html…", "Checking rsi/index.html…")
-                  : L(
-                      "尚未生成 rsi/index.html（按协议运行首轮渲染后可在此打开）",
-                      "rsi/index.html not generated yet (appears after first render)",
-                    )}
+                  : reportState === "error"
+                    ? L(
+                        "读取 rsi/index.html 状态失败，请稍后重试或检查文件权限",
+                        "Failed to check rsi/index.html; retry later or check permissions",
+                      )
+                    : L(
+                        "尚未生成 rsi/index.html（按协议运行首轮渲染后可在此打开）",
+                        "rsi/index.html not generated yet (appears after first render)",
+                      )}
               </span>
             )}
           </div>

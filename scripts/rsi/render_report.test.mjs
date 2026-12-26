@@ -5,7 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseEvolutionMarkdown, renderEvolutionHtml } from "./render_report.mjs";
+import {
+  countLockedSteers,
+  detectDriftAlert,
+  parseEvolutionMarkdown,
+  renderEvolutionHtml,
+  writeFileAtomic,
+} from "./render_report.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RENDER_SCRIPT = path.join(__dirname, "render_report.mjs");
@@ -223,6 +229,81 @@ test("CLI writes self-contained output html", () => {
     const html = fs.readFileSync(outPath, "utf8");
     assertZeroControlHygiene(html);
     assert.match(html, /S10 算子长程自进化/);
+    assert.match(html, /<meta name="generator" content="clowder-rsi-v4">/);
+    assert.match(html, /class="lineage-mobile"/);
+    assert.match(html, /data-label="精度"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("tail drift alert clears after switching architecture and counts baseline as progress", () => {
+  const recovered = detectDriftAlert([
+    { id: "R5", layer: "同层调参", result: "回退" },
+    { id: "R6", layer: "同层调参", result: "回退" },
+    { id: "R7", layer: "同层调参", result: "未晋级" },
+    { id: "R8", layer: "换架构", result: "晋级" },
+  ]);
+  assert.equal(recovered.tone, "ok");
+
+  const withBaseline = detectDriftAlert([
+    { id: "R1", layer: "同层调参", result: "基线" },
+    { id: "R2", layer: "同层调参", result: "回退" },
+    { id: "R3", layer: "同层调参", result: "未晋级" },
+  ]);
+  assert.equal(withBaseline.tone, "ok");
+});
+
+test("locked steer count excludes pending items", () => {
+  assert.equal(
+    countLockedSteers([
+      { state: "已锁入验收尺子 e2" },
+      { state: "已写入下一轮切轨约束（待执行）" },
+      { state: "已焊守卫" },
+      { state: "待消化" },
+    ]),
+    2,
+  );
+  const md = OPERATOR_MD.replace(
+    "| #14 | 本机人类发言 | 已锁入验收尺子 e2 | green | 4800 次随机精度一个都不能错 | Cold >= 1.00× 与 W >= 1.00× 列为底线 |",
+    "| #14 | 本机人类发言 | 已锁入验收尺子 e2 | green | 4800 次随机精度一个都不能错 | Cold >= 1.00× 与 W >= 1.00× 列为底线 |\n| #21 | 本机人类发言 | 待下一轮切轨 | blue | 换 Host 分派 | 暂未锁尺 |",
+  );
+  const html = renderEvolutionHtml(parseEvolutionMarkdown(md));
+  assert.match(html, />1 条已锁尺</);
+});
+
+test("writeFileAtomic retries transient EPERM and cleans up tmp file on failure", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-atomic-"));
+  const outPath = path.join(tmp, "index.html");
+  try {
+    let attempts = 0;
+    writeFileAtomic(outPath, "hello", {
+      retries: 2,
+      renameFn(src, dst) {
+        attempts += 1;
+        if (attempts === 1) {
+          const err = new Error("busy");
+          err.code = "EPERM";
+          throw err;
+        }
+        fs.renameSync(src, dst);
+      },
+    });
+    assert.equal(attempts, 2);
+    assert.equal(fs.readFileSync(outPath, "utf8"), "hello");
+    assert.equal(fs.readdirSync(tmp).filter((f) => f.endsWith(".tmp")).length, 0);
+
+    assert.throws(() => {
+      writeFileAtomic(outPath, "fail", {
+        retries: 1,
+        renameFn() {
+          const err = new Error("perm");
+          err.code = "EPERM";
+          throw err;
+        },
+      });
+    });
+    assert.equal(fs.readdirSync(tmp).filter((f) => f.endsWith(".tmp")).length, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
