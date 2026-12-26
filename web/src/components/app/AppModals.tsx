@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type React from "react";
 import { HarnessLoginModal } from "../../ui/HarnessLoginModal";
 import { EvolutionDetailModal } from "../EvolutionDetailModal";
@@ -13,7 +12,7 @@ import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndB
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, type Approval, type Topic } from "../../lib/api";
+import { api, type Topic } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION } from "../../lib/approvalCard";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "../../lib/paneWidth";
 import { returnToApproval } from "../../lib/workbenchTabs";
@@ -139,8 +138,6 @@ export function AppModals(props: AppModalsProps) {
     workbench,
   } = props;
 
-  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
-
   return (
     <>
       {inboxOpen && (
@@ -155,7 +152,7 @@ export function AppModals(props: AppModalsProps) {
           onSelectEntry={(entry) => {
             onSetActiveInboxKey(entry.key);
             if (entry.approval?.actionType === EVOLUTION_APPLY_ACTION) {
-              setEvolutionDetail(entry.approval);
+              modals.setEvolutionDetail(entry.approval);
               onCloseInbox();
               return;
             }
@@ -174,14 +171,14 @@ export function AppModals(props: AppModalsProps) {
         />
       )}
 
-      {evolutionDetail && (
+      {modals.evolutionDetail && (
         <EvolutionDetailModal
-          approval={evolutionDetail}
+          approval={modals.evolutionDetail}
           agents={workspace.agents}
-          onClose={() => setEvolutionDetail(null)}
+          onClose={() => modals.setEvolutionDetail(null)}
           onUpdated={(updated) => {
             workspace.upsertApproval(updated);
-            setEvolutionDetail(updated);
+            modals.setEvolutionDetail(updated);
           }}
           onJumpToMessage={(topicId, msgId) => {
             openTopicById(topicId);

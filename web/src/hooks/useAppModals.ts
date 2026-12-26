@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import type { SettingsTab } from "../components/SettingsModal";
-import type { ProviderFocus } from "../lib/api";
+import type { Approval, ProviderFocus } from "../lib/api";
 import type { FeedbackDraft } from "../lib/feedback";
 
 export function useAppModals() {
@@ -20,6 +20,7 @@ export function useAppModals() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<string | null>(null);
   const [searchInitialQuery, setSearchInitialQuery] = useState("");
+  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
 
   const openPreviewPlugins = useCallback((fileName: string) => {
     setSettingsPluginId(/\.(docx|pptx|xlsx)$/i.test(fileName) ? "genoffice" : undefined);
@@ -125,6 +126,8 @@ export function useAppModals() {
     setSearchTarget,
     searchInitialQuery,
     setSearchInitialQuery,
+    evolutionDetail,
+    setEvolutionDetail,
     openPreviewPlugins,
     openMemberSettings,
     openMemberTemplates,
