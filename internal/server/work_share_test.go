@@ -280,8 +280,12 @@ func TestWorkShareToGroupAndMaterializeHTMLPreview(t *testing.T) {
 		t.Fatalf("expected html preview with sandboxUrl, got %+v", prev)
 	}
 
-	// CLI group send endpoint accepts workRefs.
+	// CLI group send endpoint gates non-human requests under default confirm policy,
+	// while explicit directHuman sends immediately with workRefs.
 	postJSON(t, hA, "/api/v1/groups/"+created.ID+"/messages", map[string]any{
-		"text": "CLI workRef 测试", "workRefs": []string{work.Slug},
+		"text": "CLI workRef 需审批测试", "workRefs": []string{work.Slug},
+	}, http.StatusAccepted, nil)
+	postJSON(t, hA, "/api/v1/groups/"+created.ID+"/messages", map[string]any{
+		"text": "CLI workRef 直发测试", "workRefs": []string{work.Slug}, "directHuman": true,
 	}, http.StatusCreated, nil)
 }

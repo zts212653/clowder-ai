@@ -20,6 +20,8 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	}
 	s.engine.RegisterApprovalHandler(providerImport{s})
 	s.engine.RegisterApprovalHandler(friendSendHandler{s})
+	s.engine.RegisterApprovalHandler(groupWakeHandler{s})
+	s.engine.RegisterApprovalHandler(groupSendHandler{s})
 	s.engine.RegisterApprovalHandler(&agentDeleteApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleCreateApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleUpdateApprovalHandler{server: s})
@@ -122,6 +124,10 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 	var body createApprovalRequest
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(body.ActionType) == groupWakeAction {
+		writeErr(w, http.StatusForbidden, errors.New("群内 @ 唤醒审批卡由服务端接收管线自动生成，不允许外部提交"))
 		return
 	}
 	created, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
@@ -237,6 +243,12 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 			return true
 		}
 		return s.rejectNonHumanRequest(w, r, "问题反馈确认仅限本机人类操作，Agent/CLI 不能自行批准")
+	case friendSendAction, groupWakeAction, groupSendAction:
+		if isAgentOrCLIRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("外发与群唤醒审批仅限本人确认，Agent/CLI 不能自行结算"))
+			return true
+		}
+		return false
 	default:
 		return false
 	}
