@@ -1015,5 +1015,41 @@
     "webSec": 58,
     "totalSec": 169,
     "at": "2026-12-26T09:03:50Z"
+  },
+  "aa982a43dfe86497a8813bb0de78cce4a2e3e0c8": {
+    "runId": 51926317231,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (ubuntu-latest)"
+    ],
+    "goSec": 349,
+    "webSec": 75,
+    "totalSec": 424,
+    "at": "2026-12-26T09:17:11Z"
+  },
+  "65d26d78fba55ce72a884a1716e679dc42238a1b": {
+    "runId": 51926173883,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (ubuntu-latest)"
+    ],
+    "goSec": 371,
+    "webSec": 65,
+    "totalSec": 436,
+    "at": "2026-12-26T09:16:07Z"
+  },
+  "54e7bfc66ad45b3bbcff38a52afb4648b5a2587d": {
+    "runId": 51925847447,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (ubuntu-latest)"
+    ],
+    "goSec": 548,
+    "webSec": 60,
+    "totalSec": 608,
+    "at": "2026-12-26T09:16:39Z"
   }
 }
