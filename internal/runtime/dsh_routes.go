@@ -254,7 +254,7 @@ func (r dshRoutes) choose(current string, ids []string) string {
 			first = id
 		}
 	}
-	if r.official && DSHModelTupleProvider(current) == "deepseek-official" {
+	if r.official && DSHModelTupleProvider(current) == "deepseek-official" && slices.Contains(ids, current) {
 		return current
 	}
 	if account != "" {
