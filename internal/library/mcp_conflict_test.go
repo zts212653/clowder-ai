@@ -506,13 +506,17 @@ func TestCleanupLibraryMCPContract(t *testing.T) {
 	if b, _ := os.ReadFile(claudePath); !strings.Contains(string(b), "third-party") {
 		t.Fatalf("third-party clowder-memory in claude was deleted")
 	}
-	_ = os.WriteFile(codexPath, []byte("[mcp_servers]\ninline-srv = { command = \"npx\", args = [\"-y\", \"x\"] }\n"), 0o600)
+	inlineTOML := "[mcp_servers]\ninline-srv = { command = \"npx\", args = [\"-y\", \"x\"] }"
+	_ = os.WriteFile(codexPath, []byte(inlineTOML), 0o600)
 	if _, err := mgr.UpsertMCP(MCPServer{Name: "inline-srv", Transport: "stdio", Command: "npx", Args: []string{"-y", "x"}, Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	inlineDel, err := mgr.DeleteMCP("inline-srv", true)
 	if err != nil || inlineDel.Cleanup == nil || inlineDel.Cleanup.Failed["codex"] == "" {
 		t.Fatalf("expected TOML inline key failure blocking DeleteMCP, err=%v cleanup=%+v", err, inlineDel.Cleanup)
+	}
+	if b, _ := os.ReadFile(codexPath); string(b) != inlineTOML {
+		t.Fatalf("inline TOML file was altered: %q", string(b))
 	}
 	if _, ok, _ := mgr.GetMCP("inline-srv"); !ok {
 		t.Fatalf("DeleteMCP must keep inline-srv when TOML entry cannot be removed")

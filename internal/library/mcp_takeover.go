@@ -518,10 +518,11 @@ func removeTOMLMCPServerEntry(path, name string, builtinOnly bool, isBuiltin fun
 	useCRLF := strings.Contains(orig, "\r\n")
 	norm := strings.ReplaceAll(orig, "\r\n", "\n")
 	lines := strings.Split(strings.TrimRight(norm, "\n"), "\n")
-	next := formatTOMLOutput(mergeTOMLMCPLines(lines, map[string][]string{}, nil, map[string]bool{name: true}), useCRLF)
-	if next == orig {
+	outLines := mergeTOMLMCPLines(lines, map[string][]string{}, nil, map[string]bool{name: true})
+	if len(outLines) == len(lines) {
 		return false, fmt.Errorf("cannot remove TOML MCP entry %q in %s (unsupported layout)", name, path)
 	}
+	next := formatTOMLOutput(outLines, useCRLF)
 	if err := beforeWrite(); err != nil {
 		return false, err
 	}
