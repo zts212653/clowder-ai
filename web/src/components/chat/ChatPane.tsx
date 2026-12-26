@@ -444,6 +444,7 @@ function ChatPaneTopbarSlot({
         finderOpen={finderOpen}
         onToggleFinder={onToggleFinder}
         onOpenFilesPanel={props.onOpenFilesPanel}
+        onOpenFileTab={props.onOpenFileTab}
         onAttachRefProject={props.onAttachRefProject}
         onAttachRefPath={props.onAttachRefPath}
         onRemoveProject={props.onRemoveProject}

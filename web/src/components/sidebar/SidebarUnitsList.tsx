@@ -137,7 +137,7 @@ function TreeRowTrailingBadges({
         <InfinityIcon
           size={12}
           className="topic-row-endless"
-          aria-label={L("无穷模式持续推进中", "Endless mode active")}
+          aria-label={L("RSI 模式持续推进中", "RSI mode active")}
         />
       )}
       {hasActiveSchedule && (

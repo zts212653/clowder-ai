@@ -3,7 +3,7 @@ import { Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
-import { ApiError, api, type Agent, type TopicFilePreview } from "../lib/api";
+import { ApiError, api, type Agent, type TopicFilePreview, type TreeListing } from "../lib/api";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import {
@@ -65,6 +65,9 @@ interface CenterTabViewerProps {
   topicId: string;
   tab: DocumentTab;
   agents: Agent[];
+  watchClientId?: string;
+  fsReconnectTick?: number;
+  subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
   onOpenFile: (fileRef: string) => void;
   onQuoteFile: (refText: string) => void;
   onQuoteSelection?: (quoteBlock: string) => void;
@@ -75,6 +78,9 @@ export function CenterTabViewer({
   topicId,
   tab,
   agents,
+  watchClientId,
+  fsReconnectTick,
+  subscribeFSTree,
   onOpenFile,
   onQuoteFile,
   onQuoteSelection,
@@ -112,6 +118,9 @@ export function CenterTabViewer({
       topicId={topicId}
       tab={tab}
       agents={agents}
+      watchClientId={watchClientId}
+      fsReconnectTick={fsReconnectTick}
+      subscribeFSTree={subscribeFSTree}
       softWrap={softWrap}
       onToggleWrap={toggleWrap}
       onOpenFile={onOpenFile}
@@ -122,39 +131,59 @@ export function CenterTabViewer({
   );
 }
 
-function useFileTabData(topicId: string, fileRef: string) {
+function normWatchDir(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function useFileTabData(
+  topicId: string,
+  fileRef: string,
+  watchClientId?: string,
+  fsReconnectTick = 0,
+  subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void,
+) {
   const [data, setData] = useState<TopicFilePreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorInfo, setErrorInfo] = useState<FileTabErrorInfo | null>(null);
   const [richMode, setRichMode] = useState<"render" | "source">("render");
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [selRange, setSelRange] = useState<{ start: number; end: number } | null>(null);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const loadedTargetRef = useRef("");
 
   useEffect(() => {
+    const targetKey = `${topicId}\0${fileRef}`;
+    const isSilentRefresh = loadedTargetRef.current === targetKey && refreshSeq > 0;
     let cancelled = false;
-    setLoading(true);
-    setErrorInfo(null);
-    setData(null);
-    setSelRange(null);
-    setLightboxOpen(false);
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setErrorInfo(null);
+      setData(null);
+      setSelRange(null);
+      setLightboxOpen(false);
+    }
 
     void api
       .getTopicFile(topicId, fileRef)
       .then((res) => {
         if (cancelled) return;
+        loadedTargetRef.current = targetKey;
         setData(res);
-        if (res.focusStart && res.focusStart > 0) {
-          const fs = res.focusStart;
-          const fe = res.focusEnd && res.focusEnd >= fs ? res.focusEnd : fs;
-          setSelRange({ start: fs, end: fe });
-          setRichMode("source");
-        } else {
-          setSelRange(null);
-          setRichMode("render");
+        setErrorInfo(null);
+        if (!isSilentRefresh) {
+          if (res.focusStart && res.focusStart > 0) {
+            const fs = res.focusStart;
+            const fe = res.focusEnd && res.focusEnd >= fs ? res.focusEnd : fs;
+            setSelRange({ start: fs, end: fe });
+            setRichMode("source");
+          } else {
+            setSelRange(null);
+            setRichMode("render");
+          }
         }
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (cancelled || isSilentRefresh) return;
         if (e instanceof ApiError) {
           setErrorInfo({ message: e.message, code: e.code, path: e.path });
         } else {
@@ -162,13 +191,35 @@ function useFileTabData(topicId: string, fileRef: string) {
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !isSilentRefresh) setLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [topicId, fileRef]);
+  }, [topicId, fileRef, refreshSeq]);
+
+  const watchDir = data?.path && !data.isDir ? parentDirOfPath(data.path) : "";
+  useEffect(() => {
+    if (!watchDir || !watchClientId || !subscribeFSTree || relayClient.isRemoteMode()) return;
+    const targetNorm = normWatchDir(watchDir);
+    const viewerClientId = `${watchClientId}:viewer`;
+    let debounceTimer: number | null = null;
+    void api.setTopicFSWatch(topicId, viewerClientId, [watchDir]).catch(() => {});
+    const unsubscribe = subscribeFSTree((listing) => {
+      if (normWatchDir(listing.path) !== targetNorm) return;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        setRefreshSeq((n) => n + 1);
+      }, 300);
+    });
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsubscribe();
+      void api.setTopicFSWatch(topicId, viewerClientId, []).catch(() => {});
+    };
+  }, [topicId, watchDir, watchClientId, fsReconnectTick, subscribeFSTree]);
 
   return {
     data,
@@ -180,6 +231,7 @@ function useFileTabData(topicId: string, fileRef: string) {
     setLightboxOpen,
     selRange,
     setSelRange,
+    refreshSeq,
   };
 }
 
@@ -196,6 +248,7 @@ interface FileTabPreviewBodyProps {
   downloadHref?: string;
   showRenderedHtml: boolean;
   showRenderedMd: boolean;
+  refreshSeq: number;
   lines: string[];
   startLine: number;
   selStart: number;
@@ -318,9 +371,12 @@ function FileTabPreviewBody(props: FileTabPreviewBodyProps) {
     return <FileTabDirectoryView data={data} onOpenFile={props.onOpenFile} />;
   }
   if (showRenderedHtml && data?.sandboxUrl) {
+    const htmlSrc = props.refreshSeq > 0
+      ? `${data.sandboxUrl}${data.sandboxUrl.includes("?") ? "&" : "?"}v=${props.refreshSeq}`
+      : data.sandboxUrl;
     return (
       <iframe
-        src={data.sandboxUrl}
+        src={htmlSrc}
         title={data.name}
         sandbox="allow-scripts allow-downloads"
         allowFullScreen
@@ -372,6 +428,9 @@ interface FileTabContentProps {
   topicId: string;
   tab: FileCenterTab;
   agents: Agent[];
+  watchClientId?: string;
+  fsReconnectTick?: number;
+  subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
   softWrap: boolean;
   onToggleWrap: () => void;
   onOpenFile: (fileRef: string) => void;
@@ -485,11 +544,14 @@ function readCodeLineNumber(node: Node): number | null {
 }
 
 function FileTabContent(props: FileTabContentProps) {
-  const { topicId, tab, softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork } = props;
+  const {
+    topicId, tab, watchClientId, fsReconnectTick, subscribeFSTree,
+    softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork,
+  } = props;
   const { L } = useI18n();
   const focusRowRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const state = useFileTabData(topicId, tab.fileRef);
+  const state = useFileTabData(topicId, tab.fileRef, watchClientId, fsReconnectTick, subscribeFSTree);
   const { data, loading, errorInfo, richMode, setRichMode, lightboxOpen, setLightboxOpen } = state;
   const fs = useCenterViewerFullscreen(`${topicId}:${tab.fileRef}`);
 
@@ -612,6 +674,7 @@ function FileTabContent(props: FileTabContentProps) {
           downloadHref={modes.downloadHref}
           showRenderedHtml={modes.showRenderedHtml}
           showRenderedMd={modes.showRenderedMd}
+          refreshSeq={state.refreshSeq}
           lines={lines}
           startLine={data?.startLine ?? 1}
           selStart={ix.selStart}

@@ -209,7 +209,7 @@ function ComposerStopMenu({
           <Square size={10} fill="currentColor" strokeWidth={0} />
           <span className="composer-stop-item-name">
             {endlessMode
-              ? L("停止全部并关闭无穷模式", "Stop all & disable Endless mode")
+              ? L("停止全部并关闭 RSI 模式", "Stop all & disable RSI mode")
               : L(`全部停止（${activeAgentItems.length} 位）`, `Stop all (${activeAgentItems.length})`)}
           </span>
         </span>
@@ -224,7 +224,7 @@ function formatStopButtonLabels(
   L: (zh: string, en: string) => string,
 ) {
   const title = endlessMode
-    ? L("停止并关闭无穷模式（保留待发队列）", "Stop and disable Endless mode (keep queue)")
+    ? L("停止并关闭 RSI 模式（保留待发队列）", "Stop and disable RSI mode (keep queue)")
     : activeAgentItems.length === 1
       ? L(
           `停止 ${activeAgentItems[0].displayName} 当前回合（保留待发队列）`,
@@ -236,7 +236,7 @@ function formatStopButtonLabels(
         );
 
   const aria = endlessMode
-    ? L("停止并关闭无穷模式", "Stop and disable Endless mode")
+    ? L("停止并关闭 RSI 模式", "Stop and disable RSI mode")
     : activeAgentItems.length === 1
       ? L(`停止 ${activeAgentItems[0].displayName}`, `Stop ${activeAgentItems[0].displayName}`)
       : L(`停止 (${activeAgentItems.length})`, `Stop (${activeAgentItems.length})`);

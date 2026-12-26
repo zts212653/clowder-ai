@@ -1,6 +1,7 @@
-import { Check, Lock, Target } from "lucide-react";
+import { Check, ExternalLink, Lock, Target } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 
@@ -159,7 +160,7 @@ function EndlessGoalReadView({
       >
         {trimmedGoal ||
           L(
-            "当前尚未设定目标。开启无穷模式后，统筹 Agent 会在首轮自动起草初稿；你也可以现在点击这里提前写下目标与红线。",
+            "当前尚未设定目标。开启 RSI 模式后，统筹 Agent 会在首轮自动起草初稿；你也可以现在点击这里提前写下目标与红线。",
             "No goal set yet. The Lead will draft one on the first round, or click here to write your own goal and constraints now.",
           )}
         <span className="endless-goal-read-hint">
@@ -240,6 +241,7 @@ function useEndlessGoalEditState(onSaveEndlessGoal: (goal: string) => void | Pro
 }
 
 export interface EndlessGoalPopoverProps {
+  topicId?: string;
   anchorRef: RefObject<HTMLButtonElement | null>;
   endlessRounds: number;
   endlessRetrying: boolean;
@@ -249,9 +251,11 @@ export interface EndlessGoalPopoverProps {
   onClose: () => void;
   onStopEndless: () => void;
   onSaveEndlessGoal: (goal: string) => void | Promise<void>;
+  onOpenFileTab?: (fileRef: string) => void;
 }
 
 export function EndlessGoalPopover({
+  topicId,
   anchorRef,
   endlessRounds,
   endlessRetrying,
@@ -261,10 +265,12 @@ export function EndlessGoalPopover({
   onClose,
   onStopEndless,
   onSaveEndlessGoal,
+  onOpenFileTab,
 }: EndlessGoalPopoverProps) {
   const { L } = useI18n();
   const goalPopRef = useRef<HTMLDivElement>(null);
   const edit = useEndlessGoalEditState(onSaveEndlessGoal);
+  const [reportState, setReportState] = useState<"checking" | "ready" | "missing">("checking");
   const goalPos = useEndlessGoalPopoverPosition(
     anchorRef,
     goalPopRef,
@@ -272,6 +278,26 @@ export function EndlessGoalPopover({
     edit.cancelEdit,
     onClose,
   );
+
+  useEffect(() => {
+    if (!topicId || !onOpenFileTab) {
+      setReportState("missing");
+      return;
+    }
+    let cancelled = false;
+    setReportState("checking");
+    void api
+      .getTopicFile(topicId, "rsi/index.html")
+      .then((res) => {
+        if (!cancelled) setReportState(res.isDir ? "missing" : "ready");
+      })
+      .catch(() => {
+        if (!cancelled) setReportState("missing");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [topicId, onOpenFileTab]);
 
   if (!goalPos) return null;
   const trimmedGoal = endlessGoal.trim();
@@ -286,14 +312,14 @@ export function EndlessGoalPopover({
       ref={goalPopRef}
       className="endless-goal-popover"
       role="dialog"
-      aria-label={L("无穷模式与话题目标", "Endless mode & topic goal")}
+      aria-label={L("RSI 模式与话题目标", "RSI mode & topic goal")}
       style={{ top: goalPos.top, right: goalPos.right, width: goalPos.width }}
     >
       <div className="endless-goal-head">
         <div className="endless-goal-head-title">
           <Target size={14} strokeWidth={2} className="endless-goal-ico" />
           <span>
-            {L("无穷模式", "Endless mode")}
+            {L("RSI 模式", "RSI mode")}
             {endlessRetrying
               ? L(" · 重试中", " · Retrying")
               : endlessRounds > 0
@@ -307,7 +333,7 @@ export function EndlessGoalPopover({
           disabled={busy || edit.goalSaving}
           onClick={onStopEndless}
         >
-          {L("关闭无穷", "Stop")}
+          {L("关闭 RSI", "Stop")}
         </button>
       </div>
 
@@ -343,6 +369,33 @@ export function EndlessGoalPopover({
             goalSavedFlash={edit.goalSavedFlash}
             onStartEdit={() => edit.startEdit(endlessGoal)}
           />
+        )}
+
+        {onOpenFileTab && (
+          <div className="endless-goal-actions">
+            {reportState === "ready" ? (
+              <button
+                type="button"
+                className="btn ghost btn-sm"
+                onClick={() => {
+                  onOpenFileTab("rsi/index.html");
+                  onClose();
+                }}
+              >
+                <ExternalLink size={12} strokeWidth={2} />
+                {L("打开 RSI 透视看板（rsi/index.html）", "Open RSI radar (rsi/index.html)")}
+              </button>
+            ) : (
+              <span className="endless-goal-foot">
+                {reportState === "checking"
+                  ? L("正在检测 rsi/index.html…", "Checking rsi/index.html…")
+                  : L(
+                      "尚未生成 rsi/index.html（按协议运行首轮渲染后可在此打开）",
+                      "rsi/index.html not generated yet (appears after first render)",
+                    )}
+              </span>
+            )}
+          </div>
         )}
       </div>
     </div>,

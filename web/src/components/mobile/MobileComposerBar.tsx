@@ -305,7 +305,7 @@ function MobileComposerStopButton({
       ? L("选择停止成员", "Choose member to stop")
       : L("停止当前运行（保留队列）", "Stop current run (keep queue)")
     : endlessMode
-      ? L("停止并关闭无穷模式（保留队列）", "Stop & disable endless mode (keep queue)")
+      ? L("停止并关闭 RSI 模式（保留队列）", "Stop & disable RSI mode (keep queue)")
       : activeAgentCount > 1
         ? L("点选单停或全部停止", "Stop one or all members")
         : L("停止当前运行（保留队列）", "Stop current run (keep queue)");

@@ -252,7 +252,7 @@ function TopicEndlessSection({
   return (
     <>
       <div className="m-bs-sec">
-        <span>{L("无穷模式", "Endless Mode")}</span>
+        <span>{L("RSI 模式", "RSI Mode")}</span>
         {activeTopic.endlessMode && (
           <span>
             {L(
@@ -512,14 +512,14 @@ function useTopicSettingsActions({
       const nextEnabled = !activeTopic.endlessMode;
       patchTopic(
         { endlessMode: nextEnabled },
-        () => (nextEnabled ? L("已开启无穷模式", "Endless mode enabled") : L("已关闭无穷模式", "Endless mode disabled")),
+        () => (nextEnabled ? L("已开启 RSI 模式", "RSI mode enabled") : L("已关闭 RSI 模式", "RSI mode disabled")),
         L("切换失败", "Failed to toggle"),
       );
     },
     onSaveEndlessGoal: () =>
       patchTopic(
         { endlessGoal: endlessGoalDraft.trim() },
-        () => L("已保存无穷目标", "Endless goal saved"),
+        () => L("已保存 RSI 目标", "RSI goal saved"),
         L("保存失败", "Failed to save"),
       ),
     onSaveTitle: () => {

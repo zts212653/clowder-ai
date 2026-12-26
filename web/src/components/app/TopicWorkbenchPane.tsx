@@ -343,6 +343,9 @@ function TopicSceneSlot({
           activeWorkbenchTab={workbench.activeWorkbenchTab}
           agents={workspace.agents}
           works={workspace.works}
+          watchClientId={stream.watchClientId}
+          fsReconnectTick={stream.fsReconnectTick}
+          subscribeFSTree={stream.subscribeFSTree}
           worktreeRepos={worktrees.worktreeRepos}
           approvalPin={workbench.approvalPin}
           sourceApproval={workbench.sourceApproval}

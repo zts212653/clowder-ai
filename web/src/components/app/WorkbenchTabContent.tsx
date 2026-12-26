@@ -6,7 +6,7 @@ import type { OpenWork } from "../../ui/MessageWorkCard";
 import { WorkPreviewSurface } from "../WorkPreviewSurface";
 import type { WorkShareContextProps } from "../../lib/workShare";
 import { HtmlVisualFrame } from "../markdown/HtmlVisualFrame";
-import type { Agent, Approval, ProjectWorktrees, Topic, Work } from "../../lib/api";
+import type { Agent, Approval, ProjectWorktrees, Topic, TreeListing, Work } from "../../lib/api";
 
 const TerminalTabView = lazy(() => import("../terminal/TerminalTabView"));
 import { formatQuickBrowserQuote } from "../../lib/externalLink";
@@ -26,6 +26,9 @@ export interface WorkbenchTabContentProps {
   activeWorkbenchTab: WorkbenchTab | null;
   agents: Agent[];
   works: Work[];
+  watchClientId?: string;
+  fsReconnectTick?: number;
+  subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
   worktreeRepos?: ProjectWorktrees[];
   approvalPin: WorkApprovalPin;
   sourceApproval: Approval | undefined;
@@ -157,6 +160,9 @@ function WorkTabContent({
   tab: WorkTab;
   agents: Agent[];
   works: Work[];
+  watchClientId?: string;
+  fsReconnectTick?: number;
+  subscribeFSTree?: (listener: (listing: TreeListing) => void) => () => void;
   approvalPin: WorkApprovalPin;
   sourceApproval: Approval | undefined;
   applyTopicWorkbench: WorkbenchTabContentProps["applyTopicWorkbench"];
@@ -280,6 +286,9 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
       topicId={activeTopic.id}
       tab={activeWorkbenchTab}
       agents={agents}
+      watchClientId={props.watchClientId}
+      fsReconnectTick={props.fsReconnectTick}
+      subscribeFSTree={props.subscribeFSTree}
       onOpenFile={(fileRef) =>
         openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
       }

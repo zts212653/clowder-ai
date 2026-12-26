@@ -57,6 +57,7 @@ interface ChatTopbarProps {
   finderOpen?: boolean;
   onToggleFinder?: () => void;
   onOpenFilesPanel: (openAttachPicker?: boolean) => void;
+  onOpenFileTab?: (fileRef: string) => void;
   onAttachRefProject: (projectId: string) => Promise<void>;
   onAttachRefPath: (dirPath: string) => Promise<void>;
   onRemoveProject: (projectId: string) => Promise<void>;
@@ -456,6 +457,7 @@ function NormalTopbarRight({
   onRefreshWorktrees,
   onBrowseWorktree,
   onQuoteFile,
+  onOpenFileTab,
   onRemoveWorktrees,
   onJumpStreaming,
   friendTargets,
@@ -486,6 +488,7 @@ function NormalTopbarRight({
   onRefreshWorktrees: () => void | Promise<void>;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuoteFile: (refText: string) => void;
+  onOpenFileTab?: (fileRef: string) => void;
   onRemoveWorktrees: RemoveWorktrees;
   onJumpStreaming?: () => void;
   friendTargets?: readonly FriendDirectTarget[];
@@ -532,6 +535,7 @@ function NormalTopbarRight({
         onSelect={onSetLeadAgent}
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
+        onOpenFileTab={onOpenFileTab}
       />
       {(agents.some((a) => isAgentReady(a)) || Boolean(topic.leadAgentId)) &&
         (statusDismissible ||
@@ -608,6 +612,7 @@ export function ChatTopbar({
   finderOpen = false,
   onToggleFinder,
   onOpenFilesPanel,
+  onOpenFileTab,
   onAttachRefProject,
   onAttachRefPath,
   onRemoveProject,
@@ -748,6 +753,7 @@ export function ChatTopbar({
             onRefreshWorktrees={onRefreshWorktrees}
             onBrowseWorktree={onBrowseWorktree}
             onQuoteFile={onQuoteFile}
+            onOpenFileTab={onOpenFileTab}
             onRemoveWorktrees={onRemoveWorktrees}
             onJumpStreaming={onJumpStreaming}
             friendTargets={friendTargets}

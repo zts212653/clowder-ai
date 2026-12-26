@@ -340,7 +340,7 @@ interface TopicEventHandlersParams {
   dispatchStreamEvent: (ev: TopicStreamEvent, touch?: StreamAgentTouch) => void;
   creatingNewTopicRef: React.RefObject<boolean>;
   promptedAuthMsgIdsRef: React.RefObject<Set<string>>;
-  fsTreeListenerRef: React.RefObject<((listing: TreeListing) => void) | null>;
+  fsTreeListenersRef: React.RefObject<Set<(listing: TreeListing) => void>>;
   markReadIfVisible: (topicId: string, upToSeq?: number) => void;
   refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
@@ -357,7 +357,7 @@ interface TopicEventHandlersParams {
 export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
   const {
     topicId, topicCacheKey, isCancelled, creatingNewTopicRef, promptedAuthMsgIdsRef,
-    fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, topicsRef,
+    fsTreeListenersRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, topicsRef,
     setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
   } = params;
 
@@ -395,7 +395,9 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
         },
       );
     },
-    onFSTreeUpdated: (listing: TreeListing) => fsTreeListenerRef.current?.(listing),
+    onFSTreeUpdated: (listing: TreeListing) => {
+      for (const listener of fsTreeListenersRef.current) listener(listing);
+    },
   };
 }
 
@@ -590,14 +592,14 @@ export function useTopicStream(options: UseTopicStreamOptions) {
   const [fsReconnectTick, setFsReconnectTick] = useState(0);
 
   const promptedAuthMsgIdsRef = useRef<Set<string>>(new Set());
-  const fsTreeListenerRef = useRef<((listing: TreeListing) => void) | null>(null);
+  const fsTreeListenersRef = useRef<Set<(listing: TreeListing) => void>>(new Set());
   const syncMessagesSnapshotRef = useRef<(() => Promise<boolean>) | null>(null);
   const watchClientId = useMemo(() => (activeTopicId ? makeWatchClientId() : ""), [activeTopicId]);
 
   const subscribeFSTree = useCallback((listener: (listing: TreeListing) => void) => {
-    fsTreeListenerRef.current = listener;
+    fsTreeListenersRef.current.add(listener);
     return () => {
-      if (fsTreeListenerRef.current === listener) fsTreeListenerRef.current = null;
+      fsTreeListenersRef.current.delete(listener);
     };
   }, []);
 
@@ -697,7 +699,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
       buildTopicEventHandlers({
         topicId, topicCacheKey, isCancelled: () => cancelled,
         syncMessagesSnapshot, dispatchStreamEvent,
-        creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
+        creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenersRef,
         markReadIfVisible, refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic,
         topicsRef, setActiveTopicId, setTopicActive,
         setTopicQueue, setFsReconnectTick, setLoginRequest,

@@ -488,7 +488,7 @@ export function MobileStopAgentsSheet({
           <span className="m-bs-row-main">
             <span className="m-bs-row-title">
               {endlessMode
-                ? L("停止全部并关闭无穷模式", "Stop all & disable endless mode")
+                ? L("停止全部并关闭 RSI 模式", "Stop all & disable RSI mode")
                 : L(`全部停止（${activeAgentItems.length} 位）`, `Stop all (${activeAgentItems.length})`)}
             </span>
             <span className="m-bs-row-sub">{L("保留当前待发队列", "Keep queued messages")}</span>
