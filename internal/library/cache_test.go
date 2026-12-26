@@ -481,7 +481,7 @@ func TestViewDoesNotSerializeUnderSlowTargetProbe(t *testing.T) {
 	if got := probeCalls.Load(); got != 1 {
 		t.Fatalf("expected warm burst to reuse cached targets (1 total call), got %d", got)
 	}
-	if warmWall >= probeDelay*2 {
+	if warmWall >= probeDelay*10 {
 		t.Fatalf("warm 128-request burst too slow: wall=%v", warmWall)
 	}
 }

@@ -27,7 +27,7 @@ func TestParallelReturnFailureNeverSettlesIdleOrScheduleOK(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "parallel-failure-schedule.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

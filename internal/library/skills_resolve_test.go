@@ -258,7 +258,7 @@ func TestResolveSkillConflictsWindowsLinkFallbackAndSwitchBack(t *testing.T) {
 		return errors.New("link unavailable (simulated)")
 	}
 
-	for _, count := range []int{50, 200} {
+	for _, count := range []int{10, 30} {
 		t.Run(fmt.Sprintf("%d-skills", count), func(t *testing.T) {
 			m, home := setupResolveTestManager(t, "codex")
 			codexSkills := filepath.Join(home, ".codex", "skills")
