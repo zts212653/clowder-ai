@@ -436,8 +436,8 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 	}
 	if len(plan.dmQueuedIDs) > 0 {
 		noteParts = append(noteParts, i18n.Pick(loc,
-			fmt.Sprintf("%s 正在处理私聊，结束后自动回复", formatNames(plan.dmQueuedIDs)),
-			fmt.Sprintf("%s is handling a peer DM and will reply automatically once done", formatNames(plan.dmQueuedIDs))))
+			fmt.Sprintf("发送时 %s 正在处理私聊，消息已排队", formatNames(plan.dmQueuedIDs)),
+			fmt.Sprintf("%s was handling a peer DM; message queued", formatNames(plan.dmQueuedIDs))))
 	}
 	var otherQueued []string
 	for _, id := range plan.persistentQueueTargets {

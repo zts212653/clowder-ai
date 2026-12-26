@@ -54,6 +54,10 @@ func (e *Engine) trySteerPublicActiveWithEventMeta(topicID, agentID, steerText, 
 	if e.hasRemoteSlot(topicID, agentID) {
 		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, true, attachments...)
 	}
+	return e.trySteerLocalPublic(topicID, agentID, steerText, seenMsgID, splitSegment, eventMeta, attachments...)
+}
+
+func (e *Engine) trySteerLocalPublic(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
 	notPublic := false
 	allowLocked := func(s *agentSlot) bool {
 		if normalizeChannel(s.activeChannel) != store.ChannelPublic {

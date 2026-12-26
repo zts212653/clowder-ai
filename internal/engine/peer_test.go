@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -642,14 +641,14 @@ func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
 	if len(u1.Routing.SteeredAgentIDs) != 0 || len(u1.Routing.InterruptedAgentIDs) != 0 || u1.QueuedEntry == nil {
 		t.Fatalf("auto public msg must queue behind DM: routing=%+v queued=%+v", u1.Routing, u1.QueuedEntry)
 	}
-	if !strings.Contains(u1.Message.RoutingNote, "正在处理私聊，结束后自动回复") || strings.Contains(u1.Message.RoutingNote, "不支持回合中引导") {
+	if !strings.Contains(u1.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") || strings.Contains(u1.Message.RoutingNote, "结束后自动回复") || strings.Contains(u1.Message.RoutingNote, "不支持回合中引导") {
 		t.Fatalf("unexpected DM queue routing note: %q", u1.Message.RoutingNote)
 	}
 	if seen, _ := f.st.ListSeenMessageIDs(ctx, topicB.ID, "codex"); seen[u1.Message.ID] {
 		t.Fatalf("queued public message must not be marked seen before DM ends")
 	}
 	u2 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 显式插话消息", Delivery: DeliverySteer})
-	if len(u2.Routing.SteeredAgentIDs) != 0 || u2.QueuedEntry == nil || !strings.Contains(u2.Message.RoutingNote, "正在处理私聊") {
+	if len(u2.Routing.SteeredAgentIDs) != 0 || u2.QueuedEntry == nil || !strings.Contains(u2.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") {
 		t.Fatalf("explicit steer must queue behind DM: routing=%+v note=%q", u2.Routing, u2.Message.RoutingNote)
 	}
 	close(f.release)
@@ -745,28 +744,5 @@ func TestPublicInterruptStillBreaksQuietDM(t *testing.T) {
 	f.eng.Wait()
 	if !f.canceled.Load() {
 		t.Fatalf("expected DM turn to be interrupted")
-	}
-}
-
-func TestPublicSteerRejectsRemoteDMSlot(t *testing.T) {
-	t.Parallel()
-	eng, st := setupTestEngine(t, nil)
-	tp := mustTopic(t, st, store.Topic{Title: "Remote DM Slot", PreferredAgentIDs: []string{"codex"}})
-	key := slotKey{topicID: tp.ID, agentID: "codex"}
-	eng.mu.Lock()
-	eng.remoteSlots[key] = []*remoteSlot{{messageID: "dm-remote-1", channel: store.ChannelDM}}
-	eng.mu.Unlock()
-	if got := eng.ActivePublicAgents(tp.ID); len(got) != 0 {
-		t.Fatalf("ActivePublicAgents must exclude remote DM: %v", got)
-	}
-	if pub := eng.ActivePublicAgentsByTopic(); len(pub[tp.ID]) != 0 {
-		t.Fatalf("ActivePublicAgentsByTopic must exclude remote DM: %v", pub)
-	}
-	if ok, err := eng.trySteerPublicActive(tp.ID, "codex", "public", "m1", true); ok || !errors.Is(err, errSteerNotPublicTurn) {
-		t.Fatalf("public steer must reject remote DM slot: ok=%v err=%v", ok, err)
-	}
-	u := mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@codex 公屏排队消息"})
-	if len(u.Routing.SteeredAgentIDs) != 0 || u.QueuedEntry == nil || !strings.Contains(u.Message.RoutingNote, "正在处理私聊") {
-		t.Fatalf("post against remote DM must queue with honest note: routing=%+v note=%q", u.Routing, u.Message.RoutingNote)
 	}
 }

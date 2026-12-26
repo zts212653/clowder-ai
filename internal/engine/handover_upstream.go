@@ -510,6 +510,7 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 			Text:         steerText,
 			SeenMsgID:    seenMsgID,
 			SplitSegment: splitSegment,
+			PublicOnly:   publicOnly,
 			Attachments:  reqAtts,
 		})
 		cancel()
@@ -519,6 +520,9 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 		}
 		if resp.OK {
 			return true, nil
+		}
+		if resp.NotPublic {
+			return false, errSteerNotPublicTurn
 		}
 		if resp.Unsupported {
 			return false, runtime.ErrSteerUnsupported

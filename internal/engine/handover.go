@@ -251,7 +251,13 @@ func (h engineBridgeHandler) Steer(_ context.Context, req handoff.SteerRequest) 
 		})
 	}
 	splitSegment := req.SplitSegment || strings.TrimSpace(req.SteerPreview) != "" || strings.TrimSpace(req.SteerSender) != ""
-	ok, err := h.eng.trySteerLocal(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, atts...)
+	var ok bool
+	var err error
+	if req.PublicOnly {
+		ok, err = h.eng.trySteerLocalPublic(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, nil, atts...)
+	} else {
+		ok, err = h.eng.trySteerLocal(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, atts...)
+	}
 	if ok {
 		return handoff.SteerResponse{OK: true}
 	}
@@ -263,6 +269,9 @@ func (h engineBridgeHandler) Steer(_ context.Context, req handoff.SteerRequest) 
 		}
 		if errors.Is(err, runtime.ErrSteerClosed) {
 			resp.Closed = true
+		}
+		if errors.Is(err, errSteerNotPublicTurn) {
+			resp.NotPublic = true
 		}
 	}
 	return resp
