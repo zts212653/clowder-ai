@@ -335,6 +335,8 @@
 }
 
 .usage-list-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(180px, 1.4fr) minmax(120px, 1fr) auto;

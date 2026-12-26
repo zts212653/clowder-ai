@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type sqlQueryRecord struct {
@@ -1263,5 +1264,61 @@ func TestLatestPublicMessagesByTopicIndexedSeekAndSemantics(t *testing.T) {
 	}
 	if _, ok := latest[tpEmpty.ID]; ok {
 		t.Fatalf("topic Empty should be absent (only ineligible rows), got %+v", latest[tpEmpty.ID])
+	}
+}
+
+func TestListUsageRowsPlanAndProjects(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var ids []string
+	for _, name := range []string{"later", "first", "other"} {
+		p, err := st.EnsureProject(ctx, name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+	var topics []string
+	for _, projects := range [][]string{ids, nil} {
+		tp, err := st.CreateTopic(ctx, Topic{Title: "usage"}, projects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		topics = append(topics, tp.ID)
+		if _, err := st.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderAgent, AgentID: "agent", Status: StatusComplete, Content: "done"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE topic_projects SET
+ position = CASE WHEN project_id = ? THEN 1 ELSE 0 END,
+ added_at = CASE WHEN project_id = ? THEN '2026-01-03' WHEN project_id = ? THEN '2026-01-02' ELSE '2026-01-01' END`, ids[2], ids[0], ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	log := wrapStoreWithQueryCounter(t, st)
+	now := time.Now()
+	for _, window := range [][2]time.Time{{}, {now.Add(-time.Hour), now.Add(time.Hour)}} {
+		log.reset()
+		rows, err := st.ListUsageRows(ctx, window[0], window[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].TopicID != topics[0] || rows[0].ProjectID != ids[1] || rows[0].ProjectName != "first" || rows[1].ProjectID != "" || rows[1].ProjectName != "" {
+			t.Fatalf("unexpected usage rows: %+v", rows)
+		}
+		queries := log.snapshotRecords()
+		if len(queries) != 2 {
+			t.Fatalf("got %d queries, want 2", len(queries))
+		}
+		q := queries[1]
+		plan := explainQueryPlan(t, st, q.query, q.args...)
+		t.Log(plan)
+		if !strings.Contains(plan, "USING COVERING INDEX idx_messages_agent_usage_cover") || strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, "CORRELATED SCALAR SUBQUERY") {
+			t.Errorf("unexpected usage plan: %s", plan)
+		}
 	}
 }
