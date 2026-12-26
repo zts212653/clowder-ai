@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -42,10 +43,24 @@ func anchorTestDecision(
 	if err != nil {
 		t.Fatalf("CreateApproval(%q): %v", title, err)
 	}
+	card, err := st.CreateMessage(ctx, store.Message{
+		TopicID:    topicID,
+		Channel:    store.ChannelPublic,
+		SenderType: store.SenderSystem,
+		ApprovalID: created.ID,
+		Status:     store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create card message(%q): %v", title, err)
+	}
+	if err := st.SetApprovalCardMessage(ctx, created.ID, card.ID); err != nil {
+		t.Fatalf("SetApprovalCardMessage(%q): %v", title, err)
+	}
+	created.CardMessageID = card.ID
 	if status == "" || status == store.ApprovalPending {
 		return created
 	}
-	time.Sleep(2 * time.Millisecond)
+	time.Sleep(3 * time.Millisecond)
 	if status == store.ApprovalCanceled {
 		canceled, _, cErr := st.CancelApprovalCAS(ctx, created.ID, "withdrawn")
 		if cErr != nil {
@@ -57,7 +72,29 @@ func anchorTestDecision(
 	if rErr != nil {
 		t.Fatalf("ResolveApprovalCAS(%q): %v", title, rErr)
 	}
+	if _, mErr := st.CreateMessage(ctx, store.Message{
+		TopicID:          topicID,
+		Channel:          store.ChannelPublic,
+		SenderType:       store.SenderSystem,
+		SenderName:       "用户",
+		TriggerMessageID: card.ID,
+		Content:          "拍板回执",
+		Status:           store.StatusComplete,
+	}); mErr != nil {
+		t.Fatalf("create receipt message(%q): %v", title, mErr)
+	}
 	return settled
+}
+
+func anchorReceiptSeq(t *testing.T, st *store.Store, topicID, cardID string) int64 {
+	t.Helper()
+	for _, m := range mustMessages(t, st, topicID) {
+		if cardID != "" && m.SenderType == store.SenderSystem && m.TriggerMessageID == cardID {
+			return m.Seq
+		}
+	}
+	t.Fatalf("receipt for card %q not found", cardID)
+	return 0
 }
 
 func TestTopicAnchorPublicTurnRendering(t *testing.T) {
@@ -75,38 +112,35 @@ func TestTopicAnchorPublicTurnRendering(t *testing.T) {
 		SenderType: store.SenderUser, SenderName: "丰哥",
 		Content: "补充口径：先消除拍板附言腰斩。",
 	})
-	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderAgent, AgentID: "codex", Content: "已核对规格。"})
+	rejected := anchorTestDecision(t, st, tp.ID, "是否顺带改前端界面", "", "本轮纯后端，不动 UI", "", store.ApprovalRejected)
 	latestB := anchorTestMessage(t, st, tp.ID, store.Message{
 		SenderType: store.SenderUser, SenderName: "丰哥",
 		Content: "最新要求：保持纯后端，不动界面。",
 	})
+	approved := anchorTestDecision(t, st, tp.ID, "是否采用双轨历史保真槽", "按双轨方案推进", "优先保证早期人话不丢", "不该显示的摘要", store.ApprovalApproved)
+	anchorTestDecision(t, st, tp.ID, "已取消拍板", "某方案", "取消", "", store.ApprovalCanceled)
+	anchorTestDecision(t, st, tp.ID, "无附言跳过项", "", "", "", store.ApprovalRejected)
+	anchorTestDecision(t, st, tp.ID, "待处理拍板", "某方案", "等待", "", "")
 	trigger := anchorTestMessage(t, st, tp.ID, store.Message{
 		SenderType: store.SenderUser, SenderName: "丰哥",
 		Content: "TRIGGER_ONLY_TOKEN_9281",
 	})
 
-	anchorTestDecision(t, st, tp.ID, "是否顺带改前端界面", "", "本轮纯后端，不动 UI", "", store.ApprovalRejected)
-	time.Sleep(2 * time.Millisecond)
-	anchorTestDecision(t, st, tp.ID, "已取消拍板", "某方案", "取消", "", store.ApprovalCanceled)
-	time.Sleep(2 * time.Millisecond)
-	anchorTestDecision(t, st, tp.ID, "无附言跳过项", "", "", "", store.ApprovalRejected)
-	time.Sleep(2 * time.Millisecond)
-	anchorTestDecision(t, st, tp.ID, "待处理拍板", "某方案", "等待", "", "")
-	time.Sleep(2 * time.Millisecond)
-	anchorTestDecision(t, st, tp.ID, "是否采用双轨历史保真槽", "按双轨方案推进", "优先保证早期人话不丢", "不该显示的摘要", store.ApprovalApproved)
-
-	msgs := mustMessages(t, st, tp.ID)
-	anchor := e.buildTopicAnchor(ctx, tp, msgs, trigger, false, i18n.LocaleZhCN)
+	rejectedSeq := anchorReceiptSeq(t, st, tp.ID, rejected.CardMessageID)
+	approvedSeq := anchorReceiptSeq(t, st, tp.ID, approved.CardMessageID)
+	anchor := e.buildTopicAnchor(ctx, tp, mustMessages(t, st, tp.ID), trigger, false, i18n.LocaleZhCN)
 	if got := utf8.RuneCountInString(anchor); got > maxAnchorRunes {
 		t.Fatalf("anchor runes = %d, want <= %d:\n%s", got, maxAnchorRunes, anchor)
 	}
+	rejectedLine := fmt.Sprintf("- #%d 拍板「是否顺带改前端界面」→ 拒绝 · 附言：本轮纯后端，不动 UI", rejectedSeq)
+	approvedLine := fmt.Sprintf("- #%d 拍板「是否采用双轨历史保真槽」→ 选定「按双轨方案推进」 · 附言：优先保证早期人话不丢", approvedSeq)
 	for _, want := range []string{
-		"[话题热锚] 冲突裁决：新人工口径 / 已决拍板 > 原始诉求 #1",
-		"拍板「是否采用双轨历史保真槽」→ 选定「按双轨方案推进」 · 附言：优先保证早期人话不丢",
-		"拍板「是否顺带改前端界面」→ 拒绝 · 附言：本轮纯后端，不动 UI",
-		"最新人话 #" + itoaSeq(latestB.Seq) + "：最新要求：保持纯后端，不动界面。",
-		"最新人话 #" + itoaSeq(latestA.Seq) + "：补充口径：先消除拍板附言腰斩。",
-		"原始诉求 #" + itoaSeq(origin.Seq) + "：原始目标：修复多轮讨论失忆，禁止偏移主线。",
+		"[话题热锚] 按时间先后排列（旧→新），后发口径覆盖先前冲突，当前触发指令最高优先；新人工口径 / 已决拍板 > 原始诉求 #1",
+		rejectedLine,
+		approvedLine,
+		fmt.Sprintf("- 最新人话 #%d：补充口径：先消除拍板附言腰斩。", latestA.Seq),
+		fmt.Sprintf("- 最新人话 #%d：最新要求：保持纯后端，不动界面。", latestB.Seq),
+		fmt.Sprintf("- 原始诉求 #%d：原始目标：修复多轮讨论失忆，禁止偏移主线。", origin.Seq),
 	} {
 		if !strings.Contains(anchor, want) {
 			t.Errorf("anchor missing %q:\n%s", want, anchor)
@@ -125,27 +159,21 @@ func TestTopicAnchorPublicTurnRendering(t *testing.T) {
 	if strings.Count(anchor, "原始目标：修复多轮讨论失忆") != 1 {
 		t.Errorf("origin message must not be duplicated:\n%s", anchor)
 	}
-	headerAt := strings.Index(anchor, "[话题热锚]")
-	decisionAt := strings.Index(anchor, "是否采用双轨历史保真槽")
-	latestAt := strings.Index(anchor, "\n- 最新人话 #")
-	originAt := strings.Index(anchor, "\n- 原始诉求 #")
-	if !(headerAt == 0 && decisionAt > headerAt && latestAt > decisionAt && originAt > latestAt) {
-		t.Errorf("anchor ordering wrong (header=%d decision=%d latest=%d origin=%d):\n%s", headerAt, decisionAt, latestAt, originAt, anchor)
+	order := []string{
+		fmt.Sprintf("- 原始诉求 #%d：", origin.Seq),
+		fmt.Sprintf("- 最新人话 #%d：补充口径", latestA.Seq),
+		rejectedLine,
+		fmt.Sprintf("- 最新人话 #%d：最新要求", latestB.Seq),
+		approvedLine,
 	}
-}
-
-func itoaSeq(seq int64) string {
-	if seq == 0 {
-		return "0"
+	prev := -1
+	for _, needle := range order {
+		at := strings.Index(anchor, needle)
+		if at < 0 || at <= prev {
+			t.Fatalf("anchor chronological order wrong for %q (prev=%d at=%d):\n%s", needle, prev, at, anchor)
+		}
+		prev = at
 	}
-	var buf [20]byte
-	i := len(buf)
-	for seq > 0 {
-		i--
-		buf[i] = byte('0' + seq%10)
-		seq /= 10
-	}
-	return string(buf[i:])
 }
 
 func TestTopicAnchorSummaryOnlyWhenNoNote(t *testing.T) {
@@ -172,13 +200,12 @@ func TestTopicAnchorHardCapWithFiveLongDecisions(t *testing.T) {
 	ctx := context.Background()
 	e, st := setupTestEngine(t, nil)
 	tp := mustTopicTitle(t, st, "热锚硬顶")
-	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "原始诉求" + strings.Repeat("始", 180)})
+	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "原始目标保底：保持只读，不自动实施。" + strings.Repeat("始", 200)})
 	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderAgent, AgentID: "codex", Content: strings.Repeat("中", 300)})
 	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "最新人话" + strings.Repeat("新", 160)})
 
-	titles := []string{"方案甲", "方案乙", "方案丙", "方案丁", "方案戊"}
-	for _, tag := range titles {
-		title := "决定" + tag + strings.Repeat("长", 80)
+	for _, tag := range []string{"甲", "乙", "丙", "丁", "戊"} {
+		title := "决定方案" + tag + strings.Repeat("长", 80)
 		chosen := "选项" + tag + strings.Repeat("选", 80)
 		reason := "附言" + tag + strings.Repeat("言", 500)
 		anchorTestDecision(t, st, tp.ID, title, chosen, reason, strings.Repeat("摘", 80), store.ApprovalApproved)
@@ -201,6 +228,9 @@ func TestTopicAnchorHardCapWithFiveLongDecisions(t *testing.T) {
 	}
 	if !strings.Contains(anchor, "…") {
 		t.Errorf("anchor should carry truncation markers:\n%s", anchor)
+	}
+	if !strings.Contains(anchor, "原始目标保底：保持只读") || !strings.Contains(anchor, "原始诉求 #1：") {
+		t.Errorf("anchor lost protected original request:\n%s", anchor)
 	}
 }
 
@@ -279,8 +309,8 @@ func TestTopicAnchorEnglishLocaleAndSubtopicSpawn(t *testing.T) {
 
 	anchor := e.buildTopicAnchor(ctx, tp, mustMessages(t, st, tp.ID), trigger, false, i18n.LocaleEn)
 	for _, want := range []string{
-		"[Topic Hot Anchor] Conflict rule:",
-		"- Decision \"Use dual-track history\" → chose \"Ship backend fix\" · Note: Keep early human constraints",
+		"[Topic Hot Anchor] Listed oldest→newest;",
+		"Decision \"Use dual-track history\" → chose \"Ship backend fix\" · Note: Keep early human constraints",
 		"- Latest human #",
 		"keep the backend-only scope",
 		"- Original request #",
@@ -347,8 +377,9 @@ func TestTopicAnchorInjectionOrderEndlessAndNoSeenPollution(t *testing.T) {
 	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "原始目标：定位多轮讨论失忆"})
 	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderAgent, AgentID: "codex", Content: "收到"})
 	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "补充：先修拍板附言"})
-	trigger := anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "TRIGGER_ONLY_TOKEN_9281"})
+	anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "TRIGGER_ONLY_TOKEN_9281"})
 	decision := anchorTestDecision(t, st, tp.ID, "采用双轨方案", "按推荐推进", "别丢早期人话", "", store.ApprovalApproved)
+	trigger := mustMessages(t, st, tp.ID)[3]
 
 	msgs := mustMessages(t, st, tp.ID)
 	anchor := e.buildTopicAnchor(ctx, tp, msgs, trigger, false, i18n.LocaleZhCN)
@@ -362,6 +393,7 @@ func TestTopicAnchorInjectionOrderEndlessAndNoSeenPollution(t *testing.T) {
 	if len(seen) != 0 {
 		t.Fatalf("anchor polluted seen IDs: %v", seen)
 	}
+
 	tr := &turnRunner{
 		e: e, ctx: ctx, agent: historyTestSelf(), tp: tp, agentNames: historyTestNames(),
 		task: queuedTask{topicID: tp.ID, trigger: trigger}, channel: store.ChannelPublic, turnLocale: i18n.LocaleZhCN,
@@ -406,5 +438,148 @@ func TestTopicAnchorInjectionOrderEndlessAndNoSeenPollution(t *testing.T) {
 	}
 	if len(seenAfter) != 0 {
 		t.Fatalf("preparePrompt must not mark anchor content seen: %v", seenAfter)
+	}
+}
+
+func TestTopicAnchorUnifiedChronologyCorrectionOverrides(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e, st := setupTestEngine(t, nil)
+
+	tpA := mustTopicTitle(t, st, "先拍板后纠偏")
+	anchorTestMessage(t, st, tpA.ID, store.Message{SenderType: store.SenderUser, Content: "原始诉求：先制定执行方案"})
+	decisionA := anchorTestDecision(t, st, tpA.ID, "先拍板：允许自动实施", "允许自动实施", "先按这个跑", "", store.ApprovalApproved)
+	correctionA := anchorTestMessage(t, st, tpA.ID, store.Message{
+		SenderType: store.SenderUser, Content: "后发人工纠偏：只读，禁止自动实施",
+	})
+	triggerA := anchorTestMessage(t, st, tpA.ID, store.Message{SenderType: store.SenderUser, Content: "TRIGGER_A"})
+	anchorA := e.buildTopicAnchor(ctx, tpA, mustMessages(t, st, tpA.ID), triggerA, false, i18n.LocaleZhCN)
+	decisionLineA := fmt.Sprintf("#%d 拍板「先拍板：允许自动实施」", anchorReceiptSeq(t, st, tpA.ID, decisionA.CardMessageID))
+	correctionLineA := fmt.Sprintf("- 最新人话 #%d：后发人工纠偏：只读，禁止自动实施", correctionA.Seq)
+	if !strings.Contains(anchorA, decisionLineA) || !strings.Contains(anchorA, correctionLineA) {
+		t.Fatalf("anchor A missing decision/correction:\n%s", anchorA)
+	}
+	if strings.Index(anchorA, decisionLineA) >= strings.Index(anchorA, correctionLineA) {
+		t.Fatalf("anchor A must place earlier decision before later human correction:\n%s", anchorA)
+	}
+
+	tpB := mustTopicTitle(t, st, "先纠偏后拍板")
+	anchorTestMessage(t, st, tpB.ID, store.Message{SenderType: store.SenderUser, Content: "原始诉求：先制定执行方案"})
+	correctionB := anchorTestMessage(t, st, tpB.ID, store.Message{
+		SenderType: store.SenderUser, Content: "先发人工口径：只读，禁止自动实施",
+	})
+	decisionB := anchorTestDecision(t, st, tpB.ID, "后发拍板：允许自动实施", "允许自动实施", "正式拍板覆盖旧口径", "", store.ApprovalApproved)
+	triggerB := anchorTestMessage(t, st, tpB.ID, store.Message{SenderType: store.SenderUser, Content: "TRIGGER_B"})
+	anchorB := e.buildTopicAnchor(ctx, tpB, mustMessages(t, st, tpB.ID), triggerB, false, i18n.LocaleZhCN)
+	correctionLineB := fmt.Sprintf("- 最新人话 #%d：先发人工口径：只读，禁止自动实施", correctionB.Seq)
+	decisionLineB := fmt.Sprintf("#%d 拍板「后发拍板：允许自动实施」", anchorReceiptSeq(t, st, tpB.ID, decisionB.CardMessageID))
+	if !strings.Contains(anchorB, correctionLineB) || !strings.Contains(anchorB, decisionLineB) {
+		t.Fatalf("anchor B missing correction/decision:\n%s", anchorB)
+	}
+	if strings.Index(anchorB, correctionLineB) >= strings.Index(anchorB, decisionLineB) {
+		t.Fatalf("anchor B must place earlier human correction before later decision:\n%s", anchorB)
+	}
+	for _, anchor := range []string{anchorA, anchorB} {
+		for _, want := range []string{"按时间先后排列（旧→新）", "后发口径覆盖先前冲突", "当前触发指令最高优先"} {
+			if !strings.Contains(anchor, want) {
+				t.Errorf("anchor missing chronology ruling %q:\n%s", want, anchor)
+			}
+		}
+	}
+}
+
+func TestTopicAnchorDecisionTimeFallbackWithoutReceiptOrCard(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e, st := setupTestEngine(t, nil)
+	tp := mustTopicTitle(t, st, "时间兜底排序")
+	origin := anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "原始诉求：按顺序推进"})
+	time.Sleep(5 * time.Millisecond)
+	created, err := st.CreateApproval(ctx, store.Approval{
+		TopicID: tp.ID,
+		Kind:    store.ApprovalKindDecision,
+		Title:   "无回执拍板：先做后端",
+		Options: []store.ApprovalOption{{ID: "a", Label: "先做后端"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ResolveApprovalCAS(ctx, created.ID, store.ApprovalApproved, "先做后端", "按时间兜底", "用户"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	latest := anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "后续人话：再补测试"})
+
+	anchor := e.buildTopicAnchor(ctx, tp, mustMessages(t, st, tp.ID), store.Message{}, false, i18n.LocaleZhCN)
+	originLine := fmt.Sprintf("- 原始诉求 #%d：", origin.Seq)
+	latestLine := fmt.Sprintf("- 最新人话 #%d：后续人话：再补测试", latest.Seq)
+	decisionToken := "拍板「无回执拍板：先做后端」"
+	originAt := strings.Index(anchor, originLine)
+	decisionAt := strings.Index(anchor, decisionToken)
+	latestAt := strings.Index(anchor, latestLine)
+	if originAt < 0 || decisionAt < 0 || latestAt < 0 {
+		t.Fatalf("fallback anchor missing item:\n%s", anchor)
+	}
+	if !(originAt < decisionAt && decisionAt < latestAt) {
+		t.Fatalf("fallback chronological order wrong (origin=%d decision=%d latest=%d):\n%s", originAt, decisionAt, latestAt, anchor)
+	}
+	if strings.Contains(anchor, "#0 ") {
+		t.Fatalf("decision without receipt/card must not fake a #0 sequence label:\n%s", anchor)
+	}
+}
+
+func TestTopicAnchorProtectedOriginWithFiveLongDecisionsBilingual(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name        string
+		loc         i18n.Locale
+		origin      string
+		originKey   string
+		originLabel string
+		chronology  string
+	}{
+		{
+			name:        "zh",
+			loc:         i18n.LocaleZhCN,
+			origin:      "原始目标保底：保持只读，禁止自动实施。" + strings.Repeat("始", 200),
+			originKey:   "原始目标保底：保持只读",
+			originLabel: "原始诉求 #",
+			chronology:  "按时间先后排列（旧→新）",
+		},
+		{
+			name:        "en",
+			loc:         i18n.LocaleEn,
+			origin:      "Original goal: stay read-only now. " + strings.Repeat("x", 200),
+			originKey:   "Original goal: stay read-only",
+			originLabel: "Original request #",
+			chronology:  "Listed oldest→newest",
+		},
+	}
+	for _, tc := range cases {
+		e, st := setupTestEngine(t, nil)
+		tp := mustTopicTitle(t, st, "保护原始诉求-"+tc.name)
+		anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: tc.origin})
+		anchorTestMessage(t, st, tp.ID, store.Message{SenderType: store.SenderUser, Content: "latest human " + strings.Repeat("新", 160)})
+		for _, tag := range []string{"A", "B", "C", "D", "E"} {
+			title := "DEC_" + tag + " " + strings.Repeat("长", 80)
+			chosen := "OPT_" + tag + " " + strings.Repeat("选", 80)
+			reason := "NOTE_" + tag + " " + strings.Repeat("言", 500)
+			anchorTestDecision(t, st, tp.ID, title, chosen, reason, strings.Repeat("摘", 80), store.ApprovalApproved)
+		}
+		anchor := e.buildTopicAnchor(ctx, tp, mustMessages(t, st, tp.ID), store.Message{}, false, tc.loc)
+		if got := utf8.RuneCountInString(anchor); got > maxAnchorRunes {
+			t.Fatalf("%s anchor runes = %d, want <= %d:\n%s", tc.name, got, maxAnchorRunes, anchor)
+		}
+		for _, want := range []string{tc.originKey, tc.originLabel, tc.chronology, "DEC_E", "…"} {
+			if !strings.Contains(anchor, want) {
+				t.Errorf("%s anchor missing %q:\n%s", tc.name, want, anchor)
+			}
+		}
+		for _, older := range []string{"DEC_A", "DEC_B", "DEC_C"} {
+			if strings.Contains(anchor, older) {
+				t.Errorf("%s anchor kept older decision %q:\n%s", tc.name, older, anchor)
+			}
+		}
 	}
 }
