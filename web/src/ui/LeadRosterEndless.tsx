@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Lock, Target } from "lucide-react";
+import { Check, Lock, Target } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, api } from "../lib/api";
@@ -287,15 +287,11 @@ export function EndlessGoalPopover({
     }
     let cancelled = false;
     setReportState("checking");
-    void api
+    api
       .getTopicFile(topicId, "rsi/index.html")
-      .then((res) => {
-        if (!cancelled) setReportState(res.isDir ? "missing" : "ready");
-      })
+      .then((res) => !cancelled && setReportState(res.isDir ? "missing" : "ready"))
       .catch((err) => {
-        if (cancelled) return;
-        const isNotFound = err instanceof ApiError && err.status === 404;
-        setReportState(isNotFound ? "missing" : "error");
+        if (!cancelled) setReportState(err instanceof ApiError && err.status === 404 ? "missing" : "error");
       });
     return () => {
       cancelled = true;
@@ -385,22 +381,15 @@ export function EndlessGoalPopover({
                   onClose();
                 }}
               >
-                <ExternalLink size={12} strokeWidth={2} />
-                {L("打开 RSI 透视看板（rsi/index.html）", "Open RSI radar (rsi/index.html)")}
+                {L("打开 RSI 透视看板", "Open RSI radar")}
               </button>
             ) : (
               <span className={reportState === "error" ? "endless-goal-err" : "endless-goal-foot"}>
                 {reportState === "checking"
-                  ? L("正在检测 rsi/index.html…", "Checking rsi/index.html…")
+                  ? L("检测 rsi/index.html…", "Checking…")
                   : reportState === "error"
-                    ? L(
-                        "读取 rsi/index.html 状态失败，请稍后重试或检查文件权限",
-                        "Failed to check rsi/index.html; retry later or check permissions",
-                      )
-                    : L(
-                        "尚未生成 rsi/index.html（按协议运行首轮渲染后可在此打开）",
-                        "rsi/index.html not generated yet (appears after first render)",
-                      )}
+                    ? L("读取 rsi/index.html 失败", "Failed to read rsi/index.html")
+                    : L("尚未生成 rsi/index.html", "rsi/index.html not generated yet")}
               </span>
             )}
           </div>

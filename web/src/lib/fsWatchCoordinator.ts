@@ -1,90 +1,52 @@
 import type { TreeListing } from "./api";
 
-export type FSWatchUpdater = (
-  paths: string[],
-) => Promise<Record<string, TreeListing>>;
+export type FSWatchUpdater = (paths: string[]) => Promise<Record<string, TreeListing>>;
 
-export interface FSWatchCoordinator {
-  setSourcePaths: (
-    sourceKey: string,
-    paths: string[],
-  ) => Promise<Record<string, TreeListing>>;
-  getMergedPaths: () => string[];
-  clear: () => void;
-}
-
-/**
- * Merges watched directory sets from multiple UI sources onto one SSE-bound
- * watchClientId and serializes server PUTs so concurrent callers cannot wipe
- * each other's paths or leak orphan client IDs.
- */
-export function createFSWatchCoordinator(
-  send: FSWatchUpdater,
-): FSWatchCoordinator {
+export function createFSWatchCoordinator(send: FSWatchUpdater) {
   const bySource = new Map<string, string[]>();
-  let lastSentKey = "";
+  let lastKey = "";
   let tail: Promise<void> = Promise.resolve();
-
-  const merged = (): string[] => {
-    const uniq = new Set<string>();
-    for (const list of bySource.values()) {
-      for (const p of list) if (p) uniq.add(p);
-    }
-    return Array.from(uniq).sort();
-  };
-
+  const merged = () => Array.from(new Set(Array.from(bySource.values()).flat().filter(Boolean))).sort();
   return {
     getMergedPaths: merged,
-    setSourcePaths(sourceKey, paths) {
+    setSourcePaths(key: string, paths: string[]) {
       const clean = paths.filter(Boolean);
-      if (clean.length > 0) bySource.set(sourceKey, clean);
-      else bySource.delete(sourceKey);
-
-      const nextPaths = merged();
-      const nextKey = nextPaths.join("\0");
-      const run = () => {
-        if (nextKey === lastSentKey) {
-          return Promise.resolve({} as Record<string, TreeListing>);
-        }
-        lastSentKey = nextKey;
-        return send(nextPaths).catch((err) => {
-          lastSentKey = "";
-          throw err;
-        });
-      };
-
-      const next = tail.then(run, run);
-      tail = next.then(
-        () => undefined,
-        () => undefined,
-      );
-      return next;
+      if (clean.length) bySource.set(key, clean);
+      else bySource.delete(key);
+      const next = merged();
+      const nextKey = next.join("\0");
+      const run = () =>
+        nextKey === lastKey
+          ? Promise.resolve({} as Record<string, TreeListing>)
+          : ((lastKey = nextKey), send(next).catch((e) => ((lastKey = ""), Promise.reject(e))));
+      const p = tail.then(run, run);
+      tail = p.then(() => undefined, () => undefined);
+      return p;
     },
     clear() {
       bySource.clear();
-      lastSentKey = "";
+      lastKey = "";
     },
   };
 }
 
 export function createFSTreeMulticast() {
-  const listeners = new Set<(listing: TreeListing) => void>();
+  const set = new Set<(listing: TreeListing) => void>();
   return {
-    subscribe(listener: (listing: TreeListing) => void): () => void {
-      listeners.add(listener);
+    subscribe(fn: (listing: TreeListing) => void) {
+      set.add(fn);
       return () => {
-        listeners.delete(listener);
+        set.delete(fn);
       };
     },
-    emit(listing: TreeListing) {
-      for (const listener of listeners) listener(listing);
+    emit(l: TreeListing) {
+      for (const fn of set) fn(l);
     },
     get size() {
-      return listeners.size;
+      return set.size;
     },
   };
 }
 
-export function isRSIReportPath(filePath: string): boolean {
-  return /(?:^|[\\/])rsi[\\/](?:index\.html|evolution\.md)$/i.test(filePath);
-}
+export const isRSIReportPath = (p: string) =>
+  /(?:^|[\\/])rsi[\\/](?:index\.html|evolution\.md)$/i.test(p);
