@@ -114,7 +114,7 @@ func (m *Manager) preparePiProviderKeyRuntime(prov APIProvider, key APIProviderK
 		if provMap == nil {
 			provMap = map[string]any{}
 		}
-		provMap[slug] = buildPiModelProviderEntry(prov, key.APIKey)
+		provMap[slug] = buildPiModelProviderEntry(prov, key.APIKey, nil)
 		modelsDoc["providers"] = provMap
 	}
 	if len(modelsDoc) == 0 {

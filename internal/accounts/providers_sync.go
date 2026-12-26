@@ -86,19 +86,67 @@ func needsPiModelsEntry(p APIProvider) bool {
 	return len(p.Models) > 0 && p.Preset != "anthropic" && p.Preset != "openai" && p.Preset != "opencode-go"
 }
 
-func buildPiModelProviderEntry(p APIProvider, apiKey string) map[string]any {
-	modelObjs := make([]map[string]any, 0, len(p.Models))
-	for _, mid := range p.Models {
-		modelObjs = append(modelObjs, map[string]any{"id": mid, "name": mid})
+func deepCloneAny(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = deepCloneAny(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = deepCloneAny(val)
+		}
+		return out
+	default:
+		return v
 	}
-	entry := map[string]any{
-		"baseUrl": p.BaseURL,
-		"apiKey":  apiKey,
-		"api":     normalizeProtocol(p.Protocol),
+}
+
+func cloneProviderEntry(existing map[string]any) map[string]any {
+	if len(existing) == 0 {
+		return map[string]any{}
 	}
-	if len(modelObjs) > 0 {
-		entry["models"] = modelObjs
+	return deepCloneAny(existing).(map[string]any)
+}
+
+func applyMergedProviderModels(entry map[string]any, modelIDs []string) {
+	if len(modelIDs) == 0 {
+		delete(entry, "models")
+		return
 	}
+	existingByID := map[string]map[string]any{}
+	if rawList, ok := entry["models"].([]any); ok {
+		for _, item := range rawList {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, _ := m["id"].(string); id != "" {
+				existingByID[id] = m
+			}
+		}
+	}
+	merged := make([]map[string]any, 0, len(modelIDs))
+	for _, mid := range modelIDs {
+		m := cloneProviderEntry(existingByID[mid])
+		m["id"] = mid
+		if name, _ := m["name"].(string); strings.TrimSpace(name) == "" {
+			m["name"] = mid
+		}
+		merged = append(merged, m)
+	}
+	entry["models"] = merged
+}
+
+func buildPiModelProviderEntry(p APIProvider, apiKey string, existing map[string]any) map[string]any {
+	entry := cloneProviderEntry(existing)
+	entry["baseUrl"] = p.BaseURL
+	entry["apiKey"] = apiKey
+	entry["api"] = normalizeProtocol(p.Protocol)
+	applyMergedProviderModels(entry, p.Models)
 	return entry
 }
 
@@ -184,7 +232,8 @@ func syncPiModelsJSON(modelsPath string, desired map[string]APIProvider, desired
 			provMap = map[string]any{}
 		}
 		k, _ := p.activeKey()
-		provMap[slug] = buildPiModelProviderEntry(p, k.APIKey)
+		existing, _ := provMap[slug].(map[string]any)
+		provMap[slug] = buildPiModelProviderEntry(p, k.APIKey, existing)
 		modelsChanged = true
 	}
 	if !modelsChanged {
@@ -319,15 +368,59 @@ func syncDSHEnvFile(envPath string, desiredEnv map[string]string, prevEnvKeys ma
 	return writeFileAtomic(envPath, []byte(content), 0o600)
 }
 
-func marshalYAMLInlineString(s string) (string, error) {
-	if hasControlOrLineBreak(s) {
-		return "", errors.New("配置项包含非法换行或控制字符")
-	}
-	b, err := json.Marshal(s)
-	if err != nil {
+func marshalYAMLIndent2(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		_ = enc.Close()
 		return "", err
 	}
-	return string(b), nil
+	if err := enc.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func parseExistingDSHCordisProviders(block string) (map[string]map[string]any, error) {
+	if strings.TrimSpace(block) == "" {
+		return nil, nil
+	}
+	var entries []struct {
+		Config map[string]any `yaml:"config"`
+		Insert []struct {
+			Config map[string]any `yaml:"config"`
+		} `yaml:"insert"`
+	}
+	if err := yaml.Unmarshal([]byte(block), &entries); err != nil {
+		return nil, fmt.Errorf("existing api-providers block has invalid YAML: %w", err)
+	}
+	out := map[string]map[string]any{}
+	record := func(cfg map[string]any) {
+		if prov, _ := cfg["provider"].(string); prov != "" {
+			out[prov] = cfg
+		}
+	}
+	for _, e := range entries {
+		record(e.Config)
+		for _, sub := range e.Insert {
+			record(sub.Config)
+		}
+	}
+	return out, nil
+}
+
+func parseExistingDSHSettingsProviders(block string) (map[string]map[string]any, error) {
+	if strings.TrimSpace(block) == "" {
+		return nil, nil
+	}
+	var doc struct {
+		Providers map[string]map[string]any `yaml:"providers"`
+	}
+	if err := yaml.Unmarshal([]byte("providers:\n"+block), &doc); err != nil {
+		return nil, fmt.Errorf("existing api-providers block has invalid YAML: %w", err)
+	}
+	return doc.Providers, nil
 }
 
 func validateDSHProviderYAMLFields(slug string, p APIProvider) (envKey string, err error) {
@@ -362,7 +455,7 @@ func validateDSHProviderYAMLFields(slug string, p APIProvider) (envKey string, e
 	return envKey, nil
 }
 
-func renderDSHProvidersYAMLBlock(desired map[string]APIProvider) (string, error) {
+func renderDSHProvidersYAMLBlock(desired map[string]APIProvider, existing map[string]map[string]any) (string, error) {
 	if len(desired) == 0 {
 		return "", nil
 	}
@@ -380,29 +473,20 @@ func renderDSHProvidersYAMLBlock(desired map[string]APIProvider) (string, error)
 		if err != nil {
 			return "", err
 		}
-		displayNameYAML, err := marshalYAMLInlineString(p.Name)
+		key := "clowder-" + slug
+		entry := cloneProviderEntry(existing[key])
+		entry["displayName"] = p.Name
+		entry["apiKeyEnv"] = envKey
+		entry["api"] = normalizeProtocol(p.Protocol)
+		entry["baseURL"] = p.BaseURL
+		applyMergedProviderModels(entry, p.Models)
+
+		encoded, err := marshalYAMLIndent2(map[string]any{key: entry})
 		if err != nil {
 			return "", err
 		}
-		baseURLYAML, err := marshalYAMLInlineString(p.BaseURL)
-		if err != nil {
-			return "", err
-		}
-		b.WriteString(fmt.Sprintf("    clowder-%s:\n", slug))
-		b.WriteString(fmt.Sprintf("      displayName: %s\n", displayNameYAML))
-		b.WriteString(fmt.Sprintf("      apiKeyEnv: %s\n", envKey))
-		b.WriteString(fmt.Sprintf("      api: %s\n", normalizeProtocol(p.Protocol)))
-		b.WriteString(fmt.Sprintf("      baseURL: %s\n", baseURLYAML))
-		if len(p.Models) > 0 {
-			b.WriteString("      models:\n")
-			for _, mid := range p.Models {
-				modelYAML, err := marshalYAMLInlineString(mid)
-				if err != nil {
-					return "", err
-				}
-				b.WriteString(fmt.Sprintf("        - id: %s\n", modelYAML))
-				b.WriteString(fmt.Sprintf("          name: %s\n", modelYAML))
-			}
+		for _, ln := range strings.Split(strings.TrimRight(encoded, "\n"), "\n") {
+			b.WriteString("    " + ln + "\n")
 		}
 	}
 	b.WriteString(dshYAMLEndMarker + "\n")
@@ -422,7 +506,7 @@ func patchDSHCordis(path string, desired map[string]APIProvider) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	clean, err := stripMarkerBlock(string(raw), dshYAMLBeginMarker, dshYAMLEndMarker)
+	clean, prevBlock, err := splitMarkerBlock(string(raw), dshYAMLBeginMarker, dshYAMLEndMarker)
 	if err != nil {
 		return err
 	}
@@ -459,6 +543,10 @@ func patchDSHCordis(path string, desired map[string]APIProvider) error {
 		}
 		return writeFileAtomic(path, []byte(clean), 0600)
 	}
+	existing, err := parseExistingDSHCordisProviders(prevBlock)
+	if err != nil {
+		return err
+	}
 	var keys []string
 	for k := range desired {
 		keys = append(keys, k)
@@ -471,21 +559,25 @@ func patchDSHCordis(path string, desired map[string]APIProvider) error {
 		if err != nil {
 			return err
 		}
-		var models []map[string]string
-		for _, id := range p.Models {
-			models = append(models, map[string]string{"id": id, "name": id})
-		}
-		cfg := map[string]any{"provider": "clowder-" + k, "displayName": p.Name, "apiKeyEnv": envKey, "api": normalizeProtocol(p.Protocol), "baseURL": p.BaseURL}
-		if len(models) > 0 {
-			cfg["models"] = models
-		}
-		rows = append(rows, map[string]any{"id": "llm-pi-ai-clowder-" + k, "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": cfg})
+		provKey := "clowder-" + k
+		cfg := cloneProviderEntry(existing[provKey])
+		cfg["provider"] = provKey
+		cfg["displayName"] = p.Name
+		cfg["apiKeyEnv"] = envKey
+		cfg["api"] = normalizeProtocol(p.Protocol)
+		cfg["baseURL"] = p.BaseURL
+		applyMergedProviderModels(cfg, p.Models)
+		rows = append(rows, map[string]any{"id": "llm-pi-ai-" + provKey, "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": cfg})
 	}
-	data, err := json.Marshal(rows)
+	body, err := marshalYAMLIndent2([]any{map[string]any{"insert": rows}})
 	if err != nil {
 		return err
 	}
-	text := strings.TrimRight(clean, "\r\n") + "\n" + strings.TrimSpace(dshYAMLBeginMarker) + "\n- insert: " + string(data) + "\n" + strings.TrimSpace(dshYAMLEndMarker) + "\n"
+	prefix := strings.TrimRight(clean, "\r\n")
+	if prefix != "" {
+		prefix += "\n"
+	}
+	text := prefix + strings.TrimSpace(dshYAMLBeginMarker) + "\n" + body + strings.TrimSpace(dshYAMLEndMarker) + "\n"
 	var check yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &check); err != nil {
 		return err
@@ -498,13 +590,20 @@ func patchDSHCordis(path string, desired map[string]APIProvider) error {
 func patchDSHSettingsYAML(path string, desired map[string]APIProvider) error {
 	rawBytes, _ := os.ReadFile(path)
 	raw := string(rawBytes)
-	block, err := renderDSHProvidersYAMLBlock(desired)
+
+	// Split any existing clowder marker block first so hand-edited model metadata is preserved.
+	cleaned, prevBlock, err := splitMarkerBlock(raw, dshYAMLBeginMarker, dshYAMLEndMarker)
 	if err != nil {
 		return err
 	}
-
-	// Strip any existing clowder marker block first.
-	cleaned, err := stripMarkerBlock(raw, dshYAMLBeginMarker, dshYAMLEndMarker)
+	var existing map[string]map[string]any
+	if len(desired) > 0 {
+		existing, err = parseExistingDSHSettingsProviders(prevBlock)
+		if err != nil {
+			return err
+		}
+	}
+	block, err := renderDSHProvidersYAMLBlock(desired, existing)
 	if err != nil {
 		return err
 	}
@@ -548,14 +647,15 @@ func patchDSHSettingsYAML(path string, desired map[string]APIProvider) error {
 	return writeFileAtomic(path, []byte(out), 0o600)
 }
 
-func stripMarkerBlock(text, beginMarker, endMarker string) (string, error) {
+func splitMarkerBlock(text, beginMarker, endMarker string) (cleaned, block string, err error) {
 	lines := strings.Split(text, "\n")
 	out := make([]string, 0, len(lines))
+	var blockLines []string
 	skip := false
 	for _, ln := range lines {
 		if strings.TrimSpace(ln) == strings.TrimSpace(beginMarker) {
 			if skip {
-				return "", fmt.Errorf("duplicate provider block start")
+				return "", "", fmt.Errorf("duplicate provider block start")
 			}
 			skip = true
 			continue
@@ -563,18 +663,20 @@ func stripMarkerBlock(text, beginMarker, endMarker string) (string, error) {
 		if skip {
 			if strings.TrimSpace(ln) == strings.TrimSpace(endMarker) {
 				skip = false
+			} else {
+				blockLines = append(blockLines, ln)
 			}
 			continue
 		}
 		if strings.TrimSpace(ln) == strings.TrimSpace(endMarker) {
-			return "", fmt.Errorf("unexpected provider block end")
+			return "", "", fmt.Errorf("unexpected provider block end")
 		}
 		out = append(out, ln)
 	}
 	if skip {
-		return "", fmt.Errorf("unterminated provider block")
+		return "", "", fmt.Errorf("unterminated provider block")
 	}
-	return strings.Join(out, "\n"), nil
+	return strings.Join(out, "\n"), strings.Join(blockLines, "\n"), nil
 }
 
 // syncOpenCodeProviders incrementally updates ~/.local/share/opencode/auth.json
