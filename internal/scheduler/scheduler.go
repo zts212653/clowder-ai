@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -397,6 +400,71 @@ func checkFailureDetail(res CheckResult) string {
 	}
 	return strings.TrimSpace(res.Stdout)
 }
+func readCheckStateSnapshot(statePath string) ([]byte, bool, error) {
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		return nil, false, fmt.Errorf("create check state dir: %w", err)
+	}
+	data, err := os.ReadFile(statePath)
+	if err == nil {
+		return data, true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	return nil, false, fmt.Errorf("read check state: %w", err)
+}
+func restoreCheckState(scheduleID, statePath string, prev []byte, existed bool) {
+	var err error
+	if existed {
+		err = procutil.WriteFileAtomic(statePath, prev, 0o644)
+	} else {
+		err = procutil.Remove(statePath)
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err != nil {
+		applog.Error("scheduler", "check.state_restore_failed", "id", applog.ShortID(scheduleID), "err", err)
+	}
+}
+
+// checkBusySkipOutcome skips a recurring trigger while its previous wake is still active.
+func (s *Scheduler) checkBusySkipOutcome(ctx context.Context, sc store.Schedule, manual bool, runAt time.Time) *RunOutcome {
+	if manual || s.engine == nil {
+		return nil
+	}
+	activeTopicID := strings.TrimSpace(sc.TopicID)
+	if activeTopicID == "" {
+		activeTopicID = strings.TrimSpace(sc.LastTopicID)
+	}
+	if activeTopicID == "" || len(s.engine.ActiveAgents(activeTopicID)) == 0 {
+		return nil
+	}
+	const summary = "上一轮仍在执行，已跳过"
+	res := CheckResult{Status: CheckStatusSkipped, Summary: summary}
+	_ = s.store.UpdateScheduleCheckState(ctx, sc.ID, runAt, CheckStatusSkipped, summary)
+	s.publishChanged()
+	applog.Info("scheduler", "check.skipped_busy", "id", applog.ShortID(sc.ID), "name", sc.Name, "topic", applog.ShortID(activeTopicID))
+	return &RunOutcome{Triggered: false, CheckResult: &res}
+}
+
+// recordCheckOutcome persists the result and log/recovery; overlap skips never call it.
+func (s *Scheduler) recordCheckOutcome(ctx context.Context, sc store.Schedule, runAt time.Time, res CheckResult) {
+	prevStatus := sc.LastCheckStatus
+	_ = s.store.UpdateScheduleCheckState(ctx, sc.ID, runAt, res.Status, res.Summary)
+	s.publishChanged()
+	switch res.Status {
+	case CheckStatusMatched:
+		applog.Info("scheduler", "check.matched", "id", applog.ShortID(sc.ID), "name", sc.Name, "durMs", res.DurationMS, "outBytes", len(res.Stdout))
+	case CheckStatusError:
+		applog.Warn("scheduler", "check.error", "id", applog.ShortID(sc.ID), "name", sc.Name, "exit", res.ExitCode, "summary", res.Summary)
+	default:
+		applog.Info("scheduler", "check.skipped", "id", applog.ShortID(sc.ID), "name", sc.Name, "exit", res.ExitCode, "durMs", res.DurationMS)
+		if prevStatus == CheckStatusError && s.engine != nil {
+			s.engine.ClearScheduleFailureStatus(ctx, resolveScheduleFailureTopicID(sc), sc)
+		}
+	}
+}
 
 func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual bool, skipCheck bool, triggerAt time.Time) (RunOutcome, error) {
 	runAt := triggerAt.UTC()
@@ -404,10 +472,6 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 	var checkResPtr *CheckResult
 	prevRunStatus := sc.LastStatus
 	prevRunError := sc.LastError
-	// The runningChecks entry spans check -> delivery -> pending commit for formal
-	// conditional checks so a manual trigger cannot race a tick into duplicate delivery.
-	formalRun := &formalCheckRun{s: s}
-	defer formalRun.release()
 
 	validPaths, dirErr := ValidateProjectPaths(sc.ProjectPaths)
 	if dirErr != nil {
@@ -431,35 +495,97 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 	}
 	sc.ProjectPaths = validPaths
 
+	var statePath string
+	var prevState []byte
+	var hadPrevState bool
+	restoreState := func() {
+		if statePath == "" {
+			return
+		}
+		restoreCheckState(sc.ID, statePath, prevState, hadPrevState)
+		statePath = ""
+	}
+
 	if strings.TrimSpace(sc.CheckCmd) != "" && !skipCheck {
 		if skipped := s.checkBusySkipOutcome(ctx, sc, manual, runAt); skipped != nil {
 			return *skipped, nil
 		}
-		outcome, err := s.runFormalCheck(ctx, sc, manual, runAt, formalRun)
-		if err != nil {
-			return RunOutcome{Triggered: false, CheckResult: &outcome.res}, err
+		checkCtx, entry, ok := s.beginCheck(ctx, sc.ID)
+		if !ok {
+			res := CheckResult{Status: CheckStatusSkipped, Summary: "上一次检查尚未结束，已跳过"}
+			applog.Info("scheduler", "check.skipped_overlap", "id", applog.ShortID(sc.ID), "name", sc.Name)
+			return RunOutcome{Triggered: false, CheckResult: &res}, nil
 		}
-		if outcome.overlap {
-			return RunOutcome{Triggered: false, CheckResult: &outcome.res}, nil
+		defer s.endCheck(sc.ID, entry)
+		defer restoreState()
+
+		if abort, deleted, summary, latest, err := s.checkScheduleAbortState(ctx, sc, manual, ""); err != nil {
+			return RunOutcome{Triggered: false}, err
+		} else if abort {
+			return s.finishCanceledCheck(ctx, sc, runAt, CheckResult{}, deleted, summary), nil
+		} else if latest.ID != "" {
+			sc = latest
 		}
-		if outcome.latest.ID != "" {
-			sc = outcome.latest
+
+		var stateErr error
+		if statePath, stateErr = s.scheduleStatePath(sc.ID); stateErr == nil {
+			prevState, hadPrevState, stateErr = readCheckStateSnapshot(statePath)
+			if stateErr != nil {
+				statePath = ""
+			}
 		}
-		checkResPtr = &outcome.res
-		if outcome.canceled {
-			return s.finishCanceledCheck(ctx, sc, runAt, outcome.res, outcome.deleted, outcome.cancelSummary), nil
+		if stateErr != nil {
+			msg := "前置检查状态目录不可用：" + stateErr.Error()
+			applog.Error("scheduler", "check.state_dir_failed", "id", applog.ShortID(sc.ID), "name", sc.Name, "err", stateErr)
+			_ = s.store.UpdateScheduleCheckState(ctx, sc.ID, runAt, CheckStatusError, msg)
+			_ = s.store.UpdateScheduleRunState(ctx, sc.ID, &runAt, "error", msg, sc.LastTopicID, "")
+			s.publishChanged()
+			return RunOutcome{Triggered: false}, stateErr
 		}
+
+		res := runCheckWithEnv(checkCtx, sc, checkEnvOptions{statePath: statePath})
+		s.mu.Lock()
+		cancelReason := entry.reason
+		s.mu.Unlock()
+		if cancelReason != "" {
+			deleted := cancelReason == CheckCancelDeleted
+			summary := "任务已暂停，已取消"
+			if deleted {
+				summary = "任务已删除，已取消"
+			}
+			res.Status = CheckStatusSkipped
+			res.Summary = summary
+			restoreState()
+			return s.finishCanceledCheck(ctx, sc, runAt, res, deleted, summary), nil
+		}
+		if abort, deleted, summary, latest, err := s.checkScheduleAbortState(ctx, sc, manual, ""); err != nil {
+			restoreState()
+			return RunOutcome{Triggered: false, CheckResult: &res}, err
+		} else if abort {
+			res.Status = CheckStatusSkipped
+			res.Summary = summary
+			restoreState()
+			return s.finishCanceledCheck(ctx, sc, runAt, res, deleted, summary), nil
+		} else if latest.ID != "" {
+			sc = latest
+		}
+
+		checkResPtr = &res
 		prevRunStatus = sc.LastStatus
 		prevRunError = sc.LastError
-		s.recordCheckOutcome(ctx, sc, runAt, outcome.res)
-		if !outcome.proceed {
-			if outcome.res.Status == CheckStatusError && s.engine != nil {
-				formalRun.release()
-				return s.triggerCheckRepair(ctx, sc, manual, triggerAt, runAt, outcome.res, prevRunStatus, prevRunError)
+		s.recordCheckOutcome(ctx, sc, runAt, res)
+		if res.Status != CheckStatusMatched {
+			if res.Status == CheckStatusError {
+				restoreState()
+				if s.engine != nil {
+					return s.triggerCheckRepair(ctx, sc, manual, triggerAt, runAt, res, prevRunStatus, prevRunError)
+				}
+			} else {
+				statePath = ""
 			}
 			return RunOutcome{Triggered: false, CheckResult: checkResPtr}, nil
 		}
-		checkOut = outcome.res.Stdout
+		checkOut = res.Stdout
 	} else {
 		abort, deleted, summary, latest, err := s.checkScheduleAbortState(ctx, sc, manual, "")
 		if err != nil {
@@ -480,9 +606,6 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 
 	tp, msg, err := s.engine.TriggerSchedule(ctx, sc, manual, triggerAt, checkOut)
 	if err != nil {
-		// Delivery failed: release the check lock and drop the pending file so no
-		// cooldown is committed for an alert that never reached the topic.
-		formalRun.release()
 		applog.Error("scheduler", "run.fail", "id", applog.ShortID(sc.ID), "name", sc.Name, "manual", manual, "err", err)
 		lastTopicID := tp.ID
 		if lastTopicID == "" {
@@ -499,22 +622,9 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 		s.publishChanged()
 		return RunOutcome{Triggered: false, CheckResult: checkResPtr, Topic: tp, Message: msg}, err
 	}
-	// Delivery succeeded: the message is already persisted in the topic. Even if a
-	// cancel/pause landed while TriggerSchedule was in flight, this run is delivered
-	// and must settle normally (commit the cooldown and never leave lastStatus stuck
-	// at "running").
-	if reason := formalRun.reason(); reason != "" {
-		applog.Info("scheduler", "check.canceled_during_delivery", "id", applog.ShortID(sc.ID), "name", sc.Name, "topic", applog.ShortID(tp.ID), "reason", reason)
-	}
+	// Delivery succeeded: keep new cooldown state even if canceled/paused in flight.
+	statePath = ""
 	applog.Info("scheduler", "run.fired", "id", applog.ShortID(sc.ID), "name", sc.Name, "topic", applog.ShortID(tp.ID), "manual", manual)
-
-	// Commit the cooldown only after delivery succeeded. A failed promote still keeps
-	// Triggered=true and the delivered message; it only logs an error and never re-delivers.
-	if formalRun.pendingPath != "" {
-		if commitFormalCheckCooldown(sc, tp, formalRun.statePath, formalRun.pendingPath) {
-			formalRun.pendingPath = ""
-		}
-	}
 
 	boundTopicID := ""
 	if sc.TopicMode == store.ScheduleTopicReuse {
@@ -528,7 +638,6 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 	s.publishChanged()
 	return RunOutcome{Triggered: true, CheckResult: checkResPtr, Topic: tp, Message: msg}, nil
 }
-
 func (s *Scheduler) triggerCheckRepair(
 	ctx context.Context,
 	sc store.Schedule,
