@@ -47,7 +47,7 @@ type Manager struct {
 	profileMu           sync.Mutex
 	profileActiveCount  map[string]int
 	profileLocks        map[string]*sync.Mutex
-	onSwitchFns         []func(adapter string)
+	onSwitchFns         []func(SwitchEvent)
 	liveSyncTTL         time.Duration
 	capsCacheTTL        time.Duration
 	liveSyncedAt        time.Time
@@ -301,8 +301,48 @@ func (m *Manager) Capabilities() []AdapterCapability {
 	return out
 }
 
-// OnSwitch registers a callback fired whenever an adapter switches active account.
-func (m *Manager) OnSwitch(fn func(adapter string)) {
+// SwitchReason distinguishes why an adapter notification was emitted so listeners
+// can refresh auth/quota state without unnecessarily resetting agent sessions.
+type SwitchReason string
+
+const (
+	SwitchReasonCredentialRefresh SwitchReason = "credential_refresh"
+	SwitchReasonActiveSwitch      SwitchReason = "active_switch"
+	SwitchReasonProviderChange    SwitchReason = "provider_change"
+)
+
+// SwitchEvent describes a credential, active-account, or provider change for one adapter.
+type SwitchEvent struct {
+	Adapter string
+	Reason  SwitchReason
+}
+
+func mergeSwitchReason(prev, next SwitchReason) SwitchReason {
+	if next == SwitchReasonActiveSwitch || prev == SwitchReasonActiveSwitch {
+		return SwitchReasonActiveSwitch
+	}
+	if next == SwitchReasonProviderChange || prev == SwitchReasonProviderChange {
+		return SwitchReasonProviderChange
+	}
+	return SwitchReasonCredentialRefresh
+}
+
+func mergeSwitchEvent(events []SwitchEvent, adapter string, reason SwitchReason) []SwitchEvent {
+	if adapter == "" {
+		return events
+	}
+	for i := range events {
+		if events[i].Adapter == adapter {
+			events[i].Reason = mergeSwitchReason(events[i].Reason, reason)
+			return events
+		}
+	}
+	return append(events, SwitchEvent{Adapter: adapter, Reason: reason})
+}
+
+// OnSwitch registers a callback fired whenever an adapter refreshes credentials,
+// switches active account, or updates provider configuration.
+func (m *Manager) OnSwitch(fn func(SwitchEvent)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if fn != nil {
@@ -310,18 +350,26 @@ func (m *Manager) OnSwitch(fn func(adapter string)) {
 	}
 }
 
-func (m *Manager) notifySwitch(adapter string) {
+func (m *Manager) notifySwitch(adapter string, reason SwitchReason) {
+	if adapter == "" {
+		return
+	}
+	ev := SwitchEvent{Adapter: adapter, Reason: reason}
 	m.mu.Lock()
-	fns := append([]func(string){}, m.onSwitchFns...)
+	fns := append([]func(SwitchEvent){}, m.onSwitchFns...)
 	m.mu.Unlock()
 	for _, fn := range fns {
-		fn(adapter)
+		fn(ev)
 	}
 }
 
-func (m *Manager) notifySwitchAdapters(adapters []string) {
-	for _, adapter := range adapters {
-		m.notifySwitch(adapter)
+func (m *Manager) notifySwitchEvents(events []SwitchEvent) {
+	var merged []SwitchEvent
+	for _, ev := range events {
+		merged = mergeSwitchEvent(merged, ev.Adapter, ev.Reason)
+	}
+	for _, ev := range merged {
+		m.notifySwitch(ev.Adapter, ev.Reason)
 	}
 }
 

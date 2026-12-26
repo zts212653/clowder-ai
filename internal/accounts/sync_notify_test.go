@@ -2,6 +2,8 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,23 +13,23 @@ import (
 
 type switchLog struct {
 	mu  sync.Mutex
-	got []string
+	got []SwitchEvent
 }
 
-func (l *switchLog) add(adapter string) {
+func (l *switchLog) add(ev SwitchEvent) {
 	l.mu.Lock()
-	l.got = append(l.got, adapter)
+	l.got = append(l.got, ev)
 	l.mu.Unlock()
 }
 
-func (l *switchLog) want(t *testing.T, want ...string) {
+func (l *switchLog) want(t *testing.T, want ...SwitchEvent) {
 	t.Helper()
 	l.mu.Lock()
 	got := l.got
 	l.got = nil
 	l.mu.Unlock()
 	if !slices.Equal(got, want) {
-		t.Fatalf("notified adapters = %v, want %v", got, want)
+		t.Fatalf("notified events = %v, want %v", got, want)
 	}
 }
 
@@ -51,7 +53,7 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 	codexAuth := filepath.Join(codexHome, "auth.json")
 	writeTestFile(t, codexAuth, makeCodexAuthJSON("sync@example.com", "pro", "acct-sync", "tok-1", "ref-1"))
 	m.List(ctx)
-	log.want(t, AdapterCodex)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
 	m.List(ctx)
 	m.ListFresh(ctx)
 	log.want(t)
@@ -59,13 +61,13 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 	writeTestFile(t, filepath.Join(m.piAgentDirFn(), "auth.json"),
 		[]byte(`{"openai-codex":{"type":"oauth","access":"tok"},"zai-coding-cn":{"type":"api_key","key":"k"}}`))
 	m.ListFresh(ctx)
-	log.want(t, AdapterPi)
+	log.want(t, SwitchEvent{Adapter: AdapterPi, Reason: SwitchReasonCredentialRefresh})
 	m.ListFresh(ctx)
 	log.want(t)
 
 	writeTestFile(t, codexAuth, makeCodexAuthJSON("sync@example.com", "pro", "acct-sync", "tok-2", "ref-2"))
 	m.ListFresh(ctx)
-	log.want(t, AdapterCodex)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
 	m.ListFresh(ctx)
 	log.want(t)
 
@@ -76,8 +78,159 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 	writeTestFile(t, filepath.Join(claudeDir, "settings.json"),
 		[]byte(`{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-AbCdEfGh1234567890"}}`))
 	m.ListFresh(ctx)
-	log.want(t, AdapterClaude)
+	log.want(t, SwitchEvent{Adapter: AdapterClaude, Reason: SwitchReasonCredentialRefresh})
 	m.ListFresh(ctx)
+	log.want(t)
+}
+
+func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m, codexHome, _, _ := newIsolatedTestManager(t)
+	var log switchLog
+	m.OnSwitch(log.add)
+
+	// 1. First baseline probe: A discovered -> credential_refresh (no prior baseline).
+	codexAuth := filepath.Join(codexHome, "auth.json")
+	authAV1 := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-1", "ref-a-1")
+	writeTestFile(t, codexAuth, authAV1)
+	snap := m.ListFresh(ctx)
+	if len(snap.Accounts) != 1 {
+		t.Fatalf("expected 1 account, got %d", len(snap.Accounts))
+	}
+	idA := snap.Accounts[0].ID
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
+
+	// 2. Same account A->A token refresh -> credential_refresh.
+	authAV2 := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-2", "ref-a-2")
+	writeTestFile(t, codexAuth, authAV2)
+	m.ListFresh(ctx)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
+
+	// 3. Empty probe (logged out / unreadable) -> must NOT emit active_switch.
+	if err := os.Remove(codexAuth); err != nil {
+		t.Fatal(err)
+	}
+	m.ListFresh(ctx)
+	log.want(t)
+
+	// Restore A (same credentials as before) -> no event.
+	writeTestFile(t, codexAuth, authAV2)
+	m.ListFresh(ctx)
+	log.want(t)
+
+	// 4. Seed account B into the vault with unchanged credentials, then switch host A->B.
+	authB := makeCodexAuthJSON("b@example.com", "team", "acct-b", "tok-b-1", "ref-b-1")
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	idB := stableAccountID(AdapterCodex, "b@example.com")
+	v.Accounts = append(v.Accounts, Account{
+		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
+		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
+	})
+	// Mark A as Lapsed to test A->A lapsed recovery as credential_refresh.
+	for i := range v.Accounts {
+		if v.Accounts[i].ID == idA {
+			v.Accounts[i].Lapsed = "expired"
+		}
+	}
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		t.Fatal(err)
+	}
+	m.mu.Unlock()
+
+	// Lapsed recovery for A->A emits credential_refresh (not active_switch).
+	authAV3 := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-3", "ref-a-3")
+	writeTestFile(t, codexAuth, authAV3)
+	m.ListFresh(ctx)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
+
+	// Host switches A->B with unchanged vault credentials -> active_switch.
+	writeTestFile(t, codexAuth, authB)
+	m.ListFresh(ctx)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonActiveSwitch})
+
+	// 5. Same-account Switch(B->B) is idempotent -> no event.
+	if _, err := m.Switch(ctx, idB); err != nil {
+		t.Fatalf("Switch(B->B) unexpected error: %v", err)
+	}
+	log.want(t)
+
+	// 6. Non-active account credential update while B stays active -> credential_refresh.
+	m.mu.Lock()
+	_, evs, _ := m.applyLiveProbeLocked(&v, []liveProbeResult{{
+		adapter:  AdapterCodex,
+		activeID: idB,
+		found: []Account{{
+			ID: idA, Adapter: AdapterCodex, User: "a@example.com", Email: "a@example.com",
+			Source: "live", AuthKind: AuthKindOAuth, Auth: json.RawMessage(makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-4", "ref-a-4")),
+		}},
+	}})
+	m.mu.Unlock()
+	if !slices.Equal(evs, []SwitchEvent{{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh}}) {
+		t.Fatalf("non-active credential update events = %v, want credential_refresh", evs)
+	}
+
+	// 7. Manual Switch(B->A) succeeds -> active_switch and updates cachedLiveIDs.
+	if _, err := m.Switch(ctx, idA); err != nil {
+		t.Fatalf("Switch(B->A) failed: %v", err)
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonActiveSwitch})
+	// Next probe sees A already active -> no duplicate active_switch.
+	m.ListFresh(ctx)
+	log.want(t)
+
+	// 8. Reason merge priority: active_switch > provider_change > credential_refresh.
+	if got := mergeSwitchReason(SwitchReasonCredentialRefresh, SwitchReasonProviderChange); got != SwitchReasonProviderChange {
+		t.Fatalf("merge(refresh, provider) = %s, want provider_change", got)
+	}
+	if got := mergeSwitchReason(SwitchReasonProviderChange, SwitchReasonActiveSwitch); got != SwitchReasonActiveSwitch {
+		t.Fatalf("merge(provider, active) = %s, want active_switch", got)
+	}
+	if got := mergeSwitchReason(SwitchReasonActiveSwitch, SwitchReasonCredentialRefresh); got != SwitchReasonActiveSwitch {
+		t.Fatalf("merge(active, refresh) = %s, want active_switch", got)
+	}
+}
+
+type failingWriteLiveDriver struct {
+	AccountDriver
+}
+
+func (f failingWriteLiveDriver) WriteLive(context.Context, *Manager, Account) error {
+	return errors.New("disk full")
+}
+
+func TestSwitchWriteLiveFailureDoesNotEmitActiveSwitch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m, codexHome, _, _ := newIsolatedTestManager(t)
+	var log switchLog
+	m.OnSwitch(log.add)
+
+	authA := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a", "ref-a")
+	authB := makeCodexAuthJSON("b@example.com", "team", "acct-b", "tok-b", "ref-b")
+	writeTestFile(t, filepath.Join(codexHome, "auth.json"), authA)
+	m.ListFresh(ctx)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
+
+	idB := stableAccountID(AdapterCodex, "b@example.com")
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	v.Accounts = append(v.Accounts, Account{
+		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
+		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
+	})
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		t.Fatal(err)
+	}
+	m.drivers[AdapterCodex] = failingWriteLiveDriver{AccountDriver: m.drivers[AdapterCodex]}
+	m.mu.Unlock()
+
+	if _, err := m.Switch(ctx, idB); err == nil {
+		t.Fatal("expected Switch to fail when WriteLive returns error")
+	}
 	log.want(t)
 }
 
@@ -92,10 +245,10 @@ func TestSyncLiveNotifyCallbackCanReenterManager(t *testing.T) {
 		calls        int
 		accountsSeen int
 	)
-	m.OnSwitch(func(adapter string) {
+	m.OnSwitch(func(ev SwitchEvent) {
 		calls++
-		if adapter != AdapterCodex {
-			t.Errorf("unexpected adapter notification %q", adapter)
+		if ev.Adapter != AdapterCodex || ev.Reason != SwitchReasonCredentialRefresh {
+			t.Errorf("unexpected notification %+v", ev)
 		}
 		accountsSeen = len(m.List(ctx).Accounts)
 	})

@@ -24,11 +24,22 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 	if mgr == nil {
 		return
 	}
-	mgr.OnSwitch(func(adapter string) {
+	mgr.OnSwitch(func(ev accounts.SwitchEvent) {
+		adapter := ev.Adapter
 		s.ClearAdapterAuthFailures(adapter)
 		s.ClearAdapterQuotaExhaustions(adapter)
-		if s.store != nil {
-			_ = s.store.ClearUnboundAdapterSessions(context.Background(), adapter)
+		switch ev.Reason {
+		case accounts.SwitchReasonActiveSwitch, accounts.SwitchReasonProviderChange:
+			if s.store != nil {
+				affected, deleted, err := s.store.ClearUnboundAdapterSessions(context.Background(), adapter)
+				if err != nil {
+					log.Printf("accounts: clear unbound sessions failed adapter=%s reason=%s affected_agents=%d deleted_sessions=%d err=%v", adapter, ev.Reason, affected, deleted, err)
+				} else {
+					log.Printf("accounts: cleared unbound sessions adapter=%s reason=%s affected_agents=%d deleted_sessions=%d", adapter, ev.Reason, affected, deleted)
+				}
+			}
+		default:
+			log.Printf("accounts: preserved unbound sessions adapter=%s reason=%s affected_agents=0 deleted_sessions=0", adapter, ev.Reason)
 		}
 		s.invalidateHarnessesCache()
 		if s.quotas != nil {

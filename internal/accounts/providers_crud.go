@@ -129,7 +129,7 @@ func (m *Manager) CreateProvider(ctx context.Context, req CreateAPIProviderReque
 
 	for targetID, on := range targets {
 		if on {
-			m.notifySwitch(targetID)
+			m.notifySwitch(targetID, SwitchReasonProviderChange)
 		}
 	}
 	return m.toProviderView(prov, probes), nil
@@ -217,7 +217,7 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 	m.notifyProviderChange(p.Preset)
 
 	for t := range affected {
-		m.notifySwitch(t)
+		m.notifySwitch(t, SwitchReasonProviderChange)
 	}
 	return m.toProviderView(p, probes), nil
 }
@@ -259,7 +259,7 @@ func (m *Manager) DeleteProvider(ctx context.Context, id string) ([]string, erro
 
 	for t, on := range removed.Targets {
 		if on {
-			m.notifySwitch(t)
+			m.notifySwitch(t, SwitchReasonProviderChange)
 		}
 	}
 	return removedBindings, nil
@@ -321,7 +321,7 @@ func (m *Manager) AddProviderKey(ctx context.Context, providerID string, req Add
 	if makeActive {
 		for t, on := range p.Targets {
 			if on {
-				m.notifySwitch(t)
+				m.notifySwitch(t, SwitchReasonProviderChange)
 			}
 		}
 	}
@@ -393,7 +393,7 @@ func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID strin
 	if needSync {
 		for t, on := range p.Targets {
 			if on {
-				m.notifySwitch(t)
+				m.notifySwitch(t, SwitchReasonProviderChange)
 			}
 		}
 	}
@@ -441,7 +441,7 @@ func (m *Manager) DeleteProviderKey(ctx context.Context, providerID, keyID strin
 	if wasActive {
 		for t, on := range p.Targets {
 			if on {
-				m.notifySwitch(t)
+				m.notifySwitch(t, SwitchReasonProviderChange)
 			}
 		}
 	}

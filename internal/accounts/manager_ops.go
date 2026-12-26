@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -47,25 +46,29 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 
 	idx := findAccountIndex(v.Accounts, q, "")
 	if idx < 0 {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("未找到账号 %q", idOrQuery)
 	}
 	target := v.Accounts[idx]
 	drv, ok := m.Driver(target.Adapter)
 	if !ok {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
 	}
 	if target.Lapsed != "" {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
 	}
 	if len(bytes.TrimSpace(target.Auth)) == 0 {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
 	}
 
@@ -73,19 +76,20 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 		_ = m.writeVaultLocked(v)
 		qSnap := m.quotas[target.ID]
 		m.mu.Unlock()
-		m.notifySwitchAdapters(changedAdapters)
+		m.notifySwitchEvents(switchEvents)
 		return toAccountView(target, true, qSnap), nil
 	}
 
 	// Save outgoing live credentials to disk first so nothing is lost on switch.
 	if err := m.writeVaultLocked(v); err != nil {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("保存当前凭证快照失败: %w", err)
 	}
 	m.mu.Unlock()
 
 	if err := drv.WriteLive(ctx, m, target); err != nil {
-		m.notifySwitchAdapters(changedAdapters)
+		m.notifySwitchEvents(switchEvents)
 		applog.Error("accounts", "switch.fail", "adapter", target.Adapter, "account", target.DisplayAlias(), "err", err)
 		return AccountView{}, err
 	}
@@ -102,15 +106,17 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 	}
 	delete(v.DismissedLive, target.ID)
 	_ = m.writeVaultLocked(v)
+	if m.cachedLiveIDs == nil {
+		m.cachedLiveIDs = map[string]string{}
+	}
+	m.cachedLiveIDs[target.Adapter] = updatedTarget.ID
 	qSnap := m.quotas[target.ID]
 	adapter := target.Adapter
 	out := toAccountView(updatedTarget, true, qSnap)
 	m.mu.Unlock()
 
-	if !slices.Contains(changedAdapters, adapter) {
-		changedAdapters = append(changedAdapters, adapter)
-	}
-	m.notifySwitchAdapters(changedAdapters)
+	switchEvents = mergeSwitchEvent(switchEvents, adapter, SwitchReasonActiveSwitch)
+	m.notifySwitchEvents(switchEvents)
 	applog.Info("accounts", "switch.ok", "adapter", adapter, "account", target.DisplayAlias())
 	return out, nil
 }
@@ -120,14 +126,16 @@ func (m *Manager) SwitchByAdapter(ctx context.Context, adapter, query string) (A
 	results := m.probeAllDriversLive(ctx)
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	_, _, _ = m.applyLiveProbeLocked(&v, results)
+	_, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	idx := findAccountIndex(v.Accounts, query, strings.ToLower(strings.TrimSpace(adapter)))
 	if idx < 0 {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("未找到 %s 账号 %q", adapter, query)
 	}
 	id := v.Accounts[idx].ID
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 	return m.Switch(ctx, id)
 }
 
@@ -141,10 +149,11 @@ func (m *Manager) Update(ctx context.Context, id string, patch UpdatePatch) (Acc
 	results := m.probeAllDriversLive(ctx)
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	idx := findAccountIndex(v.Accounts, id, "")
 	if idx < 0 {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, fmt.Errorf("未找到账号 %q", id)
 	}
 	if patch.Alias != nil {
@@ -156,11 +165,12 @@ func (m *Manager) Update(ctx context.Context, id string, patch UpdatePatch) (Acc
 	v.Accounts[idx].UpdatedAt = time.Now().UTC()
 	if err := m.writeVaultLocked(v); err != nil {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, err
 	}
 	view := toAccountView(v.Accounts[idx], liveIDs[v.Accounts[idx].Adapter] == v.Accounts[idx].ID, m.quotas[v.Accounts[idx].ID])
 	m.mu.Unlock()
-	m.notifySwitchAdapters(changedAdapters)
+	m.notifySwitchEvents(switchEvents)
 	return view, nil
 }
 
@@ -172,10 +182,11 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	results := m.probeAllDriversLive(ctx)
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	liveIDs, _, _ := m.applyLiveProbeLocked(&v, results)
+	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	idx := findAccountIndex(v.Accounts, id, "")
 	if idx < 0 {
 		m.mu.Unlock()
+		m.notifySwitchEvents(switchEvents)
 		return fmt.Errorf("未找到账号 %q", id)
 	}
 	target := v.Accounts[idx]
@@ -190,6 +201,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		}
 	}
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 
 	switchedBackup := false
 	if isActive && nextID != "" {
@@ -324,7 +336,7 @@ func (m *Manager) RediscoverLive(ctx context.Context, adapter string) (ImportRes
 		}
 	}
 
-	_, changedAdapters, changed := m.applyLiveProbeLocked(&v, results)
+	_, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	var res ImportResult
 	for _, a := range v.Accounts {
 		if existing[a.ID] {
@@ -344,7 +356,7 @@ func (m *Manager) RediscoverLive(ctx context.Context, adapter string) (ImportRes
 	if writeErr != nil {
 		return res, writeErr
 	}
-	m.notifySwitchAdapters(changedAdapters)
+	m.notifySwitchEvents(switchEvents)
 	return res, nil
 }
 
@@ -429,7 +441,7 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 	results := m.probeAllDriversLive(ctx)
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	var saved Account
 	v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
 	delete(v.DismissedLive, saved.ID)
@@ -448,7 +460,7 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 	if err != nil {
 		return AccountView{}, err
 	}
-	m.notifySwitchAdapters(changedAdapters)
+	m.notifySwitchEvents(switchEvents)
 	return toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
 }
 
@@ -512,7 +524,7 @@ func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
 	results := m.probeAllDriversLive(ctx)
 	m.mu.Lock()
 	v := m.readVaultLocked()
-	_, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	_, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 
 	var res ImportResult
 	for _, e := range entries {
@@ -539,8 +551,6 @@ func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
 	if writeErr != nil {
 		return res, writeErr
 	}
-	if res.Imported > 0 {
-		m.notifySwitchAdapters(changedAdapters)
-	}
+	m.notifySwitchEvents(switchEvents)
 	return res, nil
 }

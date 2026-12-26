@@ -50,8 +50,8 @@ func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
 
 // applyLiveProbeLocked merges already-probed host CLI credentials into v.
 // Callers MUST run probeAllDriversLive(ctx) outside m.mu before acquiring m.mu,
-// and MUST release m.mu before invoking m.notifySwitchAdapters on changedAdapters.
-func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) (liveIDs map[string]string, changedAdapters []string, changed bool) {
+// and MUST release m.mu before invoking m.notifySwitchEvents on switchEvents.
+func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) (liveIDs map[string]string, switchEvents []SwitchEvent, changed bool) {
 	liveIDs = map[string]string{}
 	if len(v.Accounts) > 0 {
 		filtered := v.Accounts[:0]
@@ -68,6 +68,7 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 	dismissedCounts := map[string]int{}
 	foundByAdapter := map[string]map[string]bool{}
 	for _, res := range results {
+		prevActiveID := m.cachedLiveIDs[res.adapter]
 		foundIDs := make(map[string]bool, len(res.found))
 		for _, inc := range res.found {
 			id := inc.ID
@@ -88,7 +89,7 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 			}
 		}
 
-		notify := false
+		credChanged := false
 		for _, inc := range res.found {
 			incID := inc.ID
 			if incID == "" {
@@ -107,18 +108,21 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 			if mutated {
 				changed = true
 				if credentialChanged {
-					notify = true
+					credChanged = true
 				}
 			}
 		}
-		if notify {
-			changedAdapters = append(changedAdapters, res.adapter)
+		nextActiveID := liveIDs[res.adapter]
+		if prevActiveID != "" && nextActiveID != "" && prevActiveID != nextActiveID {
+			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonActiveSwitch)
+		} else if credChanged {
+			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 		}
 	}
 	m.lastDismissedLive = dismissedCounts
 	m.lastLiveFoundIDs = foundByAdapter
 	m.cachedLiveIDs = liveIDs
-	return liveIDs, changedAdapters, changed
+	return liveIDs, switchEvents, changed
 }
 
 // CheckAgentAccountReadiness evaluates vault-backed credentials for an agent.
@@ -258,9 +262,9 @@ func (m *Manager) tryCachedLiveForListLocked(sig string, forceRefresh, snapshot 
 	return liveIDs, dismissedLive, true
 }
 
-func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []liveProbeResult) (liveIDs map[string]string, dismissedLive map[string]int, changedAdapters []string) {
+func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []liveProbeResult) (liveIDs map[string]string, dismissedLive map[string]int, switchEvents []SwitchEvent) {
 	var changed bool
-	liveIDs, changedAdapters, changed = m.applyLiveProbeLocked(v, results)
+	liveIDs, switchEvents, changed = m.applyLiveProbeLocked(v, results)
 	if len(m.lastDismissedLive) > 0 {
 		dismissedLive = make(map[string]int, len(m.lastDismissedLive))
 		for k, val := range m.lastDismissedLive {
@@ -291,7 +295,7 @@ func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []li
 		m.liveSyncSpecSig = sig
 		m.liveSyncedAt = time.Now()
 	}
-	return liveIDs, dismissedLive, changedAdapters
+	return liveIDs, dismissedLive, switchEvents
 }
 
 func (m *Manager) copyQuotasLocked() map[string]AccountQuota {
@@ -309,7 +313,7 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 	m.mu.Lock()
 	v := m.readVaultLocked()
 	liveIDs, dismissedLive, cacheHit := m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
-	var changedAdapters []string
+	var switchEvents []SwitchEvent
 	var quotasCopy map[string]AccountQuota
 	var probesCopy map[string]APIProviderKeyProbe
 	if cacheHit {
@@ -323,14 +327,14 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 		results := m.probeAllDriversLive(ctx)
 		m.mu.Lock()
 		v = m.readVaultLocked()
-		liveIDs, dismissedLive, changedAdapters = m.commitLiveForListLocked(&v, sig, results)
+		liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
 		quotasCopy = m.copyQuotasLocked()
 		probesCopy = m.copyProviderProbesLocked()
 		m.mu.Unlock()
 	}
 	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
 	if !snapshot {
-		m.notifySwitchAdapters(changedAdapters)
+		m.notifySwitchEvents(switchEvents)
 	}
 
 	views := make([]AccountView, 0, len(v.Accounts))
