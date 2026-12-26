@@ -439,18 +439,6 @@ export interface InboxSnapshot {
   attentionTopics: Topic[];
 }
 
-export interface EvolutionEvidence {
-  topicId?: string;
-  messageId?: string;
-}
-
-export interface EvolutionMove {
-  scope?: string;
-  kind?: string;
-  text: string;
-  owner?: string;
-}
-
 export interface EvolutionPayload {
   targetType: "memory" | "profile" | string;
   targetId: string;
@@ -460,10 +448,9 @@ export interface EvolutionPayload {
   afterText: string;
   sources?: string[];
   delete?: boolean;
-  evidence?: EvolutionEvidence[];
-  move?: EvolutionMove;
+  evidence?: { topicId?: string; messageId?: string }[];
+  move?: { scope?: string; kind?: string; text: string; owner?: string };
 }
-
 export interface EvolutionExecResult {
   targetType: string;
   targetId: string;
@@ -477,7 +464,6 @@ export interface EvolutionExecResult {
   undone?: boolean;
   undoVersion?: number;
 }
-
 export interface EvolutionEvidenceDetail {
   topicId?: string;
   topicTitle?: string;
@@ -489,18 +475,6 @@ export interface EvolutionEvidenceDetail {
   snippet?: string;
   missing?: boolean;
 }
-
-export type EvolutionUndoBlockedReason =
-  | "already_undone"
-  | "auto_rollback_not_latest"
-  | "auto_rollback_manual_override"
-  | "undo_version_conflict"
-  | "snapshot_missing"
-  | "evolution_target_missing"
-  | "delete_not_undoable"
-  | "approval_not_undoable"
-  | string;
-
 export interface EvolutionDetailResponse {
   approval: Approval;
   payload: EvolutionPayload;
@@ -510,12 +484,11 @@ export interface EvolutionDetailResponse {
   currentText?: string;
   execResult?: EvolutionExecResult;
   undoable: boolean;
-  undoBlockedReason?: EvolutionUndoBlockedReason;
+  undoBlockedReason?: string;
   hasMove?: boolean;
   moveRetained?: boolean;
   evidenceDetails?: EvolutionEvidenceDetail[];
 }
-
 export interface EvolutionUndoResult {
   approval: Approval;
   undoVersion: number;

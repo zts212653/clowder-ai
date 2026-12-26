@@ -17,12 +17,7 @@ export interface AgentRuntimeMeta {
 
 export type ApprovalResolver = (
   approvalId: string,
-  body: {
-    decision: "approve" | "reject" | "choose";
-    option?: string;
-    reason?: string;
-    expectedVersion?: number;
-  },
+  body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
 ) => Promise<Approval | void>;
 
 export interface TimelineActions {

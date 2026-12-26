@@ -385,6 +385,8 @@ export function MobileInboxSheet({
           agents={agents}
           hostId={activeHost?.deviceId}
           onClose={() => setEvolutionDetail(null)}
+          onUpdated={() => void refreshAllHostsInbox()}
+          onJumpToMessage={(tid, mid) => { onSelectTopic(tid, undefined, mid); setEvolutionDetail(null); onClose(); }}
         />
       )}
     </MobileBottomSheet>
