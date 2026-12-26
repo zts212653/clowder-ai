@@ -172,9 +172,25 @@ function applyToolProgressEvent(
   return changed ? next : items;
 }
 
+function shouldIgnoreStaleMessageCreated(existing: Message, incoming: Message): boolean {
+  if (existing.status !== "streaming") return incoming.status === "streaming";
+  if (incoming.status !== "streaming") return false;
+  if (incoming.seq !== existing.seq) return incoming.seq < existing.seq;
+  const prevRev = existing.streamRev ?? 0;
+  const nextRev = incoming.streamRev ?? 0;
+  if (nextRev !== prevRev) return nextRev < prevRev;
+  return !isEmptyStreaming(existing) && isEmptyStreaming(incoming);
+}
+
 export function applyTopicStreamEvent(items: Message[], ev: TopicStreamEvent): Message[] {
   switch (ev.type) {
-    case "message_created":
+    case "message_created": {
+      const msg = ev.message;
+      const existing = items.find((x) => x.id === msg.id);
+      if (existing && shouldIgnoreStaleMessageCreated(existing, msg)) return items;
+      const next = existing ? items.map((x) => (x.id === msg.id ? msg : x)) : [...items, msg];
+      return sortTimelineMessages(next);
+    }
     case "message_done": {
       const msg = ev.message;
       const exists = items.some((x) => x.id === msg.id);

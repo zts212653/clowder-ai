@@ -8,6 +8,8 @@ import {
   findTimelineItemIndex,
   focusWindowStartIndex,
   makeWindowAnchorAtIndex,
+  minPositiveSeq,
+  reconcilePagedSnapshot,
   resolveWindowStartIndex,
   type WindowableItem,
 } from "../src/lib/historyWindow.ts";
@@ -112,4 +114,40 @@ test("top-anchored window reveals one server page step and falls back by seq if 
   const anchoredAt120 = makeWindowAnchorAtIndex("t1", baseItems, 20);
   const without120 = baseItems.filter((item) => item.kind === "message" && item.message?.id !== "m120");
   assert.equal(resolveWindowStartIndex(anchoredAt120, "t1", without120), 20);
+});
+
+test("reconcilePagedSnapshot prevents page gaps, deleted resurrection, and promoted/stale streaming artifacts", () => {
+  const mk = (id: string, seq: number, status = "complete") => ({ id, seq, status });
+  const prev1to60 = Array.from({ length: 60 }, (_, i) => mk(`m${i + 1}`, i + 1));
+
+  // 1. Gap across page boundary (cached 1..60 vs latest 62..121 hasMore=true): replace instead of dropping 61.
+  const latest62to121 = Array.from({ length: 60 }, (_, i) => mk(`m${62 + i}`, 62 + i));
+  const gapRes = reconcilePagedSnapshot(prev1to60, false, latest62to121, true, { rawSnapshot: latest62to121 });
+  assert.equal(gapRes.keptOlder, false);
+  assert.equal(gapRes.hasMore, true);
+  assert.equal(gapRes.oldestSeq, 62);
+  assert.equal(gapRes.items.length, 60);
+
+  // 2. Full window (hasMore=false) after server deleted seq 1: never resurrect deleted older message.
+  const latest2to60 = prev1to60.slice(1);
+  const delRes = reconcilePagedSnapshot(prev1to60, false, latest2to60, false, { rawSnapshot: latest2to60 });
+  assert.equal(delRes.keptOlder, false);
+  assert.equal(delRes.hasMore, false);
+  assert.deepEqual([delRes.items[0].id, delRes.items.length], ["m2", 59]);
+
+  // 3. Promoted empty streaming message (same id moved from seq 60 -> 61 complete) & floating empty streaming seq helper.
+  const prevWithEmpty60 = [...prev1to60.slice(0, 59), mk("m-stream", 60, "streaming")];
+  const latestPromoted = [
+    ...Array.from({ length: 10 }, (_, i) => mk(`m${51 + i}`, 51 + i)),
+    mk("m-stream", 61, "complete"),
+  ];
+  const promoRes = reconcilePagedSnapshot(prevWithEmpty60, false, latestPromoted, true, { rawSnapshot: latestPromoted });
+  assert.equal(promoRes.keptOlder, true);
+  assert.equal(promoRes.items.filter((m) => m.id === "m-stream").length, 1);
+  assert.equal(promoRes.items.find((m) => m.id === "m-stream")?.seq, 61);
+  assert.equal(promoRes.items.find((m) => m.id === "m-stream")?.status, "complete");
+
+  // minPositiveSeq ignores floating empty streaming position at tail.
+  const floated = [mk("m5", 5), mk("m6", 6), mk("empty-wait", 2, "streaming")];
+  assert.equal(minPositiveSeq(floated), 2);
 });

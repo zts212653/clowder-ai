@@ -1,4 +1,5 @@
 import { touchActiveAgentEvent } from "./agentSilence.ts";
+import { reconcilePagedSnapshot } from "./historyWindow.ts";
 import { isTopicSnapshotStale } from "./topicFilter.ts";
 import type {
   ActiveAgentState,
@@ -39,34 +40,25 @@ export function mergeMobileReconciledSnapshot(
   reconciledLatest: Message[],
   preserveOlder: boolean,
   rawSnapshot?: Message[],
+  latestHasMore = true,
 ): { merged: Message[]; keptOlder: boolean } {
-  if (!preserveOlder || reconciledLatest.length === 0) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  const windowMsgs = rawSnapshot && rawSnapshot.length > 0 ? rawSnapshot : reconciledLatest;
-  const oldestSnapshotSeq = windowMsgs[0]?.seq ?? 0;
-  if (oldestSnapshotSeq <= 1) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
   const sameTopicPrev = baselinePrev.filter((m) => m.topicId === tid);
-  if (sameTopicPrev.length === 0) {
-    return { merged: reconciledLatest, keptOlder: false };
+  const res = reconcilePagedSnapshot(sameTopicPrev, true, reconciledLatest, latestHasMore, {
+    rawSnapshot,
+    preserveOlder,
+  });
+  return { merged: res.items, keptOlder: res.keptOlder };
+}
+
+function pickLaterTimestamp(cur?: string, next?: string): string | undefined {
+  if (!next) return cur;
+  if (!cur) return next;
+  const curMs = Date.parse(cur);
+  const nextMs = Date.parse(next);
+  if (Number.isFinite(curMs) && Number.isFinite(nextMs)) {
+    return nextMs >= curMs ? next : cur;
   }
-  const prevMaxSeq = sameTopicPrev[sameTopicPrev.length - 1]?.seq ?? 0;
-  if (prevMaxSeq < oldestSnapshotSeq) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  const seen = new Set(reconciledLatest.map((m) => m.id));
-  const retainedOlder = sameTopicPrev.filter(
-    (m) => m.seq < oldestSnapshotSeq && !seen.has(m.id),
-  );
-  if (retainedOlder.length === 0) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  if (retainedOlder.some((m) => m.status === "streaming")) {
-    return { merged: reconciledLatest, keptOlder: false };
-  }
-  return { merged: [...retainedOlder, ...reconciledLatest], keptOlder: true };
+  return next;
 }
 
 export function applyMobileAgentStatusChange(
@@ -90,14 +82,15 @@ export function applyMobileAgentStatusChange(
     }
   } else {
     const cur = activeStates[agentId];
+    const sameMessage = !st.messageId || !cur?.messageId || st.messageId === cur.messageId;
     nextStates = {
       ...activeStates,
       [agentId]: {
         agentId,
         messageId: st.messageId ?? cur?.messageId,
         activity: cur?.activity,
-        startedAt: st.startedAt ?? cur?.startedAt,
-        lastEventAt: st.lastEventAt ?? cur?.lastEventAt,
+        startedAt: sameMessage ? (cur?.startedAt ?? st.startedAt) : (st.startedAt ?? cur?.startedAt),
+        lastEventAt: sameMessage ? pickLaterTimestamp(cur?.lastEventAt, st.lastEventAt) : (st.lastEventAt ?? cur?.lastEventAt),
       },
     };
   }
@@ -129,7 +122,27 @@ export function reconcileTopicQueueSnapshot(
 ): TopicQueueSnapshot | null {
   if (!bufferedQueue) return snapQueue;
   if (!snapQueue) return bufferedQueue;
+  if (bufferedQueue.topicId !== snapQueue.topicId) return snapQueue;
   return bufferedQueue.revision >= snapQueue.revision ? bufferedQueue : snapQueue;
+}
+
+export function mergeMonotonicTopicQueue(
+  prev: TopicQueueSnapshot | null,
+  next: TopicQueueSnapshot | null,
+): TopicQueueSnapshot | null {
+  if (!next) return null;
+  if (!prev || prev.topicId !== next.topicId) return next;
+  if (prev.revision > next.revision) return prev;
+  if (
+    prev.revision === next.revision &&
+    prev.paused === next.paused &&
+    (prev.pauseReason ?? "") === (next.pauseReason ?? "") &&
+    prev.items.length === next.items.length &&
+    prev.activeAgentIds.length === next.activeAgentIds.length
+  ) {
+    return prev;
+  }
+  return next;
 }
 
 export function reconcileTopicApprovalsSnapshot(

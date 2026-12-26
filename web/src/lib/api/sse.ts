@@ -69,6 +69,7 @@ export interface TopicSSEHandlers {
   onFSTreeUpdated?: (listing: TreeListing) => void;
   onResync?: () => void;
   onReconnect?: () => void;
+  onError?: (info: { closed: boolean }) => void;
 }
 
 const TOPIC_SSE_EVENT_NAMES = [
@@ -185,12 +186,21 @@ export function subscribeTopicEvents(
   };
 
   if (relayClient.isRemoteMode()) {
-    return openReconnectingRemoteSSE(streamPath, dispatchEvent);
+    return openReconnectingRemoteSSE(streamPath, dispatchEvent, () => {
+      h.onError?.({ closed: !relayClient.isRemoteMode() || !relayClient.getActiveHostId() });
+    });
   }
   const es = new EventSource(streamPath);
   for (const name of TOPIC_SSE_EVENT_NAMES) {
     es.addEventListener(name, (e) => dispatchEvent(name, (e as MessageEvent).data ?? ""));
   }
+  const closedState =
+    typeof EventSource !== "undefined" && typeof EventSource.CLOSED === "number"
+      ? EventSource.CLOSED
+      : 2;
+  es.addEventListener("error", () => {
+    h.onError?.({ closed: es.readyState === closedState });
+  });
   return () => es.close();
 }
 

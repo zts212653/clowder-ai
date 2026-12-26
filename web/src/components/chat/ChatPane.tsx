@@ -76,10 +76,13 @@ interface ChatPaneProps {
   projects: Project[];
   messages: Message[];
   messagesLoaded: boolean;
+  messagesAuthoritative?: boolean;
+  messagesSyncEpoch?: number;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   onEnsureAllMessagesLoaded?: () => void;
+  onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   agents: Agent[];
   harnesses?: DetectedHarness[];
   activeAgents: string[];
@@ -634,10 +637,13 @@ export function ChatPane(props: ChatPaneProps) {
   const chatRightInset = useSceneOverlayInset(chatColRef, sceneOpen, topic.id);
   const scroll = useChatTimelineScroll({
     topicId: topic.id, topicExternalKey: topic.externalKey, topicIdRef, messages, messagesLoaded,
+    messagesAuthoritative: props.messagesAuthoritative,
+    messagesSyncEpoch: props.messagesSyncEpoch,
     hasMoreOnServer: props.hasMoreMessages,
     loadingOlderMessages: props.loadingOlderMessages,
     onLoadOlderMessages: props.onLoadOlderMessages,
     onEnsureAllMessagesLoaded: props.onEnsureAllMessagesLoaded,
+    onBackfillToAnchor: props.onBackfillToAnchor,
     focusMessageId: props.focusMessageId,
     focusMessageSeq: props.focusMessageSeq,
     onFocusMessageHandled: props.onFocusMessageHandled,
