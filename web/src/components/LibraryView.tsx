@@ -466,6 +466,12 @@ export function LibraryView({
         onSyncNow={() => void runMutation(() => api.syncLibrary(), L("全量同步完成", "Full sync complete"))}
       />
 
+      {busy && (
+        <div className="lib-banner" role="status" style={{ margin: "10px 18px 0" }}>
+          {L("资源库正在处理，请稍候…", "Processing library changes, please wait…")}
+        </div>
+      )}
+
       <LibrarySyncTarget.Provider value={typeof operation === "string" ? operation : ""}>
       <div className="lib-body">
         <div className="lib-inner">
