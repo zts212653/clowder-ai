@@ -364,7 +364,6 @@ func writeSystemLeadSection(b *strings.Builder, self store.Agent, topic store.To
 		fmt.Fprintf(b, c.endlessIntroFmt, maxInt(1, topic.EndlessRounds))
 		b.WriteString(c.endlessNoStop)
 		b.WriteString(c.endlessKeepPushing)
-		b.WriteString(c.endlessAnchorGoal)
 	}
 }
 

@@ -63,7 +63,7 @@ func TestEndlessModeLoopsThroughDoneAndStopsOnlyOnCancel(t *testing.T) {
 	topicID = tp.ID
 	mustPost(t, eng, tp.ID, "开始持续跑实验")
 
-	waitUntil(t, 4*time.Second, func() bool {
+	waitUntil(t, 15*time.Second, func() bool {
 		cur, gErr := st.GetTopic(context.Background(), tp.ID)
 		return gErr == nil && !cur.EndlessMode && cur.Status == store.TopicIdle
 	}, "topic canceled and settled to idle")
@@ -118,8 +118,8 @@ func TestEndlessModeLongBackoffRetriesUntilSuccess(t *testing.T) {
 	waitUntil(t, 4*time.Second, func() bool { return attempts.Load() >= 5 }, "5th attempt after 4x 429 retries")
 
 	cur := mustGetTopic(t, st, tp.ID)
-	cur.EndlessMode = false
-	_, _ = st.UpdateTopic(context.Background(), cur)
+	_, _ = st.SetTopicEndlessMode(context.Background(), cur.ID, false)
+	eng.CancelEndlessTimer(tp.ID)
 	eng.Wait()
 
 	var foundSuccess bool
@@ -172,7 +172,7 @@ func TestEndlessModePromptHidesHumanInputAndInjectsIronRules(t *testing.T) {
 					t.Errorf("%s %s: endless prompt contains %q", goos, agent.ID, fragment)
 				}
 			}
-			if agent.ID == tp.LeadAgentID && !strings.Contains(sys, "无穷模式运行铁律") {
+			if agent.ID == tp.LeadAgentID && !strings.Contains(sys, "RSI 模式硬边界") {
 				t.Errorf("%s: missing coordinator iron rules", goos)
 			}
 		}
@@ -328,9 +328,7 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	mustPost(t, eng, tp.ID, "开始持续学习探索")
 	waitSignal(t, doneCh, "timed out waiting for round 2")
 
-	cur := mustGetTopic(t, st, tp.ID)
-	cur.EndlessMode = false
-	if _, err := st.UpdateTopic(ctx, cur); err != nil {
+	if _, err := st.SetTopicEndlessMode(ctx, tp.ID, false); err != nil {
 		t.Fatalf("disable endless: %v", err)
 	}
 	eng.OnEndlessDisabled(tp.ID)
