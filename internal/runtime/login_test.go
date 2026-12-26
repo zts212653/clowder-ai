@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -317,15 +318,46 @@ func TestCheckPiKimiOpenCodeDeepSeekGeminiAuth(t *testing.T) {
 		t.Fatalf("populated pi auth.json should be logged_in, got %+v", st)
 	}
 
-	// 2. Kimi
+	// 2. Kimi (legacy config.toml + Kimi Code 2.x credentials/ + strict revoked key + region methods)
 	kimiDir := t.TempDir()
-	t.Setenv("KIMI_SHARE_DIR", kimiDir)
+	t.Setenv("KIMI_CODE_HOME", kimiDir)
+	t.Setenv("KIMI_SHARE_DIR", "")
 	if st := checkKimiAuth(context.Background(), ""); st.State != AuthStateLoggedOut {
 		t.Fatalf("empty kimi dir should be logged_out, got %+v", st)
 	}
-	_ = os.WriteFile(filepath.Join(kimiDir, "config.toml"), []byte("api_key = \"sk-kimi-123\"\n"), 0o600)
+	_ = os.MkdirAll(filepath.Join(kimiDir, "credentials"), 0o700)
+	// Non-empty access_token with revoked_reason_code must still be rejected.
+	_ = os.WriteFile(filepath.Join(kimiDir, "credentials", "kimi-code.json"), []byte(`{"access_token":"stale-tok","revoked_reason_code":"logout"}`), 0o600)
+	if st := checkKimiAuth(context.Background(), ""); st.State != AuthStateLoggedOut {
+		t.Fatalf("revoked kimi 2.x record should be logged_out, got %+v", st)
+	}
+	_ = os.WriteFile(filepath.Join(kimiDir, "credentials", "kimi-code.json"), []byte(`{"access_token":"tok-cn","refresh_token":"ref-cn"}`), 0o600)
+	if st := checkKimiAuth(context.Background(), ""); st.State != AuthStateLoggedIn {
+		t.Fatalf("kimi 2.x credentials/kimi-code.json should be logged_in, got %+v", st)
+	}
+	// When config.toml binds a global oauth key, a revoked global file must NOT fall back to CN credentials/kimi-code.json.
+	globalCfg := "[providers.\"managed:kimi-code\"]\nbase_url = \"https://api.kimi.ai/coding/v1\"\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code-env-deadbeef\"\noauth_host = \"https://auth.kimi.ai\"\n"
+	_ = os.WriteFile(filepath.Join(kimiDir, "config.toml"), []byte(globalCfg), 0o600)
+	_ = os.WriteFile(filepath.Join(kimiDir, "credentials", "kimi-code-env-deadbeef.json"), []byte(`{"access_token":"stale","revoked_reason_code":"logout"}`), 0o600)
+	if cred, ok := ResolveKimiCredential(kimiDir); ok {
+		t.Fatalf("revoked global key must not fall back to CN credential, got %+v", cred)
+	}
+	_ = os.WriteFile(filepath.Join(kimiDir, "credentials", "kimi-code-env-deadbeef.json"), []byte(`{"access_token":"tok-global"}`), 0o600)
+	if cred, ok := ResolveKimiCredential(kimiDir); !ok || cred.RelPath != "credentials/kimi-code-env-deadbeef.json" || cred.Region != "global" {
+		t.Fatalf("expected global managed credential, got ok=%v cred=%+v", ok, cred)
+	}
+	kimiLegacyDir := t.TempDir()
+	t.Setenv("KIMI_CODE_HOME", "")
+	t.Setenv("KIMI_SHARE_DIR", kimiLegacyDir)
+	_ = os.WriteFile(filepath.Join(kimiLegacyDir, "config.toml"), []byte("api_key = \"sk-kimi-123\"\n"), 0o600)
 	if st := checkKimiAuth(context.Background(), ""); st.State != AuthStateLoggedIn {
 		t.Fatalf("kimi config.toml with api_key should be logged_in, got %+v", st)
+	}
+	kimiSpec, ok := FindSpec("kimi")
+	if !ok || kimiSpec.Auth == nil || len(kimiSpec.Auth.Methods) != 2 ||
+		kimiSpec.Auth.Methods[0].ID != "mainland-cn" || !slices.Equal(kimiSpec.Auth.Methods[0].Args, []string{"login", "--region", "mainland-cn"}) ||
+		kimiSpec.Auth.Methods[1].ID != "global" || !slices.Equal(kimiSpec.Auth.Methods[1].Args, []string{"login", "--region", "global"}) {
+		t.Fatalf("unexpected kimi login methods: %+v", kimiSpec.Auth)
 	}
 
 	// 3. OpenCode

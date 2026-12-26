@@ -60,19 +60,32 @@ func TestKimiHomeDirPrefersKimiCodeHomeOverLegacy(t *testing.T) {
 		t.Fatalf("KIMI_SHARE_DIR fallback: got %q, want %q", got, want)
 	}
 
-	// Default host resolution prefers ~/.kimi-code when it contains credentials
+	// Default host resolution prefers ~/.kimi-code on empty HOME, when ~/.kimi-code
+	// has region/credentials/, and never lets legacy ~/.kimi hijack a 2.x install.
 	host := filepath.Join(tmp, "host")
 	t.Setenv("KIMI_SHARE_DIR", "")
 	t.Setenv("HOME", host)
 	t.Setenv("USERPROFILE", host)
+	if got, want := KimiHomeDir(), filepath.Join(host, ".kimi-code"); got != want {
+		t.Fatalf("empty host default: got %q, want %q", got, want)
+	}
+	if err := os.MkdirAll(filepath.Join(host, ".kimi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, ".kimi", "auth.json"), []byte(`{"access_token":"legacy"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := KimiHomeDir(), filepath.Join(host, ".kimi"); got != want {
+		t.Fatalf("legacy-only host fallback: got %q, want %q", got, want)
+	}
 	if err := os.MkdirAll(filepath.Join(host, ".kimi-code"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(host, ".kimi-code", "credentials.json"), []byte(`{}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(host, ".kimi-code", "region"), []byte("global\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := KimiHomeDir(), filepath.Join(host, ".kimi-code"); got != want {
-		t.Fatalf("host ~/.kimi-code preference: got %q, want %q", got, want)
+		t.Fatalf("host ~/.kimi-code region preference: got %q, want %q", got, want)
 	}
 }
 
