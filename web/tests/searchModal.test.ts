@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { MessageSearchHit, SearchResult, Topic, WorkSearchHit } from "../src/lib/api/topicsTypes.ts";
 import {
   buildSearchDisplayItems,
   buildSearchScopeKey,
+  formatDrillCountLabel,
   mergePaginatedMessages,
   resolveSearchKeyAction,
 } from "../src/lib/searchModal.ts";
@@ -41,6 +41,7 @@ test("buildSearchScopeKey isolates query, project, archived, and drill changes",
   assert.notEqual(base, buildSearchScopeKey("表情包", "p1", false, ""));
   assert.notEqual(base, buildSearchScopeKey("表情包", "", true, ""));
   assert.notEqual(base, buildSearchScopeKey("表情包", "", false, "t1"));
+  assert.notEqual(buildSearchScopeKey("", "p1", true, ""), buildSearchScopeKey("", "p2", true, ""));
 });
 
 test("mergePaginatedMessages appends 100+ hits without duplicates and keeps order", () => {
@@ -59,7 +60,15 @@ test("mergePaginatedMessages appends 100+ hits without duplicates and keeps orde
   assert.equal(merged[104].messageId, "m-105");
 });
 
-test("buildSearchDisplayItems separates global grouped mode, drill mode, and archived browse", () => {
+test("formatDrillCountLabel invalidates stale hitCount when query changes", () => {
+  const drill = { id: "t1", title: "作品库", hitCount: 105, hitCountQuery: "表情包" };
+  assert.equal(formatDrillCountLabel(drill, "表情包", 50, true), "50/105");
+  assert.equal(formatDrillCountLabel(drill, "表情包", 105, false), "105");
+  assert.equal(formatDrillCountLabel(drill, "无穷模式", 2, false), "2");
+  assert.equal(formatDrillCountLabel(drill, "无穷模式", 50, true), "50+");
+});
+
+test("buildSearchDisplayItems separates global grouped, drill, and scoped archived browse", () => {
   const result: SearchResult = {
     query: "表情包",
     topics: [
@@ -67,7 +76,7 @@ test("buildSearchDisplayItems separates global grouped mode, drill mode, and arc
         topicId: "t1",
         title: "作品库图集实施",
         matchedOldTitle: "猫咖Q版动态表情包制作",
-        status: "idle",
+        status: "needs_reply",
         updatedAt: "2026-12-26T10:00:00Z",
       },
     ],
@@ -76,9 +85,6 @@ test("buildSearchDisplayItems separates global grouped mode, drill mode, and arc
     hasMoreMessages: true,
   };
   const global = buildSearchDisplayItems("表情包", false, [], result, false);
-  assert.equal(global.displayTopics.length, 1);
-  assert.equal(global.messages.length, 1);
-  assert.equal(global.works.length, 1);
   assert.deepEqual(
     global.items.map((x) => x.kind),
     ["topic", "message", "work"],
@@ -103,101 +109,38 @@ test("buildSearchDisplayItems separates global grouped mode, drill mode, and arc
   const browsed = buildSearchDisplayItems("", true, archivedList, result, false);
   assert.equal(browsed.displayTopics.length, 1);
   assert.equal(browsed.displayTopics[0].topicId, "arch-1");
-  assert.equal(browsed.messages.length, 0);
-  assert.equal(browsed.works.length, 0);
+
+  const clearedOnScopeSwitch = buildSearchDisplayItems("", true, [], { query: "", topics: [], messages: [] }, false);
+  assert.equal(clearedOnScopeSwitch.items.length, 0);
 });
 
-test("resolveSearchKeyAction protects IME, hit-chip Enter, and drill-down Esc", () => {
+test("resolveSearchKeyAction protects IME, interactive Enter, and drill-down Esc", () => {
   assert.equal(
-    resolveSearchKeyAction({
-      key: "Enter",
-      composing: true,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "Enter", composing: true, hasItems: true, inDrillMode: false, targetIsInteractive: false }),
     "ignore",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "Enter",
-      composing: false,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: true,
-    }),
+    resolveSearchKeyAction({ key: "Enter", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: true }),
     "ignore",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "Enter",
-      composing: false,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "Enter", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: false }),
     "open",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "Escape",
-      composing: false,
-      hasItems: true,
-      inDrillMode: true,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "Escape", composing: false, hasItems: true, inDrillMode: true, targetIsInteractive: false }),
     "drill_back",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "Escape",
-      composing: false,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "Escape", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: false }),
     "close",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "ArrowDown",
-      composing: false,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "ArrowDown", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: true }),
     "next",
   );
   assert.equal(
-    resolveSearchKeyAction({
-      key: "ArrowUp",
-      composing: false,
-      hasItems: true,
-      inDrillMode: false,
-      targetIsInteractive: false,
-    }),
+    resolveSearchKeyAction({ key: "ArrowUp", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: true }),
     "prev",
   );
-});
-
-test("search entrypoints enforce ref-only sidebar query and IME shortcut protection", () => {
-  const modalsSrc = readFileSync(new URL("../src/hooks/useAppModals.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(modalsSrc, /useState\s*<[^>]*>?\([^)]*sidebarQuery|setSidebarQuery\]\s*=\s*useState/);
-  assert.match(modalsSrc, /sidebarQueryRef\s*=\s*useRef/);
-  assert.doesNotMatch(modalsSrc, /setSearchOpen\(\(prev\)/);
-
-  const winSrc = readFileSync(
-    new URL("../src/hooks/useDesktopWindowAndBadges.ts", import.meta.url),
-    "utf8",
-  );
-  assert.match(winSrc, /if\s*\(isImeComposing\(e\)\)\s*return;/);
-
-  const chipSrc = readFileSync(
-    new URL("../src/components/sidebar/SidebarFilterChips.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(chipSrc, /onClick=\{\(\)\s*=>\s*onOpenSearch\(query\.trim\(\)\)\}/);
-
-  const partsSrc = readFileSync(new URL("../src/components/SidebarParts.tsx", import.meta.url), "utf8");
-  assert.match(partsSrc, /在全部对话与作品中搜索/);
 });

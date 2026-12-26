@@ -13,6 +13,19 @@ export interface SearchDrillTopic {
   id: string;
   title: string;
   hitCount?: number;
+  hitCountQuery?: string;
+}
+
+export function formatDrillCountLabel(
+  drill: SearchDrillTopic,
+  trimmedQuery: string,
+  loadedCount: number,
+  hasMore: boolean,
+): string {
+  if (drill.hitCount && drill.hitCountQuery === trimmedQuery && drill.hitCount > loadedCount) {
+    return `${loadedCount}/${drill.hitCount}`;
+  }
+  return hasMore ? `${loadedCount}+` : String(loadedCount);
 }
 
 export type FlatSearchItem =

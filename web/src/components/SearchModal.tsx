@@ -12,6 +12,7 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  STATUS_META,
   type Agent,
   type Locale,
   type MessageSearchHit,
@@ -26,6 +27,7 @@ import { formatLocaleTag, useI18n } from "../lib/i18n";
 import {
   buildSearchDisplayItems,
   buildSearchScopeKey,
+  formatDrillCountLabel,
   mergePaginatedMessages,
   resolveSearchKeyAction,
   SEARCH_DRILL_LIMIT,
@@ -68,12 +70,26 @@ function highlightText(text: string, query: string) {
   );
 }
 
+function buildSearchRequestParams(q: string, projectId: string, archivedOnly: boolean, drillId: string, offset: number) {
+  return {
+    q,
+    projectId: drillId ? undefined : projectId || undefined,
+    topicId: drillId || undefined,
+    archived: !drillId && archivedOnly ? ("only" as const) : undefined,
+    limit: drillId ? SEARCH_DRILL_LIMIT : SEARCH_GROUPED_LIMIT,
+    offset,
+    perTopic: drillId ? undefined : 1,
+    includeWorks: !drillId,
+  };
+}
+
 function useSearchModalData(query: string, projectId: string, archivedOnly: boolean, drillTopic: SearchDrillTopic | null) {
   const [archivedTopics, setArchivedTopics] = useState<Topic[]>([]);
   const [result, setResult] = useState<SearchResult>(EMPTY_RESULT);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const reqIdRef = useRef(0);
@@ -86,31 +102,23 @@ function useSearchModalData(query: string, projectId: string, archivedOnly: bool
     const reqId = ++reqIdRef.current;
     lastScopeRef.current = scopeKey;
     setResult(EMPTY_RESULT);
+    setArchivedTopics([]);
     setError(null);
+    setLoadMoreError(null);
     setLoadingMore(false);
     setSelectedIdx(0);
     if (!trimmed) {
-      if (!archivedOnly || drillId) { setArchivedTopics([]); setLoading(false); return; }
+      if (!archivedOnly || drillId) { setLoading(false); return; }
       setLoading(true);
       void api.listTopics({ archived: "only" })
         .then((list) => { if (reqId === reqIdRef.current) setArchivedTopics(projectId ? list.filter((t) => t.projects.some((p) => p.id === projectId)) : list); })
-        .catch((err: unknown) => { if (reqId === reqIdRef.current) { setArchivedTopics([]); setError(err instanceof Error ? err.message : String(err)); } })
+        .catch((err: unknown) => { if (reqId === reqIdRef.current) setError(err instanceof Error ? err.message : String(err)); })
         .finally(() => { if (reqId === reqIdRef.current) setLoading(false); });
       return;
     }
-    setArchivedTopics([]);
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void api.search({
-        q: trimmed,
-        projectId: drillId ? undefined : projectId || undefined,
-        topicId: drillId || undefined,
-        archived: !drillId && archivedOnly ? "only" : undefined,
-        limit: drillId ? SEARCH_DRILL_LIMIT : SEARCH_GROUPED_LIMIT,
-        offset: 0,
-        perTopic: drillId ? undefined : 1,
-        includeWorks: !drillId,
-      })
+      void api.search(buildSearchRequestParams(trimmed, projectId, archivedOnly, drillId, 0))
         .then((res) => { if (reqId === reqIdRef.current) { setResult(res); setSelectedIdx(0); } })
         .catch((err: unknown) => { if (reqId === reqIdRef.current) { setResult(EMPTY_RESULT); setError(err instanceof Error ? err.message : String(err)); } })
         .finally(() => { if (reqId === reqIdRef.current) setLoading(false); });
@@ -122,31 +130,24 @@ function useSearchModalData(query: string, projectId: string, archivedOnly: bool
     if (!trimmed || loading || loadingMore || !result.hasMoreMessages) return;
     const reqId = reqIdRef.current;
     setLoadingMore(true);
-    setError(null);
-    void api.search({
-      q: trimmed,
-      projectId: drillId ? undefined : projectId || undefined,
-      topicId: drillId || undefined,
-      archived: !drillId && archivedOnly ? "only" : undefined,
-      limit: drillId ? SEARCH_DRILL_LIMIT : SEARCH_GROUPED_LIMIT,
-      offset: result.messages.length,
-      perTopic: drillId ? undefined : 1,
-      includeWorks: !drillId,
-    })
+    setLoadMoreError(null);
+    void api.search(buildSearchRequestParams(trimmed, projectId, archivedOnly, drillId, result.messages.length))
       .then((res) => {
         if (reqId !== reqIdRef.current) return;
         setResult((prev) => ({ ...prev, messages: mergePaginatedMessages(prev.messages, res.messages), hasMoreMessages: Boolean(res.hasMoreMessages) }));
       })
-      .catch((err: unknown) => { if (reqId === reqIdRef.current) setError(err instanceof Error ? err.message : String(err)); })
+      .catch((err: unknown) => { if (reqId === reqIdRef.current) setLoadMoreError(err instanceof Error ? err.message : String(err)); })
       .finally(() => { if (reqId === reqIdRef.current) setLoadingMore(false); });
   }, [trimmed, loading, loadingMore, result.hasMoreMessages, result.messages.length, drillId, projectId, archivedOnly]);
 
+  const scopeMatches = lastScopeRef.current === scopeKey;
   return {
-    archivedTopics,
-    result: lastScopeRef.current === scopeKey ? result : EMPTY_RESULT,
+    archivedTopics: scopeMatches ? archivedTopics : [],
+    result: scopeMatches ? result : EMPTY_RESULT,
     loading,
     loadingMore,
     error,
+    loadMoreError,
     selectedIdx,
     setSelectedIdx,
     loadMore,
@@ -186,12 +187,21 @@ function SearchTopicGroup(p: { topics: TopicSearchHit[]; trimmed: string; archiv
       </div>
       {p.topics.map((t, idx) => {
         const proj = t.projects && t.projects.length > 1 ? L("跨仓", "Multi-repo") : t.projects?.[0]?.name ?? "";
+        const st = STATUS_META[t.status] ?? STATUS_META.idle;
         return (
           <div key={t.topicId} data-search-idx={idx} className={`search-row${p.selectedIdx === idx ? " is-selected" : ""}`} onMouseEnter={() => p.onHover(idx)}>
             <div className="search-row-top">
               <button type="button" className="search-row-head" onClick={() => p.onSelect(t.topicId)}>
-                <span className="search-row-icon" aria-hidden="true">
-                  {t.archived ? <Archive size={13} /> : t.status === "working" ? <WorkingIndicator size={12} /> : <Hash size={13} />}
+                <span className="search-row-icon" title={t.archived ? L("已归档", "Archived") : st.label} aria-hidden="true">
+                  {t.archived ? (
+                    <Archive size={13} />
+                  ) : t.status === "working" ? (
+                    <WorkingIndicator size={12} />
+                  ) : t.status === "needs_reply" || t.status === "error" ? (
+                    <span className="dot" style={{ background: st.color }} />
+                  ) : (
+                    <Hash size={13} />
+                  )}
                 </span>
                 <span className="search-row-title">{highlightText(getTopicDisplayTitle(t.title, L), p.trimmed)}</span>
                 {t.archived && !p.archivedOnly && <span className="search-row-archived">{L("已归档", "Archived")}</span>}
@@ -247,7 +257,8 @@ function SearchMessageGroup(p: {
                 <span className="search-row-icon" aria-hidden="true"><MessageSquare size={12.5} /></span>
                 <span className="search-row-title">{m.topicTitle}</span>
                 {m.archived && !p.archivedOnly && <span className="search-row-archived">{L("已归档", "Archived")}</span>}
-                <span className="search-row-meta is-hide-narrow">{sender}{m.channel === "dm" ? L(" · 私聊", " · DM") : ""}</span>
+                {m.channel === "dm" && <span className="search-row-archived">{L("私聊", "DM")}</span>}
+                <span className="search-row-meta is-hide-narrow">{sender}</span>
               </button>
               <div className="search-row-right">
                 {!p.inDrill && hits > 1 && (
@@ -255,7 +266,7 @@ function SearchMessageGroup(p: {
                     type="button"
                     className="search-hit-chip"
                     aria-label={L(`查看「${m.topicTitle}」全部 ${hits} 条命中`, `View all ${hits} hits in ${m.topicTitle}`)}
-                    onClick={() => p.onDrill({ id: m.topicId, title: m.topicTitle, hitCount: hits })}
+                    onClick={() => p.onDrill({ id: m.topicId, title: m.topicTitle, hitCount: hits, hitCountQuery: p.trimmed })}
                   >
                     <span>{L(`${hits} 条`, `${hits} hits`)}</span>
                     <ChevronRight size={11} aria-hidden="true" />
@@ -364,7 +375,12 @@ function useSearchKeyboard(
   useEffect(() => {
     if (!navRef.current) return;
     navRef.current = false;
-    resultsRef.current?.querySelector<HTMLElement>(`[data-search-idx="${selectedIdx}"]`)?.scrollIntoView({ block: "nearest" });
+    const container = resultsRef.current;
+    const row = container?.querySelector<HTMLElement>(`[data-search-idx="${selectedIdx}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+    if (container && document.activeElement && container.contains(document.activeElement)) {
+      row?.querySelector<HTMLButtonElement>(".search-row-head")?.focus({ preventScroll: true });
+    }
   }, [selectedIdx, resultsRef]);
 
   useEffect(() => {
@@ -395,6 +411,10 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
   const data = useSearchModalData(query, projectId, archivedOnly, drillTopic);
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const clearDrill = useCallback(() => setDrillTopic(null), []);
+  const updateQuery = useCallback((next: string) => {
+    setQuery(next);
+    if (!next.trim()) setDrillTopic(null);
+  }, []);
 
   useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
 
@@ -417,9 +437,9 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
       <div className="search-modal" role="dialog" aria-modal="true" aria-label={L("全局搜索猫咖话题、消息与作品", "Search Clowder topics, messages, and works")}>
         <div className="search-input-row">
           <Search size={15} className="search-input-icon" />
-          <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={L("搜索猫咖话题、消息与作品…", "Search topics, messages, and works…")} aria-label={L("全局搜索关键词", "Global search query")} />
+          <input ref={inputRef} value={query} onChange={(e) => updateQuery(e.target.value)} placeholder={L("搜索猫咖话题、消息与作品…", "Search topics, messages, and works…")} aria-label={L("全局搜索关键词", "Global search query")} />
           {query && (
-            <button type="button" className="search-clear-btn" title={L("清空", "Clear")} aria-label={L("清空搜索词", "Clear search query")} onClick={() => { setQuery(""); setDrillTopic(null); inputRef.current?.focus(); }}>
+            <button type="button" className="search-clear-btn" title={L("清空", "Clear")} aria-label={L("清空搜索词", "Clear search query")} onClick={() => { updateQuery(""); inputRef.current?.focus(); }}>
               <X size={13} />
             </button>
           )}
@@ -429,7 +449,7 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
           <div className="search-drill-bar">
             <button type="button" className="search-drill-back" onClick={clearDrill}><ArrowLeft size={13} aria-hidden="true" /><span>{L("返回全部", "Back")}</span></button>
             <span className="search-drill-title">{drillTopic.title}</span>
-            <span className="search-drill-count">{drillTopic.hitCount && drillTopic.hitCount > messages.length ? `${messages.length}/${drillTopic.hitCount}` : messages.length}</span>
+            <span className="search-drill-count">{formatDrillCountLabel(drillTopic, trimmed, messages.length, Boolean(data.result.hasMoreMessages))}</span>
           </div>
         ) : (
           <SearchFilterBar projects={projects} projectId={projectId} archivedOnly={archivedOnly} onSetProjectId={setProjectId} onSetArchivedOnly={setArchivedOnly} />
@@ -439,14 +459,17 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
           {displayTopics.length > 0 && <SearchTopicGroup topics={displayTopics} trimmed={trimmed} archivedOnly={archivedOnly} selectedIdx={data.selectedIdx} onHover={data.setSelectedIdx} onSelect={(id) => { onJump(id); onClose(); }} />}
           {messages.length > 0 && <SearchMessageGroup messages={messages} baseIdx={displayTopics.length} trimmed={trimmed} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} selectedIdx={data.selectedIdx} agentMap={agentMap} onHover={data.setSelectedIdx} onSelect={(tid, mid) => { onJump(tid, mid); onClose(); }} onDrill={setDrillTopic} />}
           {works.length > 0 && <SearchWorkGroup works={works} baseIdx={displayTopics.length + messages.length} trimmed={trimmed} archivedOnly={archivedOnly} selectedIdx={data.selectedIdx} onHover={data.setSelectedIdx} onSelect={(wid, ver) => { onOpenWork?.(wid, ver); onClose(); }} />}
-          {data.result.hasMoreMessages && trimmed && (
+          {data.result.hasMoreMessages && trimmed && !data.loadMoreError && (
             <div className="search-load-more-wrap">
               <button type="button" className="search-action-btn" disabled={data.loadingMore} onClick={data.loadMore}>{data.loadingMore ? L("加载中…", "Loading…") : L("加载更多命中", "Load more hits")}</button>
             </div>
           )}
-          {data.error && items.length > 0 && (
+          {data.loadMoreError && (
             <div className="search-load-more-wrap">
-              <button type="button" className="search-action-btn is-danger" onClick={data.retry}><RotateCcw size={13} /><span>{L("重试", "Retry")}</span></button>
+              <button type="button" className="search-action-btn is-danger" disabled={data.loadingMore} onClick={data.loadMore}>
+                <RotateCcw size={13} />
+                <span>{data.loadingMore ? L("加载中…", "Loading…") : L("加载更多失败，重试", "Retry load more")}</span>
+              </button>
             </div>
           )}
         </div>

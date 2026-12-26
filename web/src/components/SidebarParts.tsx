@@ -47,8 +47,10 @@ export function SidebarNewTopicAction({
 
 function SidebarSearchAllAction({ query, onOpenSearch }: { query: string; onOpenSearch: (q?: string) => void }) {
   const { L } = useI18n();
+  const trimmed = query.trim();
+  if (!trimmed) return null;
   return (
-    <button type="button" className="sb-empty-reset" onClick={() => onOpenSearch(query.trim())}>
+    <button type="button" className="sb-empty-reset" onClick={() => onOpenSearch(trimmed)}>
       {L("在全部对话与作品中搜索", "Search all chats & works")}
     </button>
   );
