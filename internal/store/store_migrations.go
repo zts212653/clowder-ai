@@ -105,6 +105,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	s.migrateColumnAdditions(ctx)
+	if _, err := s.db.ExecContext(ctx, usageIndexSQL); err != nil {
+		return fmt.Errorf("create usage index: %w", err)
+	}
 	s.migrateLegacyStatusesAndAgents(ctx)
 	if err := s.migrateSearchFTS(ctx); err != nil {
 		return err
