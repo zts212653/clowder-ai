@@ -496,3 +496,47 @@ func (s *Store) UpdateApprovalResultCAS(ctx context.Context, id, expectedResultJ
 	approval, err := s.GetApproval(ctx, id)
 	return approval, true, err
 }
+
+// CancelPendingEvolutionApprovals supersedes older pending evolution.apply
+// cards for the same target/field so repeated requests never pile stale cards.
+func (s *Store) CancelPendingEvolutionApprovals(ctx context.Context, targetType, targetID, field, reason string) ([]Approval, error) {
+	ts := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = 'canceled', decision_reason = ?, decided_by = 'system', decided_at = ?, updated_at = ?
+		WHERE status = 'pending' AND action_type = 'evolution.apply'
+		  AND json_extract(payload_json, '$.targetType') = ?
+		  AND json_extract(payload_json, '$.targetId') = ?
+		  AND COALESCE(json_extract(payload_json, '$.field'), '') = ?`,
+		reason, ts, ts, targetType, targetID, field,
+	)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+approvalSelectCols+`
+		FROM approvals a
+		LEFT JOIN topics t ON t.id = a.topic_id
+		WHERE a.status = 'canceled' AND a.action_type = 'evolution.apply' AND a.decided_at = ?
+		  AND json_extract(a.payload_json, '$.targetType') = ?
+		  AND json_extract(a.payload_json, '$.targetId') = ?
+		  AND COALESCE(json_extract(a.payload_json, '$.field'), '') = ?
+		ORDER BY a.created_at ASC`,
+		ts, targetType, targetID, field,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var canceled []Approval
+	for rows.Next() {
+		if apr, sErr := scanApproval(rows); sErr == nil {
+			canceled = append(canceled, apr)
+		}
+	}
+	return canceled, nil
+}

@@ -152,7 +152,7 @@ export function AppModals(props: AppModalsProps) {
           anchorRef={inboxButtonRef}
           onSelectEntry={(entry) => {
             onSetActiveInboxKey(entry.key);
-            if (entry.approval?.actionType === EVOLUTION_APPLY_ACTION) {
+            if (entry.approval?.actionType === EVOLUTION_APPLY_ACTION && entry.approval.status !== "pending") {
               modals.setEvolutionDetail(entry.approval);
               onCloseInbox();
               return;

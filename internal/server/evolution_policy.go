@@ -21,9 +21,12 @@ func evolutionReject(status int, code, message string) error {
 	return &engine.ApprovalCreateError{Status: status, Code: code, Message: message}
 }
 
-// decideEvolutionApprovalCreate is the zero-approval gate for living memory and
-// member profile evolution: eligible changes auto-apply silently, while hard walls
-// reject the write without creating a human approval card.
+// decideEvolutionApprovalCreate routes living-memory and member-profile writes:
+// - Untrusted/polluted/out-of-scope sources are always rejected with 403 (never carded).
+// - Open targets auto-apply silently with ledger + snapshot rollback.
+// - Protected targets (locked, pinned/existing summary, or memory delete):
+//   - background companion organize passes stay silent and skip with 423 (zero interruption);
+//   - direct interactive chat turns create a single expected human authorization card.
 func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Topic, record *store.Approval) (engine.ApprovalCreateDecision, error) {
 	payload, err := parseEvolutionPayload(record.PayloadJSON)
 	if err != nil {
@@ -36,22 +39,41 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 		}
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 	}
-	if payload.Delete {
-		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_delete_forbidden", "永久删除活记忆仅限人类在界面操作，已跳过")
-	}
-	if state.Locked {
-		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_locked", "目标已锁定，已跳过自动更新")
-	}
-	if state.Pinned {
-		return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_pinned", "目标已固定或已有分工，已跳过自动更新")
-	}
 	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "好友或群聊话题不参与自动进化，已跳过")
 	}
-	if err := s.evolutionCleanEvidence(ctx, tp, record, &payload); err != nil {
+	organizeIDs, since, organizeActive := s.evolutionBackgroundOrganizeScope(tp, record)
+	if err := s.evolutionCleanEvidence(ctx, tp, record, &payload, organizeActive, organizeIDs, since); err != nil {
 		return engine.ApprovalCreateCard, err
 	}
+	if payload.Delete || state.Locked || state.Pinned {
+		if !organizeActive {
+			return engine.ApprovalCreateCard, nil
+		}
+		switch {
+		case payload.Delete:
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_delete_forbidden", "后台整理禁止删除活记忆，已跳过")
+		case state.Locked:
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_locked", "目标已锁定，后台整理已跳过")
+		default:
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_pinned", "目标已固定或已有分工，后台整理已跳过")
+		}
+	}
 	return engine.ApprovalCreateSilent, nil
+}
+
+// evolutionBackgroundOrganizeScope distinguishes silent background organizer passes
+// from interactive user chat in the companion topic (which carries a SourceMessageID).
+func (s *Server) evolutionBackgroundOrganizeScope(tp store.Topic, record *store.Approval) (map[string]bool, time.Time, bool) {
+	if tp.ExternalKey != store.CompanionTopicExternalKey || strings.TrimSpace(record.SourceMessageID) != "" {
+		return nil, time.Time{}, false
+	}
+	if mgr := s.companionMgr(); mgr != nil {
+		if ids, wm, active := mgr.ActiveOrganizeScope(); active {
+			return ids, wm, true
+		}
+	}
+	return nil, time.Time{}, false
 }
 
 func (s *Server) evolutionTopicCached(ctx context.Context, cache map[string]store.Topic, id string) (store.Topic, bool) {
@@ -69,19 +91,9 @@ func (s *Server) evolutionTopicCached(ctx context.Context, cache map[string]stor
 // evolutionCleanEvidence rejects the whole proposal when any evidence entry is
 // untrusted, polluted, missing, or outside scope. It falls back to tracing
 // sourceMessageId when the caller did not supply explicit evidence.
-func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, record *store.Approval, p *evolutionPayload) error {
+func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, record *store.Approval, p *evolutionPayload, organizeActive bool, organizeIDs map[string]bool, since time.Time) error {
 	cache := map[string]store.Topic{tp.ID: tp}
 	now := time.Now().UTC()
-	var organizeIDs map[string]bool
-	var since time.Time
-	organizeActive := false
-	if tp.ExternalKey == store.CompanionTopicExternalKey {
-		if mgr := s.companionMgr(); mgr != nil {
-			if ids, wm, active := mgr.ActiveOrganizeScope(); active {
-				organizeIDs, since, organizeActive = ids, wm, true
-			}
-		}
-	}
 	if srcID := strings.TrimSpace(record.SourceMessageID); srcID != "" {
 		if !s.evolutionSourceTurnClean(ctx, cache, tp, srcID) {
 			return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "提案发起回合来源不可信，已跳过自动更新")
