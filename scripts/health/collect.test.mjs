@@ -85,11 +85,9 @@ test("collect.mjs --since-commit seeds state from <sha>^ and matches full-histor
   assert.equal(since.commits[0].i, 1);
 
   const headFields = [
-    "total", "goBiz", "webBiz", "goTest", "webTest", "complexity", "wFileLoc",
-    "longFuncs", "goLongFuncs", "webLongFuncs", "coupling", "goCoupling", "webCoupling",
-    "totalCoupling", "webTotalCoupling", "maxChainDepth", "webCycleNodes",
-    "tables", "routes", "surface", "debt", "codeDebt", "testSkips", "tests",
-    "bigFiles", "maxLoc", "maxFile", "dupRate", "dupLines", "bootKB", "deps", "goDeps", "webDeps", "testRatio",
+    "total", "goBiz", "webBiz", "goTest", "webTest", "complexity", "wFileLoc", "longFuncs", "goLongFuncs", "webLongFuncs", "coupling", "goCoupling",
+    "webCoupling", "totalCoupling", "webTotalCoupling", "maxChainDepth", "webCycleNodes", "tables", "routes", "surface", "debt", "codeDebt",
+    "testSkips", "tests", "bigFiles", "maxLoc", "maxFile", "dupRate", "dupLines", "bootKB", "deps", "goDeps", "webDeps", "testRatio",
   ];
   const fullHead = full.commits.at(-1), sinceHead = since.commits.at(-1);
   for (const field of headFields) assert.deepEqual(sinceHead[field], fullHead[field], `HEAD field ${field} must match full replay`);
@@ -109,12 +107,8 @@ test("collect.mjs --since-commit rejects refs outside first-parent HEAD history"
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /--since-commit .* not a valid commit/);
 
-  repo.git("checkout", "-qb", "side");
-  repo.write("side.txt", "side\n");
-  repo.git("add", "side.txt");
-  repo.git("commit", "-qm", "side commit");
-  const sideSha = repo.git("rev-parse", "HEAD").trim();
-  repo.git("checkout", "-q", "main");
+  repo.git("checkout", "-qb", "side"); repo.write("side.txt", "side\n"); repo.git("add", "side.txt"); repo.git("commit", "-qm", "side commit");
+  const sideSha = repo.git("rev-parse", "HEAD").trim(); repo.git("checkout", "-q", "main");
   const offChain = repo.runNode("scripts/health/collect.mjs", ["--skip-ci", "--since-commit", sideSha, "--out", path.join(repo.dir, "dist/off-chain")]);
   assert.notEqual(offChain.status, 0);
   assert.match(offChain.stderr, /not on the first-parent history of HEAD/);
@@ -131,10 +125,17 @@ test("PR-3b: shared probe targets stay public/sorted and parse CI counts without
   assert.deepEqual([parseTestBudgetCounts("[test-budget-counts:go] passed=10 skipped=2 failed=0", "go"), parseTestBudgetCounts("[web-tests] 602 passed (12.0s)", "web"), parseTestBudgetCounts("68 tests passed", "go")],
     [{ passed: 10, skipped: 2, failed: 0 }, { passed: 602, skipped: null, failed: null }, { passed: null, skipped: null, failed: null }]);
   assert.deepEqual([buildCiCountsSummary({ old: { conclusion: "success", goPassed: 1, at: "2026-01-01T00:00:00Z", runId: 1 } }, "head", true).stale, buildCiCountsSummary({}, "head", false).status], [true, "error"]);
-  const oldRuns = Array.from({ length: 100 }, (_, i) => ({ id: 100 - i, run_attempt: 1, head_sha: `s${i}`, conclusion: "success", updated_at: "2026-01-01T00:00:00Z" }));
+  const oldRuns = Array.from({ length: 100 }, (_, i) => ({ id: 100 - i, run_attempt: i ? 1 : 2, head_sha: `s${i}`, conclusion: "success", updated_at: "2026-01-01T00:00:00Z" }));
   const oldCache = Object.fromEntries(oldRuns.map((r) => [r.head_sha, { runId: r.id, runAttempt: 1, conclusion: "success", goSec: 5, webSec: 5, at: r.updated_at }]));
-  let calls = 0;
-  const r1 = await collectCIDurations(oldRuns, async () => { calls++; return null; }, oldCache, async () => null, "s0");
-  assert.deepEqual([calls, r1.countsError], [1, true]);
-  assert.equal(buildCiCountsSummary({ s0: { conclusion: "success", goPassed: 1, at: "2026-01-01T00:00:00Z", runId: 100 } }, "s0", true, r1.countsError).status, "error");
+  const job = (att) => ({ total_count: 1, jobs: [{ id: 9, run_id: 100, run_attempt: att, head_sha: "s0", name: "go-test (ubuntu-latest)", steps: [{ name: "Run Go tests (Linux)", started_at: "2026-01-01T00:00:00Z", completed_at: "2026-01-01T00:00:10Z" }] }] });
+  let calls = 0, cntCalls = 0;
+  for (const res of [job(1), { total_count: 0, jobs: [] }]) {
+    calls = 0;
+    const r = await collectCIDurations(oldRuns, async () => { calls++; return res; }, oldCache, async () => null, "s0");
+    assert.deepEqual([calls, r.countsError, "goPassed" in r.cache.s0], [1, true, false]);
+  }
+  const r2 = await collectCIDurations([oldRuns[0]], async () => job(2), { s0: oldCache.s0 }, async () => (++cntCalls === 1 ? { webPassed: 608, webSkipped: 0, webFailed: 0, countsError: true } : { goPassed: 1785, goSkipped: 6, goFailed: 0 }), "s0");
+  assert.deepEqual([r2.countsError, "countsError" in r2.cache.s0, "goPassed" in r2.cache.s0], [true, false, false]);
+  const r3 = await collectCIDurations([oldRuns[0]], async () => job(2), r2.cache, async () => ({ goPassed: 1785, goSkipped: 6, goFailed: 0 }), "s0");
+  assert.deepEqual([r3.countsError, r3.cache.s0.goPassed, r3.cache.s0.webPassed], [false, 1785, 608]);
 });
