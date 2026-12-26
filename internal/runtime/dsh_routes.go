@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,7 +16,7 @@ import (
 
 type dshRoutes struct {
 	names             map[string]string
-	rows              []any
+	overlay           []any
 	preferred         string
 	official, account bool
 	keyless           string
@@ -91,6 +93,9 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 	for k := range env {
 		reserved[strings.ToUpper(k)] = true
 	}
+	merged := map[string]any{}
+	disabled := map[string]bool{}
+	needOverlay := false
 	var local []map[string]any
 	for i, file := range []string{"profiles/acp/cordis.patch.yml", "cordis.patch.yml", "profiles/desktop/cordis.patch.yml", "profiles/web/cordis.patch.yml", "profiles/headless/cordis.patch.yml", "settings.yaml"} {
 		var node yaml.Node
@@ -129,6 +134,10 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 			if e.ID == "llm-pi-ai" {
 				providers = dshMap(c["providers"])
 			} else if e.Name == "@deepseek-ai/dsh-llm-pi-ai/provider" {
+				if i < 2 && e.ID != "" {
+					disabled[e.ID] = true
+					needOverlay = true
+				}
 				providers = map[string]any{dshText(c["provider"]): c}
 			}
 			for id, v := range providers {
@@ -143,6 +152,9 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 				stored := len(dshMap(dshMap(records["llm-pi-ai/"+id])["payload"])) > 0
 				keyless := !declared && !stored && dshText(p["baseURL"]) != "" && !has(catalog[id])
 				if !has(dshText(ref)) && !stored && !keyless && (declared || !has(catalog[id])) {
+					if i < 2 && merged[id] == nil {
+						merged[id] = sanitizeDSHProvider(p)
+					}
 					continue
 				}
 				name := dshText(p["displayName"])
@@ -151,29 +163,16 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 				}
 				seen[id] = true
 				r.names[id] = name
-				if i >= 2 || keyless {
-					cfg := map[string]any{}
-					for k, val := range p {
-						if k != "apiKey" && k != "headers" {
-							cfg[k] = val
-						}
-					}
-					headers := map[string]any{}
-					for k, val := range dshMap(p["headers"]) {
-						if !sensitiveDSHHeader(k) {
-							headers[k] = val
-						}
-					}
-					if len(headers) > 0 {
-						cfg["headers"] = headers
-					}
-					cfg["provider"] = id
-					// pi-ai requires a nonempty key even for unauthenticated OpenAI-compatible endpoints.
-					if keyless {
-						local = append(local, cfg)
-					}
-					r.rows = append(r.rows, map[string]any{"id": "clowder-route-" + id, "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": cfg})
+				cfg := sanitizeDSHProvider(p)
+				// pi-ai requires a nonempty key even for unauthenticated OpenAI-compatible endpoints.
+				if keyless {
+					local = append(local, cfg)
+					needOverlay = true
 				}
+				if i >= 2 {
+					needOverlay = true
+				}
+				merged[id] = cfg
 			}
 		}
 	}
@@ -187,7 +186,37 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 			cfg["apiKeyEnv"] = key
 		}
 	}
+	if needOverlay {
+		for _, id := range slices.Sorted(maps.Keys(disabled)) {
+			r.overlay = append(r.overlay, map[string]any{"id": id, "disabled": true})
+		}
+		if len(merged) > 0 {
+			r.overlay = append(r.overlay, map[string]any{
+				"id":     "llm-pi-ai",
+				"config": map[string]any{"providers": merged},
+			})
+		}
+	}
 	return r
+}
+
+func sanitizeDSHProvider(p map[string]any) map[string]any {
+	cfg := map[string]any{}
+	for k, val := range p {
+		if k != "apiKey" && k != "headers" && k != "provider" {
+			cfg[k] = val
+		}
+	}
+	headers := map[string]any{}
+	for k, val := range dshMap(p["headers"]) {
+		if !sensitiveDSHHeader(k) {
+			headers[k] = val
+		}
+	}
+	if len(headers) > 0 {
+		cfg["headers"] = headers
+	}
+	return cfg
 }
 
 func (r dshRoutes) label() string {
@@ -238,14 +267,14 @@ func (r dshRoutes) choose(current string, ids []string) string {
 }
 
 func (r dshRoutes) withOverlay(plan dshLaunchPlan) (dshLaunchPlan, error) {
-	if len(r.rows) == 0 {
+	if len(r.overlay) == 0 {
 		return plan, nil
 	}
 	root, err := os.UserCacheDir()
 	if err != nil {
 		return plan, err
 	}
-	path, err := cacheDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), []any{map[string]any{"insert": r.rows}})
+	path, err := cacheDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), r.overlay)
 	if err != nil {
 		return plan, err
 	}
@@ -255,7 +284,7 @@ func (r dshRoutes) withOverlay(plan dshLaunchPlan) (dshLaunchPlan, error) {
 		}
 		plan.Env[r.keyless] = "local-no-auth"
 	}
-	plan.overlay = r.rows
+	plan.overlay = r.overlay
 	plan.Args = append(append([]string(nil), plan.Args...), "--patch", path)
 	return plan, nil
 }
