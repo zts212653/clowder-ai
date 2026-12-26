@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import type { TopicQueueSnapshot } from "../src/lib/api/topicsTypes.ts";
 import { loadMobileHostAppearance } from "../src/lib/mobileHostAppearance.ts";
 import {
@@ -17,7 +19,7 @@ import {
   reconcileTopicApprovalsSnapshot,
   reconcileTopicQueueSnapshot,
 } from "../src/lib/mobileSyncReconcile.ts";
-import { makeApproval, makeMessage, makeTopic } from "./_helpers.ts";
+import { FakeEventSource, createMinimalReactDom, makeApproval, makeMessage, makeTopic, withViteSSR } from "./_helpers.ts";
 
 const seqMsg = (seq: number, overrides: Parameters<typeof makeMessage>[0] = {}) =>
   makeMessage({ id: `m-${seq}`, topicId: "tp-1", seq, content: `msg-${seq}`, ...overrides });
@@ -173,4 +175,198 @@ test("loadMobileHostAppearance skips fallback listAgents after host switch", asy
   const res = await pending;
   assert.equal(listCalls, 0);
   assert.equal(res.agents, null);
+});
+
+test("mobile search deep jump uses bounded range pages and survives cache, resync, and weak-network races", async (t) => {
+  FakeEventSource.reset();
+  let scrolledId = "";
+  const classes = new Set<string>();
+  const makeTarget = (id: string) => ({
+    closest: () => null,
+    scrollIntoView: () => { scrolledId = id; },
+    offsetWidth: 100,
+    classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) },
+  });
+  const dom = createMinimalReactDom({
+    getElementById: (id) => (id.startsWith("msg-") ? makeTarget(id.slice(4)) : null),
+  });
+  const restore = dom.install();
+
+  const pageUrls: string[] = [];
+  let customMsgHandler: ((url: URL) => Promise<Response> | Response | null) | null = null;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/messages")) {
+      const override = customMsgHandler ? await customMsgHandler(url) : null;
+      if (override) return override;
+      const tid = url.pathname.split("/")[4];
+      const before = Number(url.searchParams.get("beforeSeq") || "0");
+      const after = Number(url.searchParams.get("afterSeq") || "0");
+      const limit = Number(url.searchParams.get("limit") || "15");
+      if (before > 0) pageUrls.push(url.search);
+      const hi = before > 0 ? before - 1 : 420;
+      const lo = Math.max(after + 1, hi - limit + 1);
+      const msgs = Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => seqMsg(lo + i, { topicId: tid }));
+      return Response.json({ messages: msgs, hasMore: lo > after + 1, oldestSeq: msgs[0]?.seq ?? 0, activeAgents: [] });
+    }
+    if (url.pathname.endsWith("/approvals")) return Response.json({ approvals: [] });
+    if (url.pathname.endsWith("/works")) return Response.json({ works: [] });
+    return Response.json({});
+  });
+
+  try {
+    await withViteSSR(async (vite) => {
+      const { useMobileTopicSession } = (await vite.ssrLoadModule("/src/components/mobile/useMobileTopicSession.ts")) as typeof import("../src/components/mobile/useMobileTopicSession.ts");
+      const { useMobileTimelineScroll } = (await vite.ssrLoadModule("/src/components/mobile/useMobileTimelineScroll.ts")) as typeof import("../src/components/mobile/useMobileTimelineScroll.ts");
+      const toastMod = (await vite.ssrLoadModule("/src/lib/toast.ts")) as typeof import("../src/lib/toast.ts");
+      toastMod.resetToastsForTest();
+      toastMod.toast.error("old jump err", { id: "chat-jump-seq" });
+
+      const topics = [makeTopic({ id: "tp-1" }), makeTopic({ id: "tp-2" })];
+      const handled: number[] = [];
+      let latestSession!: ReturnType<typeof useMobileTopicSession>;
+      const noop = () => {};
+      const noopAsync = async () => {};
+      const pickZh = (zh: string) => zh;
+      const onHandled = (s?: number) => { if (s !== undefined) handled.push(s); };
+
+      function MobileHarness({ focusId, focusTargetSeq, focusSeq }: { focusId?: string; focusTargetSeq?: number; focusSeq?: number }) {
+        const session = useMobileTopicSession({
+          activeHostId: "host-1", activeHostSessionReady: true, topics,
+          setTopics: noop, refreshAllHostsInbox: noopAsync, showToast: noop,
+          L: pickZh, onCapturePrependAnchor: noop, onClearPrependAnchor: noop,
+          onPinToBottomNext: noop, onResetScrollForTopic: noop, onCloseSheet: noop,
+        });
+        latestSession = session;
+        useMobileTimelineScroll({
+          activeTopicId: session.activeTopic?.id ?? "",
+          messagesTopicId: session.messagesTopicId,
+          initialSyncPending: session.initialSyncPending,
+          messages: session.messages,
+          hasMoreMessages: session.hasMoreMessages,
+          loadingOlder: session.loadingOlder,
+          onLoadOlder: session.handleLoadOlderMessages,
+          onLoadMessagesToSeq: session.handleLoadMessagesToSeq,
+          focusMessageId: focusId ?? null,
+          focusTargetSeq,
+          focusMessageSeq: focusSeq ?? 0,
+          onFocusMessageHandled: onHandled,
+        });
+        return null;
+      }
+
+      const root = createRoot(dom.container as unknown as Element);
+      const drain = async (pred?: () => boolean) => {
+        for (let i = 0; i < 30; i += 1) {
+          await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+          if (pred?.()) return;
+        }
+      };
+      try {
+        // 1. 420 -> #10 uses 2 range requests (compact=1&limit=200), highlights target, clears lingering jump toast.
+        await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-10", focusTargetSeq: 10, focusSeq: 1 })); });
+        await drain(() => handled.includes(1));
+        assert.deepEqual(pageUrls, ["?compact=1&limit=200&beforeSeq=406", "?compact=1&limit=200&beforeSeq=206"]);
+        assert.equal(latestSession.messages.length, 415);
+        assert.equal(scrolledId, "m-10");
+        assert.equal(classes.has("is-jump-highlight"), true);
+        assert.equal(toastMod.getToasts().some((x) => x.key === "chat-jump-seq"), false);
+
+        // 2. Cached topic A (415 msgs) -> switch to B -> search A #10: must wait for initial snapshot before finishing.
+        await act(async () => { latestSession.selectTopic("tp-2"); });
+        await drain(() => latestSession.messagesTopicId === "tp-2" && !latestSession.initialSyncPending);
+        const initialSnapA = Promise.withResolvers<Response>();
+        let snapAIntercepted = false;
+        customMsgHandler = (url) => {
+          if (url.pathname.includes("/tp-1/") && !url.searchParams.get("beforeSeq") && !snapAIntercepted) {
+            snapAIntercepted = true;
+            return initialSnapA.promise;
+          }
+          return null;
+        };
+        pageUrls.length = 0;
+        await act(async () => {
+          latestSession.selectTopic("tp-1");
+          root.render(React.createElement(MobileHarness, { focusId: "m-10", focusTargetSeq: 10, focusSeq: 2 }));
+        });
+        await drain();
+        assert.equal(handled.includes(2), false, "cached hit must wait for initial snapshot before marking handled");
+        await act(async () => {
+          initialSnapA.resolve(Response.json({
+            messages: Array.from({ length: 15 }, (_, i) => seqMsg(406 + i, { topicId: "tp-1" })),
+            hasMore: true, oldestSeq: 406, activeAgents: [],
+          }));
+        });
+        await drain(() => handled.includes(2));
+        assert.equal(pageUrls.length, 2);
+        assert.equal(latestSession.messages.some((m) => m.id === "m-10"), true);
+
+        // 3. Initial refresh 500 on cached topic unlocks subsequent search; resync during backfill neither sticks loadingOlder nor drops jump.
+        await act(async () => { latestSession.selectTopic("tp-2"); });
+        await drain(() => latestSession.messagesTopicId === "tp-2" && !latestSession.initialSyncPending);
+        let failFirstSnap = true;
+        customMsgHandler = (url) => {
+          if (url.pathname.includes("/tp-1/") && !url.searchParams.get("beforeSeq") && failFirstSnap) {
+            failFirstSnap = false;
+            return Response.json({ error: "net" }, { status: 500 });
+          }
+          return null;
+        };
+        await act(async () => { latestSession.selectTopic("tp-1"); });
+        await drain(() => !latestSession.initialSyncPending);
+        const lateOldPage = Promise.withResolvers<Response>();
+        let holdOnce = true;
+        let resyncFails = true;
+        customMsgHandler = (url) => {
+          if (url.searchParams.get("beforeSeq") && holdOnce) {
+            holdOnce = false;
+            return lateOldPage.promise;
+          }
+          if (!url.searchParams.get("beforeSeq") && resyncFails) {
+            resyncFails = false;
+            return Response.json({ error: "resync-500" }, { status: 500 });
+          }
+          return null;
+        };
+        await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-1", focusTargetSeq: 1, focusSeq: 3 })); });
+        await drain(() => latestSession.loadingOlder);
+        // Trigger resync 500 -> loadingOlder must release; then resync succeeds while old page resolves late -> jump retries & succeeds.
+        const es1 = FakeEventSource.instances.at(-1)!;
+        await act(async () => { es1.emit("resync", {}); });
+        await drain(() => !latestSession.loadingOlder);
+        assert.equal(latestSession.loadingOlder, false, "failed resync must release loadingOlder");
+        await act(async () => { es1.emit("resync", {}); });
+        await drain();
+        await act(async () => { lateOldPage.resolve(Response.json({ messages: [], hasMore: true })); });
+        await drain(() => handled.includes(3));
+        assert.equal(latestSession.messages.some((m) => m.id === "m-1"), true);
+
+        // 4. Superseded delayed 500 never re-pops toast; legacy non-search jump stops after 1 failed 500.
+        const slow500 = Promise.withResolvers<Response>();
+        let legacyCalls = 0;
+        customMsgHandler = (url) => {
+          if (!url.searchParams.get("beforeSeq")) return null;
+          if (Number(url.searchParams.get("limit")) === 200) return slow500.promise;
+          legacyCalls += 1;
+          return Response.json({ error: "500" }, { status: 500 });
+        };
+        await act(async () => { latestSession.selectTopic("tp-2"); });
+        await drain(() => latestSession.messagesTopicId === "tp-2" && !latestSession.initialSyncPending);
+        await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-10", focusTargetSeq: 10, focusSeq: 4 })); });
+        await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-415", focusTargetSeq: 415, focusSeq: 5 })); });
+        await act(async () => { slow500.resolve(Response.json({ error: "500" }, { status: 500 })); });
+        await drain(() => handled.includes(5));
+        assert.equal(handled.includes(4), false);
+        assert.equal(toastMod.getToasts().some((x) => x.key === "chat-jump-seq"), false);
+
+        await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-legacy-missing", focusSeq: 6 })); });
+        await drain();
+        assert.equal(legacyCalls, 1, "legacy non-search focus must stop after 1 failed page instead of looping");
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  } finally {
+    restore();
+  }
 });

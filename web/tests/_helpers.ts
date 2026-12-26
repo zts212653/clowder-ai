@@ -188,3 +188,42 @@ export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): P
     await vite.close();
   }
 }
+
+export function createMinimalReactDom(opts?: { getElementById?: (id: string) => unknown }) {
+  const makeNode = (tag: string, nodeType = 1) => ({
+    nodeType, nodeName: tag.toUpperCase(), tagName: tag.toUpperCase(),
+    childNodes: [] as unknown[], parentNode: null as unknown, style: {},
+    dataset: {} as Record<string, string>, scrollTop: 0, scrollHeight: 12000, clientHeight: 400,
+    isConnected: true, ownerDocument: null as unknown,
+    get firstChild() { return this.childNodes[0] ?? null; },
+    appendChild(c: Record<string, unknown>) { c.parentNode = this; this.childNodes.push(c); return c; },
+    removeChild(c: Record<string, unknown>) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; return c; },
+    insertBefore(c: Record<string, unknown>, ref: unknown) { c.parentNode = this; const i = this.childNodes.indexOf(ref); if (i >= 0) this.childNodes.splice(i, 0, c); else this.childNodes.push(c); return c; },
+    addEventListener() {}, removeEventListener() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 400, height: 400, left: 0, right: 400, width: 400 }),
+    scrollTo({ top }: { top?: number }) { if (typeof top === "number") this.scrollTop = top; },
+  });
+  const doc: Record<string, unknown> = {
+    nodeType: 9, visibilityState: "visible", activeElement: null, defaultView: null as unknown,
+    body: makeNode("body"),
+    createElement: (tag: string) => { const n = makeNode(tag, 1); n.ownerDocument = doc; return n; },
+    createTextNode: (v: string) => { const n = makeNode("#text", 3); (n as Record<string, unknown>).nodeValue = v; n.ownerDocument = doc; return n; },
+    createComment: () => { const n = makeNode("#comment", 8); n.ownerDocument = doc; return n; },
+    getElementById: opts?.getElementById ?? (() => null),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const win: Record<string, unknown> = {
+    document: doc, location: { origin: "http://localhost", pathname: "/", search: "", hash: "" },
+    localStorage: makeMemoryStorage(), HTMLIFrameElement: class {},
+    requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0) as unknown as number,
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {}, performance, Event, CustomEvent,
+  };
+  doc.defaultView = win;
+  const install = () => installGlobals({
+    IS_REACT_ACT_ENVIRONMENT: true, window: win, document: doc, localStorage: win.localStorage,
+    EventSource: FakeEventSource, Element: class {}, HTMLElement: class {},
+    requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  });
+  return { doc, win, makeNode, container: doc.createElement("div") as Record<string, unknown>, install };
+}

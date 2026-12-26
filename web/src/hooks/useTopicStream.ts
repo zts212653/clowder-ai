@@ -16,6 +16,7 @@ import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
   type SeqLoadResult,
+  fetchMessagesToSeq,
   mergePrependedMessages,
   minPositiveSeq,
 } from "../lib/historyWindow";
@@ -334,7 +335,7 @@ function useTopicPagination(params: {
   topicMessagesRef: React.RefObject<TopicMessagesState>;
   paginationEpochRef: React.MutableRefObject<number>;
   paginationLockRef: React.MutableRefObject<{ topicId: string; token: number } | null>;
-  updateBaselineRef: React.RefObject<((items: Message[], hasMore: boolean) => void) | null>;
+  updateBaselineRef: React.RefObject<((incoming: Message[], hasMore: boolean) => Message[]) | null>;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
 }) {
   const {
@@ -368,10 +369,12 @@ function useTopicPagination(params: {
 
   const applyPrependedPage = useCallback(
     (tid: string, incoming: Message[], nextHasMore: boolean, resOldestSeq: number | undefined, loadingOlder: boolean) => {
+      const accepted = updateBaselineRef.current ? updateBaselineRef.current(incoming, nextHasMore) : incoming;
       setTopicMessages((prev) => {
         if (prev.topicId !== tid) return prev;
-        const merged = mergePrependedMessages(incoming, prev.items);
-        updateBaselineRef.current?.(merged, nextHasMore);
+        const prevOldest = minPositiveSeq(prev.items);
+        const bounded = prevOldest > 0 ? accepted.filter((m) => m.seq > 0 && m.seq < prevOldest) : accepted;
+        const merged = mergePrependedMessages(bounded, prev.items);
         return {
           ...prev,
           items: merged,
@@ -413,10 +416,10 @@ function useTopicPagination(params: {
       try {
         const res = await api.listMessages(tid, { steps: "summary" });
         if (isStale()) return;
+        const accepted = updateBaselineRef.current ? updateBaselineRef.current(res.messages, false) : res.messages;
         setTopicMessages((prev) => {
           const baseItems = prev.topicId === tid ? prev.items : (cached?.items ?? []);
-          const merged = mergePrependedMessages(res.messages, baseItems);
-          updateBaselineRef.current?.(merged, false);
+          const merged = mergePrependedMessages(accepted, baseItems);
           return {
             ...prev,
             topicId: tid,
@@ -436,29 +439,20 @@ function useTopicPagination(params: {
   const loadMessagesToSeq = useCallback(async (targetSeq: number) => {
     const { topicId: tid, items, oldestSeq, hasMore } = topicMessagesRef.current;
     if (!tid || tid !== activeTopicIdRef.current) return "stale";
-    if (items.some(m => m.seq === targetSeq)) return "found";
+    if (items.some((m) => m.seq === targetSeq)) return "found";
     if (!hasMore || oldestSeq <= targetSeq) return "missing";
-    return runWithPaginationLock<SeqLoadResult>(tid, "stale", async isStale => {
-      const afterSeq = Math.max(0, targetSeq - 20);
-      let beforeSeq = oldestSeq;
-      const pages: Message[][] = [];
-      let more = true;
-      try {
-        while (pages.length < 10 && more && beforeSeq > targetSeq) {
-          const res = await api.listMessages(tid, { afterSeq, beforeSeq, limit: 200, steps: "summary" });
-          if (isStale()) return "stale";
-          more = Boolean(res.hasMore);
-          if (!res.messages.length) break;
-          pages.push(res.messages);
-          beforeSeq = res.messages[0].seq;
-        }
-        const incoming = pages.reverse().flat();
-        if (incoming.length) applyPrependedPage(tid, incoming, afterSeq > 0 || more, beforeSeq, false);
-        if (incoming.some(m => m.seq === targetSeq)) return "found";
-        return pages.length >= 10 && more && beforeSeq > targetSeq ? "capped" : "missing";
-      } catch {
-        return isStale() ? "stale" : "error";
-      }
+    return runWithPaginationLock<SeqLoadResult>(tid, "stale", async (isStale) => {
+      const res = await fetchMessagesToSeq({
+        targetSeq,
+        oldestSeq,
+        hasMore,
+        fetchPage: ({ afterSeq, beforeSeq, limit }) =>
+          api.listMessages(tid, { afterSeq, beforeSeq, limit, steps: "summary" }),
+        isStale,
+      });
+      if (isStale() || res.status === "stale") return "stale";
+      if (res.messages.length) applyPrependedPage(tid, res.messages, res.hasMore, res.oldestSeq, false);
+      return res.status;
     });
   }, [activeTopicIdRef, applyPrependedPage, runWithPaginationLock, topicMessagesRef]);
   const backfillToAnchor = useCallback(
@@ -603,7 +597,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
   const promptedAuthMsgIdsRef = useRef<Set<string>>(new Set());
   const fsTreeListenerRef = useRef<((listing: TreeListing) => void) | null>(null);
   const syncMessagesSnapshotRef = useRef<(() => Promise<boolean>) | null>(null);
-  const updateBaselineRef = useRef<((items: Message[], hasMore: boolean) => void) | null>(null);
+  const updateBaselineRef = useRef<((incoming: Message[], hasMore: boolean) => Message[]) | null>(null);
   const watchClientId = useMemo(() => (activeTopicId ? makeWatchClientId() : ""), [activeTopicId]);
 
   const subscribeFSTree = useCallback((listener: (listing: TreeListing) => void) => {

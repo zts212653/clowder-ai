@@ -9,6 +9,7 @@ import {
 } from "../lib/api";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
+  mergePrependedMessages,
   minPositiveSeq,
   reconcilePagedSnapshot,
 } from "../lib/historyWindow";
@@ -273,6 +274,27 @@ function createEmptyDesktopSync(token: number): ActiveDesktopSync {
   return { token, events: [], agentEvents: [] };
 }
 
+function prependConfirmedHistory(
+  baseline: { items: Message[]; hasMore: boolean },
+  incoming: Message[],
+  hasMore: boolean,
+  activeEvents: TopicStreamEvent[] | undefined,
+): { baseline: { items: Message[]; hasMore: boolean }; accepted: Message[] } {
+  const curOldest = minPositiveSeq(baseline.items);
+  const deletedIds = new Set(
+    (activeEvents ?? [])
+      .filter((e): e is Extract<TopicStreamEvent, { type: "message_deleted" }> => e.type === "message_deleted")
+      .map((e) => e.messageId),
+  );
+  const accepted = incoming.filter(
+    (m) => m.seq > 0 && (curOldest === 0 || m.seq < curOldest) && !deletedIds.has(m.id),
+  );
+  if (accepted.length > 0) {
+    return { baseline: { items: mergePrependedMessages(accepted, baseline.items), hasMore }, accepted };
+  }
+  return { baseline: hasMore ? baseline : { items: baseline.items, hasMore: false }, accepted };
+}
+
 export function createTopicStreamController(params: {
   topicId: string;
   topicCacheKey: string;
@@ -324,8 +346,6 @@ export function createTopicStreamController(params: {
         prev.topicId === topicId && prev.authoritative ? { ...prev, authoritative: false } : prev,
       );
     }
-    const baselineItems = confirmedBaseline.items;
-    const baselineHasMore = confirmedBaseline.hasMore;
     const token = ++syncToken;
     const prior = activeSync && activeSync.token === 0 ? activeSync : null;
     const sync = createEmptyDesktopSync(token);
@@ -355,12 +375,15 @@ export function createTopicStreamController(params: {
         msgRes.activeAgentStates ?? {},
         captured?.agentEvents ?? [],
       );
-      const merged = reconcilePagedSnapshot(baselineItems, baselineHasMore, latestItems, latestHasMore, {
+      const prevOldest = minPositiveSeq(confirmedBaseline.items);
+      const merged = reconcilePagedSnapshot(confirmedBaseline.items, confirmedBaseline.hasMore, latestItems, latestHasMore, {
         rawSnapshot: rawMsgs,
         latestOldestSeq: msgRes.oldestSeq,
       });
       confirmedBaseline = { items: merged.items, hasMore: merged.hasMore };
-      if (!merged.keptOlder) {
+      const windowContinuous =
+        merged.keptOlder || (latestHasMore && prevOldest > 0 && merged.oldestSeq === prevOldest);
+      if (!windowContinuous) {
         paginationEpochRef.current += 1;
         paginationLockRef.current = null;
       }
@@ -372,7 +395,7 @@ export function createTopicStreamController(params: {
           : merged.items;
         const nextAuthoritative =
           markAuthoritative || (sameTopic && !suspendAuthoritative && Boolean(prev.authoritative));
-        const nextLoadingOlder = merged.keptOlder && sameTopic ? prev.loadingOlder : false;
+        const nextLoadingOlder = windowContinuous && sameTopic ? prev.loadingOlder : false;
         setCached(
           topicCacheKey,
           buildCachedTopicSnapshot(stabilizedItems, merged.hasMore, nextAgents, nextStates),
@@ -430,6 +453,12 @@ export function createTopicStreamController(params: {
   };
 
   const dispatchStreamEvent = (ev: TopicStreamEvent, touch?: StreamAgentTouch) => {
+    if (ev.type === "message_deleted") {
+      confirmedBaseline = {
+        ...confirmedBaseline,
+        items: confirmedBaseline.items.filter((m) => m.id !== ev.messageId),
+      };
+    }
     if (activeSync) {
       activeSync.events.push(ev);
       if (touch) {
@@ -448,8 +477,10 @@ export function createTopicStreamController(params: {
     if (activeSync) activeSync.agentEvents.push({ type: "agent_status", status: st });
   };
 
-  const updateConfirmedBaseline = (items: Message[], hasMore: boolean) => {
-    if (!activeSync) confirmedBaseline = { items, hasMore };
+  const updateConfirmedBaseline = (incoming: Message[], hasMore: boolean): Message[] => {
+    const next = prependConfirmedHistory(confirmedBaseline, incoming, hasMore, activeSync?.events);
+    confirmedBaseline = next.baseline;
+    return next.accepted;
   };
 
   return {

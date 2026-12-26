@@ -38,7 +38,7 @@ export interface MobileHeaderProps {
   onRetryConnection: () => void;
   onDismissStatus: () => void;
   onJumpAttention?: () => void;
-  onSelectSearchMessage: (messageId: string) => void;
+  onSelectSearchMessage: (messageId: string, targetSeq?: number) => void;
 }
 
 function MobileHeaderTitle({
@@ -130,7 +130,7 @@ function MobileInTopicSearchBar({
   agentById: Map<string, Agent>;
   L: (zh: string, en: string) => string;
   onClose: () => void;
-  onSelectMessage: (messageId: string) => void;
+  onSelectMessage: (messageId: string, targetSeq?: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
@@ -201,7 +201,7 @@ function MobileInTopicSearchBar({
                   type="button"
                   className="m-topic-search-hit"
                   onClick={() => {
-                    onSelectMessage(hit.messageId);
+                    onSelectMessage(hit.messageId, hit.seq);
                     onClose();
                   }}
                 >

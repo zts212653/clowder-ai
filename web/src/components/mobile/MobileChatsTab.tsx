@@ -36,7 +36,7 @@ export interface MobileChatsTabProps {
   hostConfirmedOffline: boolean;
   hostLoadError: string;
   L: (zh: string, en: string) => string;
-  onSelectTopic: (tid: string, focusMessageId?: string) => void;
+  onSelectTopic: (tid: string, focusMessageId?: string, focusTargetSeq?: number) => void;
   onOpenNewTopic: () => void;
   onOpenDevices: () => void;
   onRetryConnection: () => void;
@@ -190,7 +190,7 @@ function MessageSearchHitsSection({
   searching: boolean;
   agentById: Map<string, Agent>;
   L: (zh: string, en: string) => string;
-  onSelectHit: (topicId: string, messageId: string) => void;
+  onSelectHit: (topicId: string, messageId: string, targetSeq?: number) => void;
 }) {
   return (
     <>
@@ -208,7 +208,7 @@ function MessageSearchHitsSection({
                 <button
                   type="button"
                   className="m-bs-row m-search-hit-row"
-                  onClick={() => onSelectHit(hit.topicId, hit.messageId)}
+                  onClick={() => onSelectHit(hit.topicId, hit.messageId, hit.seq)}
                 >
                   {ag ? (
                     <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} />
@@ -320,7 +320,7 @@ function MobileChatsListBody({
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
   L: (zh: string, en: string) => string;
-  onSelectTopic: (tid: string, focusMessageId?: string) => void;
+  onSelectTopic: (tid: string, focusMessageId?: string, focusTargetSeq?: number) => void;
 }) {
   if (trimmedQuery) {
     return (
@@ -338,7 +338,7 @@ function MobileChatsListBody({
           searching={searching}
           agentById={agentById}
           L={L}
-          onSelectHit={(tid, mid) => onSelectTopic(tid, mid)}
+          onSelectHit={(tid, mid, seq) => onSelectTopic(tid, mid, seq)}
         />
       </>
     );
