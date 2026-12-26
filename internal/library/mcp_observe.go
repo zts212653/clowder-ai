@@ -7,7 +7,7 @@ import (
 
 type mcpEvidence struct {
 	MCPObservation
-	expected, matched, different, active bool
+	expected, matched, different, active, unmanaged bool
 }
 type mcpObservations map[string]*mcpEvidence
 
@@ -34,7 +34,7 @@ func (obs mcpObservations) expectDirect(ids []string, routed bool, servers map[s
 	}
 }
 
-func (obs mcpObservations) record(s MCPServer, incomplete bool, ids []string, path string, routed bool) (*mcpEvidence, bool) {
+func (obs mcpObservations) record(s MCPServer, incomplete bool, ids []string, path string, routed, managed bool) (*mcpEvidence, bool) {
 	o := obs[s.Name]
 	if o == nil {
 		o = &mcpEvidence{MCPObservation: MCPObservation{Name: s.Name}}
@@ -50,6 +50,7 @@ func (obs mcpObservations) record(s MCPServer, incomplete bool, ids []string, pa
 	}
 	o.ParseIncomplete = o.ParseIncomplete || incomplete
 	o.active = o.active || (!incomplete && (!o.InLibrary || o.Disabled || !routed))
+	o.unmanaged = o.unmanaged || !managed
 	diff := o.InLibrary && (incomplete || o.LibraryHash != mcpConfigFingerprint(normalizeForCompare(s), false))
 	o.matched = o.matched || !diff
 	o.different = o.different || diff
@@ -68,6 +69,7 @@ func buildMCPObservations(obs mcpObservations) []MCPObservation {
 		add(o.InLibrary, "in_library")
 		add(o.Disabled, "library_disabled")
 		add(len(o.Agents) > 0, "external_present")
+		add(e.unmanaged, "external_unmanaged")
 		add(e.active, "external_still_enabled")
 		add(e.different, "external_differs_from_library")
 		add(o.ParseIncomplete, "external_unverified")

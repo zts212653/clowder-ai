@@ -1,6 +1,6 @@
 import { ArrowUpRight, Brain, FolderOpen, Globe, Layers, Pencil, Search, Terminal, Trash2 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { api, type BrowserStatus, type LibraryDiscoveredMCPGroup, type LibraryMCPServer, type LibraryTargetInfo, type LibraryViewData, type WebSearchStatus } from "../../lib/api";
+import { api, type BrowserStatus, type LibraryDiscoveredMCPGroup, type LibraryMcpObservation, type LibraryMCPServer, type LibraryTargetInfo, type LibraryViewData, type WebSearchStatus } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AgentHandChips } from "./LibraryAgentIcons";
 import { type BrowserUninstallState } from "./BrowserMcpModals";
@@ -91,13 +91,14 @@ interface McpServerRowActionsProps {
   busy: boolean;
   onEdit: (srv: LibraryMCPServer) => void;
   onDelete: () => void;
+  onDisable?: () => void;
   onSetMemoryGuide: (where: "library" | undefined) => void;
   runMutation: RunLibraryMutation;
 }
 
 function McpServerRowActions({
   srv, isBuiltInBrowser, isBuiltInMemory, isBuiltInSearch, isArtifacts,
-  manage, routerEnabled, routeMode, busy, onEdit, onDelete, onSetMemoryGuide, runMutation,
+  manage, routerEnabled, routeMode, busy, onEdit, onDelete, onDisable, onSetMemoryGuide, runMutation,
 }: McpServerRowActionsProps) {
   const { L } = useI18n();
   const deleteTitle = isBuiltInBrowser
@@ -173,6 +174,10 @@ function McpServerRowActions({
         className={`toggle-switch lib-switch${!srv.disabled ? " is-on" : ""}`}
         disabled={busy}
         onClick={async () => {
+          if (!srv.disabled && onDisable) {
+            onDisable();
+            return;
+          }
           const res = await runMutation(() => api.toggleLibraryMCP(srv.name, Boolean(srv.disabled)));
           if (res && isBuiltInMemory) onSetMemoryGuide(srv.disabled ? "library" : undefined);
         }}
@@ -208,6 +213,9 @@ interface McpServerRowProps {
   onSetMemoryGuide: (where: "library" | undefined) => void;
   runMutation: RunLibraryMutation;
   localDiff?: LibraryDiscoveredMCPGroup;
+  observation?: LibraryMcpObservation;
+  onCleanupExternal?: (name: string) => void;
+  onRequestExternalConfirm?: (action: "disable" | "delete", name: string) => void;
   problems?: LibraryViewData["problems"];
   libraryDir: string;
   setBusy: (b: boolean) => void;
@@ -221,7 +229,7 @@ export function McpServerRow({
   artifactDot, artifactStatus, onManageBrowser, onManageSearch, onOpenMemory,
   onOpenWorks, onEdit, onUninstallBrowser, onToggleArtifacts,
   onToggleBuiltInMemory, onUninstallWebSearch, onSetMemoryGuide, runMutation,
-  localDiff, problems, libraryDir, setBusy, setNotice, applyView,
+  localDiff, observation, onCleanupExternal, onRequestExternalConfirm, problems, libraryDir, setBusy, setNotice, applyView,
 }: McpServerRowProps) {
   const { L } = useI18n();
   const [diffOpen, setDiffOpen] = useState(false);
@@ -257,6 +265,8 @@ export function McpServerRow({
   const summary = isRemote ? srv.url : [srv.command, ...(srv.args ?? [])].filter(Boolean).join(" ");
 
   const browserConn = resolveBrowserConnState(browserStatus);
+  const isBuiltIn = isBuiltInBrowser || isArtifacts || isBuiltInMemory || isBuiltInSearch;
+  const unmanagedExt = !isBuiltIn && Boolean(observation?.states.includes("external_unmanaged"));
   const handleDelete = () => {
     if (isBuiltInBrowser) {
       onUninstallBrowser(defaultBrowserUninstallState(browserConn.extensionConnected));
@@ -265,6 +275,10 @@ export function McpServerRow({
     if (isArtifacts) { void onToggleArtifacts(false); return; }
     if (isBuiltInMemory) { void onToggleBuiltInMemory(false); return; }
     if (isBuiltInSearch) { void onUninstallWebSearch(); return; }
+    if (unmanagedExt && onRequestExternalConfirm) {
+      onRequestExternalConfirm("delete", srv.name);
+      return;
+    }
     void runMutation(() => api.deleteLibraryMCP(srv.name), L(`已删除 MCP「${srv.name}」`, `Deleted MCP "${srv.name}"`));
   };
 
@@ -303,14 +317,23 @@ export function McpServerRow({
           srv={srv} isBuiltInBrowser={isBuiltInBrowser} isBuiltInMemory={isBuiltInMemory}
           isBuiltInSearch={isBuiltInSearch} isArtifacts={isArtifacts} manage={manage}
           routerEnabled={routerEnabled} routeMode={routeMode} busy={busy}
-          onEdit={onEdit} onDelete={handleDelete} onSetMemoryGuide={onSetMemoryGuide}
+          onEdit={onEdit} onDelete={handleDelete}
+          onDisable={unmanagedExt && onRequestExternalConfirm ? () => onRequestExternalConfirm("disable", srv.name) : undefined}
+          onSetMemoryGuide={onSetMemoryGuide}
           runMutation={runMutation}
         />
       </div>
 
       {isBuiltInMemory && memoryHint("library")}
       {srv.disabled ? (
-        <div className="lib-row-foot">{L("已停用", "Disabled")}</div>
+        <div className="lib-row-foot">
+          <span>{L("已停用", "Disabled")}</span>
+          {onCleanupExternal && observation?.states.includes("external_present") && (
+            <button type="button" className="btn ghost btn-sm" disabled={busy} onClick={() => onCleanupExternal(srv.name)}>
+              {failedAgents.size > 0 ? L("重试清理", "Retry cleanup") : L("清理外部配置", "Clean external")}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="lib-row-foot">
           <AgentHandChips

@@ -475,4 +475,23 @@ func TestGetLibraryMCPEndpointAndTakeoverCleanupHTTP(t *testing.T) {
 	if len(cleanResp.View.Problems) != len(viewBefore.Problems) {
 		t.Fatalf("HTTP cleanup clobbered unrelated view.Problems: before=%+v after=%+v", viewBefore.Problems, cleanResp.View.Problems)
 	}
+
+	// Reused residual cleanup endpoint handles disabled library MCP entries; toggle/delete pass cleanupExternal.
+	var toggleResp struct {
+		Sync library.SyncResult `json:"sync"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/library/mcp/demo-ext/toggle", map[string]any{
+		"enabled": false, "cleanupExternal": true,
+	}), http.StatusOK, &toggleResp)
+	if toggleResp.Sync.Cleanup == nil {
+		t.Fatalf("expected cleanup summary on toggle cleanupExternal=true, got %+v", toggleResp.Sync)
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/library/mcp/residuals/demo-ext/cleanup", nil), http.StatusOK, &cleanResp)
+	var delResp struct {
+		Sync library.SyncResult `json:"sync"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodDelete, "/api/v1/library/mcp/demo-ext?cleanupExternal=true", nil), http.StatusOK, &delResp)
+	if delResp.Sync.Cleanup == nil {
+		t.Fatalf("expected cleanup summary on delete cleanupExternal=true, got %+v", delResp.Sync)
+	}
 }

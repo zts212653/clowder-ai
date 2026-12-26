@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"gopkg.in/yaml.v3"
 )
@@ -38,68 +39,84 @@ func (m *Manager) CleanupBuiltinMCPResidual(name string) (MCPCleanupResult, erro
 		return MCPCleanupResult{}, fmt.Errorf("built-in Clowder MCP %q is already registered in library; uninstall it instead", name)
 	}
 
-	targets := m.targets()
-	res := MCPCleanupResult{
-		Name: name,
-		Sync: SyncResult{SyncedAt: time.Now().UTC()},
+	res, appliedChanged := m.cleanupMCPResidualLocked(lib, name, true)
+	if appliedChanged {
+		if err := m.saveLocked(lib); err != nil {
+			return res, err
+		}
 	}
+	return res, nil
+}
+
+// CleanupLibraryMCP backs up each user-level agent config file and removes entries
+// matching a disabled library MCP server name. Parse/read errors are reported in Failed.
+func (m *Manager) CleanupLibraryMCP(name string) (MCPCleanupResult, error) {
+	name = strings.TrimSpace(name)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, _, err := m.loadLocked()
+	if err != nil {
+		return MCPCleanupResult{}, err
+	}
+	idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+	if idx < 0 {
+		return MCPCleanupResult{}, fmt.Errorf("MCP server %q not found", name)
+	}
+	if !lib.MCP[idx].Disabled {
+		return MCPCleanupResult{}, fmt.Errorf("disable MCP server %q before cleaning external configs", name)
+	}
+	res, appliedChanged := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
+	if appliedChanged {
+		if err := m.saveLocked(lib); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+func (m *Manager) cleanupLibraryMCPLocked(lib *Library, srv MCPServer) (MCPCleanupResult, bool) {
+	return m.cleanupMCPResidualLocked(lib, srv.Name, false)
+}
+
+func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnly bool) (MCPCleanupResult, bool) {
+	builtinOnly = builtinOnly || isBuiltinMCPName(name)
+	res := MCPCleanupResult{Name: name, Sync: SyncResult{SyncedAt: time.Now().UTC()}}
 	backupRoot := m.backupRootDir()
 	appliedChanged := false
 	touchedScopes := map[string]bool{}
-
-	for _, g := range groupMCPTargets(targets) {
+	for _, g := range groupAllMCPTargets(m.targets()) {
 		t := g.primary
-		allPaths := append([]string{t.MCPPath}, t.MCPAlso...)
 		var grpErr error
 		removedAny := false
-		for _, p := range allPaths {
-			if _, serr := os.Stat(p); os.IsNotExist(serr) {
-				continue
-			}
-			// Verify EACH file independently for an authentic built-in residual.
-			var verifiedResidual bool
-			for _, item := range readAgentMCPServersParsed(p, t.MCPFormat) {
-				if item.Server.Name == name && m.isBuiltinMCPResidual(item.Server) {
-					verifiedResidual = true
-					break
+		for _, p := range append([]string{t.MCPPath}, t.MCPAlso...) {
+			backupFn := func() error {
+				bpath, berr := backupConfigFileInto(backupRoot, t.ID, p)
+				if berr != nil {
+					return fmt.Errorf("backup %s: %w", p, berr)
 				}
+				if bpath != "" && !slices.Contains(res.BackupPaths, bpath) {
+					res.BackupPaths = append(res.BackupPaths, bpath)
+				}
+				return nil
 			}
-			if !verifiedResidual {
-				continue
-			}
-			touchedScopes[t.ID] = true
-
-			bpath, berr := backupConfigFileInto(backupRoot, t.ID, p)
-			if berr != nil {
-				grpErr = fmt.Errorf("backup %s: %w", p, berr)
-				break
-			}
-			if bpath != "" && !slices.Contains(res.BackupPaths, bpath) {
-				res.BackupPaths = append(res.BackupPaths, bpath)
-			}
-			changed, rerr := m.removeVerifiedBuiltinEntry(p, t.MCPFormat, name, t.ID == "claude")
+			changed, rerr := m.removeMCPByPredicate(p, t.MCPFormat, name, t.ID == "claude", builtinOnly, backupFn)
 			if rerr != nil {
+				touchedScopes[t.ID] = true
 				grpErr = rerr
 				break
 			}
 			if changed {
+				touchedScopes[t.ID] = true
 				removedAny = true
+				m.invalidateMCPFileCache(p, t.MCPFormat)
 			}
-			m.invalidateMCPFileCache(p, t.MCPFormat)
 		}
-
 		if grpErr != nil {
 			if res.Failed == nil {
 				res.Failed = map[string]string{}
 			}
 			res.Failed[t.ID] = grpErr.Error()
-			res.Sync.Problems = append(res.Sync.Problems, Problem{
-				Scope: t.ID,
-				Kind:  "mcp",
-				Item:  name,
-				Path:  t.MCPPath,
-				Error: grpErr.Error(),
-			})
+			res.Sync.Problems = append(res.Sync.Problems, Problem{Scope: t.ID, Kind: "mcp", Item: name, Path: t.MCPPath, Error: grpErr.Error()})
 			continue
 		}
 		if removedAny {
@@ -114,17 +131,11 @@ func (m *Manager) CleanupBuiltinMCPResidual(name string) (MCPCleanupResult, erro
 			}
 		}
 	}
-
 	sort.Strings(res.Removed)
 	sort.Strings(res.BackupPaths)
-	if appliedChanged {
-		if err := m.saveLocked(lib); err != nil {
-			return res, err
-		}
-	}
 	m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, res.Sync.Problems)
 	m.writeSeq++
-	return res, nil
+	return res, appliedChanged
 }
 
 // TakeoverDiscoveredMCP imports an unregistered discovered external MCP server
@@ -410,7 +421,7 @@ func backupConfigFileInto(backupRoot, agentID, path string) (string, error) {
 	return dst, nil
 }
 
-func (m *Manager) removeVerifiedBuiltinEntry(path string, format mcpFormat, name string, useClaudeLock bool) (bool, error) {
+func (m *Manager) removeMCPByPredicate(path string, format mcpFormat, name string, useClaudeLock, builtinOnly bool, beforeWrite func() error) (bool, error) {
 	if useClaudeLock {
 		unlock, lerr := acquireMkdirLock(path, 5*time.Second)
 		if lerr != nil {
@@ -420,21 +431,30 @@ func (m *Manager) removeVerifiedBuiltinEntry(path string, format mcpFormat, name
 	}
 	switch format {
 	case fmtCodex, fmtGrok:
-		return removeTOMLMCPServerEntry(path, name)
+		return removeTOMLMCPServerEntry(path, name, builtinOnly, m.isBuiltinMCPResidual, beforeWrite)
 	case fmtDsh:
-		return m.removeDshBuiltinEntry(path, name)
+		return removeDshEntryMatch(path, name, func(plugin *yaml.Node) bool {
+			if !builtinOnly {
+				return true
+			}
+			parsed, ok := parseDshPluginNode(plugin)
+			return ok && m.isBuiltinMCPResidual(parsed.Server)
+		}, beforeWrite)
 	default:
-		return removeJSONMCPServerEntry(path, format, name)
+		return removeJSONMCPServerEntry(path, format, name, builtinOnly, m.isBuiltinMCPResidual, beforeWrite)
 	}
 }
 
-func removeJSONMCPServerEntry(path string, format mcpFormat, name string) (bool, error) {
+func removeJSONMCPServerEntry(path string, format mcpFormat, name string, builtinOnly bool, isBuiltin func(MCPServer) bool, beforeWrite func() error) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
 		return false, err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return false, nil
 	}
 	var root map[string]any
 	if err := json.Unmarshal(stripJSONComments(raw), &root); err != nil {
@@ -449,25 +469,27 @@ func removeJSONMCPServerEntry(path string, format mcpFormat, name string) (bool,
 		cur = mp[k]
 	}
 	servers, ok := cur.(map[string]any)
-	if !ok {
+	val, exists := servers[name]
+	if !ok || !exists {
 		return false, nil
 	}
-	if _, exists := servers[name]; !exists {
-		return false, nil
+	if builtinOnly {
+		if item, pok := parseJSONMCPServerEntry(name, val, format); !pok || !isBuiltin(item.Server) {
+			return false, nil
+		}
+	}
+	if err := beforeWrite(); err != nil {
+		return false, err
 	}
 	delete(servers, name)
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
 		return false, err
 	}
-	out = append(out, '\n')
-	if err := atomicWriteFile(path, out, 0o600); err != nil {
-		return false, err
-	}
-	return true, nil
+	return true, atomicWriteFile(path, append(out, '\n'), 0o600)
 }
 
-func removeTOMLMCPServerEntry(path, name string) (bool, error) {
+func removeTOMLMCPServerEntry(path, name string, builtinOnly bool, isBuiltin func(MCPServer) bool, beforeWrite func() error) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -476,24 +498,37 @@ func removeTOMLMCPServerEntry(path, name string) (bool, error) {
 		return false, err
 	}
 	orig := string(raw)
-	useCRLF := strings.Contains(orig, "\r\n")
-	norm := strings.ReplaceAll(orig, "\r\n", "\n")
-	var lines []string
-	if strings.TrimSpace(norm) != "" {
-		lines = strings.Split(strings.TrimRight(norm, "\n"), "\n")
-	}
-	outLines := mergeTOMLMCPLines(lines, map[string][]string{}, nil, map[string]bool{name: true})
-	next := formatTOMLOutput(outLines, useCRLF)
-	if next == orig {
+	if len(strings.TrimSpace(orig)) == 0 {
 		return false, nil
 	}
-	if err := atomicWriteFile(path, []byte(next), 0o600); err != nil {
+	var root map[string]any
+	if _, err := toml.Decode(strings.TrimPrefix(orig, "\xef\xbb\xbf"), &root); err != nil {
+		return false, fmt.Errorf("parse %s: %w", path, err)
+	}
+	servers, ok := root["mcp_servers"].(map[string]any)
+	val, exists := servers[name]
+	if !ok || !exists {
+		return false, nil
+	}
+	if builtinOnly {
+		if item, pok := parseTOMLMCPServerEntry(name, val); !pok || !isBuiltin(item.Server) {
+			return false, nil
+		}
+	}
+	useCRLF := strings.Contains(orig, "\r\n")
+	norm := strings.ReplaceAll(orig, "\r\n", "\n")
+	lines := strings.Split(strings.TrimRight(norm, "\n"), "\n")
+	next := formatTOMLOutput(mergeTOMLMCPLines(lines, map[string][]string{}, nil, map[string]bool{name: true}), useCRLF)
+	if next == orig {
+		return false, fmt.Errorf("cannot remove TOML MCP entry %q in %s (unsupported layout)", name, path)
+	}
+	if err := beforeWrite(); err != nil {
 		return false, err
 	}
-	return true, nil
+	return true, atomicWriteFile(path, []byte(next), 0o600)
 }
 
-func (m *Manager) removeDshBuiltinEntry(path, name string) (bool, error) {
+func removeDshEntryMatch(path, name string, match func(*yaml.Node) bool, beforeWrite func() error) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -523,7 +558,7 @@ func (m *Manager) removeDshBuiltinEntry(path, name string) (bool, error) {
 		}
 		keptPlugins := make([]*yaml.Node, 0, len(insertNode.Content))
 		for _, plugin := range insertNode.Content {
-			if parsed, ok := parseDshPluginNode(plugin); ok && parsed.Server.Name == name && m.isBuiltinMCPResidual(parsed.Server) {
+			if sn, ok, _ := dshPluginNodeMeta(plugin, entry); ok && sn == name && match(plugin) {
 				removed = true
 				continue
 			}
@@ -537,6 +572,9 @@ func (m *Manager) removeDshBuiltinEntry(path, name string) (bool, error) {
 	}
 	if !removed {
 		return false, nil
+	}
+	if err := beforeWrite(); err != nil {
+		return false, err
 	}
 	seq.Content = keptEntries
 	var out []byte

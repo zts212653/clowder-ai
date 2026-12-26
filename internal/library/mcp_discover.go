@@ -129,14 +129,20 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 	libDiffByName := map[string][]discoveredEntry{}
 	seenDiscovered := map[string]bool{}
 
-	for _, g := range groupMCPTargets(targets) {
+	for _, g := range groupAllMCPTargets(targets) {
 		t := g.primary
 		ids := make([]string, 0, len(g.members))
+		anyInstalled := false
 		for _, member := range g.members {
 			ids = append(ids, member.ID)
+			if member.Installed {
+				anyInstalled = true
+			}
 		}
 		routed := lib.MCPRouter && EffectiveAgentRouterMode(lib, t.ID, ids...) != AgentRouterModeDirect
-		obs.expectDirect(ids, routed, libByName)
+		if anyInstalled {
+			obs.expectDirect(ids, routed, libByName)
+		}
 		allPaths := append([]string{t.MCPPath}, t.MCPAlso...)
 		for _, p := range allPaths {
 			found := m.readAgentMCPServersCached(p, t.MCPFormat)
@@ -149,9 +155,18 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 					continue
 				}
 
-				o, diff := obs.record(srv, item.ParseIncomplete, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter)
+				managed := false
+				if anyInstalled {
+					for _, member := range g.members {
+						if member.Installed && slices.Contains(lib.Applied[member.ID].MCP, srv.Name) {
+							managed = true
+							break
+						}
+					}
+				}
+				o, diff := obs.record(srv, item.ParseIncomplete, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter, managed)
 				if o.InLibrary {
-					if diff {
+					if diff && anyInstalled {
 						libDiffByName[srv.Name] = append(libDiffByName[srv.Name], discoveredEntry{
 							AgentID:         t.ID,
 							AgentName:       t.Name,
@@ -179,6 +194,9 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 					if m.isStaleClowderBin(srv.Command) {
 						res.StalePath = true
 					}
+					continue
+				}
+				if !anyInstalled {
 					continue
 				}
 

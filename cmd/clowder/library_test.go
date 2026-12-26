@@ -88,4 +88,24 @@ func TestLibraryCLIWorkflow(t *testing.T) {
 	if !strings.Contains(restoreOut, library.UserProfileSetID) {
 		t.Fatalf("unexpected restore output:\n%s", restoreOut)
 	}
+
+	// 6. MCP cleanup + off/rm --cleanup-external (and non-zero exit on cleanup failure)
+	run("", "mcp", "off", "demo", "--cleanup-external")
+	cleanupOut := run("", "mcp", "cleanup", "demo", "--json")
+	if !strings.Contains(cleanupOut, `"name": "demo"`) {
+		t.Fatalf("unexpected mcp cleanup json:\n%s", cleanupOut)
+	}
+	claudePath := filepath.Join(home, ".claude.json")
+	_ = os.WriteFile(claudePath, []byte(`{"mcpServers":{"demo":{"command":"npx","args":["-y","demo-mcp"],"env":{"FOO":"bar"}}}}`+"\n"), 0o600)
+	blocker := filepath.Join(home, ".clowder-l", "library", "backups")
+	_ = os.RemoveAll(blocker)
+	if err := os.WriteFile(blocker, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var failBuf bytes.Buffer
+	if err := runLibraryWithManager(mgr, []string{"mcp", "cleanup", "demo"}, strings.NewReader(""), &failBuf); err == nil {
+		t.Fatalf("expected non-zero error on cleanup failure, out=%s", failBuf.String())
+	}
+	_ = os.Remove(blocker)
+	run("", "mcp", "rm", "demo", "--cleanup-external")
 }
