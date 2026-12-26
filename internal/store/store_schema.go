@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS topics (
 	id TEXT PRIMARY KEY,
 	title TEXT NOT NULL,
 	title_source TEXT NOT NULL DEFAULT '',
+	title_history TEXT NOT NULL DEFAULT '',
 	external_key TEXT NOT NULL DEFAULT '',
 	schedule_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'idle',
@@ -214,6 +215,7 @@ CREATE INDEX IF NOT EXISTS idx_event_receipts_created_at ON event_receipts(creat
 
 CREATE INDEX IF NOT EXISTS idx_messages_sender_created ON messages(sender_type, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_topic_sender_seq ON messages(topic_id, sender_type, agent_id, seq);
+CREATE INDEX IF NOT EXISTS idx_messages_with_attachments ON messages(topic_id) WHERE attachments_json != '' AND attachments_json != '[]';
 
 CREATE TABLE IF NOT EXISTS quota_snapshots (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

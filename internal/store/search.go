@@ -22,16 +22,19 @@ type SearchOptions struct {
 	ViewerAgentID string // non-empty restricts DM rows to sender/recipient == ViewerAgentID
 	Since         time.Time
 	Limit         int
+	PerTopic      int  // 0 = flat (legacy default), 1..5 = cap hits per topic (ignored when TopicID != "")
+	IncludeWorks  bool // true = include up to 5 matched works in SearchResult.Works
 }
 
 // TopicSearchHit represents a topic matched by its title.
 type TopicSearchHit struct {
-	TopicID   string    `json:"topicId"`
-	Title     string    `json:"title"`
-	Status    string    `json:"status"`
-	Archived  bool      `json:"archived,omitempty"`
-	Projects  []Project `json:"projects,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	TopicID         string    `json:"topicId"`
+	Title           string    `json:"title"`
+	MatchedOldTitle string    `json:"matchedOldTitle,omitempty"`
+	Status          string    `json:"status"`
+	Archived        bool      `json:"archived,omitempty"`
+	Projects        []Project `json:"projects,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 // MessageSearchHit represents a single matched message in Clowder's SQLite store.
@@ -48,6 +51,7 @@ type MessageSearchHit struct {
 	AgentID          string         `json:"agentId,omitempty"`
 	RecipientAgentID string         `json:"recipientAgentId,omitempty"`
 	Snippet          string         `json:"snippet"`
+	TopicHitCount    int            `json:"topicHitCount,omitempty"`
 	CreatedAt        time.Time      `json:"createdAt"`
 }
 
@@ -56,6 +60,7 @@ type SearchResult struct {
 	Query    string             `json:"query"`
 	Topics   []TopicSearchHit   `json:"topics"`
 	Messages []MessageSearchHit `json:"messages"`
+	Works    []WorkSearchHit    `json:"works,omitempty"`
 }
 
 // OpenReadOnly opens an existing SQLite database in read-only mode without running migrations.
@@ -74,7 +79,12 @@ func OpenReadOnly(dbPath string) (*Store, error) {
 	s := &Store{db: db, path: dbPath}
 	s.hasStreamRevCol = s.hasMessageColumn(context.Background(), "stream_rev")
 	s.hasWorkRefCol.Store(s.hasMessageColumn(context.Background(), "work_ref_json"))
+	s.hasTitleHistoryCol.Store(s.hasTableColumn(context.Background(), "topics", "title_history"))
 	return s, nil
+}
+
+func parseSearchTimestamp(raw string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, raw)
 }
 
 func (s *Store) hasMessageColumn(ctx context.Context, col string) bool {
@@ -295,6 +305,15 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		return res, err
 	}
 	res.Messages = msgs
+
+	// 3. Optional works library hits (explicit opt-in to keep default query budget unchanged).
+	if opts.IncludeWorks && opts.TopicID == "" {
+		works, err := s.searchWorks(ctx, terms, opts, 5)
+		if err != nil {
+			return res, err
+		}
+		res.Works = works
+	}
 	return res, nil
 }
 
@@ -391,11 +410,20 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 		return []TopicSearchHit{}, nil
 	}
 
-	var where []string
+	hasHistory := s.hasTitleHistoryCol.Load()
+	matchExpr := `LOWER(t.title || char(10) || t.group_name)`
+	historySelect := `''`
+	rankExpr := `CASE WHEN (` + strings.Join(titleConds(terms), " AND ") + `) THEN 0 ELSE 2 END`
 	var args []any
+	if hasHistory {
+		matchExpr = `LOWER(t.title || char(10) || t.group_name || char(10) || t.title_history)`
+		historySelect = `t.title_history`
+		rankExpr = `CASE WHEN (` + strings.Join(titleConds(terms), " AND ") + `) THEN 0 WHEN (` + strings.Join(historyConds(terms), " AND ") + `) THEN 1 ELSE 2 END`
+	}
 
+	var where []string
 	for _, term := range terms {
-		where = append(where, `LOWER(t.title || char(10) || t.group_name) LIKE ? ESCAPE '\'`)
+		where = append(where, matchExpr+` LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(strings.ToLower(term))+"%")
 	}
 	if opts.ProjectID != "" {
@@ -422,12 +450,24 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 	if hasArchived {
 		archivedSelect = `t.archived_at`
 	}
-	sqlQuery := `SELECT t.id, t.title, t.status, ` + archivedSelect + `, t.updated_at FROM topics t WHERE ` +
+	var rankArgs []any
+	for _, term := range terms {
+		rankArgs = append(rankArgs, "%"+escapeLike(strings.ToLower(term))+"%")
+	}
+	if hasHistory {
+		for _, term := range terms {
+			rankArgs = append(rankArgs, "%"+escapeLike(strings.ToLower(term))+"%")
+		}
+	}
+	sqlQuery := `SELECT t.id, t.title, ` + historySelect + `, t.status, ` + archivedSelect + `, t.updated_at FROM topics t WHERE ` +
 		strings.Join(where, " AND ") +
-		` ORDER BY t.updated_at DESC LIMIT ?`
-	args = append(args, limit)
+		` ORDER BY ` + rankExpr + ` ASC, t.updated_at DESC LIMIT ?`
+	allArgs := make([]any, 0, len(args)+len(rankArgs)+1)
+	allArgs = append(allArgs, args...)
+	allArgs = append(allArgs, rankArgs...)
+	allArgs = append(allArgs, limit)
 
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	rows, err := s.db.QueryContext(ctx, sqlQuery, allArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -436,9 +476,12 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 	hits := []TopicSearchHit{}
 	for rows.Next() {
 		var h TopicSearchHit
-		var archivedRaw, updated string
-		if err := rows.Scan(&h.TopicID, &h.Title, &h.Status, &archivedRaw, &updated); err != nil {
+		var historyRaw, archivedRaw, updated string
+		if err := rows.Scan(&h.TopicID, &h.Title, &historyRaw, &h.Status, &archivedRaw, &updated); err != nil {
 			return nil, err
+		}
+		if hasHistory && historyRaw != "" && !termsMatchAll(h.Title, terms) {
+			h.MatchedOldTitle = matchOldTitle(historyRaw, terms)
 		}
 		h.Archived = strings.TrimSpace(archivedRaw) != ""
 		h.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
@@ -490,8 +533,20 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 	if !hasArchived && opts.Archived == "only" {
 		return []MessageSearchHit{}, nil
 	}
+	if opts.PerTopic > 0 && opts.TopicID == "" {
+		return s.searchMessagesGrouped(ctx, terms, opts, limit, opts.PerTopic, hasAttCol, hasArchived)
+	}
 
-	where, args := s.buildMessageSearchPredicates(ctx, terms, opts, hasAttCol, hasArchived)
+	unionSQL, unionArgs, _ := s.buildMessageRowIDUnionSQL(ctx, terms, hasAttCol)
+	var where []string
+	var filterArgs []any
+	if hasAttCol {
+		where = append(where, `(m.content != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
+	} else {
+		where = append(where, `m.content != ''`)
+	}
+	where, filterArgs = s.appendMessageSearchFilters(ctx, where, filterArgs, opts, hasArchived)
+
 	attSelect := `'[]'`
 	if hasAttCol {
 		attSelect = `m.attachments_json`
@@ -500,12 +555,17 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 	if hasArchived {
 		archivedSelect = `t.archived_at`
 	}
-	sqlQuery := `SELECT m.topic_id, t.title, ` + archivedSelect + `, m.id, m.seq, m.channel, m.sender_type, m.sender_name,
+	sqlQuery := `WITH ids AS (` + unionSQL + `)
+		SELECT m.topic_id, t.title, ` + archivedSelect + `, m.id, m.seq, m.channel, m.sender_type, m.sender_name,
 		m.agent_id, m.recipient_agent_id, m.content, ` + attSelect + `, m.created_at
-		FROM messages m
+		FROM ids
+		CROSS JOIN messages m ON m.rowid = ids.rid
 		JOIN topics t ON t.id = m.topic_id` +
 		` WHERE ` + strings.Join(where, " AND ") +
 		` ORDER BY m.created_at DESC, m.seq DESC LIMIT ?`
+	args := make([]any, 0, len(unionArgs)+len(filterArgs)+1)
+	args = append(args, unionArgs...)
+	args = append(args, filterArgs...)
 	args = append(args, limit)
 
 	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
@@ -520,56 +580,6 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 	}
 	s.hydrateSearchHitProjects(ctx, hits)
 	return hits, nil
-}
-
-func (s *Store) buildMessageSearchPredicates(ctx context.Context, terms []string, opts SearchOptions, hasAttCol, hasArchived bool) ([]string, []any) {
-	where, args := s.buildMessageTermPredicates(ctx, terms, hasAttCol)
-	if hasAttCol {
-		where = append(where, `(m.content != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
-	} else {
-		where = append(where, `m.content != ''`)
-	}
-	return s.appendMessageSearchFilters(ctx, where, args, opts, hasArchived)
-}
-
-func (s *Store) buildMessageTermPredicates(ctx context.Context, terms []string, hasAttCol bool) ([]string, []any) {
-	var ftsTerms, likeTerms []string
-	for _, t := range terms {
-		if utf8.RuneCountInString(t) >= 3 {
-			ftsTerms = append(ftsTerms, t)
-		} else {
-			likeTerms = append(likeTerms, t)
-		}
-	}
-	useFTS := len(ftsTerms) > 0 && s.hasMessagesFTS(ctx)
-
-	var contentConds []string
-	var contentArgs []any
-	if useFTS {
-		contentConds = append(contentConds, `m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)`)
-		contentArgs = append(contentArgs, buildFTSTrigramQuery(ftsTerms))
-		for _, lt := range likeTerms {
-			contentConds = append(contentConds, `LOWER(m.content) LIKE ? ESCAPE '\'`)
-			contentArgs = append(contentArgs, "%"+escapeLike(strings.ToLower(lt))+"%")
-		}
-	} else {
-		for _, t := range terms {
-			contentConds = append(contentConds, `LOWER(m.content) LIKE ? ESCAPE '\'`)
-			contentArgs = append(contentArgs, "%"+escapeLike(strings.ToLower(t))+"%")
-		}
-	}
-
-	if hasAttCol {
-		attConds := []string{`m.attachments_json != '' AND m.attachments_json != '[]'`}
-		var attArgs []any
-		for _, t := range terms {
-			attConds = append(attConds, `LOWER(m.attachments_json) LIKE ? ESCAPE '\'`)
-			attArgs = append(attArgs, "%"+escapeLike(strings.ToLower(t))+"%")
-		}
-		args := append(contentArgs, attArgs...)
-		return []string{"((" + strings.Join(contentConds, " AND ") + ") OR (" + strings.Join(attConds, " AND ") + "))"}, args
-	}
-	return contentConds, contentArgs
 }
 
 func (s *Store) appendMessageSearchFilters(ctx context.Context, where []string, args []any, opts SearchOptions, hasArchived bool) ([]string, []any) {

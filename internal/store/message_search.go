@@ -142,9 +142,9 @@ func (s *Store) SearchTopicMessages(ctx context.Context, opts TopicMessageSearch
 	}
 
 	if len(terms) > 0 {
-		termWhere, termArgs := s.buildMessageTermPredicates(ctx, terms, hasAttCol)
-		where = append(where, termWhere...)
-		args = append(args, termArgs...)
+		unionSQL, unionArgs, _ := s.buildMessageRowIDUnionSQL(ctx, terms, hasAttCol)
+		where = append(where, `m.rowid IN (`+unionSQL+`)`)
+		args = append(args, unionArgs...)
 	}
 
 	sqlQuery := `SELECT m.id, m.seq, m.sender_type, m.agent_id, m.sender_name, m.content, ` + attSelect + `, m.created_at

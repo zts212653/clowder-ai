@@ -98,6 +98,8 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE topics DROP COLUMN auto_hops_used`,
 	`ALTER TABLE cat_group_members ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS idx_messages_with_attachments ON messages(topic_id) WHERE attachments_json != '' AND attachments_json != '[]'`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -119,6 +121,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := s.migrateProjectPathKeys(ctx); err != nil {
+		return err
+	}
+	if err := s.migrateTopicTitleHistoryBackfill(ctx); err != nil {
 		return err
 	}
 	s.migrateDropZombieTables(ctx)

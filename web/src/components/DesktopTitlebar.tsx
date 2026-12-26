@@ -27,6 +27,7 @@ interface DesktopTitlebarProps {
   notificationsMuted: boolean;
   onToggleMute: () => void;
   onOpenSearch: () => void;
+  searchQuery?: string;
   onOpenQuickBrowser?: () => void;
 }
 
@@ -285,6 +286,7 @@ export function DesktopTitlebar({
   notificationsMuted,
   onToggleMute,
   onOpenSearch,
+  searchQuery,
   onOpenQuickBrowser,
 }: DesktopTitlebarProps) {
   const { L } = useI18n();
@@ -385,7 +387,11 @@ export function DesktopTitlebar({
         >
           <span className="dt-search-pill-l">
             <Search size={12.5} strokeWidth={1.9} className="dt-search-ico" />
-            <span className="dt-search-placeholder">{L("查找话题与消息…", "Search topics and messages…")}</span>
+            <span className="dt-search-placeholder">
+              {searchQuery?.trim()
+                ? L(`搜「${searchQuery.trim()}」…`, `Search "${searchQuery.trim()}"…`)
+                : L("查找话题与消息…", "Search topics and messages…")}
+            </span>
           </span>
           <kbd className="dt-search-kbd">{shortcutLabel}</kbd>
         </button>

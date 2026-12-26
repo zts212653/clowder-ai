@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import type { SettingsTab } from "../components/SettingsModal";
 import type { ProviderFocus } from "../lib/api";
@@ -19,6 +19,13 @@ export function useAppModals() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<string | null>(null);
   const [searchInitialQuery, setSearchInitialQuery] = useState("");
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const sidebarQueryRef = useRef("");
+
+  const setSidebarSearchQuery = useCallback((q: string) => {
+    sidebarQueryRef.current = q;
+    setSidebarQuery(q);
+  }, []);
 
   const openPreviewPlugins = useCallback((fileName: string) => {
     setSettingsPluginId(/\.(docx|pptx|xlsx)$/i.test(fileName) ? "genoffice" : undefined);
@@ -80,14 +87,21 @@ export function useAppModals() {
     setSettingsFeedbackPrefill(null);
   }, []);
 
-  const openSearch = useCallback((q = "") => {
-    setSearchInitialQuery(q);
+  const openSearch = useCallback((q?: string) => {
+    const next = q === undefined ? sidebarQueryRef.current.trim() : q;
+    setSearchInitialQuery(next);
     setSearchOpen(true);
   }, []);
 
   const toggleSearch = useCallback(() => {
-    setSearchInitialQuery("");
-    setSearchOpen((prev) => !prev);
+    const mirror = sidebarQueryRef.current.trim();
+    setSearchOpen((prev) => {
+      if (!prev) {
+        setSearchInitialQuery(mirror);
+        return true;
+      }
+      return false;
+    });
   }, []);
 
   return {
@@ -120,6 +134,8 @@ export function useAppModals() {
     setSearchTarget,
     searchInitialQuery,
     setSearchInitialQuery,
+    sidebarQuery,
+    setSidebarSearchQuery,
     openPreviewPlugins,
     openMemberSettings,
     openMemberTemplates,

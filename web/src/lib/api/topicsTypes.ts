@@ -543,6 +543,7 @@ export interface DetectedHarness {
 export interface TopicSearchHit {
   topicId: string;
   title: string;
+  matchedOldTitle?: string;
   status: TopicStatus;
   archived?: boolean;
   projects?: Project[];
@@ -562,13 +563,28 @@ export interface MessageSearchHit {
   agentId?: string;
   recipientAgentId?: string;
   snippet: string;
+  topicHitCount?: number;
   createdAt: string;
+}
+
+export interface WorkSearchHit {
+  workId: string;
+  slug: string;
+  title: string;
+  kind: string;
+  version: number;
+  topicId?: string;
+  topicTitle?: string;
+  projectName?: string;
+  archived?: boolean;
+  updatedAt: string;
 }
 
 export interface SearchResult {
   query: string;
   topics: TopicSearchHit[];
   messages: MessageSearchHit[];
+  works?: WorkSearchHit[];
 }
 
 export interface TopicMessageAttachmentSummary {

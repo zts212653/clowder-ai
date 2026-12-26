@@ -90,6 +90,7 @@ interface SidebarProps {
   onNewTopicWithProject?: (projectId: string | null) => void;
   onDeleteProject?: (project: Project) => Promise<void>;
   onOpenSearch: (initialQuery?: string) => void;
+  onSearchQueryChange?: (query: string) => void;
   hideTopSearchBar?: boolean;
   newTopicButtonPosition?: NewTopicButtonPosition;
   width?: number;
@@ -638,7 +639,10 @@ export function Sidebar(props: SidebarProps) {
       {!hideTopSearchBar && (
         <SidebarSearchStrip
           query={ctrl.state.query}
-          onQueryChange={ctrl.state.setQuery}
+          onQueryChange={(next) => {
+            ctrl.state.setQuery(next);
+            props.onSearchQueryChange?.(next);
+          }}
           onOpenSearch={props.onOpenSearch}
           notificationsMuted={notificationsMuted}
           onToggleMute={props.onToggleMute}
@@ -702,6 +706,7 @@ export function Sidebar(props: SidebarProps) {
         setFilterOpen={ctrl.setFilterOpen}
         onNewTopicWithProject={props.onNewTopicWithProject}
         onJumpToPinned={handleJumpToPinned}
+        onOpenSearch={props.onOpenSearch}
         manual={ctrl.manual}
         rowCtx={ctrl.rowCtx}
       />

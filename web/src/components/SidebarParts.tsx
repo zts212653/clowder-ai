@@ -45,12 +45,36 @@ export function SidebarNewTopicAction({
   );
 }
 
+function SidebarEmptySearchAction({
+  query,
+  onOpenSearch,
+}: {
+  query: string;
+  onOpenSearch?: (initialQuery?: string) => void;
+}) {
+  const { L } = useI18n();
+  const trimmed = query.trim();
+  if (!trimmed || !onOpenSearch) return null;
+  return (
+    <button
+      type="button"
+      className="sb-empty-reset"
+      style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+      title={L(`在全部消息和作品中搜「${trimmed}」`, `Search "${trimmed}" in all messages & works`)}
+      onClick={() => onOpenSearch(trimmed)}
+    >
+      {L(`在全部消息和作品中搜「${trimmed}」`, `Search "${trimmed}" everywhere`)}
+    </button>
+  );
+}
+
 function SidebarMainBody({
   state,
   archivedTopicsLoading,
   pinnedSectionRef,
   onNewTopicWithProject,
   onJumpToPinned,
+  onOpenSearch,
   manual,
   rowCtx,
 }: {
@@ -59,6 +83,7 @@ function SidebarMainBody({
   pinnedSectionRef: RefObject<HTMLDivElement | null>;
   onNewTopicWithProject?: (projectId: string | null) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
+  onOpenSearch?: (initialQuery?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
 }) {
@@ -85,6 +110,7 @@ function SidebarMainBody({
     ) : (
       <div className="sb-empty">
         <span>{L("当前条件下没有匹配的置顶话题", "No pinned topics match current filters")}</span>
+        <SidebarEmptySearchAction query={state.query} onOpenSearch={onOpenSearch} />
         <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
           {L("清空筛选", "Clear filters")}
         </button>
@@ -148,6 +174,7 @@ function SidebarMainBody({
     return (
       <div className="sb-empty">
         <span>{L("当前条件下没有匹配的话题", "No topics match current filters")}</span>
+        <SidebarEmptySearchAction query={state.query} onOpenSearch={onOpenSearch} />
         {state.filterActive && (
           <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
             {L("清空筛选", "Clear filters")}
@@ -174,6 +201,7 @@ export function SidebarMainSection({
   pinnedSectionRef,
   onNewTopicWithProject,
   onJumpToPinned,
+  onOpenSearch,
   manual,
   rowCtx,
 }: {
@@ -186,6 +214,7 @@ export function SidebarMainSection({
   pinnedSectionRef: RefObject<HTMLDivElement | null>;
   onNewTopicWithProject?: (projectId: string | null) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
+  onOpenSearch?: (initialQuery?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
 }) {
@@ -266,6 +295,7 @@ export function SidebarMainSection({
         pinnedSectionRef={pinnedSectionRef}
         onNewTopicWithProject={onNewTopicWithProject}
         onJumpToPinned={onJumpToPinned}
+        onOpenSearch={onOpenSearch}
         manual={manual}
         rowCtx={rowCtx}
       />
@@ -288,6 +318,7 @@ export function SidebarTopicListArea({
   setFilterOpen,
   onNewTopicWithProject,
   onJumpToPinned,
+  onOpenSearch,
   manual,
   rowCtx,
 }: {
@@ -305,6 +336,7 @@ export function SidebarTopicListArea({
   setFilterOpen: React.Dispatch<React.SetStateAction<boolean>>;
   onNewTopicWithProject?: (projectId: string | null) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
+  onOpenSearch?: (initialQuery?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
 }) {
@@ -338,7 +370,8 @@ export function SidebarTopicListArea({
           {catGroupsSection}
           {!hasAnyTopicsInWorkspace && !state.filterActive && (
             <div className="sb-empty">
-              {state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}
+              <span>{state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}</span>
+              <SidebarEmptySearchAction query={state.query} onOpenSearch={onOpenSearch} />
             </div>
           )}
           {showMainSection && (
@@ -352,6 +385,7 @@ export function SidebarTopicListArea({
               pinnedSectionRef={pinnedSectionRef}
               onNewTopicWithProject={onNewTopicWithProject}
               onJumpToPinned={onJumpToPinned}
+              onOpenSearch={onOpenSearch}
               manual={manual}
               rowCtx={rowCtx}
             />

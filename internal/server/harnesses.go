@@ -50,14 +50,27 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
+	perTopic := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("per_topic")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 5 {
+				n = 5
+			}
+			perTopic = n
+		}
+	}
+	rawWorks := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_works")))
+	includeWorks := rawWorks == "1" || rawWorks == "true"
 	res, err := s.store.Search(r.Context(), store.SearchOptions{
-		Query:       q,
-		ProjectID:   strings.TrimSpace(r.URL.Query().Get("project_id")),
-		ProjectPath: strings.TrimSpace(r.URL.Query().Get("project_path")),
-		TopicID:     strings.TrimSpace(r.URL.Query().Get("topic_id")),
-		Channel:     strings.TrimSpace(r.URL.Query().Get("channel")),
-		Archived:    strings.TrimSpace(r.URL.Query().Get("archived")),
-		Limit:       limit,
+		Query:        q,
+		ProjectID:    strings.TrimSpace(r.URL.Query().Get("project_id")),
+		ProjectPath:  strings.TrimSpace(r.URL.Query().Get("project_path")),
+		TopicID:      strings.TrimSpace(r.URL.Query().Get("topic_id")),
+		Channel:      strings.TrimSpace(r.URL.Query().Get("channel")),
+		Archived:     strings.TrimSpace(r.URL.Query().Get("archived")),
+		Limit:        limit,
+		PerTopic:     perTopic,
+		IncludeWorks: includeWorks,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

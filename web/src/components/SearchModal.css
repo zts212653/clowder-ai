@@ -213,7 +213,129 @@
   margin-left: auto;
   flex-shrink: 0;
   font-size: 0.82143rem;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-3);
+}
+
+.search-hit-chip {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: var(--blue);
+  background: var(--blue-tint, var(--hover));
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.search-hit-chip:hover {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.search-hit-chip + .search-row-time {
+  margin-left: 6px;
+}
+
+.search-row-sub {
+  padding-left: 20px;
+  font-size: 0.85714rem;
+  line-height: 1.4;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-drill-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--subtle);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.search-drill-back {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.search-drill-back:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.search-drill-title {
+  min-width: 0;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-empty.is-error {
+  color: var(--red, var(--ink-2));
+}
+
+.search-empty-actions {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.search-action-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper);
+  color: var(--ink-strong);
+  font-size: 0.85714rem;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.search-action-btn:hover {
+  background: var(--hover);
+  border-color: var(--ink-3);
+}
+
+@media (max-width: 640px) {
+  .search-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .search-modal {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 86vh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+  }
+
+  .search-row-title,
+  .search-row-snippet,
+  .search-row-sub,
+  .search-row-time,
+  .search-hit-chip,
+  .search-chip,
+  .search-action-btn {
+    font-size: max(13px, 0.92857rem);
+  }
 }
 
 .search-row-snippet {

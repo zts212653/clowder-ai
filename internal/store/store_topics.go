@@ -519,16 +519,36 @@ func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {
 	}
 
 	archivedAtRaw := resolveArchivedAtRaw(t, existing)
-	_, err = s.db.ExecContext(ctx, `
+	titleChanged := flattenTopicTitle(existing.Title) != flattenTopicTitle(t.Title)
+	var nextHistory string
+	if titleChanged && s.hasTitleHistoryCol.Load() {
+		var prevHistory string
+		_ = s.db.QueryRowContext(ctx, `SELECT title_history FROM topics WHERE id = ?`, t.ID).Scan(&prevHistory)
+		nextHistory = appendTitleHistory(prevHistory, existing.Title, t.Title)
+	}
+	if titleChanged && s.hasTitleHistoryCol.Load() {
+		_, err = s.db.ExecContext(ctx, `
+		UPDATE topics SET
+			title = ?, title_source = ?, title_history = ?, external_key = ?, schedule_id = ?, status = ?, status_note = ?, needs_reply_note = ?, last_read_seq = ?,
+			lead_agent_id = ?, endless_mode = ?, endless_rounds = ?, endless_goal = ?, endless_goal_source = ?, source_topic_id = ?, source_message_id = ?, spawn_depth = ?, preferred_agent_ids_json = ?, agent_efforts_json = ?,
+			pinned = ?, sort_order = ?, archived_at = ?, dm_count_used = ?, updated_at = ?, last_activity_at = ?
+		WHERE id = ?`,
+			t.Title, strings.TrimSpace(t.TitleSource), nextHistory, strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq,
+			t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
+			boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, t.DMCountUsed, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt), t.ID,
+		)
+	} else {
+		_, err = s.db.ExecContext(ctx, `
 		UPDATE topics SET
 			title = ?, title_source = ?, external_key = ?, schedule_id = ?, status = ?, status_note = ?, needs_reply_note = ?, last_read_seq = ?,
 			lead_agent_id = ?, endless_mode = ?, endless_rounds = ?, endless_goal = ?, endless_goal_source = ?, source_topic_id = ?, source_message_id = ?, spawn_depth = ?, preferred_agent_ids_json = ?, agent_efforts_json = ?,
 			pinned = ?, sort_order = ?, archived_at = ?, dm_count_used = ?, updated_at = ?, last_activity_at = ?
 		WHERE id = ?`,
-		t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq,
-		t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
-		boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, t.DMCountUsed, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt), t.ID,
-	)
+			t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq,
+			t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
+			boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, t.DMCountUsed, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt), t.ID,
+		)
+	}
 	if err != nil {
 		return Topic{}, err
 	}

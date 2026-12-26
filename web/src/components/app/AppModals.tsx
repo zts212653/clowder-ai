@@ -190,6 +190,9 @@ export function AppModals(props: AppModalsProps) {
             modals.setSearchTarget(msgId ?? null);
             workbench.requestFocusMessage(topicId, msgId);
           }}
+          onOpenWork={(workId, version) => {
+            props.openWorkLibrary(workId, version);
+          }}
           onClose={() => modals.setSearchOpen(false)}
         />
       )}

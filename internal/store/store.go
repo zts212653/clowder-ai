@@ -32,6 +32,7 @@ type Store struct {
 	lastNowUnixNano      atomic.Int64
 	hasStreamRevCol      bool
 	hasWorkRefCol        atomic.Bool
+	hasTitleHistoryCol   atomic.Bool
 	lastQuotaPruneUnix   atomic.Int64
 	lastReceiptPruneUnix atomic.Int64
 	publicSeqMu          sync.Mutex
@@ -126,6 +127,7 @@ func Open(dbPath string) (*Store, error) {
 	}
 	s.hasStreamRevCol = true
 	s.hasWorkRefCol.Store(s.hasMessageColumn(context.Background(), "work_ref_json"))
+	s.hasTitleHistoryCol.Store(s.hasTableColumn(context.Background(), "topics", "title_history"))
 	return s, nil
 }
 
