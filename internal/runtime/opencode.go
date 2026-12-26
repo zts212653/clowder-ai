@@ -29,9 +29,9 @@ func firstNonEmptyStr(vals ...string) string {
 
 // probeOpenCodeModels reads configured models from local opencode.json (read-only;
 // deliberately avoids spawning opencode for discovery per LL-055).
-func probeOpenCodeModels(_ context.Context, _ string) (probedModelsResult, bool) {
+func probeOpenCodeModels(ctx context.Context, _ string) (probedModelsResult, bool) {
 	var paths []string
-	if p := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG")); p != "" {
+	if p := strings.TrimSpace(probeEnvLookup(ctx, "OPENCODE_CONFIG")); p != "" {
 		paths = append(paths, p)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {

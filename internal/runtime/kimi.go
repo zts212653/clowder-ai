@@ -21,8 +21,8 @@ func (r *KimiRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error)
 	return (&ACPRunner{Binary: bin, Args: []string{"acp"}}).Run(ctx, req)
 }
 
-func probeKimiModels(_ context.Context, _ string) (probedModelsResult, bool) {
-	shareDir := KimiHomeDir()
+func probeKimiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
+	shareDir := kimiHomeDir(probeGetenv(ctx))
 	if shareDir == "" {
 		return probedModelsResult{}, false
 	}

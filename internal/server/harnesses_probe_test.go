@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -229,5 +231,220 @@ func TestHarnessesAllBuiltinSpecsAuthAndModelsComplete(t *testing.T) {
 		if !ok || !h.Installed || h.AuthStatus != runtime.AuthStateLoggedIn || h.ModelsSource != "live" || len(h.ModelOptions) == 0 {
 			t.Fatalf("builtin CLI %q incomplete after probe: %+v", sp.ID, h)
 		}
+	}
+}
+
+func serveFakeJSONRPC(handle func(method string) string) int {
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(sc.Bytes(), &req) != nil || len(req.ID) == 0 {
+			continue
+		}
+		if req.Method == "initialize" {
+			_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":{"protocolVersion":1}}` + "\n")
+			continue
+		}
+		if body := handle(req.Method); body != "" {
+			_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,` + body + "}\n")
+		}
+	}
+	return 0
+}
+
+// runManagedProbeCLIHelper acts as a cross-platform fake agy/codex CLI
+// intercepted in TestMain before IsolateTestHome overrides HOME.
+func runManagedProbeCLIHelper(cli string) int {
+	args := os.Args[1:]
+	home := os.Getenv("HOME")
+	if home == "" {
+		home = os.Getenv("USERPROFILE")
+	}
+	switch cli {
+	case "agy":
+		if len(args) >= 2 && args[0] == "login" && args[1] == "--status" {
+			tokPath := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+			if raw, err := os.ReadFile(tokPath); err == nil && strings.Contains(string(raw), "vault-agy-tok") {
+				_, _ = os.Stdout.WriteString("Signed in as vault-agy@example.com (Google OAuth).\n")
+				return 0
+			}
+			_, _ = os.Stdout.WriteString("Not signed in.\n")
+			return 1
+		}
+		if len(args) >= 1 && args[0] == "acp" {
+			var gdir string
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "--gemini-dir" {
+					gdir = args[i+1]
+				}
+			}
+			hasTok := gdir != "" && func() bool {
+				raw, err := os.ReadFile(filepath.Join(gdir, "antigravity-cli", "antigravity-oauth-token"))
+				return err == nil && strings.Contains(string(raw), "vault-agy-tok")
+			}()
+			return serveFakeJSONRPC(func(method string) string {
+				if method != "session/new" {
+					return ""
+				}
+				if !hasTok {
+					return `"error":{"code":-32000,"message":"not signed in"}`
+				}
+				return `"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"claude-opus-5-5","name":"Claude Opus 5.5"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}]}`
+			})
+		}
+	case "codex":
+		codexHome := os.Getenv("CODEX_HOME")
+		if codexHome == "" {
+			codexHome = filepath.Join(home, ".codex")
+		}
+		raw, _ := os.ReadFile(filepath.Join(codexHome, "auth.json"))
+		hasTok := strings.Contains(string(raw), "vault-codex-tok")
+		unknownTok := strings.Contains(string(raw), "unknown-codex-tok")
+		if len(args) >= 2 && args[0] == "login" && args[1] == "status" {
+			if hasTok {
+				_, _ = os.Stdout.WriteString("Logged in using ChatGPT\n")
+				return 0
+			}
+			if unknownTok {
+				return 1 // silent failure -> AuthStateUnknown
+			}
+			_, _ = os.Stdout.WriteString("Not logged in\n")
+			return 1
+		}
+		if len(args) >= 1 && args[0] == "app-server" {
+			return serveFakeJSONRPC(func(method string) string {
+				if method != "model/list" {
+					return ""
+				}
+				modelID := "gpt-default-logged-out"
+				if hasTok {
+					modelID = "gpt-vault-account-model"
+				}
+				return `"result":{"data":[{"id":"` + modelID + `","model":"` + modelID + `","displayName":"` + modelID + `","isDefault":true}]}`
+			})
+		}
+	}
+	return 1
+}
+
+func writeHelperCLIWrapper(t *testing.T, dir, cli string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goruntime.GOOS == "windows" {
+		body := "@echo off\r\nset GO_WANT_MANAGED_PROBE_CLI=" + cli + "\r\n\"" + exe + "\" %*\r\n"
+		if err := os.WriteFile(filepath.Join(dir, cli+".cmd"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	body := "#!/bin/sh\nGO_WANT_MANAGED_PROBE_CLI=" + cli + " exec \"" + exe + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, cli), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serial: mutates process PATH/HOME via newIsolatedHarnessServer
+func TestHarnessesFallbackToManagedVaultAccounts(t *testing.T) {
+	srv, _, _, binDir := newIsolatedHarnessServer(t)
+	defer srv.Close()
+
+	writeHelperCLIWrapper(t, binDir, "agy")
+	writeHelperCLIWrapper(t, binDir, "codex")
+
+	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
+	mgr := accounts.NewManager(vaultPath)
+	srv.SetAccountsManager(mgr)
+
+	// 1. Clean host with empty vault -> both logged_out; agy falls back to static models.
+	if _, err := srv.getHarnesses(context.Background(), true); err != nil {
+		t.Fatalf("getHarnesses (empty vault): %v", err)
+	}
+	m0 := srv.snapshotHarnessesMap()
+	if m0["antigravity"].AuthStatus != runtime.AuthStateLoggedOut || m0["antigravity"].ModelsSource != "fallback" {
+		t.Fatalf("empty vault antigravity = %+v, want logged_out + fallback", m0["antigravity"])
+	}
+	if m0["codex"].AuthStatus != runtime.AuthStateLoggedOut || len(m0["codex"].Models) == 0 || m0["codex"].Models[0] != "gpt-default-logged-out" {
+		t.Fatalf("empty vault codex = %+v, want logged_out + default model", m0["codex"])
+	}
+
+	// 2. Managed account whose CheckAuth returns unknown must NOT be promoted via live models alone.
+	unknownVault := `{"version":1,"accounts":[{"id":"codex-unknown","adapter":"codex","user":"u@example.com","source":"oauth","authKind":"oauth","inPool":true,"auth":{"tokens":{"access_token":"unknown-codex-tok","refresh_token":"r"}}}]}`
+	if err := os.WriteFile(vaultPath, []byte(unknownVault), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.getHarnesses(context.Background(), true); err != nil {
+		t.Fatalf("getHarnesses (unknown auth): %v", err)
+	}
+	if got := srv.snapshotHarnessesMap()["codex"]; got.AuthStatus != runtime.AuthStateLoggedOut {
+		t.Fatalf("unknown-auth codex was mispromoted to %q (models=%v)", got.AuthStatus, got.Models)
+	}
+
+	// 3. Valid managed vault accounts (host HOME remains logged out).
+	vaultData := `{"version":1,"accounts":[` +
+		`{"id":"antigravity-vault1","adapter":"antigravity","user":"vault-agy@example.com","email":"vault-agy@example.com","source":"oauth","authKind":"oauth","inPool":true,"auth":{"access_token":"vault-agy-tok","id_token_email":"vault-agy@example.com"}},` +
+		`{"id":"codex-vault1","adapter":"codex","user":"vault-codex@example.com","email":"vault-codex@example.com","source":"oauth","authKind":"oauth","inPool":true,"auth":{"tokens":{"access_token":"vault-codex-tok","refresh_token":"vault-codex-ref"}}},` +
+		`{"id":"codex-vault2","adapter":"codex","user":"vault-codex2@example.com","email":"vault-codex2@example.com","source":"oauth","authKind":"oauth","inPool":true,"auth":{"tokens":{"access_token":"vault-codex-tok","refresh_token":"vault-codex-ref"}}}` +
+		`]}`
+	if err := os.WriteFile(vaultPath, []byte(vaultData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := srv.getHarnesses(context.Background(), true); err != nil {
+		t.Fatalf("getHarnesses (with vault): %v", err)
+	}
+	m1 := srv.snapshotHarnessesMap()
+	agy := m1["antigravity"]
+	if agy.AuthStatus != runtime.AuthStateLoggedIn || agy.ModelsSource != "live" || agy.DefaultModel != "gemini-4-neon" || len(agy.Models) != 2 {
+		t.Fatalf("managed vault antigravity = %+v, want logged_in + live models", agy)
+	}
+	codex := m1["codex"]
+	if codex.AuthStatus != runtime.AuthStateLoggedIn || codex.ModelsSource != "live" || len(codex.Models) != 1 || codex.Models[0] != "gpt-vault-account-model" {
+		t.Fatalf("managed vault codex = %+v, want logged_in + vault account models", codex)
+	}
+
+	// 4. Readiness keeps unbound members unavailable while host is logged out, and bound members ready.
+	eval := srv.EvaluateAgentsReadiness(context.Background(), []store.Agent{
+		{ID: "unbound-agy", Adapter: "antigravity"},
+		{ID: "bound-agy", Adapter: "antigravity", AccountID: "antigravity-vault1"},
+	})
+	if !eval[0].RuntimeUnavailable || eval[1].RuntimeUnavailable {
+		t.Fatalf("readiness mismatch: unbound.unavail=%v bound.unavail=%v", eval[0].RuntimeUnavailable, eval[1].RuntimeUnavailable)
+	}
+
+	// 5. Host logged_in + fallback must NOT borrow another managed account's models.
+	hostOnly := []runtime.DetectedHarness{{ID: "antigravity", Installed: true, Path: agy.Path, AuthStatus: runtime.AuthStateLoggedIn, AuthAccount: "host@example.com", ModelsSource: "fallback"}}
+	srv.enrichHarnessesFromManagedAccounts(context.Background(), hostOnly)
+	if hostOnly[0].ModelsSource != "fallback" || hostOnly[0].AuthAccount != "host@example.com" {
+		t.Fatalf("host logged_in harness borrowed managed models: %+v", hostOnly[0])
+	}
+
+	// 6. Removing codex-vault1 preserves sibling codex-vault2 failure/quota state and resets stale cache models.
+	sibling := store.Agent{ID: "sib", Adapter: "codex", AccountID: "codex-vault2"}
+	srv.ReportAgentAuthFailure(sibling, "sibling auth err")
+	srv.ReportAgentQuotaExhausted(sibling, "sibling quota")
+	if err := mgr.Remove(context.Background(), "codex-vault1"); err != nil {
+		t.Fatalf("Remove codex-vault1: %v", err)
+	}
+	if _, ok := srv.snapshotAuthFailures()[makeAuthFailureKey("codex", "codex-vault2")]; !ok {
+		t.Fatal("removing codex-vault1 cleared sibling codex-vault2 auth failure")
+	}
+	if _, ok := srv.snapshotQuotaExhaustions(time.Now().UTC())[memberQuotaFailureKey(sibling)]; !ok {
+		t.Fatal("removing codex-vault1 cleared sibling codex-vault2 quota cooldown")
+	}
+	// Superseding resets stale default/model catalog back to fallback skeleton while keeping Installed.
+	srv.supersedeHarnessesProbeForAdapter("antigravity")
+	resetAgy := srv.snapshotHarnessesMap()["antigravity"]
+	if !resetAgy.Installed || resetAgy.ModelsSource != "fallback" || resetAgy.DefaultModel != "" {
+		t.Fatalf("supersede left stale antigravity cache: %+v", resetAgy)
+	}
+	// Stale auto-provision binding for removed codex-vault1 must be rejected.
+	if n := srv.maybeAutoProvisionAgentsWithAccounts(context.Background(), []string{"codex"}, map[string]string{"codex": "codex-vault1"}); n != 0 {
+		t.Fatalf("stale removed account auto-provisioned %d agents, want 0", n)
 	}
 }

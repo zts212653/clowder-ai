@@ -313,9 +313,12 @@ const (
 )
 
 // SwitchEvent describes a credential, active-account, or provider change for one adapter.
+// When AccountID is non-empty (only for isolated vault add/remove), listeners should scope
+// per-account failure/cooldown clears to that account rather than clearing sibling accounts.
 type SwitchEvent struct {
-	Adapter string
-	Reason  SwitchReason
+	Adapter   string
+	AccountID string
+	Reason    SwitchReason
 }
 
 func mergeSwitchReason(prev, next SwitchReason) SwitchReason {
@@ -329,16 +332,23 @@ func mergeSwitchReason(prev, next SwitchReason) SwitchReason {
 }
 
 func mergeSwitchEvent(events []SwitchEvent, adapter string, reason SwitchReason) []SwitchEvent {
+	return mergeAccountSwitchEvent(events, adapter, "", reason)
+}
+
+func mergeAccountSwitchEvent(events []SwitchEvent, adapter, accountID string, reason SwitchReason) []SwitchEvent {
 	if adapter == "" {
 		return events
 	}
 	for i := range events {
 		if events[i].Adapter == adapter {
 			events[i].Reason = mergeSwitchReason(events[i].Reason, reason)
+			if events[i].AccountID != accountID {
+				events[i].AccountID = ""
+			}
 			return events
 		}
 	}
-	return append(events, SwitchEvent{Adapter: adapter, Reason: reason})
+	return append(events, SwitchEvent{Adapter: adapter, AccountID: accountID, Reason: reason})
 }
 
 // OnSwitch registers a callback fired whenever an adapter refreshes credentials,
@@ -352,10 +362,14 @@ func (m *Manager) OnSwitch(fn func(SwitchEvent)) {
 }
 
 func (m *Manager) notifySwitch(adapter string, reason SwitchReason) {
+	m.notifyAccountSwitch(adapter, "", reason)
+}
+
+func (m *Manager) notifyAccountSwitch(adapter, accountID string, reason SwitchReason) {
 	if adapter == "" {
 		return
 	}
-	ev := SwitchEvent{Adapter: adapter, Reason: reason}
+	ev := SwitchEvent{Adapter: adapter, AccountID: accountID, Reason: reason}
 	m.mu.Lock()
 	fns := append([]func(SwitchEvent){}, m.onSwitchFns...)
 	m.mu.Unlock()
@@ -366,7 +380,7 @@ func (m *Manager) notifySwitch(adapter string, reason SwitchReason) {
 
 func (m *Manager) notifySwitchEvents(events []SwitchEvent) {
 	for _, ev := range events {
-		m.notifySwitch(ev.Adapter, ev.Reason)
+		m.notifyAccountSwitch(ev.Adapter, ev.AccountID, ev.Reason)
 	}
 }
 

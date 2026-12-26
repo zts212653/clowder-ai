@@ -10,7 +10,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/memory"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -237,10 +236,10 @@ func TestEvolutionZeroApprovalSilentApplyAndSwapScenarios(t *testing.T) {
 	assertNoPendingApprovals(t, env)
 }
 
-func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
+func TestEvolutionMixedEvidenceAndMarkerEscape(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
-	valid := autoTestMessage(t, env, env.topic.ID, "把过时经验转存到长期记忆并保留参考链接", store.ChannelPublic, store.SenderUser, nil)
+	valid := autoTestMessage(t, env, env.topic.ID, "更新活记忆并保留参考链接", store.ChannelPublic, store.SenderUser, nil)
 	friend, err := env.st.CreateTopic(env.ctx, store.Topic{Title: "好友话题", ExternalKey: store.FriendTopicExternalKeyPrefix + "dev1"}, nil)
 	if err != nil {
 		t.Fatalf("CreateTopic friend: %v", err)
@@ -253,12 +252,7 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMemory: %v", err)
 	}
-	payload := map[string]any{
-		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version,
-		"afterText": "参考 https://example.com/setup 与 powershell 技术词，保留 `clowder db` 说明",
-		"move":      map[string]any{"kind": "fact", "text": "转存的长期事实细则"},
-		"evidence":  []map[string]any{{"topicId": valid.TopicID, "messageId": valid.ID}},
-	}
+	payload := autoApprovalPayload(mem.Version, "memory", mem.ID, "", "参考 https://example.com/setup 与 powershell 技术词，保留 `clowder db` 说明", valid)
 	code, created, body := env.propose(payload)
 	if code != http.StatusCreated {
 		t.Fatalf("valid evidence silent propose: %d %s", code, body)
@@ -269,23 +263,12 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 	if !strings.Contains(updated.Content, "https://example.com/setup") || !strings.Contains(updated.Content, "powershell") {
 		t.Fatalf("plain URL/technical prose should apply silently: %q", updated.Content)
 	}
-	res := decodeExecResult(t, stored)
-	if res.MoveID == "" {
-		t.Fatalf("hot-to-cold move missing: %+v", res)
-	}
-	svc := env.srv.memoryService()
-	if moved, err := svc.GetVisible(env.ctx, memory.Actor{}, res.MoveID); err != nil || moved.Text != "转存的长期事实细则" {
-		t.Fatalf("moved cold memory mismatch: %+v err=%v", moved, err)
-	}
 	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+stored.ID+"/undo", nil, nil); code != http.StatusOK {
-		t.Fatalf("undo memory move: %d %s", code, body)
+		t.Fatalf("undo memory update: %d %s", code, body)
 	}
 	restored := findEvolutionMemory(t, env, mem.ID)
 	if restored.Content != "旧内容" {
 		t.Fatalf("undo did not restore content: %q", restored.Content)
-	}
-	if moved, err := svc.GetVisible(env.ctx, memory.Actor{}, res.MoveID); err != nil || moved.Text != "转存的长期事实细则" {
-		t.Fatalf("undo must retain moved cold memory: %+v err=%v", moved, err)
 	}
 
 	// Mixed evidence with any untrusted entry rejects the whole proposal (no partial wash).
@@ -306,17 +289,9 @@ func TestEvolutionSilentLinkMoveAndMixedEvidence(t *testing.T) {
 		t.Fatalf("mixed evidence rejection created messages: before=%d after=%d", len(beforeMsgs), len(afterMsgs))
 	}
 
-	// Reserved marker escape is rejected with 400 (both afterText and move.text).
+	// Reserved marker escape and oversized memory are rejected with 400.
 	for name, bad := range map[string]map[string]any{
-		"afterText marker": func() map[string]any {
-			p := autoApprovalPayload(restored.Version, "memory", mem.ID, "", "偷渡 <!-- clowder:memory --> 标记", valid)
-			return p
-		}(),
-		"move marker": func() map[string]any {
-			p := autoApprovalPayload(restored.Version, "memory", mem.ID, "", "正常正文", valid)
-			p["move"] = map[string]any{"kind": "fact", "text": "转存 <!-- clowder:memory -->"}
-			return p
-		}(),
+		"afterText marker": autoApprovalPayload(restored.Version, "memory", mem.ID, "", "偷渡 <!-- clowder:memory --> 标记", valid),
 		"oversized memory": autoApprovalPayload(restored.Version, "memory", mem.ID, "", strings.Repeat("长", 320), valid),
 	} {
 		code, _, body := env.propose(bad)

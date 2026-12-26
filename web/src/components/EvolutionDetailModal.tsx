@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowUpRight, Check, History, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Check, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
 import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
 import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
@@ -125,30 +125,6 @@ function EvolutionEvidenceList({ details, agents, onJump }: { details: Evolution
           );
         })}
       </div>
-    </div>
-  );
-}
-
-function EvolutionMoveNotice({ detail, approval }: { detail: EvolutionDetailResponse; approval: Approval }) {
-  const { L } = useI18n();
-  const moveId = detail.execResult?.moveId;
-  if (!detail.hasMove && !detail.payload.move && !moveId) return null;
-  const isPartialFailure = approval.execStatus === "failed" && Boolean(moveId);
-  const retained = Boolean(detail.moveRetained || detail.execResult?.moveRetained);
-  const isProposalOnly = (approval.status !== "approved" || approval.execStatus === "failed") && !moveId;
-  const scopeLabel = detail.payload.move?.scope === "global" ? L("全局长期记忆", "Global long-term memory") : L("成员长期记忆", "Member long-term memory");
-  return (
-    <div className={`evo-banner${isPartialFailure ? " is-warn" : " is-info"}`}>
-      <div className="evo-banner-title">
-        <History size={13} />
-        {isPartialFailure ? L("长期记忆已写入但正文未更新，原正文未改", "Long-term memory saved, but content was not updated")
-          : isProposalOnly ? L("拟议转存长期记忆（未执行）", "Proposed long-term memory archive (not applied)")
-            : retained ? L("已转存至长期记忆的副本不受影响。", "Archived long-term memory copy is unaffected.") : L("包含长期记忆转存", "Includes long-term memory archive")}
-      </div>
-      <div>{scopeLabel}{moveId && <> · <span className="evo-mono">{moveId}</span></>}</div>
-      {!isPartialFailure && detail.payload.move?.text && <div className="evo-quote-box">{detail.payload.move.text}</div>}
-      {isPartialFailure && approval.execSummary && <div>{approval.execSummary}</div>}
-      {!isProposalOnly && !retained && <div>{L("已转存至长期记忆的副本不受影响。", "Undoing the content change keeps the archived long-term memory copy.")}</div>}
     </div>
   );
 }
@@ -351,7 +327,7 @@ function useEvolutionDetailController({
     try {
       const res = await api.undoApproval(approval.id, hostId);
       if (!mountedRef.current) return;
-      setDetail((prev) => applySettledDetail(prev, res.approval, { undoable: false, undoBlockedReason: "already_undone", moveRetained: res.moveRetained }));
+      setDetail((prev) => applySettledDetail(prev, res.approval, { undoable: false, undoBlockedReason: "already_undone" }));
       onUpdated?.(res.approval);
       await loadDetail("refresh");
     } catch (e) {
@@ -473,7 +449,6 @@ export function EvolutionDetailModal({
                       <div className="evo-banner-title"><ShieldAlert size={13} />{L("永久删除无法撤回，请回本机电脑确认；手机端可直接拒绝。", "Permanent deletion cannot be undone. Confirm on the local desktop, or reject from mobile.")}</div>
                     </div>
                   )}
-                  <EvolutionMoveNotice detail={detail} approval={approval} />
                   {currentState.show && pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open />}
                   <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={notApplied && !isPending && !isUndone} />
                   {currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}

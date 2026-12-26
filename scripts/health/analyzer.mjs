@@ -379,13 +379,7 @@ const JS_TO_TS_EXTS = {
   ".cjs": [".cts", ".cjs", ".ts"],
 };
 
-export function webModule(filePath) {
-  const parts = filePath.split("/");
-  if (parts[0] !== "web" || parts[1] !== "src") return topModule(filePath);
-  if (parts.length <= 3) return "web/src";
-  if (parts[2] === "components") return parts.length > 4 ? `web/src/components/${parts[3]}` : "web/src/components";
-  return `web/src/${parts[2]}`;
-}
+export const webModule = (filePath) => (filePath.startsWith("web/src/") ? subsystemOf(filePath) : topModule(filePath));
 
 export function resolveWebImport(fromFile, spec, knownFiles = null) {
   if (!spec || (!spec.startsWith(".") && !spec.startsWith("@/")) || NON_CODE_ASSET_RE.test(spec)) return null;
@@ -418,23 +412,29 @@ export function isHealthyWebStructuralEdge(edge) {
   return (src === "web/src/ui" || src === "web/src/components/ui") && dst === "web/src/lib";
 }
 
-export function findWebFoundationViolations(webImportsByFile, knownWebFiles) {
-  const violations = [], seen = new Set();
+function forEachWebImportEdge(webImportsByFile, knownWebFiles, fn) {
   for (const [filePath, specs] of webImportsByFile.entries()) {
     if (!specs?.length) continue;
     const srcMod = webModule(filePath);
-    if (!WEB_FOUNDATION_PKGS.has(srcMod)) continue;
     for (const spec of specs) {
       const resolved = resolveWebImport(filePath, spec, knownWebFiles);
       if (!resolved) continue;
       const dstMod = webModule(resolved);
-      if (dstMod === srcMod || ((srcMod === "web/src/ui" || srcMod === "web/src/components/ui") && dstMod === "web/src/lib")) continue;
-      const key = `${filePath}->${resolved}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      violations.push({ srcMod, dstMod, fromFile: filePath, toFile: resolved, spec });
+      if (dstMod !== srcMod) fn({ filePath, resolved, spec, srcMod, dstMod });
     }
   }
+}
+
+export function findWebFoundationViolations(webImportsByFile, knownWebFiles) {
+  const violations = [], seen = new Set();
+  forEachWebImportEdge(webImportsByFile, knownWebFiles, ({ filePath, resolved, spec, srcMod, dstMod }) => {
+    if (!WEB_FOUNDATION_PKGS.has(srcMod)) return;
+    if ((srcMod === "web/src/ui" || srcMod === "web/src/components/ui") && dstMod === "web/src/lib") return;
+    const key = `${filePath}->${resolved}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    violations.push({ srcMod, dstMod, fromFile: filePath, toFile: resolved, spec });
+  });
   return violations.sort((a, b) => a.fromFile.localeCompare(b.fromFile) || a.toFile.localeCompare(b.toFile));
 }
 
@@ -444,7 +444,7 @@ export function analyzeWebCouplingGraph(edgeSet) {
   const { adj, nodes } = buildAdj(allEdges);
 
   let nextIdx = 0;
-  const stack = [], onStack = new Set(), indices = new Map(), lowlink = new Map(), sccs = [], nodeToScc = new Map();
+  const stack = [], onStack = new Set(), indices = new Map(), lowlink = new Map(), sccs = [];
   function strongconnect(v) {
     indices.set(v, nextIdx);
     lowlink.set(v, nextIdx++);
@@ -459,11 +459,10 @@ export function analyzeWebCouplingGraph(edgeSet) {
       }
     }
     if (lowlink.get(v) === indices.get(v)) {
-      const comp = [], sccId = sccs.length;
+      const comp = [];
       while (true) {
         const w = stack.pop();
         onStack.delete(w);
-        nodeToScc.set(w, sccId);
         comp.push(w);
         if (w === v) break;
       }
@@ -479,37 +478,12 @@ export function analyzeWebCouplingGraph(edgeSet) {
     const [a, b] = e.split("->");
     if (a < b && edgeSet.has(`${b}->${a}`)) mutualPairs.push(`${a} <-> ${b}`);
   }
-
-  const dagAdj = Array.from({ length: sccs.length }, () => new Set());
-  for (const e of allEdges) {
-    const [src, dst] = e.split("->");
-    const u = nodeToScc.get(src), v = nodeToScc.get(dst);
-    if (u !== undefined && v !== undefined && u !== v) dagAdj[u].add(v);
-  }
-  const depthMemo = new Int32Array(sccs.length);
-  function dagDepth(u) {
-    if (depthMemo[u]) return depthMemo[u];
-    let best = 1;
-    for (const v of dagAdj[u]) best = Math.max(best, 1 + dagDepth(v));
-    return (depthMemo[u] = best);
-  }
-  let maxDepth = 0;
-  for (let u = 0; u < sccs.length; u++) maxDepth = Math.max(maxDepth, dagDepth(u));
-  return { totalEdges: allEdges.length, netEdges, coupling: netEdges.length, cycles, cycleNodes, mutualPairs, maxDepth };
+  return { totalEdges: allEdges.length, netEdges, coupling: netEdges.length, cycles, cycleNodes, mutualPairs };
 }
 
 export function buildWebModuleEdgeSet(webImportsByFile, knownWebFiles) {
   const edgeSet = new Set();
-  for (const [filePath, specs] of webImportsByFile.entries()) {
-    if (!specs?.length) continue;
-    const srcMod = webModule(filePath);
-    for (const spec of specs) {
-      const resolved = resolveWebImport(filePath, spec, knownWebFiles);
-      if (!resolved) continue;
-      const dstMod = webModule(resolved);
-      if (dstMod !== srcMod) edgeSet.add(`${srcMod}->${dstMod}`);
-    }
-  }
+  forEachWebImportEdge(webImportsByFile, knownWebFiles, ({ srcMod, dstMod }) => edgeSet.add(`${srcMod}->${dstMod}`));
   return edgeSet;
 }
 
@@ -532,7 +506,6 @@ export function analyzeGoSources(buffers, { historical = false } = {}) {
 
 export const CODE_DEBT_RE = /\b(?:TODO|FIXME|HACK)\b|@ts-ignore|@ts-expect-error|eslint-disable|oxlint-disable/g;
 export const TEST_SKIP_RE = /\bt\.Skip(?:f|Now)?\s*\(/g;
-export const DEBT_MARKER_RE = /\b(?:TODO|FIXME|HACK)\b|@ts-ignore|@ts-expect-error|eslint-disable|oxlint-disable|\bt\.Skip(?:f|Now)?\s*\(/g;
 export const DUP_WINDOW = 12;
 export const DUP_MIN_WINDOW_CHARS = 220;
 export const DUP_MAX_IDIOM_FILES = 8;

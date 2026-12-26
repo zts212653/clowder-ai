@@ -16,6 +16,7 @@ import {
   topModule,
   tryExecGit,
 } from "./analyzer.mjs";
+import { parseChurnLog } from "./churn.mjs";
 
 export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   netBizLoc: 800,
@@ -24,7 +25,43 @@ export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   adrDocsChanged: 1,
   testNetLoc: 250,
   testToBizRatio: 3,
+  nearCapBizLoc: 600,
+  nearCapWindow: 10,
+  nearCapMinRecent: 2,
 });
+
+const topByNet = (map, key, limit = 3) =>
+  [...map.entries()]
+    .filter(([, net]) => net > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([k, net]) => ({ [key]: k, net }));
+
+function scanRecentNearCapCommits(rootDir, targetCommit, { window = SEMANTIC_REVIEW_THRESHOLDS.nearCapWindow, minBizLoc = SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc, maxBizLoc = SEMANTIC_REVIEW_THRESHOLDS.netBizLoc } = {}) {
+  const raw = tryExecGit(rootDir, ["log", "--first-parent", `-${window}`, "--numstat", "-M", "-z", "--format=%x00%x01%h", targetCommit]);
+  if (raw === null) return null;
+  const out = [];
+  for (const commit of parseChurnLog(raw)) {
+    let netBizLoc = 0;
+    const subs = new Map();
+    for (const [oldPath, newPath, added, deleted] of commit.files) {
+      const rel = (newPath ?? oldPath ?? "").replace(/\\/g, "/");
+      if (!rel || !isNonTestSource(rel) || typeof added !== "number") continue;
+      const net = added - deleted;
+      netBizLoc += net;
+      const sub = subsystemOf(rel);
+      subs.set(sub, (subs.get(sub) || 0) + net);
+    }
+    if (netBizLoc < minBizLoc || netBizLoc > maxBizLoc) continue;
+    out.push({ hash: commit.subject, netBizLoc, topSubsystem: topByNet(subs, "name", 1)[0]?.name || "" });
+  }
+  return out;
+}
+
+export function collectServerRoutes(rootDir, { commit = null, workspaceFiles = null } = {}) {
+  const extract = (_rel, txt, out) => { for (const r of extractHttpRoutes(txt)) out.add(r); };
+  return [...collectItems(rootDir, { commit, subdir: "internal/server", filter: isServerBizGo, workspaceFiles, extract })].sort();
+}
 
 export function resolveReviewBase(rootDir, { baseRef = "", headRef, env = process.env } = {}) {
   if (baseRef === false || baseRef === "none") return null;
@@ -43,7 +80,7 @@ export function resolveReviewBase(rootDir, { baseRef = "", headRef, env = proces
   for (const cand of new Set(candidates.filter(Boolean))) {
     const resolved = tryExecGit(rootDir, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${cand}^{commit}`])?.trim();
     const mb = resolved && tryExecGit(rootDir, ["merge-base", resolved, head])?.trim();
-    if (mb) return { ref: cand, commit: mb, ...(headRef != null && { headCommit: head }) };
+    if (mb) return { ref: cand, commit: mb, targetCommit: resolved, ...(headRef != null && { headCommit: head }) };
   }
   return null;
 }
@@ -144,10 +181,8 @@ export function scanSemanticReviewDelta(
   const adrDocs = [...changedFiles].filter(isAdrOrRulesDoc).sort();
   let addedRoutes = [];
   if ([...changedFiles].some(isServerBizGo)) {
-    const extract = (_rel, txt, out) => { for (const r of extractHttpRoutes(txt)) out.add(r); };
-    const baseRoutes = collectItems(rootDir, { commit: base.commit, subdir: "internal/server", filter: isServerBizGo, extract });
-    const curRoutes = collectItems(rootDir, { commit: base.headCommit, subdir: "internal/server", filter: isServerBizGo, workspaceFiles, extract });
-    addedRoutes = [...curRoutes].filter((r) => !baseRoutes.has(r)).sort();
+    const baseRoutes = new Set(collectServerRoutes(rootDir, { commit: base.commit }));
+    addedRoutes = collectServerRoutes(rootDir, { commit: base.headCommit, workspaceFiles }).filter((r) => !baseRoutes.has(r));
   }
 
   let addedTables = [];
@@ -173,12 +208,13 @@ export function scanSemanticReviewDelta(
       .sort();
   }
 
-  const topByNet = (map, key) =>
-    [...map.entries()]
-      .filter(([, net]) => net > 0)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 3)
-      .map(([k, net]) => ({ [key]: k, net }));
+  const netBizLoc = addedBizLoc - deletedBizLoc;
+  const topSubsystems = topByNet(subsystems, "name");
+  let recentNearCap = [];
+  if (netBizLoc >= SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc && netBizLoc <= SEMANTIC_REVIEW_THRESHOLDS.netBizLoc) {
+    recentNearCap = scanRecentNearCapCommits(rootDir, base.targetCommit || base.commit);
+    if (recentNearCap === null) return null;
+  }
 
   return {
     baseRef: base.ref,
@@ -187,20 +223,21 @@ export function scanSemanticReviewDelta(
     changedFileCount: changedFiles.size,
     addedBizLoc,
     deletedBizLoc,
-    netBizLoc: addedBizLoc - deletedBizLoc,
+    netBizLoc,
     testAdd,
     testNetLoc,
     addedRoutes,
     addedTables,
     adrDocs,
-    topSubsystems: topByNet(subsystems, "name"),
+    topSubsystems,
     topTestFiles: topByNet(testFiles, "file"),
+    recentNearCap,
   };
 }
 
 export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIEW_THRESHOLDS) {
   if (!delta) return null;
-  const reasons = [];
+  const reasons = [], hardBlocks = [];
   if (delta.netBizLoc >= thresholds.netBizLoc) {
     reasons.push(`非测试源码净增 +${delta.netBizLoc.toLocaleString("en-US")} 行（≥${thresholds.netBizLoc}）`);
   }
@@ -217,11 +254,25 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
   }
   const minTestNet = thresholds.testNetLoc ?? SEMANTIC_REVIEW_THRESHOLDS.testNetLoc;
   const ratio = thresholds.testToBizRatio ?? SEMANTIC_REVIEW_THRESHOLDS.testToBizRatio;
-  if ((delta.testNetLoc || 0) >= minTestNet && (delta.testAdd || 0) > ratio * Math.max(1, delta.netBizLoc || 0)) {
+  const bizFloor = ratio * Math.max(1, delta.netBizLoc || 0);
+  if ((delta.testNetLoc || 0) >= minTestNet && (delta.testAdd || 0) > bizFloor) {
     const top = (delta.topTestFiles || []).map((f) => `${f.file} +${f.net}`).join(", ");
+    if ((delta.testNetLoc || 0) > bizFloor) hardBlocks.push("test-bloat");
     reasons.push(
       `测试代码膨胀（净增 +${delta.testNetLoc} / 新增 +${delta.testAdd}，> 业务净增 ${ratio}×${top ? `；Top：${top}` : ""}；请优先复用表驱动/共享夹具，检查是否复制粘贴了脚手架）`,
     );
+  }
+  const nearCapMin = thresholds.nearCapBizLoc ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc;
+  const nearCapMax = thresholds.netBizLoc ?? SEMANTIC_REVIEW_THRESHOLDS.netBizLoc;
+  const nearCapMinRecent = thresholds.nearCapMinRecent ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapMinRecent;
+  const recentNearCap = (delta.recentNearCap || []).filter((c) => c.netBizLoc >= nearCapMin && c.netBizLoc <= nearCapMax);
+  const topSub = delta.topSubsystems?.[0]?.name || "";
+  const sameSubNearCap = topSub ? recentNearCap.filter((c) => c.topSubsystem === topSub) : [];
+  if (delta.netBizLoc >= nearCapMin && delta.netBizLoc <= nearCapMax && (recentNearCap.length >= nearCapMinRecent || sameSubNearCap.length >= 1)) {
+    hardBlocks.push("near-cap-split");
+    const peers = (sameSubNearCap.length ? sameSubNearCap : recentNearCap).slice(0, 3).map((c) => `${c.hash}(+${c.netBizLoc})`).join(", ");
+    const kind = sameSubNearCap.length ? `同子系统 ${topSub} 连续贴线` : `近 ${thresholds.nearCapWindow ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapWindow} 笔已有 ${recentNearCap.length} 笔贴线`;
+    reasons.push(`疑似短期连续贴线拆分（本次 +${delta.netBizLoc}，${kind}：${peers}；请合并复审或取得 rfc-approved 标签）`);
   }
   if (!reasons.length) return null;
 
@@ -240,6 +291,7 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
       testAdd: delta.testAdd || 0, testNetLoc: delta.testNetLoc || 0,
       addedRoutes: delta.addedRoutes, addedTables: delta.addedTables, adrDocs: delta.adrDocs,
       topSubsystems: delta.topSubsystems, topTestFiles: delta.topTestFiles || [],
+      recentNearCap, hardBlocks,
     },
     message: `相对 ${delta.baseRef} 触达语义审校阈值（${reasons.join("；")}${subNote}），建议做独立语义审校（核查补丁链、常驻复杂度与 ADR/安全边界）`,
   };

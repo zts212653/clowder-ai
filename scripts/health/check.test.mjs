@@ -72,29 +72,15 @@ test("Go counts physical function spans and raw imports, excluding following dec
   assert.throws(() => scanWorkspace(repo.dir, { files: repo.files }), /internal\/a\/a.go:/);
 });
 
-test("only hook calls count, including generics, aliases and namespace access", (t) => {
-  const repo = makeTempRepo(t, {
-    "web/src/Limit.tsx": tsxComponent(24) + '// useState()\nconst label = "useEffect()";',
-    "web/src/Over.tsx": [
-      'import React, {useState as state} from "react";',
-      "function C() {",
-      "  state<Record<string, number>>({});\n".repeat(24),
-      "  React.useState(0);",
-      "  React.useEffect(() => {});",
-      "}",
-    ].join("\n"),
-  });
-  const scan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([...scan.webComponents.values()].map((c) => [c.states, c.effects]), [[24, 0], [25, 1]]);
-  assert.deepEqual(evaluateRatchet(scan, {}).violations.map((v) => v.actual), [25]);
-});
-
-test("document limits compare bytes before rounding KB for display", (t) => {
+test("document limits compare bytes before rounding KB and block total boot docs bloat", (t) => {
   const repo = makeTempRepo(t, { "AGENTS.md": "a".repeat(14 * 1024), "DESIGN.md": "b".repeat(10 * 1024) });
   const check = () => evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), {});
   assert.equal(check().passed, true);
   fs.appendFileSync(path.join(repo.dir, "AGENTS.md"), "x");
   assert.deepEqual(check().violations.map((v) => v.rule), ["agents-md-size", "boot-docs-size"]);
+  repo.write("AGENTS.md", "a".repeat(8 * 1024));
+  repo.write("DESIGN.md", "b".repeat(17 * 1024));
+  assert.deepEqual(check().violations.map((v) => v.rule), ["boot-docs-size"]);
 });
 
 test("ratchet gate passes clean baseline and blocks new monoliths, long funcs, state overload, edges, AGENTS bloat, and debt", (t) => {
@@ -251,29 +237,24 @@ test("DuplicationTracker detects normalized cross-file clones, stays exact acros
   const repo = makeTempRepo(t, {
     "AGENTS.md": "# ok\n",
     "internal/engine/zh.go": "package engine\n\n" + mkBlock("Zh", 1) + "\n",
-    "internal/engine/en.go": "package engine\n\n" + mkBlock("En", 9) + "\n",
     "internal/other/x.go": "package other\nfunc Small() int { return 1 }\n",
   });
-  const scan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.ok(scan.summary.dupRate > 0);
-  assert.equal(buildHotspotReport(scan, { top: 10 }).duplicates.length, 1);
-  assert.equal(buildHotspotReport(scan, { top: 10, dir: "internal/other" }).duplicates.length, 0);
-});
+  const cleanScan = scanWorkspace(repo.dir, { files: repo.files });
+  const cleanRatchet = buildInitialRatchet(cleanScan, DEFAULT_LIMITS);
+  assert.equal(cleanScan.summary.dupLines, 0);
+  assert.equal(evaluateRatchet(cleanScan, cleanRatchet).passed, true);
 
-test("ratchet gate blocks total boot docs bloat even when AGENTS.md alone is under limit", (t) => {
-  const repo = makeTempRepo(t, {
-    "AGENTS.md": "# Rules\n" + "a".repeat(8 * 1024),
-    "DESIGN.md": "# Design\n" + "b".repeat(8 * 1024),
-    "CONTRIBUTING.md": "# Contributing\n" + "c".repeat(2 * 1024),
-    "internal/a/a.go": goFile("a", [{ name: "Small", lines: 20 }]),
-  });
-  const baseScan = scanWorkspace(repo.dir, { files: repo.files });
-  const ratchet = buildInitialRatchet(baseScan, DEFAULT_LIMITS);
-  assert.equal(evaluateRatchet(baseScan, ratchet).passed, true);
-  repo.write("DESIGN.md", "# Design\n" + "b".repeat(16 * 1024));
-  const res = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), ratchet);
-  const rules = new Set(res.violations.map((v) => v.rule));
-  assert.deepEqual([res.passed, rules.has("agents-md-size"), rules.has("boot-docs-size")], [false, false, true]);
+  repo.write("internal/engine/en.go", "package engine\n\n" + mkBlock("En", 9) + "\n");
+  const tsDup = Array.from({ length: 15 }, (_, i) => `export const value${i} = Math.max(0, Math.floor(Math.random()*100));`).join("\n");
+  for (const name of ["a", "b"]) repo.write(`web/src/lib/${name}.ts`, tsDup);
+  const dupScan = scanWorkspace(repo.dir, { files: repo.files });
+  assert.ok(dupScan.summary.dupRate > 0 && dupScan.summary.dupLines >= 24);
+  assert.equal(buildHotspotReport(dupScan, { top: 10 }).duplicates.length, 2);
+  assert.equal(buildHotspotReport(dupScan, { top: 10, dir: "internal/other" }).duplicates.length, 0);
+  const dupRes = evaluateRatchet(dupScan, cleanRatchet);
+  assert.ok(!dupRes.passed && dupRes.violations.some((v) => v.rule === "dup-lines" && v.message.includes("internal/engine/zh.go")));
+  const { next, tightened } = computeRatcheted(cleanScan, buildInitialRatchet(dupScan, DEFAULT_LIMITS));
+  assert.ok(tightened >= 1 && next.limits.maxDupLines === 0);
 });
 
 test("coupling analyzer ignores comments/strings and separates net cross-module edges from healthy assembly/foundation edges", (t) => {
@@ -361,60 +342,43 @@ test("TS/TSX scanner handles JSX text, generics, callbacks and stable ratchet ke
   assert.ok(tightened >= 2 && Object.keys(next.webFuncs).length === 0);
 });
 
-test("web module coupling gate separates healthy assembly/foundation edges from net coupling and cycles", (t) => {
+test("web module coupling and foundation reverse-dep gates separate healthy edges from net coupling, cycles, and lib/ui violations", (t) => {
   const repo = makeTempRepo(t, {
     "AGENTS.md": "# ok\n",
     "web/src/App.tsx": 'import { Shell } from "./components/app/Shell";\nexport function App() { return Shell(); }\n',
     "web/src/components/app/Shell.tsx": 'import { Chat } from "../chat/Chat";\nexport function Shell() { return Chat(); }\n',
-    "web/src/components/chat/Chat.tsx": 'import { Btn } from "../ui/Btn";\nimport { fmt } from "@/lib/fmt";\n// import { fake } from "../sidebar/Fake";\nconst s = "import \'../sidebar/Fake2\'";\nexport function Chat() { return Btn() + fmt() + s; }\n',
-    "web/src/components/ui/Btn.tsx": 'import { fmt } from "../../lib/fmt";\nexport function Btn() { return fmt(); }\n',
+    "web/src/components/chat/Chat.tsx": 'import { Btn } from "../../ui/Btn";\nimport { fmt } from "@/lib/fmt";\n// import { fake } from "../sidebar/Fake";\nconst s = "import \'../sidebar/Fake2\'";\nexport function Chat() { return Btn() + fmt() + s; }\n',
+    "web/src/ui/Btn.tsx": 'import { fmt } from "../lib/fmt";\nexport function Btn() { return fmt(); }\n',
     "web/src/lib/fmt.ts": 'export function fmt() { return "ok"; }\n',
+    "web/src/hooks/useChat.ts": "export const useChat = () => 1;\n",
   });
   const cleanScan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([cleanScan.summary.webTotalCouplingEdges, cleanScan.summary.webCouplingEdges, cleanScan.summary.webCycleNodes], [5, 0, 0]);
+  assert.deepEqual([cleanScan.summary.webTotalCouplingEdges, cleanScan.summary.webCouplingEdges, cleanScan.summary.webCycleNodes, cleanScan.summary.webFoundationViolations], [5, 0, 0, 0]);
   const cleanRatchet = buildInitialRatchet(cleanScan, DEFAULT_LIMITS);
   assert.equal(evaluateRatchet(cleanScan, cleanRatchet).passed, true);
 
+  // Acyclic foundation violations: lib -> ui and ui -> hooks must both fail without a cycle.
+  repo.write("web/src/lib/edge.ts", 'import "../ui/Btn";');
+  assert.equal(scanWorkspace(repo.dir, { files: repo.files }).summary.webFoundationViolations, 1);
+  repo.write("web/src/lib/edge.ts", "");
+  repo.write("web/src/ui/Btn.tsx", 'import { useChat } from "../hooks/useChat";\nexport function Btn() { return useChat(); }\n');
+  const uiToHooks = scanWorkspace(repo.dir, { files: repo.files });
+  assert.deepEqual([uiToHooks.summary.webCycleNodes, uiToHooks.summary.webFoundationViolations], [0, 1]);
+  assert.ok(evaluateRatchet(uiToHooks, {}).violations.some((v) => v.rule === "web-foundation-reverse-dep" && v.target === "web/src/ui/Btn.tsx"));
+
+  // Cyclic + lib -> chat reverse dep: both cycle and foundation hard gates block even if cycle limit is relaxed.
+  repo.write("web/src/ui/Btn.tsx", 'import { fmt } from "../lib/fmt";\nexport function Btn() { return fmt(); }\n');
   repo.write("web/src/lib/fmt.ts", 'export { Chat } from "../components/chat/Chat";\nexport function fmt() { return "ok"; }\n');
   const cyclicScan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([cyclicScan.summary.webCouplingEdges, cyclicScan.summary.webCycleNodes], [1, 3]);
+  assert.deepEqual([cyclicScan.summary.webCouplingEdges, cyclicScan.summary.webCycleNodes, cyclicScan.summary.webFoundationViolations], [1, 3, 1]);
   const rules = new Set(evaluateRatchet(cyclicScan, cleanRatchet).violations.map((v) => v.rule));
   assert.ok(rules.has("web-coupling-edges") && rules.has("web-coupling-cycles") && rules.has("web-foundation-reverse-dep"));
-
   const relaxed = evaluateRatchet(cyclicScan, { limits: { maxWebCycleNodes: 99 } });
   assert.ok(!relaxed.passed && relaxed.violations.some((v) => v.rule === "web-coupling-cycles") && relaxed.violations.some((v) => v.rule === "web-foundation-reverse-dep"));
 
   const cyclicRatchet = buildInitialRatchet(cyclicScan, DEFAULT_LIMITS);
   const { next, tightened } = computeRatcheted(cleanScan, cyclicRatchet);
   assert.ok(cyclicRatchet.limits.maxWebCycleNodes === 0 && tightened >= 1 && next.limits.maxWebCouplingEdges === 0 && next.limits.maxWebCycleNodes === 0);
-});
-
-test("web foundation reverse-dep hard gate enforces lib -> nothing and ui -> lib only", (t) => {
-  const repo = makeTempRepo(t, {
-    "AGENTS.md": "# ok\n",
-    "web/src/lib/a.ts": 'import { b } from "./b";\nexport const a = b;\n',
-    "web/src/lib/b.ts": "export const b = 1;\n",
-    "web/src/ui/Btn.tsx": 'import { a } from "../lib/a";\nexport function Btn() { return a; }\n',
-    "web/src/components/chat/Chat.tsx": 'import { Btn } from "../../ui/Btn";\nexport function Chat() { return Btn(); }\n',
-    "web/src/hooks/useChat.ts": "export const useChat = () => 1;\n",
-  });
-  const clean = scanWorkspace(repo.dir, { files: repo.files });
-  assert.equal(clean.summary.webFoundationViolations, 0);
-  assert.equal(evaluateRatchet(clean, buildInitialRatchet(clean, DEFAULT_LIMITS)).passed, true);
-
-  repo.write("web/src/lib/b.ts", 'import { Btn } from "../ui/Btn";\nexport const b = Btn();\n');
-  const libToUi = scanWorkspace(repo.dir, { files: repo.files });
-  assert.equal(libToUi.summary.webFoundationViolations, 1);
-  assert.deepEqual([libToUi.webFoundationViolations[0].fromFile, libToUi.webFoundationViolations[0].toFile], ["web/src/lib/b.ts", "web/src/ui/Btn.tsx"]);
-  assert.ok(evaluateRatchet(libToUi, {}).violations.some((v) => v.rule === "web-foundation-reverse-dep"));
-
-  repo.write("web/src/lib/b.ts", "export const b = 1;\n");
-  repo.write("web/src/ui/Btn.tsx", 'import { useChat } from "../hooks/useChat";\nexport function Btn() { return useChat(); }\n');
-  const uiToHooks = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([uiToHooks.summary.webCycleNodes, uiToHooks.summary.webFoundationViolations], [0, 1]);
-  const uiRes = evaluateRatchet(uiToHooks, {});
-  assert.equal(uiRes.passed, false);
-  assert.ok(uiRes.violations.some((v) => v.rule === "web-foundation-reverse-dep" && v.target === "web/src/ui/Btn.tsx"));
 });
 
 test("web import resolver maps ESM .js/.jsx extensions and static template dynamic imports into both cycle and foundation gates", (t) => {
@@ -438,69 +402,14 @@ test("web import resolver maps ESM .js/.jsx extensions and static template dynam
   const clean = scanWorkspace(repo.dir, { files: repo.files });
   assert.deepEqual([clean.summary.webCycleNodes, clean.summary.webFoundationViolations], [0, 0]);
   assert.equal(evaluateRatchet(clean, buildInitialRatchet(clean, DEFAULT_LIMITS)).passed, true);
-});
-
-test("module suffixes reach the workspace graph even when the cycle limit is relaxed", (t) => {
   for (const [spec, ext] of [["js", "ts"], ["jsx", "tsx"], ["mjs", "mts"], ["cjs", "cts"]]) {
-    const repo = makeTempRepo(t, {
+    const r2 = makeTempRepo(t, {
       "web/src/lib/a.ts": `import { b } from "../components/b.${spec}"; export function a() { return b(); }`,
       [`web/src/components/b.${ext}`]: 'import { a } from "../lib/a"; export function b() { return a; }',
     });
-    const scan = scanWorkspace(repo.dir, { files: repo.files });
-    const result = evaluateRatchet(scan, { limits: { maxWebCycleNodes: 99 } });
-    assert.equal(scan.summary.webCycleNodes, 2, spec);
-    assert.ok(result.violations.some((v) => v.rule === "web-coupling-cycles"), spec);
-    assert.ok(result.violations.some((v) => v.rule === "web-foundation-reverse-dep"), spec);
+    const s2 = scanWorkspace(r2.dir, { files: r2.files }), res2 = evaluateRatchet(s2, { limits: { maxWebCycleNodes: 99 } });
+    assert.ok(s2.summary.webCycleNodes === 2 && res2.violations.some((v) => v.rule === "web-coupling-cycles") && res2.violations.some((v) => v.rule === "web-foundation-reverse-dep"), spec);
   }
-});
-
-test("debt-markers gate counts oxlint-disable directives independently without TODO/FIXME", (t) => {
-  const repo = makeTempRepo(t, { "AGENTS.md": "# ok\n", "web/src/lib/clean.ts": "export const value = 1;\n" });
-  const base = scanWorkspace(repo.dir, { files: repo.files });
-  assert.equal(base.summary.debtMarkers, 0);
-  const ratchet = buildInitialRatchet(base, DEFAULT_LIMITS);
-  assert.equal(ratchet.limits.maxDebtMarkers, 0);
-  repo.write("web/src/lib/clean.ts", "// oxlint-disable-next-line no-unused-vars\nexport const value = 1;\n/* oxlint-disable */\n");
-  const withDisable = scanWorkspace(repo.dir, { files: repo.files });
-  assert.equal(withDisable.summary.debtMarkers, 2);
-  const res = evaluateRatchet(withDisable, ratchet);
-  const rules = new Map(res.violations.map((v) => [v.rule, v.actual]));
-  assert.deepEqual([res.passed, rules.get("code-debt-markers"), rules.get("debt-markers")], [false, 2, 2]);
-});
-
-test("dup-lines ratchet blocks new cross-file copy-paste and tightens strictly downward", (t) => {
-  const mkDup = (tag) => [
-    `export function build${tag}(items: string[], limit: number): string[] {`,
-    "  const out: string[] = []; const seen = new Set<string>();",
-    "  for (let i = 0; i < items.length; i += 1) {",
-    "    const raw = items[i].trim();", '    if (!raw || raw.startsWith("#")) continue;',
-    '    const normalized = raw.toLowerCase().replace(/\\s+/g, "-");',
-    "    if (seen.has(normalized)) continue;", "    seen.add(normalized);",
-    '    const clipped = normalized.length > limit ? normalized.slice(0, limit) + "..." : normalized;',
-    '    const tagged = clipped + "::" + String(i + 1);',
-    "    out.push(tagged);", "    if (out.length >= limit * 2) break;",
-    "    const extra = tagged.toUpperCase(); void extra;",
-    "  }", "  const sorted = out.sort((a, b) => a.localeCompare(b));",
-    "  return sorted.slice(0, Math.max(1, limit));", "}", "",
-  ].join("\n");
-  const repo = makeTempRepo(t, {
-    "AGENTS.md": "# ok\n",
-    "web/src/lib/a.ts": mkDup("Alpha"),
-    "web/src/lib/b.ts": "export function uniqueB(x: number): number { return x * 2 + 1; }\n",
-  });
-  const cleanScan = scanWorkspace(repo.dir, { files: repo.files });
-  const cleanRatchet = buildInitialRatchet(cleanScan, DEFAULT_LIMITS);
-  assert.equal(cleanScan.summary.dupLines, 0);
-  assert.equal(evaluateRatchet(cleanScan, cleanRatchet).passed, true);
-
-  repo.write("web/src/lib/b.ts", mkDup("Beta"));
-  const dupScan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.ok(dupScan.summary.dupLines >= 24);
-  const dupRes = evaluateRatchet(dupScan, cleanRatchet);
-  assert.ok(!dupRes.passed && dupRes.violations.some((v) => v.rule === "dup-lines" && v.message.includes("web/src/lib/a.ts")));
-
-  const { next, tightened } = computeRatcheted(cleanScan, buildInitialRatchet(dupScan, DEFAULT_LIMITS));
-  assert.ok(tightened >= 1 && next.limits.maxDupLines === 0);
 });
 
 test("Go AST performance gate catches loop anti-patterns, leaked tickers, import aliases, and respects perf:allow with reason", (t) => {
@@ -603,7 +512,12 @@ test("collect.mjs normalizes bench-history geometric-mean indices and handles mi
 
 test("scanDocLinks validates governance doc relative links, ignores non-paths, and blocks missing/escaping targets", (t) => {
   const validRepo = makeTempRepo(t, {
-    "AGENTS.md": "[design](DESIGN.md)\n[postmortem](docs/postmortem/README.md#section)\n[ui](docs/ui-review-cases.md?raw=1)",
+    "AGENTS.md": [
+      "[design](DESIGN.md)", "[postmortem](docs/postmortem/README.md#section)", "[ui](docs/ui-review-cases.md?raw=1)",
+      "[gh](https://github.com/meow-club/clowder-ai-air)", "[mail](mailto:test@example.invalid)", "[anchor](#local-heading)",
+      "[tpl](<placeholder>.md)", "[dyn](docs/${name}.md)", "[br](docs/{file}.md)", "[dots](docs/.../foo.md)",
+      "inline `[fake](nope.md)`", "```markdown\n[fenced](also-nope.md)\n```", "~~~md\n[tilde](tilde-nope.md)\n~~~",
+    ].join("\n"),
     "DESIGN.md": "[engine](internal/engine/engine.go#L99999)\n![pic](docs/assets/demo.png)\n",
     "docs/ui-review-cases.md": "[agents](../AGENTS.md)\n",
     "docs/postmortem/README.md": "[case](pr1.md)\n",
@@ -612,31 +526,16 @@ test("scanDocLinks validates governance doc relative links, ignores non-paths, a
     "internal/engine/engine.go": "package engine\n",
   });
   const validScan = scanWorkspace(validRepo.dir, { files: validRepo.files });
-  assert.deepEqual(validScan.docLinkIssues, []);
-  assert.equal(evaluateRatchet(validScan, {}).passed, true);
-  assert.deepEqual(scanDocLinks(validRepo.dir, ["DESIGN.md"]), []);
+  assert.deepEqual([validScan.docLinkIssues, evaluateRatchet(validScan, {}).passed, scanDocLinks(validRepo.dir, ["internal/engine/engine.go"])], [[], true, []]);
 
-  const brokenRepo = makeTempRepo(t, { "docs/postmortem/bad.md": "# Bad\n[missing](../../internal/engine/missing.go)\n![missing-img](../../docs/assets/missing.png)" });
-  const brokenScan = scanWorkspace(brokenRepo.dir, { files: brokenRepo.files });
-  assert.equal(brokenScan.docLinkIssues.length, 2);
-  const brokenRes = evaluateRatchet(brokenScan, {});
-  assert.equal(brokenRes.passed, false);
-  assert.deepEqual(brokenRes.violations.filter((v) => v.rule === "doc-broken-link").map((v) => v.target), ["docs/postmortem/bad.md:2", "docs/postmortem/bad.md:3"]);
-
-  const ignoreRepo = makeTempRepo(t, {
-    "AGENTS.md": [
-      "[gh](https://github.com/meow-club/clowder-ai-air)", "[mail](mailto:test@example.invalid)", "[anchor](#local-heading)",
-      "[tpl](<placeholder>.md)", "[dyn](docs/${name}.md)", "[br](docs/{file}.md)", "[dots](docs/.../foo.md)",
-      "inline `[fake](nope.md)`", "```markdown\n[fenced](also-nope.md)\n```", "~~~md\n[tilde](tilde-nope.md)\n~~~",
-    ].join("\n"),
+  const brokenRepo = makeTempRepo(t, {
+    "docs/postmortem/bad.md": "# Bad\n[missing](../../internal/engine/missing.go)\n![missing-img](../../docs/assets/missing.png)\n[escape](../../../../etc/passwd)\n",
   });
-  assert.deepEqual(scanDocLinks(ignoreRepo.dir, ignoreRepo.files), []);
-
-  const escapeRepo = makeTempRepo(t, { "docs/postmortem/escape.md": "[escape](../../../../etc/passwd)\n" });
-  assert.deepEqual(scanDocLinks(escapeRepo.dir, escapeRepo.files), [{ file: "docs/postmortem/escape.md", line: 1, target: "../../../../etc/passwd" }]);
-
-  const noDocRepo = makeTempRepo(t, { "internal/a/a.go": "package a\nfunc OK() int { return 1 }\n" });
-  assert.deepEqual(scanWorkspace(noDocRepo.dir, { files: noDocRepo.files }).docLinkIssues, []);
+  const brokenScan = scanWorkspace(brokenRepo.dir, { files: brokenRepo.files });
+  const brokenRes = evaluateRatchet(brokenScan, {});
+  assert.deepEqual([brokenRes.passed, brokenRes.violations.filter((v) => v.rule === "doc-broken-link").map((v) => v.target)], [
+    false, ["docs/postmortem/bad.md:2", "docs/postmortem/bad.md:3", "docs/postmortem/bad.md:4"],
+  ]);
 });
 
 test("scanStoreTableColumns tracks effective columns across CREATE/ALTER/DROP and emits non-blocking wide-table warning at 40 cols", (t) => {
@@ -659,43 +558,35 @@ test("scanStoreTableColumns tracks effective columns across CREATE/ALTER/DROP an
     ].join("\n"),
   });
   const underScan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.equal(underScan.storeTables.length, 1);
-  assert.deepEqual([underScan.storeTables[0].table, underScan.storeTables[0].cols], ["wide_ok", 39]);
+  assert.deepEqual([underScan.storeTables.length, underScan.storeTables[0].table, underScan.storeTables[0].cols], [1, "wide_ok", 39]);
   assert.ok(underScan.storeTables[0].columns.includes("extra_b_renamed") && !underScan.storeTables[0].columns.includes("c37") && !underScan.storeTables[0].columns.includes("commented_out"));
-  const underRes = evaluateRatchet(underScan, {});
-  assert.equal(underRes.passed, true);
-  assert.deepEqual(underRes.warnings, []);
+  assert.deepEqual([evaluateRatchet(underScan, {}).passed, evaluateRatchet(underScan, {}).warnings], [true, []]);
 
   repo.write("internal/store/store_migrations.go", "package store\nvar m = []string{\n\t`ALTER TABLE wide_ok ADD COLUMN extra_a TEXT`,\n\t`ALTER TABLE wide_ok ADD COLUMN extra_b TEXT`,\n\t`ALTER TABLE wide_ok ADD COLUMN extra_c TEXT`,\n\t`ALTER TABLE wide_ok DROP COLUMN c37`,\n}");
   const warnScan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([warnScan.storeTables[0].cols, warnScan.summary.wideTableWarnings], [WIDE_TABLE_WARN_COLS, 1]);
   const warnRes = evaluateRatchet(warnScan, {});
-  assert.equal(warnRes.passed, true, "wide-table warning must be non-blocking");
-  assert.equal(warnRes.violations.length, 0);
-  assert.equal(warnRes.warnings.length, 1);
-  assert.equal(warnRes.warnings[0].rule, "wide-table-warn");
-  assert.equal(warnRes.warnings[0].actual, 40);
-  assert.equal(warnRes.warnings[0].limit, 40);
-
+  assert.deepEqual([warnScan.storeTables[0].cols, warnScan.summary.wideTableWarnings, warnRes.passed, warnRes.violations.length, warnRes.warnings[0].rule, warnRes.warnings[0].actual, warnRes.warnings[0].limit], [
+    WIDE_TABLE_WARN_COLS, 1, true, 0, "wide-table-warn", 40, 40,
+  ]);
   const ratchet = buildInitialRatchet(warnScan, DEFAULT_LIMITS);
-  assert.equal(Object.hasOwn(ratchet.limits, "wideTableWarnCols"), false);
   const overrideRes = evaluateRatchet(warnScan, { limits: { wideTableWarnCols: 99 } });
-  assert.equal(overrideRes.passed, true);
-  assert.equal(overrideRes.warnings.length, 1, "ratchet.limits.wideTableWarnCols must not silence wide-table warning");
-  assert.equal(overrideRes.warnings[0].limit, WIDE_TABLE_WARN_COLS);
-  assert.equal(Object.hasOwn(computeRatcheted(warnScan, { ...ratchet, limits: { ...ratchet.limits, wideTableWarnCols: 99 } }).next.limits, "wideTableWarnCols"), false);
-
-  const noStoreRepo = makeTempRepo(t, { "internal/a/a.go": "package a\nfunc OK() {}\n" });
-  assert.deepEqual(scanStoreTableColumns(noStoreRepo.dir, noStoreRepo.files), []);
+  assert.deepEqual([Object.hasOwn(ratchet.limits, "wideTableWarnCols"), overrideRes.passed, overrideRes.warnings[0].limit, Object.hasOwn(computeRatcheted(warnScan, { ...ratchet, limits: { ...ratchet.limits, wideTableWarnCols: 99 } }).next.limits, "wideTableWarnCols")], [
+    false, true, WIDE_TABLE_WARN_COLS, false,
+  ]);
+  assert.deepEqual(scanStoreTableColumns(repo.dir, ["AGENTS.md"]), []);
 });
 
-test("debt split ignores SkippedCount, isolates t.Skip to test files, and blocks codeDebtMarkers", () => {
+test("debt split ignores SkippedCount, isolates t.Skip to test files, and blocks oxlint-disable/codeDebtMarkers", (t) => {
   const bizSample = "package storage\nfunc Scan() int { w := 0; w += e.SkippedCount; return w }\n";
   assert.deepEqual([countCodeDebtMarkers(bizSample), countTestSkips(bizSample), countDebtMarkers(bizSample, "internal/storage/scanner.go")], [0, 0, 0]);
   const testSample = 'package storage\nimport "testing"\nfunc TestFoo(t *testing.T) { t.Skipf("os"); t.Skip("env") }\n';
   assert.deepEqual([countCodeDebtMarkers(testSample), countTestSkips(testSample), countDebtMarkers(testSample, "internal/storage/scanner_test.go")], [0, 2, 2]);
-  const oxlintSample = "/* oxlint-disable no-explicit-any */\nexport const x = 1;\n";
-  assert.deepEqual([countCodeDebtMarkers(oxlintSample), countDebtMarkers(oxlintSample, "web/src/a.ts")], [1, 1]);
+  const repo = makeTempRepo(t, { "AGENTS.md": "# ok\n", "web/src/lib/clean.ts": "export const value = 1;\n" });
+  const baseRatchet = buildInitialRatchet(scanWorkspace(repo.dir, { files: repo.files }), DEFAULT_LIMITS);
+  repo.write("web/src/lib/clean.ts", "// oxlint-disable-next-line no-unused-vars\nexport const value = 1;\n/* oxlint-disable */\n");
+  const oxRes = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), baseRatchet);
+  const oxRules = new Map(oxRes.violations.map((v) => [v.rule, v.actual]));
+  assert.deepEqual([oxRes.passed, oxRules.get("code-debt-markers"), oxRules.get("debt-markers")], [false, 2, 2]);
 
   const fakeCleanScan = {
     summary: { debtMarkers: 2, codeDebtMarkers: 0, testSkips: 2, bigFiles: 0, couplingEdges: 0, maxChainDepth: 0, webCouplingEdges: 0, webCycleNodes: 0, webFoundationViolations: 0, dupLines: 0, goLoopStringConcat: 0, agentsKB: 1, bootKB: 1 },
@@ -825,7 +716,20 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
 
   const bloatWarn = evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 10, testAdd: 320, testNetLoc: 300, topTestFiles: [{ file: "internal/engine/peer_test.go", net: 300 }] });
   assert.ok(bloatWarn?.reasons.some((r) => r.includes("internal/engine/peer_test.go +300") && r.includes("表驱动/共享夹具")));
+  assert.deepEqual(bloatWarn?.details.hardBlocks, ["test-bloat"]);
+  // Test rewrite with net growth <= 3x still warns softly but must not hard-block.
+  assert.deepEqual(evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 100, testAdd: 650, testNetLoc: 250 })?.details.hardBlocks, []);
   assert.equal(evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 200, testAdd: 500, testNetLoc: 480 }), null);
+
+  // Near-cap split: ignore single normal PR and large historical merges (>800); block same-sub or >=2 near-cap (600..800).
+  const nearBase = { ...quietScan.semanticReviewDelta, netBizLoc: 680, topSubsystems: [{ name: "internal/server", net: 680 }] };
+  assert.equal(evaluateSemanticReviewWarning({ ...nearBase, recentNearCap: [{ hash: "aaa", netBizLoc: 650, topSubsystem: "web/src/ui" }, { hash: "big", netBizLoc: 5000, topSubsystem: "internal/relay" }] }), null);
+  assert.deepEqual(evaluateSemanticReviewWarning({ ...nearBase, recentNearCap: [{ hash: "aaa", netBizLoc: 650, topSubsystem: "internal/server" }] })?.details.hardBlocks, ["near-cap-split"]);
+  const denseHit = evaluateSemanticReviewWarning({
+    ...nearBase, recentNearCap: [{ hash: "aaa", netBizLoc: 720, topSubsystem: "web/src/ui" }, { hash: "bbb", netBizLoc: 640, topSubsystem: "internal/engine" }],
+  });
+  assert.deepEqual(denseHit?.details.hardBlocks, ["near-cap-split"]);
+  assert.match(denseHit.reasons[0], /aaa\(\+720\).*bbb\(\+640\)/);
 
   repo.write("cmd/clowder-desktop/bridge.m", Array.from({ length: 500 }, (_, i) => `int m${i}(void) { return ${i}; }`).join("\n") + "\n");
   repo.write("cmd/clowder-desktop/新 桥接.h", Array.from({ length: 350 }, (_, i) => `static inline int h${i}(void) { return ${i}; }`).join("\n") + "\n");
@@ -878,19 +782,11 @@ test("collect.mjs matches web-test matrix job names and records failed runs with
   assert.deepEqual([fetched, fetchedIds, cache.sha_cancelled, cache.sha_fail_fast.conclusion, cache.sha_fail_fast.failedJobs, cache.sha_fail_fast.goSec, cache.sha_rerun.runId, cache.sha_rerun.conclusion, cache.sha_rerun.webSec, cache.sha_legacy.webSec, cache.sha_legacy.totalSec], [
     3, [300, 298, 250], undefined, "failure", ["go-test (ubuntu-latest)"], null, 298, "success", 45, 45, 170,
   ]);
-});
-
-test("same CI run refreshes on attempt, conclusion or timestamp and clears resolved failures", async () => {
-  const sha = "8691f08c55e76f5e87f4aaa28fcbd59292104c2f";
-  const run = { head_sha: sha, id: 51265289425, run_attempt: 2, conclusion: "success", updated_at: "2026-12-23T06:50:47Z" };
-  const prev = { runId: run.id, conclusion: "failure", at: "2026-12-23T06:38:48Z", failedJobs: ["go-test (ubuntu-latest)", "go-test (windows-latest)"], goSec: 209, webSec: 77, totalSec: 286 };
-  const jobs = [
-    { name: "go-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Run Go tests (Linux with race detector)", started_at: "2026-12-23T06:40:27Z", completed_at: "2026-12-23T06:43:25Z" }] },
-    { name: "web-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Lint, typecheck, test, and verify entry bundle budget (Linux)", started_at: "2026-12-23T06:23:51Z", completed_at: "2026-12-23T06:25:08Z" }] },
-  ];
+  const run = { head_sha: "sha_same", id: 51265, run_attempt: 2, conclusion: "success", updated_at: "2026-12-23T06:50:47Z" };
+  const prev = { runId: run.id, conclusion: "failure", at: "2026-12-23T06:38:48Z", failedJobs: ["go-test (ubuntu-latest)"], goSec: 209, webSec: 77, totalSec: 286 };
   for (const old of [prev, { ...prev, conclusion: "success", at: run.updated_at }, { ...prev, runAttempt: 2, at: run.updated_at }, { ...prev, runAttempt: 2, conclusion: "success" }]) {
-    const { cache } = await collectCIDurations([run], async () => ({ jobs }), { [sha]: old });
-    assert.deepEqual(normalizeCacheEntry(cache[sha]), { runId: run.id, runAttempt: 2, conclusion: "success", at: run.updated_at, goSec: 178, webSec: 77, totalSec: 255 });
+    const { cache: c2 } = await collectCIDurations([run], async () => ({ jobs: matrixJobs.slice(0, 2) }), { sha_same: old });
+    assert.deepEqual(normalizeCacheEntry(c2.sha_same), { runId: run.id, runAttempt: 2, conclusion: "success", at: run.updated_at, goSec: 125, webSec: 45, totalSec: 170 });
   }
 });
 
@@ -928,13 +824,15 @@ test("CREATE [VIRTUAL] TABLE scanning covers internal/**/*.go (including interna
   assert.deepEqual(scan.semanticReviewDelta.addedTables, ["dream_runs", "internal/memory/settings", "memories", "memories_fts"]);
 });
 
-test("web state complexity counts useRef alongside useState (aliases, generics, namespace) and respects ratchet", (t) => {
+test("web state complexity counts useState/useRef (aliases, generics, namespace), ignores comments/strings, and respects ratchet", (t) => {
   const repo = makeTempRepo(t, {
     "AGENTS.md": "# ok\n",
-    "web/src/RefHeavy.tsx": 'import React, { useState, useRef as myRef } from "react";\nexport function RefHeavy() {\n' + "  const [s, setS] = useState(0);\n".repeat(15) + "  const r = myRef<HTMLDivElement | null>(null);\n".repeat(8) + "  const n = React.useRef(null);\n".repeat(2) + "  return null;\n}",
+    "web/src/Limit.tsx": tsxComponent(24) + '// useState()\nconst label = "useEffect()";',
+    "web/src/RefHeavy.tsx": 'import React, { useState as state, useRef as myRef } from "react";\nexport function RefHeavy() {\n' + "  const [s, setS] = state<Record<string, number>>({});\n".repeat(14) + "  React.useState(0); React.useEffect(() => {});\n" + "  const r = myRef<HTMLDivElement | null>(null);\n".repeat(8) + "  const n = React.useRef(null);\n".repeat(2) + "  return null;\n}",
   });
   const scan = scanWorkspace(repo.dir, { files: repo.files });
-  assert.deepEqual([scan.webComponents.get("web/src/RefHeavy.tsx").states, scan.webComponents.get("web/src/RefHeavy.tsx").refs], [15, 10]);
+  assert.deepEqual([scan.webComponents.get("web/src/Limit.tsx").states, scan.webComponents.get("web/src/Limit.tsx").effects], [24, 0]);
+  assert.deepEqual([scan.webComponents.get("web/src/RefHeavy.tsx").states, scan.webComponents.get("web/src/RefHeavy.tsx").refs, scan.webComponents.get("web/src/RefHeavy.tsx").effects], [15, 10, 1]);
   const res = evaluateRatchet(scan, {});
   assert.deepEqual([res.passed, res.violations[0].rule, res.violations[0].actual], [false, "new-web-state-overload", 25]);
   const ratchet = buildInitialRatchet(scan, DEFAULT_LIMITS);
@@ -982,6 +880,18 @@ test("semantic review compares pinned commits and reports missing history withou
   const md = fs.readFileSync(summary, "utf8");
   assert.match(md, /docs\/ADR.md/);
   assert.match(md, /未能比较/);
+
+  // Real git-history near-cap-split: even a stale branch forked before part 1 landed on isolated still hits via targetCommit.
+  repo.git("checkout", "-q", "isolated");
+  const bigGo = (tag) => "package server\n" + Array.from({ length: 620 }, (_, i) => `var ${tag}${i} = ${i}`).join("\n") + "\n";
+  repo.git("branch", "stale-pr");
+  repo.write("internal/server/part1.go", bigGo("p1_"));
+  repo.commit("feat(server): part 1");
+  repo.git("checkout", "-q", "stale-pr");
+  repo.write("internal/server/part2.go", bigGo("p2_"));
+  repo.commit("feat(server): part 2");
+  const splitOut = cli("isolated", "stale-pr");
+  assert.deepEqual([splitOut.status, splitOut.warning.details.hardBlocks, splitOut.warning.details.recentNearCap.length], ["warning", ["near-cap-split"], 1]);
 });
 
 test("go-serial-tests ratchet blocks new unparallelized isolated tests and respects env/serial opt-outs", (t) => {

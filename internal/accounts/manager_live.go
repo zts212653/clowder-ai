@@ -1,7 +1,9 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -500,4 +502,55 @@ func (m *Manager) BestCodexAuth(ctx context.Context) (accessToken, accountID, em
 		}
 	}
 	return "", "", "", false
+}
+
+// PrepareProbeRuntime selects the best non-lapsed managed account in the vault for adapter
+// (preferring the host-active account if present, else the first non-lapsed account)
+// and materializes its isolated runtime environment for harness auth and model probing.
+func (m *Manager) PrepareProbeRuntime(ctx context.Context, adapter string) (PreparedRuntime, bool, error) {
+	if m == nil {
+		return PreparedRuntime{}, false, nil
+	}
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	drv, ok := m.Driver(adp)
+	if !ok {
+		return PreparedRuntime{}, false, nil
+	}
+
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	activeID := m.cachedLiveIDs[adp]
+	var selected *Account
+	for i := range v.Accounts {
+		a := &v.Accounts[i]
+		if a.Adapter != adp || strings.TrimSpace(a.Lapsed) != "" || len(bytes.TrimSpace(a.Auth)) == 0 {
+			continue
+		}
+		if isStaleDSHYAMLAccount(*a) || isStalePiOAuthProfile(*a) {
+			continue
+		}
+		if a.ID == activeID {
+			selected = a
+			break
+		}
+		if selected == nil {
+			selected = a
+		}
+	}
+	if selected == nil {
+		m.mu.Unlock()
+		return PreparedRuntime{}, false, nil
+	}
+	acc := *selected
+	profileDir := m.accountProfileDir(adp, acc.ID)
+	m.mu.Unlock()
+
+	prep, err := m.prepareAccountRuntimeForAccount(ctx, drv, adp, acc, profileDir)
+	if err != nil {
+		if errors.Is(err, errAccountUnavailable) {
+			return PreparedRuntime{}, false, nil
+		}
+		return PreparedRuntime{}, false, err
+	}
+	return prep, true, nil
 }

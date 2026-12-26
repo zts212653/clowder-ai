@@ -107,12 +107,13 @@ func resolveDSHHomeDir(env map[string]string) string {
 	return filepath.Join(home, ".dsh")
 }
 
-func checkDeepSeekAuth(_ context.Context, _ string) AuthStatus {
-	routes := loadDSHRoutes(nil, nil)
+func checkDeepSeekAuth(ctx context.Context, _ string) AuthStatus {
+	ov := probeEnvOverrides(ctx)
+	routes := loadDSHRoutes(ov.ExtraEnv, ov.StripEnv)
 	if routes.official {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "DEEPSEEK_API_KEY"}
 	}
-	if resolveDSHHomeDir(nil) == "" {
+	if resolveDSHHomeDir(ov.ExtraEnv) == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
 	if routes.account {

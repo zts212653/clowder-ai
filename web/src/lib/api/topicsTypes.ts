@@ -451,7 +451,6 @@ export interface EvolutionPayload {
   sources?: string[];
   delete?: boolean;
   evidence?: { topicId?: string; messageId?: string }[];
-  move?: { scope?: string; kind?: string; text: string; owner?: string };
 }
 export interface EvolutionExecResult {
   targetType: string;
@@ -461,8 +460,6 @@ export interface EvolutionExecResult {
   afterVersion: number;
   beforeEmpty?: boolean;
   deleted?: boolean;
-  moveId?: string;
-  moveRetained?: boolean;
   undone?: boolean;
   undoVersion?: number;
 }
@@ -487,14 +484,11 @@ export interface EvolutionDetailResponse {
   execResult?: EvolutionExecResult;
   undoable: boolean;
   undoBlockedReason?: string;
-  hasMove?: boolean;
-  moveRetained?: boolean;
   evidenceDetails?: EvolutionEvidenceDetail[];
 }
 export interface EvolutionUndoResult {
   approval: Approval;
   undoVersion: number;
-  moveRetained: boolean;
 }
 
 export interface TopicAutoPinConfig {

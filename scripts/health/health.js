@@ -1,5 +1,4 @@
 const ico = (body) => `<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-const WRENCH_ICO = ico(`<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`);
 const KPI_ICONS = {
   complexity: ico(`<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>`),
   total: ico(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`),
@@ -7,9 +6,6 @@ const KPI_ICONS = {
   testSec: ico(`<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M10 2h4"/>`),
   mass20: ico(`<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>`),
   churnRate: ico(`<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>`),
-  bigFiles: ico(`<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/>`),
-  reworkRate: WRENCH_ICO,
-  fixRate: WRENCH_ICO,
 };
 
 let DATA = INLINE_DATA;
@@ -136,18 +132,7 @@ const CONSERVED_FACTORS = [
   },
 ];
 
-const ALL_METRICS = {
-  ...Object.fromEntries([...KPI_METRICS, ...COMPLEXITY_FACTORS, ...CONSERVED_FACTORS].map((m) => [m.key, m])),
-  tables: { key: "tables", name: "SQLite 表数", color: "#84259c", higherIsWorse: true, ...intFmt() },
-  reworkRate: {
-    key: "reworkRate", name: "标题重复修复占比", color: "#84684c", neutral: true, ...fixedFmt(0, "%"),
-    desc: "近 20 次先序提交中触碰前 20 次已改非测试源码文件的修复提交占比（受 Squash 标题影响，仅供参考）",
-  },
-  fixRate: {
-    key: "fixRate", name: "修复提交占比（观察）", color: "#bd3b1a", higherIsWorse: true, ...fixedFmt(0, "%", 0, 1),
-    desc: "近 20 次提交中 fix 标题占比（仅作观察线索，不设惩罚红灯）",
-  },
-};
+const ALL_METRICS = Object.fromEntries([...KPI_METRICS, ...COMPLEXITY_FACTORS, ...CONSERVED_FACTORS].map((m) => [m.key, m]));
 const FACTOR_KEYS = new Set(COMPLEXITY_FACTORS.map((f) => f.key));
 const CONSERVED_KEYS = new Set(CONSERVED_FACTORS.map((f) => f.key));
 
@@ -447,48 +432,27 @@ function renderPerfCabin() {
   const goMeasuredCount = records.filter(hasGoObj).length, webMeasuredCount = records.filter(hasWebObj).length;
   const webIsCarried = hasWeb && toWebRec && toWebRec.hash !== toC.hash;
 
+  const kpiCard = (id, name, color, val, oldV, newV, sub, pct) => ({ id, name, color, val, oldV, newV, sub, pct: Math.min(100, pct || 0) });
+  const bSum = toGoRec.go?.BuildSummary3000Calls, acp = toGoRec.go?.ACPParserLongReply;
   const kpiCards = [
-    {
-      id: "perfIdx", name: "性能总指数", color: "#0f7b6c",
-      val: pIdxPair.nv !== null ? pIdxPair.nv.toFixed(2) + "x" : "—", oldV: pIdxPair.ov, newV: pIdxPair.nv,
-      sub: pIdxPair.nv !== null ? `Go ${goMeasuredCount}/${records.length} · Web ${webMeasuredCount}/${records.length}` : "等待核心基准",
-      pct: pIdxPair.nv !== null ? Math.min(100, pIdxPair.nv * 75) : 0,
-    },
-    {
-      id: worstMemAlert ? "memWorstRatio" : "memIdx",
-      name: worstMemAlert ? "后端内存最差单项" : "后端内存指数",
-      color: worstMemAlert ? "#c44536" : "#84259c",
-      val: worstMemAlert ? `${worstMemAlert.ratio.toFixed(2)}x` : (mIdxPair.nv !== null ? mIdxPair.nv.toFixed(2) + "x" : "—"),
-      oldV: worstMemAlert ? mWorstPair.ov : mIdxPair.ov, newV: worstMemAlert ? worstMemAlert.ratio : mIdxPair.nv,
-      sub: worstMemAlert
-        ? `告警 ${worstMemAlert.key} +${worstMemAlert.deltaPct.toFixed(1)}% · 均值 ${mIdxPair.nv !== null ? mIdxPair.nv.toFixed(2) + "x" : "—"}`
-        : (toGoRec.go?.BuildSummary3000Calls ? `用量 ${fmtBenchBytes(toGoRec.go.BuildSummary3000Calls.bytes)} · 列表 ${fmtBenchBytes(toGoRec.go?.ListTopics300?.bytes)}` : "Go 核心热路径分配"),
-      pct: Math.min(100, (worstMemAlert ? worstMemAlert.ratio : (mIdxPair.nv ?? 0)) * 75),
-    },
+    kpiCard("perfIdx", "性能总指数", "#0f7b6c", pIdxPair.nv !== null ? pIdxPair.nv.toFixed(2) + "x" : "—", pIdxPair.ov, pIdxPair.nv,
+      pIdxPair.nv !== null ? `Go ${goMeasuredCount}/${records.length} · Web ${webMeasuredCount}/${records.length}` : "等待核心基准", (pIdxPair.nv ?? 0) * 75),
+    kpiCard(worstMemAlert ? "memWorstRatio" : "memIdx", worstMemAlert ? "后端内存最差单项" : "后端内存指数", worstMemAlert ? "#c44536" : "#84259c",
+      worstMemAlert ? `${worstMemAlert.ratio.toFixed(2)}x` : (mIdxPair.nv !== null ? mIdxPair.nv.toFixed(2) + "x" : "—"),
+      worstMemAlert ? mWorstPair.ov : mIdxPair.ov, worstMemAlert ? worstMemAlert.ratio : mIdxPair.nv,
+      worstMemAlert ? `告警 ${worstMemAlert.key} +${worstMemAlert.deltaPct.toFixed(1)}% · 均值 ${mIdxPair.nv !== null ? mIdxPair.nv.toFixed(2) + "x" : "—"}`
+        : (bSum ? `用量 ${fmtBenchBytes(bSum.bytes)} · 列表 ${fmtBenchBytes(toGoRec.go?.ListTopics300?.bytes)}` : "Go 核心热路径分配"),
+      (worstMemAlert ? worstMemAlert.ratio : (mIdxPair.nv ?? 0)) * 75),
     hasWeb && ttftPair.nv !== null
-      ? {
-          id: "web:streamTtftMs", name: "4路流式首字 TTFT", color: "#2383e2", val: ttftPair.nv.toFixed(1) + " ms",
-          oldV: ttftPair.ov, newV: ttftPair.nv, pct: Math.min(100, (ttftPair.nv / 80) * 100),
-          sub: `${toWebRec.web?.streamFps != null ? `${toWebRec.web.streamFps} fps` : "fps 未采集"} · P95 ${toWebRec.web?.streamFrameP95Ms ?? "—"} ms · TBT ${toWebRec.web?.streamTbtMs != null ? `${toWebRec.web.streamTbtMs} ms` : "未采集"}${webIsCarried ? ` · 采样自 ${toWebRec.hash}` : ""}`,
-        }
-      : {
-          id: "BuildSummary3000Calls:ns", name: "用量页 3000 条汇总", color: "#2383e2", val: fmtBenchNs(toGoRec.go?.BuildSummary3000Calls?.ns),
-          oldV: fromGoRec.go?.BuildSummary3000Calls?.ns ?? null, newV: toGoRec.go?.BuildSummary3000Calls?.ns ?? null,
-          sub: `${(toGoRec.go?.BuildSummary3000Calls?.allocs || 0).toLocaleString("zh-CN")} allocs/op`,
-          pct: Math.min(100, ((toGoRec.go?.BuildSummary3000Calls?.ns || 0) / 60e6) * 100),
-        },
+      ? kpiCard("web:streamTtftMs", "4路流式首字 TTFT", "#2383e2", ttftPair.nv.toFixed(1) + " ms", ttftPair.ov, ttftPair.nv,
+          `${toWebRec.web?.streamFps != null ? `${toWebRec.web.streamFps} fps` : "fps 未采集"} · P95 ${toWebRec.web?.streamFrameP95Ms ?? "—"} ms · TBT ${toWebRec.web?.streamTbtMs != null ? `${toWebRec.web.streamTbtMs} ms` : "未采集"}${webIsCarried ? ` · 采样自 ${toWebRec.hash}` : ""}`, (ttftPair.nv / 80) * 100)
+      : kpiCard("BuildSummary3000Calls:ns", "用量页 3000 条汇总", "#2383e2", fmtBenchNs(bSum?.ns), fromGoRec.go?.BuildSummary3000Calls?.ns ?? null, bSum?.ns ?? null,
+          `${(bSum?.allocs || 0).toLocaleString("zh-CN")} allocs/op`, ((bSum?.ns || 0) / 60e6) * 100),
     hasWeb && domPair.nv !== null
-      ? {
-          id: "web:bootDomNodes", name: "首屏 DOM / 流式堆峰", color: "#c47f17", val: Math.round(domPair.nv).toLocaleString("zh-CN"),
-          oldV: domPair.ov, newV: domPair.nv, pct: Math.min(100, (domPair.nv / 15000) * 100),
-          sub: `流式堆峰 ${toWebRec.web?.streamHeapPeakMB ?? "—"} MB · 空转 ${toWebRec.web?.idleScriptMs ?? "—"} ms`,
-        }
-      : {
-          id: "ACPParserLongReply:ns", name: "ACP 2.8MB 长回复解析", color: "#c47f17", val: fmtBenchNs(toGoRec.go?.ACPParserLongReply?.ns),
-          oldV: fromGoRec.go?.ACPParserLongReply?.ns ?? null, newV: toGoRec.go?.ACPParserLongReply?.ns ?? null,
-          sub: `${fmtBenchBytes(toGoRec.go?.ACPParserLongReply?.bytes)} · ${toGoRec.go?.ACPParserLongReply?.mbps ?? "—"} MB/s`,
-          pct: Math.min(100, ((toGoRec.go?.ACPParserLongReply?.ns || 0) / 25e6) * 100),
-        },
+      ? kpiCard("web:bootDomNodes", "首屏 DOM / 流式堆峰", "#c47f17", Math.round(domPair.nv).toLocaleString("zh-CN"), domPair.ov, domPair.nv,
+          `流式堆峰 ${toWebRec.web?.streamHeapPeakMB ?? "—"} MB · 空转 ${toWebRec.web?.idleScriptMs ?? "—"} ms`, (domPair.nv / 15000) * 100)
+      : kpiCard("ACPParserLongReply:ns", "ACP 2.8MB 长回复解析", "#c47f17", fmtBenchNs(acp?.ns), fromGoRec.go?.ACPParserLongReply?.ns ?? null, acp?.ns ?? null,
+          `${fmtBenchBytes(acp?.bytes)} · ${acp?.mbps ?? "—"} MB/s`, ((acp?.ns || 0) / 25e6) * 100),
   ];
 
   const activeItem = PERF_ITEMS.find((x) => x.id === state.perfMetric) || PERF_ITEMS[0];
@@ -1211,18 +1175,13 @@ window.addEventListener("resize", () => {
 });
 
 const isHttp = location.protocol === "http:" || location.protocol === "https:";
-if (INLINE_DATA) {
-  initWithData(INLINE_DATA);
-  if (isHttp) {
-    fetch("./metrics.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null))
-      .then((fresh) => { if (fresh && Array.isArray(fresh.commits) && fresh.generatedAt > (DATA.generatedAt || 0)) initWithData(fresh); })
-      .catch(() => {});
-  }
-} else if (isHttp) {
-  fetch("./metrics.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-    .then((fresh) => { if (fresh && Array.isArray(fresh.commits)) initWithData(fresh); })
-    .catch((err) => { const h = document.getElementById("structCabin"); if (h) h.innerHTML = emptyCard("加载 metrics.json 失败", escapeHtml(String(err.message || err))); });
-} else {
+if (INLINE_DATA) initWithData(INLINE_DATA);
+if (isHttp) {
+  fetch("./metrics.json", { cache: "no-cache" })
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+    .then((fresh) => { if (Array.isArray(fresh?.commits) && (!INLINE_DATA || fresh.generatedAt > (DATA.generatedAt || 0))) initWithData(fresh); })
+    .catch((err) => { if (!INLINE_DATA) { const h = document.getElementById("structCabin"); if (h) h.innerHTML = emptyCard("加载 metrics.json 失败", escapeHtml(String(err.message || err))); } });
+} else if (!INLINE_DATA) {
   const h = document.getElementById("structCabin");
   if (h) h.innerHTML = emptyCard("当前为本地 file:// 拆分模式", "浏览器出于安全限制不允许直接读取 <code>./metrics.json</code>。请通过 HTTP 服务打开，或运行 <code>make health-report</code>（<code>--inline</code>）生成单文件离线版。");
 }

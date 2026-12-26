@@ -92,11 +92,11 @@ test("classifyApprovalState distinguishes auto_updated, undone, failed, and lega
     execResultJson: JSON.stringify({
       targetType: "memory",
       targetId: "m1",
-      moveId: "mem_123",
+      afterVersion: 2,
     }),
   };
   assert.equal(classifyApprovalState(failedApr), "approved");
-  assert.equal(parseEvolutionExecResult(failedApr.execResultJson)?.moveId, "mem_123");
+  assert.equal(parseEvolutionExecResult(failedApr.execResultJson)?.afterVersion, 2);
 
   const legacyHumanApr = {
     kind: "action" as const,

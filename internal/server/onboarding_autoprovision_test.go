@@ -59,6 +59,9 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 		srv.harnessState.cache = []runtime.DetectedHarness{
 			{ID: "deepseek", Installed: true, AuthStatus: runtime.AuthStateLoggedOut},
 		}
+		srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+			return []runtime.DetectedHarness{{ID: "deepseek", Installed: true, AuthStatus: runtime.AuthStateLoggedOut}}
+		}
 		srv.harnessState.mu.Unlock()
 
 		ts := httptest.NewServer(srv.Handler())
@@ -202,6 +205,9 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 		srv.harnessState.mu.Lock()
 		srv.harnessState.cache = []runtime.DetectedHarness{
 			{ID: "deepseek", Installed: true, AuthStatus: runtime.AuthStateLoggedOut},
+		}
+		srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+			return []runtime.DetectedHarness{{ID: "deepseek", Installed: true, AuthStatus: runtime.AuthStateLoggedOut}}
 		}
 		srv.harnessState.mu.Unlock()
 

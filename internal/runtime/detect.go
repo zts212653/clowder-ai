@@ -157,6 +157,15 @@ func BuildLocalHarnessSkeletons() []DetectedHarness {
 	return out
 }
 
+// BuildHarnessSkeleton returns a fresh fallback skeleton for one registered adapter ID.
+func BuildHarnessSkeleton(id string) (DetectedHarness, bool) {
+	sp, ok := FindSpec(id)
+	if !ok {
+		return DetectedHarness{}, false
+	}
+	return buildHarnessSkeleton(sp), true
+}
+
 func buildHarnessSkeleton(spec AdapterSpec) DetectedHarness {
 	src := spec.Source
 	if src == "" {
@@ -213,19 +222,39 @@ func probeSingleLocalHarness(ctx context.Context, sp AdapterSpec, dst *DetectedH
 	dst.Installed = true
 	dst.Path = p
 
-	var innerWG sync.WaitGroup
+	var verWG sync.WaitGroup
 	if !sp.SkipVersionProbe {
-		innerWG.Add(1)
+		verWG.Add(1)
 		go func() {
-			defer innerWG.Done()
+			defer verWG.Done()
 			dst.Version = probeBinaryVersion(ctx, p)
 		}()
 	}
+	probeHarnessAuthAndModels(ctx, sp, p, dst)
+	verWG.Wait()
+}
+
+// ProbeHarnessWithEnv re-probes auth status and live models for an already-located
+// harness using isolated environment overrides (such as a managed vault account).
+func ProbeHarnessWithEnv(ctx context.Context, dst *DetectedHarness, env ProbeEnvOverrides) bool {
+	if dst == nil || !dst.Installed || strings.TrimSpace(dst.Path) == "" {
+		return false
+	}
+	sp, ok := FindSpec(dst.ID)
+	if !ok {
+		return false
+	}
+	probeHarnessAuthAndModels(withProbeEnv(ctx, env), sp, dst.Path, dst)
+	return true
+}
+
+func probeHarnessAuthAndModels(ctx context.Context, sp AdapterSpec, binPath string, dst *DetectedHarness) {
+	var innerWG sync.WaitGroup
 	if sp.ProbeModels != nil {
 		innerWG.Add(1)
 		go func() {
 			defer innerWG.Done()
-			if probed, ok := sp.ProbeModels(ctx, p); ok {
+			if probed, ok := sp.ProbeModels(ctx, binPath); ok {
 				dst.ModelOptions = probed.Options
 				dst.Models = modelIDsFromOptions(probed.Options)
 				dst.ModelsSource = "live"
@@ -248,7 +277,7 @@ func probeSingleLocalHarness(ctx context.Context, sp AdapterSpec, dst *DetectedH
 		innerWG.Add(1)
 		go func() {
 			defer innerWG.Done()
-			st := sp.Auth.CheckAuth(ctx, p)
+			st := sp.Auth.CheckAuth(ctx, binPath)
 			dst.AuthStatus = st.State
 			dst.AuthAccount = st.Account
 			dst.AuthDetail = st.Detail

@@ -517,11 +517,12 @@ func probeDSHModels(ctx context.Context, binPath string) (probedModelsResult, bo
 		plan = dshLaunchPlan{Binary: binPath, Args: []string{"--profile", "acp"}}
 	}
 	plan.setPermissionDefault()
-	home := resolveDSHHomeDir(nil)
+	ov := probeEnvOverrides(ctx)
+	home := resolveDSHHomeDir(ov.ExtraEnv)
 	legacy := filepath.Join(home, "settings.yaml")
 	_, before := os.Stat(legacy)
 	for attempt := 0; attempt < 2; attempt++ {
-		routes := loadDSHRoutes(nil, nil)
+		routes := loadDSHRoutes(ov.ExtraEnv, ov.StripEnv)
 		launch, err := routes.withOverlay(plan)
 		if err != nil {
 			return res, false

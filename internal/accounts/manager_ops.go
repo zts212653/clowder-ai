@@ -214,8 +214,10 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		switchedBackup = true
 	}
 
+	profileDir := m.accountProfileDir(target.Adapter, target.ID)
+	pmu := m.profileLock(profileDir)
+	pmu.Lock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	v = m.readVaultLocked()
 	filtered := make([]Account, 0, len(v.Accounts))
 	for _, a := range v.Accounts {
@@ -231,12 +233,17 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		v.DismissedLive[target.ID] = target.Adapter
 	}
 	delete(m.quotas, target.ID)
-	profileDir := m.accountProfileDir(target.Adapter, target.ID)
 	if target.Adapter == AdapterClaude {
 		m.deleteClaudeKeychainEntries(ctx, profileDir, true)
 	}
 	_ = procutil.RemoveAll(profileDir)
-	return m.writeVaultLocked(v)
+	err := m.writeVaultLocked(v)
+	m.mu.Unlock()
+	pmu.Unlock()
+	if err == nil && !switchedBackup {
+		m.notifyAccountSwitch(target.Adapter, target.ID, SwitchReasonCredentialRefresh)
+	}
+	return err
 }
 
 // reorderByIDs places items matching orderedIDs first (deduplicated, ignoring
@@ -446,7 +453,8 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 	v := m.readVaultLocked()
 	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	var saved Account
-	v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
+	var credChanged bool
+	v.Accounts, saved, _, credChanged = upsertAccount(v.Accounts, inc)
 	delete(v.DismissedLive, saved.ID)
 	if alias != "" {
 		for i := range v.Accounts {
@@ -458,6 +466,9 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 		}
 	}
 	err := m.writeVaultLocked(v)
+	if err == nil && credChanged {
+		switchEvents = mergeAccountSwitchEvent(switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
+	}
 	qSnap := m.quotas[saved.ID]
 	m.mu.Unlock()
 	m.notifySwitchEvents(switchEvents)
@@ -544,6 +555,7 @@ func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
 		delete(v.DismissedLive, saved.ID)
 		res.Imported++
 		res.Names = append(res.Names, saved.DisplayAlias())
+		switchEvents = mergeAccountSwitchEvent(switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
 	}
 
 	var writeErr error

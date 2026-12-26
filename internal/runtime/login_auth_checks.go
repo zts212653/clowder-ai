@@ -57,11 +57,12 @@ func parseGrokAuthJSON(raw []byte) (grokAuthEntry, bool, bool) {
 	return grokAuthEntry{}, false, true
 }
 
-func checkGrokAuth(_ context.Context, _ string) AuthStatus {
-	if strings.TrimSpace(os.Getenv("XAI_API_KEY")) != "" {
+func checkGrokAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
+	if strings.TrimSpace(getenv("XAI_API_KEY")) != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "XAI_API_KEY"}
 	}
-	grokHome := GrokHomeDir()
+	grokHome := grokHomeDir(getenv)
 	if grokHome == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
@@ -88,7 +89,8 @@ func checkGrokAuth(_ context.Context, _ string) AuthStatus {
 }
 
 func checkClaudeAuth(ctx context.Context, binPath string) AuthStatus {
-	if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_AUTH_TOKEN")) != "" {
+	getenv := probeGetenv(ctx)
+	if strings.TrimSpace(getenv("ANTHROPIC_API_KEY")) != "" || strings.TrimSpace(getenv("ANTHROPIC_AUTH_TOKEN")) != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "API Key"}
 	}
 	tctx, cancel := context.WithTimeout(ctx, authStatusCheckTimout)
@@ -116,14 +118,15 @@ func checkClaudeAuth(ctx context.Context, binPath string) AuthStatus {
 }
 
 func checkCodexAuth(ctx context.Context, binPath string) AuthStatus {
-	home := CodexHomeDir()
+	getenv := probeGetenv(ctx)
+	home := codexHomeDir(getenv)
 	if p, ok := CodexProviderAt(home); ok {
-		if p.EnvKey != "" && strings.TrimSpace(os.Getenv(p.EnvKey)) == "" && p.DotEnvValue(home) == "" {
+		if p.EnvKey != "" && strings.TrimSpace(getenv(p.EnvKey)) == "" && p.DotEnvValue(home) == "" {
 			return AuthStatus{State: AuthStateLoggedOut, Provider: p.DisplayName, Detail: "未配置环境变量 " + p.EnvKey}
 		}
 		return AuthStatus{State: AuthStateLoggedIn, Account: p.DisplayName, Provider: p.DisplayName}
 	}
-	if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "" {
+	if strings.TrimSpace(getenv("OPENAI_API_KEY")) != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "OPENAI_API_KEY"}
 	}
 	tctx, cancel := context.WithTimeout(ctx, authStatusCheckTimout)
@@ -149,7 +152,7 @@ func parseCodexLoginStatus(out []byte, ok bool) AuthStatus {
 }
 
 func checkDevinAuth(ctx context.Context, binPath string) AuthStatus {
-	credPath := DevinCredPath()
+	credPath := devinCredPath(probeGetenv(ctx))
 	if credPath == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
@@ -239,7 +242,8 @@ func checkAntigravityAuth(ctx context.Context, binPath string) AuthStatus {
 	}
 	tctx, cancel := context.WithTimeout(ctx, authStatusCheckTimout)
 	defer cancel()
-	out, ok := runProbeCombinedOutput(tctx, binPath, "login", "--status")
+	_, _, homeCtx := antigravityProbeContext(tctx)
+	out, ok := runProbeCombinedOutput(homeCtx, binPath, "login", "--status")
 	return parseAntigravityAuthOutput(string(out), ok)
 }
 
@@ -264,8 +268,9 @@ func parseAntigravityAuthOutput(raw string, ok bool) AuthStatus {
 	return AuthStatus{State: AuthStateUnknown}
 }
 
-func checkPiAuth(_ context.Context, _ string) AuthStatus {
-	agentDir := PiAgentDir()
+func checkPiAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
+	agentDir := piAgentDir(getenv)
 	if agentDir == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
@@ -313,20 +318,21 @@ func checkPiAuth(_ context.Context, _ string) AuthStatus {
 		return AuthStatus{State: AuthStateLoggedIn, Account: label}
 	}
 	for _, envKey := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"} {
-		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}
 	}
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未配置凭证"}
 }
 
-func checkKimiAuth(_ context.Context, _ string) AuthStatus {
+func checkKimiAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
 	for _, envKey := range []string{"KIMI_API_KEY", "MOONSHOT_API_KEY"} {
-		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}
 	}
-	shareDir := KimiHomeDir()
+	shareDir := kimiHomeDir(getenv)
 	if shareDir == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}
@@ -350,10 +356,11 @@ func checkKimiAuth(_ context.Context, _ string) AuthStatus {
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 }
 
-func checkOpenCodeAuth(_ context.Context, _ string) AuthStatus {
+func checkOpenCodeAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
 	home, _ := os.UserHomeDir()
 	var authPaths []string
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); xdg != "" {
 		authPaths = append(authPaths, filepath.Join(xdg, "opencode", "auth.json"))
 	}
 	if home != "" {
@@ -387,7 +394,7 @@ func checkOpenCodeAuth(_ context.Context, _ string) AuthStatus {
 	}
 
 	var cfgPaths []string
-	if p := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG")); p != "" {
+	if p := strings.TrimSpace(getenv("OPENCODE_CONFIG")); p != "" {
 		cfgPaths = append(cfgPaths, p)
 	}
 	if home != "" {
@@ -415,23 +422,24 @@ func checkOpenCodeAuth(_ context.Context, _ string) AuthStatus {
 		}
 	}
 	for _, envKey := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY"} {
-		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}
 	}
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 }
 
-func checkGeminiAuth(_ context.Context, _ string) AuthStatus {
+func checkGeminiAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
 	for _, envKey := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"} {
-		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}
 	}
-	if strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT")) != "" && strings.TrimSpace(os.Getenv("GOOGLE_GENAI_USE_VERTEXAI")) != "" {
+	if strings.TrimSpace(getenv("GOOGLE_CLOUD_PROJECT")) != "" && strings.TrimSpace(getenv("GOOGLE_GENAI_USE_VERTEXAI")) != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "Vertex AI"}
 	}
-	geminiHome := GeminiConfigDir()
+	geminiHome := geminiConfigDir(getenv)
 	if geminiHome == "" {
 		return AuthStatus{State: AuthStateUnknown}
 	}

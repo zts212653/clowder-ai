@@ -3,8 +3,10 @@ package accounts
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -342,6 +344,17 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		}
 		if prep.Cleanup != nil {
 			prep.Cleanup()
+		}
+		probePrep, probeOK, err := m.PrepareProbeRuntime(ctx, sp.ID)
+		if err != nil || !probeOK {
+			t.Fatalf("PrepareProbeRuntime(%s) = (ok=%v, err=%v)", sp.ID, probeOK, err)
+		}
+		if probePrep.AccountID != prep.AccountID || !maps.Equal(probePrep.ExtraEnv, prep.ExtraEnv) || !slices.Equal(probePrep.StripEnv, prep.StripEnv) {
+			t.Errorf("PrepareProbeRuntime(%s) mismatch: got account=%q envKeys=%d strip=%v, want account=%q envKeys=%d strip=%v",
+				sp.ID, probePrep.AccountID, len(probePrep.ExtraEnv), probePrep.StripEnv, prep.AccountID, len(prep.ExtraEnv), prep.StripEnv)
+		}
+		if probePrep.Cleanup != nil {
+			probePrep.Cleanup()
 		}
 	}
 
