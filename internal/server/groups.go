@@ -62,10 +62,11 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 			return displayName, prof.Avatar, cats, nil
 		},
 		func(deviceID string) bool {
-			if s.remoteState.friends == nil {
+			fm := s.friendsManager()
+			if fm == nil {
 				return false
 			}
-			snap := s.remoteState.friends.Snapshot(context.Background())
+			snap := fm.Snapshot(context.Background())
 			for _, f := range snap.Friends {
 				if f.DeviceID == deviceID {
 					return true
@@ -206,7 +207,7 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 
 func (s *Server) wireFriendsGroupHooks() {
 	s.remoteState.reservedPortsMu.Lock()
-	fm := s.remoteState.friends
+	fm := s.friendsManager()
 	gm := s.remoteState.groups
 	s.remoteState.reservedPortsMu.Unlock()
 	if fm != nil && s.store != nil {
@@ -217,8 +218,8 @@ func (s *Server) wireFriendsGroupHooks() {
 	}
 	if gm != nil {
 		gm.SetActivatedHook(func() {
-			if s.remoteState.friends != nil {
-				_ = s.remoteState.friends.Activate()
+			if cur := s.friendsManager(); cur != nil {
+				_ = cur.Activate()
 			}
 		})
 	}
@@ -226,10 +227,11 @@ func (s *Server) wireFriendsGroupHooks() {
 
 func (s *Server) bindGroupFriendProviders(mgr *friends.GroupManager) {
 	mgr.SetFriendSignPubProvider(func(deviceID string) (string, bool) {
-		if s.remoteState.friends == nil {
+		fm := s.friendsManager()
+		if fm == nil {
 			return "", false
 		}
-		f, ok := s.remoteState.friends.GetFriend(deviceID)
+		f, ok := fm.GetFriend(deviceID)
 		if !ok || strings.TrimSpace(f.SignPub) == "" {
 			return "", false
 		}
@@ -237,10 +239,11 @@ func (s *Server) bindGroupFriendProviders(mgr *friends.GroupManager) {
 	})
 
 	mgr.SetFriendExposedCatsProvider(func(ctx context.Context, deviceID string) ([]string, bool) {
-		if s.remoteState.friends == nil {
+		fm := s.friendsManager()
+		if fm == nil {
 			return nil, false
 		}
-		_, exposed, ok := s.remoteState.friends.ExposedCatsForConfirmedFriend(ctx, deviceID)
+		_, exposed, ok := fm.ExposedCatsForConfirmedFriend(ctx, deviceID)
 		if !ok {
 			return nil, false
 		}
@@ -709,10 +712,11 @@ func friendToInviteTarget(f friends.Friend) friends.InviteTarget {
 }
 
 func (s *Server) resolveFriendInviteTargets(ctx context.Context, queries []string) []friends.InviteTarget {
-	if s.remoteState.friends == nil || len(queries) == 0 {
+	fm := s.friendsManager()
+	if fm == nil || len(queries) == 0 {
 		return nil
 	}
-	allFriends := s.remoteState.friends.FriendsWithPubKeys()
+	allFriends := fm.FriendsWithPubKeys()
 	out := make([]friends.InviteTarget, 0, len(queries))
 	seen := make(map[string]struct{})
 	for _, q := range queries {

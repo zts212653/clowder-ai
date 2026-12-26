@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
@@ -233,6 +234,10 @@ func sanitizeIncomingPeerFiles(in []PeerFileRef) ([]PeerFileRef, error) {
 }
 
 func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerFile, func(), error) {
+	return m.prepareEncryptedPeerFilesWithFormat(filePaths, true)
+}
+
+func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 bool) ([]preparedPeerFile, func(), error) {
 	prepared := make([]preparedPeerFile, 0, len(filePaths))
 	cleanup := func() {
 		for _, pf := range prepared {
@@ -270,7 +275,13 @@ func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerF
 			return nil, nil, err
 		}
 		tmpPath := tmpEnc.Name()
-		encRes, encErr := EncryptFileStream(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		var encRes EncryptedFileResult
+		var encErr error
+		if useV2 {
+			encRes, encErr = EncryptFileStream(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		} else {
+			encRes, encErr = EncryptFileStreamV1(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+		}
 		_ = src.Close()
 		closeErr := tmpEnc.Close()
 		if encErr != nil || closeErr != nil {
@@ -304,6 +315,16 @@ func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerF
 	return prepared, cleanup, nil
 }
 
+func (m *Manager) peerSupportsV2Files(ctx context.Context, peerDeviceID string) bool {
+	if m == nil || m.relayMgr == nil {
+		return false
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	entry, err := m.relayMgr.LookupPeerKey(qctx, peerDeviceID)
+	return err == nil && entry.ProtoVer >= relay.RelayProtoVersion
+}
+
 func (m *Manager) sendMessageWithFiles(
 	ctx context.Context,
 	id *relay.IdentityKey,
@@ -315,7 +336,13 @@ func (m *Manager) sendMessageWithFiles(
 	origin bool,
 	sendFailure func(error) (SendResult, error),
 ) (SendResult, error) {
-	prepared, cleanup, err := m.prepareEncryptedPeerFiles(req.FilePaths)
+	var lanCandidates []string
+	if m.store.snapshot().Profile.LANEnabled {
+		lanCandidates = filterLANAddrsExcluding(candidateLANAddrs(f), m.localLANAddrs())
+	}
+	// A successful LAN transfer should not disclose the recipient to the relay.
+	useV2 := len(lanCandidates) == 0 && m.peerSupportsV2Files(ctx, f.DeviceID)
+	prepared, cleanup, err := m.prepareEncryptedPeerFilesWithFormat(req.FilePaths, useV2)
 	if err != nil {
 		return sendFailure(err)
 	}
@@ -339,48 +366,43 @@ func (m *Manager) sendMessageWithFiles(
 	verifyResp := makeMessageAckVerifier(id, peerPubRaw, reqID, &verifiedAck)
 
 	// 1) Prefer single-request LAN streaming bundle (packet + encrypted file segments + Ack).
-	st := m.store.snapshot()
 	var lanProtocolErr error
-	lanAttempted := false
-	if st.Profile.LANEnabled {
-		filtered := filterLANAddrsExcluding(candidateLANAddrs(f), m.localLANAddrs())
-		if len(filtered) > 0 {
-			lanAttempted = true
-			lanRefs := make([]PeerFileRef, len(prepared))
-			for i, pf := range prepared {
-				ref := pf.ref
-				ref.FileID = fmt.Sprintf("lan_%d", i)
-				ref.Transport = PeerFileTransportLAN
-				lanRefs[i] = ref
+	lanAttempted := len(lanCandidates) > 0
+	if lanAttempted {
+		lanRefs := make([]PeerFileRef, len(prepared))
+		for i, pf := range prepared {
+			ref := pf.ref
+			ref.FileID = fmt.Sprintf("lan_%d", i)
+			ref.Transport = PeerFileTransportLAN
+			lanRefs[i] = ref
+		}
+		lanPacket, serr := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, lanRefs, threadID)
+		if serr != nil {
+			return SendResult{}, serr
+		}
+		_, dur, activeAddr, lerr := tryLANBundleAddrs(ctx, lanCandidates, lanPacket, prepared, verifyResp)
+		if lerr == nil {
+			res := m.finalizeOutgoingSend(f, req, threadID, origin, verifiedAck, ViaLAN, dur, activeAddr)
+			for _, file := range lanRefs {
+				res.Files = append(res.Files, SentFile{FileID: file.FileID, Name: file.Name, Size: file.Size, Transport: file.Transport})
 			}
-			lanPacket, serr := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, lanRefs, threadID)
-			if serr != nil {
-				return SendResult{}, serr
+			return res, nil
+		}
+		var httpErr *lanHTTPError
+		if errors.As(lerr, &httpErr) && httpErr.isClowder {
+			if httpErr.status == http.StatusTooManyRequests {
+				return SendResult{}, ErrRateLimited
 			}
-			_, dur, activeAddr, lerr := tryLANBundleAddrs(ctx, filtered, lanPacket, prepared, verifyResp)
-			if lerr == nil {
-				res := m.finalizeOutgoingSend(f, req, threadID, origin, verifiedAck, ViaLAN, dur, activeAddr)
-				for _, file := range lanRefs {
-					res.Files = append(res.Files, SentFile{FileID: file.FileID, Name: file.Name, Size: file.Size, Transport: file.Transport})
-				}
-				return res, nil
+			if httpErr.status == http.StatusRequestEntityTooLarge {
+				return SendResult{}, relay.ErrRoomFileTooLarge
 			}
-			var httpErr *lanHTTPError
-			if errors.As(lerr, &httpErr) && httpErr.isClowder {
-				if httpErr.status == http.StatusTooManyRequests {
-					return SendResult{}, ErrRateLimited
-				}
-				if httpErr.status == http.StatusRequestEntityTooLarge {
-					return SendResult{}, relay.ErrRoomFileTooLarge
-				}
-				if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
-					lanProtocolErr = lerr
-				}
+			if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
+				lanProtocolErr = lerr
 			}
 		}
 	}
 
-	// 2) Fallback to relay encrypted peer-files bucket, reusing the already-encrypted local blobs.
+	// 2) Fallback to the relay after LAN delivery failed.
 	if m.relayMgr == nil || strings.TrimSpace(m.relayMgr.EffectiveRelayURL()) == "" {
 		if lanProtocolErr != nil {
 			return SendResult{}, lanProtocolErr
@@ -398,6 +420,20 @@ func (m *Manager) sendMessageWithFiles(
 		return SendResult{}, err
 	}
 
+	if lanAttempted && m.peerSupportsV2Files(ctx, f.DeviceID) {
+		padded, removePadded, err := m.prepareEncryptedPeerFilesWithFormat(req.FilePaths, true)
+		if err != nil {
+			return SendResult{}, err
+		}
+		defer removePadded()
+		for i := range padded {
+			if padded[i].ref.SHA256 != prepared[i].ref.SHA256 {
+				return SendResult{}, errors.New("待发附件已变更，请重新提交审批")
+			}
+			padded[i].ref.Name = prepared[i].ref.Name
+		}
+		prepared = padded
+	}
 	relayRefs := make([]PeerFileRef, 0, len(prepared))
 	for _, pf := range prepared {
 		encFile, oerr := os.Open(pf.tmpPath)
@@ -556,7 +592,31 @@ func (m *Manager) materializeRelayPeerFile(ctx context.Context, senderDeviceID, 
 	if resp.Header.Get(relay.HeaderPeerFileSender) != senderDeviceID || resp.Header.Get(relay.HeaderPeerFileRecipient) != id.DeviceID() {
 		return 0, ErrFriendFileForbidden
 	}
-	return decryptPeerFile(io.LimitReader(resp.Body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	written, err := decryptPeerFile(io.LimitReader(resp.Body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	if err != nil {
+		return 0, err
+	}
+	// Best-effort burn-after-download so the relay deletes the encrypted blob immediately after receipt.
+	m.deleteRelayPeerFileBestEffort(ctx, id, base, fileID)
+	return written, nil
+}
+
+func (m *Manager) deleteRelayPeerFileBestEffort(ctx context.Context, id *relay.IdentityKey, baseURL, fileID string) {
+	delCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(delCtx, http.MethodDelete, baseURL+"/relay/peer-files/"+url.PathEscape(fileID), nil)
+	if err != nil {
+		return
+	}
+	attachRelayHubAuth(m.relayMgr, req, baseURL)
+	if err := relay.SignRoomRequest(req, id, ""); err != nil {
+		return
+	}
+	client := newRelayHubHTTPClient(m.relayMgr, baseURL, 5*time.Second)
+	if resp, err := client.Do(req); err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}
 }
 
 func decryptPeerFile(src io.Reader, ref PeerFileRef, destPath string) (int64, error) {

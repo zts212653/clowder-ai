@@ -31,7 +31,9 @@ func runRelayCLI(args []string, out io.Writer) error {
 		defaultRoomsDir = filepath.Join(home, ".clowder-relay", "rooms")
 	}
 	roomsDir := fs.String("rooms-dir", defaultRoomsDir, "directory for encrypted group room SQLite & blob store (empty to disable)")
+	maxTotalBlobBytes := fs.Int64("max-total-blob-bytes", 0, "global encrypted blob disk cap in bytes across all rooms and peer files (0 = 2 GiB default; or env CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES)")
 	telemetryDir := fs.String("telemetry-dir", "", "directory for anonymous usage telemetry SQLite store (default: sibling 'telemetry' dir beside rooms-dir; 'off' to disable)")
+	telemetryToken := fs.String("telemetry-token", "", "optional admin token enabling /relay/telemetry web dashboard (or env CLOWDER_RELAY_TELEMETRY_TOKEN)")
 	communityDir := fs.String("community-dir", "", "directory for Cat Social plaza SQLite store (default: sibling 'community' dir beside rooms-dir; 'off' to disable)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -66,7 +68,17 @@ func runRelayCLI(args []string, out io.Writer) error {
 	}
 	hub := relay.NewHub(tok, webFS, formatVersionString())
 	if rDir != "" {
-		if err := hub.EnableRooms(rDir); err != nil {
+		var roomOpts relay.RoomStoreOptions
+		maxBytes := *maxTotalBlobBytes
+		if maxBytes <= 0 {
+			if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES")); raw != "" {
+				_, _ = fmt.Sscanf(raw, "%d", &maxBytes)
+			}
+		}
+		if maxBytes > 0 {
+			roomOpts.MaxTotalBlobBytes = maxBytes
+		}
+		if err := hub.EnableRooms(rDir, roomOpts); err != nil {
 			return fmt.Errorf("enable relay rooms store (%s): %w", rDir, err)
 		}
 	}
@@ -74,6 +86,13 @@ func runRelayCLI(args []string, out io.Writer) error {
 		if err := hub.EnableTelemetry(tDir); err != nil {
 			return fmt.Errorf("enable relay telemetry store (%s): %w", tDir, err)
 		}
+	}
+	tTok := strings.TrimSpace(*telemetryToken)
+	if tTok == "" {
+		tTok = strings.TrimSpace(os.Getenv("CLOWDER_RELAY_TELEMETRY_TOKEN"))
+	}
+	if tTok != "" {
+		hub.SetTelemetryAdminToken(tTok)
 	}
 	if cDir != "" && !strings.EqualFold(cDir, "off") && !strings.EqualFold(cDir, "false") && cDir != "0" {
 		if err := hub.EnableCommunity(cDir); err != nil {
@@ -96,7 +115,11 @@ func runRelayCLI(args []string, out io.Writer) error {
 		if tok != "" {
 			tokState = "enabled"
 		}
-		log.Printf("Clowder Relay %s listening on %s (access-token: %s, E2EE blind mode)", formatVersionString(), httpSrv.Addr, tokState)
+		dashState := "off"
+		if tTok != "" {
+			dashState = "enabled"
+		}
+		log.Printf("Clowder Relay %s listening on %s (access-token: %s, telemetry-dashboard: %s, E2EE blind mode)", formatVersionString(), httpSrv.Addr, tokState, dashState)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

@@ -13,10 +13,14 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func (s *Server) friendsManager() *friends.Manager {
+	return s.remoteState.friends.Load()
+}
+
 // SetFriendsManager wires the Cat Friends cross-machine manager onto the HTTP server and engine.
 func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 	s.remoteState.reservedPortsMu.Lock()
-	s.remoteState.friends = mgr
+	s.remoteState.friends.Store(mgr)
 	reserved := append([]int(nil), s.remoteState.reservedPorts...)
 	s.remoteState.reservedPortsMu.Unlock()
 	if mgr == nil {
@@ -115,15 +119,15 @@ func (s *Server) PauseFriendsLAN() {
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.Close()
 	}
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.Close()
+	if fm := s.friendsManager(); fm != nil {
+		fm.Close()
 	}
 }
 
 // ResumeFriendsLAN restarts friends and groups background loops if a hot handover rolls back.
 func (s *Server) ResumeFriendsLAN() {
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.Start()
+	if fm := s.friendsManager(); fm != nil {
+		fm.Start()
 	}
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.Start()
@@ -131,7 +135,8 @@ func (s *Server) ResumeFriendsLAN() {
 }
 
 func (s *Server) handleGetFriends(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeJSON(w, http.StatusOK, friends.SnapshotView{
 			ExposedCats:      []friends.FriendCat{},
 			DetectedLAN:      []string{},
@@ -141,7 +146,7 @@ func (s *Server) handleGetFriends(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	snap := s.remoteState.friends.Snapshot(r.Context())
+	snap := fm.Snapshot(r.Context())
 	prof := s.resolveUserProfile(r.Context())
 	snap.Profile.DisplayName = prof.Name
 	snap.Profile.Avatar = prof.Avatar
@@ -149,7 +154,8 @@ func (s *Server) handleGetFriends(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
@@ -191,7 +197,7 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, errors.New("activated can only be set to true"))
 		return
 	}
-	snap, err := s.remoteState.friends.UpdateProfile(
+	snap, err := fm.UpdateProfile(
 		r.Context(),
 		body.DisplayName,
 		body.DefaultCatID,
@@ -206,7 +212,7 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if cleanAvatarPtr != nil {
-		if updatedSnap, aerr := s.remoteState.friends.UpdateUserProfile(r.Context(), nil, cleanAvatarPtr); aerr == nil {
+		if updatedSnap, aerr := fm.UpdateUserProfile(r.Context(), nil, cleanAvatarPtr); aerr == nil {
 			snap = updatedSnap
 		}
 	}
@@ -222,11 +228,12 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleGetFriendCard(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
-	card, err := s.remoteState.friends.GetCard(r.Context())
+	card, err := fm.GetCard(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -238,7 +245,8 @@ func (s *Server) handleGetFriendCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
@@ -259,7 +267,7 @@ func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.remoteState.friends.AddByInput(r.Context(), body.Code, body.Alias, body.Note)
+	res, err := fm.AddByInput(r.Context(), body.Code, body.Alias, body.Note)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, friends.ErrFriendOffline) {
@@ -278,12 +286,13 @@ func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
 		"friend":   res.Friend,
 		"request":  res.Request,
 		"via":      res.Via,
-		"snapshot": s.remoteState.friends.Snapshot(r.Context()),
+		"snapshot": fm.Snapshot(r.Context()),
 	})
 }
 
 func (s *Server) handleAcceptFriendRequest(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
@@ -301,7 +310,7 @@ func (s *Server) handleAcceptFriendRequest(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	fv, synced, err := s.remoteState.friends.AcceptRequest(r.Context(), id, body.Alias)
+	fv, synced, err := fm.AcceptRequest(r.Context(), id, body.Alias)
 	if err != nil {
 		if errors.Is(err, friends.ErrRequestNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -320,17 +329,18 @@ func (s *Server) handleAcceptFriendRequest(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{
 		"friend":   fv,
 		"synced":   synced,
-		"snapshot": s.remoteState.friends.Snapshot(r.Context()),
+		"snapshot": fm.Snapshot(r.Context()),
 	})
 }
 
 func (s *Server) handleRejectFriendRequest(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	snap, err := s.remoteState.friends.RejectRequest(r.Context(), id)
+	snap, err := fm.RejectRequest(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, friends.ErrRequestNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -343,12 +353,13 @@ func (s *Server) handleRejectFriendRequest(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleCancelFriendRequest(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	snap, err := s.remoteState.friends.CancelRequest(r.Context(), id)
+	snap, err := fm.CancelRequest(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, friends.ErrRequestNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -361,7 +372,8 @@ func (s *Server) handleCancelFriendRequest(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
@@ -383,7 +395,7 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snap, err := s.remoteState.friends.UpdateFriendFields(r.Context(), id, body.Name, body.ManualLANAddrs, body.ReplyPolicy, body.ShareNote, body.ExposedCatIDs)
+	snap, err := fm.UpdateFriendFields(r.Context(), id, body.Name, body.ManualLANAddrs, body.ReplyPolicy, body.ShareNote, body.ExposedCatIDs)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -417,12 +429,13 @@ func (s *Server) syncFriendTopicTitle(ctx context.Context, deviceID, name string
 }
 
 func (s *Server) handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	snap, err := s.remoteState.friends.RemoveFriend(r.Context(), id)
+	snap, err := fm.RemoveFriend(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -435,12 +448,13 @@ func (s *Server) handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProbeFriend(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	fv, err := s.remoteState.friends.Probe(r.Context(), id)
+	fv, err := fm.Probe(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -451,17 +465,18 @@ func (s *Server) handleProbeFriend(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"friend":   fv,
-		"snapshot": s.remoteState.friends.Snapshot(r.Context()),
+		"snapshot": fm.Snapshot(r.Context()),
 	})
 }
 
 func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil || s.engine == nil {
+	fm := s.friendsManager()
+	if fm == nil || s.engine == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	f, ok := s.remoteState.friends.GetFriend(id)
+	f, ok := fm.GetFriend(id)
 	if !ok {
 		writeErr(w, http.StatusNotFound, friends.ErrFriendNotFound)
 		return
@@ -475,7 +490,7 @@ func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, tp)
 		return
 	}
-	_, defCatID := s.remoteState.friends.ExposedCatsForFriend(r.Context(), f.DeviceID)
+	_, defCatID := fm.ExposedCatsForFriend(r.Context(), f.DeviceID)
 	tp, err := s.engine.EnsureFriendTopic(r.Context(), f.DeviceID, f.Name, defCatID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -493,8 +508,10 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	s.remoteState.directGroupMu.Lock()
 	defer s.remoteState.directGroupMu.Unlock()
 
-	if fresh, ok := s.remoteState.friends.GetFriend(f.DeviceID); ok {
-		f = fresh
+	if fm := s.friendsManager(); fm != nil {
+		if fresh, ok := fm.GetFriend(f.DeviceID); ok {
+			f = fresh
+		}
 	}
 	myID := strings.TrimSpace(s.groupMyDeviceID())
 	peerID := strings.TrimSpace(f.DeviceID)
@@ -516,7 +533,11 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 
 	// Re-verify friend trust and exposed-cat policy atomically AFTER the hub sync so a friend
 	// removed while sync was in flight is rejected immediately and never falls back to global cats.
-	confirmedFriend, myCats, ok := s.remoteState.friends.ExposedCatsForConfirmedFriend(ctx, peerID)
+	fm := s.friendsManager()
+	if fm == nil {
+		return store.Topic{}, http.StatusServiceUnavailable, errors.New("friends manager unavailable")
+	}
+	confirmedFriend, myCats, ok := fm.ExposedCatsForConfirmedFriend(ctx, peerID)
 	if !ok {
 		return store.Topic{}, http.StatusNotFound, friends.ErrFriendNotFound
 	}
@@ -599,7 +620,8 @@ func (s *Server) defaultDirectFriendGroupName(ctx context.Context) string {
 }
 
 func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
@@ -661,13 +683,13 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		body.AgentID = ""
 		if strings.TrimSpace(body.Friend) == "" {
 			body.Friend = topicFriendDeviceID
-		} else if f, ok := s.remoteState.friends.GetFriend(body.Friend); ok && f.DeviceID != topicFriendDeviceID {
+		} else if f, ok := fm.GetFriend(body.Friend); ok && f.DeviceID != topicFriendDeviceID {
 			writeErr(w, http.StatusBadRequest, errors.New("目标好友与当前好友话题不匹配"))
 			return
 		}
 	}
 
-	f, err := s.remoteState.friends.ResolveFriend(body.Friend)
+	f, err := fm.ResolveFriend(body.Friend)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)

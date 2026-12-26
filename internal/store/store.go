@@ -72,6 +72,13 @@ func (s *Store) nowUTC() time.Time {
 	}
 }
 
+// setNowFn installs a deterministic clock for tests and clears any monotonic
+// watermark seeded by Open/migrate so past synthetic dates are not clamped to wall time.
+func (s *Store) setNowFn(fn func() time.Time) {
+	s.nowFn = fn
+	s.lastNowUnixNano.Store(0)
+}
+
 func (s *Store) projectPathKey(p string) string {
 	if s != nil && s.pathKeyFn != nil {
 		return s.pathKeyFn(p)

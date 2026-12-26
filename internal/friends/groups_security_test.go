@@ -1,6 +1,7 @@
 package friends
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -535,5 +536,213 @@ func TestFriendIncomingHopDowngradeRateLimitAndEmptyReqIDDedup(t *testing.T) {
 	}
 	if freshThreadID == "ft_old_maxed" {
 		t.Fatalf("expected fresh threadId for new direct-human turn, got thread=%q", freshThreadID)
+	}
+}
+
+func TestGroupZeroTrustSignedEnvelopeAndCGF2Padding(t *testing.T) {
+	t.Parallel()
+
+	idA, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idC, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubLookup := func(devID string) ([]byte, bool) {
+		switch devID {
+		case idA.DeviceID():
+			return idA.PublicBytes(), true
+		case idB.DeviceID():
+			return idB.PublicBytes(), true
+		default:
+			return nil, false // C already left the room and is not a friend
+		}
+	}
+
+	wire := WireMessage{Version: 1, Kind: "chat", SenderKind: "human", SenderName: "Alice", Text: "zero trust"}
+	signedPlain, err := SignGroupWireMessage(idA, "rg_test1", 1, "gm_1", wire)
+	if err != nil {
+		t.Fatalf("SignGroupWireMessage: %v", err)
+	}
+
+	// 0. Legacy v1 client compatibility: flat JSON preserves top-level kind/text/senderName intact.
+	var legacyView struct {
+		Kind       string `json:"kind"`
+		SenderName string `json:"senderName"`
+		Text       string `json:"text"`
+	}
+	if err := json.Unmarshal(signedPlain, &legacyView); err != nil || legacyView.Kind != "chat" || legacyView.Text != "zero trust" || legacyView.SenderName != "Alice" {
+		t.Fatalf("legacy v1 flat decode failed: %+v err=%v", legacyView, err)
+	}
+
+	// 1. Valid v2 message verifies with empty relay sender metadata (hideSender mode).
+	sender, sentAt, gotWire, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedPlain, "", "2026-12-25T15:00:00Z", pubLookup)
+	if err != nil || sender != idA.DeviceID() || gotWire.Text != "zero trust" || sentAt == "" {
+		t.Fatalf("valid v2 open failed: sender=%q sentAt=%q wire=%+v err=%v", sender, sentAt, gotWire, err)
+	}
+
+	// 1b. Self-certifying pubkey: non-friend C speaks and leaves before A syncs (C absent from pubLookup).
+	wireC := WireMessage{Version: 1, Kind: "chat", SenderKind: "human", SenderName: "Charlie", Text: "bye before leave"}
+	signedC, err := SignGroupWireMessage(idC, "rg_test1", 1, "gm_c1", wireC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	senderC, _, gotWireC, err := OpenGroupWirePayload("rg_test1", 1, "gm_c1", signedC, "", "", pubLookup)
+	if err != nil || senderC != idC.DeviceID() || gotWireC.Text != "bye before leave" {
+		t.Fatalf("departed non-friend message verification failed: sender=%q wire=%+v err=%v", senderC, gotWireC, err)
+	}
+
+	// 2. Compromised relay forging conflicting outer senderDeviceId is rejected.
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", signedPlain, idB.DeviceID(), "", pubLookup); err == nil {
+		t.Fatalf("expected conflicting relay senderDeviceId to be rejected")
+	}
+
+	// 3. Replaying signed message under a different roomID or msgID fails signature verification.
+	if _, _, _, err := OpenGroupWirePayload("rg_other", 1, "gm_1", signedPlain, "", "", pubLookup); err == nil {
+		t.Fatalf("expected cross-room replay to fail signature verification")
+	}
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_2", signedPlain, "", "", pubLookup); err == nil {
+		t.Fatalf("expected cross-msgId replay to fail signature verification")
+	}
+
+	// 4. Forging senderDeviceId or body text inside decrypted JSON fails signature verification.
+	var tampered WireMessage
+	_ = json.Unmarshal(signedPlain, &tampered)
+	tampered.SenderDeviceID = idB.DeviceID()
+	tamperedBytes, _ := json.Marshal(tampered)
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_1", tamperedBytes, "", "", pubLookup); err == nil {
+		t.Fatalf("expected forged senderDeviceId to fail verification")
+	}
+
+	// 5. Legacy v1 unsigned payload works when relay supplies senderDeviceId, and fails when sender is empty.
+	payloadJSON, _ := json.Marshal(wire)
+	v1Sender, _, v1Wire, err := OpenGroupWirePayload("rg_test1", 1, "gm_v1", payloadJSON, idA.DeviceID(), "2026-12-25T15:00:00Z", pubLookup)
+	if err != nil || v1Sender != idA.DeviceID() || v1Wire.Text != "zero trust" {
+		t.Fatalf("legacy v1 compat failed: sender=%q wire=%+v err=%v", v1Sender, v1Wire, err)
+	}
+	if _, _, _, err := OpenGroupWirePayload("rg_test1", 1, "gm_v1", payloadJSON, "", "", pubLookup); err == nil {
+		t.Fatalf("unsigned v1 payload with empty relay sender must be rejected")
+	}
+
+	// 6. CGF2 fixed-size 64 KiB encrypted blocks with zero plaintext framing headers.
+	for _, tc := range []struct {
+		plainSize  int
+		wantBlocks uint64
+	}{
+		{0, 1},
+		{13, 1},
+		{1337, 1},
+		{50000, 1},
+		{cgf2BlockDataCap + 100, 2},
+		{150000, 4},
+	} {
+		plain := bytes.Repeat([]byte{0x42}, tc.plainSize)
+		var enc, dec bytes.Buffer
+		res, err := EncryptFileStream(bytes.NewReader(plain), &enc)
+		if err != nil {
+			t.Fatalf("encrypt size=%d: %v", tc.plainSize, err)
+		}
+		wantBytes := CGF2BucketCipherSize(tc.wantBlocks)
+		if res.CipherSize != wantBytes || int64(enc.Len()) != wantBytes {
+			t.Fatalf("size=%d got cipherSize=%d (buf=%d), want exact bucket %d", tc.plainSize, res.CipherSize, enc.Len(), wantBytes)
+		}
+		if !bytes.HasPrefix(enc.Bytes(), []byte(fileMagicHeaderV2)) {
+			t.Fatalf("expected CGF2 magic header")
+		}
+		gotLen, err := DecryptFileStream(bytes.NewReader(enc.Bytes()), &dec, res.FileKeyB64, res.NonceB64, res.PlainSHA256)
+		if err != nil || gotLen != int64(tc.plainSize) || !bytes.Equal(dec.Bytes(), plain) {
+			t.Fatalf("decrypt CGF2 size=%d failed: gotLen=%d err=%v", tc.plainSize, gotLen, err)
+		}
+		// Flipping a bit in the trailing padding block must fail AEAD authentication.
+		corrupted := append([]byte(nil), enc.Bytes()...)
+		corrupted[len(corrupted)-1] ^= 0xff
+		if _, err := DecryptFileStream(bytes.NewReader(corrupted), &bytes.Buffer{}, res.FileKeyB64, res.NonceB64, res.PlainSHA256); err == nil {
+			t.Fatalf("expected tampered CGF2 padding block to fail AEAD verification")
+		}
+	}
+
+	// 7. Backward compatibility: EncryptFileStreamV1 produces CGF1 blobs decrypted seamlessly by DecryptFileStream.
+	legacyPlain := []byte("legacy cgf1 payload")
+	var cgf1, legacyOut bytes.Buffer
+	v1Res, err := EncryptFileStreamV1(bytes.NewReader(legacyPlain), &cgf1)
+	if err != nil || !bytes.HasPrefix(cgf1.Bytes(), []byte(fileMagicHeader)) {
+		t.Fatalf("EncryptFileStreamV1 failed: err=%v", err)
+	}
+	if _, err := DecryptFileStream(&cgf1, &legacyOut, v1Res.FileKeyB64, v1Res.NonceB64, v1Res.PlainSHA256); err != nil || !bytes.Equal(legacyOut.Bytes(), legacyPlain) {
+		t.Fatalf("legacy CGF1 decrypt failed: out=%q err=%v", legacyOut.String(), err)
+	}
+}
+
+func TestGroupFileFormatFreshMemberProtoCheck(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	hub := relay.NewHub("", nil, "test-1.0")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	// Seed a 2-member v2 room and a third legacy v1 peer.
+	idA, _ := relay.GenerateIdentityKey()
+	idB, _ := relay.GenerateIdentityKey()
+	idV1, _ := relay.GenerateIdentityKey()
+
+	stDir := t.TempDir()
+	stA, err := store.Open(filepath.Join(stDir, "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stA.Close()
+	rmA, err := relay.NewManager(filepath.Join(stDir, "relay.json"), http.NotFoundHandler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rmA.Close()
+	enabled, urlStr := false, hubSrv.URL
+	if _, err := rmA.UpdateConfig(&enabled, &urlStr, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = idA
+	gmA := NewGroupManager(stA, rmA, filepath.Join(stDir, ".attachments"))
+	defer gmA.Close()
+
+	// Create room via A (protoVer=2) and invite B (protoVer=2).
+	v, err := gmA.CreateGroup(ctx, "ProtoCheck", nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark B as v2 on the hub by making a signed v2 call after adding B, while leaving idV1 at default protoVer=1.
+	if err := gmA.InviteMember(ctx, v.ID, InviteTarget{DeviceID: idB.DeviceID(), SignPub: relay.B64U(idB.PublicBytes())}); err != nil {
+		t.Fatal(err)
+	}
+	reqB, _ := http.NewRequest(http.MethodGet, hubSrv.URL+"/relay/rooms/"+v.ID+"/messages?afterSeq=0", nil)
+	_ = relay.SignRoomRequest(reqB, idB, "")
+	if respB, err := http.DefaultClient.Do(reqB); err == nil {
+		respB.Body.Close()
+	}
+
+	g, err := stA.GetCatGroup(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gmA.groupSupportsV2Files(ctx, g) {
+		t.Fatalf("expected all-v2 room to support CGF2 files")
+	}
+
+	// Immediately invite legacy v1 member without calling SyncAll -> must drop to CGF1 immediately.
+	if err := gmA.InviteMember(ctx, v.ID, InviteTarget{DeviceID: idV1.DeviceID(), SignPub: relay.B64U(idV1.PublicBytes())}); err != nil {
+		t.Fatal(err)
+	}
+	if gmA.groupSupportsV2Files(ctx, g) {
+		t.Fatalf("expected mixed room with newly invited v1 member to fall back to CGF1 immediately")
 	}
 }

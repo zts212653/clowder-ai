@@ -24,16 +24,18 @@ func defaultLocalUserName() string {
 // inherits any existing displayName/avatar from friends.json before falling back to hostname.
 func (s *Server) resolveUserProfile(ctx context.Context) store.UserProfile {
 	prof, _ := s.store.GetUserProfile(ctx)
-	if (prof.Name == "" || prof.Avatar == "") && s.remoteState.friends != nil {
-		snap := s.remoteState.friends.Snapshot(ctx)
-		if prof.Name == "" {
-			if dn := store.SanitizeUserName(snap.Profile.DisplayName); dn != "" {
-				prof.Name = dn
+	if prof.Name == "" || prof.Avatar == "" {
+		if fm := s.friendsManager(); fm != nil {
+			snap := fm.Snapshot(ctx)
+			if prof.Name == "" {
+				if dn := store.SanitizeUserName(snap.Profile.DisplayName); dn != "" {
+					prof.Name = dn
+				}
 			}
-		}
-		if prof.Avatar == "" {
-			if av := store.SanitizeUserAvatarLenient(snap.Profile.Avatar); av != "" {
-				prof.Avatar = av
+			if prof.Avatar == "" {
+				if av := store.SanitizeUserAvatarLenient(snap.Profile.Avatar); av != "" {
+					prof.Avatar = av
+				}
 			}
 		}
 	}
@@ -104,8 +106,8 @@ func (s *Server) handlePutUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Keep friends.json synchronized with the single source of truth so "My Card" updates immediately.
-	if s.remoteState.friends != nil {
-		_, _ = s.remoteState.friends.UpdateUserProfile(r.Context(), cleanNamePtr, cleanAvatarPtr)
+	if fm := s.friendsManager(); fm != nil {
+		_, _ = fm.UpdateUserProfile(r.Context(), cleanNamePtr, cleanAvatarPtr)
 	}
 
 	resolved := s.resolveUserProfile(r.Context())

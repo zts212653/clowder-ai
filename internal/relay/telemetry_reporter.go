@@ -250,7 +250,7 @@ func (r *TelemetryReporter) Status(ctx context.Context) (TelemetryStatus, error)
 	envDisabled, envReason := TelemetryEnvDisabled()
 	policyDisabled := r.policyDisabled != nil && r.policyDisabled()
 	ver, _ := r.meta()
-	devSuppressed := IsDevTelemetryVersion(ver) && !TelemetryAllowDevEnv()
+	devSuppressed := IsTestTelemetryVersion(ver) && !TelemetryAllowDevEnv()
 	lastSent, _ := r.store.GetSetting(ctx, TelemetrySettingLastSentAt)
 
 	effective := enabled && !envDisabled && !policyDisabled && !devSuppressed && r.endpoint != ""

@@ -111,26 +111,34 @@ func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wi
 	if !IsSafeGroupIdentifier(g.ID) {
 		return relay.RoomMessageRecord{}, ErrInvalidGroupIdentifier
 	}
-	raw, err := json.Marshal(wire)
-	if err != nil {
-		return relay.RoomMessageRecord{}, err
-	}
-	ct, err := SealGroupPayload(g.RoomKeyB64, g.ID, g.Epoch, raw)
-	if err != nil {
-		return relay.RoomMessageRecord{}, err
+	if m.relayMgr == nil || m.relayMgr.Identity() == nil {
+		return relay.RoomMessageRecord{}, errors.New("relay identity unavailable")
 	}
 	randBytes, err := relay.RandomBytes(10)
 	if err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
 	msgID := "gm_" + relay.B64U(randBytes)
+	signedPlain, err := SignGroupWireMessage(m.relayMgr.Identity(), g.ID, g.Epoch, msgID, wire)
+	if err != nil {
+		return relay.RoomMessageRecord{}, err
+	}
+	ct, err := SealGroupPayload(g.RoomKeyB64, g.ID, g.Epoch, signedPlain)
+	if err != nil {
+		return relay.RoomMessageRecord{}, err
+	}
 	var rec relay.RoomMessageRecord
 	if err := m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/messages", map[string]any{
-		"msgId": msgID,
-		"epoch": g.Epoch,
-		"ct":    ct,
+		"msgId":      msgID,
+		"epoch":      g.Epoch,
+		"ct":         ct,
+		"hideSender": true,
 	}, &rec); err != nil {
 		return relay.RoomMessageRecord{}, err
+	}
+	// Populate local authenticated sender for immediate caller use (relay stores empty sender_device_id when all members are v2).
+	if rec.SenderDeviceID == "" {
+		rec.SenderDeviceID = m.myDeviceID()
 	}
 	// Only advance last_synced_seq when this message is strictly contiguous with our local cursor
 	// so sending a message before catching up never skips earlier missed messages.

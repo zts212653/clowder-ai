@@ -69,7 +69,7 @@ func (p *wsWritePump) run() {
 			cancel()
 			if err != nil {
 				if p.ctx.Err() == nil && p.onDrop != nil {
-					p.onDrop("write_err:" + err.Error())
+					p.onDrop(formatWriteCloseReason(err))
 				}
 				p.cancel()
 				return
@@ -170,29 +170,6 @@ func runPingLoop(
 			return
 		}
 	}
-}
-
-func clientIPFromRequest(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if first, _, ok := strings.Cut(xff, ","); ok {
-			if ip := strings.TrimSpace(first); ip != "" {
-				return ip
-			}
-		} else {
-			return xff
-		}
-	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
 }
 
 func newRelayDialClient(useProxy bool) *http.Client {

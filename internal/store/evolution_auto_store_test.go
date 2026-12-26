@@ -14,12 +14,12 @@ func TestCreateAutoEvolutionApprovalDailyLimitAndLatest(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer st.Close()
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	st.setNowFn(func() time.Time { return now })
 	tp, err := st.CreateTopic(ctx, Topic{Title: "自动进化"}, nil)
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
-	st.nowFn = func() time.Time { return now }
 	base := Approval{
 		TopicID: tp.ID, Kind: ApprovalKindAction, ActionType: "evolution.apply", Title: "自动进化",
 		PayloadJSON: `{"targetType":"profile","targetId":"a","field":"cautions","baseVersion":0,"afterText":"x"}`,
@@ -28,6 +28,9 @@ func TestCreateAutoEvolutionApprovalDailyLimitAndLatest(t *testing.T) {
 	first, ok, err := st.CreateAutoEvolutionApproval(ctx, base, "system:evolution-auto", "profile", "a", "cautions")
 	if err != nil || !ok {
 		t.Fatalf("first auto approval: ok=%v err=%v", ok, err)
+	}
+	if got := first.CreatedAt.UTC().Format("2006-01-02"); got != "2026-12-25" {
+		t.Fatalf("first auto approval should honor injected clock day, got %s", got)
 	}
 	second := base
 	second.Title = "同日第二次"

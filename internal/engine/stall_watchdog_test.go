@@ -183,24 +183,24 @@ func TestTurnStallToolTimeoutDoesNotRetryAndDiscardsHandoff(t *testing.T) {
 			return
 		}
 		claudeCalls.Add(1)
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-tool"})
+		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t-read", ToolName: "Read", ToolInput: `{"file":"shot.png"}`})
 		if _, err := eng.QueueHandoff(runCtx, QueueHandoffInput{
 			TopicID: topicID, FromAgentID: "claude", Targets: []string{"codex"}, Goal: "后续复核",
 		}); err != nil {
 			t.Errorf("queue handoff: %v", err)
 		}
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-tool"})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t-read", ToolName: "Read", ToolInput: `{"file":"shot.png"}`})
 
-		// Wait past modelTimeout (50ms) to confirm active tool wait uses toolTimeout (150ms),
+		// Wait past modelTimeout (200ms) to confirm active tool wait uses toolTimeout (600ms),
 		// emit one real progress update, then only empty progress ticks that must NOT extend the deadline.
 		select {
-		case <-time.After(75 * time.Millisecond):
+		case <-time.After(300 * time.Millisecond):
 			toolSurvivedModelTimeout.Store(true)
 			emit(runtime.Event{Kind: runtime.EventToolProgress, ToolUseID: "t-read", ToolName: "Read", ToolOutput: "decoding", ToolOutputReplace: true})
 		case <-runCtx.Done():
 			return
 		}
-		ticker := time.NewTicker(25 * time.Millisecond)
+		ticker := time.NewTicker(50 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -215,7 +215,7 @@ func TestTurnStallToolTimeoutDoesNotRetryAndDiscardsHandoff(t *testing.T) {
 		store.Agent{ID: "claude", Name: "Claude", DisplayName: "克劳德", Adapter: "mock", Available: true},
 		store.Agent{ID: "codex", Name: "Codex", DisplayName: "砚砚", Adapter: "mock", Available: true},
 	)
-	eng.SetTurnStallConfigForTest(50*time.Millisecond, 150*time.Millisecond, 100*time.Millisecond, time.Second, 15*time.Millisecond, nil)
+	eng.SetTurnStallConfigForTest(200*time.Millisecond, 600*time.Millisecond, 200*time.Millisecond, time.Second, 20*time.Millisecond, nil)
 
 	tp := mustTopicTitle(t, st, "工具超时不重试且丢弃交接")
 	topicID = tp.ID

@@ -24,6 +24,7 @@ type Envelope struct {
 	SignPub    string `json:"signPub,omitempty"`
 	Sig        string `json:"sig,omitempty"`
 	DeviceName string `json:"deviceName,omitempty"`
+	ProtoVer   int    `json:"protoVer,omitempty"`
 
 	// Client watch/status
 	DeviceIDs []string `json:"deviceIds,omitempty"`

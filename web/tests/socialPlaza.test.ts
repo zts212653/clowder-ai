@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CommunityCircle, SocialStateView } from "../src/lib/api.ts";
-import { prefetchSocialState, syncSocialPlazaState } from "../src/lib/socialPlaza.ts";
+import {
+  dedupeSocialTagsAgainstCircles,
+  prefetchSocialState,
+  syncSocialPlazaState,
+} from "../src/lib/socialPlaza.ts";
 import { clearViewCache, getCached, setCached, VIEW_CACHE_KEYS } from "../src/lib/viewCache.ts";
 
 function makeSocialState(enabled: boolean): SocialStateView {
@@ -138,4 +142,25 @@ test("syncSocialPlazaState guards stale remote writes, degrades on errors/disabl
   assert.equal(count, 1);
   assert.equal(p1?.enabled, true);
   assert.equal(p2?.enabled, true);
+});
+
+test("dedupeSocialTagsAgainstCircles removes circle duplicates ignoring case and spaces", () => {
+  const circles = [
+    { id: "rsi", name: "RSI" },
+    { id: "clowder-eco", name: "猫咖技能与插件" },
+    { id: "ui-design", name: "UI 设计" },
+  ];
+  assert.deepEqual(
+    dedupeSocialTagsAgainstCircles(
+      ["RSI", "持续学习", "多Agent", "极简工具", "UI设计", "ui-design", "持续学习", " "],
+      circles,
+      ["rsi", "clowder-eco", "ui-design"],
+    ),
+    ["持续学习", "多Agent", "极简工具"],
+  );
+  // Tags matching unselected circles stay visible.
+  assert.deepEqual(
+    dedupeSocialTagsAgainstCircles(["RSI", "UI设计"], circles, ["clowder-eco"]),
+    ["RSI", "UI设计"],
+  );
 });

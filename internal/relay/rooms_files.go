@@ -63,11 +63,25 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 // PutFileWithDigest streams an opaque encrypted file blob to disk and verifies expectedSHA256 (when non-empty)
 // before committing the file or inserting metadata, leaving zero orphaned blobs or DB rows on mismatch.
 func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDeviceID string, body io.Reader, expectedSHA256 string) (RoomFileMeta, error) {
+	return rs.putRoomFileWithQuota(ctx, roomID, uploaderDeviceID, body, expectedSHA256, nil)
+}
+
+func (rs *RoomStore) putRoomFileWithQuota(
+	ctx context.Context,
+	roomID, uploaderDeviceID string,
+	body io.Reader,
+	expectedSHA256 string,
+	reserveBytes func(written int64) (func(), error),
+) (RoomFileMeta, error) {
 	if err := validateRoomID(roomID); err != nil {
 		return RoomFileMeta{}, err
 	}
-	if _, err := rs.ListMembers(ctx, roomID, uploaderDeviceID); err != nil {
+	members, err := rs.ListMembers(ctx, roomID, uploaderDeviceID)
+	if err != nil {
 		return RoomFileMeta{}, err
+	}
+	if len(members) < 2 {
+		return RoomFileMeta{}, ErrRoomSingleMemberUpload
 	}
 
 	rawID, err := RandomBytes(12)
@@ -75,9 +89,35 @@ func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDevi
 		return RoomFileMeta{}, err
 	}
 	fileID := "rf_" + B64U(rawID)
-	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, roomID), fileID, body, rs.opts.MaxFileBytes, expectedSHA256)
+	limit := rs.opts.MaxFileBytes
+	if limit == DefaultMaxRoomFileBytes {
+		limit = MaxPeerCipherBytes
+	}
+	if rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
+		limit = rs.opts.MaxBlobQuota
+	}
+	if rs.opts.MaxTotalBlobBytes > 0 && limit > rs.opts.MaxTotalBlobBytes {
+		limit = rs.opts.MaxTotalBlobBytes
+	}
+	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, roomID), fileID, body, limit, expectedSHA256)
 	if err != nil {
 		return RoomFileMeta{}, err
+	}
+
+	var releaseQuota func()
+	if reserveBytes != nil {
+		rel, qerr := reserveBytes(written)
+		if qerr != nil {
+			_ = procutil.Remove(finalPath)
+			return RoomFileMeta{}, qerr
+		}
+		releaseQuota = rel
+	}
+	abortUpload := func() {
+		if releaseQuota != nil {
+			releaseQuota()
+		}
+		_ = procutil.Remove(finalPath)
 	}
 
 	now := time.Now().UTC()
@@ -87,7 +127,7 @@ func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDevi
 		UploaderDeviceID: uploaderDeviceID,
 		SizeBytes:        written,
 		SHA256:           actualHash,
-		CreatedAt:        now.Format(time.RFC3339),
+		CreatedAt:        now.Truncate(time.Hour).Format(time.RFC3339),
 		ExpiresAt:        now.Add(rs.opts.FileTTL).Format(time.RFC3339),
 	}
 
@@ -96,27 +136,38 @@ func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDevi
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return RoomFileMeta{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Re-verify membership inside transaction (handles concurrent leave/dissolve).
+	// Re-verify membership & >=2 members inside transaction (handles concurrent leave/dissolve).
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, uploaderDeviceID); err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return RoomFileMeta{}, err
 	}
+	var memberCnt int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE room_id = ?`, roomID).Scan(&memberCnt); err != nil {
+		abortUpload()
+		return RoomFileMeta{}, err
+	}
+	if memberCnt < 2 {
+		abortUpload()
+		return RoomFileMeta{}, ErrRoomSingleMemberUpload
+	}
+	blobSeq := rs.allocBlobSeqLocked()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO room_files (file_id, room_id, uploader_device_id, size_bytes, sha256, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		meta.FileID, meta.RoomID, meta.UploaderDeviceID, meta.SizeBytes, meta.SHA256, meta.CreatedAt, meta.ExpiresAt,
+		`INSERT INTO room_files (file_id, room_id, uploader_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		meta.FileID, meta.RoomID, meta.UploaderDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,
 	); err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return RoomFileMeta{}, err
 	}
 
 	evictPaths := rs.pruneFilesLocked(ctx, tx, roomID, now)
+	evictPaths = append(evictPaths, rs.pruneGlobalBlobsLocked(ctx, tx, "room", meta.FileID)...)
 	if err := tx.Commit(); err != nil {
-		_ = procutil.Remove(finalPath)
+		abortUpload()
 		return RoomFileMeta{}, err
 	}
 	for _, p := range evictPaths {
@@ -145,7 +196,7 @@ func (rs *RoomStore) pruneFilesLocked(ctx context.Context, tx *sql.Tx, roomID st
 	}
 
 	if rs.opts.MaxBlobQuota > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT file_id, size_bytes FROM room_files WHERE room_id = ? ORDER BY created_at DESC, rowid DESC`, roomID)
+		rows, err := tx.QueryContext(ctx, `SELECT file_id, size_bytes FROM room_files WHERE room_id = ? ORDER BY rowid DESC`, roomID)
 		if err == nil {
 			var total int64
 			var over []string
@@ -166,6 +217,60 @@ func (rs *RoomStore) pruneFilesLocked(ctx context.Context, tx *sql.Tx, roomID st
 				toRemove = append(toRemove, filepath.Join(rs.blobDir, roomID, fid+".enc"))
 			}
 		}
+	}
+	return toRemove
+}
+
+// pruneGlobalBlobsLocked enforces a global disk cap across room_files and peer_files via strict
+// monotonic write-order (blob_seq) oldest-first LRU eviction, always preserving the newly committed blob.
+func (rs *RoomStore) pruneGlobalBlobsLocked(ctx context.Context, tx *sql.Tx, protectKind, protectFileID string) []string {
+	if rs.opts.MaxTotalBlobBytes <= 0 {
+		return nil
+	}
+	type blobRow struct {
+		kind    string
+		roomID  string
+		fileID  string
+		size    int64
+		blobSeq int64
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT 'room' AS kind, room_id, file_id, size_bytes, blob_seq FROM room_files
+		UNION ALL
+		SELECT 'peer' AS kind, '' AS room_id, file_id, size_bytes, blob_seq FROM peer_files
+		ORDER BY blob_seq DESC
+	`)
+	if err != nil {
+		return nil
+	}
+	var all []blobRow
+	var total int64
+	for rows.Next() {
+		var r blobRow
+		if rows.Scan(&r.kind, &r.roomID, &r.fileID, &r.size, &r.blobSeq) == nil {
+			all = append(all, r)
+			total += r.size
+		}
+	}
+	rows.Close()
+	if total <= rs.opts.MaxTotalBlobBytes {
+		return nil
+	}
+	var toRemove []string
+	// Evict oldest writes (tail) first until within global disk cap.
+	for i := len(all) - 1; i >= 0 && total > rs.opts.MaxTotalBlobBytes; i-- {
+		r := all[i]
+		if r.kind == protectKind && r.fileID == protectFileID {
+			continue
+		}
+		if r.kind == "room" {
+			_, _ = tx.ExecContext(ctx, `DELETE FROM room_files WHERE file_id = ?`, r.fileID)
+			toRemove = append(toRemove, filepath.Join(rs.blobDir, r.roomID, r.fileID+".enc"))
+		} else {
+			_, _ = tx.ExecContext(ctx, `DELETE FROM peer_files WHERE file_id = ?`, r.fileID)
+			toRemove = append(toRemove, filepath.Join(rs.blobDir, peerFilesBlobSubdir, r.fileID+".enc"))
+		}
+		total -= r.size
 	}
 	return toRemove
 }

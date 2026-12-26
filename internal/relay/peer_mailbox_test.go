@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,8 +67,11 @@ func TestPeerDirectoryAndMailboxPersistenceAcrossHubRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lookup B key: %v", err)
 	}
-	if entry.DeviceID != devB || entry.SignPub != pubB || entry.DeviceName != "HostB" {
-		t.Fatalf("unexpected directory entry: %+v", entry)
+	if entry.DeviceID != devB || entry.SignPub != pubB || entry.DeviceName != "" {
+		t.Fatalf("unexpected directory entry (deviceName must be scrubbed): %+v", entry)
+	}
+	if !strings.HasSuffix(entry.UpdatedAt, ":00:00Z") {
+		t.Fatalf("expected hour-coarsened updatedAt, got %q", entry.UpdatedAt)
 	}
 
 	pkt := json.RawMessage(`{"v":1,"kind":"friend_request","fromDeviceId":"` + devA + `","toDeviceId":"` + devB + `","ct":"opaque"}`)

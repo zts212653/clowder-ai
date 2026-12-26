@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -77,7 +78,13 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 		t.Fatalf("enable rooms: %v", err)
 	}
 	defer hub.Close()
-	hubSrv := httptest.NewServer(hub.Handler())
+	var peerKeyLookups atomic.Int32
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/relay/peers/") && strings.HasSuffix(r.URL.Path, "/key") {
+			peerKeyLookups.Add(1)
+		}
+		hub.Handler().ServeHTTP(w, r)
+	}))
 	defer hubSrv.Close()
 
 	cats := []store.Agent{{ID: "banban", Name: "斑斑", DisplayName: "斑斑", Available: true}}
@@ -132,6 +139,7 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	})
 
 	// 1) Single-request LAN streaming bundle push (text + 2 files).
+	peerKeyLookups.Store(0)
 	resLAN, err := fmA.SendMessage(ctx, SendRequest{
 		FriendDeviceID: rmB.Identity().DeviceID(),
 		LocalTopicID:   "topic-a",
@@ -140,6 +148,9 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("SendMessage LAN: %v", err)
+	}
+	if got := peerKeyLookups.Load(); got != 0 {
+		t.Fatalf("successful LAN file send must not query relay peer directory, got %d lookups", got)
 	}
 	if !resLAN.Delivered || resLAN.Via != ViaLAN || len(resLAN.Files) != 2 {
 		t.Fatalf("expected LAN delivery with 2 files, got %+v", resLAN)
@@ -250,8 +261,32 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 		t.Fatalf("relay decrypted payload.bin mismatch: err=%v len=%d", err, len(gotRelayBin))
 	}
 
-	// A relay reference is only valid for the sender of this message.
-	if _, err := fmB.MaterializeIncomingFile(ctx, "different-sender", gotMsgs[len(gotMsgs)-1].Files[0], filepath.Join(recvDir, "other")); !errors.Is(err, ErrFriendFileForbidden) {
+	// After successful receipt and decryption, the relay blob is immediately burned.
+	if _, err := fmB.MaterializeIncomingFile(ctx, rmA.Identity().DeviceID(), gotMsgs[len(gotMsgs)-1].Files[0], filepath.Join(recvDir, "redownload")); !errors.Is(err, ErrFriendFileNotFound) {
+		t.Errorf("expected burned peer file to return ErrFriendFileNotFound, got: %v", err)
+	}
+
+	// A fresh unburned relay reference must still reject a mismatched sender with ErrFriendFileForbidden.
+	encBuf := bytes.NewBuffer(nil)
+	encRes, encErr := EncryptFileStream(bytes.NewReader([]byte("sender-check")), encBuf)
+	if encErr != nil {
+		t.Fatal(encErr)
+	}
+	freshMeta, err := fmA.uploadPeerFileToRelay(ctx, rmA.Identity(), hubSrv.URL, rmB.Identity().DeviceID(), bytes.NewReader(encBuf.Bytes()), encRes.CipherSize, encRes.CipherHash)
+	if err != nil {
+		t.Fatalf("upload fresh peer file: %v", err)
+	}
+	freshRef := PeerFileRef{
+		FileID:     freshMeta.FileID,
+		Name:       "check.txt",
+		Transport:  PeerFileTransportRelay,
+		HubURL:     hubSrv.URL,
+		Size:       encRes.PlainSize,
+		SHA256:     encRes.PlainSHA256,
+		FileKeyB64: encRes.FileKeyB64,
+		NonceB64:   encRes.NonceB64,
+	}
+	if _, err := fmB.MaterializeIncomingFile(ctx, "different-sender", freshRef, filepath.Join(recvDir, "other")); !errors.Is(err, ErrFriendFileForbidden) {
 		t.Errorf("mismatched sender: %v", err)
 	}
 

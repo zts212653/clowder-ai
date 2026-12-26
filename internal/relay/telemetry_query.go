@@ -18,6 +18,23 @@ type TelemetryQueryOptions struct {
 	Days        int
 	IncludeTest bool
 	Now         time.Time
+	Version     string
+	Platform    string
+	Mode        string
+	CLI         string
+	Limit       int
+}
+
+type TelemetryCohortCell struct {
+	Offset int `json:"offset"`
+	Hit    int `json:"hit"`
+	Total  int `json:"total"`
+}
+
+type TelemetryCohortRow struct {
+	Day   string                `json:"day"`
+	Size  int                   `json:"size"`
+	Cells []TelemetryCohortCell `json:"cells"`
 }
 
 type TelemetryBucket struct {
@@ -35,6 +52,12 @@ type TelemetryOverview struct {
 	Active1d           int   `json:"active1d"`
 	Active7d           int   `json:"active7d"`
 	Active30d          int   `json:"active30d"`
+	SetupInstalls      int   `json:"setupInstalls"`
+	ActivatedInstalls  int   `json:"activatedInstalls"`
+	HeavyInstalls      int   `json:"heavyInstalls"`
+	MedianTurns24h     int64 `json:"medianTurns24h"`
+	D1RetainedNum      int   `json:"d1RetainedNum"`
+	D1RetainedDen      int   `json:"d1RetainedDen"`
 	TopicsTotal        int64 `json:"topicsTotal"`
 	ProjectsTotal      int64 `json:"projectsTotal"`
 	AgentsTotal        int64 `json:"agentsTotal"`
@@ -50,6 +73,7 @@ type TelemetryDailyRollup struct {
 	Day                string `json:"day"`
 	ActiveInstalls     int    `json:"activeInstalls"`
 	NewInstalls        int    `json:"newInstalls"`
+	ActivatedInstalls  int    `json:"activatedInstalls"`
 	ActiveTopics24h    int64  `json:"activeTopics24h"`
 	AgentTurns24h      int64  `json:"agentTurns24h"`
 	Tokens24h          int64  `json:"tokens24h"`
@@ -97,6 +121,8 @@ type TelemetrySummary struct {
 	ByEnabledCLI      []TelemetryBucket      `json:"byEnabledCli"`
 	ByCLITokens24h    []TelemetryTokenBucket `json:"byCliTokens24h"`
 	Daily             []TelemetryDailyRollup `json:"daily"`
+	CohortOffsets     []int                  `json:"cohortOffsets,omitempty"`
+	Cohorts           []TelemetryCohortRow   `json:"cohorts,omitempty"`
 	Installs          []TelemetryInstallRow  `json:"installs"`
 }
 
@@ -171,7 +197,7 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 	if err != nil {
 		return TelemetrySummary{}, err
 	}
-	latestDailyByID, windowDaily, err := s.loadDailyLocked(ctx, windowCutoff, opts.IncludeTest)
+	latestDailyByID, windowDaily, allDaily, err := s.loadDailyLocked(ctx, windowCutoff, opts.IncludeTest)
 	if err != nil {
 		return TelemetrySummary{}, err
 	}
@@ -186,6 +212,9 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 	}
 	byVersion, byPlatform, byMode, byEnabledCLI := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	byCLITokens := map[string]int64{}
+	matchedIDs := make(map[string]struct{}, len(installs))
+	turnsNonZero := make([]int64, 0, len(installs))
+	hasFilter := hasTelemetryFilter(opts)
 
 	for _, row := range installs {
 		if latest, ok := latestDailyByID[row.InstallID]; ok {
@@ -194,6 +223,10 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 			row.OutputTokens24h, row.CacheReadTokens24h = latest.output24h, latest.cacheRead24h
 			row.CLITokens24h = latest.cliTokens
 		}
+		if hasFilter && !matchesTelemetryFilter(row, opts) {
+			continue
+		}
+		matchedIDs[row.InstallID] = struct{}{}
 		summary.Overview.TotalInstalls++
 		if ts, err := time.Parse(time.RFC3339, row.LastSeenAt); err == nil {
 			if !ts.Before(cutoff24h) {
@@ -207,6 +240,19 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		}
 		if row.LastSeenDay >= day30Cutoff {
 			summary.Overview.Active30d++
+		}
+		activated := row.MessagesTotal > 0 || row.TokensTotal > 0
+		if activated || row.TopicsTotal >= 2 || row.ProjectsTotal >= 1 {
+			summary.Overview.SetupInstalls++
+		}
+		if activated {
+			summary.Overview.ActivatedInstalls++
+		}
+		if row.MessagesTotal >= 20 || row.TokensTotal >= 10_000_000 {
+			summary.Overview.HeavyInstalls++
+		}
+		if row.AgentTurns24h > 0 {
+			turnsNonZero = append(turnsNonZero, row.AgentTurns24h)
 		}
 		summary.Overview.TopicsTotal += row.TopicsTotal
 		summary.Overview.ProjectsTotal += row.ProjectsTotal
@@ -229,13 +275,31 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		}
 		summary.Installs = append(summary.Installs, row)
 	}
+	if len(turnsNonZero) > 0 {
+		sort.Slice(turnsNonZero, func(i, j int) bool { return turnsNonZero[i] < turnsNonZero[j] })
+		summary.Overview.MedianTurns24h = turnsNonZero[len(turnsNonZero)/2]
+	}
 
+	filteredWindow := windowDaily
+	filteredAll := allDaily
+	if hasFilter {
+		filteredWindow = filterDailyByIDs(windowDaily, matchedIDs)
+		filteredAll = filterDailyByIDs(allDaily, matchedIDs)
+	}
 	summary.ByVersion = sortTelemetryBuckets(byVersion)
 	summary.ByPlatform = sortTelemetryBuckets(byPlatform)
 	summary.ByMode = sortTelemetryBuckets(byMode)
 	summary.ByEnabledCLI = sortTelemetryBuckets(byEnabledCLI)
 	summary.ByCLITokens24h = sortTelemetryTokenBuckets(byCLITokens)
-	summary.Daily = buildTelemetryDailyRollups(windowDaily, firstSeenByID)
+	summary.Daily = buildTelemetryDailyRollups(filteredWindow, firstSeenByID)
+	offsets, cohorts, d1Num, d1Den := buildTelemetryCohorts(filteredAll, firstSeenByID, 7)
+	summary.CohortOffsets = offsets
+	summary.Cohorts = cohorts
+	summary.Overview.D1RetainedNum = d1Num
+	summary.Overview.D1RetainedDen = d1Den
+	if opts.Limit > 0 && len(summary.Installs) > opts.Limit {
+		summary.Installs = summary.Installs[:opts.Limit]
+	}
 	return summary, nil
 }
 
@@ -327,18 +391,19 @@ func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest boo
 	return out, excluded, firstSeen, rows.Err()
 }
 
-func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, error) {
+func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, []telemetryDailySnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT day, install_id, version, active_topics_24h, agent_turns_24h,
 			tokens_24h, input_tokens_24h, output_tokens_24h, cache_read_tokens_24h, cli_tokens_24h_json
 		FROM telemetry_daily ORDER BY day DESC, received_at DESC`)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
 	latestByID := map[string]telemetryDailySnapshot{}
 	var windowRows []telemetryDailySnapshot
+	var allRows []telemetryDailySnapshot
 	for rows.Next() {
 		var snap telemetryDailySnapshot
 		var cliTokensJSON string
@@ -346,7 +411,7 @@ func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff strin
 			&snap.day, &snap.installID, &snap.version, &snap.activeTopics, &snap.agentTurns,
 			&snap.tokens24h, &snap.input24h, &snap.output24h, &snap.cacheRead24h, &cliTokensJSON,
 		); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !includeTest && IsTestTelemetryVersion(snap.version) {
 			continue
@@ -358,11 +423,12 @@ func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff strin
 		if _, exists := latestByID[snap.installID]; !exists {
 			latestByID[snap.installID] = snap
 		}
+		allRows = append(allRows, snap)
 		if snap.day >= windowCutoff {
 			windowRows = append(windowRows, snap)
 		}
 	}
-	return latestByID, windowRows, rows.Err()
+	return latestByID, windowRows, allRows, rows.Err()
 }
 
 func (s *TelemetryStore) collectTestVersionsLocked(ctx context.Context) ([]string, error) {
@@ -400,6 +466,9 @@ func buildTelemetryDailyRollups(windowRows []telemetryDailySnapshot, firstSeenBy
 		r.ActiveInstalls++
 		if firstSeenByID[snap.installID] == snap.day {
 			r.NewInstalls++
+		}
+		if snap.agentTurns > 0 || snap.tokens24h > 0 {
+			r.ActivatedInstalls++
 		}
 		r.ActiveTopics24h += snap.activeTopics
 		r.AgentTurns24h += snap.agentTurns
@@ -446,4 +515,126 @@ func sortTelemetryTokenBuckets(m map[string]int64) []TelemetryTokenBucket {
 		return out[i].CLI < out[j].CLI
 	})
 	return out
+}
+
+func hasTelemetryFilter(opts TelemetryQueryOptions) bool {
+	return strings.TrimSpace(opts.Version) != "" ||
+		strings.TrimSpace(opts.Platform) != "" ||
+		strings.TrimSpace(opts.Mode) != "" ||
+		strings.TrimSpace(opts.CLI) != ""
+}
+
+func matchesTelemetryFilter(row TelemetryInstallRow, opts TelemetryQueryOptions) bool {
+	if v := strings.TrimSpace(opts.Version); v != "" && row.Version != v {
+		return false
+	}
+	if p := strings.TrimSpace(opts.Platform); p != "" && row.OS+"/"+row.Arch != p {
+		return false
+	}
+	if m := strings.TrimSpace(opts.Mode); m != "" && row.Mode != m {
+		return false
+	}
+	if c := strings.ToLower(strings.TrimSpace(opts.CLI)); c != "" {
+		found := false
+		for _, cli := range row.EnabledCLIs {
+			if cli == c {
+				found = true
+				break
+			}
+		}
+		if !found && row.CLITokens24h[c] <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func filterDailyByIDs(rows []telemetryDailySnapshot, allowed map[string]struct{}) []telemetryDailySnapshot {
+	out := make([]telemetryDailySnapshot, 0, len(rows))
+	for _, r := range rows {
+		if _, ok := allowed[r.installID]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func buildTelemetryCohorts(allRows []telemetryDailySnapshot, firstSeenByID map[string]string, maxRows int) ([]int, []TelemetryCohortRow, int, int) {
+	if len(allRows) == 0 {
+		return nil, nil, 0, 0
+	}
+	cohortBase := map[string]map[string]struct{}{}
+	dayActive := map[string]map[string]struct{}{}
+	latestDay := ""
+	minDay := ""
+	for _, snap := range allRows {
+		if snap.day > latestDay {
+			latestDay = snap.day
+		}
+		if minDay == "" || snap.day < minDay {
+			minDay = snap.day
+		}
+		fday := firstSeenByID[snap.installID]
+		if fday == "" {
+			fday = snap.day
+		}
+		if _, ok := cohortBase[fday]; !ok {
+			cohortBase[fday] = map[string]struct{}{}
+		}
+		cohortBase[fday][snap.installID] = struct{}{}
+		if _, ok := dayActive[snap.day]; !ok {
+			dayActive[snap.day] = map[string]struct{}{}
+		}
+		dayActive[snap.day][snap.installID] = struct{}{}
+	}
+	latestTime, err1 := time.Parse("2006-01-02", latestDay)
+	minTime, err2 := time.Parse("2006-01-02", minDay)
+	if err1 != nil || err2 != nil {
+		return nil, nil, 0, 0
+	}
+	spanDays := int(latestTime.Sub(minTime)/(24*time.Hour)) + 1
+	offsets := []int{0, 1, 2, 3, 5, 7}
+	if spanDays <= 4 {
+		offsets = []int{0, 1, 2}
+	}
+
+	fdays := make([]string, 0, len(cohortBase))
+	for d := range cohortBase {
+		fdays = append(fdays, d)
+	}
+	sort.Strings(fdays)
+
+	rows := make([]TelemetryCohortRow, 0, len(fdays))
+	d1Num, d1Den := 0, 0
+	for _, fday := range fdays {
+		ft, err := time.Parse("2006-01-02", fday)
+		if err != nil {
+			continue
+		}
+		base := cohortBase[fday]
+		row := TelemetryCohortRow{Day: fday, Size: len(base), Cells: make([]TelemetryCohortCell, 0, len(offsets))}
+		for _, off := range offsets {
+			target := ft.AddDate(0, 0, off)
+			if target.After(latestTime) {
+				continue
+			}
+			targetSet := dayActive[target.Format("2006-01-02")]
+			hit := 0
+			for id := range base {
+				if _, ok := targetSet[id]; ok {
+					hit++
+				}
+			}
+			row.Cells = append(row.Cells, TelemetryCohortCell{Offset: off, Hit: hit, Total: len(base)})
+			if off == 1 {
+				d1Num += hit
+				d1Den += len(base)
+			}
+		}
+		rows = append(rows, row)
+	}
+	if maxRows > 0 && len(rows) > maxRows {
+		rows = rows[len(rows)-maxRows:]
+	}
+	return offsets, rows, d1Num, d1Den
 }

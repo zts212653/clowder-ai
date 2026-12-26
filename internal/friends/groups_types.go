@@ -61,6 +61,12 @@ type WireMessage struct {
 	Files        []GroupFileRef      `json:"files,omitempty"`
 	GroupName    string              `json:"groupName,omitempty"` // populated on kind=="rename"
 	SenderCats   []store.CatGroupCat `json:"senderCats,omitempty"`
+
+	// v2 flat end-to-end authentication metadata (ignored cleanly by legacy v1 clients).
+	SenderDeviceID string `json:"senderDeviceId,omitempty"`
+	SenderSignPub  string `json:"senderSignPub,omitempty"`
+	SentAt         string `json:"sentAt,omitempty"`
+	SenderSig      string `json:"senderSig,omitempty"`
 }
 
 // InvitePayload is encrypted inside sealedInvite so offline invitees auto-join on reconnect.

@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>猫咖遥测观象台 · Clowder Telemetry</title>
+<meta name="theme-color" content="#1b1917" id="themeColorMeta" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<style>
+:root {
+  color-scheme: light;
+  --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+  --canvas: #f4f3ef;
+  --card: #ffffff;
+  --surface-sub: #fafaf8;
+  --seg-bg: rgba(48, 44, 38, 0.055);
+  --hover: rgba(48, 44, 38, 0.048);
+  --selected: rgba(48, 44, 38, 0.075);
+  --tile-selected: #eff3f8;
+  --tile-hover: #fcfcfa;
+
+  --ink-strong: #171715;
+  --ink: #37352f;
+  --ink-2: rgba(55, 53, 47, 0.65);
+  --ink-3: rgba(55, 53, 47, 0.45);
+  --hairline: rgba(48, 44, 38, 0.085);
+  --hairline-strong: rgba(48, 44, 38, 0.15);
+  --grid-line: rgba(48, 44, 38, 0.072);
+
+  --blue: #2383e2;
+  --blue-ink: #196ec2;
+  --blue-tint: rgba(35, 131, 226, 0.10);
+  --green: #0f7b6c;
+  --green-ink: #0c695c;
+  --green-tint: rgba(15, 123, 108, 0.10);
+  --amber: #c47f17;
+  --amber-ink: #9c610a;
+  --amber-tint: rgba(196, 127, 23, 0.11);
+  --danger: #d94343;
+  --danger-ink: #b83232;
+  --danger-tint: rgba(217, 67, 67, 0.10);
+
+  --card-shadow: 0 2px 8px rgba(18, 16, 13, 0.046), 0 0 0 1px rgba(25, 23, 20, 0.055);
+  --kpi-shadow: 0 8px 20px rgba(18, 16, 13, 0.075), 0 1px 3px rgba(18, 16, 13, 0.045), 0 0 0 1px rgba(25, 23, 20, 0.055);
+  --shadow-pop: 0 12px 30px rgba(15, 15, 15, 0.12), 0 2px 6px rgba(15, 15, 15, 0.05), 0 0 0 1px rgba(15, 15, 15, 0.06);
+  --r-md: 12px;
+  --r-lg: 16px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #161614;
+  --card: #201f1d;
+  --surface-sub: #252422;
+  --seg-bg: rgba(255, 255, 255, 0.07);
+  --hover: rgba(255, 255, 255, 0.055);
+  --selected: rgba(255, 255, 255, 0.095);
+  --tile-selected: rgba(59, 147, 236, 0.16);
+  --tile-hover: #272523;
+
+  --ink-strong: #f4f3ef;
+  --ink: #dcdad6;
+  --ink-2: #b0ada7;
+  --ink-3: #83807a;
+  --hairline: rgba(255, 255, 255, 0.085);
+  --hairline-strong: rgba(255, 255, 255, 0.15);
+  --grid-line: rgba(255, 255, 255, 0.075);
+
+  --blue: #4a9df0;
+  --blue-ink: #79b8f7;
+  --blue-tint: rgba(74, 157, 240, 0.18);
+  --green: #4dab9a;
+  --green-ink: #72cfbe;
+  --green-tint: rgba(77, 171, 154, 0.17);
+  --amber: #e6a944;
+  --amber-ink: #f0bc64;
+  --amber-tint: rgba(230, 169, 68, 0.16);
+  --danger: #ff7369;
+  --danger-ink: #ff948d;
+  --danger-tint: rgba(255, 115, 105, 0.17);
+
+  --card-shadow: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.065);
+  --kpi-shadow: 0 10px 24px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-pop: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  background: var(--canvas); color: var(--ink);
+  font-family: var(--font-body); font-size: 13.5px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; color: inherit; }
+button { background: transparent; border: none; padding: 0; cursor: pointer; }
+input { border: none; outline: none; background: transparent; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* Shell & Hero Banner (Observatory Contour) */
+.page-shell { position: relative; min-height: 100vh; overflow-x: clip; }
+.bg-dots {
+  position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background-size: 28px 28px;
+  background-image: radial-gradient(rgba(55, 50, 42, 0.06) 1px, transparent 1px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 140px, rgba(0,0,0,0.5) 260px, transparent 760px);
+  mask-image: linear-gradient(to bottom, transparent 140px, rgba(0,0,0,0.5) 260px, transparent 760px);
+}
+:root[data-theme="dark"] .bg-dots {
+  background-image: radial-gradient(rgba(255, 245, 230, 0.055) 1px, transparent 1px);
+}
+.hero-banner {
+  position: relative; z-index: 5; color: #f4f2ed;
+  padding: 20px 20px 64px; overflow: hidden;
+  background: linear-gradient(135deg, #1b1917 0%, #22201d 48%, #192222 100%);
+  border-bottom: 1px solid rgba(255, 245, 230, 0.08);
+}
+:root[data-theme="dark"] .hero-banner {
+  background: linear-gradient(135deg, #100f0e 0%, #171614 50%, #121a1a 100%);
+}
+.hero-art { position: absolute; inset: 0; pointer-events: none; }
+.hero-watermark {
+  position: absolute; right: 3%; top: -24px; width: 204px; height: 204px;
+  opacity: 0.055; pointer-events: none;
+}
+.hero-inner {
+  position: relative; z-index: 2; max-width: 1320px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand-emblem {
+  width: 48px; height: 48px; border-radius: 999px; padding: 3px; flex-shrink: 0;
+  background: linear-gradient(145deg, rgba(224, 152, 102, 0.58), rgba(77, 171, 154, 0.36));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+.brand-emblem-in {
+  width: 100%; height: 100%; border-radius: 999px; overflow: hidden; background: #1b1a18;
+  display: flex; align-items: center; justify-content: center;
+}
+.brand-emblem-in img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.brand-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.brand-title { font-size: 19px; font-weight: 660; color: #f8f5ef; letter-spacing: -0.015em; }
+.hero-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 550; white-space: nowrap;
+  background: rgba(77, 171, 154, 0.20); color: #82dfd0; border: 1px solid rgba(77, 171, 154, 0.28);
+}
+.live-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.brand-meta {
+  margin-top: 3px; font-size: 12px; color: rgba(244, 240, 232, 0.62);
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+.hero-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: var(--seg-bg); padding: 3px; border-radius: 8px;
+}
+.seg-btn {
+  height: 25px; padding: 0 9px; border-radius: 6px;
+  font-size: 12px; font-weight: 500; color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.seg-btn:hover { color: var(--ink-strong); }
+.seg-btn.is-active { background: var(--card); color: var(--ink-strong); }
+.hero-banner .seg { background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.08); }
+.hero-banner .seg-btn { color: rgba(244, 240, 232, 0.72); }
+.hero-banner .seg-btn:hover { color: #fff; }
+.hero-banner .seg-btn.is-active { background: rgba(255, 255, 255, 0.94); color: #171614; }
+.hero-toggle {
+  height: 31px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  color: rgba(244, 240, 232, 0.78); background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08); display: inline-flex; align-items: center; gap: 5px;
+}
+.hero-toggle:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.hero-toggle.is-on { background: rgba(255, 255, 255, 0.92); color: #171614; }
+.icon-btn {
+  width: 31px; height: 31px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: rgba(244, 240, 232, 0.78);
+}
+.icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.icon-btn.is-spin svg { animation: spin 0.75s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Content & Floating KPI Strip */
+.wrap { position: relative; z-index: 20; max-width: 1320px; margin: -34px auto 0; padding: 0 20px 48px; }
+.kpi-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi-tile {
+  background: var(--card); border-radius: var(--r-md); box-shadow: var(--kpi-shadow);
+  padding: 13px 14px 12px; text-align: left;
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  transition: background 0.12s ease;
+}
+.kpi-tile:hover { background: var(--tile-hover); }
+.kpi-tile.is-selected { background: var(--tile-selected); }
+.kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.kpi-lbl { font-size: 12px; color: var(--ink-2); font-weight: 500; }
+.kpi-icon { color: var(--ink-3); display: inline-flex; }
+.kpi-val { font-size: 23px; font-weight: 680; color: var(--ink-strong); letter-spacing: -0.02em; line-height: 1.2; }
+.kpi-sub { font-size: 11.5px; color: var(--ink-3); }
+.kpi-bar { margin-top: 4px; height: 3px; border-radius: 99px; background: var(--seg-bg); overflow: hidden; }
+.kpi-bar > i { display: block; height: 100%; border-radius: 99px; }
+
+/* Active Cross-Filter Strip */
+.filter-strip {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.active-chip {
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  background: var(--blue-tint); color: var(--blue-ink);
+  font-size: 12px; font-weight: 550; display: inline-flex; align-items: center; gap: 6px;
+}
+.active-chip button { display: inline-flex; align-items: center; opacity: 0.72; }
+.active-chip button:hover { opacity: 1; }
+
+/* Cards & Grids */
+.card { background: var(--card); border-radius: var(--r-lg); box-shadow: var(--card-shadow); min-width: 0; }
+.card-pad { padding: 16px 18px; }
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px; flex-wrap: wrap;
+}
+.card-title { font-size: 14px; font-weight: 600; color: var(--ink-strong); display: flex; align-items: center; gap: 7px; }
+.card-sub { font-size: 12px; color: var(--ink-3); }
+.grid-8-4 { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 5px; font-size: 11.5px; font-weight: 500; white-space: nowrap;
+}
+.badge-neutral { background: rgba(127, 125, 118, 0.12); color: var(--ink-2); }
+.badge-green { background: var(--green-tint); color: var(--green-ink); }
+.badge-amber { background: var(--amber-tint); color: var(--amber-ink); }
+
+.pill-btn {
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 500; color: var(--ink-2);
+  background: var(--seg-bg); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.pill-btn:hover { background: var(--hover); color: var(--ink-strong); }
+.pill-btn.is-on { background: var(--selected); color: var(--ink-strong); font-weight: 600; }
+.pill-btn.is-danger { background: var(--danger-tint); color: var(--danger-ink); }
+
+/* SVG Chart */
+.chart-box { position: relative; width: 100%; }
+.chart-svg { width: 100%; display: block; overflow: visible; }
+.chart-tip {
+  position: absolute; pointer-events: none; z-index: 30;
+  background: var(--card); color: var(--ink);
+  border-radius: 9px; box-shadow: var(--shadow-pop);
+  padding: 9px 11px; font-size: 12px; min-width: 172px; display: none;
+}
+.chart-tip.is-show { display: block; }
+.chart-tip-day { font-weight: 600; color: var(--ink-strong); margin-bottom: 5px; font-family: var(--font-mono); font-size: 11.5px; }
+.chart-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; line-height: 1.6; }
+.chart-tip-lbl { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); }
+.chart-tip-dot { width: 7px; height: 7px; border-radius: 99px; }
+
+/* Funnel & Cohort */
+.funnel-list { display: flex; flex-direction: column; gap: 9px; }
+.funnel-step { display: flex; flex-direction: column; gap: 4px; }
+.funnel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.funnel-name { color: var(--ink-strong); font-weight: 500; }
+.funnel-meta { font-size: 12px; color: var(--ink-2); }
+.funnel-track { height: 7px; border-radius: 99px; background: var(--seg-bg); overflow: hidden; }
+.funnel-fill { height: 100%; border-radius: 99px; }
+
+.cohort-tbl { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 11.5px; }
+.cohort-tbl th { font-weight: 500; color: var(--ink-3); padding: 3px 4px; text-align: center; font-size: 11px; }
+.cohort-tbl th:first-child { text-align: left; }
+.cohort-tbl td.day-col { font-family: var(--font-mono); color: var(--ink-2); white-space: nowrap; padding-right: 6px; }
+.cohort-tbl td.size-col { font-family: var(--font-mono); color: var(--ink-3); text-align: right; padding-right: 6px; }
+.cohort-cell { text-align: center; padding: 5px 4px; border-radius: 5px; font-family: var(--font-mono); font-size: 11px; font-weight: 550; }
+.cohort-empty { color: var(--ink-3); opacity: 0.35; text-align: center; }
+
+/* Distribution Bars (clickable cross-filter) */
+.bar-list { display: flex; flex-direction: column; gap: 5px; }
+.bar-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px;
+  padding: 6px 8px; border-radius: 7px; align-items: center; cursor: pointer;
+}
+.bar-row:hover { background: var(--hover); }
+.bar-row.is-selected { background: var(--selected); }
+.bar-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; grid-column: 1 / -1; }
+.bar-label {
+  font-size: 12.5px; color: var(--ink-strong);
+  display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bar-val { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.bar-track { grid-column: 1 / -1; height: 5px; border-radius: 99px; background: var(--seg-bg); overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 99px; }
+
+/* Table — zero zebra stripes, hairline only */
+.search-box {
+  height: 30px; padding: 0 10px; border-radius: 8px;
+  background: var(--seg-bg); color: var(--ink);
+  display: inline-flex; align-items: center; gap: 6px; width: 220px;
+}
+.search-box input { width: 100%; font-size: 12.5px; color: var(--ink-strong); }
+.search-box input::placeholder { color: var(--ink-3); }
+.tbl-wrap { width: 100%; overflow-x: auto; }
+table.data-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.data-tbl th {
+  text-align: left; font-weight: 550; font-size: 11.5px; color: var(--ink-3);
+  padding: 8px 10px; border-bottom: 1px solid var(--hairline); white-space: nowrap;
+}
+table.data-tbl th.is-num, table.data-tbl td.is-num { text-align: right; }
+table.data-tbl th.sortable { cursor: pointer; user-select: none; }
+table.data-tbl th.sortable:hover { color: var(--ink-strong); }
+table.data-tbl td {
+  padding: 9px 10px; border-bottom: 1px solid var(--hairline);
+  color: var(--ink); white-space: nowrap; vertical-align: middle;
+}
+table.data-tbl tbody tr.data-row { cursor: pointer; }
+table.data-tbl tbody tr.data-row:hover td { background: var(--hover); }
+table.data-tbl tbody tr.data-row.is-open td { background: var(--selected); }
+table.data-tbl tbody tr:last-child td { border-bottom: none; }
+tr.detail-row td { background: var(--surface-sub); padding: 12px 14px; white-space: normal; }
+.detail-grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px; align-items: start; }
+
+/* Admin Auth Gate */
+.gate-stage {
+  min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  padding: 28px 16px; position: relative; overflow: hidden; background: var(--canvas);
+}
+.gate-bg {
+  position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(rgba(55, 50, 42, 0.065) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+:root[data-theme="dark"] .gate-bg {
+  background-image: radial-gradient(rgba(255, 245, 230, 0.06) 1px, transparent 1px);
+}
+.gate-card {
+  position: relative; z-index: 2; width: 100%; max-width: 396px;
+  background: var(--card); border-radius: 18px; box-shadow: var(--kpi-shadow);
+  padding: 30px 28px 24px; text-align: center;
+}
+.gate-emblem {
+  width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 999px; padding: 3px;
+  background: linear-gradient(145deg, rgba(224, 152, 102, 0.65), rgba(77, 171, 154, 0.42));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+.gate-emblem img { width: 100%; height: 100%; border-radius: 999px; display: block; background: #1b1a18; }
+.gate-title { margin: 0; font-size: 18px; font-weight: 660; color: var(--ink-strong); }
+.gate-desc { margin: 6px 0 20px; font-size: 12.5px; color: var(--ink-2); }
+.gate-field {
+  display: flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 12px; border-radius: 10px;
+  background: var(--seg-bg); margin-bottom: 10px;
+  transition: box-shadow 0.14s ease;
+}
+.gate-field:focus-within { box-shadow: 0 0 0 2px var(--blue-tint), inset 0 0 0 1px var(--blue); }
+.gate-field input { flex: 1; font-size: 13.5px; color: var(--ink-strong); }
+.gate-field input:focus-visible, .search-box input:focus-visible { outline: none; }
+.search-box:focus-within { box-shadow: 0 0 0 2px var(--blue-tint), inset 0 0 0 1px var(--blue); }
+.gate-err {
+  min-height: 18px; margin-bottom: 8px; font-size: 12px; color: var(--danger); text-align: left;
+}
+.gate-btn {
+  width: 100%; height: 40px; border-radius: 10px;
+  background: #1b1917; color: #f8f5ef; font-size: 13.5px; font-weight: 560;
+}
+:root[data-theme="dark"] .gate-btn { background: #f4f3ef; color: #171715; }
+.gate-btn:hover { opacity: 0.92; }
+.gate-btn:disabled { opacity: 0.55; cursor: default; }
+.gate-foot {
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hairline);
+  font-size: 11.5px; color: var(--ink-3);
+  display: flex; align-items: center; justify-content: space-between;
+}
+
+/* Quiet status notice */
+.err-banner {
+  margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+  background: var(--danger-tint); color: var(--danger-ink); font-size: 12.5px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+
+@media (max-width: 1080px) {
+  .kpi-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid-8-4, .grid-3, .detail-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .kpi-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-5 .kpi-tile:nth-child(5) { grid-column: 1 / -1; }
+  .wrap { padding: 0 12px 40px; }
+  .hero-banner { padding: 16px 12px 54px; }
+  .search-box { width: 100%; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+const ICO = {
+  sun: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  moon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+  lock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+  refresh: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>',
+  users: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  zap: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+  repeat: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+  msg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
+  cpu: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>',
+  search: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  x: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+};
+
+const state = {
+  theme: localStorage.getItem('clowder-telemetry-theme') || 'light',
+  auth: 'checking', // 'checking' | 'locked' | 'ready'
+  authError: '',
+  authBusy: false,
+  loading: false,
+  error: '',
+  days: 14,
+  includeTest: false,
+  metric: 'active',
+  filters: { version: '', platform: '', mode: '', cli: '' },
+  segFilter: 'all',
+  search: '',
+  sortBy: 'lastSeenAt',
+  openRow: null,
+  data: null,
+  baseFacets: null,
+  pruneConfirm: false,
+};
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtTok(n) {
+  n = Number(n || 0);
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return String(Math.round(n));
+}
+function fmtInt(n) { return Number(n || 0).toLocaleString('en-US'); }
+function fmtPct(num, den) { return den ? (num * 100 / den).toFixed(1) + '%' : '0.0%'; }
+function fmtUptime(sec) {
+  sec = Number(sec || 0);
+  if (sec >= 86400) return `${Math.floor(sec/86400)}d ${Math.floor((sec%86400)/3600)}h`;
+  if (sec >= 3600) return `${(sec/3600).toFixed(1)}h`;
+  return `${Math.max(1, Math.floor(sec/60))}m`;
+}
+function fmtLocalTime(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(5, 16).replace('T', ' ');
+  const pad = v => String(v).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function shortDay(d) { return d ? d.slice(5) : ''; }
+function isActivated(r) { return (r.messagesTotal || 0) > 0 || (r.tokensTotal || 0) > 0; }
+function isHeavy(r) { return (r.messagesTotal || 0) >= 20 || (r.tokensTotal || 0) >= 10_000_000; }
+function hasFilters() { return !!(state.filters.version || state.filters.platform || state.filters.mode || state.filters.cli); }
+
+function applyTheme() {
+  document.documentElement.dataset.theme = state.theme;
+  const meta = document.getElementById('themeColorMeta');
+  if (meta) meta.content = state.theme === 'dark' ? '#100f0e' : '#1b1917';
+}
+
+async function fetchSummary() {
+  state.loading = true;
+  state.error = '';
+  if (state.auth === 'ready') render();
+  const qs = new URLSearchParams({ days: String(state.days), limit: '200' });
+  if (state.includeTest) qs.set('includeTest', '1');
+  if (state.filters.version) qs.set('version', state.filters.version);
+  if (state.filters.platform) qs.set('platform', state.filters.platform);
+  if (state.filters.mode) qs.set('mode', state.filters.mode);
+  if (state.filters.cli) qs.set('cli', state.filters.cli);
+  try {
+    const res = await fetch(`/relay/telemetry/api/summary?${qs.toString()}`, { credentials: 'same-origin' });
+    if (res.status === 401) {
+      state.auth = 'locked';
+      state.loading = false;
+      render();
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    state.data = payload;
+    if (!hasFilters() && payload.summary) {
+      state.baseFacets = {
+        total: payload.summary.overview.totalInstalls,
+        tok24h: payload.summary.overview.tokens24hLatest,
+        byVersion: payload.summary.byVersion || [],
+        byPlatform: payload.summary.byPlatform || [],
+        byMode: payload.summary.byMode || [],
+        byCliTokens: payload.summary.byCliTokens24h || [],
+      };
+    }
+    state.auth = 'ready';
+  } catch (err) {
+    state.error = `拉取遥测数据失败：${err.message || err}`;
+    if (state.auth === 'checking') state.auth = 'locked';
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+async function submitLogin(token) {
+  state.authBusy = true;
+  state.authError = '';
+  render();
+  try {
+    const res = await fetch('/relay/telemetry/api/auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'clowder-telemetry' },
+      body: JSON.stringify({ token }),
+    });
+    if (res.status === 401) {
+      state.authError = '口令不正确，请重试。';
+      state.authBusy = false;
+      render();
+      return;
+    }
+    if (res.status === 429) {
+      state.authError = '尝试过于频繁，请稍候一分钟再试。';
+      state.authBusy = false;
+      render();
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.authBusy = false;
+    state.authError = '';
+    await fetchSummary();
+  } catch (err) {
+    state.authError = `登录失败：${err.message || err}`;
+    state.authBusy = false;
+    render();
+  }
+}
+
+async function doLogout() {
+  try {
+    await fetch('/relay/telemetry/api/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'clowder-telemetry' },
+    });
+  } catch (_) {}
+  state.auth = 'locked';
+  state.data = null;
+  state.baseFacets = null;
+  state.authError = '';
+  render();
+}
+
+async function doPruneTest() {
+  try {
+    const res = await fetch('/relay/telemetry/api/prune-test', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'clowder-telemetry' },
+      body: '{}',
+    });
+    if (res.status === 401) { state.auth = 'locked'; render(); return; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.pruneConfirm = false;
+    await fetchSummary();
+  } catch (err) {
+    state.error = `清理测试记录失败：${err.message || err}`;
+    state.pruneConfirm = false;
+    render();
+  }
+}
+
+function renderTrendSVG(dailyAsc, metric) {
+  const W = 720, H = 232;
+  const padL = 46, padR = 16, padT = 16, padB = 28;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const n = dailyAsc.length;
+  if (!n) return '<div class="card-sub" style="padding:48px 0;text-align:center">当前时间窗内暂无上报记录</div>';
+
+  const getVals = (d) => {
+    if (metric === 'active') return { primary: d.activeInstalls, secondary: d.newInstalls, pColor: '#2383e2', sColor: '#0f7b6c' };
+    if (metric === 'activated') return { primary: d.activatedInstalls || 0, secondary: d.activeTopics24h || 0, pColor: '#0f7b6c', sColor: '#c47f17' };
+    if (metric === 'turns') return { primary: d.agentTurns24h || 0, secondary: d.activeTopics24h || 0, pColor: '#c47f17', sColor: '#2383e2' };
+    if (metric === 'tokens') return { primary: d.tokens24h || 0, cache: d.cacheReadTokens24h || 0, pColor: '#2383e2', sColor: '#0f7b6c' };
+    return { primary: d.activeInstalls, secondary: d.newInstalls, pColor: '#0f7b6c', sColor: '#2383e2' };
+  };
+
+  const vals = dailyAsc.map(getVals);
+  const maxVal = Math.max(1, ...vals.map(v => v.primary));
+  const niceMax = maxVal <= 10 ? Math.ceil(maxVal / 2) * 2 : maxVal * 1.15;
+  const xOf = (i) => n === 1 ? padL + pw / 2 : padL + (i + 0.5) * (pw / n);
+  const yOf = (v) => padT + ph - (v / niceMax) * ph;
+  const barW = Math.min(34, Math.max(10, (pw / n) * 0.42));
+
+  let grid = '';
+  for (let t = 0; t <= 4; t++) {
+    const val = (niceMax * t) / 4;
+    const y = yOf(val);
+    grid += `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--grid-line)" stroke-width="1" />`;
+    const lbl = metric === 'tokens' ? fmtTok(val) : (val >= 1000 ? (val / 1000).toFixed(1) + 'K' : Math.round(val));
+    grid += `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--ink-3)" font-size="10.5" font-family="var(--font-mono)">${lbl}</text>`;
+  }
+
+  let series = '';
+  if (metric === 'tokens') {
+    vals.forEach((v, i) => {
+      const cx = xOf(i);
+      const hTotal = (v.primary / niceMax) * ph;
+      const hCache = (v.cache / niceMax) * ph;
+      const hNon = Math.max(0, hTotal - hCache);
+      const yTop = padT + ph - hTotal;
+      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, hCache).toFixed(1)}" rx="3" fill="rgba(15,123,108,0.28)" />`;
+      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - hNon).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, hNon).toFixed(1)}" rx="2" fill="#2383e2" />`;
+    });
+  } else {
+    vals.forEach((v, i) => {
+      const cx = xOf(i);
+      const hSec = (v.secondary / niceMax) * ph;
+      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - hSec).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, hSec).toFixed(1)}" rx="4" fill="${v.sColor}" fill-opacity="0.20" />`;
+    });
+    if (n > 1) {
+      const pts = vals.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v.primary).toFixed(1)}`).join(' ');
+      const areaPts = `${xOf(0).toFixed(1)},${(padT + ph).toFixed(1)} ${pts} ${xOf(n - 1).toFixed(1)},${(padT + ph).toFixed(1)}`;
+      series += `<polygon points="${areaPts}" fill="${vals[0].pColor}" fill-opacity="0.08" />`;
+      series += `<polyline points="${pts}" fill="none" stroke="${vals[0].pColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+    }
+    vals.forEach((v, i) => {
+      const cx = xOf(i), cy = yOf(v.primary);
+      series += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4" fill="var(--card)" stroke="${v.pColor}" stroke-width="2.2" />`;
+      if (n <= 7) {
+        series += `<text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" fill="var(--ink-strong)" font-size="11" font-weight="600" font-family="var(--font-mono)">${v.primary}</text>`;
+      }
+    });
+  }
+
+  let xLabels = '';
+  const step = n > 14 ? 3 : (n > 9 ? 2 : 1);
+  dailyAsc.forEach((d, i) => {
+    if (i % step === 0 || i === n - 1) {
+      xLabels += `<text x="${xOf(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--ink-3)" font-size="10.5" font-family="var(--font-mono)">${shortDay(d.day)}</text>`;
+    }
+  });
+
+  let hits = '';
+  const slotW = pw / n;
+  dailyAsc.forEach((d, i) => {
+    hits += `<rect class="chart-hit" data-idx="${i}" x="${(padL + i * slotW).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${ph}" fill="transparent" style="cursor:crosshair" />`;
+  });
+
+  return `
+    <div class="chart-box" id="mainChartBox">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+        ${grid}${series}${xLabels}
+        <line id="mainChartCross" x1="0" x2="0" y1="${padT}" y2="${padT + ph}" stroke="var(--hairline-strong)" stroke-dasharray="3 3" style="display:none" />
+        ${hits}
+      </svg>
+      <div class="chart-tip" id="mainChartTip"></div>
+    </div>
+  `;
+}
+
+function renderFunnel(ov) {
+  const t = ov.totalInstalls || 0;
+  const steps = [
+    { name: '累计装机（上报心跳）', val: t, color: '#2383e2' },
+    { name: '新建话题或挂项目（跨过首启）', val: ov.setupInstalls || 0, color: '#4d97e0' },
+    { name: '真实开口（消息或 Token > 0）', val: ov.activatedInstalls || 0, color: '#0f7b6c' },
+    { name: '重度活跃（≥20 消息或 ≥10M）', val: ov.heavyInstalls || 0, color: '#c47f17' },
+  ];
+  return `<div class="funnel-list">${steps.map(s => {
+    const pct = t ? (s.val * 100 / t) : 0;
+    return `
+      <div class="funnel-step">
+        <div class="funnel-head">
+          <span class="funnel-name">${s.name}</span>
+          <span class="funnel-meta mono"><strong>${s.val}</strong> <span style="color:var(--ink-3)">(${pct.toFixed(0)}%)</span></span>
+        </div>
+        <div class="funnel-track"><div class="funnel-fill" style="width:${Math.max(2, pct).toFixed(1)}%;background:${s.color}"></div></div>
+      </div>
+    `;
+  }).join('')}</div>`;
+}
+
+function cohortBg(pct) {
+  if (pct >= 80) return 'background:rgba(15,123,108,0.24);color:var(--green-ink)';
+  if (pct >= 45) return 'background:rgba(15,123,108,0.16);color:var(--green-ink)';
+  if (pct >= 20) return 'background:rgba(15,123,108,0.10);color:var(--ink-strong)';
+  if (pct > 0) return 'background:rgba(15,123,108,0.055);color:var(--ink-2)';
+  return 'background:var(--seg-bg);color:var(--ink-3)';
+}
+
+function renderCohorts(summary) {
+  const offs = summary.cohortOffsets || [];
+  const rows = summary.cohorts || [];
+  if (!rows.length || !offs.length) return '<div class="card-sub">暂无留存批次</div>';
+  return `
+    <table class="cohort-tbl">
+      <thead>
+        <tr>
+          <th>首见日</th>
+          <th style="text-align:right;padding-right:6px">新增</th>
+          ${offs.map(o => `<th>D${o}</th>`).join('')}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => {
+          const map = new Map((r.cells || []).map(c => [c.offset, c]));
+          return `
+            <tr>
+              <td class="day-col">${shortDay(r.day)}</td>
+              <td class="size-col">${r.size}</td>
+              ${offs.map(o => {
+                const c = map.get(o);
+                if (!c) return '<td class="cohort-empty">—</td>';
+                const pct = c.total ? (c.hit * 100 / c.total) : 0;
+                return `<td><div class="cohort-cell" style="${cohortBg(pct)}" title="${r.day} 批次在 D${o}：${c.hit} / ${c.total} 台回访">${pct.toFixed(0)}%</div></td>`;
+              }).join('')}
+            </tr>
+          `;
+        }).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderBarList(items, maxVal, opts) {
+  opts = opts || {};
+  if (!items.length) return '<div class="card-sub">暂无记录</div>';
+  const colors = ['#2383e2', '#0f7b6c', '#c47f17', '#d4653f', '#7d4bc0', '#5b7287'];
+  return `<div class="bar-list">${items.slice(0, opts.limit || 6).map((it, idx) => {
+    const pct = maxVal ? (it.value * 100 / maxVal) : 0;
+    const isSel = opts.selectedKey && opts.selectedKey === it.key;
+    const col = opts.color || colors[idx % colors.length];
+    return `
+      <div class="bar-row ${isSel ? 'is-selected' : ''}" data-filter-type="${opts.filterType || ''}" data-filter-val="${esc(it.key)}" title="点击按此项交叉过滤">
+        <div class="bar-top">
+          <span class="bar-label">${esc(it.label || it.key)}${it.tag ? `<span class="badge badge-neutral">${esc(it.tag)}</span>` : ''}</span>
+          <span class="bar-val mono">${it.display}</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, pct).toFixed(1)}%;background:${col}"></div></div>
+      </div>
+    `;
+  }).join('')}</div>`;
+}
+
+function renderDevicesTable(installs, latestDay) {
+  let list = (installs || []).slice();
+  if (state.segFilter === 'activated') list = list.filter(isActivated);
+  else if (state.segFilter === 'heavy') list = list.filter(isHeavy);
+  else if (state.segFilter === 'active24h') list = list.filter(r => r.lastSeenDay === latestDay);
+
+  const q = state.search.trim().toLowerCase();
+  if (q) {
+    list = list.filter(r =>
+      r.installId.toLowerCase().includes(q) ||
+      (r.version || '').toLowerCase().includes(q) ||
+      `${r.os}/${r.arch}`.toLowerCase().includes(q) ||
+      (r.mode || '').toLowerCase().includes(q) ||
+      (r.enabledClis || []).some(c => c.toLowerCase().includes(q))
+    );
+  }
+  list.sort((a, b) => {
+    if (state.sortBy === 'tokensTotal') return (b.tokensTotal || 0) - (a.tokensTotal || 0);
+    if (state.sortBy === 'agentTurns24h') return (b.agentTurns24h || 0) - (a.agentTurns24h || 0);
+    if (state.sortBy === 'messagesTotal') return (b.messagesTotal || 0) - (a.messagesTotal || 0);
+    return (b.lastSeenAt || '').localeCompare(a.lastSeenAt || '');
+  });
+  if (!list.length) return '<div class="card-sub" style="padding:20px 0;text-align:center">没有匹配的匿名设备</div>';
+
+  const rows = list.slice(0, 60);
+  const sortMark = k => state.sortBy === k ? ' ↓' : '';
+  return `
+    <div class="tbl-wrap">
+      <table class="data-tbl">
+        <thead>
+          <tr>
+            <th>匿名 ID</th>
+            <th>版本</th>
+            <th>平台 / 形态</th>
+            <th class="sortable" data-sort="lastSeenAt">最近上报${sortMark('lastSeenAt')}</th>
+            <th class="is-num sortable" data-sort="messagesTotal">话题 / 消息${sortMark('messagesTotal')}</th>
+            <th class="is-num sortable" data-sort="tokensTotal">累计 Tokens${sortMark('tokensTotal')}</th>
+            <th class="is-num sortable" data-sort="agentTurns24h">24h 轮 / Tokens${sortMark('agentTurns24h')}</th>
+            <th>主力 CLI</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => {
+            const open = state.openRow === r.installId;
+            const cliTop = r.cliTokens24h
+              ? Object.entries(r.cliTokens24h).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, v]) => `${k} ${fmtTok(v)}`).join(' · ')
+              : (r.enabledClis || []).slice(0, 3).join(', ') || '—';
+            const dot = isHeavy(r) ? '#c47f17' : (isActivated(r) ? '#0f7b6c' : 'var(--ink-3)');
+            return `
+              <tr class="data-row ${open ? 'is-open' : ''}" data-row-id="${esc(r.installId)}">
+                <td class="mono"><span style="display:inline-flex;align-items:center;gap:7px"><span style="width:6px;height:6px;border-radius:99px;background:${dot}"></span><strong>${esc(r.installId.slice(0, 8))}</strong></span></td>
+                <td><span class="badge badge-neutral mono">${esc(r.version)}</span></td>
+                <td>${esc(r.os)}/${esc(r.arch)} · <span style="color:var(--ink-3)">${esc(r.mode)}</span></td>
+                <td class="mono" style="color:var(--ink-2)">${fmtLocalTime(r.lastSeenAt)}</td>
+                <td class="is-num mono">${r.topicsTotal} / ${r.messagesTotal}</td>
+                <td class="is-num mono" style="font-weight:550;color:var(--ink-strong)">${fmtTok(r.tokensTotal)}</td>
+                <td class="is-num mono">${r.agentTurns24h || 0} / ${fmtTok(r.tokens24h)}</td>
+                <td class="mono" style="color:var(--ink-2);max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(cliTop)}</td>
+              </tr>
+              ${open ? `
+                <tr class="detail-row"><td colspan="8">
+                  <div class="detail-grid">
+                    <div>
+                      <div class="card-sub" style="margin-bottom:6px">首见 ${esc(r.firstSeenDay)} · 累计心跳 ${r.pingCount} 次 · 启用 CLI：${esc((r.enabledClis || []).join(', ') || '—')}</div>
+                      <div class="card-sub mono">24h 输入 ${fmtTok(r.inputTokens24h)} · 输出 ${fmtTok(r.outputTokens24h)} · 缓存 ${fmtTok(r.cacheReadTokens24h)}</div>
+                    </div>
+                    <div>
+                      ${r.cliTokens24h
+                        ? renderBarList(Object.entries(r.cliTokens24h).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, value: v, display: fmtTok(v) })), Math.max(...Object.values(r.cliTokens24h)), { limit: 4 })
+                        : '<span class="card-sub">近 24h 无 CLI Token 消耗</span>'}
+                    </div>
+                  </div>
+                </td></tr>
+              ` : ''}
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+    ${list.length > 60 ? `<div class="card-sub" style="margin-top:10px;text-align:center">已展示前 60 台，共命中 ${list.length} 台设备</div>` : ''}
+  `;
+}
+
+function renderGate() {
+  return `
+    <div class="gate-stage">
+      <div class="gate-bg"></div>
+      <div class="gate-card">
+        <div class="gate-emblem"><img src="/icon-192.png" alt="Clowder" onerror="this.style.display='none'" /></div>
+        <h1 class="gate-title">猫咖遥测观象台</h1>
+        <p class="gate-desc">官方中继匿名用量汇总 · 仅管理员口令可访问</p>
+        <form id="loginForm">
+          <div class="gate-field">
+            <span style="color:var(--ink-3);display:inline-flex">${ICO.lock}</span>
+            <input type="password" id="tokenInput" name="token" placeholder="输入管理员口令" autocomplete="current-password" autofocus />
+          </div>
+          <div class="gate-err">${esc(state.authError)}</div>
+          <button type="submit" class="gate-btn" ${state.authBusy ? 'disabled' : ''}>${state.authBusy ? '验证中…' : '解锁进入看板'}</button>
+        </form>
+        <div class="gate-foot">
+          <span class="mono">${esc(location.host)}</span>
+          <button type="button" id="gateThemeBtn" style="color:var(--ink-2);display:inline-flex;align-items:center;gap:4px">
+            ${state.theme === 'dark' ? ICO.sun : ICO.moon}<span>${state.theme === 'dark' ? '浅色' : '深色'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDashboard() {
+  const d = state.data;
+  const h = (d && d.health) || {};
+  const s = (d && d.summary) || {};
+  const ov = s.overview || {};
+  const dailyAsc = (s.daily || []).slice().sort((a, b) => a.day.localeCompare(b.day));
+  const latestDay = dailyAsc.length ? dailyAsc[dailyAsc.length - 1].day : '';
+
+  const total = ov.totalInstalls || 0;
+  const actPct = total ? (ov.activatedInstalls * 100 / total) : 0;
+  const d1Pct = ov.d1RetainedDen ? (ov.d1RetainedNum * 100 / ov.d1RetainedDen) : 0;
+  const cachePct = ov.tokens24hLatest ? (ov.cacheReadLatest * 100 / ov.tokens24hLatest) : 0;
+
+  const kpis = [
+    { key: 'active', lbl: '累计装机 / 24h 活跃', icon: ICO.users, val: `${total}`, sub: `24h 活跃 ${ov.active1d || 0} · 在线 ${h.onlineDevices || 0}`, pct: total ? (ov.active1d * 100 / total) : 0, color: '#2383e2' },
+    { key: 'activated', lbl: '真实激活率', icon: ICO.zap, val: `${actPct.toFixed(1)}%`, sub: `${ov.activatedInstalls || 0} / ${total} 开口 · 重度 ${ov.heavyInstalls || 0}`, pct: actPct, color: '#0f7b6c' },
+    { key: 'retention', lbl: 'D1 次日留存', icon: ICO.repeat, val: ov.d1RetainedDen ? `${d1Pct.toFixed(1)}%` : '—', sub: ov.d1RetainedDen ? `${ov.d1RetainedNum} / ${ov.d1RetainedDen} 次日回访` : '首日尚无次日批次', pct: d1Pct, color: '#0f7b6c' },
+    { key: 'turns', lbl: '近 24h 对话轮次', icon: ICO.msg, val: fmtInt(ov.agentTurnsLatest), sub: `活跃话题 ${ov.activeTopicsLatest || 0} · 中位 ${ov.medianTurns24h || 0} 轮`, pct: 72, color: '#c47f17' },
+    { key: 'tokens', lbl: '近 24h Token 消耗', icon: ICO.cpu, val: fmtTok(ov.tokens24hLatest), sub: `缓存命中 ${cachePct.toFixed(1)}% · 累计 ${fmtTok(ov.tokensTotal)}`, pct: cachePct, color: '#2383e2' },
+  ];
+
+  const metricTitles = {
+    active: ['日活与新增装机趋势（UTC 日）', '蓝线：当日活跃设备 · 浅绿柱：当日新增'],
+    activated: ['每日真实开口设备 & 活跃话题', '绿线：产生对话/Token 设备 · 浅琥珀柱：活跃话题'],
+    retention: ['活跃与新增走势（配合右侧 Cohort 留存矩阵）', '绿线：日活跃设备 · 浅蓝柱：当日新增'],
+    turns: ['每日 24h Agent 对话轮次', '琥珀线：总对话轮次 · 浅蓝柱：活跃话题数'],
+    tokens: ['每日 24h Token 消耗（分层堆叠）', '深蓝：非缓存输入/输出 · 浅松石青：Cache Read'],
+  };
+  const [chartTitle, chartSub] = metricTitles[state.metric] || metricTitles.active;
+
+  const facets = state.baseFacets || {
+    total, tok24h: ov.tokens24hLatest || 0,
+    byVersion: s.byVersion || [], byPlatform: s.byPlatform || [],
+    byMode: s.byMode || [], byCliTokens: s.byCliTokens24h || [],
+  };
+  const activeChips = Object.entries(state.filters).filter(([, v]) => !!v);
+  const chipNames = { version: '版本', platform: '平台', mode: '形态', cli: 'CLI' };
+  const installs = s.installs || [];
+  const active24hCount = installs.filter(r => r.lastSeenDay === latestDay).length;
+  const verShort = String(h.version || '').split(' ').slice(0, 2).join(' ') || 'relay';
+
+  return `
+    <div class="page-shell">
+      <div class="bg-dots" aria-hidden="true"></div>
+      <header class="hero-banner">
+        <div class="hero-art" aria-hidden="true">
+          <svg width="100%" height="100%" viewBox="0 0 1440 220" preserveAspectRatio="none" fill="none">
+            <defs>
+              <radialGradient id="hg1" cx="12%" cy="10%" r="55%"><stop offset="0%" stop-color="#d4845a" stop-opacity="0.22"/><stop offset="100%" stop-color="#d4845a" stop-opacity="0"/></radialGradient>
+              <radialGradient id="hg2" cx="84%" cy="18%" r="48%"><stop offset="0%" stop-color="#4dab9a" stop-opacity="0.18"/><stop offset="100%" stop-color="#4dab9a" stop-opacity="0"/></radialGradient>
+            </defs>
+            <rect width="1440" height="220" fill="url(#hg1)"/>
+            <rect width="1440" height="220" fill="url(#hg2)"/>
+            <path d="M-40 165 C 210 110, 420 195, 710 132 C 980 74, 1210 156, 1490 96" stroke="#e4a474" stroke-opacity="0.16" stroke-width="1.2"/>
+            <path d="M-40 190 C 260 132, 470 212, 740 156 C 1010 100, 1220 174, 1490 124" stroke="#e4a474" stroke-opacity="0.11" stroke-width="1"/>
+            <path d="M-40 134 C 190 88, 390 164, 690 104 C 960 50, 1180 128, 1490 66" stroke="#68c9b8" stroke-opacity="0.13" stroke-width="1" stroke-dasharray="4 5"/>
+          </svg>
+          <img class="hero-watermark" src="/icon-192.png" alt="" onerror="this.remove()" />
+        </div>
+
+        <div class="hero-inner">
+          <div class="brand">
+            <div class="brand-emblem">
+              <div class="brand-emblem-in"><img src="/icon-192.png" alt="Clowder" onerror="this.remove()" /></div>
+            </div>
+            <div>
+              <div class="brand-title-row">
+                <span class="brand-title">猫咖遥测观象台</span>
+                <span class="hero-chip"><span class="live-dot"></span>实时在线 ${h.onlineDevices || 0} 台</span>
+              </div>
+              <div class="brand-meta mono">
+                <span>中继 ${esc(verShort)}</span>
+                <span>·</span>
+                <span>运行 ${fmtUptime(h.uptimeSec)}</span>
+                <span>·</span>
+                <span>更新 ${fmtLocalTime(s.generatedAt)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-controls">
+            <div class="seg" role="group" aria-label="时间窗">
+              ${[7, 14, 30].map(n => `<button class="seg-btn ${state.days === n ? 'is-active' : ''}" data-days="${n}">${n} 天</button>`).join('')}
+            </div>
+            <button class="hero-toggle ${state.includeTest ? 'is-on' : ''}" id="testToggle" title="是否包含 dev / test 版本记录">
+              ${state.includeTest ? '已含测试版' : `隐藏测试版${s.excludedTestCount ? ` (${s.excludedTestCount})` : ''}`}
+            </button>
+            <button class="icon-btn ${state.loading ? 'is-spin' : ''}" id="refreshBtn" title="刷新数据" aria-label="刷新数据">${ICO.refresh}</button>
+            <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色" aria-label="切换主题">${state.theme === 'dark' ? ICO.sun : ICO.moon}</button>
+            <button class="icon-btn" id="logoutBtn" title="锁定并退出" aria-label="锁定并退出">${ICO.lock}</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="wrap">
+        ${state.error ? `<div class="err-banner"><span>${esc(state.error)}</span><button class="pill-btn" id="retryBtn">重试</button></div>` : ''}
+
+        <div class="kpi-5">
+          ${kpis.map(k => `
+            <button class="kpi-tile ${state.metric === k.key ? 'is-selected' : ''}" data-metric="${k.key}">
+              <div class="kpi-top">
+                <span class="kpi-lbl">${k.lbl}</span>
+                <span class="kpi-icon">${k.icon}</span>
+              </div>
+              <div class="kpi-val num">${k.val}</div>
+              <div class="kpi-sub">${k.sub}</div>
+              <div class="kpi-bar"><i style="width:${Math.min(100, Math.max(4, k.pct)).toFixed(0)}%;background:${k.color}"></i></div>
+            </button>
+          `).join('')}
+        </div>
+
+        ${activeChips.length ? `
+          <div class="filter-strip">
+            <span class="card-sub">当前交叉筛选：</span>
+            ${activeChips.map(([k, v]) => `
+              <span class="active-chip">${chipNames[k]}: <span class="mono">${esc(v)}</span>
+                <button data-clear-filter="${k}" aria-label="清除筛选">${ICO.x}</button>
+              </span>
+            `).join('')}
+            <button class="pill-btn" data-clear-filter="ALL">清除全部</button>
+          </div>
+        ` : ''}
+
+        <div class="grid-8-4">
+          <section class="card card-pad">
+            <div class="card-head">
+              <div>
+                <div class="card-title">${chartTitle}</div>
+                <div class="card-sub">${chartSub}</div>
+              </div>
+              <span class="badge badge-neutral mono">UTC 日口径 · ${dailyAsc.length} 天</span>
+            </div>
+            ${renderTrendSVG(dailyAsc, state.metric)}
+          </section>
+
+          <section class="card card-pad" style="display:flex;flex-direction:column;gap:16px">
+            <div>
+              <div class="card-head" style="margin-bottom:9px">
+                <div class="card-title">激活漏斗</div>
+                <span class="card-sub">装机 → 重度</span>
+              </div>
+              ${renderFunnel(ov)}
+            </div>
+            <div style="border-top:1px solid var(--hairline);padding-top:13px">
+              <div class="card-head" style="margin-bottom:8px">
+                <div class="card-title">Cohort 留存</div>
+                <span class="card-sub">按首见日</span>
+              </div>
+              ${renderCohorts(s)}
+            </div>
+          </section>
+        </div>
+
+        <div class="grid-3">
+          <section class="card card-pad">
+            <div class="card-head">
+              <div class="card-title">版本分布</div>
+              <span class="card-sub">${facets.byVersion.length} 个版本 · 点选过滤</span>
+            </div>
+            ${renderBarList(facets.byVersion.map((b, i) => ({
+              key: b.key, value: b.count,
+              display: `${b.count} 台 (${fmtPct(b.count, facets.total)})`,
+              tag: i === 0 ? '主力' : ''
+            })), facets.total || 1, { filterType: 'version', selectedKey: state.filters.version, color: '#2383e2' })}
+          </section>
+
+          <section class="card card-pad">
+            <div class="card-head">
+              <div class="card-title">平台与运行形态</div>
+              <span class="card-sub">CLI ${facets.byMode.find(x => x.key === 'cli')?.count || 0} · 桌面 ${facets.byMode.find(x => x.key === 'desktop')?.count || 0}</span>
+            </div>
+            ${renderBarList(facets.byPlatform.map(b => ({
+              key: b.key, value: b.count,
+              display: `${b.count} 台 (${fmtPct(b.count, facets.total)})`
+            })), facets.total || 1, { filterType: 'platform', selectedKey: state.filters.platform, color: '#0f7b6c' })}
+            ${facets.byMode.length ? `
+              <div style="display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--hairline);flex-wrap:wrap">
+                ${facets.byMode.map(b => `
+                  <button class="pill-btn ${state.filters.mode === b.key ? 'is-on' : ''}" data-filter-type="mode" data-filter-val="${esc(b.key)}">
+                    ${b.key === 'desktop' ? '桌面端' : 'CLI'} · ${b.count} (${fmtPct(b.count, facets.total)})
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+          </section>
+
+          <section class="card card-pad">
+            <div class="card-head">
+              <div class="card-title">24h 主力 CLI 消耗</div>
+              <span class="card-sub">共 ${fmtTok(facets.tok24h)}</span>
+            </div>
+            ${renderBarList(facets.byCliTokens.map(b => ({
+              key: b.cli, value: b.tokens,
+              display: `${fmtTok(b.tokens)} (${fmtPct(b.tokens, facets.tok24h)})`
+            })), facets.byCliTokens[0]?.tokens || 1, { filterType: 'cli', selectedKey: state.filters.cli })}
+          </section>
+        </div>
+
+        <section class="card card-pad">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+              <div class="card-title">匿名设备明细</div>
+              <button class="pill-btn ${state.segFilter === 'all' ? 'is-on' : ''}" data-seg="all">全部 ${installs.length}</button>
+              <button class="pill-btn ${state.segFilter === 'activated' ? 'is-on' : ''}" data-seg="activated">已激活 ${ov.activatedInstalls || 0}</button>
+              <button class="pill-btn ${state.segFilter === 'heavy' ? 'is-on' : ''}" data-seg="heavy">重度 ${ov.heavyInstalls || 0}</button>
+              <button class="pill-btn ${state.segFilter === 'active24h' ? 'is-on' : ''}" data-seg="active24h">最新日活跃 ${active24hCount}</button>
+              ${s.excludedTestCount > 0 ? (state.pruneConfirm
+                ? `<button class="pill-btn is-danger" id="pruneConfirmBtn">确认清理 ${s.excludedTestCount} 台测试记录</button><button class="pill-btn" id="pruneCancelBtn">取消</button>`
+                : `<button class="pill-btn" id="pruneBtn">清理测试记录 (${s.excludedTestCount})</button>`
+              ) : ''}
+            </div>
+            <div class="search-box">
+              ${ICO.search}
+              <input id="searchInput" placeholder="搜 ID / 版本 / 平台 / CLI…" value="${esc(state.search)}" />
+            </div>
+          </div>
+          ${renderDevicesTable(installs, latestDay)}
+        </section>
+      </main>
+    </div>
+  `;
+}
+
+function render() {
+  applyTheme();
+  const root = document.getElementById('app');
+  if (state.auth === 'checking') {
+    root.innerHTML = '<div class="gate-stage"><div class="card-sub">正在连接中继…</div></div>';
+    return;
+  }
+  if (state.auth === 'locked') {
+    root.innerHTML = renderGate();
+    const form = document.getElementById('loginForm');
+    if (form) {
+      form.addEventListener('submit', e => {
+        e.preventDefault();
+        const val = (document.getElementById('tokenInput')?.value || '').trim();
+        if (!val) { state.authError = '请输入口令。'; render(); return; }
+        submitLogin(val);
+      });
+    }
+    const gTheme = document.getElementById('gateThemeBtn');
+    if (gTheme) {
+      gTheme.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('clowder-telemetry-theme', state.theme);
+        render();
+      });
+    }
+    return;
+  }
+
+  root.innerHTML = renderDashboard();
+  bindDashboardEvents();
+}
+
+function bindDashboardEvents() {
+  const root = document.getElementById('app');
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+
+  on('refreshBtn', () => fetchSummary());
+  on('retryBtn', () => fetchSummary());
+  on('logoutBtn', () => doLogout());
+  on('themeBtn', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('clowder-telemetry-theme', state.theme);
+    render();
+  });
+  on('testToggle', () => {
+    state.includeTest = !state.includeTest;
+    state.baseFacets = null;
+    fetchSummary();
+  });
+  on('pruneBtn', () => { state.pruneConfirm = true; render(); });
+  on('pruneCancelBtn', () => { state.pruneConfirm = false; render(); });
+  on('pruneConfirmBtn', () => doPruneTest());
+
+  root.querySelectorAll('[data-days]').forEach(el => {
+    el.addEventListener('click', () => { state.days = Number(el.dataset.days); fetchSummary(); });
+  });
+  root.querySelectorAll('[data-metric]').forEach(el => {
+    el.addEventListener('click', () => { state.metric = el.dataset.metric; render(); });
+  });
+  root.querySelectorAll('[data-seg]').forEach(el => {
+    el.addEventListener('click', () => { state.segFilter = el.dataset.seg; render(); });
+  });
+  root.querySelectorAll('th[data-sort]').forEach(el => {
+    el.addEventListener('click', () => { state.sortBy = el.dataset.sort; render(); });
+  });
+  root.querySelectorAll('tr[data-row-id]').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.rowId;
+      state.openRow = state.openRow === id ? null : id;
+      render();
+    });
+  });
+  root.querySelectorAll('[data-filter-type]').forEach(el => {
+    const t = el.dataset.filterType;
+    if (!t) return;
+    el.addEventListener('click', () => {
+      const v = el.dataset.filterVal;
+      state.filters[t] = state.filters[t] === v ? '' : v;
+      fetchSummary();
+    });
+  });
+  root.querySelectorAll('[data-clear-filter]').forEach(el => {
+    el.addEventListener('click', () => {
+      const k = el.dataset.clearFilter;
+      if (k === 'ALL') state.filters = { version: '', platform: '', mode: '', cli: '' };
+      else state.filters[k] = '';
+      fetchSummary();
+    });
+  });
+
+  const inp = document.getElementById('searchInput');
+  if (inp) {
+    inp.addEventListener('input', () => {
+      state.search = inp.value;
+      const pos = inp.selectionStart;
+      render();
+      const next = document.getElementById('searchInput');
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+  }
+
+  // Hover tooltip for main chart
+  const dailyAsc = ((state.data && state.data.summary && state.data.summary.daily) || [])
+    .slice().sort((a, b) => a.day.localeCompare(b.day));
+  const box = document.getElementById('mainChartBox');
+  const tip = document.getElementById('mainChartTip');
+  const cross = document.getElementById('mainChartCross');
+  if (box && tip) {
+    box.querySelectorAll('.chart-hit').forEach(hit => {
+      hit.addEventListener('mouseenter', () => {
+        const d = dailyAsc[Number(hit.dataset.idx)];
+        if (!d) return;
+        const rect = hit.getBoundingClientRect();
+        const boxRect = box.getBoundingClientRect();
+        const cxSvg = Number(hit.getAttribute('x')) + Number(hit.getAttribute('width')) / 2;
+        if (cross) { cross.setAttribute('x1', cxSvg); cross.setAttribute('x2', cxSvg); cross.style.display = 'block'; }
+        const cPct = d.tokens24h ? (d.cacheReadTokens24h * 100 / d.tokens24h).toFixed(1) + '%' : '-';
+        tip.innerHTML = `
+          <div class="chart-tip-day">${d.day} (UTC)</div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#2383e2"></i>日活跃设备</span><strong class="mono">${d.activeInstalls} 台</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#0f7b6c"></i>当日新增</span><strong class="mono">+${d.newInstalls}</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#c47f17"></i>24h 轮次</span><strong class="mono">${fmtInt(d.agentTurns24h)}</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#7d4bc0"></i>24h Tokens</span><strong class="mono">${fmtTok(d.tokens24h)} (${cPct})</strong></div>
+        `;
+        tip.classList.add('is-show');
+        const relLeft = rect.left - boxRect.left + rect.width / 2;
+        const left = relLeft + 185 > boxRect.width ? Math.max(8, relLeft - 185) : Math.min(boxRect.width - 180, relLeft + 10);
+        tip.style.left = left + 'px';
+        tip.style.top = '12px';
+      });
+      hit.addEventListener('mouseleave', () => {
+        tip.classList.remove('is-show');
+        if (cross) cross.style.display = 'none';
+      });
+    });
+  }
+}
+
+applyTheme();
+fetchSummary();
+</script>
+</body>
+</html>

@@ -511,7 +511,6 @@ export function FriendsView({
 
   const myDeviceId = socialState?.deviceId || snapshot?.deviceId || "";
   const defaultDisplayName = userProfile.name.trim() || snapshot?.profile.displayName || "";
-  const defaultAvatar = userProfile.avatar || snapshot?.profile.avatar || "";
 
   if (plazaMode === "loading") {
     return (
@@ -553,8 +552,6 @@ export function FriendsView({
             resolvedCircles={resolvedCircles}
             activeCircle={sel.activeCircle}
             myDeviceId={myDeviceId}
-            defaultDisplayName={defaultDisplayName}
-            defaultAvatar={defaultAvatar}
             remoteMode={remoteMode}
             agents={agents}
             snapshot={snapshot}

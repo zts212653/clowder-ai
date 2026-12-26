@@ -374,7 +374,11 @@ func (s *Server) stageFriendSendWorkRefs(
 		return nil, resolvedTopicID, cleanup, http.StatusServiceUnavailable, errors.New("work storage unavailable")
 	}
 	if needApproval && resolvedTopicID == "" {
-		_, def := s.remoteState.friends.ExposedCatsForFriend(ctx, f.DeviceID)
+		fm := s.friendsManager()
+		if fm == nil {
+			return nil, resolvedTopicID, cleanup, http.StatusServiceUnavailable, errors.New("friends manager unavailable")
+		}
+		_, def := fm.ExposedCatsForFriend(ctx, f.DeviceID)
 		tp, terr := s.engine.EnsureFriendTopic(ctx, f.DeviceID, f.Name, def)
 		if terr != nil {
 			return nil, resolvedTopicID, cleanup, http.StatusInternalServerError, terr
@@ -472,11 +476,12 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 }
 
 func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workID string, body shareWorkRequest, stagingDir string) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
 		return
 	}
-	f, ferr := s.remoteState.friends.ResolveFriend(body.TargetID)
+	f, ferr := fm.ResolveFriend(body.TargetID)
 	if ferr != nil {
 		if errors.Is(ferr, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, ferr)
@@ -523,7 +528,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 	topicID := strings.TrimSpace(body.TopicID)
 	needApproval := !isHumanUI && friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAskBeforeSend
 	if topicID == "" && (isHumanUI || needApproval) {
-		_, defCatID := s.remoteState.friends.ExposedCatsForFriend(r.Context(), f.DeviceID)
+		_, defCatID := fm.ExposedCatsForFriend(r.Context(), f.DeviceID)
 		tp, terr := s.engine.EnsureFriendTopic(r.Context(), f.DeviceID, f.Name, defCatID)
 		if terr != nil {
 			writeErr(w, http.StatusInternalServerError, terr)

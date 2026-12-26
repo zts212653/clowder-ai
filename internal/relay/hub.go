@@ -5,8 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -25,18 +27,26 @@ type Hub struct {
 	startedAt    time.Time
 	offlineGrace time.Duration
 
-	mu             sync.RWMutex
-	daemons        map[string]*hubDaemon
-	clients        map[*hubClient]struct{}
-	sessions       map[string]*hubSession // sessionId -> route
-	offlineTimers  map[string]*time.Timer
-	invites        *blindInviteStore
-	mailbox        *peerMailboxStore
-	rooms          *RoomStore
-	telemetry      *TelemetryStore
-	telemetryLimit *telemetryLimiter
-	community      *CommunityStore
-	communityLimit *telemetryLimiter
+	mu                  sync.RWMutex
+	daemons             map[string]*hubDaemon
+	clients             map[*hubClient]struct{}
+	sessions            map[string]*hubSession // sessionId -> route
+	offlineTimers       map[string]*time.Timer
+	invites             *blindInviteStore
+	mailbox             *peerMailboxStore
+	rooms               *RoomStore
+	telemetry           *TelemetryStore
+	telemetryLimit      *rateCounterLimiter
+	telemetryAdminToken string
+	telemetryAuthLimit  *rateCounterLimiter
+	community           *CommunityStore
+	communityLimit      *rateCounterLimiter
+
+	roomCreateIPLimit    *rateCounterLimiter
+	roomCreateDevLimit   *rateCounterLimiter
+	roomMsgDevLimit      *rateCounterLimiter
+	fileUploadCountLimit *rateCounterLimiter
+	fileUploadBytesLimit *rateCounterLimiter
 
 	roomReplayMu sync.Mutex
 	roomReplays  map[string]time.Time
@@ -46,7 +56,7 @@ type hubDaemon struct {
 	deviceID    string
 	signPub     string
 	deviceName  string
-	remoteIP    string
+	protoVer    int
 	connectedAt time.Time
 	conn        *websocket.Conn
 	writeMu     sync.Mutex // used only during initial challenge/register handshake before writer starts
@@ -84,7 +94,6 @@ func (d *hubDaemon) enqueue(env Envelope) bool {
 }
 
 type hubClient struct {
-	remoteIP    string
 	connectedAt time.Time
 	conn        *websocket.Conn
 	writer      *wsWritePump
@@ -129,20 +138,56 @@ type hubSession struct {
 // NewHub creates a stateless blind relay hub. webFS may be nil in headless tests.
 func NewHub(token string, webFS fs.FS, version string) *Hub {
 	return &Hub{
-		token:          strings.TrimSpace(token),
-		webFS:          webFS,
-		version:        version,
-		startedAt:      time.Now(),
-		offlineGrace:   defaultOfflineGrace,
-		daemons:        make(map[string]*hubDaemon),
-		clients:        make(map[*hubClient]struct{}),
-		sessions:       make(map[string]*hubSession),
-		offlineTimers:  make(map[string]*time.Timer),
-		invites:        newBlindInviteStore(),
-		mailbox:        newPeerMailboxStore(),
-		roomReplays:    make(map[string]time.Time),
-		telemetryLimit: newTelemetryLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
-		communityLimit: newTelemetryLimiter(communityWriteRateMax, communityWriteRateWindow),
+		token:                strings.TrimSpace(token),
+		webFS:                webFS,
+		version:              version,
+		startedAt:            time.Now(),
+		offlineGrace:         defaultOfflineGrace,
+		daemons:              make(map[string]*hubDaemon),
+		clients:              make(map[*hubClient]struct{}),
+		sessions:             make(map[string]*hubSession),
+		offlineTimers:        make(map[string]*time.Timer),
+		invites:              newBlindInviteStore(),
+		mailbox:              newPeerMailboxStore(),
+		roomReplays:          make(map[string]time.Time),
+		telemetryLimit:       newRateCounterLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
+		telemetryAuthLimit:   newRateCounterLimiter(telemetryAuthRateMaxPerIP, telemetryAuthRateWindow),
+		communityLimit:       newRateCounterLimiter(communityWriteRateMax, communityWriteRateWindow),
+		roomCreateIPLimit:    newRateCounterLimiter(DefaultRoomCreateMaxPerIPHour, time.Hour),
+		roomCreateDevLimit:   newRateCounterLimiter(DefaultRoomCreateMaxPerDevHour, time.Hour),
+		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
+		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
+		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
+	}
+}
+
+// RoomRateLimitOptions overrides default in-memory room & file anti-abuse limits.
+type RoomRateLimitOptions struct {
+	CreatePerIPHour  int64
+	CreatePerDevHour int64
+	MsgPerDevMin     int64
+	UploadPerIPMin   int64
+	UploadBytesPerIP int64
+}
+
+// SetRoomRateLimits configures anti-abuse rate limits for room creation, messages, and file uploads.
+func (h *Hub) SetRoomRateLimits(opt RoomRateLimitOptions) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if opt.CreatePerIPHour > 0 {
+		h.roomCreateIPLimit = newRateCounterLimiter(opt.CreatePerIPHour, time.Hour)
+	}
+	if opt.CreatePerDevHour > 0 {
+		h.roomCreateDevLimit = newRateCounterLimiter(opt.CreatePerDevHour, time.Hour)
+	}
+	if opt.MsgPerDevMin > 0 {
+		h.roomMsgDevLimit = newRateCounterLimiter(opt.MsgPerDevMin, time.Minute)
+	}
+	if opt.UploadPerIPMin > 0 {
+		h.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
+	}
+	if opt.UploadBytesPerIP > 0 {
+		h.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
 	}
 }
 
@@ -206,7 +251,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("PUT /relay/invites/{id}", h.handlePutBlindInvite)
 	mux.HandleFunc("GET /relay/invites/{id}", h.handleGetBlindInvite)
 	mux.HandleFunc("DELETE /relay/invites/{id}", h.handleDeleteBlindInvite)
-	mux.HandleFunc("POST /relay/telemetry", h.handleTelemetryIngest)
+	h.registerTelemetryRoutes(mux)
 	h.registerPeerMailboxRoutes(mux)
 	h.registerRoomRoutes(mux)
 	h.registerCommunityRoutes(mux)
@@ -245,7 +290,7 @@ func (h *Hub) OnlineDeviceCount() int {
 	return len(h.daemons)
 }
 
-func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) healthSnapshot() map[string]any {
 	h.mu.RLock()
 	onlineDevices := len(h.daemons)
 	activeClients := len(h.clients)
@@ -254,9 +299,7 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 	communityEnabled := h.community != nil
 	h.mu.RUnlock()
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	return map[string]any{
 		"status":           "ok",
 		"mode":             "relay",
 		"version":          h.version,
@@ -268,7 +311,13 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"telemetryEnabled": telemetryEnabled,
 		"communityEnabled": communityEnabled,
 		"protocolUrl":      "/relay/protocol",
-	})
+	}
+}
+
+func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(h.healthSnapshot())
 }
 
 func (h *Hub) checkAccessToken(r *http.Request) bool {
@@ -289,16 +338,39 @@ func (h *Hub) checkAccessToken(r *http.Request) bool {
 }
 
 func formatReadCloseReason(err error) string {
+	return formatTransportCloseReason("read", err)
+}
+
+func formatWriteCloseReason(err error) string {
+	return formatTransportCloseReason("write", err)
+}
+
+// formatTransportCloseReason maps transport/websocket errors to a fixed safe enum so raw
+// net.OpError strings (which embed peer IP:port) can never leak into relay logs.
+func formatTransportCloseReason(dir string, err error) string {
 	if err == nil {
 		return "closed"
 	}
 	if status := websocket.CloseStatus(err); status != -1 {
 		return "ws_close:" + status.String()
 	}
-	if errors.Is(err, context.Canceled) {
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return dir + "_eof"
+	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return dir + "_timeout"
 	}
-	return err.Error()
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return dir + "_net_timeout"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return dir + "_net_error"
+	}
+	return dir + "_error"
 }
 
 func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
@@ -318,8 +390,7 @@ func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	remoteIP := clientIPFromRequest(r)
-	d, ok := h.authenticateDaemonWS(ctx, conn, cancel, remoteIP)
+	d, ok := h.authenticateDaemonWS(ctx, conn, cancel)
 	if !ok {
 		return
 	}
@@ -347,14 +418,14 @@ func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc, remoteIP string) (*hubDaemon, bool) {
+func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) (*hubDaemon, bool) {
 	// Step 1: Challenge daemon to prove ownership of deviceId private key.
 	nonceBytes, err := RandomBytes(24)
 	if err != nil {
 		return nil, false
 	}
 	nonceB64 := B64U(nonceBytes)
-	d := &hubDaemon{conn: conn, remoteIP: remoteIP, watched: make(map[string]struct{}), cancel: cancel}
+	d := &hubDaemon{conn: conn, watched: make(map[string]struct{}), cancel: cancel}
 	if err := writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "challenge", Nonce: nonceB64}); err != nil {
 		return nil, false
 	}
@@ -364,7 +435,7 @@ func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, ca
 	regCancel()
 	if err != nil || regEnv.Op != "register" {
 		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "expected register"})
-		log.Printf("relay hub: daemon auth failed ip=%s reason=expected_register err=%v", remoteIP, err)
+		log.Printf("relay hub: daemon auth failed reason=expected_register")
 		return nil, false
 	}
 	pubRaw, err := DecodeB64U(regEnv.SignPub)
@@ -384,12 +455,16 @@ func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, ca
 	}
 	if !VerifyRawSignature(pubRaw, BuildRegisterTranscript(expectedID, nonceB64), sigRaw) {
 		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid registration signature"})
-		log.Printf("relay hub: daemon auth failed device=%s ip=%s reason=bad_sig", expectedID, remoteIP)
+		log.Printf("relay hub: daemon auth failed device=%s reason=bad_sig", redactLogDeviceID(expectedID))
 		return nil, false
 	}
 	d.deviceID = expectedID
 	d.signPub = strings.TrimSpace(regEnv.SignPub)
 	d.deviceName = strings.TrimSpace(regEnv.DeviceName)
+	d.protoVer = regEnv.ProtoVer
+	if d.protoVer < 1 {
+		d.protoVer = 1
+	}
 	return d, true
 }
 
@@ -420,10 +495,18 @@ func (h *Hub) registerDaemon(d *hubDaemon) bool {
 		return false
 	}
 	if h.mailbox != nil {
-		_ = h.mailbox.UpsertPeerKey(context.Background(), d.deviceID, d.signPub, d.deviceName)
+		_ = h.mailbox.UpsertPeerKeyWithProto(context.Background(), d.deviceID, d.signPub, d.protoVer)
 	}
-	log.Printf("relay hub: daemon online device=%s name=%q ip=%s replaced=%v reconnected=%v online=%d",
-		d.deviceID, d.deviceName, d.remoteIP, evicted != nil, reconnected, onlineCount)
+	if d.protoVer > 1 {
+		h.mu.RLock()
+		rs := h.rooms
+		h.mu.RUnlock()
+		if rs != nil {
+			rs.UpdateDeviceProtoAcrossRooms(context.Background(), d.deviceID, d.protoVer)
+		}
+	}
+	log.Printf("relay hub: daemon online device=%s replaced=%v reconnected=%v online=%d",
+		redactLogDeviceID(d.deviceID), evicted != nil, reconnected, onlineCount)
 	h.broadcastDeviceStatus(d.deviceID, true, d.deviceName)
 	return true
 }
@@ -509,7 +592,7 @@ func (h *Hub) forwardDaemonPeerSend(d *hubDaemon, env Envelope) {
 	target := h.daemons[targetID]
 	h.mu.RUnlock()
 	if target == nil {
-		log.Printf("relay hub: peer_send drop from=%s to=%s reason=target_offline", d.deviceID, targetID)
+		log.Printf("relay hub: peer_send drop reason=target_offline")
 		_ = d.enqueue(Envelope{
 			Op: "peer_err", DeviceID: targetID, SessionID: env.SessionID, Error: "device_offline",
 		})
@@ -519,7 +602,7 @@ func (h *Hub) forwardDaemonPeerSend(d *hubDaemon, env Envelope) {
 		Op: "peer_recv", DeviceID: targetID, FromDeviceID: d.deviceID,
 		SessionID: env.SessionID, Payload: env.Payload,
 	}) {
-		log.Printf("relay hub: peer_send drop from=%s to=%s reason=target_write_failed", d.deviceID, targetID)
+		log.Printf("relay hub: peer_send drop reason=target_write_failed")
 		_ = d.enqueue(Envelope{
 			Op: "peer_err", DeviceID: targetID, SessionID: env.SessionID, Error: "device_offline",
 		})
@@ -590,12 +673,12 @@ func (h *Hub) unregisterDaemon(d *hubDaemon, readErr error) {
 	reason := d.getCloseReason(formatReadCloseReason(readErr))
 	uptime := time.Since(d.connectedAt).Round(time.Second)
 	if !removed {
-		log.Printf("relay hub: daemon closed (superseded) device=%s ip=%s uptime=%s reason=%s online=%d",
-			d.deviceID, d.remoteIP, uptime, reason, onlineCount)
+		log.Printf("relay hub: daemon closed (superseded) device=%s uptime=%s reason=%s online=%d",
+			redactLogDeviceID(d.deviceID), uptime, reason, onlineCount)
 		return
 	}
-	log.Printf("relay hub: daemon offline device=%s name=%q ip=%s uptime=%s reason=%s online=%d",
-		d.deviceID, d.deviceName, d.remoteIP, uptime, reason, onlineCount)
+	log.Printf("relay hub: daemon offline device=%s uptime=%s reason=%s online=%d",
+		redactLogDeviceID(d.deviceID), uptime, reason, onlineCount)
 
 	for _, sess := range orphaned {
 		_ = sess.client.enqueue(Envelope{

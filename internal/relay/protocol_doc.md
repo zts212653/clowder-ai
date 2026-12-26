@@ -106,7 +106,7 @@ clowder-room-v1|<UPPER_METHOD>|<URL_PATH>|<TS>|<BODY_SHA256>
 
 ### 4.2 Peer Directory & Offline Handshake Mailbox
 - `GET /relay/peers/{deviceId}/key`
-  Returns `{"deviceId","signPub","deviceName","updatedAt"}` for any device that has connected to `/relay/daemon` at least once. Verify `KeyID(signPub) == deviceId` locally.
+  Returns `{"deviceId","signPub","updatedAt"}` (hostname omitted; `updatedAt` hour-coarsened) for any device that has connected to `/relay/daemon` at least once. Verify `KeyID(signPub) == deviceId` locally.
 - `POST /relay/peers/mailbox`
   Queue an offline handshake packet (`kind` MUST be one of `friend_request`, `friend_accept`, `friend_reject`, `friend_cancel`; `payload` JSON must include matching `kind`, `fromDeviceId`, `toDeviceId`):
   ```json
@@ -127,19 +127,21 @@ Any room member has equal rights; when the last member leaves, the room, message
 - `POST /relay/rooms/{id}/members` — Body `{"deviceId","signPub","sealedInvite"}` → `{"roomId","added","members":[...]}`
 - `POST /relay/rooms/{id}/invite/ack` — Body `{}` (clears stored `sealedInvite` after decrypting)
 - `DELETE /relay/rooms/{id}/members/me` → `{"roomId","dissolved":false,"remaining":1}`
-- `POST /relay/rooms/{id}/messages` — Body `{"msgId":"<unique id>","epoch":1,"ct":"<b64u ciphertext>"}` (idempotent by `msgId`) → `RoomMessageRecord`
-- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","messages":[...],"members":[...]}`
+- `POST /relay/rooms/{id}/messages` — Body `{"msgId":"<unique id>","epoch":1,"ct":"<b64u ciphertext>","hideSender":true}` (idempotent by `msgId` even after burn via 24h `room_msg_dedup`; when `hideSender:true` and all room members advertise `X-Clowder-Proto: 2`, relay omits `sender_device_id` and receivers verify the embedded flat E2EE P-256 signature) → `RoomMessageRecord`
+- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","messages":[...],"members":[...]}` (strictly read-only; does not prune messages)
+- `POST /relay/rooms/{id}/ack` — Body `{"seq":<N>}` (advances caller's sync watermark after durable local persistence and prunes all-members-synced ciphertexts while preserving monotonic `rooms.last_seq`)
 - `POST /relay/rooms/{id}/working` — Body `{"ct":"<b64u transient ciphertext>"}` (ephemeral WS broadcast only, not stored)
 
 ### 4.4 Encrypted File Blobs (Binary Stream)
-Both upload endpoints verify `X-Clowder-Body-Sha256` against the raw encrypted request body before committing.
+Both upload endpoints verify `X-Clowder-Body-Sha256` against the raw encrypted request body before committing, enforce per-IP rate & daily upload byte quotas, and apply a global encrypted blob disk cap with oldest-first LRU eviction.
 
-- **Room file**:
+- **Room file** (requires room to have at least 2 members):
   - Upload: `POST /relay/rooms/{id}/files` (raw ciphertext bytes + `X-Clowder-Body-Sha256`) → `201 {"fileId","roomId","uploaderDeviceId","sizeBytes","sha256","createdAt","expiresAt"}`
   - Download: `GET /relay/rooms/{id}/files/{fileId}` (members only; returns `application/octet-stream` + `X-Clowder-File-Sha256`)
-- **1v1 peer file**:
+- **1v1 peer file** (24h default TTL; uploader must differ from recipient; recipient must be registered in `peer_directory`):
   - Upload: `POST /relay/peer-files` (raw ciphertext bytes + `X-Clowder-Body-Sha256` + `X-Clowder-Recipient: <toDeviceId>` bound in signature) → `201 {"fileId","uploaderDeviceId","recipientDeviceId","sizeBytes","sha256","createdAt","expiresAt"}`
-  - Download: `GET /relay/peer-files/{fileId}` (uploader or designated recipient only)
+  - Download: `GET /relay/peer-files/{fileId}` (designated recipient only)
+  - Burn after download: `DELETE /relay/peer-files/{fileId}` (designated recipient only; immediately removes metadata and `.enc` blob)
 
 ---
 

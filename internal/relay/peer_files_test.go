@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,28 @@ func TestRelayPeerFilesLifecycleAccessControlAndQuotas(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Unregistered recipient must be rejected (403) to block arbitrary-ID cloud-drive abuse.
+	unregResp := doSignedPeerFileUpload(t, srv.URL, idA, idB.DeviceID(), []byte("unreg"), "")
+	unregResp.Body.Close()
+	if unregResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unregistered recipient status = %d, want 403", unregResp.StatusCode)
+	}
+
+	// Register B in peer_directory (as happens on daemon WS connect).
+	if err := hub.mailbox.UpsertPeerKey(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), "HostB"); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.mailbox.UpsertPeerKey(context.Background(), idA.DeviceID(), B64U(idA.PublicBytes()), "HostA"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Self-upload (uploader == recipient) must be rejected (403).
+	selfResp := doSignedPeerFileUpload(t, srv.URL, idA, idA.DeviceID(), []byte("self"), "")
+	selfResp.Body.Close()
+	if selfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("self upload status = %d, want 403", selfResp.StatusCode)
+	}
+
 	// Changing the recipient after signing must invalidate the upload.
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/relay/peer-files", bytes.NewReader([]byte("file")))
 	req.Header.Set(HeaderPeerFileRecipient, idB.DeviceID())
@@ -104,17 +127,20 @@ func TestRelayPeerFilesLifecycleAccessControlAndQuotas(t *testing.T) {
 		t.Fatalf("unexpected meta1: %+v", meta1)
 	}
 
-	// 2. Both recipient B and uploader A can download the blob.
-	for _, who := range []*IdentityKey{idB, idA} {
-		dl := doSignedRoomReq(t, srv.URL, who, http.MethodGet, "/relay/peer-files/"+meta1.FileID, nil)
-		got, _ := io.ReadAll(dl.Body)
-		dl.Body.Close()
-		if dl.StatusCode != http.StatusOK || !bytes.Equal(got, blob1) {
-			t.Fatalf("download by %s failed: status=%d len=%d", who.DeviceID(), dl.StatusCode, len(got))
-		}
-		if gotHash := dl.Header.Get("X-Clowder-File-Sha256"); gotHash != meta1.SHA256 {
-			t.Fatalf("unexpected sha256 header: got %q want %q", gotHash, meta1.SHA256)
-		}
+	// 2. Only designated recipient B can download; uploader A is rejected (403) to prevent self-drive abuse.
+	dl := doSignedRoomReq(t, srv.URL, idB, http.MethodGet, "/relay/peer-files/"+meta1.FileID, nil)
+	got, _ := io.ReadAll(dl.Body)
+	dl.Body.Close()
+	if dl.StatusCode != http.StatusOK || !bytes.Equal(got, blob1) {
+		t.Fatalf("download by recipient failed: status=%d len=%d", dl.StatusCode, len(got))
+	}
+	if gotHash := dl.Header.Get("X-Clowder-File-Sha256"); gotHash != meta1.SHA256 {
+		t.Fatalf("unexpected sha256 header: got %q want %q", gotHash, meta1.SHA256)
+	}
+	dlA := doSignedRoomReq(t, srv.URL, idA, http.MethodGet, "/relay/peer-files/"+meta1.FileID, nil)
+	dlA.Body.Close()
+	if dlA.StatusCode != http.StatusForbidden {
+		t.Fatalf("uploader self-download status = %d, want 403", dlA.StatusCode)
 	}
 
 	// 3. Unauthorized third-party C is rejected with 403 Forbidden.
@@ -201,6 +227,28 @@ func TestRelayPeerFilesLifecycleAccessControlAndQuotas(t *testing.T) {
 	if dlBlob2.StatusCode != http.StatusOK || !bytes.Equal(got2, blob2) {
 		t.Fatalf("blob2 download failed: status=%d len=%d", dlBlob2.StatusCode, len(got2))
 	}
+
+	// 9. Burn-after-download: only recipient B can DELETE; uploader A and third-party C get 403.
+	for _, who := range []*IdentityKey{idA, idC} {
+		delBad := doSignedRoomReq(t, srv.URL, who, http.MethodDelete, "/relay/peer-files/"+meta2.FileID, nil)
+		delBad.Body.Close()
+		if delBad.StatusCode != http.StatusForbidden {
+			t.Fatalf("unauthorized delete by %s status = %d, want 403", who.DeviceID(), delBad.StatusCode)
+		}
+	}
+	delOK := doSignedRoomReq(t, srv.URL, idB, http.MethodDelete, "/relay/peer-files/"+meta2.FileID, nil)
+	delOK.Body.Close()
+	if delOK.StatusCode != http.StatusOK {
+		t.Fatalf("recipient delete status = %d, want 200", delOK.StatusCode)
+	}
+	dlGone := doSignedRoomReq(t, srv.URL, idB, http.MethodGet, "/relay/peer-files/"+meta2.FileID, nil)
+	dlGone.Body.Close()
+	if dlGone.StatusCode != http.StatusNotFound {
+		t.Fatalf("burned blob2 status = %d, want 404", dlGone.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(roomsDir, "blobs", peerFilesBlobSubdir, meta2.FileID+".enc")); !os.IsNotExist(err) {
+		t.Fatalf("expected burned blob removed from disk, err=%v", err)
+	}
 }
 
 func TestRelayPeerFilesTTLExpiry(t *testing.T) {
@@ -226,6 +274,9 @@ func TestRelayPeerFilesTTLExpiry(t *testing.T) {
 	}
 	idB, err := GenerateIdentityKey()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.mailbox.UpsertPeerKey(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), ""); err != nil {
 		t.Fatal(err)
 	}
 

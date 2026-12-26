@@ -63,6 +63,7 @@ type PeerDirectoryEntry struct {
 	DeviceID   string `json:"deviceId"`
 	SignPub    string `json:"signPub"`
 	DeviceName string `json:"deviceName,omitempty"`
+	ProtoVer   int    `json:"protoVer,omitempty"`
 	UpdatedAt  string `json:"updatedAt,omitempty"`
 }
 
@@ -106,14 +107,19 @@ func (s *peerMailboxStore) attachDB(db *sql.DB) {
 	}
 	ctx := context.Background()
 	for _, entry := range s.directory {
+		pv := entry.ProtoVer
+		if pv < 1 {
+			pv = 1
+		}
 		_, _ = db.ExecContext(ctx,
-			`INSERT INTO peer_directory(device_id, sign_pub, device_name, updated_at)
-			 VALUES (?, ?, ?, ?)
+			`INSERT INTO peer_directory(device_id, sign_pub, device_name, proto_ver, updated_at)
+			 VALUES (?, ?, '', ?, ?)
 			 ON CONFLICT(device_id) DO UPDATE SET
 			   sign_pub = excluded.sign_pub,
-			   device_name = excluded.device_name,
+			   device_name = '',
+			   proto_ver = MAX(peer_directory.proto_ver, excluded.proto_ver),
 			   updated_at = excluded.updated_at`,
-			entry.DeviceID, entry.SignPub, entry.DeviceName, entry.UpdatedAt,
+			entry.DeviceID, entry.SignPub, pv, entry.UpdatedAt,
 		)
 	}
 	for _, item := range s.memItems {
@@ -136,42 +142,50 @@ func (s *peerMailboxStore) allowSenderRateLocked(senderID string, now time.Time)
 	return allowRateWindowLocked(s.senderPutRate, senderID, peerMailboxPutPerMin, maxPeerMailboxRateSenders, peerMailboxRateWindow, now)
 }
 
-func (s *peerMailboxStore) UpsertPeerKey(ctx context.Context, deviceID, signPub, deviceName string) error {
+func (s *peerMailboxStore) UpsertPeerKey(ctx context.Context, deviceID, signPub, _ string) error {
+	return s.UpsertPeerKeyWithProto(ctx, deviceID, signPub, 1)
+}
+
+func (s *peerMailboxStore) UpsertPeerKeyWithProto(ctx context.Context, deviceID, signPub string, protoVer int) error {
 	deviceID = strings.ToLower(strings.TrimSpace(deviceID))
 	signPub = strings.TrimSpace(signPub)
-	deviceName = strings.TrimSpace(deviceName)
 	if !rePeerDeviceIDHex.MatchString(deviceID) || signPub == "" {
 		return nil
+	}
+	if protoVer < 1 {
+		protoVer = 1
 	}
 	pubRaw, err := DecodeB64U(signPub)
 	if err != nil || len(pubRaw) != 65 || KeyIDFromPublicBytes(pubRaw) != deviceID {
 		return errors.New("invalid peer signPub binding")
 	}
-	now := nowUTC()
+	// Never persist plaintext hostnames in peer_directory; coarsen updated_at to UTC hour.
+	now := nowUTCHour()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
 		_, err := s.db.ExecContext(ctx,
-			`INSERT INTO peer_directory(device_id, sign_pub, device_name, updated_at)
-			 VALUES (?, ?, ?, ?)
+			`INSERT INTO peer_directory(device_id, sign_pub, device_name, proto_ver, updated_at)
+			 VALUES (?, ?, '', ?, ?)
 			 ON CONFLICT(device_id) DO UPDATE SET
 			   sign_pub = excluded.sign_pub,
-			   device_name = CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE peer_directory.device_name END,
+			   device_name = '',
+			   proto_ver = MAX(peer_directory.proto_ver, excluded.proto_ver),
 			   updated_at = excluded.updated_at`,
-			deviceID, signPub, deviceName, now,
+			deviceID, signPub, protoVer, now,
 		)
 		return err
 	}
 	existing := s.directory[deviceID]
-	if deviceName == "" {
-		deviceName = existing.DeviceName
+	if existing.ProtoVer > protoVer {
+		protoVer = existing.ProtoVer
 	}
 	s.directory[deviceID] = PeerDirectoryEntry{
-		DeviceID:   deviceID,
-		SignPub:    signPub,
-		DeviceName: deviceName,
-		UpdatedAt:  now,
+		DeviceID:  deviceID,
+		SignPub:   signPub,
+		ProtoVer:  protoVer,
+		UpdatedAt: now,
 	}
 	return nil
 }
@@ -186,9 +200,9 @@ func (s *peerMailboxStore) GetPeerKey(ctx context.Context, deviceID string) (Pee
 	if s.db != nil {
 		var entry PeerDirectoryEntry
 		err := s.db.QueryRowContext(ctx,
-			`SELECT device_id, sign_pub, device_name, updated_at FROM peer_directory WHERE device_id = ?`,
+			`SELECT device_id, sign_pub, proto_ver, updated_at FROM peer_directory WHERE device_id = ?`,
 			deviceID,
-		).Scan(&entry.DeviceID, &entry.SignPub, &entry.DeviceName, &entry.UpdatedAt)
+		).Scan(&entry.DeviceID, &entry.SignPub, &entry.ProtoVer, &entry.UpdatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return PeerDirectoryEntry{}, ErrPeerKeyNotFound
 		}
@@ -198,6 +212,7 @@ func (s *peerMailboxStore) GetPeerKey(ctx context.Context, deviceID string) (Pee
 	if !ok {
 		return PeerDirectoryEntry{}, ErrPeerKeyNotFound
 	}
+	entry.DeviceName = ""
 	return entry, nil
 }
 
@@ -345,7 +360,7 @@ func (s *peerMailboxStore) List(ctx context.Context, toDeviceID string) ([]PeerM
 			`SELECT id, to_device_id, from_device_id, kind, payload, created_at, expires_at
 			 FROM peer_mailbox
 			 WHERE to_device_id = ? AND expires_at > ?
-			 ORDER BY created_at ASC`,
+			 ORDER BY rowid ASC`,
 			toDeviceID, nowCutoff,
 		)
 		if err != nil {

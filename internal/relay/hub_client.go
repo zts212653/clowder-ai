@@ -30,7 +30,6 @@ func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	client := &hubClient{
-		remoteIP:    clientIPFromRequest(r),
 		connectedAt: time.Now(),
 		conn:        conn,
 		watched:     make(map[string]struct{}),
@@ -175,11 +174,11 @@ func (h *Hub) unregisterClient(client *hubClient, readErr error) {
 	h.mu.Unlock()
 
 	if reason := client.getCloseReason(""); reason != "" {
-		log.Printf("relay hub: client dropped ip=%s uptime=%s reason=%s",
-			client.remoteIP, time.Since(client.connectedAt).Round(time.Second), reason)
+		log.Printf("relay hub: client dropped uptime=%s reason=%s",
+			time.Since(client.connectedAt).Round(time.Second), reason)
 	} else if readErr != nil && websocket.CloseStatus(readErr) == -1 && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, context.Canceled) {
-		log.Printf("relay hub: client closed ip=%s uptime=%s reason=%s",
-			client.remoteIP, time.Since(client.connectedAt).Round(time.Second), formatReadCloseReason(readErr))
+		log.Printf("relay hub: client closed uptime=%s reason=%s",
+			time.Since(client.connectedAt).Round(time.Second), formatReadCloseReason(readErr))
 	}
 
 	for _, item := range toNotify {
