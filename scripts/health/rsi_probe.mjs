@@ -2,12 +2,17 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { classifyFile, countLines, execGit, extractHttpRoutes, readFileIfFile } from "./analyzer.mjs";
+import { classifyFile, countLines, execGit, isNonTestSource, median, tryExecGit } from "./analyzer.mjs";
 import { DEFAULT_LIMITS, buildHotspotReport, evaluateRatchet, scanWorkspace } from "./check.mjs";
-import { hasCoreGoMeasurement, loadNormalizedBenchHistory } from "./collect.mjs";
-import { churnLogArgs, recentBusinessChurn } from "./churn.mjs";
+import { hasCoreGoMeasurement, hasCoreWebMeasurement, loadNormalizedBenchHistory } from "./collect.mjs";
+import { churnLogArgs, parseChurnLog, recentBusinessChurn, summarizeConservedWindow } from "./churn.mjs";
+import { collectServerRoutes } from "./review_warn.mjs";
 
-const RECENT_FIX_LIMIT = 3, SMALL_FILE_LOC = 200, STALE_DAYS = 8, STALE_COMMITS = 8, SAME_FLOAT_EPS = 0.5;
+const RECENT_FIX_LIMIT = 3, RECENT_REWORK_LIMIT = 2, SMALL_FILE_LOC = 200, STALE_DAYS = 8, STALE_COMMITS = 8, SAME_FLOAT_EPS = 0.5;
+export const CONSERVED_MASS20_WARN = 6000;
+export const CONSERVED_CHURN_RATE_WARN = 15;
+export const CONSERVED_CHURN_MIN_ADD = 300;
+export const CONSERVED_ROUTES20_WARN = 8;
 export const CI_GO_MEDIAN_WARN_SEC = 150;
 export const CI_TOTAL_MEDIAN_WARN_SEC = 240;
 export const CI_DURATION_MIN_SAMPLES = 3;
@@ -30,15 +35,10 @@ const DURATION_UNITS_MS = { ns: 1e-6, us: 1e-3, "µs": 1e-3, "μs": 1e-3, ms: 1,
 
 const LAYER = {
   "ratchet-violation": 0, "runtime-slow": 1, "bench-mem-regression": 1, "ci-duration-regression": 1,
-  "monitor-stale": 2, "collection-integrity": 2, "rework-hotspot": 3, "ratchet-tighten": 4,
+  "monitor-stale": 2, "collection-integrity": 2, "rework-hotspot": 3, "conserved-spike": 3, "ratchet-tighten": 4,
 };
 const LAYER_PRIORITY = { "runtime-slow": 0, "bench-mem-regression": 1, "ci-duration-regression": 2 };
-
-function medianOf(nums) {
-  const s = [...nums].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 === 1 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
-}
+const medianOf = (nums) => (nums.length % 2 ? median(nums) : Math.round(median(nums)));
 const git = (root, ...args) => execGit(root, args, { maxBuffer: 32 * 1024 * 1024 });
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const validSeconds = (v) => v === null || (Number.isFinite(v) && v >= 0);
@@ -46,8 +46,8 @@ const readJsonStrict = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const fingerprintOf = (kind, key) => createHash("sha256").update(`${kind}:${key}`).digest("hex").slice(0, 20);
 const baseline = "scripts/health/ratchet.json";
 
-export function collectRecentFixChurn(root, { logOverride } = {}) {
-  const summary = recentBusinessChurn(logOverride ?? git(root, ...churnLogArgs), classifyFile);
+export function collectRecentFixChurn(root, { logOverride, commits } = {}) {
+  const summary = recentBusinessChurn(commits ?? (logOverride ?? git(root, ...churnLogArgs)), classifyFile);
   for (const file of summary.keys()) if (!fs.existsSync(path.join(root, file))) summary.delete(file);
   return summary;
 }
@@ -58,13 +58,18 @@ function churnEntry(churn, file) {
   return typeof v === "number" ? { fixCount: v, reworkCount: 0 } : { fixCount: Number(v.fixCount) || 0, reworkCount: Number(v.reworkCount) || 0 };
 }
 
-export function isMeasuredBenchRecord(rec, domain) {
-  return domain === "Go"
-    ? hasCoreGoMeasurement(rec.go)
-    : rec.web.streamScriptMs > 0 || rec.web.bootDomNodes > 0 || rec.web.streamHeapPeakMB > 0;
+export function collectConservedWindow(root, parsedCommits) {
+  const base = summarizeConservedWindow(parsedCommits, isNonTestSource);
+  const oldRev = tryExecGit(root, ["rev-parse", "--verify", "--quiet", "HEAD~20^{commit}"])?.trim();
+  const oldSet = oldRev ? new Set(collectServerRoutes(root, { commit: oldRev })) : null;
+  const routesDelta20 = oldSet ? collectServerRoutes(root).filter((r) => !oldSet.has(r)).length : 0;
+  return { ...base, routesDelta20 };
 }
 
-function monitorStatus({ now = Date.now(), benchMeta, ciMeta }) {
+export const isMeasuredBenchRecord = (rec, domain) =>
+  domain === "Go" ? hasCoreGoMeasurement(rec.go) : hasCoreWebMeasurement(rec.web);
+
+function monitorStatus({ now = Date.now(), benchMeta, ciMeta, missingL1 = [] }) {
   const reasons = [], evidence = [], notes = [];
   const stale = (id, msg) => { reasons.push(id); evidence.push(msg); };
   const age = (src, at) => {
@@ -72,6 +77,10 @@ function monitorStatus({ now = Date.now(), benchMeta, ciMeta }) {
     if (!Number.isFinite(at) || at <= 0) stale(`${src}:time`, `${src} 样本时间戳无效`);
     else if (days > STALE_DAYS) stale(`${src}:age`, `${src} 样本过旧（距今 ${days.toFixed(1)} 天）`);
   };
+  for (const name of missingL1 || []) {
+    stale(`l1:missing:${name}`, `缺少 L1 数据源 --${name}（未传参且未自动发现），对应探针已失活`);
+  }
+  const missingNote = missingL1?.length ? `注意：缺少 L1 数据源 ${missingL1.map((n) => `--${n}`).join(" / ")}，对应 L1 探针未生效` : null;
   const errors = { missing: "基准历史文件缺失", unparsable: "基准历史文件无法解析", "not-array": "基准历史记录结构无效", empty: "基准历史为空，缺少可用样本" };
   if (benchMeta && benchMeta.status !== "ok") stale(`bench:${benchMeta.status}`, errors[benchMeta.status]);
   for (const { domain, record, lag } of benchMeta?.samples || []) {
@@ -84,7 +93,7 @@ function monitorStatus({ now = Date.now(), benchMeta, ciMeta }) {
   }
   if (ciMeta?.empty) stale("ci:empty", "CI 缓存为空，无可用样本");
   else if (ciMeta) age("CI", ciMeta.latestAt);
-  return { reasons, evidence, notes };
+  return { reasons, evidence, notes, missingNote };
 }
 
 export const monitorStaleReasons = (input) => monitorStatus(input).evidence;
@@ -110,6 +119,13 @@ const DETERIORATED_BY_KIND = {
   "monitor-stale": (prev, cur) => {
     const pr = new Set(prev.reasons || []);
     return (cur.reasons || []).some((r) => !pr.has(r));
+  },
+  "conserved-spike": (prev, cur) => {
+    const pt = new Set(prev.triggers || []);
+    return (cur.triggers || []).some((t) => !pt.has(t)) ||
+      (Number(cur.mass20) || 0) >= (Number(prev.mass20) || 0) + 1000 ||
+      (Number(cur.churnRate) || 0) >= (Number(prev.churnRate) || 0) + 5 ||
+      (Number(cur.routesDelta20) || 0) >= (Number(prev.routesDelta20) || 0) + 3;
   },
   "runtime-slow": (prev, cur) => {
     const pt = Number(prev.totalSlow) || 0, ct = Number(cur.totalSlow) || 0;
@@ -142,17 +158,7 @@ export function parseLocalLogTs(line) {
   return Number.isFinite(ts) ? ts : null;
 }
 
-export function loadServerRoutes(root) {
-  const dir = path.join(root, "internal", "server");
-  if (!fs.existsSync(dir)) return [];
-  const routes = new Set();
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
-    const text = readFileIfFile(path.join(dir, name));
-    if (text) for (const r of extractHttpRoutes(text)) routes.add(r);
-  }
-  return [...routes].sort();
-}
+export const loadServerRoutes = (root) => collectServerRoutes(root);
 
 export function compileRouteMatcher(routes) {
   const byMethod = new Map();
@@ -336,6 +342,7 @@ export function normalizeProbeState(state) {
 
 const STRENGTH_BY_KIND = {
   "rework-hotspot": (f) => [f.reworkCount || 0, f.fixCount || 0, (f.merged || []).length],
+  "conserved-spike": (f) => [(f.triggers || []).length, Math.max(0, (f.mass20 || 0) - CONSERVED_MASS20_WARN) + (f.routesDelta20 || 0) * 200],
   "ratchet-violation": (f) => [f.count || 0, 0],
   "runtime-slow": (f) => [f.totalSlow || 0, f.maxDurMs || 0],
   "bench-mem-regression": (f) => [f.deltaPct || 0, 0],
@@ -348,7 +355,7 @@ const STRENGTH_BY_KIND = {
 export function evaluateRsiProbe({
   head, cache = {}, benchHistory = [], files, ratchet, result, churn,
   hotspots = new Set(), maxHeadroom = 15, now = Date.now(),
-  benchMeta = null, ciMeta = null, runtimeSlow = null, state = {}, cooldown = 0,
+  benchMeta = null, ciMeta = null, missingL1 = [], conserved = null, runtimeSlow = null, state = {}, cooldown = 0,
 }) {
   const candidates = [], violations = new Map();
   const add = (kind, file, reason, evidence, nextStep, key = file, facts = {}, verify = null) => {
@@ -381,10 +388,13 @@ export function evaluateRsiProbe({
       { deltas: Object.fromEntries(memRegressions.map((r) => [r.key, r.deltaPct])), worst: worst.key, deltaPct: worst.deltaPct });
   }
 
-  const monitor = monitorStatus({ now, benchMeta, ciMeta });
+  const monitor = monitorStatus({ now, benchMeta, ciMeta, missingL1 });
   if (monitor.reasons.length > 0) {
+    const nextStep = missingL1.length
+      ? "补齐 --ci-cache / --bench-history / --server-log 参数（或传 none 显式关闭）并核对采样链路"
+      : "检查 CI/基准采样链路并重跑采集";
     add("monitor-stale", "scripts/health/collect.mjs", "巡检数据缺失或过旧，本次结果不能当作健康结论",
-      monitor.evidence, "检查 CI/基准采样链路并重跑采集", "monitor", { reasons: monitor.reasons });
+      monitor.evidence, nextStep, "monitor", { reasons: monitor.reasons });
   }
 
   const recentRuns = Object.values(cache || {}).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 20);
@@ -422,7 +432,7 @@ export function evaluateRsiProbe({
     const { fixCount, reworkCount } = churnEntry(churn, file);
     const tight = !file.endsWith(".css") && left >= 0 && left <= maxHeadroom;
     const isHotspot = hotspotFiles.has(file);
-    if (!(fixCount >= RECENT_FIX_LIMIT && (loc >= SMALL_FILE_LOC || isHotspot || tight)) && !violations.has(file)) continue;
+    if (!((fixCount >= RECENT_FIX_LIMIT || reworkCount >= RECENT_REWORK_LIMIT) && (loc >= SMALL_FILE_LOC || isHotspot || tight)) && !violations.has(file)) continue;
     const signals = [tight && "headroom-tight", isHotspot && "complexity"].filter(Boolean);
     const evidence = [
       `近 100 提交修复 ${fixCount} 次 · 返修 ${reworkCount} 次 · 余量 ${left} 行`,
@@ -431,8 +441,23 @@ export function evaluateRsiProbe({
       ...(isHotspot ? ["复杂度 Top 热点文件"] : []),
     ];
     if (violations.has(file)) { violations.get(file).evidence.push(...evidence); continue; }
-    add("rework-hotspot", file, signals.length > 1 ? "同一文件高频返修且余量紧张/复杂度偏高" : "同一文件多次修复",
-      evidence, "复查修复记录、回归用例与职责拆分", file, { fixCount, reworkCount, left, merged: signals });
+    const reason = signals.length > 1 ? "同一文件高频返修且余量紧张/复杂度偏高" : fixCount < RECENT_FIX_LIMIT ? "同一文件短期反复重写返工" : "同一文件多次修复";
+    add("rework-hotspot", file, reason,
+      evidence, "复查修复与重写记录、回归用例与职责拆分", file, { fixCount, reworkCount, left, merged: signals });
+  }
+
+  if (conserved) {
+    const checks = [
+      [(conserved.mass20 || 0) >= CONSERVED_MASS20_WARN, "mass20", `近 20 提交非测试源码净增 +${conserved.mass20} 行（阈值 ≥${CONSERVED_MASS20_WARN}）`],
+      [(conserved.churnRate || 0) >= CONSERVED_CHURN_RATE_WARN && (conserved.winBizAdd || 0) >= CONSERVED_CHURN_MIN_ADD, "churnRate", `近 20 提交短期覆写率 ${conserved.churnRate}%（新增 ${conserved.winBizAdd} 行内重删 ${conserved.winShortDel} 行，阈值 ≥${CONSERVED_CHURN_RATE_WARN}%）`],
+      [(conserved.routesDelta20 || 0) >= CONSERVED_ROUTES20_WARN, "routes20", `近 20 提交新增 HTTP 路由 +${conserved.routesDelta20} 条（阈值 ≥${CONSERVED_ROUTES20_WARN}）`],
+    ].filter(([hit]) => hit);
+    if (checks.length) {
+      const triggers = checks.map(([, id]) => id);
+      add("conserved-spike", "scripts/health/collect.mjs", `近 20 提交守恒量陡增（${triggers.join(" / ")}），疑似横向增量膨胀或高频返工`,
+        checks.map(([, , msg]) => msg), "复盘近期 20 笔提交的净增来源、重复抽象与推倒重来热点并优先做减法", "conserved-window",
+        { mass20: conserved.mass20 || 0, churnRate: conserved.churnRate || 0, routesDelta20: conserved.routesDelta20 || 0, triggers });
+    }
   }
 
   if (result.improvements?.length) {
@@ -463,12 +488,13 @@ export function evaluateRsiProbe({
     ...(isObject(state) ? state : {}), schemaVersion: 2,
     reported: { ...state.reported, [selected.fingerprint]: { at: nowMs, kind: selected.kind, key: selected.key, facts: selected.facts } },
   };
+  const extraNotes = [...monitor.notes, ...(selected.kind !== "monitor-stale" && monitor.missingNote ? [monitor.missingNote] : [])];
   return {
     report: {
       schemaVersion: 2, head, runnerUpCount: Math.max(0, candidates.length - 1 - skipped),
       candidate: {
         kind: selected.kind, fingerprint: selected.fingerprint, path: selected.path,
-        reason: selected.reason, evidence: [...selected.evidence, ...monitor.notes], verify: selected.verify, nextStep: selected.nextStep,
+        reason: selected.reason, evidence: [...selected.evidence, ...extraNotes], verify: selected.verify, nextStep: selected.nextStep,
       },
     },
     nextState,
@@ -542,28 +568,44 @@ export function runProbe(root, defaultRatchet, args) {
   if (ratchet.version !== 1 || !isObject(ratchet.files) || !Number.isFinite(ratchet.limits?.fileBuffer) || !Object.values(ratchet.files).every(Number.isFinite)) {
     throw Error("Invalid ratchet");
   }
-  const cache = opts["ci-cache"] ? readJsonStrict(opts["ci-cache"]) : {};
+  const resolveL1 = (key, defaultRel) => {
+    if (opts[key] === "none") return { path: null, missing: false };
+    const found = opts[key] || (defaultRel && fs.existsSync(path.join(root, defaultRel)) ? path.join(root, defaultRel) : null);
+    return { path: found, missing: !found };
+  };
+  const ciSrc = resolveL1("ci-cache", "dist/health/ci-cache.json");
+  const benchSrc = resolveL1("bench-history", "dist/health/bench-history.json");
+  const logSrc = resolveL1("server-log", null);
+  const missingL1 = [["ci-cache", ciSrc], ["bench-history", benchSrc], ["server-log", logSrc]].filter(([, v]) => v.missing).map(([k]) => k);
+
+  const cache = ciSrc.path ? readJsonStrict(ciSrc.path) : {};
   if (!isObject(cache) || Object.values(cache).some((r) => !isObject(r) || !Number.isSafeInteger(r.runId) || r.runId <= 0 || !validSeconds(r.goSec) || !validSeconds(r.webSec) || ("conclusion" in r && (typeof r.conclusion !== "string" || !r.conclusion)))) {
     throw Error("Invalid CI cache");
   }
-  const benchMeta = collectBenchHistoryMeta(opts["bench-history"], root);
+  const benchMeta = collectBenchHistoryMeta(benchSrc.path, root);
   const state = opts.state && fs.existsSync(opts.state) ? readJsonStrict(opts.state) : {};
   if (!isObject(state) || ("reported" in state && !isObject(state.reported))) throw Error("Invalid probe state");
 
-  const scan = scanWorkspace(root), files = new Map(scan.bizFiles), churn = collectRecentFixChurn(root);
+  const scan = scanWorkspace(root), files = new Map(scan.bizFiles);
+  const parsedCommits = parseChurnLog(git(root, ...churnLogArgs)).reverse();
+  const churn = collectRecentFixChurn(root, { commits: parsedCommits });
+  const conserved = collectConservedWindow(root, parsedCommits);
   for (const [file, entry] of churn) {
     const fixCount = typeof entry === "number" ? entry : entry.fixCount;
-    if (fixCount >= RECENT_FIX_LIMIT && file.endsWith(".css")) files.set(file, { loc: countLines(fs.readFileSync(path.join(root, file), "utf8")) });
+    const reworkCount = typeof entry === "number" ? 0 : entry.reworkCount;
+    if ((fixCount >= RECENT_FIX_LIMIT || reworkCount >= RECENT_REWORK_LIMIT) && file.endsWith(".css")) {
+      files.set(file, { loc: countLines(fs.readFileSync(path.join(root, file), "utf8")) });
+    }
   }
   const now = Date.now();
-  const runtimeSlow = opts["server-log"]
-    ? evaluateRuntimeSlow(parseServerLogText(readServerLogFiles(opts["server-log"]), compileRouteMatcher(loadServerRoutes(root)), { now }))
+  const runtimeSlow = logSrc.path
+    ? evaluateRuntimeSlow(parseServerLogText(readServerLogFiles(logSrc.path), compileRouteMatcher(loadServerRoutes(root)), { now }))
     : null;
   const evaluated = evaluateRsiProbe({
     head: git(root, "rev-parse", "--short", "HEAD").trim(),
     cache, benchHistory: benchMeta?.history || [], files, ratchet, result: evaluateRatchet(scan, ratchet), churn, maxHeadroom,
     hotspots: new Set(buildHotspotReport(scan).hotspots.map((h) => h.path)),
-    now, benchMeta, ciMeta: opts["ci-cache"] ? collectCiMeta(cache) : null, runtimeSlow, state, cooldown,
+    now, benchMeta, ciMeta: ciSrc.path ? collectCiMeta(cache) : null, missingL1, conserved, runtimeSlow, state, cooldown,
   });
   if (!evaluated) return 1;
   const output = compactReport(evaluated.report, limit);

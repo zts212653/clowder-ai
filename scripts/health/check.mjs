@@ -36,19 +36,8 @@ import {
   readFileIfFile,
   topModule,
 } from "./analyzer.mjs";
-import {
-  SEMANTIC_REVIEW_THRESHOLDS,
-  evaluateSemanticReviewWarning,
-  resolveReviewBase,
-  scanSemanticReviewDelta,
-} from "./review_warn.mjs";
-
-export {
-  SEMANTIC_REVIEW_THRESHOLDS,
-  evaluateSemanticReviewWarning,
-  resolveReviewBase,
-  scanSemanticReviewDelta,
-};
+import { SEMANTIC_REVIEW_THRESHOLDS, evaluateSemanticReviewWarning, resolveReviewBase, scanSemanticReviewDelta } from "./review_warn.mjs";
+export { SEMANTIC_REVIEW_THRESHOLDS, evaluateSemanticReviewWarning, resolveReviewBase, scanSemanticReviewDelta };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(__dirname, "../..");
@@ -185,10 +174,6 @@ export function scanCompatSunsets(rootDir, files, nowDate = formatLocalISODate()
     }
   }
   return markers;
-}
-
-export function parseStoreSchemaTableNames(schemaSrc, { includeVirtual = true } = {}) {
-  return new Set(extractSqliteTableNames(schemaSrc, { includeVirtual }));
 }
 
 export function scanStoreTableColumns(rootDir, files) {
@@ -350,7 +335,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
         baseRef: typeof opts.reviewBase === "string" ? opts.reviewBase : "",
         env: opts.env,
         workspaceFiles: files,
-        parseStoreTables: parseStoreSchemaTableNames,
+        parseStoreTables: extractSqliteTableNames,
       })
     : null;
 

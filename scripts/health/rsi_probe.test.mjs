@@ -9,8 +9,8 @@ import {
   evaluateRsiProbe, evaluateRuntimeSlow, monitorStaleReasons, parseGoDurationMs,
   parseServerLogText, readServerLogFiles,
 } from "./rsi_probe.mjs";
-import { extractHttpRoutes } from "./analyzer.mjs";
-import { isFixCommitSubject, summarizeRecentChurn } from "./churn.mjs";
+import { extractHttpRoutes, isNonTestSource } from "./analyzer.mjs";
+import { isFixCommitSubject, summarizeConservedWindow, summarizeRecentChurn } from "./churn.mjs";
 import { HEALTH_PROBE_SCRIPTS, makeTempRepo } from "./test_helpers.mjs";
 
 const row = { runId: 50610216706, goSec: 171, webSec: 0, totalSec: 171, at: new Date().toISOString() };
@@ -23,6 +23,11 @@ const probe = (input) => evaluateRsiProbe({
   churn: new Map(), result: { violations: [], improvements: [] }, ...input,
 });
 const cooledProbe = (input) => probe({ now: NOW, cooldown: 7 * DAY, ...input });
+const oneFile = (loc, base, fixCount, reworkCount = 2, totalCount = 20) => ({
+  files: new Map([["a.go", { loc }]]),
+  ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": base } },
+  churn: new Map([["a.go", { fixCount, reworkCount, totalCount }]]),
+});
 const fmtLocalTs = (ms) => {
   const d = new Date(ms), p = (n, w = 2) => String(n).padStart(w, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
@@ -57,16 +62,31 @@ test("priority, remaining hits and UTF-8 budget", () => {
   assert.equal(probe(input), null);
 });
 
-test("full static file without rework stays silent; enough fixes wake rework-hotspot", () => {
-  const base = { maxHeadroom: 15 };
-  assert.equal(probe({ ...base, files: new Map([["web/src/lib/desktopBridge.ts", { loc: 800 }]]) }), null);
-  assert.equal(probe({ ...base, files: new Map([["over.go", { loc: 816 }], ["style.css", { loc: 800 }]]) }), null);
+test("non-exempt static full files stay silent; enough fixes or short-term rewrites wake rework-hotspot", () => {
+  for (const limits of [{}, { newFileMaxLoc: 600 }]) {
+    const limit = limits.newFileMaxLoc ?? 800;
+    const files = new Map([["style.css", { loc: limit }], ["over.go", { loc: limit + 1 }], ["safe.go", { loc: limit - 16 }], ["edge.go", { loc: limit - 15 }]]);
+    assert.equal(probe({ ratchet: { files: {}, limits }, maxHeadroom: 15, files }), null);
+  }
   const noisy = probe({
-    ...base, files: new Map([["web/src/lib/desktopBridge.ts", { loc: 800 }]]),
+    maxHeadroom: 15, files: new Map([["web/src/lib/desktopBridge.ts", { loc: 800 }]]),
     churn: new Map([["web/src/lib/desktopBridge.ts", { fixCount: 3, reworkCount: 1, totalCount: 9 }]]),
   });
   assert.equal(noisy.report.candidate.kind, "rework-hotspot");
   assert.equal(noisy.report.candidate.path, "web/src/lib/desktopBridge.ts");
+  // Title-free short-term rewrites (fixCount=0, reworkCount>=2) also trigger rework-hotspot.
+  const rewriteHit = probe({
+    files: new Map([["internal/server/evolution.go", { loc: 320 }]]),
+    churn: new Map([["internal/server/evolution.go", { fixCount: 0, reworkCount: 2, totalCount: 4 }]]),
+  });
+  assert.equal(rewriteHit.report.candidate.kind, "rework-hotspot");
+  assert.match(rewriteHit.report.candidate.reason, /反复重写/);
+  const tie = probe({
+    files: new Map([["a.go", { loc: 940 }], ["b.go", { loc: 940 }]]),
+    ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 900, "b.go": 900 } },
+    churn: new Map([["a.go", { fixCount: 3, reworkCount: 1, totalCount: 6 }], ["b.go", { fixCount: 4, reworkCount: 2, totalCount: 9 }]]),
+  }).report;
+  assert.equal(tie.candidate.path, "b.go");
 });
 
 test("same-file signals merge into one candidate with combined evidence and no duplicate runner-up", () => {
@@ -85,9 +105,7 @@ test("same-file signals merge into one candidate with combined evidence and no d
 
 test("hard violation outranks regression, monitor staleness and rework regardless of input order", () => {
   const report = probe({
-    files: new Map([["a.go", { loc: 795 }]]),
-    ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 760 } },
-    churn: new Map([["a.go", { fixCount: 5, reworkCount: 2, totalCount: 8 }]]),
+    ...oneFile(795, 760, 5, 2, 8),
     result: { violations: [{ rule: "legacy-file-growth", target: "a.go", message: "膨胀" }], improvements: ["x"] },
     benchHistory: [{ memRegressions: [{ key: "ListTopics300", deltaPct: 30, baseBytes: 1, curBytes: 2, ratio: 2 }] }],
     benchMeta: { status: "missing" }, ciMeta: { empty: true }, hotspots: new Set(["a.go"]),
@@ -106,15 +124,17 @@ test("monitor staleness signals missing/corrupt/empty/old data and commit lag, b
     [{ ciMeta: { empty: false, latestAt: NOW - 9 * DAY } }, /CI 样本过旧/],
     [{ benchMeta: sample(9) }, /落后当前 HEAD 9 个提交/],
     [{ ciMeta: { empty: true } }, /为空/],
+    [{ missingL1: ["ci-cache", "server-log"] }, /缺少 L1 数据源 --ci-cache/],
   ]) assert.match(monitorStaleReasons({ now: NOW, ...input })[0], re);
   assert.deepEqual(monitorStaleReasons({ now: NOW, benchMeta: sample(4) }), []);
   assert.deepEqual(monitorStaleReasons({ now: NOW, ciMeta: { empty: false, latestAt: NOW - 1000 } }), []);
-});
-
-test("monitor-stale is a candidate (exit 0 path), never silently healthy", () => {
-  const report = probe({ benchMeta: { status: "unparsable" } }).report;
-  assert.equal(report.candidate.kind, "monitor-stale");
-  assert.match(report.candidate.reason, /不能当作健康结论/);
+  const ciMeta = { latestAt: NOW - 9 * DAY };
+  const stale = cooledProbe({ ciMeta });
+  assert.equal(cooledProbe({ ciMeta, state: stale.nextState, now: NOW + DAY }), null);
+  assert.equal(cooledProbe({ ciMeta: { latestAt: 0 } }).report.candidate.kind, "monitor-stale");
+  const bad = { ...row, at: new Date(NOW - 1000).toISOString() };
+  const st = cooledProbe({ cache: { bad } }).nextState;
+  assert.equal(cooledProbe({ cache: { bad, good: { ...row, runId: row.runId + 1, webSec: 10, at: new Date(NOW).toISOString() } }, state: st }), null);
 });
 
 test("cooldown skips a cooled top candidate and falls through to the next reportable item", () => {
@@ -141,13 +161,10 @@ test("cooldown skips a cooled top candidate and falls through to the next report
 });
 
 test("monitor-stale outranks rework-hotspot and tracks a new stale reason", () => {
-  const base = {
-    files: new Map([["a.go", { loc: 500 }]]),
-    ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 450 } },
-    churn: new Map([["a.go", { fixCount: 6, reworkCount: 2, totalCount: 20 }]]),
-  };
+  const base = oneFile(500, 450, 6);
   const stale = cooledProbe({ ...base, state: {}, benchMeta: { status: "missing" } });
   assert.equal(stale.report.candidate.kind, "monitor-stale");
+  assert.match(stale.report.candidate.reason, /不能当作健康结论/);
   assert.equal(stale.report.runnerUpCount, 1);
   assert.equal(cooledProbe({ ...base, state: stale.nextState, benchMeta: { status: "missing" } }).report.candidate.kind, "rework-hotspot");
   const reopened = cooledProbe({ ...base, state: stale.nextState, benchMeta: { status: "unparsable" } });
@@ -155,12 +172,9 @@ test("monitor-stale outranks rework-hotspot and tracks a new stale reason", () =
   assert.ok(reopened.nextState.reported[fp("monitor-stale", "monitor")].facts.reasons.includes("bench:unparsable"));
 });
 
-test("v1 bare-number state is tolerated and deterioration updates facts", () => {
+test("v1 bare-number state is tolerated and bench deterioration (incl. non-leading) reopens cooldown", () => {
   const legacy = { reported: { [fp("rework-hotspot", "a.go")]: NOW - 1000 } };
-  assert.equal(probe({
-    files: new Map([["a.go", { loc: 400 }]]), ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 350 } },
-    churn: new Map([["a.go", { fixCount: 3, reworkCount: 1, totalCount: 9 }]]), state: legacy, cooldown: DAY, now: NOW,
-  }), null);
+  assert.equal(probe({ ...oneFile(400, 350, 3, 1, 9), state: legacy, cooldown: DAY, now: NOW }), null);
   const v2 = {
     schemaVersion: 2, reported: {
       [fp("bench-mem-regression", "bench-mem:ListTopics300")]: {
@@ -168,38 +182,20 @@ test("v1 bare-number state is tolerated and deterioration updates facts", () => 
       },
     },
   };
-  const worse = probe({
-    benchHistory: [{ memRegressions: [{ key: "ListTopics300", deltaPct: 30, baseBytes: 100, curBytes: 130, ratio: 1.3 }] }],
-    state: v2, cooldown: DAY, now: NOW,
-  });
+  const mkHist = (d0, d1) => [{ memRegressions: [d0, ...(d1 === undefined ? [] : [d1])].map((deltaPct, i) => ({
+    key: ["ListTopics300", "ListMessages"][i], baseBytes: 100, curBytes: 100 + deltaPct, ratio: 1 + deltaPct / 100, deltaPct,
+  })) }];
+  const worse = probe({ benchHistory: mkHist(30), state: v2, cooldown: DAY, now: NOW });
   assert.equal(worse.report.candidate.kind, "bench-mem-regression");
   assert.equal(worse.nextState.reported[fp("bench-mem-regression", "bench-mem:ListTopics300")].facts.deltaPct, 30);
-  assert.equal(probe({
-    benchHistory: [{ memRegressions: [{ key: "ListTopics300", deltaPct: 12, baseBytes: 100, curBytes: 112, ratio: 1.12 }] }],
-    state: v2, cooldown: DAY, now: NOW,
-  }), null);
+  assert.equal(probe({ benchHistory: mkHist(12), state: v2, cooldown: DAY, now: NOW }), null);
+  const st2 = cooledProbe({ benchHistory: mkHist(40, 12) }).nextState;
+  assert.equal(cooledProbe({ benchHistory: mkHist(40, 12), state: st2 }), null);
+  assert.equal(cooledProbe({ benchHistory: mkHist(40, 22), state: st2 }).report.candidate.kind, "bench-mem-regression");
 });
 
-test("non-exempt files: static full files are not candidates, equal headroom favors more frequent fixes", () => {
-  for (const limits of [{}, { newFileMaxLoc: 600 }]) {
-    const limit = limits.newFileMaxLoc ?? 800;
-    const files = new Map([["style.css", { loc: limit }], ["over.go", { loc: limit + 1 }], ["safe.go", { loc: limit - 16 }]]);
-    assert.equal(probe({ ratchet: { files: {}, limits }, maxHeadroom: 15, files }), null);
-    files.set("edge.go", { loc: limit - 15 });
-    assert.equal(probe({ ratchet: { files: {}, limits }, maxHeadroom: 15, files }), null);
-  }
-  const report = probe({
-    files: new Map([["a.go", { loc: 940 }], ["b.go", { loc: 940 }]]),
-    ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 900, "b.go": 900 } },
-    churn: new Map([["a.go", { fixCount: 3, reworkCount: 1, totalCount: 6 }], ["b.go", { fixCount: 4, reworkCount: 2, totalCount: 9 }]]),
-  }).report;
-  assert.equal(report.candidate.path, "b.go");
-});
-
-test("churn.mjs: rename carries fixes, deletions are cleared, tests excluded, 20-commit rework", () => {
-  assert.equal(isFixCommitSubject("fix(core): x"), true);
-  assert.equal(isFixCommitSubject("修复好友同步"), true);
-  assert.equal(isFixCommitSubject("feat: x"), false);
+test("churn.mjs: rename/delete, 20-commit rework, wiring noise filter, title-free rewrites, and conserved window", () => {
+  assert.deepEqual([isFixCommitSubject("fix(core): x"), isFixCommitSubject("修复好友同步"), isFixCommitSubject("feat: x")], [true, true, false]);
   const summary = summarizeRecentChurn([
     { subject: "fix: init", files: [["old.go", "old.go"]] },
     { subject: "refactor: rename", files: [["old.go", "new.go"]] },
@@ -207,33 +203,66 @@ test("churn.mjs: rename carries fixes, deletions are cleared, tests excluded, 20
     { subject: "chore: drop", files: [["gone.go", null]] },
   ]);
   assert.deepEqual(summary.get("new.go"), { fixCount: 2, totalCount: 3, reworkCount: 1 });
-  assert.equal(summary.has("old.go"), false);
-  assert.equal(summary.has("gone.go"), false);
-  assert.equal(summarizeRecentChurn([
-    { subject: "feat: add", files: [["a.go", "a.go"]] },
-    { subject: "feat: extend", files: [["a.go", "a.go"]] },
-    { subject: "fix: patch", files: [["a.go", "a.go"]] },
-  ]).get("a.go").reworkCount, 1);
-  assert.equal(summarizeRecentChurn([{ subject: "fix: patch", files: [["c.go", "c.go"]] }]).get("c.go").reworkCount, 0);
+  assert.equal(summary.has("old.go") || summary.has("gone.go"), false);
+
+  const change = (from, to) => ({ subject: "fix: edit", files: [[from, to]] });
+  for (const distance of [1, 20, 21]) {
+    const s = summarizeRecentChurn([change("a.go", "a.go"), ...Array(distance - 1).fill({ subject: "docs: x", files: [] }), change("a.go", "b.go")]);
+    assert.equal(s.get("b.go").reworkCount, distance <= 20 ? 1 : 0);
+  }
+  assert.deepEqual([...summarizeRecentChurn([change("a.go", "a.go"), change("a.go", null), change("a.go", "a.go")])], [["a.go", { fixCount: 1, totalCount: 1, reworkCount: 0 }]]);
+
+  // Tiny wiring touches (<10 lines) are ignored; non-fix short-term rewrites (deleted >= 20) count as rework.
+  const real = summarizeRecentChurn([
+    { subject: "feat: build", files: [["internal/server/evo.go", "internal/server/evo.go", 200, 0], ["cmd/main.go", "cmd/main.go", 3, 1]] },
+    { subject: "feat: rewrite 1", files: [["internal/server/evo.go", "internal/server/evo.go", 80, 45]] },
+    { subject: "feat: rewrite 2", files: [["internal/server/evo.go", "internal/server/evo.go", 60, 30]] },
+    { subject: "fix: wire 1", files: [["cmd/main.go", "cmd/main.go", 2, 1]] },
+    { subject: "fix: wire 2", files: [["cmd/main.go", "cmd/main.go", 4, 2]] },
+    { subject: "fix: wire 3", files: [["cmd/main.go", "cmd/main.go", 1, 3]] },
+  ]);
+  assert.deepEqual(real.get("internal/server/evo.go"), { fixCount: 0, totalCount: 3, reworkCount: 2 });
+  assert.deepEqual(real.get("cmd/main.go"), { fixCount: 0, totalCount: 4, reworkCount: 0 });
+
+  const cw = summarizeConservedWindow([
+    { subject: "feat: 1", files: [["internal/a/x.go", "internal/a/x.go", 400, 0], ["internal/a/x_test.go", "internal/a/x_test.go", 900, 0]] },
+    { subject: "feat: 2", files: [["internal/a/x.go", "internal/a/x.go", 100, 120]] },
+  ], isNonTestSource);
+  assert.deepEqual([cw.mass20, cw.winBizAdd, cw.winShortDel, cw.churnRate], [380, 500, 120, 24]);
 });
 
-test("first-parent fixes follow renames and exclude tests and removed files", (t) => {
-  const repo = makeTempRepo(t, { "old.go": "package example\n", "old_test.go": "package example\n", "gone.go": "package example\n" }, { prefix: "rsi-", initGit: true, commitMsg: "fix: initial" });
+test("conserved-spike surfaces mass20/churnRate/routes20 spikes, ignores tiny churn samples, and reopens on worsening", () => {
+  assert.equal(cooledProbe({ conserved: { mass20: 1200, churnRate: 40, winBizAdd: 100, winShortDel: 40, routesDelta20: 2 } }), null);
+  const hit = cooledProbe({ conserved: { mass20: 6500, churnRate: 18.5, winBizAdd: 500, winShortDel: 93, routesDelta20: 9 } });
+  assert.equal(hit.report.candidate.kind, "conserved-spike");
+  assert.match(hit.report.candidate.evidence.join("\n"), /mass20|\+6500/);
+  assert.equal(cooledProbe({ conserved: { mass20: 6800, churnRate: 19, winBizAdd: 500, winShortDel: 95, routesDelta20: 9 }, state: hit.nextState, now: NOW + DAY }), null);
+  assert.equal(cooledProbe({ conserved: { mass20: 7800, churnRate: 19, winBizAdd: 500, winShortDel: 95, routesDelta20: 9 }, state: hit.nextState, now: NOW + DAY }).report.candidate.kind, "conserved-spike");
+});
+
+test("first-parent fixes follow renames, exclude tests/removed/tiny-wiring, and capture title-free rewrites", (t) => {
+  const ten = (pfx) => Array.from({ length: 12 }, (_, i) => `var ${pfx}${i} = ${i}\n`).join("");
+  const repo = makeTempRepo(t, {
+    "old.go": "package example\n" + ten("a"),
+    "old_test.go": "package example\n" + ten("t"),
+    "gone.go": "package example\n" + ten("g"),
+    "wiring.go": "package example\nvar w = 1\n",
+  }, { prefix: "rsi-", initGit: true, commitMsg: "fix: initial" });
   repo.git("mv", "old.go", "new.go");
-  repo.write("ordinary.go", "package example\n");
+  repo.write("ordinary.go", "package example\n" + ten("o"));
   repo.commit("refactor: rename");
-  fs.appendFileSync(path.join(repo.dir, "new.go"), "var N = 1\n");
+  fs.appendFileSync(path.join(repo.dir, "new.go"), ten("b"));
+  fs.appendFileSync(path.join(repo.dir, "wiring.go"), "var w2 = 2\n");
   repo.commit("fix(core): follow up");
   fs.unlinkSync(path.join(repo.dir, "gone.go"));
   repo.commit("chore: delete");
   const churn = collectRecentFixChurn(repo.dir);
   assert.equal(churn.get("new.go").fixCount, 2);
-  assert.equal(churn.has("old_test.go"), false);
-  assert.equal(churn.has("gone.go"), false);
+  assert.equal(churn.has("old_test.go") || churn.has("gone.go") || churn.has("wiring.go"), false);
   assert.equal(churn.get("ordinary.go"), undefined);
 });
 
-test("CLI: skip/error/match, cooldown fallthrough and state untouched without --state", (t) => {
+test("CLI: P0 missing L1 alerts monitor-stale, auto-discovers dist/health, supports none, and preserves cooldown/state", (t) => {
   const repo = makeTempRepo(t, {}, { prefix: "rsi-", initGit: true });
   const dir = repo.installScripts(HEALTH_PROBE_SCRIPTS);
   repo.commit("initial");
@@ -248,15 +277,30 @@ test("CLI: skip/error/match, cooldown fallthrough and state untouched without --
   run(2, "--max-headroom", "-1");
   run(2, "--ratchet");
   fs.writeFileSync(path.join(dir, "ratchet.json"), JSON.stringify(buildInitialRatchet(scanWorkspace(repo.dir))));
-  run(1);
+  // Omitting all L1 inputs must report monitor-stale instead of silently exiting 1.
+  const noL1 = JSON.parse(run(0));
+  assert.equal(noL1.candidate.kind, "monitor-stale");
+  assert.match(noL1.candidate.evidence.join("\n"), /--ci-cache[\s\S]*--bench-history[\s\S]*--server-log/);
+  // Explicit `none` opts out cleanly.
+  const noneL1 = ["--ci-cache", "none", "--bench-history", "none", "--server-log", "none"];
+  run(1, ...noneL1);
 
   const bench = path.join(repo.dir, "bench.json");
   const fullHash = repo.git("rev-parse", "HEAD").trim();
   const record = { fullHash, ts: Math.floor(Date.now() / 1000), go: { ListTopics300: { ns: 123 } }, web: {} };
-  const checkBench = (status, records = [record]) => { fs.writeFileSync(bench, JSON.stringify({ version: 1, records })); return run(status, "--bench-history", bench); };
+  const checkBench = (status, records = [record]) => {
+    fs.writeFileSync(bench, JSON.stringify({ version: 1, records }));
+    return run(status, "--bench-history", bench, "--ci-cache", "none", "--server-log", "none");
+  };
   assert.match(checkBench(0), /Web/);
   record.web.bootDomNodes = 120;
   checkBench(1);
+  // Auto-discovery picks up dist/health/{ci-cache,bench-history}.json without explicit flags.
+  repo.write("dist/health/bench-history.json", JSON.stringify({ version: 1, records: [record] }));
+  repo.write("dist/health/ci-cache.json", JSON.stringify({ ok: { ...row, webSec: 40, totalSec: 211 } }));
+  run(1, "--server-log", "none");
+  fs.rmSync(path.join(repo.dir, "dist"), { recursive: true, force: true });
+
   const nonCore = { ...record, go: { ClaudeParserLongReply: { ns: 120, bytes: 64 } } };
   assert.equal(JSON.parse(checkBench(0, [nonCore])).candidate.kind, "monitor-stale");
   checkBench(1, [record, nonCore]);
@@ -264,7 +308,7 @@ test("CLI: skip/error/match, cooldown fallthrough and state untouched without --
   assert.match(checkBench(0, [record, nonCore]), /monitor-stale/);
   assert.match(checkBench(0), /monitor-stale/);
 
-  const args = ["--ci-cache", "ci.json"], ci = path.join(repo.dir, "ci.json");
+  const args = ["--ci-cache", "ci.json", "--bench-history", "none", "--server-log", "none"], ci = path.join(repo.dir, "ci.json");
   run(2, ...args);
   for (const bad of [[], "oops", { abc: {} }, { abc: 42 }, { abc: { ...row, runId: 0 } }, { abc: { ...row, goSec: -1 } }, { abc: { ...row, webSec: "0" } }]) {
     fs.writeFileSync(ci, JSON.stringify(bad));
@@ -314,16 +358,6 @@ test("benchLagFromGit reports distance from latest bench hash to HEAD", (t) => {
   assert.equal(benchLagFromGit(repo.dir, [{ fullHash: "deadbeef" }]), null);
 });
 
-test("rename on fix retains touch, deletion resets lifetime, window includes exactly 20 commits", () => {
-  const change = (from, to) => ({ subject: "fix: edit", files: [[from, to]] });
-  const first = change("a.go", "a.go"), rename = change("a.go", "b.go");
-  for (const distance of [1, 20, 21]) {
-    const summary = summarizeRecentChurn([first, ...Array(distance - 1).fill({ subject: "docs: unrelated", files: [] }), rename]);
-    assert.equal(summary.get("b.go").reworkCount, distance <= 20 ? 1 : 0);
-  }
-  assert.deepEqual([...summarizeRecentChurn([first, change("a.go", null), first])], [["a.go", { fixCount: 1, totalCount: 1, reworkCount: 0 }]]);
-});
-
 test("one file produces one alert even if several rules and churn apply", () => {
   const input = {
     files: new Map([["a.go", { loc: 820 }]]), churn: new Map([["a.go", 4]]), ratchet: { files: {}, limits: {} },
@@ -335,26 +369,6 @@ test("one file produces one alert even if several rules and churn apply", () => 
   assert.deepEqual(report.candidate.evidence.slice(0, 2), ["growth", "complexity"]);
   assert.match(report.candidate.evidence[2], /4/);
   assert.equal(cooledProbe({ ...input, state: nextState }), null);
-});
-
-test("aging data and fresh successful runs do not reopen unchanged alerts", () => {
-  const ciMeta = { latestAt: NOW - 9 * DAY };
-  const stale = cooledProbe({ ciMeta });
-  assert.equal(cooledProbe({ ciMeta, state: stale.nextState, now: NOW + DAY }), null);
-  assert.equal(cooledProbe({ ciMeta: { latestAt: 0 } }).report.candidate.kind, "monitor-stale");
-  const bad = { ...row, at: new Date(NOW - 1000).toISOString() };
-  const state = cooledProbe({ cache: { bad } }).nextState;
-  const good = { ...row, runId: row.runId + 1, webSec: 10, at: new Date(NOW).toISOString() };
-  assert.equal(cooledProbe({ cache: { bad, good }, state }), null);
-});
-
-test("a non-leading benchmark can deteriorate during cooldown", () => {
-  const history = (second) => [{ memRegressions: [40, second].map((deltaPct, i) => ({
-    key: ["ListTopics300", "ListMessages"][i], baseBytes: 100, curBytes: 100 + deltaPct, ratio: 1 + deltaPct / 100, deltaPct,
-  })) }];
-  const state = cooledProbe({ benchHistory: history(12) }).nextState;
-  assert.equal(cooledProbe({ benchHistory: history(12), state }), null);
-  assert.equal(cooledProbe({ benchHistory: history(22), state }).report.candidate.kind, "bench-mem-regression");
 });
 
 test("line-numbered function violations and file churn share one cooldown", (t) => {
@@ -376,9 +390,10 @@ test("ci-duration-regression triggers on sustained median bloat, ignores single 
   ]));
   assert.equal(cooledProbe({ cache: mkCache([[85, 60], [90, 60], [260, 95], [88, 60], [92, 60]]) }), null);
   const slowCache = mkCache([[175, 80], [180, 80], [190, 85], [170, 78], [185, 82]]);
-  const hit = cooledProbe({ cache: slowCache });
+  const hit = cooledProbe({ cache: slowCache, missingL1: ["bench-history", "server-log"] });
   assert.equal(hit.report.candidate.kind, "ci-duration-regression");
   assert.match(hit.report.candidate.reason, /Go 180s/);
+  assert.match(hit.report.candidate.evidence.join("\n"), /--bench-history.*--server-log/);
   assert.equal(cooledProbe({ cache: slowCache, state: hit.nextState, now: NOW + DAY }), null);
   const worseCache = mkCache([[200, 85], [205, 85], [210, 90], [198, 82], [202, 85]]);
   assert.equal(cooledProbe({ cache: worseCache, state: hit.nextState, now: NOW + DAY }).report.candidate.kind, "ci-duration-regression");
@@ -452,8 +467,7 @@ test("runtime-slow outranks bench/ci/stale inside layer 1 and supports cooldown 
     facts: { totalSlow: 6, maxDurMs: 8000, hitRouteCount: 1, topRoutes: ["GET /api/v1/search"], triggers: ["5m爆发"] },
   };
   const base = {
-    files: new Map([["a.go", { loc: 500 }]]), ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 450 } },
-    churn: new Map([["a.go", { fixCount: 5, reworkCount: 2, totalCount: 8 }]]),
+    ...oneFile(500, 450, 5, 2, 8),
     benchHistory: [{ memRegressions: [{ key: "ListTopics300", deltaPct: 30, baseBytes: 1, curBytes: 2, ratio: 2 }] }],
     benchMeta: { status: "missing" },
   };

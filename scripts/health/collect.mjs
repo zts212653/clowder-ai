@@ -3,10 +3,11 @@
  * Clowder-L Anti-Rot & System Complexity Collector (zero third-party dependencies).
  * Scans first-parent commits on HEAD, tracks size/tests/CI, AI complexity, conserved quantities, and RSI summary.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs as parseNodeArgs } from "node:util";
 import {
   BOOT_DOCS,
   COMPLEXITY_BASE,
@@ -41,29 +42,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
 function parseArgs(argv) {
-  const args = {
-    outDir: path.join(REPO_ROOT, "dist/health"),
-    ciCache: path.join(REPO_ROOT, "dist/health/ci-cache.json"),
-    benchHistory: "",
-    skipCI: false,
-    ciLimit: 100,
-    inline: false,
-    repoSlug: "zts212653/clowder-ai",
-    sinceCommit: "",
+  const s = { type: "string" }, b = { type: "boolean" };
+  const { values: v } = parseNodeArgs({
+    args: argv.slice(2),
+    options: { out: s, "ci-cache": s, "bench-history": s, "skip-ci": b, inline: b, "ci-limit": s, repo: s, "since-commit": s },
+  });
+  const outDir = v.out ? path.resolve(v.out) : path.join(REPO_ROOT, "dist/health");
+  return {
+    outDir,
+    ciCache: v["ci-cache"] ? path.resolve(v["ci-cache"]) : path.join(REPO_ROOT, "dist/health/ci-cache.json"),
+    benchHistory: v["bench-history"] ? path.resolve(v["bench-history"]) : path.join(outDir, "bench-history.json"),
+    skipCI: Boolean(v["skip-ci"]),
+    ciLimit: parseInt(v["ci-limit"], 10) || 100,
+    inline: Boolean(v.inline),
+    repoSlug: v.repo || "zts212653/clowder-ai",
+    sinceCommit: v["since-commit"] || "",
   };
-  for (let i = 2; i < argv.length; i++) {
-    const k = argv[i], next = argv[i + 1];
-    if (k === "--out" && next) args.outDir = path.resolve(argv[++i]);
-    else if (k === "--ci-cache" && next) args.ciCache = path.resolve(argv[++i]);
-    else if (k === "--bench-history" && next) args.benchHistory = path.resolve(argv[++i]);
-    else if (k === "--skip-ci") args.skipCI = true;
-    else if (k === "--inline") args.inline = true;
-    else if (k === "--ci-limit" && next) args.ciLimit = parseInt(argv[++i], 10) || 100;
-    else if (k === "--repo" && next) args.repoSlug = argv[++i];
-    else if (k === "--since-commit" && next) args.sinceCommit = argv[++i];
-  }
-  if (!args.benchHistory) args.benchHistory = path.join(args.outDir, "bench-history.json");
-  return args;
 }
 
 export const CORE_BENCH_CPU_KEYS = [
@@ -79,7 +73,7 @@ export function hasCoreGoMeasurement(go) {
   return CORE_BENCH_CPU_KEYS.some((k) => go?.[k]?.ns > 0) || CORE_BENCH_MEM_KEYS.some((k) => go?.[k]?.bytes > 0);
 }
 
-const hasCoreWebMeasurement = (w) => Boolean(w && (w.streamScriptMs > 0 || w.bootDomNodes > 0 || w.streamHeapPeakMB > 0));
+export const hasCoreWebMeasurement = (w) => Boolean(w && (w.streamScriptMs > 0 || w.bootDomNodes > 0 || w.streamHeapPeakMB > 0));
 const geoMean2 = (vals) => (vals.length ? Number(Math.pow(vals.reduce((a, b) => a * b, 1), 1 / vals.length).toFixed(2)) : null);
 
 export function loadNormalizedBenchHistory(filePath) {
@@ -377,7 +371,7 @@ function resolveSinceCommit(ref) {
     }
     return { commit, parent: "" };
   }
-  const isAncestor = spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { cwd: REPO_ROOT, stdio: "ignore" }).status === 0;
+  const isAncestor = tryExecGit(REPO_ROOT, ["merge-base", "--is-ancestor", commit, "HEAD"]) !== null;
   const after = Number(tryGitText(["rev-list", "--first-parent", "--count", `${commit}..HEAD`]).trim());
   const inclusive = Number(tryGitText(["rev-list", "--first-parent", "--count", `${commit}^..HEAD`]).trim());
   if (!isAncestor || inclusive !== after + 1) throw new Error(`--since-commit ${ref} is not on the first-parent history of HEAD`);
@@ -660,9 +654,9 @@ async function main() {
 
   const topDuplicates = dupTracker.getTopPairs({ top: 15 });
   const fixHotspots = [...recentChurn.entries()]
-    .filter(([p, v]) => v.fixCount > 0 && fileLines.has(p))
+    .filter(([p, v]) => (v.fixCount > 0 || v.reworkCount > 0) && fileLines.has(p))
     .map(([p, v]) => ({ path: p, fixCount: v.fixCount, reworkCount: v.reworkCount, totalCount: v.totalCount, loc: fileLines.get(p) || 0 }))
-    .sort((a, b) => b.fixCount - a.fixCount || b.totalCount - a.totalCount || a.path.localeCompare(b.path))
+    .sort((a, b) => b.reworkCount - a.reworkCount || b.fixCount - a.fixCount || b.totalCount - a.totalCount || a.path.localeCompare(b.path))
     .slice(0, 8);
 
   const benchHistory = loadNormalizedBenchHistory(args.benchHistory);

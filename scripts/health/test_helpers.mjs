@@ -6,8 +6,8 @@ import path from "node:path";
 export const HEALTH_COLLECT_SCRIPTS = [
   "collect.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "template.html", "health.css", "health.js", "scan.go",
 ];
-export const HEALTH_CHECK_SCRIPTS = ["check.mjs", "review_warn.mjs", "analyzer.mjs", "ts_scan.mjs", "scan.go"];
-export const HEALTH_PROBE_SCRIPTS = [...HEALTH_CHECK_SCRIPTS, "collect.mjs", "rsi_probe.mjs", "churn.mjs"];
+export const HEALTH_CHECK_SCRIPTS = ["check.mjs", "review_warn.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "scan.go"];
+export const HEALTH_PROBE_SCRIPTS = [...HEALTH_CHECK_SCRIPTS, "collect.mjs", "rsi_probe.mjs"];
 
 export function makeTempRepo(t, fileMap = {}, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), opts.prefix || "clowder-health-test-"));

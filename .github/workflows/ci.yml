@@ -227,7 +227,9 @@ jobs:
             fi
           fi
 
-          node scripts/health/review_warn.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --github-summary
+          REVIEW_BASE_SHA="$BASE_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then REVIEW_BASE_SHA="$PR_BASE_SHA"; fi
+          node scripts/health/review_warn.mjs --base "$REVIEW_BASE_SHA" --head "$HEAD_SHA" --github-summary --json > "$RUNNER_TEMP/review_warn.json"
           git diff --no-renames --numstat -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/numstat"
           NET_BIZ_LOC="$(node --input-type=module <<'JS'
           import { readFileSync, appendFileSync } from 'node:fs'
@@ -250,7 +252,10 @@ jobs:
               net += Number(added) - Number(deleted)
             }
           }
-          appendFileSync(process.env.GITHUB_OUTPUT, 'darwin_changed=' + darwin + '\n')
+          const rw = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/review_warn.json', 'utf8'))
+          const blocks = new Set(rw?.warning?.details?.hardBlocks || [])
+          appendFileSync(process.env.GITHUB_OUTPUT,
+            `darwin_changed=${darwin}\nreview_unavailable=${rw?.status === 'unavailable' ? 1 : 0}\ntest_bloat=${blocks.has('test-bloat') ? 1 : 0}\nnear_cap_split=${blocks.has('near-cap-split') ? 1 : 0}\n`)
           console.log(net)
           JS
           )"
@@ -264,7 +269,7 @@ jobs:
             SCHEMA_FLAG=1
           fi
 
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs|review_warn\.mjs|rsi_probe\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
           ENGINE_ADDED="$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- 'internal/engine/*.go' ':(exclude)*_test.go' | awk '{sum += $1} END {print sum + 0}')"
 
           {
@@ -299,6 +304,9 @@ jobs:
           SCHEMA_FLAG: ${{ steps.static-guard.outputs.schema }}
           ENGINE_ADDED: ${{ steps.static-guard.outputs.engine }}
           NET_BIZ_LOC: ${{ steps.static-guard.outputs.net }}
+          REVIEW_UNAVAILABLE: ${{ steps.static-guard.outputs.review_unavailable }}
+          TEST_BLOAT_FLAG: ${{ steps.static-guard.outputs.test_bloat }}
+          NEAR_CAP_SPLIT_FLAG: ${{ steps.static-guard.outputs.near_cap_split }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
@@ -342,13 +350,26 @@ jobs:
             echo "::warning title=核心编排改动较大提醒::internal/engine 非测试代码新增 ${ENGINE_ADDED} 行（> 400），请确认仅聚焦单一目标。"
           fi
 
-          if (( NET_BIZ_LOC > 800 )); then
+          if (( REVIEW_UNAVAILABLE == 1 )); then
+            echo "::error::语义审校基线或 Git 历史采集失败（status=unavailable），无法验证测试膨胀与贴线拆分门禁。"
+            FAILED=1
+          fi
+
+          if (( NET_BIZ_LOC > 800 || TEST_BLOAT_FLAG == 1 || NEAR_CAP_SPLIT_FLAG == 1 )); then
             if ! LABELS="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '[.labels[].name]')"; then
               echo "::warning::Using labels from the original PR event"
               LABELS="$PR_LABELS_JSON"
             fi
             if ! jq -e 'index("rfc-approved") != null' <<< "$LABELS" >/dev/null; then
-              echo "::error::业务源码净增 $NET_BIZ_LOC 行，超过 800 行。请拆分 PR 或取得 rfc-approved 标签后重新运行。"
+              if (( NET_BIZ_LOC > 800 )); then
+                echo "::error::业务源码净增 $NET_BIZ_LOC 行，超过 800 行。请拆分 PR 或取得 rfc-approved 标签后重新运行。"
+              fi
+              if (( TEST_BLOAT_FLAG == 1 )); then
+                echo "::error::测试代码净增膨胀（≥250 行且 >3× 业务净增）。请优先复用表驱动/共享夹具做减法，或取得 rfc-approved 标签后重新运行。"
+              fi
+              if (( NEAR_CAP_SPLIT_FLAG == 1 )); then
+                echo "::error::检测到短期连续贴线拆分（业务净增 ≥600 行且近 10 笔基线已有密集或同子系统贴线大 PR）。请合并复审做减法，或取得 rfc-approved 标签后重新运行。"
+              fi
               FAILED=1
             fi
           fi
