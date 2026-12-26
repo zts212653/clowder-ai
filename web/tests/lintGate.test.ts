@@ -34,6 +34,7 @@ function runOxlintJson(files: string[]): { status: number | null; codes: string[
 // oxlint's react-hooks/rules-of-hooks tracks direct `useX()` and PascalCase namespace `React.useX()` calls,
 // while computed access and lowercase namespaces can both bypass that check.
 export function findUnsupportedHookCalls(filePath: string, sourceText: string): string[] {
+  if (!/(?:\.|["'`])use[A-Z]/.test(sourceText)) return [];
   const sf = ts.createSourceFile(
     filePath,
     sourceText,
