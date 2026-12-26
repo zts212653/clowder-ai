@@ -58,7 +58,7 @@ import { ChatTimelineView } from "./ChatTimelineView";
 import { ChatMessageFinder } from "./ChatMessageFinder";
 import { ChatTopbar, type ChatGroupContext } from "./ChatTopbar";
 import { useChatDragAndCopy } from "./useChatDragAndCopy";
-import { useChatTimelineScroll } from "./useChatTimelineScroll";
+import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
 import { Composer, type ComposerHandle } from "../Composer";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
@@ -116,6 +116,9 @@ interface ChatPaneProps {
   onDeleteTopicPermanently?: () => Promise<void>;
   searchTarget?: string | null;
   focusMessageId?: string | null;
+  focusTargetSeq?: number;
+  onLoadMessagesToSeq?: SeqLoader;
+  onSearchHit: (id: string, seq: number) => void;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
   onSelectTopic?: (topicId: string) => void;
@@ -645,6 +648,9 @@ export function ChatPane(props: ChatPaneProps) {
     onEnsureAllMessagesLoaded: props.onEnsureAllMessagesLoaded,
     onBackfillToAnchor: props.onBackfillToAnchor,
     focusMessageId: props.focusMessageId,
+    focusTargetSeq: props.focusTargetSeq,
+    onLoadMessagesToSeq: props.onLoadMessagesToSeq,
+    onSearchHit: props.onSearchHit,
     focusMessageSeq: props.focusMessageSeq,
     onFocusMessageHandled: props.onFocusMessageHandled,
   });
@@ -719,9 +725,7 @@ export function ChatPane(props: ChatPaneProps) {
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
           agents={agents}
-          timelineItems={scroll.timelineItems}
-          redirects={scroll.redirects}
-          onJumpLoaded={(messageId) => scroll.handleJumpToMessage(messageId, "smooth", "center")}
+          onJump={props.onSearchHit}
           onClose={() => setFinderOpen(false)}
         />
       )}

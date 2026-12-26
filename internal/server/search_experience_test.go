@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -84,5 +85,42 @@ func TestSearchHTTP_PerTopicIncludeWorksAndOffset(t *testing.T) {
 			t.Fatalf("duplicate message in HTTP pagination: %s", m.MessageID)
 		}
 		seen[m.MessageID] = true
+	}
+}
+
+func TestSearchTopicPublicBrowse(t *testing.T) {
+	t.Parallel()
+	srv, st, _, _ := newTestServer(t)
+	ctx := context.Background()
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "browse"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []store.Message{
+		{SenderType: store.SenderAgent, AgentID: "old", Content: "public"},
+		{SenderType: store.SenderAgent, AgentID: "private", Channel: store.ChannelDM, Content: "secret"},
+		{SenderType: store.SenderUser, Content: "   "},
+		{SenderType: store.SenderUser, Attachments: []store.Attachment{{ID: "att", Name: "photo.png", MimeType: "image/png"}}},
+	} {
+		m.TopicID, m.Status = tp.ID, store.StatusComplete
+		if _, err := st.CreateMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/v1/search?topic_id=" + tp.ID
+	for _, tc := range []struct {
+		filter string
+		count  int
+	}{{"", 2}, {"&channel=public&sender_type=user", 1}, {"&sender_type=agent&agent_id=old", 1}, {"&channel=dm&q=secret", 0}} {
+		var res store.SearchResult
+		getJSON(t, srv.Handler(), path+"&include_speakers=1"+tc.filter, &res)
+		if len(res.Messages) != tc.count || len(res.Speakers) != 1 || res.Speakers[0].AgentID != "old" {
+			t.Fatalf("%s: %+v", tc.filter, res)
+		}
+	}
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", path+"&sender_type=system", nil))
+	if w.Code != 400 {
+		t.Fatalf("status %d", w.Code)
 	}
 }

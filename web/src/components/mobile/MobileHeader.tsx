@@ -11,7 +11,7 @@ import {
   type Agent,
   type Locale,
   type Topic,
-  type TopicMessageSearchHit,
+  type MessageSearchHit,
 } from "../../lib/api";
 import type { RelayHostState } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
@@ -133,7 +133,7 @@ function MobileInTopicSearchBar({
   onSelectMessage: (messageId: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<TopicMessageSearchHit[]>([]);
+  const [hits, setHits] = useState<MessageSearchHit[]>([]);
   const [loading, setLoading] = useState(false);
   const seqRef = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -153,9 +153,9 @@ function MobileInTopicSearchBar({
     setLoading(true);
     const timer = window.setTimeout(() => {
       void api
-        .searchTopicMessages(topicId, { q: trimmed, limit: 30 })
+        .search({ topicId, channel: "public", q: trimmed, limit: 30 })
         .then((res) => {
-          if (seqRef.current === seq) setHits(res.hits ?? []);
+          if (seqRef.current === seq) setHits(res.messages ?? []);
         })
         .catch(() => {
           if (seqRef.current === seq) setHits([]);

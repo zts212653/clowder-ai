@@ -3,6 +3,8 @@ export const HISTORY_WINDOW_STEP = 40;
 export const HISTORY_WINDOW_CONTEXT = 10;
 export const DESKTOP_MESSAGES_PAGE_LIMIT = 60;
 
+export type SeqLoadResult = "found" | "capped" | "error" | "missing" | "stale";
+
 export interface SeqMessageLike {
   id: string;
   seq: number;

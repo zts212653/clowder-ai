@@ -1,5 +1,4 @@
 import type { Agent, TopicSpeaker } from "./api/topicsTypes";
-import { findTimelineItemIndex, type WindowableItem } from "./historyWindow.ts";
 
 export type FinderSenderFilter =
   | { kind: "all" }
@@ -55,23 +54,10 @@ export function buildFinderSenderChips(input: {
 export const isSameSenderFilter = (a: FinderSenderFilter, b: FinderSenderFilter) =>
   a.kind === b.kind && (a.kind !== "agent" || (b.kind === "agent" && a.agentId === b.agentId));
 
-export function resolveLoadedTimelineTarget(
-  timelineItems: readonly WindowableItem[],
-  redirects: ReadonlyMap<string, string>,
-  messageId: string,
-): string | null {
-  if (!messageId) return null;
-  const resolvedId = redirects.get(messageId) ?? messageId;
-  return findTimelineItemIndex(timelineItems, resolvedId) >= 0 ? resolvedId : null;
-}
-
 export const shouldHandleFinderNavKey = (key: string, tagName: string, role?: string | null) =>
   tagName.toUpperCase() === "INPUT"
     ? key === "ArrowDown" || key === "ArrowUp" || key === "Enter"
     : role === "option" && (key === "ArrowDown" || key === "ArrowUp");
-
-export const isAttachmentOnlySnippet = (snippet: string, hasAttachments: boolean) =>
-  hasAttachments && /^\[(?:图片|附件):\s*[^\]]+\]$/.test(snippet.trim());
 
 export function formatFinderDayGroup(iso: string, now: Date, localeTag: string, labels: { today: string; yesterday: string }): string {
   const d = new Date(iso);

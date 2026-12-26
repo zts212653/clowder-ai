@@ -13,6 +13,10 @@ import (
 
 // SearchOptions filters Clowder-internal topic & message search.
 type SearchOptions struct {
+	SenderType      string
+	AgentID         string
+	IncludeSpeakers bool
+
 	Query         string
 	ProjectID     string
 	ProjectPath   string
@@ -58,6 +62,7 @@ type MessageSearchHit struct {
 
 // SearchResult holds matching topics (by title) and messages (by content).
 type SearchResult struct {
+	Speakers        []TopicSpeaker     `json:"speakers,omitempty"`
 	Query           string             `json:"query"`
 	Topics          []TopicSearchHit   `json:"topics"`
 	Messages        []MessageSearchHit `json:"messages"`
@@ -269,7 +274,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		Topics:   []TopicSearchHit{},
 		Messages: []MessageSearchHit{},
 	}
-	if q == "" {
+	if q == "" && opts.TopicID == "" {
 		return res, nil
 	}
 
@@ -285,9 +290,6 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	}
 
 	terms := splitSearchTerms(q)
-	if len(terms) == 0 {
-		return res, nil
-	}
 
 	// 1. Topic title hits (only when not restricting to a single topic).
 	if opts.TopicID == "" {
@@ -306,6 +308,12 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	msgs, hasMore, err := s.searchMessages(ctx, terms, opts, limit)
 	if err != nil {
 		return res, err
+	}
+	if opts.IncludeSpeakers && opts.TopicID != "" && opts.Offset == 0 {
+		res.Speakers, err = s.listTopicPublicSpeakers(ctx, opts.TopicID)
+		if err != nil {
+			return res, err
+		}
 	}
 	res.Messages = msgs
 	res.HasMoreMessages = hasMore
@@ -495,12 +503,16 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 		}
 	}
 	if sqlQuery == "" {
+		order := "m.created_at DESC, m.seq DESC"
+		if opts.TopicID != "" {
+			order = "m.seq DESC"
+		}
 		where, wargs := s.buildMessageSearchPredicates(ctx, terms, opts, hasAttCol, hasArchived)
 		sqlQuery = `SELECT ` + messageHitSelect(attSelect, archivedSelect) + `, 0
 			FROM messages m
 			JOIN topics t ON t.id = m.topic_id
 			WHERE ` + strings.Join(where, " AND ") +
-			` ORDER BY m.created_at DESC, m.seq DESC LIMIT ? OFFSET ?`
+			` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
 		args = wargs
 	}
 	args = append(args, fetchLimit, opts.Offset)
@@ -526,6 +538,9 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 }
 
 func (s *Store) buildMessageSearchPredicates(ctx context.Context, terms []string, opts SearchOptions, hasAttCol, hasArchived bool) ([]string, []any) {
+	if len(terms) == 0 {
+		return s.messageFilterPredicates(ctx, opts, hasAttCol, hasArchived)
+	}
 	where, args := s.buildMessageTermPredicates(ctx, terms, hasAttCol)
 	filters, fargs := s.messageFilterPredicates(ctx, opts, hasAttCol, hasArchived)
 	return append(where, filters...), append(args, fargs...)
@@ -578,7 +593,17 @@ func (s *Store) appendMessageSearchFilters(ctx context.Context, where []string, 
 	if opts.ProjectPath != "" {
 		where, args = s.appendProjectPathPredicate(ctx, where, args, "m.topic_id", opts.ProjectPath)
 	}
-	if opts.Channel != "" {
+	if opts.SenderType != "" {
+		where = append(where, `m.sender_type = ?`)
+		args = append(args, opts.SenderType)
+	}
+	if opts.AgentID != "" || opts.SenderType == "user" {
+		where = append(where, `m.agent_id = ?`)
+		args = append(args, opts.AgentID)
+	}
+	if opts.Channel == "public" {
+		where = append(where, `m.channel != 'dm'`)
+	} else if opts.Channel != "" {
 		where = append(where, `m.channel = ?`)
 		args = append(args, opts.Channel)
 	}
