@@ -4,7 +4,7 @@ import { api, type Agent, type Approval } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
-import { EvolutionDetailModal } from "../EvolutionDetailModal";
+import { type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
 import { InlineApprovalCard } from "../InlineApprovalCard";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import type { MultiHostInboxEntry } from "./mobileTypes";
@@ -22,6 +22,7 @@ export interface MobileInboxSheetProps {
   setTopicApprovals: React.Dispatch<React.SetStateAction<Record<string, Approval>>>;
   refreshAllHostsInbox: () => Promise<void>;
   showToast: (msg: string) => void;
+  onOpenEvolution: (approval: Approval, opts?: EvolutionDetailOpenOptions) => void;
 }
 
 type InboxResolveBody = {
@@ -300,10 +301,10 @@ export function MobileInboxSheet({
   setTopicApprovals,
   refreshAllHostsInbox,
   showToast,
+  onOpenEvolution,
 }: MobileInboxSheetProps) {
   const [inboxTab, setInboxTab] = useState<"pending" | "history">("pending");
   const [inboxScope, setInboxScope] = useState<"all" | "current">("all");
-  const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
 
   const visibleInboxEntries = useMemo(() => {
     const all =
@@ -376,18 +377,12 @@ export function MobileInboxSheet({
           activeHostId={activeHost?.deviceId}
           L={L}
           onSelectTopic={onSelectTopic}
-          onOpenEvolution={setEvolutionDetail}
-        />
-      )}
-      {evolutionDetail && (
-        <EvolutionDetailModal
-          approval={evolutionDetail}
-          agents={agents}
-          hostId={activeHost?.deviceId}
-          hostName={activeHost?.deviceName}
-          onClose={() => setEvolutionDetail(null)}
-          onUpdated={() => void refreshAllHostsInbox()}
-          onJumpToMessage={(tid, mid) => { onSelectTopic(tid, undefined, mid); setEvolutionDetail(null); onClose(); }}
+          onOpenEvolution={(apr) =>
+            onOpenEvolution(apr, {
+              hostId: activeHost?.deviceId,
+              hostName: activeHost?.deviceName,
+            })
+          }
         />
       )}
     </MobileBottomSheet>

@@ -58,8 +58,14 @@
   padding: 11px 16px; border-top: 1px solid var(--hairline); background: var(--subtle); flex-shrink: 0;
 }
 .evo-foot-hint { flex: 1 1 200px; min-width: 0; font-size: 0.82143rem; line-height: 1.45; color: var(--ink-2); }
-.evo-foot-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.evo-foot-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .evo-loading { padding: 18px 12px; text-align: center; font-size: 0.89286rem; color: var(--ink-3); }
+.evo-raw-details { margin-top: 4px; font-size: 0.82143rem; color: var(--ink-2); }
+.evo-raw-details summary { cursor: pointer; font-weight: 500; user-select: none; }
+.evo-raw-pre { margin-top: 4px; padding: 6px 9px; border-radius: var(--r-sm); background: var(--paper); border: 1px solid var(--hairline); color: var(--ink-strong); font-family: var(--font-code); font-size: 0.78571rem; white-space: pre-wrap; word-break: break-word; }
+.evo-current-details { background: var(--paper); border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 8px 11px; font-size: 0.85714rem; color: var(--ink-strong); }
+.evo-current-details summary { cursor: pointer; font-weight: 600; color: var(--ink-2); font-size: 0.82143rem; }
+.evo-current-body { margin-top: 6px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; cursor: auto; }
 @media (max-width: 640px) {
   .evo-scrim { padding: 0; align-items: flex-end; }
   .evo-modal { width: 100%; max-height: 92vh; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

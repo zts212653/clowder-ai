@@ -9,11 +9,13 @@ import {
   parseEvolutionExecResult,
 } from "../src/lib/approvalCard.ts";
 import {
+  classifyEvolutionLoadError,
   classifyEvolutionUndoError,
   diffEvolutionText,
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
   formatEvolutionVersionLabel,
+  resolveEvolutionCurrentContentState,
 } from "../src/lib/evolutionDiff.ts";
 
 const L = (zh: string, _en: string) => zh;
@@ -144,4 +146,56 @@ test("classifyEvolutionUndoError routes 409/404 by ApiError.code and isolates co
   const notFound = classifyEvolutionUndoError(404, "evolution_target_missing", "raw", undefined, L);
   assert.equal(notFound.blockedReason, "evolution_target_missing");
   assert.equal(notFound.conflict, undefined);
+});
+
+test("classifyEvolutionLoadError detects remote 403 legacy hosts and preserves raw message", () => {
+  const blocked = classifyEvolutionLoadError(403, " endpoint blocked over remote tunnel ", true);
+  assert.equal(blocked.isLegacyHost403, true);
+  assert.equal(blocked.rawMessage, "endpoint blocked over remote tunnel");
+
+  const empty403 = classifyEvolutionLoadError(403, "", true);
+  assert.equal(empty403.isLegacyHost403, true);
+  assert.equal(empty403.rawMessage, "HTTP 403");
+
+  const local403 = classifyEvolutionLoadError(403, "Agent/CLI forbidden", false);
+  assert.equal(local403.isLegacyHost403, false);
+
+  const remote500 = classifyEvolutionLoadError(500, "boom", true);
+  assert.equal(remote500.isLegacyHost403, false);
+
+  const remoteNetErr = classifyEvolutionLoadError(undefined, "network error", true);
+  assert.equal(remoteNetErr.isLegacyHost403, false);
+});
+
+test("auto_rollback_not_latest drops dead management link when canManage is false", () => {
+  const desktop = formatEvolutionUndoBlockedReason("auto_rollback_not_latest", L, { canManage: true });
+  assert.match(desktop, /管理页/);
+  const remote = formatEvolutionUndoBlockedReason("auto_rollback_not_latest", L, { canManage: false });
+  assert.doesNotMatch(remote, /管理页/);
+  assert.match(remote, /无法跨版本撤回/);
+  const errRemote = classifyEvolutionUndoError(409, "auto_rollback_not_latest", "raw", undefined, L, { canManage: false });
+  assert.doesNotMatch(errRemote.message, /管理页/);
+});
+
+test("resolveEvolutionCurrentContentState prevents stale or overwritten content from showing as restored", () => {
+  // Refresh pending/failed after undo clears currentContent -> hidden.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: undefined, currentContent: undefined, undoVersion: 14 }, L),
+    { show: false, label: "", isRestored: false },
+  );
+  // Version matches undoVersion -> restored label.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: 14, currentContent: "改前正文", undoVersion: 14 }, L),
+    { show: true, label: "恢复后的正文 · v14", isRestored: true },
+  );
+  // Manually edited after undo (version > undoVersion) -> current content label, not restored.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, currentVersion: 15, currentContent: "手改正文", undoVersion: 14 }, L),
+    { show: true, label: "当前正文 · v15", isRestored: false },
+  );
+  // Deleted target -> hidden.
+  assert.deepEqual(
+    resolveEvolutionCurrentContentState({ isUndone: true, targetMissing: true, currentVersion: 14, currentContent: "x", undoVersion: 14 }, L),
+    { show: false, label: "", isRestored: false },
+  );
 });
