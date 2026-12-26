@@ -1,4 +1,4 @@
-import { PanelRight, Pin, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, PanelRight, Pin, UserPlus, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { groupCatToAgent, type CatGroupView } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
@@ -6,6 +6,7 @@ import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
+import "../../ui/OutboundSafetyUI.css";
 import "./ChatTopbarGroupHeader.css";
 
 interface GroupTopbarLeftProps {
@@ -108,6 +109,7 @@ interface GroupTopbarRightProps {
   sceneOpen: boolean;
   onMentionCat: (mentionText: string) => void;
   onOpenInvite: () => void;
+  onOpenSafetySettings?: () => void;
   onToggleScene: () => void;
 }
 
@@ -117,10 +119,13 @@ export function GroupTopbarRight({
   sceneOpen,
   onMentionCat,
   onOpenInvite,
+  onOpenSafetySettings,
   onToggleScene,
 }: GroupTopbarRightProps) {
   const { L } = useI18n();
   const working = group.working ?? [];
+  const showWakeWarning = group.myCatIds.length > 0 && group.wakePolicy !== "confirm";
+  const isWakeAll = group.wakePolicy === "all";
   const ownerTags = resolveGroupMemberOwnerTags(group.members);
   const allCats = group.members.flatMap((m) => {
     const owner = ownerTags.get(m.deviceId.trim()) ?? (m.displayName || m.deviceId.slice(0, 8));
@@ -155,6 +160,29 @@ export function GroupTopbarRight({
             {workingOverflow} {L("干活中", "working")}
           </span>
         </span>
+      )}
+      {showWakeWarning && (
+        <button
+          type="button"
+          className={`grp-topbar-warn${isWakeAll ? " is-high" : ""}`}
+          title={
+            isWakeAll
+              ? L(
+                  "高风险：群内所有人（含非好友）可直接 @ 唤醒你的猫并外发回复 · 点击打开群设置收紧",
+                  "High risk: anyone in this group can @-wake your cats without confirmation · click to tighten",
+                )
+              : L(
+                  "群内好友可直接 @ 唤醒你的猫并外发回复 · 点击打开群设置收紧",
+                  "Friends in this group can @-wake your cats without confirmation · click to tighten",
+                )
+          }
+          onClick={() => (onOpenSafetySettings ? onOpenSafetySettings() : onToggleScene())}
+        >
+          <AlertTriangle size={12} strokeWidth={2.2} aria-hidden="true" />
+          <span>
+            {isWakeAll ? L("全员可直唤", "Anyone can wake") : L("好友可直唤", "Friends can wake")}
+          </span>
+        </button>
       )}
       {allCats.length > 0 && (
         <div

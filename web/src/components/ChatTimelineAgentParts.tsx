@@ -56,6 +56,7 @@ export function AgentMessageHeader({
   isWaitingFirstToken,
   hasLiveTrailingSteps,
   silentHint,
+  autoAllowBadge,
 }: {
   m: Message;
   ag?: Agent;
@@ -64,6 +65,7 @@ export function AgentMessageHeader({
   isWaitingFirstToken: boolean;
   hasLiveTrailingSteps: boolean;
   silentHint?: string;
+  autoAllowBadge?: React.ReactNode;
 }) {
   const { L } = useI18n();
   return (
@@ -82,6 +84,7 @@ export function AgentMessageHeader({
           )}
         </span>
         <AgentRuntimeBadges msgRuntime={msgRuntime} />
+        {autoAllowBadge}
         <span className="msg-meta">{formatTime(m.createdAt)}</span>
         {m.status === "streaming" &&
           !isWaitingFirstToken &&

@@ -130,6 +130,7 @@ interface ChatPaneProps {
   onDetachTopic?: () => Promise<void>;
   companionSnapshot?: CompanionSnapshot | null;
   friendsSnapshot?: FriendsSnapshot | null;
+  onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   groupCtx?: ChatGroupContext | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
   onMigrationStarted?: (topic: Topic) => void;
@@ -514,6 +515,10 @@ function ChatPaneTimelineSlot({
         : agents,
     [props.groupCtx, agents],
   );
+  const friendsById = useMemo(
+    () => new Map((props.friendsSnapshot?.friends ?? []).map((f) => [f.deviceId, f])),
+    [props.friendsSnapshot?.friends],
+  );
   const timelineActions: TimelineActionsInput = {
     onToggleBody: scroll.releaseBottomPin,
     onOpenFile: cbs.handleOpenFile,
@@ -534,6 +539,9 @@ function ChatPaneTimelineSlot({
     onSelectTopic: props.onSelectTopic,
     onContinueDirect,
     onRelayViaLocalCat: derived.isFriendTopicView ? cbs.handleSendFromVisual : undefined,
+    onTightenFriendPolicy: props.onTightenFriendPolicy,
+    onTightenGroupWakePolicy: props.groupCtx?.onTightenWakePolicy,
+    onOpenGroupSafetySettings: props.groupCtx?.onOpenSafetySettings,
   };
   return (
     <ChatTimelineView
@@ -554,6 +562,8 @@ function ChatPaneTimelineSlot({
       isCompanionTopic={derived.isCompanionTopic}
       isFriendTopic={derived.isFriendTopicView}
       groupMembers={props.groupCtx?.group.members}
+      activeGroup={props.groupCtx?.group ?? null}
+      friendsById={friendsById}
       friendHostCatName={derived.friendHostCat?.displayName || derived.friendHostCat?.name}
       friendTargets={friendTargets}
       orderedMessages={scroll.orderedMessages}
