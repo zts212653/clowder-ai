@@ -109,6 +109,7 @@ export function resolveTopicAttentionTargets(
   };
 
   if (topic.status === "error") {
+    if (topic.attentionAt && !topic.attentionMessageId?.trim()) return targets;
     push(topic.attentionMessageId);
     if (messages) {
       for (let i = messages.length - 1; i >= 0; i -= 1) {

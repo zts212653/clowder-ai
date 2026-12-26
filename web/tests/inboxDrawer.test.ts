@@ -67,6 +67,10 @@ test("resolveTopicAttentionTargets prioritizes newest pending approvals, attenti
   ];
   assert.deepEqual(resolveTopicAttentionTargets(tpErr, pending, msgs), ["msg-err-2", "msg-err-1"]);
 
+  // DM error summary with attentionAt and empty attentionMessageId must not jump to older public errors.
+  const tpDMErr = makeTopic({ id: "t-1", status: "error", attentionAt: "2026-12-22T10:05:00Z" });
+  assert.deepEqual(resolveTopicAttentionTargets(tpDMErr, pending, msgs), []);
+
   const tpInt = makeTopic({ id: "t-int", status: "error", statusNote: "上次运行意外中断" });
   assert.deepEqual(
     resolveTopicAttentionTargets(tpInt, [], [makeMessage({ id: "m-int-1", topicId: "t-int", seq: 2, status: "interrupted" })]),
