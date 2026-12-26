@@ -249,9 +249,9 @@ func TestDecisionApprovalWorkRefsHTTPFlow(t *testing.T) {
 	}
 }
 
-func TestStructuredDecisionRejectWithFeedback(t *testing.T) {
+func TestStructuredDecisionLegacyReplyAndSkip(t *testing.T) {
 	t.Parallel()
-	st, _, ts, tp := setupApprovalServerTest(t)
+	st, eng, ts, tp := setupApprovalServerTest(t)
 	h := ts.Config.Handler
 	ctx := context.Background()
 
@@ -265,12 +265,14 @@ func TestStructuredDecisionRejectWithFeedback(t *testing.T) {
 		},
 	}, http.StatusCreated, &created)
 
-	// Decline all options with user feedback.
+	for _, decision := range []string{"approve", "choose", "steer"} {
+		postJSON(t, h, "/api/v1/approvals/"+created.ID+"/resolve", map[string]any{"decision": decision}, http.StatusBadRequest, nil)
+	}
 	postJSON(t, h, "/api/v1/approvals/"+created.ID+"/resolve", map[string]any{
 		"decision": "reject", "reason": "两个方案都太重，改成按需加载",
 	}, http.StatusOK, &settled)
-	if settled.Status != store.ApprovalRejected || settled.ChosenOption != "" || settled.DecisionReason != "两个方案都太重，改成按需加载" {
-		t.Fatalf("unexpected rejected decision state: %+v", settled)
+	if settled.Status != store.ApprovalSteered || settled.ChosenOption != "" || settled.DecisionReason != "两个方案都太重，改成按需加载" {
+		t.Fatalf("unexpected decision reply state: %+v", settled)
 	}
 
 	var inbox struct {
@@ -279,18 +281,14 @@ func TestStructuredDecisionRejectWithFeedback(t *testing.T) {
 	}
 	getJSON(t, h, "/api/v1/inbox", &inbox)
 	if len(inbox.PendingApprovals) != 0 {
-		t.Fatalf("expected 0 pending approvals after decline, got %+v", inbox.PendingApprovals)
+		t.Fatalf("expected 0 pending approvals after reply, got %+v", inbox.PendingApprovals)
 	}
-	if len(inbox.HandledApprovals) != 1 || inbox.HandledApprovals[0].ID != created.ID || inbox.HandledApprovals[0].Status != store.ApprovalRejected {
-		t.Fatalf("expected rejected decision in handled approvals, got %+v", inbox.HandledApprovals)
+	if len(inbox.HandledApprovals) != 1 || inbox.HandledApprovals[0].ID != created.ID || inbox.HandledApprovals[0].Status != store.ApprovalSteered {
+		t.Fatalf("expected decision reply in handled approvals, got %+v", inbox.HandledApprovals)
 	}
 
 	waitApprovalReceiptAndReply(t, st, tp.ID, "【拍板回执】自定义回复", "两个方案都太重，改成按需加载")
-	for d := time.Now().Add(3 * time.Second); time.Now().Before(d); time.Sleep(25 * time.Millisecond) {
-		if cur, err := st.GetTopic(ctx, tp.ID); err == nil && cur.Status == store.TopicIdle {
-			break
-		}
-	}
+	eng.Wait()
 
 	// Skip decision without feedback -> writes skipped receipt without waking agent.
 	var skipCreated store.Approval
@@ -299,37 +297,22 @@ func TestStructuredDecisionRejectWithFeedback(t *testing.T) {
 		"options": []map[string]any{{"id": "opt-1", "label": "加埋点（推荐）", "recommended": true}, {"id": "opt-2", "label": "暂不加"}},
 	}, http.StatusCreated, &skipCreated)
 
-	countAgentReplies := func() int {
-		n := 0
-		if msgs, err := st.ListMessages(ctx, tp.ID, 0); err == nil {
-			for _, m := range msgs {
-				if m.SenderType == store.SenderAgent && m.AgentID == "mock-cat" {
-					n++
-				}
-			}
-		}
-		return n
-	}
-	agentRepliesBeforeSkip := countAgentReplies()
-
-	postJSON(t, h, "/api/v1/approvals/"+skipCreated.ID+"/resolve", map[string]any{"decision": "reject", "reason": ""}, http.StatusOK, nil)
-	foundSkipped := false
-	for d := time.Now().Add(3 * time.Second); time.Now().Before(d) && !foundSkipped; time.Sleep(25 * time.Millisecond) {
-		msgs, _ := st.ListMessages(ctx, tp.ID, 0)
-		for _, m := range msgs {
-			if m.SenderType == store.SenderSystem && strings.Contains(m.Content, "【拍板回执】已跳过「要不要顺手加埋点？」") {
-				foundSkipped = true
-				break
-			}
-		}
-	}
-	if !foundSkipped {
-		t.Fatalf("expected skipped decision receipt")
+	before, err := st.ListMessages(ctx, tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	time.Sleep(250 * time.Millisecond)
-	if after := countAgentReplies(); after != agentRepliesBeforeSkip {
-		t.Fatalf("skip must not wake agent (before=%d, after=%d)", agentRepliesBeforeSkip, after)
+	postJSON(t, h, "/api/v1/approvals/"+skipCreated.ID+"/resolve", map[string]any{"decision": "reject", "reason": ""}, http.StatusOK, &settled)
+	if settled.Status != store.ApprovalSkipped {
+		t.Fatalf("expected skip, got %+v", settled)
+	}
+	eng.Wait()
+	after, err := st.ListMessages(ctx, tp.ID, 0)
+	if err != nil || len(after) != len(before)+1 {
+		t.Fatalf("skip must add only a receipt: %d -> %d, %v", len(before), len(after), err)
+	}
+	if m := after[len(before)]; m.SenderType != store.SenderSystem || !strings.Contains(m.Content, "【拍板回执】已跳过「要不要顺手加埋点？」") {
+		t.Fatalf("unexpected skip receipt: %+v", m)
 	}
 	if updatedTopic, err := st.GetTopic(ctx, tp.ID); err != nil || updatedTopic.Status != store.TopicIdle {
 		t.Fatalf("expected topic to return to idle after skip, got %+v (err=%v)", updatedTopic, err)
@@ -389,6 +372,9 @@ func TestScheduleSideEffectGateApproveRejectAndCancel(t *testing.T) {
 
 	// 4. Propose schedule.delete and REJECT it -> schedule remains intact.
 	delProp := propose("schedule.delete", map[string]any{"scheduleId": schedules[0].ID}, http.StatusCreated)
+	for _, decision := range []string{"steer", "skip"} {
+		postJSON(t, h, "/api/v1/approvals/"+delProp.ID+"/resolve", map[string]any{"decision": decision, "reason": "keep"}, http.StatusBadRequest, nil)
+	}
 	var delSettled store.Approval
 	postJSON(t, h, "/api/v1/approvals/"+delProp.ID+"/resolve", map[string]any{"decision": "reject", "reason": "保留早报任务"}, http.StatusOK, &delSettled)
 	if delSettled.Status != store.ApprovalRejected || delSettled.DecisionReason != "保留早报任务" {

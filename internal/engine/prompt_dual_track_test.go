@@ -103,7 +103,7 @@ func TestHistoryDualReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := strings.Repeat("批", 1999) + "末"
-	_, err = e.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "choose", Reason: note})
+	_, err = e.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "choose", Option: card.Options[0].ID, Reason: note})
 	if err != nil {
 		t.Fatal(err)
 	}

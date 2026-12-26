@@ -8,7 +8,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { Agent, Approval, WorkCardRef } from "../lib/api";
+import type { Agent, Approval, ApprovalResolveDecision, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
   EVOLUTION_APPLY_ACTION,
@@ -42,11 +42,11 @@ type Props = (
   agents: Agent[];
   onResolve: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<Approval | void>;
 };
 
-type SubmittingAction = "approve" | "reject" | "choose" | "skip" | null;
+type SubmittingAction = ApprovalResolveDecision | null;
 
 export function InlineApprovalCard(props: Props) {
   return <ApprovalCard key={`${props.hostId ?? ""}:${props.approval.id}`} {...props} />;
@@ -262,7 +262,6 @@ function ApprovalDecisionFooter({
   canSubmit,
   submitting,
   submittingAction,
-  errMsg,
   onSkip,
   onSubmit,
 }: {
@@ -273,7 +272,6 @@ function ApprovalDecisionFooter({
   canSubmit: boolean;
   submitting: boolean;
   submittingAction: SubmittingAction;
-  errMsg: string;
   onSkip: () => void;
   onSubmit: () => void;
 }) {
@@ -308,17 +306,15 @@ function ApprovalDecisionFooter({
         >
           <Check size={13} />
           <span>
-            {submittingAction === "choose" || submittingAction === "reject"
+            {submittingAction === "choose" || submittingAction === "steer"
               ? L("提交中…", "Submitting…")
-              : errMsg
-                ? L("重试提交", "Retry")
-                : picked
-                  ? count
-                    ? L("提交方案和意见", "Submit with comment")
-                    : L("提交方案", "Submit choice")
-                  : count
-                    ? L("发送回复", "Send reply")
-                    : L("提交", "Submit")}
+              : picked
+                ? count
+                  ? L("提交方案和意见", "Submit with comment")
+                  : L("提交方案", "Submit choice")
+                : count
+                  ? L("发送回复", "Send reply")
+                  : L("提交", "Submit")}
           </span>
         </button>
       </div>
@@ -343,7 +339,7 @@ function ApprovalActionFooter({
   setRejectOpen: (open: boolean) => void;
   rejectReason: string;
   setRejectReason: (reason: string) => void;
-  onRunResolve: (body: { decision: "approve" | "reject" | "choose"; reason?: string }) => void;
+  onRunResolve: (body: { decision: ApprovalResolveDecision; reason?: string }) => void;
 }) {
   const { L } = useI18n();
   const rejectInputRef = useRef<HTMLInputElement>(null);
@@ -549,6 +545,7 @@ function useApprovalCardController({
     const line = L("请补发《" + name + "》", "Please resend " + name);
     updateDraft((prev) => ({
       ...prev,
+      pickedOptId: "",
       customNote: appendReplacementRequest(prev?.customNote ?? "", line),
     }));
     setPreview(null);
@@ -564,11 +561,10 @@ function useApprovalCardController({
 
   const submitting = submittingAction !== null;
   const runResolve = async (
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
-    actionKey: Exclude<SubmittingAction, null> = body.decision,
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ): Promise<{ ok: boolean; approval?: Approval }> => {
     if (submitting) return { ok: false };
-    setSubmittingAction(actionKey);
+    setSubmittingAction(body.decision);
     setErrMsg("");
     try {
       const settled = await onResolve(approval.id, body);
@@ -669,8 +665,7 @@ function ApprovalCardFooter({
         canSubmit={decisionForm.canSubmit}
         submitting={ctrl.submitting}
         submittingAction={ctrl.submittingAction}
-        errMsg={ctrl.errMsg}
-        onSkip={() => void ctrl.runResolve(buildDecisionSkipSubmission(), "skip")}
+        onSkip={() => void ctrl.runResolve(buildDecisionSkipSubmission())}
         onSubmit={onSubmitDecision}
       />
     );
@@ -722,7 +717,7 @@ function ApprovalCard({
 
   const submitDecision = () => {
     if (!decisionForm.submission) return;
-    void ctrl.runResolve(decisionForm.submission, decisionForm.submission.decision);
+    void ctrl.runResolve(decisionForm.submission);
   };
 
   return (

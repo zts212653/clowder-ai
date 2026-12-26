@@ -685,6 +685,15 @@ func TestSteerAndHistoryCarryAttachments(t *testing.T) {
 	mustPost(t, eng, tp.ID, "@claude 开始排查")
 	<-started
 
+	// A skip must leave the next live delivery for the human interjection below.
+	ctx := context.Background()
+	card, err := st.CreateApproval(ctx, store.Approval{TopicID: tp.ID, AgentID: "claude", Kind: store.ApprovalKindDecision, ActionType: "decision.choice", Title: "继续？"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "skip", Reason: "draft"}); err != nil || got.Status != store.ApprovalSkipped || got.DecisionReason != "" {
+		t.Fatalf("skip: %+v, %v", got, err)
+	}
 	att := store.Attachment{
 		ID: "att-12345678", Name: "bug-screen.png", MimeType: "image/png",
 		Size: 1024, Path: "/tmp/bug-screen.png", IsImage: true,

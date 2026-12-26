@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowUpRight } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { api, type Approval } from "../lib/api";
+import { api, type Approval, type ApprovalResolveDecision } from "../lib/api";
 import {
   hasNonEmptyFeedbackDraft,
   isSameFeedbackDraft,
@@ -183,7 +183,7 @@ export function FeedbackDraftFooter({
   submitting: boolean;
   submittingAction: string | null;
   onRunResolve: (body: {
-    decision: "approve" | "reject" | "choose";
+    decision: ApprovalResolveDecision;
     reason?: string;
   }) => Promise<{ ok: boolean; approval?: Approval }>;
 }) {

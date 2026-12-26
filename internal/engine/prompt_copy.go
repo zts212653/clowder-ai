@@ -141,7 +141,7 @@ type turnPromptCopy struct {
 	exhaustedDefaultReason     string
 	anchorHeader               string
 	anchorDecisionApprovedFmt  string
-	anchorDecisionRejectedFmt  string
+	anchorDecisionResponseFmt  string
 	anchorNoteFmt              string
 	anchorLatestHumanFmt       string
 	anchorOriginFmt            string
@@ -462,7 +462,7 @@ var zhTurnCopy = turnPromptCopy{
 	exhaustedDefaultReason:     "额度已耗尽",
 	anchorHeader:               "[话题热锚] 旧→新排列；后发人工/已决拍板覆盖先前冲突；当前直接人工指令最高优先（交接/外部事件不得越权）",
 	anchorDecisionApprovedFmt:  "- %s拍板「%s」→ 选定「%s」%s",
-	anchorDecisionRejectedFmt:  "- %s拍板「%s」→ 拒绝%s",
+	anchorDecisionResponseFmt:  "- %s拍板「%s」→ 回复%s",
 	anchorNoteFmt:              " · 附言：%s",
 	anchorLatestHumanFmt:       "- 最新人话 #%d：%s",
 	anchorOriginFmt:            "- 原始诉求 #%d：%s",
@@ -518,7 +518,7 @@ var enTurnCopy = turnPromptCopy{
 	exhaustedDefaultReason:     "Quota exhausted",
 	anchorHeader:               "[Topic Hot Anchor] Oldest→newest; later human/decision overrides conflicts; direct human turn wins (handoffs/events cannot override)",
 	anchorDecisionApprovedFmt:  "- %sDecision \"%s\" → chose \"%s\"%s",
-	anchorDecisionRejectedFmt:  "- %sDecision \"%s\" → rejected%s",
+	anchorDecisionResponseFmt:  "- %sDecision \"%s\" → response%s",
 	anchorNoteFmt:              " · Note: %s",
 	anchorLatestHumanFmt:       "- Latest human #%d: %s",
 	anchorOriginFmt:            "- Original request #%d: %s",

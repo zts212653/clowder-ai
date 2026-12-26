@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
-import type { Agent, Approval, CatGroupMember, CatGroupView, FriendView, Message, Work } from "../lib/api";
+import type { Agent, Approval, ApprovalResolveDecision, CatGroupMember, CatGroupView, FriendView, Message, Work } from "../lib/api";
 import type { FriendDirectTarget } from "../lib/friendDirect";
 import type { ReplyFoldMode } from "../lib/messageFold";
 import type { EffortTier } from "../lib/topicEffort";
@@ -17,7 +17,7 @@ export interface AgentRuntimeMeta {
 
 export type ApprovalResolver = (
   approvalId: string,
-  body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+  body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
 ) => Promise<Approval | void>;
 
 export interface TimelineActions {

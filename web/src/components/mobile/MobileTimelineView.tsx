@@ -13,6 +13,7 @@ import type {
   ActiveAgentState,
   Agent,
   Approval,
+  ApprovalResolveDecision,
   CatGroupMember,
   DeliveryMode,
   DetectedHarness,
@@ -78,7 +79,7 @@ export interface MobileTimelineViewProps {
   onSelectFriendTopic: (topic: Topic) => void;
   onResolveApproval: (
     approvalId: string,
-    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<void>;
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;

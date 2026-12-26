@@ -92,15 +92,12 @@ func (e *Engine) SetApprovalCreatePolicy(fn ApprovalCreatePolicy) {
 // ResolveApprovalInput represents a human resolving an approval from either the Inbox
 // drawer or the in-topic approval card.
 //
-// For `kind == decision`, `Decision == "reject"` encodes two distinct outcomes:
-//   - non-empty `Reason`: user submitted a custom response instead of preset options
-//     (writes a custom-response receipt and wakes the proposing agent);
-//   - empty `Reason`: user skipped the decision card (writes a skipped receipt and
-//     clears the pending item without waking the agent so it does not race with the
-//     user's next chat message).
+// On decision cards, "steer" requires a non-empty reply and "skip" leaves a
+// receipt without interrupting or waking the agent. Legacy "reject" maps to
+// "steer" with a non-empty reason and "skip" otherwise.
 type ResolveApprovalInput struct {
 	ApprovalID string
-	Decision   string // "approve" | "reject" | "choose"
+	Decision   string // "approve" | "reject" | "choose" | "steer" | "skip"
 	Option     string // option ID or label (for decision kind)
 	Reason     string // rejection reason, custom decision response, or optional human note
 	DecidedBy  string

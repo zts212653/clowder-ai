@@ -139,7 +139,7 @@ func writeTopicAnchor(b *strings.Builder, msgs []store.Message, trigger store.Me
 	count := 0
 	for i := range decisions {
 		a := &decisions[i]
-		if a.Status == store.ApprovalCanceled || (a.Status == store.ApprovalRejected && strings.TrimSpace(a.DecisionReason) == "") {
+		if a.Status == store.ApprovalCanceled || a.IsSkippedDecision() {
 			continue
 		}
 		item := anchorDecisionPlacement(a, scan)
@@ -165,7 +165,7 @@ func writeTopicAnchor(b *strings.Builder, msgs []store.Message, trigger store.Me
 			if a.Status == store.ApprovalApproved {
 				return fmt.Sprintf(c.anchorDecisionApprovedFmt, label, t, o, extra)
 			}
-			return fmt.Sprintf(c.anchorDecisionRejectedFmt, label, t, extra)
+			return fmt.Sprintf(c.anchorDecisionResponseFmt, label, t, extra)
 		}
 		cost := 1 + utf8.RuneCountInString(render("", "", ""))
 		if count == 0 {

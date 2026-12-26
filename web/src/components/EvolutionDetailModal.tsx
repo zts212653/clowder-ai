@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, ArrowUpRight, Check, History, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
-import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
+import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
 import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
   classifyEvolutionLoadError,
@@ -529,7 +529,7 @@ export function EvolutionApprovalFooter({
   hostId?: string;
   hostName?: string;
   submitting: boolean;
-  submittingAction: "approve" | "reject" | "choose" | "skip" | null;
+  submittingAction: ApprovalResolveDecision | null;
   settledSummary: ReactNode;
   onRunResolve: (body: { decision: "approve" | "reject" }) => Promise<unknown>;
 }) {
