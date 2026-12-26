@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -16,7 +14,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func TestEvolutionApplyCLIResolveRejected(t *testing.T) {
+func TestEvolutionApplyCLIResolveLegacyPendingRejected(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "cli-evolution.db")
 	st, err := store.Open(dbPath)
@@ -46,26 +44,17 @@ func TestEvolutionApplyCLIResolveRejected(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	raw, _ := json.Marshal(map[string]any{
-		"topicId": tp.ID, "fromAgentId": "mock-cli", "kind": store.ApprovalKindAction,
-		"actionType": engine.ActionEvolutionApply,
-		"payload": map[string]any{
-			"targetType": "profile", "targetId": "mock-cli", "field": "cautions",
-			"baseVersion": ag.Profile.Version, "afterText": "新注意",
-		},
+	payload, _ := json.Marshal(map[string]any{
+		"targetType": "profile", "targetId": "mock-cli", "field": "cautions",
+		"baseVersion": ag.Profile.Version, "baseText": old, "afterText": "新注意",
 	})
-	resp, err := http.Post(ts.URL+"/api/v1/approvals", "application/json", bytes.NewReader(raw))
+	approval, err := st.CreateApproval(ctx, store.Approval{
+		TopicID: tp.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply,
+		Title: "更新成员画像：斑斑 · 注意", PayloadJSON: string(payload),
+		Status: store.ApprovalPending, ExecStatus: store.ApprovalExecNone, WakePolicy: store.ApprovalWakeOnReject,
+	})
 	if err != nil {
-		t.Fatalf("propose: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("propose status=%d body=%s", resp.StatusCode, body)
-	}
-	var approval store.Approval
-	if err := json.Unmarshal(body, &approval); err != nil {
-		t.Fatalf("decode approval: %v", err)
+		t.Fatalf("seed legacy pending approval: %v", err)
 	}
 
 	var out bytes.Buffer

@@ -65,8 +65,8 @@ func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder companion list [--json]")
 	fmt.Fprintln(w, "  clowder companion organize [--json]")
-	fmt.Fprintln(w, "  clowder companion memory set <id> --content <text> [--sources <a,b>] [--expected-version <N>] [--json]")
-	fmt.Fprintln(w, "  clowder companion memory clear <id> [--expected-version <N>] [--json]")
+	fmt.Fprintln(w, "  clowder companion memory set <id> --content <text> --expected-version <N> --evidence <topicId:messageId> [--sources <a,b>] [--json]")
+	fmt.Fprintln(w, "  clowder companion memory clear <id> --expected-version <N> --evidence <topicId:messageId> [--json]")
 	fmt.Fprintln(w, "  clowder companion memory rm <id>... [--api <url>] [--json]")
 	fmt.Fprintln(w, "  clowder companion loop add <title> --due <RFC3339|2h|1d|3d|1w> [--when <note>] [--desc <text>] [--topic <topicId>] [--memory <id>] [--json]")
 	fmt.Fprintln(w, "  clowder companion loop update <id> [--title <text>] [--desc <text>] [--due <RFC3339|2h|1d|3d|1w>] [--when <note>] [--topic <topicId>] [--json]")
@@ -250,8 +250,10 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		payload := map[string]any{
 			"content": *content,
 		}
+		hasExpectedVersion := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "expected-version" {
+				hasExpectedVersion = true
 				payload["expectedVersion"] = *expectedVersion
 			}
 		})
@@ -261,18 +263,14 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		}
 		base := resolvePeerAPIURL(*apiFlag, defaultDB)
 		if evolutionProposalEnv() != "" {
-			cur, err := fetchCompanionMemory(base, id)
-			if err != nil {
-				return err
+			if !hasExpectedVersion {
+				return fmt.Errorf("Agent 写入活记忆必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
 			}
-			baseVersion := cur.Version
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "expected-version" {
-					baseVersion = *expectedVersion
-				}
-			})
+			if *expectedVersion < 0 {
+				return fmt.Errorf("--expected-version must be >= 0")
+			}
 			srcs := dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
-			return submitCompanionMemoryProposal(base, id, baseVersion, *content, srcs, false, evidenceFlags, *asJSON, out)
+			return submitCompanionMemoryProposal(base, id, *expectedVersion, *content, srcs, false, evidenceFlags, *asJSON, out)
 		}
 		var mem companion.Memory
 		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
@@ -305,24 +303,22 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 		}
 		id := strings.TrimSpace(fs.Arg(0))
 		payload := map[string]any{"content": ""}
+		hasExpectedVersion := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "expected-version" {
+				hasExpectedVersion = true
 				payload["expectedVersion"] = *expectedVersion
 			}
 		})
 		base := resolvePeerAPIURL(*apiFlag, defaultDB)
 		if evolutionProposalEnv() != "" {
-			cur, err := fetchCompanionMemory(base, id)
-			if err != nil {
-				return err
+			if !hasExpectedVersion {
+				return fmt.Errorf("Agent 清空活记忆必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
 			}
-			baseVersion := cur.Version
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "expected-version" {
-					baseVersion = *expectedVersion
-				}
-			})
-			return submitCompanionMemoryProposal(base, id, baseVersion, "", nil, false, evidenceFlags, *asJSON, out)
+			if *expectedVersion < 0 {
+				return fmt.Errorf("--expected-version must be >= 0")
+			}
+			return submitCompanionMemoryProposal(base, id, *expectedVersion, "", nil, false, evidenceFlags, *asJSON, out)
 		}
 		var mem companion.Memory
 		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {

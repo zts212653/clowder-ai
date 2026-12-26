@@ -25,6 +25,11 @@ type RecentCrossTopicMessage struct {
 
 const publicMessageEffectiveTSExpr = `COALESCE(NULLIF(m.updated_at, ''), m.created_at)`
 
+// publicCollaborationSenderFilter selects user/agent messages plus settled local
+// approval/decision receipts (SenderSystem with a known receipt marker) while
+// excluding unrelated system noise.
+const publicCollaborationSenderFilter = `(m.sender_type IN ('user', 'agent') OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
+
 // nonDMTopicScopeFilter rejects friend and cat-group conversation topics from
 // cross-topic reads (long-term memory ingestion / companion organizer) whose
 // contents belong to DM-like scopes. Shared by all such queries so the scope
@@ -285,7 +290,7 @@ func (s *Store) CountCompletedPublicMessagesSince(ctx context.Context, since tim
 			SELECT COUNT(1) FROM messages m
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
-			  AND m.sender_type IN ('user', 'agent')
+			  AND `+publicCollaborationSenderFilter+`
 			  AND TRIM(m.content) != ''`,
 		).Scan(&count)
 	} else {
@@ -293,7 +298,7 @@ func (s *Store) CountCompletedPublicMessagesSince(ctx context.Context, since tim
 			SELECT COUNT(1) FROM messages m
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
-			  AND m.sender_type IN ('user', 'agent')
+			  AND `+publicCollaborationSenderFilter+`
 			  AND TRIM(m.content) != ''
 			  AND `+publicMessageEffectiveTSExpr+` > ?`,
 			formatSortableTimestamp(since),
@@ -355,7 +360,7 @@ func (s *Store) ListRecentPublicMessagesSince(ctx context.Context, since time.Ti
 			LEFT JOIN topics t ON t.id = m.topic_id
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
-			  AND m.sender_type IN ('user', 'agent')
+			  AND `+publicCollaborationSenderFilter+`
 			  AND TRIM(m.content) != ''`+nonDMTopicScopeFilter+`
 			ORDER BY effective_ts DESC, m.id DESC
 			LIMIT ?`, append(topicScopeFilterArgs(), limit)...)
@@ -367,7 +372,7 @@ func (s *Store) ListRecentPublicMessagesSince(ctx context.Context, since time.Ti
 			LEFT JOIN topics t ON t.id = m.topic_id
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
-			  AND m.sender_type IN ('user', 'agent')
+			  AND `+publicCollaborationSenderFilter+`
 			  AND TRIM(m.content) != ''`+nonDMTopicScopeFilter+`
 			  AND `+publicMessageEffectiveTSExpr+` > ?
 			ORDER BY effective_ts ASC, m.id ASC
@@ -553,7 +558,7 @@ func (s *Store) ListLatestPublicMessagesForTopic(ctx context.Context, topicID st
 		WHERE m.topic_id = ?
 		  AND (m.channel = '' OR m.channel = 'public')
 		  AND m.status != 'streaming'
-		  AND m.sender_type IN ('user', 'agent')
+		  AND `+publicCollaborationSenderFilter+`
 		  AND TRIM(m.content) != ''`+nonDMTopicScopeFilter+`
 		ORDER BY effective_ts DESC, m.seq DESC
 		LIMIT ?`, append([]any{topicID}, append(topicScopeFilterArgs(), limit)...)...)
