@@ -124,7 +124,6 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
           hasMoreOnServer: stream.resolvedHasMoreMessages,
           loadingOlderMessages: stream.resolvedLoadingOlderMessages,
           onLoadOlderMessages: stream.loadOlderMessages,
-          onEnsureAllMessagesLoaded: stream.ensureAllMessagesLoaded,
           onBackfillToAnchor: stream.backfillToAnchor,
           onLoadMessagesToSeq: stream.loadMessagesToSeq,
           onSearchHit: onSearchHit ?? noop,
@@ -273,6 +272,18 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
         await act(async () => { FakeEventSource.instances.at(-1)!.emit("ready", {}); });
         await drain(undefined, 8);
         assert.equal(errPageCalls, 1, "500 on backfill page must terminate after 1 request without looping");
+
+        // Each new inbox click can retry the same unloaded ID after restoration.
+        const handled: number[] = [];
+        for (const focusMessageSeq of [1, 2]) {
+          await render({
+            topic: tp500, topics: [tp500], viewedId: "tp-500", withScroll: true,
+            focusMessageId: "m20", focusMessageSeq, onFocusMessageHandled: (seq) => handled.push(seq!),
+          });
+          await drain();
+          assert.equal(errPageCalls, 1 + focusMessageSeq);
+        }
+        assert.deepEqual(handled, [1, 2]);
 
         // 5. Tokenized pagination lock across A -> B -> A prevents late first-visit page from releasing second-visit lock.
         const tpLockA = makeTopic({ id: "tp-lock-a", unreadCount: 0, lastReadSeq: 120 });

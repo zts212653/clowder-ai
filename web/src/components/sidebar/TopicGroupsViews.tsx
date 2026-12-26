@@ -364,7 +364,6 @@ export function TopicGroupsOverlay({
   context,
   busy,
   error,
-  onBeginTask,
   onUpdateTask,
   onClearError,
   onCloseSmart,
@@ -378,7 +377,6 @@ export function TopicGroupsOverlay({
   context: SmartContext;
   busy: boolean;
   error: string;
-  onBeginTask: (id: string) => void;
   onUpdateTask: (id: string, v?: SuggestTask) => void;
   onClearError: () => void;
   onCloseSmart: () => void;
@@ -393,7 +391,6 @@ export function TopicGroupsOverlay({
           {...context}
           project={smartProject}
           task={smartTask}
-          beginTask={() => onBeginTask(smart.id)}
           updateTask={(v) => onUpdateTask(smart.id, v)}
           busy={busy}
           error={error}

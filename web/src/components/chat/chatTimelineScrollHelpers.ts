@@ -203,7 +203,6 @@ export interface ScrollRuntime {
   attemptedBackfillKey: string | null;
   backfillExhaustedKey: string | null;
   onLoadOlderMessages?: () => void;
-  onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   setHighlightedMsgId: Dispatch<SetStateAction<string | null>>;
   setShowJumpToBottom: Dispatch<SetStateAction<boolean>>;
@@ -225,7 +224,6 @@ export function createScrollRuntime(init: {
   loadingOlderMessages: boolean;
   focusPending: boolean;
   onLoadOlderMessages?: () => void;
-  onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   setHighlightedMsgId: Dispatch<SetStateAction<string | null>>;
   setShowJumpToBottom: Dispatch<SetStateAction<boolean>>;
@@ -261,7 +259,6 @@ export function createScrollRuntime(init: {
     attemptedBackfillKey: null,
     backfillExhaustedKey: null,
     onLoadOlderMessages: init.onLoadOlderMessages,
-    onEnsureAllMessagesLoaded: init.onEnsureAllMessagesLoaded,
     onBackfillToAnchor: init.onBackfillToAnchor,
     setHighlightedMsgId: init.setHighlightedMsgId,
     setShowJumpToBottom: init.setShowJumpToBottom,

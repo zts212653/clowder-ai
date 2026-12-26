@@ -203,7 +203,6 @@ function TopicChatSlot(
       hasMoreMessages={stream.resolvedHasMoreMessages}
       loadingOlderMessages={stream.resolvedLoadingOlderMessages}
       onLoadOlderMessages={stream.loadOlderMessages}
-      onEnsureAllMessagesLoaded={stream.ensureAllMessagesLoaded}
       onBackfillToAnchor={stream.backfillToAnchor}
       agents={workspace.agents}
       harnesses={extras.harnesses}

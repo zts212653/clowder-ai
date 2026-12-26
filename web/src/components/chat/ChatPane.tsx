@@ -81,7 +81,6 @@ interface ChatPaneProps {
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
-  onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   agents: Agent[];
   harnesses?: DetectedHarness[];
@@ -645,7 +644,6 @@ export function ChatPane(props: ChatPaneProps) {
     hasMoreOnServer: props.hasMoreMessages,
     loadingOlderMessages: props.loadingOlderMessages,
     onLoadOlderMessages: props.onLoadOlderMessages,
-    onEnsureAllMessagesLoaded: props.onEnsureAllMessagesLoaded,
     onBackfillToAnchor: props.onBackfillToAnchor,
     focusMessageId: props.focusMessageId,
     focusTargetSeq: props.focusTargetSeq,
