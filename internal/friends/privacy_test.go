@@ -147,7 +147,7 @@ func TestExposedCatsForFriendSingleDefaultWhenGlobalDefaultUncallable(t *testing
 
 func TestFriendReplyPolicy(t *testing.T) {
 	t.Parallel()
-	for raw, want := range map[string]string{"": "auto", "auto": "auto", "ask_before_send": "ask_before_send", "future": "ask_before_send", " ": "ask_before_send"} {
+	for raw, want := range map[string]string{"": "ask_before_send", "auto": "auto", "ask_before_send": "ask_before_send", "future": "ask_before_send", " ": "ask_before_send"} {
 		if got := EffectiveReplyPolicy(Friend{ReplyPolicy: raw}); got != want {
 			t.Errorf("%q: got %q", raw, got)
 		}
@@ -157,10 +157,10 @@ func TestFriendReplyPolicy(t *testing.T) {
 	if err := fm.store.upsertFriend(f); err != nil {
 		t.Fatal(err)
 	}
-	if fm.Snapshot(context.Background()).Friends[0].ReplyPolicy != ReplyPolicyAuto {
-		t.Fatal("new friend should default to auto")
+	if fm.Snapshot(context.Background()).Friends[0].ReplyPolicy != ReplyPolicyAskBeforeSend {
+		t.Fatal("new friend should default to ask_before_send")
 	}
-	policy := ReplyPolicyAskBeforeSend
+	policy := ReplyPolicyAuto
 	if _, err := fm.UpdateFriendFields(context.Background(), f.DeviceID, nil, nil, &policy, nil, nil); err != nil {
 		t.Fatal(err)
 	}

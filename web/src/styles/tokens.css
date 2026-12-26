@@ -46,6 +46,8 @@
   --amber-tint: rgba(196, 127, 23, 0.09);
   --danger: #d94343;
   --danger-tint: rgba(217, 67, 67, 0.1);
+  --danger-solid: #d94343;
+  --danger-solid-hover: #be3333;
 
   /* Reasoning effort semantic heat scale (0=off/min -> 5=ultra/persistent) */
   --effort-0-bg: rgba(74, 56, 38, 0.068);
@@ -117,6 +119,8 @@
   --amber-tint: rgba(230, 169, 68, 0.14);
   --danger: #ff7369;
   --danger-tint: rgba(255, 115, 105, 0.16);
+  --danger-solid: #d94b45;
+  --danger-solid-hover: #c33d38;
 
   /* Reasoning effort semantic heat scale (dark) */
   --effort-0-bg: rgba(255, 255, 255, 0.075);

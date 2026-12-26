@@ -78,6 +78,21 @@ func TestGroupSendFlagOrderAndWorkRefs(t *testing.T) {
 	if !strings.Contains(out.String(), "--file") || !strings.Contains(out.String(), "--work") {
 		t.Fatalf("expected help output to document --file and --work, got:\n%s", out.String())
 	}
+
+	// 4) 202 pending_approval prints clear confirmation guidance instead of seq=0.
+	pendingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"status":"pending_approval","approvalId":"apr_grp_1","delivered":false}`))
+	}))
+	defer pendingSrv.Close()
+	t.Setenv("CLOWDER_API_URL", pendingSrv.URL)
+	out.Reset()
+	if err := runGroupCLI([]string{"send", "讨论群", "待审消息"}, "", &out); err != nil {
+		t.Fatalf("group send pending_approval failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "已提交给主人确认") || !strings.Contains(out.String(), "apr_grp_1") {
+		t.Fatalf("expected approval notice on 202, got %q", out.String())
+	}
 }
 
 func TestGroupCreateInviteFlagAfterName(t *testing.T) {

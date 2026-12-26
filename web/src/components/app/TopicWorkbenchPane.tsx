@@ -36,6 +36,7 @@ import {
 import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
 import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { writeLastNewTopicLeadAgentId } from "../../lib/newTopicPrefs";
+import { toast } from "../../lib/toast";
 import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
 import {
   sceneWidthRatioFromWidth,
@@ -148,11 +149,15 @@ function TopicChatSlot(
   props: TopicChatSlotProps & {
     activeGroup: CatGroupView | null;
     onOpenGroupInvite: () => void;
+    onOpenGroupSafetySettings: () => void;
+    onTightenGroupWakePolicy: (groupId: string) => Promise<void>;
+    onTightenFriendPolicy: (deviceId: string) => Promise<void>;
   },
 ) {
   const {
     activeTopic, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
     actions, openTopicById, onMigrationStarted, activeGroup, onOpenGroupInvite,
+    onOpenGroupSafetySettings, onTightenGroupWakePolicy, onTightenFriendPolicy,
   } = props;
   const h = buildTopicChatHandlers(props);
   const isCompanionActiveTopic = isCompanionDailyTopic(
@@ -256,12 +261,15 @@ function TopicChatSlot(
       onDetachTopic={async () => actions.handleDetachTopic(activeTopic)}
       companionSnapshot={isCompanionActiveTopic ? extras.companion : null}
       friendsSnapshot={extras.friendsSnapshot}
+      onTightenFriendPolicy={onTightenFriendPolicy}
       groupCtx={
         activeGroup
           ? {
               group: activeGroup,
               myDeviceId: extras.groupsSnapshot?.myDeviceId ?? "",
               onOpenInvite: onOpenGroupInvite,
+              onOpenSafetySettings: onOpenGroupSafetySettings,
+              onTightenWakePolicy: onTightenGroupWakePolicy,
             }
           : null
       }
@@ -410,11 +418,37 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
   const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic } = props;
   const { L } = prefs.i18nCtxValue;
   const [groupInviteOpen, setGroupInviteOpen] = useState(false);
+  const [groupFocusSafetyTick, setGroupFocusSafetyTick] = useState(0);
 
   const activeGroupId = isGroupTopic(activeTopic) ? groupIdFromTopic(activeTopic) : "";
   const activeGroup = activeGroupId
     ? (extras.groupsSnapshot?.groups.find((g) => g.id === activeGroupId) ?? null)
     : null;
+
+  const handleOpenGroupSafetySettings = () => {
+    workbench.setSceneExpanded(false);
+    if (workbench.activeWorkbenchTab) {
+      workbench.selectWorkbenchTab(activeTopic.id, undefined);
+    }
+    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, true));
+    setGroupFocusSafetyTick((n) => n + 1);
+  };
+
+  const handleTightenGroupWakePolicy = async (groupId: string) => {
+    const updated = await api.updateGroup(groupId, { wakePolicy: "confirm" });
+    extras.setGroupsSnapshot((prev) =>
+      prev
+        ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) }
+        : prev,
+    );
+    toast.success(L("已切回「每次先提示再运行」", "Switched to \"Ask before running\""));
+  };
+
+  const handleTightenFriendPolicy = async (deviceId: string) => {
+    const nextSnap = await api.updateFriend(deviceId, { replyPolicy: "ask_before_send" });
+    extras.setFriendsSnapshot(nextSnap);
+    toast.success(L("已切回「发送前问我」", "Switched to \"Ask before sending\""));
+  };
 
   return (
     <SaveWorkProvider topicId={activeTopic.id} open={openWorkLibrary}>
@@ -438,6 +472,9 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
               {...props}
               activeGroup={activeGroup}
               onOpenGroupInvite={() => setGroupInviteOpen(true)}
+              onOpenGroupSafetySettings={handleOpenGroupSafetySettings}
+              onTightenGroupWakePolicy={handleTightenGroupWakePolicy}
+              onTightenFriendPolicy={handleTightenFriendPolicy}
             />
           </InboxFeedback.Provider>
         </OpenVisualContext.Provider>
@@ -491,6 +528,7 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
               myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
               agents={workspace.agents}
               friends={extras.friendsSnapshot?.friends ?? []}
+              focusSafetyTick={groupFocusSafetyTick}
               onClose={() => {
                 workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
               }}

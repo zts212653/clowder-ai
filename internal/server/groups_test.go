@@ -522,6 +522,12 @@ func TestSendGroupMessageCLIAgentBranchMirrorsToLocalTopicWithAttachment(t *test
 		t.Fatal(err)
 	}
 
+	// Explicitly enable auto wake policy so the CLI cat relay sends immediately (new groups default to confirm).
+	wakeAll := store.GroupWakeAll
+	if _, err := gmA.UpdateGroupSettings(ctx, created.ID, nil, nil, &wakeAll); err != nil {
+		t.Fatal(err)
+	}
+
 	tmpFile := filepath.Join(t.TempDir(), "report.md")
 	wantBytes := []byte("# report\ncat cli mirror ok\n")
 	if err := os.WriteFile(tmpFile, wantBytes, 0o600); err != nil {
@@ -555,7 +561,7 @@ func TestSendGroupMessageCLIAgentBranchMirrorsToLocalTopicWithAttachment(t *test
 	if mirrored == nil {
 		t.Fatalf("expected CLI cat message mirrored in A local topic, msgs=%+v", msgsA)
 	}
-	if mirrored.EventMeta == nil || !strings.Contains(mirrored.EventMeta.Title, "kind=cat|") || !strings.Contains(mirrored.EventMeta.Title, "cat=斑斑·丰|") {
+	if mirrored.EventMeta == nil || !strings.Contains(mirrored.EventMeta.Title, "kind=cat|") || !strings.Contains(mirrored.EventMeta.Title, "cat=斑斑·丰|") || !strings.Contains(mirrored.EventMeta.Title, "|auth=auto") {
 		t.Fatalf("unexpected EventMeta on mirrored CLI cat message: %+v", mirrored.EventMeta)
 	}
 	if len(mirrored.Attachments) != 1 || mirrored.Attachments[0].URL == "" {
@@ -693,6 +699,10 @@ func TestServerGroupCLIUploadSensitiveBlocklist(t *testing.T) {
 
 	var created friends.GroupView
 	postJSON(t, srv.Handler(), "/api/v1/groups", `{"name":"敏感路径测试群"}`, http.StatusCreated, &created)
+	wakeAll := store.GroupWakeAll
+	if _, err := gm.UpdateGroupSettings(context.Background(), created.ID, nil, nil, &wakeAll); err != nil {
+		t.Fatal(err)
+	}
 	if err := gm.InviteMember(context.Background(), created.ID, friends.InviteTarget{
 		DeviceID: rmB.Identity().DeviceID(), SignPub: relay.B64U(rmB.Identity().PublicBytes()),
 		DisplayName: "小橘主人", Cats: []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
@@ -1012,5 +1022,148 @@ func TestDirectFriendGroupRevokePartialInviteAndStaleDBTruth(t *testing.T) {
 		if store.GroupIDFromExternalKey(tp2.ExternalKey) == gid1 {
 			t.Fatalf("SECURITY REGRESSION: reused expanded room %s despite hub reporting 3 members", gid1)
 		}
+	})
+}
+
+func TestGroupSafetyConfirmWakeApprovalAndCLIGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "老王")
+	seedTrustedFriendOnServer(t, srvB, stB, rmB, rmA, "政东")
+	nameA, nameB := "政东", "老王"
+	_, _ = stA.SetUserProfile(ctx, &nameA, nil)
+	_, _ = stB.SetUserProfile(ctx, &nameB, nil)
+
+	// 1) New group defaults to confirm.
+	var created friends.GroupView
+	postJSON(t, srvA.Handler(), "/api/v1/groups", `{"name":"安全闭环群","myCatIds":["banban"]}`, http.StatusCreated, &created)
+	if created.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("new group WakePolicy = %q, want confirm", created.WakePolicy)
+	}
+	if err := gmA.InviteMember(ctx, created.ID, friends.InviteTarget{
+		DeviceID: rmB.Identity().DeviceID(), SignPub: relay.B64U(rmB.Identity().PublicBytes()),
+		DisplayName: "老王", Cats: []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Under confirm, external @-mention with attachment creates a group.wake approval card instead of auto-waking.
+	sampleFile := filepath.Join(t.TempDir(), "spec.txt")
+	if err := os.WriteFile(sampleFile, []byte("secret-spec"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := gmB.UploadGroupFile(ctx, created.ID, sampleFile, "spec.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := gmB.SendHumanMessage(ctx, created.ID, "@政东/斑斑 帮我看下这个文件", []friends.GroupFileRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	waitCond := func(timeout time.Duration, fn func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			if fn() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for expected condition")
+	}
+
+	var wakeApr store.Approval
+	waitCond(3*time.Second, func() bool {
+		list, _ := stA.ListApprovals(ctx, store.ApprovalFilter{TopicID: created.TopicID, Status: "pending", Limit: 20})
+		for _, a := range list {
+			if a.ActionType == groupWakeAction {
+				wakeApr = a
+				return true
+			}
+		}
+		return false
+	})
+
+	// Approving group.wake decrypts lazy attachment and wakes local cat WITHOUT auth=auto badge.
+	resolved, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: wakeApr.ID, Decision: "approve"})
+	if err != nil || resolved.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("approve group.wake failed: err=%v status=%s execErr=%s", err, resolved.ExecStatus, resolved.ExecError)
+	}
+	waitCond(5*time.Second, func() bool {
+		msgs, _ := stA.ListMessages(ctx, created.TopicID, 0)
+		for _, m := range msgs {
+			if m.SenderType == store.SenderAgent && m.AgentID == "banban" && m.Status == store.StatusComplete {
+				if m.EventMeta != nil && m.EventMeta.TopicKey == "auth=auto" {
+					t.Errorf("approved group.wake reply must not be marked auth=auto: %+v", m.EventMeta)
+				}
+				return true
+			}
+		}
+		return false
+	})
+	// Trigger message attachment was decrypted during approval execution.
+	if srcMsg, gerr := stA.GetMessage(ctx, wakeApr.SourceMessageID); gerr != nil || len(srcMsg.Attachments) != 1 || srcMsg.Attachments[0].Path == "" {
+		t.Fatalf("expected decrypted attachment after group.wake approval, got msg=%+v err=%v", srcMsg, gerr)
+	}
+
+	// 3) Under confirm, CLI cat send (agentId set) returns 202 pending_approval; approving sends without auth=auto.
+	var pending struct {
+		Status     string `json:"status"`
+		ApprovalID string `json:"approvalId"`
+		Delivered  bool   `json:"delivered"`
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+created.ID+"/messages", map[string]any{
+		"text": "经审批发出的猫消息", "agentId": "banban",
+	}, http.StatusAccepted, &pending)
+	if pending.Status != "pending_approval" || pending.Delivered || pending.ApprovalID == "" {
+		t.Fatalf("expected 202 pending_approval for confirm group CLI cat send, got %+v", pending)
+	}
+	resSend, err := srvA.engine.ResolveApproval(ctx, engine.ResolveApprovalInput{ApprovalID: pending.ApprovalID, Decision: "approve"})
+	if err != nil || resSend.ExecStatus != store.ApprovalExecSucceeded {
+		t.Fatalf("approve group.send failed: err=%v status=%s execErr=%s", err, resSend.ExecStatus, resSend.ExecError)
+	}
+	msgsAfterApproved, _ := stA.ListMessages(ctx, created.TopicID, 0)
+	foundApprovedSend := false
+	for _, m := range msgsAfterApproved {
+		if m.Content == "经审批发出的猫消息" {
+			foundApprovedSend = true
+			if m.EventMeta != nil && strings.Contains(m.EventMeta.Title, "auth=auto") {
+				t.Fatalf("approved group.send must not carry auth=auto: %+v", m.EventMeta)
+			}
+		}
+	}
+	if !foundApprovedSend {
+		t.Fatalf("expected approved group.send message in topic")
+	}
+
+	// 4) Switching group to friends auto-wakes on friend @-mention and stamps auth=auto on the local cat reply.
+	wakeFriends := store.GroupWakeFriends
+	if _, err := gmA.UpdateGroupSettings(ctx, created.ID, nil, nil, &wakeFriends); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := gmB.SendHumanMessage(ctx, created.ID, "@政东/斑斑 自动唤醒测试", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(5*time.Second, func() bool {
+		msgs, _ := stA.ListMessages(ctx, created.TopicID, 0)
+		for _, m := range msgs {
+			if m.SenderType == store.SenderAgent && m.AgentID == "banban" && m.Status == store.StatusComplete &&
+				m.EventMeta != nil && m.EventMeta.EventType == engine.GroupEventType && m.EventMeta.TopicKey == "auth=auto" {
+				return true
+			}
+		}
+		return false
 	})
 }

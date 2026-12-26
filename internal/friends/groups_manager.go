@@ -499,7 +499,7 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 		RoomKeyB64: roomKey,
 		Epoch:      created.Epoch,
 		MyCatIDs:   myCatIDs,
-		WakePolicy: store.GroupWakeAll,
+		WakePolicy: store.GroupWakeConfirm,
 	})
 	if err != nil {
 		return GroupView{}, err

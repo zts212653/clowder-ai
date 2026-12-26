@@ -1,0 +1,249 @@
+/* Shared red danger confirmation modal, auto-allow warning pill, and inline tighten popover */
+
+.safety-danger-modal {
+  width: 440px;
+  max-width: 100%;
+  gap: 13px;
+}
+
+.safety-modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.safety-modal-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.safety-modal-icon.is-high {
+  background: var(--danger-solid);
+  color: var(--blue-on-solid);
+}
+
+.safety-modal-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.safety-modal-sub {
+  margin: 4px 0 0;
+  font-size: 0.89286rem;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+
+.safety-modal-list {
+  margin: 0;
+  padding: 10px 12px 10px 26px;
+  border-radius: 9px;
+  background: var(--subtle);
+  font-size: 0.85714rem;
+  color: var(--ink);
+  line-height: 1.6;
+}
+
+.safety-modal-list li + li {
+  margin-top: 3px;
+}
+
+.safety-modal-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.85714rem;
+  line-height: 1.48;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.safety-modal-ack input {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--danger-solid);
+  cursor: pointer;
+}
+
+.safety-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.btn.safety-danger-solid {
+  background: var(--danger-solid);
+  color: var(--blue-on-solid);
+  box-shadow: none;
+}
+
+.btn.safety-danger-solid:hover:not(:disabled) {
+  background: var(--danger-solid-hover);
+  color: var(--blue-on-solid);
+}
+
+.btn.safety-danger-solid:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.safety-policy-warn-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.82143rem;
+  color: var(--danger);
+}
+
+/* Inline red auto-allow badge + popover */
+.safety-badge-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.safety-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 0.78571rem;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 120ms ease;
+}
+
+.safety-warn-pill:hover {
+  background: color-mix(in srgb, var(--danger) 17%, transparent);
+}
+
+.safety-badge-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: var(--z-popover);
+  width: 272px;
+  max-width: min(272px, calc(100vw - 32px));
+  background: var(--elevated);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.safety-badge-pop-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85714rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.safety-badge-pop-desc {
+  margin: 0;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.safety-badge-pop-err {
+  font-size: 0.78571rem;
+  color: var(--danger);
+}
+
+.safety-badge-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Header-level red pill for Cat Group topbar */
+.grp-topbar-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 0.82143rem;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease;
+}
+
+.grp-topbar-warn:hover {
+  background: color-mix(in srgb, var(--danger) 17%, transparent);
+}
+
+.grp-topbar-warn.is-high {
+  background: var(--danger-solid);
+  color: var(--blue-on-solid);
+}
+
+.grp-topbar-warn.is-high:hover {
+  background: var(--danger-solid-hover);
+}
+
+.grp-radio-risk {
+  font-size: 0.75rem;
+  color: var(--danger);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.grp-radio-risk.is-high {
+  font-weight: 600;
+}
+
+.grp-scene-sec.is-safety-flash {
+  background: var(--danger-tint);
+  transition: background 240ms ease;
+}
+
+.friend-glass-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.friend-glass-right .friend-glass-time {
+  margin-left: 0;
+}
+
+.dm-item-head .safety-badge-pop,
+.msg-agent-head .safety-badge-pop {
+  right: auto;
+  left: 0;
+}

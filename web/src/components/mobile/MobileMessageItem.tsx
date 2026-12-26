@@ -3,6 +3,7 @@ import { Check, ChevronRight, Copy, MessageSquare } from "lucide-react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import {
   api,
+  isAutoAuthorizedGroupReply,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -15,6 +16,7 @@ import {
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
 import { isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
+import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/messageCopy";
 import {
   classifyTimelineMessage,
@@ -163,6 +165,7 @@ function MobileGroupMessage({
         )}
       </div>
       <div className="m-msg-agent-acts">
+        {isCat && isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
         <span className="m-msg-agent-time">{formatMsgTime(msg.createdAt)}</span>
         {msg.content?.trim() && (
           <button
@@ -256,6 +259,10 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         topicId={topicId}
         agents={effectiveMentionAgents}
         agentMap={agentById}
+        onTightenFriendPolicy={async (deviceId) => {
+          await api.updateFriend(deviceId, { replyPolicy: "ask_before_send" });
+          onToast(L("已切回「发送前问我」", "Switched to \"Ask before sending\""));
+        }}
         onOpenFile={onOpenFile}
         onOpenLightbox={onOpenLightbox}
         onFillComposer={onFillComposer}

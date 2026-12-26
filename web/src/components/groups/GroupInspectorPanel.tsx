@@ -1,5 +1,5 @@
 import { Check, LogOut, Plus, RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   groupCatToAgent,
@@ -13,6 +13,7 @@ import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
 import { GroupCreateModal } from "./GroupCreateModal";
 import "./GroupInspectorPanel.css";
 
@@ -21,6 +22,7 @@ interface GroupInspectorPanelProps {
   myDeviceId: string;
   agents: Agent[];
   friends: FriendView[];
+  focusSafetyTick?: number;
   onClose: () => void;
   onSnapshotChange: (snap: CatGroupSnapshot) => void;
   onGroupUpdated: (group: CatGroupView) => void;
@@ -145,11 +147,60 @@ function GroupLeaveConfirmModal({
   );
 }
 
+function GroupWakePolicySection({
+  wakePolicy,
+  busy,
+  safetyFlash,
+  safetySecRef,
+  onSelect,
+}: {
+  wakePolicy: CatGroupWakePolicy;
+  busy: boolean;
+  safetyFlash: boolean;
+  safetySecRef: React.RefObject<HTMLDivElement | null>;
+  onSelect: (val: CatGroupWakePolicy) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div ref={safetySecRef} className={`grp-scene-sec${safetyFlash ? " is-safety-flash" : ""}`}>
+      <div className="grp-scene-sec-head">
+        <span>{L("谁可直接 @ 唤醒我的猫", "Who Can @-Wake My Cats")}</span>
+      </div>
+      <div className="grp-radio-list">
+        {(
+          [
+            ["confirm", L("每次先提示再运行", "Ask before running"), ""],
+            ["friends", L("仅我的猫咖好友", "Only my Cat Friends"), L("自动唤醒", "Auto")],
+            ["all", L("群内所有人（含非好友）", "Anyone in group"), L("高风险", "High risk")],
+          ] as const
+        ).map(([val, label, riskTag]) => (
+          <button
+            key={val}
+            type="button"
+            className={`grp-radio-row${wakePolicy === val ? " is-active" : ""}`}
+            disabled={busy}
+            onClick={() => onSelect(val)}
+          >
+            <span>{label}</span>
+            {riskTag && (
+              <span className={`grp-radio-risk${val === "all" ? " is-high" : ""}`}>
+                {riskTag}
+              </span>
+            )}
+            {wakePolicy === val && <Check size={13} strokeWidth={2.2} />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function GroupInspectorPanel({
   group,
   myDeviceId,
   agents,
   friends,
+  focusSafetyTick,
   onClose,
   onSnapshotChange,
   onGroupUpdated,
@@ -159,8 +210,19 @@ export function GroupInspectorPanel({
   const { L } = useI18n();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
+  const [safetyFlash, setSafetyFlash] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const safetySecRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusSafetyTick) return;
+    safetySecRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setSafetyFlash(true);
+    const timer = window.setTimeout(() => setSafetyFlash(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [focusSafetyTick]);
 
   const availableAgents = agents.filter((a) => a.available);
 
@@ -263,31 +325,20 @@ export function GroupInspectorPanel({
             </div>
           </div>
 
-          <div className="grp-scene-sec">
-            <div className="grp-scene-sec-head">
-              <span>{L("谁可直接 @ 唤醒我的猫", "Who Can @-Wake My Cats")}</span>
-            </div>
-            <div className="grp-radio-list">
-              {(
-                [
-                  ["all", L("群内所有人（含非好友）", "Anyone in group")],
-                  ["friends", L("仅我的猫咖好友", "Only my Cat Friends")],
-                  ["confirm", L("每次先提示再运行", "Ask before running")],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`grp-radio-row${group.wakePolicy === val ? " is-active" : ""}`}
-                  disabled={busy}
-                  onClick={() => void setWakePolicy(val)}
-                >
-                  <span>{label}</span>
-                  {group.wakePolicy === val && <Check size={13} strokeWidth={2.2} />}
-                </button>
-              ))}
-            </div>
-          </div>
+          <GroupWakePolicySection
+            wakePolicy={group.wakePolicy}
+            busy={busy}
+            safetyFlash={safetyFlash}
+            safetySecRef={safetySecRef}
+            onSelect={(val) => {
+              if (val === group.wakePolicy) return;
+              if (val === "friends" || val === "all") {
+                setPendingPolicy(val);
+                return;
+              }
+              void setWakePolicy(val);
+            }}
+          />
 
           <div className="grp-scene-sec">
             <p className="grp-foot-note">
@@ -323,6 +374,20 @@ export function GroupInspectorPanel({
           onConfirm={() => void handleLeave()}
         />
       )}
+
+      <AutoAllowDangerModal
+        open={pendingPolicy !== null}
+        kind={pendingPolicy === "all" ? "group_all" : "group_friends"}
+        targetName={group.name}
+        busy={busy}
+        onCancel={() => setPendingPolicy(null)}
+        onConfirm={async () => {
+          if (!pendingPolicy) return;
+          const next = pendingPolicy;
+          await setWakePolicy(next);
+          setPendingPolicy(null);
+        }}
+      />
     </>
   );
 }

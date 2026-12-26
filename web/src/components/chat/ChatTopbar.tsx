@@ -36,6 +36,8 @@ export interface ChatGroupContext {
   group: CatGroupView;
   myDeviceId: string;
   onOpenInvite: () => void;
+  onOpenSafetySettings?: () => void;
+  onTightenWakePolicy?: (groupId: string) => Promise<void>;
 }
 
 interface ChatTopbarProps {
@@ -720,6 +722,7 @@ export function ChatTopbar({
               sceneOpen={sceneOpen}
               onMentionCat={(text) => onMentionGroupCat?.(text)}
               onOpenInvite={groupCtx.onOpenInvite}
+              onOpenSafetySettings={groupCtx.onOpenSafetySettings}
               onToggleScene={onToggleScene}
             />
           </>

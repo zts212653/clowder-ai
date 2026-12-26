@@ -11,7 +11,8 @@ import {
   Webhook,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Agent, Approval, Attachment, Message, Work } from "../../lib/api";
+import { isAutoAuthorizedGroupReply, type Agent, type Approval, type Attachment, type Message, type Work } from "../../lib/api";
+import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
@@ -484,6 +485,7 @@ function MobileAgentMessageHeader({
       </div>
 
       <div className="m-msg-agent-acts">
+        {isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
         <span className="m-msg-agent-time">{formatMsgTime(msg.createdAt)}</span>
         {showSilenceInHead && silentHint && <span className="m-msg-agent-time">{silentHint}</span>}
         {msg.status === "interrupted" && (

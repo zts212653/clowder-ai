@@ -227,7 +227,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	existing, gerr := m.store.GetCatGroup(ctx, inv.RoomID)
 	topicID := ""
 	myCatIDs := []string{}
-	wakePolicy := store.GroupWakeFriends
+	wakePolicy := store.GroupWakeConfirm
 	if gerr == nil {
 		topicID = existing.TopicID
 		myCatIDs = existing.MyCatIDs

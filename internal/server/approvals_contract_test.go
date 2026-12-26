@@ -89,6 +89,22 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	contractGroup, err := st.UpsertCatGroup(ctx, store.CatGroup{
+		ID: "rg_contract_1", TopicID: tp.ID, HubURL: "http://127.0.0.1:9999", Name: "契约猫群",
+		RoomKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", MyCatIDs: []string{"mock-cat"},
+		WakePolicy: store.GroupWakeConfirm,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contractGroupMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderEvent, SenderName: "Alice",
+		Content: "@政东/斑斑 请看下这个契约", Status: store.StatusComplete,
+		EventMeta: &store.EventMeta{SourceID: "group:" + contractGroup.ID, EventType: "group_message", TopicKey: "group_seq:1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	type actionContractFixture struct {
 		payload              map[string]any
@@ -105,6 +121,16 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			payload:              map[string]any{"friendDeviceId": "peer-contract-1", "targetCat": "banban", "text": "契约测试消息"},
 			expectLockedMetadata: true,
 			wantPreviewContains:  "收件人",
+		},
+		"group.wake": {
+			payload:              map[string]any{"groupId": contractGroup.ID, "messageId": contractGroupMsg.ID, "wakeAgentIds": []string{"mock-cat"}, "senderName": "Alice"},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标群聊",
+		},
+		"group.send": {
+			payload:              map[string]any{"groupId": contractGroup.ID, "text": "契约群发消息"},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标群聊",
 		},
 		"evolution.apply": {
 			payload:              map[string]any{"targetType": "profile", "targetId": "mock-cat", "field": "cautions", "baseVersion": 0, "afterText": "契约测试注意条款"},

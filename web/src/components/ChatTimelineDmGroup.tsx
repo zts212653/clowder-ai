@@ -2,16 +2,20 @@ import { ChevronRight, MessageSquare, Users } from "lucide-react";
 import { memo, useState } from "react";
 import { api, type Agent, type Message, type Work } from "../lib/api";
 import {
+  extractFriendDeviceId,
+  isAutoAuthorizedFriendOutbound,
   isFriendOutboundAlreadyResent,
   resolveFriendOutboundResendInfo,
   type FriendOutboundResendInfo,
 } from "../lib/friendDm";
+import { effectiveReplyPolicy } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
 import { formatTime, MessageAttachmentsStrip } from "./ChatTimelineRowParts";
 import { FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
+import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 export interface TimelineDmGroupRowProps {
@@ -38,6 +42,8 @@ function TimelineDmItem({
   highlightedDmId,
   resendInfo,
   alreadyResent,
+  friendReplyPolicy,
+  onTightenFriendPolicy,
   onOpenFile,
   onOpenWork,
   onOpenLightbox,
@@ -52,6 +58,8 @@ function TimelineDmItem({
   highlightedDmId: string | null;
   resendInfo: FriendOutboundResendInfo | null;
   alreadyResent: boolean;
+  friendReplyPolicy?: string;
+  onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   onOpenFile: (fileRef: string) => void;
   onOpenWork?: OpenWork;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
@@ -72,6 +80,10 @@ function TimelineDmItem({
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
   const isFriendDM =
     dm.peerTopicId?.startsWith("friend:") || dm.eventMeta?.eventType === "friend_message";
+  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+  const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
+  const friendAlreadyTightened =
+    friendReplyPolicy !== undefined && effectiveReplyPolicy(friendReplyPolicy) === "ask_before_send";
   const peerChip =
     dm.peerTopicId && peerLabel ? (
       isFriendDM ? (
@@ -140,6 +152,17 @@ function TimelineDmItem({
           {dm.peerDirection === "out" && peerChip}
           {toName}
         </span>
+        {showAutoAllowBadge && (
+          <AutoAllowWarningBadge
+            kind="friend"
+            alreadyTightened={friendAlreadyTightened}
+            onTighten={
+              friendDeviceId && onTightenFriendPolicy
+                ? () => onTightenFriendPolicy(friendDeviceId)
+                : undefined
+            }
+          />
+        )}
         <span className="msg-meta">{formatTime(dm.createdAt)}</span>
         {dm.status === "streaming" && (
           <span className="msg-meta" style={{ color: "var(--blue)" }}>
@@ -227,6 +250,10 @@ export const TimelineDmGroupRow = memo(
             const alreadyResent = resendInfo
               ? isFriendOutboundAlreadyResent(props.messages, idx, resendInfo)
               : false;
+            const friendDevId = extractFriendDeviceId(dm);
+            const friendReplyPolicy = friendDevId
+              ? env.friendsById?.get(friendDevId)?.replyPolicy
+              : undefined;
             return (
               <TimelineDmItem
                 key={dm.id}
@@ -238,6 +265,10 @@ export const TimelineDmGroupRow = memo(
                 highlightedDmId={props.highlightedDmId}
                 resendInfo={resendInfo}
                 alreadyResent={alreadyResent}
+                friendReplyPolicy={friendReplyPolicy}
+                onTightenFriendPolicy={
+                  env.canTightenFriendPolicy ? actions.onTightenFriendPolicy : undefined
+                }
                 onOpenFile={actions.onOpenFile}
                 onOpenWork={actions.onOpenWork}
                 onOpenLightbox={actions.onOpenLightbox}

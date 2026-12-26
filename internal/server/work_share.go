@@ -291,6 +291,17 @@ func (s *Server) sendStagedFilesToGroup(
 	files []stagedWorkShareFile,
 	agentID string,
 ) (seq int64, topicID string, err error) {
+	return s.sendStagedFilesToGroupWithOpts(ctx, g, text, files, agentID, false)
+}
+
+func (s *Server) sendStagedFilesToGroupWithOpts(
+	ctx context.Context,
+	g store.CatGroup,
+	text string,
+	files []stagedWorkShareFile,
+	agentID string,
+	approved bool,
+) (seq int64, topicID string, err error) {
 	if s.remoteState.groups == nil {
 		return 0, "", errors.New("cat groups unavailable")
 	}
@@ -325,7 +336,9 @@ func (s *Server) sendStagedFilesToGroup(
 			return 0, g.TopicID, serr
 		}
 		if rec.Seq > 0 && s.engine != nil {
-			_, _ = s.engine.DeliverGroupIncoming(ctx, engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts))
+			delivery := engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts)
+			delivery.AutoAuth = !approved
+			_, _ = s.engine.DeliverGroupIncoming(ctx, delivery)
 		}
 		return rec.Seq, g.TopicID, nil
 	}
@@ -455,14 +468,37 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		writeErr(w, http.StatusNotFound, gerr)
 		return
 	}
-	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
+	aid := strings.TrimSpace(body.AgentID)
+	needApproval := !body.DirectHuman && aid != "" && g.WakePolicy == store.GroupWakeConfirm
+	approvalTopicID := strings.TrimSpace(body.TopicID)
+	if needApproval && approvalTopicID == "" {
+		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
+			approvalTopicID = tp.ID
+		}
+	}
+	stageDir := stagingDir
+	if needApproval && approvalTopicID != "" {
+		attDir, derr := s.engine.TopicAttachmentsDir(approvalTopicID)
+		if derr != nil {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
+			return
+		}
+		stageDir = attDir
+	}
+	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stageDir)
 	if stErr != nil {
 		writeErr(w, stStatus, stErr)
 		return
 	}
-	defer cleanup()
+	if !needApproval {
+		defer cleanup()
+	}
+	if needApproval {
+		s.requestGroupSendApprovalFromStaged(w, r, g, body.Text, files, approvalTopicID, aid, cleanup)
+		return
+	}
 
-	seq, topicID, serr := s.sendStagedFilesToGroup(r.Context(), g, body.Text, files, body.AgentID)
+	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, false)
 	if serr != nil {
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return

@@ -11,10 +11,10 @@ import (
 
 func normalizeWakePolicy(p CatGroupWakePolicy) CatGroupWakePolicy {
 	switch p {
-	case GroupWakeFriends, GroupWakeConfirm:
+	case GroupWakeAll, GroupWakeFriends, GroupWakeConfirm:
 		return p
 	default:
-		return GroupWakeAll
+		return GroupWakeConfirm
 	}
 }
 
