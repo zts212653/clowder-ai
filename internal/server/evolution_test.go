@@ -846,3 +846,56 @@ func TestEvolutionPartialMoveFailureRetainsLedger(t *testing.T) {
 		t.Fatalf("engine lost failure error: %+v err=%v", storedPartial, err)
 	}
 }
+
+func TestEvolutionMoveReadbackMismatchKeepsMoveLedger(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	svc := env.srv.memoryService()
+	existing, err := svc.Save(env.ctx, memory.Actor{}, memory.Input{
+		Scope: memory.ScopeGlobal, Kind: memory.KindFact, Text: "项目已完成。",
+	})
+	if err != nil {
+		t.Fatalf("seed cold memory: %v", err)
+	}
+	autoOn := true
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "转存读回失败记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "原正文",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory: %v", err)
+	}
+	msg, err := env.st.CreateMessage(env.ctx, store.Message{
+		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
+		Content: "整理旧进展并转存长期记忆", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create evidence: %v", err)
+	}
+	payload := autoApprovalPayload(mem.Version, "memory", mem.ID, "", "更新后的正文", msg)
+	payload["move"] = map[string]any{"kind": string(memory.KindFact), "text": "项目已完成"}
+	code, created, body := env.propose(payload)
+	if code != http.StatusCreated {
+		t.Fatalf("propose readback mismatch move: %d %s", code, body)
+	}
+	stored, err := env.st.GetApproval(env.ctx, created.ID)
+	if err != nil || stored.Status != store.ApprovalApproved || stored.ExecStatus != store.ApprovalExecFailed ||
+		stored.DecidedBy != engine.EvolutionAutoDecider || stored.CardMessageID != "" {
+		t.Fatalf("expected approved+failed silent record, got %+v err=%v", stored, err)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "原正文" {
+		t.Fatalf("readback mismatch must keep hot memory unchanged: %q", got.Content)
+	}
+	var res evolutionExecResult
+	if err := json.Unmarshal([]byte(stored.ExecResultJSON), &res); err != nil || res.MoveID != existing.ID {
+		t.Fatalf("failed readback must keep moveId=%s: result=%q err=%v", existing.ID, stored.ExecResultJSON, err)
+	}
+	if !strings.Contains(stored.ExecSummary, existing.ID) || !strings.Contains(stored.ExecSummary, "读回校验未通过") {
+		t.Fatalf("partial summary missing move ledger hint: %q", stored.ExecSummary)
+	}
+	if !strings.Contains(stored.ExecError, "读回校验不一致") {
+		t.Fatalf("expected readback mismatch error, got %q", stored.ExecError)
+	}
+	if got, err := svc.GetVisible(env.ctx, memory.Actor{}, existing.ID); err != nil || got.Text != "项目已完成。" {
+		t.Fatalf("cold memory existing record missing: %+v err=%v", got, err)
+	}
+}

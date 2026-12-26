@@ -184,14 +184,14 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		if err != nil {
 			return nil, "", fmt.Errorf("长期记忆转存失败: %w", err)
 		}
+		result.MoveID = saved.ID
 		back, err := svc.GetVisible(ctx, actor, saved.ID)
 		if err != nil {
-			return nil, "", fmt.Errorf("长期记忆转存读回失败: %w", err)
+			return result, fmt.Sprintf("已写入长期记忆 %s，但读回校验未通过，原正文未改", saved.ID), fmt.Errorf("长期记忆转存读回失败: %w", err)
 		}
 		if back.ID != saved.ID || back.Text != payload.Move.Text || back.Scope != scope || back.Owner != owner || back.Kind != payload.Move.Kind {
-			return nil, "", errors.New("长期记忆转存读回校验不一致")
+			return result, fmt.Sprintf("已写入长期记忆 %s，但读回校验未通过，原正文未改", saved.ID), errors.New("长期记忆转存读回校验不一致")
 		}
-		result.MoveID = back.ID
 	}
 	kind := "成员画像"
 	if payload.TargetType == "memory" {
