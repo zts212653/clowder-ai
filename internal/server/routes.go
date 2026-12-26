@@ -199,7 +199,6 @@ func (s *Server) registerTopicInteractionRoutes() {
 	// Messages, peer DMs, human ping, read/dismiss, routing preview, cancel, and SSE streams
 	s.mux.HandleFunc("GET /api/v1/events", s.handleGlobalEvents)
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/messages", s.handleListMessages)
-	s.mux.HandleFunc("GET /api/v1/topics/{id}/message-search", s.handleTopicMessageSearch)
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/messages/{msgId}/steps", s.handleGetMessageSteps)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/messages", s.handlePostMessage)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/dm", s.handleSendPeerDM)

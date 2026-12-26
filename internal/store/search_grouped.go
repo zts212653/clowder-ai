@@ -212,9 +212,9 @@ func (s *Store) buildMessageRowIDUnionSQL(ctx context.Context, terms []string, h
 func (s *Store) messageFilterPredicates(ctx context.Context, opts SearchOptions, hasAttCol, hasArchived bool) ([]string, []any) {
 	var where []string
 	if hasAttCol {
-		where = append(where, `(m.content != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
+		where = append(where, `(TRIM(m.content) != '' OR (m.attachments_json != '' AND m.attachments_json != '[]'))`)
 	} else {
-		where = append(where, `m.content != ''`)
+		where = append(where, `TRIM(m.content) != ''`)
 	}
 	return s.appendMessageSearchFilters(ctx, where, nil, opts, hasArchived)
 }
@@ -302,4 +302,30 @@ func (s *Store) searchMessagesGrouped(ctx context.Context, terms []string, opts 
 	}
 	s.hydrateSearchHitProjects(ctx, hits)
 	return hits, hasMore, nil
+}
+
+// TopicSpeaker describes a local agent who has spoken publicly in a topic.
+type TopicSpeaker struct {
+	AgentID    string `json:"agentId"`
+	SenderName string `json:"senderName,omitempty"`
+	LastSeq    int64  `json:"lastSeq"`
+}
+
+func (s *Store) listTopicPublicSpeakers(ctx context.Context, topicID string) ([]TopicSpeaker, error) {
+	where, args := s.messageFilterPredicates(ctx, SearchOptions{TopicID: topicID, Channel: "public", SenderType: "agent"}, s.hasAttachmentsCol.Load(), false)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.agent_id,m.sender_name,MAX(m.seq) FROM messages m WHERE m.agent_id != '' AND `+strings.Join(where, " AND ")+` GROUP BY m.agent_id ORDER BY MAX(m.seq) DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	speakers := []TopicSpeaker{}
+	for rows.Next() {
+		var sp TopicSpeaker
+		if err := rows.Scan(&sp.AgentID, &sp.SenderName, &sp.LastSeq); err != nil {
+			return nil, err
+		}
+		speakers = append(speakers, sp)
+	}
+	return speakers, rows.Err()
 }

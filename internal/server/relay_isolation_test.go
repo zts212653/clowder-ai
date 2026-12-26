@@ -276,7 +276,6 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 		"/api/v1/works",
 		"/api/v1/schedules",
 		"/api/v1/usage/summary",
-		fmt.Sprintf("/api/v1/topics/%s/message-search?q=hello", f.tp.ID),
 		fmt.Sprintf("/api/v1/works/%s/versions/1/raw", f.workID),
 		fmt.Sprintf("/api/v1/topics/%s/file?path=README.md", f.tp.ID),
 		fmt.Sprintf("/api/v1/topics/%s/file?path=docs/note.txt", f.tp.ID),

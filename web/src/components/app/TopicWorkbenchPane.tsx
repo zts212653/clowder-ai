@@ -248,6 +248,9 @@ function TopicChatSlot(
       onUnarchiveTopic={async () => actions.handleUnarchiveTopic(activeTopic.id)}
       onDeleteTopicPermanently={async () => actions.handleDeleteTopicPermanently(activeTopic.id)}
       focusMessageId={workbench.focusMessageId}
+      focusTargetSeq={workbench.focusTargetSeq}
+      onLoadMessagesToSeq={stream.loadMessagesToSeq}
+      onSearchHit={(id, seq) => workbench.requestFocusMessage(activeTopic.id, id, seq)}
       focusMessageSeq={workbench.focusMessageSeq}
       searchTarget={modals.searchTarget}
       onFocusMessageHandled={h.onFocusMessageHandled}

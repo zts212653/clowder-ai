@@ -531,17 +531,18 @@ export function useTopicWorkbench({
     topicId: string;
     messageId: string;
     seq: number;
+    targetSeq?: number;
   } | null>(null);
   const focusSeqRef = useRef(0);
 
-  const requestFocusMessage = useCallback((topicId: string, messageId?: string | null) => {
+  const requestFocusMessage = useCallback((topicId: string, messageId?: string | null, targetSeq?: number) => {
     const trimmed = messageId?.trim();
     if (!topicId || !trimmed) {
       setFocusRequest(null);
       return;
     }
     focusSeqRef.current += 1;
-    setFocusRequest({ topicId, messageId: trimmed, seq: focusSeqRef.current });
+    setFocusRequest({ topicId, messageId: trimmed, targetSeq, seq: focusSeqRef.current });
   }, []);
 
   const clearFocusMessage = useCallback((seq?: number) => {
@@ -617,6 +618,7 @@ export function useTopicWorkbench({
     activeWorkbench, sceneOpen, workbenchTabs, activeWorkbenchTab,
     refPickerOpen, setRefPickerOpen, revealTreeTarget, setRevealTreeTarget,
     sceneExpanded, setSceneExpanded, focusComposerTick, setFocusComposerTick,
+    focusTargetSeq: focusMessageId ? focusRequest?.targetSeq : undefined,
     feedback, focusMessageId, focusMessageSeq, requestFocusMessage, clearFocusMessage, approvalPin, sourceApproval, focusApproval,
     ...openAndQuote, openBrowserTab, showCompanion, isViewingWorkbenchTab, effectiveSceneWidth,
   };

@@ -43,7 +43,7 @@ interface SearchModalProps {
   initialQuery?: string;
   projects: Project[];
   agents: Agent[];
-  onJump: (topicId: string, messageId?: string) => void;
+  onJump: (topicId: string, messageId?: string, targetSeq?: number) => void;
   onOpenWork?: (workId: string, version?: number | null) => void;
   onClose: () => void;
 }
@@ -233,7 +233,7 @@ function SearchMessageGroup(p: {
   selectedIdx: number;
   agentMap: Map<string, Agent>;
   onHover: (idx: number) => void;
-  onSelect: (topicId: string, messageId: string) => void;
+  onSelect: (topicId: string, messageId: string, seq: number) => void;
   onDrill: (topic: SearchDrillTopic) => void;
 }) {
   const { L, resolvedLocale } = useI18n();
@@ -253,7 +253,7 @@ function SearchMessageGroup(p: {
         return (
           <div key={m.messageId} data-search-idx={flatIdx} className={`search-row${p.selectedIdx === flatIdx ? " is-selected" : ""}`} onMouseEnter={() => p.onHover(flatIdx)}>
             <div className="search-row-top">
-              <button type="button" className="search-row-head" onClick={() => p.onSelect(m.topicId, m.messageId)}>
+              <button type="button" className="search-row-head" onClick={() => p.onSelect(m.topicId, m.messageId, m.seq)}>
                 <span className="search-row-icon" aria-hidden="true"><MessageSquare size={12.5} /></span>
                 <span className="search-row-title">{m.topicTitle}</span>
                 {m.archived && !p.archivedOnly && <span className="search-row-archived">{L("已归档", "Archived")}</span>}
@@ -275,7 +275,7 @@ function SearchMessageGroup(p: {
                 <span className="search-row-time">{formatShortTime(m.createdAt, resolvedLocale)}</span>
               </div>
             </div>
-            <button type="button" className="search-row-snippet" onClick={() => p.onSelect(m.topicId, m.messageId)}>
+            <button type="button" className="search-row-snippet" onClick={() => p.onSelect(m.topicId, m.messageId, m.seq)}>
               {highlightText(m.snippet, p.trimmed)}
             </button>
           </div>
@@ -424,7 +424,7 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
   );
   const openItem = useCallback((item: FlatSearchItem) => {
     if (item.kind === "topic") onJump(item.hit.topicId);
-    else if (item.kind === "message") onJump(item.hit.topicId, item.hit.messageId);
+    else if (item.kind === "message") onJump(item.hit.topicId, item.hit.messageId, item.hit.seq);
     else onOpenWork?.(item.hit.workId, item.hit.version);
     onClose();
   }, [onJump, onOpenWork, onClose]);
@@ -466,7 +466,7 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
         >
           <SearchStateBox trimmed={trimmed} projectId={projectId} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} loading={data.loading} error={data.error} hasItems={items.length > 0} onRetry={data.retry} onClearProject={() => setProjectId("")} onIncludeActive={() => setArchivedOnly(false)} onReset={() => { setProjectId(""); setArchivedOnly(false); }} onBackDrill={clearDrill} />
           {displayTopics.length > 0 && <SearchTopicGroup topics={displayTopics} trimmed={trimmed} archivedOnly={archivedOnly} selectedIdx={data.selectedIdx} onHover={data.setSelectedIdx} onSelect={(id) => { onJump(id); onClose(); }} />}
-          {messages.length > 0 && <SearchMessageGroup messages={messages} baseIdx={displayTopics.length} trimmed={trimmed} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} selectedIdx={data.selectedIdx} agentMap={agentMap} onHover={data.setSelectedIdx} onSelect={(tid, mid) => { onJump(tid, mid); onClose(); }} onDrill={setDrillTopic} />}
+          {messages.length > 0 && <SearchMessageGroup messages={messages} baseIdx={displayTopics.length} trimmed={trimmed} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} selectedIdx={data.selectedIdx} agentMap={agentMap} onHover={data.setSelectedIdx} onSelect={(tid, mid, seq) => { onJump(tid, mid, seq); onClose(); }} onDrill={setDrillTopic} />}
           {works.length > 0 && <SearchWorkGroup works={works} baseIdx={displayTopics.length + messages.length} trimmed={trimmed} archivedOnly={archivedOnly} selectedIdx={data.selectedIdx} onHover={data.setSelectedIdx} onSelect={(wid, ver) => { onOpenWork?.(wid, ver); onClose(); }} />}
           {data.result.hasMoreMessages && trimmed && !data.loadMoreError && (
             <div className="search-load-more-wrap">

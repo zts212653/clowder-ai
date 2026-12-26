@@ -673,20 +673,28 @@ func TestSearchProductionExplainPlans(t *testing.T) {
 	single := findQuery("m.topic_id = ?")
 	plan = explainQueryPlan(t, s, single.query, single.args...)
 	t.Logf("single-topic short-term plan:\n%s", plan)
-	if !strings.Contains(plan, "idx_messages_topic_seq") {
+	if strings.Contains(plan, "TEMP B-TREE") || !strings.Contains(plan, "idx_messages_topic_seq") {
 		t.Fatalf("single-topic short search must use idx_messages_topic_seq:\n%s", plan)
 	}
 	assertNoFullMessageScan(plan)
 
 	qlog.reset()
-	if _, err := s.SearchTopicMessages(ctx, TopicMessageSearchOptions{TopicID: tp.ID, Query: "表情", Limit: 30}); err != nil {
-		t.Fatalf("SearchTopicMessages: %v", err)
+	if _, err := s.Search(ctx, SearchOptions{TopicID: tp.ID, SenderType: "user", Channel: "public", Limit: 30}); err != nil {
+		t.Fatalf("Search by sender: %v", err)
 	}
 	finder := findQuery("ORDER BY m.seq DESC")
 	plan = explainQueryPlan(t, s, finder.query, finder.args...)
-	t.Logf("SearchTopicMessages short-term plan:\n%s", plan)
-	if !strings.Contains(plan, "idx_messages_topic_seq") {
-		t.Fatalf("SearchTopicMessages must use idx_messages_topic_seq:\n%s", plan)
+	t.Logf("Empty keyword sender plan:\n%s", plan)
+	if strings.Contains(plan, "TEMP B-TREE") || !strings.Contains(plan, "idx_messages_topic_sender_seq") {
+		t.Fatalf("sender search needs ordered topic index:\n%s", plan)
 	}
 	assertNoFullMessageScan(plan)
+
+	if _, err := s.db.ExecContext(ctx, "UPDATE messages SET channel='',content='旧库' WHERE topic_id=? AND seq=1", tp.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Search(ctx, SearchOptions{TopicID: tp.ID, Channel: "public", Query: "旧库"})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].Seq != 1 {
+		t.Fatalf("legacy public message: %+v, %v", res.Messages, err)
+	}
 }
