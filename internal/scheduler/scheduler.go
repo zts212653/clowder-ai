@@ -400,7 +400,6 @@ func checkFailureDetail(res CheckResult) string {
 	}
 	return strings.TrimSpace(res.Stdout)
 }
-
 func readCheckStateSnapshot(statePath string) ([]byte, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
 		return nil, false, fmt.Errorf("create check state dir: %w", err)
@@ -414,7 +413,6 @@ func readCheckStateSnapshot(statePath string) ([]byte, bool, error) {
 	}
 	return nil, false, fmt.Errorf("read check state: %w", err)
 }
-
 func restoreCheckState(scheduleID, statePath string, prev []byte, existed bool) {
 	var err error
 	if existed {
@@ -577,9 +575,13 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 		prevRunError = sc.LastError
 		s.recordCheckOutcome(ctx, sc, runAt, res)
 		if res.Status != CheckStatusMatched {
-			restoreState()
-			if res.Status == CheckStatusError && s.engine != nil {
-				return s.triggerCheckRepair(ctx, sc, manual, triggerAt, runAt, res, prevRunStatus, prevRunError)
+			if res.Status == CheckStatusError {
+				restoreState()
+				if s.engine != nil {
+					return s.triggerCheckRepair(ctx, sc, manual, triggerAt, runAt, res, prevRunStatus, prevRunError)
+				}
+			} else {
+				statePath = ""
 			}
 			return RunOutcome{Triggered: false, CheckResult: checkResPtr}, nil
 		}

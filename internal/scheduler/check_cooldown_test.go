@@ -17,8 +17,8 @@ import (
 func checkEnvScript(wantDry, wantState, writeContent string) string {
 	writeWin, writeUnix := "", ""
 	if writeContent != "" {
-		writeWin = "Set-Content -Path $env:CLOWDER_CHECK_STATE -Value '" + writeContent + "'; "
-		writeUnix = "printf '%s' '" + writeContent + "' > \"$CLOWDER_CHECK_STATE\"; "
+		writeWin = "try { Set-Content -LiteralPath $env:CLOWDER_CHECK_STATE -Value '" + writeContent + "' -ErrorAction Stop; if ((Get-Content -Raw -LiteralPath $env:CLOWDER_CHECK_STATE -ErrorAction Stop).Trim() -ne '" + writeContent + "') { exit 13 } } catch { exit 13 }; "
+		writeUnix = "printf '%s' '" + writeContent + "' > \"$CLOWDER_CHECK_STATE\" && [ \"$(cat \"$CLOWDER_CHECK_STATE\")\" = '" + writeContent + "' ] || exit 13; "
 	}
 	if goruntime.GOOS == "windows" {
 		return "if (([string]$env:CLOWDER_SCHEDULE_DRY_RUN) -ne '" + wantDry + "') { exit 11 }; if (([string]$env:CLOWDER_CHECK_STATE) -ne '" + wantState + "') { exit 12 }; " + writeWin + "Write-Output 'ok'"
@@ -31,8 +31,7 @@ func mustOK(t *testing.T, err error) {
 	}
 }
 func wantState(t *testing.T, path, want string) {
-	raw, err := os.ReadFile(path)
-	if err != nil || strings.TrimSpace(string(raw)) != want {
+	if raw, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(raw)) != want {
 		t.Fatalf("state=%q err=%v want %q", raw, err, want)
 	}
 }
@@ -77,65 +76,77 @@ func TestCheckStatePathAndEnvIsolation(t *testing.T) {
 }
 func TestFormalCheckRestoresStateOnFailure(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct {
-		name, kind string
-		prev       bool
-	}{
-		{"check error restores old", "check", true},
-		{"delivery failure removes new", "delivery", false},
-		{"cancel before delivery restores old", "cancel", true},
+	for _, tc := range []struct{ name, kind string }{
+		{"check error restores old", "check"},
+		{"delivery failure removes new", "delivery"},
+		{"cancel before delivery restores old", "cancel"},
+		{"exit 1 skip leaves state untouched", "skip"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st, eng, sched := setupSchedulerTest(t)
-			id := "state-" + tc.name
-			state := ScheduleCheckStatePath(st.Path(), id)
-			if tc.prev {
-				seedState(t, state, "old-state")
+		st, eng, sched := setupSchedulerTest(t)
+		id := "state-" + tc.name
+		state := ScheduleCheckStatePath(st.Path(), id)
+		if tc.kind != "delivery" {
+			seedState(t, state, "old-state")
+		}
+		if tc.kind == "skip" {
+			oldTime := time.Now().Add(-time.Hour).Truncate(time.Second)
+			mustOK(t, os.Chtimes(state, oldTime, oldTime))
+			sc := newStateSchedule(t, st, id, "exit 1", store.ScheduleTopicNew, "")
+			out, err := sched.RunNowWithOptions(ctx, sc.ID, false)
+			if err != nil || out.Triggered || out.CheckResult == nil || out.CheckResult.Status != CheckStatusSkipped {
+				t.Fatalf("expected skipped check, got out=%+v err=%v", out, err)
 			}
-			cmd := checkEnvScript("", state, "new-state")
-			mode, topicID := store.ScheduleTopicNew, ""
-			switch tc.kind {
-			case "check":
-				cmd += "; exit 2"
-			case "delivery":
-				mode, topicID = store.ScheduleTopicReuse, "missing-topic"
+			wantState(t, state, "old-state")
+			if info, err := os.Stat(state); err != nil || !info.ModTime().Equal(oldTime) {
+				t.Fatalf("skip must not rewrite state, err=%v mtime=%v want=%v", err, info, oldTime)
 			}
-			marker := filepath.Join(t.TempDir(), "started")
-			if tc.kind == "cancel" {
-				cmd += "; " + shellMarkerSleepHit(marker, 20)
+			continue
+		}
+		cmd := checkEnvScript("", state, "new-state")
+		mode, topicID := store.ScheduleTopicNew, ""
+		marker := filepath.Join(t.TempDir(), "started")
+		switch tc.kind {
+		case "check":
+			cmd += "; exit 2"
+		case "delivery":
+			mode, topicID = store.ScheduleTopicReuse, "missing-topic"
+		case "cancel":
+			cmd += "; " + shellMarkerSleepHit(marker, 20)
+		}
+		sc := newStateSchedule(t, st, id, cmd, mode, topicID)
+		if tc.kind == "cancel" {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = sched.RunNowWithOptions(ctx, sc.ID, false)
+			}()
+			waitForFile(t, marker, 10*time.Second)
+			wantState(t, state, "new-state")
+			latest, err := st.GetSchedule(ctx, sc.ID)
+			mustOK(t, err)
+			latest.Enabled = false
+			_, err = st.UpdateSchedule(ctx, latest)
+			mustOK(t, err)
+			if !sched.CancelRunningCheck(sc.ID, CheckCancelDisabled) {
+				t.Fatalf("expected active check to cancel")
 			}
-			sc := newStateSchedule(t, st, id, cmd, mode, topicID)
-			if tc.kind == "cancel" {
-				done := make(chan struct{})
-				go func() {
-					defer close(done)
-					_, _ = sched.RunNowWithOptions(ctx, sc.ID, false)
-				}()
-				waitForFile(t, marker, 10*time.Second)
-				latest, err := st.GetSchedule(ctx, sc.ID)
-				mustOK(t, err)
-				latest.Enabled = false
-				_, err = st.UpdateSchedule(ctx, latest)
-				mustOK(t, err)
-				if !sched.CancelRunningCheck(sc.ID, CheckCancelDisabled) {
-					t.Fatalf("expected active check to cancel")
+			<-done
+		} else {
+			out, err := sched.RunNowWithOptions(ctx, sc.ID, false)
+			if tc.kind == "check" {
+				if err != nil || out.CheckResult == nil || out.CheckResult.Status != CheckStatusError || out.CheckResult.ExitCode != 2 {
+					t.Fatalf("expected exit 2 check error, got out=%+v err=%v", out, err)
 				}
-				<-done
-			} else {
-				_, err := sched.RunNowWithOptions(ctx, sc.ID, false)
-				if tc.kind == "check" {
-					mustOK(t, err)
-					eng.Wait()
-				} else if err == nil {
-					t.Fatalf("expected delivery failure")
-				}
+				eng.Wait()
+			} else if err == nil || out.CheckResult == nil || out.CheckResult.Status != CheckStatusMatched {
+				t.Fatalf("expected matched check then delivery failure, got out=%+v err=%v", out, err)
 			}
-			if tc.prev {
-				wantState(t, state, "old-state")
-			} else if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("new state must be removed, err=%v", err)
-			}
-		})
+		}
+		if tc.kind != "delivery" {
+			wantState(t, state, "old-state")
+		} else if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("new state must be removed, err=%v", err)
+		}
 	}
 }
 func TestOverlapSkipDoesNotOverwriteHistory(t *testing.T) {
@@ -176,45 +187,44 @@ func TestDeliveryPauseAndCancelKeepNewState(t *testing.T) {
 		name string
 		del  bool
 	}{{"pause", false}, {"cancel", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			st, eng, sched := setupSchedulerTest(t)
-			ctx := context.Background()
-			id := "delivery-" + tc.name
-			state := ScheduleCheckStatePath(st.Path(), id)
-			sc := newStateSchedule(t, st, id, checkEnvScript("", state, "new-state"), store.ScheduleTopicNew, "")
-			evCh, _ := eng.Broker().Subscribe(engine.GlobalTopicKey)
-			eng.Broker().SetTap(func(_ string, ev engine.SSEEvent) {
-				msg, ok := ev.Data.(store.Message)
-				if ev.Type != "message_created" || !ok || msg.SenderType != store.SenderSchedule {
-					return
-				}
-				if tc.del {
-					_ = st.DeleteSchedule(ctx, sc.ID)
-					sched.CancelRunningCheck(sc.ID, CheckCancelDeleted)
-				} else {
-					latest, err := st.GetSchedule(ctx, sc.ID)
-					mustOK(t, err)
-					latest.Enabled = false
-					_, err = st.UpdateSchedule(ctx, latest)
-					mustOK(t, err)
-					sched.CancelRunningCheck(sc.ID, CheckCancelDisabled)
-				}
-			})
-			out, err := sched.RunNowWithOptions(ctx, sc.ID, false)
-			mustOK(t, err)
-			eng.Wait()
-			if !out.Triggered || out.Topic.ID == "" || out.Message.ID == "" {
-				t.Fatalf("delivered run must stay Triggered: %+v", out)
+		st, eng, sched := setupSchedulerTest(t)
+		ctx := context.Background()
+		id := "delivery-" + tc.name
+		state := ScheduleCheckStatePath(st.Path(), id)
+		sc := newStateSchedule(t, st, id, checkEnvScript("", state, "new-state"), store.ScheduleTopicNew, "")
+		evCh, unsub := eng.Broker().Subscribe(engine.GlobalTopicKey)
+		defer unsub()
+		eng.Broker().SetTap(func(_ string, ev engine.SSEEvent) {
+			msg, ok := ev.Data.(store.Message)
+			if ev.Type != "message_created" || !ok || msg.SenderType != store.SenderSchedule {
+				return
 			}
-			wantState(t, state, "new-state")
-			if !tc.del {
-				got := waitForScheduleStatus(t, ctx, st, evCh, sc.ID, "ok", 3*time.Second)
-				if got.Enabled || got.LastStatus == "running" || got.LastTopicID != out.Topic.ID {
-					t.Fatalf("paused run must settle: %+v", got)
-				}
-			} else if _, err := st.GetSchedule(ctx, sc.ID); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("cancel during delivery must delete schedule, err=%v", err)
+			if tc.del {
+				_ = st.DeleteSchedule(ctx, sc.ID)
+				sched.CancelRunningCheck(sc.ID, CheckCancelDeleted)
+			} else {
+				latest, err := st.GetSchedule(ctx, sc.ID)
+				mustOK(t, err)
+				latest.Enabled = false
+				_, err = st.UpdateSchedule(ctx, latest)
+				mustOK(t, err)
+				sched.CancelRunningCheck(sc.ID, CheckCancelDisabled)
 			}
 		})
+		out, err := sched.RunNowWithOptions(ctx, sc.ID, false)
+		mustOK(t, err)
+		eng.Wait()
+		if !out.Triggered || out.Topic.ID == "" || out.Message.ID == "" {
+			t.Fatalf("delivered run must stay Triggered: %+v", out)
+		}
+		wantState(t, state, "new-state")
+		if !tc.del {
+			got := waitForScheduleStatus(t, ctx, st, evCh, sc.ID, "ok", 3*time.Second)
+			if got.Enabled || got.LastStatus == "running" || got.LastTopicID != out.Topic.ID {
+				t.Fatalf("paused run must settle: %+v", got)
+			}
+		} else if _, err := st.GetSchedule(ctx, sc.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cancel during delivery must delete schedule, err=%v", err)
+		}
 	}
 }
