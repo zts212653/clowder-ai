@@ -9,6 +9,7 @@ import (
 )
 
 func TestPrepareBeforeRunResetsSessionWhenHookSignalsOrClearsDB(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {

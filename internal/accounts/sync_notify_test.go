@@ -107,19 +107,25 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 	m.ListFresh(ctx)
 	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
 
-	// 3. Empty probe (logged out / unreadable) -> must NOT emit active_switch.
+	// 3. Empty probe (logged out / unreadable) -> must NOT emit active_switch
+	// and must mark A inactive in display snapshot without losing A as the switch baseline.
 	if err := os.Remove(codexAuth); err != nil {
 		t.Fatal(err)
 	}
-	m.ListFresh(ctx)
+	emptySnap := m.ListFresh(ctx)
 	log.want(t)
+	for _, a := range emptySnap.Accounts {
+		if a.ID == idA && a.Active {
+			t.Fatalf("empty probe must not keep account A displayed as active")
+		}
+	}
 
-	// Restore A (same credentials as before) -> no event.
+	// Restore A (same credentials as before) -> no event (A->empty->A).
 	writeTestFile(t, codexAuth, authAV2)
 	m.ListFresh(ctx)
 	log.want(t)
 
-	// 4. Seed account B into the vault with unchanged credentials, then switch host A->B.
+	// 4. Seed account B into the vault with unchanged credentials, then test A->empty->B.
 	authB := makeCodexAuthJSON("b@example.com", "team", "acct-b", "tok-b-1", "ref-b-1")
 	m.mu.Lock()
 	v := m.readVaultLocked()
@@ -128,7 +134,28 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
 		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
 	})
-	// Mark A as Lapsed to test A->A lapsed recovery as credential_refresh.
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		t.Fatal(err)
+	}
+	m.mu.Unlock()
+
+	if err := os.Remove(codexAuth); err != nil {
+		t.Fatal(err)
+	}
+	m.ListFresh(ctx)
+	log.want(t)
+	writeTestFile(t, codexAuth, authB)
+	m.ListFresh(ctx)
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonActiveSwitch})
+
+	// Switch back to A, then mark A as Lapsed to test A->A lapsed recovery as credential_refresh.
+	if _, err := m.Switch(ctx, idA); err != nil {
+		t.Fatal(err)
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonActiveSwitch})
+	m.mu.Lock()
+	v = m.readVaultLocked()
 	for i := range v.Accounts {
 		if v.Accounts[i].ID == idA {
 			v.Accounts[i].Lapsed = "expired"
@@ -259,4 +286,50 @@ func TestSyncLiveNotifyCallbackCanReenterManager(t *testing.T) {
 	if accountsSeen != 1 {
 		t.Fatalf("reentrant List saw %d accounts, want 1", accountsSeen)
 	}
+}
+
+func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m, codexHome, _, _ := newIsolatedTestManager(t)
+
+	authA := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a", "ref-a")
+	authB := makeCodexAuthJSON("b@example.com", "team", "acct-b", "tok-b", "ref-b")
+	writeTestFile(t, filepath.Join(codexHome, "auth.json"), authA)
+	m.ListFresh(ctx)
+
+	idA := stableAccountID(AdapterCodex, "a@example.com")
+	idB := stableAccountID(AdapterCodex, "b@example.com")
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	v.Accounts = append(v.Accounts, Account{
+		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
+		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
+	})
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		t.Fatal(err)
+	}
+	m.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			target := idB
+			if idx%2 == 1 {
+				target = idA
+			}
+			_, _ = m.Switch(ctx, target)
+		}(i)
+		go func() {
+			defer wg.Done()
+			_, _ = m.saveImportedAccount(ctx, Account{
+				ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
+				Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
+			}, "work")
+		}()
+	}
+	wg.Wait()
 }

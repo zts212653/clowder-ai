@@ -524,16 +524,19 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		return
 	}
 	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
-	if binding.ResetSession && tr.requestedSessID != "" {
+	resetSession := binding.ResetSession && tr.requestedSessID != ""
+	if !resetSession && tr.requestedSessID != "" {
+		latest, err := e.store.GetAgentSession(tr.ctx, tr.task.topicID, tr.agent.ID)
+		if err != nil {
+			tr.accountBindErr = err
+			return
+		}
+		resetSession = latest.CLISessionID == ""
+	}
+	if resetSession {
 		tr.requestedSessID = ""
 		tr.persistedSessID = ""
 		tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	} else if tr.requestedSessID != "" {
-		if latest, err := e.store.GetAgentSession(tr.ctx, tr.task.topicID, tr.agent.ID); err == nil && latest.CLISessionID == "" {
-			tr.requestedSessID = ""
-			tr.persistedSessID = ""
-			tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-		}
 	}
 	if len(binding.ExtraEnv) > 0 {
 		if tr.runEnv == nil {

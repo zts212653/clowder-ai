@@ -68,7 +68,7 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 	dismissedCounts := map[string]int{}
 	foundByAdapter := map[string]map[string]bool{}
 	for _, res := range results {
-		prevActiveID := m.cachedLiveIDs[res.adapter]
+		prevActiveID := m.lastConfirmedActiveIDs[res.adapter]
 		foundIDs := make(map[string]bool, len(res.found))
 		for _, inc := range res.found {
 			id := inc.ID
@@ -113,15 +113,23 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 			}
 		}
 		nextActiveID := liveIDs[res.adapter]
-		if prevActiveID != "" && nextActiveID != "" && prevActiveID != nextActiveID {
-			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonActiveSwitch)
+		if nextActiveID != "" {
+			if prevActiveID != "" && prevActiveID != nextActiveID {
+				switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonActiveSwitch)
+			} else if credChanged {
+				switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
+			}
+			if m.lastConfirmedActiveIDs == nil {
+				m.lastConfirmedActiveIDs = map[string]string{}
+			}
+			m.lastConfirmedActiveIDs[res.adapter] = nextActiveID
 		} else if credChanged {
 			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 		}
 	}
 	m.lastDismissedLive = dismissedCounts
 	m.lastLiveFoundIDs = foundByAdapter
-	m.cachedLiveIDs = liveIDs
+	m.cachedLiveIDs = cloneStringMap(liveIDs)
 	return liveIDs, switchEvents, changed
 }
 

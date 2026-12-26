@@ -52,7 +52,8 @@ type Manager struct {
 	capsCacheTTL        time.Duration
 	liveSyncedAt        time.Time
 	liveSyncSpecSig     string
-	cachedLiveIDs       map[string]string
+	cachedLiveIDs          map[string]string
+	lastConfirmedActiveIDs map[string]string
 	cachedDismissedLive map[string]int
 	lastDismissedLive   map[string]int
 	lastLiveFoundIDs    map[string]map[string]bool
@@ -364,13 +365,20 @@ func (m *Manager) notifySwitch(adapter string, reason SwitchReason) {
 }
 
 func (m *Manager) notifySwitchEvents(events []SwitchEvent) {
-	var merged []SwitchEvent
 	for _, ev := range events {
-		merged = mergeSwitchEvent(merged, ev.Adapter, ev.Reason)
-	}
-	for _, ev := range merged {
 		m.notifySwitch(ev.Adapter, ev.Reason)
 	}
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return map[string]string{}
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func (m *Manager) readVaultLocked() VaultFile {

@@ -106,10 +106,13 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 	}
 	delete(v.DismissedLive, target.ID)
 	_ = m.writeVaultLocked(v)
-	if m.cachedLiveIDs == nil {
-		m.cachedLiveIDs = map[string]string{}
+	nextCached := cloneStringMap(m.cachedLiveIDs)
+	nextCached[target.Adapter] = updatedTarget.ID
+	m.cachedLiveIDs = nextCached
+	if m.lastConfirmedActiveIDs == nil {
+		m.lastConfirmedActiveIDs = map[string]string{}
 	}
-	m.cachedLiveIDs[target.Adapter] = updatedTarget.ID
+	m.lastConfirmedActiveIDs[target.Adapter] = updatedTarget.ID
 	qSnap := m.quotas[target.ID]
 	adapter := target.Adapter
 	out := toAccountView(updatedTarget, true, qSnap)
@@ -353,10 +356,10 @@ func (m *Manager) RediscoverLive(ctx context.Context, adapter string) (ImportRes
 		writeErr = m.writeVaultLocked(v)
 	}
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 	if writeErr != nil {
 		return res, writeErr
 	}
-	m.notifySwitchEvents(switchEvents)
 	return res, nil
 }
 
@@ -457,10 +460,10 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 	err := m.writeVaultLocked(v)
 	qSnap := m.quotas[saved.ID]
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 	if err != nil {
 		return AccountView{}, err
 	}
-	m.notifySwitchEvents(switchEvents)
 	return toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
 }
 
@@ -548,9 +551,9 @@ func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
 		writeErr = m.writeVaultLocked(v)
 	}
 	m.mu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 	if writeErr != nil {
 		return res, writeErr
 	}
-	m.notifySwitchEvents(switchEvents)
 	return res, nil
 }
