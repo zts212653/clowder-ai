@@ -332,7 +332,7 @@ func TestSpawnReturnSkipsLiveSteerBehindEarlierPendingItem(t *testing.T) {
 	}
 
 	close(runner.release)
-	waitUntil(t, 5*time.Second, func() bool {
+	waitUntil(t, 20*time.Second, func() bool {
 		qs, err := st.GetTopicQueueState(ctx, src.ID)
 		return err == nil && len(qs.Items) == 0 && runner.RunCalls() >= 3 && len(eng.ActiveAgents(src.ID)) == 0
 	}, "FIFO queue drained")

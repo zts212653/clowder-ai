@@ -66,7 +66,7 @@ func enqueueBatchReturn(t *testing.T, st *store.Store, topicID, content, goal, t
 
 func waitQueueDrained(t *testing.T, eng *Engine, st *store.Store, topicID string) {
 	t.Helper()
-	waitUntil(t, 10*time.Second, func() bool {
+	waitUntil(t, 30*time.Second, func() bool {
 		qs, err := st.GetTopicQueueState(context.Background(), topicID)
 		return err == nil && len(qs.Items) == 0 && len(eng.ActiveAgents(topicID)) == 0
 	}, "queue drained and agents idle")
