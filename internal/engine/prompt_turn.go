@@ -241,16 +241,70 @@ func writeTurnHistorySection(
 		}
 		pending++
 	}
-	total, ownRunes := 0, 0
+	// Reserve space for the first request and newest public user inputs or receipts.
+	// Leave room for at least one ordinary entry even with a reduced budget.
+	reserve := min(6000, historyBudgetRunes*3/10, max(0, historyBudgetRunes-perMsgBudgetRunes))
+	humanUsed := 0
+	humanSelected := make(map[*store.Message]bool)
+	addHuman := func(m *store.Message) bool {
+		if m.Channel == store.ChannelDM || seenIDs[m.ID] {
+			return true
+		}
+		limit := 1500
+		if m.SenderType != store.SenderUser {
+			if m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
+				return true
+			}
+			card := msgByID[m.TriggerMessageID]
+			if card == nil || card.ApprovalID == "" {
+				return true
+			}
+			limit = 1000
+		}
+		if perMsgBudgetRunes > 0 {
+			limit = min(limit, perMsgBudgetRunes)
+		}
+		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, limit, 70, loc)
+		size := utf8.RuneCountInString(entry)
+		if humanUsed > 0 {
+			size += 2
+		}
+		if humanUsed+size > reserve {
+			return false
+		}
+		humanUsed += size
+		humanSelected[m] = true
+		selected = append(selected, rendered{m, entry})
+		return true
+	}
+	if reserve > 0 {
+		for _, m := range filtered[start:] {
+			if m.Channel != store.ChannelDM && m.SenderType == store.SenderUser && !seenIDs[m.ID] {
+				addHuman(m)
+				break
+			}
+		}
+		for i := len(filtered) - 1; i >= start; i-- {
+			if !humanSelected[filtered[i]] && !addHuman(filtered[i]) {
+				break
+			}
+		}
+	}
+	total, ownRunes := humanUsed, 0
 	for i := len(filtered) - 1; i >= 0; i-- {
 		m := filtered[i]
-		if i == start-1 {
-			total += ownRunes
-		}
-		if i >= start && own(m) && historyBudgetRunes > 0 && ownRunes >= historyBudgetRunes {
+		if i >= start && humanSelected[m] {
 			continue
 		}
-		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, perMsgBudgetRunes, loc)
+		if i == start-1 {
+			// Do not backfill a previous turn’s reserved space with omitted history.
+			total = max(total, reserve)
+			total += ownRunes
+		}
+		if i >= start && own(m) && historyBudgetRunes > 0 && ownRunes >= historyBudgetRunes-humanUsed {
+			continue
+		}
+		entry := formatHistoryEntryForLocale(*m, selfID, agentNames, msgByID, refTime, perMsgBudgetRunes, 40, loc)
 		size := utf8.RuneCountInString(entry)
 		if i >= start && own(m) {
 			ownRunes += size + 2
@@ -487,14 +541,14 @@ func formatHistoryEntryForLocale(
 	agentNames map[string]string,
 	msgByID map[string]*store.Message,
 	refTime time.Time,
-	perMsgBudgetRunes int,
+	perMsgBudgetRunes, headPct int,
 	loc i18n.Locale,
 ) string {
 	c := turnCopyForLocale(loc)
 	lines := make([]string, 0, 4)
 	lines = append(lines, formatHistoryHeaderForLocale(m, selfID, agentNames, msgByID, refTime, loc))
 	if strings.TrimSpace(m.Content) != "" {
-		body := strings.Trim(truncateHeadTailForLocale(m.Content, perMsgBudgetRunes, loc), "\r\n")
+		body := strings.Trim(truncateHeadTailPctForLocale(m.Content, perMsgBudgetRunes, headPct, loc), "\r\n")
 		if body != "" {
 			if m.SenderType == store.SenderEvent {
 				lines = append(lines, formatExternalEventHistoryBody(body, loc))

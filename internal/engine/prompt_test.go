@@ -944,17 +944,18 @@ func TestHistoryWindowInterruptedResume(t *testing.T) {
 	}
 	trigger := msgs[25]
 	cold := zhHistoryPrompt(t, msgs, trigger, false, nil, maxHistoryRunes, maxPerMsgRunes)
-	if cold.OmittedHistoryCount != 16 || len(cold.DeliveredMessageIDs) != 10 || !strings.Contains(cold.Prompt, "中间省略") {
+	if cold.OmittedHistoryCount != len(msgs)-len(cold.DeliveredMessageIDs) || cold.OmittedHistoryCount == 0 || !strings.Contains(cold.Prompt, "中间省略") {
 		t.Fatalf("omitted=%d delivered=%v", cold.OmittedHistoryCount, cold.DeliveredMessageIDs)
 	}
+	checkHistoryBudget(t, cold)
 	tr := turnRunner{e: e, task: queuedTask{topicID: topic.ID}, agent: historyTestSelf(), promptRes: cold, hasModelProgress: true, newSessID: "resume"}
 	tr.persistSessionBinding(store.Message{Status: store.StatusInterrupted}, 0, false, nil)
 	seen, err := st.ListSeenMessageIDs(ctx, topic.ID, tr.agent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, m := range msgs {
-		if seen[m.ID] != (i >= 16) {
+	for _, m := range msgs {
+		if seen[m.ID] != containsID(cold.DeliveredMessageIDs, m.ID) || (m.SenderType == store.SenderUser && !seen[m.ID]) {
 			t.Errorf("seq %d seen=%t", m.Seq, seen[m.ID])
 		}
 	}

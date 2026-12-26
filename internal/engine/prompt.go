@@ -579,12 +579,16 @@ func truncateHeadTail(s string, maxRunes int) string {
 }
 
 func truncateHeadTailForLocale(s string, maxRunes int, loc i18n.Locale) string {
+	return truncateHeadTailPctForLocale(s, maxRunes, 40, loc)
+}
+
+func truncateHeadTailPctForLocale(s string, maxRunes, headPct int, loc i18n.Locale) string {
 	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
 	c := systemCopyForLocale(loc)
 	runes := []rune(s)
-	headLen := maxRunes * 40 / 100
+	headLen := maxRunes * headPct / 100
 	tailLen := maxRunes - headLen
 	dropped := len(runes) - maxRunes
 	return string(runes[:headLen]) + fmt.Sprintf(c.truncateOmittedFmt, dropped) + string(runes[len(runes)-tailLen:])
