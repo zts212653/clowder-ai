@@ -8,6 +8,7 @@ import {
   classifyApprovalState,
   hasPinnedWork,
   resolveDecisionForm,
+  resolvePickedOptionId,
 } from "../src/lib/approvalCard.ts";
 import { makeApproval } from "./_helpers.ts";
 
@@ -69,4 +70,30 @@ test("decision materials preserve pinned order, tolerate malformed payloads, and
   const draft = appendReplacementRequest("draft", "UX v1");
   assert.equal(draft, "draft\nUX v1");
   assert.equal(appendReplacementRequest(draft, "UX v1"), draft);
+});
+
+test("resolvePickedOptionId handles default, explicit choice, cleared choice, and stale option ids", () => {
+  const withNote = { options: TEST_OPTIONS, allowNote: true };
+  const noNote = { options: TEST_OPTIONS, allowNote: false };
+  const noRec = { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], allowNote: false };
+
+  // allowNote defaults to empty; explicit cleared "" stays "".
+  assert.equal(resolvePickedOptionId(withNote, undefined), "");
+  assert.equal(resolvePickedOptionId(withNote, ""), "");
+  assert.equal(resolvePickedOptionId(withNote, "opt-2"), "opt-2");
+  // Stale id falls back to default ("" when allowNote, recommended/first otherwise).
+  assert.equal(resolvePickedOptionId(withNote, "deleted-opt"), "");
+  assert.equal(resolvePickedOptionId(noNote, undefined), "opt-1");
+  assert.equal(resolvePickedOptionId(noNote, ""), "opt-1");
+  assert.equal(resolvePickedOptionId(noNote, "opt-2"), "opt-2");
+  assert.equal(resolvePickedOptionId(noNote, "deleted-opt"), "opt-1");
+  assert.equal(resolvePickedOptionId(noRec, undefined), "a");
+  assert.equal(resolvePickedOptionId({ options: [], allowNote: false }, undefined), "");
+
+  // Restored cleared choice with note submits as custom reply instead of picking default.
+  const picked = resolvePickedOptionId(withNote, "");
+  assert.deepEqual(
+    resolveDecisionForm({ options: TEST_OPTIONS, allowNote: true, pickedOptId: picked, customNote: "改方案 C" }).submission,
+    { decision: "reject", reason: "改方案 C" },
+  );
 });
