@@ -66,13 +66,8 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 			if fm == nil {
 				return false
 			}
-			snap := fm.Snapshot(context.Background())
-			for _, f := range snap.Friends {
-				if f.DeviceID == deviceID {
-					return true
-				}
-			}
-			return false
+			_, ok := fm.GetFriend(deviceID)
+			return ok
 		},
 		func(ctx context.Context, groupID, name string) (store.Topic, error) {
 			if s.engine == nil {
@@ -309,11 +304,13 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 	needConfirm := false
 	if !ev.FromMe && len(wakeIDs) > 0 {
 		switch ev.Group.WakePolicy {
+		case store.GroupWakeAll:
+			// Explicitly allow any group member to wake local cats.
 		case store.GroupWakeFriends:
 			if !mgr.IsFriend(ev.SenderDeviceID) {
 				allowedWake = nil
 			}
-		case store.GroupWakeConfirm:
+		default:
 			needConfirm = true
 			allowedWake = nil
 		}
