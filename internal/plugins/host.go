@@ -29,11 +29,12 @@ type HostSpec struct {
 	Relay         *HostRelaySpec         `json:"relay,omitempty"`
 }
 
-// HostRelaySpec declares optional host-level policy restrictions on remote device
-// access and the built-in public relay server.
+// HostRelaySpec declares optional host-level policy restrictions and default relay
+// server configuration for remote device access and peer/group relay features.
 type HostRelaySpec struct {
-	DisableRemoteDevices bool `json:"disableRemoteDevices,omitempty"`
-	DisablePublicRelay   bool `json:"disablePublicRelay,omitempty"`
+	DisableRemoteDevices bool   `json:"disableRemoteDevices,omitempty"`
+	DisablePublicRelay   bool   `json:"disablePublicRelay,omitempty"`
+	DefaultRelayURL      string `json:"defaultRelayUrl,omitempty"`
 }
 
 // HostAppUpdateSpec declares a custom application release/update source provided by a host extension plugin.
@@ -503,6 +504,18 @@ func validateHostSpec(pluginID string, host *HostSpec) error {
 	if host.SystemCA != "" && host.SystemCA != "safe" && host.SystemCA != "all" {
 		return fmt.Errorf("插件 %q 的 host.systemCA 无效 %q（仅支持 safe 或 all）", pluginID, host.SystemCA)
 	}
+	if r := host.Relay; r != nil {
+		r.DefaultRelayURL = strings.TrimSpace(r.DefaultRelayURL)
+		if r.DefaultRelayURL != "" {
+			u, err := url.Parse(r.DefaultRelayURL)
+			if err != nil || u == nil || strings.ContainsAny(r.DefaultRelayURL, " \t\r\n") ||
+				(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(u.Host, ":") ||
+				u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+				return fmt.Errorf("插件 %q 的 host.relay.defaultRelayUrl 无效", pluginID)
+			}
+			r.DefaultRelayURL = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+		}
+	}
 	return nil
 }
 
@@ -599,7 +612,7 @@ func hostCapabilities(h *HostSpec) []string {
 	if h.SystemCA == "all" {
 		caps = append(caps, "系统证书信任")
 	}
-	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay) {
+	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay || h.Relay.DefaultRelayURL != "") {
 		caps = append(caps, "中继与远程策略")
 	}
 	return caps

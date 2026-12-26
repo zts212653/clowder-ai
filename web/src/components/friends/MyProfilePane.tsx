@@ -175,7 +175,11 @@ function MyNetworkDock({
 
           <div className="friends-row-item">
             <div style={{ minWidth: 0 }}>
-              <div className="friends-row-label">{L("公网盲转中继", "Public Blind Relay")}</div>
+              <div className="friends-row-label">
+                {snapshot?.publicRelayDisabled && snapshot?.relayUrl
+                  ? L("盲转中继", "Blind Relay")
+                  : L("公网盲转中继", "Public Blind Relay")}
+              </div>
               <div className="friends-row-sub-text friends-mono">
                 {snapshot?.relayUrl
                   ? snapshot.relayUrl
