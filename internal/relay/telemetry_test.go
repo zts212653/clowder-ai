@@ -523,3 +523,165 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 		t.Fatalf("expected 2 installs remaining after prune, got %d", after.Overview.TotalInstalls)
 	}
 }
+
+func TestTelemetryDashboardAuthFiltersAndCohorts(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "telemetry")
+	hub := NewHub("", nil, "v2.1.2-test")
+	defer hub.Close()
+	if err := hub.EnableTelemetry(dir); err != nil {
+		t.Fatalf("EnableTelemetry: %v", err)
+	}
+
+	srv := httptest.NewServer(hub.Handler())
+	defer srv.Close()
+
+	// Without admin token configured, all dashboard endpoints must return 404.
+	for _, path := range []string{"/relay/telemetry", "/relay/telemetry/api/summary"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 for %s without token, got %d", path, resp.StatusCode)
+		}
+	}
+
+	// Seed 2 real installs + 1 test install across 2 days to verify funnel, D1 retention, and filters.
+	ctx := context.Background()
+	idA, _ := NewTelemetryInstallID()
+	idB, _ := NewTelemetryInstallID()
+	idTest, _ := NewTelemetryInstallID()
+	day1 := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	seed := []struct {
+		p TelemetryPayload
+		t time.Time
+	}{
+		{TelemetryPayload{InstallID: idA, Version: "v2.1.0", OS: "darwin", Arch: "arm64", Mode: "desktop", EnabledCLIs: []string{"codex"}, Stats: TelemetryStats{TopicsTotal: 4, ProjectsTotal: 1, MessagesTotal: 30, AgentTurns24h: 12, TokensTotal: 20_000_000, Tokens24h: 5_000_000, CacheReadTokens24h: 4_000_000, CLITokens24h: map[string]int64{"codex": 5_000_000}}}, day1},
+		{TelemetryPayload{InstallID: idA, Version: "v2.1.1", OS: "darwin", Arch: "arm64", Mode: "desktop", EnabledCLIs: []string{"codex"}, Stats: TelemetryStats{TopicsTotal: 5, ProjectsTotal: 1, MessagesTotal: 40, AgentTurns24h: 15, TokensTotal: 25_000_000, Tokens24h: 5_000_000, CacheReadTokens24h: 4_200_000, CLITokens24h: map[string]int64{"codex": 5_000_000}}}, day2},
+		{TelemetryPayload{InstallID: idB, Version: "v2.1.0", OS: "windows", Arch: "amd64", Mode: "cli", EnabledCLIs: []string{"deepseek"}, Stats: TelemetryStats{TopicsTotal: 1}}, day1},
+		{TelemetryPayload{InstallID: idTest, Version: "v2.9.9-test", OS: "linux", Arch: "amd64", Mode: "cli"}, day2},
+	}
+	for _, s := range seed {
+		if err := hub.telemetry.Record(ctx, s.p, s.t); err != nil {
+			t.Fatalf("seed Record: %v", err)
+		}
+	}
+
+	const adminTok = "super-secret-telemetry-token"
+	hub.SetTelemetryAdminToken(adminTok)
+
+	// Dashboard HTML loads with security headers and contains no leaked telemetry data.
+	pageResp, err := http.Get(srv.URL + "/relay/telemetry")
+	if err != nil {
+		t.Fatalf("GET dashboard: %v", err)
+	}
+	pageBytes, _ := io.ReadAll(pageResp.Body)
+	_ = pageResp.Body.Close()
+	if pageResp.StatusCode != http.StatusOK || pageResp.Header.Get("X-Frame-Options") != "DENY" || strings.Contains(string(pageBytes), idA) {
+		t.Fatalf("unexpected dashboard response: status=%d xfo=%q", pageResp.StatusCode, pageResp.Header.Get("X-Frame-Options"))
+	}
+
+	// Unauthenticated summary returns 401.
+	unauthResp, err := http.Get(srv.URL + "/relay/telemetry/api/summary")
+	if err != nil {
+		t.Fatalf("GET unauth summary: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauth summary, got %d", unauthResp.StatusCode)
+	}
+
+	// Wrong token rejected; correct token sets HttpOnly signed cookie.
+	badResp, err := http.Post(srv.URL+"/relay/telemetry/api/auth", "application/json", strings.NewReader(`{"token":"wrong"}`))
+	if err != nil {
+		t.Fatalf("POST bad auth: %v", err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 bad auth, got %d", badResp.StatusCode)
+	}
+
+	authResp, err := http.Post(srv.URL+"/relay/telemetry/api/auth", "application/json", strings.NewReader(`{"token":"`+adminTok+`"}`))
+	if err != nil {
+		t.Fatalf("POST auth: %v", err)
+	}
+	cookies := authResp.Cookies()
+	_ = authResp.Body.Close()
+	if authResp.StatusCode != http.StatusOK || len(cookies) != 1 || !cookies[0].HttpOnly || strings.Contains(cookies[0].Value, adminTok) {
+		t.Fatalf("unexpected auth cookie: status=%d cookies=%+v", authResp.StatusCode, cookies)
+	}
+
+	// Query full summary via cookie: check funnel, D1 retention (1/2), dbPath redaction.
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/relay/telemetry/api/summary?days=14", nil)
+	req.AddCookie(cookies[0])
+	sumResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET summary: %v", err)
+	}
+	var body struct {
+		Health  map[string]any   `json:"health"`
+		Summary TelemetrySummary `json:"summary"`
+	}
+	if err := json.NewDecoder(sumResp.Body).Decode(&body); err != nil {
+		_ = sumResp.Body.Close()
+		t.Fatalf("decode summary: %v", err)
+	}
+	_ = sumResp.Body.Close()
+	if sumResp.StatusCode != http.StatusOK || body.Summary.DBPath != "" {
+		t.Fatalf("unexpected summary status/dbPath: %d %q", sumResp.StatusCode, body.Summary.DBPath)
+	}
+	ov := body.Summary.Overview
+	if ov.TotalInstalls != 2 || ov.SetupInstalls != 1 || ov.ActivatedInstalls != 1 || ov.HeavyInstalls != 1 || ov.D1RetainedNum != 1 || ov.D1RetainedDen != 2 {
+		t.Fatalf("unexpected funnel/cohort overview: %+v", ov)
+	}
+	if len(body.Summary.Cohorts) == 0 || body.Summary.ExcludedTestCount != 1 {
+		t.Fatalf("expected cohorts & excludedTestCount=1, got cohorts=%d excluded=%d", len(body.Summary.Cohorts), body.Summary.ExcludedTestCount)
+	}
+
+	// Cross-filter via Bearer header (platform=windows/amd64 -> 1 unactivated install).
+	fReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/relay/telemetry/api/summary?platform=windows/amd64", nil)
+	fReq.Header.Set("Authorization", "Bearer "+adminTok)
+	fResp, err := http.DefaultClient.Do(fReq)
+	if err != nil {
+		t.Fatalf("GET filtered summary: %v", err)
+	}
+	var fBody struct {
+		Summary TelemetrySummary `json:"summary"`
+	}
+	_ = json.NewDecoder(fResp.Body).Decode(&fBody)
+	_ = fResp.Body.Close()
+	if fResp.StatusCode != http.StatusOK || fBody.Summary.Overview.TotalInstalls != 1 || fBody.Summary.Overview.ActivatedInstalls != 0 {
+		t.Fatalf("unexpected filtered summary: status=%d overview=%+v", fResp.StatusCode, fBody.Summary.Overview)
+	}
+
+	// Prune test versions via API requires auth & clears test row.
+	pReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/relay/telemetry/api/prune-test", strings.NewReader(`{}`))
+	pReq.Header.Set("Content-Type", "application/json")
+	pReq.AddCookie(cookies[0])
+	pResp, err := http.DefaultClient.Do(pReq)
+	if err != nil {
+		t.Fatalf("POST prune-test: %v", err)
+	}
+	var pRes TelemetryPruneResult
+	_ = json.NewDecoder(pResp.Body).Decode(&pRes)
+	_ = pResp.Body.Close()
+	if pResp.StatusCode != http.StatusOK || pRes.DeletedInstalls != 1 || pRes.DBPath != "" {
+		t.Fatalf("unexpected prune API response: status=%d res=%+v", pResp.StatusCode, pRes)
+	}
+
+	// Existing POST /relay/telemetry ingest remains open without admin token.
+	idC, _ := NewTelemetryInstallID()
+	rawIngest, _ := json.Marshal(TelemetryPayload{InstallID: idC, Version: "v2.1.2", OS: "darwin", Arch: "arm64", Mode: "cli"})
+	ingResp, err := http.Post(srv.URL+"/relay/telemetry", "application/json", bytes.NewReader(rawIngest))
+	if err != nil {
+		t.Fatalf("POST ingest: %v", err)
+	}
+	_ = ingResp.Body.Close()
+	if ingResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 ingest, got %d", ingResp.StatusCode)
+	}
+}

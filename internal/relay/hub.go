@@ -27,18 +27,20 @@ type Hub struct {
 	startedAt    time.Time
 	offlineGrace time.Duration
 
-	mu             sync.RWMutex
-	daemons        map[string]*hubDaemon
-	clients        map[*hubClient]struct{}
-	sessions       map[string]*hubSession // sessionId -> route
-	offlineTimers  map[string]*time.Timer
-	invites        *blindInviteStore
-	mailbox        *peerMailboxStore
-	rooms          *RoomStore
-	telemetry      *TelemetryStore
-	telemetryLimit *rateCounterLimiter
-	community      *CommunityStore
-	communityLimit *rateCounterLimiter
+	mu                  sync.RWMutex
+	daemons             map[string]*hubDaemon
+	clients             map[*hubClient]struct{}
+	sessions            map[string]*hubSession // sessionId -> route
+	offlineTimers       map[string]*time.Timer
+	invites             *blindInviteStore
+	mailbox             *peerMailboxStore
+	rooms               *RoomStore
+	telemetry           *TelemetryStore
+	telemetryLimit      *rateCounterLimiter
+	telemetryAdminToken string
+	telemetryAuthLimit  *rateCounterLimiter
+	community           *CommunityStore
+	communityLimit      *rateCounterLimiter
 
 	roomCreateIPLimit    *rateCounterLimiter
 	roomCreateDevLimit   *rateCounterLimiter
@@ -149,6 +151,7 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		mailbox:              newPeerMailboxStore(),
 		roomReplays:          make(map[string]time.Time),
 		telemetryLimit:       newRateCounterLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
+		telemetryAuthLimit:   newRateCounterLimiter(telemetryAuthRateMaxPerIP, telemetryAuthRateWindow),
 		communityLimit:       newRateCounterLimiter(communityWriteRateMax, communityWriteRateWindow),
 		roomCreateIPLimit:    newRateCounterLimiter(DefaultRoomCreateMaxPerIPHour, time.Hour),
 		roomCreateDevLimit:   newRateCounterLimiter(DefaultRoomCreateMaxPerDevHour, time.Hour),
@@ -248,7 +251,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("PUT /relay/invites/{id}", h.handlePutBlindInvite)
 	mux.HandleFunc("GET /relay/invites/{id}", h.handleGetBlindInvite)
 	mux.HandleFunc("DELETE /relay/invites/{id}", h.handleDeleteBlindInvite)
-	mux.HandleFunc("POST /relay/telemetry", h.handleTelemetryIngest)
+	h.registerTelemetryRoutes(mux)
 	h.registerPeerMailboxRoutes(mux)
 	h.registerRoomRoutes(mux)
 	h.registerCommunityRoutes(mux)
@@ -287,7 +290,7 @@ func (h *Hub) OnlineDeviceCount() int {
 	return len(h.daemons)
 }
 
-func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) healthSnapshot() map[string]any {
 	h.mu.RLock()
 	onlineDevices := len(h.daemons)
 	activeClients := len(h.clients)
@@ -296,9 +299,7 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 	communityEnabled := h.community != nil
 	h.mu.RUnlock()
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	return map[string]any{
 		"status":           "ok",
 		"mode":             "relay",
 		"version":          h.version,
@@ -310,7 +311,13 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"telemetryEnabled": telemetryEnabled,
 		"communityEnabled": communityEnabled,
 		"protocolUrl":      "/relay/protocol",
-	})
+	}
+}
+
+func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(h.healthSnapshot())
 }
 
 func (h *Hub) checkAccessToken(r *http.Request) bool {

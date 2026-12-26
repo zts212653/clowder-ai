@@ -137,7 +137,7 @@
 
 - **结论**：客户端零新增业务表（沿用 `settings` 存开关、随机 UUID v4 `installId` 与上次上报时间），每 24 小时最多向官方中继 `POST /relay/telemetry` 发送一次 ≤4 KiB 的白名单汇总 JSON（版本号、OS/架构、桌面/CLI 形态、界面语言、已启用 CLI 列表、会话数及 24h/累计 Token 汇总），默认开启并在设置页提供一键开关与实时上报样本预览；官方中继在 `--telemetry-dir`（默认与 `--rooms-dir` 同级的 `telemetry/`）落盘轻量 SQLite `telemetry.db`（`telemetry_installs` + `telemetry_daily`）。
 - **曾考虑的方案**：接入 PostHog / Umami / Plausible 等第三方分析平台，或逐事件实时上报。因第三方依赖重、高频埋点背离克制原则且引入外部运维面，故复用现役官方中继做每日单次汇总落库。
-- **影响与约束**：严格禁止采集或存储 IP、主机名、用户名、项目路径、话题标题、消息文本、模型名、账号与密钥（中继限流仅用内存滑窗不落盘）；尊重 `DO_NOT_TRACK=1`、`CLOWDER_TELEMETRY=0` 及宿主插件 `DisablePublicRelay` 策略；`dev`/dirty 本地开发版自动静默不上报；热交接排空（`SetDraining`）同步停表防双发；客户端所有统计接口均为 `relayPolicyLocalOnly`；改动中继落库逻辑后需执行 `make deploy-relay` 同步线上中继。
+- **影响与约束**：严格禁止采集或存储 IP、主机名、用户名、项目路径、话题标题、消息文本、模型名、账号与密钥（中继限流仅用内存滑窗不落盘）；尊重 `DO_NOT_TRACK=1`、`CLOWDER_TELEMETRY=0` 及宿主插件 `DisablePublicRelay` 策略；`dev`/dirty 本地开发版自动静默不上报；热交接排空（`SetDraining`）同步停表防双发；客户端所有统计接口均为 `relayPolicyLocalOnly`；中继内置只读可视化看板 `GET /relay/telemetry`（墨青观象台，含漏斗、Cohort 留存、交叉过滤与匿名明细）仅在显式配置 `--telemetry-token` / `CLOWDER_RELAY_TELEMETRY_TOKEN` 时启用（未配置一律 `404`），走 HMAC 签名 `HttpOnly; SameSite=Strict` Cookie 或 `Bearer` 鉴权与内存 IP 频控且剥离服务端路径；改动中继落库或看板逻辑后需执行 `make deploy-relay` 同步线上中继。
 
 ### 024：猫猫社交广场（中继独立 `community.db` + 零新本地表 `social.json` + 主猫默认名片审批卡 + A1 合体整岛）
 
