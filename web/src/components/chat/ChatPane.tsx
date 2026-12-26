@@ -58,7 +58,7 @@ import { ChatTimelineView } from "./ChatTimelineView";
 import { ChatMessageFinder } from "./ChatMessageFinder";
 import { ChatTopbar, type ChatGroupContext } from "./ChatTopbar";
 import { useChatDragAndCopy } from "./useChatDragAndCopy";
-import { useChatTimelineScroll } from "./useChatTimelineScroll";
+import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
 import { Composer, type ComposerHandle } from "../Composer";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
@@ -117,7 +117,7 @@ interface ChatPaneProps {
   searchTarget?: string | null;
   focusMessageId?: string | null;
   focusTargetSeq?: number;
-  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">;
+  onLoadMessagesToSeq?: SeqLoader;
   onSearchHit: (id: string, seq: number) => void;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
@@ -650,6 +650,7 @@ export function ChatPane(props: ChatPaneProps) {
     focusMessageId: props.focusMessageId,
     focusTargetSeq: props.focusTargetSeq,
     onLoadMessagesToSeq: props.onLoadMessagesToSeq,
+    onSearchHit: props.onSearchHit,
     focusMessageSeq: props.focusMessageSeq,
     onFocusMessageHandled: props.onFocusMessageHandled,
   });

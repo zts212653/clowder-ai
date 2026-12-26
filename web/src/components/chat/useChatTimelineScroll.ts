@@ -9,9 +9,12 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
+import { tr } from "../../lib/i18n";
+import { toast } from "../../lib/toast";
 import type { Message } from "../../lib/api";
 import {
   HISTORY_WINDOW_STEP,
+  type SeqLoadResult,
   createInitialWindowAnchor,
   expandStartIndexForTarget,
   findTimelineItemIndex,
@@ -437,6 +440,8 @@ function useScrollObserversAndWindow(
   }, [rt, topicId, actions.pinToBottomInstant]);
 }
 
+export type SeqLoader = (seq: number) => Promise<SeqLoadResult>;
+
 function useScrollRestoreAndFollow(
   rt: ScrollRuntime,
   topicId: string,
@@ -451,13 +456,15 @@ function useScrollRestoreAndFollow(
   visibleStartIndex: number,
   actions: ReturnType<typeof useScrollActions>,
   loadingOlderMessages: boolean,
+  onSearchHit: (id: string, seq: number) => void,
   focusTargetSeq?: number,
-  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">,
+  onLoadMessagesToSeq?: SeqLoader,
   focusMessageId?: string | null,
   focusMessageSeq = 0,
   onFocusMessageHandled?: (seq?: number) => void,
 ) {
   const lastMsg = orderedMessages[orderedMessages.length - 1];
+  useEffect(() => () => toast.dismiss("chat-jump-seq"), [topicId]);
   const [backfillExhaustedKey, setBackfillExhaustedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -543,14 +550,33 @@ function useScrollRestoreAndFollow(
     if (!focusMessageId || !messagesLoaded) return;
     if (focusTargetSeq && findTimelineItemIndex(timelineItems, redirects.get(focusMessageId) ?? focusMessageId) < 0) {
       if (!messagesAuthoritative || loadingOlderMessages) return;
+      const key = `search:${topicId}:${focusMessageSeq}`;
+      if (rt.attemptedBackfillKey === key) return;
+      rt.attemptedBackfillKey = key;
       rt.pendingJump = null;
-      if (!onLoadMessagesToSeq || orderedMessages.some(m => m.seq === focusTargetSeq)) {
+      const finish = (result: SeqLoadResult) => {
+        if (topicIdRef.current !== topicId || rt.attemptedBackfillKey !== key) return;
+        if (result === "stale") rt.attemptedBackfillKey = null;
+        if (result === "found" || result === "stale") return;
         onFocusMessageHandled?.(focusMessageSeq);
-      } else {
-        void onLoadMessagesToSeq(focusTargetSeq).then(result => {
-          if (result === "exhausted") onFocusMessageHandled?.(focusMessageSeq);
+        const id = "chat-jump-seq";
+        if (result === "missing") {
+          toast.warning(tr("未找到目标消息，可能已被删除", "Target message not found; it may have been deleted"), { id });
+          return;
+        }
+        const retry = result === "error";
+        toast.show({
+          id, tone: retry ? "error" : "info",
+          title: retry ? tr("加载历史消息失败", "Failed to load history")
+            : tr("单次最多补齐 2,000 条，目标仍在更早历史", "Loaded 2,000 messages; target is further back"),
+          action: {
+            label: retry ? tr("重试", "Retry") : tr("继续定位", "Continue"),
+            onClick: () => { if (topicIdRef.current === topicId) onSearchHit(focusMessageId, focusTargetSeq); },
+          },
         });
-      }
+      };
+      if (!onLoadMessagesToSeq || orderedMessages.some(m => m.seq === focusTargetSeq)) finish("missing");
+      else void onLoadMessagesToSeq(focusTargetSeq).then(finish);
       return;
     }
     if (!focusTargetSeq && !orderedMessages.some((m) => m.id === focusMessageId)) {
@@ -571,7 +597,7 @@ function useScrollRestoreAndFollow(
       }
     });
     return () => { cancelled = true; window.cancelAnimationFrame(raf); };
-  }, [rt, focusMessageId, focusMessageSeq, focusTargetSeq, onLoadMessagesToSeq, messagesAuthoritative, loadingOlderMessages, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleStartIndex, topicId]);
+  }, [rt, topicIdRef, onSearchHit, focusMessageId, focusMessageSeq, focusTargetSeq, onLoadMessagesToSeq, messagesAuthoritative, loadingOlderMessages, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleStartIndex, topicId]);
 
   useLayoutEffect(() => {
     const nextTail: TailMessageMarker = {
@@ -607,7 +633,7 @@ export function useChatTimelineScroll({
   onEnsureAllMessagesLoaded,
   onBackfillToAnchor,
   focusMessageId,
-  focusMessageSeq = 0, focusTargetSeq, onLoadMessagesToSeq,
+  focusMessageSeq = 0, onSearchHit, focusTargetSeq, onLoadMessagesToSeq,
   onFocusMessageHandled,
 }: {
   topicId: string;
@@ -623,8 +649,9 @@ export function useChatTimelineScroll({
   onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   focusMessageId?: string | null;
+  onSearchHit: (id: string, seq: number) => void;
   focusTargetSeq?: number;
-  onLoadMessagesToSeq?: (seq: number) => Promise<"found" | "exhausted" | "stale">;
+  onLoadMessagesToSeq?: SeqLoader;
   focusMessageSeq?: number;
   onFocusMessageHandled?: (seq?: number) => void;
 }) {
@@ -708,7 +735,7 @@ export function useChatTimelineScroll({
   useScrollRestoreAndFollow(
     rt, topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch,
     hasMoreOnServer, orderedMessages, timelineItems, redirects,
-    visibleStartIndex, actions, loadingOlderMessages, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
+    visibleStartIndex, actions, loadingOlderMessages, onSearchHit, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
   );
 
   return {

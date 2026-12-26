@@ -15,6 +15,7 @@ import { topicNeedsReadSync } from "../lib/inbox";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
+  type SeqLoadResult,
   mergePrependedMessages,
   minPositiveSeq,
 } from "../lib/historyWindow";
@@ -436,8 +437,8 @@ function useTopicPagination(params: {
     const { topicId: tid, items, oldestSeq, hasMore } = topicMessagesRef.current;
     if (!tid || tid !== activeTopicIdRef.current) return "stale";
     if (items.some(m => m.seq === targetSeq)) return "found";
-    if (!hasMore || oldestSeq <= targetSeq) return "exhausted";
-    return runWithPaginationLock<"found" | "exhausted" | "stale">(tid, "stale", async isStale => {
+    if (!hasMore || oldestSeq <= targetSeq) return "missing";
+    return runWithPaginationLock<SeqLoadResult>(tid, "stale", async isStale => {
       const afterSeq = Math.max(0, targetSeq - 20);
       let beforeSeq = oldestSeq;
       const pages: Message[][] = [];
@@ -453,9 +454,10 @@ function useTopicPagination(params: {
         }
         const incoming = pages.reverse().flat();
         if (incoming.length) applyPrependedPage(tid, incoming, afterSeq > 0 || more, beforeSeq, false);
-        return incoming.some(m => m.seq === targetSeq) ? "found" : "exhausted";
+        if (incoming.some(m => m.seq === targetSeq)) return "found";
+        return pages.length >= 10 && more && beforeSeq > targetSeq ? "capped" : "missing";
       } catch {
-        return isStale() ? "stale" : "exhausted";
+        return isStale() ? "stale" : "error";
       }
     });
   }, [activeTopicIdRef, applyPrependedPage, runWithPaginationLock, topicMessagesRef]);
