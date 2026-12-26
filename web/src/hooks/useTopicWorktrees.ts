@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingWorktree } from "../ui/WorktreePopover";
 import { api, type ProjectWorktrees, type Topic } from "../lib/api";
 import { tr } from "../lib/i18n";
@@ -6,6 +6,7 @@ import { tr } from "../lib/i18n";
 export interface UseTopicWorktreesOptions {
   activeTopic: Topic | null;
   activeTopicId: string | null;
+  viewingActiveChat: boolean;
   creatingNewTopic: boolean;
   fsReconnectTick: number;
 }
@@ -13,6 +14,7 @@ export interface UseTopicWorktreesOptions {
 export function useTopicWorktrees({
   activeTopic,
   activeTopicId,
+  viewingActiveChat,
   creatingNewTopic,
   fsReconnectTick,
 }: UseTopicWorktreesOptions) {
@@ -24,17 +26,11 @@ export function useTopicWorktrees({
   const inFlightRef = useRef<{ topicId: string; controller: AbortController } | null>(null);
   const pendingRefreshTopicRef = useRef<string | null>(null);
 
+  const topicId = !creatingNewTopic && activeTopic?.projects.length ? activeTopic.id : null;
+  const allowedTopicIdRef = useRef<string | null>(null);
+
   const loadWorktrees = useCallback(async (topicId: string | null, silent = false) => {
-    if (!topicId) {
-      inFlightRef.current?.controller.abort();
-      inFlightRef.current = null;
-      pendingRefreshTopicRef.current = null;
-      worktreeTopicRef.current = null;
-      setWorktreeRepos([]);
-      setWorktreesLoading(false);
-      return;
-    }
-    worktreeTopicRef.current = topicId;
+    if (!topicId || allowedTopicIdRef.current !== topicId) return;
     const currentInFlight = inFlightRef.current;
     if (currentInFlight) {
       if (currentInFlight.topicId === topicId) {
@@ -68,7 +64,7 @@ export function useTopicWorktrees({
       if (
         !controller.signal.aborted &&
         pendingRefreshTopicRef.current === topicId &&
-        worktreeTopicRef.current === topicId
+        allowedTopicIdRef.current === topicId
       ) {
         pendingRefreshTopicRef.current = null;
         void loadWorktrees(topicId, true);
@@ -78,45 +74,46 @@ export function useTopicWorktrees({
 
   const scheduleWorktreeRefresh = useCallback(
     (topicId: string | null) => {
-      if (!topicId) return;
+      if (!topicId || allowedTopicIdRef.current !== topicId) return;
       if (worktreeRefreshTimerRef.current !== null) {
         window.clearTimeout(worktreeRefreshTimerRef.current);
       }
       worktreeRefreshTimerRef.current = window.setTimeout(() => {
         worktreeRefreshTimerRef.current = null;
+        if (allowedTopicIdRef.current !== topicId) return;
         void loadWorktrees(topicId, true);
       }, 450);
     },
-    [loadWorktrees],
+    [],
   );
-
-  useEffect(() => {
-    return () => {
-      if (worktreeRefreshTimerRef.current !== null) {
-        window.clearTimeout(worktreeRefreshTimerRef.current);
-      }
-      inFlightRef.current?.controller.abort();
-      inFlightRef.current = null;
-      pendingRefreshTopicRef.current = null;
-    };
-  }, []);
 
   const activeProjectPathsKey = useMemo(
     () => (activeTopic ? activeTopic.projects.map((p) => p.path).join("\0") : ""),
     [activeTopic],
   );
 
+  useLayoutEffect(() => {
+    allowedTopicIdRef.current = viewingActiveChat ? topicId : null;
+    const sameTopic = worktreeTopicRef.current === topicId;
+    worktreeTopicRef.current = topicId;
+    if (!sameTopic) setWorktreeRepos([]);
+    setWorktreesLoading(false);
+    if (viewingActiveChat && topicId) void loadWorktrees(topicId, sameTopic);
+    return () => {
+      allowedTopicIdRef.current = null;
+      if (worktreeRefreshTimerRef.current !== null) {
+        window.clearTimeout(worktreeRefreshTimerRef.current);
+        worktreeRefreshTimerRef.current = null;
+      }
+      inFlightRef.current?.controller.abort();
+      inFlightRef.current = null;
+      pendingRefreshTopicRef.current = null;
+    };
+  }, [topicId, viewingActiveChat, activeProjectPathsKey, fsReconnectTick, loadWorktrees]);
+
   useEffect(() => {
     setBrowseWorktree(null);
   }, [activeTopicId]);
-
-  useEffect(() => {
-    if (!activeTopic || creatingNewTopic || activeTopic.projects.length === 0) {
-      void loadWorktrees(null, false);
-      return;
-    }
-    void loadWorktrees(activeTopic.id, false);
-  }, [activeTopic?.id, activeProjectPathsKey, creatingNewTopic, fsReconnectTick, loadWorktrees]);
 
   const handleRemoveWorktrees = useCallback(
     async (projectId: string, paths: string[], verifiedHeads?: Record<string, string>) => {

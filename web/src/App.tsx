@@ -284,7 +284,7 @@ function useAppTopicCoordination(params: {
   });
 
   const worktrees = useTopicWorktrees({
-    activeTopic, activeTopicId: nav.activeTopicId,
+    viewingActiveChat, activeTopic, activeTopicId: nav.activeTopicId,
     creatingNewTopic: nav.creatingNewTopic, fsReconnectTick: stream.fsReconnectTick,
   });
   streamCallbacksRef.current.scheduleWorktreeRefresh = worktrees.scheduleWorktreeRefresh;
