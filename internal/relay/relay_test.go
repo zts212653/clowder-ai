@@ -408,15 +408,18 @@ func TestArtifactsRemotePath(t *testing.T) {
 	}
 }
 
-func TestRemotePathGuardBlocksEntireMemoryNamespace(t *testing.T) {
+func TestRemotePathGuardBlocksMemoryMCPAndDreams(t *testing.T) {
 	t.Parallel()
 	for _, p := range []string{
-		"/api/v1/memory/mcp", "/api/v1/memory/status", "/api/v1/memory/items", "/api/v1/memory/dreams", "/api/v1/memory/unknown",
-		"/api/v1/memory", "/api/v1/%6demory/status", "/api/v1/memory%2fmcp",
+		"/api/v1/memory/mcp", "/api/v1/memory/dreams", "/api/v1/memory/unknown",
+		"/api/v1/memory", "/api/v1/%6demory/mcp", "/api/v1/memory%2fmcp",
 	} {
-		if isAllowedRemotePath(http.MethodGet, p) || isAllowedRemotePath(http.MethodPost, p) {
+		if isAllowedRemotePath(http.MethodGet, p) || isAllowedRemotePath(http.MethodPost, p) || isAllowedRemotePath(http.MethodPut, p) {
 			t.Errorf("remote relay must block %s", p)
 		}
+	}
+	if !isAllowedRemotePath(http.MethodGet, "/api/v1/memory/status") || !isAllowedRemotePath(http.MethodGet, "/api/v1/memory/items") {
+		t.Error("remote mobile UI memory status and items must be allowed")
 	}
 }
 
@@ -837,10 +840,66 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/health"},
 		{http.MethodGet, "/api/v1/events"},
 		{http.MethodGet, "/api/v1/ui-style"},
+		{http.MethodPut, "/api/v1/ui-style"},
 		{http.MethodGet, "/api/v1/user-profile"},
 		{http.MethodPut, "/api/v1/user-profile"},
 		{http.MethodGet, "/api/v1/relay/status"},
 		{http.MethodGet, "/api/v1/agents"},
+		{http.MethodPatch, "/api/v1/agents/a1/profile"},
+		{http.MethodGet, "/api/v1/agents/a1/profile/history"},
+		{http.MethodPost, "/api/v1/agents/a1/profile/restore"},
+		{http.MethodGet, "/api/v1/companion"},
+		{http.MethodPatch, "/api/v1/companion/config"},
+		{http.MethodPost, "/api/v1/companion/organize"},
+		{http.MethodPost, "/api/v1/companion/memories"},
+		{http.MethodPatch, "/api/v1/companion/memories/m1"},
+		{http.MethodGet, "/api/v1/companion/memories/m1/history"},
+		{http.MethodPost, "/api/v1/companion/memories/m1/restore"},
+		{http.MethodPost, "/api/v1/companion/loops"},
+		{http.MethodPatch, "/api/v1/companion/loops/l1"},
+		{http.MethodDelete, "/api/v1/companion/loops/l1"},
+		{http.MethodDelete, "/api/v1/companion/greeting"},
+		{http.MethodGet, "/api/v1/schedules"},
+		{http.MethodPost, "/api/v1/schedules"},
+		{http.MethodPatch, "/api/v1/schedules/s1"},
+		{http.MethodDelete, "/api/v1/schedules/s1"},
+		{http.MethodPost, "/api/v1/schedules/s1/run"},
+		{http.MethodGet, "/api/v1/schedules/s1/runs"},
+		{http.MethodPost, "/api/v1/schedules/preview"},
+		{http.MethodGet, "/api/v1/memory/status"},
+		{http.MethodPut, "/api/v1/memory/config"},
+		{http.MethodGet, "/api/v1/memory/items"},
+		{http.MethodPost, "/api/v1/memory/items"},
+		{http.MethodPut, "/api/v1/memory/items/i1"},
+		{http.MethodDelete, "/api/v1/memory/items/i1"},
+		{http.MethodPost, "/api/v1/memory/items/i1/archive"},
+		{http.MethodPost, "/api/v1/memory/items/i1/restore"},
+		{http.MethodGet, "/api/v1/usage/summary"},
+		{http.MethodGet, "/api/v1/usage/requests"},
+		{http.MethodGet, "/api/v1/usage/heatmap"},
+		{http.MethodGet, "/api/v1/usage/quotas"},
+		{http.MethodPost, "/api/v1/usage/quotas/refresh"},
+		{http.MethodGet, "/api/v1/commons/overview"},
+		{http.MethodGet, "/api/v1/commons/tables/lessons/rows"},
+		{http.MethodGet, "/api/v1/commons/tables/lessons/row"},
+		{http.MethodGet, "/api/v1/groups"},
+		{http.MethodPost, "/api/v1/groups"},
+		{http.MethodPatch, "/api/v1/groups/g1"},
+		{http.MethodPost, "/api/v1/groups/g1/invite"},
+		{http.MethodPost, "/api/v1/groups/g1/leave"},
+		{http.MethodPost, "/api/v1/groups/sync"},
+		{http.MethodPost, "/api/v1/groups/g1/messages"},
+		{http.MethodGet, "/api/v1/groups/g1/files/f1"},
+		{http.MethodPost, "/api/v1/friends/requests/r1/accept"},
+		{http.MethodPost, "/api/v1/friends/requests/r1/reject"},
+		{http.MethodGet, "/api/v1/topics/t1/message-search?q=hi"},
+		{http.MethodPut, "/api/v1/topics/t1/projects"},
+		{http.MethodDelete, "/api/v1/topics/t1"},
+		{http.MethodPost, "/api/v1/topics/t1/archive-subtree"},
+		{http.MethodGet, "/api/v1/topics/auto-pin"},
+		{http.MethodPut, "/api/v1/topics/auto-pin"},
+		{http.MethodGet, "/api/v1/topics/auto-archive"},
+		{http.MethodPut, "/api/v1/topics/auto-archive"},
 		{http.MethodGet, "/api/v1/harnesses?refresh=0"},
 		{http.MethodGet, "/api/v1/projects"},
 		{http.MethodGet, "/api/v1/inbox"},
@@ -923,13 +982,10 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/topics/t1/worktrees"},
 		{http.MethodPost, "/api/v1/topics/t1/worktrees/remove"},
 		{http.MethodGet, "/api/v1/topics/t1/files/search"},
-		{http.MethodDelete, "/api/v1/topics/t1"},
-		{http.MethodPut, "/api/v1/topics/auto-pin"},
-		{http.MethodGet, "/api/v1/topics/auto-pin"},
-		{http.MethodPut, "/api/v1/topics/auto-archive"},
+		{http.MethodPost, "/api/v1/topics/auto-archive/run"},
 		// Works host open
 		{http.MethodPost, "/api/v1/works/w1/open"},
-		// System, terminals, MCP, accounts, plugins, local, feedback, schedules, relay config
+		// System, terminals, MCP, accounts, plugins, local, feedback, schedule shell checks, relay config
 		{http.MethodGet, "/api/v1/system/runtime"},
 		{http.MethodPost, "/api/v1/system/open"},
 		{http.MethodPost, "/api/v1/system/restart"},
@@ -941,17 +997,20 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodPost, "/api/v1/browser/mcp"},
 		{http.MethodPost, "/api/v1/web-search/mcp"},
 		{http.MethodPost, "/api/v1/artifacts/mcp"},
-		{http.MethodGet, "/api/v1/memory/status"},
+		{http.MethodPost, "/api/v1/memory/mcp"},
 		{http.MethodGet, "/api/v1/storage/snapshot"},
 		{http.MethodGet, "/api/v1/accounts"},
 		{http.MethodGet, "/api/v1/plugins"},
-		{http.MethodGet, "/api/v1/schedules"},
+		{http.MethodPost, "/api/v1/schedules/test-check"},
+		{http.MethodPost, "/api/v1/schedules/s1/test-check"},
+		{http.MethodPost, "/api/v1/schedules/import-paseo"},
 		{http.MethodGet, "/api/v1/ingress/sources"},
 		{http.MethodPost, "/api/v1/ingest/src1"},
 		{http.MethodPost, "/api/v1/local/handover"},
 		{http.MethodPost, "/api/v1/local/open-url"},
 		{http.MethodGet, "/api/v1/feedback/status"},
-		{http.MethodGet, "/api/v1/companion"},
+		{http.MethodDelete, "/api/v1/companion/memories/m1"},
+		{http.MethodPost, "/api/v1/companion/say"},
 		// Friend management mutations stay local-only; only the mobile owner-channel
 		// friend endpoints above are allowlisted.
 		{http.MethodPost, "/api/v1/friends/profile/topic"},
@@ -967,7 +1026,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/friends/send"},
 		{http.MethodGet, "/api/v1/friends/profile"},
 		{http.MethodPut, "/api/v1/friends/profile"},
-		{http.MethodGet, "/api/v1/commons/overview"},
+		{http.MethodPost, "/api/v1/groups/g1/files/f1/materialize"},
 		{http.MethodPut, "/api/v1/relay/config"},
 		{http.MethodPost, "/api/v1/relay/pair"},
 		{http.MethodDelete, "/api/v1/relay/clients/c1"},
@@ -975,7 +1034,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodPost, "/api/v1/projects"},
 		{http.MethodDelete, "/api/v1/projects/p1"},
 		{http.MethodPost, "/api/v1/agents"},
-		{http.MethodPut, "/api/v1/ui-style"},
+		{http.MethodPatch, "/api/v1/agents/a1"},
 		{http.MethodPost, "/api/v1/harnesses/claude/login"},
 		{http.MethodPost, "/api/v1/approvals"},
 		{http.MethodPost, "/api/v1/approvals/a1/evolution"},

@@ -1,6 +1,6 @@
 import "@fontsource-variable/noto-sans-sc";
 import "@fontsource-variable/noto-sans-mono";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/primitives.css";
@@ -8,7 +8,6 @@ import "./styles/layout.css";
 import { ResetProgress } from "./components/general/FactoryResetModal";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { MobileRelayApp } from "./components/mobile/MobileRelayApp";
 import "./styles/markdown.css";
 import "./styles/hljs.css";
 import "./styles/works.css";
@@ -22,6 +21,10 @@ import { readCachedUIStyle } from "./lib/uiStyle";
 import { desktopBridgeFetch, getDesktopBridgeInfo } from "./lib/desktopBridge";
 import { clearResetStorage } from "./lib/factoryReset";
 import { onResetAccepted } from "./lib/factoryReset";
+
+const MobileRelayApp = lazy(() =>
+  import("./components/mobile/MobileRelayApp").then((m) => ({ default: m.MobileRelayApp })),
+);
 
 function RootEntry() {
   const [boot, setBoot] = useState<{
@@ -49,7 +52,11 @@ function RootEntry() {
     return null;
   }
   if (boot.remoteMode) {
-    return <MobileRelayApp initialPairError={boot.pairError} />;
+    return (
+      <Suspense fallback={null}>
+        <MobileRelayApp initialPairError={boot.pairError} />
+      </Suspense>
+    );
   }
   return <App />;
 }

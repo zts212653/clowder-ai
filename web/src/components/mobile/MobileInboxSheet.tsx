@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, type Agent, type Approval, type ApprovalResolveDecision } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
@@ -6,18 +5,15 @@ import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
 import { type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
 import { InlineApprovalCard } from "../InlineApprovalCard";
-import { MobileBottomSheet } from "./MobileBottomSheet";
 import type { MultiHostInboxEntry } from "./mobileTypes";
 
-export interface MobileInboxSheetProps {
-  open: boolean;
+export interface MobileInboxTabProps {
   hosts: RelayHostState[];
   activeHost: RelayHostState | undefined;
   agents: Agent[];
   pendingByHost: Record<string, MultiHostInboxEntry[]>;
   handledApprovals: Approval[];
   L: (zh: string, en: string) => string;
-  onClose: () => void;
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
   setTopicApprovals: React.Dispatch<React.SetStateAction<Record<string, Approval>>>;
   refreshAllHostsInbox: () => Promise<void>;
@@ -249,60 +245,51 @@ function MobileInboxScopePills({
   );
 }
 
-function MobileInboxSheetHeader({
+function MobileInboxTabHeader({
   inboxTab,
   L,
   onChangeTab,
-  onClose,
 }: {
   inboxTab: "pending" | "history";
   L: (zh: string, en: string) => string;
   onChangeTab: (tab: "pending" | "history") => void;
-  onClose: () => void;
 }) {
   return (
-    <>
-      <h3>{L("收件箱", "Inbox")}</h3>
-      <div className="m-bs-head-right">
-        <span className="seg">
-          <button
-            type="button"
-            className={`seg-btn${inboxTab === "pending" ? " is-active" : ""}`}
-            onClick={() => onChangeTab("pending")}
-          >
-            {L("待办", "Pending")}
-          </button>
-          <button
-            type="button"
-            className={`seg-btn${inboxTab === "history" ? " is-active" : ""}`}
-            onClick={() => onChangeTab("history")}
-          >
-            {L("历史", "History")}
-          </button>
-        </span>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
-          <X size={16} />
+    <header className="m-page-header">
+      <h1 className="m-page-title">{L("待办", "Inbox")}</h1>
+      <span className="seg">
+        <button
+          type="button"
+          className={`seg-btn${inboxTab === "pending" ? " is-active" : ""}`}
+          onClick={() => onChangeTab("pending")}
+        >
+          {L("待处理", "Pending")}
         </button>
-      </div>
-    </>
+        <button
+          type="button"
+          className={`seg-btn${inboxTab === "history" ? " is-active" : ""}`}
+          onClick={() => onChangeTab("history")}
+        >
+          {L("历史", "History")}
+        </button>
+      </span>
+    </header>
   );
 }
 
-export function MobileInboxSheet({
-  open,
+export function MobileInboxTab({
   hosts,
   activeHost,
   agents,
   pendingByHost,
   handledApprovals,
   L,
-  onClose,
   onSelectTopic,
   setTopicApprovals,
   refreshAllHostsInbox,
   showToast,
   onOpenEvolution,
-}: MobileInboxSheetProps) {
+}: MobileInboxTabProps) {
   const [inboxTab, setInboxTab] = useState<"pending" | "history">("pending");
   const [inboxScope, setInboxScope] = useState<"all" | "current">("all");
 
@@ -338,53 +325,44 @@ export function MobileInboxSheet({
   };
 
   return (
-    <MobileBottomSheet
-      open={open}
-      onClose={onClose}
-      ariaLabel={L("收件箱", "Inbox")}
-      header={
-        <MobileInboxSheetHeader
-          inboxTab={inboxTab}
-          L={L}
-          onChangeTab={setInboxTab}
-          onClose={onClose}
-        />
-      }
-    >
-      {inboxTab === "pending" && (
-        <MobileInboxScopePills
-          hostsCount={hosts.length}
-          activeHost={activeHost}
-          inboxScope={inboxScope}
-          L={L}
-          onChangeScope={setInboxScope}
-        />
-      )}
+    <div className="m-tab-page">
+      <MobileInboxTabHeader inboxTab={inboxTab} L={L} onChangeTab={setInboxTab} />
+      <div className="m-page-scroll">
+        {inboxTab === "pending" && (
+          <MobileInboxScopePills
+            hostsCount={hosts.length}
+            activeHost={activeHost}
+            inboxScope={inboxScope}
+            L={L}
+            onChangeScope={setInboxScope}
+          />
+        )}
 
-      {inboxTab === "pending" ? (
-        <MobileInboxPendingList
-          entries={visibleInboxEntries}
-          activeHostId={activeHost?.deviceId}
-          agents={agents}
-          L={L}
-          onSelectTopic={onSelectTopic}
-          onResolve={handleResolveInboxApproval}
-        />
-      ) : (
-        <MobileInboxHistoryList
-          handledApprovals={handledApprovals}
-          agents={agents}
-          activeHostId={activeHost?.deviceId}
-          L={L}
-          onSelectTopic={onSelectTopic}
-          onOpenEvolution={(apr) =>
-            onOpenEvolution(apr, {
-              hostId: activeHost?.deviceId,
-              hostName: activeHost?.deviceName,
-            })
-          }
-        />
-      )}
-    </MobileBottomSheet>
+        {inboxTab === "pending" ? (
+          <MobileInboxPendingList
+            entries={visibleInboxEntries}
+            activeHostId={activeHost?.deviceId}
+            agents={agents}
+            L={L}
+            onSelectTopic={onSelectTopic}
+            onResolve={handleResolveInboxApproval}
+          />
+        ) : (
+          <MobileInboxHistoryList
+            handledApprovals={handledApprovals}
+            agents={agents}
+            activeHostId={activeHost?.deviceId}
+            L={L}
+            onSelectTopic={onSelectTopic}
+            onOpenEvolution={(apr) =>
+              onOpenEvolution(apr, {
+                hostId: activeHost?.deviceId,
+                hostName: activeHost?.deviceName,
+              })
+            }
+          />
+        )}
+      </div>
+    </div>
   );
 }

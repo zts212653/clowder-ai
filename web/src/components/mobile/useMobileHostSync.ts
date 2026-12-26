@@ -605,7 +605,7 @@ export function useMobileHostSync({
     themeChoice: appearance.themeChoice, setThemeChoice: appearance.setThemeChoice,
     viewportStyle: appearance.viewportStyle, resolvedLocale: appearance.resolvedLocale,
     i18nCtxValue: appearance.i18nCtxValue, styleCtxVal: appearance.styleCtxVal,
-    agents, readyAgents, agentById, harnesses, projects, topics, setTopics, groupsSnapshot,
+    agents, setAgents, readyAgents, agentById, harnesses, projects, topics, setTopics, groupsSnapshot,
     hostLoadError, pendingByHost, handledApprovals, totalPendingCount,
     refreshAllHostsInbox, loadActiveHostData,
   };
