@@ -602,13 +602,10 @@
 
 @media (max-width: 640px) {
   .ps-row-head {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-  .ps-row-trigger {
-    flex-basis: calc(100% - 28px);
+    gap: 6px;
+    padding: 5px 6px;
   }
   .ps-row-right {
-    margin-left: auto;
+    gap: 4px;
   }
 }

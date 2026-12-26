@@ -1,3 +1,4 @@
+import { Inbox, LayoutGrid, MessageSquare, Users } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, groupIdFromTopic, type Approval, type Topic, type TopicFilePreview } from "../../lib/api";
 import { openFriendTopicIfHostActive } from "../../lib/friendPrivacy";
@@ -14,25 +15,35 @@ import { toast } from "../../lib/toast";
 import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { GlobalToast } from "../../ui/GlobalToast";
 import { TopicLinkProvider } from "../../ui/TopicLinkContext";
-import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
-import { EvolutionDetailModal, EvolutionDetailOpenerContext, type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
+import {
+  EvolutionDetailModal,
+  EvolutionDetailOpenerContext,
+  type EvolutionDetailOpenOptions,
+} from "../EvolutionDetailModal";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
+import { MobileChatsTab } from "./MobileChatsTab";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
 import { MobileFilePreviewSheet } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
-import { MobileInboxSheet } from "./MobileInboxSheet";
+import { MobileInboxTab } from "./MobileInboxSheet";
+import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
 import { MobileTimelineView } from "./MobileTimelineView";
 import { MobileNewTopicSheet, MobileTopicSettingsSheet } from "./MobileTopicSettingsSheet";
-import { MobileTopicsSheet } from "./MobileTopicsSheet";
 import {
   topicStatusClass,
   type MobileRelayAppProps,
   type MobileSheet,
+  type MobileTab,
+  type MobileWorkbenchSection,
 } from "./mobileTypes";
 import { useMobileHostSync } from "./useMobileHostSync";
 import { useMobileTimelineScroll } from "./useMobileTimelineScroll";
 import { useMobileTopicSession } from "./useMobileTopicSession";
 import "./MobileRelayApp.css";
+import "./MobileShellNav.css";
+
+const MobileFriendsTab = lazy(() => import("./MobileFriendsSheet"));
+const MobileWorkbenchView = lazy(() => import("./workbench/MobileWorkbenchView"));
 
 interface FilePreviewState {
   ref: string;
@@ -102,6 +113,92 @@ function useMobileFilePreview(
   return { filePreview, handleOpenFilePreview };
 }
 
+function useMobileEvolutionDetail(
+  activeHostId: string,
+  activeHost: ReturnType<typeof useMobileHostSync>["activeHost"],
+  showToast: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+) {
+  const [target, setTarget] = useState<{
+    approval: Approval;
+    hostId?: string;
+    hostName?: string;
+  } | null>(null);
+  const open = useCallback(
+    (approval: Approval, opts?: EvolutionDetailOpenOptions) => {
+      setTarget({
+        approval,
+        hostId: opts?.hostId ?? (activeHost?.deviceId || undefined),
+        hostName: opts?.hostName ?? (activeHost?.deviceName || undefined),
+      });
+    },
+    [activeHost?.deviceId, activeHost?.deviceName],
+  );
+  const prevActiveHostIdRef = useRef(activeHostId);
+  useEffect(() => {
+    const prev = prevActiveHostIdRef.current;
+    prevActiveHostIdRef.current = activeHostId;
+    if (prev && activeHostId && prev !== activeHostId && target) {
+      setTarget(null);
+      const nextName = activeHost?.deviceName || activeHostId;
+      showToast(L(`已切换到 ${nextName}，原详情已关闭。`, `Switched to ${nextName}. Closed previous details.`));
+    }
+  }, [activeHostId, activeHost?.deviceName, target, showToast, L]);
+  return { target, setTarget, open };
+}
+
+function MobileTabBar({
+  activeTab,
+  totalPendingCount,
+  L,
+  onSelectTab,
+}: {
+  activeTab: MobileTab;
+  totalPendingCount: number;
+  L: (zh: string, en: string) => string;
+  onSelectTab: (tab: MobileTab) => void;
+}) {
+  return (
+    <nav className="m-tabbar" aria-label={L("主导航", "Main navigation")}>
+      <button
+        type="button"
+        className={`m-tab-btn${activeTab === "chats" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("chats")}
+      >
+        <MessageSquare size={19} strokeWidth={1.85} />
+        <span>{L("对话", "Chats")}</span>
+      </button>
+      <button
+        type="button"
+        className={`m-tab-btn${activeTab === "inbox" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("inbox")}
+      >
+        <Inbox size={19} strokeWidth={1.85} />
+        <span>{L("待办", "Inbox")}</span>
+        {totalPendingCount > 0 && (
+          <span className="m-tab-badge">{totalPendingCount > 99 ? "99+" : totalPendingCount}</span>
+        )}
+      </button>
+      <button
+        type="button"
+        className={`m-tab-btn${activeTab === "friends" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("friends")}
+      >
+        <Users size={19} strokeWidth={1.85} />
+        <span>{L("猫友", "Friends")}</span>
+      </button>
+      <button
+        type="button"
+        className={`m-tab-btn${activeTab === "workbench" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("workbench")}
+      >
+        <LayoutGrid size={19} strokeWidth={1.85} />
+        <span>{L("工作台", "Workbench")}</span>
+      </button>
+    </nav>
+  );
+}
+
 interface MobileRelayOverlaysProps {
   sheet: MobileSheet;
   initialPairError?: string;
@@ -111,96 +208,43 @@ interface MobileRelayOverlaysProps {
   filePreview: FilePreviewState;
   lightboxImg: LightboxOpenRequest | null;
   resolvedLightbox: ReturnType<typeof resolveLightboxGallery> | null;
+  evo: ReturnType<typeof useMobileEvolutionDetail>;
   L: (zh: string, en: string) => string;
   closeSheet: () => void;
-  setSheet: (s: MobileSheet) => void;
   setLightboxImg: (req: LightboxOpenRequest | null) => void;
   handleOpenFilePreview: (ref: string) => void;
   showToast: (msg: string) => void;
-  onSelectInboxTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
-  onOpenFriendTopic: (topic: Topic) => void;
-  evo: ReturnType<typeof useMobileEvolutionDetail>;
+  onTopicCreated: (tid: string) => void;
+  onArchivedFallback: (nextTopicId: string) => void;
+  onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
 }
 
-function MobileRelayTopicSheets({
-  sheet,
-  host,
-  session,
-  leadAgent,
-  L,
-  closeSheet,
-  setSheet,
-  showToast,
-  onOpenFriendTopic,
-}: Pick<
-  MobileRelayOverlaysProps,
-  "sheet" | "host" | "session" | "leadAgent" | "L" | "closeSheet" | "setSheet" | "showToast" | "onOpenFriendTopic"
->) {
+function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
+  const {
+    sheet, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
+    resolvedLightbox, evo, L, closeSheet, setLightboxImg,
+    handleOpenFilePreview, showToast, onTopicCreated, onArchivedFallback, onSelectTopic,
+  } = props;
   return (
     <>
-      {sheet === "friends" && (
-        <Suspense fallback={null}>
-          <MobileFriendsSheet key={host.activeHostId} agents={host.agents} onClose={closeSheet}
-            onOpenTopic={onOpenFriendTopic} />
-        </Suspense>
-      )}
-      <MobileTopicsSheet
-        onOpenFriends={() => setSheet("friends")}
-        open={sheet === "topics"} hosts={host.snap.hosts} activeHost={host.activeHost}
-        activeTopic={session.activeTopic} topics={host.topics} agentById={host.agentById}
-        pendingByHost={host.pendingByHost} L={L} onClose={closeSheet}
-        onSelectTopic={(tid) => session.selectTopic(tid)}
-        onOpenNewTopic={() => setSheet("newTopic")} onOpenDevices={() => setSheet("devices")}
-      />
       <MobileNewTopicSheet
         open={sheet === "newTopic"} activeHost={host.activeHost} activeTopic={session.activeTopic}
         projects={host.projects} L={L} onClose={closeSheet} setTopics={host.setTopics}
-        onTopicCreated={(tid) => {
-          session.selectTopic(tid);
-          session.markTopicCreatedOpen(tid);
-        }}
+        onTopicCreated={onTopicCreated}
         showToast={showToast}
       />
       <MobileTopicSettingsSheet
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}
         leadAgent={leadAgent} readyAgents={host.readyAgents} harnesses={host.harnesses} L={L}
         onClose={closeSheet} setTopics={host.setTopics}
-        onArchivedFallback={(nextTopicId) => {
-          if (nextTopicId) session.selectTopic(nextTopicId);
-          else session.setActiveTopicId("");
-        }}
+        onArchivedFallback={onArchivedFallback}
         showToast={showToast}
-      />
-    </>
-  );
-}
-
-function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
-  const {
-    sheet, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
-    resolvedLightbox, L, closeSheet, setSheet, setLightboxImg,
-    handleOpenFilePreview, showToast, onSelectInboxTopic, onOpenFriendTopic, evo,
-  } = props;
-  return (
-    <>
-      <MobileRelayTopicSheets
-        sheet={sheet} host={host} session={session} leadAgent={leadAgent}
-        L={L} closeSheet={closeSheet} setSheet={setSheet} showToast={showToast}
-        onOpenFriendTopic={onOpenFriendTopic}
       />
       <MobileFilePreviewSheet
         open={sheet === "filePreview"} filePreviewRef={filePreview.ref}
         filePreviewData={filePreview.data} filePreviewLoading={filePreview.loading}
         filePreviewError={filePreview.error} L={L} onClose={closeSheet}
         onOpenLightbox={setLightboxImg} showToast={showToast}
-      />
-      <MobileInboxSheet
-        open={sheet === "inbox"} hosts={host.snap.hosts} activeHost={host.activeHost}
-        agents={host.agents} pendingByHost={host.pendingByHost}
-        handledApprovals={host.handledApprovals} L={L} onClose={closeSheet}
-        onSelectTopic={onSelectInboxTopic} setTopicApprovals={session.setTopicApprovals}
-        refreshAllHostsInbox={host.refreshAllHostsInbox} showToast={showToast}
-        onOpenEvolution={evo.open}
       />
       {evo.target && (
         <EvolutionDetailModal
@@ -217,7 +261,7 @@ function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
             void host.refreshAllHostsInbox();
           }}
           onJumpToMessage={(tid, mid) => {
-            onSelectInboxTopic(tid, evo.target?.hostId, mid);
+            onSelectTopic(tid, evo.target?.hostId, mid);
             evo.setTarget(null);
             closeSheet();
           }}
@@ -385,37 +429,145 @@ function useMobileRelayDerived(
   return { resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status };
 }
 
-function useMobileEvolutionDetail(
-  activeHostId: string,
-  activeHost: ReturnType<typeof useMobileHostSync>["activeHost"],
-  showToast: (msg: string) => void,
-  L: (zh: string, en: string) => string,
-) {
-  const [target, setTarget] = useState<{ approval: Approval; hostId?: string; hostName?: string } | null>(null);
-  const open = useCallback(
-    (approval: Approval, opts?: EvolutionDetailOpenOptions) => {
-      setTarget({
-        approval,
-        hostId: opts?.hostId ?? (activeHost?.deviceId || undefined),
-        hostName: opts?.hostName ?? (activeHost?.deviceName || undefined),
-      });
-    },
-    [activeHost?.deviceId, activeHost?.deviceName],
+interface MobileRelayMainBodyProps {
+  inTopicView: boolean;
+  activeTab: MobileTab;
+  workbenchSection: MobileWorkbenchSection;
+  host: ReturnType<typeof useMobileHostSync>;
+  session: ReturnType<typeof useMobileTopicSession>;
+  scroll: ReturnType<typeof useMobileTimelineScroll>;
+  derived: ReturnType<typeof useMobileRelayDerived>;
+  mobileTimelineMentionAgents: import("../../lib/api").Agent[];
+  mobileComposerAgents: import("../../lib/api").Agent[];
+  activeGroupMembers?: readonly import("../../lib/api").CatGroupMember[];
+  composerFocused: boolean;
+  externalFillRequest: { id: number; text: string } | null;
+  hasAttentionTargets: boolean;
+  L: (zh: string, en: string) => string;
+  onExitTopic: () => void;
+  onOpenTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
+  onOpenFriendTopic: (topic: Topic) => void;
+  onOpenEvolution: (apr: Approval, opts?: EvolutionDetailOpenOptions) => void;
+  onOpenSheet: (s: MobileSheet) => void;
+  onChangeWorkbenchSection: (s: MobileWorkbenchSection) => void;
+  onRetryConnection: () => void;
+  onJumpAttention: () => void;
+  onFocusMessage: (topicId: string, mid: string) => void;
+  onOpenFilePreview: (ref: string) => void;
+  onFillComposer: (text: string) => void;
+  onOpenLightbox: (req: LightboxOpenRequest) => void;
+  onComposerFocusChange: (focused: boolean) => void;
+  showToast: (msg: string) => void;
+}
+
+function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
+  const { host, session, scroll, derived, L } = p;
+  if (p.inTopicView) {
+    return (
+      <>
+        <MobileHeader
+          activeHost={host.activeHost} activeTopic={session.activeTopic} leadAgent={derived.leadAgent}
+          agentById={host.agentById} hostLoadError={host.hostLoadError}
+          hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
+          hasLoadedContent={derived.status.hasLoadedContent} statusDismissible={derived.status.statusDismissible}
+          headerDotClass={derived.status.headerDotClass} resolvedLocale={host.resolvedLocale} L={L}
+          onBack={p.onExitTopic} onOpenTopicSettings={() => p.onOpenSheet("topicSettings")}
+          onRetryConnection={p.onRetryConnection}
+          onDismissStatus={() => void session.handleDismissStatus()}
+          onJumpAttention={p.hasAttentionTargets ? p.onJumpAttention : undefined}
+          onSelectSearchMessage={(mid) => {
+            if (session.activeTopic?.id) p.onFocusMessage(session.activeTopic.id, mid);
+          }}
+        />
+        <MobileTimelineView
+          activeHost={host.activeHost} activeTopic={session.activeTopic}
+          agents={host.agents} mentionAgents={p.mobileTimelineMentionAgents}
+          composerAgents={p.mobileComposerAgents} groupMembers={p.activeGroupMembers}
+          harnesses={host.harnesses} agentById={host.agentById}
+          worksById={session.worksById} agentRuntimeMetaById={derived.agentRuntimeMetaById}
+          activeAgentStates={session.activeAgentStates} topicApprovals={session.topicApprovals}
+          timelineItems={derived.timelineItems} hasLoadedContent={derived.status.hasLoadedContent}
+          hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
+          hostLoadError={host.hostLoadError} messagesLoading={session.messagesLoading}
+          hasMoreMessages={session.hasMoreMessages} loadingOlder={session.loadingOlder}
+          showJumpToBottom={scroll.showJumpToBottom} hasUnreadBelow={scroll.hasUnreadBelow}
+          composerFocused={p.composerFocused}
+          effectiveActiveAgents={session.effectiveActiveAgents} recentResponderId={session.recentResponderId}
+          isWorking={derived.status.isWorking} topicQueue={session.topicQueue}
+          externalFillRequest={p.externalFillRequest} timelineRef={scroll.timelineRef}
+          timelineInnerRef={scroll.timelineInnerRef} topSentinelRef={scroll.topSentinelRef} L={L}
+          onScroll={scroll.handleTimelineScroll} onUserScrollIntent={scroll.handleUserScrollIntent}
+          onJumpToBottom={() => scroll.jumpToBottom(true)}
+          onLoadOlder={() => void session.handleLoadOlderMessages()}
+          onOpenDevices={() => p.onOpenSheet("devices")} onOpenNewTopic={() => p.onOpenSheet("newTopic")}
+          onRetryConnection={p.onRetryConnection}
+          onSelectTopic={(tid) => {
+            if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
+            p.onOpenTopic(tid);
+          }}
+          onSelectFriendTopic={p.onOpenFriendTopic} onResolveApproval={session.handleResolveApproval}
+          onOpenFile={p.onOpenFilePreview} onFillComposer={p.onFillComposer}
+          onOpenLightbox={p.onOpenLightbox} onToast={p.showToast}
+          onChangeAgentEfforts={session.handleChangeAgentEfforts} onQueueChange={session.setTopicQueue}
+          onSend={session.handleSendMessage} onCancel={session.handleCancelTopic}
+          onComposerFocusChange={p.onComposerFocusChange}
+        />
+      </>
+    );
+  }
+  if (p.activeTab === "chats") {
+    return (
+      <MobileChatsTab
+        activeHost={host.activeHost} activeTopic={session.activeTopic}
+        topics={host.topics} projects={host.projects} agentById={host.agentById}
+        hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
+        hostLoadError={host.hostLoadError} L={L}
+        onSelectTopic={(tid, mid) => p.onOpenTopic(tid, undefined, mid)}
+        onOpenNewTopic={() => p.onOpenSheet("newTopic")}
+        onOpenDevices={() => p.onOpenSheet("devices")}
+        onRetryConnection={p.onRetryConnection}
+      />
+    );
+  }
+  if (p.activeTab === "inbox") {
+    return (
+      <MobileInboxTab
+        hosts={host.snap.hosts} activeHost={host.activeHost} agents={host.agents}
+        pendingByHost={host.pendingByHost} handledApprovals={host.handledApprovals} L={L}
+        onSelectTopic={p.onOpenTopic} setTopicApprovals={session.setTopicApprovals}
+        refreshAllHostsInbox={host.refreshAllHostsInbox} showToast={p.showToast}
+        onOpenEvolution={p.onOpenEvolution}
+      />
+    );
+  }
+  if (p.activeTab === "friends") {
+    return (
+      <Suspense fallback={<div className="m-bs-empty">{L("加载中…", "Loading…")}</div>}>
+        <MobileFriendsTab
+          key={host.activeHostId} agents={host.agents} onOpenTopic={p.onOpenFriendTopic}
+        />
+      </Suspense>
+    );
+  }
+  return (
+    <Suspense fallback={<div className="m-bs-empty">{L("加载工作台…", "Loading workbench…")}</div>}>
+      <MobileWorkbenchView
+        section={p.workbenchSection} activeHost={host.activeHost} agents={host.agents} L={L}
+        onChangeSection={p.onChangeWorkbenchSection} onOpenDevices={() => p.onOpenSheet("devices")}
+        onSelectTopic={(tid) => p.onOpenTopic(tid)}
+        onAgentUpdated={(updated) => {
+          host.setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        }}
+        showToast={p.showToast}
+      />
+    </Suspense>
   );
-  const prevActiveHostIdRef = useRef(activeHostId);
-  useEffect(() => {
-    const prev = prevActiveHostIdRef.current;
-    prevActiveHostIdRef.current = activeHostId;
-    if (prev && activeHostId && prev !== activeHostId && target) {
-      setTarget(null);
-      const nextName = activeHost?.deviceName || activeHostId;
-      showToast(L(`已切换到 ${nextName}，原详情已关闭。`, `Switched to ${nextName}. Closed previous details.`));
-    }
-  }, [activeHostId, activeHost?.deviceName, target, showToast, L]);
-  return { target, setTarget, open };
 }
 
 export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
+  const [activeTab, setActiveTab] = useState<MobileTab>("chats");
+  const [inTopicView, setInTopicView] = useState(false);
+  const [workbenchSection, setWorkbenchSection] = useState<MobileWorkbenchSection>("home");
   const [sheet, setSheet] = useState<MobileSheet>(() =>
     relayClient.getSnapshot().hosts.length === 0 ? "devices" : "none",
   );
@@ -432,20 +584,23 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
 
   const { host, session, scroll, requestFocusMessage } = useMobileRelayState(showToast, closeSheet);
   const L = host.i18nCtxValue.L;
+  const evo = useMobileEvolutionDetail(host.activeHostId, host.activeHost, showToast, L);
+
+  useEffect(() => {
+    setInTopicView(false);
+    setWorkbenchSection("home");
+  }, [host.activeHostId]);
+
+  useEffect(() => {
+    if (activeTab === "inbox" && !inTopicView) void host.refreshAllHostsInbox();
+  }, [activeTab, inTopicView, host.refreshAllHostsInbox]);
 
   const attentionTargets = useMemo(
-    () =>
-      resolveTopicAttentionTargets(
-        session.activeTopic,
-        Object.values(session.topicApprovals),
-        session.messages,
-      ),
+    () => resolveTopicAttentionTargets(session.activeTopic, Object.values(session.topicApprovals), session.messages),
     [session.activeTopic, session.topicApprovals, session.messages],
   );
   const attentionCursorRef = useRef(0);
-  useEffect(() => {
-    attentionCursorRef.current = 0;
-  }, [session.activeTopic?.id, attentionTargets]);
+  useEffect(() => { attentionCursorRef.current = 0; }, [session.activeTopic?.id, attentionTargets]);
   const handleJumpAttention = useCallback(() => {
     if (!session.activeTopic?.id || attentionTargets.length === 0) return;
     const idx = attentionCursorRef.current % attentionTargets.length;
@@ -456,160 +611,110 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const selectMobileTopic = session.selectTopic;
   const setHostTopics = host.setTopics;
   const activeHostId = host.activeHostId;
-  const evo = useMobileEvolutionDetail(activeHostId, host.activeHost, showToast, L);
-  const handleSelectInboxTopic = useCallback(
+  const openTopicFullScreen = useCallback(
     (tid: string, hostId?: string, focusMessageId?: string) => {
       selectMobileTopic(tid, hostId);
-      requestFocusMessage(tid, focusMessageId);
+      setInTopicView(true);
+      if (focusMessageId) requestFocusMessage(tid, focusMessageId);
     },
     [selectMobileTopic, requestFocusMessage],
   );
-  // Capture request host id in this callback closure so late responses after a host switch are dropped.
   const handleOpenFriendTopic = useCallback(
     (topic: Topic) => {
       openFriendTopicIfHostActive({
-        requestHostId: activeHostId,
-        activeHostId: relayClient.getActiveHostId(),
-        topic,
-        setTopics: setHostTopics,
-        selectTopic: selectMobileTopic,
+        requestHostId: activeHostId, activeHostId: relayClient.getActiveHostId(),
+        topic, setTopics: setHostTopics,
+        selectTopic: (tid) => { selectMobileTopic(tid); setInTopicView(true); },
       });
     },
     [activeHostId, setHostTopics, selectMobileTopic],
   );
 
-  useEffect(() => {
-    if (sheet === "inbox") void host.refreshAllHostsInbox();
-  }, [sheet, host.refreshAllHostsInbox]);
-
-  const { filePreview, handleOpenFilePreview } = useMobileFilePreview(
-    session.activeTopic?.id, L, setSheet,
-  );
-  const handleFillComposer = useCallback((text: string) => {
-    setExternalFillRequest({ id: Date.now(), text });
-  }, []);
+  const { filePreview, handleOpenFilePreview } = useMobileFilePreview(session.activeTopic?.id, L, setSheet);
+  const handleFillComposer = useCallback((text: string) => setExternalFillRequest({ id: Date.now(), text }), []);
   const handleRetryConnection = useCallback(() => {
     relayClient.wakeAndVerify();
     void host.loadActiveHostData();
   }, [host.loadActiveHostData]);
 
-  const { resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status } =
-    useMobileRelayDerived(host, session, lightboxImg);
+  const derived = useMobileRelayDerived(host, session, lightboxImg);
   const activeGroup = useMemo(() => {
     const gid = groupIdFromTopic(session.activeTopic);
-    if (!gid) return null;
-    return host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null;
+    return gid ? (host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null) : null;
   }, [session.activeTopic, host.groupsSnapshot]);
   const mobileGroupDeviceId = host.groupsSnapshot?.myDeviceId ?? "";
   const mobileTimelineMentionAgents = useMemo(
-    () =>
-      activeGroup
-        ? buildGroupTimelineMentionAgents(activeGroup, mobileGroupDeviceId, host.agents)
-        : host.agents,
+    () => activeGroup ? buildGroupTimelineMentionAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
     [activeGroup, mobileGroupDeviceId, host.agents],
   );
   const mobileComposerAgents = useMemo(
-    () =>
-      activeGroup
-        ? buildGroupComposerAgents(activeGroup, mobileGroupDeviceId, host.agents)
-        : host.agents,
+    () => activeGroup ? buildGroupComposerAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
     [activeGroup, mobileGroupDeviceId, host.agents],
   );
-
-  const mobileTopicTitles = useMemo(
-    () => new Map(host.topics.map((t) => [t.id, t.title])),
-    [host.topics],
-  );
+  const mobileTopicTitles = useMemo(() => new Map(host.topics.map((t) => [t.id, t.title])), [host.topics]);
   const mobileTopicLinkCtxValue = useMemo(
     () => ({
       topicTitles: mobileTopicTitles,
       onSelectTopic: (tid: string, messageId?: string) => {
-        if (!host.topics.some((t) => t.id === tid)) {
-          void host.loadActiveHostData();
-        }
-        if (tid !== session.activeTopic?.id) {
-          selectMobileTopic(tid);
-        }
-        if (messageId) {
-          requestFocusMessage(tid, messageId);
-        }
+        if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
+        openTopicFullScreen(tid, undefined, messageId);
       },
     }),
-    [mobileTopicTitles, host.topics, host.loadActiveHostData, session.activeTopic?.id, selectMobileTopic, requestFocusMessage],
+    [mobileTopicTitles, host.topics, host.loadActiveHostData, openTopicFullScreen],
   );
+
+  const showTabBar = !inTopicView && !(activeTab === "workbench" && workbenchSection !== "home");
 
   return (
     <I18nContext.Provider value={host.i18nCtxValue}>
       <UIStyleContext.Provider value={host.styleCtxVal}>
         <TopicLinkProvider value={mobileTopicLinkCtxValue}>
-        <EvolutionDetailOpenerContext.Provider value={evo.open}>
-        <div className="m-shell" style={host.viewportStyle}>
-          <MobileHeader
-            activeHost={host.activeHost} activeTopic={session.activeTopic} leadAgent={leadAgent}
-            totalPendingCount={host.totalPendingCount} hostLoadError={host.hostLoadError}
-            hostConnecting={status.hostConnecting} hostConfirmedOffline={status.hostConfirmedOffline}
-            hasLoadedContent={status.hasLoadedContent} statusDismissible={status.statusDismissible}
-            headerDotClass={status.headerDotClass} resolvedLocale={host.resolvedLocale} L={L}
-            onOpenTopics={() => setSheet("topics")} onOpenInbox={() => setSheet("inbox")}
-            onOpenTopicSettings={() => setSheet("topicSettings")} onRetryConnection={handleRetryConnection}
-            onDismissStatus={() => void session.handleDismissStatus()}
-            onJumpAttention={attentionTargets.length > 0 ? handleJumpAttention : undefined}
-          />
-
-          <MobileTimelineView
-            activeHost={host.activeHost} activeTopic={session.activeTopic} topics={host.topics}
-            agents={host.agents} mentionAgents={mobileTimelineMentionAgents}
-            composerAgents={mobileComposerAgents} groupMembers={activeGroup?.members}
-            harnesses={host.harnesses} agentById={host.agentById}
-            worksById={session.worksById} agentRuntimeMetaById={agentRuntimeMetaById}
-            activeAgentStates={session.activeAgentStates} topicApprovals={session.topicApprovals}
-            timelineItems={timelineItems} hasLoadedContent={status.hasLoadedContent}
-            hostConnecting={status.hostConnecting} hostConfirmedOffline={status.hostConfirmedOffline}
-            hostLoadError={host.hostLoadError} messagesLoading={session.messagesLoading}
-            hasMoreMessages={session.hasMoreMessages} loadingOlder={session.loadingOlder}
-            showJumpToBottom={scroll.showJumpToBottom} hasUnreadBelow={scroll.hasUnreadBelow}
-            composerFocused={composerFocused} totalPendingCount={host.totalPendingCount}
-            effectiveActiveAgents={session.effectiveActiveAgents} recentResponderId={session.recentResponderId}
-            isWorking={status.isWorking} topicQueue={session.topicQueue}
-            externalFillRequest={externalFillRequest} timelineRef={scroll.timelineRef}
-            timelineInnerRef={scroll.timelineInnerRef} topSentinelRef={scroll.topSentinelRef} L={L}
-            onScroll={scroll.handleTimelineScroll}
-            onUserScrollIntent={scroll.handleUserScrollIntent}
-            onJumpToBottom={() => scroll.jumpToBottom(true)}
-            onLoadOlder={() => void session.handleLoadOlderMessages()}
-            onOpenDevices={() => setSheet("devices")} onOpenTopics={() => setSheet("topics")}
-            onOpenInbox={() => setSheet("inbox")} onOpenNewTopic={() => setSheet("newTopic")}
-            onRetryConnection={handleRetryConnection} onSelectTopic={(tid) => {
-              if (!host.topics.some((t) => t.id === tid)) {
-                void host.loadActiveHostData();
-              }
-              session.selectTopic(tid);
-            }}
-            onSelectFriendTopic={handleOpenFriendTopic}
-            onResolveApproval={session.handleResolveApproval}
-            onOpenFile={handleOpenFilePreview} onFillComposer={handleFillComposer}
-            onOpenLightbox={setLightboxImg} onToast={showToast}
-            onChangeAgentEfforts={session.handleChangeAgentEfforts} onQueueChange={session.setTopicQueue}
-            onSend={session.handleSendMessage} onCancel={session.handleCancelTopic}
-            onComposerFocusChange={setComposerFocused}
-          />
-
-          <MobileRelayOverlays
-            sheet={sheet} initialPairError={initialPairError} host={host} session={session}
-            leadAgent={leadAgent} filePreview={filePreview} lightboxImg={lightboxImg}
-            resolvedLightbox={resolvedLightbox} L={L} closeSheet={closeSheet}
-            setSheet={setSheet} setLightboxImg={setLightboxImg}
-            handleOpenFilePreview={handleOpenFilePreview} showToast={showToast}
-            onSelectInboxTopic={handleSelectInboxTopic}
-            onOpenFriendTopic={handleOpenFriendTopic}
-            evo={evo}
-          />
-        </div>
-        </EvolutionDetailOpenerContext.Provider>
+          <EvolutionDetailOpenerContext.Provider value={evo.open}>
+            <div className="m-shell" style={host.viewportStyle}>
+              <MobileRelayMainBody
+                inTopicView={inTopicView} activeTab={activeTab} workbenchSection={workbenchSection}
+                host={host} session={session} scroll={scroll} derived={derived}
+                mobileTimelineMentionAgents={mobileTimelineMentionAgents}
+                mobileComposerAgents={mobileComposerAgents} activeGroupMembers={activeGroup?.members}
+                composerFocused={composerFocused} externalFillRequest={externalFillRequest}
+                hasAttentionTargets={attentionTargets.length > 0} L={L}
+                onExitTopic={() => setInTopicView(false)} onOpenTopic={openTopicFullScreen}
+                onOpenFriendTopic={handleOpenFriendTopic} onOpenEvolution={evo.open}
+                onOpenSheet={setSheet} onChangeWorkbenchSection={setWorkbenchSection}
+                onRetryConnection={handleRetryConnection} onJumpAttention={handleJumpAttention}
+                onFocusMessage={requestFocusMessage} onOpenFilePreview={handleOpenFilePreview}
+                onFillComposer={handleFillComposer} onOpenLightbox={setLightboxImg}
+                onComposerFocusChange={setComposerFocused} showToast={showToast}
+              />
+              {showTabBar && (
+                <MobileTabBar
+                  activeTab={activeTab} totalPendingCount={host.totalPendingCount} L={L}
+                  onSelectTab={(tab) => {
+                    setActiveTab(tab);
+                    if (tab === "workbench") setWorkbenchSection("home");
+                  }}
+                />
+              )}
+              <MobileRelayOverlays
+                sheet={sheet} initialPairError={initialPairError} host={host} session={session}
+                leadAgent={derived.leadAgent} filePreview={filePreview} lightboxImg={lightboxImg}
+                resolvedLightbox={derived.resolvedLightbox} evo={evo} L={L} closeSheet={closeSheet}
+                setLightboxImg={setLightboxImg} handleOpenFilePreview={handleOpenFilePreview}
+                showToast={showToast} onSelectTopic={openTopicFullScreen}
+                onTopicCreated={(tid) => {
+                  session.selectTopic(tid);
+                  session.markTopicCreatedOpen(tid);
+                  setInTopicView(true);
+                }}
+                onArchivedFallback={(nextTopicId) => {
+                  if (nextTopicId) session.selectTopic(nextTopicId);
+                  else { session.setActiveTopicId(""); setInTopicView(false); }
+                }}
+              />
+            </div>
+          </EvolutionDetailOpenerContext.Provider>
         </TopicLinkProvider>
       </UIStyleContext.Provider>
     </I18nContext.Provider>
   );
 }
-
-const MobileFriendsSheet = lazy(() => import("./MobileFriendsSheet"));

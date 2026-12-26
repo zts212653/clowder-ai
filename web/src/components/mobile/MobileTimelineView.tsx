@@ -1,8 +1,5 @@
 import {
   ArrowDown,
-  ChevronDown,
-  Inbox,
-  List,
   Lock,
   Plus,
   QrCode,
@@ -34,7 +31,6 @@ import {
 export interface MobileTimelineViewProps {
   activeHost: RelayHostState | undefined;
   activeTopic: Topic | undefined;
-  topics: Topic[];
   agents: Agent[];
   mentionAgents?: Agent[];
   composerAgents?: Agent[];
@@ -56,7 +52,6 @@ export interface MobileTimelineViewProps {
   showJumpToBottom: boolean;
   hasUnreadBelow: boolean;
   composerFocused: boolean;
-  totalPendingCount: number;
   effectiveActiveAgents: string[];
   recentResponderId: string;
   isWorking: boolean;
@@ -71,8 +66,6 @@ export interface MobileTimelineViewProps {
   onJumpToBottom: () => void;
   onLoadOlder: () => void;
   onOpenDevices: () => void;
-  onOpenTopics: () => void;
-  onOpenInbox: () => void;
   onOpenNewTopic: () => void;
   onRetryConnection: () => void;
   onSelectTopic: (tid: string) => void;
@@ -327,21 +320,14 @@ type MobileTimelineFooterProps = Pick<
   MobileTimelineViewProps,
   | "activeHost"
   | "activeTopic"
-  | "topics"
   | "agents"
   | "composerAgents"
   | "harnesses"
-  | "composerFocused"
-  | "totalPendingCount"
   | "effectiveActiveAgents"
   | "recentResponderId"
   | "isWorking"
   | "topicQueue"
   | "externalFillRequest"
-  | "L"
-  | "onOpenTopics"
-  | "onOpenDevices"
-  | "onOpenInbox"
   | "onChangeAgentEfforts"
   | "onQueueChange"
   | "onSend"
@@ -352,57 +338,32 @@ type MobileTimelineFooterProps = Pick<
 > & { jumpBottomSlot?: React.ReactNode };
 
 function MobileTimelineFooter(props: MobileTimelineFooterProps) {
-  const { activeHost, activeTopic, topics, composerFocused, totalPendingCount, L } = props;
-  if (!activeHost) return null;
-  const activeTopicCount = topics.filter((t) => !t.archived).length;
+  const { activeHost, activeTopic } = props;
+  if (!activeHost?.online || !activeTopic) return null;
   return (
     <footer className="m-bottom">
-      {!composerFocused && (
-        <div className="m-thumb-strip no-scrollbar">
-          <button type="button" className="m-chip" onClick={props.onOpenTopics}>
-            <List size={13} />
-            <span>{L("话题", "Topics")}</span>
-            {activeTopicCount > 0 && <span className="m-chip-cnt">{activeTopicCount}</span>}
-          </button>
-          <button type="button" className="m-chip" onClick={props.onOpenDevices}>
-            <span className={`m-dot ${activeHost.online ? "is-on" : "is-idle"}`} />
-            <span className="m-chip-label">{activeHost.deviceName}</span>
-            <ChevronDown size={12} />
-          </button>
-          <button type="button" className="m-chip" onClick={props.onOpenInbox}>
-            <Inbox size={13} />
-            <span>{L("收件箱", "Inbox")}</span>
-            {totalPendingCount > 0 && (
-              <span className="m-chip-cnt is-warn">{totalPendingCount}</span>
-            )}
-          </button>
-        </div>
-      )}
-
-      {activeHost.online && activeTopic && (
-        <MobileComposer
-          jumpBottomSlot={props.jumpBottomSlot}
-          draftKey={`mobile:${activeHost.deviceId}:${activeTopic.id}`}
-          topicId={activeTopic.id}
-          leadAgentId={activeTopic.leadAgentId}
-          fallbackAgentId={props.recentResponderId}
-          agents={props.composerAgents ?? props.agents}
-          harnesses={props.harnesses}
-          agentEfforts={activeTopic.agentEfforts ?? {}}
-          onChangeAgentEfforts={props.onChangeAgentEfforts}
-          activeAgents={props.effectiveActiveAgents}
-          isWorking={props.isWorking}
-          endlessMode={Boolean(activeTopic.endlessMode)}
-          queue={props.topicQueue}
-          onQueueChange={props.onQueueChange}
-          onSend={props.onSend}
-          onCancel={props.onCancel}
-          onFocusChange={props.onComposerFocusChange}
-          onToast={props.onToast}
-          onOpenLightbox={props.onOpenLightbox}
-          externalFillRequest={props.externalFillRequest}
-        />
-      )}
+      <MobileComposer
+        jumpBottomSlot={props.jumpBottomSlot}
+        draftKey={`mobile:${activeHost.deviceId}:${activeTopic.id}`}
+        topicId={activeTopic.id}
+        leadAgentId={activeTopic.leadAgentId}
+        fallbackAgentId={props.recentResponderId}
+        agents={props.composerAgents ?? props.agents}
+        harnesses={props.harnesses}
+        agentEfforts={activeTopic.agentEfforts ?? {}}
+        onChangeAgentEfforts={props.onChangeAgentEfforts}
+        activeAgents={props.effectiveActiveAgents}
+        isWorking={props.isWorking}
+        endlessMode={Boolean(activeTopic.endlessMode)}
+        queue={props.topicQueue}
+        onQueueChange={props.onQueueChange}
+        onSend={props.onSend}
+        onCancel={props.onCancel}
+        onFocusChange={props.onComposerFocusChange}
+        onToast={props.onToast}
+        onOpenLightbox={props.onOpenLightbox}
+        externalFillRequest={props.externalFillRequest}
+      />
     </footer>
   );
 }
@@ -495,15 +456,13 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
 
       <MobileTimelineFooter
         jumpBottomSlot={docked && jump}
-        activeHost={props.activeHost} activeTopic={props.activeTopic} topics={props.topics}
+        activeHost={props.activeHost} activeTopic={props.activeTopic}
         agents={props.agents} composerAgents={props.composerAgents}
-        harnesses={props.harnesses} composerFocused={props.composerFocused}
-        totalPendingCount={props.totalPendingCount}
+        harnesses={props.harnesses}
         effectiveActiveAgents={props.effectiveActiveAgents}
         recentResponderId={props.recentResponderId} isWorking={props.isWorking}
-        topicQueue={props.topicQueue} externalFillRequest={props.externalFillRequest} L={props.L}
-        onOpenTopics={props.onOpenTopics} onOpenDevices={props.onOpenDevices}
-        onOpenInbox={props.onOpenInbox} onChangeAgentEfforts={props.onChangeAgentEfforts}
+        topicQueue={props.topicQueue} externalFillRequest={props.externalFillRequest}
+        onChangeAgentEfforts={props.onChangeAgentEfforts}
         onQueueChange={props.onQueueChange} onSend={props.onSend} onCancel={props.onCancel}
         onComposerFocusChange={props.onComposerFocusChange} onToast={props.onToast}
         onOpenLightbox={props.onOpenLightbox}

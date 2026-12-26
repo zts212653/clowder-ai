@@ -274,6 +274,9 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 		"/api/v1/topics",
 		"/api/v1/inbox",
 		"/api/v1/works",
+		"/api/v1/schedules",
+		"/api/v1/usage/summary",
+		fmt.Sprintf("/api/v1/topics/%s/message-search?q=hello", f.tp.ID),
 		fmt.Sprintf("/api/v1/works/%s/versions/1/raw", f.workID),
 		fmt.Sprintf("/api/v1/topics/%s/file?path=README.md", f.tp.ID),
 		fmt.Sprintf("/api/v1/topics/%s/file?path=docs/note.txt", f.tp.ID),
@@ -332,6 +335,10 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 		{http.MethodPost, "/api/v1/mcp/router", "{}"},
 		{http.MethodPost, "/api/v1/local/handover", "{}"},
 		{http.MethodPost, "/api/v1/local/open-url", `{"url":"https://example.com"}`},
+		{http.MethodDelete, "/api/v1/companion/memories/m1", ""},
+		{http.MethodPost, "/api/v1/schedules", `{"name":"bad-cmd","cronExpr":"0 9 * * *","prompt":"hi","checkCmd":"id"}`},
+		{http.MethodPost, "/api/v1/schedules", fmt.Sprintf(`{"name":"bad-dir","cronExpr":"0 9 * * *","prompt":"hi","projectPaths":[%q]}`, f.outsideDir)},
+		{http.MethodPost, "/api/v1/schedules/test-check", `{"checkCmd":"id"}`},
 	} {
 		if status, body := send(tc.method, tc.path, tc.body); status != http.StatusForbidden {
 			t.Fatalf("expected 403 over tunnel for %s %s, got %d: %s", tc.method, tc.path, status, body)

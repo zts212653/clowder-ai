@@ -96,31 +96,6 @@
   flex-shrink: 0;
 }
 
-.m-inbox-pill {
-  height: 29px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--amber-tint);
-  color: var(--amber);
-  font-size: 0.85714rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  transition: transform 110ms ease-out, background 120ms ease;
-}
-
-.m-inbox-pill:active {
-  transform: scale(0.97);
-}
-
-.m-inbox-pill.is-clear {
-  background: var(--subtle);
-  color: var(--ink-2);
-  font-weight: 500;
-}
-
 .m-dot {
   width: 6.5px;
   height: 6.5px;
@@ -426,54 +401,6 @@
   flex-shrink: 0;
 }
 
-.m-thumb-strip {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 6px 13px 2px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-}
-
-.m-chip {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--subtle);
-  color: var(--ink-2);
-  font-size: 0.85714rem;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: transform 110ms ease-out, background 120ms ease;
-}
-
-.m-chip:active {
-  transform: scale(0.97);
-  background: var(--selected);
-}
-
-.m-chip-label {
-  max-width: 130px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.m-chip-cnt {
-  font-size: 0.78571rem;
-  font-weight: 600;
-  color: var(--blue);
-}
-
-.m-chip-cnt.is-warn {
-  color: var(--amber);
-}
-
 /* Topic Badges & Filter Pills */
 .m-head-endless-ico,
 .m-topic-endless-ico,
@@ -513,13 +440,16 @@
 }
 
 .m-filter-pill {
-  height: 27px;
-  padding: 0 10px;
+  height: 29px;
+  padding: 0 11px;
   border-radius: 999px;
   background: var(--subtle);
   color: var(--ink-2);
   font-size: 0.85714rem;
   font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -783,20 +713,6 @@
   box-shadow: none;
 }
 
-.m-dev-pill-cnt {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--amber);
-  color: #ffffff;
-  font-size: 0.71429rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 /* Inbox Approval Cards */
 .m-inbox-card {
   background: var(--card);
@@ -988,21 +904,18 @@
     background: var(--hover);
   }
 
-  .m-chip:hover {
-    background: var(--selected);
-    color: var(--ink-strong);
-  }
-
   .m-dev-rm-btn:hover {
     color: var(--danger);
     background: var(--danger-tint);
   }
 }
 
-@media (pointer: coarse) {
-  .m-paste-pair input,
-  .m-form-input,
-  .m-goal-input {
-    font-size: 1.14286rem;
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    .m-paste-pair input,
+    .m-form-input,
+    .m-goal-input {
+      font-size: 1.14286rem;
+    }
   }
 }

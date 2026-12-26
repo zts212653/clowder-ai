@@ -144,8 +144,11 @@
   outline-offset: 1px;
 }
 
-@media (pointer: coarse) {
-  .srch-field.is-lg .srch-input {
-    font-size: 1.14286rem;
+/* Only iOS Safari auto-zooms focused inputs below 16px; keep Android & desktop on the standard scale. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    .srch-field.is-lg .srch-input {
+      font-size: 1.14286rem;
+    }
   }
 }

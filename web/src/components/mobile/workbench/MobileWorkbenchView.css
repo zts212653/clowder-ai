@@ -1,0 +1,377 @@
+/* MobileWorkbenchView — lazy-loaded styles for workbench grid & sub-pages */
+
+.m-wb-pad {
+  padding: 2px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-wb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m-wb-tile {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 13px 14px;
+  box-shadow: var(--card-shadow);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink);
+  transition: transform 110ms ease-out, background 120ms ease;
+}
+
+.m-wb-tile:active {
+  transform: scale(0.98);
+  background: var(--hover);
+}
+
+.m-wb-tile:disabled {
+  opacity: 0.48;
+}
+
+.m-wb-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+}
+
+.m-wb-tile-name {
+  font-size: 0.96429rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.m-wb-tile-sub {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+}
+
+.m-wb-row-ico {
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.m-wb-chev {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.m-wb-locked-info {
+  cursor: default;
+}
+
+.m-wb-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-wb-card-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-wb-card-title {
+  font-size: 0.96429rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.m-wb-sub {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  line-height: 1.45;
+}
+
+.m-wb-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.m-wb-badge.is-green {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.m-wb-badge.is-accent {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.m-wb-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--ink-strong);
+  font-size: 0.96429rem;
+  line-height: 1.55;
+  resize: vertical;
+  border: 1px solid var(--hairline);
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    .m-wb-textarea {
+      font-size: 1.14286rem;
+    }
+  }
+}
+
+.m-wb-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.92857rem;
+  color: var(--ink);
+}
+
+.m-wb-switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--dot-idle);
+  position: relative;
+  flex-shrink: 0;
+  transition: background 140ms ease;
+}
+
+.m-wb-switch.is-on {
+  background: var(--green);
+}
+
+.m-wb-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform 140ms ease;
+}
+
+.m-wb-switch.is-on::after {
+  transform: translateX(18px);
+}
+
+.m-wb-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-wb-actions-r {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.m-wb-snap-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.m-wb-snap-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.m-wb-snap-ver {
+  font-size: 0.82143rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.m-wb-snap-txt {
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.m-wb-lock-ico {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+.m-wb-unlock-ico {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.is-done-line {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.m-wb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-wb-sch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+}
+
+.m-wb-sch-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-wb-avatar-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.m-wb-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: 0.85714rem;
+}
+
+.m-wb-avatar-btn.is-picked {
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.m-wb-danger-txt {
+  color: var(--danger);
+}
+
+.m-wb-agent-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.m-wb-mem-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 14px;
+}
+
+.m-wb-mem-text {
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.m-wb-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m-wb-stat-val {
+  font-size: 1.14286rem;
+  font-weight: 650;
+  color: var(--ink-strong);
+  margin-top: 2px;
+}
+
+.m-wb-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--blue);
+  font-size: 0.82143rem;
+  font-weight: 600;
+}
+
+.m-wb-db-row {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m-wb-db-kv {
+  display: flex;
+  gap: 8px;
+  font-size: 0.82143rem;
+}
+
+.m-wb-db-k {
+  color: var(--ink-3);
+  flex-shrink: 0;
+  min-width: 72px;
+}
+
+.m-wb-db-v {
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.m-wb-work-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.m-wb-subbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+
+.m-wb-subbar-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

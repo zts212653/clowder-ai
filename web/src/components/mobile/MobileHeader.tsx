@@ -1,7 +1,21 @@
-import { Compass, Inbox, Infinity as InfinityIcon, Lock } from "lucide-react";
-import type { Agent, Locale, Topic } from "../../lib/api";
+import {
+  ChevronLeft,
+  Compass,
+  Infinity as InfinityIcon,
+  Lock,
+  Search,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  api,
+  type Agent,
+  type Locale,
+  type Topic,
+  type TopicMessageSearchHit,
+} from "../../lib/api";
 import type { RelayHostState } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { topicStatusClass, topicStatusLabel } from "./mobileTypes";
 
@@ -9,7 +23,7 @@ export interface MobileHeaderProps {
   activeHost: RelayHostState | undefined;
   activeTopic: Topic | undefined;
   leadAgent: Agent | undefined;
-  totalPendingCount: number;
+  agentById: Map<string, Agent>;
   hostLoadError: string;
   hostConnecting: boolean;
   hostConfirmedOffline: boolean;
@@ -18,12 +32,12 @@ export interface MobileHeaderProps {
   headerDotClass: string;
   resolvedLocale: Locale;
   L: (zh: string, en: string) => string;
-  onOpenTopics: () => void;
-  onOpenInbox: () => void;
+  onBack: () => void;
   onOpenTopicSettings: () => void;
   onRetryConnection: () => void;
   onDismissStatus: () => void;
   onJumpAttention?: () => void;
+  onSelectSearchMessage: (messageId: string) => void;
 }
 
 function MobileHeaderTitle({
@@ -33,7 +47,7 @@ function MobileHeaderTitle({
   headerDotClass,
   resolvedLocale,
   L,
-  onOpenTopics,
+  onOpenTopicSettings,
 }: Pick<
   MobileHeaderProps,
   | "activeHost"
@@ -42,7 +56,7 @@ function MobileHeaderTitle({
   | "headerDotClass"
   | "resolvedLocale"
   | "L"
-  | "onOpenTopics"
+  | "onOpenTopicSettings"
 >) {
   if (!activeHost) {
     return (
@@ -59,8 +73,8 @@ function MobileHeaderTitle({
     <button
       type="button"
       className="m-head-txt"
-      onClick={onOpenTopics}
-      aria-label={L("切换话题或电脑", "Switch topic or computer")}
+      onClick={onOpenTopicSettings}
+      aria-label={L("查看或调整话题设置", "Open topic settings")}
     >
       <span className="m-head-title-line">
         <span className="m-head-title">
@@ -96,74 +110,103 @@ function MobileHeaderTitle({
   );
 }
 
-function MobileHeaderActions({
-  activeHost,
-  activeTopic,
-  leadAgent,
-  totalPendingCount,
+function MobileInTopicSearchBar({
+  topicId,
+  agentById,
   L,
-  onOpenInbox,
-  onOpenTopicSettings,
-}: Pick<
-  MobileHeaderProps,
-  | "activeHost"
-  | "activeTopic"
-  | "leadAgent"
-  | "totalPendingCount"
-  | "L"
-  | "onOpenInbox"
-  | "onOpenTopicSettings"
->) {
+  onClose,
+  onSelectMessage,
+}: {
+  topicId: string;
+  agentById: Map<string, Agent>;
+  L: (zh: string, en: string) => string;
+  onClose: () => void;
+  onSelectMessage: (messageId: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<TopicMessageSearchHit[]>([]);
+  const [loading, setLoading] = useState(false);
+  const seqRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, [topicId]);
+
+  const trimmed = query.trim();
+  useEffect(() => {
+    const seq = ++seqRef.current;
+    if (!trimmed) {
+      setHits([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      void api
+        .searchTopicMessages(topicId, { q: trimmed, limit: 30 })
+        .then((res) => {
+          if (seqRef.current === seq) setHits(res.hits ?? []);
+        })
+        .catch(() => {
+          if (seqRef.current === seq) setHits([]);
+        })
+        .finally(() => {
+          if (seqRef.current === seq) setLoading(false);
+        });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [topicId, trimmed]);
+
   return (
-    <div className="m-head-right">
-      {activeHost && (
-        <button
-          type="button"
-          className={`m-inbox-pill${totalPendingCount === 0 ? " is-clear" : ""}`}
-          onClick={onOpenInbox}
-          aria-label={L(
-            `收件箱，${totalPendingCount} 条待办`,
-            `Inbox, ${totalPendingCount} pending`,
-          )}
-        >
-          <Inbox size={13} />
-          <span>
-            {totalPendingCount > 0
-              ? L(`待办 ${totalPendingCount}`, `Inbox ${totalPendingCount}`)
-              : L("待办", "Inbox")}
-          </span>
+    <div className="m-topic-search">
+      <div className="m-topic-search-bar">
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          variant="subtle"
+          size="md"
+          fullWidth
+          inputRef={inputRef}
+          placeholder={L("搜索本话题聊天记录…", "Search messages in this topic…")}
+          ariaLabel={L("搜索本话题消息", "Search topic messages")}
+        />
+        <button type="button" className="m-topic-search-cancel" onClick={onClose}>
+          {L("取消", "Cancel")}
         </button>
-      )}
-      {activeHost && activeTopic && (
-        <button
-          type="button"
-          className={`m-lead-btn${leadAgent ? " has-lead" : ""}`}
-          onClick={onOpenTopicSettings}
-          title={
-            leadAgent
-              ? L(
-                  `统筹：${leadAgent.displayName}（点击调整话题设置）`,
-                  `Lead: ${leadAgent.displayName} (tap for topic settings)`,
-                )
-              : L("设置本话题统筹与选项", "Topic lead & settings")
-          }
-          aria-label={
-            leadAgent
-              ? L(`统筹：${leadAgent.displayName}`, `Lead: ${leadAgent.displayName}`)
-              : L("话题设置", "Topic settings")
-          }
-        >
-          {leadAgent ? (
-            <>
-              <AgentAvatar agent={leadAgent} size={AVATAR_SIZE.control} />
-              <span className="m-lead-compass">
-                <Compass size={9} />
-              </span>
-            </>
+      </div>
+      {trimmed && (
+        <div className="m-topic-search-results">
+          {loading ? (
+            <div className="m-topic-search-empty">{L("搜索中…", "Searching…")}</div>
+          ) : hits.length === 0 ? (
+            <div className="m-topic-search-empty">
+              {L("本话题下没有匹配的消息", "No matching messages in this topic")}
+            </div>
           ) : (
-            <Compass size={15} />
+            hits.map((hit) => {
+              const ag = hit.agentId ? agentById.get(hit.agentId) : undefined;
+              return (
+                <button
+                  key={hit.messageId}
+                  type="button"
+                  className="m-topic-search-hit"
+                  onClick={() => {
+                    onSelectMessage(hit.messageId);
+                    onClose();
+                  }}
+                >
+                  {ag ? (
+                    <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} />
+                  ) : (
+                    <span className="m-topic-search-seq">#{hit.seq}</span>
+                  )}
+                  <span className="m-topic-search-snippet">{hit.snippet}</span>
+                </button>
+              );
+            })
           )}
-        </button>
+        </div>
       )}
     </div>
   );
@@ -255,9 +298,25 @@ function MobileHeaderBanners({
 }
 
 export function MobileHeader(props: MobileHeaderProps) {
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [props.activeTopic?.id]);
+
   return (
     <>
       <header className="m-header">
+        <button
+          type="button"
+          className="m-head-back"
+          onClick={props.onBack}
+          aria-label={props.L("返回对话列表", "Back to chats")}
+        >
+          <ChevronLeft size={19} />
+          <span>{props.L("对话", "Chats")}</span>
+        </button>
+
         <MobileHeaderTitle
           activeHost={props.activeHost}
           activeTopic={props.activeTopic}
@@ -265,18 +324,65 @@ export function MobileHeader(props: MobileHeaderProps) {
           headerDotClass={props.headerDotClass}
           resolvedLocale={props.resolvedLocale}
           L={props.L}
-          onOpenTopics={props.onOpenTopics}
-        />
-        <MobileHeaderActions
-          activeHost={props.activeHost}
-          activeTopic={props.activeTopic}
-          leadAgent={props.leadAgent}
-          totalPendingCount={props.totalPendingCount}
-          L={props.L}
-          onOpenInbox={props.onOpenInbox}
           onOpenTopicSettings={props.onOpenTopicSettings}
         />
+
+        <div className="m-head-right">
+          {props.activeHost?.online && props.activeTopic && (
+            <button
+              type="button"
+              className={`m-hdr-icon-btn${searchOpen ? " is-active" : ""}`}
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-label={props.L("搜索本话题消息", "Search in topic")}
+              title={props.L("搜索本话题消息", "Search in topic")}
+            >
+              <Search size={16} />
+            </button>
+          )}
+          {props.activeHost && props.activeTopic && (
+            <button
+              type="button"
+              className={`m-lead-btn${props.leadAgent ? " has-lead" : ""}`}
+              onClick={props.onOpenTopicSettings}
+              title={
+                props.leadAgent
+                  ? props.L(
+                      `统筹：${props.leadAgent.displayName}（点击调整话题设置）`,
+                      `Lead: ${props.leadAgent.displayName} (tap for topic settings)`,
+                    )
+                  : props.L("设置本话题统筹与选项", "Topic lead & settings")
+              }
+              aria-label={
+                props.leadAgent
+                  ? props.L(`统筹：${props.leadAgent.displayName}`, `Lead: ${props.leadAgent.displayName}`)
+                  : props.L("话题设置", "Topic settings")
+              }
+            >
+              {props.leadAgent ? (
+                <>
+                  <AgentAvatar agent={props.leadAgent} size={AVATAR_SIZE.control} />
+                  <span className="m-lead-compass">
+                    <Compass size={9} />
+                  </span>
+                </>
+              ) : (
+                <Compass size={15} />
+              )}
+            </button>
+          )}
+        </div>
       </header>
+
+      {searchOpen && props.activeHost?.online && props.activeTopic && (
+        <MobileInTopicSearchBar
+          topicId={props.activeTopic.id}
+          agentById={props.agentById}
+          L={props.L}
+          onClose={() => setSearchOpen(false)}
+          onSelectMessage={props.onSelectSearchMessage}
+        />
+      )}
+
       <MobileHeaderBanners
         activeHost={props.activeHost}
         activeTopic={props.activeTopic}

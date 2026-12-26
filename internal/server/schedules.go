@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/scheduler"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -37,6 +39,40 @@ func (s *Server) publishSchedulesChanged() {
 		Data: map[string]any{"updatedAt": time.Now().UTC().Format(time.RFC3339Nano)},
 	})
 }
+
+func (s *Server) validateRemoteScheduleInput(ctx context.Context, in scheduleInput, existingCheckCmd string) error {
+	if !relay.IsRemoteTunnel(ctx) {
+		return nil
+	}
+	if in.CheckCmd != nil && strings.TrimSpace(*in.CheckCmd) != strings.TrimSpace(existingCheckCmd) {
+		return errRemoteScheduleCheckCmdForbidden
+	}
+	if in.ProjectPaths != nil && len(*in.ProjectPaths) > 0 {
+		projects, err := s.store.ListProjects(ctx)
+		if err != nil {
+			return err
+		}
+		for _, raw := range *in.ProjectPaths {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				continue
+			}
+			matched := false
+			for _, known := range projects {
+				if procutil.SamePath(known.Path, p) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return errRemoteProjectPathForbidden
+			}
+		}
+	}
+	return nil
+}
+
+var errRemoteScheduleCheckCmdForbidden = errors.New("远程连接仅支持查看既有条件脚本，新建或修改条件脚本请在电脑端操作")
 
 func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListSchedules(r.Context())
@@ -187,6 +223,14 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if err := s.validateRemoteScheduleInput(r.Context(), in, ""); err != nil {
+		if errors.Is(err, errRemoteScheduleCheckCmdForbidden) || errors.Is(err, errRemoteProjectPathForbidden) {
+			writePermissionDenied(w, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	name := ""
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
@@ -329,6 +373,14 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	var in scheduleInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.validateRemoteScheduleInput(r.Context(), in, cur.CheckCmd); err != nil {
+		if errors.Is(err, errRemoteScheduleCheckCmdForbidden) || errors.Is(err, errRemoteProjectPathForbidden) {
+			writePermissionDenied(w, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	recomputeNext, err := applySchedulePatch(&cur, in)

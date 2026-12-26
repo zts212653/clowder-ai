@@ -14,11 +14,19 @@ export interface MobileRelayAppProps {
   initialPairError?: string;
 }
 
+export type MobileTab = "chats" | "inbox" | "friends" | "workbench";
+
+export type MobileWorkbenchSection =
+  | "home"
+  | "works"
+  | "memory"
+  | "schedules"
+  | "profiles"
+  | "longterm"
+  | "usage";
+
 export type MobileSheet =
   | "none"
-  | "friends"
-  | "topics"
-  | "inbox"
   | "devices"
   | "topicSettings"
   | "newTopic"

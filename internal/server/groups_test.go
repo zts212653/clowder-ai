@@ -777,12 +777,13 @@ func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 		t.Fatalf("SECURITY REGRESSION: A reused expanded 3-member group %s without discovering C", groupID1)
 	}
 
-	// 5) Mobile remote tunnel can open confirmed friend's 2-person chat while generic /api/v1/groups stays 403 local-only.
+	// 5) Mobile remote tunnel can open confirmed friend's 2-person chat and list/manage groups,
+	// while host-disk materialization remains 403 local-only.
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpRemote, withRemoteTunnel)
 	if tpRemote.ID != tp3.ID {
 		t.Fatalf("expected remote mobile open to reuse 2-person group topic %s, got %s", tp3.ID, tpRemote.ID)
 	}
-	postJSON(t, srvA.Handler(), "/api/v1/groups", `{"name":"blocked"}`, http.StatusForbidden, nil, withRemoteTunnel)
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+groupID1+"/files/f1/materialize", `{}`, http.StatusForbidden, nil, withRemoteTunnel)
 }
 
 func TestDirectFriendGroupPrivacyAliasCollisionAndInviteRollback(t *testing.T) {
