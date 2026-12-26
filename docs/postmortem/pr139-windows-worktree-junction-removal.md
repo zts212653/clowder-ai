@@ -17,7 +17,7 @@
   - 未联合核验「Git 已除名 + 磁盘 `os.Lstat` 已消失」，导致目录残留时可能误判为成功并误删分支。
   - 清理上下文直接绑定 HTTP 请求且未接入关闭等待，断开或临界超时时状态不可控。
 - **修复落点**：
-  - [../../internal/server/worktree_junction_windows.go](../../internal/server/worktree_junction_windows.go) 与 [../../internal/server/worktree_junction_other.go](../../internal/server/worktree_junction_other.go)
+  - 后续目录链接处理已并入下列移除入口，使用标准库 `os.Root` 限定操作范围。
   - [../../internal/server/worktree_remove.go](../../internal/server/worktree_remove.go) 与 [../../internal/server/worktrees.go](../../internal/server/worktrees.go)
   - [../../internal/server/storage.go](../../internal/server/storage.go)
   - [../../internal/storage/manager.go](../../internal/storage/manager.go)、[../../internal/storage/probe.go](../../internal/storage/probe.go)、[../../internal/storage/walk_windows.go](../../internal/storage/walk_windows.go)
@@ -33,7 +33,7 @@
 ## 4. 关联回归测试与门禁
 
 - Junction 与移除核验 [../../internal/server/worktree_junction_windows_test.go](../../internal/server/worktree_junction_windows_test.go)：
-  - `TestWorktreeJunctionRemoval`、`TestWorktreeJunctionBlocked`、`TestWorktreeJunctionTags`
+  - `TestWorktreeJunctionRemoval`、`TestWorktreeJunctionBlocked`、`TestWorktreeJunctionMixed`
   - `TestWorktreePartialRemoval`、`TestWorktreeRemovedAtDeadline`
 - 存储与活动重检：
   - [../../internal/server/storage_test.go](../../internal/server/storage_test.go)：`TestStorageRechecksGitBeforeRemoval`、`TestStorageConflictCodes`

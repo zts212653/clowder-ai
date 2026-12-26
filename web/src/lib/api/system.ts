@@ -72,12 +72,12 @@ export const systemApi = {
   }),
   cleanWorktrees: (entries: StorageEntry[], confirmed: boolean) => req<{ freedBytes: number; results: WorktreeCleanupResult[] }>("/api/v1/storage/clean-worktrees", {
     method: "POST", body: JSON.stringify({ confirmed, targets: entries.map(e => ({
-      kind: e.cleanKind, targetId: e.cleanTargetId, projectId: e.projectId,
+      kind: e.cleanKind, path: e.path, projectId: e.projectId,
     })) }),
   }),
   cleanStorage: (entry: StorageEntry) => req<{ freedBytes: number }>("/api/v1/storage/clean", {
     method: "POST", body: JSON.stringify({
-      kind: entry.cleanKind, targetId: entry.cleanTargetId, projectId: entry.projectId,
+      kind: entry.cleanKind, path: entry.path, projectId: entry.projectId,
     }),
   }),
   detectLegacyMigration: (path?: string) =>

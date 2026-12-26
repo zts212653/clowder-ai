@@ -1,11 +1,11 @@
 import { CleanupBar, CleanupContext, CleanupFailure, useCleanupRow } from "./StorageCleanup";
 import { WorktreePRHint } from "../ui/WorktreePRHint";
-import { useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { GitBranch, ChevronRight, FolderOpen, HardDrive, RefreshCw, X } from "lucide-react";
 import { ApiError, api, subscribeGlobalEvents, type Agent, type StorageEntry, type StorageScanScope, type WorktreeCleanupResult, type StorageSnapshot } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { StorageCleanupDialog, WorktreePaths } from "./StorageCleanupDialog";
-import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, createCleanupStore, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize as size } from "../lib/storage";
+import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize as size } from "../lib/storage";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover } from "../ui/FolderPickerPopover";
 import { SearchField } from "../ui/SearchField";
@@ -86,7 +86,6 @@ function buildStorageCopy(L: BilingualFn) {
     cleaning_busy: L("已有清理任务在进行。", "Cleanup already running."),
     scanning_busy: L("正在扫描，请稍后再清理。", "Scan in progress."),
     stale_target: L("此项已变化，请重新扫描。", "Item changed. Rescan to check."),
-    unknown_result: L("未收到清理回执，请重新扫描确认结果。", "No receipt. Rescan to confirm."),
     dirty: L("有未提交改动", "Uncommitted or untracked files"),
     unmerged: L("未合并", "Not merged into the main worktree"),
     in_use: L("文件被占用，目录可能已部分移除。关闭相关程序后重新扫描", "File in use. Folder may be partially removed. Close the program and rescan"),
@@ -109,24 +108,27 @@ function buildStorageCopy(L: BilingualFn) {
 function useStorageSnapshot(setError: (err: string) => void) {
   const [snapshot, setSnapshot] = useState<StorageSnapshot>();
   const progress = useRef<((next: StorageSnapshot) => void) | null>(null);
-  const [store] = useState(createCleanupStore);
+  const [cleanup, setCleanup] = useState<StorageSnapshot["cleanup"]>();
   const revision = useRef(0);
 
   const refresh = useCallback(async (reportError = true) => {
     const request = ++revision.current;
     try {
       const next = await api.storageSnapshot();
-      if (request === revision.current) { store.update(next); setSnapshot(prev => storageUpdate(prev, next)); }
+      if (request === revision.current) { setCleanup(next.cleanup); setSnapshot(prev => storageUpdate(prev, next)); }
     } catch (err) {
-      if (reportError && request === revision.current) setError(String(err));
+      if (request === revision.current) {
+        setCleanup(undefined);
+        if (reportError) setError(String(err));
+      }
     }
-  }, [setError, store]);
+  }, [setError]);
 
   useEffect(() => {
     const unsubscribe = subscribeGlobalEvents({
       onReconnect: () => refresh(),
       onStorageScanUpdated: next => {
-        store.update(next);
+        setCleanup(next.cleanup);
         const current = revision.current;
         const result = applyStorageScanEvent({ revision: current }, next, p => progress.current?.(p));
         if (result.revision !== current) {
@@ -137,29 +139,27 @@ function useStorageSnapshot(setError: (err: string) => void) {
     });
     const request = ++revision.current;
     void api.scanStorage(undefined, true).then(next => {
-      if (request === revision.current) { store.update(next); setSnapshot(prev => storageUpdate(prev, next)); }
+      if (request === revision.current) { setCleanup(next.cleanup); setSnapshot(prev => storageUpdate(prev, next)); }
     }).catch(err => {
       if (request === revision.current) setError(String(err));
     });
     return () => { revision.current++; unsubscribe(); };
-  }, [refresh, setError, store]);
+  }, [refresh, setError]);
 
-  return { snapshot, progress, refresh, store };
+  return { snapshot, progress, refresh, cleanup };
 }
 
 function useStorageActions(
   reasons: Record<string, string>,
   refresh: (reportError?: boolean) => Promise<void>,
   setError: (err: string) => void,
-  store: ReturnType<typeof createCleanupStore>,
 ) {
   const [operation, setOperation] = useState<StorageOperation>();
   const [targets, setTargets] = useState<StorageEntry[]>([]);
-  const receipt = useSyncExternalStore(store.subscribe, store.receipt);
+  const [receipt, setReceipt] = useState<ReturnType<typeof buildCleanupReceipt>>();
   const dialog = useRef<HTMLDialogElement>(null);
   const target = targets[0];
-  const submitting = useRef(false);
-  const failures = useSyncExternalStore(store.subscribe, store.failures);
+  const failures = new Map(receipt?.skipped.filter(r => !r.dismissed).map(r => [r.path, r]));
 
   useEffect(() => {
     if (target) dialog.current?.showModal();
@@ -174,15 +174,14 @@ function useStorageActions(
   function scan(priorityPath?: string, scope?: StorageScanScope, full?: boolean) {
     void run(async () => {
       await api.scanStorage(priorityPath, undefined, scope, full);
-      if (!receipt?.uncertain) store.reset();
-      await refresh(!receipt?.uncertain);
+      setReceipt(undefined);
+      await refresh();
     });
   }
 
   function clean(confirmed: boolean) {
-    if (!target || receipt?.uncertain || submitting.current || store.busy()) return;
-    submitting.current = true;
-    store.begin(targets);
+    if (!target || operation) return;
+    setReceipt(undefined);
     dialog.current?.close();
     void run(async () => {
       try {
@@ -191,31 +190,20 @@ function useStorageActions(
           results = (await api.cleanWorktrees(targets, confirmed)).results ?? [];
         } else {
           await api.cleanStorage(target);
-          results = [{ targetId: target.cleanTargetId, removed: true }];
+          results = [{ path: target.path, removed: true }];
         }
-        store.settle(results);
-        await refresh();
+        setReceipt(buildCleanupReceipt(targets, results));
       } catch (err) {
-        if (!(err instanceof ApiError) || err.status === 0) {
-          // Only a new scan can verify the inventory after losing the receipt.
-          await refresh(false);
-          store.disconnected();
-          return;
-        }
-        const reason = cleanupReason(err.code);
-        if (targets.length === 1) store.settle([{ targetId: target.cleanTargetId, removed: false, reason }]);
-        else {
-          store.dismiss();
-          setError(reasons[reason] || err.message);
-        }
-        await refresh();
+        setError(err instanceof ApiError ? (err.status ? reasons[cleanupReason(err.code)] : err.message) : String(err));
       } finally {
-        submitting.current = false;
+        await refresh(false);
       }
     }, "cleaning");
   }
 
-  const dismiss = store.dismiss;
+  function dismiss(path?: string) {
+    setReceipt(path && receipt ? { ...receipt, skipped: receipt.skipped.map(r => r.path === path ? { ...r, dismissed: true } : r) } : undefined);
+  }
   return { operation, targets, setTargets, receipt, dialog, failures, dismiss, run, scan, clean };
 }
 
@@ -243,7 +231,7 @@ function StorageStatusFeedback({
 }
 
 function StorageSummaryCard({
-  snapshot, groups, group, scanning, busy, progress, unverified, showRescan, showErrorBanner, scanButton, incompleteWorktrees, cleanableCount, shellCounts, L, onScan, onFullScan, onFullWorktrees, onCancelScan, onDismissError, onSelectGroup,
+  snapshot, groups, group, scanning, busy, progress, showRescan, showErrorBanner, scanButton, incompleteWorktrees, cleanableCount, shellCounts, L, onScan, onFullScan, onFullWorktrees, onCancelScan, onDismissError, onSelectGroup,
 }: {
   snapshot: StorageSnapshot;
   groups: StorageGroupInfo[];
@@ -251,7 +239,6 @@ function StorageSummaryCard({
   scanning: boolean;
   busy: boolean;
   progress: React.RefObject<((next: StorageSnapshot) => void) | null>;
-  unverified: boolean;
   showRescan: boolean;
   showErrorBanner: boolean;
   scanButton: React.ReactNode;
@@ -290,13 +277,13 @@ function StorageSummaryCard({
         </> : null}
       </div>
     </div>
-    {!unverified && snapshot.cached && !scanning && snapshot.status === "canceled" && (
+    {snapshot.cached && !scanning && snapshot.status === "canceled" && (
       <div className="storage-cache-notice" role="status">
         <span>{L("当前展示上次扫描的本地缓存，清理与打开文件夹前需重新扫描核验", "Showing local cache from the last scan. Rescan to verify before cleaning or opening folders.")}</span>
         <button className="btn primary btn-sm" disabled={busy} onClick={onScan}>{L("立即扫描核验", "Rescan to verify")}</button>
       </div>
     )}
-    {!unverified && showErrorBanner && (
+    {showErrorBanner && (
       <div className="storage-error-inline" role="alert">
         <span>{L("后台刷新失败，当前保留上次扫描结果", "Refresh failed. Showing the previous scan result.")}{snapshot.error ? ` · ${snapshot.error}` : ""}</span>
         <div className="storage-error-actions">
@@ -305,11 +292,11 @@ function StorageSummaryCard({
         </div>
       </div>
     )}
-    {!unverified && snapshot.worktreeCheckFailed && <div className="storage-line" role="alert">
+    {snapshot.worktreeCheckFailed && <div className="storage-line" role="alert">
       <span>{L("部分项目或 Git 仓库无法读取，工作树清单可能不完整。", "Some projects or Git repositories could not be read. The worktree list may be incomplete.")}</span>
       <button className="storage-link" disabled={busy} onClick={onScan}>{L("重新扫描", "Rescan")}</button>
     </div>}
-    {!unverified && snapshot.truncated && !scanning && (
+    {snapshot.truncated && !scanning && (
       <div className="storage-truncated-bar" role="alert">
         <span>
           {L("快速扫描未完成：", "Quick scan incomplete: ")}
@@ -327,7 +314,7 @@ function StorageSummaryCard({
       {scanning && <div className="storage-card-progress" aria-hidden="true"><div className="storage-card-progress-fill" /></div>}
       <div className="storage-line">
         <div><small>{L("已统计文件大小", "Total file size")}</small><strong className="storage-total">{size(snapshot.bytes)}</strong></div>
-        {unverified ? <small className="storage-cleanable-sum">{L("可清理容量待核验", "Cleanable size unverified")}</small> : snapshot.cleanBytes ? <small className="storage-cleanable-sum">{L("可清理 ", "Cleanable ") + size(snapshot.cleanBytes)}</small>
+        {snapshot.cleanBytes ? <small className="storage-cleanable-sum">{L("可清理 ", "Cleanable ") + size(snapshot.cleanBytes)}</small>
           : shellCounts.removable > 0 ? <small className="storage-cleanable-sum">{L(`可移除 ${shellCounts.removable} 个空壳`, `${shellCounts.removable} shell(s) removable`)}</small>
           : shellCounts.cached > 0 ? <small className="storage-cleanable-sum">{L(`${shellCounts.cached} 个空壳待核验`, `${shellCounts.cached} shell(s) need verification`)}</small>
           : cleanableCount > 0 ? <small className="storage-cleanable-sum">{L(`${cleanableCount} 项可清理`, `${cleanableCount} cleanable`)}</small>
@@ -371,7 +358,7 @@ function StorageEntryRow({
   const revealTitle = unmeasuredCLI
     ? L("CLI 目录尚未统计，请先扫描此类", "CLI folder not measured yet")
     : cached ? L("重启后需重新扫描核验才能打开文件夹", "Rescan to verify before opening folder") : reveal;
-  const canClean = Boolean(e.cleanTargetId) && !cached && !scanning;
+  const canClean = Boolean(e.cleanKind) && !cached && !scanning;
   const showLockedClean = Boolean(e.cleanKind) && (cached || scanning);
   const isShell = e.cleanKind === "untracked_shell";
   const cleanLabel = e.singleOnly ? L("核对移除", "Review") : isShell ? L("移除空壳", "Remove shell") : L("清理", "Clean");
@@ -420,7 +407,7 @@ function StorageEntryRow({
 }
 
 function StorageGroupSection({
-  groupInfo: g, items, snapshot, unverified, hasProjects, query, only, scanning, busy, expanded, agents, reveal, reasons, labels, L,
+  groupInfo: g, items, snapshot, hasProjects, query, only, scanning, busy, expanded, agents, reveal, reasons, labels, L,
   onPickProject, onSetTargets, onScan, onScanGroup, onToggleExpand, onReveal, onTopic, onWorks, onPlugins,
 }: {
   groupInfo: StorageGroupInfo;
@@ -428,7 +415,6 @@ function StorageGroupSection({
   snapshot: StorageSnapshot;
   hasProjects: boolean;
   query: string;
-  unverified: boolean;
   only: boolean;
   scanning: boolean;
   busy: boolean;
@@ -460,7 +446,7 @@ function StorageGroupSection({
   const completeCount = items.filter(e => e.sizeState === "complete").length;
   const allUnmeasured = items.every(e => e.sizeState === "unmeasured");
   const groupAgo = formatScannedAgo(groupMeta?.scannedAt, L);
-  const merged = (unverified || scanning || groupCached) ? [] : mergedWorktrees(items, snapshot);
+  const merged = (scanning || groupCached) ? [] : mergedWorktrees(items, snapshot);
   const scanBtnLabel = groupCached
     ? L("扫描核验", "Rescan to verify")
     : g.value === "cli" && allUnmeasured
@@ -497,7 +483,7 @@ function StorageGroupSection({
             open={expanded.includes(e.path)}
             agents={agents}
             scanning={scanning}
-            cached={unverified || isEntryCached(e, snapshot)}
+            cached={isEntryCached(e, snapshot)}
             busy={busy}
             reveal={reveal}
             reasons={reasons}
@@ -537,20 +523,17 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
   const [dismissedError, setDismissedError] = useState("");
   const [picking, setPicking] = useState(false);
   const { labels, reasons, warnings } = buildStorageCopy(L);
-  const { snapshot: latest, progress, refresh, store } = useStorageSnapshot(setError);
+  const { snapshot, progress, refresh, cleanup } = useStorageSnapshot(setError);
   const { operation, targets, setTargets, receipt, dialog, failures, dismiss, run, scan, clean } =
-    useStorageActions(reasons, refresh, setError, store);
-  const snapshot = latest;
-  const cleaning = useSyncExternalStore(store.subscribe, store.busy);
-  const unverified = Boolean(receipt?.uncertain);
-  const busy = !!operation || cleaning;
+    useStorageActions(reasons, refresh, setError);
+  const busy = !!operation || !!cleanup;
   const locate = (path: string) => {
     setOnly(false); setGroup(""); setQuery("");
     requestAnimationFrame(() => document.querySelector('[data-storage-path="' + CSS.escape(path) + '"]')?.scrollIntoView({ block: "center" }));
   };
 
   const entries = aggregateStorage(snapshot?.entries ?? []).map(e => ({
-    ...e, cleanTargetId: failures.has(e.path) ? "" : e.cleanTargetId, name: e.orphan || e.cleanKind === "orphan_topic_dir"
+    ...e, cleanKind: failures.has(e.path) ? "" : e.cleanKind, name: e.orphan || e.cleanKind === "orphan_topic_dir"
       ? (e.category === "works" ? L("已删除作品的遗留目录", "Deleted work files") : L("已删除话题的遗留目录", "Deleted topic files"))
       : e.group === "clowder" && e.name ? labels[e.category] + " · " + e.name : e.name || labels[e.category] || e.category,
   }));
@@ -576,7 +559,7 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
   const hasSummary = Boolean(snapshot && (snapshot.status === "done" || snapshot.scannedAt || (!scanning && entries.length > 0)));
   const errKey = storageErrorKey(snapshot);
   const showErrorBanner = isStorageErrorVisible(hasSummary, snapshot, dismissedError);
-  const showRescan = !unverified && !(cached && snapshot?.status === "canceled");
+  const showRescan = !(cached && snapshot?.status === "canceled");
   const triggerScan = (priorityPath?: string, scope?: StorageScanScope, full?: boolean) => {
     setDismissedError("");
     scan(priorityPath, scope, full);
@@ -605,9 +588,9 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
       <FolderPickerPopover projects={[]} selectedPaths={[]} onSelectProject={() => setPicking(false)}
         onSelectPath={async path => { await onRegisterProject(path); triggerScan(); }} onClose={() => setPicking(false)} />
     </div>}
-    <StorageCleanupDialog key={targets[0]?.cleanTargetId} dialog={dialog} targets={targets} warnings={warnings} busy={busy} L={L}
+    <StorageCleanupDialog key={targets[0]?.path} dialog={dialog} targets={targets} warnings={warnings} busy={busy} L={L}
       onClose={() => setTargets([])} onConfirm={clean} />
-    <CleanupContext.Provider value={{ store, failures, dismiss, scan: () => triggerScan(), scanUntracked, error: setError }}>
+    <CleanupContext.Provider value={{ progress: cleanup, failures, dismiss, scan: () => triggerScan(), scanUntracked, error: setError }}>
     <div className="settings-body storage-body">
       <CleanupBar receipt={receipt} busy={busy || scanning} onLocate={locate} />
       <StorageStatusFeedback
@@ -622,7 +605,7 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
       </div> : <>
         {hasSummary && snapshot && <StorageSummaryCard
           snapshot={{ ...snapshot, cleanBytes }} groups={groups} group={group} scanning={scanning} busy={busy} progress={progress}
-          unverified={unverified} showRescan={showRescan} showErrorBanner={showErrorBanner} scanButton={scanButton}
+          showRescan={showRescan} showErrorBanner={showErrorBanner} scanButton={scanButton}
           incompleteWorktrees={incompleteWorktrees} cleanableCount={activeCleanableCount} shellCounts={shellCounts} L={L}
           onScan={() => triggerScan()}
           onFullScan={() => triggerScan(undefined, "all", true)}
@@ -635,8 +618,8 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
             value={query} onChange={setQuery} placeholder={L("搜索名称或路径", "Search name or path")} />
           <div className="storage-segment">
             <button aria-pressed={!only} onClick={() => setOnly(false)}>{L("全部", "All")} ({entries.length})</button>
-            <button disabled={unverified} aria-pressed={only === true} onClick={() => setOnly(true)}>{L("仅可清理", "Cleanable")} ({unverified ? "—" : activeCleanableCount})</button>
-            <button disabled={unverified} aria-pressed={only === "review"} onClick={() => { setGroup(""); setOnly("review"); }}>{L("需确认", "Review")} ({unverified ? "—" : reviewCount})</button>
+            <button aria-pressed={only === true} onClick={() => setOnly(true)}>{L("仅可清理", "Cleanable")} ({activeCleanableCount})</button>
+            <button aria-pressed={only === "review"} onClick={() => { setGroup(""); setOnly("review"); }}>{L("需确认", "Review")} ({reviewCount})</button>
           </div>
           <SelectField variant="filter" defaultValue="" align="right" ariaLabel={L("按分类筛选", "Filter by category")}
             className="storage-filter-select" value={group} onChange={setGroup}
@@ -644,8 +627,8 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
         </div>
         {groups.map(g => (group && group !== g.value) ? null : (
           <StorageGroupSection
-            key={g.value} groupInfo={g} items={rows.filter(e => e.group === g.value)} snapshot={snapshot!} unverified={unverified}
-            hasProjects={hasProjects} query={query} only={Boolean(only)} scanning={scanning} busy={busy || unverified} expanded={expanded}
+            key={g.value} groupInfo={g} items={rows.filter(e => e.group === g.value)} snapshot={snapshot!}
+            hasProjects={hasProjects} query={query} only={Boolean(only)} scanning={scanning} busy={busy} expanded={expanded}
             agents={agents} reveal={reveal} reasons={reasons} labels={labels} L={L}
             onPickProject={() => setPicking(true)} onSetTargets={setTargets}
             onScan={path => triggerScan(path)}
@@ -655,8 +638,8 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
           />
         ))}
         {!rows.length && (query || only || (group && group !== "worktrees")) && <div className="storage-line"><small>{L("没有匹配的项目", "No matches")}</small>
-          <button className="storage-link" onClick={() => { if (query) setQuery(""); else { setGroup(""); setOnly(!unverified && only === true && reviewCount ? "review" : false); } }}>
-            {query ? L("清除搜索", "Clear search") : !unverified && only === true && reviewCount ? L("查看需确认的 " + reviewCount + " 项", "Review " + reviewCount) : L("查看全部", "View all")}
+          <button className="storage-link" onClick={() => { if (query) setQuery(""); else { setGroup(""); setOnly(only === true && reviewCount ? "review" : false); } }}>
+            {query ? L("清除搜索", "Clear search") : only === true && reviewCount ? L("查看需确认的 " + reviewCount + " 项", "Review " + reviewCount) : L("查看全部", "View all")}
           </button></div>}
       </>}
     </div>

@@ -9,7 +9,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 )
 
-func (s *Server) verifyUntrackedShellTarget(ctx context.Context, e storage.Entry) error {
+func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entry) error {
 	if e.Group != "untracked" || e.CleanKind != storage.CleanKindUntrackedShell {
 		return storage.ErrUnsafe
 	}
@@ -75,34 +75,38 @@ func (s *Server) verifyUntrackedShellTarget(ctx context.Context, e storage.Entry
 	if err != nil {
 		return storage.ErrUnsafe
 	}
-	if !storage.IsLink(fi) {
-		if _, err := os.Lstat(filepath.Join(e.Path, ".git")); !os.IsNotExist(err) {
-			return storage.ErrUnsafe
-		}
-	}
-	return nil
+	return removeUntrackedShell(ctx, e.Path, fi, e.Category)
 }
 
-func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entry) error {
-	if err := s.verifyUntrackedShellTarget(ctx, e); err != nil {
+func removeUntrackedShell(ctx context.Context, path string, fi os.FileInfo, category string) error {
+	if storage.ClassifyUntrackedCtx(ctx, path, fi) != category {
+		return storage.ErrUnsafe
+	}
+	if category == storage.UntrackedEmptyDir {
+		return procutil.Remove(path)
+	}
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if !storage.IsLink(fi) {
+		name = filepath.Join(name, "node_modules")
+		if _, err := os.Lstat(filepath.Join(parent, name)); os.IsNotExist(err) {
+			name = filepath.Join(filepath.Base(path), "web", "node_modules")
+		}
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
 		return err
 	}
-	fi, err := os.Lstat(e.Path)
-	if err != nil {
-		return storage.ErrUnsafe
+	defer root.Close()
+	if err := removeLink(ctx, root, name); err != nil {
+		return err
 	}
-	if e.Category == storage.UntrackedEmptyDir {
-		if storage.IsLink(fi) || !fi.IsDir() {
-			return storage.ErrUnsafe
+	if storage.IsLink(fi) {
+		return nil
+	}
+	if filepath.Dir(name) != filepath.Base(path) {
+		if err := root.Remove(filepath.Dir(name)); err != nil {
+			return err
 		}
-		items, err := os.ReadDir(e.Path)
-		if err != nil || len(items) != 0 {
-			return storage.ErrUnsafe
-		}
-		return procutil.Remove(e.Path)
 	}
-	if e.Category != storage.UntrackedLinkShell {
-		return storage.ErrUnsafe
-	}
-	return removeUntrackedLinkShell(ctx, e.Path, fi)
+	return procutil.Remove(path)
 }

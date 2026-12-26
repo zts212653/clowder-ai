@@ -33,33 +33,14 @@ func unchanged(e Entry) bool {
 	return err == nil && !link(fi) && os.SameFile(e.original, fi)
 }
 
-// The client supplies only a capability from the last completed scan.
 // Derive every deletion path again from host settings and check live ownership.
 func (s Sources) clean(ctx context.Context, e Entry) error {
 	return s.cleanWithResult(ctx, e, &BranchResult{})
 }
 func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchResult) error {
 	s.DataPath = anchored(s.DataPath)
-	if e.Group == "untracked" && e.CleanKind == CleanKindUntrackedShell && s.RemoveUntrackedShell != nil {
-		if !SameFileIdentity(e) || procutil.HasPathPrefix(s.DataPath, e.Path) {
-			return ErrUnsafe
-		}
-		for _, cli := range cliEntries() {
-			if !filepath.IsAbs(cli.Path) {
-				continue
-			}
-			p, err := resolveRoot(cli.Path)
-			if err == nil && (procutil.HasPathPrefix(p, e.Path) || procutil.HasPathPrefix(e.Path, p)) {
-				return ErrUnsafe
-			}
-		}
-		if e.Category != UntrackedEmptyDir && e.Category != UntrackedLinkShell {
-			return ErrUnsafe
-		}
-		cleanupPhase(ctx, "removing")
-		return s.RemoveUntrackedShell(ctx, e)
-	}
-	if !unchanged(e) || procutil.HasPathPrefix(s.DataPath, e.Path) {
+	shell := e.Group == "untracked" && e.CleanKind == CleanKindUntrackedShell && s.RemoveUntrackedShell != nil
+	if (shell && !SameFileIdentity(e)) || (!shell && !unchanged(e)) || procutil.HasPathPrefix(s.DataPath, e.Path) {
 		return ErrUnsafe
 	}
 	// A configured CLI home can overlap a registered project or cache.
@@ -71,6 +52,13 @@ func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchRes
 		if err == nil && (procutil.HasPathPrefix(p, e.Path) || procutil.HasPathPrefix(e.Path, p)) {
 			return ErrUnsafe
 		}
+	}
+	if shell {
+		if e.Category != UntrackedEmptyDir && e.Category != UntrackedLinkShell {
+			return ErrUnsafe
+		}
+		cleanupPhase(ctx, "removing")
+		return s.RemoveUntrackedShell(ctx, e)
 	}
 	if e.Group == "worktrees" && worktreeKind(e.CleanKind) && s.RemoveWorktree != nil {
 		if e.PRNumber > 0 && e.MergeOID == "" {
