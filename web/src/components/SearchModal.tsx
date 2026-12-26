@@ -454,7 +454,16 @@ export function SearchModal({ initialQuery = "", projects, agents, onJump, onOpe
         ) : (
           <SearchFilterBar projects={projects} projectId={projectId} archivedOnly={archivedOnly} onSetProjectId={setProjectId} onSetArchivedOnly={setArchivedOnly} />
         )}
-        <div className="search-results" ref={resultsRef}>
+        <div
+          className="search-results"
+          ref={resultsRef}
+          onFocus={(e) => {
+            const raw = e.target.closest<HTMLElement>("[data-search-idx]")?.dataset.searchIdx;
+            if (raw === undefined) return;
+            const idx = Number.parseInt(raw, 10);
+            if (!Number.isNaN(idx) && idx >= 0 && idx < items.length) data.setSelectedIdx(idx);
+          }}
+        >
           <SearchStateBox trimmed={trimmed} projectId={projectId} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} loading={data.loading} error={data.error} hasItems={items.length > 0} onRetry={data.retry} onClearProject={() => setProjectId("")} onIncludeActive={() => setArchivedOnly(false)} onReset={() => { setProjectId(""); setArchivedOnly(false); }} onBackDrill={clearDrill} />
           {displayTopics.length > 0 && <SearchTopicGroup topics={displayTopics} trimmed={trimmed} archivedOnly={archivedOnly} selectedIdx={data.selectedIdx} onHover={data.setSelectedIdx} onSelect={(id) => { onJump(id); onClose(); }} />}
           {messages.length > 0 && <SearchMessageGroup messages={messages} baseIdx={displayTopics.length} trimmed={trimmed} archivedOnly={archivedOnly} inDrill={Boolean(drillTopic)} selectedIdx={data.selectedIdx} agentMap={agentMap} onHover={data.setSelectedIdx} onSelect={(tid, mid) => { onJump(tid, mid); onClose(); }} onDrill={setDrillTopic} />}
