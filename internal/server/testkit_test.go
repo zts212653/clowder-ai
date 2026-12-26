@@ -55,6 +55,8 @@ func newMockTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Sto
 	reg.Register("mock", mock)
 	eng := engine.New(st, reg)
 	srv := New(st, eng, reg)
+	// Cleanup runs in reverse order: stop server producers, drain turns, then close SQLite.
+	t.Cleanup(eng.Wait)
 	t.Cleanup(func() { _ = srv.Close() })
 	return srv, st, eng, mock, dbPath
 }
