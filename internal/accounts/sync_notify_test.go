@@ -82,6 +82,72 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 	log.want(t, SwitchEvent{Adapter: AdapterClaude, Reason: SwitchReasonCredentialRefresh})
 	m.ListFresh(ctx)
 	log.want(t)
+
+	// Managed vault import and removal emit account-scoped credential_refresh so server refreshes harnesses without clearing sibling accounts.
+	imported, err := m.saveImportedAccount(ctx, Account{
+		Adapter: AdapterAntigravity, User: "vault@example.com", Source: "oauth",
+		AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(`{"access_token":"agy-tok","id_token_email":"vault@example.com"}`),
+	}, "vault")
+	if err != nil {
+		t.Fatalf("saveImportedAccount: %v", err)
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterAntigravity, AccountID: imported.ID, Reason: SwitchReasonCredentialRefresh})
+	if err := m.Remove(ctx, imported.ID); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterAntigravity, AccountID: imported.ID, Reason: SwitchReasonCredentialRefresh})
+	if _, ok, err := m.PrepareProbeRuntime(ctx, AdapterAntigravity); err != nil || ok {
+		t.Fatalf("PrepareProbeRuntime after Remove = (ok=%v, err=%v), want false/nil", ok, err)
+	}
+}
+
+type blockingPrepareDriver struct {
+	AccountDriver
+	entered, resume chan struct{}
+}
+
+func (d blockingPrepareDriver) PrepareRuntime(ctx context.Context, m *Manager, a Account, p string) (map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error) {
+	close(d.entered)
+	<-d.resume
+	return d.AccountDriver.PrepareRuntime(ctx, m, a, p)
+}
+
+func TestRemoveWaitsForInFlightPrepareProbeAndLeavesNoToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m, _, _, _ := newIsolatedTestManager(t)
+	acc, err := m.saveImportedAccount(ctx, Account{
+		Adapter: AdapterAntigravity, User: "race@example.com", Source: "oauth",
+		AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(`{"access_token":"agy-race","id_token_email":"race@example.com"}`),
+	}, "")
+	if err != nil {
+		t.Fatalf("saveImportedAccount: %v", err)
+	}
+	drv := blockingPrepareDriver{AccountDriver: m.drivers[AdapterAntigravity], entered: make(chan struct{}), resume: make(chan struct{})}
+	m.drivers[AdapterAntigravity] = drv
+
+	probeDone := make(chan bool, 1)
+	go func() {
+		prep, ok, err := m.PrepareProbeRuntime(ctx, AdapterAntigravity)
+		if prep.Cleanup != nil {
+			prep.Cleanup()
+		}
+		probeDone <- ok && err == nil
+	}()
+	<-drv.entered
+
+	removeDone := make(chan error, 1)
+	go func() { removeDone <- m.Remove(ctx, acc.ID) }()
+	// Release PrepareRuntime so Remove can acquire profileLock and purge the profile directory cleanly.
+	close(drv.resume)
+	<-probeDone
+	if err := <-removeDone; err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	tokPath := filepath.Join(m.accountProfileDir(AdapterAntigravity, acc.ID), ".gemini", "antigravity-cli", "antigravity-oauth-token")
+	if _, err := os.Stat(tokPath); !os.IsNotExist(err) {
+		t.Fatalf("expected removed account token to be absent, stat err=%v", err)
+	}
 }
 
 func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {

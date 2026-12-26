@@ -59,6 +59,59 @@ type claudeInitResponse struct {
 	} `json:"response"`
 }
 
+// ProbeEnvOverrides supplies isolated account environment variables for
+// harness auth and model probes without mutating process-wide environment.
+type ProbeEnvOverrides struct {
+	ExtraEnv map[string]string
+	StripEnv []string
+}
+
+type probeEnvContextKey struct{}
+
+// withProbeEnv attaches isolated environment overrides to ctx for ProbeModels / CheckAuth.
+func withProbeEnv(ctx context.Context, env ProbeEnvOverrides) context.Context {
+	if len(env.ExtraEnv) == 0 && len(env.StripEnv) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, probeEnvContextKey{}, env)
+}
+
+func probeEnvOverrides(ctx context.Context) ProbeEnvOverrides {
+	if ctx == nil {
+		return ProbeEnvOverrides{}
+	}
+	env, _ := ctx.Value(probeEnvContextKey{}).(ProbeEnvOverrides)
+	return env
+}
+
+func probeEnvLookup(ctx context.Context, key string) string {
+	ov := probeEnvOverrides(ctx)
+	for k, v := range ov.ExtraEnv {
+		if strings.EqualFold(k, key) {
+			return v
+		}
+	}
+	for _, s := range ov.StripEnv {
+		if strings.EqualFold(s, key) {
+			return ""
+		}
+	}
+	return os.Getenv(key)
+}
+
+func probeGetenv(ctx context.Context) func(string) string {
+	return func(key string) string { return probeEnvLookup(ctx, key) }
+}
+
+func probeEnvForContext(ctx context.Context) []string {
+	env := append(procutil.WithNonInteractiveProbeEnv(nil), "NO_COLOR=1", "TERM=dumb")
+	ov := probeEnvOverrides(ctx)
+	if len(ov.ExtraEnv) > 0 || len(ov.StripEnv) > 0 {
+		env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(env, ov.ExtraEnv, ov.StripEnv...))
+	}
+	return env
+}
+
 // ProbeACPModels queries a standard ACP stdio CLI via `initialize` + `session/new` to discover
 // available models and the active default model. Used as the zero-code fallback for ACP plugins.
 func ProbeACPModels(ctx context.Context, binPath string, args []string, initTimeout time.Duration) (ProbedModelsResult, bool) {
@@ -75,7 +128,7 @@ func ProbeACPModels(ctx context.Context, binPath string, args []string, initTime
 	if cwd == "" {
 		cwd = os.TempDir()
 	}
-	conn, err := startJSONRPCConn(tctx, binPath, args, cwd, probeEnv(), nil, jsonrpcHandlers{})
+	conn, err := startJSONRPCConn(tctx, binPath, args, cwd, probeEnvForContext(tctx), nil, jsonrpcHandlers{})
 	if err != nil {
 		return ProbedModelsResult{}, false
 	}
@@ -129,15 +182,11 @@ func ProbeACPModels(ctx context.Context, binPath string, args []string, initTime
 	return res, len(res.Options) > 0
 }
 
-func probeEnv() []string {
-	return append(procutil.WithNonInteractiveProbeEnv(nil), "NO_COLOR=1", "TERM=dumb")
-}
-
 // startProbeCmd launches a short-lived CLI probe in its own process group so
 // cancelling/cleaning up never leaks orphaned child processes.
 func startProbeCmd(ctx context.Context, binPath string, args ...string) (*exec.Cmd, func()) {
 	cmd := exec.CommandContext(ctx, binPath, args...)
-	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binPath, probeEnv())
+	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binPath, probeEnvForContext(ctx))
 	configureProcessGroup(cmd)
 	cleanup := func() {
 		killProcessTreeNow(cmd)

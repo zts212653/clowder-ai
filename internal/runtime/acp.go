@@ -87,6 +87,13 @@ type acpConfigOption struct {
 	Options      []acpConfigOptionItem `json:"options"`
 }
 
+type acpFlatModel struct {
+	ModelID     string `json:"modelId"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
 type acpSessionMeta struct {
 	SessionID     string            `json:"sessionId"`
 	ConfigOptions []acpConfigOption `json:"configOptions"`
@@ -97,13 +104,8 @@ type acpSessionMeta struct {
 		} `json:"availableModes"`
 	} `json:"modes"`
 	Models *struct {
-		CurrentModelID  string `json:"currentModelId"`
-		AvailableModels []struct {
-			ModelID     string `json:"modelId"`
-			ID          string `json:"id"`
-			Name        string `json:"name"`
-			Description string `json:"description"`
-		} `json:"availableModels"`
+		CurrentModelID  string         `json:"currentModelId"`
+		AvailableModels []acpFlatModel `json:"availableModels"`
 	} `json:"models"`
 }
 
