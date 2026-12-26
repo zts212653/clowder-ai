@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Message, SuggestTask } from "../src/lib/api.ts";
+import type { Message } from "../src/lib/api.ts";
 import { mergePrependedMessages, reconcilePagedSnapshot } from "../src/lib/historyWindow.ts";
-import { createSuggestTaskRefreshController } from "../src/lib/smartGroups.ts";
 import {
   applyTopicStreamEvent,
   reconcileTopicMessagesSnapshot,
@@ -13,22 +12,6 @@ import { makeMessage } from "./_helpers.ts";
 
 const streamMsg = (overrides: Parameters<typeof makeMessage>[0] = {}) =>
   makeMessage({ agentId: "antigravity", status: "streaming", ...overrides });
-
-function makeSuggestTask(status: SuggestTask["status"], runId = "run-1"): SuggestTask {
-  return {
-    projectId: "proj-1",
-    runId,
-    agentId: "antigravity",
-    status,
-    stage: status === "done" ? "completed" : "grouping",
-    processedTopics: status === "done" ? 10 : 4,
-    totalTopics: 10,
-    elapsedMs: 1200,
-    options: { scope: "ungrouped", mode: "prefer_existing", granularity: "auto" },
-    assignments: [],
-    otherGroup: "其他",
-  };
-}
 
 test("topicStreamBatcher renders first token immediately, coalesces same-frame deltas, and settles done synchronously in order", () => {
   const scheduled = new Map<number, () => void>();
@@ -132,70 +115,6 @@ test("topicStreamBatcher preserves raw streamRev for snapshot reconciliation and
   batcher.enqueue({ type: "delta", delta: { messageId: "m2", agentId: "a1", kind: "text", text: "X", rev: 1 } });
   assert.equal(flushes.length, prevFlushCount);
   assert.equal(scheduled.size, 0);
-});
-
-test("suggestTaskRefreshController coalesces overlapping slow polls/events and drops stale polls after local mutation", async () => {
-  const inflight: Array<PromiseWithResolvers<SuggestTask>> = [];
-  const applied: SuggestTask[] = [];
-  const controller = createSuggestTaskRefreshController<SuggestTask>(
-    () => {
-      const d = Promise.withResolvers<SuggestTask>();
-      inflight.push(d);
-      return d.promise;
-    },
-    (_projectId, task) => applied.push(task),
-  );
-
-  const p1 = controller.refresh("proj-1");
-  for (let i = 0; i < 7; i += 1) void controller.refresh("proj-1");
-  assert.equal(inflight.length, 1);
-
-  inflight[0].resolve(makeSuggestTask("running"));
-  await p1;
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(inflight.length, 2);
-
-  inflight[1].resolve(makeSuggestTask("done"));
-  await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(applied.map((t) => t.status), ["running", "done"]);
-
-  // Local mutation (e.g. cancel) invalidates in-flight poll; StrictMode dispose -> activate resumes cleanly.
-  applied.length = 0;
-  const req = controller.refresh("proj-1");
-  controller.markMutation("proj-1");
-  inflight.at(-1)!.resolve(makeSuggestTask("running"));
-  await req;
-  assert.equal(applied.length, 0);
-
-  controller.dispose();
-  controller.activate();
-  const req2 = controller.refresh("proj-1");
-  inflight.at(-1)!.resolve(makeSuggestTask("done"));
-  await req2;
-  assert.equal(applied[0]?.status, "done");
-});
-
-test("suggestTaskRefreshController polls each active project independently so a hung project never stalls others", async () => {
-  let bCalls = 0;
-  const appliedByProject: Record<string, SuggestTask["status"][]> = {};
-  const controller = createSuggestTaskRefreshController<SuggestTask>(
-    (projectId) => {
-      if (projectId === "proj-a") return new Promise<SuggestTask>(() => {});
-      bCalls += 1;
-      return Promise.resolve({ ...makeSuggestTask(bCalls >= 3 ? "done" : "running"), projectId });
-    },
-    (projectId, task) => {
-      (appliedByProject[projectId] ??= []).push(task.status);
-    },
-  );
-  try {
-    controller.syncPolling(["proj-a", "proj-b"], 15);
-    await new Promise((r) => setTimeout(r, 90));
-    assert.ok(bCalls >= 3);
-    assert.equal(appliedByProject["proj-b"]?.at(-1), "done");
-  } finally {
-    controller.dispose();
-  }
 });
 
 test("desktop message pagination merges prepended pages without duplicates and preserves loaded history across reconnect snapshots", () => {

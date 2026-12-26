@@ -176,7 +176,7 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
     (targetId: string, behavior: ScrollBehavior = "smooth", block: ScrollLogicalPosition = "center", onDone?: () => void) => {
       const status = tryAdjustWindowForTarget(rt, topicIdRef.current, targetId);
       if (status === "missing") {
-        if (rt.hasMoreOnServer && rt.onEnsureAllMessagesLoaded) {
+        if (rt.hasMoreOnServer && rt.onBackfillToAnchor) {
           rt.pendingJump = {
             topicId: topicIdRef.current,
             targetId,
@@ -184,7 +184,7 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
             block,
             seenLoading: rt.loadingOlderMessages,
           };
-          rt.onEnsureAllMessagesLoaded();
+          void rt.onBackfillToAnchor(targetId);
         }
         return;
       }
@@ -440,6 +440,7 @@ function useScrollRestoreAndFollow(
   const orderedMessagesRef = useRef(orderedMessages);
   orderedMessagesRef.current = orderedMessages;
   const latestFocusTokenRef = useRef("");
+  const anchorKeyPrefix = `${topicId}:${messagesSyncEpoch}:${focusMessageSeq}:`;
   const focusToken = focusMessageId ? `${topicId}:${focusMessageSeq}:${focusMessageId}` : "";
   if (focusToken && focusToken !== latestFocusTokenRef.current) {
     latestFocusTokenRef.current = focusToken;
@@ -452,12 +453,12 @@ function useScrollRestoreAndFollow(
 
   useEffect(() => {
     if (!messagesLoaded || !messagesAuthoritative) return;
-    if (rt.restoredTopicId === topicId && rt.restoredAuthoritative) return;
+    if (!focusMessageId && rt.restoredTopicId === topicId && rt.restoredAuthoritative) return;
     if (focusTargetSeq || loadingOlderMessages || !hasMoreOnServer || !rt.onBackfillToAnchor) return;
     const saved = getTopicScrollSnapshot(topicId);
     const neededAnchorId = focusMessageId ?? (saved && !saved.atBottom ? saved.anchorId : undefined);
     if (!neededAnchorId || findTimelineItemIndex(timelineItems, neededAnchorId) >= 0) return;
-    const key = `${topicId}:${messagesSyncEpoch}:${neededAnchorId}`;
+    const key = anchorKeyPrefix + neededAnchorId;
     if (rt.attemptedBackfillKey === key || rt.backfillExhaustedKey === key) return;
     rt.attemptedBackfillKey = key;
     void rt.onBackfillToAnchor(neededAnchorId).then((outcome) => {
@@ -467,7 +468,7 @@ function useScrollRestoreAndFollow(
     });
   }, [
     rt, topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch,
-    focusMessageId, timelineItems, hasMoreOnServer, focusTargetSeq, loadingOlderMessages,
+    focusMessageId, anchorKeyPrefix, timelineItems, hasMoreOnServer, focusTargetSeq, loadingOlderMessages,
   ]);
 
   useLayoutEffect(() => {
@@ -490,7 +491,7 @@ function useScrollRestoreAndFollow(
     if (neededAnchorId) {
       const idx = findTimelineItemIndex(timelineItems, neededAnchorId);
       if (idx < 0) {
-        const key = `${topicId}:${messagesSyncEpoch}:${neededAnchorId}`;
+        const key = anchorKeyPrefix + neededAnchorId;
         const waitingForAnchor =
           !messagesAuthoritative ||
           (hasMoreOnServer && Boolean(rt.onBackfillToAnchor) && rt.backfillExhaustedKey !== key);
@@ -526,7 +527,7 @@ function useScrollRestoreAndFollow(
     rt.setHasUnreadBelow(false);
   }, [
     rt, topicId, messagesLoaded, messagesAuthoritative, messagesSyncEpoch, hasMoreOnServer, backfillExhaustedKey,
-    focusMessageId, orderedMessages.length, lastMsg?.id, lastMsg?.seq, timelineItems, visibleRange.startIndex, visibleRange.endIndex,
+    focusMessageId, anchorKeyPrefix, orderedMessages.length, lastMsg?.id, lastMsg?.seq, timelineItems, visibleRange.startIndex, visibleRange.endIndex,
   ]);
 
   useEffect(() => {
@@ -556,7 +557,9 @@ function useScrollRestoreAndFollow(
       return;
     }
     if (!focusTargetSeq && !orderedMessages.some((m) => m.id === focusMessageId)) {
-      if (rt.hasMoreOnServer && rt.onEnsureAllMessagesLoaded) rt.onEnsureAllMessagesLoaded();
+      if (messagesAuthoritative && (!hasMoreOnServer || backfillExhaustedKey === anchorKeyPrefix + focusMessageId)) {
+        onFocusMessageHandled?.(focusMessageSeq);
+      }
       return;
     }
     const { target, nextRange } = focusWindowRange(timelineItems, visibleRange, focusMessageId, redirects);
@@ -574,7 +577,7 @@ function useScrollRestoreAndFollow(
       }
     });
     return () => { cancelled = true; window.cancelAnimationFrame(raf); };
-  }, [rt, topicIdRef, onSearchHit, focusMessageId, focusMessageSeq, focusTargetSeq, focusToken, jumpRetryTick, onLoadMessagesToSeq, messagesAuthoritative, loadingOlderMessages, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleRange.startIndex, visibleRange.endIndex, topicId]);
+  }, [rt, topicIdRef, onSearchHit, hasMoreOnServer, backfillExhaustedKey, anchorKeyPrefix, focusMessageId, focusMessageSeq, focusTargetSeq, focusToken, jumpRetryTick, onLoadMessagesToSeq, messagesAuthoritative, loadingOlderMessages, messagesLoaded, orderedMessages, redirects, actions.handleJumpToMessage, onFocusMessageHandled, timelineItems, visibleRange.startIndex, visibleRange.endIndex, topicId]);
 
   useLayoutEffect(() => {
     const nextTail: TailMessageMarker = {
@@ -607,7 +610,6 @@ export function useChatTimelineScroll({
   hasMoreOnServer = false,
   loadingOlderMessages = false,
   onLoadOlderMessages,
-  onEnsureAllMessagesLoaded,
   onBackfillToAnchor,
   focusMessageId,
   focusMessageSeq = 0, onSearchHit, focusTargetSeq, onLoadMessagesToSeq,
@@ -623,7 +625,6 @@ export function useChatTimelineScroll({
   hasMoreOnServer?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
-  onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   focusMessageId?: string | null;
   onSearchHit: (id: string, seq: number) => void;
@@ -666,7 +667,6 @@ export function useChatTimelineScroll({
       loadingOlderMessages,
       focusPending: Boolean(focusMessageId),
       onLoadOlderMessages,
-      onEnsureAllMessagesLoaded,
       onBackfillToAnchor,
       setHighlightedMsgId,
       setShowJumpToBottom,
@@ -681,7 +681,6 @@ export function useChatTimelineScroll({
   rt.hasMoreOnServer = hasMoreOnServer;
   rt.loadingOlderMessages = loadingOlderMessages;
   rt.onLoadOlderMessages = onLoadOlderMessages;
-  rt.onEnsureAllMessagesLoaded = onEnsureAllMessagesLoaded;
   rt.onBackfillToAnchor = onBackfillToAnchor;
 
   useEffect(() => () => {

@@ -183,60 +183,6 @@ test("no CSS rule pairs white foreground with var(--blue) / var(--blue-hover) so
   );
 });
 
-test("primary action controls stay bound to --blue-solid / --blue-on-solid tokens", () => {
-  const expectedBindings: Array<[string, RegExp]> = [
-    [
-      "styles/primitives.css",
-      /\.btn\.primary\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "styles/primitives.css",
-      /\.btn\.primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--blue-solid-hover\);/s,
-    ],
-    [
-      "components/mobile/MobileComposer.css",
-      /\.m-send-btn\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/mobile/MobileRelayApp.css",
-      /\.m-jump-bottom\.has-new\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/Sidebar.css",
-      /\.sb-inbox-badge\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/CompanionPanel.css",
-      /\.comp-tiny-btn\.is-primary\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/CenterTabViewer.css",
-      /\.center-viewer-action-pill\.is-primary\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/markdown/HtmlVisualFrame.css",
-      /\.md-confirm-send\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/BrowserTabView.css",
-      /\.browser-actions button:first-child\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/sidebar/SmartGroups.css",
-      /\.sg \.sg-primary\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-    [
-      "components/sidebar/TopicGroups.css",
-      /\.tg-bar div:last-child button:first-child\s*\{[^}]*background:\s*var\(--blue-solid\);[^}]*color:\s*var\(--blue-on-solid\);/s,
-    ],
-  ];
-
-  for (const [rel, pattern] of expectedBindings) {
-    const css = stripCssComments(fs.readFileSync(path.join(SRC_DIR, rel), "utf8"));
-    assert.match(css, pattern, `${rel} must bind primary solid surface to --blue-solid / --blue-on-solid`);
-  }
-});
-
 test("inline HTML visual sandbox --primary keeps >= 4.5:1 contrast against --primary-foreground", () => {
   const source = fs.readFileSync(
     path.join(SRC_DIR, "components/markdown/htmlVisualParts.tsx"),

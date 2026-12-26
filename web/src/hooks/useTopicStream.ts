@@ -405,37 +405,6 @@ function useTopicPagination(params: {
     });
   }, [applyPrependedPage, runWithPaginationLock, topicMessagesRef]);
 
-  const ensureAllMessagesLoaded = useCallback(async () => {
-    const tid = activeTopicIdRef.current;
-    if (!tid) return;
-    const st = topicMessagesRef.current;
-    const cached = getCached<CachedTopicData>(`${VIEW_CACHE_KEYS.topicMessagesPrefix}${tid}`);
-    const hasMore = st.topicId === tid ? st.hasMore : Boolean(cached?.hasMore);
-    if (!hasMore) return;
-    await runWithPaginationLock(tid, undefined, async (isStale) => {
-      try {
-        const res = await api.listMessages(tid, { steps: "summary" });
-        if (isStale()) return;
-        const accepted = updateBaselineRef.current ? updateBaselineRef.current(res.messages, false) : res.messages;
-        setTopicMessages((prev) => {
-          const baseItems = prev.topicId === tid ? prev.items : (cached?.items ?? []);
-          const merged = mergePrependedMessages(accepted, baseItems);
-          return {
-            ...prev,
-            topicId: tid,
-            items: merged,
-            loaded: true,
-            hasMore: false,
-            oldestSeq: minPositiveSeq(merged),
-            loadingOlder: false,
-          };
-        });
-      } catch {
-        // finally clears loadingOlder when still current
-      }
-    });
-  }, [activeTopicIdRef, runWithPaginationLock, setTopicMessages, topicMessagesRef, updateBaselineRef]);
-
   const loadMessagesToSeq = useCallback(async (targetSeq: number) => {
     const { topicId: tid, items, oldestSeq, hasMore } = topicMessagesRef.current;
     if (!tid || tid !== activeTopicIdRef.current) return "stale";
@@ -493,7 +462,7 @@ function useTopicPagination(params: {
     [activeTopicIdRef, applyPrependedPage, runWithPaginationLock, topicMessagesRef],
   );
 
-  return { loadOlderMessages, ensureAllMessagesLoaded, loadMessagesToSeq, backfillToAnchor };
+  return { loadOlderMessages, loadMessagesToSeq, backfillToAnchor };
 }
 
 function useAuthoritativeTopicRead(params: {
@@ -607,7 +576,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     };
   }, []);
 
-  const { loadOlderMessages, ensureAllMessagesLoaded, loadMessagesToSeq, backfillToAnchor } = useTopicPagination({
+  const { loadOlderMessages, loadMessagesToSeq, backfillToAnchor } = useTopicPagination({
     activeTopicIdRef, topicMessagesRef, paginationEpochRef, paginationLockRef, updateBaselineRef, setTopicMessages,
   });
 
@@ -716,7 +685,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
 
   return {
     topicQueue, setTopicQueue, applySentResult, refreshTopicSnapshot, topicApprovals, fsReconnectTick, watchClientId, subscribeFSTree,
-    loadOlderMessages, ensureAllMessagesLoaded, loadMessagesToSeq, backfillToAnchor,
+    loadOlderMessages, loadMessagesToSeq, backfillToAnchor,
     ...resolveTopicStreamView(activeTopic, topicMessages, topicActive),
   };
 }

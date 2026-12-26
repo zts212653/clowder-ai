@@ -15,11 +15,7 @@ import {
   type FolderTopicIndicators,
   type SidebarProjectGroup,
 } from "../../lib/sidebarView";
-import {
-  autoGroupToast,
-  createSuggestTaskRefreshController,
-  type SuggestTaskRefreshController,
-} from "../../lib/smartGroups";
+import { autoGroupToast } from "../../lib/smartGroups";
 import type { SmartContext } from "./SmartGroups";
 import { TopicGroupBatchList, type BatchState } from "./TopicGroupBatchList";
 import { TopicGroupPopup } from "./TopicGroupPopup";
@@ -61,55 +57,35 @@ function useSuggestTasks(
 ) {
   const [smart, setSmart] = useState<Project>();
   const [tasks, setTasks] = useState<Record<string, SuggestTask>>({});
-  const controllerRef = useRef<SuggestTaskRefreshController<SuggestTask> | null>(null);
-  if (controllerRef.current === null) {
-    controllerRef.current = createSuggestTaskRefreshController(
-      (id) => api.getSuggestGroupsStatus(id),
-      (id, v) => setTasks((prev) => applySuggestTaskState(prev, id, v)),
-    );
-  }
-  const controller = controllerRef.current;
+  const update = useCallback((id: string, v?: SuggestTask) => {
+    setTasks((prev) => applySuggestTaskState(prev, id, v));
+  }, []);
 
   useEffect(() => {
-    controller.activate();
+    let disposed = false;
     const off = subscribeGlobalEvents({
-      onSuggestUpdated: (v) => {
-        void controller.refresh(v.projectId).catch(() => {});
+      onSuggestUpdated: ({ projectId }) => {
+        void api.getSuggestGroupsStatus(projectId).then((task) => {
+          if (!disposed) update(projectId, task);
+        }).catch(() => {});
       },
     });
     return () => {
+      disposed = true;
       off();
-      controller.dispose();
     };
-  }, [controller]);
-
-  const advance = useCallback((id: string) => controller.markMutation(id), [controller]);
-  const update = useCallback(
-    (id: string, v?: SuggestTask) => {
-      controller.markMutation(id);
-      setTasks((prev) => applySuggestTaskState(prev, id, v));
-    },
-    [controller],
-  );
+  }, [update]);
 
   async function openSmart(project: Project) {
     try {
-      await controller.refresh(project.id);
+      update(project.id, await api.getSuggestGroupsStatus(project.id));
       setSmart(project);
     } catch (e) {
       setToast({ text: String(e), isError: true });
     }
   }
 
-  const active = Object.keys(tasks)
-    .filter((id) => tasks[id].status === "running")
-    .join(",");
-  useEffect(() => {
-    const ids = active ? active.split(",") : [];
-    controller.syncPolling(ids, 3000);
-  }, [active, controller]);
-
-  return { smart, setSmart, tasks, advance, update, openSmart };
+  return { smart, setSmart, tasks, update, openSmart };
 }
 
 function useTopicGroupPanelState(L: (zh: string, en: string) => string) {
@@ -470,7 +446,7 @@ export function useTopicGroups(
 ) {
   const { L } = useI18n();
   const ui = useTopicGroupPanelState(L);
-  const { smart, setSmart, tasks, advance, update, openSmart } = useSuggestTasks(ui.setToast);
+  const { smart, setSmart, tasks, update, openSmart } = useSuggestTasks(ui.setToast);
 
   const latest = (project: Project) => projects.find((p) => p.id === project.id) ?? project;
   const hasTopics = (project: Project) => pool.some((t) => t.projects[0]?.id === project.id);
@@ -603,7 +579,6 @@ export function useTopicGroups(
         context={context}
         busy={ui.busy}
         error={ui.error}
-        onBeginTask={advance}
         onUpdateTask={update}
         onClearError={() => ui.setError("")}
         onCloseSmart={() => {
