@@ -91,6 +91,19 @@ export function countNoteRunes(text: string) {
   return Array.from(text).length;
 }
 
+export function resolvePickedOptionId(
+  approval: Pick<Approval, "allowNote" | "options">,
+  storedPickedOptId?: string,
+): string {
+  const options = approval.options ?? [];
+  if (storedPickedOptId === "" && approval.allowNote) return "";
+  if (storedPickedOptId && options.some((o) => o.id === storedPickedOptId)) {
+    return storedPickedOptId;
+  }
+  if (approval.allowNote) return "";
+  return (options.find((o) => o.recommended) ?? options[0])?.id ?? "";
+}
+
 export function resolveDecisionForm(state: DecisionFormState) {
   const reason = state.allowNote ? state.customNote.trim() : "";
   const count = countNoteRunes(reason);

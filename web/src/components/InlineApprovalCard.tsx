@@ -16,7 +16,13 @@ import {
   buildDecisionSkipSubmission,
   classifyApprovalState,
   resolveDecisionForm,
+  resolvePickedOptionId,
 } from "../lib/approvalCard";
+import {
+  clearApprovalDraft,
+  resolveApprovalDraftKey,
+  useApprovalDraft,
+} from "../lib/approvalDraftStore";
 
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
@@ -45,7 +51,7 @@ type Props = (
 type SubmittingAction = "approve" | "reject" | "choose" | "skip" | null;
 
 export function InlineApprovalCard(props: Props) {
-  return <ApprovalCard key={props.approval.id} {...props} />;
+  return <ApprovalCard key={`${props.hostId ?? ""}:${props.approval.id}`} {...props} />;
 }
 
 function ApprovalStatusChip({
@@ -342,14 +348,23 @@ function ApprovalActionFooter({
   onRunResolve: (body: { decision: "approve" | "reject" | "choose"; reason?: string }) => void;
 }) {
   const { L } = useI18n();
+  const rejectInputRef = useRef<HTMLInputElement>(null);
+  const focusRejectRef = useRef(false);
+
+  useEffect(() => {
+    if (!rejectOpen || !focusRejectRef.current) return;
+    focusRejectRef.current = false;
+    rejectInputRef.current?.focus();
+  }, [rejectOpen]);
+
   return (
     <>
       {rejectOpen && (
         <div className="inline-apr-input-row">
           <input
+            ref={rejectInputRef}
             type="text"
             className="inline-apr-input"
-            autoFocus
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             onKeyDown={(e) => {
@@ -393,7 +408,10 @@ function ApprovalActionFooter({
               type="button"
               className="btn"
               disabled={submitting}
-              onClick={() => setRejectOpen(true)}
+              onClick={() => {
+                focusRejectRef.current = true;
+                setRejectOpen(true);
+              }}
             >
               {L("拒绝", "Reject")}
             </button>
@@ -488,7 +506,8 @@ function useApprovalCardController({
   approval,
   agents,
   onResolve,
-}: Pick<Props, "approval" | "agents" | "onResolve">) {
+  hostId,
+}: Pick<Props, "approval" | "agents" | "onResolve"> & { hostId?: string }) {
   const { L } = useI18n();
   const [preview, setPreview] = useState<WorkCardRef | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -496,17 +515,25 @@ function useApprovalCardController({
     () => (approval.agentId ? agents.find((a) => a.id === approval.agentId) : undefined),
     [agents, approval.agentId],
   );
-  const [pickedOptId, setPickedOptId] = useState(() => {
-    if (approval.allowNote) return "";
-    const opts = approval.options ?? [];
-    return (opts.find((o) => o.recommended) ?? opts[0])?.id ?? "";
-  });
-  const [customNote, setCustomNote] = useState("");
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectReason, setRejectReason] = useState("");
+  const draftKey = resolveApprovalDraftKey(approval.id, hostId);
+  const { draft, update: updateDraft, clear: clearDraft } = useApprovalDraft(draftKey);
+  const pickedOptId = resolvePickedOptionId(approval, draft?.pickedOptId);
+  const customNote = draft?.customNote ?? "";
+  const rejectOpen = draft?.rejectOpen ?? false;
+  const rejectReason = draft?.rejectReason ?? "";
+  const setPickedOptId = (id: string) => updateDraft((prev) => ({ ...prev, pickedOptId: id }));
+  const setCustomNote = (note: string) => updateDraft((prev) => ({ ...prev, customNote: note }));
+  const setRejectOpen = (open: boolean) => updateDraft((prev) => ({ ...prev, rejectOpen: open }));
+  const setRejectReason = (reason: string) => updateDraft((prev) => ({ ...prev, rejectReason: reason }));
   const [submittingAction, setSubmittingAction] = useState<SubmittingAction>(null);
   const [errMsg, setErrMsg] = useState("");
   const feedback = useContext(InboxFeedback);
+
+  useEffect(() => {
+    if (approval.status !== "pending" && draftKey) {
+      clearApprovalDraft(draftKey);
+    }
+  }, [approval.status, draftKey]);
 
   useLayoutEffect(() => {
     const el = noteRef.current;
@@ -522,7 +549,10 @@ function useApprovalCardController({
   const requestReplacement = (item: WorkCardRef) => {
     const name = item.title + " v" + item.version;
     const line = L("请补发《" + name + "》", "Please resend " + name);
-    setCustomNote((old) => appendReplacementRequest(old, line));
+    updateDraft((prev) => ({
+      ...prev,
+      customNote: appendReplacementRequest(prev?.customNote ?? "", line),
+    }));
     setPreview(null);
     requestAnimationFrame(() => noteRef.current?.focus());
   };
@@ -544,7 +574,7 @@ function useApprovalCardController({
     setErrMsg("");
     try {
       const settled = await onResolve(approval.id, body);
-      setRejectOpen(false);
+      clearDraft();
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
@@ -665,7 +695,7 @@ function ApprovalCard({
   onOpenWork,
 }: Props) {
   const { L } = useI18n();
-  const ctrl = useApprovalCardController({ approval, agents, onResolve });
+  const ctrl = useApprovalCardController({ approval, agents, onResolve, hostId });
   const approvalState = classifyApprovalState(approval);
   const isPending = approvalState === "pending";
   const decisionForm = resolveDecisionForm({

@@ -329,7 +329,7 @@ export function MobileInboxSheet({
         settled = await resolveRemoteApproval(entry.hostId, apr.id, payload);
       }
       showToast(formatResolveToast(apr, body, L, settled));
-      await refreshAllHostsInbox();
+      void refreshAllHostsInbox().catch(() => {});
     } catch (e) {
       showToast(e instanceof Error ? e.message : L("操作失败", "Action failed"));
       throw e;
