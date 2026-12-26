@@ -118,7 +118,7 @@ func TestHistoryDualReceipt(t *testing.T) {
 	}
 	msgs = append(msgs, store.Message{ID: "event", Seq: 3, SenderType: store.SenderEvent, Content: strings.Repeat("外", 3000)}, store.Message{ID: "dm", Seq: 4, Channel: store.ChannelDM, SenderType: store.SenderUser, RecipientAgentID: "claude", Content: "私聊"})
 	r := zhHistoryPrompt(t, appendReports(msgs, 10, "codex"), store.Message{ID: "trigger"}, false, nil, maxHistoryRunes, maxPerMsgRunes)
-	if !strings.Contains(r.Prompt, "末") || strings.Count(r.Prompt, "批") > 1000 || containsID(r.DeliveredMessageIDs, "event") || containsID(r.DeliveredMessageIDs, "dm") {
+	if !strings.Contains(r.Prompt, note) || containsID(r.DeliveredMessageIDs, "event") || containsID(r.DeliveredMessageIDs, "dm") {
 		t.Fatal(r.DeliveredMessageIDs)
 	}
 }

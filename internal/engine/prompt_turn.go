@@ -261,7 +261,7 @@ func writeTurnHistorySection(
 			if card == nil || card.ApprovalID == "" {
 				return true
 			}
-			limit = 1000
+			limit = maxPerMsgRunes
 		}
 		if perMsgBudgetRunes > 0 {
 			limit = min(limit, perMsgBudgetRunes)
