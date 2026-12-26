@@ -61,11 +61,11 @@ export function buildInboxPendingEntries(
         topicId: tp.id,
         topicTitle: getTopicDisplayTitle(tp.title),
         focusMessageId: tp.attentionMessageId || undefined,
-        agentId: tp.attentionAgentId || tp.leadAgentId || undefined,
+        agentId: tp.attentionAgentId || undefined,
         title:
           tp.statusNote || tp.needsReplyNote || tr("话题运行异常，需要处理", "Topic error needs attention"),
         badgeLabel: tr("出错", "Error"),
-        timestamp: tp.updatedAt,
+        timestamp: tp.attentionAt || tp.updatedAt,
         topic: tp,
       });
     } else if (tp.status === "needs_reply" && !topicsWithPendingApprovals.has(tp.id)) {
@@ -109,6 +109,7 @@ export function resolveTopicAttentionTargets(
   };
 
   if (topic.status === "error") {
+    if (topic.attentionAt && !topic.attentionMessageId?.trim()) return targets;
     push(topic.attentionMessageId);
     if (messages) {
       for (let i = messages.length - 1; i >= 0; i -= 1) {
