@@ -3,7 +3,7 @@
   "profiles": {
     "ci-linux": { "scale": 1.0 },
     "local": { "scale": 0.6 },
-    "ci-windows": { "scale": 1.6 }
+    "ci-windows": { "scale": 1.5 }
   },
   "go": {
     "modulePrefix": "github.com/meow-club/clowder-ai-air/",
@@ -13,13 +13,13 @@
       "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 24.0,
       "internal/engine::TestEngineToolEvents300LargeCallsBoundedInSQLite": 24.0,
       "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 28.0,
-      "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 38.0,
+      "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 45.0,
       "internal/store::TestCoreReadPathsScaleInvarianceO1Queries": 35.0,
       "internal/store::TestListTopicsAndAttentionTopicsNoNPlusOneAndIndexPlan": 18.0
     },
     "allowSlowPackages": {
-      "internal/engine": 155.0,
-      "internal/server": 150.0,
+      "internal/engine": 115.0,
+      "internal/server": 115.0,
       "internal/store": 80.0
     }
   },

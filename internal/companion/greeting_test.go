@@ -14,7 +14,7 @@ import (
 func TestDraftGreetingLifecycleAndExpiry(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(tmp, "clowder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestDraftGreetingLifecycleAndExpiry(t *testing.T) {
 func TestDraftGreetingUsesResolvedStyleDisplayName(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(tmp, "clowder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

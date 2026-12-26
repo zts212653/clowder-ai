@@ -36,10 +36,7 @@ func TestDaemonStartStatusUsesChildStateAddress(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows loopback port fallback")
 	}
-	bin := filepath.Join(t.TempDir(), binaryFilename(runtime.GOOS))
-	if out, err := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version=v2.9.9-port-test", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build test clowder binary: %v (%s)", err, out)
-	}
+	bin := buildVersionedTestBinary(t, t.TempDir(), "v2.9.9-port-test")
 	occupied, oldAddr, port := occupyCLILoopbackPort(t)
 	old := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"ok","version":"old-listener"}`))

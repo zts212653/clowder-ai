@@ -76,7 +76,7 @@ func setupCompanionTest(t *testing.T) (*Manager, *store.Store, *stubLibrarySynce
 	t.Helper()
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "clowder.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

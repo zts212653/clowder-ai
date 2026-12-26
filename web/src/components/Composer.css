@@ -62,14 +62,6 @@
   padding: 2px 0;
 }
 
-.composer-send-ico {
-  flex: none;
-}
-
-.composer-send-ico.is-sending {
-  color: var(--blue);
-}
-
 .composer-send-label {
   flex: none;
   font-weight: 600;
@@ -77,10 +69,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.composer-send-label.is-sending {
-  color: var(--blue);
 }
 
 .composer-send-label.is-warn {

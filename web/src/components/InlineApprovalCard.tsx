@@ -15,7 +15,6 @@ import {
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   classifyApprovalState,
-  clearApprovalDraft,
   resolveApprovalDraftKey,
   resolveDecisionForm,
   resolvePickedOptionId,
@@ -524,10 +523,10 @@ function useApprovalCardController({
   const feedback = useContext(InboxFeedback);
 
   useEffect(() => {
-    if (approval.status !== "pending" && draftKey) {
-      clearApprovalDraft(draftKey);
+    if (approval.status !== "pending") {
+      clearDraft();
     }
-  }, [approval.status, draftKey]);
+  }, [approval.status, clearDraft]);
 
   useLayoutEffect(() => {
     const el = noteRef.current;
