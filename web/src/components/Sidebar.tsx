@@ -90,6 +90,7 @@ interface SidebarProps {
   onNewTopicWithProject?: (projectId: string | null) => void;
   onDeleteProject?: (project: Project) => Promise<void>;
   onOpenSearch: (initialQuery?: string) => void;
+  onSearchQueryChange?: (query: string) => void;
   hideTopSearchBar?: boolean;
   newTopicButtonPosition?: NewTopicButtonPosition;
   width?: number;
@@ -621,6 +622,11 @@ export function Sidebar(props: SidebarProps) {
     [props.friends],
   );
 
+  const onSearchQueryChange = props.onSearchQueryChange;
+  useEffect(() => {
+    onSearchQueryChange?.(ctrl.state.query);
+  }, [ctrl.state.query, onSearchQueryChange]);
+
   const handleJumpToPinned = useCallback(
     (targetTopicId?: string) => {
       ctrl.state.expandSection("pinned");
@@ -701,6 +707,7 @@ export function Sidebar(props: SidebarProps) {
         filterOpen={ctrl.filterOpen}
         setFilterOpen={ctrl.setFilterOpen}
         onNewTopicWithProject={props.onNewTopicWithProject}
+        onOpenSearch={props.onOpenSearch}
         onJumpToPinned={handleJumpToPinned}
         manual={ctrl.manual}
         rowCtx={ctrl.rowCtx}

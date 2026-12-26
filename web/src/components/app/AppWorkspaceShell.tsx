@@ -226,7 +226,8 @@ function AppSidebarSlot({
         onDetachTopic={(t) => void actions.handleDetachTopic(t)}
         onNewTopicWithProject={(projectId) => nav.startNewTopic(projectId)}
         onDeleteProject={actions.handleDeleteProject}
-        onOpenSearch={(q = "") => modals.openSearch(q)}
+        onOpenSearch={(q) => modals.openSearch(q)}
+        onSearchQueryChange={modals.setSidebarQuery}
       />
 
       <PaneResizer

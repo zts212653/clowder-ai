@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import type { SettingsTab } from "../components/SettingsModal";
 import type { Approval, ProviderFocus } from "../lib/api";
@@ -20,6 +20,9 @@ export function useAppModals() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<string | null>(null);
   const [searchInitialQuery, setSearchInitialQuery] = useState("");
+  const sidebarQueryRef = useRef("");
+  const searchOpenRef = useRef(false);
+  searchOpenRef.current = searchOpen;
   const [evolutionDetail, setEvolutionDetail] = useState<Approval | null>(null);
 
   const openPreviewPlugins = useCallback((fileName: string) => {
@@ -85,14 +88,22 @@ export function useAppModals() {
     setSettingsFeedbackPrefill(null);
   }, []);
 
-  const openSearch = useCallback((q = "") => {
-    setSearchInitialQuery(q);
+  const setSidebarQuery = useCallback((q: string) => {
+    sidebarQueryRef.current = q;
+  }, []);
+
+  const openSearch = useCallback((q?: string) => {
+    setSearchInitialQuery((q ?? sidebarQueryRef.current).trim());
     setSearchOpen(true);
   }, []);
 
   const toggleSearch = useCallback(() => {
-    setSearchInitialQuery("");
-    setSearchOpen((prev) => !prev);
+    if (searchOpenRef.current) {
+      setSearchOpen(false);
+      return;
+    }
+    setSearchInitialQuery(sidebarQueryRef.current.trim());
+    setSearchOpen(true);
   }, []);
 
   return {
@@ -133,6 +144,7 @@ export function useAppModals() {
     openMemberTemplates,
     openSettingsTab,
     closeSettings,
+    setSidebarQuery,
     openSearch,
     toggleSearch,
   };

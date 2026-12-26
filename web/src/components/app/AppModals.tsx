@@ -131,6 +131,7 @@ export function AppModals(props: AppModalsProps) {
     inboxButtonRef,
     customDesktopTitlebar,
     openTopicById,
+    openWorkLibrary,
     workspace,
     prefs,
     modals,
@@ -222,6 +223,7 @@ export function AppModals(props: AppModalsProps) {
             modals.setSearchTarget(msgId ?? null);
             workbench.requestFocusMessage(topicId, msgId);
           }}
+          onOpenWork={(workId, version) => openWorkLibrary(workId, version)}
           onClose={() => modals.setSearchOpen(false)}
         />
       )}
