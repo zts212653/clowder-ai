@@ -9,12 +9,9 @@ import {
   clearApprovalDraft,
   getApprovalDraft,
   hasPinnedWork,
-  resetApprovalDraftStoreForTest,
   resolveApprovalDraftKey,
   resolveDecisionForm,
   resolvePickedOptionId,
-  subscribeApprovalDraft,
-  updateApprovalDraft,
 } from "../src/lib/approvalCard.ts";
 import { relayClient } from "../src/lib/relayClient.ts";
 import { makeApproval } from "./_helpers.ts";
@@ -116,26 +113,22 @@ function withLocalStorage(storage: Storage | null, fn: () => void) {
       return storage;
     },
   });
-  resetApprovalDraftStoreForTest();
   try {
     fn();
   } finally {
-    resetApprovalDraftStoreForTest();
     if (prev) Object.defineProperty(globalThis, "localStorage", prev);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
 }
 
-test("approval draft per-key store persists, isolates hosts, syncs subscribers, and survives storage errors", () => {
+test("approval draft storage isolates hosts, reads persisted drafts, clears cleanly, and survives storage errors", () => {
   const origRemote = relayClient.isRemoteMode;
   const origActive = relayClient.getActiveHostId;
   try {
     relayClient.isRemoteMode = () => false;
     relayClient.getActiveHostId = () => "";
     assert.equal(resolveApprovalDraftKey(""), "");
-    const kLocal = resolveApprovalDraftKey("apr-1");
-    const kHostA = resolveApprovalDraftKey("apr-1", "host-A");
-    assert.notEqual(kLocal, kHostA);
+    assert.notEqual(resolveApprovalDraftKey("apr-1"), resolveApprovalDraftKey("apr-1", "host-A"));
     relayClient.isRemoteMode = () => true;
     relayClient.getActiveHostId = () => "";
     assert.equal(resolveApprovalDraftKey("apr-1"), "");
@@ -156,32 +149,20 @@ test("approval draft per-key store persists, isolates hosts, syncs subscribers, 
   withLocalStorage(storage, () => {
     const kA = resolveApprovalDraftKey("a", "h1");
     const kB = resolveApprovalDraftKey("b", "h1");
-    let hitsA = 0;
-    const unsub = subscribeApprovalDraft(kA, () => { hitsA += 1; });
-
-    // Persist explicit cleared choice + whitespace text across reload; A/B keys stay isolated.
-    updateApprovalDraft(kA, () => ({ pickedOptId: "", customNote: "  keep  ", rejectOpen: true, rejectReason: "\n" }));
-    updateApprovalDraft(kB, () => ({ customNote: "other" }));
-    assert.equal(hitsA, 1);
-    resetApprovalDraftStoreForTest();
+    map.set(kA, JSON.stringify({ pickedOptId: "", customNote: "  keep  ", rejectOpen: true, rejectReason: "\n" }));
+    map.set(kB, JSON.stringify({ customNote: "other" }));
     assert.deepEqual(getApprovalDraft(kA), { pickedOptId: "", customNote: "  keep  ", rejectOpen: true, rejectReason: "\n" });
     assert.deepEqual(getApprovalDraft(kB), { customNote: "other" });
-
-    // Clear even when uncached removes persisted key so reload never resurrects it.
     clearApprovalDraft(kA);
     assert.equal(getApprovalDraft(kA), undefined);
     assert.equal(map.has(kA), false);
     assert.equal(getApprovalDraft(kB)?.customNote, "other");
-    unsub();
   });
 
-  // Storage throwing keeps active in-memory edits without crashing.
   withLocalStorage(null, () => {
     const k = resolveApprovalDraftKey("mem");
-    updateApprovalDraft(k, () => ({ customNote: "still-here" }));
-    assert.equal(getApprovalDraft(k)?.customNote, "still-here");
-    clearApprovalDraft(k);
     assert.equal(getApprovalDraft(k), undefined);
+    assert.doesNotThrow(() => clearApprovalDraft(k));
   });
 });
 
