@@ -6,10 +6,17 @@ import {
   approvalWorks,
   buildDecisionSkipSubmission,
   classifyApprovalState,
+  clearApprovalDraft,
+  getApprovalDraft,
   hasPinnedWork,
+  resetApprovalDraftStoreForTest,
+  resolveApprovalDraftKey,
   resolveDecisionForm,
   resolvePickedOptionId,
+  subscribeApprovalDraft,
+  updateApprovalDraft,
 } from "../src/lib/approvalCard.ts";
+import { relayClient } from "../src/lib/relayClient.ts";
 import { makeApproval } from "./_helpers.ts";
 
 const TEST_OPTIONS: ApprovalOption[] = [
@@ -96,4 +103,82 @@ test("resolvePickedOptionId handles default, explicit choice, cleared choice, an
     resolveDecisionForm({ options: TEST_OPTIONS, allowNote: true, pickedOptId: picked, customNote: "改方案 C" }).submission,
     { decision: "reject", reason: "改方案 C" },
   );
+});
+
+function withLocalStorage(storage: Storage | null, fn: () => void) {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      if (!storage) throw new Error("SecurityError");
+      return storage;
+    },
+  });
+  resetApprovalDraftStoreForTest();
+  try {
+    fn();
+  } finally {
+    resetApprovalDraftStoreForTest();
+    if (prev) Object.defineProperty(globalThis, "localStorage", prev);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+}
+
+test("approval draft per-key store persists, isolates hosts, syncs subscribers, and survives storage errors", () => {
+  const origRemote = relayClient.isRemoteMode;
+  const origActive = relayClient.getActiveHostId;
+  try {
+    relayClient.isRemoteMode = () => false;
+    relayClient.getActiveHostId = () => "";
+    assert.equal(resolveApprovalDraftKey(""), "");
+    const kLocal = resolveApprovalDraftKey("apr-1");
+    const kHostA = resolveApprovalDraftKey("apr-1", "host-A");
+    assert.notEqual(kLocal, kHostA);
+    relayClient.isRemoteMode = () => true;
+    relayClient.getActiveHostId = () => "";
+    assert.equal(resolveApprovalDraftKey("apr-1"), "");
+    relayClient.getActiveHostId = () => "host-C";
+    assert.equal(resolveApprovalDraftKey("apr-1"), "clowder-approval-draft:v1:host-C:apr-1");
+  } finally {
+    relayClient.isRemoteMode = origRemote;
+    relayClient.getActiveHostId = origActive;
+  }
+
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  } as Storage;
+
+  withLocalStorage(storage, () => {
+    const kA = resolveApprovalDraftKey("a", "h1");
+    const kB = resolveApprovalDraftKey("b", "h1");
+    let hitsA = 0;
+    const unsub = subscribeApprovalDraft(kA, () => { hitsA += 1; });
+
+    // Persist explicit cleared choice + whitespace text across reload; A/B keys stay isolated.
+    updateApprovalDraft(kA, () => ({ pickedOptId: "", customNote: "  keep  ", rejectOpen: true, rejectReason: "\n" }));
+    updateApprovalDraft(kB, () => ({ customNote: "other" }));
+    assert.equal(hitsA, 1);
+    resetApprovalDraftStoreForTest();
+    assert.deepEqual(getApprovalDraft(kA), { pickedOptId: "", customNote: "  keep  ", rejectOpen: true, rejectReason: "\n" });
+    assert.deepEqual(getApprovalDraft(kB), { customNote: "other" });
+
+    // Clear even when uncached removes persisted key so reload never resurrects it.
+    clearApprovalDraft(kA);
+    assert.equal(getApprovalDraft(kA), undefined);
+    assert.equal(map.has(kA), false);
+    assert.equal(getApprovalDraft(kB)?.customNote, "other");
+    unsub();
+  });
+
+  // Storage throwing keeps active in-memory edits without crashing.
+  withLocalStorage(null, () => {
+    const k = resolveApprovalDraftKey("mem");
+    updateApprovalDraft(k, () => ({ customNote: "still-here" }));
+    assert.equal(getApprovalDraft(k)?.customNote, "still-here");
+    clearApprovalDraft(k);
+    assert.equal(getApprovalDraft(k), undefined);
+  });
 });
