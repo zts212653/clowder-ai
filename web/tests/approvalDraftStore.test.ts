@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   APPROVAL_DRAFT_STORAGE_KEY,
   MAX_APPROVAL_DRAFTS,
+  applyDraftUpdate,
   clearApprovalDraft,
   flushApprovalDrafts,
   getApprovalDraftSnapshot,
@@ -17,6 +18,8 @@ import { relayClient } from "../src/lib/relayClient.ts";
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
   failSetWhenEntriesOver: number | null = null;
+  writeCount = 0;
+  removeCount = 0;
   get length() {
     return this.map.size;
   }
@@ -30,6 +33,7 @@ class MemoryStorage implements Storage {
     return Array.from(this.map.keys())[index] ?? null;
   }
   removeItem(key: string) {
+    this.removeCount += 1;
     this.map.delete(key);
   }
   setItem(key: string, value: string) {
@@ -39,6 +43,7 @@ class MemoryStorage implements Storage {
         throw new Error("QuotaExceededError");
       }
     }
+    this.writeCount += 1;
     this.map.set(key, value);
   }
 }
@@ -239,5 +244,86 @@ test("store degrades gracefully to in-memory when localStorage throws", () => {
     flushApprovalDrafts();
     clearApprovalDraft(k);
     assert.equal(getApprovalDraftSnapshot(k), undefined);
+  });
+});
+
+test("flushApprovalDrafts merges dirty keys with existing storage and skips clean writes", () => {
+  const storage = new MemoryStorage();
+  withEnv(storage, () => {
+    const kA = JSON.stringify(["", "apr-A"]);
+    const kB = JSON.stringify(["", "apr-B"]);
+
+    // Seed store before another tab writes kB directly into storage.
+    updateApprovalDraft(kA, () => ({ customNote: "initial-A" }));
+    flushApprovalDrafts();
+    const writesAfterSeed = storage.writeCount;
+
+    // Clean flush must not rewrite or remove storage.
+    flushApprovalDrafts();
+    assert.equal(storage.writeCount, writesAfterSeed);
+    assert.equal(storage.removeCount, 0);
+
+    // Another tab adds kB; local tab edits kA -> flush preserves both.
+    storage.setItem(
+      APPROVAL_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        [kA]: { customNote: "initial-A", updatedAt: 10 },
+        [kB]: { customNote: "other-tab-B", updatedAt: 20 },
+      }),
+    );
+    updateApprovalDraft(kA, () => ({ customNote: "edited-A" }));
+    flushApprovalDrafts();
+    let persisted = JSON.parse(storage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, { customNote?: string }>;
+    assert.equal(persisted[kA]?.customNote, "edited-A");
+    assert.equal(persisted[kB]?.customNote, "other-tab-B");
+
+    // Local tab clears kA -> flush must keep kB intact.
+    clearApprovalDraft(kA);
+    persisted = JSON.parse(storage.getItem(APPROVAL_DRAFT_STORAGE_KEY) || "{}") as Record<string, { customNote?: string }>;
+    assert.equal(persisted[kA], undefined);
+    assert.equal(persisted[kB]?.customNote, "other-tab-B");
+  });
+});
+
+test("applyDraftUpdate supports empty-key fallback without touching localStorage", () => {
+  const storage = new MemoryStorage();
+  withEnv(storage, () => {
+    let draft = applyDraftUpdate(undefined, () => ({ pickedOptId: "", customNote: "  local only " }));
+    assert.equal(draft?.pickedOptId, "");
+    assert.equal(draft?.customNote, "  local only ");
+    draft = applyDraftUpdate(draft, () => ({ customNote: "" }));
+    assert.equal(draft, undefined);
+
+    updateApprovalDraft("", () => ({ customNote: "ignored" }));
+    flushApprovalDrafts();
+    assert.equal(storage.writeCount, 0);
+    assert.equal(storage.getItem(APPROVAL_DRAFT_STORAGE_KEY), null);
+  });
+});
+
+test("storage events ignore unrelated storageArea and eviction notifies dropped keys", () => {
+  const storage = new MemoryStorage();
+  const otherArea = new MemoryStorage();
+  withEnv(storage, (win) => {
+    const k0 = JSON.stringify(["", "evict-0"]);
+    let k0Notified = 0;
+    const unsub = subscribeApprovalDraft(k0, () => { k0Notified += 1; });
+
+    updateApprovalDraft(k0, () => ({ customNote: "keep" }));
+    const ev = Object.assign(new Event("storage"), {
+      key: null,
+      newValue: null,
+      storageArea: otherArea,
+    });
+    win.dispatchEvent(ev);
+    assert.equal(getApprovalDraftSnapshot(k0)?.customNote, "keep");
+
+    const beforeEvict = k0Notified;
+    for (let i = 1; i <= MAX_APPROVAL_DRAFTS; i += 1) {
+      updateApprovalDraft(JSON.stringify(["", `evict-${i}`]), () => ({ customNote: `n-${i}` }));
+    }
+    assert.equal(getApprovalDraftSnapshot(k0), undefined);
+    assert.ok(k0Notified > beforeEvict);
+    unsub();
   });
 });
