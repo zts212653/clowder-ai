@@ -45,11 +45,21 @@ export function SidebarNewTopicAction({
   );
 }
 
+function SidebarSearchAllAction({ query, onOpenSearch }: { query: string; onOpenSearch: (q?: string) => void }) {
+  const { L } = useI18n();
+  return (
+    <button type="button" className="sb-empty-reset" onClick={() => onOpenSearch(query.trim())}>
+      {L("在全部对话与作品中搜索", "Search all chats & works")}
+    </button>
+  );
+}
+
 function SidebarMainBody({
   state,
   archivedTopicsLoading,
   pinnedSectionRef,
   onNewTopicWithProject,
+  onOpenSearch,
   onJumpToPinned,
   manual,
   rowCtx,
@@ -58,6 +68,7 @@ function SidebarMainBody({
   archivedTopicsLoading?: boolean;
   pinnedSectionRef: RefObject<HTMLDivElement | null>;
   onNewTopicWithProject?: (projectId: string | null) => void;
+  onOpenSearch: (initialQuery?: string) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
@@ -85,6 +96,7 @@ function SidebarMainBody({
     ) : (
       <div className="sb-empty">
         <span>{L("当前条件下没有匹配的置顶话题", "No pinned topics match current filters")}</span>
+        <SidebarSearchAllAction query={state.query} onOpenSearch={onOpenSearch} />
         <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
           {L("清空筛选", "Clear filters")}
         </button>
@@ -148,6 +160,7 @@ function SidebarMainBody({
     return (
       <div className="sb-empty">
         <span>{L("当前条件下没有匹配的话题", "No topics match current filters")}</span>
+        <SidebarSearchAllAction query={state.query} onOpenSearch={onOpenSearch} />
         {state.filterActive && (
           <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
             {L("清空筛选", "Clear filters")}
@@ -173,6 +186,7 @@ export function SidebarMainSection({
   filterBtnRef,
   pinnedSectionRef,
   onNewTopicWithProject,
+  onOpenSearch,
   onJumpToPinned,
   manual,
   rowCtx,
@@ -185,6 +199,7 @@ export function SidebarMainSection({
   filterBtnRef: RefObject<HTMLButtonElement | null>;
   pinnedSectionRef: RefObject<HTMLDivElement | null>;
   onNewTopicWithProject?: (projectId: string | null) => void;
+  onOpenSearch: (initialQuery?: string) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
@@ -265,6 +280,7 @@ export function SidebarMainSection({
         archivedTopicsLoading={archivedTopicsLoading}
         pinnedSectionRef={pinnedSectionRef}
         onNewTopicWithProject={onNewTopicWithProject}
+        onOpenSearch={onOpenSearch}
         onJumpToPinned={onJumpToPinned}
         manual={manual}
         rowCtx={rowCtx}
@@ -287,6 +303,7 @@ export function SidebarTopicListArea({
   filterOpen,
   setFilterOpen,
   onNewTopicWithProject,
+  onOpenSearch,
   onJumpToPinned,
   manual,
   rowCtx,
@@ -304,6 +321,7 @@ export function SidebarTopicListArea({
   filterOpen: boolean;
   setFilterOpen: React.Dispatch<React.SetStateAction<boolean>>;
   onNewTopicWithProject?: (projectId: string | null) => void;
+  onOpenSearch: (initialQuery?: string) => void;
   onJumpToPinned: (targetTopicId?: string) => void;
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
@@ -338,7 +356,8 @@ export function SidebarTopicListArea({
           {catGroupsSection}
           {!hasAnyTopicsInWorkspace && !state.filterActive && (
             <div className="sb-empty">
-              {state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}
+              <span>{state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}</span>
+              <SidebarSearchAllAction query={state.query} onOpenSearch={onOpenSearch} />
             </div>
           )}
           {showMainSection && (
@@ -351,6 +370,7 @@ export function SidebarTopicListArea({
               filterBtnRef={filterBtnRef}
               pinnedSectionRef={pinnedSectionRef}
               onNewTopicWithProject={onNewTopicWithProject}
+              onOpenSearch={onOpenSearch}
               onJumpToPinned={onJumpToPinned}
               manual={manual}
               rowCtx={rowCtx}

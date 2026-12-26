@@ -300,7 +300,7 @@ function useAppTopicCoordination(params: {
     activeTopic, activeTopicId: nav.activeTopicId, works: workspace.works, approvalsById,
     companion: extras.companion, viewportWidth: prefs.viewportWidth, sceneMaxWidth: prefs.sceneMaxWidth,
     comfortableReaderWidth: prefs.comfortableReaderWidth, defaultSceneWidthPref: prefs.defaultSceneWidthPref,
-    onOpenSearch: () => modals.openSearch(""),
+    onOpenSearch: () => modals.openSearch(),
   });
   nav.closeRefPickerRef.current = () => workbench.setRefPickerOpen(false);
 
@@ -607,7 +607,7 @@ export function App() {
                 onToggleMute={() =>
                   rt.prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))
                 }
-                onOpenSearch={() => rt.modals.openSearch("")}
+                onOpenSearch={() => rt.modals.openSearch()}
                 onOpenQuickBrowser={
                   supportsEmbeddedBrowser() && rt.activeTopic
                     ? () => void openQuickBrowserLink()

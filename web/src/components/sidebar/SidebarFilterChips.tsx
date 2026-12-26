@@ -53,7 +53,7 @@ export function SidebarSearchStrip({
               `全局搜索消息（${isMacPlatform ? "⌘K" : "Ctrl+K"}）`,
               `Global message search (${isMacPlatform ? "⌘K" : "Ctrl+K"})`,
             )}
-            onClick={() => onOpenSearch("")}
+            onClick={() => onOpenSearch(query.trim())}
           >
             {isMacPlatform ? "⌘K" : "Ctrl+K"}
           </button>

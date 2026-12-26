@@ -552,12 +552,25 @@ export const topicsApi = {
       body: JSON.stringify({ agentId }),
     }),
 
-  search: (params: { q: string; projectId?: string; archived?: "only" | "exclude"; limit?: number }) => {
+  search: (params: {
+    q: string;
+    projectId?: string;
+    topicId?: string;
+    archived?: "only" | "exclude";
+    limit?: number;
+    offset?: number;
+    perTopic?: number;
+    includeWorks?: boolean;
+  }) => {
     const qs = new URLSearchParams();
     qs.set("q", params.q);
     if (params.projectId) qs.set("project_id", params.projectId);
+    if (params.topicId) qs.set("topic_id", params.topicId);
     if (params.archived) qs.set("archived", params.archived);
     if (params.limit) qs.set("limit", String(params.limit));
+    if (params.offset && params.offset > 0) qs.set("offset", String(params.offset));
+    if (params.perTopic && params.perTopic > 0) qs.set("per_topic", String(params.perTopic));
+    if (params.includeWorks) qs.set("include_works", "1");
     return req<SearchResult>(`/api/v1/search?${qs.toString()}`);
   },
 

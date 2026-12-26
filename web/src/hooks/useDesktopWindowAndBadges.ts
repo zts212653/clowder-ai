@@ -17,6 +17,7 @@ import {
   updateBrowserAttentionBadge,
   type NotificationPrefs,
 } from "../lib/notifications";
+import { isImeComposing } from "../lib/ime";
 import { openQuickBrowserLink } from "../lib/openRouter";
 import { getStyleCopy } from "../lib/uiStyle";
 
@@ -99,6 +100,7 @@ function useWindowFocusAndShortcuts(onToggleSearch: () => void) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         onToggleSearchRef.current();
