@@ -15,7 +15,7 @@ export function normalizeShareNoteForSave(raw: string): string {
 }
 
 export function effectiveReplyPolicy(value?: string) {
-  return !value || value === "auto" ? "auto" : "ask_before_send";
+  return value === "auto" ? "auto" : "ask_before_send";
 }
 
 export function parseFriendDeviceIdFromPeerTopic(peer?: string) {
