@@ -218,6 +218,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 	if evErr != nil {
 		return evolutionPayload{}, evolutionTargetState{}, evErr
 	}
+	if rawMove, ok := probe["move"]; ok && strings.TrimSpace(string(rawMove)) != "null" {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案已不再支持 move 复合转存，请单独调用 clowder memory save")
+	}
 	if in.Delete {
 		if in.TargetType != "memory" || in.Field != "" {
 			return evolutionPayload{}, evolutionTargetState{}, errors.New("仅支持删除活记忆（targetType=memory）")

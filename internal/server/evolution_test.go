@@ -636,6 +636,7 @@ func TestEvolutionInvalidPayloadsRejectWithoutCards(t *testing.T) {
 		{"no-op after manual edit", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "目标B"}, "无需修改"},
 		{"missing afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v}, ""},
 		{"null afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": nil}, ""},
+		{"legacy move with clear rejected", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "", "move": map[string]any{"kind": "fact", "text": "旧转存"}}, "clowder memory save"},
 	} {
 		code, created, body := env.propose(tc.payload)
 		if code != http.StatusBadRequest || created.ID != "" || (tc.wantSub != "" && !strings.Contains(string(body), tc.wantSub)) {
