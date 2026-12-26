@@ -36,12 +36,12 @@ command = "node"
 	targets := []*Target{{Installed: true, ID: "codex", MCPPath: path, MCPFormat: fmtCodex}}
 	_, _, _, rows := m.discoverMCPState(lib, targets)
 	want := map[string][]string{
-		"foo-memory":    {"in_library", "library_disabled", "external_present", "external_still_enabled"},
+		"foo-memory":    {"in_library", "library_disabled", "external_present", "external_unmanaged", "external_still_enabled"},
 		"bar-artifacts": {"in_library", "library_disabled", "only_library"},
 		"absent":        {"in_library", "library_enabled_but_absent", "only_library"},
-		"other":         {"external_present", "external_unverified"},
-		"changed":       {"in_library", "external_present", "external_still_enabled", "external_differs_from_library", "library_enabled_but_absent"},
-		"healthy":       {"in_library", "external_present", "external_still_enabled"},
+		"other":         {"external_present", "external_unmanaged", "external_unverified"},
+		"changed":       {"in_library", "external_present", "external_unmanaged", "external_still_enabled", "external_differs_from_library", "library_enabled_but_absent"},
+		"healthy":       {"in_library", "external_present", "external_unmanaged", "external_still_enabled"},
 	}
 	for _, o := range rows {
 		if !slices.Equal(o.States, want[o.Name]) || o.InLibrary != (o.LibraryHash != "") || o.ParseIncomplete != (o.Name == "other") {

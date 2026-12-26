@@ -292,15 +292,15 @@ func (s *Server) handleSetLibraryMCPAgents(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleToggleLibraryMCP(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
 	var body struct {
-		Enabled bool `json:"enabled"`
+		Enabled         bool `json:"enabled"`
+		CleanupExternal bool `json:"cleanupExternal"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeDecodeErr(w, err, "invalid json")
 		return
 	}
-	res, err := s.libMgr().ToggleMCP(name, body.Enabled)
+	res, err := s.libMgr().ToggleMCP(r.PathValue("name"), body.Enabled, body.CleanupExternal)
 	if err != nil {
 		writeLibError(w, http.StatusBadRequest, err.Error())
 		return
@@ -309,8 +309,8 @@ func (s *Server) handleToggleLibraryMCP(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDeleteLibraryMCP(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	res, err := s.libMgr().DeleteMCP(name)
+	cleanup := strings.EqualFold(r.URL.Query().Get("cleanupExternal"), "true")
+	res, err := s.libMgr().DeleteMCP(r.PathValue("name"), cleanup)
 	if err != nil {
 		writeLibError(w, http.StatusBadRequest, err.Error())
 		return
@@ -320,7 +320,17 @@ func (s *Server) handleDeleteLibraryMCP(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleCleanupBuiltinMCPResidual(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	res, err := s.libMgr().CleanupBuiltinMCPResidual(name)
+	_, inLib, err := s.libMgr().GetMCP(name)
+	if err != nil {
+		writeLibError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var res library.MCPCleanupResult
+	if inLib {
+		res, err = s.libMgr().CleanupLibraryMCP(name)
+	} else {
+		res, err = s.libMgr().CleanupBuiltinMCPResidual(name)
+	}
 	if err != nil {
 		writeLibError(w, http.StatusBadRequest, err.Error())
 		return
@@ -330,11 +340,7 @@ func (s *Server) handleCleanupBuiltinMCPResidual(w http.ResponseWriter, r *http.
 		writeLibError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"result": res,
-		"sync":   res.Sync,
-		"view":   view,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"result": res, "sync": res.Sync, "view": view})
 }
 
 func (s *Server) handleTakeoverDiscoveredMCP(w http.ResponseWriter, r *http.Request) {

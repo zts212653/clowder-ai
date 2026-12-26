@@ -239,9 +239,10 @@ func (e *unmanagedMCPError) Error() string {
 
 // SyncResult summarizes one sync pass.
 type SyncResult struct {
-	SyncedAt time.Time `json:"syncedAt"`
-	Changed  int       `json:"changed"`
-	Problems []Problem `json:"problems,omitempty"`
+	SyncedAt time.Time         `json:"syncedAt"`
+	Changed  int               `json:"changed"`
+	Problems []Problem         `json:"problems,omitempty"`
+	Cleanup  *MCPCleanupResult `json:"cleanup,omitempty"`
 }
 
 // TargetInfo is the public view of a locally detected agent target.

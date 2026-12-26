@@ -392,6 +392,7 @@ export interface LibrarySyncResult {
   syncedAt: string;
   changed: number;
   problems?: LibraryProblem[];
+  cleanup?: LibraryMCPCleanupResult;
 }
 
 export interface LibraryMcpObservation {
@@ -493,15 +494,16 @@ export const libraryApi = {
       method: "POST",
       body: JSON.stringify({ agents, allAgents }),
     }),
-  toggleLibraryMCP: (name: string, enabled: boolean) =>
+  toggleLibraryMCP: (name: string, enabled: boolean, cleanupExternal?: boolean) =>
     req<LibraryMutationResponse>(`/api/v1/library/mcp/${encodeURIComponent(name)}/toggle`, {
       method: "POST",
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, cleanupExternal }),
     }),
-  deleteLibraryMCP: (name: string) =>
-    req<LibraryMutationResponse>(`/api/v1/library/mcp/${encodeURIComponent(name)}`, {
-      method: "DELETE",
-    }),
+  deleteLibraryMCP: (name: string, cleanupExternal?: boolean) =>
+    req<LibraryMutationResponse>(
+      `/api/v1/library/mcp/${encodeURIComponent(name)}${cleanupExternal ? "?cleanupExternal=true" : ""}`,
+      { method: "DELETE" },
+    ),
   cleanupBuiltinMCPResidual: (name: string) =>
     req<LibraryMutationResponse & { result: LibraryMCPCleanupResult }>(
       `/api/v1/library/mcp/residuals/${encodeURIComponent(name)}/cleanup`,

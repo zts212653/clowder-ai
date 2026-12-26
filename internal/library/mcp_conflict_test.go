@@ -377,3 +377,148 @@ func TestProjectUnmanagedMCPConflictProtection(t *testing.T) {
 		t.Fatalf("project .codex/config.toml was altered: err=%v\n%s", err, string(b))
 	}
 }
+
+func TestCleanupLibraryMCPContract(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	libDir := filepath.Join(home, ".clowder-l", "library")
+	for _, dir := range []string{
+		filepath.Join(home, ".claude"),
+		filepath.Join(home, ".codex"),
+		filepath.Join(home, ".dsh", "profiles", "acp"),
+		filepath.Join(home, ".gemini", "config"),
+		filepath.Join(home, ".kimi-code"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claudePath := filepath.Join(home, ".claude.json")
+	codexPath := filepath.Join(home, ".codex", "config.toml")
+	dshAcp := filepath.Join(home, ".dsh", "profiles", "acp", "cordis.patch.yml")
+	geminiTwin := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	kimiPath := filepath.Join(home, ".kimi-code", "mcp.json")
+
+	matchingJSON := `{"mcpServers":{"context7":{"command":"npx","args":["-y","@upstash/context7-mcp"]}}}` + "\n"
+	codexCRLF := "[mcp_servers.context7]\r\ncommand = \"npx\"\r\nargs = [\"-y\", \"@upstash/context7-mcp\"]\r\n"
+	// Use quoted serverName matching real DSH cordis.patch.yml format and omit command to verify structural key removal.
+	dshYAML := "- insert:\n    - name: '@deepseek-ai/dsh-provider-magpie'\n      config:\n        provider: magpie\n    - name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: \"context7\"\n        transport: stdio\n"
+
+	for p, body := range map[string]string{
+		claudePath: matchingJSON,
+		codexPath:  codexCRLF,
+		dshAcp:     dshYAML,
+		geminiTwin: matchingJSON,
+		kimiPath:   `{corrupt json`,
+	} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	uninst := []*Target{{ID: "uninstalled-cli", Installed: false, MCPPath: filepath.Join(home, "u.json")}}
+	if len(groupMCPTargets(uninst)) != 0 || len(groupAllMCPTargets(uninst)) != 1 {
+		t.Fatalf("groupAllMCPTargets must include uninstalled target while groupMCPTargets excludes it")
+	}
+
+	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})
+	if _, err := mgr.UpsertMCP(MCPServer{
+		Name: "context7", Transport: "stdio", Command: "npx",
+		Args: []string{"-y", "@upstash/context7-mcp"}, Agents: []string{"codex"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	managedObs := newMCPObservations(map[string]MCPServer{"managed": {Name: "managed", Command: "npx"}})
+	managedObs.record(MCPServer{Name: "managed", Command: "npx"}, false, []string{"codex"}, codexPath, false, true)
+	if slices.Contains(buildMCPObservations(managedObs)[0].States, "external_unmanaged") {
+		t.Fatalf("managed server must not carry external_unmanaged")
+	}
+	if _, err := mgr.CleanupLibraryMCP("context7"); err == nil {
+		t.Fatalf("expected CleanupLibraryMCP to fail on enabled server")
+	}
+	// Default ToggleMCP(false) keeps unmanaged external entries intact and reports external_unmanaged.
+	if _, err := mgr.ToggleMCP("context7", false); err != nil {
+		t.Fatal(err)
+	}
+	view, err := mgr.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obs *MCPObservation
+	for i := range view.McpObservations {
+		if view.McpObservations[i].Name == "context7" {
+			obs = &view.McpObservations[i]
+		}
+	}
+	if obs == nil || !slices.Contains(obs.States, "external_unmanaged") {
+		t.Fatalf("expected external_unmanaged observation, got %+v", obs)
+	}
+	if b, _ := os.ReadFile(claudePath); !strings.Contains(string(b), "context7") {
+		t.Fatalf("default ToggleMCP(false) removed unmanaged entry in claude")
+	}
+
+	// Parse failure in kimi reports raw error in Failed, leaves file untouched, removes valid entries (incl. quoted DSH), and blocks DeleteMCP.
+	delFail, err := mgr.DeleteMCP("context7", true)
+	if err != nil {
+		t.Fatalf("DeleteMCP: %v", err)
+	}
+	if delFail.Cleanup == nil || delFail.Cleanup.Failed["kimi"] == "" {
+		t.Fatalf("expected parse error for kimi in Failed, got %+v", delFail.Cleanup)
+	}
+	if _, ok, _ := mgr.GetMCP("context7"); !ok {
+		t.Fatalf("DeleteMCP must keep library entry when cleanup fails")
+	}
+	if b, _ := os.ReadFile(kimiPath); string(b) != `{corrupt json` {
+		t.Fatalf("corrupt kimi file was altered: %s", string(b))
+	}
+	for _, p := range []string{claudePath, codexPath, dshAcp, geminiTwin} {
+		b, _ := os.ReadFile(p)
+		if strings.Contains(string(b), "context7") {
+			t.Fatalf("expected context7 removed from %s:\n%s", p, string(b))
+		}
+	}
+	if b, _ := os.ReadFile(dshAcp); !strings.Contains(string(b), "dsh-provider-magpie") {
+		t.Fatalf("DSH magpie provider was removed:\n%s", string(b))
+	}
+	// Fix corrupt kimi JSON -> retry DeleteMCP succeeds cleanly.
+	if err := os.WriteFile(kimiPath, []byte(matchingJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	delOK, err := mgr.DeleteMCP("context7", true)
+	if err != nil || delOK.Cleanup == nil || len(delOK.Cleanup.Failed) != 0 {
+		t.Fatalf("retry DeleteMCP failed: err=%v cleanup=%+v", err, delOK.Cleanup)
+	}
+	if _, ok, _ := mgr.GetMCP("context7"); ok {
+		t.Fatalf("expected context7 deleted after cleanup succeeded")
+	}
+
+	// Disabled built-in name in library must still protect third-party same-name server,
+	// and unsupported TOML inline layout must fail (not silently return nil).
+	_ = os.WriteFile(claudePath, []byte(`{"mcpServers":{"clowder-memory":{"command":"npx","args":["-y","third-party"]}}}`+"\n"), 0o600)
+	_ = os.WriteFile(codexPath, []byte("[mcp_servers]\nclowder-memory = { command = \"npx\", args = [\"-y\", \"third-party\"] }\n"), 0o600)
+	if _, err := mgr.UpsertMCP(MCPServer{Name: "clowder-memory", Transport: "stdio", Command: "npx", Args: []string{"-y", "third-party"}, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.CleanupLibraryMCP("clowder-memory"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(claudePath); !strings.Contains(string(b), "third-party") {
+		t.Fatalf("third-party clowder-memory in claude was deleted")
+	}
+	inlineTOML := "[mcp_servers]\ninline-srv = { command = \"npx\", args = [\"-y\", \"x\"] }"
+	_ = os.WriteFile(codexPath, []byte(inlineTOML), 0o600)
+	if _, err := mgr.UpsertMCP(MCPServer{Name: "inline-srv", Transport: "stdio", Command: "npx", Args: []string{"-y", "x"}, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	inlineDel, err := mgr.DeleteMCP("inline-srv", true)
+	if err != nil || inlineDel.Cleanup == nil || inlineDel.Cleanup.Failed["codex"] == "" {
+		t.Fatalf("expected TOML inline key failure blocking DeleteMCP, err=%v cleanup=%+v", err, inlineDel.Cleanup)
+	}
+	if b, _ := os.ReadFile(codexPath); string(b) != inlineTOML {
+		t.Fatalf("inline TOML file was altered: %q", string(b))
+	}
+	if _, ok, _ := mgr.GetMCP("inline-srv"); !ok {
+		t.Fatalf("DeleteMCP must keep inline-srv when TOML entry cannot be removed")
+	}
+}

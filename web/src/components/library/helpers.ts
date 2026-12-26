@@ -1,4 +1,4 @@
-import type { BrowserStatus, LibraryProblem, LibraryViewData } from "../../lib/api";
+import type { BrowserStatus, LibraryMCPCleanupResult, LibraryProblem, LibraryViewData } from "../../lib/api";
 import type { SelectOption } from "../../ui/SelectField";
 
 export function resolveBrowserConnState(browserStatus: BrowserStatus | null) {
@@ -97,10 +97,10 @@ export function formatBrowserUninstallNotice(
 }
 
 export type RunLibraryMutation = (
-  fn: () => Promise<{ sync?: { changed: number; problems?: LibraryProblem[] }; view: LibraryViewData }>,
+  fn: () => Promise<{ sync?: { changed: number; problems?: LibraryProblem[]; cleanup?: LibraryMCPCleanupResult }; view: LibraryViewData }>,
   okText?: string,
   opts?: { syncTarget?: string; onError?: (message: string) => void },
-) => Promise<{ sync?: { changed: number; problems?: LibraryProblem[] }; view: LibraryViewData } | null>;
+) => Promise<{ sync?: { changed: number; problems?: LibraryProblem[]; cleanup?: LibraryMCPCleanupResult }; view: LibraryViewData } | null>;
 
 export function getMcpTransportOptions(L: <T>(zh: T, en: T) => T): SelectOption<"stdio" | "http" | "sse">[] {
   return [
