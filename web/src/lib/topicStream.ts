@@ -174,7 +174,16 @@ function applyToolProgressEvent(
 
 export function applyTopicStreamEvent(items: Message[], ev: TopicStreamEvent): Message[] {
   switch (ev.type) {
-    case "message_created":
+    case "message_created": {
+      const msg = ev.message;
+      const existing = items.find((x) => x.id === msg.id);
+      if (existing) {
+        if (existing.status !== "streaming" && msg.status === "streaming") return items;
+        if ((msg.streamRev ?? 0) < (existing.streamRev ?? 0)) return items;
+      }
+      const next = existing ? items.map((x) => (x.id === msg.id ? msg : x)) : [...items, msg];
+      return sortTimelineMessages(next);
+    }
     case "message_done": {
       const msg = ev.message;
       const exists = items.some((x) => x.id === msg.id);

@@ -174,7 +174,6 @@ interface ActiveSyncBuffer {
 function commitSyncedSnapshot(params: {
   topicId: string;
   topicCacheKey: string;
-  token: number;
   isStale: () => boolean;
   merged: ReturnType<typeof reconcilePagedSnapshot<Message>>;
   activeAgents: string[];
@@ -309,12 +308,11 @@ export function createTopicStreamController(params: {
   const syncMessagesSnapshot = async (): Promise<SyncSnapshotResult> => {
     batcher.flush();
     const token = ++syncToken;
-    const prior = activeSync;
     activeSync = {
       token,
-      events: prior ? [...prior.events] : [],
-      agentEvents: prior ? [...prior.agentEvents] : [],
-      latestQueue: prior?.latestQueue ?? null,
+      events: [],
+      agentEvents: [],
+      latestQueue: null,
     };
     const baseline = getBaselineState();
     const baselineItems = baseline.topicId === topicId ? baseline.items : [];
@@ -355,7 +353,6 @@ export function createTopicStreamController(params: {
       return commitSyncedSnapshot({
         topicId,
         topicCacheKey,
-        token,
         isStale,
         merged,
         activeAgents: reconciledActive.activeAgents,

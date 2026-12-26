@@ -55,8 +55,8 @@ export function mergePrependedMessages<T extends SeqMessageLike>(
 
 /**
  * Reconciles a fresh server tail page with previously loaded older pages.
- * Overlap is checked strictly against the raw server window (never mid-sync SSE events)
- * and uses positive max/min seq (never display-array tail, which can move empty streaming rows).
+ * Overlap requires a real matching (id, seq) anchor against the raw server window
+ * (never mid-sync SSE events or display-array tail) AND server hasMore === true.
  */
 export function reconcilePagedSnapshot<T extends SeqMessageLike>(
   prevItems: readonly T[],
@@ -82,21 +82,27 @@ export function reconcilePagedSnapshot<T extends SeqMessageLike>(
       replaced: prevItems.length > 0,
     };
   }
-  if (!preserveOlder || prevItems.length === 0 || serverOldestSeq <= 1) {
+  if (!preserveOlder || prevItems.length === 0 || !latestHasMore || serverOldestSeq <= 1) {
+    const latestIds = new Set(latestItems.map((m) => m.id));
+    const replaced = !latestHasMore
+      ? prevItems.some((m) => !latestIds.has(m.id))
+      : prevItems.length > 0;
     return {
       items: latestItems as T[],
       hasMore: latestHasMore,
       oldestSeq: minPositiveSeq(latestItems) || serverOldestSeq,
       keptOlder: false,
-      replaced: prevItems.length > 0,
+      replaced,
     };
   }
 
-  const prevMaxSeq = maxPositiveSeq(prevItems);
-  const windowIds = new Set(windowMsgs.map((m) => m.id));
-  const hasOverlap =
-    prevMaxSeq >= serverOldestSeq ||
-    prevItems.some((m) => m.seq > 0 && windowIds.has(m.id));
+  const windowAnchors = new Set<string>();
+  for (const m of windowMsgs) {
+    if (m.seq > 0) windowAnchors.add(`${m.id}\0${m.seq}`);
+  }
+  const hasOverlap = prevItems.some(
+    (m) => m.seq > 0 && windowAnchors.has(`${m.id}\0${m.seq}`),
+  );
   if (!hasOverlap) {
     return {
       items: latestItems as T[],

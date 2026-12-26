@@ -452,6 +452,7 @@ function useScrollRestoreAndFollow(
     const neededAnchorId = focusMessageId ?? (saved && !saved.atBottom ? saved.anchorId : undefined);
     if (neededAnchorId) {
       const idx = findTimelineItemIndex(timelineItems, neededAnchorId);
+      if (idx < 0 && rt.loadingOlderMessages) return;
       const nextStart = expandStartIndexForTarget(visibleStartIndex, idx);
       if (nextStart !== null) {
         rt.setWindowAnchor(makeWindowAnchorAtIndex(topicId, timelineItems, nextStart));
@@ -478,7 +479,7 @@ function useScrollRestoreAndFollow(
     rt.machine = restored.machine;
     rt.setShowJumpToBottom(restored.showJumpToBottom);
     rt.setHasUnreadBelow(false);
-  }, [rt, topicId, messagesLoaded, focusMessageId, orderedMessages.length, lastMsg?.id, lastMsg?.seq, timelineItems, visibleStartIndex]);
+  }, [rt, topicId, messagesLoaded, focusMessageId, orderedMessages.length, lastMsg?.id, lastMsg?.seq, timelineItems, visibleStartIndex, rt.loadingOlderMessages]);
 
   useEffect(() => {
     if (!focusMessageId || !messagesLoaded) return;

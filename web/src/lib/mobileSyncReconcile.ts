@@ -40,12 +40,13 @@ export function mergeMobileReconciledSnapshot(
   reconciledLatest: Message[],
   preserveOlder: boolean,
   rawSnapshot?: Message[],
+  latestHasMore = true,
 ): { merged: Message[]; keptOlder: boolean } {
   if (!preserveOlder || reconciledLatest.length === 0) {
     return { merged: reconciledLatest, keptOlder: false };
   }
   const sameTopicPrev = baselinePrev.filter((m) => m.topicId === tid);
-  const res = reconcilePagedSnapshot(sameTopicPrev, false, reconciledLatest, false, {
+  const res = reconcilePagedSnapshot(sameTopicPrev, false, reconciledLatest, latestHasMore, {
     rawSnapshot,
     preserveOlder,
   });

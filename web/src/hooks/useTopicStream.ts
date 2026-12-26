@@ -11,7 +11,6 @@ import {
   type TopicQueueSnapshot,
   type TreeListing,
 } from "../lib/api";
-import { topicNeedsReadSync } from "../lib/inbox";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
@@ -317,20 +316,31 @@ async function backfillToScrollAnchor(params: {
   initial: SyncSnapshotResult;
   isCancelled: () => boolean;
   activeTopicIdRef: React.RefObject<string | null>;
+  loadingOlderTopicRef: React.RefObject<string | null>;
   historyEpochRef: React.RefObject<number>;
   setTopicMessages: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
 }) {
-  const { topicId, initial, isCancelled, activeTopicIdRef, historyEpochRef, setTopicMessages } =
-    params;
+  const {
+    topicId,
+    initial,
+    isCancelled,
+    activeTopicIdRef,
+    loadingOlderTopicRef,
+    historyEpochRef,
+    setTopicMessages,
+  } = params;
   const saved = getTopicScrollSnapshot(topicId);
   if (!saved || saved.atBottom || !saved.anchorId) return;
   if (initial.items.some((m) => m.id === saved.anchorId)) return;
+  if (loadingOlderTopicRef.current === topicId) return;
   let cursor = initial.oldestSeq;
   let hasMore = initial.hasMore;
   const epoch = historyEpochRef.current;
-  for (let page = 0; page < MAX_ANCHOR_BACKFILL_PAGES && hasMore && cursor > 0; page += 1) {
-    if (isCancelled() || activeTopicIdRef.current !== topicId || historyEpochRef.current !== epoch) return;
-    try {
+  loadingOlderTopicRef.current = topicId;
+  setTopicMessages((prev) => (prev.topicId === topicId ? { ...prev, loadingOlder: true } : prev));
+  try {
+    for (let page = 0; page < MAX_ANCHOR_BACKFILL_PAGES && hasMore && cursor > 0; page += 1) {
+      if (isCancelled() || activeTopicIdRef.current !== topicId || historyEpochRef.current !== epoch) return;
       const res = await api.listMessages(topicId, {
         limit: DESKTOP_MESSAGES_PAGE_LIMIT,
         beforeSeq: cursor,
@@ -347,12 +357,17 @@ async function backfillToScrollAnchor(params: {
           items: merged,
           hasMore,
           oldestSeq: cursor || merged[0]?.seq || prev.oldestSeq,
-          loadingOlder: false,
+          loadingOlder: true,
         };
       });
       if (res.messages.some((m) => m.id === saved.anchorId)) break;
-    } catch {
-      break;
+    }
+  } catch {
+    // Keep partial backfilled pages and clear loadingOlder below.
+  } finally {
+    if (loadingOlderTopicRef.current === topicId) loadingOlderTopicRef.current = null;
+    if (historyEpochRef.current === epoch) {
+      setTopicMessages((prev) => (prev.topicId === topicId ? { ...prev, loadingOlder: false } : prev));
     }
   }
 }
@@ -448,7 +463,7 @@ async function fetchAllTopicMessages(params: {
 export function useTopicStream(options: UseTopicStreamOptions) {
   const {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
-    externalTopicRef, activeViewedTopicId, topics,
+    externalTopicRef,
     setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic,
   } = options;
@@ -528,43 +543,31 @@ export function useTopicStream(options: UseTopicStreamOptions) {
       setTopicMessages, setTopicActive, setTopicQueue,
     });
 
-    const {
-      syncMessagesSnapshot,
-      dispatchStreamEvent,
-      recordAgentStatus,
-      recordQueueUpdate,
-      disposeStream,
-    } = createTopicStreamController({
-      topicId,
-      topicCacheKey,
-      isCancelled: () => cancelled,
-      activeTopicIdRef,
-      getBaselineState: () => topicMessagesRef.current,
-      onSnapshotReplaced: () => {
-        historyEpochRef.current += 1;
-      },
-      setTopicMessages,
-      setTopicActive,
-      setTopicQueue,
-      setTopicApprovals,
-    });
+    const { syncMessagesSnapshot, dispatchStreamEvent, recordAgentStatus, recordQueueUpdate, disposeStream } =
+      createTopicStreamController({
+        topicId, topicCacheKey, isCancelled: () => cancelled, activeTopicIdRef,
+        getBaselineState: () => topicMessagesRef.current,
+        onSnapshotReplaced: () => { historyEpochRef.current += 1; },
+        setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
+      });
 
+    let readyFired = false;
+    let fallbackTimer: number | null = null;
     const syncAndRecover = (triggerFsReconnect: boolean) => {
+      readyFired = true;
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
       void syncMessagesSnapshot().then((res) => {
         if (cancelled || !res.ok) return;
         if (res.replaced) {
           void backfillToScrollAnchor({
-            topicId,
-            initial: res,
-            isCancelled: () => cancelled,
-            activeTopicIdRef,
-            historyEpochRef,
-            setTopicMessages,
+            topicId, initial: res, isCancelled: () => cancelled,
+            activeTopicIdRef, loadingOlderTopicRef, historyEpochRef, setTopicMessages,
           });
         }
-        if (!creatingNewTopicRef.current && res.maxSeq > 0) {
-          markReadIfVisible(topicId, res.maxSeq);
-        }
+        if (!creatingNewTopicRef.current && res.maxSeq > 0) markReadIfVisible(topicId, res.maxSeq);
       });
       if (triggerFsReconnect) setFsReconnectTick((n) => n + 1);
     };
@@ -579,19 +582,20 @@ export function useTopicStream(options: UseTopicStreamOptions) {
         syncAndRecover, dispatchStreamEvent, recordAgentStatus, recordQueueUpdate,
         creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
         markReadIfVisible, refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic,
-        topicsRef, setActiveTopicId, setTopicActive,
-        setTopicQueue, setLoginRequest,
+        topicsRef, setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
       }),
       watchClientId,
     );
-    // Start initial snapshot in parallel with SSE subscription for fast paint;
-    // onReady/onReconnect/onResync trigger authoritative recovery anchored on subscription ready.
-    syncAndRecover(false);
+    // Avoid duplicate fetch with onReady; fall back only if initial SSE ready is delayed/offline.
+    fallbackTimer = window.setTimeout(() => {
+      if (!cancelled && !readyFired) syncAndRecover(false);
+    }, 1500);
     return () => {
       cancelled = true;
-      if (syncMessagesSnapshotRef.current === activeSyncFn) {
-        syncMessagesSnapshotRef.current = null;
-      }
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      historyEpochRef.current += 1;
+      if (loadingOlderTopicRef.current === topicId) loadingOlderTopicRef.current = null;
+      if (syncMessagesSnapshotRef.current === activeSyncFn) syncMessagesSnapshotRef.current = null;
       disposeStream();
       unsub();
     };
@@ -600,16 +604,6 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     onTopicUpdated, removeKnownTopic, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
     setActiveTopicId, setLoginRequest, setTopicQueue,
   ]);
-
-  const activeViewedTopicNeedsReadSync = useMemo(() => {
-    if (!activeViewedTopicId) return false;
-    return topicNeedsReadSync(topics.find((t) => t.id === activeViewedTopicId));
-  }, [activeViewedTopicId, topics]);
-
-  useEffect(() => {
-    if (!activeViewedTopicId || !activeViewedTopicNeedsReadSync) return;
-    markReadIfVisible(activeViewedTopicId);
-  }, [activeViewedTopicId, activeViewedTopicNeedsReadSync, markReadIfVisible]);
 
   const applySentResult = useCallback(
     (topicId: string, res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) =>

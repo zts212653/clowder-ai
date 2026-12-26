@@ -84,6 +84,26 @@ test("mergeMobileReconciledSnapshot prevents gaps across page boundaries, mid-fe
   const outStuck = mergeMobileReconciledSnapshot(stuckOld, "tp-1", overlap, true);
   assert.equal(outStuck.keptOlder, false);
   assert.equal(outStuck.merged[0].seq, 21);
+
+  // 5. Promoted message (seq 30 -> 50) in 31..50 must not keep stale prefix or drop gap; hasMore=false drops deleted #1.
+  const promoted = [
+    ...Array.from({ length: 19 }, (_, i) => seqMsg(31 + i)),
+    seqMsg(50, { id: "m-30", status: "complete" }),
+  ];
+  const outPromoted = mergeMobileReconciledSnapshot(cached, "tp-1", promoted, true, promoted, true);
+  assert.equal(outPromoted.keptOlder, false);
+  assert.equal(outPromoted.merged[0].seq, 31);
+
+  const outComplete = mergeMobileReconciledSnapshot(
+    [seqMsg(1), seqMsg(2)],
+    "tp-1",
+    [seqMsg(2)],
+    true,
+    [seqMsg(2)],
+    false,
+  );
+  assert.equal(outComplete.keptOlder, false);
+  assert.deepEqual(outComplete.merged.map((m) => m.id), ["m-2"]);
 });
 
 test("SSE-over-slow-HTTP reconciliation preserves newer agents, queue, approvals, and topic status", () => {

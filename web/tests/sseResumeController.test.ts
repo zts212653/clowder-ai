@@ -146,6 +146,53 @@ test("topicStreamController reconciles gap, pre-ready completion, agent status, 
       assert.equal(msgState.hasMore, true);
       assert.deepEqual(activeState.agents, []);
       assert.equal((queueState as TopicQueueSnapshot | null)?.revision, 2);
+
+      // 3. Cross-sync isolation: stale streaming/rev0 & working from sync A must NOT replay into sync B.
+      const syncA = controller.syncMessagesSnapshot();
+      const idxA = pendingResponses.length - 1;
+      controller.dispatchStreamEvent({
+        type: "message_created",
+        message: { ...msg("m121", 121, "streaming"), streamRev: 0 },
+      });
+      controller.recordAgentStatus({
+        agentId: "agent-a",
+        status: "working",
+      });
+
+      const syncB = controller.syncMessagesSnapshot();
+      const idxB = pendingResponses.length - 1;
+      const done121 = { ...msg("m121", 121, "complete"), streamRev: 4 };
+      pendingResponses[idxB].resolve(
+        Response.json({
+          messages: [...tail.slice(0, 59), done121],
+          hasMore: true,
+          oldestSeq: 62,
+          activeAgents: [],
+          activeAgentStates: {},
+          queue: qV2,
+        }),
+      );
+      const resB = await syncB;
+      assert.equal(resB.ok, true);
+      assert.equal(msgState.items.at(-1)?.status, "complete", "sync A streaming event must not overwrite sync B complete");
+      assert.equal(msgState.items.at(-1)?.streamRev, 4, "sync A rev0 must not regress sync B rev4");
+      assert.deepEqual(activeState.agents, [], "sync A working status must not overwrite sync B idle");
+
+      // Clean up dangling syncA
+      pendingResponses[idxA].resolve(
+        Response.json({ messages: tail, hasMore: true, oldestSeq: 62, activeAgents: ["agent-a"], activeAgentStates: {} }),
+      );
+      assert.equal((await syncA).ok, false);
+
+      // 4. Direct event-guard test: stale message_created(streaming, rev0) never regresses complete/rev4.
+      const topicStreamMod = await vite.ssrLoadModule("/src/lib/topicStream.ts");
+      const { applyTopicStreamEvent } = topicStreamMod as typeof import("../src/lib/topicStream.ts");
+      const guarded = applyTopicStreamEvent([done121], {
+        type: "message_created",
+        message: { ...msg("m121", 121, "streaming"), streamRev: 0 },
+      });
+      assert.equal(guarded[0].status, "complete");
+      assert.equal(guarded[0].streamRev, 4);
     } finally {
       controller.disposeStream();
     }

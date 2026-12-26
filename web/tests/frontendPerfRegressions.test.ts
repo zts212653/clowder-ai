@@ -294,4 +294,32 @@ test("reconcilePagedSnapshot prevents 60->62 gap, stale streaming, empty-tail se
   assert.equal(emptyRes.keptOlder, false);
   assert.equal(emptyRes.hasMore, false);
   assert.equal(emptyRes.items.length, 0);
+
+  // 6. Promoted empty streaming message (m60 seq 60 -> seq 121): must NOT claim overlap or drop 61.
+  const promotedTail = [
+    ...Array.from({ length: 59 }, (_, i) => streamMsg({ id: `m${62 + i}`, seq: 62 + i, status: "complete" })),
+    streamMsg({ id: "m60", seq: 121, status: "complete" }),
+  ];
+  const promotedRes = reconcilePagedSnapshot(oldPage, false, promotedTail, true, {
+    rawSnapshot: promotedTail,
+  });
+  assert.equal(promotedRes.keptOlder, false);
+  assert.equal(promotedRes.replaced, true);
+  assert.equal(promotedRes.hasMore, true);
+  assert.equal(promotedRes.oldestSeq, 62);
+  assert.equal(promotedRes.items.length, 60);
+
+  // 7. Complete server snapshot ([2], hasMore=false) must NOT resurrect deleted #1 from old [1, 2].
+  const prevTwo = [
+    streamMsg({ id: "m1", seq: 1, status: "complete" }),
+    streamMsg({ id: "m2", seq: 2, status: "complete" }),
+  ];
+  const serverOneComplete = [streamMsg({ id: "m2", seq: 2, status: "complete" })];
+  const deletedRes = reconcilePagedSnapshot(prevTwo, false, serverOneComplete, false, {
+    rawSnapshot: serverOneComplete,
+  });
+  assert.equal(deletedRes.keptOlder, false);
+  assert.equal(deletedRes.replaced, true);
+  assert.equal(deletedRes.hasMore, false);
+  assert.deepEqual(deletedRes.items.map((m) => m.id), ["m2"]);
 });

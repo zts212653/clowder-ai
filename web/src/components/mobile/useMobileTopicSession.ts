@@ -308,6 +308,7 @@ function createMobileTopicSyncController(params: {
           reconciledLatest,
           preserveOlder,
           rawMsgs,
+          nextHasMore,
         );
         if (!keptOlder) {
           paginationEpochRef.current += 1;
