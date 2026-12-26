@@ -1019,7 +1019,7 @@ func TestTurnPromptHistoryFormatting(t *testing.T) {
 
 	res := testBuildTurnPrompt(self, agentNames, msgs, map[string]bool{"m1": true}, true, trig, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
 	p := res.Prompt
-	if !strings.Contains(p, "[对话历史 - 自你上次发言后的 2 条消息]") {
+	if !strings.Contains(p, "[对话历史 - 本轮补充 2 条消息]") {
 		t.Fatalf("expected updated delta history header, got:\n%s", p)
 	}
 	wantM2Header := fmt.Sprintf("[#2 · %s · 用户]", msgs[1].CreatedAt.Local().Format("15:04"))
