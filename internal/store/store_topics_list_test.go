@@ -366,7 +366,7 @@ func TestListTopicsOrderDeterministicUnderFrozenClock(t *testing.T) {
 	defer st.Close()
 
 	fixed := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
-	st.nowFn = func() time.Time { return fixed }
+	st.setNowFn(func() time.Time { return fixed })
 
 	created := make([]Topic, 0, 8)
 	for i := 0; i < 8; i++ {
