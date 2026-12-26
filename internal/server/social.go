@@ -474,7 +474,8 @@ type socialKnockRequest struct {
 }
 
 func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) (friends.AddFriendResult, error) {
-	if s.remoteState.friends == nil {
+	fm := s.friendsManager()
+	if fm == nil {
 		return friends.AddFriendResult{}, errors.New("friends manager unavailable")
 	}
 	devID := strings.TrimSpace(in.DeviceID)
@@ -498,7 +499,7 @@ func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) 
 			}
 		}
 	}
-	return s.remoteState.friends.AddByInput(ctx, targetInput, "", strings.TrimSpace(in.Intro))
+	return fm.AddByInput(ctx, targetInput, "", strings.TrimSpace(in.Intro))
 }
 
 func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {

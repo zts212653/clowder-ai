@@ -53,10 +53,10 @@ func (s *Server) syncHostRelayPolicy() {
 		prev := s.remoteState.relay.Policy()
 		s.remoteState.relay.SetPolicy(policy)
 		if prev != policy && s.engine != nil {
-			if s.remoteState.friends != nil {
+			if fm := s.friendsManager(); fm != nil {
 				s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
 					Type: "friends_updated",
-					Data: s.remoteState.friends.Snapshot(context.Background()),
+					Data: fm.Snapshot(context.Background()),
 				})
 			}
 			if s.remoteState.groups != nil {

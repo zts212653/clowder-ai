@@ -50,7 +50,7 @@ type serverLibraryState struct {
 
 type serverRemoteState struct {
 	relay           *relay.Manager
-	friends         *friends.Manager
+	friends         atomic.Pointer[friends.Manager]
 	groups          *friends.GroupManager
 	social          *friends.SocialManager
 	directGroupMu   sync.Mutex
@@ -369,7 +369,7 @@ func (s *Server) SetReservedPorts(ports ...int) {
 	}
 	s.remoteState.reservedPortsMu.Lock()
 	s.remoteState.reservedPorts = clean
-	fm := s.remoteState.friends
+	fm := s.friendsManager()
 	s.remoteState.reservedPortsMu.Unlock()
 	if fm != nil {
 		fm.SetReservedPorts(clean...)
@@ -523,8 +523,8 @@ func (s *Server) StartScheduler() {
 	if s.remoteState.relay != nil {
 		s.remoteState.relay.Start()
 	}
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.Start()
+	if fm := s.friendsManager(); fm != nil {
+		fm.Start()
 	}
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.Start()

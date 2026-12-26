@@ -192,7 +192,11 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 			return friends.SendResult{}, err
 		}
 	}
-	res, err := s.remoteState.friends.SendMessage(ctx, req)
+	fm := s.friendsManager()
+	if fm == nil {
+		return friends.SendResult{}, errors.New("friends manager unavailable")
+	}
+	res, err := fm.SendMessage(ctx, req)
 	if record && (err == nil || !approved && errors.Is(err, friends.ErrFriendOffline)) {
 		_, recordErr := s.engine.RecordFriendOutbound(ctx, engine.FriendOutboundRecord{
 			TopicID:        topicID,

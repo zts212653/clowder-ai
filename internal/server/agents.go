@@ -604,8 +604,8 @@ func (s *Server) deleteAgentCascade(ctx context.Context, id string) error {
 	if s.companion != nil {
 		_ = s.companion.HandleAgentDeleted(ctx, id)
 	}
-	if s.remoteState.friends != nil {
-		s.remoteState.friends.HandleAgentDeleted(id)
+	if fm := s.friendsManager(); fm != nil {
+		fm.HandleAgentDeleted(id)
 	}
 	s.clearDeletedAgentFromMemory(ctx, id)
 	s.publishAgentsChanged(ctx, nil)

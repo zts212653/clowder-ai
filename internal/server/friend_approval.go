@@ -62,10 +62,11 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 			return result, err
 		}
 	}
-	if h.s.remoteState.friends == nil {
+	fm := h.s.friendsManager()
+	if fm == nil {
 		return result, errors.New("friends manager unavailable")
 	}
-	f, ok := h.s.remoteState.friends.GetFriend(p.FriendDeviceID)
+	f, ok := fm.GetFriend(p.FriendDeviceID)
 	if !ok {
 		return result, friends.ErrFriendNotFound
 	}
@@ -97,7 +98,7 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 	}
 	p.FilePaths = resolvedFiles
 
-	resolvedThreadID, err := h.s.remoteState.friends.ResolveOutgoingThread(friends.SendRequest{
+	resolvedThreadID, err := fm.ResolveOutgoingThread(friends.SendRequest{
 		FriendDeviceID: f.DeviceID,
 		ThreadID:       p.ThreadID,
 		LocalTopicID:   tp.ID,
@@ -158,7 +159,7 @@ func (h friendSendHandler) Execute(ctx context.Context, a store.Approval) (any, 
 	if tp.Archived {
 		return nil, "", errors.New("来源话题已归档")
 	}
-	if h.s.remoteState.friends == nil || p.FriendDeviceID == "" {
+	if h.s.friendsManager() == nil || p.FriendDeviceID == "" {
 		return nil, "", friends.ErrFriendNotFound
 	}
 	if len(p.FilePaths) > 0 {
@@ -195,7 +196,13 @@ func (s *Server) requestFriendApprovalWithCleanup(w http.ResponseWriter, r *http
 	}
 	ctx := r.Context()
 	if topicID == "" {
-		_, def := s.remoteState.friends.ExposedCatsForFriend(ctx, f.DeviceID)
+		fm := s.friendsManager()
+		if fm == nil {
+			failCleanup()
+			writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
+			return
+		}
+		_, def := fm.ExposedCatsForFriend(ctx, f.DeviceID)
 		tp, err := s.engine.EnsureFriendTopic(ctx, f.DeviceID, f.Name, def)
 		if err != nil {
 			failCleanup()

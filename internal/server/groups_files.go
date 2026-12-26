@@ -15,8 +15,8 @@ import (
 )
 
 func (s *Server) validateUploadPathBase(rawPath string) (string, error) {
-	if s.remoteState.friends != nil {
-		return s.remoteState.friends.ValidateUploadPath(rawPath)
+	if fm := s.friendsManager(); fm != nil {
+		return fm.ValidateUploadPath(rawPath)
 	}
 	if s.remoteState.groups != nil {
 		return s.remoteState.groups.ValidateUploadPath(rawPath)
