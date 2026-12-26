@@ -710,13 +710,22 @@ func (kimiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, pro
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return nil, nil, nil, err
 	}
-	symlinkHostItems(m.kimiHomeFn(), profileDir, "AGENTS.md", "KIMI.md", "config.toml", "mcp.json", "skills")
-
-	fname := stored.File
-	if fname == "" {
-		fname = "credentials.json"
+	rel := kimiSafeRelPath(stored.File)
+	if strings.HasPrefix(rel, "credentials/") || stored.ConfigTOML != "" {
+		symlinkHostItems(m.kimiHomeFn(), profileDir, "AGENTS.md", "KIMI.md", "mcp.json", "skills")
+		if err := writeKimiManagedConfigAndRegion(m.kimiHomeFn(), profileDir, stored, rel); err != nil {
+			return nil, nil, nil, err
+		}
+	} else {
+		symlinkHostItems(m.kimiHomeFn(), profileDir, "AGENTS.md", "KIMI.md", "config.toml", "mcp.json", "skills")
+		if stored.Region != "" {
+			if err := writeFileAtomic(filepath.Join(profileDir, "region"), []byte(stored.Region+"\n"), 0o600); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 	}
-	credPath := filepath.Join(profileDir, fname)
+
+	credPath := filepath.Join(profileDir, filepath.FromSlash(rel))
 	if err := writeProfileAuth(m, profileDir, credPath, append([]byte(stored.Raw), '\n')); err != nil {
 		return nil, nil, nil, err
 	}
@@ -727,7 +736,22 @@ func (kimiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, pro
 		if !ok || string(raw) == origRaw {
 			return nil, nil, false
 		}
-		updated, err := json.Marshal(kimiStoredAuth{File: fname, Raw: string(raw)})
+		tok, _, email, revoked, valid := clowderruntime.ParseKimiCredentialJSON(raw)
+		if !valid && !revoked {
+			return nil, nil, false
+		}
+		next := stored
+		next.File = rel
+		next.Raw = string(raw)
+		if revoked {
+			next.APIKey = ""
+		} else {
+			next.APIKey = tok
+			if email != "" {
+				next.Email = email
+			}
+		}
+		updated, err := json.Marshal(next)
 		if err != nil {
 			return nil, nil, false
 		}
@@ -738,7 +762,7 @@ func (kimiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, pro
 			"KIMI_SHARE_DIR": profileDir,
 			"KIMI_CODE_HOME": profileDir,
 		},
-		[]string{"KIMI_API_KEY", "MOONSHOT_API_KEY"},
+		kimiStripEnvVars,
 		syncBack,
 		nil
 }

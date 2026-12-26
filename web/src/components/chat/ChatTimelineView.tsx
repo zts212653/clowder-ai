@@ -18,6 +18,7 @@ import {
   isHumanDirectAlreadyResent,
   resolveHumanDirectOutboundInfo,
 } from "../../lib/friendDm";
+import type { TimelineWindowRange } from "../../lib/historyWindow";
 import { useI18n } from "../../lib/i18n";
 import { isFirstUnreadView, type ReplyFoldMode } from "../../lib/messageFold";
 import {
@@ -78,8 +79,7 @@ interface ChatTimelineViewProps {
   entryReadState: { hadUnread: boolean; lastReadSeq: number };
   timelineItems: TimelineItem[];
   visibleItems: TimelineItem[];
-  visibleStartIndex: number;
-  hiddenCount: number;
+  visibleRange: TimelineWindowRange;
   hasMoreOnServer?: boolean;
   loadingOlderMessages?: boolean;
   highlightedMsgId: string | null;
@@ -89,9 +89,12 @@ interface ChatTimelineViewProps {
   timelineRef: RefObject<HTMLDivElement | null>;
   timelineInnerRef: RefObject<HTMLDivElement | null>;
   historyGateRef: RefObject<HTMLDivElement | null>;
+  tailGateRef: RefObject<HTMLDivElement | null>;
   onTimelineScroll: () => void;
   onUserScrollIntent: () => void;
   onLoadEarlier: () => void;
+  onLoadNewer: () => void;
+  onLoadOlderMessages?: () => void;
   onJumpToBottom: () => void;
   onQuoteSelection?: (quoteBlock: string) => void;
   timelineActions: TimelineActionsInput;
@@ -300,6 +303,26 @@ function resolveChatQuoteSourceFromRange(
   return { kind: "plain" };
 }
 
+function TimelineWindowGate({
+  gateRef,
+  label,
+  disabled,
+  onClick,
+}: {
+  gateRef: RefObject<HTMLDivElement | null>;
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <div className="timeline-history-gate" ref={gateRef}>
+      <button type="button" className="timeline-history-btn" disabled={disabled} onClick={onClick}>
+        {label}
+      </button>
+    </div>
+  );
+}
+
 export function ChatTimelineView(props: ChatTimelineViewProps) {
   const { L } = useI18n();
   const { userProfile } = useUserProfile();
@@ -374,6 +397,9 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
     ],
   );
 
+  const hiddenCount = viewProps.visibleRange.startIndex;
+  const hiddenTailCount = viewProps.timelineItems.length - viewProps.visibleRange.endIndex;
+
   return (
     <div className="timeline-stage">
       <div
@@ -409,27 +435,25 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
             />
           )}
 
-          {(viewProps.hiddenCount > 0 || viewProps.hasMoreOnServer) && (
-            <div className="timeline-history-gate" ref={props.historyGateRef}>
-              <button
-                type="button"
-                className="timeline-history-btn"
-                disabled={Boolean(viewProps.loadingOlderMessages)}
-                onClick={props.onLoadEarlier}
-              >
-                {viewProps.loadingOlderMessages
+          {(hiddenCount > 0 || viewProps.hasMoreOnServer) && (
+            <TimelineWindowGate
+              gateRef={props.historyGateRef}
+              disabled={Boolean(viewProps.loadingOlderMessages)}
+              onClick={props.onLoadEarlier}
+              label={
+                viewProps.loadingOlderMessages
                   ? L("正在加载更早记录…", "Loading earlier messages…")
-                  : viewProps.hiddenCount > 0
+                  : hiddenCount > 0
                     ? L(
-                        `还有 ${viewProps.hiddenCount} 条更早记录 · 点击或向上滚动加载`,
-                        `${viewProps.hiddenCount} earlier messages · click or scroll up to load`,
+                        `还有 ${hiddenCount} 条更早记录 · 点击或向上滚动加载`,
+                        `${hiddenCount} earlier messages · click or scroll up to load`,
                       )
                     : L(
                         "加载更早记录 · 点击或向上滚动加载",
                         "Load earlier messages · click or scroll up",
-                      )}
-              </button>
-            </div>
+                      )
+              }
+            />
           )}
 
           <ChatTimelineProvider actions={props.timelineActions} env={timelineEnv}>
@@ -437,11 +461,22 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
               <TimelineItemEntry
                 key={item.kind === "dm_group" ? item.id : item.message.id}
                 item={item}
-                absIdx={viewProps.visibleStartIndex + itemIdx}
+                absIdx={viewProps.visibleRange.startIndex + itemIdx}
                 viewProps={viewProps}
               />
             ))}
           </ChatTimelineProvider>
+
+          {hiddenTailCount > 0 && (
+            <TimelineWindowGate
+              gateRef={props.tailGateRef}
+              onClick={props.onLoadNewer}
+              label={L(
+                `还有 ${hiddenTailCount} 条更新记录 · 点击或向下滚动加载`,
+                `${hiddenTailCount} newer messages · click or scroll down to load`,
+              )}
+            />
+          )}
         </div>
       </div>
 
@@ -456,12 +491,13 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
       <ChatTurnRail
         topicId={viewProps.topic.id}
         timelineItems={viewProps.timelineItems}
+        visibleRange={viewProps.visibleRange}
         agentMap={viewProps.agentMap}
         timelineRef={props.timelineRef}
         timelineInnerRef={props.timelineInnerRef}
         hasMoreOnServer={viewProps.hasMoreOnServer}
         loadingOlderMessages={viewProps.loadingOlderMessages}
-        onLoadEarlier={props.onLoadEarlier}
+        onLoadEarlier={viewProps.onLoadOlderMessages ?? props.onLoadEarlier}
         onJumpToMessage={props.timelineActions.onJumpToMessage}
         onJumpToBottom={props.onJumpToBottom}
       />

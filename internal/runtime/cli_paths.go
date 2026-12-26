@@ -95,16 +95,16 @@ func kimiHomeDir(getenv func(string) string) string {
 	}
 	kimiCodeDir := filepath.Join(home, ".kimi-code")
 	kimiLegacyDir := filepath.Join(home, ".kimi")
-	if dirHasAnyFile(kimiCodeDir, "credentials.json", "credentials", "oauth.json", "auth.json", "config.toml") {
+	if _, ok := ResolveKimiCredential(kimiCodeDir); ok || dirHasAnyFile(kimiCodeDir, "credentials.json", "oauth.json", "auth.json", "config.toml", "region") {
 		return kimiCodeDir
-	}
-	if dirHasAnyFile(kimiLegacyDir, "credentials.json", "credentials", "oauth.json", "auth.json", "config.toml") {
-		return kimiLegacyDir
 	}
 	if info, err := os.Stat(kimiCodeDir); err == nil && info.IsDir() {
 		return kimiCodeDir
 	}
-	return kimiLegacyDir
+	if _, ok := ResolveKimiCredential(kimiLegacyDir); ok || dirHasAnyFile(kimiLegacyDir, "credentials.json", "oauth.json", "auth.json", "config.toml") {
+		return kimiLegacyDir
+	}
+	return kimiCodeDir
 }
 
 // GeminiConfigDir resolves the Gemini CLI `.gemini` directory.

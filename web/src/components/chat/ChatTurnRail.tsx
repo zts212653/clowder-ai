@@ -16,9 +16,11 @@ import {
   MIN_TURNS_FOR_JUMP_RAIL,
   RAIL_SCROLLABLE_MARGIN_PX,
   resolveRailGutterMode,
+  sliceVisibleRailTicks,
   type ChatTurnAnchor,
   type RailGutterMode,
 } from "../../lib/chatTurnIndex";
+import type { TimelineWindowRange } from "../../lib/historyWindow";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import type { TimelineItem } from "../ChatTimelineRow";
@@ -27,6 +29,7 @@ import "./ChatTurnRail.css";
 interface ChatTurnRailProps {
   topicId: string;
   timelineItems: readonly TimelineItem[];
+  visibleRange: TimelineWindowRange;
   agentMap: Map<string, Agent>;
   timelineRef: RefObject<HTMLDivElement | null>;
   timelineInnerRef: RefObject<HTMLDivElement | null>;
@@ -71,12 +74,19 @@ function measureRailLayout(
 function computeActiveIndexFromDom(
   timelineEl: HTMLDivElement,
   turns: readonly ChatTurnAnchor[],
+  visibleStartIndex: number,
+  visibleEndIndex: number,
+  hasHiddenTail: boolean,
 ): number {
   const tlRect = timelineEl.getBoundingClientRect();
   const probeTop = tlRect.top + 88;
-  const atBottom = timelineEl.scrollTop + timelineEl.clientHeight >= timelineEl.scrollHeight - 28;
+  const atBottom =
+    !hasHiddenTail &&
+    timelineEl.scrollTop + timelineEl.clientHeight >= timelineEl.scrollHeight - 28;
   return findActiveTurnIndex(
-    turns.length,
+    turns,
+    visibleStartIndex,
+    visibleEndIndex,
     (idx) => {
       const el = document.getElementById(`msg-${turns[idx].messageId}`);
       return el ? el.getBoundingClientRect().top : null;
@@ -90,6 +100,9 @@ function useTurnRailTracking(
   topicId: string,
   turnsRef: MutableRefObject<ChatTurnAnchor[]>,
   turnsCount: number,
+  visibleStartIndex: number,
+  visibleEndIndex: number,
+  hasHiddenTail: boolean,
   timelineRef: RefObject<HTMLDivElement | null>,
   timelineInnerRef: RefObject<HTMLDivElement | null>,
 ) {
@@ -115,7 +128,13 @@ function useTurnRailTracking(
           : nextLayout,
       );
       if (turnsRef.current.length >= MIN_TURNS_FOR_JUMP_RAIL && nextLayout.scrollable) {
-        const nextIdx = computeActiveIndexFromDom(timelineEl, turnsRef.current);
+        const nextIdx = computeActiveIndexFromDom(
+          timelineEl,
+          turnsRef.current,
+          visibleStartIndex,
+          visibleEndIndex,
+          hasHiddenTail,
+        );
         setActiveIdx((prev) => (prev === nextIdx ? prev : nextIdx));
       }
     };
@@ -138,7 +157,16 @@ function useTurnRailTracking(
       ro?.disconnect();
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [timelineRef, timelineInnerRef, turnsRef, turnsCount, topicId]);
+  }, [
+    timelineRef,
+    timelineInnerRef,
+    turnsRef,
+    turnsCount,
+    visibleStartIndex,
+    visibleEndIndex,
+    hasHiddenTail,
+    topicId,
+  ]);
 
   return { activeIdx, setActiveIdx, layout };
 }
@@ -249,6 +277,7 @@ function ChatTurnRailPopover({
 export function ChatTurnRail({
   topicId,
   timelineItems,
+  visibleRange,
   agentMap,
   timelineRef,
   timelineInnerRef,
@@ -279,10 +308,14 @@ export function ChatTurnRail({
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
 
+  const hasHiddenTail = visibleRange.endIndex < timelineItems.length;
   const { activeIdx, setActiveIdx, layout } = useTurnRailTracking(
     topicId,
     turnsRef,
     turns.length,
+    visibleRange.startIndex,
+    visibleRange.endIndex,
+    hasHiddenTail,
     timelineRef,
     timelineInnerRef,
   );
@@ -351,6 +384,8 @@ export function ChatTurnRail({
   if (!isVisible) return null;
 
   const resolvedActive = activeIdx >= 0 && activeIdx < turns.length ? activeIdx : turns.length - 1;
+  const tickSlice = sliceVisibleRailTicks(turns.length, resolvedActive);
+  const visibleTicks = turns.slice(tickSlice.start, tickSlice.end);
 
   return (
     <div
@@ -378,29 +413,34 @@ export function ChatTurnRail({
         onClick={() => (open ? setOpen(false) : openPopover())}
       >
         <div className={`chat-turn-rail-ticks${turns.length > 18 ? " is-dense" : ""}`} aria-hidden="true">
-          {turns.map((turn, idx) => (
-            <span
-              key={turn.messageId}
-              className={`chat-turn-rail-tick${turn.isHeavy ? " is-heavy" : ""}${idx === resolvedActive ? " is-active" : ""}`}
-            />
-          ))}
+          {visibleTicks.map((turn, offset) => {
+            const idx = tickSlice.start + offset;
+            return (
+              <span
+                key={turn.messageId}
+                className={`chat-turn-rail-tick${turn.isHeavy ? " is-heavy" : ""}${idx === resolvedActive ? " is-active" : ""}`}
+              />
+            );
+          })}
         </div>
       </button>
 
-      <ChatTurnRailPopover
-        turns={turns}
-        resolvedActive={resolvedActive}
-        agentMap={agentMap}
-        listRef={listRef}
-        hasMoreOnServer={hasMoreOnServer}
-        loadingOlderMessages={loadingOlderMessages}
-        onLoadEarlier={onLoadEarlier}
-        onSelectTurn={jumpToTurnIndex}
-        onJumpLatest={() => {
-          setOpen(false);
-          onJumpToBottom();
-        }}
-      />
+      {open && (
+        <ChatTurnRailPopover
+          turns={turns}
+          resolvedActive={resolvedActive}
+          agentMap={agentMap}
+          listRef={listRef}
+          hasMoreOnServer={hasMoreOnServer}
+          loadingOlderMessages={loadingOlderMessages}
+          onLoadEarlier={onLoadEarlier}
+          onSelectTurn={jumpToTurnIndex}
+          onJumpLatest={() => {
+            setOpen(false);
+            onJumpToBottom();
+          }}
+        />
+      )}
     </div>
   );
 }

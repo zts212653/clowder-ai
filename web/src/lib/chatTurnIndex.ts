@@ -11,6 +11,7 @@ export const RAIL_GUTTER_COMPACT_PX = 18;
 
 export interface ChatTurnAnchor {
   index: number;
+  itemIndex: number;
   messageId: string;
   summary: string;
   responderAgentIds: string[];
@@ -64,7 +65,8 @@ export function buildChatTurnAnchors(
   let current: ChatTurnAnchor | null = null;
   let replyCount = 0;
 
-  for (const item of timelineItems) {
+  for (let i = 0; i < timelineItems.length; i += 1) {
+    const item = timelineItems[i];
     if (item.kind !== "message") continue;
     const msg = item.message;
     if (msg.channel === "dm") continue;
@@ -72,6 +74,7 @@ export function buildChatTurnAnchors(
     if (msg.senderType === "user") {
       current = {
         index: turns.length + 1,
+        itemIndex: i,
         messageId: msg.id,
         summary: summarizeUserTurn(msg, fallbacks),
         responderAgentIds: [],
@@ -112,44 +115,46 @@ export function resolveRailGutterMode(leftGutterPx: number, viewportWidthPx: num
   return leftGutterPx >= RAIL_GUTTER_NORMAL_PX ? "normal" : "compact";
 }
 
+export function sliceVisibleRailTicks(
+  total: number,
+  activeIdx: number,
+  maxTicks = 60,
+): { start: number; end: number } {
+  if (total <= maxTicks) return { start: 0, end: total };
+  const clampedActive = Math.max(0, Math.min(activeIdx, total - 1));
+  const start = Math.max(0, Math.min(clampedActive - (maxTicks >>> 1), total - maxTicks));
+  return { start, end: start + maxTicks };
+}
+
 export function findActiveTurnIndex(
-  count: number,
+  turns: readonly Pick<ChatTurnAnchor, "itemIndex">[],
+  visibleStartIndex: number,
+  visibleEndIndex: number,
   getTop: (index: number) => number | null,
   probeTop: number,
   atBottom: boolean,
 ): number {
+  const count = turns.length;
   if (count <= 0) return -1;
   if (atBottom) return count - 1;
 
-  // Collect loaded indices (turns still inside virtual/client history window may be absent from DOM).
-  // Linear scan over indices where only mounted nodes are queried is avoided by checking from the end
-  // or binary-searching mounted turns; since getTop(i) returns null for unmounted prefix turns,
-  // find the first mounted turn then binary search [firstMounted, count - 1].
-  let firstMounted = -1;
+  let active = 0;
   let lo = 0;
   let hi = count - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
-    if (getTop(mid) !== null) {
-      firstMounted = mid;
-      hi = mid - 1;
-    } else {
-      lo = mid + 1;
-    }
-  }
-  if (firstMounted === -1) return count - 1;
-
-  let active = firstMounted;
-  lo = firstMounted;
-  hi = count - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const top = getTop(mid);
-    if (top === null) {
+    const itemIndex = turns[mid].itemIndex;
+    if (itemIndex < visibleStartIndex) {
+      active = mid;
       lo = mid + 1;
       continue;
     }
-    if (top <= probeTop) {
+    if (itemIndex >= visibleEndIndex) {
+      hi = mid - 1;
+      continue;
+    }
+    const top = getTop(mid);
+    if (top !== null && top <= probeTop) {
       active = mid;
       lo = mid + 1;
     } else {

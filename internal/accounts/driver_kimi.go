@@ -1,7 +1,6 @@
 package accounts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,10 +8,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
@@ -20,10 +21,60 @@ import (
 type kimiDriver struct{}
 
 type kimiStoredAuth struct {
-	File   string `json:"file"` // credentials.json | auth.json
-	Raw    string `json:"raw"`
-	Email  string `json:"email,omitempty"`
-	APIKey string `json:"apiKey,omitempty"`
+	File       string `json:"file"` // credentials/kimi-code.json | credentials.json | auth.json
+	Raw        string `json:"raw"`
+	Email      string `json:"email,omitempty"`
+	APIKey     string `json:"apiKey,omitempty"`
+	Region     string `json:"region,omitempty"`     // mainland-cn | global
+	ConfigTOML string `json:"configToml,omitempty"` // Kimi Code 2.x managed provider config.toml
+}
+
+var kimiStripEnvVars = []string{
+	"KIMI_API_KEY",
+	"MOONSHOT_API_KEY",
+	"KIMI_CODE_OAUTH_HOST",
+	"KIMI_OAUTH_HOST",
+	"KIMI_CODE_BASE_URL",
+}
+
+func kimiSafeRelPath(rel string) string {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))
+	if clean == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "credentials.json"
+	}
+	return clean
+}
+
+// writeKimiManagedConfigAndRegion merges only the managed:kimi-code section from stored
+// into hostDir/config.toml (preserving custom providers/settings) and writes region to targetDir.
+func writeKimiManagedConfigAndRegion(hostDir, targetDir string, stored kimiStoredAuth, rel string) error {
+	if stored.Region != "" {
+		if err := writeFileAtomic(filepath.Join(targetDir, "region"), []byte(stored.Region+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	if !strings.HasPrefix(rel, "credentials/") && stored.ConfigTOML == "" {
+		return nil
+	}
+	var baseCfg string
+	if hostDir != "" {
+		b, err := os.ReadFile(filepath.Join(hostDir, "config.toml"))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		baseCfg = string(b)
+	}
+	merged, err := clowderruntime.MergeKimiManagedConfig(baseCfg, stored.ConfigTOML, rel, stored.Region)
+	if err != nil {
+		return fmt.Errorf("合并 Kimi config.toml 失败: %w", err)
+	}
+	cfgPath := filepath.Join(targetDir, "config.toml")
+	if procutil.IsLink(cfgPath) {
+		if err := procutil.Remove(cfgPath); err != nil {
+			return err
+		}
+	}
+	return writeFileAtomic(cfgPath, []byte(merged), 0o600)
 }
 
 func (kimiDriver) ID() string { return AdapterKimi }
@@ -48,38 +99,42 @@ func (kimiDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) Ad
 }
 
 func readKimiFromDir(dir string) (Account, bool) {
-	if dir == "" {
+	cred, ok := clowderruntime.ResolveKimiCredential(dir)
+	if !ok {
 		return Account{}, false
 	}
-	for _, fname := range []string{"credentials.json", "auth.json"} {
-		raw, err := os.ReadFile(filepath.Join(dir, fname))
-		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-			continue
+	claims := decodeJWTClaims(cred.Token)
+	userID := firstNonEmptyStr(strField(claims, "user_id"), strField(claims, "sub"))
+	user := firstNonEmptyStr(cred.Email, func() string {
+		if userID != "" {
+			return "kimi-" + userID
 		}
-		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil {
-			continue
-		}
-		tok := firstNonEmptyStr(strField(m, "access_token"), strField(m, "accessToken"), strField(m, "token"), strField(m, "api_key"), strField(m, "key"))
-		if tok == "" {
-			continue
-		}
-		email := strings.TrimSpace(strField(m, "email"))
-		user := firstNonEmptyStr(email, "kimi-"+shortHash(raw))
-		blob, _ := json.Marshal(kimiStoredAuth{File: fname, Raw: string(bytes.TrimSpace(raw)), Email: email, APIKey: tok})
-		return Account{
-			ID:       stableAccountID(AdapterKimi, user),
-			Adapter:  AdapterKimi,
-			User:     user,
-			Email:    emailIfContainsAt(email),
-			Plan:     "Kimi Code",
-			AuthKind: AuthKindOAuth,
-			InPool:   true,
-			SeenAt:   time.Now().UTC(),
-			Auth:     blob,
-		}, true
+		return "kimi-" + shortHash([]byte(cred.Raw))
+	}())
+	plan := "Kimi Code"
+	if cred.Region == "global" {
+		user += " (global)"
+		plan = "Kimi Code (国际区)"
 	}
-	return Account{}, false
+	blob, _ := json.Marshal(kimiStoredAuth{
+		File:       cred.RelPath,
+		Raw:        cred.Raw,
+		Email:      cred.Email,
+		APIKey:     cred.Token,
+		Region:     cred.Region,
+		ConfigTOML: cred.ConfigTOML,
+	})
+	return Account{
+		ID:       stableAccountID(AdapterKimi, user),
+		Adapter:  AdapterKimi,
+		User:     user,
+		Email:    emailIfContainsAt(cred.Email),
+		Plan:     plan,
+		AuthKind: AuthKindOAuth,
+		InPool:   true,
+		SeenAt:   time.Now().UTC(),
+		Auth:     blob,
+	}, true
 }
 
 func (kimiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
@@ -108,11 +163,11 @@ func (kimiDriver) WriteLive(_ context.Context, m *Manager, acc Account) error {
 	if err := json.Unmarshal(acc.Auth, &stored); err != nil || strings.TrimSpace(stored.Raw) == "" {
 		return errors.New("无效的 Kimi 凭证")
 	}
-	fname := stored.File
-	if fname == "" {
-		fname = "credentials.json"
+	rel := kimiSafeRelPath(stored.File)
+	if err := writeFileAtomic(filepath.Join(dir, filepath.FromSlash(rel)), append([]byte(stored.Raw), '\n'), 0o600); err != nil {
+		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, fname), append([]byte(stored.Raw), '\n'), 0o600)
+	return writeKimiManagedConfigAndRegion(dir, dir, stored, rel)
 }
 
 func (kimiDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]string, []string, error) {
@@ -123,7 +178,7 @@ func (kimiDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]string, [
 	return dir, map[string]string{
 		"KIMI_SHARE_DIR": dir,
 		"KIMI_CODE_HOME": dir,
-	}, []string{"KIMI_API_KEY", "MOONSHOT_API_KEY"}, nil
+	}, kimiStripEnvVars, nil
 }
 
 func (kimiDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alias string) (Account, error) {
@@ -162,17 +217,30 @@ func (kimiDriver) ImportMagpieEntry(_ magpieSavedLogin) (Account, bool) { return
 
 func (kimiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool, now time.Time) (AccountQuota, bool) {
 	var stored kimiStoredAuth
-	if json.Unmarshal(acc.Auth, &stored) != nil || strings.TrimSpace(stored.APIKey) == "" {
+	if json.Unmarshal(acc.Auth, &stored) != nil {
+		return AccountQuota{Error: "凭据缺失", ReadAt: &now}, true
+	}
+	apiKey := strings.TrimSpace(stored.APIKey)
+	if apiKey == "" && strings.TrimSpace(stored.Raw) != "" {
+		if tok, _, _, revoked, ok := clowderruntime.ParseKimiCredentialJSON([]byte(stored.Raw)); ok && !revoked {
+			apiKey = tok
+		}
+	}
+	if apiKey == "" {
 		return AccountQuota{Error: "凭据缺失", ReadAt: &now}, true
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	endpoint := strings.TrimRight(m.kimiBaseURL, "/") + "/usages"
+	baseURL := m.kimiBaseURL
+	if baseURL == defaultKimiBaseURL {
+		baseURL = firstNonEmptyStr(clowderruntime.KimiRegionBaseURL(stored.Region), baseURL)
+	}
+	endpoint := strings.TrimRight(baseURL, "/") + "/usages"
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return AccountQuota{Error: err.Error(), ReadAt: &now}, false
 	}
-	req.Header.Set("Authorization", "Bearer "+stored.APIKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -181,15 +249,17 @@ func (kimiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ boo
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if q, ok := probeMoonshotBalanceFallback(reqCtx, m, stored.APIKey, now); ok {
-			return q, false
+		if acc.AuthKind == AuthKindAPIKey {
+			if q, ok := probeMoonshotBalanceFallback(reqCtx, m, apiKey, now); ok {
+				return q, false
+			}
 		}
 		return AccountQuota{Error: "登录态已过期，请重新登录", ReadAt: &now}, true
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return AccountQuota{Error: fmt.Sprintf("上游返回 HTTP %d", resp.StatusCode), ReadAt: &now}, false
 	}
-	q := AccountQuota{Plan: "Kimi Code", Windows: []QuotaWindow{}, ReadAt: &now}
+	q := AccountQuota{Plan: firstNonEmptyStr(acc.Plan, "Kimi Code"), Windows: []QuotaWindow{}, ReadAt: &now}
 	if wins, ok := usage.ParseKimiCodeUsageJSON(body); ok && len(wins) > 0 {
 		q.Windows = convertUsageWindows(wins)
 	}

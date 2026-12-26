@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +16,10 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 	t.Parallel()
@@ -76,25 +82,80 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 		}
 	}
 
-	// 3. Kimi: AGENTS.md preserved and both KIMI_SHARE_DIR & KIMI_CODE_HOME set
+	// 3. Kimi: 2.x nested credentials/, cross-region switch preserving custom providers, same-email isolation & syncBack
 	hostKimi := filepath.Join(tmp, "host-kimi")
-	_ = os.MkdirAll(hostKimi, 0o700)
+	_ = os.MkdirAll(filepath.Join(hostKimi, "credentials"), 0o700)
 	_ = os.WriteFile(filepath.Join(hostKimi, "AGENTS.md"), []byte("# kimi rules\n"), 0o600)
+	cnCfg := "default_model = \"shared-alias\"\n[providers.\"managed:kimi-code\"]\nbase_url = \"https://api.kimi.com/coding/v1\"\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n[providers.private]\nbase_url = \"https://private.invalid\"\n[models.shared-alias]\nprovider = \"private\"\nmodel = \"private-deployment\"\n[services.moonshot_search]\nbase_url = \"https://api.kimi.com/coding/v1/search\"\n[services.moonshot_search.oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n"
+	_ = os.WriteFile(filepath.Join(hostKimi, "config.toml"), []byte(cnCfg), 0o600)
+	_ = os.WriteFile(filepath.Join(hostKimi, "credentials", "kimi-code.json"), []byte(`{"access_token":"hdr.eyJ1c2VyX2lkIjoidS1jbi0xIn0.sig","email":"same@example.com"}`), 0o600)
 	m.kimiHomeFn = func() string { return hostKimi }
-	kimiAcc, err := m.AddTokenAccount(ctx, AdapterKimi, "sk-kimi-test-123456", "KimiKey")
-	if err != nil {
-		t.Fatalf("AddToken kimi: %v", err)
+	cnLive, ok := m.ActiveAccount(ctx, AdapterKimi)
+	if !ok {
+		t.Fatalf("expected live CN kimi account")
 	}
-	kimiPrep, err := m.PrepareAccountRuntime(ctx, AdapterKimi, kimiAcc.ID)
+
+	// Import a global account sharing the same email: must receive a distinct ID and merged config.toml.
+	isoGlobal := filepath.Join(tmp, "iso-kimi-global")
+	_ = os.MkdirAll(filepath.Join(isoGlobal, "credentials"), 0o700)
+	glCfg := "[providers.\"managed:kimi-code\"]\nbase_url = \"https://api.kimi.ai/coding/v1\"\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code-env-1234abcd\"\noauth_host = \"https://auth.kimi.ai\"\n[models.shared-alias]\nprovider = \"managed:kimi-code\"\nmodel = \"official-deployment\"\n"
+	_ = os.WriteFile(filepath.Join(isoGlobal, "config.toml"), []byte(glCfg), 0o600)
+	_ = os.WriteFile(filepath.Join(isoGlobal, "credentials", "kimi-code-env-1234abcd.json"), []byte(`{"access_token":"hdr.eyJ1c2VyX2lkIjoidS1jbi0xIn0.sig-gl","email":"same@example.com"}`), 0o600)
+	glAcc, err := m.ImportFromIsolatedDir(ctx, AdapterKimi, isoGlobal, "Kimi Global")
 	if err != nil {
-		t.Fatalf("PrepareAccountRuntime kimi: %v", err)
+		t.Fatalf("ImportFromIsolatedDir kimi global: %v", err)
 	}
-	defer kimiPrep.Cleanup()
+	if glAcc.ID == cnLive.ID {
+		t.Fatalf("same-email cross-region kimi accounts collided on ID %q", glAcc.ID)
+	}
+	kimiPrep, err := m.PrepareAccountRuntime(ctx, AdapterKimi, glAcc.ID)
+	if err != nil {
+		t.Fatalf("PrepareAccountRuntime kimi global: %v", err)
+	}
 	if kimiPrep.ExtraEnv["KIMI_CODE_HOME"] == "" || kimiPrep.ExtraEnv["KIMI_CODE_HOME"] != kimiPrep.ExtraEnv["KIMI_SHARE_DIR"] {
 		t.Fatalf("expected KIMI_CODE_HOME == KIMI_SHARE_DIR, got %+v", kimiPrep.ExtraEnv)
 	}
-	if _, err := os.Stat(filepath.Join(kimiPrep.ExtraEnv["KIMI_SHARE_DIR"], "AGENTS.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(kimiPrep.ProfileDir, "AGENTS.md")); err != nil {
 		t.Fatalf("kimi isolated profile missing AGENTS.md: %v", err)
+	}
+	if rawCfg, err := os.ReadFile(filepath.Join(kimiPrep.ProfileDir, "config.toml")); err != nil || !strings.Contains(string(rawCfg), "api.kimi.ai") || !strings.Contains(string(rawCfg), "[providers.private]") || !strings.Contains(string(rawCfg), "private-deployment") || strings.Contains(string(rawCfg), "api.kimi.com/coding/v1/search") {
+		t.Fatalf("expected merged isolated global config.toml preserving private model & dropping stale CN search service, got %q (err=%v)", string(rawCfg), err)
+	}
+	glCredPath := filepath.Join(kimiPrep.ProfileDir, "credentials", "kimi-code-env-1234abcd.json")
+	_ = os.WriteFile(glCredPath, []byte(`{"access_token":"hdr.eyJ1c2VyX2lkIjoidS1jbi0xIn0.sig-gl-v2","email":"same@example.com"}`), 0o600)
+	kimiPrep.Cleanup()
+	if _, err := m.Switch(ctx, glAcc.ID); err != nil {
+		t.Fatalf("switch to global kimi: %v", err)
+	}
+	if activeAfter, ok := m.ActiveAccount(ctx, AdapterKimi); !ok || activeAfter.ID != glAcc.ID {
+		t.Fatalf("expected active kimi after switch=%q, got ok=%v id=%q", glAcc.ID, ok, activeAfter.ID)
+	}
+	if hostCfg, err := os.ReadFile(filepath.Join(hostKimi, "config.toml")); err != nil || !strings.Contains(string(hostCfg), "api.kimi.ai") || !strings.Contains(string(hostCfg), "[providers.private]") || !strings.Contains(string(hostCfg), "private-deployment") || strings.Contains(string(hostCfg), "api.kimi.com/coding/v1/search") {
+		t.Fatalf("expected host config.toml switched to global preserving private provider/model & dropping stale CN search service, got %q (err=%v)", string(hostCfg), err)
+	}
+	if hostCred, err := os.ReadFile(filepath.Join(hostKimi, "credentials", "kimi-code-env-1234abcd.json")); err != nil || !strings.Contains(string(hostCred), "sig-gl-v2") {
+		t.Fatalf("expected rotated token synced to host on switch, got %q (err=%v)", string(hostCred), err)
+	}
+	// Global OAuth quota probe routes strictly to api.kimi.ai (never foreign base_url or CN Moonshot fallback).
+	var probeHosts []string
+	origTransport := m.httpClient.Transport
+	m.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		probeHosts = append(probeHosts, r.URL.Host)
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	if q, lapsed := (kimiDriver{}).ProbeQuota(ctx, m, Account{Adapter: AdapterKimi, AuthKind: AuthKindOAuth, Auth: json.RawMessage(`{"file":"credentials/kimi-code-env-1234abcd.json","raw":"{\"access_token\":\"tok\"}","apiKey":"tok","region":"global"}`)}, false, time.Now()); !lapsed || strings.Join(probeHosts, ",") != "api.kimi.ai" {
+		t.Fatalf("unexpected global OAuth probe: hosts=%v lapsed=%v q=%+v", probeHosts, lapsed, q)
+	}
+	m.httpClient.Transport = origTransport
+	// Revoked record with non-empty token synced back must clear stored apiKey so ProbeQuota rejects it.
+	kimiPrep2, err := m.PrepareAccountRuntime(ctx, AdapterKimi, glAcc.ID)
+	if err != nil {
+		t.Fatalf("PrepareAccountRuntime kimi 2: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(kimiPrep2.ProfileDir, "credentials", "kimi-code-env-1234abcd.json"), []byte(`{"access_token":"still-set","revoked_reason_code":"logout"}`), 0o600)
+	kimiPrep2.Cleanup()
+	if view, err := m.ProbeQuota(ctx, glAcc.ID); err != nil || view.Lapsed == "" || view.Quota == nil || view.Quota.Error != "凭据缺失" {
+		t.Fatalf("revoked kimi syncBack must disable old token: err=%v lapsed=%q q=%+v", err, view.Lapsed, view.Quota)
 	}
 
 	// 4. DeepSeek DSH: profiles/ and settings.yaml preserved for YAML credentials
