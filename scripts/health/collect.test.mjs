@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { buildCIWorkflowRunsPath, filterMainlineCIRuns } from "./collect.mjs";
+import { buildCIWorkflowRunsPath, buildCiCountsSummary, collectCIDurations, filterMainlineCIRuns, parseTestBudgetCounts, selectPublicProbeTargets } from "./collect.mjs";
+import { compareProbeCandidates } from "./rsi_probe.mjs";
 import { HEALTH_COLLECT_SCRIPTS, makeTempRepo } from "./test_helpers.mjs";
 
 test("buildCIWorkflowRunsPath pins branch=main and event=push with capped per_page", () => {
@@ -117,4 +118,24 @@ test("collect.mjs --since-commit rejects refs outside first-parent HEAD history"
   const offChain = repo.runNode("scripts/health/collect.mjs", ["--skip-ci", "--since-commit", sideSha, "--out", path.join(repo.dir, "dist/off-chain")]);
   assert.notEqual(offChain.status, 0);
   assert.match(offChain.stderr, /not on the first-parent history of HEAD/);
+});
+
+test("PR-3b: shared probe targets stay public/sorted and parse CI counts without guessing", async () => {
+  assert.deepEqual(selectPublicProbeTargets([], compareProbeCandidates), []);
+  const targets = selectPublicProbeTargets([
+    { kind: "rework-hotspot", layer: 3, path: "a.go:42", reason: "r", evidence: ["e"], fingerprint: "secret", nextStep: "x", facts: {} },
+    { kind: "ratchet-violation", layer: 0, path: "b.go", reason: "v", evidence: ["e2"], facts: {} },
+  ], compareProbeCandidates);
+  assert.deepEqual(targets.map((t) => [t.kind, t.path, t.line]), [["ratchet-violation", "b.go", 1], ["rework-hotspot", "a.go", 42]]);
+  assert.ok(!("fingerprint" in targets[0]) && !("nextStep" in targets[0]));
+  assert.deepEqual([parseTestBudgetCounts("[test-budget-counts:go] passed=10 skipped=2 failed=0", "go"), parseTestBudgetCounts("[web-tests] 602 passed (12.0s)", "web"), parseTestBudgetCounts("68 tests passed", "go")],
+    [{ passed: 10, skipped: 2, failed: 0 }, { passed: 602, skipped: null, failed: null }, { passed: null, skipped: null, failed: null }]);
+  assert.deepEqual([buildCiCountsSummary({ old: { conclusion: "success", goPassed: 1, at: "2026-01-01T00:00:00Z", runId: 1 } }, "head", true).stale, buildCiCountsSummary({}, "head", false).status], [true, "error"]);
+  const { cache } = await collectCIDurations(
+    [{ id: 9, run_attempt: 2, head_sha: "s1", conclusion: "success", updated_at: "2026-01-02T00:00:00Z" }],
+    async () => ({ jobs: [{ name: "go-test (ubuntu-latest)", steps: [{ name: "Run Go tests (Linux)", started_at: "2026-01-02T00:00:00Z", completed_at: "2026-01-02T00:00:10Z" }] }] }),
+    { s1: { runId: 9, runAttempt: 1, conclusion: "success", goSec: 5, webSec: 5, at: "2026-01-01T00:00:00Z" } },
+    async () => ({ goPassed: 5, goSkipped: 1, goFailed: 0, webPassed: 8, webSkipped: 0, webFailed: 0 }),
+  );
+  assert.deepEqual([cache.s1.runAttempt, cache.s1.goPassed], [2, 5]);
 });

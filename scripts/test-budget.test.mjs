@@ -37,6 +37,8 @@ test("createGoStreamParser extracts top-level tests, skips subtests & cached pac
   const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
   const events = [
     { Action: "pass", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast/sub1", Elapsed: 9.5 },
+    { Action: "skip", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast/skipsub", Elapsed: 0 },
+    { Action: "skip", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestSkippedTop", Elapsed: 0 },
     { Action: "pass", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast", Elapsed: 1.25 },
     { Action: "output", Package: "github.com/meow-club/clowder-ai-air/internal/engine", Test: "TestBroken", Output: "    boom: assertion failed\n" },
     { Action: "fail", Package: "github.com/meow-club/clowder-ai-air/internal/engine", Test: "TestBroken", Elapsed: 0.42 },
@@ -57,6 +59,7 @@ test("createGoStreamParser extracts top-level tests, skips subtests & cached pac
   assert.equal(res.tests[0].sec, 1.25);
   assert.equal(res.failedTests, 1);
   assert.equal(res.failedPackages, 1);
+  assert.equal(res.skippedTests, 1);
   assert.ok(failLogs.some((s) => s.includes("boom: assertion failed")));
   assert.equal(donePkgs.find((x) => x.pkg === "internal/cached")?.cached, true);
   assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.sec, 5.5);
@@ -77,10 +80,12 @@ test("parseNodeTapLines parses top-level TAP durations and ignores nested subtes
     "  ---",
     "  duration_ms: 2150.4",
     "  ...",
+    "ok 3 - skipped unit # SKIP reason",
     "# duration_ms 2300.0",
   ];
   const parsed = parseNodeTapLines(tap);
   assert.equal(parsed.passCount, 1);
+  assert.equal(parsed.skipCount, 1);
   assert.equal(parsed.failedTests, 1);
   assert.equal(parsed.totalSec, 2.3);
   assert.deepEqual(

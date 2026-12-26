@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const HEALTH_COLLECT_SCRIPTS = [
-  "collect.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "template.html", "health.css", "health.js", "scan.go",
+  "collect.mjs", "check.mjs", "review_warn.mjs", "rsi_probe.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "template.html", "health.css", "health.js", "scan.go",
 ];
 export const HEALTH_CHECK_SCRIPTS = ["check.mjs", "review_warn.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "scan.go"];
 export const HEALTH_PROBE_SCRIPTS = [...HEALTH_CHECK_SCRIPTS, "collect.mjs", "rsi_probe.mjs"];

@@ -45,14 +45,19 @@ const KPI_METRICS = [
     sub: (c) => `业务 ${((c.goBiz + c.webBiz) / 1000).toFixed(1)}k · 测试 ${c.testRatio}% · 重复 ${(c.dupRate ?? 0).toFixed(1)}%`,
   },
   {
-    key: "tests", name: "测试总数", color: "#0f7b6c", higherIsGood: true,
-    desc: "Go Test 函数 + 前端 Vitest 用例",
+    key: "tests", name: "测试总数（静态估算）", color: "#0f7b6c", higherIsGood: true,
+    desc: "Go Test 函数 + 前端 node --test 用例静态声明数（与 CI 实跑分离）",
     fmt: (v) => (v == null ? "—" : v.toLocaleString("zh-CN")), fmtShort: (v) => String(v), fmtDelta: (d) => signOf(d) + d,
-    sub: (c) => `Go ${c.goTests} · 前端 ${c.webTests}`,
+    sub: (c) => {
+      const ci = DATA.ciCounts;
+      const run = !ci || ci.status === "missing" ? "CI 实跑未采" : ci.status === "error" ? "CI 采集失败"
+        : `CI Go ${ci.goPassed ?? "—"}(跳${ci.goSkipped ?? "—"}) · Web ${ci.webPassed ?? "—"}(跳${ci.webSkipped ?? "—"})${ci.stale ? " · 滞后" : ""}`;
+      return `静态 Go ${c.goTests} · Web ${c.webTests} · ${run}`;
+    },
   },
   {
     key: "testSec", name: "CI 测试耗时", color: "#c47f17", sparse: true, threshold: 240, thresholdLabel: "4m 警戒线", higherIsWorse: true,
-    desc: "GitHub Actions 实测（Go -race + 前端 Vitest，两步累计·非墙钟）",
+    desc: "GitHub Actions 实测（Go -race + 前端 node --test，两步累计·非墙钟）",
     fmt: fmtSec, fmtShort: fmtSec, fmtDelta: (d) => `${signOf(d)}${Math.round(d)}s`,
     sub: (_c, m) => {
       if (!m) return "暂无 CI 实测记录";
@@ -298,15 +303,17 @@ function renderHeader() {
   const repoBtn = document.getElementById("repoLinkBtn");
   if (repoBtn) repoBtn.href = repoUrl;
 
-  const chip = document.getElementById("healthChip");
+  const chip = document.getElementById("healthChip"), ci = DATA.ciCounts;
   if (chip && latest) {
-    const over = latest.complexity >= 1.8;
+    const ciFlag = ci?.status === "error" ? " · CI采集失败" : ci?.stale ? " · CI滞后" : "";
+    const over = latest.complexity >= 1.8 || ci?.status === "error" || Boolean(ci?.stale);
     chip.classList.toggle("is-warn", over);
-    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(2)}x` : `状态健康 · ${latest.complexity.toFixed(2)}x / 1.80x`}`;
+    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(2)}x${ciFlag}` : `状态健康 · ${latest.complexity.toFixed(2)}x / 1.80x`}`;
   }
   const footer = document.getElementById("siteFooter");
   if (footer && latest) {
-    footer.innerHTML = `<div class="footer-brand"><img src="./icon-192.png" alt="" onerror="this.src='./favicon.svg';this.onerror=null;" /><span>猫咖防腐化监控 · 每次提交自动采样与棘轮守门</span></div><div class="mono">main @ ${latest.h} · ${DATA.commits.length} commits · ${DATA.ciMeasuredCount} CI 实测</div>`;
+    const shaNote = ci?.measuredSha ? ` · CI @ ${ci.measuredSha.slice(0, 7)}${ci.stale ? "(滞后)" : ""}` : "";
+    footer.innerHTML = `<div class="footer-brand"><img src="./icon-192.png" alt="" onerror="this.src='./favicon.svg';this.onerror=null;" /><span>猫咖防腐化监控 · 每次提交自动采样与棘轮守门</span></div><div class="mono">main @ ${latest.h} · ${DATA.commits.length} commits · ${DATA.ciMeasuredCount} CI 实测${shaNote}</div>`;
   }
 
   const el = document.getElementById("globalAuthors");
@@ -555,76 +562,43 @@ function renderEvoCabin() {
   const targets = Array.isArray(rsi.targets) ? rsi.targets : [], hotspots = Array.isArray(rsi.fixHotspots) ? rsi.fixHotspots : [], rFiles = Array.isArray(r.files) ? r.files : [];
   const quietMsg = (txt) => `<div style="font-size:12.5px;color:var(--ink-3);padding:10px 0">${txt}</div>`;
 
-  const fileRowsHtml = rFiles.length
-    ? rFiles.map((f) => {
-        const pct = f.limit > 0 ? Math.min(100, Math.round((f.loc / f.limit) * 100)) : 100;
-        const cls = f.headroom <= 0 ? "is-over" : f.headroom <= 15 ? "is-tight" : "";
-        return `
-          <div class="clean-row evo-row">
-            <a class="evo-row-main" href="${blobBase}/${encodeURI(f.path)}" target="_blank" rel="noopener">${renderEvoPathHtml(f.path)}</a>
-            <div class="evo-row-meta">
-              <div class="evo-headroom-bar" title="${pct}% (${f.loc}/${f.limit})"><div class="evo-headroom-fill ${cls}" style="width:${pct}%"></div></div>
-              <span class="mono" style="font-size:12px;color:var(--ink-2);min-width:86px;text-align:right;font-variant-numeric:tabular-nums">${f.loc.toLocaleString("zh-CN")}/${f.limit.toLocaleString("zh-CN")}</span>
-              <span class="badge ${f.headroom <= 0 ? "badge-red" : f.headroom <= 15 ? "badge-amber" : "badge-green"} mono" style="min-width:68px;justify-content:center">${f.headroom <= 0 ? `超 ${Math.abs(f.headroom)} 行` : `余 ${f.headroom} 行`}</span>
-            </div>
-          </div>`;
-      }).join("")
-    : quietMsg("当前无超长豁免文件 🎉");
-
-  const kindBadge = { monolith: ["badge-amber", "豁免紧绷"], rework_hotspot: ["badge-blue", "高频修复"], duplicate: ["badge-purple", "相似重复"] };
-  const targetRowsHtml = targets.length
-    ? targets.map((t) => {
-        const [bCls, bLabel] = kindBadge[t.kind] || ["badge-blue", t.kind || "靶点"];
-        return `
-          <div class="clean-row evo-row">
-            <span class="badge ${bCls}" style="flex-shrink:0">${bLabel}</span>
-            <a class="evo-row-main" href="${blobBase}/${encodeURI(t.path)}${t.line > 1 ? `#L${t.line}` : ""}" target="_blank" rel="noopener">
-              ${renderEvoPathHtml(t.path)}
-              <div style="font-size:11.5px;color:var(--ink-3);margin-top:1px">${escapeHtml(t.reason || "")}</div>
-            </a>
-            <div class="evo-row-meta">
-              <span class="mono" style="font-size:12px;color:var(--ink-strong);text-align:right;font-variant-numeric:tabular-nums">${escapeHtml(t.metric || "")}</span>
-            </div>
-          </div>`;
-      }).join("")
-    : quietMsg("暂无明显进化靶点");
-
+  const evoRow = (href, main, meta, pre = "") => `<div class="clean-row evo-row">${pre}<a class="evo-row-main" href="${href}" target="_blank" rel="noopener">${main}</a><div class="evo-row-meta">${meta}</div></div>`;
+  const evoCard = (title, sub, body) => `<div class="card card-pad"><div class="section-head"><span class="section-title">${title}</span><span class="section-sub">${sub}</span></div>${body}</div>`;
+  const monoSpan = (txt, style = "") => `<span class="mono" style="font-size:12px;text-align:right;font-variant-numeric:tabular-nums;${style}">${txt}</span>`;
+  const kindBadge = {
+    "ratchet-violation": ["badge-red", "门禁违规"], "runtime-slow": ["badge-red", "慢请求"], "bench-mem-regression": ["badge-red", "基准回归"],
+    "ci-duration-regression": ["badge-amber", "CI 偏慢"], "monitor-stale": ["badge-amber", "采样滞后"], "collection-integrity": ["badge-amber", "采集缺测"],
+    "rework-hotspot": ["badge-blue", "高频返修"], "conserved-spike": ["badge-purple", "守恒量陡增"], "compat-sunset-soon": ["badge-amber", "兼容到期"], "ratchet-tighten": ["badge-green", "可收紧"],
+  };
+  const fileRowsHtml = rFiles.map((f) => {
+    const pct = f.limit > 0 ? Math.min(100, Math.round((f.loc / f.limit) * 100)) : 100;
+    const cls = f.headroom <= 0 ? "is-over" : f.headroom <= 15 ? "is-tight" : "";
+    const bCls = f.headroom <= 0 ? "badge-red" : f.headroom <= 15 ? "badge-amber" : "badge-green";
+    return evoRow(`${blobBase}/${encodeURI(f.path)}`, renderEvoPathHtml(f.path),
+      `<div class="evo-headroom-bar" title="${pct}% (${f.loc}/${f.limit})"><div class="evo-headroom-fill ${cls}" style="width:${pct}%"></div></div>${monoSpan(`${f.loc.toLocaleString("zh-CN")}/${f.limit.toLocaleString("zh-CN")}`, "color:var(--ink-2);min-width:86px")}<span class="badge ${bCls} mono" style="min-width:68px;justify-content:center">${f.headroom <= 0 ? `超 ${Math.abs(f.headroom)} 行` : `余 ${f.headroom} 行`}</span>`);
+  }).join("") || quietMsg("当前无超长豁免文件 🎉");
+  const targetRowsHtml = targets.map((t) => {
+    const [bCls, bLabel] = kindBadge[t.kind] || ["badge-blue", t.kind || "靶点"];
+    const ev = Array.isArray(t.evidence) ? t.evidence[0] || "" : "";
+    return evoRow(`${blobBase}/${encodeURI(t.path)}${t.line > 1 ? `#L${t.line}` : ""}`,
+      `${renderEvoPathHtml(t.path)}<div style="font-size:11.5px;color:var(--ink-3);margin-top:1px">${escapeHtml(t.reason || "")}</div>`,
+      monoSpan(escapeHtml(ev), "color:var(--ink-strong)"), `<span class="badge ${bCls}" style="flex-shrink:0">${bLabel}</span>`);
+  }).join("") || quietMsg("当前无进化候选 🎉");
   const targetPaths = new Set(targets.map((t) => t.path));
   const displayHotspots = hotspots.filter((h) => !targetPaths.has(h.path));
-  const hotspotRowsHtml = (displayHotspots.length ? displayHotspots : hotspots.slice(0, 5)).map((h) => `
-    <div class="clean-row evo-row">
-      <a class="evo-row-main" href="${blobBase}/${encodeURI(h.path)}" target="_blank" rel="noopener">${renderEvoPathHtml(h.path)}</a>
-      <div class="evo-row-meta">
-        <span class="mono" style="font-size:12px;color:var(--ink-strong);min-width:62px;text-align:right;font-variant-numeric:tabular-nums">修复 ${h.fixCount} 次</span>
-        <span class="mono" style="font-size:11.5px;color:var(--ink-3);min-width:54px;text-align:right;font-variant-numeric:tabular-nums">共改 ${h.totalCount}</span>
-        <span class="mono" style="font-size:11.5px;color:var(--ink-3);min-width:56px;text-align:right;font-variant-numeric:tabular-nums">${(h.loc || 0).toLocaleString("zh-CN")} 行</span>
-      </div>
-    </div>`
+  const hotspotRowsHtml = (displayHotspots.length ? displayHotspots : hotspots.slice(0, 5)).map((h) =>
+    evoRow(`${blobBase}/${encodeURI(h.path)}`, renderEvoPathHtml(h.path),
+      `${monoSpan(`修复 ${h.fixCount} 次`, "color:var(--ink-strong);min-width:62px")}${monoSpan(`共改 ${h.totalCount}`, "color:var(--ink-3);min-width:54px")}${monoSpan(`${(h.loc || 0).toLocaleString("zh-CN")} 行`, "color:var(--ink-3);min-width:56px")}`)
   ).join("") || quietMsg("近 100 次提交无高频修复聚集");
-
   const statCards = [
-    ["豁免文件已毕业", r.graduated ?? 0, `当前豁免中 ${r.exemptFiles ?? 0} 份`],
-    ["巨石文件 ≥1k", r.monoliths ?? 0, `余量 ≤5 行：${r.headroomZero ?? 0} 份`],
-    ["历史棘轮更新", r.tightenCount100 ?? 0, `业务债务上限 ${r.maxCodeDebtMarkers ?? 0}`],
-    ["守卫规则 / 复盘", `${meta.guardRules ?? 0} / ${meta.postmortems ?? 0}`, "check.mjs + Guard · postmortem"],
+    ["豁免文件已毕业", r.graduated ?? 0, `当前豁免中 ${r.exemptFiles ?? 0} 份`], ["巨石文件 ≥1k", r.monoliths ?? 0, `余量 ≤5 行：${r.headroomZero ?? 0} 份`],
+    ["历史棘轮更新", r.tightenCount100 ?? 0, `业务债务上限 ${r.maxCodeDebtMarkers ?? 0}`], ["守卫规则 / 复盘", `${meta.guardRules ?? 0} / ${meta.postmortems ?? 0}`, "check.mjs + Guard · postmortem"],
     ["Web 基准覆盖率", `${meta.webBenchCoverage ?? 0}%`, meta.benchTotal > 0 ? `${meta.webBenchCount ?? 0}/${meta.benchTotal} (${meta.webBenchCoverage ?? 0}%)` : "0/0"],
   ];
-
-  host.innerHTML = `
-    <div class="evo-summary-grid">${statCards.map(([label, val, sub]) => `<div class="evo-stat-card"><div class="evo-stat-label">${label}</div><div class="evo-stat-val">${val}</div><div class="evo-stat-sub">${sub}</div></div>`).join("")}</div>
-    <div class="grid-2" style="margin-bottom:14px">
-      <div class="card card-pad"><div class="section-head"><span class="section-title">棘轮毕业与豁免余量</span><span class="section-sub mono">缓冲 +${r.fileBuffer ?? 50} 行 · 源码固定 ${escapeHtml(commitRef.slice(0, 7))}</span></div><div class="clean-list">${fileRowsHtml}</div></div>
-      <div class="card card-pad"><div class="section-head"><span class="section-title">下一进化靶点 Top ${targets.length}</span><span class="section-sub">确定性只读筛选 · 无综合假总分</span></div><div class="clean-list">${targetRowsHtml}</div></div>
-    </div>
-    <div class="grid-2">
-      <div class="card card-pad"><div class="section-head"><span class="section-title">高频修复热点 Top ${hotspots.length}（近 100 提交）</span><span class="section-sub">仅统计非测试源码</span></div><div class="clean-list">${hotspotRowsHtml}</div></div>
-      <div class="card card-pad"><div class="section-head"><span class="section-title">守卫与复盘 · 公私闭环边界</span><span class="section-sub">0 新表 · 物理隔离</span></div>
-        <div class="evo-boundary-grid">
-          <div class="evo-boundary-box"><div class="evo-boundary-title"><span class="badge badge-green">公开只读真源</span></div><ul class="evo-boundary-list"><li>仓库结构、棘轮水位、公开 CI 与基准趋势</li><li>所有靶点直链对应 commit 源码行号</li><li>不含本机 Token、费用、会话或私有记忆</li></ul></div>
-          <div class="evo-boundary-box"><div class="evo-boundary-title"><span class="badge badge-blue">本机零出机 L3 闭环</span></div><ul class="evo-boundary-list"><li>确定性探针低噪筛选（无命中 0 Token）</li><li>命中经 <code>clowder ask</code> 人工拍板后开 worktree</li><li>验收通过后由 <code>make health-ratchet</code> 单向收紧</li></ul></div>
-        </div>
-      </div>
-    </div>`;
+  const boundaryBox = (cls, title, items) => `<div class="evo-boundary-box"><div class="evo-boundary-title"><span class="badge ${cls}">${title}</span></div><ul class="evo-boundary-list">${items.map((x) => `<li>${x}</li>`).join("")}</ul></div>`;
+  host.innerHTML = `<div class="evo-summary-grid">${statCards.map(([l, v, s]) => `<div class="evo-stat-card"><div class="evo-stat-label">${l}</div><div class="evo-stat-val">${v}</div><div class="evo-stat-sub">${s}</div></div>`).join("")}</div>`
+    + `<div class="grid-2" style="margin-bottom:14px">${evoCard("棘轮毕业与豁免余量", `<span class="mono">缓冲 +${r.fileBuffer ?? 50} 行 · 源码固定 ${escapeHtml(commitRef.slice(0, 7))}</span>`, `<div class="clean-list">${fileRowsHtml}</div>`)}${evoCard(`下一进化靶点 Top ${targets.length}`, "确定性只读筛选 · 无综合假总分", `<div class="clean-list">${targetRowsHtml}</div>`)}</div>`
+    + `<div class="grid-2">${evoCard(`高频修复热点 Top ${hotspots.length}（近 100 提交）`, "仅统计非测试源码", `<div class="clean-list">${hotspotRowsHtml}</div>`)}${evoCard("守卫与复盘 · 公私闭环边界", "0 新表 · 物理隔离", `<div class="evo-boundary-grid">${boundaryBox("badge-green", "公开只读真源", ["仓库结构、棘轮水位、公开 CI 与基准趋势", "所有靶点直链对应 commit 源码行号", "不含本机 Token、费用、会话或私有记忆"])}${boundaryBox("badge-blue", "本机零出机 L3 闭环", ["确定性探针低噪筛选（无命中 0 Token）", "命中经 <code>clowder ask</code> 人工拍板后开 worktree", "验收通过后由 <code>make health-ratchet</code> 单向收紧"])}</div>`)}</div>`;
 }
 
 function renderAll() {
