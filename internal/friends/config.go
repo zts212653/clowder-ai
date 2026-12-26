@@ -48,7 +48,7 @@ func EffectiveRequestDelivery(raw string) string {
 
 func EffectiveReplyPolicy(f Friend) string {
 	switch f.ReplyPolicy {
-	case "", ReplyPolicyAuto:
+	case ReplyPolicyAuto:
 		return ReplyPolicyAuto
 	default:
 		return ReplyPolicyAskBeforeSend
@@ -450,7 +450,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 	if f.AddedAt == "" {
 		f.AddedAt = now
 	}
-	f.ReplyPolicy = ReplyPolicyAuto
+	f.ReplyPolicy = ReplyPolicyAskBeforeSend
 	fs.state.Friends = append([]Friend{f}, fs.state.Friends...)
 	return fs.saveLocked()
 }

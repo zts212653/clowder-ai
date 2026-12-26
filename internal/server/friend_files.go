@@ -212,6 +212,7 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 			DisplayContent: displayContent,
 			Attachments:    outboundAtts,
 			DirectHuman:    directHuman,
+			Approved:       approved,
 			Offline:        res.Offline,
 			ErrorText:      res.Error,
 		})

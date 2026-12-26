@@ -251,11 +251,11 @@ func TestGroupSealedInviteSecurityAndTokenIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.WakePolicy != store.GroupWakeFriends {
-		t.Fatalf("new invited group WakePolicy = %q, want %q", g.WakePolicy, store.GroupWakeFriends)
+	if g.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("new invited group WakePolicy = %q, want %q", g.WakePolicy, store.GroupWakeConfirm)
 	}
-	// Update to confirm and re-accept invite -> must preserve confirm.
-	g.WakePolicy = store.GroupWakeConfirm
+	// Update to friends and re-accept invite -> must preserve existing friends policy.
+	g.WakePolicy = store.GroupWakeFriends
 	if _, err := stB.UpsertCatGroup(ctx, g); err != nil {
 		t.Fatal(err)
 	}
@@ -266,8 +266,8 @@ func TestGroupSealedInviteSecurityAndTokenIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g2.WakePolicy != store.GroupWakeConfirm {
-		t.Fatalf("existing group WakePolicy overwritten: got %q, want %q", g2.WakePolicy, store.GroupWakeConfirm)
+	if g2.WakePolicy != store.GroupWakeFriends {
+		t.Fatalf("existing group WakePolicy overwritten: got %q, want %q", g2.WakePolicy, store.GroupWakeFriends)
 	}
 
 	// 6. Unilateral unfriend + re-invite: once B removes friendID from trusted friends, a new invite from friendID is rejected.

@@ -526,19 +526,32 @@ export const topicsApi = {
       decidedBy?: string;
       expectedVersion?: number;
     },
+    hostId?: string,
   ) =>
-    req<Approval>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    req<Approval>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+      hostId,
+    ),
 
-  getApprovalEvolution: (approvalId: string) =>
-    req<EvolutionDetailResponse>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/evolution`),
+  getApprovalEvolution: (approvalId: string, hostId?: string) =>
+    req<EvolutionDetailResponse>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/evolution`,
+      undefined,
+      hostId,
+    ),
 
-  undoApproval: (approvalId: string) =>
-    req<EvolutionUndoResult>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/undo`, {
-      method: "POST",
-    }),
+  undoApproval: (approvalId: string, hostId?: string) =>
+    req<EvolutionUndoResult>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/undo`,
+      {
+        method: "POST",
+      },
+      hostId,
+    ),
 
   cancelApproval: (approvalId: string, reason?: string) =>
     req<Approval>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/cancel`, {

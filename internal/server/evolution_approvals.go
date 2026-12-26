@@ -518,6 +518,13 @@ func isAgentOrCLIRequest(r *http.Request) bool {
 		strings.TrimSpace(r.Header.Get("X-Clowder-Agent-Id")) != "" ||
 		strings.TrimSpace(r.Header.Get("X-Clowder-Topic-Id")) != ""
 }
+func (s *Server) rejectAgentOrCLIRequest(w http.ResponseWriter, r *http.Request, msg string) bool {
+	if isAgentOrCLIRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New(msg))
+		return true
+	}
+	return false
+}
 func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, msg string) bool {
 	if relay.IsRemoteTunnel(r.Context()) || isAgentOrCLIRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New(msg))
@@ -536,7 +543,7 @@ func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPref
 	writeErrWithFields(w, http.StatusConflict, pre, fields)
 }
 func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Request) {
-	if s.rejectNonHumanRequest(w, r, "进化提案详情仅限本机人类查看") {
+	if s.rejectAgentOrCLIRequest(w, r, "进化提案详情仅限人类界面查看，Agent/CLI 不能自行操作") {
 		return
 	}
 	approval, err := s.store.GetApproval(r.Context(), strings.TrimSpace(r.PathValue("id")))
@@ -580,7 +587,7 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, resp)
 }
 func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
-	if s.rejectNonHumanRequest(w, r, "撤回进化提案仅限本机人类操作") {
+	if s.rejectAgentOrCLIRequest(w, r, "撤回进化提案仅限人类界面操作，Agent/CLI 不能自行操作") {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))

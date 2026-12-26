@@ -4,22 +4,41 @@ import (
 	"sync"
 )
 
-// Win32 message constants used by the Windows activation focus deferrer.
+// Win32 message constants used by the Windows frameless window lifecycle
+// interceptor (deferred activation focus + live maximized work-area clamping).
 // Kept OS-independent so the state machine is unit-tested on all platforms.
 const (
-	winMsgDestroy           uint32 = 0x0002 // WM_DESTROY
-	winMsgActivate          uint32 = 0x0006 // WM_ACTIVATE
-	winMsgSetFocus          uint32 = 0x0007 // WM_SETFOCUS
-	winActivateInactive            = 0      // WA_INACTIVE
-	winDeferredWebviewFocus uint32 = 0x8000 + 668
+	winMsgDestroy               uint32 = 0x0002 // WM_DESTROY
+	winMsgActivate              uint32 = 0x0006 // WM_ACTIVATE
+	winMsgSetFocus              uint32 = 0x0007 // WM_SETFOCUS
+	winMsgShowWindow            uint32 = 0x0018 // WM_SHOWWINDOW
+	winMsgSettingChange         uint32 = 0x001A // WM_SETTINGCHANGE
+	winMsgDisplayChange         uint32 = 0x007E // WM_DISPLAYCHANGE
+	winMsgNCCalcSize            uint32 = 0x0083 // WM_NCCALCSIZE
+	winMsgDPIChanged            uint32 = 0x02E0 // WM_DPICHANGED
+	winSPISetWorkArea                  = 0x002F // SPI_SETWORKAREA
+	winActivateInactive                = 0      // WA_INACTIVE
+	winDeferredWebviewFocus     uint32 = 0x8000 + 668
+	winRefreshMaximisedWorkArea uint32 = 0x8000 + 669
 )
 
+type winRect struct{ Left, Top, Right, Bottom int32 }
+
+func (r winRect) empty() bool { return r.Right <= r.Left || r.Bottom <= r.Top }
+
 type winFocusOps struct {
-	defWindowProc    func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr
-	extendFrame      func(hwnd uintptr)
-	postMessage      func(hwnd uintptr, msg uint32, wp, lp uintptr)
-	foregroundWindow func() uintptr
-	isWindowEnabled  func(hwnd uintptr) bool
+	taskbarCreatedMsg uint32
+	defWindowProc     func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr
+	extendFrame       func(hwnd uintptr)
+	postMessage       func(hwnd uintptr, msg uint32, wp, lp uintptr)
+	foregroundWindow  func() uintptr
+	isWindowEnabled   func(hwnd uintptr) bool
+	isMaximised       func(hwnd uintptr) bool
+	isVisible         func(hwnd uintptr) bool
+	workArea          func(hwnd uintptr, rect *winRect) (winRect, bool)
+	clientScreenRect  func(hwnd uintptr) (winRect, bool)
+	nccalcRect        func(lp uintptr) *winRect
+	setWindowRect     func(hwnd uintptr, rect winRect)
 }
 
 type trackedWin struct {
@@ -28,13 +47,15 @@ type trackedWin struct {
 	frameless       bool
 	focus           func()
 	isMinimised     func() bool
+	isFullscreen    func() bool
 	onActivated     func()
 	shouldSkipFocus func() bool
 
 	// UI-thread-only fields (mutated solely inside WndProc on the Win32 UI thread).
-	activatingDepth int
-	pending         bool
-	pendingGen      uintptr
+	activatingDepth        int
+	pending                bool
+	pendingGen             uintptr
+	workAreaRefreshPending bool
 }
 
 // winFocusDeferrer works around wailsapp/wails#6595 (WebView2Feedback#5799 /
@@ -100,11 +121,34 @@ func (d *winFocusDeferrer) find(hwnd uintptr) *trackedWin {
 	return nil
 }
 
+func (d *winFocusDeferrer) isWorkAreaRefreshTrigger(msg uint32, wp uintptr) bool {
+	switch msg {
+	case winMsgDisplayChange, winMsgDPIChanged:
+		return true
+	case winMsgSettingChange:
+		return wp == winSPISetWorkArea
+	case winMsgShowWindow:
+		return wp != 0
+	default:
+		return d.ops.taskbarCreatedMsg != 0 && msg == d.ops.taskbarCreatedMsg
+	}
+}
+
+func (d *winFocusDeferrer) isMaximisedFrameless(hwnd uintptr, entry *trackedWin) bool {
+	return entry.frameless &&
+		d.ops.isMaximised != nil && d.ops.isMaximised(hwnd) &&
+		(entry.isMinimised == nil || !entry.isMinimised()) &&
+		(entry.isFullscreen == nil || !entry.isFullscreen())
+}
+
 func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) {
 	switch msg {
-	case winMsgActivate, winMsgSetFocus, winDeferredWebviewFocus, winMsgDestroy:
+	case winMsgActivate, winMsgSetFocus, winDeferredWebviewFocus, winMsgDestroy,
+		winMsgNCCalcSize, winRefreshMaximisedWorkArea:
 	default:
-		return 0, false
+		if !d.isWorkAreaRefreshTrigger(msg, wp) {
+			return 0, false
+		}
 	}
 
 	entry := d.find(hwnd)
@@ -114,10 +158,48 @@ func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintpt
 
 	switch msg {
 	case winMsgDestroy:
-		entry.pending = false
+		entry.pending, entry.workAreaRefreshPending = false, false
 		entry.pendingGen++
 		d.remove(entry)
 		return 0, false
+
+	case winMsgNCCalcSize:
+		// Clamp maximized frameless client rect to the monitor's live rcWork rather
+		// than Wails v3's cached ScreenManager.PhysicalWorkArea, which can lag
+		// behind SPI_SETWORKAREA / WM_DPICHANGED / Explorer restarts.
+		if wp == 0 || lp == 0 || !d.isMaximisedFrameless(hwnd, entry) ||
+			d.ops.nccalcRect == nil || d.ops.workArea == nil {
+			return 0, false
+		}
+		rc := d.ops.nccalcRect(lp)
+		if rc == nil {
+			return 0, false
+		}
+		work, ok := d.ops.workArea(hwnd, rc)
+		if !ok || work.empty() {
+			return 0, false
+		}
+		*rc = work
+		return 0, true
+
+	case winRefreshMaximisedWorkArea:
+		entry.workAreaRefreshPending = false
+		if !d.isMaximisedFrameless(hwnd, entry) ||
+			(d.ops.isVisible != nil && !d.ops.isVisible(hwnd)) ||
+			d.ops.workArea == nil || d.ops.setWindowRect == nil {
+			return 0, true
+		}
+		work, ok := d.ops.workArea(hwnd, nil)
+		if !ok || work.empty() {
+			return 0, true
+		}
+		if d.ops.clientScreenRect != nil {
+			if cur, curOK := d.ops.clientScreenRect(hwnd); curOK && cur == work {
+				return 0, true
+			}
+		}
+		d.ops.setWindowRect(hwnd, work)
+		return 0, true
 
 	case winMsgActivate:
 		activeState := wp & 0xffff
@@ -185,7 +267,12 @@ func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintpt
 			entry.focus()
 		}
 		return 0, true
-	}
 
-	return 0, false
+	default:
+		if d.isWorkAreaRefreshTrigger(msg, wp) && d.isMaximisedFrameless(hwnd, entry) && !entry.workAreaRefreshPending && d.ops.postMessage != nil {
+			entry.workAreaRefreshPending = true
+			d.ops.postMessage(hwnd, winRefreshMaximisedWorkArea, 0, 0)
+		}
+		return 0, false
+	}
 }
