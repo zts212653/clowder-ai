@@ -13,65 +13,27 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const (
-	maxAnchorRunes        = 600
-	anchorTitleRunes      = 36
-	anchorOutcomeRunes    = 40
-	anchorNoteRunes       = 100
-	anchorSecondNoteRunes = 40
-	anchorSummaryRunes    = 50
-	anchorHumanRunes      = 100
-	anchorOriginRunes     = 120
-	anchorOriginMinRunes  = 60
-	anchorOriginStep      = 20
-	anchorDecisionLimit   = 2
-	anchorLatestLimit     = 2
-)
+const maxAnchorRunes = 600
+const anchorSummaryRunes = 50
 
-type anchorMsgRef struct {
-	seq int64
-	at  time.Time
+type anchorItem struct {
+	line string
+	seq  int64
+	at   time.Time
 }
 
 type anchorScan struct {
 	firstHuman  int
-	recentHuman [anchorLatestLimit]int
-	cardRefs    map[string]anchorMsgRef
-	receiptRefs map[string]anchorMsgRef
+	recentHuman [2]int
+	cardRefs    map[string]anchorItem
+	receiptRefs map[string]anchorItem
 }
 
-type anchorItem struct {
-	isOrigin     bool
-	at           time.Time
-	seq          int64
-	line         string
-	baseLine     string
-	detailOn     bool
-	originText   string
-	originBudget int
-}
-
-// buildTopicAnchor renders the per-turn hot anchor for ordinary public topics.
-// DMs and friend topics skip it (and skip the approval query). The anchor is
-// derived deterministically from in-memory history plus one bounded handled
-// decision lookup; it never feeds DeliveredMessageIDs or seen state.
-func (e *Engine) buildTopicAnchor(
-	ctx context.Context,
-	tp store.Topic,
-	allMsgs []store.Message,
-	trigger store.Message,
-	isDM bool,
-	loc i18n.Locale,
-) string {
+func (e *Engine) buildTopicAnchor(ctx context.Context, tp store.Topic, allMsgs []store.Message, trigger store.Message, isDM bool, loc i18n.Locale) string {
 	if isDM || store.IsFriendTopicExternalKey(tp.ExternalKey) {
 		return ""
 	}
-	decisions, err := e.store.ListApprovals(ctx, store.ApprovalFilter{
-		TopicID: tp.ID,
-		Status:  "handled",
-		Kind:    store.ApprovalKindDecision,
-		Limit:   8,
-	})
+	decisions, err := e.store.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "handled", Kind: store.ApprovalKindDecision, Limit: 8})
 	if err != nil {
 		decisions = nil
 	}
@@ -80,79 +42,24 @@ func (e *Engine) buildTopicAnchor(
 	return b.String()
 }
 
-func writeTopicAnchor(
-	b *strings.Builder,
-	allMsgs []store.Message,
-	trigger store.Message,
-	decisions []store.Approval,
-	loc i18n.Locale,
-) {
-	c := turnCopyForLocale(loc)
-	scan := scanAnchorMessages(allMsgs, trigger)
-	items := make([]anchorItem, 0, 1+anchorLatestLimit+anchorDecisionLimit)
-	if scan.firstHuman >= 0 {
-		m := &allMsgs[scan.firstHuman]
-		text := collapseAnchorText(m.Content)
-		items = append(items, anchorItem{
-			isOrigin:     true,
-			at:           m.CreatedAt,
-			seq:          m.Seq,
-			line:         anchorOriginLine(text, m.Seq, anchorOriginRunes, c),
-			originText:   text,
-			originBudget: anchorOriginRunes,
-		})
-	}
-	for j := 0; j < anchorLatestLimit; j++ {
-		idx := scan.recentHuman[j]
-		if idx < 0 || idx == scan.firstHuman || idx >= len(allMsgs) {
-			continue
-		}
-		m := &allMsgs[idx]
-		line := fmt.Sprintf(c.anchorLatestHumanFmt, m.Seq, clipAnchorText(collapseAnchorText(m.Content), anchorHumanRunes))
-		items = append(items, anchorItem{at: m.CreatedAt, seq: m.Seq, line: line, baseLine: line})
-	}
-	items = append(items, anchorDecisionItems(decisions, scan, c)...)
-	if len(items) == 0 {
-		return
-	}
-	slices.SortStableFunc(items, func(a, b anchorItem) int {
-		if order := a.at.Compare(b.at); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.seq, b.seq)
-	})
-	lines := fitAnchorLines(c.anchorHeader, items, c)
-	b.WriteString(strings.Join(lines, "\n"))
-}
-
-// scanAnchorMessages walks the topic history once, keeping only the indices of
-// the first and latest human messages plus approval card/receipt seq lookups.
 func scanAnchorMessages(allMsgs []store.Message, trigger store.Message) anchorScan {
-	scan := anchorScan{
-		firstHuman:  -1,
-		recentHuman: [anchorLatestLimit]int{-1, -1},
-		cardRefs:    map[string]anchorMsgRef{},
-		receiptRefs: map[string]anchorMsgRef{},
-	}
+	scan := anchorScan{firstHuman: -1, recentHuman: [2]int{-1, -1}, cardRefs: map[string]anchorItem{}, receiptRefs: map[string]anchorItem{}}
 	cardApprovalByMsgID := map[string]string{}
 	for i := range allMsgs {
 		m := &allMsgs[i]
 		if m.ApprovalID != "" {
-			scan.cardRefs[m.ApprovalID] = anchorMsgRef{seq: m.Seq, at: m.CreatedAt}
-			if m.ID != "" {
-				cardApprovalByMsgID[m.ID] = m.ApprovalID
-			}
+			scan.cardRefs[m.ApprovalID] = anchorItem{seq: m.Seq, at: m.CreatedAt}
+			cardApprovalByMsgID[m.ID] = m.ApprovalID
 		}
-		if m.SenderType == store.SenderSystem && m.TriggerMessageID != "" {
-			if approvalID, ok := cardApprovalByMsgID[m.TriggerMessageID]; ok {
-				scan.receiptRefs[approvalID] = anchorMsgRef{seq: m.Seq, at: m.CreatedAt}
-			}
+		if id := cardApprovalByMsgID[m.TriggerMessageID]; m.SenderType == store.SenderSystem && m.TriggerMessageID != "" && id != "" {
+			scan.receiptRefs[id] = anchorItem{seq: m.Seq, at: m.CreatedAt}
 		}
-		if !anchorHumanEligible(m, trigger) {
+		if m.Channel == store.ChannelDM || m.SenderType != store.SenderUser || (trigger.ID != "" && m.ID == trigger.ID) || strings.TrimSpace(m.Content) == "" {
 			continue
 		}
 		if scan.firstHuman < 0 {
 			scan.firstHuman = i
+			continue
 		}
 		scan.recentHuman[1] = scan.recentHuman[0]
 		scan.recentHuman[0] = i
@@ -160,167 +67,153 @@ func scanAnchorMessages(allMsgs []store.Message, trigger store.Message) anchorSc
 	return scan
 }
 
-func anchorHumanEligible(m *store.Message, trigger store.Message) bool {
-	if m.Channel == store.ChannelDM || m.SenderType != store.SenderUser {
-		return false
+func anchorDecisionPlacement(a *store.Approval, scan anchorScan) anchorItem {
+	ref := scan.receiptRefs[a.ID]
+	if a.DecidedAt != nil && !a.DecidedAt.IsZero() {
+		ref.at = *a.DecidedAt
+	} else if !a.UpdatedAt.IsZero() {
+		ref.at = a.UpdatedAt
 	}
-	if trigger.ID != "" && m.ID == trigger.ID {
-		return false
+	if ref.at.IsZero() && ref.seq == 0 {
+		return cmp.Or(scan.cardRefs[a.ID], anchorItem{at: a.CreatedAt})
 	}
-	return strings.TrimSpace(m.Content) != ""
+	return ref
 }
 
-func anchorDecisionItems(approvals []store.Approval, scan anchorScan, c *turnPromptCopy) []anchorItem {
-	items := make([]anchorItem, 0, anchorDecisionLimit)
-	for _, a := range approvals {
-		if len(items) >= anchorDecisionLimit {
-			break
+func compareAnchor(a, b anchorItem) int {
+	if n := a.at.Compare(b.at); n != 0 {
+		return n
+	}
+	return cmp.Compare(a.seq, b.seq)
+}
+
+type anchorField struct {
+	text       string
+	floor, cap int
+}
+
+// Charge every minimum before spending the remainder in argument order.
+func fillAnchor(rem int, fields ...*anchorField) int {
+	for _, f := range fields {
+		f.cap = min(f.cap, utf8.RuneCountInString(f.text))
+		f.floor = min(f.floor, f.cap)
+		rem -= f.floor
+	}
+	for _, f := range fields {
+		extra := min(rem, f.cap-f.floor)
+		rem -= extra
+		f.text = clipAnchorText(f.text, f.floor+extra)
+	}
+	return rem
+}
+
+func writeTopicAnchor(b *strings.Builder, msgs []store.Message, trigger store.Message, decisions []store.Approval, loc i18n.Locale) {
+	c := turnCopyForLocale(loc)
+	scan := scanAnchorMessages(msgs, trigger)
+	rem := maxAnchorRunes - utf8.RuneCountInString(c.anchorHeader)
+	items := make([]anchorItem, 0, 5)
+	human := func(idx int, format string, floor, cap int) (anchorItem, anchorField) {
+		if idx < 0 {
+			return anchorItem{}, anchorField{}
 		}
-		if a.Status == store.ApprovalCanceled {
+		m := &msgs[idx]
+		prefix := fmt.Sprintf(format, m.Seq, "")
+		return anchorItem{prefix, m.Seq, m.CreatedAt}, anchorField{collapseAnchorText(m.Content), floor, cap}
+	}
+	origin, goal := human(scan.firstHuman, c.anchorOriginFmt, 80, 120)
+	latest, correction := human(scan.recentHuman[0], c.anchorLatestHumanFmt, 90, 100)
+	previous, older := human(scan.recentHuman[1], c.anchorLatestHumanFmt, 24, 100)
+	for _, item := range []anchorItem{origin, latest} {
+		if item.line != "" {
+			rem -= 1 + utf8.RuneCountInString(item.line)
+		}
+	}
+	addPrevious := func() {
+		cost := 1 + utf8.RuneCountInString(previous.line)
+		if previous.line != "" && rem >= cost+older.floor {
+			rem = fillAnchor(rem-cost, &older)
+			previous.line += older.text
+			items = append(items, previous)
+		}
+	}
+	count := 0
+	for i := range decisions {
+		a := &decisions[i]
+		if a.Status == store.ApprovalCanceled || (a.Status == store.ApprovalRejected && strings.TrimSpace(a.DecisionReason) == "") {
 			continue
 		}
-		reason := collapseAnchorText(a.DecisionReason)
-		if a.Status == store.ApprovalRejected && reason == "" {
-			continue
+		item := anchorDecisionPlacement(a, scan)
+		if count == 1 && compareAnchor(previous, item) > 0 {
+			addPrevious()
+			previous.line = ""
 		}
-		seq, at := anchorDecisionPlacement(a, scan)
-		title := clipAnchorText(collapseAnchorText(a.Title), anchorTitleRunes)
-		noteBudget := anchorNoteRunes
-		if len(items) > 0 {
-			noteBudget = anchorSecondNoteRunes
+		label := ""
+		if item.seq > 0 {
+			label = fmt.Sprintf("#%d ", item.seq)
 		}
-		extra := ""
-		if reason != "" {
-			extra = fmt.Sprintf(c.anchorNoteFmt, clipAnchorText(reason, noteBudget))
-		}
-		seqLabel := ""
-		if seq > 0 {
-			seqLabel = fmt.Sprintf("#%d ", seq)
-		}
+		title := anchorField{collapseAnchorText(a.Title), 28, 36}
+		chosen := anchorField{"", 0, 40}
 		if a.Status == store.ApprovalApproved {
-			chosen := clipAnchorText(collapseAnchorText(a.ChosenOption), anchorOutcomeRunes)
-			base := fmt.Sprintf(c.anchorDecisionApprovedFmt, seqLabel, title, chosen, "")
-			full := fmt.Sprintf(c.anchorDecisionApprovedFmt, seqLabel, title, chosen, extra)
-			if extra == "" {
-				if summary := collapseAnchorText(a.Summary); summary != "" {
-					full = base + " (" + clipAnchorText(summary, anchorSummaryRunes) + ")"
-				}
+			chosen = anchorField{collapseAnchorText(a.ChosenOption), 28, 40}
+		}
+		note := anchorField{collapseAnchorText(a.DecisionReason), 90, 100}
+		render := func(t, o, r string) string {
+			extra := ""
+			if note.text != "" {
+				extra = fmt.Sprintf(c.anchorNoteFmt, r)
 			}
-			items = append(items, anchorItem{
-				at: at, seq: seq, line: full, baseLine: base,
-				detailOn: full != base,
-			})
-			continue
+			if a.Status == store.ApprovalApproved {
+				return fmt.Sprintf(c.anchorDecisionApprovedFmt, label, t, o, extra)
+			}
+			return fmt.Sprintf(c.anchorDecisionRejectedFmt, label, t, extra)
 		}
-		base := fmt.Sprintf(c.anchorDecisionRejectedFmt, seqLabel, title, "")
-		full := fmt.Sprintf(c.anchorDecisionRejectedFmt, seqLabel, title, extra)
-		items = append(items, anchorItem{
-			at: at, seq: seq, line: full, baseLine: base,
-			detailOn: full != base,
-		})
-	}
-	return items
-}
-
-func anchorDecisionPlacement(a store.Approval, scan anchorScan) (int64, time.Time) {
-	at := time.Time{}
-	if a.DecidedAt != nil {
-		at = *a.DecidedAt
-	}
-	if at.IsZero() {
-		at = a.UpdatedAt
-	}
-	if ref, ok := scan.receiptRefs[a.ID]; ok {
-		if at.IsZero() {
-			at = ref.at
-		}
-		return ref.seq, at
-	}
-	if !at.IsZero() {
-		return 0, at
-	}
-	if ref, ok := scan.cardRefs[a.ID]; ok {
-		return ref.seq, ref.at
-	}
-	return 0, a.CreatedAt
-}
-
-// fitAnchorLines enforces the hard rune cap without ever deleting the protected
-// original request: decision details are dropped oldest-first, then older
-// non-origin entries, and only as a last resort is the origin excerpt shortened
-// down to anchorOriginMinRunes.
-func fitAnchorLines(header string, items []anchorItem, c *turnPromptCopy) []string {
-	render := func(items []anchorItem) []string {
-		lines := make([]string, 0, len(items)+1)
-		lines = append(lines, header)
-		for i := range items {
-			lines = append(lines, items[i].line)
-		}
-		return lines
-	}
-	lines := render(items)
-	for anchorLinesRunes(lines) > maxAnchorRunes {
-		progressed := false
-		for i := range items {
-			if items[i].detailOn {
-				items[i].detailOn = false
-				items[i].line = items[i].baseLine
-				progressed = true
+		cost := 1 + utf8.RuneCountInString(render("", "", ""))
+		if count == 0 {
+			rem = fillAnchor(rem-cost, &note, &correction, &title, &chosen, &goal)
+		} else {
+			// Never show an older authorization without room for its restriction.
+			title.floor, chosen.floor, note.floor, note.cap = 16, min(16, chosen.floor), 20, 40
+			if note.text == "" {
+				note.floor = 0
+			}
+			if rem < cost+title.floor+chosen.floor+note.floor {
 				break
 			}
+			rem = fillAnchor(rem-cost, &note, &title, &chosen)
 		}
-		if progressed {
-			lines = render(items)
-			continue
+		item.line = render(title.text, chosen.text, note.text)
+		if note.text == "" && rem >= 19 && strings.TrimSpace(a.Summary) != "" {
+			summary := clipAnchorText(collapseAnchorText(a.Summary), min(anchorSummaryRunes, rem-3))
+			item.line = item.line + " (" + summary + ")"
+			rem -= 3 + utf8.RuneCountInString(summary)
 		}
-		drop := -1
-		for i := range items {
-			if !items[i].isOrigin {
-				drop = i
-				break
-			}
-		}
-		if drop >= 0 {
-			items = append(items[:drop], items[drop+1:]...)
-			lines = render(items)
-			continue
-		}
-		shrunk := false
-		for i := range items {
-			if items[i].isOrigin && items[i].originBudget > anchorOriginMinRunes {
-				budget := items[i].originBudget - anchorOriginStep
-				if budget < anchorOriginMinRunes {
-					budget = anchorOriginMinRunes
-				}
-				items[i].originBudget = budget
-				items[i].line = anchorOriginLine(items[i].originText, items[i].seq, budget, c)
-				shrunk = true
-				break
-			}
-		}
-		if shrunk {
-			lines = render(items)
-			continue
-		}
-		if len(lines) <= 1 {
+		items = append(items, item)
+		count++
+		if count == 2 {
 			break
 		}
-		lines = lines[:len(lines)-1]
-		items = items[:len(items)-1]
 	}
-	return lines
-}
-
-func anchorOriginLine(text string, seq int64, maxRunes int, c *turnPromptCopy) string {
-	return fmt.Sprintf(c.anchorOriginFmt, seq, clipAnchorText(text, maxRunes))
-}
-
-func anchorLinesRunes(lines []string) int {
-	total := len(lines) - 1
-	for _, line := range lines {
-		total += utf8.RuneCountInString(line)
+	if count == 0 {
+		rem = fillAnchor(rem, &correction, &goal)
 	}
-	return total
+	addPrevious()
+	if origin.line != "" {
+		origin.line += goal.text
+		items = append(items, origin)
+	}
+	if latest.line != "" {
+		latest.line += correction.text
+		items = append(items, latest)
+	}
+	if len(items) == 0 {
+		return
+	}
+	slices.SortStableFunc(items, compareAnchor)
+	b.WriteString(c.anchorHeader)
+	for _, item := range items {
+		b.WriteByte('\n')
+		b.WriteString(item.line)
+	}
 }
 
 func collapseAnchorText(s string) string {
@@ -330,24 +223,12 @@ func collapseAnchorText(s string) string {
 // clipAnchorText truncates to maxRunes with a 70/30 head-heavy split and an
 // ellipsis marker so the kept prefix stays dominant.
 func clipAnchorText(s string, maxRunes int) string {
-	if maxRunes <= 0 {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
 	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	const marker = "…"
-	if maxRunes == 1 {
-		return marker
-	}
-	budget := maxRunes - utf8.RuneCountInString(marker)
-	headLen := budget * 70 / 100
-	tailLen := budget - headLen
-	if tailLen <= 0 {
-		return string(runes[:budget]) + marker
-	}
-	return string(runes[:headLen]) + marker + string(runes[len(runes)-tailLen:])
+	head := (maxRunes - 1) * 70 / 100
+	return string(runes[:head]) + "…" + string(runes[len(runes)-(maxRunes-1-head):])
 }
 
 func prependPromptBlocks(prefix, prompt string) string {
