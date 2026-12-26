@@ -79,9 +79,7 @@ func OpenReadOnly(dbPath string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	s := &Store{db: db, path: dbPath}
-	s.hasStreamRevCol = s.hasMessageColumn(context.Background(), "stream_rev")
-	s.hasWorkRefCol.Store(s.hasMessageColumn(context.Background(), "work_ref_json"))
-	s.hasTitleHistoryCol.Store(s.hasTableColumn(context.Background(), "topics", "title_history"))
+	s.initSchemaCapabilities()
 	return s, nil
 }
 
@@ -106,18 +104,6 @@ func (s *Store) hasTableColumn(ctx context.Context, table, col string) bool {
 
 func (s *Store) hasMessageColumn(ctx context.Context, col string) bool {
 	return s.hasTableColumn(ctx, "messages", col)
-}
-
-func (s *Store) hasTopicArchivedColumn(ctx context.Context) bool {
-	return s.hasTableColumn(ctx, "topics", "archived_at")
-}
-
-func (s *Store) hasProjectPathKeyColumn(ctx context.Context) bool {
-	return s.hasTableColumn(ctx, "projects", "path_key")
-}
-
-func (s *Store) hasAttachmentsColumn(ctx context.Context) bool {
-	return s.hasTableColumn(ctx, "messages", "attachments_json")
 }
 
 func (s *Store) inspectFTSTriggers(ctx context.Context) (allCurrent, aiSkipsStreaming bool, err error) {
@@ -363,7 +349,7 @@ func (s *Store) appendProjectPathPredicate(ctx context.Context, where []string, 
 	}
 	cleanPath := filepath.Clean(trimmed)
 	pathKey := s.projectPathKey(cleanPath)
-	if s.hasProjectPathKeyColumn(ctx) && pathKey != "" {
+	if s.hasProjectPathKeyCol.Load() && pathKey != "" {
 		if legacyIDs := s.findLegacyProjectIDsByPathKey(ctx, pathKey); len(legacyIDs) > 0 {
 			placeholders := strings.Repeat("?,", len(legacyIDs))
 			placeholders = placeholders[:len(placeholders)-1]
@@ -384,7 +370,7 @@ func (s *Store) appendProjectPathPredicate(ctx context.Context, where []string, 
 }
 
 func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOptions, limit int) ([]TopicSearchHit, error) {
-	hasArchived := s.hasTopicArchivedColumn(ctx)
+	hasArchived := s.hasTopicArchivedCol.Load()
 	if !hasArchived && opts.Archived == "only" {
 		return []TopicSearchHit{}, nil
 	}
@@ -458,6 +444,9 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if len(hits) > 0 {
 		ids := make([]string, len(hits))
 		for i := range hits {
@@ -477,8 +466,8 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 }
 
 func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchOptions, limit int) ([]MessageSearchHit, bool, error) {
-	hasAttCol := s.hasAttachmentsColumn(ctx)
-	hasArchived := s.hasTopicArchivedColumn(ctx)
+	hasAttCol := s.hasAttachmentsCol.Load()
+	hasArchived := s.hasTopicArchivedCol.Load()
 	if !hasArchived && opts.Archived == "only" {
 		return []MessageSearchHit{}, false, nil
 	}
@@ -523,6 +512,9 @@ func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchO
 
 	hits, err := scanMessageSearchHits(rows, terms)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := rows.Close(); err != nil {
 		return nil, false, err
 	}
 	hasMore := false

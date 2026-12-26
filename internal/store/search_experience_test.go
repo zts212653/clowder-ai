@@ -481,6 +481,94 @@ func TestSearchSingleTopicOffsetPagination105(t *testing.T) {
 	}
 }
 
+func TestSearchTopicsEarlyLimitReleasesConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "topic_limit_release.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	proj, err := s.EnsureProject(ctx, "proj-limit", t.TempDir())
+	if err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		if _, err := s.CreateTopic(ctx, Topic{Title: fmt.Sprintf("连接释放回归话题 %02d", i)}, []string{proj.ID}); err != nil {
+			t.Fatalf("CreateTopic %d: %v", i, err)
+		}
+	}
+	check := func(name string, limit, want int) {
+		t.Helper()
+		callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		res, err := s.Search(callCtx, SearchOptions{Query: "连接释放回归话题", Limit: limit})
+		if err != nil {
+			t.Fatalf("%s: Search failed: %v", name, err)
+		}
+		if len(res.Topics) != want {
+			t.Fatalf("%s: got %d topics, want %d", name, len(res.Topics), want)
+		}
+		for _, hit := range res.Topics {
+			if len(hit.Projects) != 1 || hit.Projects[0].ID != proj.ID {
+				t.Fatalf("%s: topic %s projects incomplete: %+v", name, hit.TopicID, hit.Projects)
+			}
+		}
+	}
+	check("exact10", 30, 10)
+	if _, err := s.CreateTopic(ctx, Topic{Title: "连接释放回归话题 11"}, []string{proj.ID}); err != nil {
+		t.Fatalf("CreateTopic 11: %v", err)
+	}
+	check("eleven", 30, 10)
+	check("limit1", 1, 1)
+}
+
+func TestSearchGroupedHasMoreFirstAndLastPage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "grouped_pages.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	for i := 0; i < 31; i++ {
+		tp, err := s.CreateTopic(ctx, Topic{Title: fmt.Sprintf("聚合分页话题 %02d", i)}, nil)
+		if err != nil {
+			t.Fatalf("CreateTopic %d: %v", i, err)
+		}
+		if _, err := s.CreateMessage(ctx, Message{
+			TopicID: tp.ID, SenderType: SenderUser, Status: StatusComplete,
+			Content: fmt.Sprintf("聚合分页检查 needle 第%d条", i),
+		}); err != nil {
+			t.Fatalf("CreateMessage %d: %v", i, err)
+		}
+	}
+	first, err := s.Search(ctx, SearchOptions{Query: "聚合分页检查", PerTopic: 1, Limit: 30})
+	if err != nil {
+		t.Fatalf("Search first page: %v", err)
+	}
+	if len(first.Messages) != 30 || !first.HasMoreMessages {
+		t.Fatalf("first page: len=%d hasMore=%v", len(first.Messages), first.HasMoreMessages)
+	}
+	seen := map[string]bool{}
+	for _, m := range first.Messages {
+		if seen[m.MessageID] {
+			t.Fatalf("duplicate message in first page: %s", m.MessageID)
+		}
+		seen[m.MessageID] = true
+	}
+	last, err := s.Search(ctx, SearchOptions{Query: "聚合分页检查", PerTopic: 1, Limit: 30, Offset: 30})
+	if err != nil {
+		t.Fatalf("Search last page: %v", err)
+	}
+	if len(last.Messages) != 1 || last.HasMoreMessages {
+		t.Fatalf("last page: len=%d hasMore=%v", len(last.Messages), last.HasMoreMessages)
+	}
+	if seen[last.Messages[0].MessageID] {
+		t.Fatalf("duplicate message across grouped pages: %s", last.Messages[0].MessageID)
+	}
+}
+
 func TestSearchProductionExplainPlans(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -553,11 +641,28 @@ func TestSearchProductionExplainPlans(t *testing.T) {
 	if _, err := s.Search(ctx, SearchOptions{Query: "表情包", Limit: 30}); err != nil {
 		t.Fatalf("global FTS search: %v", err)
 	}
+	for _, rec := range qlog.snapshotRecords() {
+		if strings.Contains(strings.ToUpper(rec.query), "PRAGMA") {
+			t.Fatalf("search hot path leaked PRAGMA: %s", rec.query)
+		}
+	}
 	global := findQuery("WITH ids AS")
 	plan := explainQueryPlan(t, s, global.query, global.args...)
 	t.Logf("global FTS+attachment plan:\n%s", plan)
 	if !strings.Contains(plan, "messages_fts") || !strings.Contains(plan, "idx_messages_with_attachments") {
 		t.Fatalf("global plan must use messages_fts + attachment partial index:\n%s", plan)
+	}
+	assertNoFullMessageScan(plan)
+
+	qlog.reset()
+	if _, err := s.Search(ctx, SearchOptions{Query: "表情包", PerTopic: 1, Limit: 30}); err != nil {
+		t.Fatalf("grouped FTS search: %v", err)
+	}
+	grouped := findQuery("ROW_NUMBER() OVER")
+	plan = explainQueryPlan(t, s, grouped.query, grouped.args...)
+	t.Logf("grouped window plan:\n%s", plan)
+	if !strings.Contains(plan, "messages_fts") || !strings.Contains(plan, "idx_messages_with_attachments") {
+		t.Fatalf("grouped window plan must use messages_fts + attachment partial index:\n%s", plan)
 	}
 	assertNoFullMessageScan(plan)
 

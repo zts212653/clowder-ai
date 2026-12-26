@@ -251,16 +251,13 @@ func (s *Store) searchMessagesGrouped(ctx context.Context, terms []string, opts 
 	}
 	filters, fargs := s.messageFilterPredicates(ctx, opts, hasAttCol, hasArchived)
 	attSelect, archivedSelect := searchHitColumnExprs(hasAttCol, hasArchived)
-	fetchLimit, checkMore := limit, opts.Offset > 0
-	if checkMore {
-		fetchLimit = limit + 1
-	}
+	fetchLimit := limit + 1
 	sqlQuery := `WITH ids AS (` + idsSQL + `),
 	ranked AS (
 		SELECT m.rowid AS rid, m.topic_id, m.created_at, m.seq,
 			COUNT(*) OVER w AS hit_count,
 			ROW_NUMBER() OVER w AS rn,
-			MAX(m.created_at) OVER (PARTITION BY m.topic_id) AS topic_latest_at
+			MAX(m.created_at) OVER w AS topic_latest_at
 		FROM ids
 		CROSS JOIN messages m ON m.rowid = ids.rid
 		JOIN topics t ON t.id = m.topic_id
@@ -272,17 +269,17 @@ func (s *Store) searchMessagesGrouped(ctx context.Context, terms []string, opts 
 		)
 	),
 	picked AS (
-		SELECT rid, hit_count, rn, topic_latest_at, created_at, seq
+		SELECT rid, topic_id, hit_count, rn, topic_latest_at, created_at, seq
 		FROM ranked
 		WHERE rn <= ?
-		ORDER BY topic_latest_at DESC, created_at DESC, seq DESC, rid DESC
+		ORDER BY topic_latest_at DESC, topic_id DESC, created_at DESC, seq DESC, rid DESC
 		LIMIT ? OFFSET ?
 	)
 	SELECT ` + messageHitSelect(attSelect, archivedSelect) + `, picked.hit_count
 	FROM picked
 	JOIN messages m ON m.rowid = picked.rid
 	JOIN topics t ON t.id = m.topic_id
-	ORDER BY picked.topic_latest_at DESC, picked.created_at DESC, picked.seq DESC, picked.rid DESC`
+	ORDER BY picked.topic_latest_at DESC, picked.topic_id DESC, picked.created_at DESC, picked.seq DESC, picked.rid DESC`
 	args := make([]any, 0, len(idsArgs)+len(fargs)+3)
 	args = append(args, idsArgs...)
 	args = append(args, fargs...)
@@ -294,6 +291,9 @@ func (s *Store) searchMessagesGrouped(ctx context.Context, terms []string, opts 
 	defer rows.Close()
 	hits, err := scanMessageSearchHits(rows, terms)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := rows.Close(); err != nil {
 		return nil, false, err
 	}
 	hasMore := false
