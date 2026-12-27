@@ -16,6 +16,11 @@ import {
 import { tr } from "./i18n.ts";
 import { clearViewCache } from "./viewCache.ts";
 import {
+  establishDirectLanSession,
+  mergeOwnedNodesIntoHostMap,
+  type OwnedNodeView,
+} from "./relayLanTunnel.ts";
+import {
   buildHandshakeInitBundle,
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
@@ -29,6 +34,7 @@ import {
   parseSSEChunks,
   randomId,
   readStoredActiveHostId,
+  teardownLiveSession,
   toPairedHostRecord,
   toRelayClientWSURL,
   verifyHandshakeRespAndDerive,
@@ -98,6 +104,20 @@ class RelayClientManager {
   setDesktopClientName(name: string): void {
     const trimmed = name.trim();
     if (trimmed) this.desktopClientName = trimmed;
+  }
+
+  async getClientIdentityPublic(): Promise<{ clientId: string; clientSignPub: string }> {
+    if (!this.identity) this.identity = await loadOrCreateClientIdentity();
+    return { clientId: this.identity.clientId, clientSignPub: this.identity.signPubB64 };
+  }
+
+  async syncOwnedNodes(nodes: readonly OwnedNodeView[], fallbackRelayUrl = ""): Promise<void> {
+    if (this.relayShell || nodes.length === 0) return;
+    if (await mergeOwnedNodesIntoHostMap(this.hosts, nodes, fallbackRelayUrl)) {
+      this.installWakeListeners();
+      this.ensureSocketsForAllHosts();
+      this.emit();
+    }
   }
 
   private buildSnapshot(): RelayClientSnapshot {
@@ -276,7 +296,7 @@ class RelayClientManager {
     if (!this.activeHostId) return;
     const sess = this.sessions.get(this.activeHostId);
     const host = this.hosts.get(this.activeHostId);
-    if (!sess || !host) return;
+    if (!sess || !host || sess.directWs) return;
     const key = this.socketKey(host.relayUrl, host.token);
     const ws = this.sockets.get(key);
     const last = this.lastActivity.get(key) ?? 0;
@@ -288,27 +308,22 @@ class RelayClientManager {
   /** Immediately resumes relay sockets after sleep/backgrounding and checks half-open tunnels. */
   wakeAndVerify(): void {
     if (this.hosts.size === 0) return;
-    for (const timer of this.reconnectTimers.values()) {
-      clearTimeout(timer);
-    }
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
     this.reconnectTimers.clear();
-
     const seen = new Set<string>();
     for (const h of this.hosts.values()) {
+      if (!h.relayUrl) continue;
       const key = this.socketKey(h.relayUrl, h.token);
       if (seen.has(key)) continue;
       seen.add(key);
       const ws = this.sockets.get(key);
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         this.reconnectAttempts.set(key, 0);
-        void this.openOrGetSocket(h.relayUrl, h.token).catch(() => {
-          this.scheduleSocketReconnect(h.relayUrl, h.token);
-        });
+        void this.openOrGetSocket(h.relayUrl, h.token).catch(() => this.scheduleSocketReconnect(h.relayUrl, h.token));
       } else if (ws.readyState === WebSocket.OPEN) {
         this.sendWatchForSocket(key, ws);
-        // Probe active host's E2EE tunnel to catch silently dead sockets after phone sleep.
         const activeSess = this.activeHostId ? this.sessions.get(this.activeHostId) : undefined;
-        if (activeSess && this.socketKey(h.relayUrl, h.token) === key) {
+        if (activeSess && !activeSess.directWs && this.socketKey(h.relayUrl, h.token) === key) {
           void this.probeSessionOrReset(activeSess, key, ws);
         }
       }
@@ -318,17 +333,8 @@ class RelayClientManager {
   private async probeSessionOrReset(sess: LiveSession, key: string, ws: WebSocket): Promise<void> {
     const pingId = randomId("p");
     const ok = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        this.pendingPings.delete(pingId);
-        resolve(false);
-      }, 4000);
-      this.pendingPings.set(pingId, {
-        resolve: () => {
-          clearTimeout(timer);
-          resolve(true);
-        },
-        timer,
-      });
+      const timer = setTimeout(() => { this.pendingPings.delete(pingId); resolve(false); }, 4000);
+      this.pendingPings.set(pingId, { resolve: () => { clearTimeout(timer); resolve(true); }, timer });
       void this.sendEncrypted(sess, { t: "ping", id: pingId }).catch(() => {
         clearTimeout(timer);
         this.pendingPings.delete(pingId);
@@ -347,6 +353,7 @@ class RelayClientManager {
   private ensureSocketsForAllHosts(): void {
     const seen = new Set<string>();
     for (const h of this.hosts.values()) {
+      if (!h.relayUrl) continue;
       const key = this.socketKey(h.relayUrl, h.token);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -397,31 +404,22 @@ class RelayClientManager {
       });
 
       ws.addEventListener("close", (ev) => {
-        if (this.sockets.get(key) === ws) {
-          this.sockets.delete(key);
-        }
-        // Mark sessions dropped & status unknown while relay socket reconnects (avoid false "offline" screen).
+        if (this.sockets.get(key) === ws) this.sockets.delete(key);
         for (const h of this.hosts.values()) {
-          if (this.socketKey(h.relayUrl, h.token) === key) {
-            h.statusKnown = false;
-            h.sessionReady = false;
-            this.dropSession(h.deviceId, "relay_disconnected");
-          }
+          if (this.socketKey(h.relayUrl, h.token) !== key) continue;
+          const active = this.sessions.get(h.deviceId);
+          if (active?.directWs && active.directWs.readyState === WebSocket.OPEN) continue;
+          h.statusKnown = false;
+          h.sessionReady = false;
+          this.dropSession(h.deviceId, "relay_disconnected");
         }
         this.emit();
-        if (!settled) {
-          settled = true;
-          reject(new Error(tr("中继连接已断开", "Relay connection closed")));
-        }
-        // Schedule reconnect if hosts still use this relay; planned relay restarts (1001) use jittered quick reconnect.
+        if (!settled) { settled = true; reject(new Error(tr("中继连接已断开", "Relay connection closed"))); }
         this.scheduleSocketReconnect(relayUrl, token, ev.code === 1001);
       });
 
       ws.addEventListener("error", () => {
-        if (!settled) {
-          settled = true;
-          reject(new Error(tr("无法连接到中继服务器", "Cannot connect to relay server")));
-        }
+        if (!settled) { settled = true; reject(new Error(tr("无法连接到中继服务器", "Cannot connect to relay server"))); }
       });
     });
   }
@@ -429,30 +427,21 @@ class RelayClientManager {
   private scheduleSocketReconnect(relayUrl: string, token?: string, plannedRestart = false): void {
     const key = this.socketKey(relayUrl, token);
     if (this.reconnectTimers.has(key)) return;
-    const stillUsed = Array.from(this.hosts.values()).some(
-      (h) => this.socketKey(h.relayUrl, h.token) === key,
-    );
-    if (!stillUsed) return;
+    if (!Array.from(this.hosts.values()).some((h) => this.socketKey(h.relayUrl, h.token) === key)) return;
     const attempt = plannedRestart ? 0 : (this.reconnectAttempts.get(key) ?? 0);
     const delays = [600, 1200, 2500, 5000];
-    const delay = plannedRestart
-      ? 300 + Math.floor(Math.random() * 600)
-      : delays[Math.min(attempt, delays.length - 1)];
+    const delay = plannedRestart ? 300 + Math.floor(Math.random() * 600) : delays[Math.min(attempt, delays.length - 1)];
     this.reconnectAttempts.set(key, attempt + 1);
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(key);
-      void this.openOrGetSocket(relayUrl, token).catch(() => {
-        this.scheduleSocketReconnect(relayUrl, token);
-      });
+      void this.openOrGetSocket(relayUrl, token).catch(() => this.scheduleSocketReconnect(relayUrl, token));
     }, delay);
     this.reconnectTimers.set(key, timer);
   }
 
   private sendWatchOnAllSockets(): void {
     for (const [key, ws] of this.sockets.entries()) {
-      if (ws.readyState === WebSocket.OPEN) {
-        this.sendWatchForSocket(key, ws);
-      }
+      if (ws.readyState === WebSocket.OPEN) this.sendWatchForSocket(key, ws);
     }
   }
 
@@ -517,14 +506,7 @@ class RelayClientManager {
         timer,
       });
 
-      ws.send(
-        JSON.stringify({
-          op: "hs_init",
-          deviceId: host.deviceId,
-          sessionId,
-          payload,
-        }),
-      );
+      ws.send(JSON.stringify({ op: "hs_init", deviceId: host.deviceId, sessionId, payload }));
     });
   }
 
@@ -533,19 +515,34 @@ class RelayClientManager {
     if (!targetId) throw new Error(tr("尚未配对任何电脑", "No computer paired yet"));
     const existing = this.sessions.get(targetId);
     if (existing) return existing;
-
     const inFlight = this.connectingHost.get(targetId);
     if (inFlight) return inFlight;
-
     const host = this.hosts.get(targetId);
     if (!host) throw new Error(tr("未找到目标电脑", "Target computer not found"));
 
     const promise = (async () => {
       try {
+        const lanSess = !this.relayShell ? await establishDirectLanSession({
+          host,
+          performHandshake: (ws, h) => this.performHandshake(ws, h),
+          onEnvelope: (env) => void this.handleEnvelope(env),
+          onSessionClosed: (s) => {
+            if (this.sessionById.get(s.sessionId) === s) { this.dropSession(host.deviceId, "session_closed"); this.emit(); }
+          },
+        }) : null;
+        if (lanSess) {
+          this.sessions.set(targetId, lanSess);
+          this.sessionById.set(lanSess.sessionId, lanSess);
+          this.emit();
+          return lanSess;
+        }
         const ws = await this.openOrGetSocket(host.relayUrl, host.token);
         const sess = await this.performHandshake(ws, host);
+        sess.via = "relay";
+        host.via = "relay";
         this.sessions.set(targetId, sess);
         this.sessionById.set(sess.sessionId, sess);
+        this.emit();
         return sess;
       } finally {
         this.connectingHost.delete(targetId);
@@ -560,20 +557,9 @@ class RelayClientManager {
     if (!sess) return;
     this.sessions.delete(deviceId);
     this.sessionById.delete(sess.sessionId);
-    const errMsg = formatRelayDropReason(reason);
-    for (const p of sess.pendingHttp.values()) {
-      clearTimeout(p.timer);
-      p.reject(new Error(errMsg));
-    }
-    sess.pendingHttp.clear();
-    for (const s of sess.sseStreams.values()) {
-      s.onClose?.();
-    }
-    sess.sseStreams.clear();
+    teardownLiveSession(sess, reason);
     const h = this.hosts.get(deviceId);
-    if (h) {
-      h.sessionReady = false;
-    }
+    if (h) h.sessionReady = false;
   }
 
   private async handleHandshakeResp(sessionId: string, resp: HandshakeResp): Promise<void> {
@@ -626,8 +612,10 @@ class RelayClientManager {
     if (env.op === "device_status" && env.deviceId) {
       const h = this.hosts.get(env.deviceId);
       if (h) {
+        const activeSess = this.sessions.get(h.deviceId);
+        const hasDirectLan = Boolean(activeSess?.directWs && activeSess.directWs.readyState === WebSocket.OPEN);
         const wasReady = h.online && h.statusKnown && h.sessionReady;
-        h.online = Boolean(env.online);
+        h.online = Boolean(env.online) || hasDirectLan;
         h.statusKnown = true;
         if (env.deviceName) h.deviceName = env.deviceName;
         if (!h.online) this.dropSession(h.deviceId, "device_offline");
@@ -681,13 +669,13 @@ class RelayClientManager {
       // Pre-check UTF-8 plaintext + outer envelope size BEFORE opening/encrypting so oversized
       // payloads never advance cipher seq or tear down concurrent chat/SSE traffic.
       const pt = encodeTunnelFrameWithinBudget(frame, sess.deviceId, sess.sessionId);
-      const ws = await this.openOrGetSocket(host.relayUrl, host.token);
+      const ws = sess.directWs ?? (await this.openOrGetSocket(host.relayUrl, host.token));
       if (this.sessionById.get(sess.sessionId) !== sess) {
         throw new Error(formatRelayDropReason("session_closed"));
       }
       const { seq, ctB64 } = await sess.cipher.sealBytes(pt);
       if (ws.readyState !== (typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1)) {
-        throw new Error(formatRelayDropReason("relay_disconnected"));
+        throw new Error(formatRelayDropReason(sess.directWs ? "session_closed" : "relay_disconnected"));
       }
       ws.send(JSON.stringify({
         op: "frame", deviceId: sess.deviceId, sessionId: sess.sessionId, seq, ct: ctB64,
@@ -756,24 +744,10 @@ class RelayClientManager {
       .then(async (sess) => {
         if (closed) return;
         activeSess = sess;
-        sess.sseStreams.set(sseId, {
-          id: sseId,
-          path,
-          buffer: "",
-          onEvent,
-          onClose: () => {
-            if (!closed) onClose?.();
-          },
-        });
-        await this.sendEncrypted(sess, {
-          t: "sse_open",
-          id: sseId,
-          path,
-        });
+        sess.sseStreams.set(sseId, { id: sseId, path, buffer: "", onEvent, onClose: () => { if (!closed) onClose?.(); } });
+        await this.sendEncrypted(sess, { t: "sse_open", id: sseId, path });
       })
-      .catch(() => {
-        if (!closed) onClose?.();
-      });
+      .catch(() => { if (!closed) onClose?.(); });
 
     return () => {
       if (closed) return;

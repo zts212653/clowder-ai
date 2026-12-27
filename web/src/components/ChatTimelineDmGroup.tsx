@@ -1,5 +1,5 @@
-import { ChevronRight, MessageSquare, Users } from "lucide-react";
-import { memo, useState } from "react";
+import { ChevronRight, MessageSquare, Monitor, Users } from "lucide-react";
+import { memo, useState, type ReactNode } from "react";
 import { api, type Agent, type Message, type Work } from "../lib/api";
 import {
   extractFriendDeviceId,
@@ -8,13 +8,13 @@ import {
   resolveFriendOutboundResendInfo,
   type FriendOutboundResendInfo,
 } from "../lib/friendDm";
-import { effectiveReplyPolicy } from "../lib/friendPrivacy";
+import { effectiveReplyPolicy, isDeviceDMMessage } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
 import { formatTime, MessageAttachmentsStrip } from "./ChatTimelineRowParts";
-import { FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
+import { DevicePeerTopicChip, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
@@ -31,6 +31,47 @@ function areDmMessagesEqual(a: readonly Message[], b: readonly Message[]): boole
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function DmItemWho({
+  isDeviceDM,
+  peerDirection,
+  peerChip,
+  fromName,
+  toName,
+}: {
+  isDeviceDM: boolean;
+  peerDirection?: Message["peerDirection"];
+  peerChip: ReactNode;
+  fromName: string;
+  toName: string;
+}) {
+  if (isDeviceDM) {
+    return (
+      <span className="dm-item-who">
+        {peerDirection === "in" ? (
+          <>
+            {peerChip}
+            {toName && <> → {toName}</>}
+          </>
+        ) : (
+          <>
+            {fromName}
+            {peerChip && <> → {peerChip}</>}
+          </>
+        )}
+      </span>
+    );
+  }
+  return (
+    <span className="dm-item-who">
+      {peerDirection === "in" && peerChip}
+      {fromName}
+      {toName ? " → " : ""}
+      {peerDirection === "out" && peerChip}
+      {toName}
+    </span>
+  );
 }
 
 function TimelineDmItem({
@@ -78,15 +119,18 @@ function TimelineDmItem({
     ? agentMap.get(dm.recipientAgentId)?.displayName ?? dm.recipientAgentId
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
+  const isDeviceDM = isDeviceDMMessage(dm);
   const isFriendDM =
-    dm.peerTopicId?.startsWith("friend:") || dm.eventMeta?.eventType === "friend_message";
-  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+    !isDeviceDM && (dm.peerTopicId?.startsWith("friend:") || dm.eventMeta?.eventType === "friend_message");
+  const showAutoAllowBadge = !isDeviceDM && isAutoAuthorizedFriendOutbound(dm);
   const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
   const friendAlreadyTightened =
     friendReplyPolicy !== undefined && effectiveReplyPolicy(friendReplyPolicy) === "ask_before_send";
   const peerChip =
     dm.peerTopicId && peerLabel ? (
-      isFriendDM ? (
+      isDeviceDM ? (
+        <DevicePeerTopicChip peerTopicId={dm.peerTopicId} peerLabel={peerLabel} />
+      ) : isFriendDM ? (
         <FriendPeerTopicChip
           peerTopicId={dm.peerTopicId}
           peerLabel={peerLabel}
@@ -145,13 +189,13 @@ function TimelineDmItem({
       id={`msg-${dm.id}`}
     >
       <div className="dm-item-head">
-        <span className="dm-item-who">
-          {dm.peerDirection === "in" && peerChip}
-          {fromName}
-          {toName ? " → " : ""}
-          {dm.peerDirection === "out" && peerChip}
-          {toName}
-        </span>
+        <DmItemWho
+          isDeviceDM={isDeviceDM}
+          peerDirection={dm.peerDirection}
+          peerChip={peerChip}
+          fromName={fromName}
+          toName={toName}
+        />
         {showAutoAllowBadge && (
           <AutoAllowWarningBadge
             kind="friend"
@@ -224,7 +268,7 @@ export const TimelineDmGroupRow = memo(
     const { L } = useI18n();
     const env = useTimelineEnv();
     const actions = useTimelineActions();
-    const { streaming, preview, isFriendGroup, foldTitle } = resolveDmGroupSummary(
+    const { streaming, preview, isDeviceGroup, isFriendGroup, foldTitle } = resolveDmGroupSummary(
       props.messages,
       env.agentMap,
       L,
@@ -235,7 +279,9 @@ export const TimelineDmGroupRow = memo(
       <details className="dm-fold" data-scroll-anchor={props.groupId}>
         <summary>
           <ChevronRight size={13} className="dm-chevron" />
-          {isFriendGroup ? (
+          {isDeviceGroup ? (
+            <Monitor size={12.5} className="dm-icon" />
+          ) : isFriendGroup ? (
             <Users size={12.5} className="dm-icon" />
           ) : (
             <MessageSquare size={12.5} className="dm-icon" />

@@ -102,6 +102,8 @@ type agentSlot struct {
 	activeReturnTo       string
 	activeFriendDeviceID string
 	activeFriendThreadID string
+	activeDeviceID       string
+	activeDeviceThreadID string
 	dmSentTargets        map[slotKey]bool
 	pingReason           string
 	pendingAction        *store.ActionIntent
@@ -635,6 +637,8 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		s.activeReturnTo = ""
 		s.activeFriendDeviceID = ""
 		s.activeFriendThreadID = ""
+		s.activeDeviceID = ""
+		s.activeDeviceThreadID = ""
 		onDrained := e.handover.onSlotDrained
 		delete(e.slots, key)
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
@@ -667,6 +671,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	s.activeParallel = task.parallel
 	s.activeReturnTo = task.returnToAgentID
 	s.activeFriendDeviceID, s.activeFriendThreadID = extractFriendTriggerContext(task.trigger)
+	s.activeDeviceID, s.activeDeviceThreadID = extractDeviceTriggerContext(task.trigger)
 	s.dmSentTargets = map[slotKey]bool{}
 	s.pingReason = ""
 	s.pendingAction = nil
@@ -719,6 +724,8 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	s.activeReturnTo = ""
 	s.activeFriendDeviceID = ""
 	s.activeFriendThreadID = ""
+	s.activeDeviceID = ""
+	s.activeDeviceThreadID = ""
 	s.dmSentTargets = nil
 	s.pingReason = ""
 	s.pendingAction = nil

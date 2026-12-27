@@ -82,7 +82,11 @@ function HostSwitcherPopover({
         const pending = countByHost[h.deviceId] ?? 0;
         const offline = h.statusKnown && !h.online;
         const statusText = h.online
-          ? L("在线 · E2EE 已连", "Online · E2EE ready")
+          ? h.via === "lan"
+            ? h.latencyMs
+              ? L(`局域网直连 · ${h.latencyMs}ms`, `LAN direct · ${h.latencyMs}ms`)
+              : L("局域网直连 · E2EE", "LAN direct · E2EE")
+            : L("中继在线 · E2EE", "Relay online · E2EE")
           : h.statusKnown
             ? L("离线", "Offline")
             : L("检测中…", "Checking…");

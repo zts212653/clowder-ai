@@ -93,6 +93,8 @@ const (
 	FriendTopicExternalKeyPrefix = "clowder:friend:"
 	// GroupTopicExternalKeyPrefix namespaces per-group conversation topics.
 	GroupTopicExternalKeyPrefix = "clowder:group:"
+	// DeviceTopicExternalKeyPrefix namespaces same-sovereignty owned-device dispatch topics.
+	DeviceTopicExternalKeyPrefix = "clowder:device:"
 )
 
 type TopicRelationRole string
@@ -290,6 +292,16 @@ func GroupTopicExternalKey(groupID string) string {
 // IsGroupTopicExternalKey reports whether externalKey belongs to a cat-group topic.
 func IsGroupTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), GroupTopicExternalKeyPrefix)
+}
+
+// DeviceTopicExternalKey returns the canonical external key for a same-sovereignty owned-device topic.
+func DeviceTopicExternalKey(deviceID string) string {
+	return DeviceTopicExternalKeyPrefix + strings.TrimSpace(deviceID)
+}
+
+// IsDeviceTopicExternalKey reports whether externalKey belongs to an owned-device dispatch topic.
+func IsDeviceTopicExternalKey(externalKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(externalKey), DeviceTopicExternalKeyPrefix)
 }
 
 // IsExternalPeerTopicKey reports whether externalKey belongs to a cross-machine

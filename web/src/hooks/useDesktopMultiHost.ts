@@ -12,6 +12,7 @@ import {
 } from "../lib/desktopHostSync";
 import { tr } from "../lib/i18n";
 import { relayClient, type RelayHostState } from "../lib/relayClient";
+import { fetchLocalOwnedDevices } from "../lib/relayLanTunnel";
 import { toast } from "../lib/toast";
 
 const REMOTE_INBOX_POLL_MS = 25_000;
@@ -47,11 +48,21 @@ export function useDesktopMultiHost(): DesktopMultiHostState {
 
   useEffect(() => {
     let alive = true;
-    void fetchLocalHostIdentity().then((info) => {
-      if (alive && info) setLocalHost(info);
-    });
+    const syncLocal = () => {
+      void fetchLocalHostIdentity().then((info) => {
+        if (alive && info) setLocalHost(info);
+      });
+      void fetchLocalOwnedDevices().then((devSnap) => {
+        if (alive && devSnap && devSnap.nodes.length > 0) {
+          void relayClient.syncOwnedNodes(devSnap.nodes, devSnap.relayUrl);
+        }
+      });
+    };
+    syncLocal();
+    window.addEventListener("focus", syncLocal);
     return () => {
       alive = false;
+      window.removeEventListener("focus", syncLocal);
     };
   }, []);
 

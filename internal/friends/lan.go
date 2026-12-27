@@ -22,6 +22,7 @@ import (
 const (
 	lanPacketPath     = "/friends/v1/packet"
 	lanBundlePath     = "/friends/v1/bundle"
+	lanTunnelPath     = "/friends/v1/tunnel"
 	lanHeaderMarker   = "X-Clowder-Friends"
 	lanDialTimeout    = 400 * time.Millisecond
 	lanRequestTimeout = 3 * time.Second
@@ -172,6 +173,14 @@ func listenLAN(host string, port int) (net.Listener, error) {
 }
 
 func startLANServer(port int, onPacket func(ctx context.Context, raw []byte) ([]byte, int, error)) (*lanServer, error) {
+	return startLANServerWithTunnel(port, onPacket, nil)
+}
+
+func startLANServerWithTunnel(
+	port int,
+	onPacket func(ctx context.Context, raw []byte) ([]byte, int, error),
+	onTunnel http.HandlerFunc,
+) (*lanServer, error) {
 	host := lanListenHostFor(testing.Testing())
 	ln, err := listenLAN(host, port)
 	if err != nil {
@@ -183,6 +192,12 @@ func startLANServer(port int, onPacket func(ctx context.Context, raw []byte) ([]
 	}
 
 	mux := http.NewServeMux()
+	if onTunnel != nil {
+		mux.HandleFunc("GET "+lanTunnelPath, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(lanHeaderMarker, "1")
+			onTunnel(w, r)
+		})
+	}
 	mux.HandleFunc("POST "+lanPacketPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(lanHeaderMarker, "1")
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxWirePacketBytes+1))
@@ -283,8 +298,16 @@ func (l *lanServer) Close() {
 // Only the local user can opt into DNS, loopback or public addresses via
 // ManualLANAddrs. Remote announcements are limited to LAN/VPN IPv4 endpoints.
 func candidateLANAddrs(f Friend) []string {
-	combined := append([]string(nil), f.ManualLANAddrs...)
-	for _, addr := range f.LANAddrs {
+	return candidateLANAddrsFor(f.ManualLANAddrs, f.LANAddrs)
+}
+
+func candidateNodeLANAddrs(n relay.OwnedNode) []string {
+	return candidateLANAddrsFor(n.ManualLANAddrs, n.LANAddrs)
+}
+
+func candidateLANAddrsFor(manual, remote []string) []string {
+	combined := append([]string(nil), manual...)
+	for _, addr := range remote {
 		host, port, err := net.SplitHostPort(addr)
 		ip := net.ParseIP(host)
 		n, perr := strconv.ParseUint(port, 10, 16)

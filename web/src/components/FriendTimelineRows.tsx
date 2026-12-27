@@ -1,4 +1,5 @@
 import "./ChatTimelineRow.css";
+import { ArrowUpRight, Monitor } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, type Agent, type Message, type Topic } from "../lib/api";
 import type { FriendChipTarget } from "../lib/composerHighlight";
@@ -8,17 +9,59 @@ import {
 } from "../lib/friendDm";
 import {
   effectiveReplyPolicy,
+  isDeviceDMMessage,
   isFriendDMMessage,
   parseFriendDeviceIdFromPeerTopic,
+  parseOwnedDeviceIdFromPeerTopic,
   resolveFriendOutboundAvatar,
 } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { formatTime, MessageAttachmentsStrip, summarizeDMPreview } from "./ChatTimelineRowParts";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
+
+export function DevicePeerTopicChip({
+  className = "dm-peer-topic",
+  peerTopicId,
+  peerLabel,
+}: {
+  className?: string;
+  peerTopicId: string;
+  peerLabel: string;
+}) {
+  const { L } = useI18n();
+  const deviceId = parseOwnedDeviceIdFromPeerTopic(peerTopicId);
+  const host = deviceId ? relayClient.getSnapshot().hosts.find((h) => h.deviceId === deviceId) : undefined;
+  const canSwitch = Boolean(!relayClient.isRelayShell() && host && (!host.statusKnown || host.online));
+
+  if (!canSwitch || !deviceId) {
+    return (
+      <span className={`${className} is-device`}>
+        <Monitor size={11.5} strokeWidth={1.9} />
+        <span className="dm-device-label">{peerLabel}</span>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${className} is-device`}
+      title={L(`切屏前往「${host?.deviceName || peerLabel}」现场查看`, `Switch to "${host?.deviceName || peerLabel}"`)}
+      onClick={() => relayClient.setActiveHost(deviceId)}
+    >
+      <Monitor size={11.5} strokeWidth={1.9} />
+      <span className="dm-device-label">{peerLabel}</span>
+      <span className="dm-device-jump">
+        {L("去现场看", "Open host")}
+        <ArrowUpRight size={11} />
+      </span>
+    </button>
+  );
+}
 
 export function FriendPeerTopicChip({
   className = "dm-peer-topic",
@@ -224,8 +267,16 @@ export function resolveDmGroupSummary(
         )
       : "";
   const hasCrossTopic = peerTopicLabels.length > 0;
-  const isFriendGroup = messages.some(isFriendDMMessage);
-  const foldTitle = isFriendGroup
+  const isDeviceGroup = messages.some(isDeviceDMMessage);
+  const isFriendGroup = !isDeviceGroup && messages.some(isFriendDMMessage);
+  const foldTitle = isDeviceGroup
+    ? peerTopicLabels.length === 1
+      ? L(
+          `跨机派活 · ${peerTopicLabels[0]} · ${messages.length} 条`,
+          `My Device · ${peerTopicLabels[0]} · ${messages.length}`,
+        )
+      : L(`跨机派活 · ${messages.length} 条`, `My Devices · ${messages.length}`)
+    : isFriendGroup
     ? peerTopicLabels.length === 1
       ? L(
           `猫猫好友串门 · ${peerTopicLabels[0]} · ${messages.length} 条`,
@@ -243,5 +294,5 @@ export function resolveDmGroupSummary(
           `${pairNames.length > 0 ? pairNames.join(" ↔ ") : "同伴"} 私聊了 ${messages.length} 条`,
           `${pairNames.length > 0 ? pairNames.join(" ↔ ") : "Peers"} · ${messages.length} DMs`,
         );
-  return { streaming, preview, isFriendGroup, foldTitle };
+  return { streaming, preview, isDeviceGroup, isFriendGroup, foldTitle };
 }

@@ -227,6 +227,15 @@ func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale
 		}
 		return formatFriendMessagePrompt(m, friendID, friendName, fromCat, via, threadID, m.Channel == store.ChannelDM, src == "human", loc, shareNote)
 	}
+	if m.EventMeta != nil && m.EventMeta.EventType == DeviceEventType {
+		deviceID := strings.TrimPrefix(strings.TrimSpace(m.EventMeta.SourceID), "device:")
+		threadID, via, fromCat, _, _ := parseFriendEventTopicKeyFull(m.EventMeta.TopicKey)
+		deviceName := strings.TrimSpace(m.EventMeta.SourceName)
+		if fromCat != "" && strings.HasSuffix(deviceName, " · "+fromCat) {
+			deviceName = strings.TrimSuffix(deviceName, " · "+fromCat)
+		}
+		return formatDeviceMessagePrompt(m, deviceID, deviceName, fromCat, via, threadID, m.Channel == store.ChannelDM, loc)
+	}
 	if m.EventMeta != nil && m.EventMeta.EventType == GroupEventType {
 		return formatGroupMessagePrompt(m, groupName, loc)
 	}

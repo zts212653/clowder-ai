@@ -112,6 +112,14 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	s.mux.HandleFunc("PATCH /api/v1/relay/clients/{id}", s.handleRenameRelayClient)
 	s.mux.HandleFunc("DELETE /api/v1/relay/clients/{id}", s.handleRevokeRelayClient)
 
+	// My Devices (Same-Sovereignty Owned Computers: Bidirectional Pairing & Cross-Device Dispatch)
+	s.mux.HandleFunc("GET /api/v1/devices", s.handleGetDevices)
+	s.mux.HandleFunc("POST /api/v1/devices/pair", s.handlePairDevice)
+	s.mux.HandleFunc("POST /api/v1/devices/send", s.handleSendDeviceMessage)
+	s.mux.HandleFunc("POST /api/v1/devices/{id}/probe", s.handleProbeDevice)
+	s.mux.HandleFunc("PATCH /api/v1/devices/{id}", s.handleUpdateDevice)
+	s.mux.HandleFunc("DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
+
 	// Cat Friends (Cross-machine LAN Direct + Blind Relay Collaboration)
 	s.mux.HandleFunc("GET /api/v1/friends", s.handleGetFriends)
 	s.mux.HandleFunc("GET /api/v1/friends/card", s.handleGetFriendCard)

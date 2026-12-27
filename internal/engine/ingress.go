@@ -48,7 +48,7 @@ type EventResult struct {
 	Reason       string   `json:"reason,omitempty"`
 }
 
-var reExternalEventBoundaryTag = regexp.MustCompile(`(?i)<\s*(/?)\s*(external_event|friend_message|group_message)\b([^>]*)>`)
+var reExternalEventBoundaryTag = regexp.MustCompile(`(?i)<\s*(/?)\s*(external_event|friend_message|group_message|device_message)\b([^>]*)>`)
 
 func escapeExternalEventBody(body string) string {
 	return reExternalEventBoundaryTag.ReplaceAllString(body, "&lt;${1}${2}${3}&gt;")

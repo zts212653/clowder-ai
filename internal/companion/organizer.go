@@ -566,7 +566,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	defer cancel()
 
 	var cliEnv map[string]string
-	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv}
+	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv, engine.DeviceThreadIDEnv, engine.DeviceIDEnv}
 	var cleanup func()
 	if m.engine != nil {
 		cliEnv = m.engine.BuildCLISubprocessEnv(st.cfg.TopicID, agent.ID)

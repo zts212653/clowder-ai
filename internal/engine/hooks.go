@@ -18,6 +18,7 @@ type promptHooks struct {
 	fallbackInstructions func(adapter string) string
 	companionPrompt      func(agentID, topicID string) string
 	friendsPrompt        func(loc i18n.Locale) string
+	devicesPrompt        func(loc i18n.Locale) string
 	groupPrompt          func(topicID string, loc i18n.Locale) string
 	friendShareNote      func(deviceID string) string
 }
@@ -105,6 +106,14 @@ func (e *Engine) SetCompanionPromptResolver(fn func(agentID, topicID string) str
 func (e *Engine) SetFriendsPromptResolver(fn func(loc i18n.Locale) string) {
 	e.hooks.mu.Lock()
 	e.hooks.prompts.friendsPrompt = fn
+	e.hooks.mu.Unlock()
+}
+
+// SetDevicesPromptResolver registers an optional callback that returns a compact owned-devices CLI
+// hint block for the L0 system prompt (empty string when no owned peer devices are paired).
+func (e *Engine) SetDevicesPromptResolver(fn func(loc i18n.Locale) string) {
+	e.hooks.mu.Lock()
+	e.hooks.prompts.devicesPrompt = fn
 	e.hooks.mu.Unlock()
 }
 

@@ -313,6 +313,11 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	if ph.companionPrompt != nil && !isExternalPeer {
 		compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID))
 	}
+	if apiURL != "" && ph.devicesPrompt != nil && !isExternalPeer {
+		if devCtx := strings.TrimSpace(ph.devicesPrompt(turnLocale)); devCtx != "" {
+			sysPrompt += "\n\n" + devCtx
+		}
+	}
 	if apiURL != "" && ph.friendsPrompt != nil {
 		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
 			sysPrompt += "\n\n" + frCtx
@@ -496,6 +501,13 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		tr.runEnv[FriendDeviceIDEnv] = friendDeviceID
 		tr.runEnv[FriendThreadIDEnv] = friendThreadID
 	}
+	if ownedDeviceID, ownedThreadID := extractDeviceTriggerContext(task.trigger); ownedDeviceID != "" && ownedThreadID != "" {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
+		}
+		tr.runEnv[DeviceIDEnv] = ownedDeviceID
+		tr.runEnv[DeviceThreadIDEnv] = ownedThreadID
+	}
 	if visualDir, vErr := TopicVisualDir(dataPath, task.topicID); vErr == nil && visualDir != "" {
 		if mkErr := os.MkdirAll(visualDir, 0700); mkErr == nil {
 			if tr.runEnv == nil {
@@ -670,7 +682,10 @@ func (tr *turnRunner) runAttempts() {
 
 		runStripEnv := tr.stripEnv
 		if tr.runEnv[FriendThreadIDEnv] == "" {
-			runStripEnv = append(append([]string(nil), tr.stripEnv...), FriendThreadIDEnv, FriendDeviceIDEnv)
+			runStripEnv = append(append([]string(nil), runStripEnv...), FriendThreadIDEnv, FriendDeviceIDEnv)
+		}
+		if tr.runEnv[DeviceThreadIDEnv] == "" {
+			runStripEnv = append(append([]string(nil), runStripEnv...), DeviceThreadIDEnv, DeviceIDEnv)
 		}
 		attemptCtx, attemptCancel := context.WithCancel(tr.ctx)
 		handle, runErr := tr.runner.Run(attemptCtx, runtime.RunRequest{

@@ -149,7 +149,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 		alreadyListening := !closed && m.lanSrv != nil && m.lanPort == *lanPort
 		m.mu.RUnlock()
 		if !closed && !alreadyListening {
-			srv, err := startLANServer(*lanPort, m.handleLANPacket)
+			srv, err := m.startLANListener(*lanPort)
 			if err != nil {
 				return SnapshotView{}, fmt.Errorf("直连端口 %d 已被占用，请更换其他端口（或设为 0 自动分配）", *lanPort)
 			}

@@ -22,8 +22,16 @@ export function parseFriendDeviceIdFromPeerTopic(peer?: string) {
   return peer?.startsWith("friend:") ? peer.slice(7).trim() : "";
 }
 
+export function parseOwnedDeviceIdFromPeerTopic(peer?: string) {
+  return peer?.startsWith("device:") ? peer.slice(7).trim() : "";
+}
+
 export function isFriendDMMessage(m: Pick<Message, "peerTopicId" | "eventMeta">) {
   return !!parseFriendDeviceIdFromPeerTopic(m.peerTopicId) || m.eventMeta?.eventType === "friend_message";
+}
+
+export function isDeviceDMMessage(m: Pick<Message, "peerTopicId" | "eventMeta">) {
+  return !!parseOwnedDeviceIdFromPeerTopic(m.peerTopicId) || m.eventMeta?.eventType === "device_message";
 }
 
 export function isFlatFriendTopicMessage(

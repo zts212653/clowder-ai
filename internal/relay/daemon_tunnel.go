@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 
 	"github.com/coder/websocket"
 )
@@ -28,17 +29,21 @@ type tunnelSSEWriter struct {
 }
 
 func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn, cfg Config, id *IdentityKey, env Envelope) {
+	m.handleHandshakeInitOn(ctx, conn, &m.writeMu, false, id, env)
+}
+
+func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, isDirect bool, id *IdentityKey, env Envelope) bool {
 	if env.SessionID == "" || len(env.Payload) == 0 {
-		return
+		return false
 	}
 	if m.Policy().DisableRemoteDevices {
-		m.sendSessionError(ctx, conn, env.SessionID, "remote_devices_disabled")
-		return
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
+		return false
 	}
 	initMsg, t1, errMsg := verifyHandshakeInit(id.DeviceID(), env.Payload)
 	if errMsg != "" {
-		m.sendSessionError(ctx, conn, env.SessionID, errMsg)
-		return
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
+		return false
 	}
 
 	var pairProof []byte
@@ -47,43 +52,63 @@ func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn,
 	}
 	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, t1, pairProof)
 	if authErr != nil {
-		m.sendSessionError(ctx, conn, env.SessionID, authErr.Error())
-		return
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, authErr.Error())
+		return false
 	}
 
 	respRaw, cipherObj, errMsg := m.buildHandshakeResponse(id, env.SessionID, initMsg, newlyPaired)
 	if errMsg != "" {
-		m.sendSessionError(ctx, conn, env.SessionID, errMsg)
-		return
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
+		return false
 	}
 
 	sess := &daemonSession{
 		sessionID: env.SessionID,
 		clientID:  initMsg.ClientID,
 		cipher:    cipherObj,
+		conn:      conn,
+		writeMu:   writeMu,
+		isDirect:  isDirect,
 		sseCancel: make(map[string]context.CancelFunc),
 	}
 	m.mu.Lock()
 	if prev := m.sessions[env.SessionID]; prev != nil {
+		if prev.conn != conn {
+			m.mu.Unlock()
+			m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "session_id_conflict")
+			return false
+		}
 		prev.closeAllSSE()
 	}
 	m.sessions[env.SessionID] = sess
 	m.mu.Unlock()
 
-	if err := writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+	if err := writeEnvelope(ctx, conn, writeMu, Envelope{
 		Op:        "hs_resp",
 		DeviceID:  id.DeviceID(),
 		SessionID: env.SessionID,
 		Payload:   respRaw,
 	}); err != nil {
 		m.closeSession(env.SessionID)
-		return
+		return false
 	}
 
 	if newlyPaired {
 		m.notifyNewlyPairedClient(initMsg.ClientID)
 	}
 	m.notifyStatus()
+	return true
+}
+
+func (m *Manager) sendSessionErrorWithMu(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, sessionID, msg string) {
+	if writeMu == nil {
+		writeMu = &m.writeMu
+	}
+	_ = writeEnvelope(ctx, conn, writeMu, Envelope{
+		Op:        "error",
+		SessionID: sessionID,
+		Error:     msg,
+	})
 }
 
 func verifyHandshakeInit(devID string, payload json.RawMessage) (HandshakeInit, []byte, string) {
@@ -174,10 +199,14 @@ func (m *Manager) sendEncryptedFrame(ctx context.Context, conn *websocket.Conn, 
 	if (len(pt)+64)*4/3+256 > wsMaxSendEnvelope {
 		return errFrameTooLarge
 	}
-	// Hold m.writeMu across Seal + WebSocket write so monotonic cipher seqs strictly
+	// Hold the connection write mutex across Seal + WebSocket write so monotonic cipher seqs strictly
 	// match wire order even when HTTP and SSE goroutines send concurrently.
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
+	wmu := sess.writeMu
+	if wmu == nil {
+		wmu = &m.writeMu
+	}
+	wmu.Lock()
+	defer wmu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -200,7 +229,7 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 	m.mu.RLock()
 	sess := m.sessions[env.SessionID]
 	m.mu.RUnlock()
-	if sess == nil {
+	if sess == nil || (sess.conn != nil && sess.conn != conn) {
 		return
 	}
 	ct, err := base64.StdEncoding.DecodeString(env.Ct)
@@ -212,8 +241,12 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 	if err != nil {
 		log.Printf("relay: session %s closed: decrypt frame seq=%d failed: %v", env.SessionID, env.Seq, err)
 		// Replay or tampered ciphertext — terminate session immediately.
+		wmu := sess.writeMu
+		if wmu == nil {
+			wmu = &m.writeMu
+		}
 		m.closeSession(env.SessionID)
-		_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+		_ = writeEnvelope(ctx, conn, wmu, Envelope{
 			Op:        "session_close",
 			SessionID: env.SessionID,
 			Error:     "decryption_failed",

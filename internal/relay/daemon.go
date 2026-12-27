@@ -80,12 +80,18 @@ type Manager struct {
 	onRoomEventFn      RoomEventHandler
 	onRoomConnFn       func()
 	peerWatchExtra     map[string][]string
+	prepareLANFn       func()
+	lanAddrsFn         func() []string
+	onNodesChangedFn   func()
 }
 
 type daemonSession struct {
 	sessionID string
 	clientID  string
 	cipher    *SessionCipher
+	conn      *websocket.Conn
+	writeMu   *sync.Mutex
+	isDirect  bool
 	mu        sync.Mutex
 	sseCancel map[string]context.CancelFunc
 	closed    bool
@@ -165,6 +171,9 @@ func (m *Manager) SetPolicy(p Policy) {
 	shouldRun := ((!p.DisableRemoteDevices && cfg.Enabled) || demand) && nextURL != ""
 
 	if !shouldRun || prevURL != nextURL || p.DisableRemoteDevices {
+		if p.DisableRemoteDevices {
+			m.closeAllDirectSessions("remote_devices_disabled")
+		}
 		m.stopLoop()
 	}
 	if shouldRun {
@@ -314,6 +323,7 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
+	m.closeAllDirectSessions("shutdown")
 	m.stopLoop()
 }
 
@@ -331,6 +341,10 @@ func (m *Manager) Status() StatusView {
 	clients := cfg.Clients
 	if clients == nil {
 		clients = []PairedClient{}
+	}
+	nodes := cfg.Nodes
+	if nodes == nil {
+		nodes = []OwnedNode{}
 	}
 	usingCustom := isCustomRelayURLWithPolicy(cfg.RelayURL, p)
 	customURL := ""
@@ -356,6 +370,7 @@ func (m *Manager) Status() StatusView {
 		DeviceName:          cfg.DeviceName,
 		ActiveSessions:      activeSess,
 		Clients:             clients,
+		Nodes:               nodes,
 	}
 }
 
@@ -392,6 +407,9 @@ func (m *Manager) UpdateConfig(enabled *bool, relayURL *string, token *string, d
 	if err != nil {
 		return StatusView{}, err
 	}
+	if !cfg.Enabled {
+		m.closeAllDirectSessions("remote_access_disabled")
+	}
 	m.stopLoop()
 	m.mu.RLock()
 	demand := m.demandPeerRelay
@@ -409,54 +427,21 @@ func (m *Manager) UpdateConfig(enabled *bool, relayURL *string, token *string, d
 	return m.Status(), nil
 }
 
-// CreatePairing generates a 5-minute single-use QR pairing code.
+// CreatePairing generates a 5-minute single-use QR pairing code, embedding reachable LAN
+// addresses when available so same-LAN computers can pair and switch screens at 1ms latency.
 func (m *Manager) CreatePairing() (ActivePairing, error) {
-	return m.store.CreatePairingWithPolicy(m.Policy())
-}
-
-// RevokeClient revokes a paired phone and immediately drops any live E2EE sessions from it.
-func (m *Manager) RevokeClient(clientID string) error {
-	if m.Policy().DisableRemoteDevices {
-		return ErrRemoteDevicesDisabled
+	m.mu.RLock()
+	prepareLAN := m.prepareLANFn
+	lanAddrsFn := m.lanAddrsFn
+	m.mu.RUnlock()
+	if prepareLAN != nil {
+		prepareLAN()
 	}
-	if err := m.store.RevokeClient(clientID); err != nil {
-		return err
+	var lanAddrs []string
+	if lanAddrsFn != nil {
+		lanAddrs = lanAddrsFn()
 	}
-	var toDrop []*daemonSession
-	m.mu.Lock()
-	for sid, sess := range m.sessions {
-		if sess.clientID == clientID {
-			toDrop = append(toDrop, sess)
-			delete(m.sessions, sid)
-		}
-	}
-	conn := m.activeConn
-	m.mu.Unlock()
-
-	for _, sess := range toDrop {
-		sess.closeAllSSE()
-		if conn != nil {
-			_ = writeEnvelope(context.Background(), conn, &m.writeMu, Envelope{
-				Op:        "session_close",
-				SessionID: sess.sessionID,
-				Error:     "client_revoked",
-			})
-		}
-	}
-	m.notifyStatus()
-	return nil
-}
-
-// RenameClient renames a paired phone.
-func (m *Manager) RenameClient(clientID, name string) error {
-	if m.Policy().DisableRemoteDevices {
-		return ErrRemoteDevicesDisabled
-	}
-	if err := m.store.RenameClient(clientID, name); err != nil {
-		return err
-	}
-	m.notifyStatus()
-	return nil
+	return m.store.CreatePairingWithPolicyAndLAN(m.Policy(), lanAddrs)
 }
 
 func (m *Manager) notifyStatus() {
@@ -499,8 +484,13 @@ func (m *Manager) stopLoop() {
 	m.loopDone = nil
 	m.connCancel = nil
 	m.activeConn = nil
-	sessions := m.sessions
-	m.sessions = make(map[string]*daemonSession)
+	var relaySessions []*daemonSession
+	for sid, s := range m.sessions {
+		if !s.isDirect {
+			relaySessions = append(relaySessions, s)
+			delete(m.sessions, sid)
+		}
+	}
 	m.mu.Unlock()
 
 	if loopCancel != nil {
@@ -512,7 +502,7 @@ func (m *Manager) stopLoop() {
 	if conn != nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "shutdown")
 	}
-	for _, s := range sessions {
+	for _, s := range relaySessions {
 		s.closeAllSSE()
 	}
 	if loopDone != nil {
@@ -685,8 +675,13 @@ func (m *Manager) deactivateRelayConn(conn *websocket.Conn) {
 		m.connCancel = nil
 	}
 	m.connected = false
-	sessions := m.sessions
-	m.sessions = make(map[string]*daemonSession)
+	var relaySessions []*daemonSession
+	for sid, s := range m.sessions {
+		if !s.isDirect {
+			relaySessions = append(relaySessions, s)
+			delete(m.sessions, sid)
+		}
+	}
 	waiters := m.peerWaiters
 	m.peerWaiters = make(map[string]chan peerReply)
 	onStatus := m.onPeerStatusFn
@@ -694,7 +689,7 @@ func (m *Manager) deactivateRelayConn(conn *websocket.Conn) {
 	watchedCopy := m.mergedWatchedPeersLocked()
 	m.mu.Unlock()
 
-	for _, s := range sessions {
+	for _, s := range relaySessions {
 		s.closeAllSSE()
 	}
 	for _, ch := range waiters {
