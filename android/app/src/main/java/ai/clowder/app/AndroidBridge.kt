@@ -7,16 +7,15 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import org.json.JSONArray
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.UUID
 
 interface AndroidBridgeHost {
     fun onSetSystemBars(bgColorHex: String, isDark: Boolean)
@@ -26,15 +25,19 @@ interface AndroidBridgeHost {
     fun onOpenBatterySettings()
 }
 
-private class ActiveFileSave(
-    val filename: String,
-    val mimeType: String,
-    val tempFile: File,
-    val out: FileOutputStream,
-)
+internal class PendingEvents {
+    private val entries = ArrayDeque<String>()
+
+    fun add(event: String): String? {
+        entries.addLast(event)
+        return if (entries.size > 64) entries.removeFirst() else null
+    }
+
+    fun drain() = entries.toList().also { entries.clear() }
+}
 
 /**
- * Minimal @JavascriptInterface exposed solely to the local http://clowder.localhost origin.
+ * Native calls for the bundled mobile shell.
  * Owns zero protocol or conversation state — WebView remains the single source of truth.
  */
 class AndroidBridge(
@@ -43,10 +46,9 @@ class AndroidBridge(
     private val shareInbox: ShareInbox,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val eventLock = Any()
-    private val pendingEvents = ArrayDeque<String>()
-    private val activeSaves = ConcurrentHashMap<String, ActiveFileSave>()
+    private val pendingEvents = PendingEvents()
+    private val downloads = DownloadStaging(context.cacheDir)
 
     @Volatile
     private var webView: WebView? = null
@@ -60,7 +62,29 @@ class AndroidBridge(
     private var safeInsetBottomDp: Int = 0
 
     fun attachWebView(wv: WebView) {
+        // addJavascriptInterface is visible in every frame. Give only the local
+        // top document the per-WebView key, before any page script can run.
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         webView = wv
+        RelayKeepAliveService.attach()
+        val key = UUID.randomUUID().toString()
+        wv.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun connect(value: String?): AndroidBridge? = if (value == key) this@AndroidBridge else null
+        }, "__clowderConnect")
+        // Resolve lazily: WebView 124 drops Java objects returned before navigation commits.
+        WebViewCompat.addDocumentStartJavaScript(
+            wv,
+            """
+            if (window === top && location.protocol === "http:") {
+              let bridge;
+              Object.defineProperty(window, '__clowderAndroid', {
+                get: () => bridge ||= window.__clowderConnect.connect('$key')
+              });
+            }
+            """.trimIndent(),
+            setOf(LocalAssetServer.ORIGIN),
+        )
     }
 
     fun updateSafeInsets(topDp: Int, bottomDp: Int) {
@@ -83,15 +107,18 @@ class AndroidBridge(
     }
 
     fun emitEvent(eventJson: String) {
-        val dispatchNow = synchronized(eventLock) {
-            if (!jsReady || webView == null) {
-                pendingEvents.addLast(eventJson)
-                false
-            } else {
-                true
+        synchronized(eventLock) {
+            if (webView == null) return
+            if (!jsReady) {
+                pendingEvents.add(eventJson)?.let { dropped ->
+                    val files = JSONObject(dropped).optJSONArray("files")
+                    if (files != null) for (i in 0 until files.length()) {
+                        shareInbox.release(files.getJSONObject(i).getString("token"))
+                    }
+                }
+                return
             }
         }
-        if (!dispatchNow) return
         val quoted = JSONObject.quote(eventJson)
         mainHandler.post {
             val wv = webView ?: return@post
@@ -109,12 +136,10 @@ class AndroidBridge(
     }
 
     fun shutdown() {
-        for ((_, save) in activeSaves) {
-            runCatching { save.out.close() }
-            runCatching { save.tempFile.delete() }
-        }
-        activeSaves.clear()
-        ioExecutor.shutdownNow()
+        if (webView != null) RelayKeepAliveService.detach(context)
+        webView = null
+        mainHandler.removeCallbacksAndMessages(null)
+        downloads.close()
     }
 
     @JavascriptInterface
@@ -163,7 +188,7 @@ class AndroidBridge(
 
     @JavascriptInterface
     fun updateKeepAliveStatus(title: String, subtitle: String) {
-        RelayKeepAliveService.updateStatus(context, title, subtitle)
+        mainHandler.post { RelayKeepAliveService.updateStatus(context, title, subtitle) }
     }
 
     @JavascriptInterface
@@ -177,16 +202,9 @@ class AndroidBridge(
     }
 
     @JavascriptInterface
-    fun drainPendingEvents(): String {
-        val arr = JSONArray()
-        synchronized(eventLock) {
-            while (pendingEvents.isNotEmpty()) {
-                val raw = pendingEvents.removeFirst()
-                runCatching { arr.put(JSONObject(raw)) }
-            }
-            jsReady = true
-        }
-        return arr.toString()
+    fun drainPendingEvents(): String = synchronized(eventLock) {
+        jsReady = true
+        pendingEvents.drain().joinToString(",", "[", "]")
     }
 
     @JavascriptInterface
@@ -194,54 +212,28 @@ class AndroidBridge(
         shareInbox.release(token)
     }
 
-    @JavascriptInterface
-    fun beginFileSave(requestId: String, filename: String, mimeType: String) {
-        ioExecutor.execute {
-            runCatching {
-                val safeName = sanitizeFilename(filename)
-                val tmp = File(context.cacheDir, "dl_$requestId.tmp")
-                activeSaves[requestId] = ActiveFileSave(safeName, mimeType.ifBlank { "application/octet-stream" }, tmp, FileOutputStream(tmp))
-            }.onFailure { err ->
-                emitFileSaveResult(requestId, false, null, err.message ?: "Failed to initialize download")
-            }
+    private inline fun saveStep(id: String, step: () -> Unit) {
+        try {
+            step()
+        } catch (err: Exception) {
+            emitFileSaveResult(id, false, null, err.message ?: "Download failed")
         }
     }
 
     @JavascriptInterface
-    fun writeFileChunk(requestId: String, base64Chunk: String) {
-        ioExecutor.execute {
-            val save = activeSaves[requestId] ?: return@execute
-            runCatching {
-                val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
-                save.out.write(bytes)
-            }.onFailure { err ->
-                activeSaves.remove(requestId)
-                runCatching { save.out.close() }
-                runCatching { save.tempFile.delete() }
-                emitFileSaveResult(requestId, false, null, err.message ?: "Write failed")
-            }
-        }
+    fun beginFileSave(requestId: String, filename: String, mimeType: String) = saveStep(requestId) {
+        downloads.begin(requestId, sanitizeFilename(filename), mimeType)
     }
 
     @JavascriptInterface
-    fun finishFileSave(requestId: String) {
-        ioExecutor.execute {
-            val save = activeSaves.remove(requestId)
-            if (save == null) {
-                emitFileSaveResult(requestId, false, null, "Download session not found")
-                return@execute
-            }
-            try {
-                save.out.flush()
-                save.out.close()
-                val savedPath = persistToDownloads(save.tempFile, save.filename, save.mimeType)
-                emitFileSaveResult(requestId, true, savedPath, null)
-            } catch (err: Exception) {
-                emitFileSaveResult(requestId, false, null, err.message ?: "Failed to save file")
-            } finally {
-                runCatching { save.tempFile.delete() }
-            }
-        }
+    fun writeFileChunk(requestId: String, base64Chunk: String) = saveStep(requestId) {
+        downloads.write(requestId, base64Chunk)
+    }
+
+    @JavascriptInterface
+    fun finishFileSave(requestId: String) = saveStep(requestId) {
+        val path = downloads.finish(requestId, ::persistToDownloads)
+        emitFileSaveResult(requestId, true, path, null)
     }
 
     private fun persistToDownloads(source: File, filename: String, mimeType: String): String {
@@ -262,7 +254,8 @@ class AndroidBridge(
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                return "Download/Clowder/$filename"
+                // MediaStore can rename duplicate downloads at insertion.
+                return "Download/Clowder/${context.queryDisplayName(uri) ?: filename}"
             } catch (err: Exception) {
                 runCatching { resolver.delete(uri, null, null) }
                 throw err

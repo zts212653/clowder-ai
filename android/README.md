@@ -7,14 +7,15 @@
 - **虚拟本地托管（`LocalAssetServer`）**：将 APK 内 `assets/web/` 托管在固定安全源 `http://clowder.localhost/`：
   - 满足 Chromium Secure Context 要求，`crypto.subtle`（ECDSA/ECDH P-256 + AES-256-GCM）与 `IndexedDB` 持久稳定；
   - 协议为 `http:`，天然允许同一局域网下的 `ws://<LAN-IP>:18991/friends/v1/tunnel` 直连（无需降级 WebView 混合内容策略）；
-  - 仅在 `http://clowder.localhost` 下加载站内内容，外部链接统一交由 Chrome Custom Tabs / 系统浏览器打开。
+  - 仅主框架的用户手势可将 HTTP(S) 外链交给系统浏览器。分享文件按二进制附件返回，禁止作为页面打开。
 - **原生能力桥（`AndroidBridge` ↔ `web/src/lib/androidBridge.ts`）**：
+  - 仅在本地源顶层页面注入原生桥。系统 WebView 缺少 `DOCUMENT_START_SCRIPT` 时使用普通 Web 模式，更新系统 WebView 可恢复原生能力。
   - 离线原生扫码（CameraX + ZXing，无 Google Play Services 依赖）；
   - 系统返回手势逐层退栈（灯箱 → 弹窗/抽屉 → 话题 → 子页 → 主 Tab）；
   - 系统分享接收（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`），经一次性 token 流式回传给当前或选定话题输入框；
-  - 下载文件分块直写系统 `Download/Clowder/`（`MediaStore`）；
+  - 下载文件分块直写系统 `Download/Clowder/`（`MediaStore`），单文件最多 64 MiB，同时最多暂存 4 个下载；
   - 网络类型变化监听（Wi-Fi ↔ 蜂窝自动探活与直连/中继切换）；
-  - 用户可开关的轻量前台保活服务（`RelayKeepAliveService`）与高优先级系统通知（点击直跳原主机与原话题）。
+  - 前台保活服务随最后一个 WebView 销毁或任务移除而停止。再次打开应用时恢复用户偏好。点击通知中的「暂停守护」会关闭该偏好。
 
 ## 构建与安装
 

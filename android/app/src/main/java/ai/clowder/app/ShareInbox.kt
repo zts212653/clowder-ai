@@ -13,10 +13,13 @@ import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-data class StagedShareStream(
-    val stream: InputStream,
-    val mimeType: String,
-)
+internal fun Context.queryDisplayName(uri: Uri): String? = try {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+    }
+} catch (_: Exception) {
+    null
+}
 
 data class StagedShareFile(
     val token: String,
@@ -59,7 +62,7 @@ class ShareInbox(private val context: Context) {
         val uris = collectUris(intent, action)
         val files = ArrayList<StagedShareFile>()
         for (uri in uris.take(MAX_FILES_PER_SHARE)) {
-            stageUri(uri, intent.type)?.let { files.add(it) }
+            if (uri.scheme == "content") stageUri(uri, intent.type)?.let(files::add)
         }
 
         if (text.isEmpty() && subject.isEmpty() && files.isEmpty()) return null
@@ -83,14 +86,14 @@ class ShareInbox(private val context: Context) {
         return json.toString()
     }
 
-    fun openStream(token: String): StagedShareStream? {
+    fun openStream(token: String): InputStream? {
         val entry = staged[token] ?: return null
         if (!entry.file.exists()) {
             staged.remove(token)
             return null
         }
         return try {
-            StagedShareStream(FileInputStream(entry.file), entry.mimeType)
+            FileInputStream(entry.file)
         } catch (_: Exception) {
             null
         }
@@ -134,14 +137,14 @@ class ShareInbox(private val context: Context) {
 
     private fun stageUri(uri: Uri, fallbackMime: String?): StagedShareFile? {
         val resolver = context.contentResolver
-        val mime = resolver.getType(uri)?.takeIf { it.isNotBlank() }
-            ?: fallbackMime?.takeIf { it.isNotBlank() && !it.endsWith("/*") }
-            ?: "application/octet-stream"
-        val name = queryDisplayName(uri) ?: defaultNameForMime(mime)
         val dir = File(context.cacheDir, DIR_NAME).apply { mkdirs() }
         val token = UUID.randomUUID().toString().replace("-", "")
         val target = File(dir, token)
         return try {
+            val mime = resolver.getType(uri)?.takeIf { it.isNotBlank() }
+                ?: fallbackMime?.takeIf { it.isNotBlank() && !it.endsWith("/*") }
+                ?: "application/octet-stream"
+            val name = context.queryDisplayName(uri) ?: defaultNameForMime(mime)
             var total = 0L
             resolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output ->
@@ -169,14 +172,6 @@ class ShareInbox(private val context: Context) {
             target.delete()
             null
         }
-    }
-
-    private fun queryDisplayName(uri: Uri): String? = try {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
-        }
-    } catch (_: Exception) {
-        null
     }
 
     private fun defaultNameForMime(mime: String): String = when {
