@@ -190,9 +190,11 @@ function OAuthFlowLiveStatus({
 }
 
 function OAuthFallbackDiagnostics({
-  addAdapter, addFlow, addErr, lastAddOutput, showAddOutput, copiedKey, onCopy, onToggleOutput,
+  addAdapter, addCap, addMethod, addFlow, addErr, lastAddOutput, showAddOutput, copiedKey, onCopy, onToggleOutput,
 }: {
   addAdapter: string;
+  addCap: AdapterAccountCapability;
+  addMethod: string;
   addFlow: LoginFlowSnapshot | null;
   addErr: string;
   lastAddOutput: string;
@@ -203,6 +205,7 @@ function OAuthFallbackDiagnostics({
 }) {
   const { L } = useI18n();
   const outputText = (addFlow?.output || lastAddOutput).trim();
+  const fallbackCmd = terminalLoginCommandForAdapter(addAdapter, undefined, addCap.loginMethods, addMethod);
   return (
     <>
       {addErr && <div className="acct-submodal-err">{addErr}</div>}
@@ -215,11 +218,11 @@ function OAuthFallbackDiagnostics({
               : L("终端登录命令", "Terminal command")}
           </span>
           <div className="login-fallback-row">
-            <code className="login-fallback-code">{terminalLoginCommandForAdapter(addAdapter)}</code>
+            <code className="login-fallback-code">{fallbackCmd}</code>
             <button
               type="button"
               className="login-inline-btn"
-              onClick={() => onCopy(terminalLoginCommandForAdapter(addAdapter), "cmd")}
+              onClick={() => onCopy(fallbackCmd, "cmd")}
             >
               {copiedKey === "cmd" ? <Check size={12} /> : <Copy size={12} />}
               <span>{copiedKey === "cmd" ? L("已复制", "Copied") : L("复制命令", "Copy")}</span>
@@ -311,7 +314,7 @@ export function OAuthLoginFlowPanel({
       </div>
 
       <OAuthFallbackDiagnostics
-        addAdapter={addAdapter} addFlow={addFlow} addErr={addErr}
+        addAdapter={addAdapter} addCap={addCap} addMethod={addMethod} addFlow={addFlow} addErr={addErr}
         lastAddOutput={lastAddOutput} showAddOutput={showAddOutput} copiedKey={fx.copiedKey}
         onCopy={(txt, k) => void fx.handleCopy(txt, k)} onToggleOutput={onToggleOutput}
       />

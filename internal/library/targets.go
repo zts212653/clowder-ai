@@ -26,6 +26,7 @@ const (
 	fmtZCode       mcpFormat = "zcode"       // mcp.servers.{name} with type/command/args/env
 	fmtCursor      mcpFormat = "cursor"      // mcpServers.{name} command/args/env or url/headers
 	fmtOpenCode    mcpFormat = "opencode"    // mcp.{name} with type: local|remote
+	fmtCustom      mcpFormat = "custom"      // plugin-provided read_mcp / sync_mcp hook
 )
 
 // Target describes one local AI agent / CLI and where it reads instructions, MCP, and skills.
@@ -41,6 +42,9 @@ type Target struct {
 	MCPPath          string
 	MCPAlso          []string
 	MCPFormat        mcpFormat
+	MCPKeyPath       []string
+	ReadMCPHook      func(path string) (servers []MCPServer, handled bool, err error)
+	SyncMCPHook      func(path string, desired map[string]MCPServer, owned []string, allowOverwriteUnmanaged bool) (written []string, changed bool, conflicts []string, err error)
 	SkillsDir        string
 	SameAs           []string // twin targets sharing the exact same files (e.g. agy <-> antigravity)
 }
@@ -56,14 +60,23 @@ type PluginTargetSpec struct {
 	ConfigDirUnix    string // e.g. "~/.chrys"
 	ConfigDirWindows string // e.g. "%APPDATA%/chrys"
 	InstructionsPath string // relative to configDir unless starting with "~/" or absolute
-	MCPPath          string // relative to configDir unless starting with "~/" or absolute
-	MCPPathWhenEnv   string // optional override when ConfigDirEnv is set (e.g. ".cac.json" inside env dir)
-	MCPFormat        string // "claude" | "codex" | "gemini" | "antigravity" | "devin" | "kimi" | "dsh" | "pi" | "grok" | "zcode" | "cursor" | "opencode"
+	OverridePath     string // optional override instructions file (e.g. "AGENTS.override.md")
+	InstructionsJSON string // optional JSON dot path inside InstructionsPath
+	Frontmatter      string // optional frontmatter prepended when creating InstructionsPath
+	SameAs           []string
+	MCPPath          string   // relative to configDir unless starting with "~/" or absolute
+	MCPPathWhenEnv   string   // optional override when ConfigDirEnv is set (e.g. ".cac.json" inside env dir)
+	MCPFormat        string   // "claude" | "codex" | ... | "custom"
+	MCPKeyPath       []string // optional JSON object key path override (e.g. ["context_servers"])
+	NativeLazyMCP    bool     // whether the CLI natively lazy-loads MCP tools (passthrough default)
+	ReadMCPHook      func(path string) (servers []MCPServer, handled bool, err error)
+	SyncMCPHook      func(path string, desired map[string]MCPServer, owned []string, allowOverwriteUnmanaged bool) (written []string, changed bool, conflicts []string, err error)
 	SkillsDir        string // relative to configDir unless starting with "~/" or absolute
 
 	ProjectSkillsDir  string
 	ProjectMCPPath    string
 	ProjectMCPFormat  string
+	ProjectMCPKeyPath []string
 	ProjectInstrNames []string
 }
 
@@ -133,7 +146,15 @@ func lookupProjectMCPFile(agentID string) (projectMCPSpec, bool) {
 			if fmtName == "" {
 				fmtName = fmtClaude
 			}
-			return projectMCPSpec{Rel: strings.TrimSpace(sp.ProjectMCPPath), Format: fmtName}, true
+			keyPath := sp.ProjectMCPKeyPath
+			if len(keyPath) == 0 {
+				keyPath = sp.MCPKeyPath
+			}
+			return projectMCPSpec{
+				Rel:     strings.TrimSpace(sp.ProjectMCPPath),
+				Format:  fmtName,
+				KeyPath: append([]string(nil), keyPath...),
+			}, true
 		}
 	}
 	return projectMCPSpec{}, false
@@ -212,8 +233,9 @@ func expandPluginPathVars(homeDir, raw string, usePATH bool) string {
 }
 
 type projectMCPSpec struct {
-	Rel    string
-	Format mcpFormat
+	Rel     string
+	Format  mcpFormat
+	KeyPath []string
 }
 
 var projectSkillsDirs = map[string]string{
@@ -233,17 +255,17 @@ var projectSkillsDirs = map[string]string{
 }
 
 var projectMCPFiles = map[string]projectMCPSpec{
-	"claude":      {".mcp.json", fmtClaude},
-	"codex":       {".codex/config.toml", fmtCodex},
-	"gemini":      {".gemini/settings.json", fmtGemini},
-	"agy":         {".agents/mcp_config.json", fmtAntigravity},
-	"antigravity": {".agents/mcp_config.json", fmtAntigravity},
-	"pi":          {".pi/mcp.json", fmtPiNative},
-	"kimi":        {".kimi/mcp.json", fmtKimi},
-	"zcode":       {".zcode/config.json", fmtZCode},
-	"codebuddy":   {".mcp.json", fmtClaude},
-	"cursor":      {".cursor/mcp.json", fmtCursor},
-	"opencode":    {"opencode.json", fmtOpenCode},
+	"claude":      {Rel: ".mcp.json", Format: fmtClaude},
+	"codex":       {Rel: ".codex/config.toml", Format: fmtCodex},
+	"gemini":      {Rel: ".gemini/settings.json", Format: fmtGemini},
+	"agy":         {Rel: ".agents/mcp_config.json", Format: fmtAntigravity},
+	"antigravity": {Rel: ".agents/mcp_config.json", Format: fmtAntigravity},
+	"pi":          {Rel: ".pi/mcp.json", Format: fmtPiNative},
+	"kimi":        {Rel: ".kimi/mcp.json", Format: fmtKimi},
+	"zcode":       {Rel: ".zcode/config.json", Format: fmtZCode},
+	"codebuddy":   {Rel: ".mcp.json", Format: fmtClaude},
+	"cursor":      {Rel: ".cursor/mcp.json", Format: fmtCursor},
+	"opencode":    {Rel: "opencode.json", Format: fmtOpenCode},
 }
 
 var projectInstrNames = map[string][]string{

@@ -33,19 +33,7 @@ type devinStoredAuth struct {
 func (devinDriver) ID() string { return AdapterDevin }
 
 func (devinDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        false,
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	return platformAccountCapability(spec, installed)
 }
 
 func wrapDevinCredentialsTOML(raw []byte, hintEmail, hintTier string) (Account, bool) {

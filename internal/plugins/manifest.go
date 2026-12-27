@@ -43,6 +43,7 @@ type Manifest struct {
 	Icon          string `json:"icon,omitempty"` // relative path inside plugin dir, e.g. "assets/icon.png"
 
 	CatCafe          *CatCafeSpec          `json:"catCafe,omitempty"`
+	ConfigDir        *ConfigDirSpec        `json:"configDir,omitempty"`
 	Binary           BinarySpec            `json:"binary"`
 	Runtime          RuntimeSpec           `json:"runtime"`
 	Auth             *AuthManifest         `json:"auth,omitempty"`
@@ -112,8 +113,9 @@ type OSPathListSpec struct {
 }
 
 type RuntimeSpec struct {
-	Protocol            string     `json:"protocol,omitempty"` // "acp" (default)
-	Binary              string     `json:"binary,omitempty"`   // optional override binary for running (e.g. "relay-acp")
+	Protocol            string     `json:"protocol,omitempty"`         // "acp" (default)
+	SystemPromptMode    string     `json:"systemPromptMode,omitempty"` // "user_prepend" (default) | "native_snapshot" | "native_mutable"
+	Binary              string     `json:"binary,omitempty"`           // optional override binary for running (e.g. "relay-acp")
 	SiblingOfBinary     bool       `json:"siblingOfBinary,omitempty"`
 	Args                []string   `json:"args,omitempty"`
 	ACP                 *ACPConfig `json:"acp,omitempty"`
@@ -136,9 +138,11 @@ type AuthManifest struct {
 }
 
 type AuthMethodManifest struct {
-	ID    string   `json:"id"`
-	Label string   `json:"label"`
-	Args  []string `json:"args"`
+	ID            string   `json:"id"`
+	Label         string   `json:"label"`
+	Args          []string `json:"args"`
+	ACPAuthMethod string   `json:"acpAuthMethod,omitempty"`
+	Command       string   `json:"command,omitempty"`
 }
 
 type ConfigDirSpec struct {
@@ -147,20 +151,56 @@ type ConfigDirSpec struct {
 	Windows string `json:"windows,omitempty"`
 }
 
+func (c ConfigDirSpec) IsEmpty() bool {
+	return strings.TrimSpace(c.Env) == "" && strings.TrimSpace(c.Unix) == "" && strings.TrimSpace(c.Windows) == ""
+}
+
+// EffectiveLibraryConfigDir returns the configDir for library sync, falling back to the top-level Manifest.ConfigDir.
+func (m Manifest) EffectiveLibraryConfigDir() ConfigDirSpec {
+	if m.Library != nil && !m.Library.ConfigDir.IsEmpty() {
+		return m.Library.ConfigDir
+	}
+	if m.ConfigDir != nil && !m.ConfigDir.IsEmpty() {
+		return *m.ConfigDir
+	}
+	return ConfigDirSpec{}
+}
+
+// EffectiveAccountsConfigDir returns the configDir for account management, falling back to Manifest.ConfigDir then Library.ConfigDir.
+func (m Manifest) EffectiveAccountsConfigDir() ConfigDirSpec {
+	if m.Accounts != nil && !m.Accounts.ConfigDir.IsEmpty() {
+		return m.Accounts.ConfigDir
+	}
+	if m.ConfigDir != nil && !m.ConfigDir.IsEmpty() {
+		return *m.ConfigDir
+	}
+	if m.Library != nil && !m.Library.ConfigDir.IsEmpty() {
+		return m.Library.ConfigDir
+	}
+	return ConfigDirSpec{}
+}
+
 type LibrarySpec struct {
-	ConfigDir    ConfigDirSpec       `json:"configDir,omitempty"`
-	Instructions string              `json:"instructions,omitempty"`
-	MCPPath      string              `json:"mcpPath,omitempty"`
-	MCPPathOnEnv string              `json:"mcpPathWhenEnv,omitempty"`
-	MCPFormat    string              `json:"mcpFormat,omitempty"`
-	SkillsDir    string              `json:"skillsDir,omitempty"`
-	Project      *ProjectLibrarySpec `json:"project,omitempty"`
+	ConfigDir            ConfigDirSpec       `json:"configDir,omitempty"`
+	Instructions         string              `json:"instructions,omitempty"`
+	OverrideInstructions string              `json:"overrideInstructions,omitempty"`
+	InstructionsJSON     string              `json:"instructionsJson,omitempty"`
+	Frontmatter          string              `json:"frontmatter,omitempty"`
+	SameAs               []string            `json:"sameAs,omitempty"`
+	MCPPath              string              `json:"mcpPath,omitempty"`
+	MCPPathOnEnv         string              `json:"mcpPathWhenEnv,omitempty"`
+	MCPFormat            string              `json:"mcpFormat,omitempty"`
+	MCPKeyPath           []string            `json:"mcpKeyPath,omitempty"`
+	NativeLazyMCP        bool                `json:"nativeLazyMcp,omitempty"`
+	SkillsDir            string              `json:"skillsDir,omitempty"`
+	Project              *ProjectLibrarySpec `json:"project,omitempty"`
 }
 
 type ProjectLibrarySpec struct {
 	Instructions []string `json:"instructions,omitempty"`
 	MCPPath      string   `json:"mcpPath,omitempty"`
 	MCPFormat    string   `json:"mcpFormat,omitempty"`
+	MCPKeyPath   []string `json:"mcpKeyPath,omitempty"`
 	SkillsDir    string   `json:"skillsDir,omitempty"`
 }
 
@@ -314,7 +354,7 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("插件 %q 的 schemaVersion=2 仅支持 kind extension", m.ID)
 		}
 		m.Color = strings.TrimSpace(m.Color)
-		m.CatCafe, m.Binary, m.Runtime = nil, BinarySpec{}, RuntimeSpec{}
+		m.CatCafe, m.ConfigDir, m.Binary, m.Runtime = nil, nil, BinarySpec{}, RuntimeSpec{}
 		m.Auth, m.Library, m.Accounts, m.Usage, m.CLIUpdate = nil, nil, nil, nil, nil
 		if m.Host == nil {
 			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
@@ -383,12 +423,47 @@ func (m *Manifest) Validate() error {
 	if m.Runtime.Protocol != "acp" {
 		return fmt.Errorf("插件 %q 使用了暂不支持的 runtime.protocol %q（当前支持 acp）", m.ID, m.Runtime.Protocol)
 	}
+	m.Runtime.SystemPromptMode = strings.ToLower(strings.TrimSpace(m.Runtime.SystemPromptMode))
+	switch m.Runtime.SystemPromptMode {
+	case "", "user_prepend", "native_snapshot", "native_mutable":
+	default:
+		return fmt.Errorf("插件 %q 使用了无效的 runtime.systemPromptMode %q（仅支持 user_prepend / native_snapshot / native_mutable）", m.ID, m.Runtime.SystemPromptMode)
+	}
+	if m.Library != nil {
+		if kp, err := cleanMCPKeyPath(m.ID, "library.mcpKeyPath", m.Library.MCPKeyPath); err != nil {
+			return err
+		} else {
+			m.Library.MCPKeyPath = kp
+		}
+		if m.Library.Project != nil {
+			if kp, err := cleanMCPKeyPath(m.ID, "library.project.mcpKeyPath", m.Library.Project.MCPKeyPath); err != nil {
+				return err
+			} else {
+				m.Library.Project.MCPKeyPath = kp
+			}
+		}
+	}
 	if m.CatCafe != nil && m.CatCafe.Avatar != "" {
 		if _, err := sanitizeAssetRelPath(m.CatCafe.Avatar); err != nil {
 			return fmt.Errorf("插件 %q catCafe.avatar 路径无效: %w", m.ID, err)
 		}
 	}
 	return nil
+}
+
+func cleanMCPKeyPath(pluginID, field string, raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, seg := range raw {
+		s := strings.TrimSpace(seg)
+		if s == "" {
+			return nil, fmt.Errorf("插件 %q 的 %s 包含空键名", pluginID, field)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 func validateContentSaveCopy(pluginID string, idx int, sc *ContentSaveCopySpec, providerExts map[string]bool) error {
 	allowedExts := providerExts

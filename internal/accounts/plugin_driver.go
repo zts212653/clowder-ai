@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
@@ -40,11 +41,13 @@ type PluginDriverConfig struct {
 	SymlinkHostItems []string
 
 	// Optional language-agnostic plugin hook overrides.
-	ReadLiveHook       func(ctx context.Context, configDir string) (live []Account, activeID string, handled bool)
-	WriteLiveHook      func(ctx context.Context, configDir string, acc Account) (handled bool, err error)
-	ParseAccountHook   func(ctx context.Context, raw []byte, alias string) (Account, bool, error)
-	PrepareRuntimeHook func(ctx context.Context, configDir string, acc Account, profileDir string) (extraEnv map[string]string, stripEnv []string, watchFile string, handled bool, err error)
-	ProbeQuotaHook     func(ctx context.Context, acc Account, isActive bool, now time.Time) (q AccountQuota, markLapsed bool, handled bool)
+	ReadLiveHook             func(ctx context.Context, configDir string) (live []Account, activeID string, handled bool)
+	WriteLiveHook            func(ctx context.Context, configDir string, acc Account) (handled bool, err error)
+	ParseAccountHook         func(ctx context.Context, raw []byte, alias string) (Account, bool, error)
+	PrepareIsolatedLoginHook func(ctx context.Context, configDir, tempDir string) (extraEnv map[string]string, stripEnv []string, handled bool, err error)
+	ImportIsolatedLoginHook  func(ctx context.Context, configDir, tempDir, alias string) (Account, bool, error)
+	PrepareRuntimeHook       func(ctx context.Context, configDir string, acc Account, profileDir string) (extraEnv map[string]string, stripEnv []string, watchFile string, handled bool, err error)
+	ProbeQuotaHook           func(ctx context.Context, acc Account, isActive bool, now time.Time) (q AccountQuota, markLapsed bool, handled bool)
 }
 
 // PluginProviderSyncer bridges a BYOK external plugin into the shared API Providers sync pipeline.
@@ -157,10 +160,7 @@ func (d *pluginAccountDriver) configDir() string {
 }
 
 func (d *pluginAccountDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	var methods []clowderruntime.AuthMethodSpec
-	if spec.Auth != nil && len(spec.Auth.Methods) > 0 {
-		methods = append([]clowderruntime.AuthMethodSpec{}, spec.Auth.Methods...)
-	}
+	methods := methodsOf(spec)
 	return AdapterCapability{
 		ID:                  spec.ID,
 		Label:               spec.Label,
@@ -232,17 +232,42 @@ func (d *pluginAccountDriver) WriteLive(ctx context.Context, _ *Manager, acc Acc
 }
 
 func (d *pluginAccountDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]string, []string, error) {
-	if !d.cfg.CanOAuthAdd || strings.TrimSpace(d.cfg.ConfigDirEnv) == "" {
+	if !d.cfg.CanOAuthAdd || (d.cfg.PrepareIsolatedLoginHook == nil && strings.TrimSpace(d.cfg.ConfigDirEnv) == "") {
 		return "", nil, nil, fmt.Errorf("%s 暂不支持隔离登录", d.cfg.ID)
 	}
 	dir, err := os.MkdirTemp("", "clowder-plugin-login-"+d.cfg.ID+"-*")
 	if err != nil {
 		return "", nil, nil, err
 	}
+	if d.cfg.PrepareIsolatedLoginHook != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		extraEnv, stripEnv, handled, herr := d.cfg.PrepareIsolatedLoginHook(ctx, d.configDir(), dir)
+		if handled {
+			if herr != nil {
+				_ = procutil.RemoveAll(dir)
+				return "", nil, nil, herr
+			}
+			return dir, extraEnv, stripEnv, nil
+		}
+		if strings.TrimSpace(d.cfg.ConfigDirEnv) == "" {
+			_ = procutil.RemoveAll(dir)
+			return "", nil, nil, fmt.Errorf("%s 暂不支持隔离登录", d.cfg.ID)
+		}
+	}
 	return dir, map[string]string{d.cfg.ConfigDirEnv: dir}, append([]string(nil), d.cfg.StripEnv...), nil
 }
 
 func (d *pluginAccountDriver) ImportFromIsolatedDir(ctx context.Context, _ *Manager, dir, alias string) (Account, error) {
+	if d.cfg.ImportIsolatedLoginHook != nil {
+		acc, handled, err := d.cfg.ImportIsolatedLoginHook(ctx, d.configDir(), dir, alias)
+		if handled {
+			if err != nil {
+				return Account{}, err
+			}
+			return d.normalizeHookAccount(acc, nil, alias), nil
+		}
+	}
 	if strings.TrimSpace(d.cfg.CredentialFile) == "" {
 		return Account{}, fmt.Errorf("%s 未配置凭证文件，无法导入隔离登录结果", d.cfg.ID)
 	}
@@ -251,6 +276,31 @@ func (d *pluginAccountDriver) ImportFromIsolatedDir(ctx context.Context, _ *Mana
 		return Account{}, fmt.Errorf("未检测到 %s 登录凭证", d.cfg.ID)
 	}
 	return d.parseRawCredential(ctx, bytes.TrimSpace(raw), alias)
+}
+
+func (d *pluginAccountDriver) normalizeHookAccount(acc Account, fallbackRaw []byte, alias string) Account {
+	acc.Adapter = d.cfg.ID
+	if len(bytes.TrimSpace(acc.Auth)) == 0 && len(fallbackRaw) > 0 {
+		acc.Auth = json.RawMessage(append([]byte(nil), fallbackRaw...))
+	}
+	if acc.User == "" {
+		seed := acc.Auth
+		if len(seed) == 0 {
+			seed = fallbackRaw
+		}
+		acc.User = d.cfg.ID + "-" + shortHash(seed)
+	}
+	if acc.ID == "" {
+		acc.ID = stableAccountID(d.cfg.ID, acc.User)
+	}
+	if strings.TrimSpace(alias) != "" {
+		acc.Alias = strings.TrimSpace(alias)
+	} else if acc.Alias == "" {
+		acc.Alias = acc.User
+	}
+	acc.InPool = true
+	acc.UpdatedAt = time.Now().UTC()
+	return acc
 }
 
 func (d *pluginAccountDriver) AddToken(ctx context.Context, _ *Manager, token, alias string) (Account, error) {
@@ -271,24 +321,7 @@ func (d *pluginAccountDriver) parseRawCredential(ctx context.Context, raw []byte
 			if err != nil {
 				return Account{}, err
 			}
-			acc.Adapter = d.cfg.ID
-			if acc.User == "" {
-				acc.User = d.cfg.ID + "-" + shortHash(raw)
-			}
-			if acc.ID == "" {
-				acc.ID = stableAccountID(d.cfg.ID, acc.User)
-			}
-			if strings.TrimSpace(alias) != "" {
-				acc.Alias = strings.TrimSpace(alias)
-			} else if acc.Alias == "" {
-				acc.Alias = acc.User
-			}
-			if len(bytes.TrimSpace(acc.Auth)) == 0 {
-				acc.Auth = json.RawMessage(append([]byte(nil), raw...))
-			}
-			acc.InPool = true
-			acc.UpdatedAt = time.Now().UTC()
-			return acc, nil
+			return d.normalizeHookAccount(acc, raw, alias), nil
 		}
 	}
 

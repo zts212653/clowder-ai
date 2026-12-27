@@ -577,6 +577,7 @@ export interface ModelOption {
 export interface AuthMethodSpec {
   id: string;
   label: string;
+  command?: string;
 }
 
 export interface LoginFlowSnapshot {

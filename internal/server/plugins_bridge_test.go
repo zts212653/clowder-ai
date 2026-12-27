@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
@@ -435,5 +437,345 @@ func TestPluginCLIUpdateHooksBridge(t *testing.T) {
 	_, fallbackPlan := cliupdate.DetectInstallPlan(context.Background(), spNoSelfCmd, "/custom/location/intranetcli", "1.9.1")
 	if fallbackPlan == nil || fallbackPlan.UpgradeFn == nil || fallbackPlan.Via != "self" {
 		t.Fatalf("expected SelfUpgradeFn fallback plan without SelfCmd, got %+v", fallbackPlan)
+	}
+}
+
+func TestPluginUnifiedConfigLibraryKeyPathAndAutoSymlinks(t *testing.T) {
+	homeDir := t.TempDir()
+	hostCfgDir := filepath.Join(homeDir, ".zedcli")
+	if err := os.MkdirAll(filepath.Join(hostCfgDir, "skills", "s1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hostCfgDir, "authdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(hostCfgDir, "AGENTS.md"), []byte("rules\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hostCfgDir, "settings.json"), []byte(`{"context_servers":{"ext":{"command":"npx","args":["-y","ext"]}}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(hostCfgDir, "authdir", "secret.json"), []byte(`{"token":"host"}`), 0o600)
+	t.Setenv("ZEDCLI_HOME", hostCfgDir)
+
+	pluginsDir := t.TempDir()
+	runners := runtime.NewDefaultRegistry()
+	resetAllPluginRegistries(t, runners)
+	pdir := filepath.Join(pluginsDir, "zedcli")
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mf := plugins.Manifest{
+		SchemaVersion: 1,
+		ID:            "zedcli",
+		Version:       "1.0.0",
+		Name:          "Zed CLI",
+		ConfigDir:     &plugins.ConfigDirSpec{Env: "ZEDCLI_HOME", Unix: "~/.zedcli"},
+		Binary:        plugins.BinarySpec{Name: "zedcli"},
+		Runtime:       plugins.RuntimeSpec{Protocol: "acp", SystemPromptMode: "native_mutable"},
+		Auth: &plugins.AuthManifest{
+			Methods: []plugins.AuthMethodManifest{
+				{ID: "browser", Label: "浏览器登录", Args: []string{"auth", "login"}},
+				{ID: "acp", Label: "ACP 登录", Args: []string{"acp"}, ACPAuthMethod: "zed-browser", Command: "zedcli login --acp"},
+			},
+		},
+		Library: &plugins.LibrarySpec{
+			Instructions:         "AGENTS.md",
+			OverrideInstructions: "AGENTS.override.md",
+			Frontmatter:          "---\nalwaysApply: true\n---\n\n",
+			MCPPath:              "settings.json",
+			MCPPathOnEnv:         "authdir/should-not-symlink.json",
+			MCPFormat:            "claude",
+			MCPKeyPath:           []string{"context_servers"},
+			NativeLazyMCP:        true,
+			SkillsDir:            "skills",
+			Project: &plugins.ProjectLibrarySpec{
+				MCPPath:    ".zed/settings.json",
+				MCPFormat:  "claude",
+				MCPKeyPath: []string{"context_servers"},
+			},
+		},
+		Accounts: &plugins.AccountsSpec{
+			Kind:           "account",
+			CanTokenAdd:    true,
+			CredentialFile: "authdir/secret.json",
+		},
+	}
+	raw, _ := json.MarshalIndent(mf, "", "  ")
+	if err := os.WriteFile(filepath.Join(pdir, plugins.ManifestFileName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := plugins.NewManager(pluginsDir, runners)
+	AttachPluginRegistries(mgr)
+	mgr.Reload()
+
+	// 1. Runtime spec carries SystemPromptMode, ACPAuthMethod, and derived Command.
+	sp, ok := runtime.FindSpec("zedcli")
+	if !ok || sp.SystemPromptMode != runtime.SystemPromptNativeMutable {
+		t.Fatalf("unexpected runtime spec: ok=%v mode=%q", ok, sp.SystemPromptMode)
+	}
+	methods := runtime.ResolvedAuthMethods(sp)
+	if len(methods) != 2 || methods[0].Command != "zedcli auth login" || methods[1].ACPAuthMethod != "zed-browser" || methods[1].Command != "zedcli login --acp" {
+		t.Fatalf("unexpected resolved auth methods: %+v", methods)
+	}
+
+	// 2. Agent templates include active plugin adapters.
+	cat := buildAgentTemplatesCatalog("default", "zh-CN")
+	foundTmpl := false
+	for _, id := range cat.Adapters {
+		if id == "zedcli" {
+			foundTmpl = true
+		}
+	}
+	if !foundTmpl {
+		t.Fatalf("expected zedcli in agent templates catalog, got %v", cat.Adapters)
+	}
+
+	// 3. Library custom MCPKeyPath + NativeLazyMCP + OverridePath work end to end.
+	if !library.NativeLazyTarget("zedcli") {
+		t.Fatal("expected NativeLazyTarget(zedcli)=true")
+	}
+	libMgr := library.NewManager(filepath.Join(t.TempDir(), "lib"), library.Options{HomeDir: homeDir, DisablePATH: true})
+	// Direct keyPath sync & discovery without env override so settings.json is targeted.
+	t.Setenv("ZEDCLI_HOME", "")
+	if err := os.MkdirAll(filepath.Join(homeDir, ".zedcli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := libMgr.UpsertMCP(library.MCPServer{Name: "srv1", Transport: "stdio", Command: "echo", Args: []string{"hi"}, Agents: []string{"zedcli"}}); err != nil {
+		t.Fatalf("UpsertMCP failed: %v", err)
+	}
+	view, err := libMgr.View()
+	if err != nil {
+		t.Fatalf("library View failed: %v", err)
+	}
+	foundExt := false
+	for _, d := range view.DiscoveredMCP {
+		if d.AgentID == "zedcli" && d.Name == "ext" {
+			foundExt = true
+		}
+	}
+	if !foundExt {
+		t.Fatalf("expected custom mcpKeyPath discovery to find 'ext', got %+v", view.DiscoveredMCP)
+	}
+	writtenSettings, _ := os.ReadFile(filepath.Join(homeDir, ".zedcli", "settings.json"))
+	if !bytes.Contains(writtenSettings, []byte(`"context_servers"`)) || !bytes.Contains(writtenSettings, []byte(`"srv1"`)) {
+		t.Fatalf("expected srv1 under context_servers, got %s", string(writtenSettings))
+	}
+
+	// 4. Isolated account profile inherits ConfigDirEnv & auto-symlinks library items without leaking credentialFile dir.
+	t.Setenv("ZEDCLI_HOME", hostCfgDir)
+	mgr.Reload()
+	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	drv, ok := accMgr.Driver("zedcli")
+	if !ok {
+		t.Fatal("zedcli driver missing")
+	}
+	acc, err := drv.AddToken(context.Background(), accMgr, `{"email":"a@zed.dev","token":"tok-2"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profDir := filepath.Join(t.TempDir(), "prof")
+	env, _, _, err := drv.PrepareRuntime(context.Background(), accMgr, acc, profDir)
+	if err != nil {
+		t.Fatalf("PrepareRuntime failed: %v", err)
+	}
+	if env["ZEDCLI_HOME"] != profDir {
+		t.Fatalf("expected inherited ConfigDirEnv ZEDCLI_HOME=%q, got %v", profDir, env)
+	}
+	if _, err := os.Stat(filepath.Join(profDir, "AGENTS.md")); err != nil {
+		t.Fatalf("expected auto-symlinked AGENTS.md in profileDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profDir, "skills", "s1")); err != nil {
+		t.Fatalf("expected auto-symlinked skills in profileDir: %v", err)
+	}
+	// authdir contains credentialFile so it MUST NOT be symlinked to host.
+	if fi, err := os.Lstat(filepath.Join(profDir, "authdir")); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("authdir must be an isolated real dir, not host symlink: fi=%v err=%v", fi, err)
+	}
+}
+
+func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
+	if os.Getenv("CLOWDER_TEST_EXT_HOOKS") == "1" {
+		var req plugins.HookRequest
+		if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+			os.Exit(2)
+		}
+		payload, _ := req.Payload.(map[string]any)
+		switch req.Action {
+		case "prepare_isolated_login":
+			if os.Getenv("CLOWDER_TEST_FAIL_ISO") == "1" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": "boom"})
+				os.Exit(0)
+			}
+			tmp, _ := payload["tempDir"].(string)
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"ok":     true,
+				"result": map[string]any{"extraEnv": map[string]string{"XDG_DATA_HOME": tmp}, "stripEnv": []string{"SECRET_KEY"}},
+			})
+		case "import_isolated_login":
+			tmp, _ := payload["tempDir"].(string)
+			alias, _ := payload["alias"].(string)
+			raw, _ := os.ReadFile(filepath.Join(tmp, "vault.txt"))
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"user":  "hookuser@example.com",
+					"alias": alias,
+					"auth":  map[string]string{"raw": strings.TrimSpace(string(raw))},
+				},
+			})
+		case "read_mcp":
+			p, _ := payload["path"].(string)
+			raw, _ := os.ReadFile(p)
+			var srvs []library.MCPServer
+			for _, ln := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				if name, cmd, ok := strings.Cut(ln, "="); ok && name != "" {
+					srvs = append(srvs, library.MCPServer{Name: name, Transport: "stdio", Command: cmd})
+				}
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"servers": srvs}})
+		case "sync_mcp":
+			p, _ := payload["path"].(string)
+			desired, _ := payload["desired"].(map[string]any)
+			ownedRaw, _ := payload["owned"].([]any)
+			ownedSet := map[string]bool{}
+			for _, o := range ownedRaw {
+				if s, ok := o.(string); ok {
+					ownedSet[s] = true
+				}
+			}
+			existing := map[string]string{}
+			if b, err := os.ReadFile(p); err == nil {
+				for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+					if k, v, ok := strings.Cut(ln, "="); ok && k != "" {
+						existing[k] = v
+					}
+				}
+			}
+			for name := range ownedSet {
+				if _, want := desired[name]; !want {
+					delete(existing, name)
+				}
+			}
+			var written []string
+			for name, v := range desired {
+				if mp, ok := v.(map[string]any); ok {
+					cmd, _ := mp["command"].(string)
+					existing[name] = cmd
+					written = append(written, name)
+				}
+			}
+			var lines []string
+			for k, v := range existing {
+				lines = append(lines, k+"="+v)
+			}
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			_ = os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"ok":     true,
+				"result": map[string]any{"written": written, "changed": true},
+			})
+		}
+		os.Exit(0)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLOWDER_TEST_EXT_HOOKS", "1")
+
+	homeDir := t.TempDir()
+	cfgDir := filepath.Join(homeDir, ".customcli")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mcpFile := filepath.Join(cfgDir, "servers.kv")
+	_ = os.WriteFile(mcpFile, []byte("preexisting=/usr/bin/pre\n"), 0o600)
+
+	pluginsDir := t.TempDir()
+	runners := runtime.NewDefaultRegistry()
+	resetAllPluginRegistries(t, runners)
+	pdir := filepath.Join(pluginsDir, "customcli")
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mf := plugins.Manifest{
+		SchemaVersion: 1,
+		ID:            "customcli",
+		Version:       "1.0.0",
+		Name:          "Custom CLI",
+		ConfigDir:     &plugins.ConfigDirSpec{Unix: "~/.customcli"},
+		Binary:        plugins.BinarySpec{Name: "customcli"},
+		Runtime:       plugins.RuntimeSpec{Protocol: "acp"},
+		Library:       &plugins.LibrarySpec{MCPPath: "servers.kv"},
+		Accounts:      &plugins.AccountsSpec{Kind: "account", CanOAuthAdd: true},
+		Hook: &plugins.HookSpec{
+			Command: []string{exe, "-test.run=^TestPluginIsolatedLoginAndCustomMCPHooksBridge$"},
+			Actions: []string{"prepare_isolated_login", "import_isolated_login", "read_mcp", "sync_mcp"},
+		},
+	}
+	raw, _ := json.MarshalIndent(mf, "", "  ")
+	if err := os.WriteFile(filepath.Join(pdir, plugins.ManifestFileName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := plugins.NewManager(pluginsDir, runners)
+	AttachPluginRegistries(mgr)
+	mgr.Reload()
+
+	// 1. Isolated OAuth hooks work without configDirEnv or credentialFile.
+	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	drv, ok := accMgr.Driver("customcli")
+	if !ok {
+		t.Fatal("customcli driver missing")
+	}
+	tmpDir, env, strip, err := drv.PrepareIsolatedLogin(accMgr)
+	if err != nil {
+		t.Fatalf("PrepareIsolatedLogin via hook failed: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	if env["XDG_DATA_HOME"] != tmpDir || len(strip) != 1 || strip[0] != "SECRET_KEY" {
+		t.Fatalf("unexpected isolated login env=%v strip=%v", env, strip)
+	}
+	_ = os.WriteFile(filepath.Join(tmpDir, "vault.txt"), []byte("tok-xyz"), 0o600)
+	acc, err := drv.ImportFromIsolatedDir(context.Background(), accMgr, tmpDir, "小号")
+	if err != nil || acc.User != "hookuser@example.com" || acc.Alias != "小号" {
+		t.Fatalf("ImportFromIsolatedDir via hook failed: acc=%+v err=%v", acc, err)
+	}
+
+	// Failure path must return error cleanly.
+	t.Setenv("CLOWDER_TEST_FAIL_ISO", "1")
+	if _, _, _, err := drv.PrepareIsolatedLogin(accMgr); err == nil {
+		t.Fatal("expected PrepareIsolatedLogin error when hook fails")
+	}
+	t.Setenv("CLOWDER_TEST_FAIL_ISO", "")
+
+	// 2. Custom MCP read_mcp + sync_mcp hooks cover discover, upsert, backup, and removal.
+	libDir := filepath.Join(t.TempDir(), "lib")
+	libMgr := library.NewManager(libDir, library.Options{HomeDir: homeDir, DisablePATH: true})
+	view, err := libMgr.View()
+	if err != nil {
+		t.Fatalf("View failed: %v", err)
+	}
+	foundPre := false
+	for _, d := range view.DiscoveredMCP {
+		if d.AgentID == "customcli" && d.Name == "preexisting" && d.Command == "/usr/bin/pre" {
+			foundPre = true
+		}
+	}
+	if !foundPre {
+		t.Fatalf("read_mcp hook did not surface preexisting server: %+v", view.DiscoveredMCP)
+	}
+	if _, err := libMgr.UpsertMCP(library.MCPServer{Name: "added", Transport: "stdio", Command: "/bin/added", Agents: []string{"customcli"}}); err != nil {
+		t.Fatalf("UpsertMCP via sync_mcp hook failed: %v", err)
+	}
+	content, _ := os.ReadFile(mcpFile)
+	if !bytes.Contains(content, []byte("added=/bin/added")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
+		t.Fatalf("unexpected custom MCP file content after upsert: %s", string(content))
+	}
+	if _, err := libMgr.DeleteMCP("added"); err != nil {
+		t.Fatalf("DeleteMCP via sync_mcp hook failed: %v", err)
+	}
+	content, _ = os.ReadFile(mcpFile)
+	if bytes.Contains(content, []byte("added=")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
+		t.Fatalf("expected 'added' removed and 'preexisting' preserved: %s", string(content))
 	}
 }

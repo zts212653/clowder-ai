@@ -1,4 +1,4 @@
-import type { LoginFlowSnapshot } from "./api";
+import type { AuthMethodSpec, LoginFlowSnapshot } from "./api";
 
 export const LOGIN_OUTPUT_STALL_MS = 7000;
 
@@ -45,7 +45,19 @@ export function shouldAutoExpandLoginOutput(
 /**
  * Returns the canonical terminal sign-in fallback command for a CLI harness.
  */
-export function terminalLoginCommandForAdapter(adapter: string, binary?: string): string {
+export function terminalLoginCommandForAdapter(
+  adapter: string,
+  binary?: string,
+  methods?: AuthMethodSpec[],
+  selectedMethod?: string,
+): string {
+  if (methods && methods.length > 0) {
+    const picked = selectedMethod
+      ? methods.find((m) => m.id === selectedMethod && m.command?.trim())
+      : undefined;
+    const cmd = picked?.command?.trim() || methods.find((m) => m.command?.trim())?.command?.trim();
+    if (cmd) return cmd;
+  }
   const id = adapter.trim().toLowerCase();
   switch (id) {
     case "devin":

@@ -24,22 +24,12 @@ type grokDriver struct{}
 func (grokDriver) ID() string { return AdapterGrok }
 
 func (grokDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        true,
-		TokenLabel:         "API Key",
-		TokenPlaceholder:   "xai-...",
-		TokenHint:          "粘贴 xAI API Key（或使用上方官方 OAuth / 设备码登录）。",
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	cap := platformAccountCapability(spec, installed)
+	cap.CanTokenAdd = true
+	cap.TokenLabel = "API Key"
+	cap.TokenPlaceholder = "xai-..."
+	cap.TokenHint = "粘贴 xAI API Key（或使用上方官方 OAuth / 设备码登录）。"
+	return cap
 }
 
 func parseGrokAuthRaw(raw []byte) (email string, expired bool, ok bool) {

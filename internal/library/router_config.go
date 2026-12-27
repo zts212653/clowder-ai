@@ -12,12 +12,17 @@ import (
 // NativeLazyTarget reports whether a CLI natively lazy-loads or searches its own MCP tools,
 // so passthrough avoids double-searching while still sharing the router's process pool.
 func NativeLazyTarget(id string) bool {
-	switch strings.ToLower(strings.TrimSpace(id)) {
+	norm := strings.ToLower(strings.TrimSpace(id))
+	switch norm {
 	case "antigravity", "agy", "claude", "pi":
 		return true
-	default:
-		return false
 	}
+	for _, sp := range snapshotPluginTargets() {
+		if sp.ID == norm && sp.NativeLazyMCP {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultAgentRouterMode returns the recommended default router mode for a CLI target.

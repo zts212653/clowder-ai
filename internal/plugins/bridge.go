@@ -17,13 +17,14 @@ import (
 // ActiveCLIPlugin is the read-only descriptor of an enabled CLI plugin exposed to host-level
 // registry bridges (e.g. internal/server) so internal/plugins does not depend on domain packages.
 type ActiveCLIPlugin struct {
-	ID               string
-	Dir              string
-	Manifest         Manifest
-	IconURL          string
-	AvatarURL        string
-	ResolveBinary    func() (string, bool)
-	ResolveConfigDir func() string
+	ID                      string
+	Dir                     string
+	Manifest                Manifest
+	IconURL                 string
+	AvatarURL               string
+	ResolveBinary           func() (string, bool)
+	ResolveConfigDir        func() string
+	ResolveLibraryConfigDir func() string
 }
 
 // InvokeHook runs a manifest-declared hook action on this plugin.
@@ -39,13 +40,14 @@ func (p ActiveCLIPlugin) InvokeLongHook(ctx context.Context, timeout time.Durati
 
 func (p *loadedPlugin) toActiveCLIPlugin() ActiveCLIPlugin {
 	return ActiveCLIPlugin{
-		ID:               p.ID,
-		Dir:              p.Dir,
-		Manifest:         p.Manifest,
-		IconURL:          p.iconURL(),
-		AvatarURL:        p.avatarURL(),
-		ResolveBinary:    p.resolvePrimaryBinary,
-		ResolveConfigDir: p.resolveAccountConfigDir,
+		ID:                      p.ID,
+		Dir:                     p.Dir,
+		Manifest:                p.Manifest,
+		IconURL:                 p.iconURL(),
+		AvatarURL:               p.avatarURL(),
+		ResolveBinary:           p.resolvePrimaryBinary,
+		ResolveConfigDir:        p.resolveAccountConfigDir,
+		ResolveLibraryConfigDir: p.resolveLibraryConfigDir,
 	}
 }
 
@@ -163,17 +165,22 @@ func (p *loadedPlugin) resolveACPLaunch(ctx context.Context) (string, []string, 
 }
 
 func (p *loadedPlugin) resolveAccountConfigDir() string {
-	if p.Manifest.Accounts != nil {
-		if d := resolveConfigDir(p.Manifest.Accounts.ConfigDir); d != "" {
-			return d
-		}
+	return resolveConfigDir(p.Manifest.EffectiveAccountsConfigDir())
+}
+
+func (p *loadedPlugin) resolveLibraryConfigDir() string {
+	return resolveConfigDir(p.Manifest.EffectiveLibraryConfigDir())
+}
+
+func resolvePluginSystemPromptMode(raw string) runtime.SystemPromptMode {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(runtime.SystemPromptNativeMutable):
+		return runtime.SystemPromptNativeMutable
+	case string(runtime.SystemPromptNativeSnapshot):
+		return runtime.SystemPromptNativeSnapshot
+	default:
+		return runtime.SystemPromptUserPrepend
 	}
-	if p.Manifest.Library != nil {
-		if d := resolveConfigDir(p.Manifest.Library.ConfigDir); d != "" {
-			return d
-		}
-	}
-	return ""
 }
 
 func (p *loadedPlugin) toRuntimeSpec() runtime.AdapterSpec {
@@ -183,6 +190,7 @@ func (p *loadedPlugin) toRuntimeSpec() runtime.AdapterSpec {
 	runArgs := append([]string(nil), m.Runtime.Args...)
 
 	return runtime.AdapterSpec{
+		SystemPromptMode:    resolvePluginSystemPromptMode(m.Runtime.SystemPromptMode),
 		ID:                  m.ID,
 		Label:               m.Name,
 		Binary:              m.Binary.Name,
@@ -226,7 +234,11 @@ func buildPluginAuthSpecMeta(auth *AuthManifest) ([]runtime.AuthMethodSpec, stri
 	var methods []runtime.AuthMethodSpec
 	for _, am := range auth.Methods {
 		methods = append(methods, runtime.AuthMethodSpec{
-			ID: am.ID, Label: am.Label, Args: append([]string(nil), am.Args...),
+			ID:            am.ID,
+			Label:         am.Label,
+			Args:          append([]string(nil), am.Args...),
+			ACPAuthMethod: strings.TrimSpace(am.ACPAuthMethod),
+			Command:       strings.TrimSpace(am.Command),
 		})
 	}
 	return methods, auth.ManualHint, append([]string(nil), auth.EnvVars...)

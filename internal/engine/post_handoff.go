@@ -362,10 +362,10 @@ func (e *Engine) supportedEffortLevelsForAgent(ag store.Agent) []string {
 	return nil
 }
 
-func knownBuiltinEffortLevels() []string {
+func knownEffortLevels() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, spec := range runtime.BuiltinSpecs() {
+	for _, spec := range runtime.AllSpecs() {
 		for _, lv := range spec.DefaultEffortLevels {
 			norm := strings.ToLower(strings.TrimSpace(lv))
 			if norm == "" || seen[norm] {
@@ -397,7 +397,7 @@ func (e *Engine) validateHandoffEffort(raw string, targetIDs []string, agents []
 		byID[ag.ID] = ag
 	}
 	var canonical string
-	builtinUnion := knownBuiltinEffortLevels()
+	effortUnion := knownEffortLevels()
 	for _, tid := range targetIDs {
 		ag, ok := byID[tid]
 		if !ok {
@@ -417,11 +417,11 @@ func (e *Engine) validateHandoffEffort(raw string, targetIDs []string, agents []
 		if _, isBuiltin := runtime.FindSpec(ag.Adapter); isBuiltin {
 			return "", fmt.Errorf("agent %q (adapter %q) does not support effort overrides", ag.ID, ag.Adapter)
 		}
-		// Non-builtin adapters (e.g. mock test stubs or external plugins) validate against
-		// the union of effort levels declared across runtime.BuiltinSpecs().
-		matched, ok := matchAllowedEffort(effort, builtinUnion)
+		// Non-registered adapters (e.g. mock test stubs) validate against
+		// the union of effort levels declared across runtime.AllSpecs().
+		matched, ok := matchAllowedEffort(effort, effortUnion)
 		if !ok {
-			return "", fmt.Errorf("invalid handoff effort %q (allowed: %s)", raw, strings.Join(builtinUnion, ", "))
+			return "", fmt.Errorf("invalid handoff effort %q (allowed: %s)", raw, strings.Join(effortUnion, ", "))
 		}
 		if canonical == "" {
 			canonical = matched
