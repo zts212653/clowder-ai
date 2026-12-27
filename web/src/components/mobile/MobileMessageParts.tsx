@@ -19,7 +19,7 @@ import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
 import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
-import { isLocalGroupFile } from "../../lib/mobileSheet";
+import { requiresDesktopFileViewer } from "../../lib/mobileSheet";
 import { buildMessageTimeline } from "../../lib/messageTimeline";
 import { formatDrawerModelLine } from "../../lib/topicEffort";
 import type { EffortTier } from "../../lib/topicEffort";
@@ -99,7 +99,7 @@ export function MobileMessageAttachments({
   const imageAtts: Attachment[] = [];
   const fileAtts: Attachment[] = [];
   for (const att of attachments) {
-    if (att.isImage && att.url && !isLocalGroupFile(att.url)) imageAtts.push(att);
+    if (att.isImage && att.url) imageAtts.push(att);
     else fileAtts.push(att);
   }
   return (
@@ -124,7 +124,7 @@ export function MobileMessageAttachments({
             <button
               key={a.id}
               type="button"
-              disabled={isLocalGroupFile(a.url) && !a.path}
+              disabled={requiresDesktopFileViewer(a)}
               className="m-user-att-chip"
               onClick={() => (a.path ? onOpenFile(a.path) : onCopyText(a.name))}
             >
@@ -135,7 +135,7 @@ export function MobileMessageAttachments({
               )}
               <span className="m-user-att-chip-name">{a.name}</span>
               <span className="m-user-att-chip-meta">
-                {isLocalGroupFile(a.url) && !a.path
+                {requiresDesktopFileViewer(a)
                   ? L("请在电脑端查看", "View on desktop")
                   : a.lines && a.lines > 0
                   ? L(`${a.lines} 行`, `${a.lines} ${a.lines === 1 ? "line" : "lines"}`)

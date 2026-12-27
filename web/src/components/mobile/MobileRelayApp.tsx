@@ -7,7 +7,7 @@ import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
 import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
-import { isLocalGroupFile, parseFileRefRange } from "../../lib/mobileSheet";
+import { parseFileRefRange } from "../../lib/mobileSheet";
 import { relayClient } from "../../lib/relayClient";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
@@ -421,8 +421,7 @@ function useMobileRelayDerived(
   lightboxImg: LightboxOpenRequest | null,
 ) {
   const topicImages = useMemo(
-    () => collectTopicImages(session.messages, session.activeTopicId || undefined)
-      .filter((img) => !isLocalGroupFile(img.src)),
+    () => collectTopicImages(session.messages, session.activeTopicId || undefined),
     [session.messages, session.activeTopicId],
   );
   const resolvedLightbox = useMemo(
