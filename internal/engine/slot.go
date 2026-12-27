@@ -307,9 +307,11 @@ func (e *Engine) dispatchSequentialTargets(
 	hopDepth int,
 	prioritizeIDs map[string]bool,
 ) {
-	e.wg.Add(1)
+	if !e.startTask() {
+		return
+	}
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
 		for _, agentID := range targets {
 			done := make(chan store.MessageStatus, 1)
 			if err := e.enqueue(queuedTask{
@@ -386,7 +388,7 @@ func (e *Engine) finalizeParallelLocked(g *parallelGroup) {
 	}
 	g.finalized = true
 	e.slotCoord.pendingParallelFinals[g.topicID]++
-	e.wg.Add(1)
+	e.trackTaskLocked()
 	go e.finishParallelGroup(g)
 }
 
@@ -409,7 +411,7 @@ func (e *Engine) releaseParallelTopic(topicID string) {
 }
 
 func (e *Engine) finishParallelGroup(g *parallelGroup) {
-	defer e.wg.Done()
+	defer e.finishTask()
 	topicID := g.topicID
 	ctx := context.Background()
 	var summaryMsg *store.Message
@@ -558,7 +560,7 @@ func (e *Engine) enqueue(task queuedTask) error {
 	shouldStart := !s.busy
 	if shouldStart {
 		s.busy = true
-		e.wg.Add(1)
+		e.trackTaskLocked()
 	}
 	e.mu.Unlock()
 
@@ -600,7 +602,7 @@ func (e *Engine) ActiveMessageID(topicID, agentID string) string {
 }
 
 func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
-	defer e.wg.Done()
+	defer e.finishTask()
 
 	for {
 		task, runCtx, cancel, ok := e.dequeueSlotTask(key, s)

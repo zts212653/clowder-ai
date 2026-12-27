@@ -201,13 +201,13 @@ type Engine struct {
 	plannedRestart          enginePlannedRestartState
 	endless                 engineEndlessState
 	slotCoord               engineSlotCoord
+	tasks                   engineTaskState
 	transientRetryDelays    []time.Duration
 	rateLimitRetryDelays    []time.Duration
 	rateLimitRetryDelaysSet bool
 	retryCountdownTick      time.Duration
 	stallCfg                turnStallConfig
 
-	wg            sync.WaitGroup
 	autoArchiveMu sync.Mutex
 }
 
@@ -510,29 +510,6 @@ func (e *Engine) DataPath() string {
 	return dataPath
 }
 
-func (e *Engine) Wait() {
-	e.wg.Wait()
-}
-
-// WaitContext waits for all in-flight engine goroutines to exit or until ctx expires.
-func (e *Engine) WaitContext(ctx context.Context) error {
-	if ctx == nil {
-		e.wg.Wait()
-		return nil
-	}
-	done := make(chan struct{})
-	go func() {
-		e.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // CancelAll stops all running local agent slots, clears pending queues, and cancels
 // pending endless-mode cooldown timers without altering persisted topic endless settings
 // (so RecoverStartupTopics can resume them after restart).
@@ -595,6 +572,13 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 			entry.cancel()
 		}
 		delete(e.endless.timers, topicID)
+	}
+	if !planned {
+		for _, up := range e.handover.upstreams {
+			if up != nil && up.cancel != nil {
+				up.cancel()
+			}
+		}
 	}
 	e.mu.Unlock()
 }

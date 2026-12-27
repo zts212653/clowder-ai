@@ -29,7 +29,25 @@ func (e *Engine) AttachUpstreams(ctx context.Context, bridges []handoff.Upstream
 }
 
 func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, sock string, client *handoff.BridgeClient) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var subCtx context.Context
+	var subCancel context.CancelFunc
+	if client != nil {
+		subCtx, subCancel = context.WithCancel(ctx)
+	}
 	e.mu.Lock()
+	if e.handover.shuttingDown {
+		e.mu.Unlock()
+		if subCancel != nil {
+			subCancel()
+		}
+		if client != nil {
+			client.Close()
+		}
+		return
+	}
 	if e.remoteSlots == nil {
 		e.remoteSlots = map[slotKey][]*remoteSlot{}
 	}
@@ -38,6 +56,7 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 		id:     e.handover.nextUpstreamID,
 		sock:   sock,
 		client: client,
+		cancel: subCancel,
 		slots:  map[slotKey]*remoteSlot{},
 	}
 	for _, sl := range slots {
@@ -68,12 +87,14 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 		return
 	}
 
-	doneCh, err := client.SubscribeEvents(ctx, func(ev handoff.BridgeEvent) {
+	doneCh, err := client.SubscribeEvents(subCtx, func(ev handoff.BridgeEvent) {
 		e.handleBridgeEvent(up, ev)
 	})
 	if err != nil {
+		canceled := subCtx.Err() != nil
+		subCancel()
 		client.Close()
-		if ctx.Err() != nil {
+		if canceled {
 			e.detachUpstream(up)
 			return
 		}
@@ -84,7 +105,9 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 	go func() {
 		defer client.Close()
 		<-doneCh
-		if ctx.Err() != nil {
+		canceled := subCtx.Err() != nil
+		subCancel()
+		if canceled {
 			e.detachUpstream(up)
 			return
 		}
@@ -93,6 +116,11 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 }
 
 func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
+	if !e.startTask() {
+		return
+	}
+	defer e.finishTask()
+
 	switch ev.Kind {
 	case "sse":
 		if ev.TopicID == "" || ev.EventType == "" {
@@ -146,9 +174,11 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 		if !e.markDelegateSeen(ev.ReplyMsgID) {
 			return
 		}
-		e.wg.Add(1)
+		if !e.startTask() {
+			return
+		}
 		go func() {
-			defer e.wg.Done()
+			defer e.finishTask()
 			e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
 		}()
 	}
@@ -264,6 +294,11 @@ func (e *Engine) detachUpstream(up *upstreamBridge) {
 }
 
 func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
+	if !e.startTask() {
+		e.detachUpstream(up)
+		return
+	}
+	defer e.finishTask()
 	abandonedSlots, abandonedTopics := e.clearUpstream(up)
 	if len(abandonedSlots) == 0 {
 		return
@@ -331,8 +366,13 @@ func (e *Engine) clearUpstream(up *upstreamBridge) (abandonedSlots []store.Inter
 		}
 	}
 	e.handover.upstreams = nextUpstreams
+	cancel := up.cancel
+	up.cancel = nil
 	e.mu.Unlock()
 
+	if cancel != nil {
+		cancel()
+	}
 	for _, rs := range toClose {
 		rs.closeDone()
 	}

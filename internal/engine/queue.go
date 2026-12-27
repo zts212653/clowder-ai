@@ -260,13 +260,13 @@ func (e *Engine) scheduleDrainTopic(topicID string) {
 		}
 		return
 	}
-	e.wg.Add(1)
+	e.trackTaskLocked()
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
 	}
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
 		e.tryDrainTopic(topicID)
 	}()
 }

@@ -34,6 +34,7 @@ type upstreamBridge struct {
 	id     int
 	sock   string
 	client *handoff.BridgeClient
+	cancel context.CancelFunc
 	slots  map[slotKey]*remoteSlot
 }
 
