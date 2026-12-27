@@ -35,7 +35,7 @@ func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (
 	m.mu.Unlock()
 
 	if !found || strings.TrimSpace(key.APIKey) == "" {
-		return PreparedRuntime{}, fmt.Errorf("成员绑定的 API 密钥 (%s) 不存在或已移除，请在「设置 → 店里的猫」重新选择", providerBindingID(providerID, keyID))
+		return PreparedRuntime{}, fmt.Errorf("成员绑定的 API 密钥 (%s) 不存在或已移除，请在「设置 → 猫猫」重新选择", providerBindingID(providerID, keyID))
 	}
 
 	alias := prov.Name

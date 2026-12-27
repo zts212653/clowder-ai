@@ -267,8 +267,8 @@ export function getStyleCopy(style: UIStyle, locale: Locale = "zh-CN"): StyleCop
       return {
         brandTitle: "Clowder",
         draftHeading: "What shall we chat with the cats about?",
-        membersNavLabel: "Cafe Cats",
-        membersTitle: "Cafe Cats",
+        membersNavLabel: "Cats",
+        membersTitle: "Cats",
         memberProfileTabLabel: "Cat Profile",
         addMemberLabel: "Adopt a Cat",
         emptyMembersLabel: "No cats in the cafe yet",
@@ -302,8 +302,8 @@ export function getStyleCopy(style: UIStyle, locale: Locale = "zh-CN"): StyleCop
     return {
       brandTitle: "猫咖 · Clowder",
       draftHeading: "今天想找猫猫聊什么？",
-      membersNavLabel: "店里的猫",
-      membersTitle: "店里的猫",
+      membersNavLabel: "猫猫",
+      membersTitle: "猫猫",
       memberProfileTabLabel: "猫猫画像",
       addMemberLabel: "招新猫",
       emptyMembersLabel: "店里还没有猫",
