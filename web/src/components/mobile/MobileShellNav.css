@@ -232,6 +232,7 @@
 }
 
 .m-tabbar {
+  margin-top: auto;
   min-height: 54px;
   padding: 4px 4px calc(4px + var(--m-safe-bottom, 0px));
   background: var(--paper);

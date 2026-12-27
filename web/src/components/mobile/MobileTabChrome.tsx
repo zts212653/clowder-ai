@@ -55,6 +55,25 @@ export function MobileUnpairedEmpty({
   );
 }
 
+export function MobileTabLoadingFallback({
+  title,
+  label,
+}: {
+  title: string;
+  label: string;
+}) {
+  return (
+    <div className="m-tab-page">
+      <header className="m-page-header">
+        <h1 className="m-page-title">{title}</h1>
+      </header>
+      <div className="m-empty-center">
+        <p>{label}</p>
+      </div>
+    </div>
+  );
+}
+
 export function MobileOfflineBanner({
   activeHost,
   hostConfirmedOffline,

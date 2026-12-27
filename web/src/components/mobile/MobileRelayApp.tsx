@@ -27,6 +27,7 @@ import { MobileFilePreviewSheet, useMobileFilePreview, type FilePreviewState } f
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
 import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
+import { MobileTabLoadingFallback } from "./MobileTabChrome";
 import { MobileTimelineView } from "./MobileTimelineView";
 import { MobileNewTopicSheet, MobileTopicSettingsSheet } from "./MobileTopicSettingsSheet";
 import {
@@ -546,7 +547,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   }
   if (p.activeTab === "friends") {
     return (
-      <Suspense fallback={<div className="m-bs-empty">{L("加载中…", "Loading…")}</div>}>
+      <Suspense fallback={<MobileTabLoadingFallback title={L("猫友", "Friends")} label={L("加载中…", "Loading…")} />}>
         <MobileFriendsTab
           key={host.activeHostId}
           activeHost={host.activeHost}
@@ -574,7 +575,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     );
   }
   return (
-    <Suspense fallback={<div className="m-bs-empty">{L("加载工作台…", "Loading workbench…")}</div>}>
+    <Suspense fallback={<MobileTabLoadingFallback title={L("工作台", "Workbench")} label={L("加载工作台…", "Loading workbench…")} />}>
       <MobileWorkbenchView
         section={p.workbenchSection} activeHost={host.activeHost} agents={host.agents} L={L}
         onChangeSection={p.onChangeWorkbenchSection} onOpenDevices={() => p.onOpenSheet("devices")}
