@@ -485,22 +485,7 @@ type codexDriver struct{}
 func (codexDriver) ID() string { return AdapterCodex }
 
 func (codexDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	var methods []clowderruntime.AuthMethodSpec
-	if spec.Auth != nil {
-		methods = append([]clowderruntime.AuthMethodSpec{}, spec.Auth.Methods...)
-	}
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        false,
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	return platformAccountCapability(spec, installed)
 }
 
 func (codexDriver) ReadLive(ctx context.Context, m *Manager) ([]Account, string) {

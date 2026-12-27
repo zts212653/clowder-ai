@@ -259,7 +259,7 @@ func buildAgentTemplatesCatalog(style store.UIStyle, loc i18n.Locale) AgentTempl
 			Personality: c.personality,
 		})
 	}
-	specs := runtime.BuiltinSpecs()
+	specs := runtime.AllSpecs()
 	adapters := make([]string, 0, len(specs))
 	for _, sp := range specs {
 		adapters = append(adapters, sp.ID)

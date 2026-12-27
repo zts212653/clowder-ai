@@ -34,10 +34,30 @@ const (
 
 // AuthMethodSpec describes one supported CLI sign-in flow (e.g. browser OAuth or device code).
 type AuthMethodSpec struct {
-	ID            string   `json:"id"`    // "oauth" | "device"
-	Label         string   `json:"label"` // "浏览器登录" | "设备码登录"
-	Args          []string `json:"-"`     // CLI arguments appended after binary
-	ACPAuthMethod string   `json:"-"`     // when non-empty, authenticate over ACP initialize -> authenticate(methodId)
+	ID            string   `json:"id"`                // "oauth" | "device"
+	Label         string   `json:"label"`             // "浏览器登录" | "设备码登录"
+	Command       string   `json:"command,omitempty"` // optional terminal fallback command shown to users (e.g. "claude auth login")
+	Args          []string `json:"-"`                 // CLI arguments appended after binary
+	ACPAuthMethod string   `json:"-"`                 // when non-empty, authenticate over ACP initialize -> authenticate(methodId)
+}
+
+// ResolvedAuthMethods returns a copy of spec.Auth.Methods with Command populated from
+// spec.Binary + method.Args when not explicitly set (skipped for ACP-only methods).
+func ResolvedAuthMethods(spec AdapterSpec) []AuthMethodSpec {
+	if spec.Auth == nil || len(spec.Auth.Methods) == 0 {
+		return nil
+	}
+	bin := strings.TrimSpace(spec.Binary)
+	out := make([]AuthMethodSpec, len(spec.Auth.Methods))
+	for i, m := range spec.Auth.Methods {
+		cp := m
+		cp.Args = append([]string(nil), m.Args...)
+		if strings.TrimSpace(cp.Command) == "" && strings.TrimSpace(cp.ACPAuthMethod) == "" && bin != "" && len(cp.Args) > 0 {
+			cp.Command = bin + " " + strings.Join(cp.Args, " ")
+		}
+		out[i] = cp
+	}
+	return out
 }
 
 // AuthStatus captures the detected local sign-in state for a CLI harness.
@@ -177,7 +197,7 @@ func (m *LoginManager) StartWithOptions(adapterID, methodID string, opts LoginSt
 func (m *LoginManager) resolveLoginTarget(adapterID, methodID string) (AdapterSpec, string, AuthMethodSpec, error) {
 	spec, binPath, ok := m.resolveAdapter(adapterID)
 	if !ok {
-		return AdapterSpec{}, "", AuthMethodSpec{}, fmt.Errorf("未找到内置 CLI %q 或本机未安装", adapterID)
+		return AdapterSpec{}, "", AuthMethodSpec{}, fmt.Errorf("未找到 CLI %q 或本机未安装", adapterID)
 	}
 	if spec.Auth == nil || len(spec.Auth.Methods) == 0 {
 		hint := "该 CLI 暂不支持在猫咖内直接登录"
@@ -229,7 +249,7 @@ func newLoginFlowRecord(spec AdapterSpec, chosen AuthMethodSpec, cancel context.
 			Label:       spec.Label,
 			Method:      chosen.ID,
 			MethodLabel: chosen.Label,
-			Methods:     append([]AuthMethodSpec{}, spec.Auth.Methods...),
+			Methods:     ResolvedAuthMethods(spec),
 			Status:      "starting",
 			StartedAt:   time.Now().UTC(),
 		},

@@ -99,7 +99,7 @@ func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnl
 				}
 				return nil
 			}
-			changed, rerr := m.removeMCPByPredicate(p, t.MCPFormat, name, t.ID == "claude", builtinOnly, backupFn)
+			changed, rerr := m.removeTargetMCPByPredicate(t, p, name, builtinOnly, backupFn)
 			if rerr != nil {
 				touchedScopes[t.ID] = true
 				grpErr = rerr
@@ -108,7 +108,7 @@ func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnl
 			if changed {
 				touchedScopes[t.ID] = true
 				removedAny = true
-				m.invalidateMCPFileCache(p, t.MCPFormat)
+				m.invalidateTargetMCPFileCache(t, p)
 			}
 		}
 		if grpErr != nil {
@@ -188,7 +188,7 @@ func (m *Manager) takeoverDiscoveredMCPLocked(name, sourceAgentID, variantID str
 			continue
 		}
 		for _, p := range append([]string{g.primary.MCPPath}, g.primary.MCPAlso...) {
-			for _, item := range readAgentMCPServersParsed(p, g.primary.MCPFormat) {
+			for _, item := range readTargetMCPServersParsed(g.primary, p) {
 				if item.Server.Name != name {
 					continue
 				}
@@ -320,6 +320,8 @@ func (m *Manager) takeoverMCPGroupLocked(lib *Library, g *mcpFileGroup, name str
 		} else {
 			opts := mcpSyncOpts{
 				allowOverwriteUnmanaged: true,
+				keyPath:                 t.MCPKeyPath,
+				syncHook:                t.SyncMCPHook,
 				backupFn: func(p string) error {
 					bpath, berr := backupConfigFileInto(backupRoot, t.ID, p)
 					if berr != nil {
@@ -340,7 +342,7 @@ func (m *Manager) takeoverMCPGroupLocked(lib *Library, g *mcpFileGroup, name str
 				if fileRes.changed {
 					res.Sync.Changed++
 				}
-				m.invalidateMCPFileCache(p, t.MCPFormat)
+				m.invalidateTargetMCPFileCache(t, p)
 			}
 		}
 	}
@@ -421,7 +423,32 @@ func backupConfigFileInto(backupRoot, agentID, path string) (string, error) {
 	return dst, nil
 }
 
-func (m *Manager) removeMCPByPredicate(path string, format mcpFormat, name string, useClaudeLock, builtinOnly bool, beforeWrite func() error) (bool, error) {
+func (m *Manager) removeTargetMCPByPredicate(t *Target, path, name string, builtinOnly bool, beforeWrite func() error) (bool, error) {
+	if t != nil && t.SyncMCPHook != nil && t.ReadMCPHook != nil {
+		found := readTargetMCPServersParsed(t, path)
+		matched := false
+		for _, item := range found {
+			if item.Server.Name != name {
+				continue
+			}
+			if !builtinOnly || m.isBuiltinMCPResidual(item.Server) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false, nil
+		}
+		if err := beforeWrite(); err != nil {
+			return false, err
+		}
+		_, changed, _, err := t.SyncMCPHook(path, map[string]MCPServer{}, []string{name}, true)
+		return changed, err
+	}
+	return m.removeMCPByPredicate(path, t.MCPFormat, t.MCPKeyPath, name, t.ID == "claude", builtinOnly, beforeWrite)
+}
+
+func (m *Manager) removeMCPByPredicate(path string, format mcpFormat, keyPath []string, name string, useClaudeLock, builtinOnly bool, beforeWrite func() error) (bool, error) {
 	if useClaudeLock {
 		unlock, lerr := acquireMkdirLock(path, 5*time.Second)
 		if lerr != nil {
@@ -441,11 +468,11 @@ func (m *Manager) removeMCPByPredicate(path string, format mcpFormat, name strin
 			return ok && m.isBuiltinMCPResidual(parsed.Server)
 		}, beforeWrite)
 	default:
-		return removeJSONMCPServerEntry(path, format, name, builtinOnly, m.isBuiltinMCPResidual, beforeWrite)
+		return removeJSONMCPServerEntry(path, format, keyPath, name, builtinOnly, m.isBuiltinMCPResidual, beforeWrite)
 	}
 }
 
-func removeJSONMCPServerEntry(path string, format mcpFormat, name string, builtinOnly bool, isBuiltin func(MCPServer) bool, beforeWrite func() error) (bool, error) {
+func removeJSONMCPServerEntry(path string, format mcpFormat, keyPath []string, name string, builtinOnly bool, isBuiltin func(MCPServer) bool, beforeWrite func() error) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -461,7 +488,7 @@ func removeJSONMCPServerEntry(path string, format mcpFormat, name string, builti
 		return false, fmt.Errorf("parse %s: %w", path, err)
 	}
 	var cur any = root
-	for _, k := range jsonMCPKeyPath(format) {
+	for _, k := range jsonMCPKeyPathFor(format, keyPath) {
 		mp, ok := cur.(map[string]any)
 		if !ok {
 			return false, nil

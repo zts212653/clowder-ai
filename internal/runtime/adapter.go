@@ -307,6 +307,7 @@ func builtinAdditionalAdapterSpecs() []AdapterSpec {
 					{
 						ID:            "oauth",
 						Label:         "浏览器登录",
+						Command:       "devin auth login",
 						Args:          []string{"acp", "--agent-type", "lister", "--process-model", "in-process"},
 						ACPAuthMethod: "devin-browser",
 					},

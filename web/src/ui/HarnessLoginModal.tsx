@@ -643,7 +643,7 @@ export function HarnessLoginModal({
   );
   const isSucceeded = flow?.status === "succeeded";
   const isFailed = flow?.status === "failed" || Boolean(startErr);
-  const fallbackCmd = terminalLoginCommandForAdapter(request.adapter, harness?.binary);
+  const fallbackCmd = terminalLoginCommandForAdapter(request.adapter, harness?.binary, methods, selectedMethod);
 
   return (
     <div

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -617,6 +618,7 @@ func tidyEmptyProjectSkillDirs(projectDir string, madeSet map[string]bool) []str
 
 type projectMCPFileTarget struct {
 	format  mcpFormat
+	keyPath []string
 	desired map[string]MCPServer
 }
 
@@ -649,7 +651,7 @@ func (m *Manager) syncProjectMCP(lib *Library, p *Project, res *SyncResult) {
 		for _, n := range p.WroteMCP[rel] {
 			owned[n] = true
 		}
-		fileRes, err := m.syncMCPFile(abs, ft.format, ft.desired, owned, false)
+		fileRes, err := m.syncMCPFile(abs, ft.format, ft.desired, owned, false, mcpSyncOpts{keyPath: ft.keyPath})
 		if err != nil {
 			res.Problems = append(res.Problems, Problem{Scope: p.Dir, Kind: "project", Item: rel, Error: err.Error()})
 			continue
@@ -703,7 +705,7 @@ func collectProjectMCPTargets(lib *Library, p *Project) map[string]*projectMCPFi
 			}
 			ft, exists := byRel[spec.Rel]
 			if !exists {
-				ft = &projectMCPFileTarget{format: spec.Format, desired: map[string]MCPServer{}}
+				ft = &projectMCPFileTarget{format: spec.Format, keyPath: spec.KeyPath, desired: map[string]MCPServer{}}
 				byRel[spec.Rel] = ft
 			}
 			ft.desired[srvName] = srv
@@ -711,33 +713,38 @@ func collectProjectMCPTargets(lib *Library, p *Project) map[string]*projectMCPFi
 	}
 	for rel := range p.WroteMCP {
 		if _, ok := byRel[rel]; !ok {
-			byRel[rel] = &projectMCPFileTarget{format: inferProjectMCPFormat(rel), desired: map[string]MCPServer{}}
+			fmtKind, kp := inferProjectMCPTarget(rel)
+			byRel[rel] = &projectMCPFileTarget{format: fmtKind, keyPath: kp, desired: map[string]MCPServer{}}
 		}
 	}
 	return byRel
 }
 
-func inferProjectMCPFormat(rel string) mcpFormat {
+func inferProjectMCPTarget(rel string) (mcpFormat, []string) {
 	for _, spec := range projectMCPFiles {
 		if spec.Rel == rel {
-			return spec.Format
+			return spec.Format, nil
 		}
 	}
 	for _, sp := range snapshotPluginTargets() {
 		if strings.TrimSpace(sp.ProjectMCPPath) == rel {
+			kp := sp.ProjectMCPKeyPath
+			if len(kp) == 0 {
+				kp = sp.MCPKeyPath
+			}
 			if f := mcpFormat(strings.TrimSpace(sp.ProjectMCPFormat)); f != "" {
-				return f
+				return f, append([]string(nil), kp...)
 			}
 			if f := mcpFormat(strings.TrimSpace(sp.MCPFormat)); f != "" {
-				return f
+				return f, append([]string(nil), kp...)
 			}
-			return fmtClaude
+			return fmtClaude, append([]string(nil), kp...)
 		}
 	}
 	if strings.HasSuffix(rel, ".toml") {
-		return fmtCodex
+		return fmtCodex, nil
 	}
-	return fmtClaude
+	return fmtClaude, nil
 }
 
 func isEmptyMCPFile(path string) bool {
@@ -749,9 +756,21 @@ func isEmptyMCPFile(path string) bool {
 	if s == "" || s == "{}" {
 		return true
 	}
-	// Strip whitespace for simple empty JSON object checks like {"mcpServers":{}}
-	compact := strings.NewReplacer(" ", "", "\n", "", "\t", "", "\r", "").Replace(s)
-	return compact == "{}" || compact == `{"mcpServers":{}}` || compact == `{"mcp":{"servers":{}}}` || compact == `{"mcp":{}}`
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil {
+		return false
+	}
+	return isEmptyJSONMap(root)
+}
+
+func isEmptyJSONMap(m map[string]any) bool {
+	for _, v := range m {
+		sub, ok := v.(map[string]any)
+		if !ok || !isEmptyJSONMap(sub) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) removeProject(lib *Library, dir string) (SyncResult, error) {

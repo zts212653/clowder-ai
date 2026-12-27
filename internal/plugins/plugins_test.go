@@ -914,3 +914,35 @@ func TestLegacyLocalhostFileURIRegistryCheckAndUpdate(t *testing.T) {
 		t.Fatalf("expected CheckUpdates to reject remote file:// URI in registry, got %+v", badChecks)
 	}
 }
+
+func TestManifestUnifiedConfigDirAndValidation(t *testing.T) {
+	t.Parallel()
+	mf := Manifest{
+		ID:        "cfgtest",
+		Name:      "Cfg Test",
+		ConfigDir: &ConfigDirSpec{Env: "CFGTEST_HOME", Unix: "~/.cfgtest", Windows: "%APPDATA%/cfgtest"},
+		Binary:    BinarySpec{Name: "cfgtest"},
+		Runtime:   RuntimeSpec{Protocol: "acp", SystemPromptMode: "native_mutable"},
+		Library:   &LibrarySpec{Instructions: "AGENTS.md", MCPKeyPath: []string{"context_servers"}},
+		Accounts:  &AccountsSpec{Kind: "account"},
+	}
+	if err := mf.Validate(); err != nil {
+		t.Fatalf("expected valid manifest: %v", err)
+	}
+	if got := mf.EffectiveLibraryConfigDir(); got.Env != "CFGTEST_HOME" || got.Unix != "~/.cfgtest" {
+		t.Fatalf("library configDir did not inherit top-level configDir: %+v", got)
+	}
+	if got := mf.EffectiveAccountsConfigDir(); got.Env != "CFGTEST_HOME" || got.Unix != "~/.cfgtest" {
+		t.Fatalf("accounts configDir did not inherit top-level configDir: %+v", got)
+	}
+
+	for _, bad := range []Manifest{
+		{ID: "badmode", Name: "Bad", Binary: BinarySpec{Name: "b"}, Runtime: RuntimeSpec{SystemPromptMode: "invalid"}},
+		{ID: "badkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{MCPKeyPath: []string{"mcp", " "}}},
+		{ID: "badpkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{Project: &ProjectLibrarySpec{MCPKeyPath: []string{""}}}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("expected Validate() error for %+v", bad)
+		}
+	}
+}

@@ -413,6 +413,7 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 		mcpRaw = sp.MCPPathWhenEnv
 	}
 	instrPath := resolvePluginTargetPath(p.homeDir, dir, sp.InstructionsPath, p.usePATH)
+	overridePath := resolvePluginTargetPath(p.homeDir, dir, sp.OverridePath, p.usePATH)
 	mcpPath := resolvePluginTargetPath(p.homeDir, dir, mcpRaw, p.usePATH)
 	skillsDir := resolvePluginTargetPath(p.homeDir, dir, sp.SkillsDir, p.usePATH)
 	liveInstalled := false
@@ -429,11 +430,21 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 	installed := p.installed(liveInstalled, (dir != "" && p.hasDir(dir)) || (mcpPath != "" && p.hasFile(mcpPath)))
 	fmtKind := mcpFormat(strings.TrimSpace(sp.MCPFormat))
 	if fmtKind == "" && mcpPath != "" {
-		fmtKind = fmtClaude
+		if sp.SyncMCPHook != nil || sp.ReadMCPHook != nil {
+			fmtKind = fmtCustom
+		} else {
+			fmtKind = fmtClaude
+		}
 	}
 	name := strings.TrimSpace(sp.Name)
 	if name == "" {
 		name = sp.ID
+	}
+	var sameAs []string
+	for _, s := range sp.SameAs {
+		if id := strings.ToLower(strings.TrimSpace(s)); id != "" && id != sp.ID {
+			sameAs = append(sameAs, id)
+		}
 	}
 	return &Target{
 		ID:               sp.ID,
@@ -441,8 +452,15 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 		IconURL:          sp.IconURL,
 		Installed:        installed,
 		InstructionsPath: instrPath,
+		OverridePath:     overridePath,
+		InstructionsJSON: strings.TrimSpace(sp.InstructionsJSON),
+		Frontmatter:      sp.Frontmatter,
 		MCPPath:          mcpPath,
 		MCPFormat:        fmtKind,
+		MCPKeyPath:       append([]string(nil), sp.MCPKeyPath...),
+		ReadMCPHook:      sp.ReadMCPHook,
+		SyncMCPHook:      sp.SyncMCPHook,
 		SkillsDir:        skillsDir,
+		SameAs:           sameAs,
 	}
 }

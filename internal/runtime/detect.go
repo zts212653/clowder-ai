@@ -189,7 +189,7 @@ func buildHarnessSkeleton(spec AdapterSpec) DetectedHarness {
 	}
 	if spec.Auth != nil {
 		h.CanLogin = len(spec.Auth.Methods) > 0
-		h.LoginMethods = append([]AuthMethodSpec{}, spec.Auth.Methods...)
+		h.LoginMethods = ResolvedAuthMethods(spec)
 		h.LoginManualHint = spec.Auth.ManualHint
 	}
 	return h

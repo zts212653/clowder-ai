@@ -388,25 +388,12 @@ type claudeDriver struct{}
 func (claudeDriver) ID() string { return AdapterClaude }
 
 func (claudeDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	var methods []clowderruntime.AuthMethodSpec
-	if spec.Auth != nil {
-		methods = append([]clowderruntime.AuthMethodSpec{}, spec.Auth.Methods...)
-	}
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        true,
-		TokenLabel:         "setup-token",
-		TokenPlaceholder:   "sk-ant-oat01-...",
-		TokenHint:          "在终端运行 claude setup-token 获取长效令牌后粘贴到下方（以 sk-ant-oat01- 开头）。",
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	cap := platformAccountCapability(spec, installed)
+	cap.CanTokenAdd = true
+	cap.TokenLabel = "setup-token"
+	cap.TokenPlaceholder = "sk-ant-oat01-..."
+	cap.TokenHint = "在终端运行 claude setup-token 获取长效令牌后粘贴到下方（以 sk-ant-oat01- 开头）。"
+	return cap
 }
 
 func (claudeDriver) ReadLive(ctx context.Context, m *Manager) ([]Account, string) {
