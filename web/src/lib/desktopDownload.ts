@@ -1,3 +1,4 @@
+import { isAndroidApp, saveAndroidDownloadBlob } from "./androidBridge.ts";
 import {
   revealDesktopDownload,
   saveDesktopDownloadBlob,
@@ -89,6 +90,18 @@ function presentDesktopDownloadResult(res: DesktopDownloadSaveResult, fallbackNa
  * standard object-URL anchor click in regular browsers.
  */
 export async function downloadBlobFile(blob: Blob, filename: string): Promise<boolean> {
+  if (isAndroidApp()) {
+    const res = await saveAndroidDownloadBlob(blob, filename);
+    if (res.saved) {
+      const label = filename.trim() || tr("文件", "file");
+      toast.success(tr(`已保存 ${label}`, `Saved ${label}`), { detail: res.path });
+      return true;
+    }
+    toast.error(tr("下载失败", "Download failed"), {
+      detail: res.error || tr("请稍后重试", "Please try again"),
+    });
+    return false;
+  }
   if (supportsDesktopDownload()) {
     const res = await saveDesktopDownloadBlob(blob, filename);
     return presentDesktopDownloadResult(res, filename);

@@ -63,7 +63,7 @@ export interface MobileComposerProps {
   onFocusChange: (focused: boolean) => void;
   onToast: (msg: string) => void;
   onOpenLightbox: (img: LightboxOpenRequest) => void;
-  externalFillRequest?: { id: number; text: string } | null;
+  externalFillRequest?: { id: number; text: string; files?: File[] } | null;
 }
 
 interface FailedRecoverDraft {
@@ -486,9 +486,10 @@ function useMobileComposerSyncEffects({
   justEndedTimerRef,
   lastSentGuardRef,
   onDraftChange,
+  onUploadFiles,
   onResetState,
 }: {
-  externalFillRequest?: { id: number; text: string } | null;
+  externalFillRequest?: { id: number; text: string; files?: File[] } | null;
   draftText: string;
   topicId: string;
   draftKey: string;
@@ -499,23 +500,36 @@ function useMobileComposerSyncEffects({
   justEndedTimerRef: React.MutableRefObject<number | null>;
   lastSentGuardRef: React.MutableRefObject<{ raw: string; guardUntil: number }>;
   onDraftChange: ReturnType<typeof useTopicDraft>[1];
+  onUploadFiles: (files: File[]) => void;
   onResetState: () => void;
 }) {
   const lastAppliedFillIdRef = useRef<number | null>(null);
   const onResetRef = useRef(onResetState);
   onResetRef.current = onResetState;
+  const onUploadFilesRef = useRef(onUploadFiles);
+  onUploadFilesRef.current = onUploadFiles;
 
   useEffect(() => {
     if (!externalFillRequest || lastAppliedFillIdRef.current === externalFillRequest.id) return;
     lastAppliedFillIdRef.current = externalFillRequest.id;
-    onDraftChange((prev) => ({ ...prev, text: externalFillRequest.text }));
-    window.setTimeout(() => {
-      const ta = inputRef.current;
-      if (ta) {
-        ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
-      }
-    }, 30);
+    if (externalFillRequest.text) {
+      onDraftChange((prev) => ({
+        ...prev,
+        text: prev.text.trim()
+          ? `${prev.text}\n${externalFillRequest.text}`
+          : externalFillRequest.text,
+      }));
+      window.setTimeout(() => {
+        const ta = inputRef.current;
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      }, 30);
+    }
+    if (externalFillRequest.files && externalFillRequest.files.length > 0) {
+      onUploadFilesRef.current(externalFillRequest.files);
+    }
   }, [externalFillRequest, onDraftChange, inputRef]);
 
   useEffect(() => {
@@ -589,6 +603,7 @@ function useMobileComposerController(props: MobileComposerProps) {
   useMobileComposerSyncEffects({
     externalFillRequest, draftText: draft.text, topicId, draftKey, inputEpoch, inputRef,
     composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
+    onUploadFiles: attachments.uploadFiles,
     onResetState: () => {
       sendState.setFailedRecoverDraft(null);
       setActiveSheet("none");

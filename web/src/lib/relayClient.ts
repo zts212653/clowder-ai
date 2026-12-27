@@ -38,6 +38,8 @@ import {
   parseTunneledMediaResponse,
   randomId,
   readStoredActiveHostId,
+  shouldAttemptDirectLan,
+  shouldSkipHiddenIdleProbe,
   teardownLiveSession,
   toPairedHostRecord,
   toRelayClientWSURL,
@@ -47,6 +49,7 @@ import {
   type HandshakeClientOptions,
   type HandshakeResp,
   type LiveSession,
+  type PairPayloadOptions,
   type PendingHandshake,
   type RelayClientSnapshot,
   type RelayHostState,
@@ -55,16 +58,10 @@ import {
   type WireEnvelope,
 } from "./relayClientHelpers.ts";
 
-export interface PairPayloadOptions {
-  clientName?: string;
-  clientKind?: "mobile" | "desktop";
-  activate?: boolean;
-  localDeviceId?: string;
-}
-
 export {
   guessPhoneNameFromUA,
   resolvePhoneName,
+  type PairPayloadOptions,
   type PhoneNameNavigatorLike,
   type RelayClientSnapshot,
   type RelayHostState,
@@ -311,14 +308,24 @@ class RelayClientManager {
     window.addEventListener("focus", onWake);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onWake);
     window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      this.probeIdleSessions();
+      if (!shouldSkipHiddenIdleProbe()) this.probeIdleSessions();
     }, 25000);
   }
 
   private probeIdleSessions(): void {
     const sess = this.sessions.get(this.activeHostId);
     if (sess) void this.probeSessionOrReset(sess, true);
+  }
+
+  handleNetworkChange(transport: string): void {
+    const host = this.hosts.get(this.activeHostId);
+    if (transport === "wifi" && host?.lanAddrs?.length && this.sessions.get(this.activeHostId)?.via === "relay") {
+      this.dropSession(host.deviceId, "session_closed");
+      this.emit();
+      void this.ensureSession(host.deviceId).catch(() => {});
+      return;
+    }
+    this.wakeAndVerify();
   }
 
   wakeAndVerify(): void {
@@ -544,7 +551,7 @@ class RelayClientManager {
 
     const promise = (async () => {
       try {
-        const lanSess = !this.relayShell ? await establishDirectLanSession({
+        const lanSess = shouldAttemptDirectLan(this.relayShell) ? await establishDirectLanSession({
           host,
           performHandshake: (ws, h) => this.performHandshake(ws, h),
           onEnvelope: (env) => void this.handleEnvelope(env),

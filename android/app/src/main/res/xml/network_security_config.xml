@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Permits http://clowder.localhost virtual asset origin and direct LAN ws://<private-ip>:18991 E2EE tunnels.
+         All remote/LAN tunnel payloads are end-to-end encrypted (ECDH P-256 + AES-256-GCM). -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

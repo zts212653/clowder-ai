@@ -1,5 +1,14 @@
 import { Check, Laptop, Monitor, QrCode, Server, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getAndroidHostInfo,
+  isAndroidApp,
+  openAndroidBatterySettings,
+  requestAndroidNotificationPermission,
+  requestAndroidQrScan,
+  setAndroidKeepAlive,
+  subscribeAndroidEvents,
+} from "../../lib/androidBridge";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import type { ThemeChoice } from "./mobileTypes";
@@ -52,6 +61,19 @@ function useQrCameraScanner(
 
   const startCameraScan = async () => {
     onError("");
+    if (isAndroidApp()) {
+      try {
+        const scanned = await requestAndroidQrScan();
+        if (scanned) await onDetected(scanned);
+      } catch (err) {
+        onError(
+          err instanceof Error && err.message
+            ? err.message
+            : L("无法打开相机扫码，请检查相机权限。", "Could not open camera scanner. Check camera permission."),
+        );
+      }
+      return;
+    }
     const DetectorCtor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor })
       .BarcodeDetector;
     if (!DetectorCtor || !navigator.mediaDevices?.getUserMedia) {
@@ -156,7 +178,12 @@ function MobilePairedHostsList({
                     <span className={`m-dot ${h.online ? "is-on" : "is-idle"}`} />
                     <span>{h.deviceName}</span>
                   </span>
-                  <span className="m-dev-fp">{h.fingerprint}</span>
+                  <span className="m-dev-fp">
+                    {h.fingerprint}
+                    {h.online && h.via
+                      ? ` · ${h.via === "lan" ? L("局域网直连", "LAN") : L("中继", "Relay")}`
+                      : ""}
+                  </span>
                 </span>
                 {h.deviceId === activeHostId && <Check size={14} className="m-check-ico" />}
               </button>
@@ -192,6 +219,108 @@ function MobilePairedHostsList({
             </div>
           </div>
         ))}
+      </div>
+    </>
+  );
+}
+
+function MobileAndroidBackgroundSection({
+  L,
+}: {
+  L: (zh: string, en: string) => string;
+}) {
+  const [info, setInfo] = useState(() => getAndroidHostInfo());
+
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    setInfo(getAndroidHostInfo());
+    return subscribeAndroidEvents((ev) => {
+      if (ev.type === "state_changed") {
+        setInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                keepAliveEnabled: ev.keepAliveEnabled,
+                notificationsGranted: ev.notificationsGranted,
+              }
+            : getAndroidHostInfo(),
+        );
+      }
+    });
+  }, []);
+
+  if (!info) return null;
+
+  return (
+    <>
+      <div className="m-bs-sec">
+        <span>{L("安卓后台守护与通知", "Android Background & Alerts")}</span>
+      </div>
+      <div className="m-bs-group">
+        <div className="m-dev-row">
+          <span className="m-bs-row-main">
+            <span className="m-dev-label">{L("后台常驻收通知", "Keep alive for alerts")}</span>
+            <span className="m-dev-fp">
+              {L(
+                "锁屏时保持加密长连，及时弹出猫猫呼唤与拍板提醒",
+                "Maintain encrypted connection when locked for pings & approvals",
+              )}
+            </span>
+          </span>
+          <span className="seg">
+            <button
+              type="button"
+              className={`seg-btn${info.keepAliveEnabled ? " is-active" : ""}`}
+              onClick={() => {
+                setAndroidKeepAlive(true);
+                setInfo((prev) => (prev ? { ...prev, keepAliveEnabled: true } : prev));
+              }}
+            >
+              {L("开", "On")}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${!info.keepAliveEnabled ? " is-active" : ""}`}
+              onClick={() => {
+                setAndroidKeepAlive(false);
+                setInfo((prev) => (prev ? { ...prev, keepAliveEnabled: false } : prev));
+              }}
+            >
+              {L("关", "Off")}
+            </button>
+          </span>
+        </div>
+        {!info.notificationsGranted && (
+          <>
+            <div className="m-bs-div" />
+            <div className="m-dev-row">
+              <span className="m-dev-label">{L("系统通知权限", "Notification permission")}</span>
+              <button
+                type="button"
+                className="btn btn-sm subtle"
+                onClick={() => requestAndroidNotificationPermission()}
+              >
+                {L("去开启", "Allow")}
+              </button>
+            </div>
+          </>
+        )}
+        <div className="m-bs-div" />
+        <div className="m-dev-row">
+          <span className="m-dev-label">{L("省电策略白名单", "Battery optimization")}</span>
+          <button
+            type="button"
+            className="btn btn-sm subtle"
+            onClick={() => openAndroidBatterySettings()}
+          >
+            {L("系统设置", "Settings")}
+          </button>
+        </div>
+        <div className="m-bs-div" />
+        <div className="m-dev-row">
+          <span className="m-dev-label">{L("安卓客户端版本", "Android app")}</span>
+          <span className="m-dev-fp">v{info.appVersion}</span>
+        </div>
       </div>
     </>
   );
@@ -442,6 +571,8 @@ export function MobileDevicesSheet({
         onChangeTheme={onChangeTheme}
         L={L}
       />
+
+      <MobileAndroidBackgroundSection L={L} />
     </MobileBottomSheet>
   );
 }

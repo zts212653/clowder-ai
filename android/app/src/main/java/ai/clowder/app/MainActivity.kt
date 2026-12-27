@@ -1,0 +1,442 @@
+package ai.clowder.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity(), AndroidBridgeHost {
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var webView: WebView
+    private lateinit var shareInbox: ShareInbox
+    private lateinit var assetServer: LocalAssetServer
+    private lateinit var bridge: AndroidBridge
+
+    private val shareExecutor = Executors.newSingleThreadExecutor()
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var lastBackPressAt = 0L
+    private var pendingEnableKeepAlive = false
+    private var lastTransport: String? = null
+    private var networkCallbackRegistered = false
+
+    private val qrLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val obj = JSONObject().put("type", "qr_result")
+            if (result.resultCode == RESULT_OK) {
+                val value = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_VALUE)
+                if (!value.isNullOrBlank()) obj.put("value", value) else obj.put("cancelled", true)
+            } else {
+                val err = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_ERROR)
+                if (!err.isNullOrBlank()) obj.put("error", err) else obj.put("cancelled", true)
+            }
+            bridge.emitEvent(obj.toString())
+        }
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = fileUploadCallback
+            fileUploadCallback = null
+            if (cb == null) return@registerForActivityResult
+            if (result.resultCode != RESULT_OK || result.data == null) {
+                cb.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+            val data = result.data!!
+            val uris = ArrayList<Uri>()
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            }
+            if (uris.isEmpty()) {
+                data.data?.let { uris.add(it) }
+            }
+            cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        }
+
+    private val notifPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted && pendingEnableKeepAlive) {
+                pendingEnableKeepAlive = false
+                RelayKeepAliveService.start(this)
+            } else {
+                pendingEnableKeepAlive = false
+            }
+            bridge.emitStateChanged()
+        }
+
+    private val keepAliveStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            bridge.emitStateChanged()
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            dispatchCurrentTransport()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            dispatchCurrentTransport(caps)
+        }
+
+        override fun onLost(network: Network) {
+            dispatchCurrentTransport()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NotificationHelper.ensureChannels(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        shareInbox = ShareInbox(applicationContext)
+        assetServer = LocalAssetServer(applicationContext, shareInbox)
+        bridge = AndroidBridge(applicationContext, this, shareInbox)
+
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.clowder_bg))
+        }
+        webView = createConfiguredWebView()
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(rootContainer)
+        installInsetsHandler()
+        installBackDispatcher()
+        registerNetworkObserver()
+
+        val filter = IntentFilter(RelayKeepAliveService.ACTION_STATE_CHANGED)
+        ContextCompat.registerReceiver(this, keepAliveStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        if (RelayKeepAliveService.isEnabled(this) && NotificationHelper.isPermissionGranted(this)) {
+            RelayKeepAliveService.start(this)
+        }
+
+        handleIncomingIntent(intent)
+        webView.loadUrl("${LocalAssetServer.ORIGIN}/")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.resumeTimers()
+        bridge.emitStateChanged()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // When background keep-alive is enabled, preserve WebView timers so E2EE
+        // WebSocket heartbeats and notifications remain active while locked.
+        if (!RelayKeepAliveService.isEnabled(this)) {
+            webView.onPause()
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(keepAliveStateReceiver) }
+        unregisterNetworkObserver()
+        fileUploadCallback?.onReceiveValue(null)
+        fileUploadCallback = null
+        shareExecutor.shutdownNow()
+        bridge.shutdown()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(): WebView {
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+        return WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            overScrollMode = WebView.OVER_SCROLL_NEVER
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = true
+                setSupportMultipleWindows(false)
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                cacheMode = WebSettings.LOAD_DEFAULT
+                textZoom = 100
+            }
+            addJavascriptInterface(bridge, "__clowderAndroid")
+            bridge.attachWebView(this)
+            webViewClient = createWebViewClient()
+            webChromeClient = createWebChromeClient()
+        }
+    }
+
+    private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse? = assetServer.intercept(request.url)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url ?: return false
+            if (assetServer.isAppOrigin(uri)) return false
+            openExternalUri(uri)
+            return true
+        }
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            bridge.resetPageReady()
+        }
+    }
+
+    private fun createWebChromeClient(): WebChromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(
+            webView: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?,
+        ): Boolean {
+            fileUploadCallback?.onReceiveValue(null)
+            fileUploadCallback = filePathCallback
+            val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+            val acceptTypes = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }.orEmpty()
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                if (acceptTypes.size > 1) {
+                    putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                }
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+            }
+            return try {
+                fileChooserLauncher.launch(Intent.createChooser(intent, null))
+                true
+            } catch (_: Exception) {
+                fileUploadCallback = null
+                false
+            }
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            if (request == null) return
+            if (assetServer.isAppOrigin(request.origin)) {
+                request.grant(request.resources)
+            } else {
+                request.deny()
+            }
+        }
+    }
+
+    private fun installInsetsHandler() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val mask = WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime()
+            val pad = insets.getInsets(mask)
+            v.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+            insets
+        }
+    }
+
+    private fun installBackDispatcher() {
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    webView.evaluateJavascript(
+                        "(function(){return window.__clowderAndroidBack ? window.__clowderAndroidBack() : false;})()",
+                    ) { result ->
+                        if (result == "true") return@evaluateJavascript
+                        if (RelayKeepAliveService.isEnabled(this@MainActivity)) {
+                            moveTaskToBack(true)
+                            return@evaluateJavascript
+                        }
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressAt < 2000L) {
+                            finish()
+                        } else {
+                            lastBackPressAt = now
+                            Toast.makeText(this@MainActivity, R.string.press_back_again, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+
+        val notifyTopicId = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIFY_TOPIC_ID)
+        val notifyHostId = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIFY_HOST_ID)
+        if (!notifyTopicId.isNullOrBlank()) {
+            val ev = JSONObject()
+                .put("type", "notification_click")
+                .put("topicId", notifyTopicId)
+            if (!notifyHostId.isNullOrBlank()) ev.put("hostId", notifyHostId)
+            bridge.emitEvent(ev.toString())
+            incoming.removeExtra(NotificationHelper.EXTRA_NOTIFY_TOPIC_ID)
+            incoming.removeExtra(NotificationHelper.EXTRA_NOTIFY_HOST_ID)
+            return
+        }
+
+        val action = incoming.action
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            val copy = Intent(incoming)
+            shareExecutor.execute {
+                shareInbox.extractShareEventJson(copy)?.let { bridge.emitEvent(it) }
+            }
+            return
+        }
+
+        if (action == Intent.ACTION_VIEW) {
+            val rawUrl = incoming.dataString?.trim().orEmpty()
+            if (rawUrl.contains("#pair=") || rawUrl.contains("pair=")) {
+                val ev = JSONObject().put("type", "pair_link").put("url", rawUrl).toString()
+                bridge.emitEvent(ev)
+            }
+        }
+    }
+
+    private fun openExternalUri(uri: Uri) {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "http" || scheme == "https") {
+            runCatching {
+                CustomTabsIntent.Builder().build().launchUrl(this, uri)
+            }.onFailure {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            }
+        } else {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        }
+    }
+
+    private fun registerNetworkObserver() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkObserver() {
+        if (!networkCallbackRegistered) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(networkCallback) }
+        networkCallbackRegistered = false
+    }
+
+    private fun dispatchCurrentTransport(explicitCaps: NetworkCapabilities? = null) {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val caps = explicitCaps ?: cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val transport = when {
+            caps == null -> "none"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            else -> "none"
+        }
+        if (transport == lastTransport) return
+        val hadPrev = lastTransport != null
+        lastTransport = transport
+        if (!hadPrev) return
+        bridge.emitEvent(JSONObject().put("type", "network_changed").put("transport", transport).toString())
+    }
+
+    override fun onSetSystemBars(bgColorHex: String, isDark: Boolean) {
+        val parsed = runCatching { Color.parseColor(bgColorHex) }.getOrNull() ?: return
+        rootContainer.setBackgroundColor(parsed)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = parsed
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = parsed
+        val ctrl = WindowInsetsControllerCompat(window, window.decorView)
+        ctrl.isAppearanceLightStatusBars = !isDark
+        ctrl.isAppearanceLightNavigationBars = !isDark
+    }
+
+    override fun onOpenQrScanner() {
+        qrLauncher.launch(Intent(this, QrScannerActivity::class.java))
+    }
+
+    override fun onSetKeepAliveEnabled(enabled: Boolean) {
+        if (!enabled) {
+            RelayKeepAliveService.stop(this)
+            bridge.emitStateChanged()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.isPermissionGranted(this)
+        ) {
+            pendingEnableKeepAlive = true
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        RelayKeepAliveService.start(this)
+        bridge.emitStateChanged()
+    }
+
+    override fun onRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.isPermissionGranted(this)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    override fun onOpenBatterySettings() {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { startActivity(intent) }.onFailure {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+            runCatching { startActivity(fallback) }
+        }
+    }
+}

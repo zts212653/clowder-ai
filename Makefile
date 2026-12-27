@@ -1,4 +1,4 @@
-.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
+.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux android-sync-web android-test android-apk android-install release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 APP_VERSION ?= $(shell echo "$(VERSION)" | grep -Eo '^[vV]?[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^[vV]//' | grep . || echo 2.0.0)
@@ -206,6 +206,34 @@ desktop-linux: $(WEB_BUILD_DEP)
 	$(WAILS3) tool package -format deb -name "Clowder-AI-linux-$(LINUX_ARCH)" -config bin/linux/nfpm.yaml -out bin
 	$(WAILS3) tool package -format rpm -name "Clowder-AI-linux-$(LINUX_ARCH)" -config bin/linux/nfpm.yaml -out bin
 	@echo "Built bin/Clowder-AI-linux-$(LINUX_ARCH).tar.gz, .deb and .rpm"
+
+ANDROID_JAVA_HOME ?= $(firstword $(wildcard $(JAVA_HOME) $(shell mise where java@temurin-17 2>/dev/null) /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home /usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home))
+ANDROID_SDK_DIR ?= $(firstword $(wildcard $(ANDROID_SDK_ROOT) $(ANDROID_HOME) /opt/homebrew/share/android-commandlinetools $(HOME)/Library/Android/sdk))
+ANDROID_GRADLE ?= $(if $(wildcard android/gradlew),./gradlew,$(firstword $(wildcard $(shell mise where gradle@8.11.1 2>/dev/null)/bin/gradle $(shell mise where gradle@8.11.1 2>/dev/null)/gradle-*/bin/gradle) gradle))
+ANDROID_VARIANT ?= debug
+
+android-sync-web: $(WEB_BUILD_DEP)
+	@test -f web/dist/index.html || (echo "missing web/dist/index.html (run build-web first)" >&2; exit 1)
+	rm -rf android/app/src/main/assets/web
+	mkdir -p android/app/src/main/assets/web
+	cp -R web/dist/. android/app/src/main/assets/web/
+
+android-test:
+	@test -n "$(ANDROID_SDK_DIR)" || (echo "Android SDK not found; set ANDROID_SDK_ROOT or install android-commandlinetools" >&2; exit 1)
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
+		$(ANDROID_GRADLE) --no-daemon testDebugUnitTest
+
+android-apk: android-sync-web
+	@test -n "$(ANDROID_SDK_DIR)" || (echo "Android SDK not found; set ANDROID_SDK_ROOT or install android-commandlinetools" >&2; exit 1)
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
+		$(ANDROID_GRADLE) --no-daemon $(if $(filter release,$(ANDROID_VARIANT)),assembleRelease,assembleDebug)
+	mkdir -p bin
+	@src=$$(if [ "$(ANDROID_VARIANT)" = "release" ]; then echo "android/app/build/outputs/apk/release/app-release.apk"; else echo "android/app/build/outputs/apk/debug/app-debug.apk"; fi); \
+	out="bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"; \
+	cp "$$src" "$$out" && echo "Built $$out ($$(du -h "$$out" | cut -f1))"
+
+android-install: android-apk
+	adb install -r "bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"
 
 # Fast single-machine local multi-platform release (macOS + Windows + Linux + 6 CLI binaries -> GitHub Release).
 # Reads release notes from changelog.json automatically. Tags with '-' suffix (e.g. v2.1.0-beta.1) publish as Pre-release.

@@ -7,6 +7,7 @@ import type {
   UIStyle,
   Work,
 } from "../../lib/api";
+import { syncAndroidSystemBars } from "../../lib/androidBridge";
 import { tr } from "../../lib/i18n";
 import type { InboxPendingEntry } from "../../lib/inbox";
 
@@ -82,6 +83,7 @@ export function syncThemeColorMeta(resolved: "light" | "dark", uiStyle: UIStyle)
     document.head.appendChild(meta);
   }
   meta.content = color;
+  syncAndroidSystemBars(color, resolved === "dark");
 }
 
 export function topicStatusClass(status: Topic["status"]): string {

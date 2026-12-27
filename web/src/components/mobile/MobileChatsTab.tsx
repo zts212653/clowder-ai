@@ -38,6 +38,8 @@ export interface MobileChatsTabProps {
   onOpenNewTopic: () => void;
   onOpenDevices: () => void;
   onRetryConnection: () => void;
+  pendingShare?: { id: number; text: string; files: File[] } | null;
+  onClearPendingShare?: () => void;
 }
 
 const GENERAL_PROJECT_ID = "__general__";
@@ -396,6 +398,8 @@ export function MobileChatsTab({
   onOpenNewTopic,
   onOpenDevices,
   onRetryConnection,
+  pendingShare,
+  onClearPendingShare,
 }: MobileChatsTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<TopicQuickFilter>("all");
@@ -519,6 +523,28 @@ export function MobileChatsTab({
             L={L}
             onRetryConnection={onRetryConnection}
           />
+
+          {pendingShare && (
+            <div className="m-conn-bar">
+              <span className="m-dot is-on" />
+              <span className="m-conn-bar-txt">
+                {pendingShare.files.length > 0
+                  ? L(
+                      `待填入分享（${pendingShare.files.length} 个附件）· 点下方任意话题带入`,
+                      `Shared (${pendingShare.files.length} files) · tap any topic to insert`,
+                    )
+                  : L(
+                      "待填入分享文字 · 点下方任意话题带入",
+                      "Shared text ready · tap any topic to insert",
+                    )}
+              </span>
+              {onClearPendingShare && (
+                <button type="button" className="m-conn-bar-btn" onClick={onClearPendingShare}>
+                  <span>{L("取消", "Cancel")}</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="m-page-scroll">
             <MobileChatsListBody
