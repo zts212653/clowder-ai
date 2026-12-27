@@ -31,10 +31,10 @@ const fixedFmt = (dec, unit = "", shortDec = dec, deltaDec = dec, shortUnit = un
 
 const KPI_METRICS = [
   {
-    key: "complexity", short: "综合指数", name: "系统复杂度", color: "#84259c", threshold: 1.8, thresholdLabel: "1.8x 过载线",
-    higherIsWorse: true, hasFactors: true, ...fixedFmt(2, "x"),
-    desc: "AI 认知税结构指数（加权文件长 × 超长函数 × 跨包耦合 × 开机规则几何均值，1.0x 健康基线）",
-    sub: (c) => `单次 ~${c.cogTokK}k tok · 加权 ${c.wFileLoc} 行`,
+    key: "complexity", short: "综合指数", name: "系统复杂度", color: "#84259c", threshold: 1.5, thresholdLabel: "1.5x 过载线",
+    higherIsWorse: true, hasFactors: true, ...fixedFmt(3, "x", 2, 3),
+    desc: "守恒型系统认知复杂度（公共表面积 + 全仓控制流分支 + 细粒度依赖边 + 开机规则均值，1.0x 健康基线）",
+    sub: (c) => `表面积 ${c.surface ?? "—"} · 分支 ${c.branches != null ? (c.branches / 1000).toFixed(1) + "k" : "—"} · 细依赖 ${c.depEdges ?? "—"}`,
   },
   {
     key: "total", name: "代码总量", color: "#2383e2", higherIsWorse: false,
@@ -86,23 +86,24 @@ const KPI_METRICS = [
 ];
 
 const COMPLEXITY_FACTORS = [
-  { ...KPI_METRICS[0], desc: "加权文件长 × 超长函数 × 跨包耦合 × 开机规则（1.0x 健康基线）" },
+  { ...KPI_METRICS[0], desc: "公共表面积 + 全仓分支熵 + 细粒度依赖边 + 开机规则均值（1.0x 健康基线，拆文件无法洗白）" },
   {
-    key: "wFileLoc", short: "加权文件长", name: "加权平均文件长", color: "#84259c", threshold: 600, thresholdLabel: "600 行基线", higherIsWorse: true,
-    desc: "ΣL²/ΣL：模型随机踩进业务代码某一行时所在文件的期望行数（基线 600 行）",
-    fmt: (v) => v.toLocaleString("zh-CN") + " 行", fmtShort: (v) => String(Math.round(v)), fmtDelta: (d) => `${signOf(d)}${Math.round(d)} 行`,
+    key: "branches", short: "全仓分支", name: "全仓业务控制流分支总数", color: "#bd3b1a", threshold: 60000, thresholdLabel: "60k 警戒线", higherIsWorse: true,
+    desc: "Go AST 与前端 TS/TSX 业务代码的 if/for/switch/case/? 决策点总数（拆函数守恒，减法真删分支立降）",
+    fmt: (v) => (v == null ? "—" : v.toLocaleString("zh-CN")), fmtShort: (v) => (v >= 1000 ? (v / 1000).toFixed(1) + "k" : String(Math.round(v))), fmtDelta: (d) => signOf(d) + Math.round(d).toLocaleString("zh-CN"),
   },
   {
-    key: "longFuncs", short: "超长函数", name: "全仓超长函数数（≥200 行）", color: "#bd3b1a", threshold: 80, thresholdLabel: "80 个基线", higherIsWorse: true,
-    desc: "单作用域 ≥200 行的 Go 与前端 TS/TSX 业务函数总数，越长越消耗模型状态推演预算（基线 80）", ...intFmt(" 个"),
+    key: "depEdges", short: "细粒度依赖", name: "跨文件 / 跨包依赖边总数", color: "#2383e2", threshold: 4200, thresholdLabel: "4.2k 警戒线", higherIsWorse: true,
+    desc: "Go 文件→internal 包引用与前端文件→业务文件 import 总边数（反映变更爆炸半径，乱拆文件反而上升）",
+    fmt: (v) => (v == null ? "—" : v.toLocaleString("zh-CN") + " 边"), fmtShort: (v) => String(Math.round(v)), fmtDelta: (d) => `${signOf(d)}${Math.round(d)} 边`,
   },
   {
-    key: "coupling", short: "净跨模块耦合", name: "全仓净跨模块耦合边", color: "#2383e2", threshold: 16, thresholdLabel: "16 边基线", higherIsWorse: true,
-    desc: "Go internal/* 与前端 web/src/* 排除总装入口与共享底座后的横向/反向依赖边总数（基线 16）", ...intFmt(" 边"),
+    key: "surface", short: "公共表面积", name: "公共表面积（HTTP 路由 + SQLite 表）", color: "#84259c", threshold: 525, thresholdLabel: "525 警戒线", higherIsWorse: true,
+    desc: "后端唯一 HTTP 路由数 + SQLite 表数之和：每增一个常驻接口或表必然 +1，无法通过拆文件隐藏", ...intFmt(),
   },
   {
-    key: "bootKB", short: "开机规则税", name: "开机规则文档体积", color: "#c47f17", threshold: 24, thresholdLabel: "24 KB 基线", higherIsWorse: true,
-    desc: "AGENTS.md + DESIGN.md + CONTRIBUTING.md 体积，每个会话无条件吃掉的规则上下文（基线 24 KB）",
+    key: "bootKB", short: "开机规则税", name: "开机规则文档体积", color: "#c47f17", threshold: 24, thresholdLabel: "24 KB 红线", higherIsWorse: true,
+    desc: "AGENTS.md + DESIGN.md + CONTRIBUTING.md 体积，每个会话无条件吃掉的规则上下文（基线 20 KB）",
     ...fixedFmt(1, " KB", 0, 1, "K", "KB"),
   },
   {
@@ -110,22 +111,19 @@ const COMPLEXITY_FACTORS = [
     desc: "开机规则 token + 近 20 次提交触碰源码整文件字节数中位数换算（估算 k tokens / 次）", ...fixedFmt(1, "k", 0, 1),
   },
   {
+    key: "wFileLoc", short: "加权文件长", name: "加权平均文件长", color: "#84684c", threshold: 600, thresholdLabel: "600 行基线", higherIsWorse: true,
+    desc: "ΣL²/ΣL：模型随机踩进业务代码某一行时所在文件的期望行数（基线 600 行）",
+    fmt: (v) => v.toLocaleString("zh-CN") + " 行", fmtShort: (v) => String(Math.round(v)), fmtDelta: (d) => `${signOf(d)}${Math.round(d)} 行`,
+  },
+  {
     key: "dupRate", short: "相似重复", name: "跨文件相似重复率", color: "#d94343", threshold: 5, thresholdLabel: "5% 警戒线", higherIsWorse: true,
     desc: "归一化 12 行滑窗跨文件重复占比（剥离注释/字符串/数字字面量，过滤通用样板），用来区分真肥肉与健康扩容",
     ...fixedFmt(1, "%", 1, 2),
-  },
-  {
-    key: "bigFiles", short: "巨石文件", name: "巨石文件 ≥1k", color: "#d94343", threshold: 40, thresholdLabel: "40 个红线", higherIsWorse: true,
-    desc: "超过 1,000 行的非测试源码文件数", ...intFmt(" 个"),
   },
 ];
 
 const CONSERVED_FACTORS = [
   { ...KPI_METRICS[4], name: "近期扩容质量（近 20 提交净增）", desc: "近 20 次提交全语言非测试业务源码净增行数（拆文件/换语言均守恒，不被历史总行数稀释）" },
-  {
-    key: "surface", short: "公共表面积", name: "公共表面积（HTTP 路由 + SQLite 表）", color: "#84259c", higherIsWorse: true,
-    desc: "后端唯一 HTTP 路由数 + SQLite 表数之和：每增一个常驻接口或表必然 +1，无法通过拆文件隐藏", ...intFmt(),
-  },
   {
     key: "routes", short: "HTTP 路由", name: "HTTP API 路由总数", color: "#2383e2", higherIsWorse: true,
     desc: "internal/server/* 非测试代码中注册的唯一 HTTP 路由总数（同时覆盖直接 HandleFunc 与路由表）", ...intFmt(" 条"),
@@ -262,7 +260,7 @@ function buildAuthorRunPins(list, allCommits, m, xAt, ySpan, authorFilter = null
       : m.sparse ? findPrevMeasuredIn(allCommits, baseGlobalIdx, m.key)
       : (baseGlobalIdx < allCommits.length ? allCommits[baseGlobalIdx] : null);
     const endVal = endCommit[m.key], baseVal = baseCommit ? baseCommit[m.key] : null;
-    const delta = baseVal != null && endVal != null ? Number((endVal - baseVal).toFixed(2)) : null;
+    const delta = baseVal != null && endVal != null ? Number((endVal - baseVal).toFixed(3)) : null;
     const score = (delta != null ? Math.abs(delta) / span : 0.35) + (run.count / Math.max(1, list.length)) * 0.4 + (run.localEnd === list.length - 1 ? 0.08 : 0);
 
     pins.push({
@@ -306,9 +304,9 @@ function renderHeader() {
   const chip = document.getElementById("healthChip"), ci = DATA.ciCounts;
   if (chip && latest) {
     const ciState = ci?.status === "error" ? "CI 采集失败" : ci?.stale ? "CI 滞后" : !ci || ci.status === "missing" ? "CI 未采集" : "";
-    const over = latest.complexity >= 1.8 || Boolean(ciState);
+    const over = latest.complexity >= 1.5 || Boolean(ciState);
     chip.classList.toggle("is-warn", over);
-    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(2)}x${ciState ? ` · ${ciState}` : ""}` : `状态健康 · ${latest.complexity.toFixed(2)}x / 1.80x`}`;
+    chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(3)}x${ciState ? ` · ${ciState}` : ""}` : `状态健康 · ${latest.complexity.toFixed(3)}x / 1.50x`}`;
   }
   const footer = document.getElementById("siteFooter");
   if (footer && latest) {
@@ -638,7 +636,7 @@ function renderAll() {
       : latest[m.key];
     const diff = m.sparse
       ? (latestMeasured && firstMeasured && latestMeasured !== firstMeasured && latestMeasured[m.key] != null && firstMeasured[m.key] != null ? Number((latestMeasured[m.key] - firstMeasured[m.key]).toFixed(1)) : null)
-      : (typeof curVal === "number" && typeof first[m.key] === "number" ? Number((curVal - first[m.key]).toFixed(2)) : null);
+      : (typeof curVal === "number" && typeof first[m.key] === "number" ? Number((curVal - first[m.key]).toFixed(3)) : null);
     const isSel = state.metric === m.key || (m.key === "complexity" && FACTOR_KEYS.has(state.metric)) || (m.key === "mass20" && CONSERVED_KEYS.has(state.metric) && state.metric !== "churnRate");
     const warn = m.threshold && curVal != null && curVal >= m.threshold;
     const pct = m.threshold && curVal != null ? Math.min(100, Math.max(4, Math.round((Math.max(0, curVal) / m.threshold) * 100))) : 100;
@@ -704,8 +702,8 @@ function drawHeroChart(list, m1, m2) {
   const calcRange = (vals, m) => {
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (m.allowNegative) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
-    if (m.threshold) { hi = Math.max(hi, m.threshold * 1.04); lo = Math.min(lo, m.allowNegative ? lo : m.threshold * 0.96); }
-    if (lo === hi) { lo -= 0.5; hi += 0.5; }
+    if (m.threshold && hi >= m.threshold * 0.85) hi = Math.max(hi, m.threshold * 1.04);
+    if (lo === hi) { const eps = m.key === "complexity" ? 0.01 : 0.5; lo -= eps; hi += eps; }
     const padY = (hi - lo) * 0.13;
     return [m.allowNegative ? lo - padY : Math.max(0, lo - padY), hi + padY];
   };
@@ -728,14 +726,15 @@ function drawHeroChart(list, m1, m2) {
     }
   }
 
+  const fmtAxis = (m, v, span) => (m.key === "complexity" ? v.toFixed(span < 0.08 ? 3 : 2) + "x" : m.fmtShort(Math.round(v)));
   let gridHtml = "";
   for (let t = 0; t <= 4; t++) {
     const frac = t / 4, y = padT + innerH * (1 - frac), v = min1 + (max1 - min1) * frac;
     gridHtml += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridStroke}" stroke-dasharray="${t === 0 ? "" : "2,3"}" />` +
-      `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisInk}" font-size="11" class="mono">${m1.fmtShort(m1.key === "complexity" ? v : Math.round(v))}</text>`;
+      `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisInk}" font-size="11" class="mono">${fmtAxis(m1, v, max1 - min1)}</text>`;
     if (m2 && linePath2) {
       const v2 = min2 + (max2 - min2) * frac;
-      gridHtml += `<text x="${W - padR + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${m2.color}" font-size="11" opacity="0.82" class="mono">${m2.fmtShort(m2.key === "complexity" ? v2 : Math.round(v2))}</text>`;
+      gridHtml += `<text x="${W - padR + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${m2.color}" font-size="11" opacity="0.82" class="mono">${fmtAxis(m2, v2, max2 - min2)}</text>`;
     }
   }
 
@@ -768,7 +767,7 @@ function drawHeroChart(list, m1, m2) {
       if (pt.y === null) continue;
       if (showAdrMarks && c.adrChanged) dotsHtml += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.2" fill="#d94343" stroke="${pinBg}" stroke-width="1.5"><title>改动了 AGENTS.md / docs/ADR.md</title></circle>`;
       else if (state.authorFilter && c.a === state.authorFilter) dotsHtml += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.2" fill="${(AUTHOR_MAP[c.a] || { color: "#888" }).color}" stroke="${pinBg}" stroke-width="1.2" />`;
-      else if ((i > 0 && m1.higherIsWorse && c[m1.key] < list[i - 1][m1.key] && (m1.key !== "complexity" || list[i - 1].complexity - c.complexity >= 0.02)) || c.net < -300) {
+      else if ((i > 0 && m1.higherIsWorse && c[m1.key] < list[i - 1][m1.key] && (m1.key !== "complexity" || list[i - 1].complexity - c.complexity >= 0.001)) || c.net < -300) {
         dotsHtml += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.1" fill="#0f7b6c" stroke="${pinBg}" stroke-width="1.2" />`;
       }
     }
@@ -893,7 +892,7 @@ function drawHeroChart(list, m1, m2) {
     }
 
     const a = AUTHOR_MAP[c.a] || { name: c.a };
-    const dm1 = prev && c[m1.key] != null && prev[m1.key] != null ? Number((c[m1.key] - prev[m1.key]).toFixed(2)) : null;
+    const dm1 = prev && c[m1.key] != null && prev[m1.key] != null ? Number((c[m1.key] - prev[m1.key]).toFixed(3)) : null;
     const netColor = `color:${c.net >= 0 ? "var(--blue-ink)" : "var(--green-ink)"}`;
     let extraRows;
     if (CONSERVED_KEYS.has(m1.key)) {
@@ -903,14 +902,14 @@ function drawHeroChart(list, m1, m2) {
         kvRow("物理短期覆写", `${(c.churnRate ?? 0).toFixed(1)}% (标题重复 ${(c.reworkRate ?? 0).toFixed(0)}%)`) +
         kvRow("审校线索", flags.length ? flags.join(" · ") : "无特殊触发");
     } else if (FACTOR_KEYS.has(m1.key)) {
-      extraRows = kvRow("加权文件 / 规则", `${c.wFileLoc}行 / ${c.bootKB}KB`) +
-        kvRow("长函数 / 净耦合", `${c.longFuncs}${c.webLongFuncs !== undefined ? ` (Go ${c.goLongFuncs}+Web ${c.webLongFuncs})` : ""} / ${c.coupling}${c.webCoupling !== undefined ? ` (Go ${c.goCoupling}+Web ${c.webCoupling})` : (c.totalCoupling ? ` (总${c.totalCoupling})` : "")}`) +
-        kvRow("相似重复 / 工作集", `${(c.dupRate ?? 0).toFixed(1)}% · ${c.wsKB}KB`) +
+      extraRows = kvRow("表面积 / 规则", `${c.surface ?? "—"} (路由${c.routes ?? 0}·表${c.tables}) / ${c.bootKB}KB`) +
+        kvRow("全仓分支 / 细依赖", `${c.branches != null ? `${c.branches.toLocaleString("zh-CN")} (${c.goBranches}+${c.webBranches})` : "—"} / ${c.depEdges ?? "—"}`) +
+        kvRow("相似重复 / 加权长", `${(c.dupRate ?? 0).toFixed(1)}% · ${c.wFileLoc}行`) +
         kvRow("本次增删", `+${c.add} / -${c.del}`, netColor);
     } else {
       const fourth = c.testSec !== null || c.goTestSec !== null || c.webTestSec !== null
         ? kvRow("Go / Web", `${c.goTestSec != null ? fmtSec(c.goTestSec) : "未采集"} / ${c.webTestSec != null ? fmtSec(c.webTestSec) : "未采集"}`)
-        : kvRow("复杂度", `${c.complexity.toFixed(2)}x (~${c.cogTokK}k)`);
+        : kvRow("复杂度", `${c.complexity.toFixed(3)}x (~${c.cogTokK}k)`);
       extraRows = kvRow(m1.name, `${m1.fmt(c[m1.key])}${dm1 !== null ? ` (${m1.fmtDelta(dm1)})` : ""}`) +
         kvRow("本次增删", `+${c.add} / -${c.del}`, netColor) + kvRow("触碰范围", `${c.files} 文件 · ${c.mods} 模块`) + fourth;
     }
@@ -936,9 +935,9 @@ function drawHeroChart(list, m1, m2) {
 
 function renderInspector(list) {
   const el = document.getElementById("inspector"), repoBase = `https://github.com/${DATA.repo}`;
-  const inspList = ["complexity", "mass20", "surface", "churnRate", "total", "tests", "bigFiles"].map((k) => ALL_METRICS[k]);
+  const inspList = ["complexity", "branches", "depEdges", "surface", "mass20", "churnRate", "total"].map((k) => ALL_METRICS[k]);
   const renderDeltas = (baseC, curC, showArrow) => `<div class="insp-deltas">${inspList.map((m) => {
-    const v0 = baseC[m.key], v1 = curC[m.key], d = v0 != null && v1 != null ? Number((v1 - v0).toFixed(2)) : null;
+    const v0 = baseC[m.key], v1 = curC[m.key], d = v0 != null && v1 != null ? Number((v1 - v0).toFixed(3)) : null;
     return `<div class="delta-chip"><span class="dk">${m.short || m.name}</span><span class="dv mono">${showArrow ? `${m.fmt(v0)} → ${m.fmt(v1)}` : m.fmt(v1)}</span>${deltaBadge(m, d)}</div>`;
   }).join("")}</div>`;
 
@@ -1018,9 +1017,7 @@ function renderBottomTables(list) {
 
   if (state.leftTab === "hotspots") {
     const spots = DATA.complexityHotspots || [], maxScore = spots[0]?.score || 1;
-    const funcSub = latest.webLongFuncs !== undefined ? `长函数 ${latest.longFuncs} 个 (Go ${latest.goLongFuncs} + Web ${latest.webLongFuncs})` : `Go 长函数 ${latest.longFuncs} 个`;
-    const coupSub = latest.webCoupling !== undefined ? `净耦合 ${latest.coupling} 边 (Go ${latest.goCoupling}·深${latest.maxChainDepth || 0} / Web ${latest.webCoupling}·环${latest.webCycleNodes || 0})` : `净耦合 ${latest.coupling} 边`;
-    leftSub.textContent = `${funcSub} · ${coupSub}`;
+    leftSub.textContent = `全仓分支 ${(latest.branches ?? 0).toLocaleString("zh-CN")} (Go ${latest.goBranches ?? 0}+Web ${latest.webBranches ?? 0}) · 细依赖 ${latest.depEdges ?? 0} 边`;
     leftBody.innerHTML = spots.map((h) => barRow({
       href: `${repoBase}/blob/${branch}/${encodeURI(h.path)}${h.line > 1 ? `#L${h.line}` : ""}`,
       badgeCls: h.kind.startsWith("Go") ? "badge-blue" : "badge-purple", badgeText: h.kind,
@@ -1094,7 +1091,7 @@ function renderBottomTables(list) {
   }
   const ledger = document.getElementById("authorLedger");
   ledger.innerHTML = Object.values(stats).filter((s) => s.commits > 0).sort((a, b) => b.commits - a.commits).map((s) => {
-    const a = AUTHOR_MAP[s.id], dc = Number(s.dComplex.toFixed(2));
+    const a = AUTHOR_MAP[s.id], dc = Number(s.dComplex.toFixed(3));
     return `
       <div class="author-row ${state.authorFilter === s.id ? "is-active" : ""}" data-aid="${s.id}">
         ${avatarHtml(s.id, "av-lg")}
@@ -1103,7 +1100,7 @@ function renderBottomTables(list) {
           <div class="author-sub mono">${s.commits} 次提交 · 减法瘦身 ${s.slim} 次</div>
         </div>
         <div class="author-stats">
-          <div class="stat-col"><span class="sv mono" style="color:${dc > 0.01 ? "var(--danger-ink)" : dc < -0.01 ? "var(--green-ink)" : "var(--ink-strong)"}">${signOf(dc)}${dc.toFixed(2)}x</span><span class="sk">复杂度影响</span></div>
+          <div class="stat-col"><span class="sv mono" style="color:${dc > 0.001 ? "var(--danger-ink)" : dc < -0.001 ? "var(--green-ink)" : "var(--ink-strong)"}">${signOf(dc)}${dc.toFixed(3)}x</span><span class="sk">复杂度影响</span></div>
           <div class="stat-col"><span class="sv mono" style="color:${s.net >= 0 ? "var(--blue-ink)" : "var(--green-ink)"}">${signOf(s.net)}${(s.net / 1000).toFixed(1)}k</span><span class="sk">净增代码</span></div>
           <div class="stat-col"><span class="sv mono">${Math.round((s.fixes / s.commits) * 100)}%</span><span class="sk">fix 占比</span></div>
         </div>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { scanWorkspace } from "./check.mjs";
 import { buildCIWorkflowRunsPath, buildCiCountsSummary, collectCIDurations, filterMainlineCIRuns, parseTestBudgetCounts, selectPublicProbeTargets } from "./collect.mjs";
 import { compareProbeCandidates } from "./rsi_probe.mjs";
 import { HEALTH_COLLECT_SCRIPTS, makeTempRepo } from "./test_helpers.mjs";
@@ -85,13 +86,18 @@ test("collect.mjs --since-commit seeds state from <sha>^ and matches full-histor
   assert.equal(since.commits[0].i, 1);
 
   const headFields = [
-    "total", "goBiz", "webBiz", "goTest", "webTest", "complexity", "wFileLoc", "longFuncs", "goLongFuncs", "webLongFuncs", "coupling", "goCoupling",
-    "webCoupling", "totalCoupling", "webTotalCoupling", "maxChainDepth", "webCycleNodes", "tables", "routes", "surface", "debt", "codeDebt",
-    "testSkips", "tests", "bigFiles", "maxLoc", "maxFile", "dupRate", "dupLines", "bootKB", "deps", "goDeps", "webDeps", "testRatio",
+    "total", "goBiz", "webBiz", "goTest", "webTest", "complexity", "wFileLoc",
+    "branches", "goBranches", "webBranches", "depEdges", "goDepEdges", "webDepEdges",
+    "longFuncs", "goLongFuncs", "webLongFuncs", "coupling", "goCoupling", "webCoupling",
+    "totalCoupling", "webTotalCoupling", "maxChainDepth", "webCycleNodes",
+    "tables", "routes", "surface", "debt", "codeDebt", "testSkips", "tests",
+    "bigFiles", "maxLoc", "maxFile", "dupRate", "dupLines", "bootKB", "deps", "goDeps", "webDeps", "testRatio",
   ];
   const fullHead = full.commits.at(-1), sinceHead = since.commits.at(-1);
   for (const field of headFields) assert.deepEqual(sinceHead[field], fullHead[field], `HEAD field ${field} must match full replay`);
   assert.ok(fullHead.tables >= 2 && fullHead.routes >= 2 && fullHead.longFuncs >= 1 && fullHead.debt >= 1);
+  const ws = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" }).summary;
+  assert.deepEqual([ws.complexity, ws.surface, ws.branches, ws.depEdges], [fullHead.complexity, fullHead.surface, fullHead.branches, fullHead.depEdges]);
   assert.deepEqual(since.subsystemLocs, full.subsystemLocs);
   assert.deepEqual(since.topDuplicates, full.topDuplicates);
 

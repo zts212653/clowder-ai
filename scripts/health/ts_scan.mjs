@@ -522,5 +522,5 @@ export function analyzeTsSource(filePath, text, { minFuncLines = 200 } = {}) {
   const tokens = tokenizeTS(text, filePath.endsWith(".tsx") || filePath.endsWith(".jsx"));
   const pairs = buildPairMap(tokens);
   const hooks = extractHooks(tokens, pairs);
-  return { functions: extractFunctions(tokens, pairs, minFuncLines), ...hooks, imports: extractImports(tokens, pairs) };
+  return { functions: extractFunctions(tokens, pairs, minFuncLines), branches: countBranches(tokens, 0, tokens.length - 1), ...hooks, imports: extractImports(tokens, pairs) };
 }

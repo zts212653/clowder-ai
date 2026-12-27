@@ -312,7 +312,7 @@ export function countInnerFixCommits(body) {
 }
 
 export const LONG_FUNC_MIN_LOC = 200;
-export const COMPLEXITY_BASE = { wFileLoc: 600, longFuncs: 80, coupling: 16, bootKB: 24 };
+export const COMPLEXITY_BASE = { surface: 350, branches: 40000, depEdges: 2800, bootKB: 20 };
 export const ASSEMBLY_PKGS = new Set(["internal/server"]);
 export const LEAF_INFRA_PKGS = new Set([
   "internal/procutil", "internal/applog", "internal/netproxy", "internal/i18n", "internal/opener",
@@ -412,30 +412,27 @@ export function isHealthyWebStructuralEdge(edge) {
   return (src === "web/src/ui" || src === "web/src/components/ui") && dst === "web/src/lib";
 }
 
-function forEachWebImportEdge(webImportsByFile, knownWebFiles, fn) {
+export function analyzeWebImports(webImportsByFile, knownWebFiles) {
+  const webEdgeSet = new Set(), violations = [], seenViol = new Set();
+  let webDepEdges = 0;
   for (const [filePath, specs] of webImportsByFile.entries()) {
     if (!specs?.length) continue;
-    const srcMod = webModule(filePath);
+    const srcMod = webModule(filePath), seenTargets = new Set();
     for (const spec of specs) {
       const resolved = resolveWebImport(filePath, spec, knownWebFiles);
-      if (!resolved) continue;
+      if (!resolved || resolved === filePath) continue;
+      seenTargets.add(resolved);
       const dstMod = webModule(resolved);
-      if (dstMod !== srcMod) fn({ filePath, resolved, spec, srcMod, dstMod });
+      if (dstMod === srcMod) continue;
+      webEdgeSet.add(`${srcMod}->${dstMod}`);
+      if (!WEB_FOUNDATION_PKGS.has(srcMod) || ((srcMod === "web/src/ui" || srcMod === "web/src/components/ui") && dstMod === "web/src/lib")) continue;
+      const key = `${filePath}->${resolved}`;
+      if (!seenViol.has(key)) { seenViol.add(key); violations.push({ srcMod, dstMod, fromFile: filePath, toFile: resolved, spec }); }
     }
+    webDepEdges += seenTargets.size;
   }
-}
-
-export function findWebFoundationViolations(webImportsByFile, knownWebFiles) {
-  const violations = [], seen = new Set();
-  forEachWebImportEdge(webImportsByFile, knownWebFiles, ({ filePath, resolved, spec, srcMod, dstMod }) => {
-    if (!WEB_FOUNDATION_PKGS.has(srcMod)) return;
-    if ((srcMod === "web/src/ui" || srcMod === "web/src/components/ui") && dstMod === "web/src/lib") return;
-    const key = `${filePath}->${resolved}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    violations.push({ srcMod, dstMod, fromFile: filePath, toFile: resolved, spec });
-  });
-  return violations.sort((a, b) => a.fromFile.localeCompare(b.fromFile) || a.toFile.localeCompare(b.toFile));
+  violations.sort((a, b) => a.fromFile.localeCompare(b.fromFile) || a.toFile.localeCompare(b.toFile));
+  return { webEdgeSet, webDepEdges, webFoundationViolations: violations, webCouplingGraph: analyzeWebCouplingGraph(webEdgeSet) };
 }
 
 export function analyzeWebCouplingGraph(edgeSet) {
@@ -479,12 +476,6 @@ export function analyzeWebCouplingGraph(edgeSet) {
     if (a < b && edgeSet.has(`${b}->${a}`)) mutualPairs.push(`${a} <-> ${b}`);
   }
   return { totalEdges: allEdges.length, netEdges, coupling: netEdges.length, cycles, cycleNodes, mutualPairs };
-}
-
-export function buildWebModuleEdgeSet(webImportsByFile, knownWebFiles) {
-  const edgeSet = new Set();
-  forEachWebImportEdge(webImportsByFile, knownWebFiles, ({ srcMod, dstMod }) => edgeSet.add(`${srcMod}->${dstMod}`));
-  return edgeSet;
 }
 
 export function analyzeGoSources(buffers, { historical = false } = {}) {
@@ -736,7 +727,7 @@ function pushUniqueFuncs(target, filePath, items) {
 export function analyzeSourceBuffer(filePath, buf, go) {
   if (!buf) return null;
   const base = {
-    bytes: buf.length, loc: 0, longFuncs: 0, goLongFuncs: 0, webLongFuncs: 0,
+    bytes: buf.length, loc: 0, branches: 0, longFuncs: 0, goLongFuncs: 0, webLongFuncs: 0,
     edges: [], webImports: [], states: 0, refs: 0, effects: 0,
     codeDebtCount: 0, testSkipCount: 0, debtCount: 0,
     goFuncDetails: [], webFuncDetails: [], goPerfIssues: [], httpRoutes: [], sqliteTables: [], dup: null,
@@ -755,6 +746,7 @@ export function analyzeSourceBuffer(filePath, buf, go) {
   }
 
   if (filePath.endsWith(".go") && !filePath.endsWith("_test.go")) {
+    base.branches = go.Branches || 0;
     pushUniqueFuncs(base.goFuncDetails, filePath, (go.Functions ?? []).map((fn) => ({
       name: fn.Name, displayName: fn.DisplayName, line: fn.Line, endLine: fn.EndLine,
       loc: fn.EndLine - fn.Line + 1, branches: fn.Branches,
@@ -767,6 +759,7 @@ export function analyzeSourceBuffer(filePath, buf, go) {
     }
   } else if (TS_SOURCE.test(filePath)) {
     const tsInfo = analyzeTsSource(filePath, text, { minFuncLines: LONG_FUNC_MIN_LOC });
+    base.branches = tsInfo.branches || 0;
     base.states = tsInfo.states;
     base.refs = tsInfo.refs || 0;
     base.effects = tsInfo.effects;
@@ -780,13 +773,7 @@ export function analyzeSourceBuffer(filePath, buf, go) {
   return base;
 }
 
-export function computeComplexityIndex({ wFileLoc, longFuncs, coupling, bootKB }) {
-  const r = (v, b) => Math.max(0.2, v / b);
-  return Number(Math.pow(
-    r(wFileLoc, COMPLEXITY_BASE.wFileLoc) *
-    r(Math.max(1, longFuncs), COMPLEXITY_BASE.longFuncs) *
-    r(Math.max(1, coupling), COMPLEXITY_BASE.coupling) *
-    r(Math.max(1, bootKB), COMPLEXITY_BASE.bootKB),
-    0.25,
-  ).toFixed(2));
+export function computeComplexityIndex({ surface = 0, branches = 0, depEdges = 0, bootKB = 0 }) {
+  const { surface: bS, branches: bB, depEdges: bD, bootKB: bK } = COMPLEXITY_BASE;
+  return Number(((surface / bS + branches / bB + depEdges / bD + bootKB / bK) / 4).toFixed(3));
 }
