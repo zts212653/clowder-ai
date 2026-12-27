@@ -144,6 +144,8 @@ export function MobileComposerInlineMentions({
           key={item.id}
           type="button"
           className="m-inline-mention-item"
+          // Keep textarea focus until click. Blur unmounts the list before a tap can select.
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => onSelect(item)}
         >
           {item.agent ? (
