@@ -57,13 +57,13 @@ const KPI_METRICS = [
   },
   {
     key: "testSec", name: "CI 测试耗时", color: "#c47f17", sparse: true, threshold: 240, thresholdLabel: "4m 警戒线", higherIsWorse: true,
-    desc: "GitHub Actions 实测（Go -race + 前端 node --test，两步累计·非墙钟）",
+    desc: "GitHub Actions 实测总工作量（Go -race 全分片累加 + 前端单测与构建，对齐本机单机负荷）",
     fmt: fmtSec, fmtShort: fmtSec, fmtDelta: (d) => `${signOf(d)}${Math.round(d)}s`,
     sub: (_c, m) => {
       if (!m) return "暂无 CI 实测记录";
       const goStr = m.goTestSec != null ? fmtSec(m.goTestSec) : "未采集";
       const webStr = m.webTestSec != null ? fmtSec(m.webTestSec) : "未采集";
-      const note = m.goTestSec != null && m.webTestSec != null ? " · 两步累计" : "";
+      const note = m.goTestSec != null && m.webTestSec != null ? " · 全分片总工作量" : "";
       const link = m.ciRunId ? ` · <a class="perf-cov-link" href="https://github.com/${DATA.repo || "zts212653/clowder-ai"}/actions/runs/${m.ciRunId}" target="_blank" rel="noopener">Run ↗</a>` : "";
       return `Go ${goStr} · Web ${webStr}${note}${link}`;
     },
