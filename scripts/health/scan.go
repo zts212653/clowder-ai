@@ -40,6 +40,8 @@ type analysis struct {
 	Functions   []function
 	PerfIssues  []perfIssue  `json:",omitempty"`
 	SerialTests []serialTest `json:",omitempty"`
+	TopFuncs    []string     `json:",omitempty"`
+	Idents      []string     `json:",omitempty"`
 }
 
 type importAliases struct {
@@ -522,7 +524,53 @@ func scanSerialTests(file *ast.File, set *token.FileSet) []serialTest {
 	return serial
 }
 
-func analyze(src string) analysis {
+func collectFileSymbols(file *ast.File) ([]string, []string) {
+	var topFuncs, idents []string
+	seen := map[string]bool{}
+	skip := map[ast.Node]bool{}
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name != "init" && fn.Name.Name != "_" {
+			topFuncs = append(topFuncs, fn.Name.Name)
+		}
+		var roots []ast.Node
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				roots = append(roots, d.Body)
+			}
+		case *ast.GenDecl:
+			for _, sp := range d.Specs {
+				if vs, ok := sp.(*ast.ValueSpec); ok {
+					for _, val := range vs.Values {
+						roots = append(roots, val)
+					}
+				}
+			}
+		}
+		for _, r := range roots {
+			ast.Inspect(r, func(n ast.Node) bool {
+				if skip[n] {
+					return false
+				}
+				switch v := n.(type) {
+				case *ast.SelectorExpr:
+					skip[v.Sel] = true
+				case *ast.KeyValueExpr:
+					skip[v.Key] = true
+				case *ast.Ident:
+					if len(v.Name) > 1 && !seen[v.Name] {
+						seen[v.Name] = true
+						idents = append(idents, v.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	return topFuncs, idents
+}
+
+func analyze(src string, withSymbols bool) analysis {
 	var result analysis
 	set := token.NewFileSet()
 	// Historical revisions can be incomplete. Return the partial AST and diagnostic.
@@ -536,6 +584,9 @@ func analyze(src string) analysis {
 	internalImports, aliases := collectImportAliases(file)
 	result.Imports = internalImports
 	result.SerialTests = scanSerialTests(file, set)
+	if withSymbols {
+		result.TopFuncs, result.Idents = collectFileSymbols(file)
+	}
 	allowed := collectPerfAllowLines(file, set)
 	line := func(p token.Pos) int { return set.PositionFor(p, false).Line }
 
@@ -579,6 +630,7 @@ func analyze(src string) analysis {
 }
 
 func main() {
+	withSymbols := len(os.Args) > 1 && os.Args[1] == "-symbols"
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
 		var src string
@@ -587,7 +639,7 @@ func main() {
 		} else if err != nil {
 			log.Fatal(err)
 		}
-		if err := out.Encode(analyze(src)); err != nil {
+		if err := out.Encode(analyze(src, withSymbols)); err != nil {
 			log.Fatal(err)
 		}
 	}

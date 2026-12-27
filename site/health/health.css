@@ -327,11 +327,65 @@ a:hover { text-decoration: underline; }
 .evo-row-main { flex: 1 1 200px; min-width: 0; text-decoration: none; overflow-wrap: anywhere; }
 .evo-row-meta { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; max-width: 100%; }
 
+/* Module Coupling & Two-Level Chord Topology */
+.topo-card { padding: 16px 18px; margin-bottom: 14px; }
+.topo-head, .topo-title-group, .topo-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topo-head { justify-content: space-between; margin-bottom: 10px; }
+.topo-crumb {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: 9px; background: var(--canvas); margin-bottom: 12px; font-size: 12px; color: var(--ink-2);
+}
+.topo-crumb-path, .topo-quicks { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.topo-crumb-btn {
+  height: 24px; padding: 0 8px; border-radius: 6px; background: var(--card); color: var(--ink-strong); font-weight: 550;
+  box-shadow: var(--card-shadow); display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
+}
+.topo-crumb-btn:hover { background: var(--tile-selected); color: var(--blue-ink); }
+.topo-split { display: grid; grid-template-columns: minmax(340px, 1.06fr) minmax(320px, 0.94fr); gap: 18px; align-items: stretch; }
+.topo-canvas {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--canvas); border-radius: var(--r-md); padding: 14px 10px 10px; min-height: 396px;
+}
+.chord-svg { display: block; width: 100%; max-width: 448px; height: auto; overflow: visible; }
+.chord-arc { cursor: pointer; transition: opacity 0.12s ease; }
+.chord-edge { fill: none; pointer-events: none; transition: opacity 0.12s ease; }
+.chord-lbl { font-family: var(--font-mono); font-size: 10.2px; fill: var(--ink-2); pointer-events: none; user-select: none; }
+.chord-lbl.is-hi { fill: var(--ink-strong); font-weight: 650; }
+.chord-lbl.is-cyc { fill: var(--danger-ink); font-weight: 650; }
+.chord-lbl.is-clu { fill: var(--amber-ink); font-weight: 600; }
+.chord-legend { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px; color: var(--ink-2); }
+.chord-swatch { width: 12px; height: 2.5px; border-radius: 999px; display: inline-block; vertical-align: middle; margin-right: 4px; }
+.chord-swatch.is-dash { background: transparent; border-top: 2px dashed var(--purple); height: 0; }
+.chord-tip {
+  position: absolute; pointer-events: none; z-index: 40; display: none; min-width: 210px; max-width: 280px;
+  background: var(--card); border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: 9px 12px; font-size: 12px;
+}
+.chord-tip.is-show { display: block; }
+.topo-side { display: flex; flex-direction: column; min-width: 0; }
+.topo-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.topo-stat { background: var(--canvas); border-radius: 10px; padding: 9px 11px; min-width: 0; }
+.topo-stat-k { font-size: 11.5px; color: var(--ink-3); }
+.topo-stat-v { font-size: 17.5px; font-weight: 680; color: var(--ink-strong); line-height: 1.25; }
+.topo-stat-s { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-focus {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: 8px; background: var(--tile-selected); margin-bottom: 10px; font-size: 12px; color: var(--ink-strong);
+}
+.topo-drill-btn { height: 24px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; background: var(--blue); color: #fff; }
+.topo-drill-btn:hover { opacity: 0.9; }
+.topo-edges { display: flex; flex-direction: column; max-height: 292px; overflow-y: auto; }
+.topo-edge { padding: 7px 6px; border-top: 1px solid var(--hairline); border-radius: 6px; cursor: pointer; font-size: 12px; }
+.topo-edge:first-child { border-top: none; }
+.topo-edge:hover, .topo-edge.is-hi { background: var(--hover); }
+.topo-edge-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.topo-edge-path { flex: 1; min-width: 0; font-family: var(--font-mono); color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-edge-syms { padding-left: 52px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
 /* Responsive Breakpoints */
 @media (max-width: 1080px) {
   .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .perf-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-perf-main, .grid-2 { grid-template-columns: 1fr; }
+  .grid-perf-main, .grid-2, .topo-split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .evo-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -347,6 +401,8 @@ a:hover { text-decoration: underline; }
   .magpie-track, .bar-track, .file-sym { display: none; }
   .wrap { margin-top: -32px; padding: 0 12px 36px; max-width: 100vw; overflow-x: hidden; }
   .insp-title { min-width: 0; width: 100%; flex-basis: 100%; }
+  .topo-card { padding: 12px; }
+  .topo-canvas { min-height: 300px; padding: 10px 6px 8px; }
 }
 @media (max-width: 480px) {
   .evo-headroom-bar { display: none; }
