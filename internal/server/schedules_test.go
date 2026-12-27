@@ -28,7 +28,7 @@ func setupScheduleTestServer(t *testing.T) (*Server, *store.Store, *engine.Engin
 
 func TestSchedulesCRUDAndRunNow(t *testing.T) {
 	t.Parallel()
-	srv, _, eng := setupScheduleTestServer(t)
+	srv, st, eng := setupScheduleTestServer(t)
 	h := srv.Handler()
 
 	t.Run("impossible date", func(t *testing.T) {
@@ -81,6 +81,74 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 	getJSON(t, h, "/api/v1/schedules/"+created.ID+"/runs", &runsPayload)
 	if len(runsPayload.Runs) != 1 || runsPayload.Runs[0].TopicID != runPayload.TopicID {
 		t.Fatalf("unexpected runs: %+v", runsPayload.Runs)
+	}
+
+	ctx, id, topic := context.Background(), created.ID, runPayload.TopicID
+	url := "/api/v1/schedules/" + id
+	if _, err := st.UpdateTopicStatus(ctx, topic, store.TopicError, "定时任务「"+created.Name+"」异常：check", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateScheduleCheckState(ctx, id, time.Now(), "error", "check"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateScheduleRunState(ctx, id, nil, "error", "failed", topic, topic); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := st.GetSchedule(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, unsub := eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer unsub()
+	const dismiss = `{"clearError":true,"enabled":true}`
+	patched = store.Schedule{}
+	patchJSON(t, h, url, dismiss, &patched)
+	if patched.Enabled || patched.LastStatus != "" || patched.LastCheckStatus != "" || patched.LastError != "" || patched.LastCheckSummary != "" ||
+		patched.TopicID != topic || patched.LastTopicID != topic || !patched.LastRunAt.Equal(*stale.LastRunAt) || !patched.LastCheckAt.Equal(*stale.LastCheckAt) {
+		t.Fatalf("unexpected dismissal: %+v", patched)
+	}
+	if tp, err := st.GetTopic(ctx, topic); err != nil || tp.Status != store.TopicIdle {
+		t.Fatalf("topic not cleared: %+v %v", tp, err)
+	}
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type != "schedules_changed" {
+				continue
+			}
+		default:
+			t.Fatal("missing schedules_changed")
+		}
+		break
+	}
+	if got, err := st.UpdateSchedule(ctx, stale); err != nil || got.LastStatus != "" || got.LastCheckStatus != "" {
+		t.Fatalf("stale save restored errors: %+v %v", got, err)
+	}
+	if err := st.UpdateScheduleRunState(ctx, id, nil, "running", "", topic, topic); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateScheduleCheckState(ctx, id, time.Now(), "error", "check"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateSchedule(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	patched = store.Schedule{}
+	patchJSON(t, h, url, dismiss, &patched)
+	if patched.LastStatus != "running" || patched.LastCheckStatus != "error" {
+		t.Fatalf("lost running state: %+v", patched)
+	}
+	if err := st.UpdateScheduleRunState(ctx, id, nil, "ok", "", topic, topic); err != nil {
+		t.Fatal(err)
+	}
+	patched = store.Schedule{}
+	patchJSON(t, h, url, dismiss, &patched)
+	if patched.LastStatus != "ok" || patched.LastCheckStatus != "" || patched.LastCheckSummary != "" {
+		t.Fatalf("unexpected check dismissal: %+v", patched)
+	}
+	getJSON(t, h, url+"/runs", &runsPayload)
+	if len(runsPayload.Runs) != 1 || runsPayload.Runs[0].TopicID != topic {
+		t.Fatalf("history changed: %+v", runsPayload.Runs)
 	}
 
 	// Delete
@@ -145,7 +213,7 @@ func TestScheduleCheckAPIAndTestEndpoint(t *testing.T) {
 
 	// 6. Clearing checkCmd resets lastCheckStatus
 	patchJSON(t, h, "/api/v1/schedules/"+created.ID, `{"checkCmd":""}`, &cleared)
-	if cleared.CheckCmd != "" || cleared.LastCheckStatus != "" {
+	if cleared.CheckCmd != "" || cleared.LastCheckStatus != "" || cleared.LastCheckSummary != "" {
 		t.Fatalf("expected cleared checkCmd and status, got %+v", cleared)
 	}
 }

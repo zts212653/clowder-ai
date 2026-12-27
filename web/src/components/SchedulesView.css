@@ -265,6 +265,11 @@
 }
 
 .sched-subtitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
   font-size: 0.85714rem;
   color: var(--ink-3);
   padding-left: 15px;
@@ -273,6 +278,18 @@
 .sched-subtitle.is-error {
   color: var(--danger);
 }
+
+.sched-subtitle-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sched-error-dismiss {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  justify-content: center;
+  border-radius: 5px;
+}
+.sched-error-dismiss:hover:not(:disabled) { color: var(--danger); background: var(--danger-tint); }
+.sched-error-dismiss:focus-visible { outline: 1.5px solid var(--blue); }
+.sched-error-dismiss:disabled { opacity: 0.45; }
 
 .sched-head-actions {
   display: flex;

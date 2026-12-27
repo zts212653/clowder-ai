@@ -377,6 +377,8 @@ function useScheduleManagementActions(params: {
 }
 
 function useScheduleActions(params: {
+  saveError: string;
+  selectedSchedule: Schedule | null;
   draft: DraftState | null;
   setDraft: React.Dispatch<React.SetStateAction<DraftState | null>>;
   schedules: Schedule[];
@@ -401,6 +403,23 @@ function useScheduleActions(params: {
   const { L } = useI18n();
   const [testingCheck, setTestingCheck] = useState(false);
   const [runningNow, setRunningNow] = useState(false);
+
+  const [dismissingError, setDismissingError] = useState(false);
+  const handleDismissError = async () => {
+    if (!draft || draft.isNew || dismissingError || params.selectedSchedule?.lastStatus === "running") return;
+    const failure = L("关闭提示失败，请重试", "Failed to dismiss error. Try again.");
+    if (params.saveError === failure) setSaveState("idle");
+    setDismissingError(true);
+    try {
+      await api.updateSchedule(draft.id, { clearError: true });
+      await onRefresh();
+    } catch {
+      setSaveState("error");
+      setSaveError(failure);
+    } finally {
+      setDismissingError(false);
+    }
+  };
 
   const mgmt = useScheduleManagementActions(params);
 
@@ -460,7 +479,7 @@ function useScheduleActions(params: {
     }
   }, [draft, runningNow, handleFlushText, onRefresh, loadRuns, flashSaved, L, setSaveState, setSaveError, setTestResult, setTestResultFromRun, setDraft, setCheckSectionOpen]);
 
-  return { testingCheck, runningNow, handleTestCheck, handleRunNow, ...mgmt };
+  return { dismissingError, handleDismissError, testingCheck, runningNow, handleTestCheck, handleRunNow, ...mgmt };
 }
 
 export function useScheduleEditor({ agents, projects, schedules, refreshRevision, onRefresh }: UseScheduleEditorArgs) {
@@ -555,6 +574,7 @@ export function useScheduleEditor({ agents, projects, schedules, refreshRevision
   }, [draft, persistPatch, debounceRef, setSaveState, setSaveError]);
 
   const actions = useScheduleActions({
+    selectedSchedule, saveError: persist.saveError,
     draft, setDraft, schedules, setSelectedId, setCheckSectionOpen, setTestResult, setTestResultFromRun,
     setSaveState, setSaveError, confirmDelete, setConfirmDelete,
     handleFlushText: persist.handleFlushText, updateDraftImmediate: persist.updateDraftImmediate,

@@ -412,6 +412,7 @@ export const systemApi = {
   updateSchedule: (
     id: string,
     body: Partial<{
+      clearError: boolean;
       name: string;
       cronExpr: string;
       timezone: string;
