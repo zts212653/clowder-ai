@@ -26,13 +26,13 @@ function updateCaptureButton() {
   const hasSelection = Boolean(s?.activeTab?.selection);
   captureBtn.disabled = sending || !s?.connected || (!capturable && !hasNote);
   if (sending) {
-    captureBtn.textContent = "正在交给猫…";
+    captureBtn.textContent = "正在收进见闻…";
   } else if (hasSelection) {
-    captureBtn.textContent = "将选中段落丢给猫";
+    captureBtn.textContent = "将选中段落收进见闻";
   } else if (capturable) {
-    captureBtn.textContent = "丢给猫静默消化";
+    captureBtn.textContent = "收进猫咖见闻";
   } else {
-    captureBtn.textContent = "把这句话丢给猫";
+    captureBtn.textContent = "记入猫咖见闻";
   }
 }
 
@@ -62,7 +62,7 @@ function render(s) {
     meta.textContent =
       s.managedCount > 0
         ? `当前托管 ${s.managedCount} 个 Agent 标签页，空闲超时或会话结束会自动关闭。`
-        : "已就绪 · 右键网页或按 Alt+Shift+C 也可一键静默投喂。";
+        : "已就绪 · 右键网页或按 Alt+Shift+C 也可一键收进见闻。";
   } else {
     meta.textContent = `未连接到本机猫咖服务（${s.gateway || "127.0.0.1:3030"}）。请确认 clowder 正在运行。`;
   }
@@ -88,9 +88,9 @@ function submitCapture() {
       showFeedback(chrome.runtime.lastError.message || "发送失败", true);
     } else if (res?.ok) {
       noteInput.value = "";
-      showFeedback(res.deduplicated ? "刚才已经交给猫了，无需重复。" : "已静默交给猫，稍后在后台消化。");
+      showFeedback(res.deduplicated ? "刚才已收进见闻，无需重复。" : "已收进猫咖见闻，稍后在后台消化。");
     } else {
-      showFeedback(res?.error || "投喂失败，请重试", true);
+      showFeedback(res?.error || "保存见闻失败，请重试", true);
     }
     updateCaptureButton();
   });

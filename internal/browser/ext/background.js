@@ -831,7 +831,7 @@ function connectWS() {
             deduplicated: Boolean(msg.deduplicated),
           });
         } else {
-          pending.reject(new Error(msg.error || "猫咖拒收了该条投喂"));
+          pending.reject(new Error(msg.error || "猫咖未能收下这条见闻"));
         }
       }
       return;
@@ -919,13 +919,13 @@ function setupContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_CAPTURE_PAGE,
-      title: "丢给猫咖（整页静默消化）",
+      title: "收进猫咖见闻（整页）",
       contexts: ["page"],
       documentUrlPatterns: ["http://*/*", "https://*/*"],
     });
     chrome.contextMenus.create({
       id: MENU_CAPTURE_SELECTION,
-      title: "将选中段落丢给猫咖",
+      title: "将选中段落收进猫咖见闻",
       contexts: ["selection"],
       documentUrlPatterns: ["http://*/*", "https://*/*"],
     });
@@ -1086,7 +1086,7 @@ async function sendCaptureToClowder(payload) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCaptures.delete(reqId);
-      reject(new Error("投喂超时，请确认本机猫咖服务正常"));
+      reject(new Error("保存见闻超时，请确认本机猫咖服务正常"));
     }, 5000);
     pendingCaptures.set(reqId, { resolve, reject, timer });
     sendWS({ type: "capture", id: reqId, capture: payload });

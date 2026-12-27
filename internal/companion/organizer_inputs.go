@@ -251,7 +251,7 @@ func formatOrganizeSummary(loc i18n.Locale, scannedTopics, digestedCaptures, sca
 		fmt.Sprintf("扫描 %d 个话题", scannedTopics),
 	}
 	if digestedCaptures > 0 {
-		parts = append(parts, fmt.Sprintf("消化 %d 条外部投喂", digestedCaptures))
+		parts = append(parts, fmt.Sprintf("消化 %d 条见闻", digestedCaptures))
 	}
 	if scannedExternalCLI > 0 {
 		parts = append(parts, fmt.Sprintf("扫描 %d 条外部 CLI 会话", scannedExternalCLI))

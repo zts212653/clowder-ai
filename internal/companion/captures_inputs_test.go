@@ -143,7 +143,7 @@ func TestCaptureOnlyOrganizerWakeupRetryAndWatermarkIsolation(t *testing.T) {
 	if snapAfterOK.Config.LastScannedCreatedAt != baselineWatermark {
 		t.Fatalf("capture-only organize must not advance public chat watermark: got %q want %q", snapAfterOK.Config.LastScannedCreatedAt, baselineWatermark)
 	}
-	if !strings.Contains(snapAfterOK.Config.LastOrganizeSummary, "消化 1 条外部投喂") {
+	if !strings.Contains(snapAfterOK.Config.LastOrganizeSummary, "消化 1 条见闻") {
 		t.Fatalf("expected organize summary to mention digested capture, got %q", snapAfterOK.Config.LastOrganizeSummary)
 	}
 

@@ -12,7 +12,7 @@
         "default": "Alt+Shift+C",
         "mac": "Alt+Shift+C"
       },
-      "description": "将当前页面或选中内容静默丢给猫咖"
+      "description": "将当前页面或选中内容收进猫咖见闻"
     }
   },
   "background": { "service_worker": "background.js", "type": "module" },

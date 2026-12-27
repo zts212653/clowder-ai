@@ -89,7 +89,7 @@ export function CompanionRhythmPopover({
         </div>
         <div style={{ fontSize: "0.78571rem", color: "var(--ink-3)", marginTop: 4 }}>
           {L(
-            "仅在有新对话、外部投喂/外部 CLI 增量或挂念到期时触发，无动静不耗额度。",
+            "仅在有新对话、新见闻/外部 CLI 增量或挂念到期时触发，无动静不耗额度。",
             "Only runs on new chats, clips/external CLI updates, or due follow-ups — zero idle quota usage.",
           )}
         </div>

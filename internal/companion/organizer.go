@@ -397,7 +397,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			nextCaptures, digestedCount = m.prepareDigestedCapturesLocked(digestedCaptureIDs, now)
 			if digestedCount > 0 {
 				if err := atomicWriteJSON(m.capturesPath(), nextCaptures); err != nil {
-					persistErr := fmt.Errorf("保存外部投喂消化状态失败: %w", err)
+					persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
 					friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
 					m.cfg.LastOrganizeError = friendlyMsg
 					m.cfg.LastOrganizeErrorDetail = detail
