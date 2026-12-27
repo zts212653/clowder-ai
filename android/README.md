@@ -27,12 +27,15 @@ make android-apk
 # 直接安装到已连接 ADB 的安卓手机
 make android-install
 
-# 编译 Release APK（若配置了签名环境变量则使用正式签名，否则回退 debug 签名）
+# 编译 Release APK（自动加载 ~/.config/clowder/android-signing.env，缺失时本地回退 debug 签名）
 make android-apk ANDROID_VARIANT=release
+
+# 发版强校验签名模式（未配置正式 keystore 时直接失败，scripts/release-local.sh 默认启用）
+make android-apk ANDROID_VARIANT=release ANDROID_REQUIRE_SIGNING=1 ANDROID_VERSION_NAME=2.1.3-beta.1
 ```
 
-可选 Release 签名环境变量：
-- `CLOWDER_ANDROID_KEYSTORE`
+Release 签名配置（优先读环境变量，其次自动读取 `~/.config/clowder/android-signing.env`，均不提交进仓库）：
+- `CLOWDER_ANDROID_KEYSTORE`（推荐放 `~/.config/clowder/android-release.jks`，权限 `0600`）
 - `CLOWDER_ANDROID_KEYSTORE_PASSWORD`
 - `CLOWDER_ANDROID_KEY_ALIAS`
 - `CLOWDER_ANDROID_KEY_PASSWORD`

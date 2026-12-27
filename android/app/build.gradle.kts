@@ -13,16 +13,24 @@ fun readClowderVersion(): String {
 }
 
 fun computeVersionCode(ver: String): Int {
-    val parts = ver.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+    val base = ver.substringBefore("-")
+    val parts = base.split(".").mapNotNull { it.toIntOrNull() }
     val major = parts.getOrElse(0) { 2 }
     val minor = parts.getOrElse(1) { 0 }
     val patch = parts.getOrElse(2) { 0 }
-    return major * 10000 + minor * 100 + patch
+    val pre = ver.substringAfter("-", "")
+    val preOrdinal = if (pre.isEmpty()) {
+        99
+    } else {
+        Regex("(\\d+)").findAll(pre).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 98) ?: 1
+    }
+    return major * 1_000_000 + minor * 10_000 + patch * 100 + preOrdinal
 }
 
-val appVersionName = (findProperty("clowderVersionName") as String?) ?: readClowderVersion()
+val appVersionName = (findProperty("clowderVersionName") as String?)?.takeIf { it.isNotBlank() } ?: readClowderVersion()
 val appVersionCode = (findProperty("clowderVersionCode") as String?)?.toIntOrNull()
     ?: computeVersionCode(appVersionName)
+val requireReleaseSigning = (findProperty("clowderRequireReleaseSigning") as String?)?.equals("true", ignoreCase = true) == true
 
 android {
     namespace = "ai.clowder.app"
@@ -57,6 +65,11 @@ android {
                 "proguard-rules.pro",
             )
             val relSigning = signingConfigs.findByName("release")
+            if (requireReleaseSigning && relSigning == null) {
+                throw GradleException(
+                    "Release signing keystore is required (set CLOWDER_ANDROID_KEYSTORE or configure ~/.config/clowder/android-signing.env)",
+                )
+            }
             signingConfig = relSigning ?: signingConfigs.getByName("debug")
         }
         debug {
