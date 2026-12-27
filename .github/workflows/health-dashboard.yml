@@ -158,3 +158,21 @@ jobs:
           fi
           git commit -m "chore(health): update dashboard (${NEW_FP})"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+
+      - name: Verify CI telemetry collection health
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          const metrics = JSON.parse(fs.readFileSync("/tmp/gh-pages/health/metrics.json", "utf8"));
+          const ci = metrics.ciCounts || {};
+          const line = `CI counts status=${ci.status || "unknown"} | Go=${ci.goPassed ?? "null"} (skip ${ci.goSkipped ?? "null"}, @${(ci.goMeasuredSha || ci.measuredSha || "none").slice(0, 7)}) | Web=${ci.webPassed ?? "null"} (skip ${ci.webSkipped ?? "null"}, @${(ci.webMeasuredSha || ci.measuredSha || "none").slice(0, 7)})`;
+          console.log(`[health] ${line}`);
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Health Dashboard Telemetry\n- ${line}\n${ci.errorReason ? `- Error: \`${ci.errorReason}\`\n` : ""}`);
+          }
+          if (ci.status === "error") {
+            console.error(`::error::Health Dashboard CI telemetry collection failed: ${ci.errorReason || "unknown error"}`);
+            process.exit(1);
+          }
+          JS
