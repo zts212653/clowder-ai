@@ -206,8 +206,10 @@ function UserAttachmentFiles({
   return (
     <div className="msg-att-files">
       {fileAtts.map((a) => {
-        const groupFile = !a.path ? parseGroupFileAttachmentUrl(a.url) : null;
-        const resolvedPath = a.path || materializedPathsRef.current.get(a.id);
+        const isRemote = relayClient.isRemoteMode();
+        const parsedGroupFile = parseGroupFileAttachmentUrl(a.url);
+        const groupFile = isRemote ? parsedGroupFile : (!a.path ? parsedGroupFile : null);
+        const resolvedPath = isRemote && parsedGroupFile ? undefined : (a.path || materializedPathsRef.current.get(a.id));
         const canOpenInViewer = Boolean(resolvedPath || groupFile);
         const isOpening = openingId === a.id;
         const isAttCopied = copiedAttId === a.id;

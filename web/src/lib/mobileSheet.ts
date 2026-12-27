@@ -107,6 +107,36 @@ export function buildSafeDownloadHref(src: string): string {
   return trimmed.includes("?") ? `${trimmed}&download=1` : `${trimmed}?download=1`;
 }
 
+const IMAGE_MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/bmp": ".bmp",
+};
+
+/**
+ * Ensures suggested image download filenames match the actual payload bytes.
+ * When the remote tunnel returned a resized JPEG preview for an oversized original,
+ * switches the extension to match the actual MIME type and marks it as `-preview`.
+ */
+export function resolveImageDownloadName(
+  rawName: string | undefined,
+  mimeType?: string,
+  resized?: boolean,
+): string {
+  const base = (rawName || "image").trim() || "image";
+  const cleanMime = (mimeType || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const actualExt = IMAGE_MIME_TO_EXT[cleanMime];
+  if (!resized) {
+    if (actualExt && !/\.[A-Za-z0-9]{2,5}$/.test(base)) return `${base}${actualExt}`;
+    return base;
+  }
+  const ext = actualExt || ".jpg";
+  const stem = base.replace(/\.[A-Za-z0-9]{2,5}$/, "") || "image";
+  return stem.endsWith("-preview") ? `${stem}${ext}` : `${stem}-preview${ext}`;
+}
+
 const TRAILING_ECHO_PUNCT_RE = /[。！？，、；：.!?,;:…\s]+$/u;
 
 function normalizeForEchoCompare(text: string): string {

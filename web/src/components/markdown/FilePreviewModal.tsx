@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { api } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { buildSafeDownloadHref } from "../../lib/mobileSheet";
+import { buildSafeDownloadHref, isRelayTunneledMediaPath, resolveImageDownloadName } from "../../lib/mobileSheet";
+import { relayClient } from "../../lib/relayClient";
 import { isToolSnapshot, type LightboxImageItem } from "../../lib/topicImages";
 import { useFileActions } from "../../ui/FileContextMenu";
 import { RelayImage, useRelayMediaUrl } from "../../ui/RelayImage";
@@ -156,9 +157,11 @@ function useLightboxGallerySync({
       activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
     }
     if (typeof Image === "undefined") return;
+    const isRemote = relayClient.isRemoteMode();
     for (const item of [galleryItems[safeIndex - 1], galleryItems[safeIndex + 1]]) {
       if (
         item?.src &&
+        !(isRemote && isRelayTunneledMediaPath(item.src)) &&
         (item.src.startsWith("http") || item.src.startsWith("/api/") || item.src.startsWith("blob:"))
       ) {
         const pre = new Image();
@@ -284,8 +287,8 @@ function useImageLightboxController({
     onDragMovedEnd: handleDragMovedEnd,
   });
 
-  const { resolvedUrl } = useRelayMediaUrl(activeItem.src);
-  const effectiveSrc = resolvedUrl || activeItem.src;
+  const media = useRelayMediaUrl(activeItem.src);
+  const effectiveSrc = media.resolvedUrl;
 
   useEffect(() => {
     setActiveIndex(resolvedInitialIndex);
@@ -319,6 +322,8 @@ function useImageLightboxController({
   return {
     galleryItems, safeIndex, activeItem, isMulti, copied, setCopied, setActiveIndex,
     setNaturalSize, imgRef, stripRef, suppressCloseClickRef, stage, effectiveSrc,
+    mediaLoading: media.loading, mediaFailed: media.failed,
+    mediaMimeType: media.mimeType, mediaResized: media.resized,
     handlePrev, handleNext,
   };
 }
@@ -360,12 +365,15 @@ export function ImageLightbox({
         displayTitle={displayTitle} isMulti={ctrl.isMulti} safeIndex={ctrl.safeIndex}
         totalCount={ctrl.galleryItems.length} effectiveScale={ctrl.stage.effectiveScale}
         pct={ctrl.stage.pct} isAtFit={ctrl.stage.isAtFit} copied={ctrl.copied}
-        downloadHref={buildSafeDownloadHref(ctrl.effectiveSrc)}
+        downloadHref={ctrl.effectiveSrc ? buildSafeDownloadHref(ctrl.effectiveSrc) : ""}
+        downloadName={resolveImageDownloadName(ctrl.activeItem.alt, ctrl.mediaMimeType, ctrl.mediaResized)}
+        isResizedPreview={ctrl.mediaResized}
         activeItem={ctrl.activeItem} activeFileRef={activeFileRef} hideSaveWork={hideSaveWork}
         fileActions={fileActions} onZoomOut={ctrl.stage.handleZoomOut}
         onToggleFitOrActual={ctrl.stage.handleToggleFitOrActual} onZoomIn={ctrl.stage.handleZoomIn}
         onFit={ctrl.stage.handleFit}
         onCopyImage={() => {
+          if (!ctrl.effectiveSrc) return;
           void copyImageUrlAsPng(ctrl.effectiveSrc).then((ok) => {
             if (!ok) return;
             ctrl.setCopied(true);
@@ -378,7 +386,8 @@ export function ImageLightbox({
         isMulti={ctrl.isMulti} hasPrev={ctrl.safeIndex > 0}
         hasNext={ctrl.safeIndex < ctrl.galleryItems.length - 1}
         stageClass={stageClass} stage={ctrl.stage} imgRef={ctrl.imgRef}
-        effectiveSrc={ctrl.effectiveSrc} activeItem={ctrl.activeItem}
+        effectiveSrc={ctrl.effectiveSrc} mediaLoading={ctrl.mediaLoading} mediaFailed={ctrl.mediaFailed}
+        activeItem={ctrl.activeItem}
         activeFileRef={activeFileRef} fileActions={fileActions}
         onPrev={ctrl.handlePrev} onNext={ctrl.handleNext} onNaturalSize={ctrl.setNaturalSize}
       />

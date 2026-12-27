@@ -354,7 +354,7 @@ func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) 
 
 func encodeTunnelHTTPResponse(id string, rec *httptest.ResponseRecorder, acceptGzip bool) TunnelFrame {
 	respHeaders := make(map[string]string)
-	for _, k := range []string{"Content-Type", "Cache-Control", "ETag"} {
+	for _, k := range []string{"Content-Type", "Cache-Control", "ETag", "X-Clowder-Resized"} {
 		if v := rec.Header().Get(k); v != "" {
 			respHeaders[k] = v
 		}

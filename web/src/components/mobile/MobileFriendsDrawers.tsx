@@ -294,8 +294,8 @@ function GroupConfigAndLeaveSection({
           <div className="m-fr-policy-list">
             {(
               [
-                ["confirm", L("每次先提示再运行", "Ask before running"), L("外部 @ 你的猫前先弹确认卡", "Asks before waking your cats")],
-                ["friends", L("仅我的猫咖好友", "Only my Cat Friends"), L("好友在群里 @ 可自动唤醒", "Friends can auto-wake your cats")],
+                ["confirm", L("每次先提示再运行", "Ask before running"), L("仅本群生效；外部 @ 你的猫或代发前先弹确认卡", "This group only; asks before waking or relaying")],
+                ["friends", L("仅我的猫咖好友", "Only my Cat Friends"), L("好友 @ 可自动唤醒，非好友 @ 仍弹确认卡", "Friends auto-wake; non-friends still prompt")],
                 ["all", L("群内所有人（含非好友）", "Anyone in group"), L("高风险：群内任意成员可直接唤醒", "High risk: anyone in group can wake")],
               ] as const
             ).map(([val, title, desc]) => {

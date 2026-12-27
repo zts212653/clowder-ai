@@ -9,6 +9,7 @@ import {
   buildSafeDownloadHref,
   isRelayTunneledMediaPath,
   isStalePostSendEcho,
+  resolveImageDownloadName,
 } from "../src/lib/mobileSheet.ts";
 import { MobileStartupStream } from "../src/lib/mobileStartupStream.ts";
 import {
@@ -145,6 +146,10 @@ test("mobile relay media URL safety, group file previews, and IME post-send echo
 
   const url = "/api/v1/groups/g/files/p";
   assert.equal(isRelayTunneledMediaPath(url), true);
+  assert.equal(resolveImageDownloadName("original.png", "image/jpeg", true), "original-preview.jpg");
+  assert.equal(resolveImageDownloadName("photo.jpg", "image/jpeg", true), "photo-preview.jpg");
+  assert.equal(resolveImageDownloadName("original.png", "image/png", false), "original.png");
+  assert.equal(resolveImageDownloadName("clip", "image/webp", false), "clip.webp");
 
   // Voice dictation trailing punctuation rebound vs genuine follow-up edits.
   assert.equal(isStalePostSendEcho("手机端发送还是有一个问题。", "手机端发送还是有一个问题", 1400, 1900), true);
@@ -456,10 +461,12 @@ test("mobile group attachments render image previews and open pathless group doc
       const { useMobileFilePreview } = await vite.ssrLoadModule("/src/components/mobile/MobileFilePreviewSheet.tsx");
       const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
       const { collectTopicImages, resolveLightboxGallery } = await vite.ssrLoadModule("/src/lib/topicImages.ts");
-      const attachments = ["a.png", "b.png", "c.pdf"].map((name, i) => ({
-        id: name, name, size: 24, isImage: i < 2, mimeType: i < 2 ? "image/png" : "application/pdf",
-        url: "/api/v1/groups/g/files/" + i,
-      }));
+      const attachments = [
+        { id: "a.png", name: "a.png", size: 24, isImage: true, mimeType: "image/png", url: "/api/v1/groups/g/files/0" },
+        { id: "b.png", name: "b.png", size: 24, isImage: true, mimeType: "image/png", url: "/api/v1/groups/g/files/1" },
+        { id: "c.pdf", name: "c.pdf", size: 24, isImage: false, mimeType: "application/pdf", url: "/api/v1/groups/g/files/2" },
+        { id: "d.html", name: "auto.html", size: 42, isImage: false, mimeType: "text/html", path: "/host/att/auto.html", url: "/api/v1/groups/g/files/3" },
+      ];
       const html = renderToStaticMarkup(React.createElement(MobileMessageAttachments, {
         attachments, onOpenLightbox() {}, onOpenFile() {}, onCopyText() {},
       }));
@@ -469,26 +476,42 @@ test("mobile group attachments render image previews and open pathless group doc
       assert.match(html, /c\.pdf/);
       assert.match(html, /24 B/);
 
-      // Clicking a pathless group attachment URL routes through previewGroupFile instead of local getTopicFile.
+      // Clicking a pathless OR auto-downloaded (path+url) group attachment routes through previewGroupFile, never local getTopicFile.
       const calls: string[] = [];
       const origPreview = api.previewGroupFile;
       api.previewGroupFile = async (gid: string, fid: string) => {
         calls.push(`${gid}/${fid}`);
         return { path: "", relPath: "c.pdf", name: "c.pdf", size: 24, isBinary: true, previewKind: "binary" };
       };
-      let openPreview: ((ref: string) => void) | null = null;
+      const chipClicks: Array<() => void> = [];
+      const collectChipClicks = (node: unknown): void => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) { node.forEach(collectChipClicks); return; }
+        const el = node as { props?: { className?: string; onClick?: () => void; children?: unknown } };
+        if (el.props?.className === "m-user-att-chip" && typeof el.props.onClick === "function") {
+          chipClicks.push(el.props.onClick);
+        }
+        collectChipClicks(el.props?.children);
+      };
       const container = document.createElement("div");
       document.body.appendChild(container);
       const root = createRoot(container);
       function Harness() {
         const { handleOpenFilePreview } = useMobileFilePreview("tp-1", (zh: string) => zh, () => {});
-        openPreview = handleOpenFilePreview;
+        chipClicks.length = 0;
+        collectChipClicks(MobileMessageAttachments({
+          attachments,
+          onOpenLightbox() {},
+          onOpenFile: handleOpenFilePreview,
+          onCopyText() {},
+        }));
         return null;
       }
       try {
         await act(async () => { root.render(React.createElement(Harness)); });
-        await act(async () => { openPreview?.(attachments[2].url); });
-        assert.deepEqual(calls, ["g/2"]);
+        assert.equal(chipClicks.length, 2);
+        await act(async () => { chipClicks[0](); chipClicks[1](); });
+        assert.deepEqual(calls, ["g/2", "g/3"]);
       } finally {
         api.previewGroupFile = origPreview;
         await act(async () => { root.unmount(); });

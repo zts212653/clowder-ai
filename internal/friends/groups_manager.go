@@ -53,9 +53,6 @@ type FriendSignPubProvider func(deviceID string) (signPubB64 string, ok bool)
 // to exposing hidden local cats.
 type FriendExposedCatsProvider func(ctx context.Context, deviceID string) (catIDs []string, ok bool)
 
-// FriendReplyPolicyProvider returns the local friend's reply policy ("auto" | "ask_before_send" | "").
-type FriendReplyPolicyProvider func(deviceID string) string
-
 // IncomingMessageHandler persists a decrypted group message into the local topic and dispatches any @-wakes.
 type IncomingMessageHandler func(ctx context.Context, ev IncomingMessageEvent) error
 
@@ -91,7 +88,6 @@ type GroupManager struct {
 	isFriendFn          FriendCheckProvider
 	friendSignPubFn     FriendSignPubProvider
 	friendExposedCatsFn FriendExposedCatsProvider
-	friendReplyPolicyFn FriendReplyPolicyProvider
 	onIncomingFn        IncomingMessageHandler
 	ensureTopicFn       TopicEnsurer
 	renameTopicFn       TopicRenamer
@@ -146,24 +142,6 @@ func (m *GroupManager) SetFriendExposedCatsProvider(fn FriendExposedCatsProvider
 	m.mu.Lock()
 	m.friendExposedCatsFn = fn
 	m.mu.Unlock()
-}
-
-// SetFriendReplyPolicyProvider registers the per-friend replyPolicy lookup so newly accepted
-// 2-person direct friend groups inherit the friend's trust policy without dual configuration.
-func (m *GroupManager) SetFriendReplyPolicyProvider(fn FriendReplyPolicyProvider) {
-	m.mu.Lock()
-	m.friendReplyPolicyFn = fn
-	m.mu.Unlock()
-}
-
-func (m *GroupManager) friendReplyPolicy(deviceID string) string {
-	m.mu.RLock()
-	fn := m.friendReplyPolicyFn
-	m.mu.RUnlock()
-	if fn == nil {
-		return ""
-	}
-	return strings.TrimSpace(fn(deviceID))
 }
 
 // SetDataDir sets the current Clowder data directory protected from accidental file exfiltration.
@@ -707,7 +685,12 @@ func (m *GroupManager) UpdateGroupSettings(ctx context.Context, groupID string, 
 		catsChanged = true
 	}
 	if wakePolicy != nil {
-		g.WakePolicy = *wakePolicy
+		switch *wakePolicy {
+		case store.GroupWakeAll, store.GroupWakeFriends, store.GroupWakeConfirm:
+			g.WakePolicy = *wakePolicy
+		default:
+			return GroupView{}, fmt.Errorf("无效的群唤醒策略 %q", *wakePolicy)
+		}
 	}
 	updated, err := m.store.UpsertCatGroup(ctx, g)
 	if err != nil {

@@ -253,18 +253,6 @@ func (s *Server) bindGroupFriendProviders(mgr *friends.GroupManager) {
 		}
 		return ids, true
 	})
-
-	mgr.SetFriendReplyPolicyProvider(func(deviceID string) string {
-		fm := s.friendsManager()
-		if fm == nil {
-			return ""
-		}
-		f, ok := fm.GetFriend(deviceID)
-		if !ok {
-			return ""
-		}
-		return f.ReplyPolicy
-	})
 }
 
 func (s *Server) groupMyDeviceID() string {
@@ -546,9 +534,6 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.WakePolicy != nil {
-		s.syncFriendReplyPolicyFromDirectGroup(r.Context(), id, *body.WakePolicy)
-	}
 	writeJSON(w, http.StatusOK, view)
 }
 
@@ -668,7 +653,19 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	}
 
 	isExplicitHuman := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
-	needApproval := !isExplicitHuman && g.WakePolicy == store.GroupWakeConfirm
+	needApproval := false
+	if !isExplicitHuman {
+		switch g.WakePolicy {
+		case store.GroupWakeAll:
+			needApproval = false
+		case store.GroupWakeFriends:
+			// Fail-closed against live hub membership so expanding a group with a non-friend
+			// never widens auto-send permissions beyond trusted friends.
+			needApproval = !s.remoteState.groups.AllRemoteMembersAreFriends(r.Context(), g.ID)
+		default:
+			needApproval = true
+		}
+	}
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
 		approvalTopicID = g.TopicID

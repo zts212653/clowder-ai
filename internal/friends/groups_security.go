@@ -32,6 +32,43 @@ func IsSafeGroupIdentifier(s string) bool {
 	return reSafeGroupIdentifier.MatchString(strings.TrimSpace(s))
 }
 
+// AllRemoteMembersAreFriends queries the authoritative room roster from the hub (fail-closed)
+// and reports true only when at least one remote member is present and every remote member is
+// currently a confirmed local friend.
+func (m *GroupManager) AllRemoteMembersAreFriends(ctx context.Context, groupID string) bool {
+	if !IsSafeGroupIdentifier(groupID) {
+		return false
+	}
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return false
+	}
+	var resp struct {
+		Members []relay.RoomMemberRecord `json:"members"`
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err != nil {
+		return false
+	}
+	myID := strings.TrimSpace(m.myDeviceID())
+	remoteCount := 0
+	for _, mem := range resp.Members {
+		devID := strings.TrimSpace(mem.DeviceID)
+		if devID == "" {
+			return false
+		}
+		if myID != "" && devID == myID {
+			continue
+		}
+		remoteCount++
+		if !m.IsFriend(devID) {
+			return false
+		}
+	}
+	return remoteCount > 0
+}
+
 var safeGroupImageMIMEs = map[string]bool{
 	"image/png":  true,
 	"image/jpeg": true,

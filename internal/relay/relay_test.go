@@ -1207,3 +1207,28 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 		t.Fatalf("RevokeClient save failure polluted memory: got %+v, want %+v", got, beforeDiskFail)
 	}
 }
+
+func TestEncodeTunnelHTTPResponseForwardsResizedHeader(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "image/jpeg")
+	rec.Header().Set("X-Clowder-Resized", "1")
+	rec.WriteHeader(http.StatusOK)
+	_, _ = rec.Write([]byte("jpeg-bytes"))
+
+	frame := encodeTunnelHTTPResponse("req-1", rec, false)
+	if frame.Headers["Content-Type"] != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", frame.Headers["Content-Type"])
+	}
+	if frame.Headers["X-Clowder-Resized"] != "1" {
+		t.Fatalf("X-Clowder-Resized = %q, want 1", frame.Headers["X-Clowder-Resized"])
+	}
+
+	plainRec := httptest.NewRecorder()
+	plainRec.Header().Set("Content-Type", "image/png")
+	plainRec.WriteHeader(http.StatusOK)
+	plainFrame := encodeTunnelHTTPResponse("req-2", plainRec, false)
+	if _, ok := plainFrame.Headers["X-Clowder-Resized"]; ok {
+		t.Fatalf("unexpected X-Clowder-Resized header on non-resized response: %+v", plainFrame.Headers)
+	}
+}

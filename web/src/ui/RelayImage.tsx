@@ -11,10 +11,19 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
   resolvedUrl: string;
   loading: boolean;
   failed: boolean;
+  mimeType: string;
+  resized: boolean;
 } {
   const needsRelay = relayClient.isRemoteMode() && isRelayTunneledMediaPath(src);
   const activeHostId = needsRelay ? hostId || relayClient.getActiveHostId() : "";
-  const [result, setResult] = useState<{ src: string; host: string; retry: number; url: string } | null>(null);
+  const [result, setResult] = useState<{
+    src: string;
+    host: string;
+    retry: number;
+    url: string;
+    mimeType: string;
+    resized: boolean;
+  } | null>(null);
   const current = result?.src === src && result?.host === activeHostId && result.retry === retry ? result : null;
 
   useEffect(() => {
@@ -24,12 +33,16 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
     }
     let cancelled = false;
     const lease = relayClient.acquireBlobUrl(src, activeHostId || undefined, retry);
-    void lease.url
-      .then((url) => {
-        if (!cancelled) setResult({ src, host: activeHostId, retry, url });
+    void lease.meta
+      .then((m) => {
+        if (!cancelled) {
+          setResult({ src, host: activeHostId, retry, url: m.url, mimeType: m.mimeType, resized: m.resized });
+        }
       })
       .catch(() => {
-        if (!cancelled) setResult({ src, host: activeHostId, retry, url: "" });
+        if (!cancelled) {
+          setResult({ src, host: activeHostId, retry, url: "", mimeType: "", resized: false });
+        }
       });
     return () => {
       cancelled = true;
@@ -38,12 +51,14 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
   }, [needsRelay, src, activeHostId, retry]);
 
   if (!needsRelay) {
-    return { resolvedUrl: src ?? "", loading: false, failed: false };
+    return { resolvedUrl: src ?? "", loading: false, failed: false, mimeType: "", resized: false };
   }
   return {
     resolvedUrl: current?.url ?? "",
     loading: !current,
     failed: current?.url === "",
+    mimeType: current?.mimeType ?? "",
+    resized: Boolean(current?.resized),
   };
 }
 
