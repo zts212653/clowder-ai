@@ -29,6 +29,7 @@ var (
 	pypiBaseURL             = "https://pypi.org/pypi"
 	kimiLatestURL           = "https://code.kimi.com/kimi-code/latest"
 	antigravityManifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
+	acpRegistryURL          = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
 )
 
 func fetchNPMLatest(ctx context.Context, client *http.Client, pkg string) (string, error) {
@@ -323,6 +324,45 @@ func fetchAntigravityLatest(ctx context.Context, client *http.Client) (string, e
 		return "", errors.New("antigravity manifest missing version")
 	}
 	return v, nil
+}
+
+func fetchCursorLatest(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, acpRegistryURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "clowder-ai")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("acp registry returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Agents []struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	for _, a := range payload.Agents {
+		if a.ID == "cursor" {
+			if v := ParseVersion(" " + strings.TrimSpace(a.Version)); v != "" {
+				return v, nil
+			}
+			return "", errors.New("cursor entry in acp registry missing version")
+		}
+	}
+	return "", errors.New("cursor entry missing from acp registry")
 }
 
 func readGrokChannel() string {

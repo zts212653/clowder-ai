@@ -136,6 +136,26 @@ var (
 			DelegatedNote:       "OpenCode 是多供应商 BYOK CLI，无独立官方配额接口；具体模型额度归属其配置的上游供应商（OpenCode Go/Claude/Codex/DeepSeek/Kimi 等）",
 			InvalidateProviders: []string{"claude", "codex", "deepseek", "kimi", "zai", "opencode-go"},
 		},
+		{
+			SpecID:        "copilot",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "GitHub Copilot CLI 暂未开放公开实时配额接口，请在 GitHub 账单页或 CLI 内查看剩余高级请求额度",
+		},
+		{
+			SpecID:        "cursor",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "Cursor Agent CLI 暂未开放公开配额接口，请在 Cursor 控制台查看用量与剩余额度",
+		},
+		{
+			SpecID:        "qwen",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "Qwen Code 支持百炼 / Qwen OAuth / OpenAI 兼容多上游，无统一实时配额接口；额度请以对应平台控制台为准",
+		},
+		{
+			SpecID:        "codebuddy",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "CodeBuddy Code 暂未开放公开配额接口，请在 CodeBuddy 控制台或 CLI 内查看额度",
+		},
 	}
 )
 

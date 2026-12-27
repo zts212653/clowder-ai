@@ -226,6 +226,8 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 	piDir := p.envDir("PI_CODING_AGENT_DIR", filepath.Join(p.homeDir, ".pi", "agent"))
 	kimiDir := p.resolveKimiDir()
 	grokDir := p.envDir("GROK_HOME", filepath.Join(p.homeDir, ".grok"))
+	copilotDir := p.envDir("COPILOT_HOME", filepath.Join(p.homeDir, ".copilot"))
+	qwenDir := p.envDir("QWEN_HOME", filepath.Join(p.homeDir, ".qwen"))
 
 	return []*Target{
 		{
@@ -278,6 +280,24 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 			MCPFormat:        fmtGrok,
 			SkillsDir:        filepath.Join(grokDir, "skills"),
 		},
+		{
+			ID:               "copilot",
+			Name:             "GitHub Copilot",
+			Installed:        p.installed(p.hasRuntimeAdapter("copilot"), p.hasDir(copilotDir)),
+			InstructionsPath: filepath.Join(copilotDir, "copilot-instructions.md"),
+			MCPPath:          filepath.Join(copilotDir, "mcp-config.json"),
+			MCPFormat:        fmtCopilot,
+			SkillsDir:        filepath.Join(copilotDir, "skills"),
+		},
+		{
+			ID:               "qwen",
+			Name:             "Qwen Code",
+			Installed:        p.installed(p.hasRuntimeAdapter("qwen"), p.hasDir(qwenDir)),
+			InstructionsPath: filepath.Join(qwenDir, "QWEN.md"),
+			MCPPath:          filepath.Join(qwenDir, "settings.json"),
+			MCPFormat:        fmtQwen,
+			SkillsDir:        filepath.Join(qwenDir, "skills"),
+		},
 	}
 }
 
@@ -298,7 +318,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 	zcodeDir := filepath.Join(p.homeDir, ".zcode")
 	codebuddyDir := p.envDir("CODEBUDDY_CONFIG_DIR", filepath.Join(p.homeDir, ".codebuddy"))
 	workbuddyDir := p.envDir("WORKBUDDY_CONFIG_DIR", filepath.Join(p.homeDir, ".workbuddy"))
-	cursorDir := filepath.Join(p.homeDir, ".cursor")
+	cursorDir := p.envDir("CURSOR_CONFIG_DIR", filepath.Join(p.homeDir, ".cursor"))
 	opencodeDir := filepath.Join(p.homeDir, ".config", "opencode")
 
 	return []*Target{
@@ -321,7 +341,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 			ID:   "codebuddy",
 			Name: "CodeBuddy",
 			Installed: p.installed(
-				p.hasBin("codebuddy") || p.hasDesktopApp(
+				p.hasRuntimeAdapter("codebuddy") || p.hasDesktopApp(
 					[]string{"CodeBuddy.app", "CodeBuddy IDE.app"},
 					[]string{
 						"Programs/CodeBuddy/CodeBuddy.exe",
@@ -356,7 +376,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 			ID:   "cursor",
 			Name: "Cursor",
 			Installed: p.installed(
-				p.hasBin("cursor") || p.hasDesktopApp(
+				p.hasRuntimeAdapter("cursor") || p.hasBin("cursor") || p.hasDesktopApp(
 					[]string{"Cursor.app"},
 					[]string{"Programs/cursor/Cursor.exe", "cursor/Cursor.exe"},
 				),

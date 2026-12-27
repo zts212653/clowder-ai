@@ -169,6 +169,19 @@ func builtinSpecDefs() map[string]Spec {
 			InstallHint: "npm install -g @google/gemini-cli",
 			InstallURL:  "https://github.com/google-gemini/gemini-cli",
 		},
+		"copilot": copilotSpecDef(),
+		"cursor":  cursorSpecDef(),
+		"qwen": {
+			NPM:         []string{"@qwen-code/qwen-code"},
+			Brew:        []string{"qwen-code"},
+			InstallHint: "npm install -g @qwen-code/qwen-code",
+			InstallURL:  "https://github.com/QwenLM/qwen-code",
+		},
+		"codebuddy": {
+			NPM:         []string{"@tencent-ai/codebuddy-code"},
+			InstallHint: "npm install -g @tencent-ai/codebuddy-code",
+			InstallURL:  "https://www.codebuddy.ai/cli",
+		},
 	}
 	return defs
 }
@@ -376,6 +389,50 @@ func devinSpecDef() Spec {
 			}
 			return nil
 		},
+	}
+}
+
+func copilotSpecDef() Spec {
+	return Spec{
+		NPM:         []string{"@github/copilot"},
+		Brew:        []string{"copilot-cli"},
+		WinGet:      []string{"GitHub.Copilot"},
+		InstallHint: "npm install -g @github/copilot",
+		InstallURL:  "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+		InstallScript: &InstallScript{
+			Unix:    "curl -fsSL https://gh.io/copilot-install | bash",
+			Windows: "winget install GitHub.Copilot",
+			Source:  "gh.io",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.HasSuffix(lower, "/.local/bin/copilot") || strings.Contains(lower, "/.copilot/") {
+				return []string{bin, "update"}
+			}
+			return nil
+		},
+	}
+}
+
+func cursorSpecDef() Spec {
+	return Spec{
+		InstallHint: "curl https://cursor.com/install -fsS | bash",
+		InstallURL:  "https://cursor.com/docs/cli/overview",
+		InstallScript: &InstallScript{
+			Unix:    "curl https://cursor.com/install -fsS | bash",
+			Windows: "irm 'https://cursor.com/install?win32=true' | iex",
+			Source:  "cursor.com",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.Contains(lower, "/.local/share/cursor-agent/") ||
+				strings.HasSuffix(lower, "/.local/bin/cursor-agent") ||
+				strings.Contains(lower, "/appdata/local/cursor-agent/") {
+				return []string{bin, "update"}
+			}
+			return nil
+		},
+		LatestFunc: fetchCursorLatest,
 	}
 }
 

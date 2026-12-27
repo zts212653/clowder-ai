@@ -53,7 +53,7 @@ export function AgentBrandIcon({
   size?: number;
   className?: string;
 }) {
-  if (id === "kimi" || id === "opencode") {
+  if (id === "kimi" || id === "opencode" || id === "copilot" || id === "qwen") {
     return (
       <span
         className={`lib-ic ${className}`}

@@ -188,6 +188,14 @@ func adapterToUsageProvider(adapter string) string {
 		return "deepseek"
 	case accounts.AdapterGemini:
 		return "gemini"
+	case accounts.AdapterCopilot:
+		return "copilot"
+	case accounts.AdapterCursor:
+		return "cursor"
+	case accounts.AdapterQwen:
+		return "qwen"
+	case accounts.AdapterCodeBuddy:
+		return "codebuddy"
 	case accounts.AdapterPi:
 		return "google-ai-ultra"
 	default:
@@ -215,6 +223,14 @@ func usageProviderDisplayName(provider, fallback string) string {
 		return "DeepSeek"
 	case "gemini":
 		return "Gemini CLI"
+	case "copilot":
+		return "GitHub Copilot"
+	case "cursor":
+		return "Cursor"
+	case "qwen":
+		return "Qwen Code"
+	case "codebuddy":
+		return "CodeBuddy"
 	case "google-ai-ultra":
 		return "Google AI Ultra"
 	default:

@@ -37,6 +37,10 @@ func builtinDirs() map[string][]string {
 		"kimi":        {runtime.KimiHomeDir()},
 		"opencode":    {filepath.Dir(runtime.OpenCodeAuthPath())},
 		"antigravity": {filepath.Dir(runtime.AgyTokenPath())},
+		"copilot":     {runtime.CopilotHomeDir()},
+		"cursor":      {runtime.CursorConfigDir()},
+		"qwen":        {runtime.QwenHomeDir()},
+		"codebuddy":   {runtime.CodeBuddyConfigDir()},
 	}
 	home := procutil.HostHomeDir()
 	dirs["kimi"] = append(dirs["kimi"], filepath.Join(home, ".kimi-code"), filepath.Join(home, ".kimi"))
