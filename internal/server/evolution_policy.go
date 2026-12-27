@@ -39,7 +39,7 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 		}
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 	}
-	if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
+	if store.IsExternalPeerTopicKey(tp.ExternalKey) {
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "好友或群聊话题不参与自动进化，已跳过")
 	}
 	organizeIDs, since, organizeActive := s.evolutionBackgroundOrganizeScope(tp, record)
@@ -165,7 +165,7 @@ func (s *Server) evolutionMessageTrusted(ctx context.Context, cache map[string]s
 		return false
 	}
 	tp, ok := s.evolutionTopicCached(ctx, cache, msg.TopicID)
-	if !ok || store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
+	if !ok || store.IsExternalPeerTopicKey(tp.ExternalKey) {
 		return false
 	}
 	if organizeActive && !organizeIDs[msg.ID] {
@@ -202,7 +202,7 @@ func (s *Server) evolutionTriggerChainClean(ctx context.Context, cache map[strin
 		if !ok {
 			return false
 		}
-		if store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsGroupTopicExternalKey(tp.ExternalKey) {
+		if store.IsExternalPeerTopicKey(tp.ExternalKey) {
 			return false
 		}
 		if anc.EventMeta != nil || anc.ScheduleMeta != nil || anc.SenderType == store.SenderEvent || anc.SenderType == store.SenderSchedule {

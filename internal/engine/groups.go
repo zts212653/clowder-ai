@@ -82,7 +82,7 @@ func (e *Engine) reconcileGroupTopicBinding(ctx context.Context, groupID, topicI
 // read a Friends & Groups topic (cat group or legacy friend topic) up to its latest message,
 // matching group-chat "read to clear @me" semantics without reordering the sidebar.
 func (e *Engine) clearGroupAttentionOnRead(ctx context.Context, tp store.Topic) store.Topic {
-	if (!store.IsGroupTopicExternalKey(tp.ExternalKey) && !store.IsFriendTopicExternalKey(tp.ExternalKey)) || tp.UnreadCount > 0 {
+	if !store.IsExternalPeerTopicKey(tp.ExternalKey) || tp.UnreadCount > 0 {
 		return tp
 	}
 	if tp.Status != store.TopicNeedsReply && tp.Status != store.TopicError && strings.TrimSpace(tp.NeedsReplyNote) == "" {

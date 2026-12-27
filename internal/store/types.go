@@ -292,6 +292,12 @@ func IsGroupTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), GroupTopicExternalKeyPrefix)
 }
 
+// IsExternalPeerTopicKey reports whether externalKey belongs to a cross-machine
+// cat-friend or cat-group topic that receives external peer input.
+func IsExternalPeerTopicKey(externalKey string) bool {
+	return IsFriendTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
+}
+
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.
 func GroupIDFromExternalKey(externalKey string) string {
 	k := strings.TrimSpace(externalKey)

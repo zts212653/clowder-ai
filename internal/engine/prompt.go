@@ -113,6 +113,13 @@ func resolveLeadAndTeammates(self store.Agent, topic store.Topic, allAgents []st
 	return leadAgent, teammates
 }
 
+func shouldShowTeammateDetails(self store.Agent, topic store.Topic, leadAgent *store.Agent) bool {
+	if store.IsExternalPeerTopicKey(topic.ExternalKey) {
+		return false
+	}
+	return leadAgent == nil || self.ID == leadAgent.ID
+}
+
 func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string, loc i18n.Locale) string {
 	c := systemCopyForLocale(loc)
 	sv := newSystemPromptShellVars(goos, i18n.IsEnglish(loc))
@@ -121,7 +128,7 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 
 	writeSystemIdentity(&b, self, topic, cliEnabled, goos, sv, c)
 	writeSystemProjectsAndLineage(&b, topic, lineage, cliEnabled, sv, c)
-	showTeammateDetails := leadAgent == nil || self.ID == leadAgent.ID
+	showTeammateDetails := shouldShowTeammateDetails(self, topic, leadAgent)
 	writeSystemTeammates(&b, topic, leadAgent, teammates, showTeammateDetails, c)
 	writeSystemLeadSection(&b, self, topic, leadAgent, len(teammates) > 0, sv, c)
 	writeSystemProtocolAndTools(&b, topic, teammates, cliEnabled, commonsSchema, sv, loc, c)
@@ -386,8 +393,15 @@ func writeSystemLongTailMemory(b *strings.Builder, sv systemPromptShellVars, c *
 }
 
 func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, teammates []store.Agent, cliEnabled bool, commonsSchema []string, sv systemPromptShellVars, loc i18n.Locale, c *systemPromptCopy) {
+	isGroup := store.IsGroupTopicExternalKey(topic.ExternalKey)
+	if isGroup && !cliEnabled && len(teammates) == 0 {
+		return
+	}
 	b.WriteString(c.protocolHeading)
-	b.WriteString(c.protocolNaturalReply)
+	// Cat-group topics allow direct @Owner/Cat relays in public replies (defined in BuildGroupSystemPrompt).
+	if !isGroup {
+		b.WriteString(c.protocolNaturalReply)
+	}
 	if cliEnabled {
 		if len(teammates) > 0 {
 			fmt.Fprintf(b, c.protocolHandoffHead, sv.winShellNote)

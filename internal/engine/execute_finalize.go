@@ -650,11 +650,12 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 		// Restore the previously known good CLI session ID if a zero-progress failed attempt
 		// emitted a different temporary session ID before failing.
 		_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-			TopicID:      task.topicID,
-			AgentID:      tr.agent.ID,
-			CLISessionID: tr.initialRequestedSessID,
-			LastSeenSeq:  tr.sess.LastSeenSeq,
-			LastEffort:   tr.sessLastEffort,
+			TopicID:         task.topicID,
+			AgentID:         tr.agent.ID,
+			CLISessionID:    tr.initialRequestedSessID,
+			LastSeenSeq:     tr.sess.LastSeenSeq,
+			LastEffort:      tr.sessLastEffort,
+			LastContextHash: tr.sessLastContextHash,
 		})
 	}
 }
