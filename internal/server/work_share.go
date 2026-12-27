@@ -24,6 +24,8 @@ func groupSendHTTPStatus(err error) int {
 		return http.StatusOK
 	case errors.Is(err, relay.ErrRoomFileTooLarge):
 		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, relay.ErrRoomMembersChanged):
+		return http.StatusConflict
 	case errors.Is(err, friends.ErrSensitiveUploadPath),
 		errors.Is(err, friends.ErrInvalidGroupIdentifier),
 		errors.Is(err, os.ErrNotExist),
@@ -290,6 +292,10 @@ var errGroupSendApprovalRequired = errors.New("group send requires owner approva
 type groupSendOpts struct {
 	approved        bool
 	isExplicitHuman bool
+	// requiredMembers pins the broadcast to this exact allowed member set (e.g. a direct 1:1
+	// friend work share pinned to {self, friend}) so a concurrent room join cannot silently
+	// widen a single-friend send into a multi-person broadcast.
+	requiredMembers []string
 }
 
 // authorizeGroupAutoSend evaluates whether an unapproved, non-human group send must pause for
@@ -409,14 +415,22 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	}
 
 	// Re-verify live policy and roster right before broadcasting references/keys so a room
-	// expansion or policy tightening during slow file upload can never widen auto-send audience.
+	// expansion or policy tightening during slow file upload can never widen the recipient set.
 	enforceAutoPolicy := !opts.approved && !opts.isExplicitHuman
 	var allowedMembers []string
+	if len(opts.requiredMembers) > 0 {
+		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, g.ID, opts.requiredMembers) {
+			return 0, g.TopicID, relay.ErrRoomMembersChanged
+		}
+		allowedMembers = opts.requiredMembers
+	}
 	if enforceAutoPolicy {
-		var needApproval bool
-		needApproval, allowedMembers = s.authorizeGroupAutoSend(ctx, g.ID)
+		needApproval, friendMembers := s.authorizeGroupAutoSend(ctx, g.ID)
 		if needApproval {
 			return 0, g.TopicID, errGroupSendApprovalRequired
+		}
+		if len(allowedMembers) == 0 {
+			allowedMembers = friendMembers
 		}
 	}
 
@@ -670,8 +684,16 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 			writeErr(w, http.StatusInternalServerError, gerr)
 			return
 		}
-		seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, "", groupSendOpts{isExplicitHuman: true})
+		myID := strings.TrimSpace(s.groupMyDeviceID())
+		seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, "", groupSendOpts{
+			isExplicitHuman: true,
+			requiredMembers: []string{myID, f.DeviceID},
+		})
 		if serr != nil {
+			if errors.Is(serr, relay.ErrRoomMembersChanged) {
+				writeErr(w, http.StatusConflict, fmt.Errorf("该对话已拉入新成员，不再是与「%s」的双人私聊，已取消直发以防泄露", f.Name))
+				return
+			}
 			writeErr(w, groupSendHTTPStatus(serr), serr)
 			return
 		}

@@ -191,6 +191,14 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
 		return nil, nil, err
 	}
+	var joinedSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT joined_seq FROM room_members WHERE room_id = ? AND device_id = ?`, roomID, requesterDeviceID).Scan(&joinedSeq); err != nil {
+		return nil, nil, err
+	}
+	effectiveAfter := afterSeq
+	if joinedSeq > effectiveAfter {
+		effectiveAfter = joinedSeq
+	}
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at
@@ -198,7 +206,7 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 		WHERE room_id = ? AND seq > ?
 		ORDER BY seq ASC
 		LIMIT ?
-	`, roomID, afterSeq, limit)
+	`, roomID, effectiveAfter, limit)
 	if err != nil {
 		return nil, nil, err
 	}
