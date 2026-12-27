@@ -185,7 +185,7 @@ test("no CSS rule pairs white foreground with var(--blue) / var(--blue-hover) so
 
 test("inline HTML visual sandbox --primary keeps >= 4.5:1 contrast against --primary-foreground", () => {
   const source = fs.readFileSync(
-    path.join(SRC_DIR, "components/markdown/htmlVisualParts.tsx"),
+    path.join(SRC_DIR, "components/markdown/htmlVisualSandbox.ts"),
     "utf8",
   );
   const matches = [
@@ -193,12 +193,12 @@ test("inline HTML visual sandbox --primary keeps >= 4.5:1 contrast against --pri
       /--primary:\s*(#[0-9a-f]{3,6});[\s\S]{0,80}?--primary-foreground:\s*(#[0-9a-f]{3,6});/gi,
     ),
   ];
-  assert.equal(matches.length, 2, "expected light and dark --primary definitions in htmlVisualParts.tsx");
+  assert.equal(matches.length, 2, "expected light and dark --primary definitions in htmlVisualSandbox.ts");
   for (const [, bg, fg] of matches) {
     const ratio = contrastRatio(bg, fg);
     assert.ok(
       ratio >= 4.5,
-      `htmlVisualParts --primary (${bg}) vs --primary-foreground (${fg}) is ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      `htmlVisualSandbox --primary (${bg}) vs --primary-foreground (${fg}) is ${ratio.toFixed(2)}:1 (< 4.5:1)`,
     );
   }
 });
