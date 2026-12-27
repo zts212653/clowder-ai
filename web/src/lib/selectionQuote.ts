@@ -1,3 +1,4 @@
+import { dispatchByline } from "./messagePresentation.ts";
 import { tr } from "./i18n.ts";
 import { buildTopicMarkdownLink, formatMessageChipFallbackLabel } from "./topicLink.ts";
 
@@ -139,6 +140,8 @@ export function computeQuotePopoverPosition(
 }
 
 export interface QuoteSenderMessageLike {
+  seq?: number;
+  channel?: string;
   senderType: string;
   senderName?: string;
   agentId?: string;
@@ -152,7 +155,7 @@ export function resolveChatMessageSenderLabel(
   selfName?: string,
 ): string {
   if (m.senderType === "user") {
-    return selfName?.trim() || m.senderName?.trim() || tr("我", "Me");
+    return dispatchByline(m)?.original || selfName?.trim() || m.senderName?.trim() || tr("我", "Me");
   }
   if (m.senderType === "agent") {
     const ag = m.agentId ? agentMap.get(m.agentId) : undefined;

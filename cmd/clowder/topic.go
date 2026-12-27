@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -25,7 +26,7 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 	rest := args[1:]
 	switch sub {
 	case "spawn", "fork", "new":
-		return runTopicSpawnCLI(rest, defaultDB, out)
+		return runTopicSpawnCLI(rest, defaultDB, stdin, out)
 	case "relations", "rel", "children", "ls":
 		return runTopicRelationsCLI(rest, defaultDB, out)
 	case "detach":
@@ -42,7 +43,8 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 
 func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
-	fmt.Fprintln(w, "  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text>] [--source-topic <id>] [--json]")
+	fmt.Fprintln(w, "  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text|->] [--source-topic <id>] [--json]")
+	fmt.Fprintln(w, "    --prompt - reads a non-empty UTF-8 prompt from stdin")
 	fmt.Fprintln(w, "  clowder topic relations [--topic <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
@@ -62,7 +64,7 @@ func (m *multiStringFlag) Set(v string) error {
 	return nil
 }
 
-func runTopicSpawnCLI(args []string, defaultDB string, out io.Writer) error {
+func runTopicSpawnCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("topic spawn", flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
@@ -75,7 +77,7 @@ func runTopicSpawnCLI(args []string, defaultDB string, out io.Writer) error {
 	fs.Var(&targets, "to", "Agent ID(s) to wake in the spawned topic")
 	thenFlag := fs.String("then", "", "After the spawned topic settles, report back to source topic and wake <agentId>")
 	leadFlag := fs.String("lead", "", "Optional lead agent ID for the new topic")
-	prompt := fs.String("prompt", "", "Initial prompt to send into the spawned topic")
+	prompt := fs.String("prompt", "", "Initial prompt (use - to read UTF-8 from stdin)")
 	asJSON := fs.Bool("json", false, "Output JSON")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
@@ -94,12 +96,34 @@ func runTopicSpawnCLI(args []string, defaultDB string, out io.Writer) error {
 	if srcID == "" {
 		return fmt.Errorf("missing source topic ID (set CLOWDER_TOPIC_ID or pass --source-topic <id>)")
 	}
-	sourceMsgExplicit := false
+	var sourceMsgExplicit, promptExplicit bool
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "source-message" {
+		switch f.Name {
+		case "prompt":
+			promptExplicit = true
+		case "source-message":
 			sourceMsgExplicit = true
 		}
 	})
+	if *prompt == "-" {
+		if stdin == nil {
+			return fmt.Errorf("--prompt - requires stdin")
+		}
+		raw, err := io.ReadAll(io.LimitReader(stdin, store.MaxContentBytes+1))
+		if err != nil {
+			return fmt.Errorf("read --prompt: %w", err)
+		}
+		*prompt = string(raw)
+	}
+	if err := store.CheckMaxBytes("prompt", *prompt, store.MaxContentBytes); err != nil {
+		return err
+	}
+	if !utf8.ValidString(*prompt) {
+		return fmt.Errorf("--prompt must be valid UTF-8")
+	}
+	if promptExplicit && strings.TrimSpace(*prompt) == "" {
+		return fmt.Errorf("--prompt must not be blank")
+	}
 	srcMsgID := strings.TrimSpace(*sourceMsg)
 	if !sourceMsgExplicit && envTopicID != "" && srcID != envTopicID {
 		// Avoid attaching CLOWDER_MESSAGE_ID from the caller's own topic when --source-topic targets another topic.

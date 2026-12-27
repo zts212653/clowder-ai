@@ -1,3 +1,4 @@
+import { dispatchByline } from "../../lib/messagePresentation";
 import { RotateCw, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Agent, MessageSearchHit } from "../../lib/api";
@@ -119,14 +120,15 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, onJump, onClos
               {st.hits.map((hit, idx) => {
                 const day = formatFinderDayGroup(hit.createdAt, now, localeTag, dayLabels);
                 const prevDay = idx > 0 ? formatFinderDayGroup(st.hits[idx - 1].createdAt, now, localeTag, dayLabels) : "";
-                const live = hit.agentId ? agentById.get(hit.agentId) : undefined;
+                const dispatch = dispatchByline(hit);
+                const live = hit.agentId && hit.agentId !== "system:agent-spawn" ? agentById.get(hit.agentId) : undefined;
                 const name = senderLabel(hit.senderType, hit.agentId, hit.senderName, live);
                 return (
                   <div key={hit.messageId}>
                     {day && day !== prevDay && <div className="cmf-day-label">{day}</div>}
                     <button ref={(el) => { optionRefs.current[idx] = el; }} type="button" role="option" aria-selected={idx === st.selectedIdx} className={`cmf-hit-row${idx === st.selectedIdx ? " is-selected" : ""}`} onMouseEnter={() => { if (document.activeElement === inputRef.current) st.setSelectedIdx(idx); }} onFocus={() => st.setSelectedIdx(idx)} onClick={() => selectHit(hit)}>
                       <div className="cmf-item-meta">
-                        <FinderAvatar senderType={hit.senderType} agent={live} name={name} />
+                        <FinderAvatar senderType={dispatch ? "agent" : hit.senderType} agent={live} name={dispatch ? "?" : name} />
                         <span className="cmf-sender-name">{name}</span>
                         <span className="cmf-time cmf-tabular">{formatFinderClock(hit.createdAt, localeTag)}</span>
                       </div>

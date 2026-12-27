@@ -1,3 +1,4 @@
+import { resolveChatMessageSenderLabel } from "../src/lib/selectionQuote.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CatGroupMember, Message } from "../src/lib/api.ts";
@@ -244,4 +245,17 @@ test("normalizeGroupMessage resolves live groupMembers avatars/names and falls b
     assert.equal(formatGroupCatByline({ ownerName: "Alice", replyTo: "Bob" }, "en"), "Alice's cat · re: Bob");
     assert.equal(formatGroupCatByline({ ownerName: "老王", replyTo: "政东" }, "zh-CN"), "老王的猫 · 回复 政东");
   }
+});
+
+test("dispatch keeps the original public byline without guessing a member from its name", () => {
+  const msg = makeMsg({ channel: "public", senderType: "user", senderName: "Lead（派生任务）", content: "-" });
+  for (const agentId of [undefined, "deleted", "system:agent-spawn"]) {
+    const row = classifyTimelineMessage({ ...msg, agentId });
+    assert.equal(row.kind, "dispatch");
+  }
+  assert.equal(resolveChatMessageSenderLabel(msg, new Map(), "Me"), msg.senderName);
+  assert.equal(classifyTimelineMessage({ ...msg, senderName: "Lead (Companion handoff)" }).kind, "dispatch");
+  assert.equal(classifyTimelineMessage({ ...msg, channel: "dm" }).kind, "user");
+  assert.equal(classifyTimelineMessage({ ...msg, seq: 2 }).kind, "user");
+  assert.equal(classifyTimelineMessage({ ...msg, senderName: "You" }).kind, "user");
 });

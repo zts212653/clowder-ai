@@ -18,7 +18,8 @@ import { isSettled } from "../lib/messageFold";
 import {
   classifyTimelineMessage,
   formatGroupCatByline,
-  type NormalizedGroupMessage,
+  speakerContent,
+  type TimelineSpeaker,
   type TimelineItem,
 } from "../lib/messagePresentation";
 import { buildMessageTimeline } from "../lib/messageTimeline";
@@ -489,22 +490,22 @@ function GroupSpeakerRow({
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
-  group: NormalizedGroupMessage;
+  group: TimelineSpeaker;
 }) {
   const { resolvedLocale } = useI18n();
   const m = props.message;
   const atts = m.attachments ?? [];
-  const isCat = group.kind === "cat";
+  const isCat = group.kind !== "human";
   const senderLabel = isCat ? group.catName : group.ownerName;
-  const showGroupAutoBadge = isCat && isAutoAuthorizedGroupReply(m);
+  const showGroupAutoBadge = group.kind === "cat" && isAutoAuthorizedGroupReply(m);
   const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
-  const metaText = isCat
+  const metaText = group.kind === "cat"
     ? `${formatGroupCatByline(group, resolvedLocale)} · ${formatTime(m.createdAt)}`
     : formatTime(m.createdAt);
 
   const mdContent = m.content ? (
     <MarkdownContent
-      content={m.content}
+      content={speakerContent(group, m.content)}
       topicId={env.topicId}
       agents={env.mentionAgents}
       friendTargets={env.friendTargets}
@@ -538,7 +539,7 @@ function GroupSpeakerRow({
       data-scroll-anchor={m.id}
     >
       {isCat ? (
-        <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.message} showHarnessCorner />
+        <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.message} showHarnessCorner={group.kind === "cat" || group.known} />
       ) : (
         <HumanAvatar
           name={group.ownerName}
@@ -552,6 +553,7 @@ function GroupSpeakerRow({
         <div className="msg-agent-head">
           <div className="msg-agent-head-left">
             <span className="msg-sender">{senderLabel}</span>
+            {group.kind === "dispatch" && <span className="runtime-model-kbd">{group.label}</span>}
             {showGroupAutoBadge && (
               <AutoAllowWarningBadge
                 kind="group"
@@ -629,6 +631,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
   const actions = useTimelineActions();
   const m = props.message;
   const classified = classifyTimelineMessage(m, {
+    agentMap: env.agentMap,
     topicExternalKey: env.topicExternalKey,
     groupMembers: env.groupMembers,
     locale: resolvedLocale,
@@ -690,7 +693,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
       />
     );
   }
-  if (classified.kind === "group_cat" || classified.kind === "group_human") {
+  if (classified.kind === "dispatch" || classified.kind === "group_cat" || classified.kind === "group_human") {
     return <GroupSpeakerRow props={props} env={env} actions={actions} group={classified.group} />;
   }
   if (classified.kind === "event") {

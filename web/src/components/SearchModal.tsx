@@ -1,3 +1,4 @@
+import { dispatchByline } from "../lib/messagePresentation";
 import {
   Archive,
   ArrowLeft,
@@ -245,7 +246,7 @@ function SearchMessageGroup(p: {
       </div>
       {p.messages.map((m, idx) => {
         const flatIdx = p.baseIdx + idx;
-        const sender = m.senderType === "user" ? L("你", "You")
+        const sender = m.senderType === "user" ? dispatchByline(m)?.original ?? L("你", "You")
           : m.senderType === "event" ? L(`事件 · ${m.senderName || "外部"}`, `Event · ${m.senderName || "External"}`)
           : m.senderType === "schedule" ? L(`定时 · ${m.senderName || "任务"}`, `Schedule · ${m.senderName || "Job"}`)
           : m.agentId ? p.agentMap.get(m.agentId)?.displayName ?? m.senderName ?? m.agentId : m.senderName || L("系统", "System");

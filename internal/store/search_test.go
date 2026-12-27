@@ -229,3 +229,38 @@ func TestSearchTopicsAndMessages(t *testing.T) {
 		t.Fatalf("expected 0 hits after topic deletion, got %+v", res.Messages)
 	}
 }
+
+func TestSearchSpawnSender(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "search.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"", "dispatcher", "system:agent-spawn"} {
+		tp, err := s.CreateTopic(ctx, Topic{Title: "dispatch"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []Message{{AgentID: id, SenderName: "猫 (Delegated)"}, {SenderName: "你"}} {
+			m.TopicID, m.SenderType, m.Content, m.Status = tp.ID, SenderUser, "派单验收", StatusComplete
+			if _, err := s.CreateMessage(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := s.Search(ctx, SearchOptions{TopicID: tp.ID, SenderType: "user", IncludeSpeakers: true})
+		if err != nil || len(res.Messages) != 1 || res.Messages[0].Seq != 2 || len(res.Speakers) != 0 && id != "dispatcher" {
+			t.Fatalf("self %q: %+v %v", id, res, err)
+		}
+		if id == "dispatcher" {
+			if len(res.Speakers) != 1 || res.Speakers[0].AgentID != id {
+				t.Fatalf("speakers: %+v", res.Speakers)
+			}
+			res, err = s.Search(ctx, SearchOptions{TopicID: tp.ID, Query: "派单验收", SenderType: "agent", AgentID: id})
+			if err != nil || len(res.Messages) != 1 || res.Messages[0].Seq != 1 {
+				t.Fatalf("dispatcher: %+v %v", res, err)
+			}
+		}
+	}
+}
