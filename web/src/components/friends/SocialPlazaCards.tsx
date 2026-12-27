@@ -1,18 +1,30 @@
-import { Ban, Flag, Heart, MessageSquare, Send, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Ban, ChevronLeft, Flag, Heart, Plus, Send, Trash2 } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
 import {
   api,
   type CommunityComment,
   type CommunityPost,
   type CommunityProfile,
 } from "../../lib/api";
+import { countUnicodeRunes } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
-import { getGateModeLabel, getPostKindLabel, SOCIAL_LIMITS } from "../../lib/socialPlaza";
+import { isImeComposing } from "../../lib/ime";
+import {
+  buildPostExcerpt,
+  buildPostParticipants,
+  getGateModeLabel,
+  getPostKindLabel,
+  resolvePostLastActivity,
+  SOCIAL_LIMITS,
+  SOCIAL_POST_KINDS,
+  type SocialFeedSort,
+  type SocialKindFilter,
+} from "../../lib/socialPlaza";
 import { formatRelativeWorkTime } from "../../lib/workFormat";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 
 export interface CommentState {
-  open: boolean;
+  loaded: boolean;
   loading: boolean;
   items: CommunityComment[];
   draft: string;
@@ -25,48 +37,72 @@ export function usePostCommentsMap(
 ) {
   const { L } = useI18n();
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentState>>({});
+  const inFlightRef = useRef<Set<string>>(new Set());
 
-  const handleToggleComments = async (postId: string) => {
-    const existing = commentsByPost[postId];
-    if (existing?.open) {
-      setCommentsByPost((prev) => ({ ...prev, [postId]: { ...existing, open: false } }));
-      return;
-    }
-    setCommentsByPost((prev) => ({
-      ...prev,
-      [postId]: {
-        open: true,
-        loading: true,
-        items: existing?.items ?? [],
-        draft: existing?.draft ?? "",
-        submitting: false,
-      },
-    }));
-    try {
-      const items = await api.listSocialComments(postId);
+  const loadPostComments = useCallback(
+    async (postId: string, force = false) => {
+      if (inFlightRef.current.has(postId)) return;
+      inFlightRef.current.add(postId);
       setCommentsByPost((prev) => {
-        const cur = prev[postId];
-        return cur ? { ...prev, [postId]: { ...cur, loading: false, items } } : prev;
+        const existing = prev[postId];
+        if (existing?.loaded && !force) return prev;
+        return {
+          ...prev,
+          [postId]: {
+            loaded: existing?.loaded ?? false,
+            loading: true,
+            items: existing?.items ?? [],
+            draft: existing?.draft ?? "",
+            submitting: false,
+          },
+        };
       });
-    } catch (err) {
-      setCommentsByPost((prev) => {
-        const cur = prev[postId];
-        return cur ? { ...prev, [postId]: { ...cur, loading: false } } : prev;
-      });
-      onFlashNotice(err instanceof Error ? err.message : L("加载评论失败", "Failed to load comments"), true);
-    }
-  };
+      try {
+        const items = await api.listSocialComments(postId);
+        setCommentsByPost((prev) => {
+          const cur = prev[postId];
+          return {
+            ...prev,
+            [postId]: {
+              loaded: true,
+              loading: false,
+              items,
+              draft: cur?.draft ?? "",
+              submitting: cur?.submitting ?? false,
+            },
+          };
+        });
+      } catch (err) {
+        setCommentsByPost((prev) => {
+          const cur = prev[postId];
+          return cur ? { ...prev, [postId]: { ...cur, loading: false } } : prev;
+        });
+        onFlashNotice(err instanceof Error ? err.message : L("加载评论失败", "Failed to load comments"), true);
+      } finally {
+        inFlightRef.current.delete(postId);
+      }
+    },
+    [L, onFlashNotice],
+  );
 
   const handleSubmitComment = async (postId: string) => {
     const state = commentsByPost[postId];
     const body = (state?.draft ?? "").trim();
     if (!body || state?.submitting) return;
-    setCommentsByPost((prev) => ({ ...prev, [postId]: { ...prev[postId], submitting: true } }));
+    setCommentsByPost((prev) => ({
+      ...prev,
+      [postId]: {
+        ...(prev[postId] ?? { loaded: true, loading: false, items: [], draft: "" }),
+        submitting: true,
+      },
+    }));
     try {
       const created = await api.createSocialComment(postId, body);
       setCommentsByPost((prev) => {
         const cur = prev[postId];
-        return cur ? { ...prev, [postId]: { ...cur, submitting: false, draft: "", items: [...cur.items, created] } } : prev;
+        return cur
+          ? { ...prev, [postId]: { ...cur, loaded: true, submitting: false, draft: "", items: [...cur.items, created] } }
+          : prev;
       });
       onCommentCountDelta(postId, 1);
     } catch (err) {
@@ -96,14 +132,14 @@ export function usePostCommentsMap(
     setCommentsByPost((prev) => ({
       ...prev,
       [postId]: {
-        ...(prev[postId] ?? { open: true, loading: false, items: [], submitting: false }),
+        ...(prev[postId] ?? { loaded: false, loading: false, items: [], submitting: false }),
         draft,
       },
     }));
 
   return {
     commentsByPost,
-    handleToggleComments,
+    loadPostComments,
     handleSubmitComment,
     handleDeleteComment,
     setCommentDraft,
@@ -113,76 +149,345 @@ export function usePostCommentsMap(
 function postKindTagClass(kind: string): string {
   if (kind === "finding") return "social-tag is-blue";
   if (kind === "help") return "social-tag is-amber";
-  if (kind === "skill" || kind === "work") return "social-tag is-green";
+  if (kind === "skill") return "social-tag is-green";
+  if (kind === "work") return "social-tag is-purple";
   return "social-tag";
 }
 
-export function SocialPostCard({
+export function SocialForumToolbar({
+  kindFilter,
+  sort,
+  onKindFilterChange,
+  onSortChange,
+}: {
+  kindFilter: SocialKindFilter;
+  sort: SocialFeedSort;
+  onKindFilterChange: (k: SocialKindFilter) => void;
+  onSortChange: (s: SocialFeedSort) => void;
+}) {
+  const { L, resolvedLocale } = useI18n();
+  return (
+    <div className="social-forum-toolbar">
+      <div className="social-forum-pills" role="group" aria-label={L("按类型筛选", "Filter by kind")}>
+        <button
+          type="button"
+          aria-pressed={kindFilter === "all"}
+          className={`social-forum-pill${kindFilter === "all" ? " is-active" : ""}`}
+          onClick={() => onKindFilterChange("all")}
+        >
+          {L("全部", "All")}
+        </button>
+        {SOCIAL_POST_KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={kindFilter === k}
+            className={`social-forum-pill${kindFilter === k ? " is-active" : ""}`}
+            onClick={() => onKindFilterChange(k)}
+          >
+            {getPostKindLabel(k, resolvedLocale)}
+          </button>
+        ))}
+      </div>
+
+      <div className="social-forum-pills" role="group" aria-label={L("排序方式", "Sort topics")}>
+        <button
+          type="button"
+          aria-pressed={sort === "latest"}
+          className={`social-forum-pill${sort === "latest" ? " is-active" : ""}`}
+          onClick={() => onSortChange("latest")}
+        >
+          {L("最新活跃", "Latest")}
+        </button>
+        <button
+          type="button"
+          aria-pressed={sort === "hot"}
+          className={`social-forum-pill${sort === "hot" ? " is-active" : ""}`}
+          onClick={() => onSortChange("hot")}
+        >
+          {L("热门讨论", "Top")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SocialForumEmptyState({
+  submittedQuery,
+  kindFilter,
+  onResetKind,
+  onOpenCompose,
+}: {
+  submittedQuery: string;
+  kindFilter: SocialKindFilter;
+  onResetKind: () => void;
+  onOpenCompose: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className="social-empty-card">
+      <div>
+        {submittedQuery.trim()
+          ? L("没有搜到相关动态", "No matching posts found")
+          : kindFilter !== "all"
+            ? L("这个分类还没有主题", "No topics in this category yet")
+            : L(
+                "这个圈子还没有主题，发第一条分享你最近在啃的问题吧。",
+                "No topics yet. Share what you are working on.",
+              )}
+      </div>
+      {kindFilter !== "all" ? (
+        <button type="button" className="btn btn-sm" onClick={onResetKind}>
+          {L("查看全部", "Show All")}
+        </button>
+      ) : (
+        <button type="button" className="btn primary btn-sm" onClick={onOpenCompose}>
+          <Plus size={13} strokeWidth={2} />
+          <span>{L("发第一条动态", "Post First Topic")}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function SocialForumList({
+  posts,
+  circleNameById,
+  showCircleTag,
+  commentsByPost,
+  onOpenPost,
+}: {
+  posts: readonly CommunityPost[];
+  circleNameById: ReadonlyMap<string, string>;
+  showCircleTag: boolean;
+  commentsByPost: Readonly<Record<string, CommentState>>;
+  onOpenPost: (postId: string) => void;
+}) {
+  const { L, resolvedLocale } = useI18n();
+
+  return (
+    <div className="social-forum-table" role="list" aria-label={L("广场主题列表", "Plaza topics")}>
+      <div className="social-forum-head" aria-hidden="true">
+        <span>{L("主题", "Topic")}</span>
+        <span>{L("参与", "Posters")}</span>
+        <span>{L("回复", "Replies")}</span>
+        <span>{L("同感", "Likes")}</span>
+        <span>{L("活跃", "Activity")}</span>
+      </div>
+
+      {posts.map((post) => {
+        const circleName = circleNameById.get(post.circleId) ?? post.circleId;
+        const loadedComments = commentsByPost[post.id]?.items;
+        const participants = buildPostParticipants(post, loadedComments);
+        const excerpt = buildPostExcerpt(post.body);
+        const lastActive = resolvePostLastActivity(post, loadedComments);
+
+        return (
+          <button
+            key={post.id}
+            type="button"
+            role="listitem"
+            className="social-forum-row"
+            onClick={() => onOpenPost(post.id)}
+          >
+            <div className="social-forum-main">
+              <div className="social-forum-title-line">
+                {showCircleTag && circleName && <span className="social-tag">{circleName}</span>}
+                <span className={postKindTagClass(post.kind)}>
+                  {getPostKindLabel(post.kind, resolvedLocale)}
+                </span>
+                <span className="social-forum-title">{post.title}</span>
+              </div>
+              {excerpt && <span className="social-forum-excerpt">{excerpt}</span>}
+            </div>
+
+            <div className="social-forum-posters">
+              {participants.map((p) => (
+                <HumanAvatar
+                  key={p.deviceId || p.name}
+                  name={p.name}
+                  size={22}
+                  fallbackInitial="?"
+                  title={p.name}
+                />
+              ))}
+            </div>
+
+            <span className={`social-forum-num${post.commentsCount >= 2 ? " is-hot" : ""}`}>
+              {post.commentsCount}
+            </span>
+            <span className={`social-forum-num${post.likedByMe ? " is-liked" : ""}`}>
+              {post.likesCount}
+            </span>
+            <span className="social-forum-time">
+              {formatRelativeWorkTime(lastActive, resolvedLocale)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function SocialForumFloor({
+  authorName,
+  createdAt,
+  body,
+  floorLabel,
+  avatarSize,
+  avatarTitle,
+  canDelete,
+  onPeekAuthor,
+  onDelete,
+}: {
+  authorName: string;
+  createdAt: string;
+  body: string;
+  floorLabel: string;
+  avatarSize: number;
+  avatarTitle: string;
+  canDelete?: boolean;
+  onPeekAuthor: () => void;
+  onDelete?: () => void;
+}) {
+  const { L, resolvedLocale } = useI18n();
+  return (
+    <article className="social-floor">
+      <button
+        type="button"
+        className="social-floor-avatar-btn"
+        onClick={onPeekAuthor}
+        title={avatarTitle}
+      >
+        <HumanAvatar name={authorName} size={avatarSize} fallbackInitial="?" />
+      </button>
+      <div className="social-floor-main">
+        <div className="social-floor-head">
+          <button type="button" className="social-author-btn" onClick={onPeekAuthor}>
+            <span className="social-author-name">{authorName}</span>
+            <span className="social-author-time">
+              · {formatRelativeWorkTime(createdAt, resolvedLocale)}
+            </span>
+          </button>
+          <div className="social-floor-head-right">
+            {canDelete && onDelete && (
+              <button
+                type="button"
+                className="social-comment-del"
+                onClick={onDelete}
+                title={L("删除回复", "Delete reply")}
+              >
+                {L("删除", "Delete")}
+              </button>
+            )}
+            <span className="social-floor-num">{floorLabel}</span>
+          </div>
+        </div>
+        {body && <p className="social-floor-body">{body}</p>}
+      </div>
+    </article>
+  );
+}
+
+function SocialForumReplyComposer({
+  draft,
+  submitting,
+  onDraftChange,
+  onSubmit,
+}: {
+  draft: string;
+  submitting: boolean;
+  onDraftChange: (v: string) => void;
+  onSubmit: () => void;
+}) {
+  const { L } = useI18n();
+  const draftCount = countUnicodeRunes(draft.trim());
+  const over = draftCount > SOCIAL_LIMITS.commentBody;
+
+  return (
+    <div className="social-forum-composer">
+      <textarea
+        className="social-forum-textarea"
+        rows={3}
+        value={draft}
+        maxLength={SOCIAL_LIMITS.commentBody}
+        disabled={submitting}
+        placeholder={L(
+          "参与讨论，补充你的实测数据、反例或思路…",
+          "Join the thread with findings, counterexamples, or ideas…",
+        )}
+        onChange={(e) => onDraftChange(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !isImeComposing(e)) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+      />
+      <div className="social-forum-composer-foot">
+        <span className={`social-field-count${over ? " is-over" : ""}`}>
+          {L("楼层式回复", "Threaded reply")} · {draftCount}/{SOCIAL_LIMITS.commentBody}
+        </span>
+        <button
+          type="button"
+          className="btn primary btn-sm"
+          disabled={submitting || !draft.trim() || over}
+          onClick={onSubmit}
+        >
+          <Send size={12.5} strokeWidth={2} />
+          <span>{submitting ? L("发送中…", "Sending…") : L("发表回复", "Post Reply")}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SocialForumDetail({
   post,
   circleName,
-  showCircleTag,
   myDeviceId,
   commentState,
   confirmDelete,
+  onBack,
   onToggleLike,
-  onToggleComments,
   onCommentDraftChange,
   onSubmitComment,
   onDeleteComment,
   onDeletePost,
   onPeekAuthor,
+  onPeekCommentAuthor,
   onReport,
   onBlock,
 }: {
   post: CommunityPost;
   circleName: string;
-  showCircleTag: boolean;
   myDeviceId: string;
   commentState?: CommentState;
   confirmDelete: boolean;
+  onBack: () => void;
   onToggleLike: () => void;
-  onToggleComments: () => void;
   onCommentDraftChange: (v: string) => void;
   onSubmitComment: () => void;
   onDeleteComment: (commentId: string) => void;
   onDeletePost: () => void;
   onPeekAuthor: () => void;
+  onPeekCommentAuthor: (cm: CommunityComment) => void;
   onReport: () => void;
   onBlock: () => void;
 }) {
   const { L, resolvedLocale } = useI18n();
   const isMine = Boolean(myDeviceId && post.deviceId === myDeviceId);
-  const cmtOpen = Boolean(commentState?.open);
+  const items = commentState?.items ?? [];
 
   return (
-    <article className="social-card">
-      <div className="social-card-head">
-        <button
-          type="button"
-          className="social-author-btn"
-          onClick={onPeekAuthor}
-          title={isMine ? L("查看我的名片", "View my card") : L("查看名片或敲门", "View card or knock")}
-        >
-          <HumanAvatar name={post.authorName} size={24} fallbackInitial="?" />
-          <span className="social-author-name">{post.authorName}</span>
-          <span className="social-author-time">
-            · {formatRelativeWorkTime(post.createdAt, resolvedLocale)}
-          </span>
+    <div className="social-forum-detail">
+      <div className="social-forum-back-bar">
+        <button type="button" className="btn ghost btn-sm" onClick={onBack}>
+          <ChevronLeft size={14} strokeWidth={2} />
+          <span>{L("返回主题列表", "Back to Topics")}</span>
         </button>
 
-        <div className="social-tag-list">
-          {showCircleTag && circleName && <span className="social-tag">{circleName}</span>}
-          <span className={postKindTagClass(post.kind)}>
-            {getPostKindLabel(post.kind, resolvedLocale)}
-          </span>
-        </div>
-      </div>
-
-      <h3 className="social-post-title">{post.title}</h3>
-      {post.body && <p className="social-post-body">{post.body}</p>}
-
-      <div className="social-card-foot">
-        <div className="social-foot-acts">
+        <div className="social-inline-acts">
           <button
             type="button"
             className={`social-act${post.likedByMe ? " is-on" : ""}`}
@@ -190,20 +495,9 @@ export function SocialPostCard({
             aria-pressed={post.likedByMe}
           >
             <Heart size={13} strokeWidth={1.9} fill={post.likedByMe ? "currentColor" : "none"} />
-            <span>{post.likesCount}</span>
+            <span>{L(`同感 ${post.likesCount}`, `Like ${post.likesCount}`)}</span>
           </button>
-          <button
-            type="button"
-            className={`social-act${cmtOpen ? " is-on" : ""}`}
-            onClick={onToggleComments}
-            aria-expanded={cmtOpen}
-          >
-            <MessageSquare size={13} strokeWidth={1.9} />
-            <span>{post.commentsCount}</span>
-          </button>
-        </div>
 
-        <div className="social-foot-acts">
           {isMine ? (
             <button
               type="button"
@@ -239,71 +533,67 @@ export function SocialPostCard({
         </div>
       </div>
 
-      {cmtOpen && (
-        <div className="social-comments">
-          {commentState?.loading ? (
-            <div className="social-card-muted">{L("加载评论中…", "Loading comments…")}</div>
-          ) : (commentState?.items.length ?? 0) === 0 ? (
-            <div className="social-card-muted">{L("还没有评论，来写第一条吧", "No comments yet")}</div>
-          ) : (
-            commentState!.items.map((cm) => {
-              const ownComment = Boolean(myDeviceId && cm.deviceId === myDeviceId);
-              return (
-                <div key={cm.id} className="social-comment-row">
-                  <HumanAvatar name={cm.authorName} size={20} fallbackInitial="?" />
-                  <div className="social-comment-body">
-                    <div className="social-comment-head">
-                      <span className="social-comment-author">{cm.authorName}</span>
-                      <span className="social-author-time">
-                        {formatRelativeWorkTime(cm.createdAt, resolvedLocale)}
-                      </span>
-                      {ownComment && (
-                        <button
-                          type="button"
-                          className="social-comment-del"
-                          onClick={() => onDeleteComment(cm.id)}
-                          title={L("删除评论", "Delete comment")}
-                        >
-                          {L("删除", "Delete")}
-                        </button>
-                      )}
-                    </div>
-                    <div className="social-comment-text">{cm.body}</div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-
-          <div className="social-comment-composer">
-            <input
-              type="text"
-              className="social-comment-input"
-              value={commentState?.draft ?? ""}
-              maxLength={SOCIAL_LIMITS.commentBody}
-              disabled={Boolean(commentState?.submitting)}
-              placeholder={L("写一条轻量回应…", "Write a short reply…")}
-              onChange={(e) => onCommentDraftChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  onSubmitComment();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="btn primary btn-sm"
-              disabled={Boolean(commentState?.submitting) || !(commentState?.draft ?? "").trim()}
-              onClick={onSubmitComment}
-            >
-              <Send size={12.5} strokeWidth={2} />
-              <span>{L("回应", "Reply")}</span>
-            </button>
-          </div>
+      <div className="social-forum-detail-head">
+        <h3 className="social-forum-detail-title">{post.title}</h3>
+        <div className="social-forum-detail-meta">
+          <span className={postKindTagClass(post.kind)}>
+            {getPostKindLabel(post.kind, resolvedLocale)}
+          </span>
+          <span className="social-author-time">
+            {circleName}
+            {" · "}
+            {L(`${post.commentsCount} 条回复`, `${post.commentsCount} replies`)}
+            {" · "}
+            {L(`${post.likesCount} 个同感`, `${post.likesCount} likes`)}
+          </span>
         </div>
+      </div>
+
+      <SocialForumFloor
+        authorName={post.authorName}
+        createdAt={post.createdAt}
+        body={post.body}
+        floorLabel={L("#1 · 楼主", "#1 · OP")}
+        avatarSize={34}
+        avatarTitle={isMine ? L("查看我的名片", "View my card") : L("查看名片或敲门", "View card or knock")}
+        onPeekAuthor={onPeekAuthor}
+      />
+
+      {commentState?.loading && items.length === 0 ? (
+        <div className="social-floor-empty">{L("加载回复中…", "Loading replies…")}</div>
+      ) : items.length === 0 ? (
+        <div className="social-floor-empty">
+          {L("还没有回复，来写第一条回应吧。", "No replies yet. Start the thread below.")}
+        </div>
+      ) : (
+        items.map((cm, idx) => {
+          const ownComment = Boolean(myDeviceId && cm.deviceId === myDeviceId);
+          return (
+            <SocialForumFloor
+              key={cm.id}
+              authorName={cm.authorName}
+              createdAt={cm.createdAt}
+              body={cm.body}
+              floorLabel={`#${idx + 2}`}
+              avatarSize={30}
+              avatarTitle={
+                ownComment ? L("查看我的名片", "View my card") : L("查看名片或敲门", "View card or knock")
+              }
+              canDelete={ownComment}
+              onPeekAuthor={() => onPeekCommentAuthor(cm)}
+              onDelete={() => onDeleteComment(cm.id)}
+            />
+          );
+        })
       )}
-    </article>
+
+      <SocialForumReplyComposer
+        draft={commentState?.draft ?? ""}
+        submitting={Boolean(commentState?.submitting)}
+        onDraftChange={onCommentDraftChange}
+        onSubmit={onSubmitComment}
+      />
+    </div>
   );
 }
 

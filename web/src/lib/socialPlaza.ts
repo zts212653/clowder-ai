@@ -1,6 +1,7 @@
 import {
   api,
   type CommunityCircle,
+  type CommunityComment,
   type CommunityPost,
   type CommunityProfile,
   type CommunityProfileInput,
@@ -42,6 +43,75 @@ export const SOCIAL_LIMITS = {
 } as const;
 
 export const SOCIAL_POST_KINDS: readonly SocialPostKind[] = ["finding", "help", "skill", "work"];
+
+export type SocialKindFilter = "all" | SocialPostKind;
+export type SocialFeedSort = "latest" | "hot";
+
+export interface PostParticipant {
+  deviceId: string;
+  name: string;
+}
+
+export function buildPostExcerpt(body: string): string {
+  return body.replace(/\s+/g, " ").trim();
+}
+
+export function buildPostParticipants(
+  post: Pick<CommunityPost, "deviceId" | "authorName">,
+  comments?: readonly Pick<CommunityComment, "deviceId" | "authorName">[],
+  limit = 4,
+): PostParticipant[] {
+  const out: PostParticipant[] = [{ deviceId: post.deviceId, name: post.authorName }];
+  if (!comments || comments.length === 0 || limit <= 1) return out;
+  const seen = new Set<string>([post.deviceId || post.authorName]);
+  for (const cm of comments) {
+    const key = cm.deviceId || cm.authorName;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ deviceId: cm.deviceId, name: cm.authorName });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function resolvePostLastActivity(
+  post: Pick<CommunityPost, "createdAt">,
+  comments?: readonly Pick<CommunityComment, "createdAt">[],
+): string {
+  let latest = post.createdAt || "";
+  if (!comments || comments.length === 0) return latest;
+  for (const cm of comments) {
+    if (cm.createdAt && cm.createdAt > latest) latest = cm.createdAt;
+  }
+  return latest;
+}
+
+export function filterAndSortSocialPosts(
+  posts: readonly CommunityPost[],
+  opts: {
+    kindFilter: SocialKindFilter;
+    sort: SocialFeedSort;
+    lastActivityByPost?: Readonly<Record<string, string>>;
+  },
+): CommunityPost[] {
+  const filtered =
+    opts.kindFilter === "all" ? [...posts] : posts.filter((p) => p.kind === opts.kindFilter);
+  if (opts.sort === "hot") {
+    return filtered.sort((a, b) => {
+      if (a.heatScore !== b.heatScore) return b.heatScore - a.heatScore;
+      const scoreDiff =
+        b.likesCount * 2 + b.commentsCount * 3 - (a.likesCount * 2 + a.commentsCount * 3);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (b.createdAt || "").localeCompare(a.createdAt || "");
+    });
+  }
+  return filtered.sort((a, b) => {
+    const at = opts.lastActivityByPost?.[a.id] || a.createdAt || "";
+    const bt = opts.lastActivityByPost?.[b.id] || b.createdAt || "";
+    if (at !== bt) return bt.localeCompare(at);
+    return (b.createdAt || "").localeCompare(a.createdAt || "");
+  });
+}
 
 export const SOCIAL_GATE_MODES: readonly SocialGateMode[] = ["open", "closed"];
 
