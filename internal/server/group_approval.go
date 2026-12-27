@@ -426,7 +426,7 @@ func (h groupSendHandler) Execute(ctx context.Context, a store.Approval) (any, s
 			})
 		}
 	}
-	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, true)
+	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, groupSendOpts{approved: true})
 	if serr != nil {
 		return nil, "", serr
 	}

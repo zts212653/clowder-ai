@@ -13,7 +13,8 @@ import (
 )
 
 // SendHumanMessage encrypts and appends a human message (with optional already-uploaded files) to the room.
-func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text string, files []GroupFileRef) (relay.RoomMessageRecord, WireMessage, error) {
+// Optional allowedMembers binds the hub append to that roster so concurrent room joins fail closed with relay.ErrRoomMembersChanged.
+func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text string, files []GroupFileRef, allowedMembers ...string) (relay.RoomMessageRecord, WireMessage, error) {
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
 		return relay.RoomMessageRecord{}, WireMessage{}, err
@@ -33,7 +34,7 @@ func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text strin
 		Mentions:   ParseGroupMentions(text, members),
 		Files:      files,
 	}
-	rec, err := m.sendWireMessage(ctx, g, wire)
+	rec, err := m.sendWireMessage(ctx, g, wire, allowedMembers...)
 	if err != nil {
 		return relay.RoomMessageRecord{}, WireMessage{}, err
 	}
@@ -44,7 +45,8 @@ func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text strin
 }
 
 // SendCatMessage encrypts and sends ONLY a cat's final dialogue text (never local tool traces) to the room.
-func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catName, catColor, catAdapter, replyTo, text string, files []GroupFileRef) (relay.RoomMessageRecord, WireMessage, error) {
+// Optional allowedMembers binds the hub append to that roster so concurrent room joins fail closed with relay.ErrRoomMembersChanged.
+func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catName, catColor, catAdapter, replyTo, text string, files []GroupFileRef, allowedMembers ...string) (relay.RoomMessageRecord, WireMessage, error) {
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
 		return relay.RoomMessageRecord{}, WireMessage{}, err
@@ -69,7 +71,7 @@ func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catNa
 		Mentions:   ParseGroupMentions(text, members),
 		Files:      files,
 	}
-	rec, err := m.sendWireMessage(ctx, g, wire)
+	rec, err := m.sendWireMessage(ctx, g, wire, allowedMembers...)
 	if err != nil {
 		return relay.RoomMessageRecord{}, WireMessage{}, err
 	}
@@ -107,7 +109,7 @@ func (m *GroupManager) BroadcastWorking(ctx context.Context, groupID, catID, cat
 	_ = m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/working", map[string]string{"ct": ct}, nil)
 }
 
-func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wire WireMessage) (relay.RoomMessageRecord, error) {
+func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wire WireMessage, allowedMembers ...string) (relay.RoomMessageRecord, error) {
 	if !IsSafeGroupIdentifier(g.ID) {
 		return relay.RoomMessageRecord{}, ErrInvalidGroupIdentifier
 	}
@@ -127,13 +129,17 @@ func (m *GroupManager) sendWireMessage(ctx context.Context, g store.CatGroup, wi
 	if err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
-	var rec relay.RoomMessageRecord
-	if err := m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/messages", map[string]any{
+	body := map[string]any{
 		"msgId":      msgID,
 		"epoch":      g.Epoch,
 		"ct":         ct,
 		"hideSender": true,
-	}, &rec); err != nil {
+	}
+	if len(allowedMembers) > 0 {
+		body["allowedMembers"] = allowedMembers
+	}
+	var rec relay.RoomMessageRecord
+	if err := m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/messages", body, &rec); err != nil {
 		return relay.RoomMessageRecord{}, err
 	}
 	// Populate local authenticated sender for immediate caller use (relay stores empty sender_device_id when all members are v2).

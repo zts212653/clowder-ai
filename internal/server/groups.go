@@ -655,16 +655,7 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	isExplicitHuman := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
 	needApproval := false
 	if !isExplicitHuman {
-		switch g.WakePolicy {
-		case store.GroupWakeAll:
-			needApproval = false
-		case store.GroupWakeFriends:
-			// Fail-closed against live hub membership so expanding a group with a non-friend
-			// never widens auto-send permissions beyond trusted friends.
-			needApproval = !s.remoteState.groups.AllRemoteMembersAreFriends(r.Context(), g.ID)
-		default:
-			needApproval = true
-		}
+		needApproval, _ = s.authorizeGroupAutoSend(r.Context(), g.ID)
 	}
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
@@ -724,8 +715,12 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	seq, _, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, stagedFiles, aid, false)
+	seq, _, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, stagedFiles, aid, groupSendOpts{isExplicitHuman: isExplicitHuman})
 	if serr != nil {
+		if errors.Is(serr, errGroupSendApprovalRequired) {
+			s.downgradeGroupSendToApproval(w, r, g, body.Text, stagedFiles, body.TopicID, aid)
+			return
+		}
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
 	}

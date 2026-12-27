@@ -36,12 +36,20 @@ func IsSafeGroupIdentifier(s string) bool {
 // and reports true only when at least one remote member is present and every remote member is
 // currently a confirmed local friend.
 func (m *GroupManager) AllRemoteMembersAreFriends(ctx context.Context, groupID string) bool {
+	_, ok := m.VerifyAllRemoteMembersAreFriends(ctx, groupID)
+	return ok
+}
+
+// VerifyAllRemoteMembersAreFriends is like AllRemoteMembersAreFriends and additionally returns
+// the exact verified member device IDs (including self) so outbound broadcasts can be bound to
+// that recipient roster against concurrent room joins.
+func (m *GroupManager) VerifyAllRemoteMembersAreFriends(ctx context.Context, groupID string) ([]string, bool) {
 	if !IsSafeGroupIdentifier(groupID) {
-		return false
+		return nil, false
 	}
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	var resp struct {
 		Members []relay.RoomMemberRecord `json:"members"`
@@ -49,24 +57,30 @@ func (m *GroupManager) AllRemoteMembersAreFriends(ctx context.Context, groupID s
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err != nil {
-		return false
+		return nil, false
 	}
 	myID := strings.TrimSpace(m.myDeviceID())
+	allowed := make([]string, 0, len(resp.Members))
 	remoteCount := 0
 	for _, mem := range resp.Members {
 		devID := strings.TrimSpace(mem.DeviceID)
 		if devID == "" {
-			return false
+			return nil, false
 		}
 		if myID != "" && devID == myID {
+			allowed = append(allowed, devID)
 			continue
 		}
 		remoteCount++
 		if !m.IsFriend(devID) {
-			return false
+			return nil, false
 		}
+		allowed = append(allowed, devID)
 	}
-	return remoteCount > 0
+	if remoteCount == 0 {
+		return nil, false
+	}
+	return allowed, true
 }
 
 var safeGroupImageMIMEs = map[string]bool{
