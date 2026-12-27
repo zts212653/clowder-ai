@@ -59,14 +59,15 @@
 }
 
 .sb-inbox-badge {
-  min-width: 19px;
-  height: 18px;
-  padding: 0 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4.5px;
   border-radius: 999px;
   background: var(--blue-solid);
   color: var(--blue-on-solid);
-  font-size: 0.78571rem;
+  font-size: 0.71429rem;
   font-weight: 600;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -191,8 +192,7 @@
   box-shadow: 0 0 0 1.8px var(--sb-partner-bg, var(--card));
 }
 
-.sb-companion-dot.is-organizing,
-.sb-companion-dot.is-unread {
+.sb-companion-dot.is-organizing {
   background: var(--blue);
 }
 
@@ -252,8 +252,13 @@
   line-height: 1.3;
 }
 
-.sb-partner-sub.is-organizing {
+.sb-partner-sub.is-organizing,
+.sb-partner-sub.is-unread {
   color: var(--blue);
+}
+
+.sb-partner-sub.is-unread {
+  font-weight: 500;
 }
 
 .sb-companion-setup-btn {

@@ -140,7 +140,8 @@ function SidebarTopNav({
   const companionActive = Boolean(
     isTopicSelectionAllowed && companionTopicId && activeTopicId === companionTopicId,
   );
-  const companionUnread = Boolean((companionTopic?.unreadCount ?? 0) > 0 && !companionActive);
+  const companionUnreadCount = companionActive ? 0 : (companionTopic?.unreadCount ?? 0);
+  const companionUnread = companionUnreadCount > 0;
   const companionWorking = companionTopic?.status === "working";
   const companionMainUnavailable = Boolean(companionMainAgent && !isAgentReady(companionMainAgent));
   const companionStatusText = buildCompanionSidebarStatus({
@@ -163,7 +164,7 @@ function SidebarTopNav({
         (companionMainAgent ? (
           <button
             type="button"
-            className={`sb-partner-card${companionActive ? " is-selected" : ""}`}
+            className={`sb-partner-card${companionActive ? " is-selected" : ""}${companionUnread ? " is-unread" : ""}`}
             onClick={onOpenCompanion}
             title={companionTooltip}
           >
@@ -174,13 +175,7 @@ function SidebarTopNav({
                 showHarnessCorner={false}
               />
               <span
-                className={`sb-companion-dot${
-                  companion?.organizing
-                    ? " is-organizing is-breathing"
-                    : companionUnread
-                      ? " is-unread"
-                      : ""
-                }`}
+                className={`sb-companion-dot${companion?.organizing ? " is-organizing is-breathing" : ""}`}
                 aria-hidden="true"
               />
             </span>
@@ -188,16 +183,35 @@ function SidebarTopNav({
               <span className="sb-partner-top">
                 <span className="sb-partner-title">{L("伙伴", "Companion")}</span>
                 <span className="sb-partner-catname">{companionMainAgent.displayName}</span>
-                {companionWorking && (
-                  <span className="sb-partner-right">
-                    <WorkingIndicator size={11} />
-                  </span>
-                )}
               </span>
-              <span className={`sb-partner-sub${companion?.organizing ? " is-organizing" : ""}`}>
+              <span
+                className={`sb-partner-sub${
+                  companion?.organizing
+                    ? " is-organizing"
+                    : companionUnread
+                      ? " is-unread"
+                      : ""
+                }`}
+              >
                 {companionStatusText}
               </span>
             </span>
+            {(companionWorking || companionUnread) && (
+              <span className="sb-partner-right">
+                {companionWorking && <WorkingIndicator size={11} />}
+                {companionUnread && (
+                  <span
+                    className="sb-inbox-badge"
+                    aria-label={L(
+                      `${companionUnreadCount} 条未读消息`,
+                      `${companionUnreadCount} unread`,
+                    )}
+                  >
+                    {companionUnreadCount > 99 ? "99+" : companionUnreadCount}
+                  </span>
+                )}
+              </span>
+            )}
           </button>
         ) : (
           <div
