@@ -1726,5 +1726,20 @@
     "webSec": null,
     "totalSec": null,
     "at": "2026-12-27T13:47:25Z"
+  },
+  "e28db3fbdf79b035636dfa3af08c0d70814ce995": {
+    "runId": 52119738896,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-test (windows-latest)",
+      "go-windows-shard (io)"
+    ],
+    "webRunSkipped": true,
+    "durV": 2,
+    "goSec": 132,
+    "webSec": null,
+    "totalSec": null,
+    "at": "2026-12-27T14:13:05Z"
   }
 }
