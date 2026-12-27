@@ -138,6 +138,44 @@
   flex-shrink: 0;
 }
 
+.social-rail-auto-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--amber-tint);
+  color: var(--amber);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 110ms ease, background 110ms ease, color 110ms ease;
+}
+
+.social-rail-auto-filter:hover {
+  filter: brightness(0.95);
+}
+
+.social-rail-auto-filter.is-active {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.social-rail-auto-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--amber);
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+.social-rail-row:hover .social-rail-auto-mark,
+.social-rail-row.is-selected .social-rail-auto-mark {
+  opacity: 1;
+}
+
 .social-circle-dot {
   width: 6px;
   height: 6px;

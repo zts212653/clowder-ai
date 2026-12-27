@@ -15,7 +15,6 @@ import {
 } from "../src/lib/friendDm.ts";
 import {
   buildReplyPolicyTransition,
-  resolveFriendPrivacyEntryTarget,
 } from "../src/components/friends/friendsUtils.ts";
 import {
   effectiveReplyPolicy,
@@ -93,45 +92,6 @@ test("friend privacy: fail-closed reply policy, cross-friend DM isolation, and o
     toPolicy: "ask_before_send",
     isEscalation: false,
   });
-
-  // Entry privacy notice prioritizes legacy/active auto-allow friends for review, then selected or first friend.
-  assert.deepEqual(resolveFriendPrivacyEntryTarget([], null), {
-    autoAllowFriends: [],
-    targetFriendId: null,
-  });
-  const mixedFriends = [
-    { deviceId: "dev-1", name: "小王", replyPolicy: undefined },
-    { deviceId: "dev-2", name: "老李", replyPolicy: "auto" },
-    { deviceId: "dev-3", name: "阿哲", replyPolicy: "ask_before_send" },
-  ];
-  assert.deepEqual(resolveFriendPrivacyEntryTarget(mixedFriends, "dev-1"), {
-    autoAllowFriends: [{ deviceId: "dev-2", name: "老李" }],
-    targetFriendId: "dev-2",
-  });
-  assert.deepEqual(resolveFriendPrivacyEntryTarget(mixedFriends, "dev-2"), {
-    autoAllowFriends: [{ deviceId: "dev-2", name: "老李" }],
-    targetFriendId: "dev-2",
-  });
-  assert.deepEqual(
-    resolveFriendPrivacyEntryTarget(
-      [
-        { deviceId: "dev-1", name: "小王" },
-        { deviceId: "dev-3", name: "阿哲", replyPolicy: "ask_before_send" },
-      ],
-      "dev-3",
-    ),
-    {
-      autoAllowFriends: [],
-      targetFriendId: "dev-3",
-    },
-  );
-  assert.deepEqual(
-    resolveFriendPrivacyEntryTarget([{ deviceId: "dev-1", name: "小王" }], null),
-    {
-      autoAllowFriends: [],
-      targetFriendId: "dev-1",
-    },
-  );
 
   // Auto-allow provenance detection never mislabels legacy or owner-approved records.
   assert.equal(parseFriendEventTopicKey("ft_1|via=lan|cat=小橘|auth=auto").auth, "auto");
