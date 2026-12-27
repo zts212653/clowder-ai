@@ -25,6 +25,8 @@ export interface OwnedNodeView {
 
 export interface OwnedNodesSnapshot {
   localDeviceId: string;
+  enabled?: boolean;
+  remoteDisabled?: boolean;
   localDeviceName: string;
   fingerprint: string;
   effectivePort: number;
@@ -130,6 +132,7 @@ export function ownedNodeToPairedHost(node: OwnedNodeView, fallbackRelayUrl = ""
   const mergedLan = cleanLanAddrs([...(node.manualLanAddrs ?? []), ...(node.lanAddrs ?? [])]);
   return {
     deviceId: node.deviceId,
+    ownedNode: true,
     deviceName: node.name || node.deviceId,
     relayUrl: (node.relayUrl || fallbackRelayUrl || "").replace(/\/+$/, ""),
     signPubB64: node.signPub,
@@ -145,7 +148,8 @@ export async function fetchLocalOwnedDevices(): Promise<OwnedNodesSnapshot | nul
   try {
     const res = await fetch("/api/v1/devices", { cache: "no-store" });
     if (!res.ok) return null;
-    return (await res.json()) as OwnedNodesSnapshot;
+    const snap = (await res.json()) as OwnedNodesSnapshot;
+    return snap.localDeviceId && Array.isArray(snap.nodes) ? snap : null;
   } catch {
     return null;
   }
@@ -177,15 +181,22 @@ export async function pairLocalOwnedDevice(payload: {
 }
 
 export async function removeLocalOwnedDevice(deviceId: string): Promise<void> {
-  await fetch(`/api/v1/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+  const res = await fetch(`/api/v1/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error((await res.text()) || `HTTP ${res.status}`);
 }
 
 export async function mergeOwnedNodesIntoHostMap(
   hosts: Map<string, RelayHostState>,
   nodes: readonly OwnedNodeView[],
-  fallbackRelayUrl = "",
+  fallbackRelayUrl: string,
+  remove: (id: string) => Promise<void>,
 ): Promise<boolean> {
   let changed = false;
+  const writes: Promise<void>[] = [];
+  const ids = new Set(nodes.map((n) => n.deviceId));
+  for (const h of hosts.values()) {
+    if (h.ownedNode && !ids.has(h.deviceId)) writes.push(remove(h.deviceId));
+  }
   for (const node of nodes) {
     const rec = ownedNodeToPairedHost(node, fallbackRelayUrl);
     const existing = hosts.get(node.deviceId);
@@ -198,7 +209,7 @@ export async function mergeOwnedNodesIntoHostMap(
         if (node.latencyMs) next.latencyMs = node.latencyMs;
       }
       hosts.set(node.deviceId, next);
-      await savePairedHost(rec);
+      writes.push(savePairedHost(rec));
       changed = true;
       continue;
     }
@@ -206,14 +217,15 @@ export async function mergeOwnedNodesIntoHostMap(
     const lanDiff = nextLan.join(",") !== (existing.lanAddrs ?? []).join(",");
     const relayDiff = Boolean(rec.relayUrl && !existing.relayUrl);
     const nameDiff = Boolean(rec.deviceName && rec.deviceName !== existing.deviceName);
-    if (lanDiff || relayDiff || nameDiff) {
+    if (!existing.ownedNode || lanDiff || relayDiff || nameDiff) {
+      existing.ownedNode = true;
       existing.lanAddrs = nextLan.length > 0 ? nextLan : undefined;
       if (relayDiff) existing.relayUrl = rec.relayUrl;
       if (nameDiff) existing.deviceName = rec.deviceName;
-      await savePairedHost(toPairedHostRecord(existing));
+      writes.push(savePairedHost(toPairedHostRecord(existing)));
       changed = true;
     }
-    if (node.status === "lan" && (!existing.sessionReady || existing.via !== "lan")) {
+    if (node.status === "lan" && (!existing.online || !existing.statusKnown || !existing.via)) {
       existing.online = true;
       existing.statusKnown = true;
       if (!existing.via) existing.via = "lan";
@@ -221,6 +233,7 @@ export async function mergeOwnedNodesIntoHostMap(
       changed = true;
     }
   }
+  await Promise.all(writes);
   return changed;
 }
 

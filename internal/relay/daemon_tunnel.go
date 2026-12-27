@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 
@@ -28,22 +29,18 @@ type tunnelSSEWriter struct {
 	onErr     func()
 }
 
-func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn, cfg Config, id *IdentityKey, env Envelope) {
-	m.handleHandshakeInitOn(ctx, conn, &m.writeMu, false, id, env)
-}
-
-func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, isDirect bool, id *IdentityKey, env Envelope) bool {
+func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, isDirect bool, id *IdentityKey, env Envelope) {
 	if env.SessionID == "" || len(env.Payload) == 0 {
-		return false
+		return
 	}
-	if m.Policy().DisableRemoteDevices {
+	if ctx.Err() != nil || m.CheckRemoteAccess() != nil {
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
-		return false
+		return
 	}
 	initMsg, t1, errMsg := verifyHandshakeInit(id.DeviceID(), env.Payload)
 	if errMsg != "" {
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
-		return false
+		return
 	}
 
 	var pairProof []byte
@@ -53,13 +50,13 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, t1, pairProof)
 	if authErr != nil {
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, authErr.Error())
-		return false
+		return
 	}
 
 	respRaw, cipherObj, errMsg := m.buildHandshakeResponse(id, env.SessionID, initMsg, newlyPaired)
 	if errMsg != "" {
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
-		return false
+		return
 	}
 
 	sess := &daemonSession{
@@ -72,11 +69,20 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 		sseCancel: make(map[string]context.CancelFunc),
 	}
 	m.mu.Lock()
+	// Authentication and key derivation run outside the session lock. Recheck
+	// the live grant here so Close/revoke cannot miss a half-built session.
+	cfg, _ := m.store.snapshot()
+	if ctx.Err() != nil || m.closed || m.policy.DisableRemoteDevices || !cfg.Enabled || (!isDirect && m.activeConn != conn) ||
+		!slices.ContainsFunc(cfg.Clients, func(c PairedClient) bool { return c.ClientID == sess.clientID && c.SignPub == initMsg.ClientSignPub }) {
+		m.mu.Unlock()
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
+		return
+	}
 	if prev := m.sessions[env.SessionID]; prev != nil {
 		if prev.conn != conn {
 			m.mu.Unlock()
 			m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "session_id_conflict")
-			return false
+			return
 		}
 		prev.closeAllSSE()
 	}
@@ -89,15 +95,14 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 		SessionID: env.SessionID,
 		Payload:   respRaw,
 	}); err != nil {
-		m.closeSession(env.SessionID)
-		return false
+		m.closeSession(conn, env.SessionID)
+		return
 	}
 
 	if newlyPaired {
 		m.notifyNewlyPairedClient(initMsg.ClientID)
 	}
 	m.notifyStatus()
-	return true
 }
 
 func (m *Manager) sendSessionErrorWithMu(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, sessionID, msg string) {
@@ -225,7 +230,7 @@ func (m *Manager) sendEncryptedFrame(ctx context.Context, conn *websocket.Conn, 
 	return conn.Write(wctx, websocket.MessageText, raw)
 }
 
-func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn, env Envelope) {
+func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn, env Envelope, work *sync.WaitGroup) {
 	m.mu.RLock()
 	sess := m.sessions[env.SessionID]
 	m.mu.RUnlock()
@@ -234,7 +239,7 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 	}
 	ct, err := base64.StdEncoding.DecodeString(env.Ct)
 	if err != nil {
-		m.closeSession(env.SessionID)
+		m.closeSession(conn, env.SessionID)
 		return
 	}
 	pt, err := sess.cipher.Open(env.Seq, ct)
@@ -245,7 +250,7 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 		if wmu == nil {
 			wmu = &m.writeMu
 		}
-		m.closeSession(env.SessionID)
+		m.closeSession(conn, env.SessionID)
 		_ = writeEnvelope(ctx, conn, wmu, Envelope{
 			Op:        "session_close",
 			SessionID: env.SessionID,
@@ -260,13 +265,13 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 
 	switch tf.Type {
 	case "ping":
-		go func() {
+		work.Go(func() {
 			_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "pong", ID: tf.ID})
-		}()
+		})
 	case "http_req":
-		go m.dispatchHTTP(ctx, conn, sess, tf)
+		work.Go(func() { m.dispatchHTTP(ctx, conn, sess, tf) })
 	case "sse_open":
-		go m.dispatchSSE(ctx, conn, sess, tf)
+		work.Go(func() { m.dispatchSSE(ctx, conn, sess, tf) })
 	case "sse_close":
 		sess.mu.Lock()
 		cancel := sess.sseCancel[tf.ID]

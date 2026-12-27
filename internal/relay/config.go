@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ var (
 	ErrInvalidRelayURL       = errors.New("invalid relayUrl: must be a valid http(s):// or ws(s):// URL")
 	ErrClientNotFound        = errors.New("paired client not found")
 	ErrNodeNotFound          = errors.New("owned device node not found")
+	ErrRemoteAccessOff       = errors.New("请先启用本机远程互联")
 	ErrRemoteDevicesDisabled = errors.New("远程设备功能已被当前宿主插件策略禁用")
 	ErrPublicRelayDisabled   = errors.New("公网中继已被当前宿主插件策略禁用")
 )
@@ -100,6 +102,7 @@ func IsCustomRelayURL(customURL string) bool {
 
 // PairedClient represents an authorized remote browser/phone or peer desktop identity.
 type PairedClient struct {
+	NodeID     string `json:"nodeId,omitempty"` // Set only by authenticated node pairing.
 	ClientID   string `json:"clientId"`
 	Name       string `json:"name"`
 	ClientKind string `json:"clientKind,omitempty"` // "" | "mobile" | "desktop"
@@ -194,6 +197,7 @@ type configStore struct {
 	cfg      Config
 	identity *IdentityKey
 	ticket   *pairingTicket
+	closed   bool
 }
 
 func newConfigStore(path string) (*configStore, error) {
@@ -278,6 +282,9 @@ func cloneConfig(cfg Config) Config {
 // commitLocked persists next to disk (when a path is configured) and only updates
 // in-memory cs.cfg after persistence succeeds so failed writes never pollute memory.
 func (cs *configStore) commitLocked(next Config) error {
+	if cs.closed {
+		return os.ErrClosed
+	}
 	if cs.path != "" {
 		raw, err := json.MarshalIndent(next, "", "  ")
 		if err != nil {
@@ -371,6 +378,9 @@ func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
+	if cs.closed {
+		return ActivePairing{}, os.ErrClosed
+	}
 	if p.DisableRemoteDevices {
 		return ActivePairing{}, ErrRemoteDevicesDisabled
 	}
@@ -386,10 +396,6 @@ func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string
 		return ActivePairing{}, err
 	}
 	exp := time.Now().Add(pairingTTL)
-	cs.ticket = &pairingTicket{
-		secret:    secret,
-		expiresAt: exp,
-	}
 	devID := cs.identity.DeviceID()
 	pairToken := ""
 	if isCustomRelayURLWithPolicy(cs.cfg.RelayURL, p) {
@@ -417,6 +423,10 @@ func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string
 	if err != nil {
 		return ActivePairing{}, fmt.Errorf("render pairing qr: %w", err)
 	}
+	cs.ticket = &pairingTicket{
+		secret:    secret,
+		expiresAt: exp,
+	}
 	return ActivePairing{
 		URL:         pairURL,
 		QRSVG:       svg,
@@ -440,6 +450,9 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clie
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
+	if cs.closed {
+		return false, os.ErrClosed
+	}
 	kind := normalizeClientKind(clientKind)
 	now := time.Now().UTC().Format(time.RFC3339)
 	for i := range cs.cfg.Clients {
@@ -501,23 +514,34 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clie
 	return true, nil
 }
 
-// RevokeClient removes a paired client by ID.
-func (cs *configStore) RevokeClient(clientID string) error {
+// Revoke a computer and every browser paired through it in one disk write.
+// Standalone browser pairings have no node ID and remain independent.
+func (cs *configStore) revoke(nodeID, clientID string) (map[string]bool, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	idx := -1
-	for i, c := range cs.cfg.Clients {
-		if c.ClientID == clientID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return ErrClientNotFound
-	}
 	next := cloneConfig(cs.cfg)
-	next.Clients = append(next.Clients[:idx], next.Clients[idx+1:]...)
-	return cs.commitLocked(next)
+	if clientID != "" {
+		i := slices.IndexFunc(next.Clients, func(c PairedClient) bool { return c.ClientID == clientID })
+		if i < 0 {
+			return nil, ErrClientNotFound
+		}
+		nodeID = next.Clients[i].NodeID
+	}
+	if nodeID != "" {
+		next.Nodes = slices.DeleteFunc(next.Nodes, func(n OwnedNode) bool { return n.DeviceID == nodeID })
+	}
+	if clientID == "" && len(next.Nodes) == len(cs.cfg.Nodes) {
+		return nil, ErrNodeNotFound
+	}
+	removed := map[string]bool{}
+	next.Clients = slices.DeleteFunc(next.Clients, func(c PairedClient) bool {
+		if (clientID != "" && c.ClientID == clientID) || (nodeID != "" && c.NodeID == nodeID) {
+			removed[c.ClientID] = true
+			return true
+		}
+		return false
+	})
+	return removed, cs.commitLocked(next)
 }
 
 // RenameClient updates a paired client's display name.
@@ -603,6 +627,18 @@ func mergeOwnedNode(existing *OwnedNode, incoming OwnedNode, now string) OwnedNo
 	return out
 }
 
+func (cfg *Config) upsertNode(node OwnedNode, now string) OwnedNode {
+	for i, n := range cfg.Nodes {
+		if n.DeviceID == strings.TrimSpace(node.DeviceID) {
+			cfg.Nodes[i] = mergeOwnedNode(&n, node, now)
+			return cfg.Nodes[i]
+		}
+	}
+	saved := mergeOwnedNode(nil, node, now)
+	cfg.Nodes = append(cfg.Nodes, saved)
+	return saved
+}
+
 // UpsertNode persists a same-sovereignty owned host node in relay.json.
 func (cs *configStore) UpsertNode(node OwnedNode) (OwnedNode, error) {
 	cs.mu.Lock()
@@ -616,21 +652,7 @@ func (cs *configStore) UpsertNode(node OwnedNode) (OwnedNode, error) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	next := cloneConfig(cs.cfg)
-	idx := -1
-	for i := range next.Nodes {
-		if next.Nodes[i].DeviceID == id {
-			idx = i
-			break
-		}
-	}
-	var saved OwnedNode
-	if idx >= 0 {
-		saved = mergeOwnedNode(&next.Nodes[idx], node, now)
-		next.Nodes[idx] = saved
-	} else {
-		saved = mergeOwnedNode(nil, node, now)
-		next.Nodes = append(next.Nodes, saved)
-	}
+	saved := next.upsertNode(node, now)
 	if err := cs.commitLocked(next); err != nil {
 		return OwnedNode{}, err
 	}
@@ -638,7 +660,7 @@ func (cs *configStore) UpsertNode(node OwnedNode) (OwnedNode, error) {
 }
 
 // UpdateNode renames an owned node and/or updates its user-configured manual LAN addresses.
-func (cs *configStore) UpdateNode(deviceID string, name *string, manualLANAddrs *[]string) (OwnedNode, error) {
+func (cs *configStore) UpdateNode(deviceID string, name *string, manualLANAddrs *[]string, metadata *OwnedNode) (OwnedNode, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	id := strings.TrimSpace(deviceID)
@@ -666,30 +688,23 @@ func (cs *configStore) UpdateNode(deviceID string, name *string, manualLANAddrs 
 	if manualLANAddrs != nil {
 		next.Nodes[idx].ManualLANAddrs = append([]string(nil), (*manualLANAddrs)...)
 	}
+	if metadata != nil {
+		n := &next.Nodes[idx]
+		if n.SignPub != metadata.SignPub {
+			return OwnedNode{}, ErrNodeNotFound
+		}
+		if n.Name == id && metadata.Name != "" {
+			n.Name = metadata.Name
+		}
+		if len(metadata.LANAddrs) > 0 {
+			n.LANAddrs = metadata.LANAddrs
+		}
+		n.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	if err := cs.commitLocked(next); err != nil {
 		return OwnedNode{}, err
 	}
 	return next.Nodes[idx], nil
-}
-
-// RemoveNode removes an owned host node by deviceId, immediately invalidating its pinned public key.
-func (cs *configStore) RemoveNode(deviceID string) error {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	id := strings.TrimSpace(deviceID)
-	idx := -1
-	for i := range cs.cfg.Nodes {
-		if cs.cfg.Nodes[i].DeviceID == id {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return ErrNodeNotFound
-	}
-	next := cloneConfig(cs.cfg)
-	next.Nodes = append(next.Nodes[:idx], next.Nodes[idx+1:]...)
-	return cs.commitLocked(next)
 }
 
 // AuthenticateNodePair verifies the one-time 5-minute pairing ticket against transcript/pairProof,
@@ -724,63 +739,27 @@ func (cs *configStore) AuthenticateNodePair(node OwnedNode, client *PairedClient
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	next := cloneConfig(cs.cfg)
-	idx := -1
-	for i := range next.Nodes {
-		if next.Nodes[i].DeviceID == id {
-			idx = i
-			break
-		}
-	}
-	var saved OwnedNode
-	if idx >= 0 {
-		saved = mergeOwnedNode(&next.Nodes[idx], node, now)
-		next.Nodes[idx] = saved
-	} else {
-		saved = mergeOwnedNode(nil, node, now)
-		next.Nodes = append(next.Nodes, saved)
-	}
-
+	saved := next.upsertNode(node, now)
 	clientPaired := false
-	if client != nil && strings.TrimSpace(client.ClientID) != "" && strings.TrimSpace(client.SignPub) != "" {
-		cPub, err := DecodeB64U(client.SignPub)
-		if err == nil && len(cPub) == 65 && KeyIDFromPublicBytes(cPub) == strings.TrimSpace(client.ClientID) {
-			cid := strings.TrimSpace(client.ClientID)
-			cname := strings.TrimSpace(client.Name)
-			if cname == "" {
-				cname = saved.Name
-			}
-			ckind := normalizeClientKind(client.ClientKind)
-			if ckind == "" {
-				ckind = "desktop"
-			}
-			cIdx := -1
-			for i := range next.Clients {
-				if next.Clients[i].ClientID == cid {
-					cIdx = i
-					break
-				}
-			}
-			if cIdx >= 0 {
-				if next.Clients[cIdx].SignPub == client.SignPub {
-					next.Clients[cIdx].LastSeenAt = now
-					if cname != "" {
-						next.Clients[cIdx].Name = cname
-					}
-					if next.Clients[cIdx].ClientKind == "" {
-						next.Clients[cIdx].ClientKind = ckind
-					}
-				}
-			} else {
-				next.Clients = append(next.Clients, PairedClient{
-					ClientID:   cid,
-					Name:       cname,
-					ClientKind: ckind,
-					SignPub:    client.SignPub,
-					PairedAt:   now,
-					LastSeenAt: now,
-				})
-				clientPaired = true
-			}
+	if client != nil {
+		pub, err := DecodeB64U(client.SignPub)
+		if err != nil || len(pub) != 65 || KeyIDFromPublicBytes(pub) != client.ClientID {
+			return OwnedNode{}, false, errors.New("invalid desktop identity")
+		}
+		i := slices.IndexFunc(next.Clients, func(c PairedClient) bool { return c.ClientID == client.ClientID })
+		if i < 0 {
+			i = len(next.Clients)
+			next.Clients = append(next.Clients, PairedClient{ClientID: client.ClientID, SignPub: client.SignPub, PairedAt: now})
+			clientPaired = true
+		}
+		c := &next.Clients[i]
+		if c.SignPub != client.SignPub || c.NodeID != "" && c.NodeID != id {
+			return OwnedNode{}, false, errors.New("desktop identity already bound")
+		}
+		c.NodeID, c.ClientKind, c.LastSeenAt = id, "desktop", now
+		c.Name = strings.TrimSpace(client.Name)
+		if c.Name == "" {
+			c.Name = saved.Name
 		}
 	}
 

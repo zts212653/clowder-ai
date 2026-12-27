@@ -82,12 +82,7 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 		msgRateWindow:   defaultFriendMsgRateWindow,
 		dataDir:         baseDir,
 	}
-	if relayMgr != nil {
-		relayMgr.SetPeerHandlers(m.handleRelayPacket, m.handleRelayPeerStatus)
-		relayMgr.SetPeerMailboxHandler(m.triggerMailboxSync, m.handleRelayConnected)
-		relayMgr.SetLANAddrsProvider(m.ensureLANReadyForPairing, m.localLANAddrs)
-		relayMgr.SetNodesObserver(m.handleOwnedNodesChanged)
-	}
+	m.bindRelay()
 	return m, nil
 }
 
@@ -207,7 +202,8 @@ func (m *Manager) reconcileLANListener() {
 
 func (m *Manager) reconcileLANListenerWithForce(forceForPairing bool) {
 	st := m.store.snapshot()
-	active := m.isActivated(st) || m.hasOwnedNodes() || m.hasActivePairing() || forceForPairing
+	active := m.isActivated(st) || (m.relayMgr != nil && m.relayMgr.CheckRemoteAccess() == nil &&
+		(forceForPairing || m.relayMgr.HasActivePairing() || len(m.relayMgr.ListNodes()) > 0))
 	m.mu.Lock()
 	if m.bg.isClosed() {
 		m.mu.Unlock()
@@ -379,11 +375,14 @@ func (m *Manager) reconcileRelayDemand() {
 
 	st := m.store.snapshot()
 	hasGroups := m.hasGroups()
-	ownedNodes := m.relayMgr.ListNodes()
+	var ownedNodes []relay.OwnedNode
+	if m.relayMgr.CheckRemoteAccess() == nil {
+		ownedNodes = m.relayMgr.ListNodes()
+	}
 	if bgCtx.Err() != nil || m.bg.isClosed() {
 		return
 	}
-	needRelay := hasGroups || len(ownedNodes) > 0 || (st.IsActivated() && (len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0))
+	needRelay := hasGroups || (st.IsActivated() && (len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0))
 	m.relayMgr.SetDemandPeerRelay(needRelay)
 
 	seen := make(map[string]struct{}, len(st.Friends)+len(st.OutgoingRequests)+len(ownedNodes))

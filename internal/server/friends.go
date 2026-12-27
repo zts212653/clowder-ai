@@ -117,6 +117,9 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 // PauseFriendsLAN releases the isolated LAN direct listener and pauses group/friend background
 // writes before hot handover transfers directory ownership to the successor.
 func (s *Server) PauseFriendsLAN() {
+	if s.remoteState.relay != nil {
+		s.remoteState.relay.Close()
+	}
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.Close()
 	}
@@ -127,6 +130,9 @@ func (s *Server) PauseFriendsLAN() {
 
 // ResumeFriendsLAN restarts friends and groups background loops if a hot handover rolls back.
 func (s *Server) ResumeFriendsLAN() {
+	if s.remoteState.relay != nil {
+		s.remoteState.relay.Start()
+	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.Start()
 	}

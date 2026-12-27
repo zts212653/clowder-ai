@@ -260,3 +260,61 @@ test("req() in remote mode preserves relay error message instead of desktop loca
     (relayClient as unknown as Record<string, unknown>).request = origRequest;
   }
 });
+
+test("empty owned-device snapshot forgets linked hosts but preserves manual pairings", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const { loadPairedHosts } = await import("../src/lib/relayCrypto.ts");
+  const { hosts } = relayClient as unknown as { hosts: Map<string, object> };
+  hosts.set("manual", { deviceId: "manual", relayUrl: "", pairedAt: new Date().toISOString() });
+  const node = {
+    deviceId: "linked", name: "Laptop", fingerprint: "fp", signPub: "pub",
+    addedAt: "2026-12-20T00:00:00Z", status: "offline" as const, lanAddrs: [], manualLanAddrs: [],
+  };
+  try {
+    await relayClient.syncOwnedNodes([node]);
+    await relayClient.renameHost("linked", "Renamed");
+    const saved = (await loadPairedHosts()).find((h) => h.deviceId === "linked");
+    assert.ok(saved);
+    hosts.set("linked", saved);
+    await relayClient.syncOwnedNodes([]);
+    assert.deepEqual([...hosts.keys()], ["manual"]);
+    assert.ok(!(await loadPairedHosts()).some((h) => h.deviceId === "linked"));
+  } finally {
+    await relayClient.removeHost("manual");
+    await relayClient.removeHost("linked");
+  }
+});
+
+test("timed-out direct request probes and resets only the direct session", async (t) => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const mgr = relayClient as unknown as Record<string, Map<string, unknown>>;
+  const direct = { readyState: 1, send: t.mock.fn(), close: t.mock.fn() };
+  const relay = { ...direct, close: t.mock.fn() };
+  const deviceId = "direct-test";
+  const sess = {
+    deviceId, sessionId: "sid", directWs: direct, sendChain: Promise.resolve(),
+    pendingHttp: new Map(), sseStreams: new Map(), cipher: { sealBytes: async () => ({ seq: 1, ctB64: "x" }) },
+  };
+  mgr.hosts.set(deviceId, { deviceId, relayUrl: "https://test" });
+  mgr.sessions.set(deviceId, sess);
+  mgr.sessionById.set("sid", sess);
+  mgr.sockets.set("https://test|", relay);
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    const timeout = assert.rejects(relayClient.request("/api/v1/health", { timeoutMs: 10 }, deviceId), /超时|timed out/);
+    await flush();
+    t.mock.timers.tick(10);
+    await timeout;
+    await flush();
+    assert.equal(direct.send.mock.callCount(), 2);
+    t.mock.timers.tick(4000);
+    await flush();
+    assert.equal(relay.close.mock.callCount(), 0);
+    assert.equal(direct.close.mock.callCount(), 1);
+    assert.equal(mgr.sessions.has(deviceId), false);
+  } finally {
+    mgr.sockets.delete("https://test|");
+    await relayClient.removeHost(deviceId);
+  }
+});

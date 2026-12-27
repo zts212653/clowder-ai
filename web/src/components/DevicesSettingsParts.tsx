@@ -361,7 +361,7 @@ export function DevicesConnectedHostsSection({
           clientSignPub: clientIdPub.clientSignPub,
           clientName: localDeviceName?.trim() || undefined,
         });
-        await relayClient.syncOwnedNodes([node]);
+        await relayClient.refreshOwnedNodes();
         void relayClient.ensureSession(node.deviceId).catch(() => {});
         deviceName = node.name || node.deviceId;
       } catch (pairErr) {
@@ -498,8 +498,9 @@ export function DevicesConnectedHostsSection({
                       title={L("移除此电脑", "Remove computer")}
                       aria-label={L(`移除 ${h.deviceName}`, `Remove ${h.deviceName}`)}
                       onClick={() => {
-                        void removeLocalOwnedDevice(h.deviceId).catch(() => {});
-                        void relayClient.removeHost(h.deviceId);
+                        void removeLocalOwnedDevice(h.deviceId)
+                          .then(() => relayClient.removeHost(h.deviceId))
+                          .catch((err) => toast.error(String(err)));
                       }}
                     >
                       <Trash2 size={14} />

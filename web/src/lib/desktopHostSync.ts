@@ -1,7 +1,6 @@
-import type { Approval, InboxSnapshot, RelayStatusView, Topic } from "./api.ts";
+import type { Approval, InboxSnapshot, Topic } from "./api.ts";
 import { buildInboxPendingEntries, type InboxPendingEntry } from "./inbox.ts";
 import { relayClient, type RelayHostState } from "./relayClient.ts";
-import { tr } from "./i18n.ts";
 
 export const LOCAL_HOST_ID = "";
 
@@ -45,28 +44,6 @@ export function consumeOpenLocalDevicesSettings(): boolean {
   if (!pendingOpenLocalDevicesSettings) return false;
   pendingOpenLocalDevicesSettings = false;
   return true;
-}
-
-/**
- * Fetches the local daemon's identity directly via native fetch so it remains
- * reachable even while the desktop shell is viewing a remote host.
- */
-export async function fetchLocalHostIdentity(): Promise<LocalHostIdentity | null> {
-  if (typeof fetch !== "function" || relayClient.isRelayShell()) return null;
-  try {
-    const res = await fetch("/api/v1/relay/status", { cache: "no-store" });
-    if (!res.ok) return null;
-    const st = (await res.json()) as RelayStatusView;
-    const deviceName = st.deviceName?.trim() || tr("本机", "This computer");
-    relayClient.setDesktopClientName(deviceName);
-    return {
-      deviceId: st.deviceId || "",
-      deviceName,
-      remoteDisabled: Boolean(st.remoteDisabled),
-    };
-  } catch {
-    return null;
-  }
 }
 
 /**

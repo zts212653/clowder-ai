@@ -86,6 +86,7 @@ function useDevicesRelayState() {
 
   const applyStatus = useCallback((st: RelayStatusView, syncInputs: boolean) => {
     setStatus(st);
+    if (!st.enabled) setPairing(null);
     if (syncInputs) {
       setRelayMode(st.usingCustom ? "custom" : "official");
       setCustomRelayUrl(st.customRelayUrl || "");
@@ -105,14 +106,14 @@ function useDevicesRelayState() {
   useEffect(() => {
     void load(true);
     return subscribeGlobalEvents({
-      onRelayStatusUpdated: (st) => { setStatus(st); setEnabled(Boolean(st.enabled)); },
+      onRelayStatusUpdated: (st) => { applyStatus(st, false); setEnabled(Boolean(st.enabled)); },
       onRelayClientPaired: (client) => {
         setPairing(null);
         reportNotice(L(`已配对新设备：${client.name || "手机浏览器"}`, `Paired new device: ${client.name || "Mobile browser"}`));
         void load(false);
       },
     });
-  }, [L, load, reportNotice]);
+  }, [L, applyStatus, load, reportNotice]);
 
   useEffect(() => () => { if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current); }, []);
   useEffect(() => {

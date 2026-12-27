@@ -3,6 +3,8 @@ package relay
 import (
 	"context"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +36,39 @@ func (m *Manager) notifyNodesChanged() {
 	}
 }
 
+// CreatePairing generates a 5-minute single-use QR pairing code, embedding reachable LAN
+// addresses when available so same-LAN computers can pair and switch screens at 1ms latency.
+func (m *Manager) CreatePairing() (ActivePairing, error) {
+	if err := m.CheckRemoteAccess(); err != nil {
+		return ActivePairing{}, err
+	}
+	m.mu.RLock()
+	prepareLAN := m.prepareLANFn
+	lanAddrsFn := m.lanAddrsFn
+	m.mu.RUnlock()
+	if prepareLAN != nil {
+		prepareLAN()
+	}
+	var lanAddrs []string
+	if lanAddrsFn != nil {
+		lanAddrs = lanAddrsFn()
+	}
+	m.mu.Lock()
+	defer m.notifyNodesChanged()
+	defer m.mu.Unlock()
+	if err := m.checkRemoteAccessLocked(); err != nil {
+		return ActivePairing{}, err
+	}
+	pair, err := m.store.CreatePairingWithPolicyAndLAN(m.policy, lanAddrs)
+	if err == nil {
+		if m.pairingTimer != nil {
+			m.pairingTimer.Stop()
+		}
+		m.pairingTimer = time.AfterFunc(pairingTTL, m.notifyNodesChanged)
+	}
+	return pair, err
+}
+
 // HasActivePairing reports whether an unexpired pairing ticket is currently open.
 func (m *Manager) HasActivePairing() bool {
 	return m.store.HasActivePairing()
@@ -62,7 +97,7 @@ func (m *Manager) UpsertNode(node OwnedNode) (OwnedNode, error) {
 
 // UpdateNode renames an owned node or updates its manual LAN addresses.
 func (m *Manager) UpdateNode(deviceID string, name *string, manualLANAddrs *[]string) (OwnedNode, error) {
-	saved, err := m.store.UpdateNode(deviceID, name, manualLANAddrs)
+	saved, err := m.store.UpdateNode(deviceID, name, manualLANAddrs, nil)
 	if err != nil {
 		return OwnedNode{}, err
 	}
@@ -71,21 +106,44 @@ func (m *Manager) UpdateNode(deviceID string, name *string, manualLANAddrs *[]st
 	return saved, nil
 }
 
-// RemoveNode removes an owned host node and immediately notifies observers.
-func (m *Manager) RemoveNode(deviceID string) error {
-	if err := m.store.RemoveNode(deviceID); err != nil {
-		return err
+// RefreshNode only updates a still-trusted peer. A late reply must never recreate it.
+func (m *Manager) RefreshNode(node OwnedNode) {
+	if _, err := m.store.UpdateNode(node.DeviceID, nil, nil, &node); err == nil {
+		m.notifyStatus()
 	}
-	m.notifyStatus()
-	m.notifyNodesChanged()
+}
+
+func (m *Manager) RemoveNode(deviceID string) error {
+	return m.revoke(strings.TrimSpace(deviceID), "")
+}
+
+// CheckRemoteAccess gates owned devices independently of shared friend/group transports.
+func (m *Manager) CheckRemoteAccess() error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.checkRemoteAccessLocked()
+}
+
+func (m *Manager) checkRemoteAccessLocked() error {
+	if m.closed {
+		return os.ErrClosed
+	}
+	if m.policy.DisableRemoteDevices {
+		return ErrRemoteDevicesDisabled
+	}
+	m.store.mu.RLock()
+	defer m.store.mu.RUnlock()
+	if !m.store.cfg.Enabled {
+		return ErrRemoteAccessOff
+	}
 	return nil
 }
 
 // AuthenticateNodePair validates a bidirectional pairing proof against the active 5-minute ticket,
 // persisting both the peer OwnedNode and optional desktop browser PairedClient atomically.
 func (m *Manager) AuthenticateNodePair(node OwnedNode, client *PairedClient, transcript, pairProof []byte) (OwnedNode, bool, error) {
-	if m.Policy().DisableRemoteDevices {
-		return OwnedNode{}, false, ErrRemoteDevicesDisabled
+	if err := m.CheckRemoteAccess(); err != nil {
+		return OwnedNode{}, false, err
 	}
 	saved, clientPaired, err := m.store.AuthenticateNodePair(node, client, transcript, pairProof)
 	if err != nil {
@@ -99,21 +157,17 @@ func (m *Manager) AuthenticateNodePair(node OwnedNode, client *PairedClient, tra
 	return saved, clientPaired, nil
 }
 
-func (m *Manager) closeAllDirectSessions(reason string) {
+func (m *Manager) disableRemoteAccess() {
 	m.mu.Lock()
-	var directSessions []*daemonSession
-	for sid, s := range m.sessions {
-		if s.isDirect {
-			directSessions = append(directSessions, s)
-			delete(m.sessions, sid)
-		}
+	defer m.mu.Unlock()
+	if m.pairingTimer != nil {
+		m.pairingTimer.Stop()
 	}
-	m.mu.Unlock()
-	for _, s := range directSessions {
-		s.closeAllSSE()
-		if s.conn != nil {
-			_ = s.conn.CloseNow()
-		}
+	m.store.mu.Lock()
+	m.store.ticket = nil
+	m.store.mu.Unlock()
+	for _, cancel := range m.direct {
+		cancel()
 	}
 }
 
@@ -122,41 +176,35 @@ func (m *Manager) RevokeClient(clientID string) error {
 	if m.Policy().DisableRemoteDevices {
 		return ErrRemoteDevicesDisabled
 	}
-	if err := m.store.RevokeClient(clientID); err != nil {
+	if clientID == "" {
+		return ErrClientNotFound
+	}
+	return m.revoke("", clientID)
+}
+
+func (m *Manager) revoke(nodeID, clientID string) error {
+	revoked, err := m.store.revoke(nodeID, clientID)
+	if err != nil {
 		return err
 	}
 	var toDrop []*daemonSession
 	m.mu.Lock()
 	for sid, sess := range m.sessions {
-		if sess.clientID == clientID {
+		if revoked[sess.clientID] {
 			toDrop = append(toDrop, sess)
 			delete(m.sessions, sid)
 		}
 	}
-	relayConn := m.activeConn
 	m.mu.Unlock()
-
 	for _, sess := range toDrop {
 		sess.closeAllSSE()
-		conn := sess.conn
-		wmu := sess.writeMu
-		if conn == nil {
-			conn = relayConn
-		}
-		if wmu == nil {
-			wmu = &m.writeMu
-		}
-		if conn != nil {
-			_ = writeEnvelope(context.Background(), conn, wmu, Envelope{
-				Op:        "session_close",
-				SessionID: sess.sessionID,
-				Error:     "client_revoked",
-			})
-			if sess.isDirect {
-				_ = conn.CloseNow()
-			}
+		if sess.isDirect && sess.conn != nil {
+			_ = sess.conn.CloseNow()
+		} else if sess.conn != nil {
+			_ = writeEnvelope(context.Background(), sess.conn, sess.writeMu, Envelope{Op: "session_close", SessionID: sess.sessionID, Error: "client_revoked"})
 		}
 	}
+	m.notifyNodesChanged()
 	m.notifyStatus()
 	return nil
 }
@@ -182,15 +230,11 @@ func (m *Manager) ServeDirectTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "relay manager unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if m.Policy().DisableRemoteDevices {
-		http.Error(w, "remote_devices_disabled", http.StatusForbidden)
+	if err := m.CheckRemoteAccess(); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	cfg, id := m.store.snapshot()
-	if !cfg.Enabled {
-		http.Error(w, "remote access disabled", http.StatusForbidden)
-		return
-	}
+	id := m.Identity()
 
 	// Clear the LAN thin HTTP server's short Read/Write deadlines before WebSocket hijack.
 	rc := http.NewResponseController(w)
@@ -207,26 +251,40 @@ func (m *Manager) ServeDirectTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(wsReadLimit)
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
-	var writeMu sync.Mutex
-	var connSessMu sync.Mutex
-	connSessions := make(map[string]struct{})
+	m.mu.Lock()
+	if m.checkRemoteAccessLocked() != nil {
+		m.mu.Unlock()
+		cancel()
+		_ = conn.CloseNow()
+		return
+	}
+	m.direct[conn] = cancel
+	m.directWG.Add(1)
+	m.mu.Unlock()
+	defer m.directWG.Done()
+	var work sync.WaitGroup
+	defer work.Wait()
+	defer conn.CloseNow()
 	defer func() {
-		connSessMu.Lock()
-		ids := make([]string, 0, len(connSessions))
-		for sid := range connSessions {
-			ids = append(ids, sid)
+		cancel()
+		m.mu.Lock()
+		delete(m.direct, conn)
+		before := len(m.sessions)
+		for sid, s := range m.sessions {
+			if s.conn == conn {
+				delete(m.sessions, sid)
+				s.closeAllSSE()
+			}
 		}
-		connSessMu.Unlock()
-		for _, sid := range ids {
-			m.closeSession(sid)
+		changed := len(m.sessions) != before
+		m.mu.Unlock()
+		if changed {
+			m.notifyStatus()
 		}
 	}()
 
+	var writeMu sync.Mutex
 	for {
 		env, err := readEnvelope(ctx, conn)
 		if err != nil {
@@ -234,23 +292,11 @@ func (m *Manager) ServeDirectTunnel(w http.ResponseWriter, r *http.Request) {
 		}
 		switch env.Op {
 		case "hs_init":
-			if m.handleHandshakeInitOn(ctx, conn, &writeMu, true, id, env) {
-				connSessMu.Lock()
-				connSessions[env.SessionID] = struct{}{}
-				connSessMu.Unlock()
-			}
+			m.handleHandshakeInitOn(ctx, conn, &writeMu, true, id, env)
 		case "frame":
-			m.handleEncryptedFrame(ctx, conn, env)
+			m.handleEncryptedFrame(ctx, conn, env, &work)
 		case "session_close":
-			connSessMu.Lock()
-			_, owned := connSessions[env.SessionID]
-			if owned {
-				delete(connSessions, env.SessionID)
-			}
-			connSessMu.Unlock()
-			if owned {
-				m.closeSession(env.SessionID)
-			}
+			m.closeSession(conn, env.SessionID)
 		}
 	}
 }

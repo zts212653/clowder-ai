@@ -45,6 +45,8 @@ type OwnedNodeView struct {
 
 // OwnedNodesSnapshot summarizes this host and all linked same-sovereignty computers.
 type OwnedNodesSnapshot struct {
+	Enabled         bool            `json:"enabled"`
+	RemoteDisabled  bool            `json:"remoteDisabled,omitempty"`
 	LocalDeviceID   string          `json:"localDeviceId"`
 	LocalDeviceName string          `json:"localDeviceName"`
 	Fingerprint     string          `json:"fingerprint"`
@@ -158,12 +160,14 @@ func (m *Manager) handleOwnedNodesChanged() {
 	m.notifyDevicesUpdated()
 }
 
-func (m *Manager) hasOwnedNodes() bool {
-	return m.relayMgr != nil && len(m.relayMgr.ListNodes()) > 0
-}
-
-func (m *Manager) hasActivePairing() bool {
-	return m.relayMgr != nil && m.relayMgr.HasActivePairing()
+func (m *Manager) checkDeviceAccess() error {
+	if m.relayMgr == nil {
+		return ErrRelayNotReady
+	}
+	if m.isClosed() {
+		return ErrManagerClosed
+	}
+	return m.relayMgr.CheckRemoteAccess()
 }
 
 func (m *Manager) ensureLANReadyForPairing() {
@@ -176,7 +180,15 @@ func (m *Manager) ensureLANReadyForPairing() {
 func (m *Manager) startLANListener(port int) (*lanServer, error) {
 	var onTunnel http.HandlerFunc
 	if m.relayMgr != nil {
-		onTunnel = m.relayMgr.ServeDirectTunnel
+		onTunnel = func(w http.ResponseWriter, r *http.Request) {
+			ctx, done, ok := m.bg.enterCtx(r.Context())
+			if !ok {
+				http.Error(w, ErrManagerClosed.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			defer done()
+			m.relayMgr.ServeDirectTunnel(w, r.WithContext(ctx))
+		}
 	}
 	return startLANServerWithTunnel(port, m.handleLANPacket, onTunnel)
 }
@@ -218,7 +230,7 @@ func ParsePairingInput(raw string) (*relay.PairingPayload, error) {
 
 // HasOwnedNodes reports whether at least one same-sovereignty owned computer is paired.
 func (m *Manager) HasOwnedNodes() bool {
-	return m != nil && m.hasOwnedNodes()
+	return m != nil && m.checkDeviceAccess() == nil && len(m.relayMgr.ListNodes()) > 0
 }
 
 // LocalAllCats returns all local cats (callable first) for same-sovereignty owned-device dispatch,
@@ -348,6 +360,8 @@ func (m *Manager) ListOwnedNodes(ctx context.Context) OwnedNodesSnapshot {
 	}
 	return OwnedNodesSnapshot{
 		LocalDeviceID:   rv.DeviceID,
+		RemoteDisabled:  rv.RemoteDisabled,
+		Enabled:         rv.Enabled,
 		LocalDeviceName: rv.DeviceName,
 		Fingerprint:     rv.Fingerprint,
 		EffectivePort:   lanPort,
@@ -399,13 +413,14 @@ func buildOwnedNodeView(n relay.OwnedNode, ls LivePeerState, cats []FriendCat) O
 
 // PairOwnedNode performs one-step bidirectional pairing using a `#pair=` link from another of the user's computers.
 func (m *Manager) PairOwnedNode(ctx context.Context, rawInput, clientID, clientSignPub, clientName string) (OwnedNodeView, error) {
+	if err := m.checkDeviceAccess(); err != nil {
+		return OwnedNodeView{}, err
+	}
 	id, err := m.identity()
 	if err != nil {
 		return OwnedNodeView{}, err
 	}
-	if m.relayMgr.Policy().DisableRemoteDevices {
-		return OwnedNodeView{}, relay.ErrRemoteDevicesDisabled
-	}
+
 	parsed, err := ParsePairingInput(rawInput)
 	if err != nil {
 		return OwnedNodeView{}, err
@@ -423,10 +438,7 @@ func (m *Manager) PairOwnedNode(ctx context.Context, rawInput, clientID, clientS
 	}
 
 	m.ensureLANReadyForPairing()
-	if !m.relayMgr.Status().Connected && m.relayMgr.EffectiveRelayURL() != "" {
-		m.relayMgr.SetDemandPeerRelay(true)
-		defer m.reconcileRelayDemand()
-	}
+	defer m.reconcileLANListener()
 
 	reqID, err := newReqID("np_")
 	if err != nil {
@@ -485,6 +497,9 @@ func (m *Manager) PairOwnedNode(ctx context.Context, rawInput, clientID, clientS
 		relayURL = parsed.Relay
 	}
 	lanAddrs := filterLANAddrsExcluding(cleanAddrList(append(parsed.LANAddrs, ack.LANAddrs...)), m.localLANAddrs())
+	if err := m.checkDeviceAccess(); err != nil {
+		return OwnedNodeView{}, err
+	}
 	saved, err := m.relayMgr.UpsertNode(relay.OwnedNode{
 		DeviceID:   parsed.DeviceID,
 		SignPub:    parsed.SignPub,
@@ -510,6 +525,9 @@ func (m *Manager) PairOwnedNode(ctx context.Context, rawInput, clientID, clientS
 
 // ProbeOwnedNode checks live LAN/relay reachability and refreshes remote cats & LAN addresses.
 func (m *Manager) ProbeOwnedNode(ctx context.Context, query string) (OwnedNodeView, error) {
+	if err := m.checkDeviceAccess(); err != nil {
+		return OwnedNodeView{}, err
+	}
 	id, err := m.identity()
 	if err != nil {
 		return OwnedNodeView{}, err
@@ -621,8 +639,8 @@ func (m *Manager) RemoveOwnedNode(deviceID string) error {
 }
 
 func (m *Manager) handleIncomingNodePair(ctx context.Context, id *relay.IdentityKey, raw []byte, via TransportVia) ([]byte, error) {
-	if m.relayMgr == nil {
-		return nil, ErrRelayNotReady
+	if err := m.checkDeviceAccess(); err != nil {
+		return nil, err
 	}
 	opened, err := OpenPacket(id, raw, nil)
 	if err != nil {
@@ -713,13 +731,12 @@ func (m *Manager) syncOwnedNodeMetadata(node relay.OwnedNode, remoteDeviceName s
 	if !nameChanged && !lanChanged {
 		return
 	}
-	upd := node
+	upd := relay.OwnedNode{DeviceID: node.DeviceID, SignPub: node.SignPub}
 	if nameChanged {
 		upd.Name = remoteDeviceName
 	}
 	if lanChanged {
 		upd.LANAddrs = filteredLAN
 	}
-	upd.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
-	_, _ = m.relayMgr.UpsertNode(upd)
+	m.relayMgr.RefreshNode(upd)
 }

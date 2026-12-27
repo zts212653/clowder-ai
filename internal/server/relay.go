@@ -69,9 +69,9 @@ func (s *Server) syncHostRelayPolicy() {
 
 func writeRelayError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, relay.ErrRemoteDevicesDisabled), errors.Is(err, relay.ErrPublicRelayDisabled):
+	case errors.Is(err, relay.ErrRemoteAccessOff), errors.Is(err, relay.ErrRemoteDevicesDisabled), errors.Is(err, relay.ErrPublicRelayDisabled):
 		writeErr(w, http.StatusForbidden, err)
-	case errors.Is(err, relay.ErrClientNotFound):
+	case errors.Is(err, relay.ErrClientNotFound), errors.Is(err, relay.ErrNodeNotFound):
 		writeErr(w, http.StatusNotFound, err)
 	default:
 		writeErr(w, http.StatusBadRequest, err)
