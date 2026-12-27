@@ -29,6 +29,7 @@ import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
+import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
@@ -98,11 +99,14 @@ export interface AppWorkspaceShellProps {
   worktrees: ReturnType<typeof useTopicWorktrees>;
   actions: ReturnType<typeof useTopicActions>;
   windowState: ReturnType<typeof useDesktopWindowAndBadges>;
+  multiHost: DesktopMultiHostState;
+  inboxPendingCount: number;
+  topHostSwitcher?: React.ReactNode;
 }
 
 type SidebarSlotProps = Pick<
   AppWorkspaceShellProps,
-  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState"
+  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
 >;
 
 function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
@@ -162,6 +166,8 @@ function AppSidebarSlot({
   extras,
   actions,
   windowState,
+  inboxPendingCount,
+  topHostSwitcher,
 }: SidebarSlotProps) {
   const handlers = buildSidebarHandlers({ nav, workspace, extras });
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -191,7 +197,7 @@ function AppSidebarSlot({
         chatViewActive={nav.chatViewActive}
         newTopicActive={nav.showDraftCanvas}
         inboxActive={nav.inboxOpen}
-        inboxPendingCount={windowState.inboxPendingCount}
+        inboxPendingCount={inboxPendingCount}
         inboxButtonRef={nav.inboxButtonRef}
         companion={extras.companion}
         companionTopic={companionTopic}
@@ -207,6 +213,7 @@ function AppSidebarSlot({
         notificationsMuted={prefs.notificationPrefs.muted}
         onToggleMute={() => prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))}
         hideTopSearchBar={nav.customDesktopTitlebar}
+        topHostSwitcher={topHostSwitcher}
         newTopicButtonPosition={prefs.newTopicButtonPosition}
         onSelectTopic={nav.openTopicById}
         onToggleInbox={nav.toggleInboxDrawer}
@@ -435,7 +442,8 @@ function AppNavRailSlot({
   workspace,
   modals,
   extras,
-}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras">) {
+  multiHost,
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "multiHost">) {
   const toggleView = (active: boolean, open: () => void) =>
     active ? nav.returnToChatView() : open();
 
@@ -459,9 +467,11 @@ function AppNavRailSlot({
       friendsPendingCount={extras.friendsSnapshot?.incomingRequests?.length ?? 0}
       activePluginKey={nav.activeSidebarSlot?.key ?? null}
       settingsOpen={modals.settingsOpen}
-      cliUpdatableCount={nav.cliUpdatableCount}
+      cliUpdatableCount={multiHost.isRemoteHost ? 0 : nav.cliUpdatableCount}
       onOpenWorks={() => toggleView(nav.worksOpen, () => nav.openWorkLibrary(null, null))}
-      onOpenLibrary={() => toggleView(nav.libraryOpen, nav.openLibraryView)}
+      onOpenLibrary={
+        multiHost.isRemoteHost ? undefined : () => toggleView(nav.libraryOpen, nav.openLibraryView)
+      }
       onOpenUsage={() => toggleView(nav.usageOpen, nav.openUsageView)}
       onOpenData={() => toggleView(nav.dataOpen, nav.openDataView)}
       onOpenSchedules={() => toggleView(nav.schedulesOpen, nav.openSchedulesView)}
@@ -470,6 +480,10 @@ function AppNavRailSlot({
         toggleView(nav.activeSidebarSlot?.key === slot.key, () => nav.openPluginSlot(slot.key))
       }
       onOpenSettings={() => {
+        if (multiHost.isRemoteHost) {
+          multiHost.openLocalDevicesSettings(() => modals.openSettingsTab("devices"));
+          return;
+        }
         modals.setSettingsFocusMemberAdd(false);
         modals.setSettingsInitialTab("general");
         modals.setSettingsOpen(true);
@@ -551,6 +565,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
   const {
     nav, activeTopic, activeTopicWorks, approvalsById, onMigrationStarted, onOpenTopic,
     workspace, prefs, modals, extras, workbench, stream, worktrees, actions, windowState,
+    multiHost, inboxPendingCount, topHostSwitcher,
   } = props;
   const hasSecondaryView = Boolean(
     nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
@@ -564,6 +579,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         workspace={workspace}
         modals={modals}
         extras={extras}
+        multiHost={multiHost}
       />
 
       <AppSidebarSlot
@@ -574,6 +590,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         extras={extras}
         actions={actions}
         windowState={windowState}
+        inboxPendingCount={inboxPendingCount}
+        topHostSwitcher={topHostSwitcher}
       />
 
       <main
@@ -638,6 +656,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         workbench={workbench}
         actions={actions}
         windowState={windowState}
+        multiHost={multiHost}
       />
     </div>
   );

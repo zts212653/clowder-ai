@@ -1145,9 +1145,12 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 	transcript := []byte("pair-transcript-1")
 	proof := ComputePairProof(cs.ticket.secret, transcript)
-	newlyPaired, err := cs.AuthenticateClient("client-1", "pub-1", "My Phone", transcript, proof)
+	newlyPaired, err := cs.AuthenticateClient("client-1", "pub-1", "My Phone", "desktop", transcript, proof)
 	if err != nil || !newlyPaired {
 		t.Fatalf("AuthenticateClient initial pair: newlyPaired=%v err=%v", newlyPaired, err)
+	}
+	if snap, _ := cs.snapshot(); len(snap.Clients) != 1 || snap.Clients[0].ClientKind != "desktop" {
+		t.Fatalf("expected desktop clientKind to persist, got %+v", snap.Clients)
 	}
 
 	// 3. Simulate disk persistence failure by pointing cs.path beneath a regular file (portable across Unix & Windows).
@@ -1178,7 +1181,7 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 	transcript2 := []byte("pair-transcript-2")
 	proof2 := ComputePairProof(cs.ticket.secret, transcript2)
-	if paired, err := cs.AuthenticateClient("client-2", "pub-2", "Ghost Phone", transcript2, proof2); err == nil || paired {
+	if paired, err := cs.AuthenticateClient("client-2", "pub-2", "Ghost Phone", "unknown-kind", transcript2, proof2); err == nil || paired {
 		t.Fatalf("expected AuthenticateClient to fail when save fails, got paired=%v err=%v", paired, err)
 	}
 	if got, _ := cs.snapshot(); !reflect.DeepEqual(got, beforeDiskFail) {

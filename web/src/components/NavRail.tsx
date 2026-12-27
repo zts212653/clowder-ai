@@ -41,7 +41,7 @@ interface NavRailProps {
   settingsOpen?: boolean;
   cliUpdatableCount?: number;
   onOpenWorks: () => void;
-  onOpenLibrary: () => void;
+  onOpenLibrary?: () => void;
   onOpenUsage: () => void;
   onOpenData: () => void;
   onOpenSchedules: () => void;
@@ -160,16 +160,18 @@ function NavRailTools({
       >
         <Layers size={16} strokeWidth={1.85} />
       </button>
-      <button
-        type="button"
-        className={`nav-rail-btn${props.libraryActive ? " is-selected" : ""}`}
-        title={titles.libraryTitle}
-        aria-label={t("nav.library")}
-        aria-current={props.libraryActive ? "page" : undefined}
-        onClick={props.onOpenLibrary}
-      >
-        <BookMarked size={16} strokeWidth={1.85} />
-      </button>
+      {props.onOpenLibrary && (
+        <button
+          type="button"
+          className={`nav-rail-btn${props.libraryActive ? " is-selected" : ""}`}
+          title={titles.libraryTitle}
+          aria-label={t("nav.library")}
+          aria-current={props.libraryActive ? "page" : undefined}
+          onClick={props.onOpenLibrary}
+        >
+          <BookMarked size={16} strokeWidth={1.85} />
+        </button>
+      )}
       <button
         type="button"
         className={`nav-rail-btn${props.usageActive ? " is-selected" : ""}`}

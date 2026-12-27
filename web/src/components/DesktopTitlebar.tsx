@@ -2,7 +2,7 @@ import { WorkingIndicator } from "../ui/WorkingIndicator";
 import {
   AlertCircle, ArrowUp, Bell, BellOff, CheckCircle2, FileText, Globe, RefreshCw, Search,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import {
   applyAppUpdate, getAppUpdateState, openUpdateModal, subscribeAppUpdateState,
 } from "../lib/appUpdate";
@@ -29,6 +29,7 @@ interface DesktopTitlebarProps {
   onToggleMute: () => void;
   onOpenSearch: () => void;
   onOpenQuickBrowser?: () => void;
+  hostSwitcher?: ReactNode;
 }
 
 const INTERACTIVE_SELECTOR = "button, a, input, textarea, select, [data-no-drag='true']";
@@ -201,7 +202,7 @@ function useDesktopWindowState() {
   return winState;
 }
 
-function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
+function DesktopTitlebarLeft({ isMac, hostSwitcher }: { isMac: boolean; hostSwitcher?: ReactNode }) {
   const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
   return (
     <div className="dt-left">
@@ -220,6 +221,7 @@ function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
           <span className="dt-brand-name">Clowder AI</span>
         </div>
       )}
+      {hostSwitcher}
     </div>
   );
 }
@@ -288,6 +290,7 @@ export function DesktopTitlebar({
   onToggleMute,
   onOpenSearch,
   onOpenQuickBrowser,
+  hostSwitcher,
 }: DesktopTitlebarProps) {
   const { L } = useI18n();
   const isMac = platform === "darwin";
@@ -375,7 +378,7 @@ export function DesktopTitlebar({
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
       >
-        <DesktopTitlebarLeft isMac={isMac} />
+        <DesktopTitlebarLeft isMac={isMac} hostSwitcher={hostSwitcher} />
 
         <button
           type="button"

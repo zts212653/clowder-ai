@@ -45,7 +45,7 @@ func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn,
 	if initMsg.PairProof != "" {
 		pairProof, _ = DecodeB64U(initMsg.PairProof)
 	}
-	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, t1, pairProof)
+	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, t1, pairProof)
 	if authErr != nil {
 		m.sendSessionError(ctx, conn, env.SessionID, authErr.Error())
 		return

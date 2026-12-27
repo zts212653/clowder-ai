@@ -274,3 +274,44 @@
   font-size: 0.85714rem;
   line-height: 1.5;
 }
+
+.inbox-host-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.inbox-host-pill-name {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-host-chip {
+  height: 17px;
+  max-width: 110px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 0.71429rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.inbox-host-chip.is-remote {
+  background: var(--blue-tint);
+  color: var(--blue-hover);
+  font-weight: 550;
+}
+
+.inbox-host-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

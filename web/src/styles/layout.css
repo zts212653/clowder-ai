@@ -71,6 +71,32 @@
   flex: 1;
 }
 
+.crumb-remote-host {
+  height: 22px;
+  max-width: 140px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--blue-tint);
+  color: var(--blue-hover);
+  font-size: 0.78571rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  transition: background 110ms ease;
+}
+
+.crumb-remote-host:hover {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+}
+
+.crumb-remote-host span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .title-input {
   border: none;
   outline: none;

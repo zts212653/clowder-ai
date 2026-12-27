@@ -101,7 +101,7 @@ export const MESSAGES_ZH = {
   "settings.tab.cli": "CLI 工具",
   "settings.tab.plugins": "插件",
   "settings.tab.events": "外部事件收件口",
-  "settings.tab.devices": "远程设备",
+  "settings.tab.devices": "我的设备",
   "settings.tab.storage": "存储空间",
   "settings.tab.feedback": "意见反馈",
 
@@ -211,7 +211,7 @@ export const MESSAGES_EN: Record<MessageKey, string> = {
   "settings.tab.cli": "CLI Tools",
   "settings.tab.plugins": "Plugins",
   "settings.tab.events": "Event Ingress",
-  "settings.tab.devices": "Remote Devices",
+  "settings.tab.devices": "My Devices",
   "settings.tab.storage": "Storage",
   "settings.tab.feedback": "Feedback",
 

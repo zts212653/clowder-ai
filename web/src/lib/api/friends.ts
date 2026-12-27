@@ -4,6 +4,7 @@ import type { Topic } from "./topics.ts";
 export interface RelayPairedClient {
   clientId: string;
   name: string;
+  clientKind?: "mobile" | "desktop" | "";
   signPub: string;
   pairedAt: string;
   lastSeenAt?: string;
