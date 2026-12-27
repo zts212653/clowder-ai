@@ -435,12 +435,12 @@ function AppNavRailSlot({
   workspace,
   modals,
   extras,
-  windowState,
-}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "windowState">) {
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras">) {
+  const toggleView = (active: boolean, open: () => void) =>
+    active ? nav.returnToChatView() : open();
+
   return (
     <NavRail
-      chatActive={nav.chatViewActive}
-      chatUnreadCount={windowState.unreadBadgeCount}
       worksActive={nav.worksOpen}
       worksCount={workspace.works.length}
       libraryActive={nav.libraryOpen}
@@ -460,14 +460,15 @@ function AppNavRailSlot({
       activePluginKey={nav.activeSidebarSlot?.key ?? null}
       settingsOpen={modals.settingsOpen}
       cliUpdatableCount={nav.cliUpdatableCount}
-      onOpenChat={nav.returnToChatView}
-      onOpenWorks={() => nav.openWorkLibrary(null, null)}
-      onOpenLibrary={nav.openLibraryView}
-      onOpenUsage={nav.openUsageView}
-      onOpenData={nav.openDataView}
-      onOpenSchedules={nav.openSchedulesView}
-      onOpenFriends={nav.openFriendsView}
-      onOpenPluginSlot={(slot) => nav.openPluginSlot(slot.key)}
+      onOpenWorks={() => toggleView(nav.worksOpen, () => nav.openWorkLibrary(null, null))}
+      onOpenLibrary={() => toggleView(nav.libraryOpen, nav.openLibraryView)}
+      onOpenUsage={() => toggleView(nav.usageOpen, nav.openUsageView)}
+      onOpenData={() => toggleView(nav.dataOpen, nav.openDataView)}
+      onOpenSchedules={() => toggleView(nav.schedulesOpen, nav.openSchedulesView)}
+      onOpenFriends={() => toggleView(nav.friendsOpen, nav.openFriendsView)}
+      onOpenPluginSlot={(slot) =>
+        toggleView(nav.activeSidebarSlot?.key === slot.key, () => nav.openPluginSlot(slot.key))
+      }
       onOpenSettings={() => {
         modals.setSettingsFocusMemberAdd(false);
         modals.setSettingsInitialTab("general");
@@ -563,7 +564,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         workspace={workspace}
         modals={modals}
         extras={extras}
-        windowState={windowState}
       />
 
       <AppSidebarSlot
