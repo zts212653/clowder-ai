@@ -86,6 +86,7 @@ func (s *Server) handlePublishSocialProfile(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.fillSocialProfileAvatar(r.Context(), &in)
 	prof, localWarn, err := mgr.PublishProfile(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -102,6 +103,41 @@ func (s *Server) handlePublishSocialProfile(w http.ResponseWriter, r *http.Reque
 		"state":            st,
 		"localSyncWarning": localWarn,
 	})
+}
+
+// fillSocialProfileAvatar attaches the user's unified local human avatar when the
+// caller omitted it (e.g. approving a cat-drafted profile or saving text-only edits).
+func (s *Server) fillSocialProfileAvatar(ctx context.Context, in *relay.CommunityProfileInput) {
+	if in == nil || strings.TrimSpace(in.Avatar) != "" {
+		return
+	}
+	in.Avatar = s.resolveUserProfile(ctx).Avatar
+}
+
+// syncPublishedSocialAvatarAsync keeps an already-published public plaza card in sync
+// when the human explicitly updates their avatar in Settings or My Card.
+// It never auto-publishes an unpublished card.
+func (s *Server) syncPublishedSocialAvatarAsync(avatar string) {
+	mgr := s.remoteState.social
+	if mgr == nil {
+		return
+	}
+	cfg := mgr.Config()
+	if !cfg.Published || strings.TrimSpace(cfg.Draft.DisplayName) == "" {
+		return
+	}
+	next := cfg.Draft
+	next.Avatar = store.SanitizeUserAvatarLenient(avatar)
+	if next.Avatar == cfg.Draft.Avatar {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, _, err := mgr.PublishProfile(ctx, next); err == nil && s.engine != nil {
+			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": true}})
+		}
+	}()
 }
 
 func (s *Server) handleUnpublishSocialProfile(w http.ResponseWriter, r *http.Request) {

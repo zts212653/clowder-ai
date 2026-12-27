@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS community_profiles (
 	device_id TEXT PRIMARY KEY,
 	sign_pub TEXT NOT NULL,
 	display_name TEXT NOT NULL,
+	avatar TEXT NOT NULL DEFAULT '',
 	bio TEXT NOT NULL DEFAULT '',
 	now_text TEXT NOT NULL DEFAULT '',
 	now_updated_at TEXT NOT NULL,
@@ -119,6 +121,10 @@ func OpenCommunityStore(dir string) (*CommunityStore, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init community schema: %w", err)
 	}
+	if err := ensureCommunityColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate community schema: %w", err)
+	}
 	s := &CommunityStore{db: db, dbPath: dbPath}
 	if err := s.seedCircles(context.Background()); err != nil {
 		_ = db.Close()
@@ -140,6 +146,38 @@ func (s *CommunityStore) Close() error {
 	err := s.db.Close()
 	s.db = nil
 	return err
+}
+
+func ensureCommunityColumns(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(community_profiles)`)
+	if err != nil {
+		return err
+	}
+	hasAvatar := false
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if name == "avatar" {
+			hasAvatar = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	if !hasAvatar {
+		if _, err := db.Exec(`ALTER TABLE community_profiles ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *CommunityStore) seedCircles(ctx context.Context) error {
@@ -354,6 +392,7 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 	}
 	tags := NormalizeCommunityTags(in.Tags)
 	gate := normalizeCommunityGate(in.GateMode)
+	avatar := store.SanitizeUserAvatarLenient(in.Avatar)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -385,12 +424,13 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 	circlesBytes, _ := json.Marshal(circles)
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO community_profiles (
-			device_id, sign_pub, display_name, bio, now_text, now_updated_at,
+			device_id, sign_pub, display_name, avatar, bio, now_text, now_updated_at,
 			looking_for, tags_json, circles_json, gate_mode, updated_at, banned
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT(device_id) DO UPDATE SET
 			sign_pub = excluded.sign_pub,
 			display_name = excluded.display_name,
+			avatar = excluded.avatar,
 			bio = excluded.bio,
 			now_text = excluded.now_text,
 			now_updated_at = excluded.now_updated_at,
@@ -399,7 +439,7 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 			circles_json = excluded.circles_json,
 			gate_mode = excluded.gate_mode,
 			updated_at = excluded.updated_at`,
-		deviceID, signPub, name, bio, nowText, nowUpdatedAt,
+		deviceID, signPub, name, avatar, bio, nowText, nowUpdatedAt,
 		looking, string(tagsBytes), string(circlesBytes), gate, nowTS,
 	)
 	if err != nil {
@@ -410,6 +450,7 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 		DeviceID:     deviceID,
 		SignPub:      signPub,
 		DisplayName:  name,
+		Avatar:       avatar,
 		Bio:          bio,
 		NowText:      nowText,
 		NowUpdatedAt: nowUpdatedAt,
@@ -449,11 +490,11 @@ func (s *CommunityStore) GetProfile(ctx context.Context, deviceID string, now ti
 	var p CommunityProfile
 	var tagsJSON, circlesJSON string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT device_id, sign_pub, display_name, bio, now_text, now_updated_at,
+		SELECT device_id, sign_pub, display_name, COALESCE(avatar, ''), bio, now_text, now_updated_at,
 		       looking_for, tags_json, circles_json, gate_mode, updated_at
 		FROM community_profiles
 		WHERE device_id = ? AND banned = 0`, deviceID).Scan(
-		&p.DeviceID, &p.SignPub, &p.DisplayName, &p.Bio, &p.NowText, &p.NowUpdatedAt,
+		&p.DeviceID, &p.SignPub, &p.DisplayName, &p.Avatar, &p.Bio, &p.NowText, &p.NowUpdatedAt,
 		&p.LookingFor, &tagsJSON, &circlesJSON, &p.GateMode, &p.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -492,7 +533,7 @@ func (s *CommunityStore) ListMembers(ctx context.Context, circleID, query string
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT device_id, sign_pub, display_name, bio, now_text, now_updated_at,
+		SELECT device_id, sign_pub, display_name, COALESCE(avatar, ''), bio, now_text, now_updated_at,
 		       looking_for, tags_json, circles_json, gate_mode, updated_at
 		FROM community_profiles
 		WHERE banned = 0
@@ -508,7 +549,7 @@ func (s *CommunityStore) ListMembers(ctx context.Context, circleID, query string
 		var p CommunityProfile
 		var tagsJSON, circlesJSON string
 		if err := rows.Scan(
-			&p.DeviceID, &p.SignPub, &p.DisplayName, &p.Bio, &p.NowText, &p.NowUpdatedAt,
+			&p.DeviceID, &p.SignPub, &p.DisplayName, &p.Avatar, &p.Bio, &p.NowText, &p.NowUpdatedAt,
 			&p.LookingFor, &tagsJSON, &circlesJSON, &p.GateMode, &p.UpdatedAt,
 		); err != nil {
 			return nil, err

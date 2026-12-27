@@ -230,6 +230,9 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 		snap.Profile.Avatar = resolved.Avatar
 		s.publishUserProfileUpdated(resolved)
 		s.broadcastGroupProfileAsync()
+		if cleanAvatarPtr != nil {
+			s.syncPublishedSocialAvatarAsync(resolved.Avatar)
+		}
 	}
 	writeJSON(w, http.StatusOK, snap)
 }

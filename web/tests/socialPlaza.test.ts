@@ -8,6 +8,7 @@ import {
   filterAndSortSocialPosts,
   prefetchSocialState,
   resolvePostLastActivity,
+  resolveSocialAvatar,
   syncSocialPlazaState,
 } from "../src/lib/socialPlaza.ts";
 import { clearViewCache, getCached, setCached, VIEW_CACHE_KEYS } from "../src/lib/viewCache.ts";
@@ -246,4 +247,20 @@ test("forum helpers build excerpts, deduplicate participants, resolve activity, 
 
   const helpOnly = filterAndSortSocialPosts(posts, { kindFilter: "help", sort: "latest" });
   assert.deepEqual(helpOnly.map((p) => p.id), ["p2"]);
+
+  // Avatar resolution prioritizes local profile for self and remote > member > friend for peers.
+  const lookup = {
+    myDeviceId: "d1",
+    myAvatar: "data:image/webp;base64,AAA",
+    friendAvatarByDeviceId: new Map([
+      ["d2", "emoji:🐱"],
+      ["d3", "mono:blue"],
+    ]),
+    memberAvatarByDeviceId: new Map([["d2", "data:image/png;base64,BBB"]]),
+  };
+  assert.equal(resolveSocialAvatar("d1", "emoji:🦊", lookup), "data:image/webp;base64,AAA");
+  assert.equal(resolveSocialAvatar("d2", "emoji:🔥", lookup), "emoji:🔥");
+  assert.equal(resolveSocialAvatar("d2", "", lookup), "data:image/png;base64,BBB");
+  assert.equal(resolveSocialAvatar("d3", "", lookup), "mono:blue");
+  assert.equal(resolveSocialAvatar("unknown", "", lookup), "");
 });

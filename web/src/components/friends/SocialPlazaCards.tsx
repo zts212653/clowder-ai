@@ -255,12 +255,14 @@ export function SocialForumList({
   circleNameById,
   showCircleTag,
   commentsByPost,
+  resolveAvatar,
   onOpenPost,
 }: {
   posts: readonly CommunityPost[];
   circleNameById: ReadonlyMap<string, string>;
   showCircleTag: boolean;
   commentsByPost: Readonly<Record<string, CommentState>>;
+  resolveAvatar: (deviceId: string, remoteAvatar?: string) => string;
   onOpenPost: (postId: string) => void;
 }) {
   const { L, resolvedLocale } = useI18n();
@@ -306,6 +308,7 @@ export function SocialForumList({
                 <HumanAvatar
                   key={p.deviceId || p.name}
                   name={p.name}
+                  avatar={resolveAvatar(p.deviceId, p.avatar)}
                   size={22}
                   fallbackInitial="?"
                   title={p.name}
@@ -331,6 +334,7 @@ export function SocialForumList({
 
 function SocialForumFloor({
   authorName,
+  avatar,
   createdAt,
   body,
   floorLabel,
@@ -341,6 +345,7 @@ function SocialForumFloor({
   onDelete,
 }: {
   authorName: string;
+  avatar?: string;
   createdAt: string;
   body: string;
   floorLabel: string;
@@ -359,7 +364,7 @@ function SocialForumFloor({
         onClick={onPeekAuthor}
         title={avatarTitle}
       >
-        <HumanAvatar name={authorName} size={avatarSize} fallbackInitial="?" />
+        <HumanAvatar name={authorName} avatar={avatar} size={avatarSize} fallbackInitial="?" />
       </button>
       <div className="social-floor-main">
         <div className="social-floor-head">
@@ -448,6 +453,7 @@ export function SocialForumDetail({
   myDeviceId,
   commentState,
   confirmDelete,
+  resolveAvatar,
   onBack,
   onToggleLike,
   onCommentDraftChange,
@@ -464,6 +470,7 @@ export function SocialForumDetail({
   myDeviceId: string;
   commentState?: CommentState;
   confirmDelete: boolean;
+  resolveAvatar: (deviceId: string, remoteAvatar?: string) => string;
   onBack: () => void;
   onToggleLike: () => void;
   onCommentDraftChange: (v: string) => void;
@@ -551,6 +558,7 @@ export function SocialForumDetail({
 
       <SocialForumFloor
         authorName={post.authorName}
+        avatar={resolveAvatar(post.deviceId, post.authorAvatar)}
         createdAt={post.createdAt}
         body={post.body}
         floorLabel={L("#1 · 楼主", "#1 · OP")}
@@ -572,6 +580,7 @@ export function SocialForumDetail({
             <SocialForumFloor
               key={cm.id}
               authorName={cm.authorName}
+              avatar={resolveAvatar(cm.deviceId, cm.authorAvatar)}
               createdAt={cm.createdAt}
               body={cm.body}
               floorLabel={`#${idx + 2}`}
@@ -599,6 +608,7 @@ export function SocialForumDetail({
 
 export function SocialMemberCard({
   member,
+  avatar,
   myDeviceId,
   isFriend,
   onPeek,
@@ -606,6 +616,7 @@ export function SocialMemberCard({
   onGoToMe,
 }: {
   member: CommunityProfile;
+  avatar?: string;
   myDeviceId: string;
   isFriend: boolean;
   onPeek: () => void;
@@ -623,7 +634,12 @@ export function SocialMemberCard({
           className="social-author-btn"
           onClick={isMe ? onGoToMe : isFriend ? onOpenFriend : onPeek}
         >
-          <HumanAvatar name={member.displayName} size={28} fallbackInitial="?" />
+          <HumanAvatar
+            name={member.displayName}
+            avatar={avatar ?? member.avatar}
+            size={28}
+            fallbackInitial="?"
+          />
           <div className="social-author-meta">
             <div className="social-author-name">{member.displayName}</div>
             <div className="social-author-time">

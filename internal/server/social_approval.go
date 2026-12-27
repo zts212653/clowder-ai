@@ -146,6 +146,7 @@ func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approv
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
+	h.s.fillSocialProfileAvatar(ctx, &in)
 	prof, localWarn, err := h.s.remoteState.social.PublishProfile(ctx, in)
 	if err != nil {
 		return nil, "", err

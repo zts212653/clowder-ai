@@ -27,6 +27,7 @@ export interface CommunityCircle {
 
 export interface CommunityProfileInput {
   displayName: string;
+  avatar?: string;
   bio: string;
   nowText: string;
   lookingFor: string;
@@ -39,6 +40,7 @@ export interface CommunityProfile {
   deviceId: string;
   signPub: string;
   displayName: string;
+  avatar?: string;
   bio: string;
   nowText: string;
   nowUpdatedAt: string;
@@ -62,6 +64,7 @@ export interface CommunityPost {
   circleId: string;
   deviceId: string;
   authorName: string;
+  authorAvatar?: string;
   authorSignPub?: string;
   authorGate?: SocialGateMode | string;
   kind: SocialPostKind | string;
@@ -79,6 +82,7 @@ export interface CommunityComment {
   postId: string;
   deviceId: string;
   authorName: string;
+  authorAvatar?: string;
   body: string;
   createdAt: string;
 }

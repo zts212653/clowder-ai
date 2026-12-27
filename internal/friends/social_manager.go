@@ -123,7 +123,10 @@ func (m *SocialManager) State(ctx context.Context, fetchRemote bool) SocialState
 func (m *SocialManager) reconcilePublishedFromRemote(prof relay.CommunityProfile) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cfg.Published && m.cfg.Draft.DisplayName == prof.DisplayName && m.cfg.Draft.NowText == prof.NowText {
+	if m.cfg.Published &&
+		m.cfg.Draft.DisplayName == prof.DisplayName &&
+		m.cfg.Draft.Avatar == prof.Avatar &&
+		m.cfg.Draft.NowText == prof.NowText {
 		return ""
 	}
 	next := cloneSocialConfig(m.cfg)
@@ -133,6 +136,7 @@ func (m *SocialManager) reconcilePublishedFromRemote(prof relay.CommunityProfile
 	}
 	next.Draft = relay.CommunityProfileInput{
 		DisplayName: prof.DisplayName,
+		Avatar:      prof.Avatar,
 		Bio:         prof.Bio,
 		NowText:     prof.NowText,
 		LookingFor:  prof.LookingFor,
@@ -280,6 +284,7 @@ func (m *SocialManager) PublishProfile(ctx context.Context, in relay.CommunityPr
 	next.PublishedAt = time.Now().UTC().Format(time.RFC3339)
 	next.Draft = relay.CommunityProfileInput{
 		DisplayName: out.Profile.DisplayName,
+		Avatar:      out.Profile.Avatar,
 		Bio:         out.Profile.Bio,
 		NowText:     out.Profile.NowText,
 		LookingFor:  out.Profile.LookingFor,
