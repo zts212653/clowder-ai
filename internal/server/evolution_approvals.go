@@ -135,7 +135,11 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	}
 
 	if payload.Delete {
-		if err := h.server.companionMgr().DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
+		mgr, err := h.server.companionMgr()
+		if err != nil {
+			return nil, "", err
+		}
+		if err := mgr.DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
 			return nil, "", err
 		}
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil
@@ -147,8 +151,10 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	}
 	if payload.TargetType == "profile" {
 		result.AfterVersion, err = h.server.updateEvolutionProfileField(ctx, payload.TargetID, payload.Field, payload.AfterText, expected, approval.DecidedBy == engine.EvolutionAutoDecider, payload.Sources)
-		if err == nil && approval.DecidedBy == engine.EvolutionAutoDecider && h.server.companionMgr() != nil {
-			h.server.companionMgr().RecordAgentProfileUpdated(payload.TargetID)
+		if err == nil && approval.DecidedBy == engine.EvolutionAutoDecider {
+			if mgr := h.server.loadedCompanionMgr(); mgr != nil {
+				mgr.RecordAgentProfileUpdated(payload.TargetID)
+			}
 		}
 	} else {
 		exp, val := expected, payload.AfterText
@@ -156,11 +162,13 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		if len(payload.Sources) > 0 {
 			in.Sources = &payload.Sources
 		}
-		updated, uErr := h.server.companionMgr().UpdateMemory(ctx, payload.TargetID, in)
-		if uErr == nil {
+		if mgr, mErr := h.server.companionMgr(); mErr != nil {
+			err = mErr
+		} else if updated, uErr := mgr.UpdateMemory(ctx, payload.TargetID, in); uErr != nil {
+			err = uErr
+		} else {
 			result.AfterVersion = updated.Version
 		}
-		err = uErr
 	}
 	if err != nil {
 		return nil, "", err
@@ -193,6 +201,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 	}
 	state, err := s.readEvolutionTarget(ctx, in.TargetType, in.TargetID, in.Field)
 	if err != nil {
+		if errors.Is(err, errCompanionNotConfigured) {
+			return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+		}
 		return evolutionPayload{}, evolutionTargetState{}, err
 	}
 	if _, ok := probe["baseVersion"]; !ok {
@@ -336,7 +347,11 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 	if field != "" {
 		return evolutionTargetState{}, errors.New("memory 提案不接受 field")
 	}
-	snap, err := s.companionMgr().Snapshot(ctx)
+	mgr, err := s.companionMgr()
+	if err != nil {
+		return evolutionTargetState{}, err
+	}
+	snap, err := mgr.Snapshot(ctx)
 	if err != nil {
 		return evolutionTargetState{}, err
 	}
@@ -496,16 +511,20 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		err = uErr
 	} else {
-		snap := result.BeforeSnapshotVersion
-		updated, uErr := s.companionMgr().RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
-		if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
-			empty := ""
-			updated, uErr = s.companionMgr().UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
+		if mgr, mErr := s.companionMgr(); mErr != nil {
+			err = mErr
+		} else {
+			snap := result.BeforeSnapshotVersion
+			updated, uErr := mgr.RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
+			if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
+				empty := ""
+				updated, uErr = mgr.UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
+			}
+			if uErr == nil {
+				newVersion = updated.Version
+			}
+			err = uErr
 		}
-		if uErr == nil {
-			newVersion = updated.Version
-		}
-		err = uErr
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {

@@ -192,6 +192,7 @@ type Server struct {
 	runners       *runtime.Registry
 	mux           *http.ServeMux
 	storage       *storage.Manager
+	companionMu   sync.Mutex
 	companion     *companion.Manager
 	accounts      *accounts.Manager
 	plugins       *plugins.Manager
@@ -521,8 +522,8 @@ func (s *Server) StartScheduler() {
 	if s.scheduler != nil {
 		s.scheduler.Start()
 	}
-	if s.companion != nil {
-		s.companion.Start()
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
+		mgr.Start()
 	}
 	if s.lifecycle.autoArchiver != nil {
 		s.lifecycle.autoArchiver.Start()
@@ -555,8 +556,8 @@ func (s *Server) StopScheduler() {
 	if s.scheduler != nil {
 		s.scheduler.Stop()
 	}
-	if s.companion != nil {
-		s.companion.Stop()
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
+		mgr.Stop()
 	}
 	if s.lifecycle.autoArchiver != nil {
 		s.lifecycle.autoArchiver.Stop()
