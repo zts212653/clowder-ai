@@ -367,6 +367,30 @@
   color: var(--blue);
 }
 
+.diff-branch-pill,
+.diff-scope-pill {
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.diff-branch-pill {
+  background: var(--blue-tint);
+  color: var(--blue);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-scope-pill {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
 .git-diff-lines,
 .git-diff-sbs {
   font-family: var(--font-code);

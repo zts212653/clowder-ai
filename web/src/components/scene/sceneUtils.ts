@@ -1,4 +1,4 @@
-import type { TreeEntry } from "../../lib/api";
+import type { GitDiffScope, GitRepoStatus, TreeEntry } from "../../lib/api";
 
 export type PanelTab = "files" | "works" | "changes" | "running";
 export type SortMode = "name" | "modified" | "type";
@@ -61,4 +61,87 @@ export function sortEntries(entries: TreeEntry[], mode: SortMode): TreeEntry[] {
     }
     return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
   });
+}
+
+export interface ChangeRepoGroup {
+  repo: GitRepoStatus;
+  files: GitRepoStatus["files"];
+  committedOnly: boolean;
+}
+
+export interface PartitionedChangeRepos {
+  activeGroups: ChangeRepoGroup[];
+  cleanRepos: GitRepoStatus[];
+  isMultiGroup: boolean;
+}
+
+export function orderChangeRepos(repos: GitRepoStatus[]): GitRepoStatus[] {
+  const hasWorking = (r: GitRepoStatus) => Boolean(r.agents?.some((a) => a.working));
+  const hasSignal = (r: GitRepoStatus) =>
+    r.files.length > 0 || (r.aheadMain ?? 0) > 0 || Boolean(r.error);
+  return [...repos].sort((a, b) => {
+    if (Boolean(a.isCurrentTopic) !== Boolean(b.isCurrentTopic)) {
+      return a.isCurrentTopic ? -1 : 1;
+    }
+    const as = hasSignal(a);
+    const bs = hasSignal(b);
+    if (as !== bs) return as ? -1 : 1;
+    const aw = hasWorking(a);
+    const bw = hasWorking(b);
+    if (aw !== bw) return aw ? -1 : 1;
+    if (a.files.length !== b.files.length) return b.files.length - a.files.length;
+    if (Boolean(a.isMain) !== Boolean(b.isMain)) return a.isMain ? 1 : -1;
+    const aLabel = (a.branch || a.dirName || a.projectName).toLowerCase();
+    const bLabel = (b.branch || b.dirName || b.projectName).toLowerCase();
+    return aLabel.localeCompare(bLabel);
+  });
+}
+
+export function partitionChangeRepos(
+  repos: GitRepoStatus[],
+  diffScope: GitDiffScope,
+  searchQuery: string,
+): PartitionedChangeRepos {
+  const gitRepos = orderChangeRepos(repos.filter((r) => r.isGitRepo));
+  const isMultiGroup = gitRepos.length > 1 || gitRepos.some((r) => Boolean(r.isWorktree));
+  const q = searchQuery.trim().toLowerCase();
+
+  const activeGroups: ChangeRepoGroup[] = [];
+  const cleanRepos: GitRepoStatus[] = [];
+
+  for (const repo of gitRepos) {
+    const repoMetaMatches =
+      q.length > 0 &&
+      ((repo.branch ?? "").toLowerCase().includes(q) ||
+        (repo.dirName ?? "").toLowerCase().includes(q) ||
+        (repo.topicTitle ?? "").toLowerCase().includes(q));
+    const files =
+      !q || repoMetaMatches
+        ? repo.files
+        : repo.files.filter(
+            (f) => f.relPath.toLowerCase().includes(q) || f.path.toLowerCase().includes(q),
+          );
+    const committedOnly =
+      diffScope === "working" && repo.files.length === 0 && (repo.aheadMain ?? 0) > 0 && !repo.error;
+
+    if (q) {
+      if (files.length > 0 || (repoMetaMatches && (committedOnly || Boolean(repo.error)))) {
+        activeGroups.push({ repo, files, committedOnly });
+      }
+      continue;
+    }
+    if (files.length > 0 || committedOnly || Boolean(repo.error)) {
+      activeGroups.push({ repo, files, committedOnly });
+    } else {
+      cleanRepos.push(repo);
+    }
+  }
+
+  return { activeGroups, cleanRepos, isMultiGroup };
+}
+
+export function pickDefaultExpandedChangePath(activeGroups: ChangeRepoGroup[]): string | null {
+  if (activeGroups.length === 0) return null;
+  const current = activeGroups.find((g) => g.repo.isCurrentTopic);
+  return (current ?? activeGroups[0]).repo.projectPath;
 }

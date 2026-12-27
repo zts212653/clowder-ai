@@ -2,8 +2,11 @@ import { GitBranch } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   api,
+  type Agent,
+  type GitDiffScope,
   type GitRepoStatus,
   type Project,
+  type ProjectWorktrees,
   type Topic,
   type TreeListing,
   type Work,
@@ -27,6 +30,8 @@ interface ScenePanelProps {
   runningPanel: ReactNode;
   topic: Topic;
   projects: Project[];
+  agents?: Agent[];
+  worktreeRepos?: ProjectWorktrees[];
   topicWorks: Work[];
   watchClientId: string;
   fsReconnectTick: number;
@@ -51,7 +56,9 @@ interface ScenePanelProps {
   onToggleExpanded?: () => void;
   revealTarget?: { path: string; seq: number } | null;
   browseWorktree?: BrowsingWorktree | null;
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
   onResetBrowseWorktree?: () => void;
+  onSelectTopic?: (topicId: string) => void;
   onOpenFile: (fileRef: string) => void;
   onOpenDiff: (tab: CenterTab) => void;
   onQuoteFile: (refText: string) => void;
@@ -60,46 +67,85 @@ interface ScenePanelProps {
   resizer?: ReactNode;
 }
 
-function useSceneGitChanges(topicId: string, fsReconnectTick: number) {
+function useSceneGitChanges(
+  topicId: string,
+  fsReconnectTick: number,
+  worktreeRepos?: ProjectWorktrees[],
+) {
+  const [diffScope, setDiffScope] = useState<GitDiffScope>("working");
   const [gitState, setGitState] = useState<{
     topicId: string;
+    scope: GitDiffScope;
     repos: GitRepoStatus[];
     loading: boolean;
     loaded: boolean;
     error: string | null;
-  }>({ topicId: "", repos: [], loading: false, loaded: false, error: null });
+  }>({ topicId: "", scope: "working", repos: [], loading: false, loaded: false, error: null });
   const gitRequestSeqRef = useRef(0);
-
-  const loadChanges = useCallback(async () => {
-    const seq = ++gitRequestSeqRef.current;
-    setGitState((prev) =>
-      prev.topicId === topicId
-        ? { ...prev, loading: true, error: null }
-        : { topicId, repos: [], loading: true, loaded: false, error: null },
-    );
-    try {
-      const repos = await api.getTopicGitStatus(topicId);
-      if (seq !== gitRequestSeqRef.current) return;
-      setGitState({ topicId, repos, loading: false, loaded: true, error: null });
-    } catch (e) {
-      if (seq !== gitRequestSeqRef.current) return;
-      setGitState({
-        topicId,
-        repos: [],
-        loading: false,
-        loaded: false,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }, [topicId]);
+  const abortRef = useRef<AbortController | null>(null);
+  const prevWorktreesRef = useRef<{ topicId: string; repos: ProjectWorktrees[] | undefined }>({
+    topicId: "",
+    repos: undefined,
+  });
 
   useEffect(() => {
-    void loadChanges();
+    setDiffScope("working");
+  }, [topicId]);
+
+  const loadChanges = useCallback(
+    async (silent = false) => {
+      const seq = ++gitRequestSeqRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      if (!silent) {
+        setGitState((prev) =>
+          prev.topicId === topicId && prev.scope === diffScope
+            ? { ...prev, loading: true, error: null }
+            : { topicId, scope: diffScope, repos: prev.topicId === topicId ? prev.repos : [], loading: true, loaded: false, error: null },
+        );
+      }
+      try {
+        const repos = await api.getTopicGitStatus(topicId, diffScope, controller.signal);
+        if (seq !== gitRequestSeqRef.current || controller.signal.aborted) return;
+        setGitState({ topicId, scope: diffScope, repos, loading: false, loaded: true, error: null });
+      } catch (e) {
+        if (seq !== gitRequestSeqRef.current || controller.signal.aborted) return;
+        if (!silent) {
+          setGitState({
+            topicId,
+            scope: diffScope,
+            repos: [],
+            loading: false,
+            loaded: false,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+    },
+    [topicId, diffScope],
+  );
+
+  useEffect(() => {
+    prevWorktreesRef.current = { topicId, repos: worktreeRepos };
+    void loadChanges(false);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadChanges, fsReconnectTick]);
+
+  useEffect(() => {
+    const prev = prevWorktreesRef.current;
+    prevWorktreesRef.current = { topicId, repos: worktreeRepos };
+    if (prev.topicId !== topicId || prev.repos === worktreeRepos || !worktreeRepos) return;
+    if ((prev.repos?.length ?? 0) === 0 && worktreeRepos.length > 0 && !gitState.loaded) return;
+    void loadChanges(true);
+  }, [topicId, worktreeRepos, loadChanges]);
 
   useEffect(() => {
     return () => {
       gitRequestSeqRef.current += 1;
+      abortRef.current?.abort();
     };
   }, []);
 
@@ -108,12 +154,25 @@ function useSceneGitChanges(topicId: string, fsReconnectTick: number) {
   const gitLoading = gitReady ? gitState.loading : true;
   const gitLoaded = gitReady && gitState.loaded;
   const gitError = gitReady ? gitState.error : null;
-  const changeRepos = gitRepos.filter(
-    (repo) => repo.isGitRepo && (repo.files.length > 0 || Boolean(repo.error)),
-  );
-  const changeCount = changeRepos.reduce((sum, repo) => sum + repo.files.length, 0);
+  const hasWorktrees = gitRepos.some((repo) => repo.isGitRepo && Boolean(repo.isWorktree));
+  const mainBranchLabel =
+    gitRepos.find((repo) => repo.mainBranch)?.mainBranch ||
+    gitRepos.find((repo) => repo.isMain && repo.branch)?.branch ||
+    "main";
+  const changeCount = gitRepos.reduce((sum, repo) => (repo.isGitRepo ? sum + repo.files.length : sum), 0);
 
-  return { loadChanges, gitLoading, gitLoaded, gitError, changeRepos, changeCount };
+  return {
+    loadChanges,
+    diffScope,
+    setDiffScope,
+    hasWorktrees,
+    mainBranchLabel,
+    gitLoading,
+    gitLoaded,
+    gitError,
+    gitRepos,
+    changeCount,
+  };
 }
 
 function ScenePanelSubbar({
@@ -125,6 +184,10 @@ function ScenePanelSubbar({
   hasProjects,
   refreshing,
   gitLoading,
+  hasWorktrees,
+  mainBranchLabel,
+  diffScope,
+  onDiffScopeChange,
   browseWorktree,
   onResetBrowseWorktree,
   onStartInlineCreate,
@@ -138,6 +201,10 @@ function ScenePanelSubbar({
   hasProjects: boolean;
   refreshing: boolean;
   gitLoading: boolean;
+  hasWorktrees: boolean;
+  mainBranchLabel: string;
+  diffScope: GitDiffScope;
+  onDiffScopeChange: (scope: GitDiffScope) => void;
   browseWorktree?: BrowsingWorktree | null;
   onResetBrowseWorktree?: () => void;
   onStartInlineCreate: (isDir: boolean) => void;
@@ -161,6 +228,27 @@ function ScenePanelSubbar({
         <div className="scene-subbar">
           <span className="scene-subbar-title">{L("工作区更改", "Workspace changes")}</span>
           <div className="scene-actions">
+            {hasWorktrees && (
+              <div className="seg seg-sm scene-change-scope" role="group" aria-label={L("更改对比范围", "Diff scope")}>
+                <button
+                  type="button"
+                  aria-pressed={diffScope === "working"}
+                  className={`seg-btn${diffScope === "working" ? " is-active" : ""}`}
+                  onClick={() => onDiffScopeChange("working")}
+                >
+                  <span className="scene-change-scope-label">{L("未提交", "Uncommitted")}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={diffScope === "branch"}
+                  className={`seg-btn${diffScope === "branch" ? " is-active" : ""}`}
+                  title={L(`查看相对 ${mainBranchLabel} 的全部分支更改（含已提交）`, `All branch changes vs ${mainBranchLabel} (including commits)`)}
+                  onClick={() => onDiffScopeChange("branch")}
+                >
+                  <span className="scene-change-scope-label">{L(`相对 ${mainBranchLabel}`, `vs ${mainBranchLabel}`)}</span>
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="scene-act-btn"
@@ -194,12 +282,16 @@ function ScenePanelSubbar({
 }
 
 interface ScenePanelBodyProps {
+  topicId: string;
   activeTab: PanelTab | "viewer";
   sceneBodyRef: RefObject<HTMLDivElement | null>;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   topicWorks: Work[];
-  changeRepos: GitRepoStatus[];
+  gitRepos: GitRepoStatus[];
+  diffScope: GitDiffScope;
+  onDiffScopeChange: (scope: GitDiffScope) => void;
+  agents?: Agent[];
   gitLoading: boolean;
   gitLoaded: boolean;
   gitError: string | null;
@@ -213,6 +305,8 @@ interface ScenePanelBodyProps {
   onOpenDiff: (tab: CenterTab) => void;
   onOpenFile: (fileRef: string) => void;
   onQuoteFile: (refText: string) => void;
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
+  onSelectTopic?: (topicId: string) => void;
   onOpenRefPicker: () => void;
   onSetPrimaryProject: (projectId: string) => Promise<void>;
   onRemoveProject: (projectId: string) => Promise<void>;
@@ -246,7 +340,11 @@ function ScenePanelBody(p: ScenePanelBodyProps) {
           <SceneWorksList topicWorks={p.topicWorks} searchQuery={p.searchQuery} onOpenWork={p.onOpenWork} onQuoteFile={p.onQuoteFile} />
         ) : p.activeTab === "changes" ? (
           <SceneChangesList
-            changeRepos={p.changeRepos}
+            topicId={p.topicId}
+            gitRepos={p.gitRepos}
+            diffScope={p.diffScope}
+            onDiffScopeChange={p.onDiffScopeChange}
+            agents={p.agents}
             gitLoading={p.gitLoading}
             gitLoaded={p.gitLoaded}
             gitError={p.gitError}
@@ -254,6 +352,8 @@ function ScenePanelBody(p: ScenePanelBodyProps) {
             openTabIds={p.openTabIds}
             onOpenDiff={p.onOpenDiff}
             onQuoteFile={p.onQuoteFile}
+            onBrowseWorktree={p.onBrowseWorktree}
+            onSelectTopic={p.onSelectTopic}
           />
         ) : (
           <SceneFilesBody
@@ -397,18 +497,26 @@ function ScenePanelContent(p: {
         hasProjects={props.topic.projects.length > 0}
         refreshing={st.refreshing}
         gitLoading={git.gitLoading}
+        hasWorktrees={git.hasWorktrees}
+        mainBranchLabel={git.mainBranchLabel}
+        diffScope={git.diffScope}
+        onDiffScopeChange={git.setDiffScope}
         browseWorktree={props.browseWorktree}
         onResetBrowseWorktree={props.onResetBrowseWorktree}
         onStartInlineCreate={files.startInlineCreate}
         onRefresh={onRefresh}
       />
       <ScenePanelBody
+        topicId={props.topic.id}
         activeTab={st.activeTab}
         sceneBodyRef={sceneBodyRef}
         searchQuery={st.searchQuery}
         onSearchQueryChange={st.setSearchQuery}
         topicWorks={props.topicWorks}
-        changeRepos={git.changeRepos}
+        gitRepos={git.gitRepos}
+        diffScope={git.diffScope}
+        onDiffScopeChange={git.setDiffScope}
+        agents={props.agents}
         gitLoading={git.gitLoading}
         gitLoaded={git.gitLoaded}
         gitError={git.gitError}
@@ -422,6 +530,8 @@ function ScenePanelContent(p: {
         onOpenDiff={props.onOpenDiff}
         onOpenFile={props.onOpenFile}
         onQuoteFile={props.onQuoteFile}
+        onBrowseWorktree={props.onBrowseWorktree}
+        onSelectTopic={props.onSelectTopic}
         onOpenRefPicker={() => props.onRefPickerOpenChange(true)}
         onSetPrimaryProject={props.onSetPrimaryProject}
         onRemoveProject={props.onRemoveProject}
@@ -458,7 +568,7 @@ export function ScenePanel(props: ScenePanelProps) {
     onEnableShowHidden: st.enableShowHidden,
     onOpenFile: props.onOpenFile,
   });
-  const git = useSceneGitChanges(props.topic.id, props.fsReconnectTick);
+  const git = useSceneGitChanges(props.topic.id, props.fsReconnectTick, props.worktreeRepos);
 
   const handleRefresh = useCallback(async () => {
     if (st.refreshing) return;

@@ -125,10 +125,18 @@ function DiffTabToolbar(props: DiffTabToolbarProps) {
         }}
       >
         <FileDiff size={13.5} style={{ color: "var(--ink-3)", flexShrink: 0 }} />
+        {tab.branch && (
+          <span className="diff-branch-pill" title={tab.repoPath}>
+            {tab.branch}
+          </span>
+        )}
         <span className="center-viewer-path" title={data?.fullPath || tab.relPath}>
           {tab.relPath}
         </span>
-        <span className={`git-status-badge is-${tab.status.toLowerCase()}`}>{tab.status}</span>
+        <span className={`git-status-badge is-${tab.status === "C" ? "r" : tab.status.toLowerCase()}`}>{tab.status}</span>
+        {tab.diffScope === "branch" && (
+          <span className="diff-scope-pill">{L("相对主干", "vs main")}</span>
+        )}
         {(stats.add > 0 || stats.del > 0) && (
           <span className="git-diff-stat">
             {stats.add > 0 && <span className="is-add">+{stats.add}</span>}
@@ -176,7 +184,7 @@ function DiffTabToolbar(props: DiffTabToolbarProps) {
         <button
           type="button"
           className="center-viewer-btn"
-          onClick={() => props.onQuoteFile(`\`${tab.repoName}/${tab.relPath}\``)}
+          onClick={() => props.onQuoteFile(`\`${tab.dirName || tab.repoName}/${tab.relPath}\``)}
           title={L("引用路径到对话输入框", "Quote path in composer")}
         >
           <MessageSquareQuote size={12.5} />
@@ -307,7 +315,7 @@ export function DiffTabContent({
     setData(null);
 
     void api
-      .getTopicGitDiff(topicId, tab.repoPath, tab.relPath)
+      .getTopicGitDiff(topicId, tab.repoPath, tab.relPath, tab.diffScope ?? "working")
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -321,7 +329,7 @@ export function DiffTabContent({
     return () => {
       cancelled = true;
     };
-  }, [topicId, tab.repoPath, tab.relPath]);
+  }, [topicId, tab.repoPath, tab.relPath, tab.diffScope]);
 
   const parsed = useMemo(() => parseUnifiedDiff(data?.diff ?? ""), [data?.diff]);
   const sideBySideRows = useMemo(() => buildSideBySideRows(parsed), [parsed]);
