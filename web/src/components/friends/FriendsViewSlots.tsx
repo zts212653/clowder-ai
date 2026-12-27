@@ -246,6 +246,7 @@ export function FriendsDetailContent({
     return (
       <SocialKnocksPane
         plazaAvailable={plazaAvailable}
+        remoteMode={remoteMode}
         snapshot={snapshot}
         busyRequestId={busyRequestId}
         onAcceptRequest={onAcceptRequest}

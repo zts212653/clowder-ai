@@ -608,3 +608,9 @@
     gap: 2px;
   }
 }
+
+@media (pointer: coarse) {
+  .mycard-alias-input {
+    font-size: 1.14286rem;
+  }
+}

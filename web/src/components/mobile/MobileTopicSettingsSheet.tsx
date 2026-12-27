@@ -1,6 +1,6 @@
 import { Archive, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
+import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
 import { compareTopics, mergeTopicSnapshot } from "../../lib/topicFilter";
@@ -592,18 +592,22 @@ export function MobileTopicSettingsSheet({
     >
       {activeTopic && (
         <>
-          <TopicLeadSection
-            activeTopic={activeTopic} leadAgent={leadAgent} readyAgents={readyAgents}
-            harnesses={harnesses} busy={actions.busy} L={L}
-            onSetLeadAgent={actions.onSetLeadAgent}
-          />
-          <TopicEndlessSection
-            activeTopic={activeTopic} endlessGoalDraft={endlessGoalDraft}
-            busy={actions.busy} L={L} onChangeGoal={setEndlessGoalDraft}
-            onToggleEndless={actions.onToggleEndless}
-            onSaveEndlessGoal={actions.onSaveEndlessGoal}
-          />
-          <TopicProjectsSection projects={activeTopic.projects} L={L} />
+          {!isGroupTopic(activeTopic) && (
+            <>
+              <TopicLeadSection
+                activeTopic={activeTopic} leadAgent={leadAgent} readyAgents={readyAgents}
+                harnesses={harnesses} busy={actions.busy} L={L}
+                onSetLeadAgent={actions.onSetLeadAgent}
+              />
+              <TopicEndlessSection
+                activeTopic={activeTopic} endlessGoalDraft={endlessGoalDraft}
+                busy={actions.busy} L={L} onChangeGoal={setEndlessGoalDraft}
+                onToggleEndless={actions.onToggleEndless}
+                onSaveEndlessGoal={actions.onSaveEndlessGoal}
+              />
+              <TopicProjectsSection projects={activeTopic.projects} L={L} />
+            </>
+          )}
           <TopicManageSection
             activeTopic={activeTopic} titleDraft={titleDraft}
             busy={actions.busy} L={L} onChangeTitle={setTitleDraft}

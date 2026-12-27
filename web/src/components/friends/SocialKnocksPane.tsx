@@ -6,15 +6,17 @@ import { HumanAvatar } from "../../ui/HumanAvatar";
 
 export interface SocialKnocksPaneProps {
   plazaAvailable?: boolean;
+  remoteMode?: boolean;
   snapshot: FriendsSnapshot | null;
   busyRequestId: string | null;
   onAcceptRequest: (deviceId: string) => void;
   onRejectRequest: (deviceId: string) => void;
-  onCancelRequest: (deviceId: string) => void;
+  onCancelRequest?: (deviceId: string) => void;
 }
 
 export function SocialKnocksPane({
   plazaAvailable = true,
+  remoteMode = false,
   snapshot,
   busyRequestId,
   onAcceptRequest,
@@ -152,14 +154,18 @@ export function SocialKnocksPane({
                           <div className="social-author-time">{statusText}</div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn ghost btn-sm"
-                        disabled={busy}
-                        onClick={() => onCancelRequest(req.deviceId)}
-                      >
-                        {L("撤回", "Cancel")}
-                      </button>
+                      {remoteMode || !onCancelRequest ? (
+                        <span className="friends-tag">{L("需本机撤回", "Cancel on desktop")}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn ghost btn-sm"
+                          disabled={busy}
+                          onClick={() => onCancelRequest(req.deviceId)}
+                        >
+                          {L("撤回", "Cancel")}
+                        </button>
+                      )}
                     </div>
                     {req.note && <p className="social-card-body">“{req.note}”</p>}
                   </article>

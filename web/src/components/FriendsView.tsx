@@ -27,6 +27,10 @@ import {
   subscribeCached,
   VIEW_CACHE_KEYS,
 } from "../lib/viewCache";
+export { FriendDetailPane } from "./friends/FriendDetailPane";
+export { MyProfilePane } from "./friends/MyProfilePane";
+export { SocialKnocksPane } from "./friends/SocialKnocksPane";
+export { formatFriendStatusLabel } from "./friends/friendsUtils";
 import { FriendsDetailContent, FriendsViewModals } from "./friends/FriendsViewSlots";
 import type { MemberPeekTarget } from "./friends/SocialPlazaPane";
 import { SocialRailPane } from "./friends/SocialRailPane";
