@@ -85,7 +85,7 @@ function EmoteRecentSection({
                 onMouseLeave={() => onHover("")}
                 onClick={() => onInsert(cat.code)}
               >
-                <img src={cat.url} alt={cat.code} loading="lazy" decoding="async" />
+                <img src={cat.url} alt={cat.code} decoding="async" />
               </button>
             );
           }
@@ -330,7 +330,7 @@ function EmotesGridTab({
                   onMouseLeave={() => onHover("")}
                   onClick={() => onInsert(em.code)}
                 >
-                  <img src={em.url} alt={em.code} loading="lazy" decoding="async" />
+                  <img src={em.url} alt={em.code} decoding="async" />
                   <span className="ep-cat-name">{label}</span>
                 </button>
               );

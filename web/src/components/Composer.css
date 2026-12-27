@@ -370,24 +370,14 @@
   transition: background 120ms ease, box-shadow 120ms ease;
 }
 
-.composer-pill.is-emote {
-  align-items: center;
-  justify-content: center;
+.composer-emote-img {
+  display: inline-block;
   width: 1.44em;
   height: 1.44em;
-  padding: 0;
   margin: 0 1px;
-  border-radius: 4px;
-  line-height: 1;
   vertical-align: -0.3em;
-}
-
-.composer-emote-img {
-  width: 100%;
-  height: 100%;
   object-fit: contain;
-  display: block;
-  pointer-events: none;
+  cursor: default;
 }
 
 .composer-pill:is(.is-mention, .is-work, .is-topic, .is-loop) {
