@@ -33,6 +33,10 @@
   gap: 14px;
 }
 
+.friends-detail-inner.is-plaza {
+  max-width: 820px;
+}
+
 .friends-hero-id-btn {
   display: inline-flex;
   align-items: center;

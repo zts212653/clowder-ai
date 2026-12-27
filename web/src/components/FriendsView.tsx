@@ -547,7 +547,14 @@ export function FriendsView({
       />
 
       <section className="friends-detail-pane">
-        <div className="friends-detail-inner">
+        <div
+          className={`friends-detail-inner${
+            plazaAvailable &&
+            (sel.socialSelection.kind === "all" || sel.socialSelection.kind === "circle")
+              ? " is-plaza"
+              : ""
+          }`}
+        >
           <FriendsDetailContent
             plazaAvailable={plazaAvailable}
             socialState={socialState}
