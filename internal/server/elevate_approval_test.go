@@ -3,12 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/elevate"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -262,7 +262,100 @@ func TestWindowsElevateNonZeroExitPreservesStructuredOutput(t *testing.T) {
 	if settled.ExecStatus != store.ApprovalExecFailed || !strings.Contains(settled.ExecError, "UAC") {
 		t.Fatalf("expected UAC denial recorded cleanly, got status=%s err=%q", settled.ExecStatus, settled.ExecError)
 	}
-	if !errors.Is(elevate.ErrUACDenied, elevate.ErrUACDenied) {
-		t.Fatal("sanity")
+}
+
+func TestWindowsElevatePreviewIntegrityRSIPreflightAuditAndRevokeHTTP(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, _, _ := newTestServer(t, store.Agent{
+		ID: "mock-cat", Name: "mock-cat", DisplayName: "斑斑", Adapter: "mock", Model: "mock-v1", Available: true,
+	})
+	start := make(chan struct{})
+	launcher := &testElevateLauncher{
+		runner: func(c context.Context, r elevate.ExecRequest) (elevate.ExecResult, error) {
+			if r.Command == "block" {
+				close(start)
+				<-c.Done()
+				return elevate.ExecResult{ExitCode: -1}, c.Err()
+			}
+			return elevate.ExecResult{ExitCode: 0, Stdout: "ok:" + r.Command}, nil
+		},
+	}
+	srv.SetElevateManager(elevate.NewManagerWithLauncher(launcher))
+	t.Cleanup(func() { srv.Close() })
+
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "提权边界测试", LeadAgentID: "mock-cat"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. Long commands within 2000 runes must show full tail in Preview (zero hidden tail);
+	//    commands exceeding 2000 runes must be rejected instead of silently truncating.
+	var longResp struct{ Approval store.Approval }
+	tailMarker := "END_TAIL_MARKER"
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/elevate/run", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "command": "noop",
+		"args": []string{strings.Repeat("z", 600) + tailMarker},
+	}, withLocal), http.StatusAccepted, &longResp)
+	if !strings.Contains(longResp.Approval.Preview[1].Value, tailMarker) {
+		t.Fatalf("preview must preserve full tail without truncation: %q", longResp.Approval.Preview[1].Value)
+	}
+	overRec := doReq(t, h, http.MethodPost, "/api/v1/elevate/run", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "command": "noop",
+		"args": []string{strings.Repeat("x", store.MaxSummaryRunes+50)},
+	}, withLocal)
+	if overRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected oversized command >2000 runes rejected with 400, got %d: %s", overRec.Code, overRec.Body.String())
+	}
+
+	// 2. Switching topic to RSI mode must block resolving an older pending windows.elevate card.
+	mustJSON(t, doReq(t, h, http.MethodPatch, "/api/v1/topics/"+tp.ID, map[string]any{"endlessMode": true}, withLocal), http.StatusOK, nil)
+	rsiRec := doReq(t, h, http.MethodPost, "/api/v1/approvals/"+longResp.Approval.ID+"/resolve", map[string]any{
+		"decision": "approve", "option": "session_5m",
+	}, withLocal)
+	if rsiRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected old approval resolve rejected in RSI mode (400), got %d: %s", rsiRec.Code, rsiRec.Body.String())
+	}
+	if launcher.count() != 0 {
+		t.Fatalf("must not launch helper when resolving old card in RSI mode, got %d", launcher.count())
+	}
+	if _, err := st.SetTopicEndlessMode(ctx, tp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Grant session, then verify deleted/unknown sender is rejected BEFORE executing (zero un-audited runs).
+	if _, err := srv.elevate.RunOrGrant(ctx, tp.ID, "human", time.Minute, elevate.ExecRequest{Command: "init"}); err != nil {
+		t.Fatal(err)
+	}
+	beforeLaunches := launcher.count()
+	unknownRec := doReq(t, h, http.MethodPost, "/api/v1/elevate/run", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "deleted-agent", "command": "whoami",
+	}, withLocal)
+	if unknownRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected unknown sender rejected with 400 before execution, got %d: %s", unknownRec.Code, unknownRec.Body.String())
+	}
+	if launcher.count() != beforeLaunches {
+		t.Fatal("unknown sender must not execute")
+	}
+
+	// 4. Revoking mid-run over HTTP returns 409 and MUST NOT create a new pending approval card.
+	pendingBefore, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "pending", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { <-start; srv.elevate.RevokeTopic(tp.ID) }()
+	revokedRec := doReq(t, h, http.MethodPost, "/api/v1/elevate/run", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "command": "block",
+	}, withLocal)
+	if revokedRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when revoked mid-run, got %d: %s", revokedRec.Code, revokedRec.Body.String())
+	}
+	pendingAfter, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "pending", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pendingAfter) != len(pendingBefore) {
+		t.Fatalf("revoked mid-run must not re-propose pending card: before=%d after=%d", len(pendingBefore), len(pendingAfter))
 	}
 }

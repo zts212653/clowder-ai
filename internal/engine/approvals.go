@@ -231,17 +231,9 @@ func (e *Engine) supersedePendingEvolutionApprovals(ctx context.Context, payload
 	}
 }
 
-// RecordSilentApprovedAction persists an already-executed audit record in approvals
-// (no chat card message, no agent wake), used for short-lived elevated session reuse.
-func (e *Engine) RecordSilentApprovedAction(
-	ctx context.Context,
-	in CreateApprovalInput,
-	decidedBy string,
-	execStatus store.ApprovalExecStatus,
-	execResult any,
-	execSummary string,
-	execErr string,
-) (store.Approval, error) {
+// PrepareSilentApprovedAction validates topic, sender, and action payload BEFORE
+// executing a silent session-reused side effect, returning a ready-to-persist record.
+func (e *Engine) PrepareSilentApprovedAction(ctx context.Context, in CreateApprovalInput) (store.Approval, error) {
 	topicID := strings.TrimSpace(in.TopicID)
 	if topicID == "" {
 		return store.Approval{}, errors.New("topicId 不能为空")
@@ -250,14 +242,30 @@ func (e *Engine) RecordSilentApprovedAction(
 	if err != nil {
 		return store.Approval{}, err
 	}
+	if tp.Archived {
+		return store.Approval{}, errors.New("话题已归档，无法执行审批动作")
+	}
+	if tp.EndlessMode {
+		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止执行审批动作")
+	}
 	fromID, fromName, sourceMsgID, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
 	if err != nil {
 		return store.Approval{}, err
 	}
-	record, err := e.buildApprovalRecord(ctx, tp, in, fromID, fromName, sourceMsgID)
-	if err != nil {
-		return store.Approval{}, err
-	}
+	return e.buildApprovalRecord(ctx, tp, in, fromID, fromName, sourceMsgID)
+}
+
+// CommitSilentApprovedAction persists a pre-validated silent audit record and its
+// execution outcome in approvals (no chat card message, no agent wake).
+func (e *Engine) CommitSilentApprovedAction(
+	ctx context.Context,
+	record store.Approval,
+	decidedBy string,
+	execStatus store.ApprovalExecStatus,
+	execResult any,
+	execSummary string,
+	execErr string,
+) (store.Approval, error) {
 	record.Status = store.ApprovalApproved
 	record.WakePolicy = store.ApprovalWakeNever
 	record.AllowNote = false

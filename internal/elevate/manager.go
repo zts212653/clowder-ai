@@ -42,6 +42,11 @@ type topicSession struct {
 	expired      bool
 }
 
+type pendingLaunch struct {
+	topicID string
+	cancel  context.CancelFunc
+}
+
 // Manager coordinates Windows UAC one-shot executions and optional short-lived
 // topic-scoped elevated sessions.
 type Manager struct {
@@ -49,9 +54,12 @@ type Manager struct {
 	now      func() time.Time
 	onChange func(topicID string)
 
-	mu       sync.Mutex
-	closed   bool
-	sessions map[string]*topicSession
+	mu              sync.Mutex
+	closed          bool
+	topicGen        map[string]uint64
+	sessions        map[string]*topicSession
+	pendingLaunches map[*pendingLaunch]struct{}
+	oneShotClients  map[*helperClient]string
 }
 
 // NewManager creates an elevation manager backed by the current platform launcher.
@@ -62,9 +70,12 @@ func NewManager() *Manager {
 // NewManagerWithLauncher creates a manager with a custom launcher (primarily for tests).
 func NewManagerWithLauncher(l Launcher) *Manager {
 	return &Manager{
-		launcher: l,
-		now:      func() time.Time { return time.Now().UTC() },
-		sessions: make(map[string]*topicSession),
+		launcher:        l,
+		now:             func() time.Time { return time.Now().UTC() },
+		topicGen:        make(map[string]uint64),
+		sessions:        make(map[string]*topicSession),
+		pendingLaunches: make(map[*pendingLaunch]struct{}),
+		oneShotClients:  make(map[*helperClient]string),
 	}
 }
 
@@ -90,24 +101,70 @@ func (m *Manager) Supported() bool {
 	return m != nil && m.launcher != nil && m.launcher.Supported()
 }
 
-func (m *Manager) spawnClient(ctx context.Context, opts LaunchOptions) (*helperClient, error) {
+func (m *Manager) spawnClient(ctx context.Context, topicID string, opts LaunchOptions) (*helperClient, uint64, error) {
 	if !m.Supported() {
-		return nil, ErrUnsupported
+		return nil, 0, ErrUnsupported
 	}
-	launched, err := m.launcher.Launch(ctx, opts)
+	launchCtx, cancel := context.WithCancel(ctx)
+	pending := &pendingLaunch{topicID: topicID, cancel: cancel}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		cancel()
+		return nil, 0, ErrSessionExpired
+	}
+	gen := m.topicGen[topicID]
+	m.pendingLaunches[pending] = struct{}{}
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.pendingLaunches, pending)
+		m.mu.Unlock()
+		cancel()
+	}()
+
+	launched, err := m.launcher.Launch(launchCtx, opts)
 	if err != nil {
-		return nil, err
+		if m.isTopicRevokedOrClosed(topicID, gen) {
+			return nil, 0, ErrSessionExpired
+		}
+		return nil, 0, err
 	}
-	client, _, err := dialHelperClient(ctx, launched.Conn, launched.ExpectedToken, launched.Cleanup)
+	client, _, err := dialHelperClient(launchCtx, launched.Conn, launched.ExpectedToken, launched.Cleanup)
 	if err != nil {
-		return nil, err
+		if m.isTopicRevokedOrClosed(topicID, gen) {
+			return nil, 0, ErrSessionExpired
+		}
+		return nil, 0, err
 	}
-	return client, nil
+	if m.isTopicRevokedOrClosed(topicID, gen) {
+		_ = client.Close()
+		return nil, 0, ErrSessionExpired
+	}
+	return client, gen, nil
+}
+
+func (m *Manager) isTopicRevokedOrClosed(topicID string, gen uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed || m.topicGen[topicID] != gen
+}
+
+func (m *Manager) checkSessionEligible(sess *topicSession) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || sess.expired || !sess.client.Alive() || !m.now().Before(sess.expiresAt) {
+		return ErrSessionExpired
+	}
+	return nil
 }
 
 // RunOnce executes a single command. If the topic already holds an active elevated
 // session, it reuses that session without popping another UAC prompt; otherwise it
 // launches a single-shot UAC helper that terminates immediately after the command.
+// If an already-started command is interrupted by Revoke/Close, it is never retried.
 func (m *Manager) RunOnce(ctx context.Context, topicID string, req ExecRequest) (RunOutcome, error) {
 	norm, err := NormalizeRequest(req)
 	if err != nil {
@@ -117,23 +174,43 @@ func (m *Manager) RunOnce(ctx context.Context, topicID string, req ExecRequest) 
 		return RunOutcome{}, ErrUnsupported
 	}
 
-	// Reuse existing active topic session if available so users don't get a redundant UAC.
-	if tid := strings.TrimSpace(topicID); tid != "" {
-		if outcome, ok, err := m.TryRunInSession(ctx, tid, norm); ok {
+	tid := strings.TrimSpace(topicID)
+	if tid != "" {
+		if outcome, used, err := m.TryRunInSession(ctx, tid, norm); used {
 			return outcome, err
 		}
 	}
 
-	client, err := m.spawnClient(ctx, LaunchOptions{
+	client, gen, err := m.spawnClient(ctx, tid, LaunchOptions{
 		SingleShot:  true,
 		MaxLifetime: norm.Timeout + 60*time.Second,
 	})
 	if err != nil {
 		return RunOutcome{}, err
 	}
-	defer client.Close()
 
-	res, err := client.Exec(ctx, norm)
+	m.mu.Lock()
+	if m.closed || m.topicGen[tid] != gen {
+		m.mu.Unlock()
+		_ = client.Close()
+		return RunOutcome{}, ErrSessionExpired
+	}
+	m.oneShotClients[client] = tid
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.oneShotClients, client)
+		m.mu.Unlock()
+		_ = client.Close()
+	}()
+
+	res, err := client.Exec(ctx, norm, func() error {
+		if m.isTopicRevokedOrClosed(tid, gen) {
+			return ErrSessionExpired
+		}
+		return nil
+	})
 	return RunOutcome{Result: res}, err
 }
 
@@ -162,20 +239,24 @@ func (m *Manager) RunOrGrant(ctx context.Context, topicID, grantedBy string, ttl
 	}
 
 	// If an active session already exists for this topic, extend its TTL and reuse it.
+	// Never retry on a fresh helper if an already-started run is revoked/canceled.
 	if sess := m.acquireSession(topicID, &ttl); sess != nil {
-		res, runErr := sess.client.Exec(ctx, norm)
-		info := m.finishSessionExec(sess, runErr == nil || !errors.Is(runErr, ErrSessionExpired))
-		if !errors.Is(runErr, ErrSessionExpired) {
-			return RunOutcome{
-				Result:         res,
-				SessionGranted: true,
-				SessionReused:  true,
-				Session:        info,
-			}, runErr
-		}
+		m.notify(topicID)
+		res, runErr := sess.client.Exec(ctx, norm, func() error {
+			return m.checkSessionEligible(sess)
+		})
+		countCmd := runErr == nil || (!errors.Is(runErr, ErrSessionExpired) && !errors.Is(runErr, ErrCanceled))
+		info := m.finishSessionExec(sess, countCmd)
+		m.notify(topicID)
+		return RunOutcome{
+			Result:         res,
+			SessionGranted: info != nil,
+			SessionReused:  true,
+			Session:        info,
+		}, runErr
 	}
 
-	client, err := m.spawnClient(ctx, LaunchOptions{
+	client, gen, err := m.spawnClient(ctx, topicID, LaunchOptions{
 		SingleShot:  false,
 		MaxLifetime: ttl + MaxCommandTimeout,
 	})
@@ -194,7 +275,7 @@ func (m *Manager) RunOrGrant(ctx context.Context, topicID, grantedBy string, ttl
 	}
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.topicGen[topicID] != gen {
 		m.mu.Unlock()
 		_ = client.Close()
 		return RunOutcome{}, ErrSessionExpired
@@ -208,18 +289,27 @@ func (m *Manager) RunOrGrant(ctx context.Context, topicID, grantedBy string, ttl
 		old.stopAndClose()
 	}
 
-	res, runErr := client.Exec(ctx, norm)
-	info := m.finishSessionExec(sess, true)
+	// Notify immediately upon grant so the UI renders the live countdown + revoke control
+	// while the first command is still executing.
+	m.notify(topicID)
+
+	res, runErr := client.Exec(ctx, norm, func() error {
+		return m.checkSessionEligible(sess)
+	})
+	countCmd := runErr == nil || (!errors.Is(runErr, ErrSessionExpired) && !errors.Is(runErr, ErrCanceled))
+	info := m.finishSessionExec(sess, countCmd)
 	m.notify(topicID)
 	return RunOutcome{
 		Result:         res,
-		SessionGranted: true,
+		SessionGranted: info != nil,
 		Session:        info,
 	}, runErr
 }
 
 // TryRunInSession runs req immediately if topicID currently has a live, non-expired
-// elevated session. Returns ok=false when no active session exists.
+// elevated session. Returns used=false ONLY when no live session existed before starting.
+// Once a live session is acquired, revoke/expiry/cancel returns used=true with a non-nil
+// error so callers never silently retry or re-propose a canceled command.
 func (m *Manager) TryRunInSession(ctx context.Context, topicID string, req ExecRequest) (RunOutcome, bool, error) {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" || !m.Supported() {
@@ -235,13 +325,15 @@ func (m *Manager) TryRunInSession(ctx context.Context, topicID string, req ExecR
 		return RunOutcome{}, false, nil
 	}
 
-	res, runErr := sess.client.Exec(ctx, norm)
+	res, runErr := sess.client.Exec(ctx, norm, func() error {
+		return m.checkSessionEligible(sess)
+	})
+	countCmd := runErr == nil || (!errors.Is(runErr, ErrSessionExpired) && !errors.Is(runErr, ErrCanceled))
+	info := m.finishSessionExec(sess, countCmd)
 	if errors.Is(runErr, ErrSessionExpired) {
-		m.finishSessionExec(sess, false)
 		m.dropDeadSession(topicID, sess)
-		return RunOutcome{}, false, nil
+		return RunOutcome{Result: res, SessionReused: true, Session: info}, true, runErr
 	}
-	info := m.finishSessionExec(sess, true)
 	m.notify(topicID)
 	return RunOutcome{
 		Result:        res,
@@ -289,7 +381,7 @@ func (m *Manager) finishSessionExec(sess *topicSession, countCommand bool) *Sess
 		if m.sessions[sess.topicID] == sess {
 			delete(m.sessions, sess.topicID)
 		}
-	} else {
+	} else if !sess.expired && m.now().Before(sess.expiresAt) && sess.client.Alive() && !m.closed {
 		snap := m.snapshotLocked(sess)
 		info = &snap
 	}
@@ -322,7 +414,8 @@ func (m *Manager) handleSessionExpiry(topicID string, sess *topicSession) {
 	}
 	sess.expired = true
 	if sess.inFlight > 0 {
-		// Let the already-running command finish cleanly; finishSessionExec will close the helper.
+		// Let the already-running command finish cleanly; queued callers see sess.expired=true
+		// in checkSessionEligible and refuse to start; finishSessionExec closes the helper.
 		m.mu.Unlock()
 		m.notify(topicID)
 		return
@@ -388,46 +481,86 @@ func (m *Manager) ListSessions() []SessionInfo {
 	return out
 }
 
-// RevokeTopic immediately terminates any active elevated session (and in-flight
-// command) for topicID. Returns true if a session was revoked.
+// RevokeTopic immediately terminates any active elevated session, pending launch,
+// or in-flight one-shot helper for topicID. Returns true if anything was revoked.
 func (m *Manager) RevokeTopic(topicID string) bool {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" {
 		return false
 	}
 	m.mu.Lock()
+	m.topicGen[topicID]++
 	sess := m.sessions[topicID]
 	if sess != nil {
 		sess.expired = true
 		delete(m.sessions, topicID)
 	}
-	m.mu.Unlock()
-	if sess == nil {
-		return false
+	var cancels []context.CancelFunc
+	for p := range m.pendingLaunches {
+		if p.topicID == topicID {
+			cancels = append(cancels, p.cancel)
+		}
 	}
-	sess.stopAndClose()
-	m.notify(topicID)
-	return true
+	var oneShots []*helperClient
+	for c, tid := range m.oneShotClients {
+		if tid == topicID {
+			oneShots = append(oneShots, c)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, c := range oneShots {
+		_ = c.Close()
+	}
+	if sess != nil {
+		sess.stopAndClose()
+	}
+	revoked := sess != nil || len(cancels) > 0 || len(oneShots) > 0
+	if revoked {
+		m.notify(topicID)
+	}
+	return revoked
 }
 
-// RevokeAll terminates every active elevated session immediately.
+// RevokeAll terminates every active elevated session, pending launch, and one-shot helper.
 func (m *Manager) RevokeAll() int {
 	m.mu.Lock()
 	list := make([]*topicSession, 0, len(m.sessions))
 	for id, sess := range m.sessions {
+		m.topicGen[id]++
 		sess.expired = true
 		list = append(list, sess)
 		delete(m.sessions, id)
 	}
+	var cancels []context.CancelFunc
+	for p := range m.pendingLaunches {
+		m.topicGen[p.topicID]++
+		cancels = append(cancels, p.cancel)
+	}
+	var oneShots []*helperClient
+	for c, tid := range m.oneShotClients {
+		m.topicGen[tid]++
+		oneShots = append(oneShots, c)
+	}
 	m.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, c := range oneShots {
+		_ = c.Close()
+	}
 	for _, sess := range list {
 		sess.stopAndClose()
 		m.notify(sess.topicID)
 	}
-	return len(list)
+	return len(list) + len(cancels) + len(oneShots)
 }
 
-// Close stops all active elevated helpers and prevents new sessions from being granted.
+// Close stops all active/pending elevated helpers and prevents any future launches.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
@@ -437,7 +570,22 @@ func (m *Manager) Close() {
 		list = append(list, sess)
 		delete(m.sessions, id)
 	}
+	var cancels []context.CancelFunc
+	for p := range m.pendingLaunches {
+		cancels = append(cancels, p.cancel)
+	}
+	var oneShots []*helperClient
+	for c := range m.oneShotClients {
+		oneShots = append(oneShots, c)
+	}
 	m.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, c := range oneShots {
+		_ = c.Close()
+	}
 	for _, sess := range list {
 		sess.stopAndClose()
 	}
