@@ -359,10 +359,18 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 			senderName = strings.TrimSpace(req.FromAgentID) + suffix
 		}
 	}
+	agentID := ""
+	if req.FromAgent {
+		agentID = strings.TrimSpace(req.FromAgentID)
+		if agentID == "" {
+			agentID = "system:agent-spawn"
+		}
+	}
 	msg, mErr := e.store.CreateMessage(ctx, store.Message{
 		TopicID:    created.ID,
 		SenderType: store.SenderUser,
 		SenderName: senderName,
+		AgentID:    agentID,
 		Content:    promptText,
 		Status:     store.StatusComplete,
 	})

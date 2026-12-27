@@ -500,10 +500,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 							t.Error("lead ran before summary")
 						}
 						cur, _ := st.GetTopic(ctx, tp.ID)
-						cur.EndlessMode = false
-						if _, err := st.UpdateTopic(ctx, cur); err != nil {
-							t.Error(err)
-						}
+						_, _ = st.SetTopicEndlessMode(ctx, cur.ID, false)
 					}
 				} else {
 					workers.Add(1)
@@ -551,8 +548,10 @@ func TestPlannedRestartParallel(t *testing.T) {
 				}
 				cur, _ := st.GetTopic(ctx, tp.ID)
 				cur.Archived = scenario == "archive"
-				cur.EndlessMode = strings.HasPrefix(scenario, "endless")
 				if _, err := st.UpdateTopic(ctx, cur); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.SetTopicEndlessMode(ctx, tp.ID, strings.HasPrefix(scenario, "endless")); err != nil {
 					t.Fatal(err)
 				}
 			}

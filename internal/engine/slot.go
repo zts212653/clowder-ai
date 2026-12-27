@@ -40,6 +40,8 @@ type queuedTask struct {
 	prioritize          bool
 	requireStopEpoch    bool
 	stopEpoch           uint64
+	endlessEpoch        uint64
+	endlessTimerID      uint64
 	done                chan store.MessageStatus
 }
 
@@ -527,6 +529,10 @@ func (e *Engine) enqueue(task queuedTask) error {
 		e.mu.Unlock()
 		return context.Canceled
 	}
+	if task.endlessRound > 0 && (e.endless.cancelEpoch[task.topicID] != task.endlessEpoch || e.endless.timers[task.topicID].id != task.endlessTimerID) {
+		e.mu.Unlock()
+		return context.Canceled
+	}
 	if g := task.parallel; g != nil && g.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
 		e.mu.Unlock()
 		return context.Canceled
@@ -603,6 +609,9 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 		aborted := e.waitForPredecessorSlots(runCtx, key)
 		status, suppress := store.StatusInterrupted, false
 		if !aborted {
+			if task.endlessFreshSession {
+				_ = e.store.ClearAgentSession(runCtx, task.topicID, task.agentID)
+			}
 			status, suppress = e.executeTask(runCtx, s, task)
 		}
 		cancel()

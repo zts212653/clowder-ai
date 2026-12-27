@@ -52,9 +52,7 @@ func (e *Engine) SetTopicTitle(ctx context.Context, topicID, fromAgentID, rawTit
 	return updated, true, nil
 }
 
-// SetTopicEndlessGoal writes the topic's endless-mode goal. When fromAgentID != "",
-// the goal can only be drafted once while empty (and only by the topic lead when set),
-// remaining read-only for all agents afterwards.
+// SetTopicEndlessGoal writes the topic's endless-mode goal; manual goals stay read-only to agents.
 func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, rawGoal string) (store.Topic, bool, error) {
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {
@@ -78,13 +76,20 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 		if e.isAgentInActiveDMTurn(topicID, agentID) {
 			return tp, false, errors.New("私聊（dm）回合不能设定无穷模式目标")
 		}
-		if strings.TrimSpace(tp.EndlessGoal) != "" || strings.TrimSpace(tp.EndlessGoalSource) != "" {
-			return tp, false, nil
-		}
 		if strings.TrimSpace(tp.LeadAgentID) != "" && agentID != strings.TrimSpace(tp.LeadAgentID) {
 			return tp, false, errors.New("仅本话题统筹成员可首次起草无穷模式目标")
 		}
-		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent)
+		source := strings.TrimSpace(tp.EndlessGoalSource)
+		e.mu.Lock()
+		allowOverwrite := source == store.EndlessGoalSourceAgent && e.endless.goalRefreshOpen[topicID]
+		if allowOverwrite {
+			delete(e.endless.goalRefreshOpen, topicID)
+		}
+		e.mu.Unlock()
+		if (strings.TrimSpace(tp.EndlessGoal) != "" || source != "") && !allowOverwrite {
+			return tp, false, nil
+		}
+		updated, ok, err := e.store.SetTopicEndlessGoalIfEmpty(ctx, topicID, nextGoal, store.EndlessGoalSourceAgent, strings.TrimSpace(tp.LeadAgentID), allowOverwrite)
 		if err != nil {
 			return store.Topic{}, false, err
 		}
@@ -98,9 +103,7 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 		e.publishTopicUpdated(updated)
 		return updated, true, nil
 	}
-	tp.EndlessGoal = nextGoal
-	tp.EndlessGoalSource = store.EndlessGoalSourceManual
-	updated, err := e.store.UpdateTopic(ctx, tp)
+	updated, err := e.store.SetTopicEndlessGoalManual(ctx, topicID, nextGoal)
 	if err != nil {
 		return store.Topic{}, false, err
 	}
