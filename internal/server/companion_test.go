@@ -264,3 +264,58 @@ func TestCompanionMemoryHistoryAndRestoreHTTP(t *testing.T) {
 		t.Fatalf("agent delete expected 423, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCompanionCapturesAPIAndAgentBoundary(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _ := newTestServer(t)
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(t.TempDir(), "companion"), st, eng, srv.runners))
+	h := srv.Handler()
+
+	// Create capture via REST.
+	var created struct {
+		Capture      companion.Capture `json:"capture"`
+		Deduplicated bool              `json:"deduplicated"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/companion/captures", map[string]any{
+		"source":    "cli",
+		"url":       "https://example.com/article",
+		"title":     "Super Input",
+		"selection": "核心段落",
+		"note":      "值得参考",
+	}), http.StatusCreated, &created)
+	if created.Deduplicated || created.Capture.ID == "" || created.Capture.Kind != "selection" {
+		t.Fatalf("unexpected created capture: %+v", created)
+	}
+
+	// Agent actor must be blocked from forging or deleting human captures.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/companion/captures", map[string]any{"note": "agent forged"}, withActor("agent")); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for agent capture post, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(t, h, http.MethodDelete, "/api/v1/companion/captures/"+created.Capture.ID, nil, withActor("agent")); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for agent capture delete, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Snapshot exposes pendingCaptures count and list endpoint returns stored capture.
+	var snap companion.Snapshot
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/companion", nil), http.StatusOK, &snap)
+	if snap.PendingCaptures != 1 || len(snap.Captures) != 1 {
+		t.Fatalf("expected 1 pending capture in snapshot, got pending=%d len=%d", snap.PendingCaptures, len(snap.Captures))
+	}
+
+	var listed struct {
+		Captures []companion.Capture `json:"captures"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/companion/captures?status=pending", nil), http.StatusOK, &listed)
+	if len(listed.Captures) != 1 || listed.Captures[0].ID != created.Capture.ID {
+		t.Fatalf("unexpected listed captures: %+v", listed.Captures)
+	}
+
+	// Delete capture cleanly.
+	if rec := doReq(t, h, http.MethodDelete, "/api/v1/companion/captures/"+created.Capture.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("delete capture failed: %d %s", rec.Code, rec.Body.String())
+	}
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/companion", nil), http.StatusOK, &snap)
+	if snap.PendingCaptures != 0 {
+		t.Fatalf("expected 0 pending captures after delete, got %d", snap.PendingCaptures)
+	}
+}

@@ -63,6 +63,24 @@ type managedTabInfo struct {
 	LastUsedAt int64  `json:"lastUsedAt"`
 }
 
+// CapturePayload carries one user-initiated web page / highlight / quick-note
+// capture pushed over the authenticated browser extension or embedded browser socket.
+type CapturePayload struct {
+	Kind      string `json:"kind,omitempty"`
+	Source    string `json:"source,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Selection string `json:"selection,omitempty"`
+	Excerpt   string `json:"excerpt,omitempty"`
+	Note      string `json:"note,omitempty"`
+}
+
+// CaptureResult acknowledges a persisted capture back to the browser extension.
+type CaptureResult struct {
+	ID           string `json:"id"`
+	Deduplicated bool   `json:"deduplicated,omitempty"`
+}
+
 type wsInbound struct {
 	OpenTabCount int              `json:"openTabCount"`
 	Type         string           `json:"type"`
@@ -74,6 +92,7 @@ type wsInbound struct {
 	TabID        int              `json:"tabId,omitempty"`
 	SessionID    string           `json:"sessionId,omitempty"`
 	Reason       string           `json:"reason,omitempty"`
+	Capture      *CapturePayload  `json:"capture,omitempty"`
 	Result       json.RawMessage  `json:"result,omitempty"`
 	Error        *extCallError    `json:"error,omitempty"`
 }
@@ -143,10 +162,19 @@ func (r *Relay) SetOnEmbeddedConnected(fn func()) {
 	r.onEmbeddedConnected = fn
 }
 
+// SetCaptureHandler registers the callback invoked when the extension or embedded
+// browser sends a user-initiated page/selection/note capture over WebSocket.
+func (r *Relay) SetCaptureHandler(fn func(ctx context.Context, payload CapturePayload) (CaptureResult, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.captureHandler = fn
+}
+
 // Relay routes calls and manages tab ownership across desktop and extension connections.
 type Relay struct {
 	desktopToken        string
 	onEmbeddedConnected func()
+	captureHandler      func(ctx context.Context, payload CapturePayload) (CaptureResult, error)
 	mu                  sync.Mutex
 	conns               []*extConn
 	chosen              map[string]string // sessionID -> preferred browser conn
@@ -376,6 +404,8 @@ func (r *Relay) ServeWS(w http.ResponseWriter, req *http.Request) {
 			r.mu.Unlock()
 		case "ping":
 			_ = ec.sendJSON(ctx, map[string]any{"type": "pong"})
+		case "capture":
+			r.handleWSCapture(ctx, ec, desktop, msg.ID, msg.Capture)
 		case "result":
 			r.mu.Lock()
 			p := r.pending[msg.ID]
@@ -391,6 +421,43 @@ func (r *Relay) ServeWS(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
+}
+
+func (r *Relay) handleWSCapture(ctx context.Context, ec *extConn, desktop bool, reqID string, payload *CapturePayload) {
+	ack := map[string]any{"type": "capture_ack", "id": reqID, "ok": false}
+	if payload == nil {
+		ack["error"] = "missing capture payload"
+		_ = ec.sendJSON(ctx, ack)
+		return
+	}
+	r.mu.Lock()
+	handler := r.captureHandler
+	r.mu.Unlock()
+	if handler == nil {
+		ack["error"] = "capture handler unavailable"
+		_ = ec.sendJSON(ctx, ack)
+		return
+	}
+	in := *payload
+	if desktop {
+		in.Source = "browser-embedded"
+	} else {
+		in.Source = "browser-ext"
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := handler(callCtx, in)
+	if err != nil {
+		ack["error"] = err.Error()
+		_ = ec.sendJSON(ctx, ack)
+		return
+	}
+	ack["ok"] = true
+	ack["captureId"] = res.ID
+	if res.Deduplicated {
+		ack["deduplicated"] = true
+	}
+	_ = ec.sendJSON(ctx, ack)
 }
 
 func (r *Relay) reconcileManagedTabsLocked(connID string, tabs []managedTabInfo) {

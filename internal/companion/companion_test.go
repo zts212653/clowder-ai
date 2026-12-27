@@ -291,13 +291,13 @@ func TestProactiveGateAndDeltaOrganize(t *testing.T) {
 		t.Fatalf("expected persisted LastOrganizeSummary=%q, got %q (err=%v)", res2.Summary, snapAfter.Config.LastOrganizeSummary, err)
 	}
 
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 1, 1, 1, 0, 0, 0, true); enSum != "Scanned 1 topic · updated 1 memory · updated 1 profile · 1 proactive check-in" {
+	if enSum := formatOrganizeSummary(i18n.LocaleEn, 1, 0, 0, 1, 1, 0, 0, 0, true); enSum != "Scanned 1 topic · updated 1 memory · updated 1 profile · 1 proactive check-in" {
 		t.Fatalf("unexpected English singular organize summary: %q", enSum)
 	}
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 3, 2, 2, 1, 2, 1, false); enSum != "Scanned 3 topics · updated 2 memories · updated 2 profiles · closed 1 follow-up · updated 2 follow-ups · added 1 follow-up" {
+	if enSum := formatOrganizeSummary(i18n.LocaleEn, 3, 0, 0, 2, 2, 1, 2, 1, false); enSum != "Scanned 3 topics · updated 2 memories · updated 2 profiles · closed 1 follow-up · updated 2 follow-ups · added 1 follow-up" {
 		t.Fatalf("unexpected English plural organize summary: %q", enSum)
 	}
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 0, 0, 0, 0, 0, 0, false); enSum != "Scanned 0 topics · updated 0 memories" {
+	if enSum := formatOrganizeSummary(i18n.LocaleEn, 0, 0, 0, 0, 0, 0, 0, 0, false); enSum != "Scanned 0 topics · updated 0 memories" {
 		t.Fatalf("unexpected English zero organize summary: %q", enSum)
 	}
 
@@ -629,7 +629,7 @@ func TestOrganizerDeadlineWithOrWithoutACPError(t *testing.T) {
 			events <- runtime.Event{Kind: runtime.EventError, Err: reason}
 		}
 		close(events)
-		if err := organizerResult(ctx, events); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) {
+		if _, err := organizerResult(ctx, events); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) {
 			t.Fatal(err)
 		}
 	}

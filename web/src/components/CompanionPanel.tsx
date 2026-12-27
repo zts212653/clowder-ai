@@ -468,6 +468,7 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
         mainAgentUnavailable={p.mainAgentUnavailable}
         readyAgents={p.readyAgents}
         organizing={p.snapshot.organizing}
+        pendingCaptures={p.snapshot.pendingCaptures}
         organizeError={p.organizeError}
         organizeErrorDetail={p.organizeErrorDetail}
         showReason={p.showReason}
