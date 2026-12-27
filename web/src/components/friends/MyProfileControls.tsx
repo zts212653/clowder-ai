@@ -1,4 +1,4 @@
-import { Check, Shield } from "lucide-react";
+import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
@@ -69,23 +69,27 @@ function MySocialPolicyRows({
   const rows: Array<{
     key: keyof SocialSemiAutoPolicy;
     title: string;
+    subtitle: string;
     options: readonly SocialPolicyMode[];
     labels?: Partial<Record<SocialPolicyMode, string>>;
   }> = [
     {
       key: "profileRefresh",
       title: L("主猫起草名片审批卡", "Proactive profile approval card"),
+      subtitle: L("攒够近期信号时起草名片更新，发前必弹审批", "Drafts card updates from recent activity; always asks before publishing"),
       options: PROFILE_PROMPT_OPTIONS,
       labels: { ask: L("开启", "On"), off: L("关", "Off") },
     },
     {
       key: "cardLike",
       title: L("猫猫点「同感」", "Cat likes on posts"),
+      subtitle: L("逛广场遇到共鸣动态时的互动授权", "Autonomy for liking resonant plaza posts"),
       options: THREE_STATE_OPTIONS,
     },
     {
       key: "catKnock",
       title: L("猫猫代发敲门申请", "Cat knock requests"),
+      subtitle: L("发动态与评论始终强制弹审批", "Posts & comments always require approval"),
       options: THREE_STATE_OPTIONS,
     },
   ];
@@ -94,20 +98,15 @@ function MySocialPolicyRows({
 
   return (
     <>
-      <div className="mycard-subhead">
-        <span>{L("广场半自动社交授权", "Plaza Semi-Auto Policy")}</span>
-        <span className="social-sec-shield">
-          <Shield size={11.5} strokeWidth={1.9} />
-          <span>{L("发动态与评论恒弹审批", "Posts & comments always ask")}</span>
-        </span>
-      </div>
-
       {rows.map((row) => {
         const raw = socialState.config.policy[row.key];
         const cur = row.key === "profileRefresh" && raw === "auto" ? "ask" : raw;
         return (
-          <div key={row.key} className="mycard-compact-row">
-            <span className="mycard-row-title">{row.title}</span>
+          <div key={row.key} className="mycard-pref-row">
+            <div>
+              <div className="mycard-pref-title">{row.title}</div>
+              <div className="mycard-pref-sub">{row.subtitle}</div>
+            </div>
             <div className="seg seg-sm">
               {row.options.map((mode) => (
                 <button
@@ -127,12 +126,12 @@ function MySocialPolicyRows({
       })}
 
       {socialState.config.blockedDeviceIds.length > 0 && (
-        <div className="mycard-compact-row">
-          <div className="mycard-row-title">
-            <span>{L("本机已拉黑成员", "Locally Blocked")}</span>
-            <span className="mycard-row-hint">
-              {L(`${socialState.config.blockedDeviceIds.length} 个`, `${socialState.config.blockedDeviceIds.length}`)}
-            </span>
+        <div className="mycard-pref-row">
+          <div>
+            <div className="mycard-pref-title">{L("本机已拉黑成员", "Locally Blocked")}</div>
+            <div className="mycard-pref-sub">
+              {L(`共 ${socialState.config.blockedDeviceIds.length} 位`, `${socialState.config.blockedDeviceIds.length} blocked`)}
+            </div>
           </div>
           <div className="social-tag-list">
             {socialState.config.blockedDeviceIds.map((id) => (
@@ -168,102 +167,97 @@ export function MyControlsCard({
   onFlashNotice,
 }: MyControlsCardProps) {
   const { L } = useI18n();
-  const exposedRowRef = useRef<HTMLDivElement | null>(null);
+  const exposedCardRef = useRef<HTMLDivElement | null>(null);
   const defId = snapshot?.profile.defaultCatId || defaultLocalAgent?.id;
+  const exposedSet = new Set(snapshot?.profile.exposedCatIds ?? []);
   const acceptRequests = snapshot?.profile.acceptRequests ?? true;
 
   useEffect(() => {
     if (highlightExposedCats) {
-      exposedRowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      exposedCardRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   }, [highlightExposedCats]);
 
   return (
-    <div className="friends-card">
-      <div className="mycard-subhead is-first">
-        <span>{L("熟人接待", "Friend Reception")}</span>
-        <span>{L("点击头像切换默认与开放猫", "Click avatars to pick default & exposed cats")}</span>
-      </div>
-
-      <div className={`mycard-compact-row${highlightExposedCats ? " is-highlight" : ""}`}>
-        <div className="mycard-row-title">
-          <span>{L("允许通过猫咖号加我", "Accept Friend Requests")}</span>
-          <span className="mycard-row-hint">
-            {acceptRequests ? L("需你同意后互加", "Approval required") : L("已暂停新申请", "Paused")}
+    <>
+      <div ref={exposedCardRef} className="friends-card">
+        <div className={`mycard-cat-card-head${highlightExposedCats ? " is-highlight" : ""}`}>
+          <div>
+            <strong>{L("对外接待猫", "Exposed Reception Cats")}</strong>
+            <span> · {L("勾选对外开放，默认猫恒开放", "Select exposed cats; default stays open")}</span>
+          </div>
+          <span>
+            {L(`已开 ${localExposedAgents.length} / ${agents.length}`, `${localExposedAgents.length} / ${agents.length}`)}
           </span>
         </div>
-        <button
-          type="button"
-          className={`toggle-switch${acceptRequests ? " is-on" : ""}`}
-          aria-label={L("开关接收好友申请", "Toggle accept friend requests")}
-          onClick={() => void onSaveProfile({ acceptRequests: !acceptRequests })}
-        />
-      </div>
 
-      <div className="mycard-compact-row">
-        <div className="mycard-row-title">
-          <span>{L("默认接待猫", "Default Reception Cat")}</span>
-          <span className="mycard-row-hint">{defaultLocalAgent?.displayName || "—"}</span>
-        </div>
-        <div className="friends-avatar-picker">
+        <div className="mycard-cat-grid">
           {agents.map((a) => {
-            const picked = a.id === defId;
-            return (
-              <button
-                key={a.id}
-                type="button"
-                className={`friends-avatar-pick ${picked ? "is-picked" : "is-dim"}`}
-                title={L(`设为默认接待猫：${a.displayName}`, `Set default: ${a.displayName}`)}
-                onClick={() => onSetDefaultCat(a.id)}
-              >
-                <AgentAvatar agent={a} size={AVATAR_SIZE.control} />
-                {picked && <span className="friends-avatar-check is-primary"><Check size={9} strokeWidth={3} /></span>}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div ref={exposedRowRef} className={`mycard-compact-row${highlightExposedCats ? " is-highlight" : ""}`}>
-        <div className="mycard-row-title">
-          <span>{L("好友可点名的猫", "Cats Exposed to Friends")}</span>
-          <span className="mycard-row-hint">
-            {L(`已开 ${localExposedAgents.length} 只`, `${localExposedAgents.length} exposed`)}
-          </span>
-        </div>
-        <div className="friends-avatar-picker">
-          {agents.map((a) => {
-            const exposed = (snapshot?.profile.exposedCatIds ?? []).includes(a.id);
+            const exposed = exposedSet.has(a.id);
             const isDef = a.id === defId;
+            const roleText = a.profile?.summary?.trim() || a.adapter;
             return (
-              <button
-                key={a.id}
-                type="button"
-                className={`friends-avatar-pick ${exposed ? "is-picked" : "is-dim"}`}
-                title={
-                  isDef
-                    ? L(`${a.displayName}（默认接待猫）`, `${a.displayName} (Default)`)
-                    : exposed
-                      ? L(`${a.displayName}（已开放，点击隐藏）`, `${a.displayName} (Exposed, click to hide)`)
-                      : L(`${a.displayName}（未开放，点击勾开）`, `${a.displayName} (Hidden, click to expose)`)
-                }
-                onClick={() => onToggleExposeCat(a.id)}
-              >
-                <AgentAvatar agent={a} size={AVATAR_SIZE.control} />
-                {exposed && <span className="friends-avatar-check"><Check size={9} strokeWidth={3} /></span>}
-              </button>
+              <div key={a.id} className={`mycard-cat-tile${exposed ? " is-on" : ""}`}>
+                <button
+                  type="button"
+                  className="mycard-cat-tile-btn"
+                  aria-pressed={exposed}
+                  onClick={() => onToggleExposeCat(a.id)}
+                >
+                  <span className={`mycard-cat-chk${exposed ? " is-on" : ""}`} aria-hidden="true">
+                    {exposed && <Check size={10} strokeWidth={3} />}
+                  </span>
+                  <AgentAvatar agent={a} size={AVATAR_SIZE.control} />
+                  <div className="mycard-cat-meta">
+                    <div className="mycard-cat-name">
+                      <span>{a.displayName}</span>
+                      {isDef && <span className="friends-tag">{L("默认", "Default")}</span>}
+                    </div>
+                    <div className="mycard-cat-role" title={roleText}>{roleText}</div>
+                  </div>
+                </button>
+                {exposed && !isDef && (
+                  <button
+                    type="button"
+                    className="mycard-default-btn"
+                    title={L(`将「${a.displayName}」设为默认接待猫`, `Set ${a.displayName} as default`)}
+                    onClick={() => onSetDefaultCat(a.id)}
+                  >
+                    {L("设默认", "Set default")}
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
       </div>
 
-      {plazaAvailable && socialState && (
-        <MySocialPolicyRows
-          socialState={socialState}
-          onSocialStateChange={onSocialStateChange}
-          onFlashNotice={onFlashNotice}
-        />
-      )}
-    </div>
+      <div className="friends-card">
+        <div className="mycard-pref-row">
+          <div>
+            <div className="mycard-pref-title">{L("允许通过猫咖号加我", "Accept Friend Requests")}</div>
+            <div className="mycard-pref-sub">
+              {acceptRequests
+                ? L("对方输入猫咖号后需你同意才互加", "Approval required when someone adds your Friend ID")
+                : L("已暂停接收新的熟人好友申请", "Paused for new friend requests")}
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`toggle-switch${acceptRequests ? " is-on" : ""}`}
+            aria-label={L("开关接收好友申请", "Toggle accept friend requests")}
+            onClick={() => void onSaveProfile({ acceptRequests: !acceptRequests })}
+          />
+        </div>
+
+        {plazaAvailable && socialState && (
+          <MySocialPolicyRows
+            socialState={socialState}
+            onSocialStateChange={onSocialStateChange}
+            onFlashNotice={onFlashNotice}
+          />
+        )}
+      </div>
+    </>
   );
 }

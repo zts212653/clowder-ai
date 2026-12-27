@@ -258,56 +258,6 @@
   margin-left: -6px;
 }
 
-.friends-avatar-picker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.friends-avatar-pick {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  border-radius: 50%;
-  transition: opacity 0.12s ease;
-}
-
-.friends-avatar-pick.is-dim {
-  opacity: 0.34;
-}
-
-.friends-avatar-pick.is-dim:hover {
-  opacity: 0.72;
-}
-
-.friends-avatar-pick.is-picked {
-  opacity: 1;
-}
-
-.friends-avatar-check {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--ink-strong);
-  color: var(--paper);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 0 1.5px var(--card);
-}
-
-.friends-avatar-check.is-primary {
-  background: var(--blue-solid);
-  color: var(--blue-on-solid);
-}
-
 .friends-tag {
   font-size: 0.75rem;
   padding: 1px 6px;
@@ -719,8 +669,7 @@
   border-radius: 8px;
 }
 
-.friends-inline-input:disabled,
-.friends-avatar-pick:disabled {
+.friends-inline-input:disabled {
   cursor: not-allowed;
 }
 
