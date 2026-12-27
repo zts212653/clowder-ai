@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+var winDSHRegCache winTTLCache[[]string]
+
 func platformDSHDesktopRoots() []string {
 	var roots []string
 	seen := map[string]bool{}
@@ -29,7 +31,7 @@ func platformDSHDesktopRoots() []string {
 	}
 
 	if pathIncludesSystemDirs(os.Getenv("PATH")) {
-		for _, dir := range readWindowsDSHDesktopRegistryRoots() {
+		for _, dir := range winDSHRegCache.get(winDesktopRegistryCacheTTL, readWindowsDSHDesktopRegistryRoots) {
 			add(dir)
 		}
 	}

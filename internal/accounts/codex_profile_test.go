@@ -377,10 +377,28 @@ func TestPrepareCodexProfileAncestorSymlinkNoSelfClobber(t *testing.T) {
 
 func TestPrepareCodexProfileRealCodexCLI(t *testing.T) {
 	t.Parallel()
-	codexBin, err := exec.LookPath("codex")
-	if err != nil {
-		t.Log("codex CLI not installed in PATH; live CLI check not applicable")
-		return
+	codexBin := hostCodexBinForTest
+	if codexBin == "" {
+		var err error
+		codexBin, err = exec.LookPath("codex")
+		if err != nil {
+			t.Log("codex CLI not installed in PATH; live CLI check not applicable")
+			return
+		}
+	}
+	cmdEnv := func(codexHome string) []string {
+		base := os.Environ()
+		env := make([]string, 0, len(base)+2)
+		for _, kv := range base {
+			if k, _, ok := strings.Cut(kv, "="); ok && (strings.EqualFold(k, "PATH") || strings.EqualFold(k, "CODEX_HOME")) {
+				continue
+			}
+			env = append(env, kv)
+		}
+		if hostPATHForTest != "" {
+			env = append(env, "PATH="+hostPATHForTest)
+		}
+		return append(env, "CODEX_HOME="+codexHome)
 	}
 
 	tmp := t.TempDir()
@@ -391,7 +409,7 @@ func TestPrepareCodexProfileRealCodexCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedCmd := exec.Command(codexBin, "debug", "models")
-	seedCmd.Env = append(os.Environ(), "CODEX_HOME="+seedHome)
+	seedCmd.Env = cmdEnv(seedHome)
 	catalogJSON, err := seedCmd.Output()
 	if err != nil || len(catalogJSON) == 0 {
 		t.Logf("codex debug models unavailable in this environment (%v); live CLI check not applicable", err)
@@ -422,7 +440,7 @@ func TestPrepareCodexProfileRealCodexCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	brokenCmd := exec.Command(codexBin, "debug", "models")
-	brokenCmd.Env = append(os.Environ(), "CODEX_HOME="+brokenDir)
+	brokenCmd.Env = cmdEnv(brokenDir)
 	if out, berr := brokenCmd.CombinedOutput(); berr == nil {
 		t.Fatalf("expected codex debug models to fail without magpie-models.json, but succeeded:\n%s", string(out))
 	}
@@ -443,7 +461,7 @@ func TestPrepareCodexProfileRealCodexCLI(t *testing.T) {
 				t.Fatalf("prepareCodexProfileDirWithSymlink: %v", err)
 			}
 			cmd := exec.Command(codexBin, "debug", "models")
-			cmd.Env = append(os.Environ(), "CODEX_HOME="+profileDir)
+			cmd.Env = cmdEnv(profileDir)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("codex debug models failed under isolated CODEX_HOME (%s): %v\noutput:\n%s", tc.name, err, string(out))

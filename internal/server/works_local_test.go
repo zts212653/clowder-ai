@@ -275,6 +275,9 @@ func BenchmarkPublishWorkFromLocal(b *testing.B) {
 			createSizedVideoStub(b, srcPath, sizeMiB*1024*1024)
 			raw, _ := json.Marshal(map[string]any{"topicId": tp.ID, "path": srcPath, "slug": "bench-video", "silent": true})
 			h := srv.Handler()
+			// Warm up HTTP routing, SQLite statements/WAL, and initial work row creation so
+			// small-N streaming runs (e.g. 512MiB) measure steady-state allocations.
+			postJSON(b, h, "/api/v1/works/from-local", raw, http.StatusCreated, nil, withLocal)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				postJSON(b, h, "/api/v1/works/from-local", raw, http.StatusCreated, nil, withLocal)

@@ -64,6 +64,8 @@ func TestRSIV4SubtopicYield(t *testing.T) {
 func TestRSIV4SingleLeadCancelStopsRevival(t *testing.T) {
 	t.Parallel()
 	eng, st, calls := newRSIPlainEngine(t)
+	// Use a wider timer window so heavy -race load cannot fire round 2 before Cancel runs.
+	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 250*time.Millisecond, 250*time.Millisecond, 0)
 	tp := mustTopic(t, st, store.Topic{Title: "单停统筹", LeadAgentID: "claude", EndlessMode: true})
 	mustPost(t, eng, tp.ID, "开始")
 	waitUntil(t, 15*time.Second, func() bool {
@@ -71,7 +73,7 @@ func TestRSIV4SingleLeadCancelStopsRevival(t *testing.T) {
 		return err == nil && cur.EndlessRounds >= 2 && len(eng.ActiveAgents(tp.ID)) == 0
 	}, "timer scheduled")
 	eng.Cancel(tp.ID, "claude")
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(320 * time.Millisecond)
 	if cur := mustGetTopic(t, st, tp.ID); calls.Load() != 1 || cur.EndlessMode || cur.Status == store.TopicWorking {
 		t.Fatalf("single lead cancel revived: calls=%d %+v", calls.Load(), cur)
 	}

@@ -56,13 +56,18 @@ jobs:
           fi
 
           GO_RUN=true
+          RELEASE_META_RUN=false
           if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
-            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^Makefile$|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
               GO_RUN=false
+            fi
+            if printf '%s\n' "$FILES" | grep -Eq '(^changelog\.json$|^build/desktop/windows/)'; then
+              RELEASE_META_RUN=true
             fi
           fi
           echo "go=$GO_RUN" >> "$GITHUB_OUTPUT"
-          echo "[changes] complete=$COMPLETE go=$GO_RUN"
+          echo "release_meta=$RELEASE_META_RUN" >> "$GITHUB_OUTPUT"
+          echo "[changes] complete=$COMPLETE go=$GO_RUN release_meta=$RELEASE_META_RUN"
 
       - name: Setup Node.js
         if: matrix.shard == 'engine' || steps.changes.outputs.go == 'true'
@@ -74,19 +79,20 @@ jobs:
         if: matrix.shard == 'engine'
         run: |
           bash scripts/test-build.sh
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+          node scripts/gen-changelog.mjs --check
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/health/check.mjs --base none --github-summary
 
       - name: Setup Go
-        if: steps.changes.outputs.go == 'true'
+        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Resolve Go cache directories
-        if: steps.changes.outputs.go == 'true'
+        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
         id: go-cache-dirs
         shell: bash
         run: |
@@ -94,7 +100,7 @@ jobs:
           printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Go modules
-        if: steps.changes.outputs.go == 'true'
+        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
@@ -103,13 +109,20 @@ jobs:
             gomod-${{ runner.os }}-
 
       - name: Cache Go build artifacts (shard rolling)
-        if: steps.changes.outputs.go == 'true'
+        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
           key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
           restore-keys: |
             gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
+
+      - name: Verify changelog and release metadata
+        if: matrix.shard == 'rest' && steps.changes.outputs.go == 'false' && steps.changes.outputs.release_meta == 'true'
+        run: |
+          set -euo pipefail
+          go test -count=1 ./internal/updater
+          go test -count=1 ./internal/server -run 'Test.*Changelog'
 
       - name: Run Go tests (Linux with race detector · ${{ matrix.shard }})
         if: steps.changes.outputs.go == 'true'
@@ -183,7 +196,7 @@ jobs:
           GO_RUN=true
           NSIS_RUN=true
           if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
-            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^changelog\.json$|^Makefile$|^build/desktop/windows/nsis/|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^cmd/|^internal/|^[^/]+\.go$|(^|/)go\.(mod|sum)$|^Makefile$|^scripts/test-budget\.|^scripts/.*\.go$|^\.github/workflows/ci\.yml$)'; then
               GO_RUN=false
             fi
             if ! printf '%s\n' "$FILES" | grep -Eq '(^build/desktop/windows/nsis/|^\.github/workflows/ci\.yml$)'; then
