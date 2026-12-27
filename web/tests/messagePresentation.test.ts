@@ -249,9 +249,14 @@ test("normalizeGroupMessage resolves live groupMembers avatars/names and falls b
 
 test("dispatch keeps the original public byline without guessing a member from its name", () => {
   const msg = makeMsg({ channel: "public", senderType: "user", senderName: "Lead（派生任务）", content: "-" });
-  for (const agentId of [undefined, "deleted", "system:agent-spawn"]) {
+  for (const agentId of [undefined, "deleted"]) {
     const row = classifyTimelineMessage({ ...msg, agentId });
     assert.equal(row.kind, "dispatch");
+  }
+  for (const senderName of ["你", "You"]) {
+    const anonymous = { ...msg, senderName, agentId: "system:agent-spawn" };
+    assert.equal(classifyTimelineMessage(anonymous).kind, "dispatch");
+    assert.doesNotMatch(resolveChatMessageSenderLabel(anonymous, new Map(), "Me"), /你|You|Me|system:/);
   }
   assert.equal(resolveChatMessageSenderLabel(msg, new Map(), "Me"), msg.senderName);
   assert.equal(classifyTimelineMessage({ ...msg, senderName: "Lead (Companion handoff)" }).kind, "dispatch");

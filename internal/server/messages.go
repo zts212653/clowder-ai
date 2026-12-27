@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -557,6 +558,10 @@ func (s *Server) handleSetTopicTitle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetTopicEndlessGoal(w http.ResponseWriter, r *http.Request) {
+	if relay.IsRemoteTunnel(r.Context()) {
+		writePermissionDenied(w, "remote tunnel is not allowed to change the RSI goal")
+		return
+	}
 	topicID := r.PathValue("id")
 	var body struct {
 		Goal        string `json:"goal"`

@@ -20,9 +20,9 @@ function assertCleanHtml(html) {
 }
 
 const OP_MD = `---
-title: S10 算子长程自进化 · RLSE
-subtitle: 9 维精度与吞吐联合演进
-status: 等待远端 NPU 复验
+title: SQLite / HTTP 服务性能优化
+subtitle: P99 延迟与冷启动耗时联合演进
+status: 等待独立复验
 status_tone: amber
 champion_ref: git:9a4f2c1
 epoch: e2
@@ -31,18 +31,18 @@ last_progress: R7
 ## 约束锁尺
 | seq | source | state | tone | quote | effect |
 | --- | --- | --- | --- | --- | --- |
-| #14 | 本机人类发言 | 已锁入验收尺子 e2 | green | 4800 次随机精度全对 | 底线 W >= 1.00× |
-| #21 | 本机人类发言 | 待下一轮切轨执行 | blue | 换 Host 正交路线 | R8 执行 |
+| #14 | 本机人类发言 | 已锁入验收尺子 e2 | green | 4800 次随机请求全对 | 底线 吞吐 >= 1.00× |
+| #21 | 本机人类发言 | 待下一轮切轨执行 | blue | 换实现路径正交路线 | R8 执行 |
 ## 轮次
 | id | epoch | layer | result | note |
 | --- | --- | --- | --- | --- |
-| R5 | e2 | 同层调参 | 回退 | W 退化 |
+| R5 | e2 | 同层调参 | 回退 | 吞吐退化 |
 | R6 | e2 | 同层调参 | 回退 | 冷启动退化 |
-| R7 | e2 | 同层调参 | 未晋级 | M10 1.015198× 但 W 退化 |
+| R7 | e2 | 同层调参 | 未晋级 | P99 延迟 1.015198× 但吞吐退化 |
 ## 棘轮
 ### e2（当前生效）
-> 精度 4800/4800 · W >= 1.00×
-| 候选 | 设备 M10 | 整进程 W | 裁决 | role |
+> 正确性 4800/4800 · 吞吐 >= 1.00×
+| 候选 | 设备 P99 延迟 | 整进程吞吐 | 裁决 | role |
 | --- | --- | --- | --- | --- |
 | R4 基线 | 1.000000× | 1.000000× | 当前冠军 | champ |
 | R7 双缓冲 | 1.015198× | 0.985838× | 保留矛盾证据·未晋级 | |
@@ -54,11 +54,11 @@ last_progress: R7
 ## 死路
 | title | badge | tone | reason | reopen |
 | --- | --- | --- | --- | --- |
-| UB 微调 | 已物理回退 | danger | 冷启动上升 | 持久池后再测 |
+| 连接池预热 | 已物理回退 | danger | 冷启动上升 | 稳态复用后再测 |
 ## 复验
 | mutator | judge | state | tone | detail |
 | --- | --- | --- | --- | --- |
-| Astra 2 | Carbon | 已复验·驳回 | amber | W 破底线 |
+| Worker A | Reviewer B | 已复验·驳回 | amber | 吞吐破底线 |
 `;
 
 test("renders 3 heterogeneous scenes cleanly with accurate locked count and tail stall alert", () => {
@@ -68,7 +68,7 @@ test("renders 3 heterogeneous scenes cleanly with accurate locked count and tail
   const opHtml = renderEvolutionHtml(op);
   assertCleanHtml(opHtml);
   assert.match(opHtml, />1 条已锁尺</);
-  assert.match(opHtml, /data-label="整进程 W"/);
+  assert.match(opHtml, /data-label="整进程吞吐"/);
 
   const perfHtml = renderEvolutionHtml(parseEvolutionMarkdown("---\ntitle: 工程防腐\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R2 | 升尺子 | 晋级 |\n## 棘轮\n### e2\n| 样本 | 覆盖率 | 裁决 |\n| --- | --- | --- |\n| R4 | 6/6 | 晋级 |\n"));
   assertCleanHtml(perfHtml);

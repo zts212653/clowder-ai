@@ -345,27 +345,32 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 	}
 
 	loc := e.resolvedLocale(ctx)
-	var senderID string
 	senderName := i18n.Pick(loc, "你", "You")
 	if req.FromAgent && strings.TrimSpace(req.FromAgentID) != "" {
-		senderID = strings.TrimSpace(req.FromAgentID)
 		suffix := i18n.Pick(loc, "（派生任务）", " (Spawned)")
 		if isDaily {
 			suffix = i18n.Pick(loc, "（伙伴转派）", " (Companion handoff)")
 		} else if req.Standalone || isCrossProject {
 			suffix = i18n.Pick(loc, "（转派任务）", " (Delegated)")
 		}
-		if a, aErr := e.store.GetAgent(ctx, senderID); aErr == nil && a.DisplayName != "" {
+		if a, aErr := e.store.GetAgent(ctx, strings.TrimSpace(req.FromAgentID)); aErr == nil && a.DisplayName != "" {
 			senderName = a.DisplayName + suffix
 		} else {
-			senderName = senderID + suffix
+			senderName = strings.TrimSpace(req.FromAgentID) + suffix
+		}
+	}
+	agentID := ""
+	if req.FromAgent {
+		agentID = strings.TrimSpace(req.FromAgentID)
+		if agentID == "" {
+			agentID = "system:agent-spawn"
 		}
 	}
 	msg, mErr := e.store.CreateMessage(ctx, store.Message{
 		TopicID:    created.ID,
 		SenderType: store.SenderUser,
 		SenderName: senderName,
-		AgentID:    senderID,
+		AgentID:    agentID,
 		Content:    promptText,
 		Status:     store.StatusComplete,
 	})

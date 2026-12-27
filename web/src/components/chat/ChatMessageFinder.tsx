@@ -122,7 +122,7 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, onJump, onClos
                 const prevDay = idx > 0 ? formatFinderDayGroup(st.hits[idx - 1].createdAt, now, localeTag, dayLabels) : "";
                 const dispatch = dispatchByline(hit);
                 const live = hit.agentId && hit.agentId !== "system:agent-spawn" ? agentById.get(hit.agentId) : undefined;
-                const name = senderLabel(hit.senderType, hit.agentId, hit.senderName, live);
+                const name = dispatch?.original ?? senderLabel(hit.senderType, hit.agentId, hit.senderName, live);
                 return (
                   <div key={hit.messageId}>
                     {day && day !== prevDay && <div className="cmf-day-label">{day}</div>}

@@ -289,20 +289,20 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, loc i18n.Locale) string {
 	var eb strings.Builder
 	if i18n.IsEnglish(loc) {
-		fmt.Fprintf(&eb, "[Endless Mode · Auto-continue Round %d] You completed the previous milestone, but human-authorized Endless Mode is active and will not stop. Do not ask the user questions or wait for input—verify current progress and advance to the next highest-value task.", round)
+		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per the `rsi-evolution` skill (no decision/help cards, no empty rounds).", round)
 		if freshSession {
 			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
 			if hasGoal {
-				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the Single Topic Goal and red lines at the top; if drifting into side tangents, pivot back to the main goal immediately.")
+				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the latest human public corrections, the initial task baseline, and red lines; if drifting into side tangents, pivot back to the main goal immediately.")
 			}
 		}
 		return eb.String()
 	}
-	fmt.Fprintf(&eb, "[无穷模式 · 第 %d 轮自动续推] 你上一轮已完成阶段输出，但当前处于人类授权的无穷死磕模式，系统不会停止。请不要向人类提问或等待指示，直接核验当前真实进展并推进下一步最高价值的工作。", round)
+	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `rsi-evolution` 技能推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
 	if freshSession {
 		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
 		if hasGoal {
-			eb.WriteString("\n[周期偏航自检] 请先对照最上方「本话题唯一目标」与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
+			eb.WriteString("\n[周期偏航自检] 请先对照最新人类公屏纠偏、初始任务基线与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
 		}
 	}
 	return eb.String()

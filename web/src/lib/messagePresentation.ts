@@ -148,8 +148,12 @@ export function formatGroupCatByline(
 }
 
 // Match only generated first-turn bylines, including legacy rows without a member ID.
-export function dispatchByline(m: { senderType: string; senderName?: string; seq?: number; channel?: string }) {
+export function dispatchByline(m: { senderType: string; agentId?: string; senderName?: string; seq?: number; channel?: string }) {
   if (m.senderType !== "user" || m.seq !== 1 || m.channel !== "public") return;
+  if (m.agentId === "system:agent-spawn") {
+    const name = tr("未知成员", "Unknown member");
+    return { original: tr("未知成员（派单）", "Unknown member (Assignment)"), name, label: tr("派单", "Assignment") };
+  }
   const match = /^(.+)(?:（(派生任务|伙伴转派|转派任务)）| \((Spawned|Companion handoff|Delegated)\))$/s.exec(m.senderName ?? "");
   if (match) return { original: match[0], name: match[1], label: match[2] ?? match[3] };
 }

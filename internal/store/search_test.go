@@ -238,12 +238,12 @@ func TestSearchSpawnSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, id := range []string{"", "dispatcher", "system:agent-spawn"} {
+	for id, name := range map[string]string{"": "猫 (Delegated)", "dispatcher": "猫 (Delegated)", "system:agent-spawn": "你"} {
 		tp, err := s.CreateTopic(ctx, Topic{Title: "dispatch"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range []Message{{AgentID: id, SenderName: "猫 (Delegated)"}, {SenderName: "你"}} {
+		for _, m := range []Message{{AgentID: id, SenderName: name}, {SenderName: "你"}} {
 			m.TopicID, m.SenderType, m.Content, m.Status = tp.ID, SenderUser, "派单验收", StatusComplete
 			if _, err := s.CreateMessage(ctx, m); err != nil {
 				t.Fatal(err)

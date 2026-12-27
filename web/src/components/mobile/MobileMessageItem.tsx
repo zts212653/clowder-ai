@@ -192,7 +192,7 @@ function MobileGroupMessage({
       agents={agents}
       works={worksList}
       compact={!isCat}
-      untrusted
+      untrusted={group.kind !== "dispatch"}
       onOpenFile={onOpenFile}
       onOpenWork={openWork}
       onOpenLightbox={onOpenLightbox}

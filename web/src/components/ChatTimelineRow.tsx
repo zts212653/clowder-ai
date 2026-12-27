@@ -511,7 +511,7 @@ function GroupSpeakerRow({
       friendTargets={env.friendTargets}
       works={env.works}
       compact={!isCat}
-      untrusted
+      untrusted={group.kind !== "dispatch"}
       onOpenFile={actions.onOpenFile}
       onOpenWork={actions.onOpenWork}
       onOpenLightbox={actions.onOpenLightbox}
