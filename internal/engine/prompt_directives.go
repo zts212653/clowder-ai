@@ -268,22 +268,15 @@ func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bo
 }
 
 func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) string {
-	if isDM || topic.TitleSource == store.TitleSourceManual {
+	if isDM || topic.TitleSource == store.TitleSourceManual || !isPlaceholderOrAutoTitle(topic) {
 		return ""
 	}
 	c := turnCopyForLocale(loc)
-	cliCmd := cliCommandForOS(goruntime.GOOS)
 	title := strings.TrimSpace(topic.Title)
-	if isPlaceholderOrAutoTitle(topic) {
-		if title == "" {
-			title = c.newTopicFallback
-		}
-		return fmt.Sprintf(c.titleAutoFmt, title, cliCmd)
-	}
 	if title == "" {
-		return ""
+		title = c.newTopicFallback
 	}
-	return fmt.Sprintf(c.titleNamedFmt, title, cliCmd)
+	return fmt.Sprintf(c.titleAutoFmt, title, cliCommandForOS(goruntime.GOOS))
 }
 
 func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, loc i18n.Locale) string {

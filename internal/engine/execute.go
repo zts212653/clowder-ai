@@ -31,9 +31,13 @@ type turnRunner struct {
 	sess            store.AgentSession
 	turnLocale      i18n.Locale
 	sysPrompt       string
+	commonsSchema   []string
+	compCtx         string
+	fallbackInstr   string
+	lineage         TopicLineageContext
 	concurrentPeers []ConcurrentPeerHint
 	exhaustedPeers  []ExhaustedPeerHint
-	snapshot        contextSnapshot
+	env             environmentSnapshot
 	spec            runtime.AdapterSpec
 
 	cwd                    string
@@ -218,7 +222,7 @@ func (tr *turnRunner) prepare() bool {
 	tr.dataPath = dataPath
 
 	turnLocale := e.resolvedLocale(ctx)
-	sysPrompt, compCtx, fallbackInstr := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
+	sysPrompt, commonsSchema, compCtx, fallbackInstr, lineage := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
 	var concurrentPeers []ConcurrentPeerHint
 	if apiURL != "" {
 		concurrentPeers = e.SameProjectActivePeers(ctx, tp, agentNames)
@@ -248,9 +252,12 @@ func (tr *turnRunner) prepare() bool {
 	tr.sessLastContextHash = sess.LastContextHash
 	tr.turnLocale = turnLocale
 	tr.sysPrompt = sysPrompt
+	tr.commonsSchema = commonsSchema
+	tr.compCtx = compCtx
+	tr.fallbackInstr = fallbackInstr
+	tr.lineage = lineage
 	tr.concurrentPeers = concurrentPeers
 	tr.exhaustedPeers = exhaustedPeers
-	tr.snapshot = BuildDynamicContextSnapshot(agent, tp, allAgents, compCtx, fallbackInstr)
 	tr.spec = spec
 	tr.channel = normalizeChannel(task.replyChannel)
 	tr.requestedSessID = sess.CLISessionID
@@ -284,12 +291,11 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	allAgents []store.Agent,
 	apiURL, dataPath string,
 	turnLocale i18n.Locale,
-) (sysPrompt, compCtx, fallbackInstr string) {
+) (sysPrompt string, commonsSchema []string, compCtx, fallbackInstr string, lineage TopicLineageContext) {
 	e := tr.e
 	ctx := tr.ctx
 
 	isExternalPeer := store.IsExternalPeerTopicKey(tp.ExternalKey)
-	var commonsSchema []string
 	if apiURL != "" && dataPath != "" && !isExternalPeer {
 		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
 		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)
@@ -301,13 +307,11 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	if ph.fallbackInstructions != nil {
 		fallbackInstr = ph.fallbackInstructions(agent.Adapter)
 	}
-	lineage := e.buildTopicLineage(ctx, tp)
-	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", commonsSchema, fallbackInstr, lineage, turnLocale)
+	lineage = e.buildTopicLineage(ctx, tp)
+	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", lineage, turnLocale)
 	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
 	if ph.companionPrompt != nil && !isExternalPeer {
-		if compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID)); compCtx != "" {
-			sysPrompt += "\n\n" + compCtx
-		}
+		compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID))
 	}
 	if apiURL != "" && ph.friendsPrompt != nil {
 		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
@@ -319,7 +323,7 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 			sysPrompt += "\n\n" + grpCtx
 		}
 	}
-	return sysPrompt, compCtx, fallbackInstr
+	return sysPrompt, commonsSchema, compCtx, fallbackInstr, lineage
 }
 
 func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) {
@@ -364,24 +368,10 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		task.critique,
 		task.handoffGoal,
 		maxHistoryRunes, maxPerMsgRunes, tr.turnLocale, e.formatExternalEventPromptForLocale,
-		tr.concurrentPeers...,
 	)
 	latestTP := tr.tp
 	if fresh, gErr := e.store.GetTopic(ctx, task.topicID); gErr == nil {
 		latestTP = fresh
-	}
-	var prefix []string
-	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "") {
-		prefix = append(prefix, goalPrefix)
-	}
-	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {
-		prefix = append(prefix, quotaNotice)
-	}
-	if len(prefix) > 0 {
-		if strings.TrimSpace(res.Prompt) != "" {
-			prefix = append(prefix, res.Prompt)
-		}
-		res.Prompt = strings.Join(prefix, "\n\n")
 	}
 	if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
 		if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
@@ -413,10 +403,30 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 			res.Prompt = idAnchor
 		}
 	}
+	tr.env = BuildEnvironmentSnapshot(environmentInput{
+		self:                 tr.agent,
+		topic:                latestTP,
+		allAgents:            tr.allAgents,
+		lineage:              tr.lineage,
+		commonsSchema:        tr.commonsSchema,
+		companionMemory:      tr.compCtx,
+		fallbackInstructions: tr.fallbackInstr,
+		exhaustedPeers:       tr.exhaustedPeers,
+		concurrentPeers:      tr.concurrentPeers,
+		loc:                  tr.turnLocale,
+	})
 	if cliSessID == "" {
 		tr.sessLastContextHash = ""
+		res.Prompt = tr.env.forInitialTurn(tr.turnLocale) + res.Prompt
 	} else {
-		res.Prompt = tr.snapshot.forTurn(tr.sessLastContextHash, tr.turnLocale, tr.spec.SystemPromptMode) + res.Prompt
+		res.Prompt = tr.env.forResumeTurn(tr.sessLastContextHash, tr.turnLocale, tr.spec.SystemPromptMode) + res.Prompt
+	}
+	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "") {
+		if strings.TrimSpace(res.Prompt) != "" {
+			res.Prompt = goalPrefix + "\n\n" + res.Prompt
+		} else {
+			res.Prompt = goalPrefix
+		}
 	}
 	return res, seenAtStart
 }

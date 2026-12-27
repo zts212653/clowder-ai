@@ -166,7 +166,7 @@ func TestEndlessModePromptHidesHumanInputAndInjectsIronRules(t *testing.T) {
 	for _, goos := range []string{"windows", "darwin"} {
 		cmd := cliCommandForOS(goos)
 		for _, agent := range []store.Agent{lead, peer} {
-			sys := buildSystemPromptForOS(agent, tp, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, goos)
+			sys := buildSystemPromptForOS(agent, tp, []store.Agent{lead, peer}, true, TopicLineageContext{}, goos)
 			for _, fragment := range []string{"主动 @ 人类", cmd + " ask", cmd + " ping"} {
 				if strings.Contains(sys, fragment) {
 					t.Errorf("%s %s: endless prompt contains %q", goos, agent.ID, fragment)

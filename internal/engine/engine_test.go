@@ -577,8 +577,11 @@ func TestSharedWorkspacePromptAndEnv(t *testing.T) {
 		t.Fatalf("RunCommons: %v", err)
 	}
 	_, req := runInProject("profile-check", "schema", "claude")
-	if !strings.Contains(req.SystemPrompt, "当前已有表") || !strings.Contains(req.SystemPrompt, "- `user_profile`(key, value)") {
-		t.Fatalf("expected shared workspace schema in system prompt, got:\n%s", req.SystemPrompt)
+	if !strings.Contains(req.Prompt, "<environment>") || !strings.Contains(req.Prompt, "共享库已有表") || !strings.Contains(req.Prompt, "- `user_profile`(key, value)") {
+		t.Fatalf("expected shared workspace schema in initial environment prompt, got:\n%s", req.Prompt)
+	}
+	if strings.Contains(req.SystemPrompt, "user_profile") {
+		t.Fatalf("volatile shared workspace schema must not mutate L0 system prompt:\n%s", req.SystemPrompt)
 	}
 }
 
@@ -1303,8 +1306,8 @@ func TestAutoTopicTitleLifecycleAndManualLock(t *testing.T) {
 	if !strings.Contains(gotPrompts[0], "（自动占位）") {
 		t.Fatalf("expected turn 1 prompt to contain auto placeholder hint, got:\n%s", gotPrompts[0])
 	}
-	if !strings.Contains(gotPrompts[1], "当前标题为「排查登录接口报错」") || strings.Contains(gotPrompts[1], "（自动占位）") {
-		t.Fatalf("expected turn 2 prompt to contain light refresh hint, got:\n%s", gotPrompts[1])
+	if strings.Contains(gotPrompts[1], "[话题标题]") {
+		t.Fatalf("expected turn 2 prompt to omit topic title hint once already named, got:\n%s", gotPrompts[1])
 	}
 	if strings.Contains(gotPrompts[2], "[话题标题]") || strings.Contains(gotPrompts[3], "[话题标题]") {
 		t.Fatalf("expected DM/locked prompts to omit topic title hint:\nDM=%s\nLocked=%s", gotPrompts[2], gotPrompts[3])

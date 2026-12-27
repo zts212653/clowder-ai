@@ -272,7 +272,7 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 		CLISessionID:    tr.newSessID,
 		LastSeenSeq:     tr.seenAtStart,
 		LastEffort:      tr.recordedLastEffort,
-		LastContextHash: tr.snapshot.hash,
+		LastContextHash: tr.env.hash,
 	})
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_deleted", Data: map[string]any{"messageId": msg.ID}})
 	if (tr.channel == store.ChannelPublic || (tr.channel == store.ChannelDM && sig.explicit)) && sig.act != nil {
@@ -626,7 +626,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			CLISessionID:    tr.newSessID,
 			LastSeenSeq:     watermark,
 			LastEffort:      tr.recordedLastEffort,
-			LastContextHash: tr.snapshot.hash,
+			LastContextHash: tr.env.hash,
 		})
 	} else if tr.hasModelProgress && tr.newSessID != "" && !tr.finalCls.SessionExpired {
 		// Preserve valid CLI session binding when a turn fails or is interrupted AFTER
@@ -644,7 +644,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			CLISessionID:    tr.newSessID,
 			LastSeenSeq:     preserveWatermark,
 			LastEffort:      tr.recordedLastEffort,
-			LastContextHash: tr.snapshot.hash,
+			LastContextHash: tr.env.hash,
 		})
 	} else if msg.Status == store.StatusError && !tr.hasModelProgress && !tr.finalCls.SessionExpired && !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.persistedSessID != tr.initialRequestedSessID {
 		// Restore the previously known good CLI session ID if a zero-progress failed attempt
