@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs as parseNodeArgs } from "node:util";
 import {
   BOOT_DOCS, COMPLEXITY_BASE, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer,
-  analyzeWebCouplingGraph, batchReadGitBlobs, buildWebModuleEdgeSet, classifyFile, computeComplexityIndex,
+  analyzeWebImports, batchReadGitBlobs, classifyFile, computeComplexityIndex,
   countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
-  isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
+  isBizNonCss, isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
@@ -445,10 +445,7 @@ function applyBaseTreeState(baseCommit, state) {
     const meta = rec.slice(0, tab).split(" "), filePath = rec.slice(tab + 1);
     if (meta[1] === "blob" && meta[2]) entries.push({ sha: meta[2], path: filePath });
   }
-  const needed = entries.filter((e) => {
-    const { cat } = classifyFile(e.path);
-    return BOOT_DOCS.has(e.path) || isComplexityTracked(e.path) || isNonTestSource(e.path) || cat !== "other";
-  });
+  const needed = entries.filter((e) => isComplexityTracked(e.path) || isNonTestSource(e.path) || classifyFile(e.path).cat !== "other");
   const blobs = batchReadGitBlobs(REPO_ROOT, needed.map((e) => e.sha));
   const goBuffers = new Map();
   for (const e of needed) if (isComplexityTracked(e.path) && blobs.get(e.sha)) goBuffers.set(`${baseCommit}:${e.path}`, blobs.get(e.sha));
@@ -598,19 +595,26 @@ async function main() {
       }
     }
 
-    let goLongFuncs = 0, webLongFuncs = 0, bootBytes = 0;
+    let goLongFuncs = 0, webLongFuncs = 0, goBranches = 0, webBranches = 0, goDepEdges = 0, bootBytes = 0;
     const edgeSet = new Set();
     for (const [p, info] of fileAnalysis.entries()) {
       if (BOOT_DOCS.has(p)) bootBytes += info.bytes;
-      else { goLongFuncs += info.goLongFuncs || 0; webLongFuncs += info.webLongFuncs || 0; for (const e of info.edges) edgeSet.add(e); }
+      else {
+        goLongFuncs += info.goLongFuncs || 0; webLongFuncs += info.webLongFuncs || 0;
+        if (p.endsWith(".go")) { goBranches += info.branches || 0; goDepEdges += info.edges.length; }
+        else webBranches += info.branches || 0;
+        for (const e of info.edges) edgeSet.add(e);
+      }
     }
     const totalLongFuncs = goLongFuncs + webLongFuncs;
     const wFileLoc = bizNonCssSum > 0 ? Math.round(bizNonCssSqSum / bizNonCssSum) : 0;
     const couplingGraph = analyzeCouplingGraph(edgeSet);
-    const webCouplingGraph = analyzeWebCouplingGraph(buildWebModuleEdgeSet(webImportsByFile, knownWebFiles));
+    const { webCouplingGraph, webDepEdges } = analyzeWebImports(webImportsByFile, knownWebFiles);
     const coupling = couplingGraph.coupling + webCouplingGraph.coupling;
+    const branches = goBranches + webBranches, depEdges = goDepEdges + webDepEdges;
+    const routes = new Set([...serverRoutesByFile.values()].flat()).size, surface = routes + curTables;
     const bootKB = Number((bootBytes / 1024).toFixed(1));
-    const complexity = computeComplexityIndex({ wFileLoc, longFuncs: totalLongFuncs, coupling, bootKB });
+    const complexity = computeComplexityIndex({ surface, branches, depEdges, bootKB });
     const dupSummary = dupTracker.getSummary();
 
     if (commitWorksetBytes > 0) pushWin(wsBytesWindow, commitWorksetBytes);
@@ -631,7 +635,6 @@ async function main() {
     const bizNet = bizAdd - bizDel;
     pushWin(bizNetWindow, bizNet);
     const mass20 = bizNetWindow.reduce((s, v) => s + v, 0);
-    const routes = new Set([...serverRoutesByFile.values()].flat()).size;
     pushWin(adrWindow, adrChanged ? 1 : 0);
     pushWin(churnWindow, { bizAdd, shortDel });
     const winBizAdd = churnWindow.reduce((s, x) => s + x.bizAdd, 0);
@@ -652,12 +655,13 @@ async function main() {
       tests: curGoTests + curWebTests, goTests: curGoTests, webTests: curWebTests,
       debt: curDebt, codeDebt: curCodeDebt, testSkips: curTestSkips,
       fixRate, reworkRate, isFix, isRework, isRefactor,
-      complexity, wFileLoc, longFuncs: totalLongFuncs, goLongFuncs, webLongFuncs,
+      complexity, branches, goBranches, webBranches, depEdges, goDepEdges, webDepEdges,
+      wFileLoc, longFuncs: totalLongFuncs, goLongFuncs, webLongFuncs,
       coupling, goCoupling: couplingGraph.coupling, webCoupling: webCouplingGraph.coupling,
       totalCoupling: couplingGraph.totalEdges, webTotalCoupling: webCouplingGraph.totalEdges,
       maxChainDepth: couplingGraph.maxDepth, webCycleNodes: webCouplingGraph.cycleNodes,
       bootKB, wsKB, cogTokK, dupRate: dupSummary.dupRate, dupLines: dupSummary.dupLines,
-      bizNet, mass20, routes, surface: routes + curTables, adrChanged, adrChanges20: adrWindow.reduce((s, v) => s + v, 0),
+      bizNet, mass20, routes, surface, adrChanged, adrChanges20: adrWindow.reduce((s, v) => s + v, 0),
       churnRate, innerFixes: countInnerFixCommits(c.body), ...(modDelta ? { modDelta } : {}),
       testSec: ci ? ci.totalSec : null, goTestSec: ci ? ci.goSec : null, webTestSec: ci ? ci.webSec : null,
       ciRunId: ci ? ci.runId : null, ciConclusion: ci ? (ci.conclusion || "success") : null,
@@ -666,23 +670,23 @@ async function main() {
   }
 
   const topBigFiles = [...fileLines.entries()]
-    .filter(([p, ln]) => { const { cat } = classifyFile(p); return (cat === "go_biz" || (cat === "web_biz" && !p.endsWith(".css"))) && ln >= 1000; })
+    .filter(([p, ln]) => isBizNonCss(p) && ln >= 1000)
     .map(([p, loc]) => ({ path: p, loc, kind: classifyFile(p).cat === "go_biz" ? "Go" : "Web" }))
     .sort((a, b) => b.loc - a.loc);
 
-  const goFuncHotspots = [], webFuncHotspots = [], webStateHotspots = [];
+  const goFuncHotspots = [], webFuncHotspots = [], webStateHotspots = [], branchHotspots = [];
+  const pushFn = (dst, kind, p, fn) => dst.push({ kind, path: p, line: fn.line, label: `${fn.displayName}()`, metric: `${fn.loc.toLocaleString("zh-CN")} 行`, score: fn.loc, severity: fn.loc >= 300 ? "high" : "med" });
   for (const [p, info] of fileAnalysis.entries()) {
-    for (const [kind, list, out] of [["Go 函数", info.goFuncDetails, goFuncHotspots], ["Web 函数", info.webFuncDetails, webFuncHotspots]]) {
-      for (const fn of list || []) out.push({ kind, path: p, line: fn.line, label: `${fn.displayName}()`, metric: `${fn.loc.toLocaleString("zh-CN")} 行`, score: fn.loc, severity: fn.loc >= 300 ? "high" : "med" });
+    for (const fn of info.goFuncDetails || []) pushFn(goFuncHotspots, "Go 函数", p, fn);
+    for (const fn of info.webFuncDetails || []) pushFn(webFuncHotspots, "Web 函数", p, fn);
+    if (!BOOT_DOCS.has(p) && (info.branches || 0) >= 100) {
+      branchHotspots.push({ kind: p.endsWith(".go") ? "Go 分支" : "Web 分支", path: p, line: 1, label: p.split("/").pop(), metric: `${info.branches} 分支 · ${info.loc} 行`, score: info.branches * 2, severity: info.branches >= 180 ? "high" : "med" });
     }
     const totalStates = info.states + (info.refs || 0);
-    if (totalStates + info.effects >= 15) {
-      webStateHotspots.push({ kind: "Web 状态", path: p, line: 1, label: p.split("/").pop(), metric: `${info.states} state · ${info.refs || 0} ref · ${info.effects} effect`, score: (totalStates + info.effects) * 12, severity: totalStates >= 25 ? "high" : "med" });
-    }
+    if (totalStates + info.effects >= 15) webStateHotspots.push({ kind: "Web 状态", path: p, line: 1, label: p.split("/").pop(), metric: `${info.states} state · ${info.refs || 0} ref · ${info.effects} effect`, score: (totalStates + info.effects) * 12, severity: totalStates >= 25 ? "high" : "med" });
   }
   const byScore = (a, b) => b.score - a.score;
-  const complexityHotspots = [...goFuncHotspots.sort(byScore).slice(0, 6), ...webFuncHotspots.sort(byScore).slice(0, 8), ...webStateHotspots.sort(byScore).slice(0, 4)]
-    .sort(byScore).slice(0, 12);
+  const complexityHotspots = [...goFuncHotspots.sort(byScore).slice(0, 6), ...webFuncHotspots.sort(byScore).slice(0, 6), ...branchHotspots.sort(byScore).slice(0, 8), ...webStateHotspots.sort(byScore).slice(0, 4)].sort(byScore).slice(0, 12);
 
   const topDuplicates = dupTracker.getTopPairs({ top: 15 });
   const fixHotspots = [...recentChurn.entries()]
@@ -731,7 +735,7 @@ async function main() {
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2), last = records.at(-1);
   console.log(
     `[health] Built ${records.length} commits (${ciMeasuredCount} CI timings, ${args.inline ? "inline" : "split"}) in ${elapsed}s -> ${args.outDir}\n` +
-    `         LOC=${last.total} | Complexity=${last.complexity}x (wFile=${last.wFileLoc}, funcs=${last.longFuncs}[Go ${last.goLongFuncs}+Web ${last.webLongFuncs}], netEdges=${last.coupling}[Go ${last.goCoupling}/${last.totalCoupling ?? last.goCoupling}·d${last.maxChainDepth ?? 0} + Web ${last.webCoupling}/${last.webTotalCoupling ?? last.webCoupling}·c${last.webCycleNodes ?? 0}], boot=${last.bootKB}KB, dup=${last.dupRate}%, cog~${last.cogTokK}k tok)\n` +
+    `         LOC=${last.total} | Complexity=${last.complexity}x (surface=${last.surface}[r${last.routes}+t${last.tables}], branches=${last.branches}[Go ${last.goBranches}+Web ${last.webBranches}], depEdges=${last.depEdges}[Go ${last.goDepEdges}+Web ${last.webDepEdges}], boot=${last.bootKB}KB, wFile=${last.wFileLoc}, dup=${last.dupRate}%, cog~${last.cogTokK}k tok)\n` +
     `         Tests=${last.tests} | BigFiles=${last.bigFiles} | Tables=${last.tables} | Rework20=${last.reworkRate}% | FixRate20=${last.fixRate}% | Debt=${last.codeDebt ?? 0}+${last.testSkips ?? 0}skips`
   );
 }

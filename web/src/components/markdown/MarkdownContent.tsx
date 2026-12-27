@@ -1,4 +1,3 @@
-import "katex/dist/katex.min.css";
 import React, {
   Children,
   isValidElement,
@@ -12,7 +11,6 @@ import React, {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import type { Agent, Work } from "../../lib/api";
@@ -122,13 +120,39 @@ const sanitizeSchema = {
   },
 };
 
-const REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [
+type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]>;
+
+const REHYPE_PLUGINS_BASE: RehypePlugins = [
   rehypeRaw,
   rehypeNormalizeLocalFileHrefs,
   [rehypeSanitize, sanitizeSchema],
   rehypeGithubHeadingSlugs,
-  [rehypeKatex, { throwOnError: false, strict: false }],
 ];
+
+let rehypePluginsWithKatex: RehypePlugins | null = null;
+let katexLoadPromise: Promise<RehypePlugins | null> | null = null;
+
+function loadKatexPlugins(): Promise<RehypePlugins | null> {
+  if (rehypePluginsWithKatex) return Promise.resolve(rehypePluginsWithKatex);
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([
+      import("rehype-katex"),
+      import("katex/dist/katex.min.css"),
+    ])
+      .then(([mod]) => {
+        rehypePluginsWithKatex = [
+          ...REHYPE_PLUGINS_BASE,
+          [mod.default, { throwOnError: false, strict: false }],
+        ];
+        return rehypePluginsWithKatex;
+      })
+      .catch(() => {
+        katexLoadPromise = null;
+        return null;
+      });
+  }
+  return katexLoadPromise;
+}
 
 function createMarkdownComponents(
   ctxRef: MutableRefObject<MarkdownRenderContext>,
@@ -402,16 +426,18 @@ function useMarkdownRenderContext({
 const MemoizedMarkdownSegment = memo(function MarkdownSegment({
   text,
   components,
+  rehypePlugins,
   renderContextToken: _renderContextToken,
 }: {
   text: string;
   components: Components;
+  rehypePlugins: RehypePlugins;
   renderContextToken: object;
 }) {
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={REHYPE_PLUGINS}
+      rehypePlugins={rehypePlugins}
       urlTransform={markdownUrlTransform}
       components={components}
     >
@@ -505,6 +531,22 @@ function MarkdownContentInner(props: MarkdownContentProps) {
     () => preprocessMarkdown(renderContent, streaming, { disableVisuals: untrusted }),
     [renderContent, streaming, untrusted],
   );
+  const needsKatex = useMemo(
+    () => preprocessed.segments.some((seg) => seg.kind === "markdown" && seg.text.includes("$")),
+    [preprocessed],
+  );
+  const [katexPlugins, setKatexPlugins] = useState<RehypePlugins | null>(() => rehypePluginsWithKatex);
+  useEffect(() => {
+    if (!needsKatex || katexPlugins) return;
+    let active = true;
+    void loadKatexPlugins().then((loaded) => {
+      if (active && loaded) setKatexPlugins(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [needsKatex, katexPlugins]);
+  const activeRehypePlugins = needsKatex && katexPlugins ? katexPlugins : REHYPE_PLUGINS_BASE;
   const { components, renderContextToken } = useMarkdownRenderContext({
     ...props,
     content: renderContent,
@@ -541,6 +583,7 @@ function MarkdownContentInner(props: MarkdownContentProps) {
             key={`md-${idx}`}
             text={seg.text}
             components={seg.unclosedFence ? components.unclosed : components.closed}
+            rehypePlugins={activeRehypePlugins}
             renderContextToken={renderContextToken}
           />
         );

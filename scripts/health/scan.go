@@ -36,6 +36,7 @@ type serialTest struct {
 type analysis struct {
 	ParseError  string `json:",omitempty"`
 	Imports     []string
+	Branches    int
 	Functions   []function
 	PerfIssues  []perfIssue  `json:",omitempty"`
 	SerialTests []serialTest `json:",omitempty"`
@@ -543,6 +544,9 @@ func analyze(src string) analysis {
 		var results *ast.FieldList
 		var name, display string
 		switch f := n.(type) {
+		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.CaseClause, *ast.SwitchStmt, *ast.TypeSwitchStmt:
+			result.Branches++
+			return true
 		case *ast.FuncDecl:
 			body, results, name, display = f.Body, f.Type.Results, f.Name.Name, f.Name.Name
 			if f.Recv != nil && len(f.Recv.List) > 0 {

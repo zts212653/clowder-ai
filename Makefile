@@ -50,8 +50,7 @@ test-windows-changed:
 
 build-web:
 	cd web && pnpm install && pnpm build
-	rm -rf internal/server/webdist/*
-	cp -R web/dist/* internal/server/webdist/
+	node scripts/sync-webdist.mjs
 
 build: build-web
 	mkdir -p bin

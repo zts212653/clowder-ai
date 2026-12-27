@@ -369,8 +369,7 @@ mkdir -p "${OUT_DIR}" "${CLI_STAGE_DIR}"
 # 3. Sync embedded web UI (reuse fresh web/dist produced by make test when available)
 if [ "${SKIP_TESTS}" -eq 0 ] && [ -f "web/dist/index.html" ]; then
   log_step "Syncing prebuilt web/dist into internal/server/webdist (reusing make test build)"
-  rm -rf internal/server/webdist/*
-  cp -R web/dist/* internal/server/webdist/
+  node scripts/sync-webdist.mjs
 else
   log_step "Building embedded web UI"
   make build-web

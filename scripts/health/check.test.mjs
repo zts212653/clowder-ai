@@ -5,8 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  DUP_MAX_IDIOM_FILES, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources,
-  countCodeDebtMarkers, countDebtMarkers, countInnerFixCommits, countTestSkips,
+  COMPLEXITY_BASE, DUP_MAX_IDIOM_FILES, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources,
+  computeComplexityIndex, countCodeDebtMarkers, countDebtMarkers, countInnerFixCommits, countTestSkips,
   extractDupShingles, extractHttpRoutes, isNonTestSource, subsystemOf,
 } from "./analyzer.mjs";
 import { evaluateBundleBudget, measureEntryBundle } from "./bundle_budget.mjs";
@@ -657,6 +657,29 @@ test("conserved metrics primitives cover all languages, routes, and squash inner
     "GET /api/v1/health", "POST /api/v1/memory/items/{id}/translate",
   ]);
   assert.equal(countInnerFixCommits("* feat(desktop): initial\n* fix(desktop): patch\n* hotfix: guard\n* chore: fmt"), 2);
+  assert.equal(computeComplexityIndex(COMPLEXITY_BASE), 1);
+  assert.equal(computeComplexityIndex({ surface: COMPLEXITY_BASE.surface, branches: 0, depEdges: 0, bootKB: 0 }), 0.25);
+});
+
+test("conserved complexity resists file-split gaming and drops on real deletion", (t) => {
+  const repo = makeTempRepo(t, {
+    "AGENTS.md": "# rules\n",
+    "internal/server/routes.go": 'package server\nfunc reg(x int) int { _ = "GET /api/a"; _ = "POST /api/b"; _ = "DELETE /api/c"; if x > 0 { return 1 }; return 0 }\n',
+    "web/src/feat/main.ts": "export function run(x: number) { if (x > 1) return 1; if (x > 2) return 2; return x > 3 ? 3 : 0; }\n",
+  });
+  const scan = (files = repo.files) => scanWorkspace(repo.dir, { files, reviewBase: "none" }).summary;
+  const base = scan();
+  // Splitting into two importing files cannot wash away branches and increases depEdges.
+  repo.write("web/src/feat/helper.ts", "export function sub(x: number) { return x > 3 ? 3 : 0; }\n");
+  repo.write("web/src/feat/main.ts", 'import { sub } from "./helper";\nexport function run(x: number) { if (x > 1) return 1; if (x > 2) return 2; return sub(x); }\n');
+  const split = scan();
+  assert.equal(split.branches, base.branches);
+  assert.ok(split.depEdges > base.depEdges && split.complexity >= base.complexity);
+  // Real deletion of routes and branches lowers complexity immediately.
+  repo.write("internal/server/routes.go", 'package server\nfunc reg() { _ = "GET /api/a" }\n');
+  repo.write("web/src/feat/main.ts", "export const run = () => 0;\n");
+  const slim = scan(repo.files.filter((f) => f !== "web/src/feat/helper.ts"));
+  assert.ok(slim.surface < base.surface && slim.branches < base.branches && slim.complexity < base.complexity);
 });
 
 test("collect.mjs tracks conserved mass, public surface, ADR edits, and title-free churn", (t) => {
