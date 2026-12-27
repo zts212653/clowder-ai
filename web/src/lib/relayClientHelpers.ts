@@ -13,8 +13,16 @@ import {
   type ClientIdentity,
   type PairedHost,
 } from "./relayCrypto.ts";
+import { isAndroidApp, isAndroidKeepAliveActive } from "./androidBridge.ts";
 import { tr } from "./i18n.ts";
 import type { Locale } from "./api.ts";
+
+export interface PairPayloadOptions {
+  clientName?: string;
+  clientKind?: "mobile" | "desktop";
+  activate?: boolean;
+  localDeviceId?: string;
+}
 
 export interface RelayHostState extends PairedHost {
   online: boolean;
@@ -608,6 +616,7 @@ export function writeStoredActiveHostId(deviceId: string): void {
 }
 
 export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolean> {
+  if (isAndroidApp()) return true;
   if (hasHashPayload || typeof fetch !== "function") return hasHashPayload;
   try {
     const res = await fetch("/api/v1/health", { cache: "no-store" });
@@ -619,6 +628,18 @@ export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolea
     // Ignore network errors on boot
   }
   return false;
+}
+
+export function shouldAttemptDirectLan(relayShell: boolean): boolean {
+  return !relayShell || isAndroidApp();
+}
+
+export function shouldSkipHiddenIdleProbe(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.visibilityState === "hidden" &&
+    !isAndroidKeepAliveActive()
+  );
 }
 
 export function teardownLiveSession(sess: LiveSession, reason: string): void {

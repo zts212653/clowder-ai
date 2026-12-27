@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">猫咖</string>
+    <string name="channel_alerts_name">猫猫呼唤与待办</string>
+    <string name="channel_alerts_desc">话题等你回复、拍板审批与运行异常提醒</string>
+    <string name="channel_keepalive_name">后台加密长连</string>
+    <string name="channel_keepalive_desc">锁屏时保持与电脑猫咖的端到端加密连接</string>
+    <string name="keepalive_default_title">猫咖 · 后台守护中</string>
+    <string name="keepalive_default_body">保持与电脑猫咖的加密连接</string>
+    <string name="keepalive_action_stop">暂停守护</string>
+    <string name="scanner_hint">将电脑端猫咖配对二维码放入框内</string>
+    <string name="scanner_close">关闭</string>
+    <string name="scanner_torch">照明</string>
+    <string name="press_back_again">再滑一次退出猫咖</string>
+</resources>

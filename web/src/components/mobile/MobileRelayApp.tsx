@@ -36,6 +36,7 @@ import {
   type MobileTab,
   type MobileWorkbenchSection,
 } from "./mobileTypes";
+import { useAndroidMobileShell, type PendingAndroidShare } from "./useAndroidMobileShell";
 import { useMobileHostSync } from "./useMobileHostSync";
 import { useMobileTimelineScroll } from "./useMobileTimelineScroll";
 import { useMobileTopicSession } from "./useMobileTopicSession";
@@ -401,7 +402,26 @@ function useMobileRelayDerived(
     [session.messages, session.messagesTopicId, session.activeTopic?.id, session.activeTopic?.externalKey],
   );
   const status = deriveMobileShellStatus(host, session, timelineItems.length);
-  return { resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status };
+  const topicPendingCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of host.pendingByHost[host.activeHostId] ?? []) {
+      if (entry.approval) counts.set(entry.topicId, (counts.get(entry.topicId) ?? 0) + 1);
+    }
+    return counts;
+  }, [host.pendingByHost, host.activeHostId]);
+  const friendsBadge = useMemo(() => {
+    const convs = buildMobileSocialConversations({
+      groups: host.groupsSnapshot?.groups ?? [],
+      topics: host.topics,
+      friends: host.friendsSnapshot?.friends ?? [],
+      topicPendingCounts,
+    });
+    return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
+  }, [host.groupsSnapshot?.groups, host.topics, host.friendsSnapshot, topicPendingCounts]);
+  return {
+    resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status,
+    topicPendingCounts, friendsBadge,
+  };
 }
 
 interface MobileRelayMainBodyProps {
@@ -418,7 +438,9 @@ interface MobileRelayMainBodyProps {
   activeGroupWakePolicy?: string;
   onTightenGroupPolicy?: () => Promise<void>;
   composerFocused: boolean;
-  externalFillRequest: { id: number; text: string } | null;
+  externalFillRequest: { id: number; text: string; files?: File[] } | null;
+  pendingShare: PendingAndroidShare | null;
+  onClearPendingShare: () => void;
   hasAttentionTargets: boolean;
   topicPendingCounts: ReadonlyMap<string, number>;
   L: (zh: string, en: string) => string;
@@ -506,6 +528,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         onOpenNewTopic={() => p.onOpenSheet("newTopic")}
         onOpenDevices={() => p.onOpenSheet("devices")}
         onRetryConnection={p.onRetryConnection}
+        pendingShare={p.pendingShare}
+        onClearPendingShare={p.onClearPendingShare}
       />
     );
   }
@@ -572,9 +596,11 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     relayClient.getSnapshot().hosts.length === 0 ? "devices" : "none",
   );
   const [composerFocused, setComposerFocused] = useState(false);
-  const [externalFillRequest, setExternalFillRequest] = useState<{ id: number; text: string } | null>(
-    null,
-  );
+  const [externalFillRequest, setExternalFillRequest] = useState<{
+    id: number;
+    text: string;
+    files?: File[];
+  } | null>(null);
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -631,7 +657,18 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   );
 
   const { filePreview, handleOpenFilePreview } = useMobileFilePreview(session.activeTopic?.id, L, setSheet);
-  const handleFillComposer = useCallback((text: string) => setExternalFillRequest({ id: Date.now(), text }), []);
+  const handleFillComposer = useCallback(
+    (text: string, files?: File[]) => setExternalFillRequest({ id: Date.now(), text, files }),
+    [],
+  );
+  const androidShell = useAndroidMobileShell({
+    activeHost: host.activeHost, activeHostId: host.activeHostId, activeTopic: session.activeTopic,
+    topics: host.topics, pendingByHost: host.pendingByHost, inTopicView, activeTab, workbenchSection,
+    sheet, hasLightbox: Boolean(lightboxImg), hasEvoModal: Boolean(evo.target), L,
+    closeLightbox: () => setLightboxImg(null), closeEvoModal: () => evo.setTarget(null), closeSheet,
+    exitTopic: () => setInTopicView(false), setActiveTab, setWorkbenchSection,
+    openTopic: openTopicFullScreen, applyComposerFill: handleFillComposer, showToast,
+  });
   const handleRetryConnection = useCallback(() => {
     relayClient.wakeAndVerify();
     void host.loadActiveHostData();
@@ -674,25 +711,6 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     [mobileTopicTitles, host.topics, host.loadActiveHostData, openTopicFullScreen],
   );
 
-  const topicPendingCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    const entries = host.pendingByHost[host.activeHostId] ?? [];
-    for (const entry of entries) {
-      if (!entry.approval) continue;
-      counts.set(entry.topicId, (counts.get(entry.topicId) ?? 0) + 1);
-    }
-    return counts;
-  }, [host.pendingByHost, host.activeHostId]);
-  const friendsBadge = useMemo(() => {
-    const convs = buildMobileSocialConversations({
-      groups: host.groupsSnapshot?.groups ?? [],
-      topics: host.topics,
-      friends: host.friendsSnapshot?.friends ?? [],
-      topicPendingCounts,
-    });
-    return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
-  }, [host.groupsSnapshot?.groups, host.topics, host.friendsSnapshot, topicPendingCounts]);
-
   const showTabBar = !inTopicView && !(activeTab === "workbench" && workbenchSection !== "home");
 
   return (
@@ -709,8 +727,10 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 activeGroupWakePolicy={activeGroup?.wakePolicy}
                 onTightenGroupPolicy={handleTightenGroupPolicy}
                 composerFocused={composerFocused} externalFillRequest={externalFillRequest}
+                pendingShare={androidShell.pendingShare}
+                onClearPendingShare={androidShell.clearPendingShare}
                 hasAttentionTargets={attentionTargets.length > 0}
-                topicPendingCounts={topicPendingCounts} L={L}
+                topicPendingCounts={derived.topicPendingCounts} L={L}
                 onExitTopic={() => setInTopicView(false)} onOpenTopic={openTopicFullScreen}
                 onOpenFriendTopic={handleOpenFriendTopic} onOpenEvolution={evo.open}
                 onOpenSheet={setSheet} onChangeWorkbenchSection={setWorkbenchSection}
@@ -723,8 +743,8 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 <MobileTabBar
                   activeTab={activeTab}
                   totalPendingCount={host.totalPendingCount}
-                  friendsBadgeCount={friendsBadge.total}
-                  friendsBadgeAttention={friendsBadge.hasAttention}
+                  friendsBadgeCount={derived.friendsBadge.total}
+                  friendsBadgeAttention={derived.friendsBadge.hasAttention}
                   L={L}
                   onSelectTab={(tab) => {
                     setActiveTab(tab);

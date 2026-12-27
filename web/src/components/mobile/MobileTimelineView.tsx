@@ -62,7 +62,7 @@ export interface MobileTimelineViewProps {
   recentResponderId: string;
   isWorking: boolean;
   topicQueue: TopicQueueSnapshot | null;
-  externalFillRequest: { id: number; text: string } | null;
+  externalFillRequest: { id: number; text: string; files?: File[] } | null;
   timelineRef: React.RefObject<HTMLElement | null>;
   timelineInnerRef: React.RefCallback<HTMLDivElement>;
   topSentinelRef: React.RefObject<HTMLDivElement | null>;

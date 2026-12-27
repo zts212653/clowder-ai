@@ -237,7 +237,7 @@ export function useMobileComposerAttachments({
     }));
   };
 
-  return { handleFileInputChange, handlePaste, removeDraftAttachment };
+  return { uploadFiles, handleFileInputChange, handlePaste, removeDraftAttachment };
 }
 
 export function buildEffortMetaMap(
