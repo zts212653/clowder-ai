@@ -372,7 +372,7 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
   }
 });
 
-test("mobile composer omits restrictive accept filter and enforces direct vs remote upload size limits", async () => {
+test("mobile composer requests a newline key, omits restrictive accept filter and enforces direct vs remote upload size limits", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   try {
@@ -415,6 +415,7 @@ test("mobile composer omits restrictive accept filter and enforces direct vs rem
           onQueueChange: () => {}, onSend: async () => ({}), onCancel: async () => {},
           onFocusChange: () => {}, onToast: () => {}, onOpenLightbox: () => {},
         }));
+        assert.match(html, /<textarea[^>]*enterkeyhint="enter"/i, "mobile keyboards should offer a newline");
         const fileInputTag = html.match(/<input[^>]*type="file"[^>]*>/i)?.[0] ?? "";
         assert.ok(fileInputTag, "expected hidden file input in MobileComposer");
         assert.equal(/\baccept=/i.test(fileInputTag), false, "mobile file input must not block video via accept whitelist");

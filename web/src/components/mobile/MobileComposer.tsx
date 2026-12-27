@@ -329,7 +329,6 @@ interface MobileComposerTextareaProps {
   onSelectionChange: (sel: { start: number; end: number }) => void;
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onDismissTrigger: (key: string) => void;
-  onEnterSend: () => void;
 }
 
 function MobileComposerTextarea(props: MobileComposerTextareaProps) {
@@ -337,7 +336,7 @@ function MobileComposerTextarea(props: MobileComposerTextareaProps) {
     draftKey, inputEpoch, inputEpochRef, inputRef, queueAwareBusy, value,
     composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef,
     hasActiveTrigger, triggerKey, onFocusStateChange, onDraftChange, onSelectionChange,
-    onPaste, onDismissTrigger, onEnterSend,
+    onPaste, onDismissTrigger,
   } = props;
   const { L } = useI18n();
   const isStaleEpoch = () => inputEpoch !== inputEpochRef.current;
@@ -348,7 +347,7 @@ function MobileComposerTextarea(props: MobileComposerTextareaProps) {
       ref={inputRef}
       className="m-composer-input"
       rows={1}
-      enterKeyHint="send"
+      enterKeyHint="enter"
       placeholder={
         queueAwareBusy
           ? L("输入随时插话或排队…", "Steer live or add to queue…")
@@ -404,10 +403,6 @@ function MobileComposerTextarea(props: MobileComposerTextareaProps) {
           e.preventDefault();
           onDismissTrigger(triggerKey);
           return;
-        }
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          onEnterSend();
         }
       }}
     />
@@ -653,7 +648,6 @@ export function MobileComposer(props: MobileComposerProps) {
           onDraftChange={c.onDraftChange} onSelectionChange={c.setSelection}
           onPaste={c.attachments.handlePaste}
           onDismissTrigger={(k) => c.mentions.setDismissedTriggerKey(k)}
-          onEnterSend={() => void c.handleSend()}
         />
         <input
           ref={c.fileInputRef} type="file" multiple style={{ display: "none" }}
