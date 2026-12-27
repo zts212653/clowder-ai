@@ -7,7 +7,7 @@ import type { TopicQueueSnapshot } from "../src/lib/api/topicsTypes.ts";
 import { loadMobileHostAppearance } from "../src/lib/mobileHostAppearance.ts";
 import {
   buildSafeDownloadHref,
-  isLocalGroupFile,
+  requiresDesktopFileViewer,
   isRelayTunneledMediaPath,
   isStalePostSendEcho,
 } from "../src/lib/mobileSheet.ts";
@@ -134,7 +134,7 @@ test("SSE-over-slow-HTTP reconciliation preserves newer agents, queue, approvals
   assert.equal(topicsOut[0].status, "idle");
 });
 
-test("mobile relay media URL safety, local group file isolation, and IME post-send echo guard", () => {
+test("mobile relay media URL safety, group file previews, and IME post-send echo guard", () => {
   assert.equal(isRelayTunneledMediaPath("/api/v1/attachments/abc"), true);
   assert.equal(isRelayTunneledMediaPath("blob:https://clowder.example/123"), false);
   assert.equal(isRelayTunneledMediaPath("data:image/png;base64,abc"), false);
@@ -144,9 +144,12 @@ test("mobile relay media URL safety, local group file isolation, and IME post-se
   assert.equal(buildSafeDownloadHref("blob:https://clowder.example/uuid-1"), "blob:https://clowder.example/uuid-1");
   assert.equal(buildSafeDownloadHref("data:image/png;base64,AAAA"), "data:image/png;base64,AAAA");
 
-  assert.equal(isLocalGroupFile("/api/v1/groups/g/files/p?download=1"), true);
-  assert.equal(isLocalGroupFile("/api/v1/topics/t/attachments/p"), false);
-  assert.equal(isLocalGroupFile(undefined), false);
+  const url = "/api/v1/groups/g/files/p";
+  assert.equal(isRelayTunneledMediaPath(url), true);
+  assert.equal(requiresDesktopFileViewer({ url, isImage: true }), false);
+  assert.equal(requiresDesktopFileViewer({ url, isImage: false }), true);
+  assert.equal(requiresDesktopFileViewer({ url, path: "/tmp/p" }), false);
+  assert.equal(requiresDesktopFileViewer({ url: "/api/v1/topics/t/attachments/p" }), false);
 
   // Voice dictation trailing punctuation rebound vs genuine follow-up edits.
   assert.equal(isStalePostSendEcho("手机端发送还是有一个问题。", "手机端发送还是有一个问题", 1400, 1900), true);
