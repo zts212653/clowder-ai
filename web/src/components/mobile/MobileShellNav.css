@@ -9,8 +9,8 @@
 }
 
 .m-page-header {
-  min-height: calc(50px + var(--m-safe-top, 0px));
-  padding: calc(10px + var(--m-safe-top, 0px)) 14px 8px 16px;
+  min-height: calc(50px + var(--safe-top, 0px));
+  padding: calc(10px + var(--safe-top, 0px)) 14px 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -90,8 +90,8 @@
 }
 
 .m-sub-header {
-  min-height: calc(50px + var(--m-safe-top, 0px));
-  padding: calc(6px + var(--m-safe-top, 0px)) 12px 6px;
+  min-height: calc(50px + var(--safe-top, 0px));
+  padding: calc(6px + var(--safe-top, 0px)) 12px 6px;
   background: var(--canvas);
   border-bottom: 1px solid var(--hairline);
   display: flex;
@@ -234,7 +234,7 @@
 .m-tabbar {
   margin-top: auto;
   min-height: 54px;
-  padding: 4px 4px calc(4px + var(--m-safe-bottom, 0px));
+  padding: 4px 4px calc(4px + var(--safe-bottom, 0px));
   background: var(--paper);
   border-top: 1px solid var(--hairline);
   display: grid;

@@ -39,6 +39,7 @@ import "./MobileFriendsSheet.css";
 export interface MobileFriendsSheetProps {
   activeHost: RelayHostState | undefined;
   hostConnecting: boolean;
+  hostDataLoading?: boolean;
   hostConfirmedOffline: boolean;
   hostLoadError: string;
   agents: Agent[];
@@ -514,6 +515,7 @@ function MobileFriendsDrawerHost({
 export default function MobileFriendsSheet({
   activeHost,
   hostConnecting,
+  hostDataLoading,
   hostConfirmedOffline,
   hostLoadError,
   agents,
@@ -622,50 +624,58 @@ export default function MobileFriendsSheet({
             onRetryConnection={onRetryConnection}
           />
           <div className="m-page-scroll">
-            {subTab === "chats" && (
-              <MobileChatsStream
-                items={visibleConversations}
-                query={query}
-                L={L}
-                resolvedLocale={resolvedLocale}
-                onOpenConversation={actions.openConversation}
-                onOpenActions={(item) => setDrawer({ kind: "actions", item })}
-                onOpenFriendsTab={() => setSubTab("friends")}
-              />
-            )}
-            {subTab === "groups" && (
-              <MobileGroupsList
-                groups={sortedGroups}
-                conversationsByGroupId={conversationsByGroupId}
-                hubAvailable={hubAvailable}
-                query={query}
-                L={L}
-                onOpenGroupChat={onOpenTopic}
-                onOpenGroupDrawer={(groupId) => setDrawer({ kind: "group", groupId })}
-                onOpenCreateGroup={() => setDrawer({ kind: "createGroup" })}
-              />
-            )}
-            {subTab === "friends" && (
-              <MobileFriendsDirectory
-                friends={friends}
-                query={query}
-                autoOnly={autoOnly}
-                openingDeviceId={actions.openingDeviceId}
-                L={L}
-                onToggleAutoOnly={() => setAutoOnly((v) => !v)}
-                onOpenFriendDrawer={(deviceId) => setDrawer({ kind: "friend", deviceId })}
-                onOpenFriendChat={(deviceId) => void actions.openFriendChat(deviceId)}
-              />
-            )}
-            {subTab === "requests" && (
-              <SocialKnocksPane
-                plazaAvailable={false}
-                remoteMode
-                snapshot={friendsSnapshot}
-                busyRequestId={actions.busyRequestId}
-                onAcceptRequest={(id) => void actions.acceptRequest(id)}
-                onRejectRequest={(id) => void actions.rejectRequest(id)}
-              />
+            {hostDataLoading ? (
+              <div className="m-bs-empty">
+                {hostConnecting ? L("正在连接电脑…", "Connecting…") : L("正在加载猫友…", "Loading friends…")}
+              </div>
+            ) : (
+              <>
+                {subTab === "chats" && (
+                  <MobileChatsStream
+                    items={visibleConversations}
+                    query={query}
+                    L={L}
+                    resolvedLocale={resolvedLocale}
+                    onOpenConversation={actions.openConversation}
+                    onOpenActions={(item) => setDrawer({ kind: "actions", item })}
+                    onOpenFriendsTab={() => setSubTab("friends")}
+                  />
+                )}
+                {subTab === "groups" && (
+                  <MobileGroupsList
+                    groups={sortedGroups}
+                    conversationsByGroupId={conversationsByGroupId}
+                    hubAvailable={hubAvailable}
+                    query={query}
+                    L={L}
+                    onOpenGroupChat={onOpenTopic}
+                    onOpenGroupDrawer={(groupId) => setDrawer({ kind: "group", groupId })}
+                    onOpenCreateGroup={() => setDrawer({ kind: "createGroup" })}
+                  />
+                )}
+                {subTab === "friends" && (
+                  <MobileFriendsDirectory
+                    friends={friends}
+                    query={query}
+                    autoOnly={autoOnly}
+                    openingDeviceId={actions.openingDeviceId}
+                    L={L}
+                    onToggleAutoOnly={() => setAutoOnly((v) => !v)}
+                    onOpenFriendDrawer={(deviceId) => setDrawer({ kind: "friend", deviceId })}
+                    onOpenFriendChat={(deviceId) => void actions.openFriendChat(deviceId)}
+                  />
+                )}
+                {subTab === "requests" && (
+                  <SocialKnocksPane
+                    plazaAvailable={false}
+                    remoteMode
+                    snapshot={friendsSnapshot}
+                    busyRequestId={actions.busyRequestId}
+                    onAcceptRequest={(id) => void actions.acceptRequest(id)}
+                    onRejectRequest={(id) => void actions.rejectRequest(id)}
+                  />
+                )}
+              </>
             )}
           </div>
         </>

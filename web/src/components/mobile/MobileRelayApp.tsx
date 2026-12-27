@@ -523,7 +523,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
       <MobileChatsTab
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}
-        hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
+        hostConnecting={derived.status.hostConnecting} hostDataLoading={host.hostDataLoading}
+        hostConfirmedOffline={derived.status.hostConfirmedOffline}
         hostLoadError={host.hostLoadError} L={L}
         onSelectTopic={(tid, mid, targetSeq) => p.onOpenTopic(tid, undefined, mid, targetSeq)}
         onOpenNewTopic={() => p.onOpenSheet("newTopic")}
@@ -538,7 +539,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     return (
       <MobileInboxTab
         hosts={host.snap.hosts} activeHost={host.activeHost} agents={host.agents}
-        pendingByHost={host.pendingByHost} handledApprovals={host.handledApprovals} L={L}
+        pendingByHost={host.pendingByHost} handledApprovals={host.handledApprovals}
+        hostDataLoading={host.hostDataLoading} L={L}
         onSelectTopic={p.onOpenTopic} setTopicApprovals={session.setTopicApprovals}
         refreshAllHostsInbox={host.refreshAllHostsInbox} showToast={p.showToast}
         onOpenEvolution={p.onOpenEvolution}
@@ -552,6 +554,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           key={host.activeHostId}
           activeHost={host.activeHost}
           hostConnecting={derived.status.hostConnecting}
+          hostDataLoading={host.hostDataLoading}
           hostConfirmedOffline={derived.status.hostConfirmedOffline}
           hostLoadError={host.hostLoadError}
           agents={host.agents}

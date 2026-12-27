@@ -3,7 +3,7 @@
 .global-toast-layer {
   position: fixed;
   inset: auto;
-  top: calc(14px + env(safe-area-inset-top, 0px));
+  top: calc(14px + var(--safe-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   margin: 0;

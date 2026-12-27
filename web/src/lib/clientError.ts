@@ -15,6 +15,8 @@ export interface ClientErrorReport {
 const ENDPOINT = "/api/v1/client-errors";
 const DEDUPE_WINDOW_MS = 10_000;
 const MAX_REPORTS_PER_SESSION = 25;
+const PRELOAD_RELOAD_KEY = "clowder:preload-reload-at";
+const PRELOAD_RELOAD_COOLDOWN_MS = 15_000;
 
 let installed = false;
 let sessionReportCount = 0;
@@ -111,6 +113,26 @@ export function reportClientError(input: ClientErrorReport): boolean {
   return false;
 }
 
+export function tryRecoverFromPreloadError(
+  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined =
+    typeof sessionStorage !== "undefined" ? sessionStorage : null,
+  reload: () => void = () => window.location.reload(),
+  now: number = Date.now(),
+): boolean {
+  if (!storage) return false;
+  try {
+    const last = Number(storage.getItem(PRELOAD_RELOAD_KEY) ?? "0");
+    if (Number.isFinite(last) && last > 0 && now - last < PRELOAD_RELOAD_COOLDOWN_MS) {
+      return false;
+    }
+    storage.setItem(PRELOAD_RELOAD_KEY, String(now));
+  } catch {
+    return false;
+  }
+  reload();
+  return true;
+}
+
 export function installGlobalErrorHandlers(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
@@ -133,6 +155,19 @@ export function installGlobalErrorHandlers(): void {
       message: norm.message,
       stack: norm.stack,
     });
+  });
+
+  window.addEventListener("vite:preloadError", (ev: Event) => {
+    const payload = (ev as Event & { payload?: unknown }).payload;
+    const norm = normalizeUnknownError(payload ?? "Failed to preload dynamic module");
+    reportClientError({
+      kind: "error",
+      message: `vite:preloadError: ${norm.message}`,
+      stack: norm.stack,
+    });
+    if (tryRecoverFromPreloadError()) {
+      ev.preventDefault();
+    }
   });
 }
 

@@ -526,3 +526,52 @@ test("mobile group attachments render image previews and open pathless group doc
     restore();
   }
 });
+
+test("mobile primary tabs render loading copy instead of false empty states while hostDataLoading is true", async () => {
+  const host = {
+    deviceId: "dev-1",
+    deviceName: "Mac Mini",
+    relayUrl: "wss://relay.example",
+    online: true,
+    statusKnown: true,
+    sessionReady: true,
+    fingerprint: "AA:BB",
+    pairedAt: "2026-01-01T00:00:00Z",
+  };
+  const L = (zh: string) => zh;
+  await withViteSSR(async (vite) => {
+    const [{ MobileChatsTab }, { MobileInboxTab }] = await Promise.all([
+      vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx"),
+      vite.ssrLoadModule("/src/components/mobile/MobileInboxSheet.tsx"),
+    ]);
+    const chatsLoading = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
+      hostConnecting: false, hostDataLoading: true, hostConfirmedOffline: false, hostLoadError: "",
+      L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
+    }));
+    assert.match(chatsLoading, /正在加载话题…/);
+    assert.doesNotMatch(chatsLoading, /当前筛选下暂无话题/);
+
+    const chatsEmpty = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
+      hostConnecting: false, hostDataLoading: false, hostConfirmedOffline: false, hostLoadError: "",
+      L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
+    }));
+    assert.match(chatsEmpty, /当前筛选下暂无话题/);
+
+    const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
+      hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
+      hostDataLoading: true, L, onSelectTopic() {}, setTopicApprovals() {},
+      refreshAllHostsInbox: async () => {}, showToast() {}, onOpenEvolution() {},
+    }));
+    assert.match(inboxLoading, /正在加载待办…/);
+    assert.doesNotMatch(inboxLoading, /全部待办已清空/);
+
+    const inboxEmpty = renderToStaticMarkup(React.createElement(MobileInboxTab, {
+      hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
+      hostDataLoading: false, L, onSelectTopic() {}, setTopicApprovals() {},
+      refreshAllHostsInbox: async () => {}, showToast() {}, onOpenEvolution() {},
+    }));
+    assert.match(inboxEmpty, /全部待办已清空/);
+  });
+});
