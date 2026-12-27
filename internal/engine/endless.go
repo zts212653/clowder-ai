@@ -541,9 +541,17 @@ func (e *Engine) scheduleEndlessDispatch(
 		return dispatch()
 	}
 
-	e.wg.Add(1)
+	e.mu.Lock()
+	if e.handover.shuttingDown || e.endless.timers[topicID].id != entryID {
+		e.mu.Unlock()
+		cancel()
+		return context.Canceled
+	}
+	e.trackTaskLocked()
+	e.mu.Unlock()
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
+		defer cancel()
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {

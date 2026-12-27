@@ -113,8 +113,8 @@ func (f *parallelFailureFixture) runGroup(t *testing.T, thenNotify string) *para
 	}
 	f.eng.mu.Lock()
 	f.eng.slotCoord.pendingParallelFinals[f.sub.ID]++
+	f.eng.trackTaskLocked()
 	f.eng.mu.Unlock()
-	f.eng.wg.Add(1)
 	f.eng.finishParallelGroup(g)
 	return g
 }

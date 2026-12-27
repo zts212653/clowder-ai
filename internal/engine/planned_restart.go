@@ -364,11 +364,11 @@ func (e *Engine) recoverPlannedRestartTurns(ctx context.Context, manifest Planne
 	groups := e.initPlannedRestartGroupsLocked(manifest)
 	stagger := e.plannedRestart.stagger
 	shutdownCh := e.handover.shutdownCh
-	e.wg.Add(1)
+	e.trackTaskLocked()
 	e.mu.Unlock()
 
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
 		e.runPlannedRestartRecovery(ctx, manifest, deduped, groups, skipTopics, manifestInterruptedMsgIDs, deferredEndless, stagger, shutdownCh)
 	}()
 }
