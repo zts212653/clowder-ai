@@ -47,69 +47,38 @@ export const CORE_BENCH_MEM_KEYS = [
 ];
 export const BENCH_MEM_REGRESSION_THRESHOLD = 1.1;
 
-export function hasCoreGoMeasurement(go) {
-  return CORE_BENCH_CPU_KEYS.some((k) => go?.[k]?.ns > 0) || CORE_BENCH_MEM_KEYS.some((k) => go?.[k]?.bytes > 0);
-}
-
+export const hasCoreGoMeasurement = (go) => CORE_BENCH_CPU_KEYS.some((k) => go?.[k]?.ns > 0) || CORE_BENCH_MEM_KEYS.some((k) => go?.[k]?.bytes > 0);
 export const hasCoreWebMeasurement = (w) => Boolean(w && (w.streamScriptMs > 0 || w.bootDomNodes > 0 || w.streamHeapPeakMB > 0));
 const geoMean2 = (vals) => (vals.length ? Number(Math.pow(vals.reduce((a, b) => a * b, 1), 1 / vals.length).toFixed(2)) : null);
 
 export function loadNormalizedBenchHistory(filePath) {
-  const raw = readJsonFile(filePath);
-  const list = Array.isArray(raw?.records) ? raw.records : [];
+  const raw = readJsonFile(filePath), list = Array.isArray(raw?.records) ? raw.records : [];
   if (!list.length) return [];
-
   const baseGo = list.find((r) => hasCoreGoMeasurement(r?.go))?.go || null;
   const baseWeb = list.find((r) => hasCoreWebMeasurement(r?.web))?.web || null;
   let carriedGo = null, carriedWeb = null;
-
   return list.map((rec) => {
-    const go = rec.go && typeof rec.go === "object" ? rec.go : {};
-    const web = rec.web && typeof rec.web === "object" ? rec.web : {};
+    const go = rec.go && typeof rec.go === "object" ? rec.go : {}, web = rec.web && typeof rec.web === "object" ? rec.web : {};
     if (hasCoreGoMeasurement(go)) carriedGo = go;
     if (hasCoreWebMeasurement(web)) carriedWeb = web;
     const effGo = carriedGo || go, effWeb = carriedWeb || web;
-
-    const perfRatios = [];
-    if (baseGo) for (const k of CORE_BENCH_CPU_KEYS) if (effGo[k]?.ns > 0 && baseGo[k]?.ns > 0) perfRatios.push(effGo[k].ns / baseGo[k].ns);
-    if (baseWeb) {
-      if (effWeb.streamScriptMs > 0 && baseWeb.streamScriptMs > 0) perfRatios.push(effWeb.streamScriptMs / baseWeb.streamScriptMs);
-      if (effWeb.bootDomNodes > 0 && baseWeb.bootDomNodes > 0) perfRatios.push(effWeb.bootDomNodes / baseWeb.bootDomNodes);
-    }
-
-    const memEntries = [];
-    if (baseGo) {
-      for (const k of CORE_BENCH_MEM_KEYS) {
-        if (effGo[k]?.bytes > 0 && baseGo[k]?.bytes > 0) {
-          const baseBytes = baseGo[k].bytes, curBytes = effGo[k].bytes;
-          memEntries.push({ key: k, ratio: curBytes / baseBytes, baseBytes, curBytes, deltaBytes: curBytes - baseBytes });
-        }
-      }
-    }
-    if (baseWeb && effWeb.streamHeapPeakMB > 0 && baseWeb.streamHeapPeakMB > 0) {
-      const baseBytes = Math.round(baseWeb.streamHeapPeakMB * 1048576), curBytes = Math.round(effWeb.streamHeapPeakMB * 1048576);
-      memEntries.push({ key: "web:streamHeapPeakMB", ratio: effWeb.streamHeapPeakMB / baseWeb.streamHeapPeakMB, baseBytes, curBytes, deltaBytes: curBytes - baseBytes });
-    }
-
-    let worstMem = null;
-    for (const e of memEntries) if (!worstMem || e.ratio > worstMem.ratio) worstMem = e;
-    const memRegressions = memEntries
-      .filter((e) => e.ratio > BENCH_MEM_REGRESSION_THRESHOLD)
+    const perfRatios = [
+      ...(baseGo ? CORE_BENCH_CPU_KEYS.filter((k) => effGo[k]?.ns > 0 && baseGo[k]?.ns > 0).map((k) => effGo[k].ns / baseGo[k].ns) : []),
+      ...(baseWeb ? ["streamScriptMs", "bootDomNodes"].filter((k) => effWeb[k] > 0 && baseWeb[k] > 0).map((k) => effWeb[k] / baseWeb[k]) : []),
+    ];
+    const memEntries = [
+      ...(baseGo ? CORE_BENCH_MEM_KEYS.filter((k) => effGo[k]?.bytes > 0 && baseGo[k]?.bytes > 0).map((k) => ({ key: k, ratio: effGo[k].bytes / baseGo[k].bytes, baseBytes: baseGo[k].bytes, curBytes: effGo[k].bytes, deltaBytes: effGo[k].bytes - baseGo[k].bytes })) : []),
+      ...(baseWeb && effWeb.streamHeapPeakMB > 0 && baseWeb.streamHeapPeakMB > 0 ? [{ key: "web:streamHeapPeakMB", ratio: effWeb.streamHeapPeakMB / baseWeb.streamHeapPeakMB, baseBytes: Math.round(baseWeb.streamHeapPeakMB * 1048576), curBytes: Math.round(effWeb.streamHeapPeakMB * 1048576), deltaBytes: Math.round((effWeb.streamHeapPeakMB - baseWeb.streamHeapPeakMB) * 1048576) }] : []),
+    ];
+    const worstMem = memEntries.reduce((w, e) => (!w || e.ratio > w.ratio ? e : w), null);
+    const memRegressions = memEntries.filter((e) => e.ratio > BENCH_MEM_REGRESSION_THRESHOLD)
       .sort((a, b) => b.ratio - a.ratio || a.key.localeCompare(b.key))
-      .map((e) => ({
-        key: e.key, ratio: Number(e.ratio.toFixed(2)), deltaPct: Number(((e.ratio - 1) * 100).toFixed(1)),
-        baseBytes: e.baseBytes, curBytes: e.curBytes, deltaBytes: e.deltaBytes,
-      }));
-
+      .map((e) => ({ key: e.key, ratio: Number(e.ratio.toFixed(2)), deltaPct: Number(((e.ratio - 1) * 100).toFixed(1)), baseBytes: e.baseBytes, curBytes: e.curBytes, deltaBytes: e.deltaBytes }));
     return {
-      hash: rec.hash || "", fullHash: rec.fullHash || rec.hash || "", tag: rec.tag || "",
-      ts: Number(rec.ts) || 0, msg: rec.msg || "", env: rec.env || "",
-      perfIdx: geoMean2(perfRatios),
-      memIdx: geoMean2(memEntries.map((e) => e.ratio)),
-      memWorstRatio: worstMem ? Number(worstMem.ratio.toFixed(2)) : null,
-      memWorstKey: worstMem ? worstMem.key : null,
-      memWorstDeltaPct: worstMem ? Number(((worstMem.ratio - 1) * 100).toFixed(1)) : null,
-      memRegressions, go, web,
+      hash: rec.hash || "", fullHash: rec.fullHash || rec.hash || "", tag: rec.tag || "", ts: Number(rec.ts) || 0, msg: rec.msg || "", env: rec.env || "",
+      perfIdx: geoMean2(perfRatios), memIdx: geoMean2(memEntries.map((e) => e.ratio)),
+      memWorstRatio: worstMem ? Number(worstMem.ratio.toFixed(2)) : null, memWorstKey: worstMem?.key ?? null,
+      memWorstDeltaPct: worstMem ? Number(((worstMem.ratio - 1) * 100).toFixed(1)) : null, memRegressions, go, web,
     };
   });
 }
@@ -135,37 +104,19 @@ function normAuthor(name, email) {
   return name || "unknown";
 }
 
-function countGoDeps(hash) {
-  return tryGitText(["show", `${hash}:go.mod`]).split("\n").filter((ln) => /^\t\S+\s+v/.test(ln)).length;
-}
-
+const countGoDeps = (hash) => tryGitText(["show", `${hash}:go.mod`]).split("\n").filter((ln) => /^\t\S+\s+v/.test(ln)).length;
 function countWebDeps(hash) {
-  const txt = tryGitText(["show", `${hash}:web/package.json`]);
-  if (!txt) return 0;
-  try { const pkg = JSON.parse(txt); return Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length; }
+  try { const pkg = JSON.parse(tryGitText(["show", `${hash}:web/package.json`])); return Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length; }
   catch { return 0; }
 }
-
-function sumGrepCounts(out, filterFn = null) {
-  let sum = 0;
-  for (const ln of out.split("\n")) {
-    const idx = ln.lastIndexOf(":");
-    if (idx <= 0 || (filterFn && !filterFn(ln.slice(0, idx)))) continue;
-    const n = parseInt(ln.slice(idx + 1), 10);
-    if (!Number.isNaN(n)) sum += n;
-  }
-  return sum;
-}
-
-function countTests(hash) {
-  return {
-    goTests: sumGrepCounts(tryGitText(["grep", "-c", "-E", "^func Test", hash, "--", "*_test.go"])),
-    webTests: sumGrepCounts(
-      tryGitText(["grep", "-c", "-E", "(^|[^a-zA-Z0-9_])(it|test)\\(", hash, "--", "web/tests/", "web/src/"]),
-      (f) => f.includes(".test.") || f.includes(".spec.") || f.includes("/tests/"),
-    ),
-  };
-}
+const sumGrepCounts = (out, filterFn = null) => out.split("\n").reduce((sum, ln) => {
+  const idx = ln.lastIndexOf(":"), n = idx > 0 && (!filterFn || filterFn(ln.slice(0, idx))) ? parseInt(ln.slice(idx + 1), 10) : NaN;
+  return Number.isNaN(n) ? sum : sum + n;
+}, 0);
+const countTests = (hash) => ({
+  goTests: sumGrepCounts(tryGitText(["grep", "-c", "-E", "^func Test", hash, "--", "*_test.go"])),
+  webTests: sumGrepCounts(tryGitText(["grep", "-c", "-E", "(^|[^a-zA-Z0-9_])(it|test)\\(", hash, "--", "web/tests/", "web/src/"]), (f) => f.includes(".test.") || f.includes(".spec.") || f.includes("/tests/")),
+});
 
 function countSnapshotDebtViaAnalyzer(hash, fileAnalysis) {
   let codeDebt = 0, testSkips = 0;
@@ -222,111 +173,190 @@ export function normalizeCacheEntry(entry) {
   const conclusion = typeof entry.conclusion === "string" && entry.conclusion ? entry.conclusion : "success";
   const failedJobs = Array.isArray(entry.failedJobs) ? entry.failedJobs.filter(Boolean) : [];
   const counts = Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in entry).map((k) => [k, countOrNull(entry[k])]));
-  return { ...entry, ...counts, conclusion, ...(failedJobs.length ? { failedJobs } : {}), goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null };
+  return {
+    ...entry, ...counts, conclusion, ...(failedJobs.length ? { failedJobs } : {}),
+    ...(entry.goRunSkipped ? { goRunSkipped: true } : {}), ...(entry.webRunSkipped ? { webRunSkipped: true } : {}),
+    goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null,
+  };
 }
 
 const CI_SKIPPED_CONCLUSIONS = new Set(["cancelled", "skipped"]);
 const CI_FAILED_JOB_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
-const JOB_SPECS = [
+export const JOB_SPECS = [
   { key: "go", base: "go-test", linuxJobRe: /^go-linux-shard\b/, anyJobRe: /^go-(?:linux|windows)-shard\b/, linuxRe: /Run Go tests \(Linux/i, anyRe: /Run Go tests/i },
   { key: "web", base: "web-test", linuxRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget/i, anyRe: /unit test web|Lint,\s*typecheck,\s*test|test-web|bundle budget|Run web tests/i },
 ];
 
+const isLinuxJob = (name, spec) => name === `${spec.base} (ubuntu-latest)` || name === spec.base || (spec.linuxJobRe?.test(name) ?? false);
 function stepDurationSec(step) {
-  if (!step?.started_at || !step?.completed_at) return null;
+  if (!step || step.conclusion === "skipped" || !step.started_at || !step.completed_at) return null;
   const startMs = Date.parse(step.started_at), endMs = Date.parse(step.completed_at);
   return Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs ? Math.max(1, Math.round((endMs - startMs) / 1000)) : null;
 }
 
 export function extractCIJobDurations(jobs) {
-  const best = { go: { linux: null, fb: null }, web: { linux: null, fb: null } };
+  const best = { go: { linux: null, fb: null, skipped: false }, web: { linux: null, fb: null, skipped: false } };
   const failedJobs = [];
   for (const j of Array.isArray(jobs) ? jobs : []) {
     const name = String(j?.name || "");
     if (CI_FAILED_JOB_CONCLUSIONS.has(j?.conclusion)) failedJobs.push(name || "unknown");
     if (!Array.isArray(j?.steps)) continue;
     for (const spec of JOB_SPECS) {
-      const slot = best[spec.key];
-      const isLinux = name === `${spec.base} (ubuntu-latest)` || name === spec.base || (spec.linuxJobRe?.test(name) ?? false);
-      const isAny = isLinux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`) || (spec.anyJobRe?.test(name) ?? false);
-      if (isLinux) {
-        const sec = stepDurationSec(j.steps.find((s) => spec.linuxRe.test(s.name || "")));
-        if (sec !== null) slot.linux = slot.linux === null ? sec : Math.max(slot.linux, sec);
-      } else if (isAny) {
-        const sec = stepDurationSec(j.steps.find((s) => spec.anyRe.test(s.name || "")));
-        if (sec !== null) slot.fb = slot.fb === null ? sec : Math.max(slot.fb, sec);
+      const slot = best[spec.key], linux = isLinuxJob(name, spec);
+      const any = linux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`) || (spec.anyJobRe?.test(name) ?? false);
+      if (!any) continue;
+      const step = j.steps.find((s) => (linux ? spec.linuxRe : spec.anyRe).test(s.name || ""));
+      if (step?.conclusion === "skipped") slot.skipped = true;
+      else {
+        const sec = stepDurationSec(step), k = linux ? "linux" : "fb";
+        if (sec !== null) slot[k] = slot[k] === null ? sec : Math.max(slot[k], sec);
       }
     }
   }
-  return { goSec: best.go.linux ?? best.go.fb, webSec: best.web.linux ?? best.web.fb, failedJobs: failedJobs.sort() };
+  const goSec = best.go.linux ?? best.go.fb, webSec = best.web.linux ?? best.web.fb;
+  return {
+    goSec, webSec, failedJobs: failedJobs.sort(),
+    ...(goSec === null && best.go.skipped ? { goRunSkipped: true } : {}),
+    ...(webSec === null && best.web.skipped ? { webRunSkipped: true } : {}),
+  };
+}
+
+export async function extractCiCountsFromJobs(jobs, fetchJobLogFn, modes = ["go", "web"]) {
+  const list = Array.isArray(jobs) ? jobs : [], out = {}, errors = [];
+  for (const spec of JOB_SPECS) {
+    if (!modes.includes(spec.key)) continue;
+    const shards = spec.linuxJobRe ? list.filter((j) => spec.linuxJobRe.test(String(j?.name || ""))) : [];
+    const cands = shards.length ? shards : list.filter((j) => isLinuxJob(String(j?.name || ""), spec));
+    if (!cands.length) { errors.push(`missing ${spec.key} linux job`); continue; }
+    const withStep = cands.map((job) => ({ job, step: (job?.steps || []).find((s) => spec.linuxRe.test(s?.name || "")) }));
+    const ran = withStep.filter((x) => x.step && x.step.conclusion !== "skipped");
+    if (!ran.length) {
+      if (withStep.some((x) => x.step?.conclusion === "skipped")) out[`${spec.key}RunSkipped`] = true;
+      else errors.push(`no matching ${spec.key} test step in ${cands.map((j) => j.name).join(", ")}`);
+      continue;
+    }
+    let passed = 0, skipped = 0, failed = 0, hasSk = false, hasFail = false, ok = true;
+    for (const { job } of ran) {
+      const res = job?.id ? await fetchJobLogFn(job.id, job) : null;
+      const log = typeof res === "string" ? res : (res?.text || "");
+      const c = log ? parseTestBudgetCounts(log, spec.key) : EMPTY_COUNTS;
+      if (!log || c.passed == null) {
+        errors.push(`${job.name || spec.key}: ${!log ? (res?.error || "empty job log") : `missing [test-budget-counts:${spec.key}]`}`);
+        ok = false;
+        continue;
+      }
+      passed += c.passed;
+      if (c.skipped != null) { skipped += c.skipped; hasSk = true; }
+      if (c.failed != null) { failed += c.failed; hasFail = true; }
+    }
+    if (ok) Object.assign(out, { [`${spec.key}Passed`]: passed, [`${spec.key}Skipped`]: hasSk ? skipped : null, [`${spec.key}Failed`]: hasFail ? failed : null });
+  }
+  return errors.length ? { ...out, countsError: true, countsErrorReason: errors.join("; ") } : out;
 }
 
 export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, fetchCountsFn = null, targetSha = "") {
   const list = Array.isArray(runs) ? runs : [], cache = { ...(initialCache || {}) }, seenShas = new Set();
   const pickTarget = (fn) => list.find((x) => x?.conclusion === "success" && x?.head_sha && fn(x));
-  const countsTarget = fetchCountsFn ? ((targetSha && pickTarget((x) => x.head_sha === targetSha)) || pickTarget(() => true)) : null;
-  let fetched = 0, countsError = false;
+  const primary = fetchCountsFn ? ((targetSha && pickTarget((x) => x.head_sha === targetSha)) || pickTarget(() => true)) : null;
+  let fetched = 0, countsError = false, countsErrorReason = "", started = false, lookback = 10;
+  const need = { go: Boolean(primary), web: Boolean(primary) };
+  const noteErr = (msg) => { countsError = true; if (msg && !countsErrorReason) countsErrorReason = msg; };
+
   for (const r of list) {
     const conclusion = String(r?.conclusion || ""), sha = r?.head_sha, attempt = r?.run_attempt || 1;
     if (!conclusion || CI_SKIPPED_CONCLUSIONS.has(conclusion) || !sha || seenShas.has(sha)) continue;
     seenShas.add(sha);
-    const existing = cache[sha], isTarget = countsTarget && r.id === countsTarget.id && attempt === (countsTarget.run_attempt || 1);
-    const hasNewerRun = existing && typeof r.id === "number" && r.id > (existing.runId || 0);
-    const sameRunChanged = existing && r.id === existing.runId && (
-      attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)
+    const existing = cache[sha];
+    if (primary && r.id === primary.id && attempt === (primary.run_attempt || 1)) started = true;
+    const modes = fetchCountsFn && started && conclusion === "success" && lookback > 0 ? ["go", "web"].filter((m) => need[m]) : [];
+    const isTarget = modes.length > 0, sameRun = existing && existing.runId === r.id && (existing.runAttempt || 1) === attempt;
+    const missingModes = modes.filter((m) => !sameRun || (!(`${m}Passed` in existing) && !existing[`${m}RunSkipped`]));
+    const changed = existing && (
+      (typeof r.id === "number" && r.id > (existing.runId || 0)) ||
+      (r.id === existing.runId && (attempt > (existing.runAttempt || 1) || conclusion !== existing.conclusion || Date.parse(r.updated_at) > Date.parse(existing.at)))
     );
-    const needsCounts = Boolean(isTarget) && (!existing || !("goPassed" in existing) || !("webPassed" in existing) || existing.runId !== r.id || (existing.runAttempt || 1) !== attempt);
-    const needsLegacyRefresh = existing && (!existing.conclusion || (existing.conclusion === "success" && (existing.webSec === 0 || existing.webSec === null)) || needsCounts);
-    if (existing && !hasNewerRun && !sameRunChanged && !needsLegacyRefresh) continue;
+    const legacy = existing && (
+      !existing.conclusion || missingModes.length > 0 ||
+      (existing.conclusion === "success" && ((!existing.webSec && !existing.webRunSkipped) || existing.goSec === 1 || existing.webSec === 1))
+    );
+    if (existing && !changed && !legacy) {
+      if (isTarget) { for (const m of modes) if (existing[`${m}Passed`] != null) need[m] = false; lookback--; }
+      continue;
+    }
 
     const jobsData = await fetchJobsFn(r.id, attempt);
     const jobs = Array.isArray(jobsData?.jobs) ? jobsData.jobs : null;
-    const badJob = (j) => (j?.run_id && j.run_id !== r.id) || (j?.run_attempt && j.run_attempt !== attempt) || (j?.head_sha && j.head_sha !== sha);
-    const mismatch = isTarget && (!jobs?.length || jobs.some(badJob));
-    if (!jobs || mismatch) { if (isTarget) countsError = true; if (conclusion === "success") continue; }
-    const { goSec, webSec, failedJobs } = extractCIJobDurations(jobs || []);
-    const rawCounts = isTarget && jobs && !mismatch ? await fetchCountsFn(r, jobs) : null;
-    if (rawCounts?.countsError) countsError = true;
-    const { countsError: _drop, ...cleanCounts } = rawCounts || {};
-    const kept = existing?.runId === r.id && (existing.runAttempt || 1) === attempt
-      ? Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in existing).map((k) => [k, existing[k]])) : {};
-    if (goSec !== null || webSec !== null || conclusion !== "success") {
-      cache[sha] = {
-        runId: r.id, ...(r.run_attempt ? { runAttempt: r.run_attempt } : {}), conclusion,
-        ...(failedJobs.length ? { failedJobs } : {}), ...kept, ...cleanCounts, goSec, webSec,
-        totalSec: goSec !== null && webSec !== null ? goSec + webSec : null, at: r.updated_at || r.created_at,
-      };
-      fetched++;
+    const mismatch = isTarget && (!jobs?.length || jobs.some((j) => (j?.run_id && j.run_id !== r.id) || (j?.run_attempt && j.run_attempt !== attempt) || (j?.head_sha && j.head_sha !== sha)));
+    if (!jobs || mismatch) {
+      if (isTarget) { noteErr(`run ${r.id}: ${!jobs?.length ? "empty jobs response" : "jobs metadata mismatch"}`); need.go = need.web = false; }
+      if (conclusion === "success") continue;
+    }
+    const { goSec, webSec, goRunSkipped, webRunSkipped, failedJobs } = extractCIJobDurations(jobs || []);
+    const rawCounts = isTarget && jobs && !mismatch && missingModes.length ? await fetchCountsFn(r, jobs, missingModes) : null;
+    if (rawCounts?.countsError) noteErr(rawCounts.countsErrorReason || `run ${r.id}: counts fetch failed`);
+    const { countsError: _e, countsErrorReason: _er, ...cleanCounts } = rawCounts || {};
+    const kept = sameRun ? Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in existing).map((k) => [k, existing[k]])) : {};
+    const next = {
+      runId: r.id, ...(r.run_attempt ? { runAttempt: r.run_attempt } : {}), conclusion,
+      ...(failedJobs.length ? { failedJobs } : {}), ...kept, ...cleanCounts,
+      ...(goRunSkipped || cleanCounts.goRunSkipped ? { goRunSkipped: true } : {}),
+      ...(webRunSkipped || cleanCounts.webRunSkipped ? { webRunSkipped: true } : {}),
+      goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null, at: r.updated_at || r.created_at,
+    };
+    if (goSec !== null || webSec !== null || next.goRunSkipped || next.webRunSkipped || conclusion !== "success") { cache[sha] = next; fetched++; }
+    if (isTarget) {
+      for (const m of modes) if (next[`${m}Passed`] != null || rawCounts?.countsError || !next[`${m}RunSkipped`]) need[m] = false;
+      lookback--;
     }
   }
-  return { cache, fetched, countsError };
+  return { cache, fetched, countsError, ...(countsErrorReason ? { countsErrorReason } : {}) };
 }
 
-export function buildCiCountsSummary(ciMap, headSha, fetchOk = true, countsError = false) {
-  const rows = Object.entries(ciMap || {})
-    .filter(([, r]) => r?.conclusion === "success" && (r.goPassed != null || r.webPassed != null))
-    .sort((a, b) => (Date.parse(b[1].at) || 0) - (Date.parse(a[1].at) || 0));
-  const [measuredSha = null, r] = rows[0] || [];
-  const stale = Boolean(rows.length && headSha && measuredSha !== headSha);
-  const status = !fetchOk || countsError ? "error" : !rows.length ? "missing" : stale ? "stale" : "ok";
+export function buildCiCountsSummary(ciMap, headSha, fetchOk = true, countsError = false, countsErrorReason = "") {
+  const rows = Object.entries(ciMap || {}).filter(([, r]) => r?.conclusion === "success").sort((a, b) => (Date.parse(b[1].at) || 0) - (Date.parse(a[1].at) || 0));
+  const goHit = rows.find(([, r]) => r.goPassed != null) || null, webHit = rows.find(([, r]) => r.webPassed != null) || null;
+  const [goSha = null, goRow = null] = goHit || [], [webSha = null, webRow = null] = webHit || [];
+  const headEntry = headSha ? ciMap?.[headSha] : null;
+  const stale = Boolean((goHit && headSha && goSha !== headSha && !headEntry?.goRunSkipped) || (webHit && headSha && webSha !== headSha && !headEntry?.webRunSkipped));
+  const topHit = [goHit, webHit].filter(Boolean).sort((a, b) => (Date.parse(b[1].at) || 0) - (Date.parse(a[1].at) || 0))[0] || null;
+  const measuredSha = !stale && headSha && (goHit || webHit) ? headSha : (topHit?.[0] ?? null);
+  const topRow = !stale && headEntry && (goHit || webHit) ? headEntry : (topHit?.[1] ?? null);
+  const status = !fetchOk || countsError ? "error" : (!goHit && !webHit) ? "missing" : stale ? "stale" : "ok";
   return {
     status, headSha, measuredSha, stale,
-    ...(r ? { runId: r.runId, runAttempt: r.runAttempt || 1 } : {}),
-    goPassed: r?.goPassed ?? null, goSkipped: r?.goSkipped ?? null, goFailed: r?.goFailed ?? null,
-    webPassed: r?.webPassed ?? null, webSkipped: r?.webSkipped ?? null, webFailed: r?.webFailed ?? null,
+    ...(goSha ? { goMeasuredSha: goSha } : {}), ...(webSha ? { webMeasuredSha: webSha } : {}),
+    ...(topRow ? { runId: topRow.runId, runAttempt: topRow.runAttempt || 1 } : {}),
+    ...(status === "error" ? { errorReason: countsErrorReason || "GitHub Actions API unavailable" } : {}),
+    goPassed: goRow?.goPassed ?? null, goSkipped: goRow?.goSkipped ?? null, goFailed: goRow?.goFailed ?? null,
+    webPassed: webRow?.webPassed ?? null, webSkipped: webRow?.webSkipped ?? null, webFailed: webRow?.webFailed ?? null,
   };
 }
 
-async function fetchGithubJSON(urlPath) {
-  const ghOut = tryGhText(["api", urlPath]);
-  if (ghOut) { try { return JSON.parse(ghOut); } catch { return null; } }
+let cachedGithubToken;
+const resolveGithubToken = () => (cachedGithubToken ??= process.env.GITHUB_TOKEN || process.env.GH_TOKEN || tryGhText(["auth", "token"]).trim() || "");
+
+export async function fetchGithubText(urlPath, fetchImpl = fetch) {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "clowder-health-collector/1.0" };
-  const tok = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  const tok = resolveGithubToken();
   if (tok) headers.Authorization = `Bearer ${tok}`;
   try {
-    const res = await fetch(`https://api.github.com/${urlPath}`, { headers, signal: AbortSignal.timeout(10000) });
-    return res.ok ? await res.json() : null;
-  } catch { return null; }
+    const res = await fetchImpl(`https://api.github.com/${urlPath}`, { headers, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.("location");
+      if (!loc) return { ok: false, text: "", error: `HTTP ${res.status} missing redirect location` };
+      const res2 = await fetchImpl(loc, { signal: AbortSignal.timeout(15000) });
+      return res2.ok ? { ok: true, text: await res2.text(), error: "" } : { ok: false, text: "", error: `redirect HTTP ${res2.status}` };
+    }
+    return res.ok ? { ok: true, text: await res.text(), error: "" } : { ok: false, text: "", error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, text: "", error: err?.message || String(err) };
+  }
+}
+
+async function fetchGithubJSON(urlPath) {
+  const res = await fetchGithubText(urlPath);
+  if (!res.ok) return null;
+  try { return JSON.parse(res.text); } catch { return null; }
 }
 
 const applyNormalizedCiMap = (cache) => Object.fromEntries(Object.keys(cache || {}).map((sha) => [sha, normalizeCacheEntry(cache[sha])]));
@@ -347,31 +377,22 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes, hea
   const runsData = await fetchGithubJSON(buildCIWorkflowRunsPath(repoSlug, limit));
   if (!runsData || !Array.isArray(runsData.workflow_runs)) {
     console.error("[health] GitHub Actions API unavailable; using cached CI durations only.");
-    return { cache: applyNormalizedCiMap(cache), fetchOk: false, countsError: false };
+    return { cache: applyNormalizedCiMap(cache), fetchOk: false, countsError: false, countsErrorReason: "GitHub Actions API unavailable" };
   }
-  const fetchCountsFn = (_r, jobs) => {
-    const out = {};
-    for (const [base, mode] of [["go-test", "go"], ["web-test", "web"]]) {
-      const job = jobs.find((j) => j.name === `${base} (ubuntu-latest)` || j.name === base);
-      const log = job?.id ? tryGhText(["api", `repos/${repoSlug}/actions/jobs/${job.id}/logs`]) : "";
-      if (!log) { out.countsError = true; continue; }
-      const c = parseTestBudgetCounts(log, mode);
-      Object.assign(out, { [`${mode}Passed`]: c.passed, [`${mode}Skipped`]: c.skipped, [`${mode}Failed`]: c.failed });
-    }
-    return out;
-  };
-  const { cache: updatedCache, fetched, countsError } = await collectCIDurations(
+  const fetchCountsFn = (_r, jobs, modes) => extractCiCountsFromJobs(jobs, (jobId) => fetchGithubText(`repos/${repoSlug}/actions/jobs/${jobId}/logs`), modes);
+  const { cache: updatedCache, fetched, countsError, countsErrorReason } = await collectCIDurations(
     filterMainlineCIRuns(runsData.workflow_runs, validHashes),
     (runId, attempt = 1) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/attempts/${attempt}/jobs`),
     cache, fetchCountsFn, headSha,
   );
   cache = updatedCache;
+  if (countsError) console.error(`[health] CI counts collection failed: ${countsErrorReason || "unknown error"}`);
   if (fetched > 0) {
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2), "utf8");
     console.error(`[health] Fetched ${fetched} new CI duration records (total cached: ${Object.keys(cache).length}).`);
   }
-  return { cache: applyNormalizedCiMap(cache), fetchOk: true, countsError };
+  return { cache: applyNormalizedCiMap(cache), fetchOk: true, countsError, countsErrorReason };
 }
 
 function writeBrandAssets(repoRoot, outDir) {
@@ -497,8 +518,8 @@ async function main() {
   console.error(`[health] Batch-read ${blobs.size} tracked blobs in ${((Date.now() - tBatch) / 1000).toFixed(2)}s`);
 
   const headSha = commitsRaw.at(-1)?.hash || "";
-  const { cache: ciMap, fetchOk, countsError } = args.skipCI ? { cache: {}, fetchOk: true, countsError: false } : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes, headSha);
-  const ciCounts = buildCiCountsSummary(ciMap, headSha, fetchOk, countsError);
+  const { cache: ciMap, fetchOk, countsError, countsErrorReason } = args.skipCI ? { cache: {}, fetchOk: true, countsError: false, countsErrorReason: "" } : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes, headSha);
+  const ciCounts = buildCiCountsSummary(ciMap, headSha, fetchOk, countsError, countsErrorReason);
   const authors = { ...KNOWN_AUTHORS }, st = createTrackerState();
   const { fileLines, fileAnalysis, knownWebFiles, webImportsByFile, dupTracker, subsystemLines, serverRoutesByFile, sqliteTablesByFile } = st;
   let curGoDeps = 0, curWebDeps = 0, curGoTests = 0, curWebTests = 0, curDebt = 0, curCodeDebt = 0, curTestSkips = 0;
@@ -523,30 +544,24 @@ async function main() {
     let touchedGoMod = false, touchedPkg = false;
     const modules = new Set(), commitSubDelta = new Map(), touchedBizFiles = new Set(), touchedNonTestFiles = new Set();
 
+    const addSub = (p, delta) => {
+      if (!delta || !isNonTestSource(p)) return;
+      const sub = subsystemOf(p);
+      subsystemLines.set(sub, Math.max(0, (subsystemLines.get(sub) || 0) + delta));
+      commitSubDelta.set(sub, (commitSubDelta.get(sub) || 0) + delta);
+    };
     for (const [a, d, oldP, newP] of c.files) {
       if (isAdrOrRulesDoc(newP) || (oldP && isAdrOrRulesDoc(oldP))) adrChanged = true;
       const isRename = oldP !== null && fileLines.has(oldP);
       const prevLoc = isRename ? fileLines.get(oldP) : (fileLines.get(newP) || 0);
       const nextVal = Math.max(0, prevLoc + a - d);
       if (isRename) {
-        if (isNonTestSource(oldP)) {
-          const oldSub = subsystemOf(oldP);
-          subsystemLines.set(oldSub, Math.max(0, (subsystemLines.get(oldSub) || 0) - prevLoc));
-          commitSubDelta.set(oldSub, (commitSubDelta.get(oldSub) || 0) - prevLoc);
-        }
-        if (isNonTestSource(newP)) {
-          const newSub = subsystemOf(newP);
-          subsystemLines.set(newSub, (subsystemLines.get(newSub) || 0) + nextVal);
-          commitSubDelta.set(newSub, (commitSubDelta.get(newSub) || 0) + nextVal);
-        }
+        addSub(oldP, -prevLoc);
+        addSub(newP, nextVal);
         if (lastTouchIdx.has(oldP)) { lastTouchIdx.set(newP, lastTouchIdx.get(oldP)); lastTouchIdx.delete(oldP); }
         fileLines.delete(oldP);
         st.clearTracked(oldP);
-      } else if (isNonTestSource(newP)) {
-        const deltaLoc = nextVal - prevLoc, sub = subsystemOf(newP);
-        subsystemLines.set(sub, Math.max(0, (subsystemLines.get(sub) || 0) + deltaLoc));
-        if (deltaLoc !== 0) commitSubDelta.set(sub, (commitSubDelta.get(sub) || 0) + deltaLoc);
-      }
+      } else addSub(newP, nextVal - prevLoc);
       if (nextVal === 0) fileLines.delete(newP); else fileLines.set(newP, nextVal);
 
       if (isNonTestSource(newP)) {

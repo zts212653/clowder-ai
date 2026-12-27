@@ -403,7 +403,7 @@ export function collectProbeCandidates({
 
   const recentRuns = Object.values(cache || {}).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 20);
   const successRuns = recentRuns.filter((r) => !r.conclusion || r.conclusion === "success");
-  const badRuns = successRuns.filter((r) => !(r.webSec > 0 && r.goSec > 0));
+  const badRuns = successRuns.filter((r) => !((r.webSec > 0 || r.webRunSkipped) && (r.goSec > 0 || r.goRunSkipped)));
   if (badRuns.length) {
     add("collection-integrity", "scripts/health/collect.mjs", "近期 CI 测试耗时缺测或为零",
       badRuns.map((r) => `Run ${r.runId} Go=${r.goSec} Web=${r.webSec}`), "核对 Actions 步骤与采集规则", "collection",

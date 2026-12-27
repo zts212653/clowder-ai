@@ -304,6 +304,8 @@ test("CLI: missing L1, discovery, explicit none, cooldown and dry run", (t) => {
     fs.writeFileSync(ci, JSON.stringify(bad));
     run(2, ...args);
   }
+  fs.writeFileSync(ci, JSON.stringify({ abc: { ...row, webSec: null, webRunSkipped: true } }));
+  run(1, ...args);
   fs.writeFileSync(ci, JSON.stringify({ abc: { ...row, webSec: null } }));
   assert.equal(JSON.parse(run(0, ...args)).candidate.kind, "collection-integrity");
   const broken = repo.write("broken.json", '{"reported":[]}');

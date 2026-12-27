@@ -8,6 +8,11 @@ import {
   parseVisualResourceNotice,
   type VisualResourceNotice,
 } from "../src/components/markdown/htmlVisualFallback.ts";
+import {
+  IFRAME_CSP,
+  buildSandboxedSrcDoc,
+  buildThemeCss,
+} from "../src/components/markdown/htmlVisualSandbox.ts";
 
 type Listener = (ev?: any) => void;
 
@@ -356,4 +361,28 @@ test("parseVisualResourceNotice validates shape/id and formatVisualResourceNotic
   for (const [notice, expected] of cases) {
     assert.equal(formatVisualResourceNotice(notice), expected);
   }
+});
+
+test("buildSandboxedSrcDoc injects CSP, theme vars, and @layer clowder-base preset before author styles", () => {
+  const fragmentDoc = buildSandboxedSrcDoc(
+    `<div class="ui-card"><input type="range" min="1" max="10" /></div>`,
+    "f-1",
+    "light",
+  );
+  assert.ok(fragmentDoc.includes(`content="${IFRAME_CSP}"`), "strict CSP must stay injected");
+  assert.ok(fragmentDoc.includes('<style id="clowder-theme-vars">'), "theme vars style block required");
+  assert.ok(fragmentDoc.includes('<style id="clowder-base-preset">'), "preset style block required");
+  assert.ok(fragmentDoc.includes("@layer clowder-base"), "preset must be wrapped in low-specificity @layer");
+  assert.ok(fragmentDoc.includes(".ui-card") && fragmentDoc.includes(".ui-kpi") && fragmentDoc.includes(".ui-tabs"));
+  assert.ok(fragmentDoc.includes('input[type="range"]'));
+
+  const fullDoc = buildSandboxedSrcDoc(
+    `<!doctype html><html><head><style>button { background: red; }</style></head><body><button>Hi</button></body></html>`,
+    "f-2",
+    "dark",
+  );
+  const presetPos = fullDoc.indexOf('<style id="clowder-base-preset">');
+  const authorPos = fullDoc.indexOf("<style>button { background: red; }</style>");
+  assert.ok(presetPos > 0 && authorPos > presetPos, "author styles must follow preset block so custom HTML is never broken");
+  assert.ok(buildThemeCss("light").includes("--blue-tint:") && buildThemeCss("dark").includes("--blue-tint:"));
 });

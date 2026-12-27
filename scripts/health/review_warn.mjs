@@ -2,32 +2,14 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  batchReadGitBlobs,
-  countLines,
-  extractHttpRoutes,
-  extractSqliteTableNames,
-  isAdrOrRulesDoc,
-  isInternalBizGo,
-  isNonTestSource,
-  isServerBizGo,
-  isTestSource,
-  readFileIfFile,
-  subsystemOf,
-  topModule,
-  tryExecGit,
+  batchReadGitBlobs, countLines, extractHttpRoutes, extractSqliteTableNames, isAdrOrRulesDoc,
+  isInternalBizGo, isNonTestSource, isServerBizGo, isTestSource, readFileIfFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { parseChurnLog } from "./churn.mjs";
 
 export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
-  netBizLoc: 800,
-  newHttpRoutes: 2,
-  newStoreTables: 1,
-  adrDocsChanged: 1,
-  testNetLoc: 250,
-  testToBizRatio: 3,
-  nearCapBizLoc: 600,
-  nearCapWindow: 10,
-  nearCapMinRecent: 2,
+  netBizLoc: 800, newHttpRoutes: 2, newStoreTables: 1, adrDocsChanged: 1,
+  testNetLoc: 250, testToBizRatio: 3, nearCapBizLoc: 600, nearCapWindow: 10, nearCapMinRecent: 2,
 });
 
 const topByNet = (map, key, limit = 3) =>
@@ -208,90 +190,53 @@ export function scanSemanticReviewDelta(
       .sort();
   }
 
-  const netBizLoc = addedBizLoc - deletedBizLoc;
-  const topSubsystems = topByNet(subsystems, "name");
+  const netBizLoc = addedBizLoc - deletedBizLoc, topSubsystems = topByNet(subsystems, "name");
   let recentNearCap = [];
   if (netBizLoc >= SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc && netBizLoc <= SEMANTIC_REVIEW_THRESHOLDS.netBizLoc) {
     recentNearCap = scanRecentNearCapCommits(rootDir, base.targetCommit || base.commit);
     if (recentNearCap === null) return null;
   }
-
   return {
-    baseRef: base.ref,
-    baseCommit: base.commit,
-    ...(base.headCommit && { headCommit: base.headCommit }),
-    changedFileCount: changedFiles.size,
-    addedBizLoc,
-    deletedBizLoc,
-    netBizLoc,
-    testAdd,
-    testNetLoc,
-    addedRoutes,
-    addedTables,
-    adrDocs,
-    topSubsystems,
-    topTestFiles: topByNet(testFiles, "file"),
-    recentNearCap,
+    baseRef: base.ref, baseCommit: base.commit, ...(base.headCommit && { headCommit: base.headCommit }),
+    changedFileCount: changedFiles.size, addedBizLoc, deletedBizLoc, netBizLoc, testAdd, testNetLoc,
+    addedRoutes, addedTables, adrDocs, topSubsystems, topTestFiles: topByNet(testFiles, "file"), recentNearCap,
   };
 }
 
 export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIEW_THRESHOLDS) {
   if (!delta) return null;
-  const reasons = [], hardBlocks = [];
-  if (delta.netBizLoc >= thresholds.netBizLoc) {
-    reasons.push(`非测试源码净增 +${delta.netBizLoc.toLocaleString("en-US")} 行（≥${thresholds.netBizLoc}）`);
-  }
-  if (delta.addedRoutes.length >= thresholds.newHttpRoutes) {
-    const preview = delta.addedRoutes.slice(0, 4).join(", ");
+  const t = { ...SEMANTIC_REVIEW_THRESHOLDS, ...thresholds }, reasons = [], hardBlocks = [];
+  if (delta.netBizLoc >= t.netBizLoc) reasons.push(`非测试源码净增 +${delta.netBizLoc.toLocaleString("en-US")} 行（≥${t.netBizLoc}）`);
+  if (delta.addedRoutes.length >= t.newHttpRoutes) {
     const suffix = delta.addedRoutes.length > 4 ? ` 等 ${delta.addedRoutes.length} 条` : "";
-    reasons.push(`新增 HTTP 路由 ${delta.addedRoutes.length} 条（≥${thresholds.newHttpRoutes}：${preview}${suffix}）`);
+    reasons.push(`新增 HTTP 路由 ${delta.addedRoutes.length} 条（≥${t.newHttpRoutes}：${delta.addedRoutes.slice(0, 4).join(", ")}${suffix}）`);
   }
-  if (delta.addedTables.length >= thresholds.newStoreTables) {
-    reasons.push(`新增 SQLite 表 ${delta.addedTables.length} 张（${delta.addedTables.join(", ")}）`);
-  }
-  if (delta.adrDocs.length >= thresholds.adrDocsChanged) {
-    reasons.push(`改动红线/ADR 文档（${delta.adrDocs.join(", ")}）`);
-  }
-  const minTestNet = thresholds.testNetLoc ?? SEMANTIC_REVIEW_THRESHOLDS.testNetLoc;
-  const ratio = thresholds.testToBizRatio ?? SEMANTIC_REVIEW_THRESHOLDS.testToBizRatio;
-  const bizFloor = ratio * Math.max(1, delta.netBizLoc || 0);
-  if ((delta.testNetLoc || 0) >= minTestNet && (delta.testAdd || 0) > bizFloor) {
+  if (delta.addedTables.length >= t.newStoreTables) reasons.push(`新增 SQLite 表 ${delta.addedTables.length} 张（${delta.addedTables.join(", ")}）`);
+  if (delta.adrDocs.length >= t.adrDocsChanged) reasons.push(`改动红线/ADR 文档（${delta.adrDocs.join(", ")}）`);
+  const bizFloor = t.testToBizRatio * Math.max(1, delta.netBizLoc || 0);
+  if ((delta.testNetLoc || 0) >= t.testNetLoc && (delta.testAdd || 0) > bizFloor) {
     const top = (delta.topTestFiles || []).map((f) => `${f.file} +${f.net}`).join(", ");
     if ((delta.testNetLoc || 0) > bizFloor) hardBlocks.push("test-bloat");
-    reasons.push(
-      `测试代码膨胀（净增 +${delta.testNetLoc} / 新增 +${delta.testAdd}，> 业务净增 ${ratio}×${top ? `；Top：${top}` : ""}；请优先复用表驱动/共享夹具，检查是否复制粘贴了脚手架）`,
-    );
+    reasons.push(`测试代码膨胀（净增 +${delta.testNetLoc} / 新增 +${delta.testAdd}，> 业务净增 ${t.testToBizRatio}×${top ? `；Top：${top}` : ""}；请优先复用表驱动/共享夹具，检查是否复制粘贴了脚手架）`);
   }
-  const nearCapMin = thresholds.nearCapBizLoc ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc;
-  const nearCapMax = thresholds.netBizLoc ?? SEMANTIC_REVIEW_THRESHOLDS.netBizLoc;
-  const nearCapMinRecent = thresholds.nearCapMinRecent ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapMinRecent;
-  const recentNearCap = (delta.recentNearCap || []).filter((c) => c.netBizLoc >= nearCapMin && c.netBizLoc <= nearCapMax);
+  const recentNearCap = (delta.recentNearCap || []).filter((c) => c.netBizLoc >= t.nearCapBizLoc && c.netBizLoc <= t.netBizLoc);
   const topSub = delta.topSubsystems?.[0]?.name || "";
   const sameSubNearCap = topSub ? recentNearCap.filter((c) => c.topSubsystem === topSub) : [];
-  if (delta.netBizLoc >= nearCapMin && delta.netBizLoc <= nearCapMax && (recentNearCap.length >= nearCapMinRecent || sameSubNearCap.length >= 1)) {
+  if (delta.netBizLoc >= t.nearCapBizLoc && delta.netBizLoc <= t.netBizLoc && (recentNearCap.length >= t.nearCapMinRecent || sameSubNearCap.length >= 1)) {
     hardBlocks.push("near-cap-split");
     const peers = (sameSubNearCap.length ? sameSubNearCap : recentNearCap).slice(0, 3).map((c) => `${c.hash}(+${c.netBizLoc})`).join(", ");
-    const kind = sameSubNearCap.length ? `同子系统 ${topSub} 连续贴线` : `近 ${thresholds.nearCapWindow ?? SEMANTIC_REVIEW_THRESHOLDS.nearCapWindow} 笔已有 ${recentNearCap.length} 笔贴线`;
+    const kind = sameSubNearCap.length ? `同子系统 ${topSub} 连续贴线` : `近 ${t.nearCapWindow} 笔已有 ${recentNearCap.length} 笔贴线`;
     reasons.push(`疑似短期连续贴线拆分（本次 +${delta.netBizLoc}，${kind}：${peers}；请合并复审或取得 rfc-approved 标签）`);
   }
   if (!reasons.length) return null;
 
-  const subNote = delta.topSubsystems.length > 0
-    ? `；主要增长：${delta.topSubsystems.map((s) => `${s.name} +${s.net}`).join(", ")}`
-    : "";
+  const subNote = delta.topSubsystems.length ? `；主要增长：${delta.topSubsystems.map((s) => `${s.name} +${s.net}`).join(", ")}` : "";
   return {
-    rule: "semantic-review-warn",
-    target: `${delta.baseRef}...${delta.headCommit ?? "WORKTREE"}`,
-    actual: delta.netBizLoc,
-    limit: thresholds.netBizLoc,
-    reasons,
+    rule: "semantic-review-warn", target: `${delta.baseRef}...${delta.headCommit ?? "WORKTREE"}`, actual: delta.netBizLoc, limit: t.netBizLoc, reasons,
     details: {
-      baseRef: delta.baseRef, baseCommit: delta.baseCommit,
-      netBizLoc: delta.netBizLoc, addedBizLoc: delta.addedBizLoc, deletedBizLoc: delta.deletedBizLoc,
-      testAdd: delta.testAdd || 0, testNetLoc: delta.testNetLoc || 0,
-      addedRoutes: delta.addedRoutes, addedTables: delta.addedTables, adrDocs: delta.adrDocs,
-      topSubsystems: delta.topSubsystems, topTestFiles: delta.topTestFiles || [],
-      recentNearCap, hardBlocks,
+      baseRef: delta.baseRef, baseCommit: delta.baseCommit, netBizLoc: delta.netBizLoc, addedBizLoc: delta.addedBizLoc, deletedBizLoc: delta.deletedBizLoc,
+      testAdd: delta.testAdd || 0, testNetLoc: delta.testNetLoc || 0, addedRoutes: delta.addedRoutes, addedTables: delta.addedTables, adrDocs: delta.adrDocs,
+      topSubsystems: delta.topSubsystems, topTestFiles: delta.topTestFiles || [], recentNearCap, hardBlocks,
     },
     message: `相对 ${delta.baseRef} 触达语义审校阈值（${reasons.join("；")}${subNote}），建议做独立语义审校（核查补丁链、常驻复杂度与 ADR/安全边界）`,
   };

@@ -1,6 +1,72 @@
 /* Interactive HTML visual iframe */
+.md-visual-wrap.is-frameless {
+  position: relative;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.md-visual-wrap.is-frameless .md-visual-stage {
+  position: relative;
+  padding: 0;
+}
+
+.md-visual-float-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 12px);
+  padding: 3px 5px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(15, 15, 15, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.md-visual-wrap.is-frameless:hover .md-visual-float-bar,
+.md-visual-wrap.is-frameless:focus-within .md-visual-float-bar,
+.md-visual-float-bar.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .md-visual-float-bar {
+    position: static;
+    display: flex;
+    justify-content: flex-end;
+    max-width: 100%;
+    padding: 0 0 4px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 0.78;
+    pointer-events: auto;
+  }
+}
+
+.md-visual-wrap.is-frameless .md-visual-notice,
+.md-visual-wrap.is-frameless .md-visual-confirm {
+  margin-bottom: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
 .md-visual-stage {
   padding: 12px 14px;
+}
+
+.md-visual-stage.is-clamped {
+  overflow: hidden;
 }
 
 .md-visual-iframe {
@@ -9,6 +75,41 @@
   border: none;
   padding: 0;
   background: transparent;
+}
+
+.md-visual-expand-bar {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin-top: -36px;
+  padding: 16px 0 2px;
+  background: linear-gradient(to bottom, transparent, var(--paper) 68%);
+}
+
+.md-visual-expand-bar.is-expanded {
+  margin-top: 6px;
+  padding: 0;
+  background: transparent;
+}
+
+.md-visual-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.md-visual-expand-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .md-visual-state {

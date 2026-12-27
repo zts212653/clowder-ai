@@ -190,6 +190,7 @@ function useHtmlVisualSource({
 
 interface HtmlVisualToolbarProps {
   embedded?: boolean;
+  floating?: boolean;
   displayTitle: string;
   bridgeFeedback: string | null;
   loading: boolean;
@@ -218,20 +219,28 @@ interface HtmlVisualToolbarProps {
 function HtmlVisualToolbar(props: HtmlVisualToolbarProps) {
   const { L } = useI18n();
   const {
-    embedded, displayTitle, bridgeFeedback, loading, error, showSource, height,
+    embedded, floating, displayTitle, bridgeFeedback, loading, error, showSource, height,
     expanded, streaming, srcDoc, file, frameId, topicId, title, loadedHtml, copied,
     openVisual, onToggleExpand, onToggleSource, onSwitchToHostSource,
     onToggleInlineSource, onReload, onOpenFullscreen, onCopy,
   } = props;
 
   return (
-    <div className="md-block-head md-visual-head">
-      <div className="md-visual-title-group">
-        {!embedded && <span className="md-block-lang">{displayTitle}</span>}
-        {bridgeFeedback && <span className="md-bridge-pill">{bridgeFeedback}</span>}
-      </div>
+    <div
+      className={
+        floating
+          ? `md-visual-float-bar${bridgeFeedback ? " is-visible" : ""}`
+          : "md-block-head md-visual-head"
+      }
+    >
+      {(!floating || bridgeFeedback) && (
+        <div className="md-visual-title-group">
+          {!embedded && !floating && <span className="md-block-lang">{displayTitle}</span>}
+          {bridgeFeedback && <span className="md-bridge-pill">{bridgeFeedback}</span>}
+        </div>
+      )}
       <div className="md-block-actions">
-        {!embedded && !loading && !error && !showSource && height > INLINE_HEIGHT_LIMIT && (
+        {!embedded && !floating && !loading && !error && !showSource && height > INLINE_HEIGHT_LIMIT && (
           <button
             type="button"
             className="md-head-btn"
@@ -265,6 +274,7 @@ function HtmlVisualToolbar(props: HtmlVisualToolbarProps) {
         <HtmlVisualSourceToggleBtn
           hasHostToggle={Boolean(onToggleSource)}
           showSource={showSource}
+          compact={Boolean(floating)}
           onSwitchToHostSource={onSwitchToHostSource}
           onToggleInlineSource={onToggleInlineSource}
         />
@@ -418,8 +428,10 @@ function HtmlVisualStageContent({
   srcDoc,
   displayTitle,
   embedded,
+  frameless,
   height,
   expanded,
+  onToggleExpand,
 }: {
   loading: boolean;
   error: string | null;
@@ -432,8 +444,10 @@ function HtmlVisualStageContent({
   srcDoc: string;
   displayTitle: string;
   embedded?: boolean;
+  frameless?: boolean;
   height: number;
   expanded: boolean;
+  onToggleExpand?: () => void;
 }) {
   const { L } = useI18n();
   if (loading) {
@@ -453,8 +467,9 @@ function HtmlVisualStageContent({
       </pre>
     );
   }
+  const canExpand = Boolean(frameless && !embedded && height > INLINE_HEIGHT_LIMIT && onToggleExpand);
   return (
-    <div className="md-visual-stage">
+    <div className={`md-visual-stage${canExpand && !expanded ? " is-clamped" : ""}`}>
       <iframe
         key={`${frameId}-${reloadTick}`}
         ref={iframeRef}
@@ -466,6 +481,19 @@ function HtmlVisualStageContent({
           height: embedded ? "100%" : Math.min(height, expanded ? 2400 : INLINE_HEIGHT_LIMIT),
         }}
       />
+      {canExpand && (
+        <div className={`md-visual-expand-bar${expanded ? " is-expanded" : ""}`}>
+          <button
+            type="button"
+            className="md-visual-expand-btn"
+            onClick={onToggleExpand}
+            aria-expanded={expanded}
+          >
+            {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            <span>{expanded ? L("收起", "Collapse") : L("展开全部", "Show more")}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -557,10 +585,14 @@ export function HtmlVisualFrame({
     html, file, topicId, title, streaming, onFillComposer, onSendPrompt, onToggleSource,
   });
 
+  const isFrameless = !embedded && !c.showSource && !c.loading && !c.error;
+
   return (
-    <div className={embedded ? "md-visual-wrap is-embedded" : "md-visual-wrap"}>
+    <div
+      className={`md-visual-wrap${embedded ? " is-embedded" : ""}${isFrameless ? " is-frameless" : ""}`}
+    >
       <HtmlVisualToolbar
-        embedded={embedded} displayTitle={c.displayTitle} bridgeFeedback={c.bridge.bridgeFeedback}
+        embedded={embedded} floating={isFrameless} displayTitle={c.displayTitle} bridgeFeedback={c.bridge.bridgeFeedback}
         loading={c.loading} error={c.error} showSource={c.showSource} height={c.bridge.height}
         expanded={c.expanded} streaming={streaming} srcDoc={c.srcDoc} file={file} frameId={c.frameId}
         topicId={topicId} title={title} loadedHtml={c.loadedHtml} copied={c.copied} openVisual={openVisual}
@@ -589,7 +621,8 @@ export function HtmlVisualFrame({
         loading={c.loading} error={c.error} file={file} showSource={c.showSource}
         loadedHtml={c.loadedHtml} frameId={c.frameId} reloadTick={c.reloadTick}
         iframeRef={c.iframeRef} srcDoc={c.srcDoc} displayTitle={c.displayTitle}
-        embedded={embedded} height={c.bridge.height} expanded={c.expanded}
+        embedded={embedded} frameless={isFrameless} height={c.bridge.height} expanded={c.expanded}
+        onToggleExpand={() => c.setExpanded((v) => !v)}
       />
 
       {c.fullscreen && !c.error && (
