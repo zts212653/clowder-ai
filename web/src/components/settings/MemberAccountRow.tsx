@@ -33,7 +33,10 @@ function buildMemberAccountDisplay(
 ) {
   const adapterCap = (accountsSnap?.adapters ?? []).find((a) => a.id === draft.adapter);
   const isBYOK = Boolean(adapterCap?.acceptsApiProviders);
-  const adapterAccounts = (accountsSnap?.accounts ?? []).filter((a) => a.adapter === draft.adapter);
+  const trimmedAccId = (draft.accountId ?? "").trim();
+  const adapterAccounts = (accountsSnap?.accounts ?? []).filter(
+    (a) => a.adapter === draft.adapter && (!isBYOK || a.authKind === "oauth" || a.id === trimmedAccId),
+  );
   const unavailable = accountsSnap?.providerTargets?.find((t) => t.id === draft.adapter)?.unavailable;
   const providerKeyOptions: ProviderKeyOption[] =
     isBYOK && !unavailable
@@ -55,7 +58,6 @@ function buildMemberAccountDisplay(
   const syncedProviderCount =
     isBYOK && !unavailable ? (accountsSnap?.providers ?? []).filter((p) => p.targets?.[draft.adapter]).length : 0;
 
-  const trimmedAccId = (draft.accountId ?? "").trim();
   const boundAcc = trimmedAccId ? adapterAccounts.find((a) => a.id === trimmedAccId) ?? null : null;
   const boundProvKey = trimmedAccId ? providerKeyOptions.find((k) => k.id === trimmedAccId) ?? null : null;
   const activeHostAcc = adapterAccounts.find((a) => a.active) ?? null;

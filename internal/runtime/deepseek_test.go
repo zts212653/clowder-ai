@@ -191,6 +191,9 @@ func TestParseACPGroupedModelOptionsDSH(t *testing.T) {
 	if !strings.Contains(res.Options[1].Label, "DeepSeek Account") || !strings.Contains(res.Options[1].Label, "DeepSeek-V4.1-Flash") {
 		t.Fatalf("expected group-qualified label, got %q", res.Options[1].Label)
 	}
+	if res.Options[0].Group != "DeepSeek" || res.Options[1].Group != "DeepSeek Account" || res.Options[2].Group != "DeepSeek Account" {
+		t.Fatalf("expected ACP group names preserved, got %q, %q, %q", res.Options[0].Group, res.Options[1].Group, res.Options[2].Group)
+	}
 
 	var meta acpSessionMeta
 	if err := json.Unmarshal(raw, &meta); err != nil {
