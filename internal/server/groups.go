@@ -253,6 +253,18 @@ func (s *Server) bindGroupFriendProviders(mgr *friends.GroupManager) {
 		}
 		return ids, true
 	})
+
+	mgr.SetFriendReplyPolicyProvider(func(deviceID string) string {
+		fm := s.friendsManager()
+		if fm == nil {
+			return ""
+		}
+		f, ok := fm.GetFriend(deviceID)
+		if !ok {
+			return ""
+		}
+		return f.ReplyPolicy
+	})
 }
 
 func (s *Server) groupMyDeviceID() string {
@@ -311,6 +323,7 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 			// Explicitly allow any group member to wake local cats.
 		case store.GroupWakeFriends:
 			if !mgr.IsFriend(ev.SenderDeviceID) {
+				needConfirm = true
 				allowedWake = nil
 			}
 		default:
@@ -532,6 +545,9 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if body.WakePolicy != nil {
+		s.syncFriendReplyPolicyFromDirectGroup(r.Context(), id, *body.WakePolicy)
 	}
 	writeJSON(w, http.StatusOK, view)
 }

@@ -7,7 +7,6 @@ import type { TopicQueueSnapshot } from "../src/lib/api/topicsTypes.ts";
 import { loadMobileHostAppearance } from "../src/lib/mobileHostAppearance.ts";
 import {
   buildSafeDownloadHref,
-  requiresDesktopFileViewer,
   isRelayTunneledMediaPath,
   isStalePostSendEcho,
 } from "../src/lib/mobileSheet.ts";
@@ -146,10 +145,6 @@ test("mobile relay media URL safety, group file previews, and IME post-send echo
 
   const url = "/api/v1/groups/g/files/p";
   assert.equal(isRelayTunneledMediaPath(url), true);
-  assert.equal(requiresDesktopFileViewer({ url, isImage: true }), false);
-  assert.equal(requiresDesktopFileViewer({ url, isImage: false }), true);
-  assert.equal(requiresDesktopFileViewer({ url, path: "/tmp/p" }), false);
-  assert.equal(requiresDesktopFileViewer({ url: "/api/v1/topics/t/attachments/p" }), false);
 
   // Voice dictation trailing punctuation rebound vs genuine follow-up edits.
   assert.equal(isStalePostSendEcho("手机端发送还是有一个问题。", "手机端发送还是有一个问题", 1400, 1900), true);
@@ -453,11 +448,13 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
   }
 });
 
-test("mobile group attachments render two previews and keep pathless documents disabled", async () => {
+test("mobile group attachments render image previews and open pathless group documents via preview route", async () => {
   const restore = createMinimalReactDom().install();
   try {
     await withViteSSR(async (vite) => {
       const { MobileMessageAttachments } = await vite.ssrLoadModule("/src/components/mobile/MobileMessageParts.tsx");
+      const { useMobileFilePreview } = await vite.ssrLoadModule("/src/components/mobile/MobileFilePreviewSheet.tsx");
+      const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
       const { collectTopicImages, resolveLightboxGallery } = await vite.ssrLoadModule("/src/lib/topicImages.ts");
       const attachments = ["a.png", "b.png", "c.pdf"].map((name, i) => ({
         id: name, name, size: 24, isImage: i < 2, mimeType: i < 2 ? "image/png" : "application/pdf",
@@ -467,8 +464,36 @@ test("mobile group attachments render two previews and keep pathless documents d
         attachments, onOpenLightbox() {}, onOpenFile() {}, onCopyText() {},
       }));
       assert.equal(html.match(/m-user-att-img-btn/g)?.length, 2);
-      assert.match(html, /<button(?=[^>]*m-user-att-chip)[^>]*disabled/);
+      assert.match(html, /class="m-user-att-chip"/);
+      assert.doesNotMatch(html, /<button(?=[^>]*m-user-att-chip)[^>]*disabled/);
       assert.match(html, /c\.pdf/);
+      assert.match(html, /24 B/);
+
+      // Clicking a pathless group attachment URL routes through previewGroupFile instead of local getTopicFile.
+      const calls: string[] = [];
+      const origPreview = api.previewGroupFile;
+      api.previewGroupFile = async (gid: string, fid: string) => {
+        calls.push(`${gid}/${fid}`);
+        return { path: "", relPath: "c.pdf", name: "c.pdf", size: 24, isBinary: true, previewKind: "binary" };
+      };
+      let openPreview: ((ref: string) => void) | null = null;
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      function Harness() {
+        const { handleOpenFilePreview } = useMobileFilePreview("tp-1", (zh: string) => zh, () => {});
+        openPreview = handleOpenFilePreview;
+        return null;
+      }
+      try {
+        await act(async () => { root.render(React.createElement(Harness)); });
+        await act(async () => { openPreview?.(attachments[2].url); });
+        assert.deepEqual(calls, ["g/2"]);
+      } finally {
+        api.previewGroupFile = origPreview;
+        await act(async () => { root.unmount(); });
+      }
+
       const pool = collectTopicImages([makeMessage({ attachments })]);
       const gallery = resolveLightboxGallery({ src: attachments[1].url }, pool);
       assert.equal(gallery.items.length, 2);

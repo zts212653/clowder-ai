@@ -331,7 +331,8 @@ func serveTopicFileRaw(
 	if isImage {
 		w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	}
-	http.ServeContent(w, r, displayName, info.ModTime(), f)
+	isSafeRasterImage := isImage && mediaMIME != "image/svg+xml"
+	serveFileOrRemotePreview(w, r, f, info, displayName, isSafeRasterImage, false)
 }
 
 func serveTopicTextPreview(
@@ -340,6 +341,16 @@ func serveTopicTextPreview(
 	info os.FileInfo,
 	startLine, endLine int,
 	isHTML, isLocal bool,
+) {
+	serveTextPreviewJSON(w, cleanPath, resolved, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML, isLocal)
+}
+
+func serveTextPreviewJSON(
+	w http.ResponseWriter,
+	cleanPath, resolved, respPath, relPath, displayName, rawURL, downloadURL string,
+	info os.FileInfo,
+	startLine, endLine int,
+	allowHTMLSandbox, isLocal bool,
 ) {
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -364,7 +375,7 @@ func serveTopicTextPreview(
 	}
 	if bytes.IndexByte(data[:sampleLen], 0) >= 0 {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":            resolved,
+			"path":            respPath,
 			"relPath":         relPath,
 			"name":            displayName,
 			"size":            info.Size(),
@@ -384,7 +395,7 @@ func serveTopicTextPreview(
 	content := strings.Join(lines[sliceStart-1:sliceEnd], "\n")
 	previewKind := "text"
 	resp := map[string]any{
-		"path":            resolved,
+		"path":            respPath,
 		"relPath":         relPath,
 		"name":            displayName,
 		"size":            info.Size(),
@@ -401,7 +412,7 @@ func serveTopicTextPreview(
 		"downloadUrl":     downloadURL,
 		"canPublishLocal": isLocal,
 	}
-	if isHTML && info.Size() <= maxHTMLFilePreviewBytes {
+	if allowHTMLSandbox && info.Size() <= maxHTMLFilePreviewBytes {
 		previewKind = "html"
 		resp["sandboxUrl"] = rawURL + "&sandbox=1"
 	}

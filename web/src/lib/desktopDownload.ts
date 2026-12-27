@@ -6,6 +6,7 @@ import {
   type DesktopDownloadSaveResult,
 } from "./desktopBridge.ts";
 import { tr } from "./i18n.ts";
+import { relayClient } from "./relayClient.ts";
 import { toast } from "./toast.ts";
 
 function extractSameOriginApiPath(href: string, currentOrigin?: string): string | null {
@@ -108,6 +109,33 @@ export async function downloadBlobFile(blob: Blob, filename: string): Promise<bo
 export async function downloadFileFromHref(href: string, suggestedName?: string): Promise<boolean> {
   const trimmed = href.trim();
   if (!trimmed || /\p{Cc}/u.test(trimmed)) return false;
+
+  if (relayClient.isRemoteMode() && trimmed.startsWith("/api/v1/")) {
+    try {
+      const res = await relayClient.request(trimmed, { method: "GET" });
+      if (!res.ok) {
+        let detail = tr(`下载失败（HTTP ${res.status}）`, `Download failed (HTTP ${res.status})`);
+        try {
+          const parsed = JSON.parse(res.text()) as { error?: string };
+          if (parsed?.error) detail = parsed.error;
+        } catch {
+          // keep fallback detail
+        }
+        toast.error(tr("下载失败", "Download failed"), { detail });
+        return false;
+      }
+      const blob = new Blob([res.bytes.slice()], {
+        type: res.headers["Content-Type"] || "application/octet-stream",
+      });
+      return downloadBlobFile(blob, suggestedName ?? "");
+    } catch (err) {
+      const detail = err instanceof Error && err.message.trim()
+        ? err.message.trim()
+        : tr("无法读取要下载的文件", "Failed to read file for download");
+      toast.error(tr("下载失败", "Download failed"), { detail });
+      return false;
+    }
+  }
 
   if (!supportsDesktopDownload()) {
     return triggerBrowserAnchorDownload(trimmed, suggestedName ?? "");

@@ -74,6 +74,8 @@ export interface MobileMessageItemProps {
   showSenderHeader?: boolean;
   tightFollow?: boolean;
   isActionOpen?: boolean;
+  groupWakePolicy?: string;
+  onTightenGroupPolicy?: () => Promise<void>;
   agents: Agent[];
   mentionAgents?: Agent[];
   agentById: Map<string, Agent>;
@@ -132,6 +134,8 @@ interface MobileGroupMessageProps {
   msg: Message;
   group: TimelineSpeaker;
   topicId: string;
+  groupWakeTightened?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   agents: Agent[];
   worksList?: Work[];
   workPreview: ReactNode;
@@ -158,6 +162,8 @@ function MobileGroupCatMessage({
   workPreview,
   copied,
   timeLabel,
+  groupWakeTightened,
+  onTightenGroupPolicy,
   onCopyText,
 }: {
   msg: Message;
@@ -167,6 +173,8 @@ function MobileGroupCatMessage({
   workPreview: ReactNode;
   copied: boolean;
   timeLabel: string;
+  groupWakeTightened?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   onCopyText: (text: string) => void;
 }) {
   const { resolvedLocale } = useI18n();
@@ -190,7 +198,11 @@ function MobileGroupCatMessage({
         </div>
         {showAutoWarn && (
           <div className="m-msg-agent-acts">
-            <AutoAllowWarningBadge kind="group" />
+            <AutoAllowWarningBadge
+              kind="group"
+              alreadyTightened={groupWakeTightened}
+              onTighten={onTightenGroupPolicy}
+            />
           </div>
         )}
       </div>
@@ -344,6 +356,8 @@ function MobileGroupMessage(props: MobileGroupMessageProps) {
         workPreview={workPreview}
         copied={props.copied}
         timeLabel={timeLabel}
+        groupWakeTightened={props.groupWakeTightened}
+        onTightenGroupPolicy={props.onTightenGroupPolicy}
         onCopyText={onCopyText}
       />
     );
@@ -375,9 +389,11 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
   const {
     msg, agent, isLead, runtimeMeta, agentRuntimeState, topicId, topicExternalKey, groupMembers,
     groupPosition, showSenderHeader, tightFollow, isActionOpen, onToggleAction, onCloseAction,
+    groupWakePolicy, onTightenGroupPolicy,
     agents, mentionAgents, agentById, worksById, approval, onResolveApproval, onOpenFile,
     onFillComposer, onOpenLightbox, onToast,
   } = props;
+  const groupWakeTightened = groupWakePolicy === "confirm";
   const effectiveMentionAgents = mentionAgents ?? agents;
   const { L, resolvedLocale } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -473,6 +489,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       <MobileGroupMessage
         {...shared}
         group={classified.group}
+        groupWakeTightened={groupWakeTightened}
+        onTightenGroupPolicy={onTightenGroupPolicy}
         copied={copied}
         groupPosition={groupPosition}
         showSenderHeader={showSenderHeader}
@@ -503,6 +521,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       {...shared}
       agent={agent}
       isLead={isLead}
+      groupWakeTightened={groupWakeTightened}
+      onTightenGroupPolicy={onTightenGroupPolicy}
       runtimeMeta={runtimeMeta}
       worksById={worksById}
       approval={approval}

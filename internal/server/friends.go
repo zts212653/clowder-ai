@@ -409,6 +409,9 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 	if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 		s.syncFriendTopicTitle(r.Context(), id, *body.Name)
 	}
+	if body.ReplyPolicy != nil {
+		s.syncDirectFriendGroupWakePolicy(r.Context(), id, *body.ReplyPolicy)
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -567,6 +570,9 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	created, err := s.remoteState.groups.CreateGroup(ctx, groupName, myCatIDs, []friends.InviteTarget{friendToInviteTarget(confirmedFriend)}, "")
 	if err != nil {
 		return store.Topic{}, http.StatusBadGateway, err
+	}
+	if wake := friendReplyPolicyToGroupWake(confirmedFriend.ReplyPolicy); wake != store.GroupWakeConfirm {
+		_, _ = s.remoteState.groups.UpdateGroupSettings(ctx, created.ID, nil, nil, &wake)
 	}
 	tp, err := s.engine.EnsureGroupTopic(ctx, created.ID, created.Name)
 	if err != nil {

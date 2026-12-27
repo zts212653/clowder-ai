@@ -3,7 +3,7 @@ import { Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
-import { ApiError, api, type Agent, type TopicFilePreview } from "../lib/api";
+import { ApiError, api, groupsApi, parseGroupFileAttachmentUrl, type Agent, type TopicFilePreview } from "../lib/api";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import {
@@ -30,6 +30,7 @@ import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { relayClient } from "../lib/relayClient";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
+import { RelayImage } from "../ui/RelayImage";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import "./CenterTabViewer.css";
 
@@ -138,8 +139,11 @@ function useFileTabData(topicId: string, fileRef: string) {
     setSelRange(null);
     setLightboxOpen(false);
 
-    void api
-      .getTopicFile(topicId, fileRef)
+    const groupFile = parseGroupFileAttachmentUrl(fileRef);
+    const req = groupFile
+      ? groupsApi.previewGroupFile(groupFile.groupId, groupFile.fileId)
+      : api.getTopicFile(topicId, fileRef);
+    void req
       .then((res) => {
         if (cancelled) return;
         setData(res);
@@ -226,7 +230,7 @@ function FileTabMediaBody({
   if (previewKind === "image" && data.rawUrl) {
     return (
       <div className="center-viewer-img-wrap">
-        <img
+        <RelayImage
           src={data.rawUrl}
           alt={data.name}
           title={L("点击放大查看（右键更多操作）", "Click to zoom (right-click for more)")}

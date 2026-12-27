@@ -262,6 +262,10 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		}
 		topicID = tp.ID
 	}
+	initialWake := store.GroupWakeConfirm
+	if isDirectPairInvite(inv.Members, m.myDeviceID(), fromDeviceID) && m.friendReplyPolicy(fromDeviceID) == ReplyPolicyAuto {
+		initialWake = store.GroupWakeFriends
+	}
 	g, err := m.store.UpsertCatGroup(ctx, store.CatGroup{
 		ID:         inv.RoomID,
 		TopicID:    topicID,
@@ -270,7 +274,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		RoomKeyB64: inv.RoomKeyB64,
 		Epoch:      inv.Epoch,
 		MyCatIDs:   myCatIDs,
-		WakePolicy: store.GroupWakeConfirm,
+		WakePolicy: initialWake,
 	})
 	if err != nil {
 		return err
@@ -308,6 +312,21 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		SenderCats:   myCats,
 	})
 	return nil
+}
+
+func isDirectPairInvite(members []InviteMemberHint, myID, fromDeviceID string) bool {
+	myID = strings.TrimSpace(myID)
+	fromDeviceID = strings.TrimSpace(fromDeviceID)
+	if myID == "" || fromDeviceID == "" || myID == fromDeviceID {
+		return false
+	}
+	seen := map[string]struct{}{myID: {}, fromDeviceID: {}}
+	for _, m := range members {
+		if id := strings.TrimSpace(m.DeviceID); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	return len(seen) == 2
 }
 
 var errMalformedGroupRecord = errors.New("malformed group record")

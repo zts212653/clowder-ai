@@ -6,6 +6,7 @@ import {
   type Message,
   type Topic,
 } from "./topicsTypes.ts";
+import type { TopicFilePreview } from "./workspace.ts";
 
 export type CatGroupWakePolicy = "all" | "friends" | "confirm";
 
@@ -217,4 +218,16 @@ export const groupsApi = {
       `/api/v1/groups/${encodeURIComponent(groupId)}/files/${encodeURIComponent(fileId)}/materialize`,
       { method: "POST", body: "{}" },
     ),
+  previewGroupFile: (
+    groupId: string,
+    fileId: string,
+    opts?: { start?: number; end?: number },
+  ) => {
+    const params = new URLSearchParams({ preview: "1" });
+    if (opts?.start && opts.start > 0) params.set("start", String(opts.start));
+    if (opts?.end && opts.end > 0) params.set("end", String(opts.end));
+    return req<TopicFilePreview>(
+      `/api/v1/groups/${encodeURIComponent(groupId)}/files/${encodeURIComponent(fileId)}?${params.toString()}`,
+    );
+  },
 };

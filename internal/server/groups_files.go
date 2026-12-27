@@ -103,6 +103,11 @@ func (s *Server) handleGetGroupFile(w http.ResponseWriter, r *http.Request) {
 		!isActiveDocumentType(ext, sniffed) &&
 		ext != ".svg" && ext != ".svgz"
 
+	if r.URL.Query().Get("preview") == "1" || r.URL.Query().Get("preview") == "true" {
+		serveGroupFilePreview(w, r, groupID, fileID, att.Path, safeName, sniffed, isSafeInlineImage, info)
+		return
+	}
+
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	forceDownload := r.URL.Query().Get("download") == "1" || r.URL.Query().Get("download") == "true"
@@ -119,7 +124,47 @@ func (s *Server) handleGetGroupFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", attachmentSandboxCSP)
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(safeName)))
 	}
-	http.ServeContent(w, r, safeName, info.ModTime(), f)
+	serveFileOrRemotePreview(w, r, f, info, safeName, isSafeInlineImage, forceDownload)
+}
+
+func serveGroupFilePreview(
+	w http.ResponseWriter,
+	r *http.Request,
+	groupID, fileID, diskPath, safeName, sniffedMIME string,
+	isSafeInlineImage bool,
+	info os.FileInfo,
+) {
+	rawURL := fmt.Sprintf("/api/v1/groups/%s/files/%s", url.PathEscape(groupID), url.PathEscape(fileID))
+	downloadURL := rawURL + "?download=1"
+	isRemote := relay.IsRemoteTunnel(r.Context())
+	respPath := diskPath
+	if isRemote {
+		// Never leak host absolute paths over the remote tunnel.
+		respPath = ""
+	}
+	if isSafeInlineImage {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"path":            respPath,
+			"relPath":         safeName,
+			"name":            safeName,
+			"size":            info.Size(),
+			"isImage":         true,
+			"isBinary":        false,
+			"previewKind":     "image",
+			"mimeType":        sniffedMIME,
+			"rawUrl":          rawURL,
+			"downloadUrl":     downloadURL,
+			"canPublishLocal": false,
+		})
+		return
+	}
+	// External group files never get an executable HTML sandboxUrl; HTML renders as plain source text.
+	startLine := parsePositiveInt(r.URL.Query().Get("start"), 0)
+	endLine := parsePositiveInt(r.URL.Query().Get("end"), 0)
+	if endLine > 0 && startLine > 0 && endLine < startLine {
+		endLine = startLine
+	}
+	serveTextPreviewJSON(w, safeName, diskPath, respPath, safeName, safeName, rawURL, downloadURL, info, startLine, endLine, false, false)
 }
 
 func (s *Server) handleMaterializeGroupFile(w http.ResponseWriter, r *http.Request) {
