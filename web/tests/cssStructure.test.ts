@@ -552,3 +552,18 @@ test("TSX/CSS guard: disallow bare flex:1 text spans and narrow fixed-width cust
   );
   assert.deepEqual(fixedPopViolations, [], fixedPopViolations.join("\n"));
 });
+
+test("CSS guard: safe-area insets flow through --safe-top/--safe-bottom tokens in tokens.css", () => {
+  const violations: string[] = [];
+  for (const file of walkFiles(SRC_DIR, [".css"])) {
+    const rel = relSrc(file);
+    if (rel === "styles/tokens.css") continue;
+    const css = stripCssComments(readCached(file));
+    if (/\benv\(\s*safe-area-inset-(?:top|bottom)\b/.test(css)) {
+      violations.push(
+        `${rel}: use var(--safe-top) / var(--safe-bottom) from tokens.css instead of bare env(safe-area-inset-*) so Android --clowder-inset-* is honored`,
+      );
+    }
+  }
+  assert.deepEqual(violations, [], violations.join("\n"));
+});

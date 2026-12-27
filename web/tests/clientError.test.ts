@@ -4,6 +4,7 @@ import {
   normalizeUnknownError,
   reportClientError,
   resetClientErrorForTest,
+  tryRecoverFromPreloadError,
 } from "../src/lib/clientError.ts";
 
 test("reportClientError posts normalized payload, deduplicates, and filters ResizeObserver noise", async () => {
@@ -84,4 +85,48 @@ test("reportClientError posts normalized payload, deduplicates, and filters Resi
       Object.defineProperty(globalThis, "navigator", origNavigatorDesc);
     }
   }
+});
+
+test("tryRecoverFromPreloadError reloads once per cooldown window and fails closed without storage", () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  let reloads = 0;
+  const reload = () => {
+    reloads += 1;
+  };
+
+  assert.equal(tryRecoverFromPreloadError(storage, reload, 10_000), true);
+  assert.equal(reloads, 1);
+
+  // Within 15s cooldown -> suppresses reload so offline chunk errors do not loop
+  assert.equal(tryRecoverFromPreloadError(storage, reload, 20_000), false);
+  assert.equal(reloads, 1);
+
+  // After 15s cooldown -> allows a fresh recovery reload
+  assert.equal(tryRecoverFromPreloadError(storage, reload, 30_000), true);
+  assert.equal(reloads, 2);
+
+  // Missing or throwing storage fails closed without reloading
+  assert.equal(tryRecoverFromPreloadError(null, reload, 50_000), false);
+  assert.equal(
+    tryRecoverFromPreloadError(
+      {
+        getItem: () => {
+          throw new Error("denied");
+        },
+        setItem: () => {
+          throw new Error("denied");
+        },
+      },
+      reload,
+      50_000,
+    ),
+    false,
+  );
+  assert.equal(reloads, 2);
 });

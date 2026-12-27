@@ -31,6 +31,7 @@ export interface MobileChatsTabProps {
   projects: Project[];
   agentById: Map<string, Agent>;
   hostConnecting: boolean;
+  hostDataLoading?: boolean;
   hostConfirmedOffline: boolean;
   hostLoadError: string;
   L: (zh: string, en: string) => string;
@@ -305,6 +306,8 @@ function MobileChatsListBody({
   friendAndGroupTopics,
   msgHits,
   searching,
+  hostConnecting,
+  hostDataLoading,
   activeTopicId,
   agentById,
   L,
@@ -317,6 +320,8 @@ function MobileChatsListBody({
   friendAndGroupTopics: Topic[];
   msgHits: MessageSearchHit[];
   searching: boolean;
+  hostConnecting: boolean;
+  hostDataLoading?: boolean;
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
   L: (zh: string, en: string) => string;
@@ -341,6 +346,13 @@ function MobileChatsListBody({
           onSelectHit={(tid, mid, seq) => onSelectTopic(tid, mid, seq)}
         />
       </>
+    );
+  }
+  if (hostDataLoading) {
+    return (
+      <div className="m-bs-empty">
+        {hostConnecting ? L("正在连接电脑…", "Connecting…") : L("正在加载话题…", "Loading topics…")}
+      </div>
     );
   }
   if (filteredTopics.length === 0) {
@@ -391,6 +403,7 @@ export function MobileChatsTab({
   projects,
   agentById,
   hostConnecting,
+  hostDataLoading,
   hostConfirmedOffline,
   hostLoadError,
   L,
@@ -555,6 +568,8 @@ export function MobileChatsTab({
               friendAndGroupTopics={friendAndGroupTopics}
               msgHits={msgHits}
               searching={searching}
+              hostConnecting={hostConnecting}
+              hostDataLoading={hostDataLoading}
               activeTopicId={activeTopic?.id}
               agentById={agentById}
               L={L}

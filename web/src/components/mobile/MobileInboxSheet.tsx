@@ -13,6 +13,7 @@ export interface MobileInboxTabProps {
   agents: Agent[];
   pendingByHost: Record<string, MultiHostInboxEntry[]>;
   handledApprovals: Approval[];
+  hostDataLoading?: boolean;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
   setTopicApprovals: React.Dispatch<React.SetStateAction<Record<string, Approval>>>;
@@ -88,6 +89,7 @@ async function resolveRemoteApproval(
 
 function MobileInboxPendingList({
   entries,
+  loading,
   activeHostId,
   agents,
   L,
@@ -95,6 +97,7 @@ function MobileInboxPendingList({
   onResolve,
 }: {
   entries: MultiHostInboxEntry[];
+  loading?: boolean;
   activeHostId: string | undefined;
   agents: Agent[];
   L: (zh: string, en: string) => string;
@@ -102,7 +105,11 @@ function MobileInboxPendingList({
   onResolve: (entry: MultiHostInboxEntry, body: ApprovalResolveBody) => Promise<void>;
 }) {
   if (entries.length === 0) {
-    return <div className="m-bs-empty">{L("全部待办已清空", "All caught up")}</div>;
+    return (
+      <div className="m-bs-empty">
+        {loading ? L("正在加载待办…", "Loading inbox…") : L("全部待办已清空", "All caught up")}
+      </div>
+    );
   }
   return (
     <>
@@ -148,6 +155,7 @@ function MobileInboxPendingList({
 
 function MobileInboxHistoryList({
   handledApprovals,
+  loading,
   agents,
   activeHostId,
   L,
@@ -155,6 +163,7 @@ function MobileInboxHistoryList({
   onOpenEvolution,
 }: {
   handledApprovals: Approval[];
+  loading?: boolean;
   agents: Agent[];
   activeHostId: string | undefined;
   L: (zh: string, en: string) => string;
@@ -162,7 +171,13 @@ function MobileInboxHistoryList({
   onOpenEvolution: (apr: Approval) => void;
 }) {
   if (handledApprovals.length === 0) {
-    return <div className="m-bs-empty">{L("暂无历史记录（自动更新与审批都会留档）", "No history yet (auto-updates and approvals appear here)")}</div>;
+    return (
+      <div className="m-bs-empty">
+        {loading
+          ? L("正在加载历史记录…", "Loading history…")
+          : L("暂无历史记录（自动更新与审批都会留档）", "No history yet (auto-updates and approvals appear here)")}
+      </div>
+    );
   }
   return (
     <div className="m-bs-group">
@@ -277,6 +292,7 @@ export function MobileInboxTab({
   agents,
   pendingByHost,
   handledApprovals,
+  hostDataLoading,
   L,
   onSelectTopic,
   setTopicApprovals,
@@ -335,6 +351,7 @@ export function MobileInboxTab({
         {inboxTab === "pending" ? (
           <MobileInboxPendingList
             entries={visibleInboxEntries}
+            loading={hostDataLoading}
             activeHostId={activeHost?.deviceId}
             agents={agents}
             L={L}
@@ -344,6 +361,7 @@ export function MobileInboxTab({
         ) : (
           <MobileInboxHistoryList
             handledApprovals={handledApprovals}
+            loading={hostDataLoading}
             agents={agents}
             activeHostId={activeHost?.deviceId}
             L={L}

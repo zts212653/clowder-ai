@@ -1,9 +1,9 @@
 .crash-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: calc(24px + var(--safe-top, 0px)) 24px calc(24px + var(--safe-bottom, 0px));
   background: var(--shell);
   color: var(--ink);
   font-family: var(--font-body);
