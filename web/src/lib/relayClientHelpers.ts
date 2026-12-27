@@ -143,6 +143,30 @@ export function formatRelayFrameTooLargeMessage(): string {
   );
 }
 
+/**
+ * Rejects oversized tunnel frames before encryption and seq advancement, so the
+ * enclosing session stays usable for concurrent chat/SSE traffic.
+ */
+export function assertTunnelFrameWithinEnvelopeBudget(
+  frame: TunnelFrame,
+  deviceId: string,
+  sessionId: string,
+): void {
+  const ptBytes = te.encode(JSON.stringify(frame)).byteLength;
+  const envelopeMetaBytes = te.encode(
+    JSON.stringify({
+      op: "frame",
+      deviceId,
+      sessionId,
+      seq: 9999999999,
+      ct: "",
+    }),
+  ).byteLength;
+  if (estimateEncryptedEnvelopeBytes(ptBytes, envelopeMetaBytes) > RELAY_MAX_SEND_ENVELOPE_BYTES) {
+    throw new Error(formatRelayFrameTooLargeMessage());
+  }
+}
+
 export function formatRemoteUploadTooLargeMessage(fileName?: string, locale?: Locale): string {
   const name = fileName || tr("文件", "File", locale);
   return tr(
