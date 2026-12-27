@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,6 +51,20 @@ func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
 	}
 	if !rt.ManagedByDesktop || rt.PID != st.PID {
 		t.Fatalf("expected managedByDesktop=true pid=%d, got %+v", st.PID, rt)
+	}
+
+	// Desktop-managed servers must report telemetry mode="desktop".
+	prevResp, err := http.Get(inst.URL() + "/api/v1/telemetry/preview")
+	if err != nil {
+		t.Fatalf("GET /api/v1/telemetry/preview: %v", err)
+	}
+	var prev struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.NewDecoder(prevResp.Body).Decode(&prev)
+	_ = prevResp.Body.Close()
+	if prevResp.StatusCode != http.StatusOK || prev.Mode != "desktop" {
+		t.Fatalf("expected telemetry mode=desktop for ManagedByDesktop server, got status=%d mode=%q", prevResp.StatusCode, prev.Mode)
 	}
 
 	// Second non-handover server on the same database must be rejected by the directory lock.
