@@ -32,3 +32,4 @@ android/app/build/
 android/local.properties
 android/app/src/main/assets/web/
 
+android/.kotlin/
