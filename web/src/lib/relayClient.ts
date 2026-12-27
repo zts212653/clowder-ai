@@ -134,9 +134,8 @@ class RelayClientManager {
     if (!this.relayShell || this.remoteDisabled) return;
     const srcId = sourceDeviceId || this.activeHostId;
     const changed = await discoverRemoteOwnedNodes({
-      sourceDeviceId: srcId,
-      hosts: this.hosts,
-      request: (p, init, id) => this.request(p, init, id),
+      sourceDeviceId: srcId, hosts: this.hosts,
+      request: (p, init, id) => this.request(p, init, id), remove: (id) => this.removeHost(id),
     });
     if (changed) {
       this.ensureSocketsForAllHosts();

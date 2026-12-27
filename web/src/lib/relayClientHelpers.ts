@@ -515,8 +515,10 @@ export function isNotPairedHandshakeError(err: unknown): boolean {
 
 export function formatRelayHandshakeError(code?: string): string {
   if (code === "device_offline") return tr("目标电脑当前离线", "Target computer is currently offline");
+  if (code === "client_revoked") return formatRelayDropReason("client_revoked");
   if (code === "client not paired") return tr("配对已失效，请重新扫码配对", "Pairing expired — please scan QR code again");
   if (code === "client voucher expired") return tr("同主权授权已过期，请重试连接", "Same-owner authorization expired — please retry");
+  if (code === "client voucher already used") return tr("同主权授权已失效，请重试连接", "Same-owner authorization already used — please retry");
   return code || tr("连接失败", "Connection failed");
 }
 
