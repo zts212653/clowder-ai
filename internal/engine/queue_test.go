@@ -564,6 +564,25 @@ func TestStopRunningSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	stopDM := func(dm store.Topic, member string) {
+		t.Helper()
+		if _, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: dm.ID, FromAgentID: "codex", ToAgentID: "claude", Content: "私聊"}); err != nil {
+			t.Fatal(err)
+		}
+		waitSignal(t, started, "missing lead DM")
+		stop(dm.ID, member)
+		waitUntil(t, 3*time.Second, func() bool { return len(eng.ActiveAgents(dm.ID)) == 0 }, "lead DM stopped")
+		if !mustGetTopic(t, st, dm.ID).EndlessMode {
+			t.Errorf("stopping DM (member %q) disabled public endless mode", member)
+		}
+	}
+	stopDM(c, "claude")
+	if r := eng.RunningTopics()[c.ID]; r == nil || !r.Waiting {
+		t.Fatal("stopping lead DM canceled the pending public round")
+	}
+	for _, member := range []string{"claude", ""} {
+		stopDM(mustTopic(t, st, store.Topic{Title: "统筹私聊", LeadAgentID: "claude", EndlessMode: true}), member)
+	}
 	stop(a.ID, "claude")
 	waitUntil(t, 3*time.Second, func() bool { return len(eng.ActiveAgents(a.ID)) == 1 }, "individual stop")
 	if ids := eng.ActiveAgents(a.ID); len(ids) != 1 || ids[0] != "codex" {

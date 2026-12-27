@@ -476,15 +476,17 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 		if topicID != "" && id != topicID {
 			continue
 		}
+		targetChannel := run.Members[agentID]
+		waitingLead := lead && targetChannel == "" && run.Waiting
 		if agentID == "" {
 			e.bumpStopEpochLocked(id)
-		} else if run.Members[agentID] == "" && !(lead && run.Waiting) {
+		} else if targetChannel == "" && !waitingLead {
 			continue
 		}
-		public := run.Members[agentID] == string(store.ChannelPublic)
-		// A global stop must leave a DM-only topic's public settings alone.
+		public := targetChannel == string(store.ChannelPublic)
+		// Stopping a DM alone must not disable public endless mode.
 		if agentID == "" {
-			public = topicID != "" || run.Waiting
+			public = run.Waiting || (topicID != "" && len(run.Members) == 0)
 		}
 		for member, channel := range run.Members {
 			if agentID != "" && member != agentID {
@@ -509,10 +511,10 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 		}
 		// The last DM can also release a queued public message on drain.
 		lastPublic := public && len(siblings) == 0
-		if agentID == "" || lastPublic || (len(run.Members) == 1 && run.Members[agentID] != "") {
+		if agentID == "" || lastPublic || (len(run.Members) == 1 && targetChannel != "") {
 			pause = append(pause, id)
 		}
-		if lead || lastPublic {
+		if lastPublic || (lead && public) || waitingLead {
 			disable[id] = run.Waiting
 			e.cancelEndlessTimerLocked(id)
 		}
