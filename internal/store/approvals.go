@@ -215,11 +215,11 @@ func (s *Store) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval
 	}
 	switch strings.TrimSpace(f.Status) {
 	case "":
-		// all
+		conds = append(conds, "a.status != 'deferred'")
 	case "pending":
 		conds = append(conds, "a.status = 'pending'")
 	case "handled":
-		conds = append(conds, "a.status != 'pending'")
+		conds = append(conds, "a.status NOT IN ('pending', 'deferred')")
 	default:
 		conds = append(conds, "a.status = ?")
 		args = append(args, strings.TrimSpace(f.Status))
@@ -299,13 +299,13 @@ func (s *Store) ResolveApprovalCAS(
 	return a, n > 0, nil
 }
 
-// CancelApprovalCAS atomically cancels a still-pending approval.
+// CancelApprovalCAS atomically cancels a still-pending or deferred approval.
 func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
 		SET status = 'canceled', decision_reason = ?, decided_at = ?, updated_at = ?
-		WHERE id = ? AND status = 'pending'`,
+		WHERE id = ? AND status IN ('pending', 'deferred')`,
 		strings.TrimSpace(reason), now, now, id,
 	)
 	if err != nil {
@@ -407,7 +407,7 @@ func (s *Store) ArchiveTopicTx(ctx context.Context, topicID string, archivedAt t
 		    decided_by = 'system',
 		    decided_at = ?,
 		    updated_at = ?
-		WHERE topic_id = ? AND status = 'pending'`,
+		WHERE topic_id = ? AND status IN ('pending', 'deferred')`,
 		reason, ts, ts, topicID,
 	)
 	if err != nil {
@@ -450,6 +450,91 @@ func (s *Store) CountPendingApprovalsByTopic(ctx context.Context, topicID string
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE topic_id = ? AND status = 'pending'`, topicID).Scan(&n)
 	return n, err
+}
+
+func sqlInPlaceholders(ids []string) (string, []any) {
+	args := make([]any, 0, len(ids))
+	for _, s := range ids {
+		if t := strings.TrimSpace(s); t != "" {
+			args = append(args, t)
+		}
+	}
+	if len(args) == 0 {
+		return "", nil
+	}
+	return strings.Repeat("?,", len(args)-1) + "?", args
+}
+
+func (s *Store) ListDeferredApprovalIDsByMessages(ctx context.Context, topicID, agentID string, sourceMsgIDs []string) ([]string, error) {
+	ph, idArgs := sqlInPlaceholders(sourceMsgIDs)
+	if topicID == "" || ph == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id FROM approvals
+		WHERE topic_id = ? AND agent_id = ? AND status = 'deferred'
+		  AND source_message_id IN (`+ph+`)
+		ORDER BY created_at ASC, id ASC`, append([]any{topicID, agentID}, idArgs...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// PublishDeferredApprovalCAS atomically promotes a staged deferred decision card to pending
+// only while the approval is still deferred and its topic is neither archived nor in endless mode.
+func (s *Store) PublishDeferredApprovalCAS(ctx context.Context, id, finalSourceMsgID string) (Approval, bool, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	src := strings.TrimSpace(finalSourceMsgID)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = 'pending',
+		    source_message_id = CASE WHEN ? != '' THEN ? ELSE source_message_id END,
+		    updated_at = ?
+		WHERE id = ? AND status = 'deferred'
+		  AND EXISTS (
+		    SELECT 1 FROM topics WHERE id = approvals.topic_id AND archived_at = '' AND endless_mode = 0
+		  )`, src, src, now, id)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Approval{}, false, nil
+	}
+	a, err := s.GetApproval(ctx, id)
+	return a, true, err
+}
+
+func (s *Store) DeleteDeferredApprovalsByMessages(ctx context.Context, topicID string, sourceMsgIDs []string) error {
+	ph, idArgs := sqlInPlaceholders(sourceMsgIDs)
+	if topicID == "" || ph == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM approvals
+		WHERE topic_id = ? AND status = 'deferred'
+		  AND source_message_id IN (`+ph+`)`, append([]any{topicID}, idArgs...)...)
+	return err
+}
+
+func (s *Store) DeleteOrphanDeferredApprovals(ctx context.Context, keepSourceMsgIDs []string) error {
+	q := `DELETE FROM approvals WHERE status = 'deferred'
+		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = approvals.source_message_id AND m.status = 'streaming')`
+	ph, args := sqlInPlaceholders(keepSourceMsgIDs)
+	if ph != "" {
+		q += ` AND source_message_id NOT IN (` + ph + `)`
+	}
+	_, err := s.db.ExecContext(ctx, q, args...)
+	return err
 }
 
 func scanApproval(r scanner) (Approval, error) {
@@ -577,7 +662,7 @@ func (s *Store) SummarizeApprovalAttention(ctx context.Context, days, limit int)
 	}
 	rows, err := s.db.QueryContext(ctx, `WITH recent AS (
  SELECT kind, preview_json, options_json, chosen_option, `+sample+` AS sample FROM approvals
- WHERE decided_at >= ? AND status NOT IN ('pending','canceled') AND decided_by <> 'system:evolution-auto'
+ WHERE decided_at >= ? AND status NOT IN ('pending','deferred','canceled') AND decided_by <> 'system:evolution-auto'
  ORDER BY decided_at DESC LIMIT ?
  ), cards AS (
  SELECT CASE WHEN kind='action' THEN 'action'

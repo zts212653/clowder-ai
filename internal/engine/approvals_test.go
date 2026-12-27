@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -394,4 +396,282 @@ func TestApprovalAttentionWithPinnedWork(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Valid != 2 || rows[0].Short != 0 || rows[0].Unopened != 1 {
 		t.Fatal(rows, err)
 	}
+}
+
+func TestDecisionApprovalDeferredLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("publishes strictly after complete reply and deletes on cancel", func(t *testing.T) {
+		t.Parallel()
+		started, release := make(chan struct{}), make(chan struct{})
+		var turn atomic.Int32
+		var eng *Engine
+		var tp store.Topic
+		var deferred, canceled, action store.Approval
+		eng, st := setupTestEngine(t, func(runCtx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			if turn.Add(1) == 1 {
+				var err error
+				canceled, err = eng.CreateApproval(runCtx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Kind: store.ApprovalKindDecision, Title: "撤回的拍板"})
+				if err == nil {
+					_, err = eng.CancelApproval(runCtx, canceled.ID, "withdraw")
+				}
+				if err != nil {
+					t.Errorf("cancel deferred: %v", err)
+				}
+				deferred, err = eng.CreateApproval(runCtx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Kind: store.ApprovalKindDecision, Title: "方案怎么推？"})
+				if err != nil {
+					t.Errorf("deferred decision: %v", err)
+				}
+				action, err = eng.CreateApproval(runCtx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Kind: store.ApprovalKindAction, ActionType: "test.imm", Title: "立即审批"})
+				if err != nil {
+					t.Errorf("action approval: %v", err)
+				}
+				close(started)
+				<-release
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "完整最终回复。"})
+				return
+			}
+			_, _ = eng.CreateApproval(runCtx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Kind: store.ApprovalKindDecision, Title: "中断不应泄漏"})
+			<-runCtx.Done()
+		})
+		eng.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "test.imm"})
+		tp = mustTopicTitle(t, st, "拍板卡延迟发布")
+		evCh, unsub := eng.Broker().Subscribe(tp.ID)
+		defer unsub()
+
+		mustPost(t, eng, tp.ID, "@codex 方案")
+		waitSignal(t, started, "turn 1 ask")
+
+		// Mid-turn: decision card stays deferred/hidden; action card persists immediately.
+		if mid, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "pending"}); err != nil || len(mid) != 1 || mid[0].ID != action.ID {
+			t.Fatalf("expected only action card mid-turn, got %+v err=%v", mid, err)
+		}
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: deferred.ID, Decision: "choose", Option: deferred.Options[0].ID}); err == nil {
+			t.Fatal("resolving a deferred decision card before publish must fail")
+		}
+		for len(evCh) > 0 {
+			<-evCh
+		}
+		close(release)
+		eng.Wait()
+
+		var doneSeen, cardAfterDone bool
+		for len(evCh) > 0 {
+			ev := <-evCh
+			if m, ok := ev.Data.(store.Message); ok {
+				if ev.Type == "message_done" && m.AgentID == "codex" && m.Status == store.StatusComplete {
+					doneSeen = true
+				}
+				if ev.Type == "message_created" && m.ApprovalID == deferred.ID {
+					cardAfterDone = doneSeen
+				}
+			}
+		}
+		if !doneSeen || !cardAfterDone {
+			t.Fatalf("card must publish after reply message_done: done=%v cardAfterDone=%v", doneSeen, cardAfterDone)
+		}
+		var replyMsg, cardMsg store.Message
+		for _, m := range mustMessages(t, st, tp.ID) {
+			if m.SenderType == store.SenderAgent && m.AgentID == "codex" {
+				replyMsg = m
+			}
+			if m.ApprovalID == deferred.ID {
+				cardMsg = m
+			}
+		}
+		if cardMsg.Seq <= replyMsg.Seq || cardMsg.TriggerMessageID != replyMsg.ID || mustGetTopic(t, st, tp.ID).Status != store.TopicNeedsReply {
+			t.Fatalf("unexpected ordering/status: reply=%+v card=%+v topic=%s", replyMsg, cardMsg, mustGetTopic(t, st, tp.ID).Status)
+		}
+
+		// Turn 2 manually canceled: never-shown deferred card is deleted (no ghost in pending or handled).
+		mustPost(t, eng, tp.ID, "@codex 第二轮")
+		waitUntil(t, 2*time.Second, func() bool {
+			list, _ := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: string(store.ApprovalDeferred)})
+			return len(list) == 1
+		}, "turn 2 deferred")
+		eng.Cancel(tp.ID, "codex")
+		eng.Wait()
+		if all, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID}); err != nil || len(all) != 3 {
+			t.Fatalf("canceled turn leaked deferred card: %+v err=%v", all, err)
+		}
+	})
+
+	t.Run("cancel at message_done and archive mid-flush remain atomic", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"cancel_at_done", "archive_mid_flush"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				release := make(chan struct{})
+				eng, st := setupTestEngine(t, func(runCtx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "answer"})
+					select {
+					case <-runCtx.Done():
+					case <-release:
+					}
+				})
+				tp := mustTopicTitle(t, st, mode)
+				ch, unsub := eng.Broker().Subscribe(tp.ID)
+				defer unsub()
+				mustPost(t, eng, tp.ID, "@codex hi")
+				waitForAgentSSE(t, ch, "delta", "codex")
+
+				c1, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "first"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "archive_mid_flush" {
+					if _, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "second"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var fired atomic.Bool
+				var cancelErr error
+				eng.Broker().SetTap(func(tid string, ev SSEEvent) {
+					if tid != tp.ID {
+						return
+					}
+					if mode == "cancel_at_done" && ev.Type == "message_done" && fired.CompareAndSwap(false, true) {
+						_, cancelErr = eng.CancelApproval(ctx, c1.ID, "withdraw")
+					}
+					if mode == "archive_mid_flush" && ev.Type == "approval_updated" && fired.CompareAndSwap(false, true) {
+						_, _ = eng.ArchiveTopic(ctx, tp.ID)
+					}
+				})
+				close(release)
+				eng.Wait()
+
+				if mode == "cancel_at_done" {
+					if got, err := st.GetApproval(ctx, c1.ID); cancelErr != nil || err != nil || got.Status != store.ApprovalCanceled || got.CardMessageID != "" {
+						t.Fatalf("cancel at done failed: cancelErr=%v got=%+v err=%v", cancelErr, got, err)
+					}
+				} else {
+					if n, err := st.CountPendingApprovalsByTopic(ctx, tp.ID); err != nil || n != 0 || !mustGetTopic(t, st, tp.ID).Archived {
+						t.Fatalf("archive mid-flush leaked card: archived=%v pending=%d err=%v", mustGetTopic(t, st, tp.ID).Archived, n, err)
+					}
+				}
+			})
+		}
+	})
+}
+
+func TestApprovalReceiptMidTurnSteerAndRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("splits into new bubble below receipt", func(t *testing.T) {
+		t.Parallel()
+		steerReady, steerDone := make(chan struct{}), make(chan struct{})
+		eng, st := setupSteerTestEngine(t, func(_ context.Context, _ runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "前半段回复"})
+			if got := <-steerCh; !strings.Contains(got, "已批准") {
+				t.Errorf("expected receipt steer, got %q", got)
+			}
+			<-steerReady
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "新气泡回复"})
+			close(steerDone)
+		})
+		eng.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "test.split", wakePolicy: store.ApprovalWakeAlways})
+		tp := mustTopicTitle(t, st, "审批回执切新气泡")
+		evCh, unsub := eng.Broker().Subscribe(tp.ID)
+		defer unsub()
+		mustPost(t, eng, tp.ID, "@codex 开始")
+		waitForAgentSSE(t, evCh, "delta", "codex")
+
+		card, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Kind: store.ApprovalKindAction, ActionType: "test.split", Title: "允许"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "approve"}); err != nil {
+			t.Fatal(err)
+		}
+		close(steerReady)
+		waitSignal(t, steerDone, "post-steer")
+		eng.Wait()
+
+		var seg1, receipt, seg2 store.Message
+		for _, m := range mustMessages(t, st, tp.ID) {
+			switch {
+			case m.SenderType == store.SenderAgent && strings.Contains(m.Content, "前半段回复"):
+				seg1 = m
+			case m.SenderType == store.SenderSystem && strings.Contains(m.Content, "【审批回执】"):
+				receipt = m
+			case m.SenderType == store.SenderAgent && strings.Contains(m.Content, "新气泡回复"):
+				seg2 = m
+			}
+		}
+		if seg1.ID == "" || seg2.ID == "" || seg1.ID == seg2.ID || !(seg1.Seq < receipt.Seq && receipt.Seq < seg2.Seq) || seg2.TriggerMessageID != receipt.ID {
+			t.Fatalf("expected seg1(%d) < receipt(%d) < seg2(%d) trigger=%s", seg1.Seq, receipt.Seq, seg2.Seq, receipt.ID)
+		}
+	})
+
+	for _, mode := range []string{"eof_before_steer_return", "steer_failed_after_tail"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ack := make(chan struct{})
+			var calls atomic.Int32
+			runner := &inFlightSteerTestRunner{calls: &calls, ack: ack, failWithTail: mode == "steer_failed_after_tail"}
+			st := openTestStore(t, "")
+			seedAgents(t, st, defaultTestAgents()...)
+			reg := runtime.NewDefaultRegistry()
+			reg.Register("mock", runner)
+			eng := New(st, reg)
+			cleanupEngine(t, eng)
+			tp := mustTopicTitle(t, st, mode)
+			evCh, unsub := eng.Broker().Subscribe(tp.ID)
+			defer unsub()
+
+			card, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "choose?"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustPost(t, eng, tp.ID, "@codex hello")
+			waitForAgentSSE(t, evCh, "delta", "codex")
+			go func() { eng.Wait(); close(ack) }()
+			if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "choose", Option: card.Options[0].ID}); err != nil {
+				t.Fatal(err)
+			}
+			eng.Wait()
+
+			if calls.Load() != 2 {
+				t.Fatalf("expected recovery turn, calls=%d", calls.Load())
+			}
+			for _, m := range mustMessages(t, st, tp.ID) {
+				if m.Content == "OLD-END" {
+					t.Fatalf("unconfirmed steer split old tail into stray bubble: %+v", m)
+				}
+			}
+		})
+	}
+}
+
+type inFlightSteerTestRunner struct {
+	calls        *atomic.Int32
+	ack          chan struct{}
+	failWithTail bool
+}
+
+func (r *inFlightSteerTestRunner) Run(_ context.Context, _ runtime.RunRequest) (runtime.RunHandle, error) {
+	ch := make(chan runtime.Event, 8)
+	if r.calls.Add(1) > 1 {
+		ch <- runtime.Event{Kind: runtime.EventTextDelta, Text: "recovered"}
+		close(ch)
+		return &controlledSteerHandle{owner: newControlledSteerRunner(nil), events: ch}, nil
+	}
+	ch <- runtime.Event{Kind: runtime.EventTextDelta, Text: "original"}
+	return &controlledSteerHandle{events: ch, owner: newControlledSteerRunner(func(ctx context.Context, _ string) error {
+		if r.failWithTail {
+			ch <- runtime.Event{Kind: runtime.EventTextDelta, Text: " OLD-END"}
+		}
+		close(ch)
+		select {
+		case <-r.ack:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if r.failWithTail {
+			return runtime.ErrSteerClosed
+		}
+		return nil
+	})}, nil
 }

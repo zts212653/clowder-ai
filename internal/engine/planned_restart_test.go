@@ -439,7 +439,13 @@ func TestPlannedRestartParallel(t *testing.T) {
 					}
 					return true
 				}, "progress persisted before approval")
-				card, err := old.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "review?"})
+				in := CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "review?"}
+				if scenario == "resolved" {
+					old.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "test.review", wakePolicy: store.ApprovalWakeAlways})
+					in.Kind = store.ApprovalKindAction
+					in.ActionType = "test.review"
+				}
+				card, err := old.CreateApproval(ctx, in)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -447,7 +453,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 					finishCodex()
 				}
 				if scenario == "resolved" {
-					if _, err := old.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "choose", Option: card.Options[0].ID}); err != nil {
+					if _, err := old.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "approve"}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -612,9 +618,14 @@ func TestPlannedRestartParallel(t *testing.T) {
 					t.Fatalf("queue=%+v err=%v", qs, err)
 				}
 			}
-			if scenario == "ping" {
+			if scenario == "ping" || scenario == "approval" || scenario == "approvalFinished" {
 				if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicNeedsReply || cur.NeedsReplyNote == "" {
-					t.Errorf("ping lost: status=%s", cur.Status)
+					t.Errorf("%s lost needs_reply: status=%s", scenario, cur.Status)
+				}
+				if scenario != "ping" {
+					if pending, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "pending"}); err != nil || len(pending) != 1 || pending[0].CardMessageID == "" {
+						t.Errorf("%s expected 1 published pending card, got %+v err=%v", scenario, pending, err)
+					}
 				}
 			}
 			if scenario == "missing" || scenario == "invalid" {

@@ -249,6 +249,15 @@ func (e *Engine) RecoverStartupTopics(ctx context.Context, manifest *PlannedRest
 			resumed = append(resumed, tp.ID)
 		}
 	}
+	var keepDeferredMsgIDs []string
+	if manifest != nil {
+		for _, turn := range manifest.Turns {
+			if turn.InterruptedMessageID != "" {
+				keepDeferredMsgIDs = append(keepDeferredMsgIDs, turn.InterruptedMessageID)
+			}
+		}
+	}
+	_ = e.store.DeleteOrphanDeferredApprovals(ctx, keepDeferredMsgIDs)
 	if manifest != nil {
 		e.recoverPlannedRestartTurns(ctx, *manifest, resumed, deferred)
 	}

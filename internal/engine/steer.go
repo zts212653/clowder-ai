@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -152,12 +153,14 @@ func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seen
 		}
 		return false, err
 	}
+	if splitSegment && seg != nil {
+		if !seg.commitSteerWithMeta(steerTok, seenMsgID, eventMeta) {
+			return false, runtime.ErrSteerClosed
+		}
+	}
 	applog.Info("engine", "steer.sent", "topic", applog.ShortID(topicID), "agent", agentID)
 	if strings.TrimSpace(seenMsgID) != "" {
 		_ = e.store.MarkMessagesSeen(context.Background(), topicID, agentID, []string{seenMsgID})
-	}
-	if splitSegment && seg != nil {
-		seg.commitSteerWithMeta(steerTok, seenMsgID, eventMeta)
 	}
 	return true, nil
 }
@@ -173,6 +176,82 @@ func (e *Engine) commitSteerSegment(topicID, agentID, msgID string) {
 	}
 	e.mu.Unlock()
 	seg.commitSteer(0, msgID)
+}
+
+func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unansweredSteerIDs []string, sig turnSlotSignals) bool {
+	if tr.channel != store.ChannelPublic || sig.act != nil || sig.pingReason != "" {
+		return false
+	}
+	e := tr.e
+	e.mu.Lock()
+	draining := e.handover.draining
+	stopping := e.handover.shuttingDown || e.handover.resetPending
+	e.mu.Unlock()
+	if stopping {
+		return false
+	}
+	task := tr.task
+	ctx := context.Background()
+
+	candidates := append([]string(nil), unansweredSteerIDs...)
+	if tid := strings.TrimSpace(tailMsg.TriggerMessageID); tid != "" && !slices.Contains(candidates, tid) {
+		candidates = append(candidates, tid)
+	}
+	var steerMsg store.Message
+	var unmarkIDs []string
+	for _, id := range candidates {
+		id = strings.TrimSpace(id)
+		if id == "" || id == task.trigger.ID {
+			continue
+		}
+		m, err := e.store.GetMessage(ctx, id)
+		if err != nil || m.TopicID != task.topicID || m.Channel != store.ChannelPublic {
+			continue
+		}
+		if !((!sig.proposedApproval && m.SenderType == store.SenderUser) || isWakeableApprovalReceipt(ctx, e.store, m)) {
+			continue
+		}
+		unmarkIDs = append(unmarkIDs, m.ID)
+		if steerMsg.ID == "" || m.Seq >= steerMsg.Seq {
+			steerMsg = m
+		}
+	}
+	if steerMsg.ID == "" {
+		return false
+	}
+	if tp, tErr := e.store.GetTopic(ctx, task.topicID); tErr != nil || tp.Archived {
+		return false
+	}
+	_ = e.store.UnmarkMessagesSeen(ctx, task.topicID, tr.agent.ID, unmarkIDs)
+	if draining {
+		if onDel := e.getOnDelegate(); onDel != nil {
+			onDel(task.topicID, tr.agent.ID, steerMsg.ID)
+			return true
+		}
+		return false
+	}
+	note := i18n.Pick(tr.turnLocale, "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
+	if err := e.dispatchTargetsWithPriority(
+		task.topicID,
+		[]string{tr.agent.ID},
+		ModeExecute,
+		steerMsg,
+		hasTag(steerMsg.Content, "critique"),
+		"",
+		note,
+		0,
+		task.returnToAgentID,
+		map[string]bool{tr.agent.ID: true},
+	); err != nil {
+		return false
+	}
+	applog.Info("engine", "steer.empty_tail_recover",
+		"topic", applog.ShortID(task.topicID),
+		"agent", tr.agent.ID,
+		"steerMsg", applog.ShortID(steerMsg.ID),
+		"unmarked", len(unmarkIDs),
+	)
+	return true
 }
 
 func toRuntimeAttachments(atts []store.Attachment) []runtime.Attachment {

@@ -140,6 +140,12 @@ func (e *Engine) clearPlannedRestartLocked() {
 	}
 }
 
+func (e *Engine) isPlannedRestartActive() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.plannedRestart.active && (e.plannedRestart.expiresAt.IsZero() || !time.Now().UTC().After(e.plannedRestart.expiresAt))
+}
+
 func (e *Engine) expirePlannedRestartLocked(now time.Time) bool {
 	if !e.plannedRestart.active || e.plannedRestart.expiresAt.IsZero() {
 		return false
@@ -510,8 +516,11 @@ func (e *Engine) runPlannedRestartRecovery(
 		if e.recoverOnePlannedRestartTurn(ctx, manifest, turn, skipTopics, manifestInterruptedMsgIDs, batchCreatedMsgIDs, g) {
 			dispatched++
 			delete(deferredEndless, turn.TopicID)
-		} else if g != nil {
-			e.voidRestartGroup(g, turn.AgentID, "resume skipped or failed")
+		} else {
+			_ = e.store.DeleteDeferredApprovalsByMessages(ctx, turn.TopicID, []string{turn.InterruptedMessageID})
+			if g != nil {
+				e.voidRestartGroup(g, turn.AgentID, "resume skipped or failed")
+			}
 		}
 		if end, held := last[g]; held && idx == end {
 			delete(last, g)
@@ -713,13 +722,14 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	)
 
 	if err := e.enqueue(queuedTask{
-		topicID:         turn.TopicID,
-		agentID:         turn.AgentID,
-		trigger:         sysMsg,
-		returnToAgentID: turn.ReturnToAgentID,
-		parallel:        g,
-		routingNote:     routingNote,
-		hopDepth:        turn.HopDepth,
+		topicID:            turn.TopicID,
+		agentID:            turn.AgentID,
+		trigger:            sysMsg,
+		returnToAgentID:    turn.ReturnToAgentID,
+		parallel:           g,
+		routingNote:        routingNote,
+		hopDepth:           turn.HopDepth,
+		resumedSourceMsgID: turn.InterruptedMessageID,
 	}); err != nil {
 		applog.Warn("engine", "planned_restart.enqueue_failed", "topic", applog.ShortID(turn.TopicID), "agent", turn.AgentID, "err", err)
 		return false

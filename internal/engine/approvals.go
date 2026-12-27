@@ -160,7 +160,7 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		return store.Approval{}, err
 	}
 
-	fromID, fromName, sourceMsgID, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
+	fromID, fromName, sourceMsgID, deferDecision, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
 	if err != nil {
 		return store.Approval{}, err
 	}
@@ -190,10 +190,28 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	if tp.EndlessMode {
 		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止请求人类审批或拍板，请自行决策继续推进")
 	}
+	stageDeferred := record.Kind == store.ApprovalKindDecision && fromID != "" && deferDecision && sourceMsgID != ""
+	if stageDeferred {
+		record.Status = store.ApprovalDeferred
+	}
 
 	created, err := e.store.CreateApproval(ctx, record)
 	if err != nil {
 		return store.Approval{}, err
+	}
+	if stageDeferred {
+		e.markSlotProposedApproval(topicID, fromID)
+		applog.Info("engine", "approval.deferred", "id", created.ID, "topic", applog.ShortID(topicID), "agent", fromID, "source", applog.ShortID(created.SourceMessageID))
+		if !e.isApprovalHostStillRunning(topicID, fromID) {
+			if msg, mErr := e.store.GetMessage(ctx, created.SourceMessageID); mErr != nil || msg.Status == store.StatusComplete {
+				if pub, ok := e.publishDeferredApprovalByID(ctx, topicID, created.ID, created.SourceMessageID); ok {
+					return pub, nil
+				}
+			} else if !(msg.Status == store.StatusInterrupted && e.isPlannedRestartActive()) {
+				_ = e.store.DeleteDeferredApprovalsByMessages(ctx, topicID, []string{created.SourceMessageID})
+			}
+		}
+		return created, nil
 	}
 
 	created = e.finalizeCreatedApproval(ctx, tp, created, sourceMsgID, fromID, fromName)
@@ -248,7 +266,7 @@ func (e *Engine) PrepareSilentApprovedAction(ctx context.Context, in CreateAppro
 	if tp.EndlessMode {
 		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止执行审批动作")
 	}
-	fromID, fromName, sourceMsgID, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
+	fromID, fromName, sourceMsgID, _, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
 	if err != nil {
 		return store.Approval{}, err
 	}
@@ -307,15 +325,15 @@ func (e *Engine) createSilentEvolutionApproval(ctx context.Context, record store
 	return settled, nil
 }
 
-func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgentID, rawSourceMsgID string) (fromID, fromName, sourceMsgID string, err error) {
+func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgentID, rawSourceMsgID string) (fromID, fromName, sourceMsgID string, deferDecision bool, err error) {
 	if strings.TrimSpace(rawFromAgentID) != "" {
 		agents, listErr := e.listResolvedAgents(ctx)
 		if listErr != nil {
-			return "", "", "", listErr
+			return "", "", "", false, listErr
 		}
 		fromID = resolveSingleAgent(rawFromAgentID, agents)
 		if fromID == "" {
-			return "", "", "", fmt.Errorf("unknown sender agent %q", rawFromAgentID)
+			return "", "", "", false, fmt.Errorf("unknown sender agent %q", rawFromAgentID)
 		}
 		for _, a := range agents {
 			if a.ID == fromID {
@@ -328,12 +346,76 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 	sourceMsgID = strings.TrimSpace(rawSourceMsgID)
 	if fromID != "" {
 		e.mu.Lock()
-		if s := e.slots[slotKey{topicID: topicID, agentID: fromID}]; s != nil && s.busy && s.activeMsgID != "" {
-			sourceMsgID = s.activeMsgID
-		}
+		activeMsgID, canDefer := e.activeApprovalHostLocked(slotKey{topicID: topicID, agentID: fromID})
 		e.mu.Unlock()
+		if activeMsgID != "" {
+			sourceMsgID = activeMsgID
+		}
+		deferDecision = canDefer
 	}
-	return fromID, fromName, sourceMsgID, nil
+	return fromID, fromName, sourceMsgID, deferDecision, nil
+}
+
+// activeApprovalHostLocked resolves the currently executing public/local turn for (topic, agent).
+// A local slot blocked in waitForPredecessorSlots has activeMsgID == "", so an active draining
+// remoteSlot takes precedence and never binds a predecessor's card to a queued successor turn.
+func (e *Engine) activeApprovalHostLocked(key slotKey) (msgID string, deferDecision bool) {
+	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
+		return s.activeMsgID, s.active != nil && !s.finalizing && normalizeChannel(s.activeChannel) == store.ChannelPublic
+	}
+	list := e.remoteSlots[key]
+	for i := len(list) - 1; i >= 0; i-- {
+		if rs := list[i]; rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
+			return strings.TrimSpace(rs.messageID), true
+		}
+	}
+	return "", false
+}
+
+func (e *Engine) isApprovalHostStillRunning(topicID, agentID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, canDefer := e.activeApprovalHostLocked(slotKey{topicID: topicID, agentID: agentID})
+	return canDefer
+}
+
+func (e *Engine) markSlotProposedApproval(topicID, agentID string) {
+	e.mu.Lock()
+	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy && s.activeMsgID != "" {
+		s.proposedApproval = true
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) publishDeferredApprovalByID(ctx context.Context, topicID, approvalID, finalMsgID string) (store.Approval, bool) {
+	promoted, changed, err := e.store.PublishDeferredApprovalCAS(ctx, approvalID, finalMsgID)
+	if err != nil || !changed {
+		return store.Approval{}, false
+	}
+	tp, tErr := e.store.GetTopic(ctx, topicID)
+	if tErr != nil || tp.Archived {
+		return store.Approval{}, false
+	}
+	published := e.finalizeCreatedApproval(ctx, tp, promoted, promoted.SourceMessageID, promoted.AgentID, promoted.AgentName)
+	applog.Info("engine", "approval.created",
+		"id", published.ID, "topic", applog.ShortID(topicID), "agent", published.AgentID,
+		"kind", string(published.Kind), "action", published.ActionType, "deferred", true,
+	)
+	return published, true
+}
+
+func (e *Engine) publishDeferredApprovalsForTurn(ctx context.Context, topicID, agentID, finalMsgID string, sourceMsgIDs []string) int {
+	ids, err := e.store.ListDeferredApprovalIDsByMessages(ctx, topicID, agentID, sourceMsgIDs)
+	if err != nil || len(ids) == 0 {
+		return 0
+	}
+	published := 0
+	for _, id := range ids {
+		if _, ok := e.publishDeferredApprovalByID(ctx, topicID, id, finalMsgID); ok {
+			published++
+		}
+	}
+	return published
 }
 
 func (e *Engine) buildApprovalRecord(
@@ -597,13 +679,14 @@ func (e *Engine) finalizeCreatedApproval(
 	if fromName != "" {
 		note = fmt.Sprintf("%s · %s：%s", fromName, notePrefix, truncateHeadTail(created.Title, 44))
 	}
-	tp.NeedsReplyNote = note
-	if len(e.ActiveAgents(tp.ID)) == 0 {
-		tp.Status = store.TopicNeedsReply
-		tp.StatusNote = note
-	}
-	if updatedTopic, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
-		e.publishTopicUpdated(updatedTopic)
+	if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil && !fresh.Archived {
+		nextStatus, nextNote := fresh.Status, fresh.StatusNote
+		if len(e.ActiveAgents(tp.ID)) == 0 {
+			nextStatus, nextNote = store.TopicNeedsReply, note
+		}
+		if updatedTopic, uErr := e.store.UpdateTopicStatus(ctx, tp.ID, nextStatus, nextNote, note); uErr == nil {
+			e.publishTopicUpdated(updatedTopic)
+		}
 	}
 
 	e.publishApprovalUpdated(created)

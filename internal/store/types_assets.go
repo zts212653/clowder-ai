@@ -137,6 +137,7 @@ const (
 type ApprovalStatus string
 
 const (
+	ApprovalDeferred ApprovalStatus = "deferred"
 	ApprovalPending  ApprovalStatus = "pending"
 	ApprovalApproved ApprovalStatus = "approved"
 	ApprovalSteered  ApprovalStatus = "steered"
