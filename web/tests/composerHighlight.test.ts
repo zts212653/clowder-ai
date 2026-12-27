@@ -331,3 +331,21 @@ test("findInlineTokensInText: resolves friend direct-send tokens alongside local
     ],
   );
 });
+
+test("tokenizeComposerHighlights: folds known cat emotes immediately while ignoring code, URLs, and unknown brackets", () => {
+  const text = "表情包也[撒花] `[捂脸]` https://a.test/[猫笑] [不存在] @宪宪[比心]";
+  // Caret immediately after [撒花] (index 8) still folds [撒花] right away.
+  const segs = tokenizeComposerHighlights(text, AGENTS, PRESETS, 8);
+  assert.equal(segs.map((s) => s.text).join(""), text);
+  const emotes = segs.filter((s) => s.kind === "emote");
+  assert.deepEqual(
+    emotes.map((s) => ({ code: s.text, id: s.emote?.id })),
+    [
+      { code: "[撒花]", id: "confetti" },
+      { code: "[比心]", id: "heart" },
+    ],
+  );
+  // Caret inside `[撒|花]` (index 6) keeps it editable plain text.
+  const editingInside = tokenizeComposerHighlights("表情包也[撒花]", AGENTS, PRESETS, 6);
+  assert.equal(editingInside.some((s) => s.kind === "emote"), false);
+});

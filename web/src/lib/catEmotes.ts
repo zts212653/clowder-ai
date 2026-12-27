@@ -91,27 +91,44 @@ export type InlineEmoteSegment =
 
 const CAT_EMOTE_TOKEN_RE = /\[[^[\]\s]{1,8}\]/g;
 
+export interface CatEmoteMatch {
+  start: number;
+  end: number;
+  emote: CatEmote;
+}
+
+/**
+ * Finds all recognized `[猫笑]` shortcodes and their UTF-16 `[start, end)` ranges.
+ */
+export function findCatEmoteMatches(text: string): CatEmoteMatch[] {
+  if (!text || !text.includes("[")) return [];
+  CAT_EMOTE_TOKEN_RE.lastIndex = 0;
+  const out: CatEmoteMatch[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = CAT_EMOTE_TOKEN_RE.exec(text)) !== null) {
+    const emote = CAT_EMOTE_BY_CODE.get(match[0]);
+    if (!emote) continue;
+    out.push({ start: match.index, end: match.index + match[0].length, emote });
+  }
+  return out;
+}
+
 /**
  * Splits a plain text segment into alternating text & known cat emote tokens.
  * Returns null when the text contains no recognized cat emote shortcodes (zero-allocation fast path).
  */
 export function splitTextWithCatEmotes(text: string): InlineEmoteSegment[] | null {
-  if (!text || !text.includes("[")) return null;
-  CAT_EMOTE_TOKEN_RE.lastIndex = 0;
-  let segments: InlineEmoteSegment[] | null = null;
+  const matches = findCatEmoteMatches(text);
+  if (matches.length === 0) return null;
+  const segments: InlineEmoteSegment[] = [];
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = CAT_EMOTE_TOKEN_RE.exec(text)) !== null) {
-    const emote = CAT_EMOTE_BY_CODE.get(match[0]);
-    if (!emote) continue;
-    if (!segments) segments = [];
-    if (match.index > lastIndex) {
-      segments.push({ kind: "text", text: text.slice(lastIndex, match.index) });
+  for (const m of matches) {
+    if (m.start > lastIndex) {
+      segments.push({ kind: "text", text: text.slice(lastIndex, m.start) });
     }
-    segments.push({ kind: "emote", emote });
-    lastIndex = match.index + match[0].length;
+    segments.push({ kind: "emote", emote: m.emote });
+    lastIndex = m.end;
   }
-  if (!segments) return null;
   if (lastIndex < text.length) {
     segments.push({ kind: "text", text: text.slice(lastIndex) });
   }

@@ -370,6 +370,26 @@
   transition: background 120ms ease, box-shadow 120ms ease;
 }
 
+.composer-pill.is-emote {
+  align-items: center;
+  justify-content: center;
+  width: 1.44em;
+  height: 1.44em;
+  padding: 0;
+  margin: 0 1px;
+  border-radius: 4px;
+  line-height: 1;
+  vertical-align: -0.3em;
+}
+
+.composer-emote-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
 .composer-pill:is(.is-mention, .is-work, .is-topic, .is-loop) {
   background: color-mix(in srgb, var(--pill-tone) var(--pill-bg-a, 10%), var(--paper));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--pill-tone) var(--pill-ring-a, 24%), transparent);

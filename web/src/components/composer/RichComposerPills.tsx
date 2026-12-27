@@ -40,6 +40,7 @@ const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain">, string> = {
   work: "composer-pill is-work",
   topic: "composer-pill is-topic",
   loop: "composer-pill is-loop",
+  emote: "composer-pill is-emote",
 };
 
 function renderWorkPillIcon(work?: Work) {
@@ -143,6 +144,16 @@ export function renderPillInner(seg: HighlightSegment) {
       </>
     );
   }
+  if (seg.kind === "emote" && seg.emote) {
+    return (
+      <img
+        className="composer-emote-img"
+        src={seg.emote.url}
+        alt={seg.emote.code}
+        draggable={false}
+      />
+    );
+  }
   return <span className="composer-pill-label">{seg.text}</span>;
 }
 
@@ -205,6 +216,9 @@ export function pillTitle(seg: HighlightSegment): string {
           `${seg.loopRef.raw} (Backspace to remove)`,
         );
   }
+  if (seg.kind === "emote" && seg.emote) {
+    return seg.emote.code;
+  }
   return seg.text;
 }
 
@@ -226,6 +240,7 @@ export function refreshPillHostsMetadata(
       host.seg.agent?.avatar === nextSeg.agent?.avatar &&
       host.seg.friendTarget?.displayLabel === nextSeg.friendTarget?.displayLabel &&
       host.seg.friendTarget?.avatar === nextSeg.friendTarget?.avatar &&
+      host.seg.emote?.id === nextSeg.emote?.id &&
       host.el.title === pillTitle(nextSeg)
     ) {
       return host;
