@@ -23,6 +23,7 @@ export interface PairingPayload {
 
 export interface PairedHost {
   ownedNode?: boolean;
+  vouchedByHostId?: string;
   deviceId: string;
   deviceName: string;
   relayUrl: string;

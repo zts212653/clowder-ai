@@ -459,3 +459,56 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 		t.Fatalf("expected empty effective relay when plugin defaultRelayUrl points to blocked official relay, got %q", eff)
 	}
 }
+
+func TestDeviceClientVoucherHTTPBoundary(t *testing.T) {
+	t.Parallel()
+	srv, _ := newTestSecurityServer(t)
+	mgr, err := relay.NewManager(filepath.Join(t.TempDir(), "relay.json"), srv.Handler(), "test-1.0")
+	if err != nil {
+		t.Fatalf("new relay manager: %v", err)
+	}
+	t.Cleanup(mgr.Close)
+	srv.SetRelayManager(mgr)
+	h := srv.Handler()
+
+	en := true
+	dummyRelay := "http://127.0.0.1:1"
+	if _, err := mgr.UpdateConfig(&en, &dummyRelay, nil, nil); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	peerKey, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatalf("GenerateIdentityKey: %v", err)
+	}
+	peerID := peerKey.DeviceID()
+	if _, err := mgr.UpsertNode(relay.OwnedNode{
+		DeviceID: peerID,
+		SignPub:  relay.B64U(peerKey.PublicBytes()),
+		Name:     "MacAir",
+	}); err != nil {
+		t.Fatalf("UpsertNode: %v", err)
+	}
+
+	// Non-tunnel local request must be rejected with 403.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("local POST voucher expected 403, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Remote tunnel without authenticated client ID must be rejected with 403.
+	reqNoClient := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil)
+	reqNoClient = reqNoClient.WithContext(relay.WithRemoteTunnel(reqNoClient.Context()))
+	recNoClient := httptest.NewRecorder()
+	h.ServeHTTP(recNoClient, reqNoClient)
+	if recNoClient.Code != http.StatusForbidden {
+		t.Fatalf("tunnel without clientID expected 403, got %d %s", recNoClient.Code, recNoClient.Body.String())
+	}
+
+	// Unknown remote client ID must be rejected with 403.
+	reqUnknown := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil)
+	reqUnknown = reqUnknown.WithContext(relay.WithRemoteClientID(relay.WithRemoteTunnel(reqUnknown.Context()), "not-paired"))
+	recUnknown := httptest.NewRecorder()
+	h.ServeHTTP(recUnknown, reqUnknown)
+	if recUnknown.Code != http.StatusForbidden {
+		t.Fatalf("unpaired remote client expected 403, got %d %s", recUnknown.Code, recUnknown.Body.String())
+	}
+}

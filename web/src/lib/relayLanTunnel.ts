@@ -1,9 +1,13 @@
 import { formatFingerprint, savePairedHost, type PairedHost } from "./relayCrypto.ts";
+import { tr } from "./i18n.ts";
 import {
   buildHostStateFromPaired,
+  isNotPairedHandshakeError,
   toPairedHostRecord,
+  type ClientVoucher,
   type LiveSession,
   type RelayHostState,
+  type TunneledResponse,
   type WireEnvelope,
 } from "./relayClientHelpers.ts";
 
@@ -256,6 +260,164 @@ export async function mergeOwnedNodesIntoHostMap(
   }
   await Promise.all(writes);
   return changed;
+}
+
+/**
+ * Additively merges same-sovereignty peer computers discovered via a paired host's
+ * GET /api/v1/devices into the mobile client's host map without removing hosts learned
+ * from other peers. Records `vouchedByHostId` so first-time handshake can fetch a voucher.
+ */
+export async function mergeMobileDiscoveredOwnedNodes(
+  hosts: Map<string, RelayHostState>,
+  sourceHost: RelayHostState,
+  snap: OwnedNodesSnapshot,
+): Promise<boolean> {
+  let changed = false;
+  const writes: Promise<void>[] = [];
+  const fallbackRelay = (snap.relayUrl || sourceHost.relayUrl || "").replace(/\/+$/, "");
+
+  for (const node of snap.nodes ?? []) {
+    if (!node.deviceId || node.deviceId === sourceHost.deviceId || !node.signPub) continue;
+    const rec = ownedNodeToPairedHost(node, fallbackRelay);
+    if (!rec.relayUrl) rec.relayUrl = fallbackRelay;
+    if (rec.relayUrl && rec.relayUrl === sourceHost.relayUrl && sourceHost.token) {
+      rec.token = sourceHost.token;
+    }
+    rec.vouchedByHostId = sourceHost.deviceId;
+
+    const existing = hosts.get(node.deviceId);
+    if (!existing) {
+      const next = buildHostStateFromPaired(rec);
+      hosts.set(node.deviceId, next);
+      writes.push(savePairedHost(rec));
+      changed = true;
+      continue;
+    }
+    const nextLan = cleanLanAddrs([...(rec.lanAddrs ?? []), ...(existing.lanAddrs ?? [])]);
+    const lanDiff = nextLan.join(",") !== (existing.lanAddrs ?? []).join(",");
+    const relayDiff = Boolean(rec.relayUrl && !existing.relayUrl);
+    const nameDiff = Boolean(rec.deviceName && rec.deviceName !== existing.deviceName);
+    const voucherDiff = !existing.vouchedByHostId;
+    if (lanDiff || relayDiff || nameDiff || voucherDiff) {
+      existing.lanAddrs = nextLan.length > 0 ? nextLan : undefined;
+      if (relayDiff) {
+        existing.relayUrl = rec.relayUrl;
+        if (rec.token && !existing.token) existing.token = rec.token;
+      }
+      if (nameDiff) existing.deviceName = rec.deviceName;
+      if (voucherDiff) existing.vouchedByHostId = sourceHost.deviceId;
+      writes.push(savePairedHost(toPairedHostRecord(existing)));
+      changed = true;
+    }
+  }
+
+  await Promise.all(writes);
+  return changed;
+}
+
+export async function discoverRemoteOwnedNodes(params: {
+  sourceDeviceId: string;
+  hosts: Map<string, RelayHostState>;
+  request: (path: string, init: RequestInit & { timeoutMs?: number }, deviceId: string) => Promise<TunneledResponse>;
+}): Promise<boolean> {
+  const { sourceDeviceId, hosts, request } = params;
+  const sourceHost = hosts.get(sourceDeviceId);
+  if (!sourceHost) return false;
+  try {
+    const res = await request("/api/v1/devices", { method: "GET", timeoutMs: 8000 }, sourceDeviceId);
+    if (!res.ok) return false;
+    const snap = res.json<OwnedNodesSnapshot>();
+    if (!Array.isArray(snap?.nodes) || snap.nodes.length === 0) return false;
+    return mergeMobileDiscoveredOwnedNodes(hosts, sourceHost, snap);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchClientVoucherFromPeers(params: {
+  targetDeviceId: string;
+  hosts: Map<string, RelayHostState>;
+  sessions: Map<string, LiveSession>;
+  request: (path: string, init: RequestInit & { timeoutMs?: number }, deviceId: string) => Promise<TunneledResponse>;
+}): Promise<ClientVoucher | null> {
+  const { targetDeviceId, hosts, sessions, request } = params;
+  const target = hosts.get(targetDeviceId);
+  const orderedIds: string[] = [];
+  const pushUnique = (id?: string) => {
+    if (id && id !== targetDeviceId && hosts.has(id) && !orderedIds.includes(id)) orderedIds.push(id);
+  };
+  pushUnique(target?.vouchedByHostId);
+  for (const id of sessions.keys()) pushUnique(id);
+  for (const h of hosts.values()) {
+    if (h.online) pushUnique(h.deviceId);
+  }
+
+  const path = `/api/v1/devices/${encodeURIComponent(targetDeviceId)}/voucher`;
+  for (const issuerId of orderedIds) {
+    try {
+      const res = await request(path, { method: "POST", timeoutMs: 8000 }, issuerId);
+      if (!res.ok) continue;
+      const voucher = res.json<ClientVoucher>();
+      if (voucher?.sig && voucher.targetDeviceId === targetDeviceId) return voucher;
+    } catch {
+      // try next online peer host
+    }
+  }
+  return null;
+}
+
+export async function performHandshakeWithVoucherFallback(params: {
+  ws: WebSocket;
+  host: RelayHostState;
+  relayShell: boolean;
+  performHandshake: (ws: WebSocket, host: RelayHostState, voucher?: ClientVoucher) => Promise<LiveSession>;
+  fetchVoucher: (targetDeviceId: string) => Promise<ClientVoucher | null>;
+}): Promise<LiveSession> {
+  const { ws, host, relayShell, performHandshake, fetchVoucher } = params;
+  try {
+    return await performHandshake(ws, host);
+  } catch (err) {
+    if (!relayShell || !isNotPairedHandshakeError(err)) throw err;
+    const voucher = await fetchVoucher(host.deviceId);
+    if (!voucher) throw err;
+    if (ws.readyState !== (typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1)) throw err;
+    try {
+      return await performHandshake(ws, host, voucher);
+    } catch (retryErr) {
+      if (isNotPairedHandshakeError(retryErr)) {
+        throw new Error(
+          tr(
+            "目标电脑版本较旧，暂不支持同主权免扫码切换；请更新该电脑猫咖或单独扫码一次",
+            "Target computer needs an update for zero-QR switching; update Clowder there or scan its QR code once",
+          ),
+        );
+      }
+      throw retryErr;
+    }
+  }
+}
+
+export function makeVoucherAwareHandshake(params: {
+  relayShell: boolean;
+  hosts: Map<string, RelayHostState>;
+  sessions: Map<string, LiveSession>;
+  performHandshake: (ws: WebSocket, host: RelayHostState, voucher?: ClientVoucher) => Promise<LiveSession>;
+  request: (path: string, init: RequestInit & { timeoutMs?: number }, deviceId: string) => Promise<TunneledResponse>;
+}): (ws: WebSocket, host: RelayHostState) => Promise<LiveSession> {
+  return (ws, host) =>
+    performHandshakeWithVoucherFallback({
+      ws,
+      host,
+      relayShell: params.relayShell,
+      performHandshake: params.performHandshake,
+      fetchVoucher: (targetDeviceId) =>
+        fetchClientVoucherFromPeers({
+          targetDeviceId,
+          hosts: params.hosts,
+          sessions: params.sessions,
+          request: params.request,
+        }),
+    });
 }
 
 export async function establishDirectLanSession(params: {

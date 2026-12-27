@@ -90,6 +90,8 @@ func matchRemoteAPIV1Route(method string, rest []string) bool {
 		return (method == http.MethodGet || method == http.MethodPut) && len(rest) == 1
 	case "relay":
 		return method == http.MethodGet && len(rest) == 2 && rest[1] == "status"
+	case "devices":
+		return matchRemoteDeviceRoute(method, rest)
 	case "agents":
 		return matchRemoteAgentRoute(method, rest)
 	case "companion":
@@ -119,6 +121,13 @@ func matchRemoteAPIV1Route(method string, rest []string) bool {
 	default:
 		return false
 	}
+}
+
+func matchRemoteDeviceRoute(method string, rest []string) bool {
+	if len(rest) == 1 {
+		return method == http.MethodGet
+	}
+	return len(rest) == 3 && method == http.MethodPost && rest[2] == "voucher"
 }
 
 func matchRemoteAgentRoute(method string, rest []string) bool {

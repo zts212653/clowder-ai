@@ -17,8 +17,10 @@ import {
 import { tr } from "./i18n.ts";
 import { clearViewCache } from "./viewCache.ts";
 import {
+  discoverRemoteOwnedNodes,
   establishDirectLanSession,
   fetchLocalOwnedDevices,
+  makeVoucherAwareHandshake,
   mergeOwnedNodesIntoHostMap,
   signLocalDeviceHandshake,
   type OwnedNodeView,
@@ -28,16 +30,16 @@ import {
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
   buildRelaySnapshot,
-  decodeTunneledHttpResponse,
   detectRelayOrigin,
+  dispatchTunneledHttpFrame,
   encodeTunnelFrameWithinBudget,
   encodeTunnelRequestPayload,
   formatRelayDropReason,
   formatRelayHandshakeError,
-  parseSSEChunks,
   parseTunneledMediaResponse,
   randomId,
   readStoredActiveHostId,
+  routeDecryptedTunnelFrame,
   shouldAttemptDirectLan,
   shouldSkipHiddenIdleProbe,
   teardownLiveSession,
@@ -126,6 +128,21 @@ class RelayClientManager {
     await this.syncOwnedNodes(snap.nodes, snap.relayUrl);
     if (changed && !this.remoteDisabled) this.ensureSocketsForAllHosts();
     if (revision === this.ownedRevision) return snap;
+  }
+
+  async refreshRemoteOwnedNodes(sourceDeviceId?: string): Promise<void> {
+    if (!this.relayShell || this.remoteDisabled) return;
+    const srcId = sourceDeviceId || this.activeHostId;
+    const changed = await discoverRemoteOwnedNodes({
+      sourceDeviceId: srcId,
+      hosts: this.hosts,
+      request: (p, init, id) => this.request(p, init, id),
+    });
+    if (changed) {
+      this.ensureSocketsForAllHosts();
+      this.sendWatchOnAllSockets();
+      this.emit();
+    }
   }
 
   async syncOwnedNodes(nodes: readonly OwnedNodeView[], fallbackRelayUrl = ""): Promise<void> {
@@ -294,6 +311,7 @@ class RelayClientManager {
     }
     this.sendWatchOnAllSockets();
     this.emit();
+    if (this.relayShell) void this.refreshRemoteOwnedNodes(hostState.deviceId);
     return hostState;
   }
 
@@ -549,11 +567,18 @@ class RelayClientManager {
     const host = this.hosts.get(targetId);
     if (this.remoteDisabled || !host) throw new Error(tr("未找到目标电脑", "Target computer not found"));
 
+    const hs = makeVoucherAwareHandshake({
+      relayShell: this.relayShell, hosts: this.hosts, sessions: this.sessions,
+      performHandshake: (s, target, voucher) =>
+        this.performHandshake(s, target, undefined, voucher ? { clientKind: "mobile", voucher } : undefined),
+      request: (p, init, devId) => this.request(p, init, devId),
+    });
+
     const promise = (async () => {
       try {
         const lanSess = shouldAttemptDirectLan(this.relayShell) ? await establishDirectLanSession({
           host,
-          performHandshake: (ws, h) => this.performHandshake(ws, h),
+          performHandshake: hs,
           onEnvelope: (env) => void this.handleEnvelope(env),
           onSessionClosed: (s) => {
             if (this.sessionById.get(s.sessionId) === s) { this.dropSession(host.deviceId, "session_closed"); this.emit(); }
@@ -567,7 +592,7 @@ class RelayClientManager {
         }
         if (this.remoteDisabled || this.hosts.get(targetId) !== host) throw new Error(formatRelayDropReason("removed"));
         const ws = await this.openOrGetSocket(host.relayUrl, host.token);
-        const sess = await this.performHandshake(ws, host);
+        const sess = await hs(ws, host);
         sess.via = "relay";
         host.via = "relay";
         this.sessions.set(targetId, sess);
@@ -616,25 +641,7 @@ class RelayClientManager {
       }
       return;
     }
-    if (tf.t === "pong" && tf.id) {
-      const p = this.pendingPings.get(tf.id);
-      if (p) { this.pendingPings.delete(tf.id); p.resolve(); }
-    } else if (tf.t === "http_res" && tf.id) {
-      const pending = sess.pendingHttp.get(tf.id);
-      if (!pending) return;
-      sess.pendingHttp.delete(tf.id);
-      clearTimeout(pending.timer);
-      void decodeTunneledHttpResponse(tf).then(
-        (res) => pending.resolve(res),
-        (err) => pending.reject(err instanceof Error ? err : new Error(String(err))),
-      );
-    } else if (tf.t === "sse_chunk" && tf.id && typeof tf.chunk === "string") {
-      const stream = sess.sseStreams.get(tf.id);
-      if (stream) parseSSEChunks(stream, tf.chunk);
-    } else if (tf.t === "sse_close" && tf.id) {
-      const stream = sess.sseStreams.get(tf.id);
-      if (stream) { sess.sseStreams.delete(tf.id); stream.onClose?.(); }
-    }
+    routeDecryptedTunnelFrame(sess, tf, this.pendingPings);
   }
 
   private async handleEnvelope(env: WireEnvelope): Promise<void> {
@@ -737,20 +744,14 @@ class RelayClientManager {
     deviceId?: string,
   ): Promise<TunneledResponse> {
     const sess = await this.ensureSession(deviceId);
-    const reqId = randomId("r");
-    return new Promise<TunneledResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        sess.pendingHttp.delete(reqId);
-        void this.probeSessionOrReset(sess);
-        reject(new Error(tr("远程请求超时", "Remote request timed out")));
-      }, timeoutMs);
-      sess.pendingHttp.set(reqId, { resolve, reject, timer });
-      void this.sendEncrypted(sess, { t: "http_req", id: reqId, method: payload.method, path, headers: payload.headers, bodyB64: payload.bodyB64 }).catch((err) => {
-        clearTimeout(timer);
-        sess.pendingHttp.delete(reqId);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      });
-    });
+    return dispatchTunneledHttpFrame(
+      sess,
+      path,
+      payload,
+      timeoutMs,
+      (s, frame) => this.sendEncrypted(s, frame),
+      (s) => void this.probeSessionOrReset(s),
+    );
   }
 
   openSSE(

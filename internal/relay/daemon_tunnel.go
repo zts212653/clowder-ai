@@ -47,6 +47,11 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 		pairProof, _ = DecodeB64U(initMsg.PairProof)
 	}
 	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, t1, pairProof)
+	if authErr != nil && initMsg.Voucher != nil && authErr.Error() == "client not paired" {
+		newlyPaired, authErr = m.store.AuthenticateClientWithVoucher(
+			id.DeviceID(), initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, initMsg.Voucher,
+		)
+	}
 	if authErr != nil {
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, authErr.Error())
 		return
@@ -301,7 +306,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 		})
 		return
 	}
-	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, method, tf)
+	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, sess.clientID, method, tf)
 	if errMsg != "" {
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{
 			Type: "http_res", ID: tf.ID, Status: http.StatusBadRequest, Error: errMsg,
@@ -323,7 +328,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 	}
 }
 
-func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) (*http.Request, bool, string) {
+func buildTunnelHTTPRequest(ctx context.Context, clientID, method string, tf TunnelFrame) (*http.Request, bool, string) {
 	var body io.Reader
 	if tf.BodyB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(tf.BodyB64)
@@ -335,7 +340,8 @@ func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) 
 	if !strings.HasPrefix(tf.Path, "/") || strings.HasPrefix(tf.Path, "//") || strings.ContainsAny(tf.Path, "\r\n\x00") {
 		return nil, false, "invalid request path"
 	}
-	req, err := http.NewRequestWithContext(WithRemoteTunnel(ctx), method, "http://127.0.0.1"+tf.Path, body)
+	reqCtx := WithRemoteClientID(WithRemoteTunnel(ctx), clientID)
+	req, err := http.NewRequestWithContext(reqCtx, method, "http://127.0.0.1"+tf.Path, body)
 	if err != nil {
 		return nil, false, err.Error()
 	}

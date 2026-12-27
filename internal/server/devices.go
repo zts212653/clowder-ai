@@ -179,6 +179,35 @@ func (s *Server) handleSignDeviceHandshake(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+func (s *Server) handleIssueDeviceClientVoucher(w http.ResponseWriter, r *http.Request) {
+	if !relay.IsRemoteTunnel(r.Context()) {
+		writeErr(w, http.StatusForbidden, errors.New("voucher requires authenticated remote tunnel"))
+		return
+	}
+	callerClientID := relay.RemoteClientID(r.Context())
+	if callerClientID == "" {
+		writeErr(w, http.StatusForbidden, errors.New("remote client identity unavailable"))
+		return
+	}
+	rm := s.remoteState.relay
+	if rm == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("relay manager unavailable"))
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	voucher, err := rm.IssueClientVoucher(targetID, callerClientID)
+	if err != nil {
+		switch {
+		case errors.Is(err, relay.ErrClientNotFound):
+			writeErr(w, http.StatusForbidden, err)
+		default:
+			writeRelayError(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, voucher)
+}
+
 func (s *Server) handleProbeDevice(w http.ResponseWriter, r *http.Request) {
 	fm := s.friendsManager()
 	if fm == nil {

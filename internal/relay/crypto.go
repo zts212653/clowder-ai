@@ -211,6 +211,15 @@ func BuildNodePairTranscript(targetDeviceID, initiatorDeviceID, reqID string) []
 	return []byte("clowder-relay-v1:node_pair|" + targetDeviceID + "|" + initiatorDeviceID + "|" + reqID)
 }
 
+// BuildClientVoucherTranscript constructs the canonical ECDSA transcript signed by a same-sovereignty
+// host vouching for one of its paired clients to connect to another owned host.
+func BuildClientVoucherTranscript(issuerDeviceID, targetDeviceID, clientID, clientSignPub, clientKind string, issuedAt, expiresAt int64) []byte {
+	return []byte(fmt.Sprintf(
+		"clowder-relay-v1:voucher|%s|%s|%s|%s|%s|%d|%d",
+		issuerDeviceID, targetDeviceID, clientID, clientSignPub, normalizeClientKind(clientKind), issuedAt, expiresAt,
+	))
+}
+
 // SessionCipher provides bidirectional forward-secret AES-256-GCM framing with strict monotonic sequence checks.
 type SessionCipher struct {
 	sessionID string

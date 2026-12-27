@@ -398,9 +398,22 @@ export async function encodeTunnelRequestPayload(init?: RequestInit): Promise<{
   return { method, headers, bodyB64 };
 }
 
+export interface ClientVoucher {
+  issuerDeviceId: string;
+  targetDeviceId: string;
+  clientId: string;
+  clientSignPub: string;
+  clientName?: string;
+  clientKind?: string;
+  issuedAt: number;
+  expiresAt: number;
+  sig: string;
+}
+
 export interface HandshakeClientOptions {
   clientName?: string;
   clientKind?: "mobile" | "desktop";
+  voucher?: ClientVoucher;
 }
 
 export interface HandshakeSignResult {
@@ -438,7 +451,7 @@ export async function buildHandshakeInitBundle(
   ephPriv: CryptoKey;
   ephPubB64: string;
   nonceB64: string;
-  payload: Record<string, string>;
+  payload: Record<string, unknown>;
 }> {
   const sessionId = randomId("s");
   const eph = await generateEphemeralECDH();
@@ -451,7 +464,7 @@ export async function buildHandshakeInitBundle(
     clientNonce: nonceB64,
   });
   const resolvedName = clientOpts?.clientName?.trim() || (await resolvePhoneName());
-  const payload: Record<string, string> = {
+  const payload: Record<string, unknown> = {
     clientId: signed.clientId,
     clientSignPub: signed.clientSignPub,
     clientEphPub: eph.publicRawB64,
@@ -461,6 +474,9 @@ export async function buildHandshakeInitBundle(
   };
   if (clientOpts?.clientKind) {
     payload.clientKind = clientOpts.clientKind;
+  }
+  if (clientOpts?.voucher) {
+    payload.voucher = clientOpts.voucher;
   }
   if (pairSecret && pairSecret.length > 0) {
     const t1 = buildHandshakeInitTranscript(deviceId, signed.clientId, eph.publicRawB64, nonceB64);
@@ -492,9 +508,15 @@ export async function verifyHandshakeRespAndDerive(
   };
 }
 
+export function isNotPairedHandshakeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg === formatRelayHandshakeError("client not paired") || msg === "client not paired";
+}
+
 export function formatRelayHandshakeError(code?: string): string {
   if (code === "device_offline") return tr("目标电脑当前离线", "Target computer is currently offline");
   if (code === "client not paired") return tr("配对已失效，请重新扫码配对", "Pairing expired — please scan QR code again");
+  if (code === "client voucher expired") return tr("同主权授权已过期，请重试连接", "Same-owner authorization expired — please retry");
   return code || tr("连接失败", "Connection failed");
 }
 
@@ -554,6 +576,7 @@ export function toPairedHostRecord(host: RelayHostState): PairedHost {
   return {
     deviceId: host.deviceId,
     ownedNode: host.ownedNode,
+    vouchedByHostId: host.vouchedByHostId,
     deviceName: host.deviceName,
     relayUrl: host.relayUrl,
     token: host.token,
@@ -640,6 +663,69 @@ export function shouldSkipHiddenIdleProbe(): boolean {
     document.visibilityState === "hidden" &&
     !isAndroidKeepAliveActive()
   );
+}
+
+export function routeDecryptedTunnelFrame(
+  sess: LiveSession,
+  tf: TunnelFrame,
+  pendingPings: Map<string, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>,
+): void {
+  if (tf.t === "pong" && tf.id) {
+    const p = pendingPings.get(tf.id);
+    if (p) {
+      pendingPings.delete(tf.id);
+      p.resolve();
+    }
+  } else if (tf.t === "http_res" && tf.id) {
+    const pending = sess.pendingHttp.get(tf.id);
+    if (!pending) return;
+    sess.pendingHttp.delete(tf.id);
+    clearTimeout(pending.timer);
+    void decodeTunneledHttpResponse(tf).then(
+      (res) => pending.resolve(res),
+      (err) => pending.reject(err instanceof Error ? err : new Error(String(err))),
+    );
+  } else if (tf.t === "sse_chunk" && tf.id && typeof tf.chunk === "string") {
+    const stream = sess.sseStreams.get(tf.id);
+    if (stream) parseSSEChunks(stream, tf.chunk);
+  } else if (tf.t === "sse_close" && tf.id) {
+    const stream = sess.sseStreams.get(tf.id);
+    if (stream) {
+      sess.sseStreams.delete(tf.id);
+      stream.onClose?.();
+    }
+  }
+}
+
+export function dispatchTunneledHttpFrame(
+  sess: LiveSession,
+  path: string,
+  payload: { method: string; headers: Record<string, string>; bodyB64?: string },
+  timeoutMs: number,
+  sendEncrypted: (sess: LiveSession, frame: TunnelFrame) => Promise<void>,
+  onTimeout: (sess: LiveSession) => void,
+): Promise<TunneledResponse> {
+  const reqId = randomId("r");
+  return new Promise<TunneledResponse>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      sess.pendingHttp.delete(reqId);
+      onTimeout(sess);
+      reject(new Error(tr("远程请求超时", "Remote request timed out")));
+    }, timeoutMs);
+    sess.pendingHttp.set(reqId, { resolve, reject, timer });
+    void sendEncrypted(sess, {
+      t: "http_req",
+      id: reqId,
+      method: payload.method,
+      path,
+      headers: payload.headers,
+      bodyB64: payload.bodyB64,
+    }).catch((err) => {
+      clearTimeout(timer);
+      sess.pendingHttp.delete(reqId);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    });
+  });
 }
 
 export function teardownLiveSession(sess: LiveSession, reason: string): void {
