@@ -760,13 +760,32 @@ class RelayClientManager {
   }
 
   acquireBlobUrl(path: string, deviceId = this.activeHostId, retry = 0) {
-    return this.media.acquire(deviceId + "|" + path, retry, () => this.fetchBlob(path, deviceId));
+    return this.media.acquire(deviceId + "|" + path, retry, () => this.fetchMedia(path, deviceId));
+  }
+
+  async fetchMedia(
+    path: string,
+    deviceId?: string,
+  ): Promise<{ blob: Blob; mimeType: string; resized: boolean }> {
+    const res = await this.request(path, { method: "GET" }, deviceId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    let contentType = "";
+    let resized = false;
+    for (const [k, v] of Object.entries(res.headers)) {
+      const lk = k.toLowerCase();
+      if (lk === "content-type") contentType = v;
+      else if (lk === "x-clowder-resized") resized = v.trim() === "1";
+    }
+    const mimeType = contentType || "application/octet-stream";
+    return {
+      blob: new Blob([res.bytes.slice()], { type: mimeType }),
+      mimeType,
+      resized,
+    };
   }
 
   async fetchBlob(path: string, deviceId?: string): Promise<Blob> {
-    const res = await this.request(path, { method: "GET" }, deviceId);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return new Blob([res.bytes.slice()], { type: res.headers["Content-Type"] || "application/octet-stream" });
+    return (await this.fetchMedia(path, deviceId)).blob;
   }
 }
 

@@ -294,8 +294,8 @@ function FriendPolicyAndNoteCard({
                 </div>
                 <div className="fd-policy-opt-desc">
                   {isRisk
-                    ? L("本机猫可直接向 TA 加密传出消息与文件，不逐条确认", "Local cats relay messages and files without asking each time")
-                    : L("本机猫代发消息或文件前先弹审批；你亲自发不拦", "Ask before local cats relay messages or files; direct sends never pause")}
+                    ? L("仅管点对点跨机代发（不改变各群聊独立策略）：猫可直接向 TA 加密传出消息与文件", "Direct 1:1 peer relays only (group wake policies stay independent): local cats send without asking")
+                    : L("仅管点对点跨机代发（不改变各群聊独立策略）：猫代发前先弹审批；你亲自发不拦", "Direct 1:1 peer relays only (group wake policies stay independent): ask before sending; direct sends never pause")}
                 </div>
               </button>
             );

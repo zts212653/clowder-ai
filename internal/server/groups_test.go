@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1505,13 +1506,13 @@ func TestRemovedFriendCannotAutoWakeExistingGroupUnderFriendsOnlyPolicy(t *testi
 	}
 }
 
-func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
+func TestGroupSecurityBoundariesFailClosedPreviewAndResize(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	hubURL := newTestGroupHub(t, "", nil)
-	srvA, stA, rmA, _ := setupGroupServerNode(t, hubURL, "banban", "斑斑")
-	srvB, stB, rmB, _ := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
-	_, _, rmC, _ := setupGroupServerNode(t, hubURL, "mimi", "咪咪")
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "mimi", "咪咪")
 	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
 	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
 		Friends: []friends.Friend{
@@ -1520,35 +1521,59 @@ func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
 		},
 	})
 	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
-		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "政东"}},
+		Friends: []friends.Friend{
+			{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "政东", ReplyPolicy: friends.ReplyPolicyAuto},
+		},
 	})
+	seedTrustedFriendOnServer(t, srvC, stC, rmC, rmA, "政东")
 
-	// 1) Direct 2-person friend group inherits friend's auto replyPolicy as GroupWakeFriends and syncs bidirectionally.
+	// 1) Multi-member group creation must NEVER inherit 1:1 friend auto policy for the first invitee (B),
+	//    nor allow B's cat to send files without approval to non-friend C.
+	var multi friends.GroupView
+	postJSON(t, srvA.Handler(), "/api/v1/groups", map[string]any{"name": "三人测试群", "friendDeviceIds": []string{devB, devC}}, http.StatusCreated, &multi)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gBMulti, err := stB.GetCatGroup(ctx, multi.ID)
+	if err != nil || gBMulti.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("invitee B in 3-member group must stay confirm, got %q err=%v", gBMulti.WakePolicy, err)
+	}
+	marker := filepath.Join(t.TempDir(), "sample.txt")
+	if err := os.WriteFile(marker, []byte("review sample"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+multi.ID+"/messages", map[string]any{
+		"agentId": "xiaoju", "text": "sample", "filePaths": []string{marker},
+	}, http.StatusAccepted, nil)
+	// Even if B explicitly sets this 3-member group to GroupWakeFriends, non-friend C in the room
+	// must fail-closed outbound CLI sends back to 202 pending_approval.
+	doJSON(t, srvB.Handler(), http.MethodPatch, "/api/v1/groups/"+multi.ID, map[string]any{"wakePolicy": "friends"}, http.StatusOK, nil)
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+multi.ID+"/messages", map[string]any{
+		"agentId": "xiaoju", "text": "friends-only-must-gate", "filePaths": []string{marker},
+	}, http.StatusAccepted, nil)
+
+	// 2) Direct 2-person group starts as confirm, rejects invalid/empty wakePolicy with 400 without
+	//    mutating friend replyPolicy, and never auto-widens on friend replyPolicy updates.
 	var tpA store.Topic
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpA)
 	gid := store.GroupIDFromExternalKey(tpA.ExternalKey)
-	gA, err := stA.GetCatGroup(ctx, gid)
-	if err != nil || gA.WakePolicy != store.GroupWakeFriends {
-		t.Fatalf("new 2-person group WakePolicy = %q (err=%v), want friends", gA.WakePolicy, err)
+	if gA, gerr := stA.GetCatGroup(ctx, gid); gerr != nil || gA.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("new 2-person group must default to confirm, got %q err=%v", gA.WakePolicy, gerr)
 	}
-	// Tightening the 2-person group to confirm syncs the friend's replyPolicy back to ask_before_send.
-	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "confirm"}, http.StatusOK, nil)
-	if f, ok := srvA.friendsManager().GetFriend(devB); !ok || f.ReplyPolicy != friends.ReplyPolicyAskBeforeSend {
-		t.Fatalf("expected friend replyPolicy synced to ask_before_send, got %+v ok=%v", f, ok)
-	}
-	// Switching friend replyPolicy back to auto syncs the 2-person group back to friends.
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": ""}, http.StatusBadRequest, nil)
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "bogus"}, http.StatusBadRequest, nil)
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]any{"replyPolicy": "ask_before_send"}, http.StatusOK, nil)
 	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]any{"replyPolicy": "auto"}, http.StatusOK, nil)
-	if gA, _ = stA.GetCatGroup(ctx, gid); gA.WakePolicy != store.GroupWakeFriends {
-		t.Fatalf("expected 2-person group synced back to friends, got %q", gA.WakePolicy)
+	if gA, _ := stA.GetCatGroup(ctx, gid); gA.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("updating friend replyPolicy must never auto-widen group wakePolicy, got %q", gA.WakePolicy)
 	}
-	// Expanding to 3 members decouples group wakePolicy from individual friend replyPolicy.
-	postJSON(t, srvA.Handler(), "/api/v1/groups/"+gid+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
-	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "confirm"}, http.StatusOK, nil)
-	if f, ok := srvA.friendsManager().GetFriend(devB); !ok || f.ReplyPolicy != friends.ReplyPolicyAuto {
-		t.Fatalf("3-person group wake change must not mutate single friend replyPolicy, got %q", f.ReplyPolicy)
-	}
+	_ = gmA
 
-	// 2) Remote ?preview=1 returns text/HTML source without host path or sandboxUrl, and >8 MiB image auto-resizes.
+	// 3) Remote HTML preview over BOTH /groups/{id}/files/{fid}?preview=1 and /topics/{id}/file?path=...
+	//    must return plain text source, omit host path, omit sandboxUrl, and block ?raw=1&sandbox=1.
 	attDir, err := srvA.engine.TopicAttachmentsDir(tpA.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1556,7 +1581,6 @@ func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
 	if err := os.MkdirAll(attDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Build a valid uncompressed PNG strictly larger than MaxTunnelRawMediaBytes (~13 MiB) and wider than 2048px.
 	img := image.NewRGBA(image.Rect(0, 0, 2400, 1400))
 	for y := 0; y < 1400; y++ {
 		for x := 0; x < 2400; x++ {
@@ -1579,25 +1603,31 @@ func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
 	}
 	idxBytes, _ := json.Marshal(index)
 	_ = os.WriteFile(filepath.Join(attDir, ".group_files.json"), idxBytes, 0o600)
-	_ = os.WriteFile(filepath.Join(attDir, "gf_rf_html_doc_report.html"), []byte("<h1>hello</h1>\n<script>alert(1)</script>"), 0o600)
+	htmlPath := filepath.Join(attDir, "gf_rf_html_doc_report.html")
+	_ = os.WriteFile(htmlPath, []byte("<h1>hello</h1>\n<script>alert(1)</script>"), 0o600)
 	hugeImgPath := filepath.Join(attDir, "gf_rf_huge_img_photo.png")
 	_ = os.WriteFile(hugeImgPath, pngBuf.Bytes(), 0o600)
 	_ = os.WriteFile(filepath.Join(attDir, "gf_rf_huge_file_archive.bin"), hugeBin, 0o600)
 
-	// Remote preview of HTML: source text returned, no host path leak, no executable sandboxUrl.
-	var prev map[string]any
-	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+gid+"/files/rf_html_doc?preview=1", nil, http.StatusOK, &prev, withRemoteTunnel)
-	if prev["path"] != "" {
-		t.Fatalf("remote group preview leaked host path: %v", prev["path"])
+	for _, previewURL := range []string{
+		"/api/v1/groups/" + gid + "/files/rf_html_doc?preview=1",
+		"/api/v1/topics/" + tpA.ID + "/file?path=" + url.QueryEscape(htmlPath),
+	} {
+		var prev map[string]any
+		doJSON(t, srvA.Handler(), http.MethodGet, previewURL, nil, http.StatusOK, &prev, withRemoteTunnel)
+		if prev["path"] != "" {
+			t.Fatalf("%s leaked host path: %v", previewURL, prev["path"])
+		}
+		if _, hasSandbox := prev["sandboxUrl"]; hasSandbox {
+			t.Fatalf("%s must never expose sandboxUrl: %+v", previewURL, prev)
+		}
+		if prev["previewKind"] != "text" || !strings.Contains(prev["content"].(string), "<h1>hello</h1>") {
+			t.Fatalf("%s unexpected HTML text preview: %+v", previewURL, prev)
+		}
 	}
-	if _, hasSandbox := prev["sandboxUrl"]; hasSandbox {
-		t.Fatalf("external group HTML preview must never expose sandboxUrl: %+v", prev)
-	}
-	if prev["previewKind"] != "text" || !strings.Contains(prev["content"].(string), "<h1>hello</h1>") {
-		t.Fatalf("unexpected group HTML text preview: %+v", prev)
-	}
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/topics/"+tpA.ID+"/file?path="+url.QueryEscape(htmlPath)+"&raw=1&sandbox=1", nil, http.StatusUnsupportedMediaType, nil, withRemoteTunnel)
 
-	// Remote inline fetch of >8 MiB image: auto-resized to JPEG within tunnel budget without altering disk file.
+	// 4) Remote inline fetch of >8 MiB image auto-resizes to JPEG within tunnel budget without altering disk file.
 	recImg := doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+gid+"/files/rf_huge_img", nil, http.StatusOK, nil, withRemoteTunnel)
 	if ct := recImg.Header().Get("Content-Type"); ct != "image/jpeg" {
 		t.Fatalf("resized remote image Content-Type = %q, want image/jpeg", ct)
@@ -1612,7 +1642,7 @@ func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
 		t.Fatalf("original disk image must remain unmodified: size=%v want=%d err=%v", diskInfo, pngBuf.Len(), serr)
 	}
 
-	// Remote explicit ?download=1 of >8 MiB image and >8 MiB non-image both fail fast with 413 remote_file_too_large.
+	// 5) Remote explicit ?download=1 of >8 MiB image and >8 MiB non-image fail fast with 413 remote_file_too_large.
 	for _, u := range []string{
 		"/api/v1/groups/" + gid + "/files/rf_huge_img?download=1",
 		"/api/v1/groups/" + gid + "/files/rf_huge_file",

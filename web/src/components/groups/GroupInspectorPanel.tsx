@@ -164,7 +164,7 @@ function GroupWakePolicySection({
   return (
     <div ref={safetySecRef} className={`grp-scene-sec${safetyFlash ? " is-safety-flash" : ""}`}>
       <div className="grp-scene-sec-head">
-        <span>{L("谁可直接 @ 唤醒我的猫", "Who Can @-Wake My Cats")}</span>
+        <span>{L("谁可直接 @ 唤醒我的猫（仅本群独立生效）", "Who Can @-Wake My Cats (This Group Only)")}</span>
       </div>
       <div className="grp-radio-list">
         {(

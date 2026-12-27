@@ -34,7 +34,7 @@ function LazyHtmlThumb({ src, title }: { src: string; title: string }) {
   const [visible, setVisible] = useState(false);
   const [measured, setMeasured] = useState(false);
   const { resolvedUrl } = useRelayMediaUrl(visible ? src : "");
-  const effectiveSrc = resolvedUrl || src;
+  const effectiveSrc = resolvedUrl;
 
   useEffect(() => {
     const el = hostRef.current;

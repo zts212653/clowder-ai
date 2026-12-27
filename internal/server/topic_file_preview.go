@@ -76,23 +76,39 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	isImage := mediaKind == "image"
 	isVideo := mediaKind == "video"
 	isHTML := ext == ".html" || ext == ".htm"
+	isExternalPeerTopic := store.IsExternalPeerTopicKey(tp.ExternalKey)
 	isLocal := localStorageRequest(r)
 	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
+	// Remote tunnels (phone / remote web) cannot load sandboxed iframes over the E2EE WS tunnel and
+	// must render HTML as plain source text; local desktop preserves strict visualHTMLCSP sandbox.
+	allowHTMLSandbox := isHTML && !isRemoteTunnel
 
 	if isDownloadMode {
 		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isRemoteTunnel, isVideo)
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo)
+		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, allowHTMLSandbox, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo)
 		return
 	}
 
-	rawURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&raw=1", url.PathEscape(topicID), url.QueryEscape(resolved))
-	downloadURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&download=1", url.PathEscape(topicID), url.QueryEscape(resolved))
+	respPath := resolved
+	urlPathArg := resolved
+	if isRemoteTunnel && isExternalPeerTopic {
+		// External group/friend topics must never leak host absolute paths over the remote tunnel.
+		respPath = ""
+		if adir, aErr := s.engine.TopicAttachmentsDir(topicID); aErr == nil && adir != "" {
+			if adirEval, eErr := procutil.EvalPath(adir); eErr == nil && isPathWithin(resolved, adirEval) {
+				urlPathArg = filepath.Base(resolved)
+			}
+		}
+	}
+	rawURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&raw=1", url.PathEscape(topicID), url.QueryEscape(urlPathArg))
+	downloadURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&download=1", url.PathEscape(topicID), url.QueryEscape(urlPathArg))
+	canPublish := isLocal && !isExternalPeerTopic
 	if isPreviewMedia {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":            resolved,
+			"path":            respPath,
 			"relPath":         relPath,
 			"name":            displayName,
 			"size":            info.Size(),
@@ -102,11 +118,11 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 			"mimeType":        mediaMIME,
 			"rawUrl":          rawURL,
 			"downloadUrl":     downloadURL,
-			"canPublishLocal": isLocal,
+			"canPublishLocal": canPublish,
 		})
 		return
 	}
-	serveTopicTextPreview(w, cleanPath, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML, isLocal)
+	serveTextPreviewJSON(w, cleanPath, resolved, respPath, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, allowHTMLSandbox, canPublish)
 }
 
 func (s *Server) resolveAndStatTopicFile(
@@ -333,16 +349,6 @@ func serveTopicFileRaw(
 	}
 	isSafeRasterImage := isImage && mediaMIME != "image/svg+xml"
 	serveFileOrRemotePreview(w, r, f, info, displayName, isSafeRasterImage, false)
-}
-
-func serveTopicTextPreview(
-	w http.ResponseWriter,
-	cleanPath, resolved, relPath, displayName, rawURL, downloadURL string,
-	info os.FileInfo,
-	startLine, endLine int,
-	isHTML, isLocal bool,
-) {
-	serveTextPreviewJSON(w, cleanPath, resolved, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML, isLocal)
 }
 
 func serveTextPreviewJSON(

@@ -47,7 +47,9 @@ export function MobileMessageAttachments({
       {fileAtts.length > 0 && (
         <div className="m-user-att-files">
           {fileAtts.map((a) => {
-            const openTarget = a.path || (parseGroupFileAttachmentUrl(a.url) ? a.url : "");
+            // Always route group attachments through the sandboxed group preview endpoint first
+            // even when auto-downloaded on host (a.path present).
+            const openTarget = (parseGroupFileAttachmentUrl(a.url) ? a.url : "") || a.path || "";
             return (
               <button
                 key={a.id}
