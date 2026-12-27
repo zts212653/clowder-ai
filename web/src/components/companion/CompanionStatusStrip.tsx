@@ -12,7 +12,6 @@ interface CompanionStatusStripProps {
   mainAgentUnavailable: boolean;
   readyAgents: Agent[];
   organizing: boolean;
-  pendingCaptures?: number;
   organizeError: string;
   organizeErrorDetail: string;
   showReason: boolean;
@@ -104,7 +103,6 @@ export function CompanionStatusStrip({
   mainAgentUnavailable,
   readyAgents,
   organizing,
-  pendingCaptures = 0,
   organizeError,
   organizeErrorDetail,
   showReason,
@@ -189,21 +187,6 @@ export function CompanionStatusStrip({
             </div>
           </div>
         )}
-      </div>
-    );
-  }
-  if (pendingCaptures > 0) {
-    return (
-      <div className="comp-reflect-strip" role="status">
-        <span>
-          {L(
-            `待消化 ${pendingCaptures} 条外部投喂`,
-            `${pendingCaptures} clipped ${pendingCaptures === 1 ? "item" : "items"} queued for digestion`,
-          )}
-        </span>
-        <button type="button" className="comp-tiny-btn" onClick={onRetryOrganize}>
-          {L("立即消化", "Digest now")}
-        </button>
       </div>
     );
   }

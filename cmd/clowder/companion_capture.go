@@ -98,10 +98,10 @@ func runCompanionCaptureCLI(args []string, defaultDB string, out io.Writer) erro
 		return encodeIndentedJSON(out, resp)
 	}
 	if resp.Deduplicated {
-		fmt.Fprintf(out, "刚才已投喂过同一条内容（%s），无需重复。\n", resp.Capture.ID)
+		fmt.Fprintf(out, "刚才已收进同一条见闻（%s），无需重复。\n", resp.Capture.ID)
 		return nil
 	}
-	fmt.Fprintf(out, "已静默交给猫（%s），稍后在后台消化。\n", resp.Capture.ID)
+	fmt.Fprintf(out, "已收进猫咖见闻（%s），稍后在后台消化。\n", resp.Capture.ID)
 	return nil
 }
 
@@ -139,7 +139,7 @@ func runCompanionCaptureListCLI(args []string, defaultDB string, out io.Writer) 
 		return encodeIndentedJSON(out, resp)
 	}
 	if len(resp.Captures) == 0 {
-		fmt.Fprintln(out, "（暂无外部投喂记录）")
+		fmt.Fprintln(out, "（暂无见闻记录）")
 		return nil
 	}
 	for _, c := range resp.Captures {
@@ -169,7 +169,7 @@ func runCompanionCaptureDeleteCLI(args []string, defaultDB string, out io.Writer
 	if *asJSON {
 		return encodeIndentedJSON(out, resp)
 	}
-	fmt.Fprintf(out, "已删除投喂记录 %s\n", id)
+	fmt.Fprintf(out, "已删除见闻记录 %s\n", id)
 	return nil
 }
 

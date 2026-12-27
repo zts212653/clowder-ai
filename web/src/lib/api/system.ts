@@ -13,6 +13,7 @@ import type {
   CommonsOverview,
   CommonsRowDetail,
   CommonsRowsPage,
+  CompanionCapture,
   CompanionMemory,
   CompanionMemoryHistoryView,
   CompanionMemoryRestoreInput,
@@ -364,6 +365,29 @@ export const systemApi = {
   deleteCompanionLoop: (id: string) =>
     req<{ deleted: boolean; id: string }>(
       `/api/v1/companion/loops/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  listCompanionCaptures: (status?: "pending" | "digested", limit = 100) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    if (limit > 0) qs.set("limit", String(limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ captures: CompanionCapture[] }>(`/api/v1/companion/captures${suffix}`);
+  },
+  createCompanionCapture: (body: {
+    url?: string;
+    title?: string;
+    selection?: string;
+    excerpt?: string;
+    note?: string;
+  }) =>
+    req<{ capture: CompanionCapture; deduplicated: boolean }>("/api/v1/companion/captures", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionCapture: (id: string) =>
+    req<{ deleted: boolean; id: string }>(
+      `/api/v1/companion/captures/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     ),
   clearCompanionGreeting: () =>

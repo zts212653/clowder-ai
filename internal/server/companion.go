@@ -359,7 +359,7 @@ func (s *Server) handleListCompanionCaptures(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleCreateCompanionCapture(w http.ResponseWriter, r *http.Request) {
-	if s.rejectAgentOrCLIRequest(w, r, "外部阅读投喂仅限用户本人或浏览器扩展提交") {
+	if s.rejectAgentOrCLIRequest(w, r, "新增见闻仅限用户本人或浏览器扩展提交") {
 		return
 	}
 	var in companion.CreateCaptureInput
@@ -387,7 +387,7 @@ func (s *Server) handleCreateCompanionCapture(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleDeleteCompanionCapture(w http.ResponseWriter, r *http.Request) {
-	if s.rejectAgentOrCLIRequest(w, r, "删除外部阅读投喂仅限用户本人操作") {
+	if s.rejectAgentOrCLIRequest(w, r, "删除见闻仅限用户本人操作") {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))

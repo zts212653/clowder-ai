@@ -16,7 +16,7 @@ const captureDedupeWindow = 2 * time.Minute
 
 var (
 	ErrCaptureNotFound  = errors.New("capture not found")
-	ErrCaptureQueueFull = fmt.Errorf("待消化外部投喂队列已满（%d 条），请先整理或清理后再投喂", MaxCaptureCount)
+	ErrCaptureQueueFull = fmt.Errorf("待消化见闻队列已满（%d 条），请先整理或清理后再添加", MaxCaptureCount)
 )
 
 // AddCapture persists an external reading/selection/note material into captures.json
@@ -126,7 +126,7 @@ func buildValidatedCapture(now time.Time, in CreateCaptureInput) (Capture, error
 	note := strings.TrimSpace(in.Note)
 
 	if rawURL == "" && title == "" && selection == "" && excerpt == "" && note == "" {
-		return Capture{}, errors.New("投喂内容不能为空，请提供链接、选中片段或一句附言")
+		return Capture{}, errors.New("见闻内容不能为空，请提供链接、选中片段或一句附言")
 	}
 	if rawURL != "" {
 		if len(rawURL) > MaxCaptureURLBytes {
