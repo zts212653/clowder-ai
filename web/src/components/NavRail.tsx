@@ -4,7 +4,6 @@ import {
   Clock,
   Database,
   Layers,
-  MessageSquare,
   Puzzle,
   Settings,
   Users,
@@ -22,8 +21,6 @@ import {
 import "./NavRail.css";
 
 interface NavRailProps {
-  chatActive: boolean;
-  chatUnreadCount?: number;
   worksActive: boolean;
   worksCount?: number;
   libraryActive: boolean;
@@ -43,7 +40,6 @@ interface NavRailProps {
   activePluginKey?: string | null;
   settingsOpen?: boolean;
   cliUpdatableCount?: number;
-  onOpenChat: () => void;
   onOpenWorks: () => void;
   onOpenLibrary: () => void;
   onOpenUsage: () => void;
@@ -56,8 +52,6 @@ interface NavRailProps {
 
 function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
   const {
-    chatActive,
-    chatUnreadCount = 0,
     worksCount = 0,
     libraryCount = 0,
     dataCount = 0,
@@ -72,13 +66,6 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
   } = props;
 
   return {
-    chatTitle: isEn
-      ? !chatActive && chatUnreadCount > 0
-        ? `Chat & Topics (${chatUnreadCount} unread)`
-        : "Chat & Topics"
-      : !chatActive && chatUnreadCount > 0
-        ? `对话与话题（${chatUnreadCount} 条未读）`
-        : "对话与话题",
     worksTitle: isEn
       ? worksCount > 0
         ? `Works · ${worksCount}`
@@ -246,13 +233,10 @@ function NavRailTools({
 
 export function NavRail(props: NavRailProps) {
   const {
-    chatActive,
-    chatUnreadCount = 0,
     dataActive,
     dataCount = 0,
     settingsOpen = false,
     cliUpdatableCount = 0,
-    onOpenChat,
     onOpenSettings,
   } = props;
   const pluginSlots = usePluginSlots("sidebar_nav");
@@ -262,24 +246,6 @@ export function NavRail(props: NavRailProps) {
 
   return (
     <nav className="nav-rail" aria-label={L("主功能导航", "Main navigation")}>
-      <div className="nav-rail-top">
-        <button
-          type="button"
-          className={`nav-rail-btn${chatActive ? " is-selected" : ""}`}
-          title={titles.chatTitle}
-          aria-label={L("对话与话题", "Chat & Topics")}
-          aria-current={chatActive ? "page" : undefined}
-          onClick={onOpenChat}
-        >
-          <MessageSquare size={16} strokeWidth={1.85} />
-          {!chatActive && chatUnreadCount > 0 && (
-            <span className="nav-rail-dot is-blue" aria-hidden="true" />
-          )}
-        </button>
-      </div>
-
-      <div className="nav-rail-sep" aria-hidden="true" />
-
       <NavRailTools
         props={props}
         titles={titles}

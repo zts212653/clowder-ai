@@ -12,21 +12,6 @@
   user-select: none;
 }
 
-.nav-rail-top {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.nav-rail-sep {
-  width: 20px;
-  height: 1px;
-  background: var(--hairline);
-  margin: 7px 0;
-  flex-shrink: 0;
-}
-
 .nav-rail-tools {
   flex: 1;
   min-height: 0;
@@ -35,7 +20,7 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 2px 0;
+  padding: 0 0 2px;
   overflow-x: hidden;
   overflow-y: auto;
 }
