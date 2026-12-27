@@ -94,10 +94,12 @@ func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
 	if err := m.materializeFreshBuiltinsLocked(lib, fresh); err != nil {
 		return res, err
 	}
-	if err := m.saveLocked(lib); err != nil {
-		return res, err
+	if len(lib.SeededBuiltinSkills) != seeded {
+		if err := m.saveLocked(lib); err != nil {
+			return res, err
+		}
+		created = nil // Ownership is durable before any CLI receives the skill.
 	}
-	created = nil // Ownership is durable before any CLI receives the skill.
 	if len(changed) == 0 {
 		return res, nil
 	}

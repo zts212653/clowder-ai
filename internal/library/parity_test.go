@@ -451,8 +451,7 @@ func readBundledFile(t *testing.T, path string) string {
 
 // serial: forces link failure via the shared linkSkillDirFn hook.
 func TestBuiltinSkillLifecycle(t *testing.T) {
-	const name = "rsi-evolution"
-	const script = "scripts/render_report.mjs"
+	const name, script = "rsi-evolution", "scripts/render_report.mjs"
 	for _, mode := range []string{"copy", "link"} {
 		t.Run(mode, func(t *testing.T) {
 			m, home := setupResolveTestManager(t, "codex", "claude")
@@ -461,46 +460,38 @@ func TestBuiltinSkillLifecycle(t *testing.T) {
 				defer func() { linkSkillDirFn = orig }()
 				linkSkillDirFn = func(string, string) error { return os.ErrPermission }
 			}
-			if _, err := m.SetSkillMode(mode); err != nil {
-				t.Fatal(err)
-			}
-			syncSkills := func() {
+			check := func(res SyncResult, err error) {
 				t.Helper()
-				if res, err := m.SyncBuiltinSkills(); err != nil || len(res.Problems) != 0 {
+				if err != nil || len(res.Problems) != 0 {
 					t.Fatalf("sync: %+v %v", res, err)
 				}
 			}
-			syncSkills()
+			check(m.SetSkillMode(mode))
+			check(m.SyncBuiltinSkills())
 			codex := filepath.Join(home, ".codex/skills", name)
 			claude := filepath.Join(home, ".claude/skills", name)
-			if _, err := m.SetSkillAgents(name, []string{"codex"}, false); err != nil {
-				t.Fatal(err)
-			}
+			check(m.SetSkillAgents(name, []string{"codex"}, false))
 			src := fstest.MapFS{
 				"SKILL.md": {Data: []byte(readBundledFile(t, filepath.Join(codex, "SKILL.md")))},
 				script:     {Data: []byte("new script")},
 			}
 			m.builtinSkills = []builtinSkillSpec{{name, src}}
-			syncSkills()
+			check(m.SyncBuiltinSkills())
 			if readBundledFile(t, filepath.Join(codex, script)) != "new script" {
 				t.Fatal("script not refreshed")
 			}
 			if _, err := os.Lstat(claude); !os.IsNotExist(err) {
 				t.Fatalf("scope expanded: %v", err)
 			}
-			if _, err := m.SetSkillAgents(name, nil, false); err != nil {
-				t.Fatal(err)
-			}
+			check(m.SetSkillAgents(name, nil, false))
 			m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
-			syncSkills()
+			check(m.SyncBuiltinSkills())
 			if _, err := os.Lstat(codex); !os.IsNotExist(err) {
 				t.Fatalf("disabled skill restored: %v", err)
 			}
-			if _, err := m.DeleteSkill(name, true); err != nil {
-				t.Fatal(err)
-			}
+			check(m.DeleteSkill(name, true))
 			m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
-			syncSkills()
+			check(m.SyncBuiltinSkills())
 			if view, err := m.View(); err != nil || len(view.Skills) != 0 {
 				t.Fatalf("deleted skill restored: %v", err)
 			}
@@ -538,16 +529,17 @@ func TestBuiltinSkillConflicts(t *testing.T) {
 type blockSkillSaveFS string
 
 func (s blockSkillSaveFS) Open(name string) (fs.File, error) {
+	_ = os.Remove(string(s)) // Replace existing metadata only in this isolated test.
 	if err := os.MkdirAll(string(s), 0o755); err != nil {
 		return nil, err
 	}
 	return os.DirFS("../../.agents/skills/rsi-evolution").Open(name)
 }
 
-func TestBuiltinSkillFirstSaveRetry(t *testing.T) {
+func TestBuiltinSkillFirstSaveRetryAndUpgrade(t *testing.T) {
 	t.Parallel()
 	m, home := setupResolveTestManager(t, "codex")
-	const name = "rsi-evolution"
+	const name, script = "rsi-evolution", "scripts/render_report.mjs"
 	m.builtinSkills = []builtinSkillSpec{{name, blockSkillSaveFS(m.metaPath())}}
 	if _, err := m.SyncBuiltinSkills(); err == nil {
 		t.Fatal("expected library save failure")
@@ -567,5 +559,15 @@ func TestBuiltinSkillFirstSaveRetry(t *testing.T) {
 	}
 	if v, err := m.View(); err != nil || len(v.Skills) != 1 || v.Skills[0].Source != "builtin:"+name || readBundledFile(t, filepath.Join(cli, "SKILL.md")) == "" {
 		t.Fatalf("retry failed: %v", err)
+	}
+
+	want := readBundledFile(t, filepath.Join(m.skillPath(name), script))
+	writeTestSkillDir(t, m.skillPath(name), "", map[string]string{script: "old"})
+	if _, err := m.SetSkillMode("copy"); err != nil || readBundledFile(t, filepath.Join(cli, script)) != "old" {
+		t.Fatalf("prepare old copy: %v", err)
+	}
+	m.builtinSkills = []builtinSkillSpec{{name, blockSkillSaveFS(m.metaPath())}}
+	if _, err := m.SyncBuiltinSkills(); err == nil || readBundledFile(t, filepath.Join(cli, script)) != want {
+		t.Fatalf("expected updated copy despite save failure: %v", err)
 	}
 }
