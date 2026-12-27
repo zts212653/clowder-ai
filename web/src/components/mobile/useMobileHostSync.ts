@@ -31,6 +31,7 @@ import { buildInboxPendingEntries } from "../../lib/inbox";
 import { loadMobileHostAppearance } from "../../lib/mobileHostAppearance";
 import { MobileStartupStream } from "../../lib/mobileStartupStream";
 import { reconcileHostTopicsSnapshot } from "../../lib/mobileSyncReconcile";
+import { setBrowserFaviconTheme } from "../../lib/notifications";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import {
   isTopicSnapshotStale,
@@ -72,6 +73,7 @@ function useMobileAppearanceSync(uiStyle: UIStyle, themeChoice: ThemeChoice) {
     const apply = () => {
       const resolved = resolveDocumentTheme(themeChoice);
       document.documentElement.dataset.theme = resolved;
+      setBrowserFaviconTheme(resolved === "dark");
       syncThemeColorMeta(resolved, uiStyle);
     };
     apply();

@@ -1,4 +1,20 @@
 import type { Topic, Work } from "./api";
+import {
+  getBrandIconSrc,
+  getThemeDarkSnapshot,
+  resetBrowserAttentionBadgeForTest,
+  setBrowserFaviconTheme,
+  subscribeThemeDark,
+  updateBrowserAttentionBadge,
+} from "./brandIcon.ts";
+export {
+  getBrandIconSrc,
+  getThemeDarkSnapshot,
+  resetBrowserAttentionBadgeForTest,
+  setBrowserFaviconTheme,
+  subscribeThemeDark,
+  updateBrowserAttentionBadge,
+};
 import { isAuthErrorText } from "./authError.ts";
 import {
   clearDesktopNativeNotification,
@@ -219,7 +235,7 @@ export async function sendPreviewDesktopNotification(opts: {
     const n = new Notification(opts.title, {
       body: opts.body,
       tag: opts.tag,
-      icon: "/favicon-32x32.png",
+      icon: getBrandIconSrc("favicon"),
       silent: true,
     });
     n.onclick = () => {
@@ -587,7 +603,7 @@ export class NotificationDispatcher {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     try {
       const n = new Notification(alert.title, {
-        body: alert.body, tag: alert.tag, icon: "/favicon-32x32.png", silent: true,
+        body: alert.body, tag: alert.tag, icon: getBrandIconSrc("favicon"), silent: true,
       });
       this.activePopups.set(alert.tag, n);
       n.onclick = () => { window.focus(); this.onNavigate(alert); n.close(); };
@@ -637,18 +653,6 @@ export class NotificationDispatcher {
   }
 }
 
-let baseFaviconHref: string | null = null;
-let cachedFaviconImage: HTMLImageElement | null = null;
-let lastBadgeKey = "";
-
-function findPrimaryFaviconLink(): HTMLLinkElement | null {
-  if (typeof document === "undefined") return null;
-  return (
-    document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/png"]') ??
-    document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  );
-}
-
 export function summarizeBrowserAttention(topics: Topic[]): {
   urgentCount: number;
   hasError: boolean;
@@ -663,78 +667,4 @@ export function summarizeBrowserAttention(topics: Topic[]): {
     }
   }
   return { urgentCount, hasError };
-}
-
-export function resetBrowserAttentionBadgeForTest(): void {
-  baseFaviconHref = null;
-  cachedFaviconImage = null;
-  lastBadgeKey = "";
-}
-
-/**
- * Overlays a restrained status dot on the browser favicon whenever there are
- * urgent topics awaiting reply or in error.
- *
- * Intentionally does NOT write `document.title`; window/tab title formatting
- * has a single source of truth in `useDesktopWindowAndBadges` via
- * `formatDocumentTitleWithBadge`.
- */
-export function updateBrowserAttentionBadge(
-  urgentCount: number,
-  hasError: boolean,
-): void {
-  if (typeof document === "undefined") return;
-
-  const badgeKey = urgentCount > 0 ? (hasError ? "error" : "needs_reply") : "clean";
-  if (badgeKey === lastBadgeKey) return;
-  lastBadgeKey = badgeKey;
-
-  const link = findPrimaryFaviconLink();
-  if (!link) return;
-  if (baseFaviconHref === null) {
-    baseFaviconHref = link.getAttribute("href") || "/favicon-32x32.png";
-  }
-  if (badgeKey === "clean") {
-    link.href = baseFaviconHref;
-    return;
-  }
-
-  const drawBadge = (img: HTMLImageElement) => {
-    try {
-      const size = 32;
-      const canvas = document.createElement("canvas");
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0, size, size);
-      // Outer subtle white ring for crisp contrast on both light and dark browser tab bars.
-      ctx.beginPath();
-      ctx.arc(24.5, 7.5, 6.8, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
-      // Inner status dot matching STATUS_META colors.
-      ctx.beginPath();
-      ctx.arc(24.5, 7.5, 5.2, 0, Math.PI * 2);
-      ctx.fillStyle = hasError ? "#d94343" : "#c47f17";
-      ctx.fill();
-      if (lastBadgeKey === badgeKey) {
-        link.href = canvas.toDataURL("image/png");
-      }
-    } catch {
-      // ignore canvas errors
-    }
-  };
-
-  if (cachedFaviconImage && cachedFaviconImage.complete && cachedFaviconImage.naturalWidth > 0) {
-    drawBadge(cachedFaviconImage);
-    return;
-  }
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.onload = () => {
-    cachedFaviconImage = img;
-    drawBadge(img);
-  };
-  img.src = baseFaviconHref;
 }

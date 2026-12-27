@@ -38,6 +38,7 @@ import {
   loadNotificationPrefs,
   normalizeNotificationPrefs,
   saveNotificationPrefs,
+  setBrowserFaviconTheme,
   type NotificationPrefs,
 } from "../lib/notifications";
 import { tryQuickBrowser } from "../lib/openRouter";
@@ -105,9 +106,15 @@ function useAppPreferenceEffects(params: {
             ? "dark"
             : "light"
           : themePref;
+      const isDark = resolved === "dark";
       document.documentElement.dataset.theme = resolved;
+      setBrowserFaviconTheme(isDark);
       const shellHex = getComputedStyle(document.documentElement).getPropertyValue("--shell").trim();
-      void syncDesktopWindowAppearance(resolved === "dark", shellHex);
+      const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute("content", shellHex || (isDark ? "#171412" : "#fffefb"));
+      }
+      void syncDesktopWindowAppearance(isDark, shellHex);
     };
     apply();
     if (themePref !== "system") return;

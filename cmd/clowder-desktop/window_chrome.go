@@ -111,13 +111,40 @@ func parseHexRGB(raw string) (uint8, uint8, uint8, error) {
 	return uint8((v >> 16) & 0xff), uint8((v >> 8) & 0xff), uint8(v & 0xff), nil
 }
 
-type wailsWindowController struct {
-	win       *application.WebviewWindow
-	readState func() desktopWindowState
-	onChange  func(desktopWindowState)
+func appIconForTheme(dark bool) []byte {
+	if dark && len(appIconDark) > 0 {
+		return appIconDark
+	}
+	return appIcon
+}
 
-	mu   sync.Mutex
-	last desktopWindowState
+func dockIconForTheme(dark bool) []byte {
+	if dark && len(dockDarkIcon) > 0 {
+		return dockDarkIcon
+	}
+	if len(dockLightIcon) > 0 {
+		return dockLightIcon
+	}
+	return appIconForTheme(dark)
+}
+
+func trayIconForTheme(dark bool) []byte {
+	if dark && len(trayIconDark) > 0 {
+		return trayIconDark
+	}
+	return trayIcon
+}
+
+type wailsWindowController struct {
+	win           *application.WebviewWindow
+	readState     func() desktopWindowState
+	onChange      func(desktopWindowState)
+	onThemeChange func(dark bool)
+
+	mu       sync.Mutex
+	last     desktopWindowState
+	hasTheme bool
+	lastDark bool
 }
 
 func (c *wailsWindowController) emitIfChanged() {
@@ -204,14 +231,27 @@ func (c *wailsWindowController) Close() {
 }
 
 func (c *wailsWindowController) SetAppearance(req desktopWindowAppearance) error {
-	if strings.TrimSpace(req.BackgroundColor) == "" {
-		return nil
+	var r, g, b uint8
+	hasBG := strings.TrimSpace(req.BackgroundColor) != ""
+	if hasBG {
+		var err error
+		r, g, b, err = parseHexRGB(req.BackgroundColor)
+		if err != nil {
+			return err
+		}
 	}
-	r, g, b, err := parseHexRGB(req.BackgroundColor)
-	if err != nil {
-		return err
+
+	c.mu.Lock()
+	themeChanged := !c.hasTheme || c.lastDark != req.Dark
+	c.hasTheme = true
+	c.lastDark = req.Dark
+	onThemeChange := c.onThemeChange
+	c.mu.Unlock()
+
+	if themeChanged && onThemeChange != nil {
+		onThemeChange(req.Dark)
 	}
-	if c.win == nil {
+	if !hasBG || c.win == nil {
 		return nil
 	}
 	application.InvokeAsync(func() {

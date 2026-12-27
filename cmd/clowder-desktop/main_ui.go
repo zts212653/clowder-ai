@@ -192,6 +192,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		br.browserShell = s
 		installBrowser(br, newWin)
 		winCtrl := newWailsWindowController(newWin, br.EmitWindowState)
+		winCtrl.onThemeChange = s.applyThemeIcons
 		br.SetWindowController(winCtrl)
 		br.SetDownloadHandler(newWailsDownloadController(app, newWin, s.currentBackendURL))
 		onActivated = func() { go winCtrl.emitIfChanged() }
@@ -305,13 +306,31 @@ func (s *desktopShell) requestWindowCloseQuit() {
 	}
 }
 
+func (s *desktopShell) applyThemeIcons(dark bool) {
+	s.uiMu.Lock()
+	s.hasThemeDark = true
+	s.lastThemeDark = dark
+	mainWin := s.mainWin
+	tray := s.tray
+	s.uiMu.Unlock()
+
+	applyPlatformAppIcon(mainWin, dark)
+	if tray != nil {
+		iconBytes := trayIconForTheme(dark)
+		application.InvokeAsync(func() {
+			tray.SetIcon(iconBytes)
+		})
+	}
+}
+
 func (s *desktopShell) initTrayAndWatchers(app *application.App, backend *backendTarget) {
 	s.uiMu.Lock()
 	mainWin, br := s.mainWin, s.bridge
+	initialDark := s.hasThemeDark && s.lastThemeDark
 	s.uiMu.Unlock()
 
 	newTray := app.SystemTray.New()
-	newTray.SetIcon(trayIcon)
+	newTray.SetIcon(trayIconForTheme(initialDark))
 	newTray.SetTooltip("Clowder AI")
 	bindTrayClickHandlers(newTray, runtime.GOOS, s.showMainWindow)
 	newBadgeCtrl := newWailsBadgeController(mainWin, newTray)

@@ -1,7 +1,8 @@
 import { Check, Copy, PawPrint, Share2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { FriendCard } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { getBrandIconSrc, getThemeDarkSnapshot, subscribeThemeDark } from "../../lib/notifications";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { friendCatToAgent } from "./friendsUtils";
@@ -24,11 +25,13 @@ function FriendPassTicket({
   card,
   display,
   copied,
+  brandIconSrc,
   onCopyCode,
 }: {
   card: FriendCard;
   display: CardDisplay;
   copied: boolean;
+  brandIconSrc: string;
   onCopyCode: () => void;
 }) {
   const { L } = useI18n();
@@ -118,7 +121,7 @@ function FriendPassTicket({
             />
             {display.showCenterBadge && (
               <span className="friends-pass-qr-center" aria-hidden="true">
-                <img src="/icon-192.png" alt="" />
+                <img src={brandIconSrc} alt="" />
               </span>
             )}
           </div>
@@ -131,6 +134,8 @@ function FriendPassTicket({
 
 export function FriendCardModal({ card, onCopyText, onClose }: FriendCardModalProps) {
   const { L } = useI18n();
+  const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
+  const brandIconSrc = getBrandIconSrc("icon192", isDark);
   const [viewMode, setViewMode] = useState<"id" | "card">(card.mode === "id" ? "id" : "card");
   const [copied, setCopied] = useState(false);
 
@@ -170,7 +175,7 @@ export function FriendCardModal({ card, onCopyText, onClose }: FriendCardModalPr
         <div className="modal-head friends-modal-head">
           <div className="friends-modal-title-wrap">
             <span className="friends-brand-emblem" aria-hidden="true">
-              <img src="/icon-192.png" alt="" />
+              <img src={brandIconSrc} alt="" />
             </span>
             <h3 className="modal-title">{L("我的猫咖名片", "My Clowder Card")}</h3>
           </div>
@@ -188,6 +193,7 @@ export function FriendCardModal({ card, onCopyText, onClose }: FriendCardModalPr
             card={card}
             display={display}
             copied={copied}
+            brandIconSrc={brandIconSrc}
             onCopyCode={handleCopyCode}
           />
           <div className="friends-modal-foot friends-pass-foot">
