@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -1081,6 +1082,36 @@ func TestOpenFileStoreUsesNormalSynchronous(t *testing.T) {
 	}
 	if journalMode != "wal" {
 		t.Fatalf("expected PRAGMA journal_mode=wal, got %q", journalMode)
+	}
+}
+
+func TestWALReclaimsOversizedFileOnReuse(t *testing.T) {
+	t.Parallel()
+	s, err := Open(filepath.Join(t.TempDir(), "reuse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	size := func() int64 {
+		info, err := os.Stat(s.Path() + "-wal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+
+	// Let SQLite auto-checkpoint, then reuse the WAL without closing the last connection.
+	if _, err := s.db.Exec("CREATE TABLE bulk(data BLOB); INSERT INTO bulk VALUES(zeroblob(12*1024*1024))"); err != nil {
+		t.Fatal(err)
+	}
+	before := size()
+	if _, err := s.db.Exec("INSERT INTO bulk VALUES(NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	after := size()
+	t.Logf("WAL bytes %d -> %d", before, after)
+	if before <= 8<<20 || after != 8<<20 {
+		t.Fatalf("WAL bytes %d -> %d, want oversized file to retain 8 MiB for reuse", before, after)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 	_ "modernc.org/sqlite"
 )
 
@@ -133,8 +134,7 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 	}
 
 	dbPath := filepath.Join(dir, "rooms.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", filepath.ToSlash(dbPath))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteutil.OpenWAL("file:"+filepath.ToSlash(dbPath), "_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, fmt.Errorf("open rooms db: %w", err)
 	}

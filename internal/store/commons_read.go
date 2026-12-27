@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 const (
@@ -130,7 +132,7 @@ func openCommonsReadOnly(dataPath string) (*sql.DB, string, os.FileInfo, error) 
 		return nil, path, info, nil
 	}
 
-	db, err := sql.Open("sqlite", sqliteFileURI(path)+"?mode=ro&_pragma=busy_timeout(1500)&_pragma=query_only(ON)")
+	db, err := sqliteutil.OpenReadOnly(sqliteutil.FileURI(path), 1500)
 	if err != nil {
 		return nil, path, info, err
 	}

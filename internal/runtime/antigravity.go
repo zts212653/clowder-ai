@@ -2,14 +2,14 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // Note: SQLite reads below rely on the "sqlite" database/sql driver registered
@@ -192,33 +192,12 @@ func antigravityTranscriptPath(appDir, sessionID string) (string, bool) {
 	return filepath.Join(appDir, "brain", sessionID, ".system_generated", "logs", "transcript.jsonl"), true
 }
 
-func antigravitySQLiteReadOnlyURI(p string) string {
-	slashed := filepath.ToSlash(p)
-	if strings.HasPrefix(slashed, `\\`) || (len(slashed) >= 3 &&
-		((slashed[0] >= 'A' && slashed[0] <= 'Z') || (slashed[0] >= 'a' && slashed[0] <= 'z')) &&
-		slashed[1] == ':' && slashed[2] == '\\') {
-		slashed = strings.ReplaceAll(slashed, `\`, "/")
-	}
-	var base string
-	if strings.HasPrefix(slashed, "//") {
-		rest := strings.TrimPrefix(slashed, "//")
-		host, restPath, _ := strings.Cut(rest, "/")
-		base = (&url.URL{Scheme: "file", Host: host, Path: "/" + restPath}).String()
-	} else {
-		if !strings.HasPrefix(slashed, "/") {
-			slashed = "/" + slashed
-		}
-		base = (&url.URL{Scheme: "file", Path: slashed}).String()
-	}
-	return base + "?mode=ro&_pragma=busy_timeout(200)&_pragma=query_only(ON)"
-}
-
 func readAntigravityGenMetaMaxIdx(dbPath string) int64 {
 	info, err := os.Stat(dbPath)
 	if err != nil || info.IsDir() || info.Size() == 0 {
 		return -1
 	}
-	db, err := sql.Open("sqlite", antigravitySQLiteReadOnlyURI(dbPath))
+	db, err := sqliteutil.OpenReadOnly(sqliteutil.FileURI(dbPath), 200)
 	if err != nil {
 		return -1
 	}
@@ -239,7 +218,7 @@ func readAntigravityLatestResponseModel(dbPath string, afterIdx int64, requested
 	if err != nil || info.IsDir() || info.Size() == 0 {
 		return -1, ""
 	}
-	db, err := sql.Open("sqlite", antigravitySQLiteReadOnlyURI(dbPath))
+	db, err := sqliteutil.OpenReadOnly(sqliteutil.FileURI(dbPath), 200)
 	if err != nil {
 		return -1, ""
 	}

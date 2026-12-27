@@ -278,3 +278,17 @@ func bad() {
 		t.Fatalf("EvalSymlinks hits = %d, want 1", got)
 	}
 }
+
+// All on-disk writers must inherit the WAL reuse limit, including future stores.
+func TestSQLiteOpenAudit(t *testing.T) {
+	t.Parallel()
+	fset, files := loadRepoGoASTs(t)
+	for _, entry := range files {
+		if entry.rel == "internal/sqliteutil/open.go" {
+			continue
+		}
+		for _, pos := range findPkgCallPositions(entry.file, "database/sql", "sql", "Open") {
+			t.Errorf("%s: use sqliteutil.OpenWAL, OpenMemory or OpenReadOnly", fset.Position(pos))
+		}
+	}
+}
