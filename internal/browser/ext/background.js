@@ -971,41 +971,96 @@ function ensureConnected(timeoutMs = 3500) {
   });
 }
 
-async function extractTabContent(tabId) {
+async function extractTabContent(tabId, { selectionOnly = false } = {}) {
   if (!tabId || !chrome.scripting) {
     return { title: "", selection: "", excerpt: "" };
   }
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
-      func: () => {
+      args: [Boolean(selectionOnly)],
+      func: (onlySelection) => {
+        const title = String(document.title || "").trim().slice(0, 200);
         const selection = String(window.getSelection?.()?.toString() || "")
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, 4000);
+        // When user explicitly selected text (or caller asked for selection-only preview),
+        // never scrape neighboring page content or full DOM.
+        if (onlySelection || selection) {
+          return { title, selection, excerpt: "" };
+        }
         const root =
           document.querySelector("#js_content") ||
           document.querySelector("article") ||
           document.querySelector("main") ||
           document.querySelector("[role='main']") ||
           document.body;
-        let excerpt = "";
-        if (root) {
-          const clone = root.cloneNode(true);
-          clone
-            .querySelectorAll("script,style,noscript,svg,nav,footer,aside,iframe")
-            .forEach((el) => el.remove());
-          excerpt = String(clone.innerText || clone.textContent || "")
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim()
-            .slice(0, 6000);
+        if (!root) {
+          return { title, selection: "", excerpt: "" };
         }
-        return {
-          title: String(document.title || "").trim().slice(0, 200),
-          selection,
-          excerpt,
+        const SKIP_TAGS = new Set([
+          "SCRIPT", "STYLE", "NOSCRIPT", "SVG", "NAV", "FOOTER", "ASIDE",
+          "IFRAME", "TEMPLATE", "OBJECT", "EMBED",
+        ]);
+        const BLOCK_TAGS = new Set([
+          "P", "DIV", "SECTION", "ARTICLE", "H1", "H2", "H3", "H4", "H5", "H6",
+          "LI", "TR", "BLOCKQUOTE", "PRE", "BR", "HR", "DT", "DD", "FIGCAPTION",
+        ]);
+        const isHiddenEl = (el) => {
+          if (!el || el.nodeType !== 1) return false;
+          if (SKIP_TAGS.has(el.tagName)) return true;
+          if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
+          const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+          if (!st) return false;
+          return (
+            st.display === "none" ||
+            st.visibility === "hidden" ||
+            st.visibility === "collapse" ||
+            Number(st.opacity) === 0
+          );
         };
+        for (let anc = root; anc && anc.nodeType === 1; anc = anc.parentElement) {
+          if (isHiddenEl(anc)) {
+            return { title, selection: "", excerpt: "" };
+          }
+        }
+        const walker = document.createTreeWalker(
+          root,
+          NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+          {
+            acceptNode(node) {
+              if (node.nodeType === 1) {
+                return isHiddenEl(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+              }
+              return NodeFilter.FILTER_ACCEPT;
+            },
+          },
+        );
+        const parts = [];
+        let total = 0;
+        let lastBlock = null;
+        while (walker.nextNode() && total < 6400) {
+          const text = String(walker.currentNode.nodeValue || "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          let block = walker.currentNode.parentElement;
+          while (block && block !== root && !BLOCK_TAGS.has(block.tagName)) {
+            block = block.parentElement;
+          }
+          if (parts.length > 0) {
+            parts.push(block !== lastBlock ? "\n" : " ");
+          }
+          parts.push(text);
+          total += text.length + 1;
+          lastBlock = block;
+        }
+        const excerpt = parts
+          .join("")
+          .replace(/[ \t]+\n/g, "\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+          .slice(0, 6000);
+        return { title, selection: "", excerpt };
       },
     });
     const first = results?.[0]?.result;
@@ -1047,11 +1102,15 @@ async function captureTabAndSend(tab, { note = "", selectionOverride = "", kindO
   let title = rawURL ? String(tab?.title || "").trim().slice(0, 200) : "";
   let selection = String(selectionOverride || "").trim().slice(0, 4000);
   let excerpt = "";
-  if (rawURL && tab?.id) {
-    const extracted = await extractTabContent(tab.id);
+  const isExplicitSelection = kindOverride === "selection" || Boolean(selection);
+  if (rawURL && tab?.id && !isExplicitSelection) {
+    const extracted = await extractTabContent(tab.id, { selectionOnly: false });
     if (!title && extracted.title) title = extracted.title;
-    if (!selection && extracted.selection) selection = extracted.selection;
-    excerpt = extracted.excerpt;
+    if (extracted.selection) {
+      selection = extracted.selection;
+    } else {
+      excerpt = extracted.excerpt;
+    }
   }
   const kind = kindOverride || (selection ? "selection" : rawURL ? "page" : "note");
   const res = await sendCaptureToClowder({ kind, url: rawURL, title, selection, excerpt, note: trimmedNote });
@@ -1101,7 +1160,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const capturable = Boolean(active && isCapturableURL(active.url));
       let selection = "";
       if (capturable && active.id) {
-        const extracted = await extractTabContent(active.id);
+        const extracted = await extractTabContent(active.id, { selectionOnly: true });
         selection = extracted.selection;
       }
       sendResponse({

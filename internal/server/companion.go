@@ -81,6 +81,9 @@ func (s *Server) handleGetCompanion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePatchCompanionConfig(w http.ResponseWriter, r *http.Request) {
+	if s.rejectAgentOrCLIRequest(w, r, "修改主猫配置仅限用户本人操作") {
+		return
+	}
 	var in companion.UpdateConfigInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -366,6 +369,10 @@ func (s *Server) handleCreateCompanionCapture(w http.ResponseWriter, r *http.Req
 	}
 	item, deduplicated, err := s.companionMgr().AddCapture(r.Context(), in)
 	if err != nil {
+		if errors.Is(err, companion.ErrCaptureQueueFull) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

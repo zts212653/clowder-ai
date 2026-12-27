@@ -144,7 +144,7 @@ func (m *Manager) tick(ctx context.Context) {
 		return
 	}
 	hasExternalCLI := false
-	if pendingCount == 0 && !dueLoop && pendingCaptures == 0 && intervalDue && cfg.ScanExternalCLIEnabled() {
+	if pendingCount == 0 && !dueLoop && pendingCaptures == 0 && (intervalDue || hasBacklog) && cfg.ScanExternalCLIEnabled() {
 		hasExternalCLI = m.hasNewExternalCLISessions(ctx, cfg, now)
 	}
 	if pendingCount == 0 && !dueLoop && pendingCaptures == 0 && !hasExternalCLI {
@@ -160,7 +160,7 @@ func (m *Manager) tick(ctx context.Context) {
 		dueTriggered := dueLoop && cooldownOK
 		captureTriggered := pendingCaptures > 0 && cooldownOK
 		backlogTriggered := pendingCount >= backlogTriggerMsgs && cooldownOK
-		continueBacklog := hasBacklog && (pendingCount > 0 || pendingCaptures > 0)
+		continueBacklog := hasBacklog && (pendingCount > 0 || pendingCaptures > 0 || hasExternalCLI)
 		restartTriggered := restarted && cooldownOK && pendingCount > 0 && slices.ContainsFunc(loops, func(lp OpenLoop) bool { return lp.Status != "done" })
 		if !restartTriggered && !dueTriggered && !captureTriggered && !backlogTriggered && !continueBacklog {
 			if !cooldownOK || pendingCount == 0 || !m.hasSettledLoopSourceTopic(ctx, loops, since, now) {
@@ -275,7 +275,7 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 		return OrganizeResult{}, err
 	}
 	pendingCaptures, hasMoreCaptures := selectPendingCaptureBatch(st.captures, CaptureBatchLimit)
-	extSessions, latestExtAt := m.collectExternalCLISessions(ctx, st.cfg, st.start, MaxExternalCLISessionsPerRun)
+	extSessions, latestExtAt, hasMoreExtCLI := m.collectExternalCLISessions(ctx, st.cfg, st.start, MaxExternalCLISessionsPerRun)
 	if len(deltaMsgs) == 0 && !hasDuePendingLoop(st.loops, m.nowFn()) && len(pendingCaptures) == 0 && len(extSessions) == 0 {
 		res = OrganizeResult{Skipped: true, SkipReason: i18n.Pick(loc, "暂无新对话、到期挂念或待消化线索", "No new conversations, due follow-ups, or pending inputs")}
 		return res, nil
@@ -304,7 +304,7 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	if !latestExtAt.IsZero() {
 		extCLIScannedAt = latestExtAt.UTC().Format(time.RFC3339Nano)
 	}
-	if hasMoreCaptures {
+	if hasMoreCaptures || hasMoreExtCLI {
 		res.HasMore = true
 	}
 
@@ -389,35 +389,78 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			*runErr = errors.New(friendlyMsg)
 		}
 	case !res.Skipped:
-		m.retryAfter = time.Time{}
-		m.hasPendingBacklog = res.HasMore
+		var (
+			nextCaptures  []Capture
+			digestedCount int
+		)
+		if len(digestedCaptureIDs) > 0 {
+			nextCaptures, digestedCount = m.prepareDigestedCapturesLocked(digestedCaptureIDs, now)
+			if digestedCount > 0 {
+				if err := atomicWriteJSON(m.capturesPath(), nextCaptures); err != nil {
+					persistErr := fmt.Errorf("保存外部投喂消化状态失败: %w", err)
+					friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
+					m.cfg.LastOrganizeError = friendlyMsg
+					m.cfg.LastOrganizeErrorDetail = detail
+					m.retryAfter = now.Add(earlyOrganizeCooldown)
+					logDetail = detail
+					if logDetail == "" {
+						logDetail = friendlyMsg
+					}
+					*runErr = persistErr
+					*res = OrganizeResult{}
+					_ = m.saveConfigLocked()
+					break
+				}
+			}
+		}
+		nextCfg := m.cfg
 		if scannedAt != "" {
-			m.cfg.LastScannedCreatedAt = scannedAt
+			nextCfg.LastScannedCreatedAt = scannedAt
 		}
 		if extCLIScannedAt != "" {
-			m.cfg.LastExternalCLIScannedAt = extCLIScannedAt
+			nextCfg.LastExternalCLIScannedAt = extCLIScannedAt
 		}
-		digestedCount := 0
-		if len(digestedCaptureIDs) > 0 {
-			digestedCount = m.markCapturesDigestedLocked(digestedCaptureIDs, now)
-			_ = m.saveCapturesLocked()
+		nextCfg.LastOrganizedAt = now.UTC().Format(time.RFC3339)
+		nextCfg.LastOrganizeError = ""
+		nextCfg.LastOrganizeErrorDetail = ""
+		nextCfg.RecentlyUpdatedIDs = updated
+		summary := formatOrganizeSummary(loc, res.ScannedTopics, digestedCount, res.ScannedExternalCLI, len(updated), len(updatedProfiles), loopsAdded, loopsUpdated, loopsClosed, sentSay)
+		nextCfg.LastOrganizeSummary = summary
+		if err := atomicWriteJSON(m.configPath(), nextCfg); err != nil {
+			persistErr := fmt.Errorf("保存主猫整理状态失败: %w", err)
+			friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
+			m.cfg.LastOrganizeError = friendlyMsg
+			m.cfg.LastOrganizeErrorDetail = detail
+			m.retryAfter = now.Add(earlyOrganizeCooldown)
+			logDetail = detail
+			if logDetail == "" {
+				logDetail = friendlyMsg
+			}
+			// Roll back captures disk state if config save failed while captures succeeded?
+			// Keeping captures pending in memory avoids silently dropping progress; attempt restore.
+			if digestedCount > 0 {
+				_ = atomicWriteJSON(m.capturesPath(), m.captures)
+			}
+			*runErr = persistErr
+			*res = OrganizeResult{}
+			break
 		}
+		if digestedCount > 0 {
+			m.captures = nextCaptures
+		}
+		m.cfg = nextCfg
+		m.retryAfter = time.Time{}
+		m.hasPendingBacklog = res.HasMore
 		res.DigestedCaptures = digestedCount
-		m.cfg.LastOrganizedAt = now.UTC().Format(time.RFC3339)
-		m.cfg.LastOrganizeError = ""
-		m.cfg.LastOrganizeErrorDetail = ""
-		m.cfg.RecentlyUpdatedIDs = updated
 		res.UpdatedIDs = updated
 		res.UpdatedProfileIDs = updatedProfiles
 		res.LoopsAdded = loopsAdded
 		res.LoopsUpdated = loopsUpdated
 		res.LoopsClosed = loopsClosed
 		res.ProactiveSent = sentSay
-		summary := formatOrganizeSummary(loc, res.ScannedTopics, digestedCount, res.ScannedExternalCLI, len(updated), len(updatedProfiles), loopsAdded, loopsUpdated, loopsClosed, sentSay)
-		m.cfg.LastOrganizeSummary = summary
 		res.Summary = summary
 	}
-	if interrupted == nil && (!res.Skipped || organizerCLISessionID != "") {
+	if interrupted == nil && (*runErr != nil || (res.Skipped && organizerCLISessionID != "")) {
 		_ = m.saveConfigLocked()
 	}
 	m.mu.Unlock()

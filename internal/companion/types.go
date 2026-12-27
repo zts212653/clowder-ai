@@ -178,12 +178,13 @@ type ExternalCLISessionSummary struct {
 }
 
 // Snapshot is the unified JSON view exposed by GET /api/v1/companion and SSE updates.
+// Capture bodies are intentionally excluded from the general snapshot so paired remote
+// clients and global SSE broadcasts only see the pending count, never raw web clips.
 type Snapshot struct {
 	Config          Config     `json:"config"`
 	Organizing      bool       `json:"organizing"`
 	Memories        []Memory   `json:"memories"`
 	Loops           []OpenLoop `json:"loops"`
-	Captures        []Capture  `json:"captures,omitempty"`
 	PendingCaptures int        `json:"pendingCaptures"`
 }
 

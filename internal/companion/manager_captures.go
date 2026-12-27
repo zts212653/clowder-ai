@@ -14,11 +14,14 @@ import (
 
 const captureDedupeWindow = 2 * time.Minute
 
-var ErrCaptureNotFound = errors.New("capture not found")
+var (
+	ErrCaptureNotFound  = errors.New("capture not found")
+	ErrCaptureQueueFull = fmt.Errorf("待消化外部投喂队列已满（%d 条），请先整理或清理后再投喂", MaxCaptureCount)
+)
 
 // AddCapture persists an external reading/selection/note material into captures.json
-// without fabricating a local public chat message. Duplicate pending captures with the
-// same URL, selection, and note within a short window return the existing entry.
+// without fabricating a local public chat message. Memory state is mutated only after
+// disk persistence succeeds so failed writes never create phantom duplicates.
 func (m *Manager) AddCapture(ctx context.Context, in CreateCaptureInput) (Capture, bool, error) {
 	capItem, err := buildValidatedCapture(m.nowFn(), in)
 	if err != nil {
@@ -35,20 +38,29 @@ func (m *Manager) AddCapture(ctx context.Context, in CreateCaptureInput) (Captur
 		if existing.Status != "pending" {
 			continue
 		}
-		if existing.URL == capItem.URL && existing.Selection == capItem.Selection && existing.Note == capItem.Note && existing.Title == capItem.Title {
+		if existing.URL == capItem.URL && existing.Title == capItem.Title &&
+			existing.Selection == capItem.Selection && existing.Excerpt == capItem.Excerpt &&
+			existing.Note == capItem.Note {
 			if prevAt, pErr := time.Parse(time.RFC3339, existing.CreatedAt); pErr == nil && now.Sub(prevAt) <= captureDedupeWindow {
 				m.mu.Unlock()
 				return existing, true, nil
 			}
 		}
 	}
-	m.captures = append([]Capture{capItem}, m.captures...)
-	trimCapturesLocked(&m.captures, MaxCaptureCount)
-	err = m.saveCapturesLocked()
-	m.mu.Unlock()
-	if err != nil {
+
+	next := make([]Capture, 0, len(m.captures)+1)
+	next = append(next, capItem)
+	next = append(next, m.captures...)
+	if err := trimCapturesDigestedOnly(&next, MaxCaptureCount); err != nil {
+		m.mu.Unlock()
 		return Capture{}, false, err
 	}
+	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+		m.mu.Unlock()
+		return Capture{}, false, err
+	}
+	m.captures = next
+	m.mu.Unlock()
 	m.publishUpdated(ctx)
 	return capItem, false, nil
 }
@@ -80,7 +92,7 @@ func (m *Manager) ListCaptures(ctx context.Context, status string, limit int) ([
 	return out, nil
 }
 
-// DeleteCapture removes one stored external capture by ID.
+// DeleteCapture removes one stored external capture by ID, committing memory only after disk write succeeds.
 func (m *Manager) DeleteCapture(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
 	m.mu.Lock()
@@ -93,12 +105,15 @@ func (m *Manager) DeleteCapture(ctx context.Context, id string) error {
 		m.mu.Unlock()
 		return ErrCaptureNotFound
 	}
-	m.captures = slices.Delete(m.captures, idx, idx+1)
-	err := m.saveCapturesLocked()
-	m.mu.Unlock()
-	if err != nil {
+	next := make([]Capture, 0, len(m.captures)-1)
+	next = append(next, m.captures[:idx]...)
+	next = append(next, m.captures[idx+1:]...)
+	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+		m.mu.Unlock()
 		return err
 	}
+	m.captures = next
+	m.mu.Unlock()
 	m.publishUpdated(ctx)
 	return nil
 }
@@ -137,12 +152,10 @@ func buildValidatedCapture(now time.Time, in CreateCaptureInput) (Capture, error
 		truncated = true
 	}
 
-	kind := normalizeCaptureKind(in.Kind, rawURL, selection)
-	source := normalizeCaptureSource(in.Source)
 	return Capture{
 		ID:        shortID("cap_"),
-		Kind:      kind,
-		Source:    source,
+		Kind:      normalizeCaptureKind(in.Kind, rawURL, selection),
+		Source:    normalizeCaptureSource(in.Source),
 		URL:       rawURL,
 		Title:     title,
 		Selection: selection,
@@ -177,11 +190,12 @@ func normalizeCaptureSource(raw string) string {
 	}
 }
 
-func trimCapturesLocked(items *[]Capture, maxCount int) {
+// trimCapturesDigestedOnly evicts oldest digested captures to fit maxCount.
+// It never silently drops pending captures; when all slots are pending it rejects new writes.
+func trimCapturesDigestedOnly(items *[]Capture, maxCount int) error {
 	if maxCount <= 0 || len(*items) <= maxCount {
-		return
+		return nil
 	}
-	// Drop oldest digested captures first so pending items are preserved whenever possible.
 	for len(*items) > maxCount {
 		dropIdx := -1
 		for i := len(*items) - 1; i >= 0; i-- {
@@ -191,10 +205,11 @@ func trimCapturesLocked(items *[]Capture, maxCount int) {
 			}
 		}
 		if dropIdx < 0 {
-			dropIdx = len(*items) - 1
+			return ErrCaptureQueueFull
 		}
 		*items = slices.Delete(*items, dropIdx, dropIdx+1)
 	}
+	return nil
 }
 
 func countPendingCaptures(items []Capture) int {
@@ -222,24 +237,28 @@ func selectPendingCaptureBatch(items []Capture, limit int) ([]Capture, bool) {
 	return pending, false
 }
 
-func (m *Manager) markCapturesDigestedLocked(ids []string, digestedAt time.Time) int {
+// prepareDigestedCapturesLocked returns a cloned slice with matching pending IDs marked digested
+// without mutating m.captures until atomic disk persistence succeeds.
+func (m *Manager) prepareDigestedCapturesLocked(ids []string, digestedAt time.Time) ([]Capture, int) {
 	if len(ids) == 0 {
-		return 0
+		return nil, 0
 	}
 	want := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		want[id] = true
 	}
 	ts := digestedAt.UTC().Format(time.RFC3339)
+	next := make([]Capture, len(m.captures))
+	copy(next, m.captures)
 	changed := 0
-	for i := range m.captures {
-		if want[m.captures[i].ID] && m.captures[i].Status != "digested" {
-			m.captures[i].Status = "digested"
-			m.captures[i].DigestedAt = ts
+	for i := range next {
+		if want[next[i].ID] && next[i].Status != "digested" {
+			next[i].Status = "digested"
+			next[i].DigestedAt = ts
 			changed++
 		}
 	}
-	return changed
+	return next, changed
 }
 
 func clipCaptureForView(c Capture) Capture {
@@ -260,29 +279,4 @@ func clipCaptureForView(c Capture) Capture {
 		c.Truncated = true
 	}
 	return c
-}
-
-func snapshotCapturesLocked(items []Capture) ([]Capture, int) {
-	pendingCount := countPendingCaptures(items)
-	if len(items) == 0 {
-		return []Capture{}, 0
-	}
-	out := make([]Capture, 0, min(SnapshotCaptureLimit, len(items)))
-	for _, c := range items {
-		if c.Status != "digested" {
-			out = append(out, clipCaptureForView(c))
-			if len(out) >= SnapshotCaptureLimit {
-				return out, pendingCount
-			}
-		}
-	}
-	for _, c := range items {
-		if c.Status == "digested" {
-			out = append(out, clipCaptureForView(c))
-			if len(out) >= SnapshotCaptureLimit {
-				return out, pendingCount
-			}
-		}
-	}
-	return out, pendingCount
 }

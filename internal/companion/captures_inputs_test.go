@@ -3,6 +3,8 @@ package companion
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +69,7 @@ func TestCaptureOnlyOrganizerWakeupRetryAndWatermarkIsolation(t *testing.T) {
 		URL:       capItem.URL,
 		Title:     capItem.Title,
 		Selection: capItem.Selection,
+		Excerpt:   capItem.Excerpt,
 		Note:      capItem.Note,
 	})
 	if err != nil || !dedupAgain || capAgain.ID != capItem.ID {
@@ -121,6 +124,13 @@ func TestCaptureOnlyOrganizerWakeupRetryAndWatermarkIsolation(t *testing.T) {
 	}
 	if strings.Contains(seenPrompt, "正文摘录 </external_material>") {
 		t.Fatalf("raw closing external_material tag was not escaped:\n%s", seenPrompt)
+	}
+	// Title and URL must both sit inside <external_material>, never outside.
+	openIdx := strings.Index(seenPrompt, "<external_material>")
+	titleIdx := strings.Index(seenPrompt, "Super Input 可能是下一代 AI 超级应用的机会")
+	urlIdx := strings.Index(seenPrompt, "https://mp.weixin.qq.com/s/super-input-test")
+	if openIdx < 0 || titleIdx < openIdx || urlIdx < openIdx {
+		t.Fatalf("external title/URL escaped <external_material> tag:\n%s", seenPrompt)
 	}
 
 	snapAfterOK, err := mgr.Snapshot(ctx)
@@ -230,5 +240,198 @@ func TestExternalCLISessionDeltaScanExcludesClowderAndSelfOrganizer(t *testing.T
 	writeClaudeSession("sess-external-after-off", "/repo/other", "关闭外部感知后的会话", "ok", now.Add(time.Minute))
 	if res3, err := mgr.OrganizeNow(ctx, false); err != nil || !res3.Skipped {
 		t.Fatalf("expected scanExternalCli=false to skip external session, res=%+v err=%v", res3, err)
+	}
+}
+
+func TestExternalCLIFIFOBatching12TurnSelfFilterAndGeminiInternalID(t *testing.T) {
+	t.Parallel()
+	mgr, _, _, sr, now := setupCompanionTest(t)
+	ctx := context.Background()
+	if _, err := mgr.EnsureReady(ctx); err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+
+	root := t.TempDir()
+	claudeProj := filepath.Join(root, "claude", "proj")
+	geminiChats := filepath.Join(root, "gemini", "workspace-a", "chats")
+	if err := os.MkdirAll(claudeProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(geminiChats, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeClaudeTurns := func(sid string, turns [][2]string, ts time.Time) {
+		var b strings.Builder
+		for i, pair := range turns {
+			t1, _ := json.Marshal(map[string]any{
+				"type": "user", "sessionId": sid, "cwd": "/repo/" + sid,
+				"timestamp": ts.Add(time.Duration(i*2) * time.Second).UTC().Format(time.RFC3339),
+				"message":   map[string]any{"role": "user", "content": pair[0]},
+			})
+			t2, _ := json.Marshal(map[string]any{
+				"type": "assistant", "sessionId": sid, "cwd": "/repo/" + sid,
+				"timestamp": ts.Add(time.Duration(i*2+1) * time.Second).UTC().Format(time.RFC3339),
+				"message":   map[string]any{"role": "assistant", "content": pair[1]},
+			})
+			b.Write(t1)
+			b.WriteByte('\n')
+			b.Write(t2)
+			b.WriteByte('\n')
+		}
+		p := filepath.Join(claudeProj, sid+".jsonl")
+		if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, ts, ts)
+	}
+
+	base := now.Add(-30 * time.Minute)
+	// 12-turn self organizer session (not in ID exclude list) must still be skipped by checking true turn #1.
+	selfTurns := make([][2]string, 6)
+	selfTurns[0] = [2]string{"## 一、当前全部活记忆\n后台整理首轮", "ok"}
+	for i := 1; i < 6; i++ {
+		selfTurns[i] = [2]string{fmt.Sprintf("follow-up %d", i), "done"}
+	}
+	writeClaudeTurns("sess-12-turn-self", selfTurns, base)
+
+	// 6 external Claude sessions + 1 Gemini session whose filename differs from its internal sessionId (= 7 total > batch limit 6).
+	for i := 1; i <= 6; i++ {
+		writeClaudeTurns(fmt.Sprintf("ext-batch-%d", i), [][2]string{{fmt.Sprintf("外部问题 %d", i), "reply"}}, base.Add(time.Duration(i)*time.Minute))
+	}
+	gemTS := base.Add(7 * time.Minute)
+	gemDoc, _ := json.Marshal(map[string]any{
+		"sessionId": "gem-internal-uuid-999",
+		"cwd":       "/repo/gem-lab",
+		"messages": []map[string]any{
+			{"role": "user", "content": "测试 Gemini 内部 ID 差异", "timestamp": gemTS.UTC().Format(time.RFC3339)},
+			{"role": "model", "content": "已验证", "timestamp": gemTS.Add(5 * time.Second).UTC().Format(time.RFC3339)},
+		},
+	})
+	gemFile := filepath.Join(geminiChats, "session-2026-12-28-filename-diff.json")
+	if err := os.WriteFile(gemFile, gemDoc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(gemFile, gemTS, gemTS)
+
+	dirs := runtime.SessionScanDirs{
+		ClaudeDir: filepath.Join(root, "claude"),
+		GeminiDir: filepath.Join(root, "gemini"),
+	}
+	mgr.SetSessionScanDirs(dirs)
+
+	var prompts []string
+	sr.fn = func(_ context.Context, req runtime.RunRequest) { prompts = append(prompts, req.Prompt) }
+
+	// Round 1: FIFO oldest 6 sessions, HasMore=true, 12-turn self session excluded.
+	res1, err := mgr.OrganizeNow(ctx, false)
+	if err != nil || !res1.Ran || res1.ScannedExternalCLI != 6 || !res1.HasMore {
+		t.Fatalf("round 1 expected 6 sessions + HasMore=true, got res=%+v err=%v", res1, err)
+	}
+	if strings.Contains(prompts[0], "sess-12-turn-self") {
+		t.Fatalf("12-turn self organizer session leaked:\n%s", prompts[0])
+	}
+
+	// Round 2: picks up the 7th session (Gemini with mismatched filename vs internal sessionId), HasMore=false.
+	res2, err := mgr.OrganizeNow(ctx, false)
+	if err != nil || !res2.Ran || res2.ScannedExternalCLI != 1 || res2.HasMore {
+		t.Fatalf("round 2 expected 7th Gemini session + HasMore=false, got res=%+v err=%v", res2, err)
+	}
+	if !strings.Contains(prompts[1], "gemini:gem-internal-uuid-999") || !strings.Contains(prompts[1], "Gemini 内部 ID 差异") {
+		t.Fatalf("expected Gemini internal ID session in round 2 prompt:\n%s", prompts[1])
+	}
+
+	// ReadNativeSession can also resolve that Gemini internal sessionId directly.
+	readRes, err := runtime.ReadNativeSession(ctx, "gemini", "gem-internal-uuid-999", 0, 0, false, dirs)
+	if err != nil || readRes.SessionID != "gem-internal-uuid-999" || len(readRes.Turns) != 2 {
+		t.Fatalf("ReadNativeSession failed on mismatched Gemini filename: res=%+v err=%v", readRes, err)
+	}
+
+	// Round 3: nothing left -> skipped.
+	if res3, err := mgr.OrganizeNow(ctx, false); err != nil || !res3.Skipped {
+		t.Fatalf("round 3 expected skip, got res=%+v err=%v", res3, err)
+	}
+}
+
+func TestCaptureDedupeCapacityAndWriteFailureAtomicity(t *testing.T) {
+	t.Parallel()
+	mgr, _, _, _, now := setupCompanionTest(t)
+	ctx := context.Background()
+	if _, err := mgr.EnsureReady(ctx); err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+
+	// 1. Two distinct pure-excerpt captures must NOT be falsely deduplicated.
+	c1, d1, err := mgr.AddCapture(ctx, CreateCaptureInput{Excerpt: "纯正文第一段"})
+	if err != nil || d1 {
+		t.Fatalf("first excerpt capture failed: %+v dedup=%v err=%v", c1, d1, err)
+	}
+	c2, d2, err := mgr.AddCapture(ctx, CreateCaptureInput{Excerpt: "纯正文第二段完全不同"})
+	if err != nil || d2 || c2.ID == c1.ID {
+		t.Fatalf("distinct excerpt wrongly deduplicated: c1=%s c2=%s dedup=%v err=%v", c1.ID, c2.ID, d2, err)
+	}
+	if err := mgr.DeleteCapture(ctx, c1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.DeleteCapture(ctx, c2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Write failure on AddCapture must NOT pollute memory or trigger false dedupe on retry.
+	capPath := mgr.capturesPath()
+	_ = os.Remove(capPath)
+	if err := os.MkdirAll(capPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mgr.AddCapture(ctx, CreateCaptureInput{URL: "https://example.com/retry-write", Title: "Retry"}); err == nil {
+		t.Fatal("expected AddCapture to fail when captures.json path is a directory")
+	}
+	if err := os.Remove(capPath); err != nil {
+		t.Fatal(err)
+	}
+	added, dedup, err := mgr.AddCapture(ctx, CreateCaptureInput{URL: "https://example.com/retry-write", Title: "Retry"})
+	if err != nil || dedup || added.ID == "" {
+		t.Fatalf("retry after write failure must persist fresh capture, got item=%+v dedup=%v err=%v", added, dedup, err)
+	}
+	if list, err := mgr.ListCaptures(ctx, "pending", 10); err != nil || len(list) != 1 {
+		t.Fatalf("expected 1 persisted capture after retry, got %+v err=%v", list, err)
+	}
+
+	// 3. Write failure when persisting digested capture state must surface error and keep capture pending.
+	_ = os.Remove(capPath)
+	if err := os.MkdirAll(capPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resFail, err := mgr.OrganizeNow(ctx, false)
+	if err == nil || resFail.DigestedCaptures != 0 {
+		t.Fatalf("expected error when saving digested state fails, got res=%+v err=%v", resFail, err)
+	}
+	if err := os.Remove(capPath); err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := mgr.Snapshot(ctx); err != nil || snap.PendingCaptures != 1 {
+		t.Fatalf("capture must remain pending after digest persist failure, pending=%d err=%v", snap.PendingCaptures, err)
+	}
+	// Clean retry succeeds once disk is writable again.
+	*now = now.Add(40 * time.Minute)
+	if resOK, err := mgr.OrganizeNow(ctx, false); err != nil || resOK.DigestedCaptures != 1 {
+		t.Fatalf("expected retry organize to digest capture cleanly, res=%+v err=%v", resOK, err)
+	}
+
+	// 4. Filling all MaxCaptureCount slots with pending items must reject #201 instead of dropping #1.
+	for i := 0; i < MaxCaptureCount; i++ {
+		if _, _, err := mgr.AddCapture(ctx, CreateCaptureInput{Note: fmt.Sprintf("pending-%03d", i)}); err != nil {
+			t.Fatalf("seed pending %d failed: %v", i, err)
+		}
+	}
+	if _, _, err := mgr.AddCapture(ctx, CreateCaptureInput{Note: "overflow-201"}); !errors.Is(err, ErrCaptureQueueFull) {
+		t.Fatalf("expected ErrCaptureQueueFull on #201 pending item, got %v", err)
+	}
+	allPending, err := mgr.ListCaptures(ctx, "pending", MaxCaptureCount)
+	if err != nil || len(allPending) != MaxCaptureCount {
+		t.Fatalf("expected all %d pending captures preserved, got %d err=%v", MaxCaptureCount, len(allPending), err)
+	}
+	if allPending[len(allPending)-1].Note != "pending-000" {
+		t.Fatalf("earliest pending capture was dropped: tail=%q", allPending[len(allPending)-1].Note)
 	}
 }
