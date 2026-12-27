@@ -62,6 +62,10 @@ func readSkillMeta(skillDir string) (name, description string, hasSkillMD bool) 
 	if err != nil {
 		return "", "", false
 	}
+	return parseSkillMeta(b)
+}
+
+func parseSkillMeta(b []byte) (name, description string, hasSkillMD bool) {
 	hasSkillMD = true
 	text := strings.ReplaceAll(string(b), "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {

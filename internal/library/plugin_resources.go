@@ -14,8 +14,82 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
+
+type builtinSkillSpec struct {
+	name string
+	src  fs.FS
+}
+
+// SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
+func (m *Manager) SyncBuiltinSkills() (SyncResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	specs := m.builtinSkills
+	if specs == nil {
+		src, err := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
+		if err != nil {
+			return SyncResult{}, err
+		}
+		specs = []builtinSkillSpec{{"rsi-evolution", src}}
+	}
+	lib, fresh, err := m.loadLocked()
+	if err != nil {
+		return SyncResult{}, err
+	}
+	seeded := len(lib.SeededBuiltinSkills)
+	var changed []string
+	for _, spec := range specs {
+		name, src := spec.name, spec.src
+		dst, source := m.skillPath(name), "builtin:"+name
+		sk := findSkillByName(lib, name)
+		if !slices.Contains(lib.SeededBuiltinSkills, name) {
+			lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
+			if sk != nil {
+				continue
+			}
+			if _, err := os.Lstat(dst); err == nil {
+				continue
+			} else if !os.IsNotExist(err) {
+				return SyncResult{}, err
+			}
+			lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
+			sk = &lib.Skills[len(lib.Skills)-1]
+		} else if sk == nil || sk.Source != source || sk.PluginID != "" {
+			continue // Deleted or taken over by the user or a plugin.
+		}
+		b, err := fs.ReadFile(src, "SKILL.md")
+		if err != nil {
+			return SyncResult{}, err
+		}
+		_, desc, _ := parseSkillMeta(b)
+		same, err := skillDirsMatch(src, dst)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		if same && sk.Description == desc {
+			continue
+		}
+		if err := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); err != nil {
+			return SyncResult{}, err
+		}
+		sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
+		changed = append(changed, name)
+	}
+	var res SyncResult
+	if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
+		return res, nil
+	}
+	if err := m.materializeFreshBuiltinsLocked(lib, fresh); err != nil {
+		return res, err
+	}
+	if len(changed) > 0 {
+		res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+	}
+	return res, m.saveLocked(lib)
+}
 
 // PluginBundledSkill describes a skill directory provided by an active plugin.
 type PluginBundledSkill struct {
@@ -303,7 +377,7 @@ func (m *Manager) reconcileOnePluginSkillLocked(
 			// Owned by the user or another plugin: never overwrite.
 			return false, nil
 		}
-		same, err := skillDirsMatch(want.Dir, dst)
+		same, err := skillDirsMatch(os.DirFS(want.Dir), dst)
 		if err != nil {
 			return false, err
 		}
@@ -340,13 +414,17 @@ func (m *Manager) reconcileOnePluginSkillLocked(
 }
 
 func (m *Manager) replaceSkillDirAtomic(srcDir, dstDir, name string) error {
+	return m.replaceSkillDirWith(dstDir, name, func(stage string) error { return copyDirContents(srcDir, stage) })
+}
+
+func (m *Manager) replaceSkillDirWith(dstDir, name string, writeStage func(string) error) error {
 	if err := os.MkdirAll(m.skillsRoot(), 0o755); err != nil {
 		return err
 	}
 	stage := filepath.Join(m.skillsRoot(), ".clowder-stage-"+name+"-"+generateShortID())
-	if err := copyDirContents(srcDir, stage); err != nil {
+	if err := writeStage(stage); err != nil {
 		_ = removeAllForce(stage)
-		return fmt.Errorf("copy plugin skill %s: %w", name, err)
+		return fmt.Errorf("copy skill %s: %w", name, err)
 	}
 	var oldDir string
 	if _, err := os.Lstat(dstDir); err == nil {
@@ -369,11 +447,11 @@ func (m *Manager) replaceSkillDirAtomic(srcDir, dstDir, name string) error {
 	return nil
 }
 
-func skillDirsMatch(dirA, dirB string) (bool, error) {
+func skillDirsMatch(dirA fs.FS, dirB string) (bool, error) {
 	if fi, err := os.Stat(dirB); err != nil || !fi.IsDir() {
 		return false, nil
 	}
-	hashA, err := skillDirFingerprint(dirA)
+	hashA, err := skillFSFingerprint(dirA)
 	if err != nil {
 		return false, err
 	}
@@ -385,25 +463,25 @@ func skillDirsMatch(dirA, dirB string) (bool, error) {
 }
 
 func skillDirFingerprint(root string) (string, error) {
+	return skillFSFingerprint(os.DirFS(root))
+}
+
+func skillFSFingerprint(fsys fs.FS) (string, error) {
 	var files []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
+			if p != "." && strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
 			}
 			return nil
 		}
 		if d.Name() == skillCopyMarker || d.Name() == legacyMagpieCopyMark {
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		files = append(files, filepath.ToSlash(rel))
+		files = append(files, p)
 		return nil
 	})
 	if err != nil {
@@ -414,7 +492,7 @@ func skillDirFingerprint(root string) (string, error) {
 	for _, rel := range files {
 		h.Write([]byte(rel))
 		h.Write([]byte{0})
-		f, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
+		f, err := fsys.Open(rel)
 		if err != nil {
 			return "", err
 		}

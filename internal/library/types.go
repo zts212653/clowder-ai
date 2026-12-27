@@ -42,15 +42,16 @@ const (
 
 // Library is the persisted metadata source of truth stored at <libraryDir>/library.json.
 type Library struct {
-	Version         int                `json:"version,omitempty"`
-	Instructions    Instructions       `json:"instructions"`
-	MCP             []MCPServer        `json:"mcp"`
-	MCPRouter       bool               `json:"mcpRouter,omitempty"`
-	MCPRouterAgents map[string]string  `json:"mcpRouterAgents,omitempty"`
-	Skills          []Skill            `json:"skills"`
-	SkillMode       string             `json:"skillMode,omitempty"` // "link" (default) | "copy"
-	Projects        []*Project         `json:"projects,omitempty"`
-	Applied         map[string]Applied `json:"applied,omitempty"`
+	Version             int                `json:"version,omitempty"`
+	Instructions        Instructions       `json:"instructions"`
+	MCP                 []MCPServer        `json:"mcp"`
+	MCPRouter           bool               `json:"mcpRouter,omitempty"`
+	MCPRouterAgents     map[string]string  `json:"mcpRouterAgents,omitempty"`
+	Skills              []Skill            `json:"skills"`
+	SeededBuiltinSkills []string           `json:"seededBuiltinSkills,omitempty"`
+	SkillMode           string             `json:"skillMode,omitempty"` // "link" (default) | "copy"
+	Projects            []*Project         `json:"projects,omitempty"`
+	Applied             map[string]Applied `json:"applied,omitempty"`
 }
 
 // Instructions controls multi-set markdown instructions distributed to agents.

@@ -390,6 +390,9 @@ func (s *Server) AttachDefaultServices(ctx context.Context, absData, ver string,
 	s.SetFeedbackDataPath(absData)
 	libMgr := library.NewManager(library.DefaultDirForDB(absData))
 	s.SetLibraryManager(libMgr)
+	if _, err := libMgr.SyncBuiltinSkills(); err != nil {
+		log.Printf("warn: sync builtin skills: %v", err)
+	}
 
 	compMgr := companion.NewManager(companion.DefaultDirForDB(absData), s.store, s.engine, s.runners)
 	compMgr.SetRuntimeInfo(ver, startedAt)

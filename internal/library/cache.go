@@ -240,10 +240,11 @@ func cloneLibrary(src *Library) *Library {
 		return nil
 	}
 	out := &Library{
-		Version:         src.Version,
-		MCPRouter:       src.MCPRouter,
-		MCPRouterAgents: cloneStringMap(src.MCPRouterAgents),
-		SkillMode:       src.SkillMode,
+		Version:             src.Version,
+		MCPRouter:           src.MCPRouter,
+		MCPRouterAgents:     cloneStringMap(src.MCPRouterAgents),
+		SkillMode:           src.SkillMode,
+		SeededBuiltinSkills: slices.Clone(src.SeededBuiltinSkills),
 		Instructions: Instructions{
 			Agents: nonNilStrings(src.Instructions.Agents),
 			Sets:   make([]InstrSet, len(src.Instructions.Sets)),

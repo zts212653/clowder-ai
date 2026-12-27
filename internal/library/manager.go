@@ -21,6 +21,7 @@ import (
 // Manager owns all reads, writes, and synchronization for one Clowder Library directory.
 type Manager struct {
 	mu             sync.RWMutex
+	builtinSkills  []builtinSkillSpec
 	writeSeq       uint64
 	problems       []Problem
 	dir            string // e.g. ~/.clowder-l/library
