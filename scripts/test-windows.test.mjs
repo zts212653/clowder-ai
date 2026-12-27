@@ -56,23 +56,14 @@ function runDryChanged(cwd, extraArgs = []) {
   });
 }
 
-function listArchivedFiles(cwd) {
-  const out = runGit(cwd, [
-    "ls-files",
-    "-co",
-    "--exclude-standard",
-    "--",
-    "go.mod",
-    "go.sum",
-    ":(top,glob)*.go",
-    "changelog.json",
-    "cmd",
-    "internal",
-    "scripts",
-    "web/public",
-    "build/desktop/windows",
-  ]);
-  return new Set(out.split(/\r?\n/).filter(Boolean));
+function listArchivedFiles(cwd, extraArgs = []) {
+  const res = spawnSync("bash", ["scripts/test-windows.sh", "--list-archive", ...extraArgs], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, WIN_TEST_HOST: "", WIN_TEST_JUMP: "" },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  return new Set(res.stdout.split(/\r?\n/).filter(Boolean));
 }
 
 test("test-windows.sh --changed selects both source and destination packages on R100 rename", (t) => {
@@ -104,7 +95,7 @@ test("test-windows.sh --changed covers scripts/*.go and new root *.go consistent
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /go test -trimpath -count=1 \. \.\/scripts\/health\b/);
 
-  const archived = listArchivedFiles(dir);
+  const archived = listArchivedFiles(dir, ["./internal/a"]);
   assert.ok(archived.has("extra_root.go"), "archive must include new root .go files");
   assert.ok(archived.has("scripts/health/scan.go"), "archive must include scripts/health/scan.go");
 });
@@ -150,4 +141,112 @@ test("test-windows.sh full default mode aligns with CI (vet + desktop pkg + buil
     res.stdout,
     /run_vet=1 run_build=1 run_web=1 go test -trimpath -count=1 \.\/cmd\/clowder \.\/cmd\/clowder-desktop \.\/internal\/\.\.\./
   );
+});
+
+test("test-windows.sh archive uses exclusion list so new root dirs sync automatically while skipping heavy non-build dirs", (t) => {
+  const dir = initTempRepo(t);
+  writeFile(dir, ".agents/skills/demo/SKILL.md", "# skill\n");
+  writeFile(dir, "custom-assets/data.txt", "hello\n");
+  writeFile(dir, "cmd/clowder/docs/zh.md", "# nested docs\n");
+  writeFile(dir, "cmd/clowder-desktop/assets/icon.png", "png\n");
+  writeFile(dir, "web/public/logo.svg", "<svg/>\n");
+  writeFile(dir, "web/src/app.ts", "export const ok = true;\n");
+  writeFile(dir, "site/video.mp4", "heavy\n");
+  writeFile(dir, "docs/guide.md", "# guide\n");
+  writeFile(dir, "assets/hero.png", "png\n");
+
+  const goOnly = listArchivedFiles(dir, ["./internal/a"]);
+  assert.ok(goOnly.has(".agents/skills/demo/SKILL.md"));
+  assert.ok(goOnly.has("custom-assets/data.txt"));
+  assert.ok(goOnly.has("cmd/clowder/docs/zh.md"), "nested docs/ under cmd/ must not be excluded");
+  assert.ok(goOnly.has("cmd/clowder-desktop/assets/icon.png"), "nested assets/ under cmd/ must not be excluded");
+  assert.ok(goOnly.has("web/public/logo.svg"), "web/public must remain available in Go-only mode");
+  assert.ok(!goOnly.has("web/src/app.ts"), "non-public web files should be skipped in Go-only mode");
+  assert.ok(!goOnly.has("site/video.mp4"));
+  assert.ok(!goOnly.has("docs/guide.md"));
+  assert.ok(!goOnly.has("assets/hero.png"));
+
+  const full = listArchivedFiles(dir);
+  assert.ok(full.has("web/src/app.ts"), "full mode must include all web sources");
+  assert.ok(full.has(".agents/skills/demo/SKILL.md"));
+  assert.ok(!full.has("site/video.mp4"));
+  assert.ok(!full.has("docs/guide.md"));
+  assert.ok(!full.has("assets/hero.png"));
+
+  const webOnly = listArchivedFiles(dir, ["--no-go", "--web"]);
+  assert.ok(webOnly.has("web/public/logo.svg"));
+  assert.ok(webOnly.has("web/src/app.ts"));
+  assert.ok(!webOnly.has("go.mod"));
+});
+
+test("test-windows.sh archive covers every non-ignored Windows //go:embed file and cross-dir test asset in repo", () => {
+  const archived = listArchivedFiles(repoRoot, ["./internal/server"]);
+  const repoFiles = new Set(
+    runGit(repoRoot, ["ls-files", "-co", "--exclude-standard"])
+      .split(/\r?\n/)
+      .filter(Boolean)
+  );
+
+  const rawPkgs = execFileSync(
+    "go",
+    [
+      "list",
+      "-json=ImportPath,Dir,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns",
+      "./...",
+    ],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, GOOS: "windows", GOARCH: "amd64", CGO_ENABLED: "0" },
+    }
+  ).trim();
+  const pkgs = rawPkgs ? JSON.parse(`[${rawPkgs.replace(/^\}\r?\n\{/gm, "},{")}]`) : [];
+
+  const missingEmbeds = [];
+  const emptyEmbedPkgs = [];
+  for (const pkg of pkgs) {
+    const relDir = path.relative(repoRoot, pkg.Dir).split(path.sep).join("/");
+    const toRepoRel = (f) => (relDir ? `${relDir}/${f}` : f);
+    const embedFiles = [
+      ...(pkg.EmbedFiles || []),
+      ...(pkg.TestEmbedFiles || []),
+      ...(pkg.XTestEmbedFiles || []),
+    ].map(toRepoRel);
+    const hasEmbedPatterns =
+      (pkg.EmbedPatterns?.length || 0) +
+        (pkg.TestEmbedPatterns?.length || 0) +
+        (pkg.XTestEmbedPatterns?.length || 0) >
+      0;
+
+    let archivedForPkg = 0;
+    for (const rel of embedFiles) {
+      if (archived.has(rel)) {
+        archivedForPkg++;
+      } else if (repoFiles.has(rel)) {
+        missingEmbeds.push(rel);
+      }
+    }
+    if (hasEmbedPatterns && archivedForPkg === 0) {
+      emptyEmbedPkgs.push(pkg.ImportPath);
+    }
+  }
+
+  assert.deepEqual(missingEmbeds, [], `Windows archive omits //go:embed file(s): ${missingEmbeds.join(", ")}`);
+  assert.deepEqual(
+    emptyEmbedPkgs,
+    [],
+    `Windows archive has zero archived files for //go:embed package(s): ${emptyEmbedPkgs.join(", ")}`
+  );
+
+  for (const requiredPrefix of ["build/desktop/windows/", "web/public/", ".agents/"]) {
+    const expected = [...repoFiles].filter((f) => f.startsWith(requiredPrefix));
+    assert.ok(expected.length > 0, `repo should contain files under ${requiredPrefix}`);
+    const missing = expected.filter((f) => !archived.has(f));
+    assert.deepEqual(missing, [], `Windows archive omits ${requiredPrefix} asset(s): ${missing.join(", ")}`);
+  }
+
+  for (const excludedPrefix of ["site/", "docs/", "assets/"]) {
+    const leaked = [...archived].filter((f) => f.startsWith(excludedPrefix));
+    assert.deepEqual(leaked, [], `Windows archive should exclude ${excludedPrefix}`);
+  }
 });
