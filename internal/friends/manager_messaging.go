@@ -382,6 +382,11 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 		}
 	}
 	m.notifyUpdated()
+	if m.relayMgr != nil {
+		if _, isNode := m.relayMgr.GetNode(deviceID); isNode {
+			m.notifyDevicesUpdated()
+		}
+	}
 }
 
 func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency time.Duration, activeAddr string, relayOnline bool) {
@@ -455,6 +460,66 @@ func (m *Manager) runDeduped(ctx context.Context, key string, fn func() ([]byte,
 	return reply, err
 }
 
+func decodeAndBindIncomingMessage(ctx context.Context, opened *OpenedPacket, fileKind string, via TransportVia) (messagePayload, error) {
+	var req messagePayload
+	if err := json.Unmarshal(opened.Plaintext, &req); err != nil {
+		return messagePayload{}, errors.New("invalid message payload")
+	}
+	if (opened.Kind == fileKind) != (len(req.Files) > 0) {
+		return messagePayload{}, errors.New("inconsistent message type")
+	}
+	if req.ThreadID != "" && !IsSafeIdentifier(req.ThreadID) {
+		return messagePayload{}, errors.New("invalid threadId")
+	}
+	if req.ReqID != "" && !IsSafeIdentifier(req.ReqID) {
+		return messagePayload{}, errors.New("invalid reqId")
+	}
+	var err error
+	req.Files, err = sanitizeIncomingPeerFiles(req.Files)
+	if err != nil {
+		return messagePayload{}, err
+	}
+	if err := bindIncomingLANBundleStream(ctx, req.Files, via); err != nil {
+		return messagePayload{}, err
+	}
+	return req, nil
+}
+
+func (m *Manager) finishIncomingDelivery(ctx context.Context, res IncomingResult, fallbackAgentID string) (string, string, error) {
+	if m.isClosed() {
+		return "", "", ErrManagerClosed
+	}
+	if stream := lanBundleStreamFromContext(ctx); stream != nil {
+		if err := stream.verifyComplete(); err != nil {
+			return "", "", err
+		}
+	}
+	agentID := res.LocalAgentID
+	if agentID == "" {
+		agentID = fallbackAgentID
+	}
+	return res.LocalTopicID, agentID, nil
+}
+
+func (m *Manager) saveIncomingThreadRoute(threadID, peerKey, localTopicID, localAgentID, fromCat string, matched *ThreadRoute, matchedDirectHuman bool) {
+	if threadID == "" || localTopicID == "" {
+		return
+	}
+	origin := false
+	if matched != nil {
+		origin = matched.Origin
+	}
+	_ = m.store.saveThread(ThreadRoute{
+		ThreadID:       threadID,
+		FriendDeviceID: peerKey,
+		LocalTopicID:   localTopicID,
+		LocalAgentID:   localAgentID,
+		FriendCatName:  fromCat,
+		Origin:         origin,
+		DirectHuman:    matchedDirectHuman,
+	})
+}
+
 func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via TransportVia) ([]byte, error) {
 	if m.isClosed() {
 		return nil, ErrManagerClosed
@@ -486,6 +551,10 @@ func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via Tran
 		return m.handleFriendReject(id, peek.FromDeviceID, raw)
 	case KindFriendCancel:
 		return m.handleFriendCancel(id, peek.FromDeviceID, raw)
+	case KindNodePair:
+		return m.handleIncomingNodePair(ctx, id, raw, via)
+	case KindDevicePing, KindDeviceMessage, KindDeviceFileMessage:
+		return m.handleIncomingDevicePacket(ctx, id, peek.FromDeviceID, raw, via)
 	}
 
 	friend, ok := m.store.getFriend(peek.FromDeviceID)
@@ -567,26 +636,9 @@ func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via Tran
 		return SealPacket(id, friend.DeviceID, expectedPub, KindReply, repBytes)
 
 	case KindMessage, KindFileMessage:
-		var req messagePayload
-		if err := json.Unmarshal(opened.Plaintext, &req); err != nil {
-			return nil, errors.New("invalid message payload")
-		}
-		if (opened.Kind == KindFileMessage) != (len(req.Files) > 0) {
-			return nil, errors.New("inconsistent friend message type")
-		}
-		if req.ThreadID != "" && !IsSafeIdentifier(req.ThreadID) {
-			return nil, errors.New("invalid threadId")
-		}
-		if req.ReqID != "" && !IsSafeIdentifier(req.ReqID) {
-			return nil, errors.New("invalid reqId")
-		}
-		// Validate the delivery path even on a cache hit, before returning a signed Ack.
-		req.Files, err = sanitizeIncomingPeerFiles(req.Files)
-		if err != nil {
-			return nil, err
-		}
-		if err := bindIncomingLANBundleStream(ctx, req.Files, via); err != nil {
-			return nil, err
+		req, derr := decodeAndBindIncomingMessage(ctx, opened, KindFileMessage, via)
+		if derr != nil {
+			return nil, derr
 		}
 		dedupKey := ""
 		if req.ReqID != "" {
@@ -669,19 +721,9 @@ func (m *Manager) processIncomingMessage(
 			return nil, herr
 		}
 	}
-	if m.isClosed() {
-		return nil, ErrManagerClosed
-	}
-	if stream := lanBundleStreamFromContext(ctx); stream != nil {
-		if err := stream.verifyComplete(); err != nil {
-			return nil, err
-		}
-	}
-
-	localTopicID := res.LocalTopicID
-	localAgentID := res.LocalAgentID
-	if localAgentID == "" {
-		localAgentID = targetCatID
+	localTopicID, localAgentID, err := m.finishIncomingDelivery(ctx, res, targetCatID)
+	if err != nil {
+		return nil, err
 	}
 	if res.TargetCat != "" {
 		if exposed, _ := m.ExposedCatsForFriend(ctx, friend.DeviceID); len(exposed) > 0 {
@@ -695,21 +737,7 @@ func (m *Manager) processIncomingMessage(
 			targetCatName = res.TargetCat
 		}
 	}
-	if req.ThreadID != "" && localTopicID != "" {
-		origin := false
-		if matched != nil {
-			origin = matched.Origin
-		}
-		_ = m.store.saveThread(ThreadRoute{
-			ThreadID:       req.ThreadID,
-			FriendDeviceID: friend.DeviceID,
-			LocalTopicID:   localTopicID,
-			LocalAgentID:   localAgentID,
-			FriendCatName:  fromCatClean,
-			Origin:         origin,
-			DirectHuman:    matchedDirectHuman,
-		})
-	}
+	m.saveIncomingThreadRoute(req.ThreadID, friend.DeviceID, localTopicID, localAgentID, fromCatClean, matched, matchedDirectHuman)
 
 	m.recordLiveState(friend.DeviceID, via, 0, "", via == ViaRelay)
 	m.notifyUpdated()

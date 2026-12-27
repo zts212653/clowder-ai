@@ -15,6 +15,8 @@ import {
   persistTopicSelection,
   readInitialTopicSelection,
 } from "../src/lib/scrollMemory.ts";
+import { isDeviceDMMessage, isFriendDMMessage, parseOwnedDeviceIdFromPeerTopic } from "../src/lib/friendPrivacy.ts";
+import { buildLanTunnelWSURL, cleanLanAddrs, ownedNodeToPairedHost } from "../src/lib/relayLanTunnel.ts";
 
 function makeApproval(id: string, topicId: string, createdAt: string): Approval {
   return {
@@ -112,6 +114,39 @@ test("pending host jump and local devices settings handoff consume once per matc
   requestOpenLocalDevicesSettings();
   assert.equal(consumeOpenLocalDevicesSettings(), true);
   assert.equal(consumeOpenLocalDevicesSettings(), false);
+});
+
+test("buildLanTunnelWSURL allows desktop http LAN addresses and blocks HTTPS mixed content or malformed hosts", () => {
+  assert.equal(buildLanTunnelWSURL("192.168.1.50:18991", "http:"), "ws://192.168.1.50:18991/friends/v1/tunnel");
+  assert.equal(buildLanTunnelWSURL("192.168.1.50:18991", "https:"), null);
+  assert.equal(buildLanTunnelWSURL("192.168.1.50:18991/evil", "http:"), null);
+  assert.deepEqual(cleanLanAddrs([" 192.168.1.5:18991 ", "192.168.1.5:18991", "bad host", "10.0.0.2:18991"]), [
+    "192.168.1.5:18991",
+    "10.0.0.2:18991",
+  ]);
+  const paired = ownedNodeToPairedHost({
+    deviceId: "abc12345def67890",
+    fingerprint: "ABC1 · 2345 · DEF6 · 7890",
+    signPub: "pub",
+    name: "fnos-win11",
+    relayUrl: "https://relay.example.com/",
+    lanAddrs: ["192.168.1.50:18991"],
+    manualLanAddrs: ["10.0.0.9:18991"],
+    addedAt: "2026-12-27T00:00:00Z",
+    status: "lan",
+  });
+  assert.equal(paired.relayUrl, "https://relay.example.com");
+  assert.deepEqual(paired.lanAddrs, ["10.0.0.9:18991", "192.168.1.50:18991"]);
+});
+
+test("device DM messages stay strictly separated from external friend DM messages", () => {
+  const devMsg = { peerTopicId: "device:win11host", eventMeta: { eventType: "device_message" } };
+  const friendMsg = { peerTopicId: "friend:alicehost", eventMeta: { eventType: "friend_message" } };
+  assert.equal(parseOwnedDeviceIdFromPeerTopic(devMsg.peerTopicId), "win11host");
+  assert.equal(isDeviceDMMessage(devMsg), true);
+  assert.equal(isFriendDMMessage(devMsg), false);
+  assert.equal(isDeviceDMMessage(friendMsg), false);
+  assert.equal(isFriendDMMessage(friendMsg), true);
 });
 
 test("scrollMemory topic selection isolates remote host scope from local host selection", () => {

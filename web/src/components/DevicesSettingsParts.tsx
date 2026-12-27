@@ -17,6 +17,7 @@ import { useState } from "react";
 import type { Locale, RelayActivePairing, RelayStatusView } from "../lib/api";
 import { formatLocaleTag, useI18n } from "../lib/i18n";
 import { relayClient, type RelayHostState } from "../lib/relayClient";
+import { pairLocalOwnedDevice, removeLocalOwnedDevice } from "../lib/relayLanTunnel";
 import { toast } from "../lib/toast";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 
@@ -351,15 +352,35 @@ export function DevicesConnectedHostsSection({
     setLinking(true);
     setLinkError("");
     try {
-      const paired = await relayClient.pairFromPayload(raw, {
-        clientName: localDeviceName?.trim() || undefined,
-        clientKind: "desktop",
-        activate: false,
-        localDeviceId: localDeviceId || undefined,
-      });
+      let deviceName = "";
+      try {
+        const clientIdPub = await relayClient.getClientIdentityPublic();
+        const node = await pairLocalOwnedDevice({
+          pairingUrl: raw,
+          clientId: clientIdPub.clientId,
+          clientSignPub: clientIdPub.clientSignPub,
+          clientName: localDeviceName?.trim() || undefined,
+        });
+        await relayClient.syncOwnedNodes([node]);
+        void relayClient.ensureSession(node.deviceId).catch(() => {});
+        deviceName = node.name || node.deviceId;
+      } catch (pairErr) {
+        const msg = pairErr instanceof Error ? pairErr.message : String(pairErr);
+        // Backwards-compatible fallback when pairing against an older Phase 1 host without node_pair.
+        if (!/unsupported packet kind|node_pair/i.test(msg)) {
+          throw pairErr;
+        }
+        const paired = await relayClient.pairFromPayload(raw, {
+          clientName: localDeviceName?.trim() || undefined,
+          clientKind: "desktop",
+          activate: false,
+          localDeviceId: localDeviceId || undefined,
+        });
+        deviceName = paired.deviceName;
+      }
       setLinkInput("");
       setLinkOpen(false);
-      toast.success(L(`已连接电脑：${paired.deviceName}`, `Linked computer: ${paired.deviceName}`));
+      toast.success(L(`已双向连接电脑：${deviceName}`, `Bidirectionally linked computer: ${deviceName}`));
     } catch (err) {
       setLinkError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -436,7 +457,11 @@ export function DevicesConnectedHostsSection({
           hosts.map((h, idx) => {
             const offline = h.statusKnown && !h.online;
             const statusText = h.online
-              ? L("在线 · E2EE 已连", "Online · E2EE ready")
+              ? h.via === "lan"
+                ? h.latencyMs
+                  ? L(`局域网直连 · ${h.latencyMs}ms`, `LAN direct · ${h.latencyMs}ms`)
+                  : L("局域网直连 · E2EE", "LAN direct · E2EE")
+                : L("中继在线 · E2EE", "Relay online · E2EE")
               : h.statusKnown
                 ? L("离线", "Offline")
                 : L("检测中…", "Checking…");
@@ -472,7 +497,10 @@ export function DevicesConnectedHostsSection({
                       className="icon-btn devices-revoke-btn"
                       title={L("移除此电脑", "Remove computer")}
                       aria-label={L(`移除 ${h.deviceName}`, `Remove ${h.deviceName}`)}
-                      onClick={() => void relayClient.removeHost(h.deviceId)}
+                      onClick={() => {
+                        void removeLocalOwnedDevice(h.deviceId).catch(() => {});
+                        void relayClient.removeHost(h.deviceId);
+                      }}
                     >
                       <Trash2 size={14} />
                     </button>

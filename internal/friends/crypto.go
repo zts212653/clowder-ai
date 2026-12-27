@@ -27,17 +27,21 @@ const (
 
 // Packet kinds carried over both LAN direct HTTP and the blind relay.
 const (
-	KindCardLookup    = "card_lookup"
-	KindCardReply     = "card_reply"
-	KindFriendRequest = "friend_request"
-	KindFriendAccept  = "friend_accept"
-	KindFriendReject  = "friend_reject"
-	KindFriendCancel  = "friend_cancel"
-	KindMessage       = "message"
-	KindFileMessage   = relay.PeerFileMessageKind
-	KindPing          = "ping"
-	KindReply         = "reply"
-	KindGroupInvite   = "group_invite"
+	KindCardLookup        = "card_lookup"
+	KindCardReply         = "card_reply"
+	KindFriendRequest     = "friend_request"
+	KindFriendAccept      = "friend_accept"
+	KindFriendReject      = "friend_reject"
+	KindFriendCancel      = "friend_cancel"
+	KindMessage           = "message"
+	KindFileMessage       = relay.PeerFileMessageKind
+	KindPing              = "ping"
+	KindReply             = "reply"
+	KindGroupInvite       = "group_invite"
+	KindNodePair          = "node_pair"
+	KindDevicePing        = "device_ping"
+	KindDeviceMessage     = "device_message"
+	KindDeviceFileMessage = relay.DeviceFileMessageKind
 )
 
 var (

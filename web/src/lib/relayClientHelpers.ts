@@ -20,6 +20,8 @@ export interface RelayHostState extends PairedHost {
   online: boolean;
   statusKnown: boolean;
   sessionReady: boolean;
+  via?: "lan" | "relay";
+  latencyMs?: number;
   lastError?: string;
   daemonVersion?: string;
 }
@@ -97,6 +99,8 @@ export interface LiveSession {
   deviceId: string;
   sessionId: string;
   cipher: BrowserSessionCipher;
+  directWs?: WebSocket;
+  via?: "lan" | "relay";
   pendingHttp: Map<string, PendingHTTP>;
   sseStreams: Map<string, ActiveSSE>;
   sendChain: Promise<void>;
@@ -517,6 +521,7 @@ export function toPairedHostRecord(host: RelayHostState): PairedHost {
     token: host.token,
     signPubB64: host.signPubB64,
     fingerprint: host.fingerprint,
+    lanAddrs: host.lanAddrs,
     pairedAt: host.pairedAt,
     lastConnectedAt: host.lastConnectedAt,
   };
@@ -533,6 +538,7 @@ export function buildPendingHostStateFromPairing(
     relay: string;
     token?: string;
     signPub: string;
+    lanAddrs?: string[];
   },
   fingerprint: string,
   now: string,
@@ -544,6 +550,7 @@ export function buildPendingHostStateFromPairing(
     token: parsed.token,
     signPubB64: parsed.signPub,
     fingerprint,
+    lanAddrs: parsed.lanAddrs,
     pairedAt: now,
     lastConnectedAt: now,
     online: true,
@@ -582,6 +589,26 @@ export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolea
     // Ignore network errors on boot
   }
   return false;
+}
+
+export function teardownLiveSession(sess: LiveSession, reason: string): void {
+  if (sess.directWs) {
+    try {
+      sess.directWs.close();
+    } catch {
+      // ignore
+    }
+  }
+  const errMsg = formatRelayDropReason(reason);
+  for (const p of sess.pendingHttp.values()) {
+    clearTimeout(p.timer);
+    p.reject(new Error(errMsg));
+  }
+  sess.pendingHttp.clear();
+  for (const s of sess.sseStreams.values()) {
+    s.onClose?.();
+  }
+  sess.sseStreams.clear();
 }
 
 export async function decodeTunneledHttpResponse(tf: TunnelFrame): Promise<TunneledResponse> {

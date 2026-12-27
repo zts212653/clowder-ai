@@ -18,6 +18,7 @@ export interface PairingPayload {
   deviceName: string;
   signPub: string;
   pairSecret: string;
+  lanAddrs?: string[];
 }
 
 export interface PairedHost {
@@ -27,6 +28,7 @@ export interface PairedHost {
   token?: string;
   signPubB64: string;
   fingerprint: string;
+  lanAddrs?: string[];
   pairedAt: string;
   lastConnectedAt?: string;
 }
@@ -343,6 +345,9 @@ export function parsePairingInput(raw: string): PairingPayload | null {
           : tr("我的电脑", "My Computer"),
       signPub: parsed.signPub,
       pairSecret: parsed.pairSecret,
+      lanAddrs: Array.isArray(parsed.lanAddrs)
+        ? parsed.lanAddrs.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+        : undefined,
     };
   } catch {
     return null;

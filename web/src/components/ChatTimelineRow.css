@@ -539,3 +539,39 @@
   background: var(--selected);
   cursor: default;
 }
+
+.dm-peer-topic.is-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: none;
+  padding: 2px 8px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+
+.dm-peer-topic.is-device svg {
+  flex-shrink: 0;
+}
+
+.dm-device-label {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-device-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding-left: 5px;
+  margin-left: 2px;
+  border-left: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  font-weight: 600;
+}
+
+button.dm-peer-topic.is-device:hover {
+  background: color-mix(in srgb, var(--blue) 15%, transparent);
+}

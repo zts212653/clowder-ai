@@ -31,6 +31,10 @@ type friendSendArgs struct {
 }
 
 func parseFriendSendArgs(args []string) friendSendArgs {
+	return parseCrossHostSendArgs(args, "CLOWDER_FRIEND_THREAD_ID", "CLOWDER_FRIEND_DEVICE_ID")
+}
+
+func parseCrossHostSendArgs(args []string, boundThreadEnv, boundDeviceEnv string) friendSendArgs {
 	envTopicID := strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID"))
 	envAgentID := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID"))
 	out := friendSendArgs{
@@ -104,14 +108,85 @@ func parseFriendSendArgs(args []string) friendSendArgs {
 	topicSwitched := explicitTopic && out.topicID != envTopicID
 	agentSwitched := explicitAgent && out.agentID != envAgentID
 	if !explicitThread && !topicSwitched && !agentSwitched {
-		bt := strings.TrimSpace(os.Getenv("CLOWDER_FRIEND_THREAD_ID"))
-		bf := strings.TrimSpace(os.Getenv("CLOWDER_FRIEND_DEVICE_ID"))
+		bt := strings.TrimSpace(os.Getenv(boundThreadEnv))
+		bf := strings.TrimSpace(os.Getenv(boundDeviceEnv))
 		if bt != "" && bf != "" {
 			out.boundThreadID = bt
 			out.boundFriendDeviceID = bf
 		}
 	}
 	return out
+}
+
+func postCrossHostSend(
+	parsed friendSendArgs,
+	defaultDB string,
+	stdin io.Reader,
+	targetField, boundDeviceField, endpointPath string,
+) (int, []byte, error) {
+	text := strings.TrimSpace(strings.Join(parsed.pos[1:], " "))
+	if text == "" && stdin != nil {
+		if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
+			if b, rerr := io.ReadAll(stdin); rerr == nil {
+				text = strings.TrimSpace(string(b))
+			}
+		}
+	}
+	absFiles := make([]string, 0, len(parsed.files))
+	for _, fp := range parsed.files {
+		if fp == "" {
+			return 0, nil, errors.New("--file 需要文件路径")
+		}
+		abs, err := filepath.Abs(fp)
+		if err != nil {
+			return 0, nil, err
+		}
+		absFiles = append(absFiles, abs)
+	}
+	workRefs := make([]string, 0, len(parsed.works))
+	for _, wr := range parsed.works {
+		if wr == "" {
+			return 0, nil, errors.New("--work 需要作品 ID 或 slug")
+		}
+		workRefs = append(workRefs, wr)
+	}
+	if text == "" && len(absFiles) == 0 && len(workRefs) == 0 {
+		return 0, nil, errors.New("消息内容和附件不能同时为空")
+	}
+	apiURL := resolvePeerAPIURL(parsed.apiFlag, defaultDB)
+	if apiURL == "" {
+		return 0, nil, errors.New("clowder server is not running (missing CLOWDER_API_URL)")
+	}
+	payload := map[string]any{
+		targetField: strings.TrimSpace(parsed.pos[0]),
+		"cat":       parsed.targetCat,
+		"text":      text,
+		"threadId":  parsed.threadID,
+		"topicId":   parsed.topicID,
+		"agentId":   parsed.agentID,
+	}
+	if len(absFiles) > 0 {
+		payload["filePaths"] = absFiles
+	}
+	if len(workRefs) > 0 {
+		payload["workRefs"] = workRefs
+	}
+	if parsed.boundThreadID != "" && parsed.boundFriendDeviceID != "" {
+		payload["boundThreadId"] = parsed.boundThreadID
+		payload[boundDeviceField] = parsed.boundFriendDeviceID
+	}
+	body, _ := json.Marshal(payload)
+	reqTimeout := 20 * time.Second
+	if totalFiles := len(absFiles) + len(workRefs); totalFiles > 0 {
+		reqTimeout = time.Duration(totalFiles)*2*time.Minute + 2*time.Minute
+	}
+	resp, err := (&http.Client{Timeout: reqTimeout}).Post(apiURL+endpointPath, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, raw, nil
 }
 
 func runFriendSendCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer) error {
@@ -125,82 +200,22 @@ func runFriendSendCLI(args []string, defaultDB string, stdin io.Reader, out io.W
 		printFriendUsage(out)
 		return errors.New("missing friend name or device ID")
 	}
-	text := strings.TrimSpace(strings.Join(parsed.pos[1:], " "))
-	if text == "" && stdin != nil {
-		if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
-			if b, rerr := io.ReadAll(stdin); rerr == nil {
-				text = strings.TrimSpace(string(b))
-			}
-		}
-	}
-	absFiles := make([]string, 0, len(parsed.files))
-	for _, fp := range parsed.files {
-		if fp == "" {
-			return errors.New("--file 需要文件路径")
-		}
-		abs, err := filepath.Abs(fp)
-		if err != nil {
-			return err
-		}
-		absFiles = append(absFiles, abs)
-	}
-	workRefs := make([]string, 0, len(parsed.works))
-	for _, wr := range parsed.works {
-		if wr == "" {
-			return errors.New("--work 需要作品 ID 或 slug")
-		}
-		workRefs = append(workRefs, wr)
-	}
-	if text == "" && len(absFiles) == 0 && len(workRefs) == 0 {
-		return errors.New("消息内容和附件不能同时为空")
-	}
-
-	apiURL := resolvePeerAPIURL(parsed.apiFlag, defaultDB)
-	if apiURL == "" {
-		return errors.New("clowder server is not running (missing CLOWDER_API_URL)")
-	}
-	payload := map[string]any{
-		"friend":   strings.TrimSpace(parsed.pos[0]),
-		"cat":      parsed.targetCat,
-		"text":     text,
-		"threadId": parsed.threadID,
-		"topicId":  parsed.topicID,
-		"agentId":  parsed.agentID,
-	}
-	if len(absFiles) > 0 {
-		payload["filePaths"] = absFiles
-	}
-	if len(workRefs) > 0 {
-		payload["workRefs"] = workRefs
-	}
-	if parsed.boundThreadID != "" && parsed.boundFriendDeviceID != "" {
-		payload["boundThreadId"] = parsed.boundThreadID
-		payload["boundFriendDeviceId"] = parsed.boundFriendDeviceID
-	}
-	body, _ := json.Marshal(payload)
-	reqTimeout := 20 * time.Second
-	if totalFiles := len(absFiles) + len(workRefs); totalFiles > 0 {
-		reqTimeout = time.Duration(totalFiles)*2*time.Minute + 2*time.Minute
-	}
-	resp, err := (&http.Client{Timeout: reqTimeout}).Post(apiURL+"/api/v1/friends/send", "application/json", bytes.NewReader(body))
+	statusCode, raw, err := postCrossHostSend(parsed, defaultDB, stdin, "friend", "boundFriendDeviceId", "/api/v1/friends/send")
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-
 	if parsed.asJSON {
 		_, _ = out.Write(raw)
 		if len(raw) == 0 || raw[len(raw)-1] != '\n' {
 			_, _ = fmt.Fprintln(out)
 		}
-		if resp.StatusCode >= 300 {
-			return fmt.Errorf("friend send failed (%d)", resp.StatusCode)
+		if statusCode >= 300 {
+			return fmt.Errorf("friend send failed (%d)", statusCode)
 		}
 		return nil
 	}
 
-	if resp.StatusCode == http.StatusAccepted {
+	if statusCode == http.StatusAccepted {
 		_, err := fmt.Fprintln(out, "已提交给主人确认，消息尚未发送，请等待审批结果，勿重复发送。")
 		return err
 	}
@@ -208,8 +223,8 @@ func runFriendSendCLI(args []string, defaultDB string, stdin io.Reader, out io.W
 	if json.Unmarshal(raw, &res) == nil && res.Offline {
 		return fmt.Errorf("对方离线，消息未送达：%s（请等对方上线后重试）", res.Error)
 	}
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("发送失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	if statusCode >= 300 {
+		return fmt.Errorf("发送失败 (%d): %s", statusCode, strings.TrimSpace(string(raw)))
 	}
 	viaText := "腾讯云中继"
 	if res.Via == friends.ViaLAN {

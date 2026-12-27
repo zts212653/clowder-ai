@@ -149,7 +149,14 @@ func BuildFriendsSystemPrompt(loc i18n.Locale) string {
 
 // EnsureFriendTopic lazily creates (or unarchives) the dedicated conversation topic for a friend.
 func (e *Engine) EnsureFriendTopic(ctx context.Context, deviceID, friendName, defaultAgentID string) (store.Topic, error) {
-	key := store.FriendTopicExternalKey(deviceID)
+	title := "好友 · " + strings.TrimSpace(friendName)
+	if strings.TrimSpace(friendName) == "" {
+		title = "好友 · " + deviceID
+	}
+	return e.ensureKeyedTopic(ctx, store.FriendTopicExternalKey(deviceID), title, defaultAgentID)
+}
+
+func (e *Engine) ensureKeyedTopic(ctx context.Context, key, title, defaultAgentID string) (store.Topic, error) {
 	if existing, err := e.store.GetTopicByExternalKey(ctx, key); err == nil && existing.ID != "" {
 		if existing.Archived {
 			existing.Archived = false
@@ -160,11 +167,6 @@ func (e *Engine) EnsureFriendTopic(ctx context.Context, deviceID, friendName, de
 			}
 		}
 		return existing, nil
-	}
-
-	title := "好友 · " + strings.TrimSpace(friendName)
-	if strings.TrimSpace(friendName) == "" {
-		title = "好友 · " + deviceID
 	}
 	var preferred []string
 	if strings.TrimSpace(defaultAgentID) != "" {

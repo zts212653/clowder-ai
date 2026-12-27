@@ -80,13 +80,14 @@ type TunnelFrame struct {
 
 // PairingPayload is encoded into the QR code URL #pair=<b64u> fragment so the relay never sees it.
 type PairingPayload struct {
-	Version    int    `json:"v"`
-	Relay      string `json:"relay"`
-	Token      string `json:"token,omitempty"`
-	DeviceID   string `json:"deviceId"`
-	DeviceName string `json:"deviceName"`
-	SignPub    string `json:"signPub"`
-	PairSecret string `json:"pairSecret"`
+	Version    int      `json:"v"`
+	Relay      string   `json:"relay"`
+	Token      string   `json:"token,omitempty"`
+	DeviceID   string   `json:"deviceId"`
+	DeviceName string   `json:"deviceName"`
+	SignPub    string   `json:"signPub"`
+	PairSecret string   `json:"pairSecret"`
+	LANAddrs   []string `json:"lanAddrs,omitempty"`
 }
 
 // NormalizeRelayHTTPBase converts a user-supplied relay URL (http(s):// or ws(s)://,

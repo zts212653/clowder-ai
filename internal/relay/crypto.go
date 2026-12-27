@@ -206,6 +206,11 @@ func BuildHandshakeRespTranscript(deviceID, clientID, clientEphPubB64, clientNon
 	return []byte("clowder-relay-v1:resp|" + deviceID + "|" + clientID + "|" + clientEphPubB64 + "|" + clientNonceB64 + "|" + daemonEphPubB64 + "|" + daemonNonceB64)
 }
 
+// BuildNodePairTranscript constructs the canonical HMAC transcript for one-step bidirectional owned-node pairing.
+func BuildNodePairTranscript(targetDeviceID, initiatorDeviceID, reqID string) []byte {
+	return []byte("clowder-relay-v1:node_pair|" + targetDeviceID + "|" + initiatorDeviceID + "|" + reqID)
+}
+
 // SessionCipher provides bidirectional forward-secret AES-256-GCM framing with strict monotonic sequence checks.
 type SessionCipher struct {
 	sessionID string
