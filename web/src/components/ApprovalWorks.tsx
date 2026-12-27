@@ -16,14 +16,44 @@ export const InboxFeedback = createContext<{
   consume: () => void;
 } | null>(null);
 
-export function ApprovalWorks({ approval, onOpen, opened = [] }: {
+export function ApprovalWorks({ approval, onOpen, opened = [], variant = "card" }: {
   opened?: string[];
   approval?: Approval;
   onOpen: (ref: WorkCardRef) => void;
+  variant?: "card" | "chip" | "inline";
 }) {
   const { resolvedLocale, L } = useI18n();
   const refs = approval && approvalWorks(approval);
   if (!refs?.length) return null;
+  if (variant === "chip" || variant === "inline") {
+    const wrapClass = variant === "chip" ? "approval-works is-chip" : "approval-works is-inline";
+    const btnClass = variant === "chip" ? "approval-work-chip" : "approval-work-inline";
+    return (
+      <div className={wrapClass}>
+        {refs.map((ref) => {
+          const [, Icon, tone] = workFormat(ref, resolvedLocale);
+          const seen = opened.includes(ref.workId);
+          return (
+            <button
+              type="button"
+              key={ref.workId}
+              className={btnClass}
+              title={`${ref.title} · v${ref.version}`}
+              onClick={() => onOpen(ref)}
+            >
+              <span className="approval-work-mini-ico" style={{ color: `var(--${tone})` }}>
+                <Icon size={variant === "chip" ? 14 : 13} />
+              </span>
+              <span className="approval-work-mini-title">{ref.title}</span>
+              {seen && <span className="approval-work-mini-seen">{L("已看", "Opened")}</span>}
+              <span className="approval-work-mini-ver">v{ref.version}</span>
+              <ArrowUpRight size={variant === "chip" ? 13 : 12} className="approval-work-mini-arrow" />
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   return <div className="approval-works">
     {refs.map(ref => {
       const [format, Icon, tone] = workFormat(ref, resolvedLocale);
