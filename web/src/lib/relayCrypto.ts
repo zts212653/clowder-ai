@@ -274,10 +274,13 @@ export class BrowserSessionCipher {
   }
 
   async sealJson(obj: unknown): Promise<{ seq: number; ctB64: string }> {
+    return this.sealBytes(te.encode(JSON.stringify(obj)));
+  }
+
+  async sealBytes(pt: Uint8Array): Promise<{ seq: number; ctB64: string }> {
     const seq = ++this.sendSeq;
     const iv = makeFrameNonce(DIR_CLIENT_TO_DAEMON, seq);
     const aad = makeFrameAAD(this.sessionId, DIR_CLIENT_TO_DAEMON, seq);
-    const pt = te.encode(JSON.stringify(obj));
     const ct = new Uint8Array(
       await crypto.subtle.encrypt(
         { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad) },

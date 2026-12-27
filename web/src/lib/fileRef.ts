@@ -1,5 +1,9 @@
 import { ApiError, type Locale, type Project } from "./api.ts";
 import { tr } from "./i18n.ts";
+import {
+  RELAY_MAX_RAW_UPLOAD_BYTES,
+  formatRemoteUploadTooLargeMessage,
+} from "./relayClientHelpers.ts";
 import { parseLoopDeepLink } from "./loopLink.ts";
 import { parseTopicDeepLink } from "./topicLink.ts";
 
@@ -592,7 +596,7 @@ export function getRevealActionLabel(os?: string): string {
 export const MAX_ATTACHMENTS_PER_MSG = 16;
 export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 // Keep in sync with internal/relay/ws_transport.go (MaxTunnelRawMediaBytes).
-export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = 8 * 1024 * 1024;
+export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = RELAY_MAX_RAW_UPLOAD_BYTES;
 // Keep in sync with internal/server/topic_file_preview.go (maxRichMediaBytes).
 export const LAN_MAX_VIDEO_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 // Keep in sync with internal/server/works.go (maxWorkVideoBytes).
@@ -607,14 +611,11 @@ export function formatAttachmentOversizeMessage(
   isRemoteMode: boolean,
   locale?: Locale,
 ): string {
+  if (isRemoteMode) {
+    return formatRemoteUploadTooLargeMessage(fileName, locale);
+  }
   const name = fileName || tr("文件", "File", locale);
-  return isRemoteMode
-    ? tr(
-        `${name} 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）`,
-        `${name} exceeds the 8 MB remote relay limit (up to 32 MB on LAN/local)`,
-        locale,
-      )
-    : tr(`${name} 超过 32 MB 上限`, `${name} exceeds the 32 MB limit`, locale);
+  return tr(`${name} 超过 32 MB 上限`, `${name} exceeds the 32 MB limit`, locale);
 }
 
 export function getVideoSaveWorkLimitKind(

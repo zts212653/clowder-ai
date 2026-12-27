@@ -99,7 +99,8 @@ test("relayClient serializes concurrent outbound frames and inbound burst + sess
   let sendCounter = 0;
   let recvSeq = 0;
   const fakeCipher = {
-    async sealJson(obj: { id?: string }) {
+    async sealBytes(pt: Uint8Array) {
+      const obj = JSON.parse(new TextDecoder().decode(pt));
       const seq = ++sendCounter;
       // Earlier frames intentionally finish slower than later frames to force a race if unserialized.
       const delayMs = obj.id === "slow-1" ? 25 : obj.id === "slow-2" ? 15 : 1;

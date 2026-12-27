@@ -1,4 +1,8 @@
 import { relayClient } from "../relayClient.ts";
+import {
+  RELAY_MAX_RAW_UPLOAD_BYTES,
+  formatRemoteUploadTooLargeMessage,
+} from "../relayClientHelpers.ts";
 import { tr } from "../i18n.ts";
 import { req } from "./client.ts";
 import type {
@@ -327,10 +331,14 @@ export const topicsApi = {
     );
   },
   uploadAttachment: async (file: File, topicId?: string): Promise<Attachment> => {
+    const isRemote = relayClient.isRemoteMode();
+    if (isRemote && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
+      throw new Error(formatRemoteUploadTooLargeMessage(file.name));
+    }
     const form = new FormData();
     form.append("file", file, file.name);
     if (topicId) form.append("topicId", topicId);
-    const res = relayClient.isRemoteMode()
+    const res = isRemote
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
           body: form,
