@@ -224,7 +224,7 @@ func TestCanConsumeSpawnReturnFailsClosedOnQueueStateError(t *testing.T) {
 	}
 }
 
-func TestCancelRunningKeepQueuePausesPendingQueue(t *testing.T) {
+func TestStopRunningPausesPendingQueue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	eng, st, tp, _ := startBlockedClaude(t, "取消后暂挂队列")
@@ -236,7 +236,7 @@ func TestCancelRunningKeepQueuePausesPendingQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng.CancelRunningKeepQueue(tp.ID, "")
+	eng.StopRunning(tp.ID, "")
 	qs, err := st.GetTopicQueueState(ctx, tp.ID)
 	if err != nil {
 		t.Fatal(err)

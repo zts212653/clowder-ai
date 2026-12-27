@@ -686,24 +686,18 @@ func (s *Server) handleRunning(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	topicID := r.PathValue("id")
 	var body struct {
-		AgentID     string `json:"agentId"`
-		KeepQueue   bool   `json:"keepQueue"`
-		RunningOnly bool   `json:"runningOnly"`
+		AgentID   string `json:"agentId"`
+		KeepQueue bool   `json:"keepQueue"`
 	}
 	if err := decodeOptionalJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.RunningOnly {
-		if s.rejectNonHumanRequest(w, r, "local user required") {
-			return
-		}
+	if body.KeepQueue {
 		if err := s.engine.StopRunning(topicID, body.AgentID); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-	} else if body.KeepQueue {
-		s.engine.CancelRunningKeepQueue(topicID, body.AgentID)
 	} else {
 		s.engine.Cancel(topicID, body.AgentID)
 	}

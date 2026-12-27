@@ -561,10 +561,10 @@ func TestPlannedRestartParallel(t *testing.T) {
 			if scenario == "cancel" || scenario == "stop" {
 				waitUntil(t, 5*time.Second, func() bool { return workers.Load() == 2 }, "resumed workers")
 				if scenario == "stop" {
-					next.CancelRunningKeepQueue(tp.ID, "")
+					next.StopRunning(tp.ID, "")
 				} else {
 					for _, id := range targets {
-						next.CancelRunningKeepQueue(tp.ID, id)
+						next.StopRunning(tp.ID, id)
 					}
 				}
 			}

@@ -590,13 +590,6 @@ func buildSteerArgsForLocale(senderLabel, content string, attachments []store.At
 	return steerBuilder.String(), rtAttachments
 }
 
-// CancelRunningKeepQueue stops currently running agent slot(s) in the topic without deleting
-// persisted queue_entries. If no other agents remain active and queued items exist, the topic
-// queue is automatically paused so subsequent items do not immediately auto-fire until resumed.
-func (e *Engine) CancelRunningKeepQueue(topicID, agentID string) {
-	e.cancelTopic(topicID, agentID, true)
-}
-
 const (
 	maxSpawnReturnBatchBytes  = 16 * 1024
 	maxSpawnReturnBatchRunes  = 12000
