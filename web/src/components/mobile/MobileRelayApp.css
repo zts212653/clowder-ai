@@ -1,14 +1,15 @@
 /* MobileRelayApp — Scheme A: Conversation-first Paper Header + Thumb Quick Strip + Interactive Bottom Sheets */
 
 .m-shell {
+  --m-safe-top: max(env(safe-area-inset-top, 0px), var(--clowder-inset-top, 0px));
+  --m-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--clowder-inset-bottom, 0px));
   position: fixed;
   inset: 0;
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: var(--paper);
+  background: var(--canvas);
   color: var(--ink);
-  padding-top: max(env(safe-area-inset-top, 0px), var(--clowder-inset-top, 0px));
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
@@ -23,8 +24,8 @@
 
 /* Quiet Borderless Paper Header */
 .m-header {
-  min-height: 52px;
-  padding: 6px 10px 6px 8px;
+  min-height: calc(52px + var(--m-safe-top, 0px));
+  padding: calc(6px + var(--m-safe-top, 0px)) 10px 6px 8px;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper);
   display: flex;
@@ -424,7 +425,7 @@
 /* Thumb-Zone Quick Strip */
 .m-bottom {
   background: var(--paper);
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--clowder-inset-bottom, 0px));
+  padding-bottom: var(--m-safe-bottom, 0px);
   flex-shrink: 0;
 }
 
