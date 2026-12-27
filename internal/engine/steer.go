@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -217,19 +218,10 @@ func (e *Engine) cancelSlots(topicID, agentID string, revokeEndless ...bool) boo
 	matched := false
 	e.mu.Lock()
 	if agentID == "" {
-		if e.slotCoord.topicStopEpoch == nil {
-			e.slotCoord.topicStopEpoch = map[string]uint64{}
-		}
-		e.slotCoord.topicStopEpoch[topicID]++
+		e.bumpStopEpochLocked(topicID)
 	}
 	if agentID == "" || (len(revokeEndless) > 0 && revokeEndless[0]) {
-		e.endless.cancelEpoch[topicID]++
-		if entry, ok := e.endless.timers[topicID]; ok {
-			entry.cancel()
-			delete(e.endless.timers, topicID)
-		}
-		delete(e.endless.noToolStreak, topicID)
-		delete(e.endless.goalRefreshOpen, topicID)
+		e.cancelEndlessTimerLocked(topicID)
 	}
 	for k, s := range e.slots {
 		if k.topicID != topicID {
@@ -241,16 +233,27 @@ func (e *Engine) cancelSlots(topicID, agentID string, revokeEndless ...bool) boo
 		if s.busy || len(s.queue) > 0 || s.active != nil {
 			matched = true
 		}
-		for _, pending := range s.queue {
-			e.finishLocked(pending, store.StatusInterrupted, false)
-		}
-		s.queue = nil
+		e.interruptQueueLocked(s)
 		if s.active != nil {
 			s.active()
 		}
 	}
 	e.mu.Unlock()
 	return matched
+}
+
+func (e *Engine) bumpStopEpochLocked(topicID string) {
+	if e.slotCoord.topicStopEpoch == nil {
+		e.slotCoord.topicStopEpoch = map[string]uint64{}
+	}
+	e.slotCoord.topicStopEpoch[topicID]++
+}
+
+func (e *Engine) interruptQueueLocked(s *agentSlot) {
+	for _, pending := range s.queue {
+		e.finishLocked(pending, store.StatusInterrupted, false)
+	}
+	s.queue = nil
 }
 
 // OnAgentDeleted cancels any active/queued runs for a deleted agent, stops any
@@ -494,6 +497,131 @@ func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 	if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
 		e.publishTopicUpdated(updated)
 	}
+}
+
+// RunningTopic omits messages and private activity details. Members maps agent IDs to channels.
+type RunningTopic struct {
+	Members map[string]string `json:"members"`
+	Waiting bool              `json:"waiting"`
+}
+
+func (e *Engine) runningLocked() map[string]*RunningTopic {
+	out := map[string]*RunningTopic{}
+	topic := func(id string) *RunningTopic {
+		if out[id] == nil {
+			out[id] = &RunningTopic{Members: map[string]string{}}
+		}
+		return out[id]
+	}
+	for _, slot := range e.activeSlotsLocked() {
+		members := topic(slot.TopicID).Members
+		if members[slot.AgentID] != string(store.ChannelPublic) {
+			members[slot.AgentID] = slot.Channel
+		}
+	}
+	for id := range e.endless.timers {
+		topic(id).Waiting = true
+	}
+	return out
+}
+
+func (e *Engine) RunningTopics() map[string]*RunningTopic {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.runningLocked()
+}
+
+// StopRunning captures cancel functions under the slot lock. Pause persisted
+// queues before releasing workers, which drain the next entry on exit.
+func (e *Engine) StopRunning(topicID, agentID string) error {
+	ctx := context.Background()
+	lead := false
+	if agentID != "" {
+		tp, err := e.store.GetTopic(ctx, topicID)
+		if err != nil {
+			return err
+		}
+		lead = tp.LeadAgentID == agentID
+	}
+	e.mu.Lock()
+	var cancels []context.CancelFunc
+	var pause []string
+	type bridgeTarget struct {
+		client *handoff.BridgeClient
+		topic  string
+	}
+	remote := map[bridgeTarget]bool{}
+	disable := map[string]bool{}
+	for id, run := range e.runningLocked() {
+		if topicID != "" && id != topicID {
+			continue
+		}
+		if agentID != "" && run.Members[agentID] == "" {
+			continue
+		}
+		public := agentID == "" && run.Waiting
+		sibling := false
+		for member, channel := range run.Members {
+			if channel != string(store.ChannelPublic) {
+				continue
+			}
+			selected := agentID == "" || member == agentID
+			public = public || selected
+			sibling = sibling || !selected
+		}
+		// The last DM can also release a queued public message on drain.
+		if agentID == "" || len(run.Members) == 1 || (public && !sibling) {
+			pause = append(pause, id)
+		}
+		if public && !sibling {
+			e.bumpStopEpochLocked(id)
+		}
+		if public && (!sibling || lead) {
+			disable[id] = run.Waiting
+			e.cancelEndlessTimerLocked(id)
+		}
+		for member := range run.Members {
+			if agentID != "" && member != agentID {
+				continue
+			}
+			key := slotKey{id, member}
+			if s := e.slots[key]; s != nil {
+				e.interruptQueueLocked(s)
+				if s.active != nil {
+					cancels = append(cancels, s.active)
+				}
+			}
+			for _, rs := range e.remoteSlots[key] {
+				if rs != nil && rs.client != nil {
+					remote[bridgeTarget{rs.client, id}] = true
+				}
+			}
+		}
+	}
+	e.mu.Unlock()
+	var err error
+	// Slot drain settles active runs. Never write a snapshot's status over a later turn.
+	for _, id := range pause {
+		e.pausePendingQueueOnCancel(ctx, id, "已停止当前运行，排队项已暂挂，点击恢复继续")
+	}
+	for id, waiting := range disable {
+		tp, stopErr := e.store.SetTopicEndlessMode(ctx, id, false)
+		if stopErr != nil {
+			err = errors.Join(err, stopErr)
+			continue
+		}
+		e.publishTopicUpdated(tp)
+		if waiting {
+			e.settleWorkingTopicIfIdle(id)
+		}
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for target := range remote {
+		err = errors.Join(err, cancelBridge(target.client, target.topic, agentID))
+	}
+	return err
 }
 
 // Cancel stops running agent(s) and clears pending queues when agentID is empty.

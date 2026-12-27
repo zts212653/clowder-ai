@@ -134,3 +134,14 @@ func TestQueueHTTPAPIControlFlow(t *testing.T) {
 		t.Fatalf("expected paused queue keeping id2, got %+v", snap2)
 	}
 }
+
+func TestRunningLocalUserOnly(t *testing.T) {
+	t.Parallel()
+	srv, _, _, _ := newTestServer(t)
+	h := srv.Handler()
+	cli := withHeader("X-Clowder-CLI", "1")
+	getJSON(t, h, "/api/v1/running", nil, withLocal)
+	doJSON(t, h, http.MethodGet, "/api/v1/running", nil, http.StatusForbidden, nil, withLocal, cli)
+	postJSON(t, h, "/api/v1/topics/cancel-all", nil, http.StatusNoContent, nil, withLocal)
+	postJSON(t, h, "/api/v1/topics/cancel-all", nil, http.StatusForbidden, nil, withLocal, cli)
+}

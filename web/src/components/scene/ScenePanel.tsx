@@ -24,6 +24,7 @@ import { type BrowsingWorktree } from "../../ui/WorktreePopover";
 import "./ScenePanel.css";
 
 interface ScenePanelProps {
+  runningPanel: ReactNode;
   topic: Topic;
   projects: Project[];
   topicWorks: Work[];
@@ -507,7 +508,7 @@ export function ScenePanel(props: ScenePanelProps) {
       />
       {isViewingTab ? (
         props.activeTabContent
-      ) : (
+      ) : st.activeTab === "running" ? props.runningPanel : (
         <ScenePanelContent props={props} st={st} files={files} git={git} sceneBodyRef={sceneBodyRef} onRefresh={() => void handleRefresh()} />
       )}
     </aside>

@@ -88,6 +88,11 @@ type endlessTimerEntry struct {
 // CancelEndlessTimer cancels any pending cooldown timer waiting to schedule the next endless round.
 func (e *Engine) CancelEndlessTimer(topicID string) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cancelEndlessTimerLocked(topicID)
+}
+
+func (e *Engine) cancelEndlessTimerLocked(topicID string) {
 	e.endless.cancelEpoch[topicID]++
 	if entry, ok := e.endless.timers[topicID]; ok {
 		entry.cancel()
@@ -95,7 +100,6 @@ func (e *Engine) CancelEndlessTimer(topicID string) {
 	}
 	delete(e.endless.noToolStreak, topicID)
 	delete(e.endless.goalRefreshOpen, topicID)
-	e.mu.Unlock()
 }
 
 func (e *Engine) markEndlessGoalRefreshOpen(topicID string, msg store.Message) {

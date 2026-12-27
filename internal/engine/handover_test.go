@@ -574,3 +574,36 @@ func TestDrainBridgePublicSteerGuardUsesLiveChannel(t *testing.T) {
 	close(release)
 	engOld.Wait()
 }
+
+func TestStopRunningPredecessor(t *testing.T) {
+	t.Parallel()
+	db := filepath.Join(t.TempDir(), "bridge.db")
+	st, old, mock := newSharedMockNode(t, db)
+	_, next, _ := newSharedMockNode(t, db)
+	cleanupEngine(t, old)
+	cleanupEngine(t, next)
+	seedAgents(t, st, defaultTestAgents()...)
+	tp := mustTopicTitle(t, st, "draining")
+	started := make(chan struct{})
+	mock.Handler = func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) {
+		close(started)
+		<-ctx.Done()
+	}
+	mustPost(t, old, tp.ID, "@claude run")
+	waitSignal(t, started, "predecessor did not start")
+	sock := filepath.Join(newBridgeSockDir(t, "stop-*"), "b")
+	bridge := startBridge(t, sock, old, true)
+	defer bridge.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	next.AttachUpstreams(ctx, []handoff.UpstreamBridge{{BridgeSock: sock, ActiveSlots: old.ActiveSlots()}})
+	if r := next.RunningTopics()[tp.ID]; r == nil || r.Members["claude"] != "public" {
+		t.Fatalf("missing predecessor: %+v", r)
+	}
+	if err := next.StopRunning("", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(old.ActiveSlots()) == 0 && len(next.RunningTopics()) == 0 && mustGetTopic(t, st, tp.ID).Status == store.TopicIdle
+	}, "stop predecessor")
+}

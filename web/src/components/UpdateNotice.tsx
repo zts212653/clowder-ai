@@ -302,6 +302,18 @@ function CLIUpdatePill({
   );
 }
 
+function measureCornerNotices(stack: HTMLDivElement) {
+  const observer = new ResizeObserver(() => {
+    const space = innerHeight - stack.getBoundingClientRect().top;
+    document.body.style.setProperty("--corner-notice-space", space + "px");
+  });
+  observer.observe(stack);
+  return () => {
+    observer.disconnect();
+    document.body.style.removeProperty("--corner-notice-space");
+  };
+}
+
 /** Quiet HeiNote-style bottom-right corner pills (app update + local CLI updates) + app changelog modal. */
 export function UpdateNotice({ onOpenCLISettings, hideAppCornerPill = false }: UpdateNoticeProps) {
   const { L } = useI18n();
@@ -338,6 +350,7 @@ export function UpdateNotice({ onOpenCLISettings, hideAppCornerPill = false }: U
     <>
       {(showConnPill || showAppPill || showCLIPill) && (
         <div
+          ref={measureCornerNotices}
           className="update-corner-stack"
           role="region"
           aria-label={L("状态与版本通知", "Status and update notifications")}

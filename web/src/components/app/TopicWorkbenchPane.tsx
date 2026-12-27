@@ -1,3 +1,4 @@
+import { SceneRunning } from "../scene/SceneRunning";
 import { Suspense, lazy, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
@@ -341,6 +342,8 @@ function TopicSceneSlot({
 }: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onMigrationStarted" | "onOpenTopic">) {
   return (
     <ScenePanel
+      runningPanel={<SceneRunning topics={workspace.topics} agents={workspace.agents}
+        current={activeTopic.id} open={openTopicById} />}
       onNewTerminal={() => workbench.openTerminalTab(worktrees.browseWorktree?.path)}
       onNewBrowser={supportsEmbeddedBrowser() ? () => workbench.openBrowserTab("") : undefined}
       workbenchTabs={workbench.workbenchTabs}

@@ -251,6 +251,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"DELETE /api/v1/topics/{id}/queue":                  relayPolicyAllowed,
 	"DELETE /api/v1/topics/{id}/queue/{entryId}":        relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/queue/{entryId}/dispatch": relayPolicyAllowed,
+	"GET /api/v1/running":                               relayPolicyLocalOnly,
+	"POST /api/v1/topics/cancel-all":                    relayPolicyLocalOnly,
 	"POST /api/v1/topics/{id}/cancel":                   relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/retry":                    relayPolicyAllowed,
 	"GET /api/v1/topics/{id}/events":                    relayPolicyAllowedSSE,

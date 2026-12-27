@@ -190,6 +190,12 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 
 	if target != nil {
 		target.closeDone()
+		if msgID != "" && !e.isStopping() {
+			msg, err := e.store.GetMessage(context.Background(), msgID)
+			if err == nil && msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
+				e.settleWorkingTopicIfIdle(key.topicID)
+			}
+		}
 		e.scheduleDrainTopic(key.topicID)
 		return true
 	}
@@ -538,6 +544,12 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 	return false, lastErr
 }
 
+func cancelBridge(bc *handoff.BridgeClient, topicID, agentID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return bc.Cancel(ctx, handoff.CancelRequest{TopicID: topicID, AgentID: agentID})
+}
+
 func (e *Engine) cancelRemote(topicID, agentID string) bool {
 	e.mu.Lock()
 	seen := map[*handoff.BridgeClient]struct{}{}
@@ -559,9 +571,7 @@ func (e *Engine) cancelRemote(topicID, agentID string) bool {
 	e.mu.Unlock()
 
 	for _, bc := range clients {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = bc.Cancel(ctx, handoff.CancelRequest{TopicID: topicID, AgentID: agentID})
-		cancel()
+		_ = cancelBridge(bc, topicID, agentID)
 	}
 	return len(clients) > 0
 }
