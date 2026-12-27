@@ -64,7 +64,12 @@ function getWorkbenchTabTooltip(tab: WorkbenchTab, L: ReturnType<typeof useI18n>
     return base;
   }
   if (tab.kind === "diff") {
-    return L(`${tab.repoName}/${tab.relPath}（Git 更改）`, `${tab.repoName}/${tab.relPath} (Git changes)`);
+    const prefix = tab.dirName || tab.repoName;
+    const branchSuffix = tab.branch ? ` · ${tab.branch}` : "";
+    return L(
+      `${prefix}/${tab.relPath}${branchSuffix}（Git 更改）`,
+      `${prefix}/${tab.relPath}${branchSuffix} (Git changes)`,
+    );
   }
   if (tab.kind === "file") return tab.fileRef;
   if (tab.kind === "terminal") return L(`终端 · ${tab.cwd || "~"}`, `Terminal · ${tab.cwd || "~"}`);

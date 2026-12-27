@@ -1,4 +1,4 @@
-import type { Project, Work, WorkCardRef, WorkKind } from "./api.ts";
+import type { GitDiffScope, Project, Work, WorkCardRef, WorkKind } from "./api.ts";
 import { basenameOfPath, canonicalizeFileRef, parseLocalFileRef } from "./fileRef.ts";
 import { tr } from "./i18n.ts";
 import { SCENE_WIDTH_SPEC, clampPaneWidth, type StorageLike } from "./paneWidth.ts";
@@ -71,6 +71,9 @@ export type WorkbenchTab =
       repoName: string;
       relPath: string;
       status: string;
+      branch?: string;
+      dirName?: string;
+      diffScope?: GitDiffScope;
       pinned?: boolean;
     };
 
@@ -107,6 +110,9 @@ export function makeDiffCenterTab(params: {
   repoName: string;
   relPath: string;
   status: string;
+  branch?: string;
+  dirName?: string;
+  diffScope?: GitDiffScope;
 }): DocumentTab {
   const title = basenameOfPath(params.relPath) || params.relPath;
   return {
@@ -237,6 +243,7 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
     ) {
       return null;
     }
+    const diffScope = raw.diffScope === "branch" || raw.diffScope === "working" ? raw.diffScope : undefined;
     return {
       id,
       kind,
@@ -245,6 +252,9 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
       repoName: raw.repoName,
       relPath: raw.relPath,
       status: raw.status,
+      ...(isNonEmptyString(raw.branch) ? { branch: raw.branch } : {}),
+      ...(isNonEmptyString(raw.dirName) ? { dirName: raw.dirName } : {}),
+      ...(diffScope ? { diffScope } : {}),
       ...pinned,
     };
   }

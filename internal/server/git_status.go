@@ -10,8 +10,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -119,6 +121,246 @@ func inspectGitRepoStatusWithRunner(ctx context.Context, proj store.Project, run
 	}
 	res.Files = parsed.files
 	return res
+}
+
+func countCommitsAheadWithRunner(ctx context.Context, repoPath, baseRef string, runner gitRunnerFunc) int {
+	if strings.TrimSpace(baseRef) == "" || procutil.IsUNCOrDevicePath(repoPath) {
+		return 0
+	}
+	out, err := runner(ctx, repoPath, "rev-list", "--count", baseRef+"..HEAD")
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func resolveMergeBaseWithRunner(ctx context.Context, repoPath, baseRef string, runner gitRunnerFunc) string {
+	if strings.TrimSpace(baseRef) == "" || procutil.IsUNCOrDevicePath(repoPath) {
+		return ""
+	}
+	out, err := runner(ctx, repoPath, "merge-base", baseRef, "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func inspectGitBranchStatusWithRunner(ctx context.Context, proj store.Project, baseRef string, runner gitRunnerFunc) gitRepoStatus {
+	res := inspectGitRepoStatusWithRunner(ctx, proj, runner)
+	if !res.IsGitRepo || res.Error != "" || strings.TrimSpace(baseRef) == "" {
+		return res
+	}
+	mb := resolveMergeBaseWithRunner(ctx, proj.Path, baseRef, runner)
+	if mb == "" {
+		return res
+	}
+	nsOut, err := runner(ctx, proj.Path, "diff", "--name-status", "-z", mb)
+	if err != nil {
+		return res
+	}
+	files := parseGitDiffNameStatusZ(proj.Path, nsOut)
+	stats := map[string]gitNumstatPair{}
+	if len(files) > 0 {
+		if numOut, nErr := runner(ctx, proj.Path, "diff", "--numstat", "-z", mb); nErr == nil {
+			parseGitNumstatZ(numOut, stats)
+		}
+	}
+	seen := make(map[string]struct{}, len(files))
+	for i := range files {
+		st := stats[files[i].RelPath]
+		files[i].Additions = st.add
+		files[i].Deletions = st.del
+		seen[files[i].RelPath] = struct{}{}
+	}
+	// Preserve untracked files from working tree status (git diff <base> only covers tracked paths).
+	for _, f := range res.Files {
+		if f.Status == "U" {
+			if _, ok := seen[f.RelPath]; !ok {
+				files = append(files, f)
+				seen[f.RelPath] = struct{}{}
+			}
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return strings.ToLower(files[i].RelPath) < strings.ToLower(files[j].RelPath)
+	})
+	res.Files = files
+	return res
+}
+
+func parseGitDiffNameStatusZ(repoPath string, raw []byte) []gitChangeFile {
+	tokens := bytes.Split(raw, []byte{0})
+	files := make([]gitChangeFile, 0, len(tokens)/2)
+	for i := 0; i < len(tokens); i++ {
+		if len(tokens[i]) == 0 {
+			continue
+		}
+		code := string(tokens[i])
+		if len(code) == 0 {
+			continue
+		}
+		ch := code[0]
+		if (ch == 'R' || ch == 'C') && i+2 < len(tokens) {
+			origSlash := filepath.ToSlash(string(tokens[i+1]))
+			relSlash := filepath.ToSlash(string(tokens[i+2]))
+			i += 2
+			if relSlash == "" {
+				continue
+			}
+			files = append(files, gitChangeFile{
+				Path:     filepath.Join(repoPath, filepath.FromSlash(relSlash)),
+				RelPath:  relSlash,
+				OrigPath: origSlash,
+				Status:   string(ch),
+			})
+			continue
+		}
+		if i+1 >= len(tokens) {
+			break
+		}
+		relSlash := filepath.ToSlash(string(tokens[i+1]))
+		i++
+		if relSlash == "" {
+			continue
+		}
+		status := "M"
+		switch ch {
+		case 'A', 'D', 'R', 'C':
+			status = string(ch)
+		}
+		files = append(files, gitChangeFile{
+			Path:    filepath.Join(repoPath, filepath.FromSlash(relSlash)),
+			RelPath: relSlash,
+			Status:  status,
+		})
+	}
+	return files
+}
+
+func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope string) []gitRepoStatus {
+	if len(tp.Projects) == 0 {
+		return []gitRepoStatus{}
+	}
+	inspection, _ := s.prepareRepos(ctx, tp.Projects, tp.ID)
+	var signals []engine.WorktreeAgentSignal
+	if inspection.signals != nil {
+		signals, _ = inspection.signals()
+	}
+
+	exactByProj := make(map[string]discoveredRepo, len(inspection.repos))
+	for _, dr := range inspection.repos {
+		if dr.exact {
+			exactByProj[canonicalPath(dr.project.Path)] = dr
+		}
+	}
+
+	out := make([]gitRepoStatus, 0, len(tp.Projects))
+	seenPath := map[string]bool{}
+	for _, proj := range tp.Projects {
+		projKey := canonicalPath(proj.Path)
+		dr, ok := exactByProj[projKey]
+		if !ok || len(dr.list) == 0 {
+			if seenPath[projKey] {
+				continue
+			}
+			seenPath[projKey] = true
+			st := inspectGitRepoStatus(ctx, proj)
+			st.DirName = filepath.Base(proj.Path)
+			out = append(out, st)
+			continue
+		}
+
+		var mainWT parsedWorktree
+		canonByIdx := make([]string, len(dr.list))
+		for i, w := range dr.list {
+			if w.IsMain {
+				mainWT = w
+			}
+			canonByIdx[i] = canonicalPath(w.Path)
+		}
+		mainBranch := ""
+		if !mainWT.Detached {
+			mainBranch = mainWT.Branch
+		}
+		buckets := attributeWorktreeSignals(dr.list, canonByIdx, mainWT, signals, tp.ID)
+
+		activeIdxs := make([]int, 0, len(dr.list))
+		for i, w := range dr.list {
+			if w.Prunable || w.Path == "" || canonByIdx[i] == "" || seenPath[canonByIdx[i]] {
+				continue
+			}
+			seenPath[canonByIdx[i]] = true
+			activeIdxs = append(activeIdxs, i)
+		}
+
+		results := make([]gitRepoStatus, len(activeIdxs))
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 4)
+		for pos, idx := range activeIdxs {
+			w, b := dr.list[idx], buckets[idx]
+			wtPath := w.Path
+			if canonByIdx[idx] == projKey {
+				wtPath = proj.Path
+			}
+			slots <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-slots }()
+				wtProj := store.Project{ID: proj.ID, Name: proj.Name, Path: wtPath}
+				aheadMain := 0
+				if !w.IsMain && w.Head != "" && mainWT.Head != "" && w.Head != mainWT.Head {
+					aheadMain = countCommitsAheadWithRunner(ctx, wtPath, mainWT.Head, runGit)
+				}
+				var st gitRepoStatus
+				if scope == "branch" && !w.IsMain && aheadMain > 0 {
+					st = inspectGitBranchStatusWithRunner(ctx, wtProj, mainWT.Head, runGit)
+				} else {
+					st = inspectGitRepoStatus(ctx, wtProj)
+				}
+				st.DirName, st.MainBranch = filepath.Base(wtPath), mainBranch
+				st.IsMain, st.IsWorktree, st.AheadMain = w.IsMain, !w.IsMain, aheadMain
+				st.TopicID, st.TopicTitle, st.IsCurrentTopic = b.topicID, b.topicTitle, b.isCurrent
+				if len(b.agents) > 0 {
+					agents := append([]worktreeAgentView(nil), b.agents...)
+					sort.Slice(agents, func(a, c int) bool {
+						if agents[a].Working != agents[c].Working {
+							return agents[a].Working
+						}
+						return agents[a].DisplayName < agents[c].DisplayName
+					})
+					st.Agents = agents
+				}
+				results[pos] = st
+			})
+		}
+		wg.Wait()
+		out = append(out, results...)
+	}
+	return out
+}
+
+func resolveWorktreeBranchBase(ctx context.Context, repoPath string) string {
+	isGit, list, err := listProjectGitWorktrees(ctx, repoPath)
+	if !isGit || err != nil {
+		return ""
+	}
+	targetKey := canonicalPath(repoPath)
+	var mainHead string
+	isLinked := false
+	for _, w := range list {
+		if w.IsMain {
+			mainHead = w.Head
+		} else if canonicalPath(w.Path) == targetKey {
+			isLinked = true
+		}
+	}
+	if !isLinked || mainHead == "" {
+		return ""
+	}
+	return resolveMergeBaseWithRunner(ctx, repoPath, mainHead, runGit)
 }
 
 func collectGitNumstatsWithRunner(ctx context.Context, repoPath string, needUnstaged, needStaged bool, runner gitRunnerFunc) map[string]gitNumstatPair {

@@ -51,16 +51,25 @@ type gitChangeFile struct {
 }
 
 type gitRepoStatus struct {
-	ProjectID   string          `json:"projectId"`
-	ProjectName string          `json:"projectName"`
-	ProjectPath string          `json:"projectPath"`
-	IsGitRepo   bool            `json:"isGitRepo"`
-	Branch      string          `json:"branch,omitempty"`
-	Upstream    string          `json:"upstream,omitempty"`
-	Ahead       int             `json:"ahead,omitempty"`
-	Behind      int             `json:"behind,omitempty"`
-	Files       []gitChangeFile `json:"files"`
-	Error       string          `json:"error,omitempty"`
+	ProjectID      string              `json:"projectId"`
+	ProjectName    string              `json:"projectName"`
+	ProjectPath    string              `json:"projectPath"`
+	DirName        string              `json:"dirName,omitempty"`
+	MainBranch     string              `json:"mainBranch,omitempty"`
+	IsGitRepo      bool                `json:"isGitRepo"`
+	IsWorktree     bool                `json:"isWorktree,omitempty"`
+	IsMain         bool                `json:"isMain,omitempty"`
+	Branch         string              `json:"branch,omitempty"`
+	Upstream       string              `json:"upstream,omitempty"`
+	Ahead          int                 `json:"ahead,omitempty"`
+	Behind         int                 `json:"behind,omitempty"`
+	AheadMain      int                 `json:"aheadMain,omitempty"`
+	TopicID        string              `json:"topicId,omitempty"`
+	TopicTitle     string              `json:"topicTitle,omitempty"`
+	IsCurrentTopic bool                `json:"isCurrentTopic,omitempty"`
+	Agents         []worktreeAgentView `json:"agents,omitempty"`
+	Files          []gitChangeFile     `json:"files"`
+	Error          string              `json:"error,omitempty"`
 }
 
 func (s *Server) handleCreateTopicFS(w http.ResponseWriter, r *http.Request) {
@@ -462,17 +471,17 @@ func sortFSSearchHits(hits []fsSearchHit) {
 
 func (s *Server) handleTopicGitStatus(w http.ResponseWriter, r *http.Request) {
 	topicID := strings.TrimSpace(r.PathValue("id"))
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope != "branch" {
+		scope = "working"
+	}
 	tp, err := s.store.GetTopic(r.Context(), topicID)
 	if err != nil {
 		writeErrOrNotFound(w, http.StatusInternalServerError, err)
 		return
 	}
 
-	repos := make([]gitRepoStatus, 0, len(tp.Projects))
-	for _, proj := range tp.Projects {
-		repos = append(repos, inspectGitRepoStatus(r.Context(), proj))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+	writeJSON(w, http.StatusOK, map[string]any{"repos": s.inspectTopicGitRepos(r.Context(), tp, scope)})
 }
 
 func countSmallTextLines(path string) int {
@@ -505,6 +514,10 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 	topicID := strings.TrimSpace(r.PathValue("id"))
 	repoPath := strings.TrimSpace(r.URL.Query().Get("repo"))
 	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope != "branch" {
+		scope = "working"
+	}
 	if relPath == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("path is required"))
 		return
@@ -516,23 +529,32 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var matchedProj *store.Project
+	var matchedRoot, matchedName string
 	cleanRepo := filepath.Clean(repoPath)
+	cleanCanon := canonicalPath(cleanRepo)
 	for i := range tp.Projects {
 		if repoPath == "" && i == 0 {
-			matchedProj = &tp.Projects[i]
+			matchedRoot, matchedName = tp.Projects[i].Path, tp.Projects[i].Name
 			break
 		}
-		if procutil.SamePath(tp.Projects[i].Path, cleanRepo) {
-			matchedProj = &tp.Projects[i]
+		if procutil.SamePath(tp.Projects[i].Path, cleanRepo) || (cleanCanon != "" && canonicalPath(tp.Projects[i].Path) == cleanCanon) {
+			matchedRoot, matchedName = tp.Projects[i].Path, tp.Projects[i].Name
 			break
 		}
 	}
-	if matchedProj == nil {
+	if matchedRoot == "" && repoPath != "" && !procutil.IsUNCOrDevicePath(repoPath) {
+		for _, wtRoot := range s.topicWorktreeRoots(r.Context(), tp) {
+			if procutil.SamePath(wtRoot, cleanRepo) || (cleanCanon != "" && canonicalPath(wtRoot) == cleanCanon) {
+				matchedRoot, matchedName = wtRoot, filepath.Base(wtRoot)
+				break
+			}
+		}
+	}
+	if matchedRoot == "" {
 		writeErr(w, http.StatusForbidden, errors.New("repo is not attached to this topic"))
 		return
 	}
-	if procutil.IsUNCOrDevicePath(matchedProj.Path) {
+	if procutil.IsUNCOrDevicePath(matchedRoot) {
 		writeErr(w, http.StatusBadRequest, errors.New("UNC, device, and remote file:// paths are not supported"))
 		return
 	}
@@ -542,7 +564,7 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("invalid relative path"))
 		return
 	}
-	target, resErr := procutil.ResolveWithinRoot(matchedProj.Path, cleanRel, procutil.ResolveRootOptions{
+	target, resErr := procutil.ResolveWithinRoot(matchedRoot, cleanRel, procutil.ResolveRootOptions{
 		AllowOSSegments: true,
 	})
 	if resErr != nil {
@@ -558,7 +580,7 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 	relSlash := filepath.ToSlash(cleanRel)
 
 	// Check if file is untracked.
-	porcelain, _ := runGit(r.Context(), matchedProj.Path, "status", "--porcelain=v1", "--", relSlash)
+	porcelain, _ := runGit(r.Context(), matchedRoot, "status", "--porcelain=v1", "--", relSlash)
 	isUntracked := strings.HasPrefix(string(porcelain), "??")
 
 	var diffText string
@@ -568,12 +590,23 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 	if isUntracked && targetExists {
 		diffText, truncated, isBinary = buildUntrackedDiff(target, relSlash)
 	} else if !isUntracked {
-		// Compare working tree + index against HEAD; fallback for unborn HEAD.
-		out, diffErr := runGit(r.Context(), matchedProj.Path, "diff", "--no-color", "HEAD", "--", relSlash)
-		if diffErr != nil {
-			stagedOut, _ := runGit(r.Context(), matchedProj.Path, "diff", "--no-color", "--cached", "--", relSlash)
-			unstagedOut, _ := runGit(r.Context(), matchedProj.Path, "diff", "--no-color", "--", relSlash)
-			out = append(stagedOut, unstagedOut...)
+		var out []byte
+		var diffErr error
+		if scope == "branch" {
+			if baseRef := resolveWorktreeBranchBase(r.Context(), matchedRoot); baseRef != "" {
+				out, diffErr = runGit(r.Context(), matchedRoot, "diff", "--no-color", baseRef, "--", relSlash)
+			} else {
+				diffErr = errors.New("no branch base")
+			}
+		}
+		if scope != "branch" || diffErr != nil {
+			// Compare working tree + index against HEAD; fallback for unborn HEAD.
+			out, diffErr = runGit(r.Context(), matchedRoot, "diff", "--no-color", "HEAD", "--", relSlash)
+			if diffErr != nil {
+				stagedOut, _ := runGit(r.Context(), matchedRoot, "diff", "--no-color", "--cached", "--", relSlash)
+				unstagedOut, _ := runGit(r.Context(), matchedRoot, "diff", "--no-color", "--", relSlash)
+				out = append(stagedOut, unstagedOut...)
+			}
 		}
 		if len(out) > maxGitDiffBytes {
 			out = out[:maxGitDiffBytes]
@@ -586,14 +619,15 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"repoPath":  matchedProj.Path,
-		"repoName":  matchedProj.Name,
+		"repoPath":  matchedRoot,
+		"repoName":  matchedName,
 		"relPath":   relSlash,
 		"fullPath":  target,
 		"diff":      diffText,
 		"truncated": truncated,
 		"isBinary":  isBinary,
 		"untracked": isUntracked,
+		"scope":     scope,
 	})
 }
 

@@ -1,13 +1,21 @@
-import { MessageSquareQuote } from "lucide-react";
-import type { GitRepoStatus, Work } from "../../lib/api";
+import { ArrowUpRight, ChevronDown, ChevronRight, FolderOpen, MessageSquareQuote } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { Agent, GitDiffScope, GitRepoStatus, Work } from "../../lib/api";
 import { CLOWDER_FILE_REF_MIME } from "../../lib/composerDrag";
 import { useI18n } from "../../lib/i18n";
 import { makeDiffCenterTab, type CenterTab } from "../../lib/workbenchTabs";
 import { formatRelativeWorkTime, getWorkKindLabel } from "../../lib/workFormat";
 import { formatWorkToken } from "../../lib/works";
+import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { useFileActions } from "../../ui/FileContextMenu";
 import { shortenHomePath } from "../../ui/FolderPickerPopover";
-import { splitRelPath } from "./sceneUtils";
+import { resolveWorktreeAgent, type BrowsingWorktree } from "../../ui/WorktreePopoverViews";
+import {
+  partitionChangeRepos,
+  pickDefaultExpandedChangePath,
+  splitRelPath,
+  type ChangeRepoGroup,
+} from "./sceneUtils";
 
 export function SceneWorksList({
   topicWorks,
@@ -103,12 +111,16 @@ export function SceneWorksList({
 function SceneChangeFileRow({
   repo,
   file,
+  diffScope,
+  indented,
   openTabIds,
   onOpenDiff,
   onQuoteFile,
 }: {
   repo: GitRepoStatus;
   file: GitRepoStatus["files"][number];
+  diffScope: GitDiffScope;
+  indented: boolean;
   openTabIds: Set<string>;
   onOpenDiff: (tab: CenterTab) => void;
   onQuoteFile: (refText: string) => void;
@@ -116,21 +128,25 @@ function SceneChangeFileRow({
   const { L } = useI18n();
   const fileActions = useFileActions();
   const { fileName, dirPart } = splitRelPath(file.relPath);
+  const quotePrefix = repo.dirName || repo.projectName;
   const tab = makeDiffCenterTab({
     repoPath: repo.projectPath,
     repoName: repo.projectName,
     relPath: file.relPath,
     status: file.status,
+    branch: repo.branch,
+    dirName: repo.dirName,
+    diffScope,
   });
   const isSelected = openTabIds.has(tab.id);
-  const fileRef = `\`${repo.projectName}/${file.relPath}\``;
+  const fileRef = `\`${quotePrefix}/${file.relPath}\``;
 
   return (
     <div
       role="button"
       tabIndex={0}
       draggable
-      className={`tree-row scene-change-row${isSelected ? " is-selected" : ""}`}
+      className={`tree-row scene-change-row${indented ? " is-indented" : ""}${isSelected ? " is-selected" : ""}`}
       title={L(
         `${file.path}（可拖入对话引用，右键更多操作）`,
         `${file.path} (drag to quote, right-click for more)`,
@@ -156,7 +172,7 @@ function SceneChangeFileRow({
         });
       }}
     >
-      <span className={`git-status-badge is-${file.status.toLowerCase()}`}>{file.status}</span>
+      <span className={`git-status-badge is-${file.status === "C" ? "r" : file.status.toLowerCase()}`}>{file.status}</span>
       <span className="tree-hit-main">
         <span className="tree-row-name">{fileName}</span>
         {dirPart && <span className="tree-hit-sub">{dirPart}</span>}
@@ -183,8 +199,195 @@ function SceneChangeFileRow({
   );
 }
 
+function toBrowsingWorktree(repo: GitRepoStatus): BrowsingWorktree {
+  const branch = repo.branch || repo.dirName || repo.projectName;
+  return {
+    projectId: repo.projectId,
+    path: repo.projectPath,
+    branch,
+    dirName: repo.dirName || repo.projectName,
+  };
+}
+
+function SceneChangeGroupHead({
+  group,
+  expanded,
+  agents,
+  onToggle,
+  onBrowseWorktree,
+  onSelectTopic,
+}: {
+  group: ChangeRepoGroup;
+  expanded: boolean;
+  agents: Agent[];
+  onToggle: () => void;
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
+  onSelectTopic?: (topicId: string) => void;
+}) {
+  const { L } = useI18n();
+  const { repo, files, committedOnly } = group;
+  const branchLabel = repo.branch || repo.dirName || repo.projectName;
+  const aheadMain = repo.aheadMain ?? 0;
+  const visibleAgents = (repo.agents ?? []).slice(0, 2);
+  const canJumpTopic = Boolean(onSelectTopic && repo.topicId && !repo.isCurrentTopic);
+  const hasQuickActions = Boolean(onBrowseWorktree || canJumpTopic);
+  const countLabel = committedOnly ? L(`${aheadMain} 提交`, `${aheadMain}c`) : String(files.length);
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-expanded={expanded}
+      className={`scene-change-group-head${repo.isCurrentTopic ? " is-current" : ""}${hasQuickActions ? " has-acts" : ""}`}
+      title={shortenHomePath(repo.projectPath)}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onToggle();
+        }
+      }}
+    >
+      <span className="scene-change-chev" aria-hidden="true">
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </span>
+      <span className="scene-change-group-main">
+        <span className="scene-change-group-line1">
+          <span className="scene-change-branch">{branchLabel}</span>
+          {repo.isCurrentTopic ? (
+            <span className="scene-change-here">{L("当前", "Current")}</span>
+          ) : repo.isMain ? (
+            <span className="scene-change-main-tag">{L("主仓", "Main")}</span>
+          ) : null}
+        </span>
+        {(repo.topicTitle || aheadMain > 0) && (
+          <span className="scene-change-group-sub">
+            {aheadMain > 0 && (
+              <span className="scene-change-ahead">
+                {L(`${aheadMain} 提交待合`, `${aheadMain} ahead`)}
+                {repo.topicTitle ? " · " : ""}
+              </span>
+            )}
+            {repo.topicTitle}
+          </span>
+        )}
+      </span>
+      <span className="scene-change-group-right">
+        {visibleAgents.length > 0 && (
+          <span className="scene-change-agents">
+            {visibleAgents.map((wa) => {
+              const ag = resolveWorktreeAgent(agents, wa);
+              return (
+                <span
+                  key={wa.agentId}
+                  className="scene-change-av"
+                  title={wa.working ? L(`${ag.displayName}（干活中）`, `${ag.displayName} (working)`) : ag.displayName}
+                >
+                  <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} />
+                  {wa.working && <span className="scene-change-av-dot" />}
+                </span>
+              );
+            })}
+          </span>
+        )}
+        <span className="scene-change-count">{countLabel}</span>
+        {hasQuickActions && (
+          <span className="scene-change-acts">
+            {onBrowseWorktree && (
+              <button
+                type="button"
+                className="scene-change-mini-btn"
+                title={L("在文件树查看此目录", "Browse folder in files panel")}
+                aria-label={L(`在文件树查看 ${branchLabel}`, `Browse ${branchLabel}`)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onBrowseWorktree(toBrowsingWorktree(repo));
+                }}
+              >
+                <FolderOpen size={12.5} strokeWidth={1.85} />
+              </button>
+            )}
+            {canJumpTopic && repo.topicId && onSelectTopic && (
+              <button
+                type="button"
+                className="scene-change-mini-btn"
+                title={L(`跳转到话题「${repo.topicTitle || "归属话题"}」`, `Jump to "${repo.topicTitle || "topic"}"`)}
+                aria-label={L("跳转到归属话题", "Jump to owning topic")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectTopic(repo.topicId!);
+                }}
+              >
+                <ArrowUpRight size={12.5} strokeWidth={1.85} />
+              </button>
+            )}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function SceneCleanWorktreesFooter({
+  cleanRepos,
+  onBrowseWorktree,
+}: {
+  cleanRepos: GitRepoStatus[];
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
+}) {
+  const { L } = useI18n();
+  const [open, setOpen] = useState(false);
+  if (cleanRepos.length === 0) return null;
+
+  return (
+    <div className="scene-change-clean-footer">
+      <button
+        type="button"
+        className="scene-change-clean-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? <ChevronDown size={12.5} /> : <ChevronRight size={12.5} />}
+        <span>
+          {L(
+            `其余 ${cleanRepos.length} 个工作区无更改`,
+            `${cleanRepos.length} clean ${cleanRepos.length === 1 ? "workspace" : "workspaces"}`,
+          )}
+        </span>
+      </button>
+      {open &&
+        cleanRepos.map((repo) => {
+          const branchLabel = repo.branch || repo.dirName || repo.projectName;
+          return (
+            <div key={repo.projectPath} className="scene-change-clean-row" title={shortenHomePath(repo.projectPath)}>
+              <code className="scene-change-clean-branch">{branchLabel}</code>
+              <span className="scene-change-clean-right">
+                <span>{repo.isMain ? L("主仓 · 干净", "Main · clean") : L("干净", "Clean")}</span>
+                {onBrowseWorktree && (
+                  <button
+                    type="button"
+                    className="scene-change-mini-btn"
+                    title={L("在文件树查看此目录", "Browse folder in files panel")}
+                    aria-label={L(`在文件树查看 ${branchLabel}`, `Browse ${branchLabel}`)}
+                    onClick={() => onBrowseWorktree(toBrowsingWorktree(repo))}
+                  >
+                    <FolderOpen size={12} strokeWidth={1.85} />
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
 export function SceneChangesList({
-  changeRepos,
+  topicId,
+  gitRepos,
+  diffScope,
+  onDiffScopeChange,
+  agents = [],
   gitLoading,
   gitLoaded,
   gitError,
@@ -192,8 +395,14 @@ export function SceneChangesList({
   openTabIds,
   onOpenDiff,
   onQuoteFile,
+  onBrowseWorktree,
+  onSelectTopic,
 }: {
-  changeRepos: GitRepoStatus[];
+  topicId: string;
+  gitRepos: GitRepoStatus[];
+  diffScope: GitDiffScope;
+  onDiffScopeChange: (scope: GitDiffScope) => void;
+  agents?: Agent[];
   gitLoading: boolean;
   gitLoaded: boolean;
   gitError: string | null;
@@ -201,9 +410,25 @@ export function SceneChangesList({
   openTabIds: Set<string>;
   onOpenDiff: (tab: CenterTab) => void;
   onQuoteFile: (refText: string) => void;
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
+  onSelectTopic?: (topicId: string) => void;
 }) {
   const { L } = useI18n();
-  const q = searchQuery.trim().toLowerCase();
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
+  const q = searchQuery.trim();
+
+  const { activeGroups, cleanRepos, isMultiGroup } = useMemo(
+    () => partitionChangeRepos(gitRepos, diffScope, searchQuery),
+    [gitRepos, diffScope, searchQuery],
+  );
+  const defaultOpenPath = useMemo(
+    () => pickDefaultExpandedChangePath(activeGroups),
+    [activeGroups],
+  );
+
+  useEffect(() => {
+    setExpandedMap({});
+  }, [topicId]);
 
   if (gitLoading && !gitLoaded) {
     return <div className="scene-empty-note">{L("正在读取更改…", "Loading changes…")}</div>;
@@ -215,49 +440,107 @@ export function SceneChangesList({
       </div>
     );
   }
-  if (changeRepos.length === 0) {
-    return <div className="scene-empty-note">{L("当前工作区没有未提交更改", "No uncommitted changes")}</div>;
+  if (activeGroups.length === 0) {
+    if (q) {
+      return <div className="scene-empty-note">{L("未找到匹配更改", "No matching changes")}</div>;
+    }
+    return (
+      <>
+        <div className="scene-empty-note">
+          {diffScope === "branch"
+            ? L("当前各工作区相对主干无更改", "No changes vs main across workspaces")
+            : L("当前工作区没有未提交更改", "No uncommitted changes")}
+        </div>
+        {isMultiGroup && <SceneCleanWorktreesFooter cleanRepos={cleanRepos} onBrowseWorktree={onBrowseWorktree} />}
+      </>
+    );
   }
 
-  const filteredRepos = changeRepos
-    .map((repo) => ({
-      repo,
-      files: q
-        ? repo.files.filter(
-            (file) => file.relPath.toLowerCase().includes(q) || file.path.toLowerCase().includes(q),
-          )
-        : repo.files,
-    }))
-    .filter(({ repo, files }) => files.length > 0 || Boolean(repo.error));
-
-  if (filteredRepos.length === 0) {
-    return <div className="scene-empty-note">{L("未找到匹配更改", "No matching changes")}</div>;
+  if (!isMultiGroup) {
+    const [{ repo, files }] = activeGroups;
+    return (
+      <div className="repo-block">
+        {repo.error && <div className="scene-empty-note">{repo.error}</div>}
+        {files.map((file) => (
+          <SceneChangeFileRow
+            key={file.path}
+            repo={repo}
+            file={file}
+            diffScope={diffScope}
+            indented={false}
+            openTabIds={openTabIds}
+            onOpenDiff={onOpenDiff}
+            onQuoteFile={onQuoteFile}
+          />
+        ))}
+      </div>
+    );
   }
 
-  const showRepoName = filteredRepos.length > 1;
+  const toggleGroup = (path: string, currentlyOpen: boolean) => {
+    setExpandedMap((prev) => ({ ...prev, [path]: !currentlyOpen }));
+  };
+
   return (
     <>
-      {filteredRepos.map(({ repo, files }) => (
-        <div key={repo.projectId || repo.projectPath} className="repo-block">
-          {showRepoName && (
-            <div className="scene-change-repo" title={shortenHomePath(repo.projectPath)}>
-              {repo.projectName}
-              {repo.branch ? ` · ${repo.branch}` : ""}
-            </div>
-          )}
-          {repo.error && <div className="scene-empty-note">{repo.error}</div>}
-          {files.map((file) => (
-            <SceneChangeFileRow
-              key={file.path}
-              repo={repo}
-              file={file}
-              openTabIds={openTabIds}
-              onOpenDiff={onOpenDiff}
-              onQuoteFile={onQuoteFile}
+      {activeGroups.map((group) => {
+        const { repo, files, committedOnly } = group;
+        const expanded = q
+          ? true
+          : (expandedMap[repo.projectPath] ?? repo.projectPath === defaultOpenPath);
+        const mainName = repo.mainBranch || "main";
+        return (
+          <div key={repo.projectPath} className="scene-change-group">
+            <SceneChangeGroupHead
+              group={group}
+              expanded={expanded}
+              agents={agents}
+              onToggle={() => toggleGroup(repo.projectPath, expanded)}
+              onBrowseWorktree={onBrowseWorktree}
+              onSelectTopic={onSelectTopic}
             />
-          ))}
-        </div>
-      ))}
+            {expanded && (
+              <>
+                {repo.error && <div className="scene-empty-note">{repo.error}</div>}
+                {committedOnly ? (
+                  <div className="scene-change-committed-hint">
+                    <span>
+                      {L(
+                        `工作区干净 · 有 ${repo.aheadMain} 笔已提交未合入 ${mainName}`,
+                        `Clean · ${repo.aheadMain} ${repo.aheadMain === 1 ? "commit" : "commits"} ahead of ${mainName}`,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="scene-change-link"
+                      onClick={() => {
+                        setExpandedMap((prev) => ({ ...prev, [repo.projectPath]: true }));
+                        onDiffScopeChange("branch");
+                      }}
+                    >
+                      {L("查看分支更改", "View branch diff")}
+                    </button>
+                  </div>
+                ) : (
+                  files.map((file) => (
+                    <SceneChangeFileRow
+                      key={file.path}
+                      repo={repo}
+                      file={file}
+                      diffScope={diffScope}
+                      indented
+                      openTabIds={openTabIds}
+                      onOpenDiff={onOpenDiff}
+                      onQuoteFile={onQuoteFile}
+                    />
+                  ))
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {!q && <SceneCleanWorktreesFooter cleanRepos={cleanRepos} onBrowseWorktree={onBrowseWorktree} />}
     </>
   );
 }

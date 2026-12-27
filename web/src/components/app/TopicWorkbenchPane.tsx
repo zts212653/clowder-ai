@@ -10,6 +10,7 @@ import { FileActionProvider } from "../../ui/FileContextMenu";
 import { PaneResizer } from "../../ui/PaneResizer";
 import { SaveWorkProvider } from "../../ui/SaveWork";
 import { ScenePanel } from "../scene/ScenePanel";
+import { isPathUnderRoot } from "../scene/sceneUtils";
 import type { BrowsingWorktree } from "../../ui/WorktreePopover";
 import { OpenVisualContext } from "../markdown/HtmlVisualFrame";
 import { WorkbenchTabContent } from "./WorkbenchTabContent";
@@ -394,6 +395,8 @@ function TopicSceneSlot({
       resizer={<TopicSceneResizer activeTopicId={activeTopic.id} prefs={prefs} workbench={workbench} />}
       topic={activeTopic}
       projects={workspace.projects}
+      agents={workspace.agents}
+      worktreeRepos={worktrees.worktreeRepos}
       topicWorks={activeTopicWorks}
       watchClientId={stream.watchClientId}
       fsReconnectTick={stream.fsReconnectTick}
@@ -413,7 +416,14 @@ function TopicSceneSlot({
       }}
       revealTarget={workbench.revealTreeTarget}
       browseWorktree={worktrees.browseWorktree}
+      onBrowseWorktree={(wt) => {
+        const isMain = worktrees.worktreeRepos.some((r) => r.worktrees.some((w) => w.isMain && w.path === wt.path));
+        worktrees.setBrowseWorktree(isMain ? null : wt);
+        workbench.setSceneExpanded(false);
+        workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
+      }}
       onResetBrowseWorktree={() => worktrees.setBrowseWorktree(null)}
+      onSelectTopic={openTopicById}
       onOpenFile={(fileRef) =>
         workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
       }
@@ -471,6 +481,29 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
         }
         onQuoteFile={workbench.quoteInlineInChat}
         onRevealInFileTree={(absPath) => {
+          let matchedDerived: BrowsingWorktree | null = null;
+          for (const repo of props.worktrees.worktreeRepos) {
+            for (const wt of repo.worktrees) {
+              if (!wt.isMain && !wt.prunable && isPathUnderRoot(absPath, wt.path)) {
+                matchedDerived = {
+                  projectId: repo.projectId,
+                  path: wt.path,
+                  branch: wt.branch,
+                  dirName: wt.dirName,
+                };
+                break;
+              }
+            }
+            if (matchedDerived) break;
+          }
+          if (matchedDerived) {
+            props.worktrees.setBrowseWorktree(matchedDerived);
+          } else if (
+            props.worktrees.browseWorktree &&
+            activeTopic.projects.some((p) => isPathUnderRoot(absPath, p.path))
+          ) {
+            props.worktrees.setBrowseWorktree(null);
+          }
           workbench.setSceneExpanded(false);
           workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
           workbench.setRevealTreeTarget((prev) => ({ path: absPath, seq: (prev?.seq ?? 0) + 1 }));

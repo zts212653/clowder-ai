@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -356,5 +357,164 @@ func TestParseGitPorcelainV2ZCopyAndDoubleNULConsumption(t *testing.T) {
 	}
 	if conf, ok := byRel["冲突 文件.go"]; !ok || !conf.Conflicted || !conf.Staged || !conf.Unstaged {
 		t.Fatalf("unexpected conflict entry: %+v", conf)
+	}
+}
+
+func TestTopicGitStatusAndDiffWorktrees(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "repo-main")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, mainRepo, "init", "-b", "main")
+	for name, content := range map[string]string{
+		"keep.txt":   "line1\n",
+		"delete.txt": "bye\n",
+		"old.txt":    "rename me\n",
+	} {
+		if err := os.WriteFile(filepath.Join(mainRepo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runTestGit(t, mainRepo, "add", ".")
+	runTestGit(t, mainRepo, "commit", "-m", "initial")
+
+	// Linked worktree 1: uncommitted tracked modification + untracked UTF-8/space file.
+	wipTree := filepath.Join(base, "repo-wip")
+	runTestGit(t, mainRepo, "worktree", "add", "-b", "feat/wip", wipTree)
+	if err := os.WriteFile(filepath.Join(wipTree, "keep.txt"), []byte("line1\nwip edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wipTree, "草稿 note.md"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Linked worktree 2: clean working tree with 1 committed change ahead of main (A/M/D/R).
+	committedTree := filepath.Join(base, "repo-committed")
+	runTestGit(t, mainRepo, "worktree", "add", "-b", "fix/committed", committedTree)
+	if err := os.WriteFile(filepath.Join(committedTree, "keep.txt"), []byte("line1\ncommitted edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(committedTree, "added.go"), []byte("package p\nvar X = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(committedTree, "delete.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, committedTree, "mv", "old.txt", "renamed.txt")
+	runTestGit(t, committedTree, "add", "-A")
+	runTestGit(t, committedTree, "commit", "-m", "committed work")
+
+	// Unrelated external git repo (must remain forbidden for git/diff).
+	otherRepo := filepath.Join(base, "external-repo")
+	if err := os.MkdirAll(otherRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, otherRepo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(otherRepo, "secret.txt"), []byte("nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ts, tp, cleanup := setupTopicServerWithRepo(t, mainRepo)
+	defer cleanup()
+
+	fetchStatus := func(scope string) map[string]gitRepoStatus {
+		endpoint := ts.URL + "/api/v1/topics/" + tp.ID + "/git/status"
+		if scope != "" {
+			endpoint += "?scope=" + url.QueryEscape(scope)
+		}
+		resp, err := http.Get(endpoint)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET git/status(%s) failed: err=%v resp=%v", scope, err, resp)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Repos []gitRepoStatus `json:"repos"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode git/status(%s): %v", scope, err)
+		}
+		byBranch := make(map[string]gitRepoStatus, len(out.Repos))
+		for _, r := range out.Repos {
+			byBranch[r.Branch] = r
+		}
+		return byBranch
+	}
+
+	// 1. Default working scope returns main + both linked worktrees.
+	working := fetchStatus("")
+	if len(working) != 3 {
+		t.Fatalf("expected 3 worktrees in git/status, got %d: %+v", len(working), working)
+	}
+	if m := working["main"]; !m.IsMain || m.IsWorktree || len(m.Files) != 0 {
+		t.Fatalf("unexpected main worktree status: %+v", m)
+	}
+	wip := working["feat/wip"]
+	if !wip.IsWorktree || wip.IsMain || wip.DirName != "repo-wip" || wip.MainBranch != "main" || wip.AheadMain != 0 || len(wip.Files) != 2 {
+		t.Fatalf("unexpected wip worktree status: %+v", wip)
+	}
+	com := working["fix/committed"]
+	if !com.IsWorktree || com.AheadMain != 1 || len(com.Files) != 0 {
+		t.Fatalf("expected clean committed worktree with AheadMain=1, got %+v", com)
+	}
+
+	// 2. Branch scope exposes committed A/M/D/R changes + merges untracked files.
+	if err := os.WriteFile(filepath.Join(committedTree, "extra.txt"), []byte("untracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	branchView := fetchStatus("branch")
+	comBranch := branchView["fix/committed"]
+	byRel := make(map[string]gitChangeFile, len(comBranch.Files))
+	for _, f := range comBranch.Files {
+		byRel[f.RelPath] = f
+	}
+	if f, ok := byRel["added.go"]; !ok || f.Status != "A" || f.Additions != 2 {
+		t.Fatalf("expected committed added.go in branch scope, got %+v (all=%+v)", f, comBranch.Files)
+	}
+	if f, ok := byRel["keep.txt"]; !ok || f.Status != "M" || f.Additions != 1 {
+		t.Fatalf("expected committed keep.txt in branch scope, got %+v", f)
+	}
+	if f, ok := byRel["delete.txt"]; !ok || f.Status != "D" || f.Deletions != 1 {
+		t.Fatalf("expected committed delete.txt in branch scope, got %+v", f)
+	}
+	if f, ok := byRel["renamed.txt"]; !ok || f.Status != "R" || f.OrigPath != "old.txt" {
+		t.Fatalf("expected committed renamed.txt in branch scope, got %+v", f)
+	}
+	if f, ok := byRel["extra.txt"]; !ok || f.Status != "U" || f.Additions != 1 {
+		t.Fatalf("expected untracked extra.txt preserved in branch scope, got %+v", f)
+	}
+
+	// 3. git/diff authorizes linked worktrees for working + untracked + branch-scope diffs (including deleted file).
+	fetchDiff := func(repoPath, relPath, scope string) (int, map[string]any) {
+		qs := url.Values{"repo": {repoPath}, "path": {relPath}}
+		if scope != "" {
+			qs.Set("scope", scope)
+		}
+		resp, err := http.Get(ts.URL + "/api/v1/topics/" + tp.ID + "/git/diff?" + qs.Encode())
+		if err != nil {
+			t.Fatalf("GET git/diff failed: %v", err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	if code, body := fetchDiff(wipTree, "keep.txt", "working"); code != http.StatusOK || !strings.Contains(body["diff"].(string), "+wip edit") {
+		t.Fatalf("expected 200 working diff on linked worktree, got code=%d body=%+v", code, body)
+	}
+	if code, body := fetchDiff(wipTree, "草稿 note.md", "working"); code != http.StatusOK || body["untracked"] != true {
+		t.Fatalf("expected 200 untracked diff on linked worktree, got code=%d body=%+v", code, body)
+	}
+	if code, body := fetchDiff(committedTree, "added.go", "branch"); code != http.StatusOK || !strings.Contains(body["diff"].(string), "+var X = 1") {
+		t.Fatalf("expected 200 branch diff for committed added file, got code=%d body=%+v", code, body)
+	}
+	if code, body := fetchDiff(committedTree, "delete.txt", "branch"); code != http.StatusOK || !strings.Contains(body["diff"].(string), "-bye") {
+		t.Fatalf("expected 200 branch diff for committed deleted file, got code=%d body=%+v", code, body)
+	}
+	if code, _ := fetchDiff(otherRepo, "secret.txt", "working"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unrelated repo outside topic worktrees, got %d", code)
 	}
 }

@@ -144,7 +144,8 @@ test("workbench tabs sanitize corrupt/unsupported data, drop non-metadata fields
             { id: "", kind: "file", title: "bad" },
             { id: "file:/repo/a.ts", kind: "file", title: "a.ts", fileRef: "/repo/a.ts", content: "SECRET" },
             { id: "file:/repo/a.ts", kind: "file", title: "dup", fileRef: "/repo/dup.ts" },
-            { id: "diff:/repo::x", kind: "diff", title: "x", repoPath: "/repo", repoName: "repo", relPath: "x", status: "M" },
+            { id: "diff:/repo::x", kind: "diff", title: "x", repoPath: "/repo", repoName: "repo", relPath: "x", status: "M", branch: "feat/x", dirName: "repo-x", diffScope: "branch" },
+            { id: "diff:/repo::y", kind: "diff", title: "y", repoPath: "/repo", repoName: "repo", relPath: "y", status: "A", diffScope: "invalid" },
             { id: "diff:/repo::bad", kind: "diff", title: "bad", repoPath: "/repo" },
           ],
           activeTabId: "missing-tab",
@@ -158,8 +159,12 @@ test("workbench tabs sanitize corrupt/unsupported data, drop non-metadata fields
   const store = readWorkbenchStore(malformed);
   assert.deepEqual(Object.keys(store), ["topic-b"]);
   const topicB = store["topic-b"];
-  assert.equal(topicB.tabs.length, 2);
+  assert.equal(topicB.tabs.length, 3);
   assert.equal(topicB.tabs[0].id, "file:/repo/a.ts");
+  assert.deepEqual(topicB.tabs[1], {
+    id: "diff:/repo::x", kind: "diff", title: "x", repoPath: "/repo", repoName: "repo", relPath: "x", status: "M", branch: "feat/x", dirName: "repo-x", diffScope: "branch",
+  });
+  assert.equal("diffScope" in topicB.tabs[2], false);
   assert.equal(topicB.activeTabId, undefined);
   assert.equal(topicB.sceneOpen, false);
   assert.equal(topicB.sceneWidthRatio, undefined);
