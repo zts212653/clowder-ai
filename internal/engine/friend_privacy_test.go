@@ -100,10 +100,15 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 		{name: "friend", topic: friendTopic},
 		{name: "group", topic: groupTopic, group: true},
 	} {
-		prompt, compCtx, _ := tr.buildTurnSystemPrompt(agent, tc.topic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+		prompt, schema, compCtx, fallback, lineage := tr.buildTurnSystemPrompt(agent, tc.topic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+		envText := BuildEnvironmentSnapshot(environmentInput{
+			self: agent, topic: tc.topic, allAgents: agents, lineage: lineage,
+			commonsSchema: schema, companionMemory: compCtx, fallbackInstructions: fallback, loc: i18n.LocaleZhCN,
+		}).forInitialTurn(i18n.LocaleZhCN)
+		combined := prompt + "\n" + envText
 		for _, forbidden := range []string{"OWNER_LIVING_MEMORY_SECRET", "secret_research", "PRIVATE_TEAMMATE_STRENGTH", "PRIVATE_TEAMMATE_CAUTION"} {
-			if strings.Contains(prompt, forbidden) {
-				t.Fatalf("%s topic leaked %q in L0 prompt", tc.name, forbidden)
+			if strings.Contains(combined, forbidden) {
+				t.Fatalf("%s topic leaked %q in L0/environment prompt", tc.name, forbidden)
 			}
 		}
 		if strings.TrimSpace(compCtx) != "" {
@@ -113,10 +118,17 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 			t.Fatalf("group topic L0 must omit conflicting non-wake @mention line")
 		}
 	}
-	workPrompt, workCompCtx, _ := tr.buildTurnSystemPrompt(agent, workTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
-	for _, want := range []string{"OWNER_LIVING_MEMORY_SECRET", "secret_research", "PRIVATE_TEAMMATE_STRENGTH", "正文 `@某人` 不会唤醒同伴"} {
-		if !strings.Contains(workPrompt, want) {
-			t.Fatalf("normal work topic missing %q", want)
+	workPrompt, workSchema, workCompCtx, workFallback, workLineage := tr.buildTurnSystemPrompt(agent, workTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+	workEnv := BuildEnvironmentSnapshot(environmentInput{
+		self: agent, topic: workTopic, allAgents: agents, lineage: workLineage,
+		commonsSchema: workSchema, companionMemory: workCompCtx, fallbackInstructions: workFallback, loc: i18n.LocaleZhCN,
+	}).forInitialTurn(i18n.LocaleZhCN)
+	if !strings.Contains(workPrompt, "正文 `@某人` 不会唤醒同伴") {
+		t.Fatalf("normal work topic L0 missing non-wake @mention line")
+	}
+	for _, want := range []string{"OWNER_LIVING_MEMORY_SECRET", "secret_research", "PRIVATE_TEAMMATE_STRENGTH"} {
+		if !strings.Contains(workEnv, want) {
+			t.Fatalf("normal work topic environment missing %q:\n%s", want, workEnv)
 		}
 	}
 	if strings.TrimSpace(workCompCtx) == "" {

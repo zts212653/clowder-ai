@@ -170,8 +170,9 @@ func BenchmarkBuildSystemPrompt(b *testing.B) {
 	b.ResetTimer()
 	var sink int
 	for i := 0; i < b.N; i++ {
-		out := BuildSystemPromptWithLineageAndLocale(agents[0], topic, agents, true, commonsSchema, fallback, TopicLineageContext{}, i18n.LocaleZhCN)
-		sink += len(out)
+		out := BuildSystemPromptWithLineageAndLocale(agents[0], topic, agents, true, TopicLineageContext{}, i18n.LocaleZhCN)
+		env := BuildEnvironmentSnapshot(environmentInput{self: agents[0], topic: topic, allAgents: agents, commonsSchema: commonsSchema, fallbackInstructions: fallback, loc: i18n.LocaleZhCN})
+		sink += len(out) + len(env.forInitialTurn(i18n.LocaleZhCN))
 	}
 	if sink == 0 {
 		b.Fatal("empty system prompt")

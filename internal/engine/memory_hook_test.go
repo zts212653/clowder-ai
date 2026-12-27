@@ -550,8 +550,8 @@ func TestSystemPromptIncludesBuiltinMemoryCommands(t *testing.T) {
 	self := store.Agent{ID: "agent-1", Name: "cat", Adapter: "mock"}
 	topic := store.Topic{ID: "topic-1", Title: "记忆提示词"}
 	for _, goos := range []string{"windows", "linux"} {
-		prompt := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
-		english := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
+		prompt := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
+		english := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
 		cmd := `"$CLOWDER_BIN"`
 		if goos == "windows" {
 			cmd = `& "$env:CLOWDER_BIN"`

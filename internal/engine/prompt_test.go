@@ -18,16 +18,16 @@ func testExternalEventPrompt(m store.Message, loc i18n.Locale) string {
 	return formatExternalEventPromptForLocaleWithOpts(m, loc, "", "")
 }
 
-func testBuildSystemPrompt(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string) string {
-	return BuildSystemPromptWithLineageAndLocale(self, topic, allAgents, cliEnabled, commonsSchema, "", TopicLineageContext{}, i18n.LocaleZhCN)
+func testBuildSystemPrompt(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, _ []string) string {
+	return BuildSystemPromptWithLineageAndLocale(self, topic, allAgents, cliEnabled, TopicLineageContext{}, i18n.LocaleZhCN)
 }
 
-func buildSystemPromptForOS(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
-	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleZhCN)
+func buildSystemPromptForOS(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, lineage TopicLineageContext, goos string) string {
+	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, lineage, goos, i18n.LocaleZhCN)
 }
 
-func buildSystemPromptForOSEn(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, commonsSchema []string, fallbackInstructions string, lineage TopicLineageContext, goos string) string {
-	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, commonsSchema, fallbackInstructions, lineage, goos, i18n.LocaleEn)
+func buildSystemPromptForOSEn(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, lineage TopicLineageContext, goos string) string {
+	return buildSystemPromptForOSLocale(self, topic, allAgents, cliEnabled, lineage, goos, i18n.LocaleEn)
 }
 
 func testBuildTurnPrompt(
@@ -64,10 +64,10 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 	peer := store.Agent{ID: "claude", Name: "claude", DisplayName: "宪宪", Adapter: "claude", Available: true}
 	topic := store.Topic{ID: "t1", LeadAgentID: "codex"}
 
-	winPrompt := buildSystemPromptForOS(self, topic, []store.Agent{self, peer}, true, nil, "", TopicLineageContext{}, "windows")
+	winPrompt := buildSystemPromptForOS(self, topic, []store.Agent{self, peer}, true, TopicLineageContext{}, "windows")
 	for _, want := range []string{
 		"必须保存为文件",
-		"内嵌预览、外部页面或 MCP 发布链接不能代替交稿",
+		"内嵌预览、外部页面或 MCP 链接不能代替交稿",
 		`& "$env:CLOWDER_BIN" ping`,
 		`& "$env:CLOWDER_BIN" handoff`,
 		`& "$env:CLOWDER_BIN" db`,
@@ -81,7 +81,7 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 		}
 	}
 
-	unixPrompt := buildSystemPromptForOS(self, topic, []store.Agent{self, peer}, true, nil, "", TopicLineageContext{}, "darwin")
+	unixPrompt := buildSystemPromptForOS(self, topic, []store.Agent{self, peer}, true, TopicLineageContext{}, "darwin")
 	for _, want := range []string{
 		`"$CLOWDER_BIN" ping`,
 		`"$CLOWDER_BIN" handoff`,
@@ -137,9 +137,9 @@ func TestBuildSystemPromptWindowsSilentBackgroundRule(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var prompt string
 			if tc.english {
-				prompt = buildSystemPromptForOSEn(self, topic, []store.Agent{self}, tc.cliEnabled, nil, "", TopicLineageContext{}, tc.goos)
+				prompt = buildSystemPromptForOSEn(self, topic, []store.Agent{self}, tc.cliEnabled, TopicLineageContext{}, tc.goos)
 			} else {
-				prompt = buildSystemPromptForOS(self, topic, []store.Agent{self}, tc.cliEnabled, nil, "", TopicLineageContext{}, tc.goos)
+				prompt = buildSystemPromptForOS(self, topic, []store.Agent{self}, tc.cliEnabled, TopicLineageContext{}, tc.goos)
 			}
 			if got := strings.Count(prompt, tc.rule); got != 1 {
 				t.Fatalf("rule occurrence = %d, want 1", got)
@@ -161,11 +161,11 @@ func TestBuildSystemPromptWindowsSilentBackgroundRule(t *testing.T) {
 	}
 
 	for _, goos := range []string{"darwin", "linux"} {
-		zh := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
+		zh := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
 		if strings.Contains(zh, "Windows 后台静默约束") {
 			t.Errorf("%s zh prompt should not contain Windows silent-background rule", goos)
 		}
-		en := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
+		en := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
 		if strings.Contains(en, "Windows silent-background rule") {
 			t.Errorf("%s en prompt should not contain Windows silent-background rule", goos)
 		}
@@ -178,7 +178,7 @@ func TestBuildSystemPromptHumanInput(t *testing.T) {
 	for _, goos := range []string{"windows", "darwin"} {
 		for _, enabled := range []bool{true, false} {
 			for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
-				prompt := buildSystemPromptForOSLocale(self, store.Topic{}, []store.Agent{self}, enabled, nil, "", TopicLineageContext{}, goos, loc)
+				prompt := buildSystemPromptForOSLocale(self, store.Topic{}, []store.Agent{self}, enabled, TopicLineageContext{}, goos, loc)
 				rule := "禁止只写正文"
 				if loc == i18n.LocaleEn {
 					rule = "Never wait on the user via prose alone"
@@ -194,23 +194,23 @@ func TestBuildSystemPromptHumanInput(t *testing.T) {
 	}
 }
 
-func TestBuildSystemPromptWithFallbackInstructions(t *testing.T) {
+func TestBuildEnvironmentWithFallbackInstructions(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "codex", Name: "codex", DisplayName: "砚砚", Adapter: "codex", Available: true}
 	topic := store.Topic{ID: "t1"}
 
-	empty := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, "   \n", TopicLineageContext{}, i18n.LocaleZhCN)
-	if strings.Contains(empty, "# 资源库共享指令") {
+	empty := BuildEnvironmentSnapshot(environmentInput{self: self, topic: topic, allAgents: []store.Agent{self}, fallbackInstructions: "   \n", loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	if strings.Contains(empty, "资源库共享指令") {
 		t.Fatalf("whitespace fallback instructions should not inject section:\n%s", empty)
 	}
 
-	withInstr := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, "# 用户画像\n偏好中文", TopicLineageContext{}, i18n.LocaleZhCN)
-	if !strings.Contains(withInstr, "# 资源库共享指令") || !strings.Contains(withInstr, "# 用户画像\n偏好中文") {
-		t.Fatalf("expected fallback instructions in system prompt:\n%s", withInstr)
+	withInstr := BuildEnvironmentSnapshot(environmentInput{self: self, topic: topic, allAgents: []store.Agent{self}, fallbackInstructions: "# 用户画像\n偏好中文", loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	if !strings.Contains(withInstr, "## 资源库共享指令") || !strings.Contains(withInstr, "# 用户画像\n偏好中文") {
+		t.Fatalf("expected fallback instructions in environment block:\n%s", withInstr)
 	}
 
 	huge := strings.Repeat("甲", maxFallbackInstructionsRunes+500)
-	truncated := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self}, true, nil, huge, TopicLineageContext{}, i18n.LocaleZhCN)
+	truncated := BuildEnvironmentSnapshot(environmentInput{self: self, topic: topic, allAgents: []store.Agent{self}, fallbackInstructions: huge, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
 	if !strings.Contains(truncated, "其余内容过长已截断") {
 		t.Fatalf("expected truncation notice for oversized fallback instructions")
 	}
@@ -219,11 +219,12 @@ func TestBuildSystemPromptWithFallbackInstructions(t *testing.T) {
 func TestEngineFallbackInstructionsInjection(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
-	var captured []string
+	var capturedPrompts, capturedSys []string
 
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		mu.Lock()
-		captured = append(captured, req.SystemPrompt)
+		capturedPrompts = append(capturedPrompts, req.Prompt)
+		capturedSys = append(capturedSys, req.SystemPrompt)
 		mu.Unlock()
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})
@@ -247,13 +248,16 @@ func TestEngineFallbackInstructionsInjection(t *testing.T) {
 	eng.Wait()
 
 	mu.Lock()
-	first := ""
-	if len(captured) > 0 {
-		first = captured[0]
+	first, firstSys := "", ""
+	if len(capturedPrompts) > 0 {
+		first, firstSys = capturedPrompts[0], capturedSys[0]
 	}
 	mu.Unlock()
-	if !strings.Contains(first, "# 资源库共享指令") || !strings.Contains(first, "# 用户画像") || !strings.Contains(first, "# 数据库操作约定") {
-		t.Fatalf("expected engine to inject fallback instructions into system prompt:\n%s", first)
+	if !strings.Contains(first, "## 资源库共享指令") || !strings.Contains(first, "# 用户画像") || !strings.Contains(first, "# 数据库操作约定") {
+		t.Fatalf("expected engine to inject fallback instructions into initial environment:\n%s", first)
+	}
+	if strings.Contains(firstSys, "# 数据库操作约定") {
+		t.Fatalf("fallback instructions must not mutate static L0 system prompt")
 	}
 
 	// Simulate target becoming file-synced -> resolver returns empty -> no duplicate injection.
@@ -265,12 +269,12 @@ func TestEngineFallbackInstructionsInjection(t *testing.T) {
 
 	mu.Lock()
 	second := ""
-	if len(captured) > 1 {
-		second = captured[1]
+	if len(capturedPrompts) > 1 {
+		second = capturedPrompts[1]
 	}
 	mu.Unlock()
-	if strings.Contains(second, "# 资源库共享指令") {
-		t.Fatalf("expected synced adapter to skip runtime fallback injection:\n%s", second)
+	if strings.Contains(second, "# 数据库操作约定") {
+		t.Fatalf("expected synced adapter to stop runtime fallback injection:\n%s", second)
 	}
 }
 
@@ -279,12 +283,12 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Model: "gemini-4-neon", Available: true}
 	topic := store.Topic{ID: "topic-abc", Title: "猫咖 CLI 感知"}
 
-	withCLI := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin")
+	withCLI := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "darwin")
 	for _, want := range []string{
 		"# 你的身份与运行环境",
 		"猫咖（Clowder）",
 		"成员 ID：`antigravity`",
-		"当前话题：「猫咖 CLI 感知」（ID: `topic-abc`）",
+		"当前话题 ID：`topic-abc`",
 		"`clowder help`",
 		"`clowder docs`",
 		"`library`",
@@ -303,11 +307,14 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 			t.Errorf("system prompt with CLI missing %q:\n%s", want, withCLI)
 		}
 	}
+	if strings.Contains(withCLI, "猫咖 CLI 感知") {
+		t.Errorf("volatile topic title must live in <environment>, not static system prompt:\n%s", withCLI)
+	}
 	if strings.Contains(withCLI, "gh issue create") {
 		t.Errorf("system prompt with CLI should prefer feedback.draft over gh issue create:\n%s", withCLI)
 	}
 
-	withoutCLI := buildSystemPromptForOS(self, topic, []store.Agent{self}, false, nil, "", TopicLineageContext{}, "darwin")
+	withoutCLI := buildSystemPromptForOS(self, topic, []store.Agent{self}, false, TopicLineageContext{}, "darwin")
 	if !strings.Contains(withoutCLI, "猫咖（Clowder）") {
 		t.Fatalf("expected host environment notice even when cliEnabled=false")
 	}
@@ -325,7 +332,7 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 	}
 
 	endlessTopic := store.Topic{ID: "topic-endless", Title: "无穷任务", LeadAgentID: "antigravity", EndlessMode: true}
-	endlessPrompt := buildSystemPromptForOS(self, endlessTopic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin")
+	endlessPrompt := buildSystemPromptForOS(self, endlessTopic, []store.Agent{self}, true, TopicLineageContext{}, "darwin")
 	if strings.Contains(endlessPrompt, "`ping`（主动 @ 人类）") || strings.Contains(endlessPrompt, "主动 @ 人类") {
 		t.Fatalf("expected endless mode CLI overview to omit ping:\n%s", endlessPrompt)
 	}
@@ -348,7 +355,7 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 		IssuesURL:         "https://git.example.com/org/clowder-ai/issues",
 		PromptCommandHint: "forge-cli issue create -p org/clowder-ai",
 	})
-	zh := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "windows", i18n.LocaleZhCN)
+	zh := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "windows", i18n.LocaleZhCN)
 	for _, want := range []string{
 		"官方仓库与反馈（GitForge）",
 		"https://git.example.com/org/clowder-ai",
@@ -362,7 +369,7 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 		t.Errorf("zh prompt should route custom feedback through feedback.draft instead of direct CLI command:\n%s", zh)
 	}
 
-	en := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin", i18n.LocaleEn)
+	en := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "darwin", i18n.LocaleEn)
 	if !strings.Contains(en, "Official repo & feedback (GitForge)") || strings.Contains(en, "forge-cli issue create") {
 		t.Errorf("en prompt should route overridden feedback target through feedback.draft:\n%s", en)
 	}
@@ -371,7 +378,7 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 	}
 
 	SetFeedbackTargetOverride(nil)
-	restored := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, "darwin", i18n.LocaleZhCN)
+	restored := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "darwin", i18n.LocaleZhCN)
 	if !strings.Contains(restored, "clowder approve propose --action feedback.draft") || strings.Contains(restored, "gh issue create") {
 		t.Errorf("expected default feedback.draft hint restored without gh bypass:\n%s", restored)
 	}
@@ -381,18 +388,16 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 	t.Parallel()
 	topic := store.Topic{ID: "topic-prof", Title: "画像注入验证"}
 
-	// Empty profiles keep the 3-column table with zero noise.
+	// Empty profiles keep zero profile noise in both L0 and environment.
 	selfEmpty := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Model: "gemini-4-neon", Available: true}
 	peerEmpty := store.Agent{ID: "codex", Name: "砚砚", DisplayName: "砚砚", Adapter: "codex", Model: "gpt-6.3-astra", Available: true}
-	plain := buildSystemPromptForOS(selfEmpty, topic, []store.Agent{selfEmpty, peerEmpty}, true, nil, "", TopicLineageContext{}, "darwin")
-	if !strings.Contains(plain, "| ID | 名称 | 执行组合 |") {
-		t.Fatalf("expected 3-column teammate table when profiles are empty:\n%s", plain)
-	}
-	if strings.Contains(plain, "一句话分工") || strings.Contains(plain, "队友画像参考") || strings.Contains(plain, "你的协作画像") {
-		t.Fatalf("expected no profile sections when profiles are empty:\n%s", plain)
+	plainSys := buildSystemPromptForOS(selfEmpty, topic, []store.Agent{selfEmpty, peerEmpty}, true, TopicLineageContext{}, "darwin")
+	plainEnv := BuildEnvironmentSnapshot(environmentInput{self: selfEmpty, topic: topic, allAgents: []store.Agent{selfEmpty, peerEmpty}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	if strings.Contains(plainSys, "你的协作画像") || strings.Contains(plainEnv, "擅长：") || strings.Contains(plainEnv, "注意：") {
+		t.Fatalf("expected no profile sections when profiles are empty:\nsys=%s\nenv=%s", plainSys, plainEnv)
 	}
 
-	// Populated profiles inject self profile, 4th column summary, and detailed teammate reference.
+	// Populated profiles inject self profile in L0 and teammate profile in <environment>.
 	selfPop := selfEmpty
 	selfPop.Profile = store.AgentProfile{
 		Summary:     "全线主力 · UI 原型与全栈落地",
@@ -413,34 +418,35 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 	}
 	peerSilent := store.Agent{ID: "devin", Name: "丁丁", DisplayName: "丁丁", Adapter: "devin", Available: true}
 
-	withProf := buildSystemPromptForOS(selfPop, topic, []store.Agent{selfPop, peerPop, peerSilent}, true, nil, "", TopicLineageContext{}, "darwin")
+	withProfSys := buildSystemPromptForOS(selfPop, topic, []store.Agent{selfPop, peerPop, peerSilent}, true, TopicLineageContext{}, "darwin")
+	withProfEnv := BuildEnvironmentSnapshot(environmentInput{self: selfPop, topic: topic, allAgents: []store.Agent{selfPop, peerPop, peerSilent}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
 	for _, want := range []string{
 		"- 你的性格与口吻：嘴快靠谱、熟了会接梗吐槽",
-		"- 你和主人的相处片段与共同梗（自然承接，不要像背规则一样生硬复述）：",
+		"- 你和主人的相处片段与共同梗（自然承接，不要生硬复述）：",
 		"  - 管额度叫猫粮",
 		"  - 上次一刀砍掉重框架特别爽",
 		"- 你的协作画像：全线主力 · UI 原型与全栈落地",
 		"  - 擅长：快速产出可交互原型并端到端实现",
 		"  - 注意：注意发版不更本机",
-		"| ID | 名称 | 执行组合 | 一句话分工 |",
-		"| `codex` | 砚砚 | `codex × gpt-6.3-astra` | 严谨审校与实验纠偏 |",
-		"| `devin` | 丁丁 | `devin` | — |",
-		"## 队友画像参考（交接与并行拆活时自主参考）",
-		"- **砚砚**（`codex`）：",
-		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
-		"  - 注意：不要让它负责极简重构第一刀",
 		"`agent`（成员与画像）",
 		"`usage`（用量与订阅额度）",
 	} {
-		if !strings.Contains(withProf, want) {
-			t.Errorf("system prompt with profiles missing %q:\n%s", want, withProf)
+		if !strings.Contains(withProfSys, want) {
+			t.Errorf("system prompt with profiles missing %q:\n%s", want, withProfSys)
 		}
 	}
-	if strings.Contains(withProf, "私密梗不应泄漏给队友") || strings.Contains(withProf, "嘴硬心软的毒舌审校猫") {
-		t.Errorf("expected peer personality/moments not leaked into teammate roster:\n%s", withProf)
+	for _, want := range []string{
+		"- `codex` **砚砚** · `codex × gpt-6.3-astra`｜严谨审校与实验纠偏",
+		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
+		"  - 注意：不要让它负责极简重构第一刀",
+		"- `devin` **丁丁** · `devin`",
+	} {
+		if !strings.Contains(withProfEnv, want) {
+			t.Errorf("environment with profiles missing %q:\n%s", want, withProfEnv)
+		}
 	}
-	if strings.Contains(withProf, "- **丁丁**（`devin`）") {
-		t.Errorf("expected empty-profile teammate omitted from detailed reference:\n%s", withProf)
+	if strings.Contains(withProfEnv, "私密梗不应泄漏给队友") || strings.Contains(withProfEnv, "嘴硬心软的毒舌审校猫") {
+		t.Errorf("expected peer personality/moments not leaked into teammate roster:\n%s", withProfEnv)
 	}
 }
 
@@ -460,7 +466,10 @@ func TestTeammateProfileVisibility(t *testing.T) {
 			if tc.self != "pm" {
 				agents = append(agents, store.Agent{ID: "pm", DisplayName: "Planner", Available: true, RuntimeUnavailable: tc.disabled})
 			}
-			got := buildSystemPromptForOSLocale(self, store.Topic{LeadAgentID: tc.lead}, agents, true, nil, "", TopicLineageContext{}, "windows", loc)
+			tp := store.Topic{LeadAgentID: tc.lead}
+			gotSys := buildSystemPromptForOSLocale(self, tp, agents, true, TopicLineageContext{}, "windows", loc)
+			gotEnv := BuildEnvironmentSnapshot(environmentInput{self: self, topic: tp, allAgents: agents, loc: loc}).forInitialTurn(loc)
+			got := gotSys + "\n" + gotEnv
 			for _, want := range []string{"own-summary", "own-strength", "own-caution", "own-personality", "own-memory", "peer-summary", "codex × model-x", "handoff"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("%v %+v missing %q", loc, tc, want)
@@ -474,8 +483,8 @@ func TestTeammateProfileVisibility(t *testing.T) {
 			if strings.Contains(got, "peer-memory") {
 				t.Error("shared private teammate memory")
 			}
-			if !tc.details && !strings.Contains(got, "Planner（统筹）") && !strings.Contains(got, "Planner (Lead)") {
-				t.Errorf("%v %+v missing lead marker", loc, tc)
+			if !tc.details && !strings.Contains(gotEnv, "Planner（统筹）") && !strings.Contains(gotEnv, "Planner (Lead)") {
+				t.Errorf("%v %+v missing lead marker in env:\n%s", loc, tc, gotEnv)
 			}
 		}
 	}
@@ -553,10 +562,10 @@ func TestBuildSystemPromptLeadCoordinatorAndTeammateEffort(t *testing.T) {
 		AgentEfforts: map[string]string{"codex": "low"},
 	}
 
-	leadPrompt := buildSystemPromptForOS(lead, topic, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, "darwin")
+	leadPrompt := buildSystemPromptForOS(lead, topic, []store.Agent{lead, peer}, true, TopicLineageContext{}, "darwin")
+	leadEnv := BuildEnvironmentSnapshot(environmentInput{self: lead, topic: topic, allAgents: []store.Agent{lead, peer}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
 	for _, want := range []string{
 		"- 执行环境：antigravity × gemini-4-neon (high)",
-		"| `codex` | 砚砚 | `codex × gpt-6.3-astra (low)` |",
 		"主动协调与闭环责任人",
 		"区分轻重，不瞎拆活",
 		"实现者之外",
@@ -567,22 +576,28 @@ func TestBuildSystemPromptLeadCoordinatorAndTeammateEffort(t *testing.T) {
 			t.Errorf("lead prompt missing %q:\n%s", want, leadPrompt)
 		}
 	}
+	if !strings.Contains(leadEnv, "- `codex` **砚砚** · `codex × gpt-6.3-astra (low)`") {
+		t.Errorf("lead environment missing teammate effort:\n%s", leadEnv)
+	}
 
 	solo := topic
 	solo.EndlessMode = true
-	single := buildSystemPromptForOS(lead, solo, []store.Agent{lead}, true, nil, "", TopicLineageContext{}, "darwin")
+	single := buildSystemPromptForOS(lead, solo, []store.Agent{lead}, true, TopicLineageContext{}, "darwin")
 	if strings.Contains(single, "主动协调与闭环验收") || !strings.Contains(single, "RSI 模式硬边界") {
 		t.Fatal(single)
 	}
-	peerPrompt := buildSystemPromptForOS(peer, topic, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, "darwin")
+	peerPrompt := buildSystemPromptForOS(peer, topic, []store.Agent{lead, peer}, true, TopicLineageContext{}, "darwin")
+	peerEnv := BuildEnvironmentSnapshot(environmentInput{self: peer, topic: topic, allAgents: []store.Agent{lead, peer}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
 	for _, want := range []string{
 		"- 执行环境：codex × gpt-6.3-astra (low)",
-		"| `antigravity` | 斑斑（统筹） | `antigravity × gemini-4-neon (high)` |",
 		"保留独立判断与异议权",
 	} {
 		if !strings.Contains(peerPrompt, want) {
 			t.Errorf("peer prompt missing %q:\n%s", want, peerPrompt)
 		}
+	}
+	if !strings.Contains(peerEnv, "- `antigravity` **斑斑（统筹）** · `antigravity × gemini-4-neon (high)`") {
+		t.Errorf("peer environment missing lead entry:\n%s", peerEnv)
 	}
 }
 
@@ -890,20 +905,22 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 		`CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL)`,
 	}
 
-	zh := buildSystemPromptForOS(lead, topic, []store.Agent{lead, peer}, true, sampleDDLs, "", TopicLineageContext{}, "darwin")
-	en := buildSystemPromptForOSEn(lead, topic, []store.Agent{lead, peer}, true, sampleDDLs, "", TopicLineageContext{}, "darwin")
+	zh := buildSystemPromptForOS(lead, topic, []store.Agent{lead, peer}, true, TopicLineageContext{}, "darwin")
+	en := buildSystemPromptForOSEn(lead, topic, []store.Agent{lead, peer}, true, TopicLineageContext{}, "darwin")
+	zhEnv := BuildEnvironmentSnapshot(environmentInput{self: lead, topic: topic, allAgents: []store.Agent{lead, peer}, commonsSchema: sampleDDLs, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	enEnv := BuildEnvironmentSnapshot(environmentInput{self: lead, topic: topic, allAgents: []store.Agent{lead, peer}, commonsSchema: sampleDDLs, loc: i18n.LocaleEn}).forInitialTurn(i18n.LocaleEn)
 
 	if strings.Contains(zh, "ORCA_CHAT_SCRATCH_DIR") || strings.Contains(en, "ORCA_CHAT_SCRATCH_DIR") {
 		t.Fatalf("expected legacy ORCA_CHAT_SCRATCH_DIR removed from L0 prompt")
 	}
-	if !strings.Contains(zh, "- `lessons`(id, logged_at, agent_name, situation, did, should, tags)") {
-		t.Fatalf("expected compact shared table summary in zh prompt:\n%s", zh)
+	if !strings.Contains(zhEnv, "- `lessons`(id, logged_at, agent_name, situation, did, should, tags)") {
+		t.Fatalf("expected compact shared table summary in zh environment:\n%s", zhEnv)
 	}
 	if !strings.Contains(zh, "平时日常纠偏也会由伙伴定期整理自动归档") {
 		t.Fatalf("expected built-in lessons hint in zh prompt:\n%s", zh)
 	}
-	if !strings.Contains(en, "- `notes`(id, author, content, created_at)") {
-		t.Fatalf("expected compact shared table summary in en prompt:\n%s", en)
+	if !strings.Contains(enEnv, "- `notes`(id, author, content, created_at)") {
+		t.Fatalf("expected compact shared table summary in en environment:\n%s", enEnv)
 	}
 	if !strings.Contains(en, "routine corrections are also captured automatically during periodic Companion organization") {
 		t.Fatalf("expected built-in lessons hint in en prompt:\n%s", en)
@@ -924,8 +941,8 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 	if strings.Contains(zh, "%!") || strings.Contains(en, "%!") {
 		t.Errorf("format verb placeholder mismatch in prompt copy (zh=%v en=%v)", strings.Contains(zh, "%!"), strings.Contains(en, "%!"))
 	}
-	// Anti-bloat budget ceiling (preserves full fluency while preventing unbounded growth).
-	const maxCoreBytes = 14000
+	// Anti-bloat budget ceiling (tightened after slimming L0 and moving volatile state to <environment>).
+	const maxCoreBytes = 10000
 	if len(zh) > maxCoreBytes {
 		t.Errorf("zh core L0 prompt grew too large: %d bytes (limit %d)", len(zh), maxCoreBytes)
 	}

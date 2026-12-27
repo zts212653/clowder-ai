@@ -121,6 +121,15 @@ func buildTurnPromptForChannel(
 	return result
 }
 
+func formatConcurrentPeersNotice(concurrentPeers []ConcurrentPeerHint, loc i18n.Locale) string {
+	if len(concurrentPeers) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	writeConcurrentPeers(&b, concurrentPeers, turnCopyForLocale(loc))
+	return strings.TrimRight(b.String(), "\n")
+}
+
 func writeConcurrentPeers(b *strings.Builder, concurrentPeers []ConcurrentPeerHint, c *turnPromptCopy) {
 	if len(concurrentPeers) == 0 {
 		return
