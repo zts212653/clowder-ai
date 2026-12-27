@@ -27,3 +27,45 @@ func TestOrganizerPromptsFoldLockedAgentProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizerPromptsBudgetLazyLessonsDDLAndEffortCap(t *testing.T) {
+	t.Parallel()
+	// System prompt stays lean and never embeds the CREATE TABLE lessons DDL.
+	for _, tc := range []struct {
+		loc      i18n.Locale
+		maxRunes int
+	}{
+		{i18n.LocaleZhCN, 3600},
+		{i18n.LocaleEn, 6200},
+	} {
+		sysNoTbl, usrNoTbl := buildOrganizerPrompts(time.Now(), tc.loc, Config{}, nil, nil, nil, nil, nil, store.CommonsLessonsSnapshot{TableExists: false})
+		if n := len([]rune(sysNoTbl)); n > tc.maxRunes {
+			t.Errorf("%s organizer system prompt grew to %d runes (limit %d)", tc.loc, n, tc.maxRunes)
+		}
+		if strings.Contains(sysNoTbl, "CREATE TABLE IF NOT EXISTS lessons") {
+			t.Errorf("%s organizer system prompt must not embed lessons DDL", tc.loc)
+		}
+		if !strings.Contains(usrNoTbl, "CREATE TABLE IF NOT EXISTS lessons") {
+			t.Errorf("%s user prompt should include lazy lessons DDL when table is missing", tc.loc)
+		}
+		_, usrWithTbl := buildOrganizerPrompts(time.Now(), tc.loc, Config{}, nil, nil, nil, nil, nil, store.CommonsLessonsSnapshot{TableExists: true, TotalCount: 3})
+		if strings.Contains(usrWithTbl, "CREATE TABLE IF NOT EXISTS lessons") {
+			t.Errorf("%s user prompt should omit lessons DDL once table exists", tc.loc)
+		}
+	}
+	for raw, want := range map[string]string{
+		"":        "medium",
+		"xhigh":   "medium",
+		"high":    "medium",
+		"max":     "medium",
+		"medium":  "medium",
+		"low":     "low",
+		"minimal": "minimal",
+		"none":    "none",
+		"off":     "off",
+	} {
+		if got := organizerReasoningEffort(raw); got != want {
+			t.Errorf("organizerReasoningEffort(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
