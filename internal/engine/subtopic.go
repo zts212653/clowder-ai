@@ -347,6 +347,7 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 	loc := e.resolvedLocale(ctx)
 	senderName := i18n.Pick(loc, "你", "You")
 	if req.FromAgent && strings.TrimSpace(req.FromAgentID) != "" {
+		// 修改署名后缀时须同步更新 internal/store/search.go 的 appendMessageSearchFilters（SQL GLOB）与 web/src/lib/messagePresentation.ts 的 dispatchByline（正则）。
 		suffix := i18n.Pick(loc, "（派生任务）", " (Spawned)")
 		if isDaily {
 			suffix = i18n.Pick(loc, "（伙伴转派）", " (Companion handoff)")

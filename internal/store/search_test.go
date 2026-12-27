@@ -249,6 +249,9 @@ func TestSearchSpawnSender(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if _, err := s.db.ExecContext(ctx, "UPDATE messages SET channel='' WHERE topic_id=? AND seq=1 AND agent_id=''", tp.ID); err != nil {
+			t.Fatal(err)
+		}
 		res, err := s.Search(ctx, SearchOptions{TopicID: tp.ID, SenderType: "user", IncludeSpeakers: true})
 		if err != nil || len(res.Messages) != 1 || res.Messages[0].Seq != 2 || len(res.Speakers) != 0 && id != "dispatcher" {
 			t.Fatalf("self %q: %+v %v", id, res, err)
