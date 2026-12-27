@@ -21,6 +21,7 @@ import type {
   DetectedHarness,
   DispatchQueueResult,
   DispatchTargetAction,
+  ElevateSessionResponse,
   EventMode,
   EvolutionDetailResponse,
   EvolutionUndoResult,
@@ -566,6 +567,18 @@ export const topicsApi = {
       method: "POST",
       body: JSON.stringify({ reason: reason ?? "" }),
     }),
+
+  getElevateSession: (topicId?: string) => {
+    const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
+    return req<ElevateSessionResponse>(`/api/v1/elevate/session${qs}`);
+  },
+
+  revokeElevateSession: (topicId?: string) => {
+    const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
+    return req<{ revoked: boolean; count: number }>(`/api/v1/elevate/session${qs}`, {
+      method: "DELETE",
+    });
+  },
 
   retryTopicAgent: (topicId: string, agentId: string) =>
     req<{ ok: boolean }>(`/api/v1/topics/${encodeURIComponent(topicId)}/retry`, {

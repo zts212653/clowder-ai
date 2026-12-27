@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
+import type {
+  Approval,
+  ApprovalOption,
+  EvolutionExecResult,
+  WindowsElevateExecResult,
+  WorkCardRef,
+} from "./api";
 import { relayClient } from "./relayClient.ts";
 
 export const EVOLUTION_APPLY_ACTION = "evolution.apply";
 export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
+export const WINDOWS_ELEVATE_ACTION = "windows.elevate";
+export const ELEVATE_SESSION_AUTO_DECIDER = "system:elevate-session";
 
 export function stripLegacyRecSuffix(label: string) {
   return label.replace(/\s*[（(](推荐|recommended)[）)]$/i, "") || label;
@@ -11,7 +19,7 @@ export function stripLegacyRecSuffix(label: string) {
 
 export function classifyApprovalRisk(a: Pick<Approval, "preview" | "actionType">) {
   return a.preview?.some(row => row.tone === "risk") ||
-    ["friend.send", "group.send", "schedule.delete", "agent.delete"].includes(a.actionType);
+    ["friend.send", "group.send", "schedule.delete", "agent.delete", WINDOWS_ELEVATE_ACTION].includes(a.actionType);
 }
 
 export function partitionApprovalPreview(rows: NonNullable<Approval["preview"]>) {
@@ -73,6 +81,19 @@ export function parseEvolutionExecResult(raw?: string): EvolutionExecResult | nu
   try {
     const parsed = JSON.parse(raw) as EvolutionExecResult;
     return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseWindowsElevateExecResult(raw?: string): WindowsElevateExecResult | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as WindowsElevateExecResult;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.exitCode !== "number") {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

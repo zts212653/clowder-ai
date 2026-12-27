@@ -12,6 +12,7 @@ const ActionEvolutionApply = "evolution.apply"
 
 type ApprovalPreflightRequest struct {
 	ExpectedVersion *int64
+	Option          string
 }
 type ApprovalPreflightHandler interface {
 	Preflight(ctx context.Context, approval store.Approval, req ApprovalPreflightRequest) error
@@ -36,6 +37,7 @@ type approvalResolveOptionsKey struct{}
 func withApprovalResolveOptions(ctx context.Context, in ResolveApprovalInput) context.Context {
 	return context.WithValue(ctx, approvalResolveOptionsKey{}, ApprovalPreflightRequest{
 		ExpectedVersion: in.ExpectedVersion,
+		Option:          strings.TrimSpace(in.Option),
 	})
 }
 func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {

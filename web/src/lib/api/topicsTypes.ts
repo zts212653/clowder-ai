@@ -450,6 +450,40 @@ export interface InboxSnapshot {
   attentionTopics: Topic[];
 }
 
+export interface ElevateSessionInfo {
+  topicId: string;
+  grantedBy: string;
+  grantedAt: string;
+  expiresAt: string;
+  remainingSec: number;
+  commandCount: number;
+}
+
+export interface ElevateSessionResponse {
+  supported: boolean;
+  active: boolean;
+  session?: ElevateSessionInfo;
+  sessions?: ElevateSessionInfo[];
+}
+
+export interface ElevateSessionEvent {
+  topicId: string;
+  active: boolean;
+  session?: ElevateSessionInfo;
+}
+
+export interface WindowsElevateExecResult {
+  exitCode: number;
+  stdout?: string;
+  stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  durationMs: number;
+  sessionGranted?: boolean;
+  sessionReused?: boolean;
+  sessionExpiresAt?: string;
+}
+
 export interface EvolutionPayload {
   targetType: "memory" | "profile" | string;
   targetId: string;

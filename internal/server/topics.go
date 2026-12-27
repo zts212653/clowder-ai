@@ -486,6 +486,9 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		if targetMode {
+			s.revokeElevateTopic(id)
+		}
 	}
 	if goalChanged {
 		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)

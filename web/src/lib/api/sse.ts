@@ -14,6 +14,7 @@ import type {
   Approval,
   AuthRequiredEvent,
   CatCafePreset,
+  ElevateSessionEvent,
   GroupResult,
   Message,
   Project,
@@ -65,6 +66,7 @@ export interface TopicSSEHandlers {
   }) => void;
   onQueueUpdated?: (q: TopicQueueSnapshot) => void;
   onApprovalUpdated?: (a: Approval) => void;
+  onElevateSessionUpdated?: (ev: ElevateSessionEvent) => void;
   onAuthRequired?: (d: AuthRequiredEvent) => void;
   onFSTreeUpdated?: (listing: TreeListing) => void;
   onResync?: () => void;
@@ -76,7 +78,7 @@ const TOPIC_SSE_EVENT_NAMES = [
   "ready", "resync", "message_created", "delta", "tool_event", "tool_progress",
   "message_works_updated", "message_usage_updated", "message_done", "message_deleted",
   "topic_updated", "topic_deleted", "agent_status", "queue_updated",
-  "approval_updated", "auth_required", "fs_tree_updated",
+  "approval_updated", "elevate_session_updated", "auth_required", "fs_tree_updated",
 ] as const;
 
 const TOPIC_SSE_DISPATCHERS: Record<string, (h: TopicSSEHandlers, val: unknown) => void> = {
@@ -93,6 +95,7 @@ const TOPIC_SSE_DISPATCHERS: Record<string, (h: TopicSSEHandlers, val: unknown) 
   agent_status: (h, v) => h.onAgentStatus?.(v as Parameters<NonNullable<TopicSSEHandlers["onAgentStatus"]>>[0]),
   queue_updated: (h, v) => h.onQueueUpdated?.(v as TopicQueueSnapshot),
   approval_updated: (h, v) => h.onApprovalUpdated?.(v as Approval),
+  elevate_session_updated: (h, v) => h.onElevateSessionUpdated?.(v as ElevateSessionEvent),
   auth_required: (h, v) => h.onAuthRequired?.(v as AuthRequiredEvent),
   fs_tree_updated: (h, v) => h.onFSTreeUpdated?.(v as TreeListing),
 };
@@ -223,6 +226,7 @@ export interface GlobalSSEHandlers {
   onSchedulesChanged?: (d: { updatedAt: string }) => void;
   onCompanionUpdated?: (snap: CompanionSnapshot) => void;
   onApprovalUpdated?: (a: Approval) => void;
+  onElevateSessionUpdated?: (ev: ElevateSessionEvent) => void;
   onGroupsChanged?: (d: GroupResult) => void;
   onProjectsChanged?: (d: { projects?: Project[]; deletedProjectId?: string }) => void;
   onAgentsChanged?: (d: { agents?: Agent[] }) => void;
@@ -280,6 +284,7 @@ const GLOBAL_SSE_DISPATCHERS: Record<string, (val: unknown) => void> = {
   schedules_changed: (v) => dispatchGlobal((s, d) => s.onSchedulesChanged?.(d), v as { updatedAt: string }),
   companion_updated: (v) => dispatchGlobal((s, d) => s.onCompanionUpdated?.(d), v as CompanionSnapshot),
   approval_updated: (v) => dispatchGlobal((s, d) => s.onApprovalUpdated?.(d), v as Approval),
+  elevate_session_updated: (v) => dispatchGlobal((s, d) => s.onElevateSessionUpdated?.(d), v as ElevateSessionEvent),
   topic_groups_changed: (v) => dispatchGlobal((s, d) => s.onGroupsChanged?.(d), v as GroupResult),
   projects_changed: (v) => dispatchGlobal((s, d) => s.onProjectsChanged?.(d), v as { projects?: Project[]; deletedProjectId?: string }),
   agents_changed: (v) => dispatchGlobal((s, d) => s.onAgentsChanged?.(d), v as { agents?: Agent[] }),
@@ -383,6 +388,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
     "schedules_changed",
     "companion_updated",
     "approval_updated",
+    "elevate_session_updated",
     "topic_groups_changed",
     "projects_changed",
     "agents_changed",

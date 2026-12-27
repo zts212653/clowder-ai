@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/elevate"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
@@ -62,6 +63,7 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 	t.Cleanup(func() { fm.Close() })
 	srv.SetRelayManager(relayMgr)
 	srv.SetFriendsManager(fm)
+	srv.SetElevateManager(elevate.NewManagerWithLauncher(&testElevateLauncher{}))
 	h := srv.Handler()
 
 	registered := eng.RegisteredApprovalActionTypes()
@@ -206,6 +208,17 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			},
 			expectLockedMetadata: true,
 			wantPreviewContains:  "类型",
+		},
+		"windows.elevate": {
+			payload: map[string]any{
+				"command":    "netsh",
+				"args":       []string{"advfirewall", "show", "allprofiles"},
+				"cwd":        workDir,
+				"timeoutSec": 60,
+				"reason":     "契约测试查看防火墙状态",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "执行命令",
 		},
 	}
 

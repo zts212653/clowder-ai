@@ -20,6 +20,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/browser"
 	"github.com/meow-club/clowder-ai-air/internal/cliupdate"
 	"github.com/meow-club/clowder-ai-air/internal/companion"
+	"github.com/meow-club/clowder-ai-air/internal/elevate"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
@@ -196,6 +197,7 @@ type Server struct {
 	plugins       *plugins.Manager
 	webSearch     *websearch.Service
 	terms         *term.Manager
+	elevate       *elevate.Manager
 	quotas        *usage.QuotaService
 	scheduler     *scheduler.Scheduler
 	fsWatcher     *fsWatcher
@@ -236,6 +238,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		runners:       runners,
 		webSearch:     websearch.NewService(),
 		terms:         term.NewManager(),
+		elevate:       elevate.NewManager(),
 		quotas:        usage.NewQuotaService(st),
 		scheduler:     scheduler.New(st, eng),
 		mux:           http.NewServeMux(),
@@ -265,6 +268,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 
 	if eng != nil {
 		s.registerBuiltinApprovalHandlers()
+		s.bindElevateCallbacks()
 		s.quotas.SetOnUpdated(func(resp usage.QuotasResponse) {
 			enriched := usage.LocalizeQuotasResponse(resp, st.GetResolvedLocale(context.Background()))
 			eng.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
@@ -584,6 +588,9 @@ func (s *Server) SetDraining() {
 	if s.terms != nil {
 		s.terms.Close()
 	}
+	if s.elevate != nil {
+		s.elevate.Close()
+	}
 	s.closeMCPRouter()
 	s.closeRemoteServices()
 }
@@ -617,12 +624,18 @@ func (s *Server) Close() error {
 	if s.accounts != nil {
 		s.accounts.Close()
 	}
+	if s.elevate != nil {
+		s.elevate.Close()
+	}
 	s.StopStreams()
 	if s.browserState.relay != nil {
 		s.browserState.relay.Close()
 	}
 	if s.terms != nil {
 		s.terms.Close()
+	}
+	if s.elevate != nil {
+		s.elevate.Close()
 	}
 	s.closeMCPRouter()
 	s.closeRemoteServices()
