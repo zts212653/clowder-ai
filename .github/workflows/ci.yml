@@ -73,6 +73,7 @@ jobs:
       - name: Anti-rot complexity ratchet gate
         if: matrix.shard == 'engine'
         run: |
+          bash scripts/test-build.sh
           node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/health/check.mjs --base none --github-summary
