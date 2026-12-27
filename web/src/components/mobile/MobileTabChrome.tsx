@@ -1,0 +1,86 @@
+import { ChevronDown, Lock, RefreshCw } from "lucide-react";
+import type { RelayHostState } from "../../lib/relayClient";
+
+export function MobileHostPill({
+  activeHost,
+  hostConnecting,
+  L,
+  onOpenDevices,
+}: {
+  activeHost: RelayHostState | undefined;
+  hostConnecting: boolean;
+  L: (zh: string, en: string) => string;
+  onOpenDevices: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="m-host-pill"
+      onClick={onOpenDevices}
+      aria-label={L("切换电脑或管理设备", "Switch computer or manage devices")}
+    >
+      <span
+        className={`m-dot ${
+          hostConnecting ? "is-working" : activeHost?.online ? "is-on" : "is-idle"
+        }`}
+      />
+      <span className="m-host-pill-name">
+        {activeHost?.deviceName ?? L("未配对电脑", "No computer")}
+      </span>
+      <ChevronDown size={13} />
+    </button>
+  );
+}
+
+export function MobileUnpairedEmpty({
+  description,
+  L,
+  onOpenDevices,
+}: {
+  description: string;
+  L: (zh: string, en: string) => string;
+  onOpenDevices: () => void;
+}) {
+  return (
+    <div className="m-empty-center">
+      <div className="m-empty-ico">
+        <Lock size={22} />
+      </div>
+      <h2>{L("连接你的电脑猫咖", "Connect your computer")}</h2>
+      <p>{description}</p>
+      <button type="button" className="btn primary" onClick={onOpenDevices}>
+        {L("立即配对电脑", "Pair computer")}
+      </button>
+    </div>
+  );
+}
+
+export function MobileOfflineBanner({
+  activeHost,
+  hostConfirmedOffline,
+  hostLoadError,
+  L,
+  onRetryConnection,
+}: {
+  activeHost: RelayHostState;
+  hostConfirmedOffline: boolean;
+  hostLoadError: string;
+  L: (zh: string, en: string) => string;
+  onRetryConnection: () => void;
+}) {
+  if (!hostConfirmedOffline && !hostLoadError) return null;
+  return (
+    <div className="m-conn-bar is-warn">
+      <span className="m-dot is-needs-reply" />
+      <span className="m-conn-bar-txt">
+        {hostConfirmedOffline
+          ? L(`${activeHost.deviceName} 当前离线`, `${activeHost.deviceName} is offline`)
+          : hostLoadError}
+      </span>
+      <button type="button" className="m-conn-bar-btn" onClick={onRetryConnection}>
+        <RefreshCw size={12} />
+        <span>{L("重试", "Retry")}</span>
+      </button>
+    </div>
+  );
+}

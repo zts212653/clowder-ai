@@ -1,11 +1,8 @@
 import {
-  ChevronDown,
   Folder,
   Infinity as InfinityIcon,
-  Lock,
   Pin,
   Plus,
-  RefreshCw,
   Search,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,6 +21,7 @@ import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
+import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
 import { topicStatusClass, type TopicQuickFilter } from "./mobileTypes";
 
 export interface MobileChatsTabProps {
@@ -454,22 +452,12 @@ export function MobileChatsTab({
       <header className="m-page-header">
         <h1 className="m-page-title">{L("对话", "Chats")}</h1>
         <div className="m-page-header-actions">
-          <button
-            type="button"
-            className="m-host-pill"
-            onClick={onOpenDevices}
-            aria-label={L("切换电脑或管理设备", "Switch computer or manage devices")}
-          >
-            <span
-              className={`m-dot ${
-                hostConnecting ? "is-working" : activeHost?.online ? "is-on" : "is-idle"
-              }`}
-            />
-            <span className="m-host-pill-name">
-              {activeHost?.deviceName ?? L("未配对电脑", "No computer")}
-            </span>
-            <ChevronDown size={13} />
-          </button>
+          <MobileHostPill
+            activeHost={activeHost}
+            hostConnecting={hostConnecting}
+            L={L}
+            onOpenDevices={onOpenDevices}
+          />
           {activeHost && (
             <button
               type="button"
@@ -485,21 +473,14 @@ export function MobileChatsTab({
       </header>
 
       {!activeHost ? (
-        <div className="m-empty-center">
-          <div className="m-empty-ico">
-            <Lock size={22} />
-          </div>
-          <h2>{L("连接你的电脑猫咖", "Connect your computer")}</h2>
-          <p>
-            {L(
-              "扫描电脑端设置里的远程互联二维码，端到端加密访问全部话题与工作台。",
-              "Scan the QR code in desktop Settings to access topics and workbench end-to-end encrypted.",
-            )}
-          </p>
-          <button type="button" className="btn primary" onClick={onOpenDevices}>
-            {L("立即配对电脑", "Pair computer")}
-          </button>
-        </div>
+        <MobileUnpairedEmpty
+          description={L(
+            "扫描电脑端设置里的远程互联二维码，端到端加密访问全部话题与工作台。",
+            "Scan the QR code in desktop Settings to access topics and workbench end-to-end encrypted.",
+          )}
+          L={L}
+          onOpenDevices={onOpenDevices}
+        />
       ) : (
         <>
           <div className="m-search-bar-wrap">
@@ -531,20 +512,13 @@ export function MobileChatsTab({
             />
           )}
 
-          {(hostConfirmedOffline || hostLoadError) && (
-            <div className="m-conn-bar is-warn">
-              <span className="m-dot is-needs-reply" />
-              <span className="m-conn-bar-txt">
-                {hostConfirmedOffline
-                  ? L(`${activeHost.deviceName} 当前离线`, `${activeHost.deviceName} is offline`)
-                  : hostLoadError}
-              </span>
-              <button type="button" className="m-conn-bar-btn" onClick={onRetryConnection}>
-                <RefreshCw size={12} />
-                <span>{L("重试", "Retry")}</span>
-              </button>
-            </div>
-          )}
+          <MobileOfflineBanner
+            activeHost={activeHost}
+            hostConfirmedOffline={hostConfirmedOffline}
+            hostLoadError={hostLoadError}
+            L={L}
+            onRetryConnection={onRetryConnection}
+          />
 
           <div className="m-page-scroll">
             <MobileChatsListBody

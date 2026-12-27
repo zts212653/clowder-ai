@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CatGroupSnapshot, CatGroupView, FriendView } from "../src/lib/api.ts";
+import {
+  applyGroupWorkingUpdate,
+  buildMobileSocialConversations,
+  computeMobileFriendsBadge,
+  filterMobileConversations,
+  filterMobileFriends,
+  formatWeChatTime,
+} from "../src/lib/mobileFriends.ts";
+import { makeTopic } from "./_helpers.ts";
+
+function makeFriend(overrides: Partial<FriendView> = {}): FriendView {
+  return {
+    deviceId: "dev-f1",
+    friendId: "AAAA-BBBB-CCCC-DDDD",
+    fingerprint: "aaaa:bbbb",
+    name: "Felix",
+    lanAddrs: [],
+    manualLanAddrs: [],
+    replyPolicy: "ask_before_send",
+    cats: [{ id: "cat-1", name: "Antigravity PM", isDefault: true }],
+    addedAt: "2026-12-20T00:00:00Z",
+    status: "relay",
+    ...overrides,
+  };
+}
+
+function makeGroup(overrides: Partial<CatGroupView> = {}): CatGroupView {
+  return {
+    id: "grp-1",
+    topicId: "tp-grp-1",
+    hubUrl: "https://relay.example",
+    name: "猫猫观察局",
+    epoch: 1,
+    lastSyncedSeq: 10,
+    myCatIds: ["antigravity"],
+    wakePolicy: "confirm",
+    members: [
+      {
+        groupId: "grp-1",
+        deviceId: "dev-me",
+        displayName: "刘政东",
+        cats: [{ id: "antigravity", name: "斑斑" }],
+        online: true,
+        joinedAt: "2026-12-20T00:00:00Z",
+      },
+    ],
+    createdAt: "2026-12-20T00:00:00Z",
+    updatedAt: "2026-12-26T10:00:00Z",
+    ...overrides,
+  };
+}
+
+test("buildMobileSocialConversations anchors pinned items and floats active chats to the top", () => {
+  const g1 = makeGroup({ id: "g1", topicId: "tp-g1", name: "猫猫观察局" });
+  const g2 = makeGroup({ id: "g2", topicId: "tp-g2", name: "猫猫临时群" });
+  const f1 = makeFriend({ deviceId: "dev-felix", name: "Felix 备注" });
+  const f2 = makeFriend({ deviceId: "dev-lang", name: "lang" });
+
+  const topics = [
+    makeTopic({
+      id: "tp-g1",
+      externalKey: "clowder:group:g1",
+      title: "猫猫观察局",
+      pinned: true,
+      lastActivityAt: "2026-12-26T08:00:00Z",
+      unreadCount: 2,
+    }),
+    makeTopic({
+      id: "tp-g2",
+      externalKey: "clowder:group:g2",
+      title: "猫猫临时群",
+      pinned: false,
+      lastActivityAt: "2026-12-27T09:00:00Z",
+    }),
+    makeTopic({
+      id: "tp-f1",
+      externalKey: "clowder:friend:dev-felix",
+      title: "好友 · Felix",
+      pinned: false,
+      lastActivityAt: "2026-12-27T11:30:00Z",
+      unreadCount: 1,
+    }),
+    makeTopic({
+      id: "tp-f2-archived",
+      externalKey: "clowder:friend:dev-lang",
+      title: "好友 · lang",
+      archived: true,
+      lastActivityAt: "2026-12-27T12:00:00Z",
+    }),
+    makeTopic({
+      id: "tp-regular",
+      title: "普通工作话题",
+      lastActivityAt: "2026-12-27T13:00:00Z",
+    }),
+  ];
+
+  const list = buildMobileSocialConversations({
+    groups: [g1, g2],
+    topics,
+    friends: [f1, f2],
+    topicPendingCounts: new Map([["tp-g2", 1]]),
+  });
+
+  // Archived friend topic and regular topics are excluded.
+  assert.deepEqual(
+    list.map((x) => x.topicId),
+    ["tp-g1", "tp-f1", "tp-g2"],
+  );
+  // Friend display name prefers latest friend alias without redundant prefix.
+  assert.equal(list[1].displayName, "Felix 备注");
+  assert.equal(list[1].friendDeviceId, "dev-felix");
+  assert.equal(list[2].pendingApprovals, 1);
+  assert.equal(list[2].hasAttention, true);
+
+  // Simulate new activity in tp-g2: it immediately floats above tp-f1 while pinned tp-g1 stays on top.
+  const bumpedTopics = topics.map((t) =>
+    t.id === "tp-g2" ? { ...t, lastActivityAt: "2026-12-27T14:00:00Z", unreadCount: 1 } : t,
+  );
+  const afterActivity = buildMobileSocialConversations({
+    groups: [g1, g2],
+    topics: bumpedTopics,
+    friends: [f1, f2],
+  });
+  assert.deepEqual(
+    afterActivity.map((x) => x.topicId),
+    ["tp-g1", "tp-g2", "tp-f1"],
+  );
+});
+
+test("computeMobileFriendsBadge aggregates unread chats and incoming requests safely", () => {
+  const badge = computeMobileFriendsBadge(
+    [
+      { unread: 3, hasAttention: false },
+      { unread: 0, hasAttention: true },
+      { unread: -2, hasAttention: false },
+    ],
+    2,
+  );
+  assert.deepEqual(badge, {
+    total: 5,
+    unreadMessages: 3,
+    incomingRequests: 2,
+    hasAttention: true,
+  });
+
+  assert.deepEqual(computeMobileFriendsBadge([], 0), {
+    total: 0,
+    unreadMessages: 0,
+    incomingRequests: 0,
+    hasAttention: false,
+  });
+});
+
+test("formatWeChatTime formats today, yesterday, same-year, cross-year, and invalid inputs", () => {
+  const now = new Date(2026, 11, 27, 18, 30, 0).getTime();
+  const todayIso = new Date(2026, 11, 27, 9, 5, 0).toISOString();
+  const yesterdayIso = new Date(2026, 11, 26, 22, 15, 0).toISOString();
+  const sameYearIso = new Date(2026, 4, 8, 12, 0, 0).toISOString();
+  const prevYearIso = new Date(2025, 10, 3, 12, 0, 0).toISOString();
+
+  assert.equal(formatWeChatTime(todayIso, "zh-CN", now), "09:05");
+  assert.equal(formatWeChatTime(yesterdayIso, "zh-CN", now), "昨天");
+  assert.equal(formatWeChatTime(yesterdayIso, "en", now), "Yesterday");
+  assert.equal(formatWeChatTime(sameYearIso, "zh-CN", now), "5/8");
+  assert.equal(formatWeChatTime(prevYearIso, "zh-CN", now), "2025/11/3");
+  assert.equal(formatWeChatTime("", "zh-CN", now), "");
+  assert.equal(formatWeChatTime("not-a-date", "zh-CN", now), "");
+});
+
+test("filterMobileConversations and filterMobileFriends match names, cats, and auto policy", () => {
+  const g1 = makeGroup({ id: "g1", topicId: "tp-g1", name: "猫猫观察局" });
+  const f1 = makeFriend({
+    deviceId: "dev-1",
+    name: "Landy",
+    replyPolicy: "auto",
+    cats: [{ id: "c1", name: "海盐·烁烁" }],
+  });
+  const f2 = makeFriend({
+    deviceId: "dev-2",
+    name: "wolverine",
+    replyPolicy: "ask_before_send",
+    cats: [{ id: "c2", name: "Codex" }],
+  });
+  const convs = buildMobileSocialConversations({
+    groups: [g1],
+    topics: [
+      makeTopic({ id: "tp-g1", externalKey: "clowder:group:g1", title: "猫猫观察局" }),
+      makeTopic({ id: "tp-f1", externalKey: "clowder:friend:dev-1", title: "好友 · Landy" }),
+    ],
+    friends: [f1, f2],
+  });
+
+  assert.equal(filterMobileConversations(convs, "烁烁").length, 1);
+  assert.equal(filterMobileConversations(convs, "斑斑").length, 1);
+  assert.equal(filterMobileConversations(convs, "不存在").length, 0);
+
+  assert.deepEqual(
+    filterMobileFriends([f1, f2], "", true).map((f) => f.deviceId),
+    ["dev-1"],
+  );
+  assert.deepEqual(
+    filterMobileFriends([f1, f2], "codex", false).map((f) => f.deviceId),
+    ["dev-2"],
+  );
+});
+
+test("applyGroupWorkingUpdate updates only the target group and handles null snapshot", () => {
+  assert.equal(applyGroupWorkingUpdate(null, { groupId: "g1", working: [] }), null);
+  const snap: CatGroupSnapshot = {
+    myDeviceId: "dev-me",
+    groups: [makeGroup({ id: "g1" }), makeGroup({ id: "g2", name: "另一群" })],
+  };
+  const next = applyGroupWorkingUpdate(snap, {
+    groupId: "g1",
+    working: [{ deviceId: "dev-f1", ownerName: "Landy", catName: "海盐·烁烁", working: true }],
+  });
+  assert.ok(next);
+  assert.equal(next.groups[0].working?.length, 1);
+  assert.equal(next.groups[1].working, undefined);
+});

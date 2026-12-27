@@ -6,6 +6,7 @@ import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../..
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
+import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
 import { isLocalGroupFile, parseFileRefRange } from "../../lib/mobileSheet";
 import { relayClient } from "../../lib/relayClient";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
@@ -150,11 +151,15 @@ function useMobileEvolutionDetail(
 function MobileTabBar({
   activeTab,
   totalPendingCount,
+  friendsBadgeCount,
+  friendsBadgeAttention,
   L,
   onSelectTab,
 }: {
   activeTab: MobileTab;
   totalPendingCount: number;
+  friendsBadgeCount: number;
+  friendsBadgeAttention: boolean;
   L: (zh: string, en: string) => string;
   onSelectTab: (tab: MobileTab) => void;
 }) {
@@ -186,6 +191,11 @@ function MobileTabBar({
       >
         <Users size={19} strokeWidth={1.85} />
         <span>{L("猫友", "Friends")}</span>
+        {friendsBadgeCount > 0 && (
+          <span className={`m-tab-badge${friendsBadgeAttention ? "" : " is-blue"}`}>
+            {friendsBadgeCount > 99 ? "99+" : friendsBadgeCount}
+          </span>
+        )}
       </button>
       <button
         type="button"
@@ -457,6 +467,7 @@ interface MobileRelayMainBodyProps {
   composerFocused: boolean;
   externalFillRequest: { id: number; text: string } | null;
   hasAttentionTargets: boolean;
+  topicPendingCounts: ReadonlyMap<string, number>;
   L: (zh: string, en: string) => string;
   onExitTopic: () => void;
   onOpenTopic: (tid: string, hostId?: string, focusMessageId?: string, focusTargetSeq?: number) => void;
@@ -558,7 +569,27 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     return (
       <Suspense fallback={<div className="m-bs-empty">{L("加载中…", "Loading…")}</div>}>
         <MobileFriendsTab
-          key={host.activeHostId} agents={host.agents} onOpenTopic={p.onOpenFriendTopic}
+          key={host.activeHostId}
+          activeHost={host.activeHost}
+          hostConnecting={derived.status.hostConnecting}
+          hostConfirmedOffline={derived.status.hostConfirmedOffline}
+          hostLoadError={host.hostLoadError}
+          agents={host.agents}
+          topics={host.topics}
+          friendsSnapshot={host.friendsSnapshot}
+          groupsSnapshot={host.groupsSnapshot}
+          topicPendingCounts={p.topicPendingCounts}
+          onFriendsSnapshotChange={host.setFriendsSnapshot}
+          onGroupsSnapshotChange={host.setGroupsSnapshot}
+          onTopicsChange={host.setTopics}
+          onOpenTopic={(tid) => {
+            if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
+            p.onOpenTopic(tid);
+          }}
+          onOpenFriendTopic={p.onOpenFriendTopic}
+          onOpenDevices={() => p.onOpenSheet("devices")}
+          onRetryConnection={p.onRetryConnection}
+          showToast={p.showToast}
         />
       </Suspense>
     );
@@ -677,6 +708,25 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     [mobileTopicTitles, host.topics, host.loadActiveHostData, openTopicFullScreen],
   );
 
+  const topicPendingCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    const entries = host.pendingByHost[host.activeHostId] ?? [];
+    for (const entry of entries) {
+      if (!entry.approval) continue;
+      counts.set(entry.topicId, (counts.get(entry.topicId) ?? 0) + 1);
+    }
+    return counts;
+  }, [host.pendingByHost, host.activeHostId]);
+  const friendsBadge = useMemo(() => {
+    const convs = buildMobileSocialConversations({
+      groups: host.groupsSnapshot?.groups ?? [],
+      topics: host.topics,
+      friends: host.friendsSnapshot?.friends ?? [],
+      topicPendingCounts,
+    });
+    return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
+  }, [host.groupsSnapshot?.groups, host.topics, host.friendsSnapshot, topicPendingCounts]);
+
   const showTabBar = !inTopicView && !(activeTab === "workbench" && workbenchSection !== "home");
 
   return (
@@ -691,7 +741,8 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 mobileTimelineMentionAgents={mobileTimelineMentionAgents}
                 mobileComposerAgents={mobileComposerAgents} activeGroupMembers={activeGroup?.members}
                 composerFocused={composerFocused} externalFillRequest={externalFillRequest}
-                hasAttentionTargets={attentionTargets.length > 0} L={L}
+                hasAttentionTargets={attentionTargets.length > 0}
+                topicPendingCounts={topicPendingCounts} L={L}
                 onExitTopic={() => setInTopicView(false)} onOpenTopic={openTopicFullScreen}
                 onOpenFriendTopic={handleOpenFriendTopic} onOpenEvolution={evo.open}
                 onOpenSheet={setSheet} onChangeWorkbenchSection={setWorkbenchSection}
@@ -702,7 +753,11 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
               />
               {showTabBar && (
                 <MobileTabBar
-                  activeTab={activeTab} totalPendingCount={host.totalPendingCount} L={L}
+                  activeTab={activeTab}
+                  totalPendingCount={host.totalPendingCount}
+                  friendsBadgeCount={friendsBadge.total}
+                  friendsBadgeAttention={friendsBadge.hasAttention}
+                  L={L}
                   onSelectTab={(tab) => {
                     setActiveTab(tab);
                     if (tab === "workbench") setWorkbenchSection("home");

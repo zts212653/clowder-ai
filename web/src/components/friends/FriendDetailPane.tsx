@@ -47,6 +47,7 @@ function FriendBidirectionalCatsCard({
   friend,
   agents,
   globalExposedCatIds,
+  remoteMode,
   saving,
   onSavePrivacy,
   onCopyText,
@@ -56,6 +57,7 @@ function FriendBidirectionalCatsCard({
   friend: FriendView;
   agents: Agent[];
   globalExposedCatIds: string[];
+  remoteMode: boolean;
   saving: boolean;
   onSavePrivacy: (patch: Parameters<typeof api.updateFriend>[1]) => Promise<{ ok: boolean; error?: string }>;
   onCopyText: (text: string, okText: string) => void;
@@ -105,15 +107,17 @@ function FriendBidirectionalCatsCard({
                       </div>
                       {c.role && <div className="fd-peer-mini-role" title={c.role}>{c.role}</div>}
                     </div>
-                    <button
-                      type="button"
-                      className="icon-btn is-sm"
-                      title={L("复制 CLI 点名命令", "Copy CLI command")}
-                      aria-label={L(`复制点名 ${c.name} 的命令`, `Copy CLI command for ${c.name}`)}
-                      onClick={() => onCopyText(cmd, L("点名命令已复制", "Command copied"))}
-                    >
-                      <Terminal size={13} strokeWidth={1.9} />
-                    </button>
+                    {!remoteMode && (
+                      <button
+                        type="button"
+                        className="icon-btn is-sm"
+                        title={L("复制 CLI 点名命令", "Copy CLI command")}
+                        aria-label={L(`复制点名 ${c.name} 的命令`, `Copy CLI command for ${c.name}`)}
+                        onClick={() => onCopyText(cmd, L("点名命令已复制", "Command copied"))}
+                      >
+                        <Terminal size={13} strokeWidth={1.9} />
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -477,6 +481,7 @@ export function FriendDetailPane({
         friend={friend}
         agents={agents}
         globalExposedCatIds={globalExposedCatIds}
+        remoteMode={remoteMode}
         saving={savingPrivacy}
         onSavePrivacy={handleSavePrivacy}
         onCopyText={onCopyText}
