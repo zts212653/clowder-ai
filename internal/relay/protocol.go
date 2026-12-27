@@ -41,16 +41,32 @@ type Envelope struct {
 	Error string `json:"error,omitempty"`
 }
 
+// ClientVoucher is a short-lived signed introduction issued by one same-sovereignty
+// computer so an already-paired mobile/browser client can seamlessly connect to
+// another linked computer without scanning a second QR code.
+type ClientVoucher struct {
+	IssuerDeviceID string `json:"issuerDeviceId"`
+	TargetDeviceID string `json:"targetDeviceId"`
+	ClientID       string `json:"clientId"`
+	ClientSignPub  string `json:"clientSignPub"`
+	ClientName     string `json:"clientName,omitempty"`
+	ClientKind     string `json:"clientKind,omitempty"`
+	IssuedAt       int64  `json:"issuedAt"`
+	ExpiresAt      int64  `json:"expiresAt"`
+	Sig            string `json:"sig"`
+}
+
 // HandshakeInit is sent by a phone or peer desktop client to establish or pair an E2EE session with a daemon.
 type HandshakeInit struct {
-	ClientID      string `json:"clientId"`
-	ClientSignPub string `json:"clientSignPub"`
-	ClientEphPub  string `json:"clientEphPub"`
-	ClientNonce   string `json:"clientNonce"`
-	ClientName    string `json:"clientName,omitempty"`
-	ClientKind    string `json:"clientKind,omitempty"` // "" | "mobile" | "desktop"
-	PairProof     string `json:"pairProof,omitempty"`
-	Sig           string `json:"sig"`
+	ClientID      string         `json:"clientId"`
+	ClientSignPub string         `json:"clientSignPub"`
+	ClientEphPub  string         `json:"clientEphPub"`
+	ClientNonce   string         `json:"clientNonce"`
+	ClientName    string         `json:"clientName,omitempty"`
+	ClientKind    string         `json:"clientKind,omitempty"` // "" | "mobile" | "desktop"
+	PairProof     string         `json:"pairProof,omitempty"`
+	Voucher       *ClientVoucher `json:"voucher,omitempty"`
+	Sig           string         `json:"sig"`
 }
 
 // HandshakeResp is sent by the daemon after authenticating the client.

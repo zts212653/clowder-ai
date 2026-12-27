@@ -15,6 +15,7 @@ import (
 )
 
 type remoteTunnelCtxKey struct{}
+type remoteClientIDCtxKey struct{}
 
 // IsRemoteTunnel reports whether an HTTP request arrived via an authenticated E2EE relay tunnel.
 func IsRemoteTunnel(ctx context.Context) bool {
@@ -25,6 +26,17 @@ func IsRemoteTunnel(ctx context.Context) bool {
 // WithRemoteTunnel marks ctx as originating from an authenticated relay tunnel.
 func WithRemoteTunnel(ctx context.Context) context.Context {
 	return context.WithValue(ctx, remoteTunnelCtxKey{}, true)
+}
+
+// RemoteClientID returns the authenticated E2EE client ID attached to a tunneled HTTP request context.
+func RemoteClientID(ctx context.Context) string {
+	v, _ := ctx.Value(remoteClientIDCtxKey{}).(string)
+	return v
+}
+
+// WithRemoteClientID attaches the authenticated E2EE tunnel client ID to ctx.
+func WithRemoteClientID(ctx context.Context, clientID string) context.Context {
+	return context.WithValue(ctx, remoteClientIDCtxKey{}, strings.TrimSpace(clientID))
 }
 
 var (

@@ -305,6 +305,10 @@ function buildMobileHostGlobalHandlers(
       stream.changed();
       setGroupsSnapshot((prev) => applyGroupWorkingUpdate(prev, ev));
     },
+    onDevicesUpdated: () => {
+      if (!isCurrentHost()) return;
+      void relayClient.refreshRemoteOwnedNodes(subscribedHostId);
+    },
   };
 }
 
@@ -419,6 +423,7 @@ function useActiveHostLoader({
     setHostLoadError("");
     try {
       await relayClient.ensureSession(reqHostId);
+      void relayClient.refreshRemoteOwnedNodes(reqHostId);
       // A render that started the handshake still owns its errors. Leave the
       // snapshot to the ready render, after it has installed the subscription.
       if (!activeHostSessionReady || isStale()) return;

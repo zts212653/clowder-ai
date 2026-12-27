@@ -121,6 +121,7 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	s.mux.HandleFunc("POST /api/v1/devices/handshake-sign", s.handleSignDeviceHandshake)
 	s.mux.HandleFunc("POST /api/v1/devices/send", s.handleSendDeviceMessage)
 	s.mux.HandleFunc("POST /api/v1/devices/{id}/probe", s.handleProbeDevice)
+	s.mux.HandleFunc("POST /api/v1/devices/{id}/voucher", s.handleIssueDeviceClientVoucher)
 	s.mux.HandleFunc("PATCH /api/v1/devices/{id}", s.handleUpdateDevice)
 	s.mux.HandleFunc("DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 
