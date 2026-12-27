@@ -306,6 +306,7 @@ function renderHeader() {
     const ciState = ci?.status === "error" ? "CI 采集失败" : ci?.stale ? "CI 滞后" : !ci || ci.status === "missing" ? "CI 未采集" : "";
     const over = latest.complexity >= 1.5 || Boolean(ciState);
     chip.classList.toggle("is-warn", over);
+    chip.title = ci?.status === "error" && ci?.errorReason ? `CI 采集失败：${ci.errorReason}` : "";
     chip.innerHTML = `<span class="health-chip-dot"></span>${over ? `警戒 · ${latest.complexity.toFixed(3)}x${ciState ? ` · ${ciState}` : ""}` : `状态健康 · ${latest.complexity.toFixed(3)}x / 1.50x`}`;
   }
   const footer = document.getElementById("siteFooter");
