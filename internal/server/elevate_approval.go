@@ -79,15 +79,17 @@ func (h *windowsElevateApprovalHandler) Validate(_ context.Context, tp store.Top
 	}
 
 	displayCmd := elevate.FormatCommandDisplay(norm.Command, norm.Args)
+	if len([]rune(displayCmd)) > store.MaxSummaryRunes {
+		return engine.ApprovalValidation{}, fmt.Errorf("提权命令总长度超出 %d 字符展示上限，为防隐藏参数无法直接审批；请缩短命令或改写为脚本文件后再执行", store.MaxSummaryRunes)
+	}
 	titleCmd, _ := store.ClipRunes(displayCmd, 72)
-	previewCmd, _ := store.ClipRunes(displayCmd, 480)
 	preview := []store.ApprovalPreviewRow{
 		{
 			Label: "风险",
 			Value: "将以 Windows 管理员身份执行；批准后会弹出系统 UAC 确认窗口",
 			Tone:  "risk",
 		},
-		{Label: "执行命令", Value: previewCmd, Mono: true},
+		{Label: "执行命令", Value: displayCmd, Mono: true},
 	}
 	if reason != "" {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "用途", Value: reason})
@@ -107,6 +109,20 @@ func (h *windowsElevateApprovalHandler) Validate(_ context.Context, tp store.Top
 		NormalizedPayload: normalizedJSON,
 		OverrideMetadata:  true,
 	}, nil
+}
+
+func (h *windowsElevateApprovalHandler) Preflight(ctx context.Context, approval store.Approval, _ engine.ApprovalPreflightRequest) error {
+	if h.server == nil || h.server.elevate == nil || !h.server.elevate.Supported() {
+		return elevate.ErrUnsupported
+	}
+	tp, err := h.server.store.GetTopic(ctx, approval.TopicID)
+	if err != nil {
+		return err
+	}
+	if tp.EndlessMode {
+		return errors.New("当前话题已切换为 RSI 模式，禁止批准或启动管理员提权")
+	}
+	return nil
 }
 
 func (h *windowsElevateApprovalHandler) Execute(ctx context.Context, approval store.Approval) (any, string, error) {
@@ -346,10 +362,29 @@ func (s *Server) handleElevateRun(w http.ResponseWriter, r *http.Request) {
 		Reason:     reason,
 	})
 
+	createIn := engine.CreateApprovalInput{
+		TopicID:     topicID,
+		FromAgentID: strings.TrimSpace(body.FromAgentID),
+		Kind:        store.ApprovalKindAction,
+		ActionType:  store.ActionWindowsElevate,
+		Title:       strings.TrimSpace(body.Title),
+		Summary:     strings.TrimSpace(body.Summary),
+		Payload:     payloadRaw,
+	}
+
+	// Pre-validate sender, topic state, and approval contract BEFORE reusing any active
+	// elevated session so unknown/deleted senders or over-limit commands never execute
+	// and never skip audit logging.
+	prepared, err := s.engine.PrepareSilentApprovedAction(r.Context(), createIn)
+	if err != nil {
+		writeErrOrNotFound(w, http.StatusBadRequest, err)
+		return
+	}
+
 	// Fast path: if this topic already has an active short-lived elevated session,
-	// execute immediately without another approval card or UAC prompt, and record
-	// a silent audit entry in approvals.
-	if outcome, reused, runErr := s.elevate.TryRunInSession(r.Context(), topicID, req); reused {
+	// execute immediately without another approval card or UAC prompt, and commit
+	// the pre-validated silent audit record.
+	if outcome, used, runErr := s.elevate.TryRunInSession(r.Context(), topicID, req); used {
 		resObj, summary, evalErr := buildElevateApprovalOutcome(outcome, runErr)
 		execStatus := store.ApprovalExecSucceeded
 		execErrMsg := ""
@@ -357,23 +392,22 @@ func (s *Server) handleElevateRun(w http.ResponseWriter, r *http.Request) {
 			execStatus = store.ApprovalExecFailed
 			execErrMsg = evalErr.Error()
 		}
-		_, _ = s.engine.RecordSilentApprovedAction(
-			r.Context(),
-			engine.CreateApprovalInput{
-				TopicID:     topicID,
-				FromAgentID: strings.TrimSpace(body.FromAgentID),
-				Kind:        store.ApprovalKindAction,
-				ActionType:  store.ActionWindowsElevate,
-				Title:       strings.TrimSpace(body.Title),
-				Summary:     strings.TrimSpace(body.Summary),
-				Payload:     payloadRaw,
-			},
+		if _, auditErr := s.engine.CommitSilentApprovedAction(
+			context.WithoutCancel(r.Context()),
+			prepared,
 			engine.ElevateSessionAutoDecider,
 			execStatus,
 			resObj,
 			summary,
 			execErrMsg,
-		)
+		); auditErr != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Errorf("记录管理员提权审计日志失败: %w", auditErr))
+			return
+		}
+		if errors.Is(runErr, elevate.ErrSessionExpired) || errors.Is(runErr, elevate.ErrCanceled) {
+			writeErr(w, http.StatusConflict, runErr)
+			return
+		}
 		resp := map[string]any{
 			"status":  "executed",
 			"result":  outcome.Result,
@@ -387,15 +421,7 @@ func (s *Server) handleElevateRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cold path: create a standard human-gated approval card in this topic.
-	created, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
-		TopicID:     topicID,
-		FromAgentID: strings.TrimSpace(body.FromAgentID),
-		Kind:        store.ApprovalKindAction,
-		ActionType:  store.ActionWindowsElevate,
-		Title:       strings.TrimSpace(body.Title),
-		Summary:     strings.TrimSpace(body.Summary),
-		Payload:     payloadRaw,
-	})
+	created, err := s.engine.CreateApproval(r.Context(), createIn)
 	if err != nil {
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return

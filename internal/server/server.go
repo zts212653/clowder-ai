@@ -624,9 +624,6 @@ func (s *Server) Close() error {
 	if s.accounts != nil {
 		s.accounts.Close()
 	}
-	if s.elevate != nil {
-		s.elevate.Close()
-	}
 	s.StopStreams()
 	if s.browserState.relay != nil {
 		s.browserState.relay.Close()

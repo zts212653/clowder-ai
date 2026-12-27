@@ -96,7 +96,7 @@ func TestWindowsProtectedPipeAndBootstrapAndJobCommand(t *testing.T) {
 		Cwd:            t.TempDir(),
 		Timeout:        15 * time.Second,
 		MaxOutputBytes: 4096,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("Exec cmd.exe failed: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestWindowsProtectedPipeAndBootstrapAndJobCommand(t *testing.T) {
 		Args:           []string{"/d", "/c", "echo fail-msg 1>&2 && exit /b 7"},
 		Timeout:        15 * time.Second,
 		MaxOutputBytes: 4096,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("non-zero Exec returned transport err: %v", err)
 	}
@@ -118,8 +118,8 @@ func TestWindowsProtectedPipeAndBootstrapAndJobCommand(t *testing.T) {
 		t.Fatalf("unexpected non-zero result: %+v", resNZ)
 	}
 
-	// 3. RunHelper must refuse non-bootstrap filenames and non-elevate pipe prefixes
-	//    without deleting the target file.
+	// 3. RunHelper must refuse non-bootstrap filenames and invalid bootstrap payloads
+	//    without ever deleting any file from High-IL.
 	victim := t.TempDir() + `\not-a-bootstrap.txt`
 	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
@@ -129,6 +129,16 @@ func TestWindowsProtectedPipeAndBootstrapAndJobCommand(t *testing.T) {
 	}
 	if _, err := os.Stat(victim); err != nil {
 		t.Fatalf("RunHelper must not delete rejected arbitrary file: %v", err)
+	}
+	badBoot := t.TempDir() + `\clowder-elev-bad.json`
+	if err := os.WriteFile(badBoot, []byte(`{"pipe":"C:\\Windows\\win.ini","token":"x","serverPid":1,"serverCreated":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunHelper(context.Background(), badBoot); err == nil {
+		t.Fatal("expected RunHelper to reject non-elevate pipe prefix")
+	}
+	if _, err := os.Stat(badBoot); err != nil {
+		t.Fatalf("RunHelper must not delete bootstrap file from High-IL: %v", err)
 	}
 
 	// Closing client immediately unblocks ServeConn without deadlock.

@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -29,6 +31,9 @@ const (
 	coinitApartmentThreaded = 0x2
 	coinitDisableOLE1DDE    = 0x4
 
+	fileFlagOpenReparsePoint = 0x00200000
+	maxBootstrapBytes        = 16 * 1024
+
 	errCancelled syscall.Errno = 1223
 
 	uacPromptTimeout = 3 * time.Minute
@@ -41,6 +46,8 @@ var (
 	modOle32           = windows.NewLazySystemDLL("ole32.dll")
 	procCoInitializeEx = modOle32.NewProc("CoInitializeEx")
 	procCoUninitialize = modOle32.NewProc("CoUninitialize")
+
+	procStartMu sync.Mutex
 )
 
 type shellExecuteInfo struct {
@@ -226,6 +233,10 @@ func (l *windowsLauncher) Launch(ctx context.Context, opts LaunchOptions) (*Laun
 	}
 
 	serverPID, serverCreated := currentProcessCreation()
+	if serverPID == 0 || serverCreated == 0 {
+		_ = windows.CloseHandle(pipeHandle)
+		return nil, errors.New("无法核验当前服务进程创建时间戳")
+	}
 	maxLife := opts.MaxLifetime
 	if maxLife <= 0 || maxLife > MaxSessionTTL+MaxCommandTimeout {
 		maxLife = MaxSessionTTL + MaxCommandTimeout
@@ -247,12 +258,19 @@ func (l *windowsLauncher) Launch(ctx context.Context, opts LaunchOptions) (*Laun
 		_ = windows.CloseHandle(pipeHandle)
 		return nil, err
 	}
+	// Medium-IL creator exclusively owns bootstrap file cleanup; High-IL helper never deletes by path.
 	defer func() { _ = procutil.Remove(bootPath) }()
 
 	helperProc, helperPID, err := launchElevatedProcess(ctx, exePath, bootPath)
 	if err != nil {
 		_ = windows.CloseHandle(pipeHandle)
 		return nil, err
+	}
+	helperCreated := procutil.ProcessCreation(helperProc)
+	if helperCreated == 0 {
+		_ = windows.CloseHandle(pipeHandle)
+		_ = windows.CloseHandle(helperProc)
+		return nil, errors.New("无法核验提权辅助进程创建时间戳")
 	}
 
 	if err := waitNamedPipeConnect(ctx, pipeHandle, helperProc); err != nil {
@@ -262,7 +280,7 @@ func (l *windowsLauncher) Launch(ctx context.Context, opts LaunchOptions) (*Laun
 	}
 
 	clientPID, err := getPipeClientPID(pipeHandle)
-	if err != nil || clientPID != helperPID {
+	if err != nil || clientPID != helperPID || procutil.ProcessCreation(helperProc) != helperCreated {
 		_ = windows.CloseHandle(pipeHandle)
 		_ = windows.CloseHandle(helperProc)
 		return nil, fmt.Errorf("拒绝不可信管道连接（expected pid=%d, got=%d, err=%v）", helperPID, clientPID, err)
@@ -283,37 +301,73 @@ func (l *windowsLauncher) Launch(ctx context.Context, opts LaunchOptions) (*Laun
 	}, nil
 }
 
+// readBootstrapHandleOnly opens bootstrapPath with FILE_FLAG_OPEN_REPARSE_POINT,
+// verifies regular file & size on that exact open handle (eliminating TOCTOU),
+// and reads the JSON without ever deleting the file from High-IL.
+func readBootstrapHandleOnly(bootstrapPath string) (helperBootstrap, error) {
+	bootstrapPath = strings.TrimSpace(bootstrapPath)
+	if bootstrapPath == "" {
+		return helperBootstrap{}, errors.New("missing --bootstrap path")
+	}
+	base := filepath.Base(bootstrapPath)
+	if !strings.HasPrefix(base, "clowder-elev-") || !strings.HasSuffix(base, ".json") {
+		return helperBootstrap{}, errors.New("invalid bootstrap filename")
+	}
+	namePtr, err := windows.UTF16PtrFromString(bootstrapPath)
+	if err != nil {
+		return helperBootstrap{}, err
+	}
+	h, err := windows.CreateFile(
+		namePtr,
+		windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		fileFlagOpenReparsePoint,
+		0,
+	)
+	if err != nil {
+		return helperBootstrap{}, fmt.Errorf("open bootstrap: %w", err)
+	}
+	f := os.NewFile(uintptr(h), bootstrapPath)
+	defer f.Close()
+
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return helperBootstrap{}, fmt.Errorf("stat bootstrap handle: %w", err)
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
+		return helperBootstrap{}, errors.New("bootstrap path must be a regular non-reparse file")
+	}
+	if info.FileSizeHigh != 0 || info.FileSizeLow == 0 || info.FileSizeLow > maxBootstrapBytes {
+		return helperBootstrap{}, errors.New("invalid bootstrap file size")
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxBootstrapBytes+1))
+	if err != nil {
+		return helperBootstrap{}, fmt.Errorf("read bootstrap: %w", err)
+	}
+	if len(raw) == 0 || len(raw) > maxBootstrapBytes {
+		return helperBootstrap{}, errors.New("invalid bootstrap file size")
+	}
+	var boot helperBootstrap
+	if err := json.Unmarshal(raw, &boot); err != nil {
+		return helperBootstrap{}, fmt.Errorf("parse bootstrap: %w", err)
+	}
+	if !strings.HasPrefix(boot.Pipe, `\\.\pipe\clowder-elev-`) || boot.Token == "" || boot.ServerPID == 0 || boot.ServerCreated == 0 {
+		return helperBootstrap{}, errors.New("invalid bootstrap payload")
+	}
+	return boot, nil
+}
+
 // RunHelper executes the elevated helper entry point (`clowder __elevated-helper --bootstrap <path>`).
 func RunHelper(ctx context.Context, bootstrapPath string) error {
 	_, _, _ = procFreeConsole.Call()
 
-	bootstrapPath = strings.TrimSpace(bootstrapPath)
-	if bootstrapPath == "" {
-		return errors.New("missing --bootstrap path")
-	}
-	base := filepath.Base(bootstrapPath)
-	if !strings.HasPrefix(base, "clowder-elev-") || !strings.HasSuffix(base, ".json") {
-		return errors.New("invalid bootstrap filename")
-	}
-	fi, lErr := os.Lstat(bootstrapPath)
-	if lErr != nil {
-		return fmt.Errorf("stat bootstrap: %w", lErr)
-	}
-	if !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > 16*1024 {
-		return errors.New("invalid bootstrap file")
-	}
-	raw, err := os.ReadFile(bootstrapPath)
+	boot, err := readBootstrapHandleOnly(bootstrapPath)
 	if err != nil {
-		return fmt.Errorf("read bootstrap: %w", err)
+		return err
 	}
-	var boot helperBootstrap
-	if err := json.Unmarshal(raw, &boot); err != nil {
-		return fmt.Errorf("parse bootstrap: %w", err)
-	}
-	if !strings.HasPrefix(boot.Pipe, `\\.\pipe\clowder-elev-`) || boot.Token == "" || boot.ServerPID == 0 {
-		return errors.New("invalid bootstrap payload")
-	}
-	_ = procutil.Remove(bootstrapPath)
 
 	elevated, err := isCurrentProcessElevated()
 	if err != nil || !elevated {
@@ -330,18 +384,16 @@ func RunHelper(ctx context.Context, bootstrapPath string) error {
 		_ = windows.CloseHandle(pipeHandle)
 		return fmt.Errorf("pipe server PID mismatch (expected=%d, got=%d, err=%v)", boot.ServerPID, serverPID, err)
 	}
-	if boot.ServerCreated != 0 {
-		h, oErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, serverPID)
-		if oErr != nil {
-			_ = windows.CloseHandle(pipeHandle)
-			return fmt.Errorf("verify server process: %w", oErr)
-		}
-		actualCreated := procutil.ProcessCreation(h)
-		_ = windows.CloseHandle(h)
-		if actualCreated == 0 || actualCreated != boot.ServerCreated {
-			_ = windows.CloseHandle(pipeHandle)
-			return errors.New("pipe server process identity mismatch")
-		}
+	srvHandle, oErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, serverPID)
+	if oErr != nil {
+		_ = windows.CloseHandle(pipeHandle)
+		return fmt.Errorf("verify server process: %w", oErr)
+	}
+	actualCreated := procutil.ProcessCreation(srvHandle)
+	_ = windows.CloseHandle(srvHandle)
+	if actualCreated == 0 || actualCreated != boot.ServerCreated {
+		_ = windows.CloseHandle(pipeHandle)
+		return errors.New("pipe server process identity mismatch")
 	}
 
 	conn, err := newPipeConn(pipeHandle)
@@ -358,47 +410,189 @@ func RunHelper(ctx context.Context, bootstrapPath string) error {
 	return ServeConn(ctx, conn, boot.Token, os.Getpid(), elevated, boot.SingleShot, maxLife, runElevatedCommand)
 }
 
+func resolveCommandExecutable(command, cwd string) (string, error) {
+	if filepath.IsAbs(command) {
+		return command, nil
+	}
+	if strings.ContainsAny(command, `/\`) && cwd != "" {
+		cand := filepath.Join(cwd, command)
+		if lp, err := exec.LookPath(cand); err == nil {
+			return lp, nil
+		}
+	}
+	return exec.LookPath(command)
+}
+
+func composeWindowsCmdLine(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = windows.EscapeArg(a)
+	}
+	return strings.Join(parts, " ")
+}
+
+func createKillOnCloseJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("CreateJobObject: %w", err)
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0, fmt.Errorf("SetInformationJobObject: %w", err)
+	}
+	return job, nil
+}
+
+// runElevatedCommand starts the target child process CREATE_SUSPENDED, binds it to a
+// fresh KILL_ON_JOB_CLOSE Job Object BEFORE resuming the main thread (eliminating any
+// child-process escape window and failing closed if Job assignment fails), and captures
+// bounded stdout/stderr.
 func runElevatedCommand(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, req.Command, req.Args...)
-	procutil.HideWindow(cmd)
-	if req.Cwd != "" {
-		cmd.Dir = req.Cwd
+	exePath, err := resolveCommandExecutable(req.Command, req.Cwd)
+	if err != nil {
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("查找命令失败: %w", err)
 	}
-	cmd.Stdin = strings.NewReader("")
+	job, err := createKillOnCloseJob()
+	if err != nil {
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+	}
+	defer func() {
+		if job != 0 {
+			_ = windows.CloseHandle(job)
+		}
+	}()
+
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		_ = outR.Close()
+		_ = outW.Close()
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+	}
+	defer outR.Close()
+	defer errR.Close()
+
+	nulPtr, _ := windows.UTF16PtrFromString("NUL")
+	saInherit := windows.SecurityAttributes{InheritHandle: 1}
+	saInherit.Length = uint32(unsafe.Sizeof(saInherit))
+	nulIn, err := windows.CreateFile(nulPtr, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &saInherit, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		_ = outW.Close()
+		_ = errW.Close()
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("open NUL stdin: %w", err)
+	}
+
+	appPtr, err := windows.UTF16PtrFromString(exePath)
+	if err != nil {
+		_ = windows.CloseHandle(nulIn)
+		_ = outW.Close()
+		_ = errW.Close()
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+	}
+	cmdLinePtr, err := windows.UTF16PtrFromString(composeWindowsCmdLine(append([]string{req.Command}, req.Args...)))
+	if err != nil {
+		_ = windows.CloseHandle(nulIn)
+		_ = outW.Close()
+		_ = errW.Close()
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+	}
+	var dirPtr *uint16
+	if req.Cwd != "" {
+		if dirPtr, err = windows.UTF16PtrFromString(req.Cwd); err != nil {
+			_ = windows.CloseHandle(nulIn)
+			_ = outW.Close()
+			_ = errW.Close()
+			return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, err
+		}
+	}
+
+	procStartMu.Lock()
+	_ = windows.SetHandleInformation(windows.Handle(outR.Fd()), windows.HANDLE_FLAG_INHERIT, 0)
+	_ = windows.SetHandleInformation(windows.Handle(errR.Fd()), windows.HANDLE_FLAG_INHERIT, 0)
+	_ = windows.SetHandleInformation(windows.Handle(outW.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT)
+	_ = windows.SetHandleInformation(windows.Handle(errW.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT)
+
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = windows.STARTF_USESTDHANDLES | windows.STARTF_USESHOWWINDOW
+	si.ShowWindow = windows.SW_HIDE
+	si.StdInput = nulIn
+	si.StdOutput = windows.Handle(outW.Fd())
+	si.StdErr = windows.Handle(errW.Fd())
+
+	var pi windows.ProcessInformation
+	createErr := windows.CreateProcess(
+		appPtr,
+		cmdLinePtr,
+		nil,
+		nil,
+		true,
+		procutil.CreateNoWindow|windows.CREATE_SUSPENDED,
+		nil,
+		dirPtr,
+		&si,
+		&pi,
+	)
+	_ = windows.CloseHandle(nulIn)
+	_ = outW.Close()
+	_ = errW.Close()
+	procStartMu.Unlock()
+
+	if createErr != nil {
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("启动命令失败: %w", createErr)
+	}
+
+	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
+		_ = windows.TerminateProcess(pi.Process, 1)
+		_ = windows.CloseHandle(pi.Thread)
+		_ = windows.CloseHandle(pi.Process)
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("绑定 Windows Job Object 失败: %w", err)
+	}
+	if _, err := windows.ResumeThread(pi.Thread); err != nil {
+		_ = windows.TerminateProcess(pi.Process, 1)
+		_ = windows.CloseHandle(pi.Thread)
+		_ = windows.CloseHandle(pi.Process)
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("恢复提权子进程失败: %w", err)
+	}
+	_ = windows.CloseHandle(pi.Thread)
+	defer windows.CloseHandle(pi.Process)
 
 	stdoutBuf := NewLimitedBuffer(req.MaxOutputBytes)
 	stderrBuf := NewLimitedBuffer(req.MaxOutputBytes)
-	cmd.Stdout = stdoutBuf
-	cmd.Stderr = stderrBuf
+	var copyWG sync.WaitGroup
+	copyWG.Add(2)
+	go func() { defer copyWG.Done(); _, _ = io.Copy(stdoutBuf, outR) }()
+	go func() { defer copyWG.Done(); _, _ = io.Copy(stderrBuf, errR) }()
 
-	if err := cmd.Start(); err != nil {
-		return ExecResult{
-			ExitCode:   -1,
-			DurationMs: time.Since(start).Milliseconds(),
-		}, fmt.Errorf("启动命令失败: %w", err)
-	}
-
-	job := bindKillOnCloseJob(cmd)
 	waitCh := make(chan error, 1)
 	go func() {
-		waitCh <- cmd.Wait()
+		_, wErr := windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+		waitCh <- wErr
 	}()
 
-	var waitErr error
 	select {
-	case waitErr = <-waitCh:
-	case <-ctx.Done():
-		if job != 0 {
-			_ = windows.CloseHandle(job)
-			job = 0
-		}
-		_ = procutil.KillProcessTree(cmd)
-		waitErr = <-waitCh
-	}
-	if job != 0 {
+	case <-waitCh:
+		// Close Job Object to clean up any detached grandchildren after root exits.
 		_ = windows.CloseHandle(job)
+		job = 0
+	case <-ctx.Done():
+		_ = windows.CloseHandle(job)
+		job = 0
+		_ = windows.TerminateProcess(pi.Process, 1)
+		<-waitCh
 	}
+	copyWG.Wait()
 
 	stdout, outTrunc := stdoutBuf.StringAndTruncated()
 	stderr, errTrunc := stderrBuf.StringAndTruncated()
@@ -419,44 +613,11 @@ func runElevatedCommand(ctx context.Context, req ExecRequest) (ExecResult, error
 		res.ExitCode = -1
 		return res, ErrCanceled
 	}
-	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			res.ExitCode = exitErr.ExitCode()
-			return res, nil
-		}
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(pi.Process, &exitCode); err != nil {
 		res.ExitCode = -1
-		return res, waitErr
+		return res, err
 	}
+	res.ExitCode = int(exitCode)
 	return res, nil
-}
-
-func bindKillOnCloseJob(cmd *exec.Cmd) windows.Handle {
-	if cmd == nil || cmd.Process == nil {
-		return 0
-	}
-	var job windows.Handle
-	_ = cmd.Process.WithHandle(func(handle uintptr) {
-		j, err := windows.CreateJobObject(nil, nil)
-		if err != nil {
-			return
-		}
-		var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-		if _, err := windows.SetInformationJobObject(
-			j,
-			windows.JobObjectExtendedLimitInformation,
-			uintptr(unsafe.Pointer(&info)),
-			uint32(unsafe.Sizeof(info)),
-		); err != nil {
-			_ = windows.CloseHandle(j)
-			return
-		}
-		if err := windows.AssignProcessToJobObject(j, windows.Handle(handle)); err != nil {
-			_ = windows.CloseHandle(j)
-			return
-		}
-		job = j
-	})
-	return job
 }

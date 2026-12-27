@@ -84,8 +84,8 @@ func (b *LimitedBuffer) StringAndTruncated() (string, bool) {
 type CommandRunner func(ctx context.Context, req ExecRequest) (ExecResult, error)
 
 // ServeConn runs the helper-side protocol loop over an already-connected pipe/stream.
-// It enforces maxLifetime independently and cancels any in-flight command immediately
-// upon cancel/shutdown message, context cancellation, or peer disconnect (EOF).
+// It enforces singleShot and maxLifetime independently and cancels any in-flight command
+// immediately upon cancel/shutdown message, context cancellation, or peer disconnect (EOF).
 func ServeConn(
 	ctx context.Context,
 	conn io.ReadWriteCloser,
@@ -138,6 +138,7 @@ func ServeConn(
 	var activeMu sync.Mutex
 	var activeID string
 	var activeCancel context.CancelFunc
+	var singleShotUsed bool
 	var wg sync.WaitGroup
 
 	cancelActive := func(id string) {
@@ -164,31 +165,48 @@ func ServeConn(
 		case "cancel":
 			cancelActive(msg.ID)
 		case "exec":
+			activeMu.Lock()
+			if singleShot && singleShotUsed {
+				activeMu.Unlock()
+				_ = writeJSON(wireServerMsg{Type: "result", ID: msg.ID, Error: "单次提权助手仅允许执行一条命令"})
+				cancelServe()
+				wg.Wait()
+				return nil
+			}
+			if activeCancel != nil {
+				activeMu.Unlock()
+				_ = writeJSON(wireServerMsg{Type: "result", ID: msg.ID, Error: "已有管理员命令正在执行，请稍后再试"})
+				continue
+			}
 			if msg.Request == nil {
+				if singleShot {
+					singleShotUsed = true
+				}
+				activeMu.Unlock()
 				_ = writeJSON(wireServerMsg{Type: "result", ID: msg.ID, Error: "missing exec request"})
 				if singleShot {
-					return nil
+					time.AfterFunc(2*time.Second, cancelServe)
 				}
 				continue
 			}
 			req, err := NormalizeRequest(*msg.Request)
 			if err != nil {
+				if singleShot {
+					singleShotUsed = true
+				}
+				activeMu.Unlock()
 				_ = writeJSON(wireServerMsg{Type: "result", ID: msg.ID, Error: err.Error()})
 				if singleShot {
-					return nil
+					time.AfterFunc(2*time.Second, cancelServe)
 				}
 				continue
 			}
 			cmdCtx, cmdCancel := context.WithTimeout(serveCtx, req.Timeout)
-			activeMu.Lock()
-			if activeCancel != nil {
-				activeMu.Unlock()
-				cmdCancel()
-				_ = writeJSON(wireServerMsg{Type: "result", ID: msg.ID, Error: "已有管理员命令正在执行，请稍后再试"})
-				continue
-			}
 			activeID = msg.ID
 			activeCancel = cmdCancel
+			if singleShot {
+				singleShotUsed = true
+			}
 			activeMu.Unlock()
 
 			wg.Add(1)
@@ -205,9 +223,6 @@ func ServeConn(
 				}
 				defer clearActive()
 				res, runErr := runner(cctx, r)
-				// Clear active slot BEFORE writing the result so a client that
-				// immediately sends the next command upon receiving the response
-				// never races with the old command slot.
 				clearActive()
 				out := wireServerMsg{Type: "result", ID: id, Result: &res}
 				if runErr != nil {
@@ -230,18 +245,17 @@ func ServeConn(
 }
 
 // helperClient wraps one authenticated connection to a running elevated helper.
+// Commands are strictly serialized over the exclusive pipe, so a single result
+// channel suffices without a multi-request waiter table.
 type helperClient struct {
 	conn      io.ReadWriteCloser
 	writeMu   sync.Mutex
 	execMu    sync.Mutex
 	closeOnce sync.Once
 	closed    chan struct{}
-
-	waitMu sync.Mutex
-	waiter map[string]chan wireServerMsg
-	reqSeq atomic.Uint64
-
-	onClose func()
+	resCh     chan wireServerMsg
+	reqSeq    atomic.Uint64
+	onClose   func()
 }
 
 func dialHelperClient(ctx context.Context, conn io.ReadWriteCloser, expectedToken string, onClose func()) (*helperClient, wireHello, error) {
@@ -313,7 +327,7 @@ func dialHelperClient(ctx context.Context, conn io.ReadWriteCloser, expectedToke
 	c := &helperClient{
 		conn:    conn,
 		closed:  make(chan struct{}),
-		waiter:  make(map[string]chan wireServerMsg),
+		resCh:   make(chan wireServerMsg, 1),
 		onClose: onClose,
 	}
 	go c.readLoop(scanner)
@@ -321,7 +335,10 @@ func dialHelperClient(ctx context.Context, conn io.ReadWriteCloser, expectedToke
 }
 
 func (c *helperClient) readLoop(scanner *bufio.Scanner) {
-	defer c.Close()
+	defer func() {
+		close(c.resCh)
+		c.Close()
+	}()
 	for scanner.Scan() {
 		var msg wireServerMsg
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
@@ -330,13 +347,10 @@ func (c *helperClient) readLoop(scanner *bufio.Scanner) {
 		if msg.Type != "result" || msg.ID == "" {
 			continue
 		}
-		c.waitMu.Lock()
-		ch := c.waiter[msg.ID]
-		delete(c.waiter, msg.ID)
-		c.waitMu.Unlock()
-		if ch != nil {
-			ch <- msg
-			close(ch)
+		select {
+		case c.resCh <- msg:
+		case <-c.closed:
+			return
 		}
 	}
 }
@@ -353,61 +367,79 @@ func (c *helperClient) send(msg wireClientMsg) error {
 	return err
 }
 
-func (c *helperClient) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
+// Exec runs one serialized command over the pipe. If beforeSend is non-nil, it is
+// evaluated AFTER acquiring execMu so queued callers re-verify session expiry and
+// cancellation before anything is dispatched to the helper.
+func (c *helperClient) Exec(ctx context.Context, req ExecRequest, beforeSend func() error) (ExecResult, error) {
 	c.execMu.Lock()
 	defer c.execMu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return ExecResult{}, ErrCanceled
+	}
 	select {
 	case <-c.closed:
 		return ExecResult{}, ErrSessionExpired
 	default:
 	}
-
-	id := fmt.Sprintf("r%d", c.reqSeq.Add(1))
-	ch := make(chan wireServerMsg, 1)
-	c.waitMu.Lock()
-	c.waiter[id] = ch
-	c.waitMu.Unlock()
-	defer func() {
-		c.waitMu.Lock()
-		delete(c.waiter, id)
-		c.waitMu.Unlock()
-	}()
-
-	if err := c.send(wireClientMsg{Type: "exec", ID: id, Request: &req}); err != nil {
-		return ExecResult{}, fmt.Errorf("send elevated command failed: %w", err)
+	if beforeSend != nil {
+		if err := beforeSend(); err != nil {
+			return ExecResult{}, err
+		}
 	}
 
-	select {
-	case msg, ok := <-ch:
-		if !ok {
+	// Drain any stale late result from a previously canceled command.
+	for {
+		select {
+		case _, ok := <-c.resCh:
+			if !ok {
+				return ExecResult{}, ErrSessionExpired
+			}
+		default:
+			goto ready
+		}
+	}
+ready:
+	id := fmt.Sprintf("r%d", c.reqSeq.Add(1))
+	if err := c.send(wireClientMsg{Type: "exec", ID: id, Request: &req}); err != nil {
+		return ExecResult{}, ErrSessionExpired
+	}
+
+	for {
+		select {
+		case msg, ok := <-c.resCh:
+			if !ok {
+				return ExecResult{}, ErrSessionExpired
+			}
+			if msg.ID != id {
+				continue
+			}
+			var res ExecResult
+			if msg.Result != nil {
+				res = *msg.Result
+			}
+			if msg.Error != "" {
+				return res, errors.New(msg.Error)
+			}
+			return res, nil
+		case <-ctx.Done():
+			// Send best-effort cancel without blocking indefinitely if the peer is wedged.
+			go func() { _ = c.send(wireClientMsg{Type: "cancel", ID: id}) }()
+			select {
+			case msg, ok := <-c.resCh:
+				if ok && msg.ID == id && msg.Result != nil {
+					if msg.Error != "" {
+						return *msg.Result, errors.New(msg.Error)
+					}
+					return *msg.Result, nil
+				}
+			case <-time.After(1500 * time.Millisecond):
+			case <-c.closed:
+			}
+			return ExecResult{}, ErrCanceled
+		case <-c.closed:
 			return ExecResult{}, ErrSessionExpired
 		}
-		var res ExecResult
-		if msg.Result != nil {
-			res = *msg.Result
-		}
-		if msg.Error != "" {
-			return res, errors.New(msg.Error)
-		}
-		return res, nil
-	case <-ctx.Done():
-		_ = c.send(wireClientMsg{Type: "cancel", ID: id})
-		// Give helper a brief moment to emit final result before returning cancel.
-		select {
-		case msg, ok := <-ch:
-			if ok && msg.Result != nil {
-				if msg.Error != "" {
-					return *msg.Result, errors.New(msg.Error)
-				}
-				return *msg.Result, nil
-			}
-		case <-time.After(1500 * time.Millisecond):
-		case <-c.closed:
-		}
-		return ExecResult{}, ErrCanceled
-	case <-c.closed:
-		return ExecResult{}, ErrSessionExpired
 	}
 }
 
@@ -420,17 +452,13 @@ func (c *helperClient) Alive() bool {
 	}
 }
 
+// Close closes the underlying pipe immediately without writing on the pipe first,
+// guaranteeing Close never blocks when a peer stops reading. Pipe EOF triggers
+// immediate helper shutdown and child Job Object termination.
 func (c *helperClient) Close() error {
 	c.closeOnce.Do(func() {
-		_ = c.send(wireClientMsg{Type: "shutdown"})
-		_ = c.conn.Close()
 		close(c.closed)
-		c.waitMu.Lock()
-		for id, ch := range c.waiter {
-			delete(c.waiter, id)
-			close(ch)
-		}
-		c.waitMu.Unlock()
+		_ = c.conn.Close()
 		if c.onClose != nil {
 			c.onClose()
 		}

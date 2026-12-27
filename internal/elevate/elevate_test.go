@@ -1,8 +1,11 @@
 package elevate
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -261,4 +264,255 @@ func TestManagerRevokeInterruptsInFlightCommandAndExpiryCleansUp(t *testing.T) {
 	if _, err := mgrDenied.RunOnce(context.Background(), "t", ExecRequest{Command: "whoami"}); !errors.Is(err, ErrUACDenied) {
 		t.Fatalf("expected ErrUACDenied, got %v", err)
 	}
+}
+
+type blockingLauncher struct {
+	*fakeLauncher
+	waiting chan struct{}
+	resume  chan struct{}
+}
+
+func (l *blockingLauncher) Launch(ctx context.Context, opts LaunchOptions) (*LaunchedHelper, error) {
+	close(l.waiting)
+	select {
+	case <-l.resume:
+		return l.fakeLauncher.Launch(ctx, opts)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestManagerLifecycleHardeningCounterexamples(t *testing.T) {
+	t.Parallel()
+
+	t.Run("closed_manager_blocks_run_once", func(t *testing.T) {
+		t.Parallel()
+		fl := &fakeLauncher{}
+		m := NewManagerWithLauncher(fl)
+		m.Close()
+		if _, err := m.RunOnce(context.Background(), "t", ExecRequest{Command: "noop"}); !errors.Is(err, ErrSessionExpired) {
+			t.Fatalf("expected ErrSessionExpired after Close, got %v", err)
+		}
+		if fl.launches() != 0 {
+			t.Fatalf("expected 0 launches after Close, got %d", fl.launches())
+		}
+	})
+
+	t.Run("single_shot_rejects_second_exec_on_same_conn", func(t *testing.T) {
+		t.Parallel()
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		var calls atomic.Int32
+		go func() {
+			_ = ServeConn(context.Background(), b, "tok", 1, true, true, time.Minute, func(context.Context, ExecRequest) (ExecResult, error) {
+				calls.Add(1)
+				return ExecResult{}, nil
+			})
+		}()
+		rd := bufio.NewReader(a)
+		if _, err := rd.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"a", "b"} {
+			if err := json.NewEncoder(a).Encode(wireClientMsg{Type: "exec", ID: id, Request: &ExecRequest{Command: "noop"}}); err != nil {
+				break
+			}
+			if _, err := rd.ReadBytes('\n'); err != nil {
+				break
+			}
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected strictly 1 command execution in singleShot mode, got %d", calls.Load())
+		}
+	})
+
+	t.Run("close_does_not_block_when_peer_stops_reading", func(t *testing.T) {
+		t.Parallel()
+		a, b := net.Pipe()
+		defer b.Close()
+		go func() { _, _ = io.WriteString(b, "{\"type\":\"hello\",\"token\":\"tok\",\"elevated\":true}\n") }()
+		c, _, err := dialHelperClient(context.Background(), a, "tok", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = c.Close(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(300 * time.Millisecond):
+			t.Fatal("helperClient.Close blocked waiting on unresponsive peer")
+		}
+	})
+
+	t.Run("immediate_notify_and_queued_caller_blocked_after_expiry", func(t *testing.T) {
+		t.Parallel()
+		start, release := make(chan struct{}), make(chan struct{})
+		var notices, queuedRan atomic.Int32
+		fl := &fakeLauncher{runner: func(_ context.Context, r ExecRequest) (ExecResult, error) {
+			if r.Command == "first" {
+				close(start)
+				<-release
+			} else {
+				queuedRan.Add(1)
+			}
+			return ExecResult{}, nil
+		}}
+		m := NewManagerWithLauncher(fl)
+		defer m.Close()
+		notified := make(chan struct{}, 4)
+		m.SetOnSessionChange(func(string) {
+			notices.Add(1)
+			select {
+			case notified <- struct{}{}:
+			default:
+			}
+		})
+
+		grantErr := make(chan error, 1)
+		go func() {
+			_, err := m.RunOrGrant(context.Background(), "t", "human", 150*time.Millisecond, ExecRequest{Command: "first"})
+			grantErr <- err
+		}()
+		<-start
+		if _, active := m.SessionForTopic("t"); !active || notices.Load() < 1 {
+			t.Fatalf("expected active session and immediate notification during first command: active=%v notices=%d", active, notices.Load())
+		}
+
+		queuedErr := make(chan error, 1)
+		go func() {
+			_, used, err := m.TryRunInSession(context.Background(), "t", ExecRequest{Command: "queued"})
+			if !used {
+				queuedErr <- errors.New("expected used=true when session existed")
+				return
+			}
+			queuedErr <- err
+		}()
+		// Wait until expiry notification arrives.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, active := m.SessionForTopic("t"); !active {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		close(release)
+		if err := <-grantErr; err != nil {
+			t.Fatalf("first command should complete cleanly: %v", err)
+		}
+		if err := <-queuedErr; !errors.Is(err, ErrSessionExpired) {
+			t.Fatalf("expected queued command rejected with ErrSessionExpired after wall expiry, got %v", err)
+		}
+		if queuedRan.Load() != 0 {
+			t.Fatalf("queued command must not start after expiry, ran=%d", queuedRan.Load())
+		}
+	})
+
+	t.Run("cancelled_queued_caller_never_executes", func(t *testing.T) {
+		t.Parallel()
+		start, release := make(chan struct{}), make(chan struct{})
+		var queuedRan atomic.Int32
+		fl := &fakeLauncher{runner: func(_ context.Context, r ExecRequest) (ExecResult, error) {
+			if r.Command == "first" {
+				close(start)
+				<-release
+			} else {
+				queuedRan.Add(1)
+			}
+			return ExecResult{}, nil
+		}}
+		m := NewManagerWithLauncher(fl)
+		defer m.Close()
+
+		grantErr := make(chan error, 1)
+		go func() {
+			_, err := m.RunOrGrant(context.Background(), "t", "human", time.Minute, ExecRequest{Command: "first"})
+			grantErr <- err
+		}()
+		<-start
+
+		ctx, cancel := context.WithCancel(context.Background())
+		queuedErr := make(chan error, 1)
+		go func() {
+			_, _, err := m.TryRunInSession(ctx, "t", ExecRequest{Command: "queued"})
+			queuedErr <- err
+		}()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			m.mu.Lock()
+			inFlight := m.sessions["t"].inFlight
+			m.mu.Unlock()
+			if inFlight == 2 {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		cancel()
+		close(release)
+		<-grantErr
+		if err := <-queuedErr; !errors.Is(err, ErrCanceled) {
+			t.Fatalf("expected ErrCanceled for canceled queued caller, got %v", err)
+		}
+		if queuedRan.Load() != 0 {
+			t.Fatalf("canceled queued caller must not run, ran=%d", queuedRan.Load())
+		}
+	})
+
+	t.Run("revoke_mid_run_never_retries_or_regrants", func(t *testing.T) {
+		t.Parallel()
+		for _, grant := range []bool{false, true} {
+			start := make(chan struct{})
+			var ran atomic.Int32
+			fl := &fakeLauncher{runner: func(ctx context.Context, r ExecRequest) (ExecResult, error) {
+				if r.Command == "work" && ran.Add(1) == 1 {
+					close(start)
+					<-ctx.Done()
+					return ExecResult{}, ctx.Err()
+				}
+				return ExecResult{}, nil
+			}}
+			m := NewManagerWithLauncher(fl)
+			if _, err := m.RunOrGrant(context.Background(), "t", "human", time.Minute, ExecRequest{Command: "init"}); err != nil {
+				t.Fatal(err)
+			}
+			go func() { <-start; m.RevokeTopic("t") }()
+			var err error
+			if grant {
+				_, err = m.RunOrGrant(context.Background(), "t", "human", time.Minute, ExecRequest{Command: "work"})
+			} else {
+				_, err = m.RunOnce(context.Background(), "t", ExecRequest{Command: "work"})
+			}
+			_, active := m.SessionForTopic("t")
+			m.Close()
+			if !errors.Is(err, ErrSessionExpired) {
+				t.Fatalf("grant=%v expected ErrSessionExpired after revoke, got %v", grant, err)
+			}
+			if ran.Load() != 1 || active {
+				t.Fatalf("grant=%v must not retry or re-grant after revoke: ran=%d active=%v", grant, ran.Load(), active)
+			}
+		}
+	})
+
+	t.Run("revoke_cancels_pending_launch", func(t *testing.T) {
+		t.Parallel()
+		bl := &blockingLauncher{fakeLauncher: &fakeLauncher{}, waiting: make(chan struct{}), resume: make(chan struct{})}
+		m := NewManagerWithLauncher(bl)
+		defer m.Close()
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.RunOrGrant(context.Background(), "t", "human", time.Minute, ExecRequest{Command: "noop"})
+			done <- err
+		}()
+		<-bl.waiting
+		if !m.RevokeTopic("t") {
+			t.Fatal("expected RevokeTopic to report true for pending launch")
+		}
+		close(bl.resume)
+		if err := <-done; !errors.Is(err, ErrSessionExpired) {
+			t.Fatalf("expected ErrSessionExpired for revoked pending launch, got %v", err)
+		}
+		if _, active := m.SessionForTopic("t"); active {
+			t.Fatal("revoked pending launch must not leave active session")
+		}
+	})
 }
