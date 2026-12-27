@@ -6,7 +6,6 @@ import {
   RELAY_MAX_RAW_UPLOAD_BYTES,
   RELAY_MAX_SEND_ENVELOPE_BYTES,
   encodeTunnelRequestPayload,
-  estimateEncryptedEnvelopeBytes,
   formatRelayFrameTooLargeMessage,
   formatRemoteUploadTooLargeMessage,
 } from "../src/lib/relayClientHelpers.ts";
@@ -19,7 +18,7 @@ type TestSession = {
   deviceId: string;
   sessionId: string;
   cipher: {
-    sealJson: (obj: unknown) => Promise<{ seq: number; ctB64: string }>;
+    sealBytes: (pt: Uint8Array) => Promise<{ seq: number; ctB64: string }>;
     openJson: (seq: number, ctB64: string) => Promise<unknown>;
   };
   pendingHttp: Map<string, { resolve: (res: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>;
@@ -57,9 +56,9 @@ function makeRelayHarness(deviceId: string, sessionId: string) {
     deviceId,
     sessionId,
     cipher: {
-      async sealJson(obj: unknown) {
+      async sealBytes(pt: Uint8Array) {
         const seq = ++sealCalls;
-        return { seq, ctB64: JSON.stringify(obj) };
+        return { seq, ctB64: new TextDecoder().decode(pt) };
       },
       async openJson(_seq: number, ctB64: string) {
         return JSON.parse(ctB64);
@@ -102,8 +101,6 @@ test("sendEncrypted enforces 15 MiB envelope budget before seal/seq and keeps se
   const h = makeRelayHarness("dev-preflight", "sess-preflight");
   try {
     assert.equal(RELAY_MAX_SEND_ENVELOPE_BYTES, 15 * 1024 * 1024);
-    assert.equal(estimateEncryptedEnvelopeBytes(MAX_PLAINTEXT_BYTES), RELAY_MAX_SEND_ENVELOPE_BYTES);
-    assert.ok(estimateEncryptedEnvelopeBytes(MAX_PLAINTEXT_BYTES + 1) > RELAY_MAX_SEND_ENVELOPE_BYTES);
     const base = {
       t: "http_req",
       id: "edge",
@@ -116,7 +113,12 @@ test("sendEncrypted enforces 15 MiB envelope budget before seal/seq and keeps se
     const atLimit = { ...base, bodyB64: "A".repeat(MAX_PLAINTEXT_BYTES - baseBytes) };
     assert.equal(te.encode(JSON.stringify(atLimit)).length, MAX_PLAINTEXT_BYTES);
 
-    await mgr.sendEncrypted(h.sess, atLimit);
+    let serializations = 0;
+    await mgr.sendEncrypted(h.sess, {
+      ...atLimit,
+      toJSON() { serializations++; return atLimit; },
+    });
+    assert.equal(serializations, 1, "preflight and encryption must share one encoding");
     assert.equal(h.sealCalls, 1);
     assert.equal(h.sent.length, 1);
     assert.equal(h.sent[0].seq, 1);
@@ -131,7 +133,7 @@ test("sendEncrypted enforces 15 MiB envelope budget before seal/seq and keeps se
         return true;
       },
     );
-    assert.equal(h.sealCalls, 1, "oversized frame must not call sealJson or advance seq");
+    assert.equal(h.sealCalls, 1, "oversized frame must not call sealBytes or advance seq");
     assert.equal(h.sent.length, 1, "oversized frame must not hit the wire");
     assert.equal(h.closeCalls, 0, "oversized frame must not close relay socket");
     assert.equal(mgr.sessions.get("dev-preflight"), h.sess);

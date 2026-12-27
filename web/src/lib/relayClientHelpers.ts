@@ -127,7 +127,7 @@ export const SUPPORTS_GZIP_STREAM = typeof DecompressionStream !== "undefined";
  * Mirrors internal/relay/daemon_tunnel.go: (len(pt)+64)*4/3+256.
  * When envelopeOverheadBytes exceeds 256 (e.g. unusually long IDs), uses the larger overhead.
  */
-export function estimateEncryptedEnvelopeBytes(
+function estimateEncryptedEnvelopeBytes(
   plaintextBytes: number,
   envelopeOverheadBytes = 256,
 ): number {
@@ -147,12 +147,12 @@ export function formatRelayFrameTooLargeMessage(): string {
  * Rejects oversized tunnel frames before encryption and seq advancement, so the
  * enclosing session stays usable for concurrent chat/SSE traffic.
  */
-export function assertTunnelFrameWithinEnvelopeBudget(
+export function encodeTunnelFrameWithinBudget(
   frame: TunnelFrame,
   deviceId: string,
   sessionId: string,
-): void {
-  const ptBytes = te.encode(JSON.stringify(frame)).byteLength;
+): Uint8Array {
+  const pt = te.encode(JSON.stringify(frame));
   const envelopeMetaBytes = te.encode(
     JSON.stringify({
       op: "frame",
@@ -162,9 +162,10 @@ export function assertTunnelFrameWithinEnvelopeBudget(
       ct: "",
     }),
   ).byteLength;
-  if (estimateEncryptedEnvelopeBytes(ptBytes, envelopeMetaBytes) > RELAY_MAX_SEND_ENVELOPE_BYTES) {
+  if (estimateEncryptedEnvelopeBytes(pt.byteLength, envelopeMetaBytes) > RELAY_MAX_SEND_ENVELOPE_BYTES) {
     throw new Error(formatRelayFrameTooLargeMessage());
   }
+  return pt;
 }
 
 export function formatRemoteUploadTooLargeMessage(fileName?: string, locale?: Locale): string {
@@ -185,7 +186,7 @@ function base64EncodedLength(rawBytes: number): number {
  * Computes a conservative lower bound on raw request body byte length without
  * reading Blob/File contents into memory, so oversized uploads fail before allocation.
  */
-export function estimateTunnelBodyMinBytes(body: BodyInit): number | null {
+function estimateTunnelBodyMinBytes(body: BodyInit): number | null {
   if (typeof body === "string") return body.length;
   if (body instanceof Uint8Array) return body.byteLength;
   if (body instanceof ArrayBuffer) return body.byteLength;
@@ -370,7 +371,6 @@ export async function encodeTunnelRequestPayload(init?: RequestInit): Promise<{
       bodyB64 = b64StdEncode(new Uint8Array(init.body));
     } else if (typeof Blob !== "undefined" && init.body instanceof Blob) {
       const buf = new Uint8Array(await init.body.arrayBuffer());
-      assertRawBodyWithinEnvelopeBudget(buf.byteLength);
       bodyB64 = b64StdEncode(buf);
     } else if (typeof FormData !== "undefined" && init.body instanceof FormData) {
       const res = new Response(init.body);

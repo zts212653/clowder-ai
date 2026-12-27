@@ -16,7 +16,7 @@ import {
 import { tr } from "./i18n.ts";
 import {
   ACTIVE_HOST_STORAGE_KEY,
-  assertTunnelFrameWithinEnvelopeBudget,
+  encodeTunnelFrameWithinBudget,
   buildHandshakeInitBundle,
   buildRelaySnapshot,
   decodeTunneledHttpResponse,
@@ -680,12 +680,12 @@ class RelayClientManager {
       if (!host) throw new Error(tr("目标设备不存在", "Target device does not exist"));
       // Pre-check UTF-8 plaintext + outer envelope size BEFORE opening/encrypting so oversized
       // payloads never advance cipher seq or tear down concurrent chat/SSE traffic.
-      assertTunnelFrameWithinEnvelopeBudget(frame, sess.deviceId, sess.sessionId);
+      const pt = encodeTunnelFrameWithinBudget(frame, sess.deviceId, sess.sessionId);
       const ws = await this.openOrGetSocket(host.relayUrl, host.token);
       if (this.sessionById.get(sess.sessionId) !== sess) {
         throw new Error(formatRelayDropReason("session_closed"));
       }
-      const { seq, ctB64 } = await sess.cipher.sealJson(frame);
+      const { seq, ctB64 } = await sess.cipher.sealBytes(pt);
       if (ws.readyState !== (typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1)) {
         throw new Error(formatRelayDropReason("relay_disconnected"));
       }
