@@ -16,7 +16,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -35,6 +34,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -89,18 +89,14 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
 
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted && pendingEnableKeepAlive) {
-                pendingEnableKeepAlive = false
-                RelayKeepAliveService.start(this)
-            } else {
-                pendingEnableKeepAlive = false
-            }
-            bridge.emitStateChanged()
+            if (granted && pendingEnableKeepAlive) RelayKeepAliveService.start(this)
+            pendingEnableKeepAlive = false
+            syncKeepAlive()
         }
 
     private val keepAliveStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            bridge.emitStateChanged()
+            syncKeepAlive()
         }
     }
 
@@ -165,10 +161,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         val filter = IntentFilter(RelayKeepAliveService.ACTION_STATE_CHANGED)
         ContextCompat.registerReceiver(this, keepAliveStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        if (RelayKeepAliveService.isEnabled(this) && NotificationHelper.isPermissionGranted(this)) {
-            RelayKeepAliveService.start(this)
-        }
-
         handleIncomingIntent(intent)
         webView.loadUrl("${LocalAssetServer.ORIGIN}/")
     }
@@ -183,16 +175,20 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         super.onResume()
         webView.onResume()
         webView.resumeTimers()
+        RelayKeepAliveService.restore(this)
         bridge.emitStateChanged()
     }
 
     override fun onPause() {
         super.onPause()
-        // When background keep-alive is enabled, preserve WebView timers so E2EE
-        // WebSocket heartbeats and notifications remain active while locked.
-        if (!RelayKeepAliveService.isEnabled(this)) {
-            webView.onPause()
+        if (!RelayKeepAliveService.isEnabled(this)) webView.onPause()
+    }
+
+    private fun syncKeepAlive() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (RelayKeepAliveService.isEnabled(this)) webView.onResume() else webView.onPause()
         }
+        bridge.emitStateChanged()
     }
 
     override fun onDestroy() {
@@ -202,6 +198,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         fileUploadCallback = null
         shareExecutor.shutdownNow()
         bridge.shutdown()
+        rootContainer.removeView(webView)
         webView.destroy()
         super.onDestroy()
     }
@@ -225,7 +222,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 textZoom = 100
             }
-            addJavascriptInterface(bridge, "__clowderAndroid")
             bridge.attachWebView(this)
             webViewClient = createWebViewClient()
             webChromeClient = createWebChromeClient()
@@ -236,12 +232,16 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         override fun shouldInterceptRequest(
             view: WebView,
             request: WebResourceRequest,
-        ): WebResourceResponse? = assetServer.intercept(request.url)
+        ): WebResourceResponse? = assetServer.intercept(request.url, request.isForMainFrame)
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val uri = request.url ?: return false
-            if (assetServer.isAppOrigin(uri)) return false
-            openExternalUri(uri)
+            val uri = request.url ?: return true
+            if (assetServer.isAppOrigin(uri)) return LocalAssetServer.isSharePath(uri.path)
+            if (!uri.host.isNullOrBlank() &&
+                LocalAssetServer.canOpenExternal(uri.scheme, request.isForMainFrame, request.hasGesture())
+            ) {
+                runCatching { CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, uri) }
+            }
             return true
         }
 
@@ -251,6 +251,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         }
     }
 
+    // QR capture uses CameraX. Keep WebChromeClient's default denial of web permissions.
     private fun createWebChromeClient(): WebChromeClient = object : WebChromeClient() {
         override fun onShowFileChooser(
             webView: WebView?,
@@ -275,15 +276,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             } catch (_: Exception) {
                 fileUploadCallback = null
                 false
-            }
-        }
-
-        override fun onPermissionRequest(request: PermissionRequest?) {
-            if (request == null) return
-            if (assetServer.isAppOrigin(request.origin)) {
-                request.grant(request.resources)
-            } else {
-                request.deny()
             }
         }
     }
@@ -365,19 +357,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         }
     }
 
-    private fun openExternalUri(uri: Uri) {
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "http" || scheme == "https") {
-            runCatching {
-                CustomTabsIntent.Builder().build().launchUrl(this, uri)
-            }.onFailure {
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-            }
-        } else {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-        }
-    }
-
     private fun registerNetworkObserver() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching {
@@ -424,8 +403,9 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
 
     override fun onSetKeepAliveEnabled(enabled: Boolean) {
         if (!enabled) {
+            pendingEnableKeepAlive = false
             RelayKeepAliveService.stop(this)
-            bridge.emitStateChanged()
+            syncKeepAlive()
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -436,7 +416,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             return
         }
         RelayKeepAliveService.start(this)
-        bridge.emitStateChanged()
+        syncKeepAlive()
     }
 
     override fun onRequestNotificationPermission() {

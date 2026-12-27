@@ -81,6 +81,7 @@
 
         <service
             android:name=".RelayKeepAliveService"
+            android:stopWithTask="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

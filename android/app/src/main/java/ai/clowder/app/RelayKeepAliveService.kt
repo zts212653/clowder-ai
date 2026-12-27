@@ -18,38 +18,51 @@ import androidx.core.content.ContextCompat
 class RelayKeepAliveService : Service() {
     companion object {
         const val ACTION_START = "ai.clowder.app.action.KEEPALIVE_START"
-        const val ACTION_UPDATE = "ai.clowder.app.action.KEEPALIVE_UPDATE"
         const val ACTION_STOP = "ai.clowder.app.action.KEEPALIVE_STOP"
         const val ACTION_STATE_CHANGED = "ai.clowder.app.action.KEEPALIVE_STATE_CHANGED"
-
-        const val EXTRA_TITLE = "title"
-        const val EXTRA_SUBTITLE = "subtitle"
 
         private const val PREFS_NAME = "clowder_android_prefs"
         private const val KEY_KEEP_ALIVE = "keep_alive_enabled"
 
+        // Activity and Service callbacks run on the main thread. singleTop can
+        // still have overlapping instances when opened from another task.
         @Volatile
-        var isRunning: Boolean = false
-            private set
+        private var webViews = 0
+        private var isRunning = false
 
-        fun isEnabled(context: Context): Boolean =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_KEEP_ALIVE, false)
+        fun attach() {
+            webViews++
+        }
 
-        fun setEnabledPref(context: Context, enabled: Boolean) {
+        fun detach(context: Context) {
+            if (--webViews == 0) stop(context, disable = false)
+        }
+
+        internal fun shouldRun(action: String?, owners: Int, enabled: Boolean) =
+            action == ACTION_START && owners > 0 && enabled
+
+        private fun optedIn(context: Context) =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_KEEP_ALIVE, false)
+
+        fun isEnabled(context: Context) =
+            webViews > 0 && optedIn(context) && NotificationHelper.isPermissionGranted(context)
+
+        private fun setEnabledPref(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_KEEP_ALIVE, enabled)
                 .apply()
         }
 
-        fun start(context: Context, title: String? = null, subtitle: String? = null) {
+        fun start(context: Context) {
+            if (webViews == 0) return
             setEnabledPref(context, true)
-            val intent = Intent(context, RelayKeepAliveService::class.java).apply {
-                action = ACTION_START
-                if (!title.isNullOrBlank()) putExtra(EXTRA_TITLE, title)
-                if (!subtitle.isNullOrBlank()) putExtra(EXTRA_SUBTITLE, subtitle)
-            }
+            restore(context)
+        }
+
+        fun restore(context: Context) {
+            if (isRunning || !isEnabled(context)) return
+            val intent = Intent(context, RelayKeepAliveService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(context, intent)
         }
 
@@ -62,8 +75,9 @@ class RelayKeepAliveService : Service() {
             }
         }
 
-        fun stop(context: Context) {
-            setEnabledPref(context, false)
+        fun stop(context: Context, disable: Boolean = true) {
+            if (disable) setEnabledPref(context, false)
+            isRunning = false
             context.stopService(Intent(context, RelayKeepAliveService::class.java))
         }
     }
@@ -71,21 +85,19 @@ class RelayKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            setEnabledPref(this, false)
+        val action = intent?.action
+        if (!shouldRun(action, webViews, optedIn(this))) {
             isRunning = false
+            if (action == ACTION_STOP) {
+                setEnabledPref(this, false)
+                sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE)
-            ?: getString(R.string.keepalive_default_title)
-        val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE)
-            ?: getString(R.string.keepalive_default_body)
-
-        val notif = NotificationHelper.buildKeepAliveNotification(this, title, subtitle)
+        val notif = NotificationHelper.buildKeepAliveNotification(this, "", "")
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
@@ -93,11 +105,12 @@ class RelayKeepAliveService : Service() {
         }
         ServiceCompat.startForeground(this, NotificationHelper.KEEPALIVE_NOTIFICATION_ID, notif, fgsType)
         isRunning = true
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 }

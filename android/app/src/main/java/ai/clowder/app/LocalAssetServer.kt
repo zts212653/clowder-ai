@@ -21,6 +21,22 @@ class LocalAssetServer(
         private const val ASSETS_ROOT = "web"
         private const val SHARE_PREFIX = "/__android_share/"
 
+        internal fun isSharePath(path: String?) = path?.startsWith(SHARE_PREFIX) == true
+
+        internal val shareHeaders = mapOf(
+            "Cache-Control" to "no-store",
+            "Content-Disposition" to "attachment",
+            "X-Content-Type-Options" to "nosniff",
+            "Content-Security-Policy" to "sandbox; default-src 'none'; frame-ancestors 'none'",
+        )
+
+        internal fun isAppOrigin(scheme: String?, authority: String?) =
+            scheme.equals("http", true) &&
+                (authority.equals(HOST, true) || authority.equals("$HOST:80", true))
+
+        internal fun canOpenExternal(scheme: String?, mainFrame: Boolean, gesture: Boolean) =
+            mainFrame && gesture && (scheme.equals("http", true) || scheme.equals("https", true))
+
         internal fun normalizeAssetPath(rawPath: String): String? {
             val segments = rawPath.split('/').filter { it.isNotEmpty() }
             val clean = ArrayList<String>(segments.size)
@@ -53,16 +69,12 @@ class LocalAssetServer(
         }
     }
 
-    fun isAppOrigin(uri: Uri?): Boolean {
-        if (uri == null) return false
-        return uri.scheme.equals("http", ignoreCase = true) &&
-            uri.host.equals(HOST, ignoreCase = true) &&
-            (uri.port == -1 || uri.port == 80)
-    }
+    fun isAppOrigin(uri: Uri) = isAppOrigin(uri.scheme, uri.encodedAuthority)
 
-    fun intercept(uri: Uri?): WebResourceResponse? {
-        if (!isAppOrigin(uri)) return null
-        val rawPath = uri?.path ?: "/"
+    fun intercept(uri: Uri, mainFrame: Boolean): WebResourceResponse? {
+        // shouldOverrideUrlLoading does not run for POST navigations.
+        if (!isAppOrigin(uri)) return if (mainFrame) notFoundResponse() else null
+        val rawPath = uri.path ?: "/"
 
         if (rawPath == "/api/v1/health") {
             val payload = """{"mode":"relay","android":true}""".toByteArray(Charsets.UTF_8)
@@ -76,21 +88,11 @@ class LocalAssetServer(
             )
         }
 
-        if (rawPath.startsWith(SHARE_PREFIX)) {
-            val token = Uri.decode(rawPath.removePrefix(SHARE_PREFIX)).trim()
-            val staged = shareInbox.openStream(token)
-                ?: return notFoundResponse()
-            return WebResourceResponse(
-                staged.mimeType,
-                null,
-                200,
-                "OK",
-                mapOf(
-                    "Cache-Control" to "no-store",
-                    "Access-Control-Allow-Origin" to ORIGIN,
-                ),
-                staged.stream,
-            )
+        if (isSharePath(rawPath)) {
+            if (mainFrame) return notFoundResponse()
+            val stream = shareInbox.openStream(rawPath.removePrefix(SHARE_PREFIX)) ?: return notFoundResponse()
+            // File metadata travels in the share event. Never render provider-supplied MIME types.
+            return WebResourceResponse("application/octet-stream", null, 200, "OK", shareHeaders, stream)
         }
 
         val normalized = normalizeAssetPath(rawPath) ?: return notFoundResponse()
