@@ -14,43 +14,49 @@ export function SceneRunning({ topics, agents, current, open }: {
   const [runs, setRuns] = useState<Awaited<ReturnType<typeof api.runningTopics>>>();
   const [refresh, setRefresh] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [posting, setPosting] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [notice, setNotice] = useState<"all" | "sent" | "error">();
+  const [notice, setNotice] = useState<"all" | "sent" | "reading" | "error">();
+  const busy = posting || notice === "reading";
   const activity = useMemo(() => topics.filter(t => t.status === "working" || t.activeAgentIds?.length)
     .map(t => [t.id, t.activeAgentIds, t.endlessMode].join(":")).sort().join("|"), [topics]);
 
   useEffect(() => {
-    if (busy) return;
+    if (posting) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const next = await api.runningTopics(controller.signal);
         if (controller.signal.aborted) return;
         setRuns(next);
+        setNotice(value => value === "reading" ? "sent" : value);
         setFailed(false);
         if (!Object.keys(next).length) { setConfirm(false); setNotice(undefined); }
       } catch {
-        if (!controller.signal.aborted) { setFailed(true); setConfirm(false); }
+        if (!controller.signal.aborted) {
+          setFailed(true);
+          setConfirm(false);
+          setNotice(undefined);
+        }
       }
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [activity, refresh, busy]);
+  }, [activity, refresh, posting]);
 
   async function stop(id?: string, agentId?: string, waiting = false) {
-    setBusy(true);
+    setPosting(true);
     setConfirm(false);
     try {
       if (id && waiting) await api.updateTopic(id, { endlessMode: false });
       else if (id) await api.cancelTopic(id, { agentId, keepQueue: true, runningOnly: true });
       else await api.cancelAllRunning();
-      setRuns(undefined);
-      setNotice(id ? "sent" : "all");
+      if (!id) setRuns(undefined);
+      setNotice(id ? "reading" : "all");
     } catch {
       setNotice("error");
     } finally {
       setRefresh(n => n + 1);
-      setBusy(false);
+      setPosting(false);
     }
   }
 

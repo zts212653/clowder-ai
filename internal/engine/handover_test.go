@@ -603,5 +603,7 @@ func TestStopRunningPredecessor(t *testing.T) {
 	if err := next.StopRunning("", ""); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 3*time.Second, func() bool { return len(old.ActiveSlots()) == 0 && len(next.RunningTopics()) == 0 }, "stop predecessor")
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(old.ActiveSlots()) == 0 && len(next.RunningTopics()) == 0 && mustGetTopic(t, st, tp.ID).Status == store.TopicIdle
+	}, "stop predecessor")
 }

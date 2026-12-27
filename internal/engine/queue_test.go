@@ -538,7 +538,7 @@ func TestStopRunningSnapshot(t *testing.T) {
 		<-run.Done()
 	})
 	a := mustTopicTitle(t, st, "多人")
-	b := mustTopic(t, st, store.Topic{Title: "私聊", Status: store.TopicNeedsReply, NeedsReplyNote: "保留"})
+	b := mustTopicTitle(t, st, "私聊")
 	c := mustTopic(t, st, store.Topic{Title: "等待续跑", LeadAgentID: "claude", EndlessMode: true})
 	d := mustTopic(t, st, store.Topic{Title: "运行中续跑", LeadAgentID: "gemini", EndlessMode: true})
 	eng.SetEndlessTuningForTest(nil, time.Hour, time.Hour, 0)
@@ -571,6 +571,10 @@ func TestStopRunningSnapshot(t *testing.T) {
 		t.Fatalf("remaining: %v", ids)
 	}
 	queued := mustPostInput(t, eng, PostInput{TopicID: a.ID, Content: "@codex 保留", Delivery: DeliveryQueue})
+	deferred := mustPost(t, eng, b.ID, "@claude 保留")
+	if _, err := st.UpdateTopicStatus(ctx, b.ID, store.TopicNeedsReply, "保留", "保留"); err != nil {
+		t.Fatal(err)
+	}
 	stop("", "")
 	waitUntil(t, 3*time.Second, func() bool { return len(eng.RunningTopics()) == 0 }, "global stop")
 	stop(b.ID, "")
@@ -580,8 +584,10 @@ func TestStopRunningSnapshot(t *testing.T) {
 	if mustGetTopic(t, st, c.ID).EndlessMode || mustGetTopic(t, st, d.ID).EndlessMode {
 		t.Fatal("still endless")
 	}
-	if q, err := eng.GetTopicQueue(ctx, a.ID); err != nil || !q.Paused || len(q.Items) != 1 || q.Items[0].ID != queued.QueuedEntry.ID {
-		t.Fatalf("queue: %+v %v", q, err)
+	for id, post := range map[string]PostResult{a.ID: queued, b.ID: deferred} {
+		if q, err := eng.GetTopicQueue(ctx, id); err != nil || !q.Paused || len(q.Items) != 1 || q.Items[0].ID != post.QueuedEntry.ID {
+			t.Fatalf("queue: %+v %v", q, err)
+		}
 	}
 	mustPost(t, eng, d.ID, "@gemini 再开工")
 	waitSignal(t, started, "new work blocked")

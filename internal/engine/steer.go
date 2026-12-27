@@ -544,7 +544,8 @@ func (e *Engine) StopRunning(topicID, agentID string) error {
 		lead = tp.LeadAgentID == agentID
 	}
 	e.mu.Lock()
-	cancels := map[string][]context.CancelFunc{}
+	var cancels []context.CancelFunc
+	var pause []string
 	type bridgeTarget struct {
 		client *handoff.BridgeClient
 		topic  string
@@ -555,22 +556,28 @@ func (e *Engine) StopRunning(topicID, agentID string) error {
 		if topicID != "" && id != topicID {
 			continue
 		}
-		hit := agentID == "" && run.Waiting
-		remaining := false
+		if agentID != "" && run.Members[agentID] == "" {
+			continue
+		}
+		public := agentID == "" && run.Waiting
+		sibling := false
 		for member, channel := range run.Members {
-			if agentID != "" && member != agentID {
-				if channel == string(store.ChannelPublic) {
-					remaining = true
-				}
+			if channel != string(store.ChannelPublic) {
 				continue
 			}
-			hit = hit || channel == string(store.ChannelPublic)
+			selected := agentID == "" || member == agentID
+			public = public || selected
+			sibling = sibling || !selected
 		}
-		if hit && (!remaining || lead) {
-			disable[id] = !remaining
-			if !remaining {
-				e.bumpStopEpochLocked(id)
-			}
+		// The last DM can also release a queued public message on drain.
+		if agentID == "" || len(run.Members) == 1 || (public && !sibling) {
+			pause = append(pause, id)
+		}
+		if public && !sibling {
+			e.bumpStopEpochLocked(id)
+		}
+		if public && (!sibling || lead) {
+			disable[id] = run.Waiting
 			e.cancelEndlessTimerLocked(id)
 		}
 		for member := range run.Members {
@@ -581,7 +588,7 @@ func (e *Engine) StopRunning(topicID, agentID string) error {
 			if s := e.slots[key]; s != nil {
 				e.interruptQueueLocked(s)
 				if s.active != nil {
-					cancels[id] = append(cancels[id], s.active)
+					cancels = append(cancels, s.active)
 				}
 			}
 			for _, rs := range e.remoteSlots[key] {
@@ -594,24 +601,22 @@ func (e *Engine) StopRunning(topicID, agentID string) error {
 	e.mu.Unlock()
 	var err error
 	// Slot drain settles active runs. Never write a snapshot's status over a later turn.
-	for id, last := range disable {
-		if last {
-			e.pausePendingQueueOnCancel(ctx, id, "已停止当前运行，排队项已暂挂，点击恢复继续")
-		}
+	for _, id := range pause {
+		e.pausePendingQueueOnCancel(ctx, id, "已停止当前运行，排队项已暂挂，点击恢复继续")
+	}
+	for id, waiting := range disable {
 		tp, stopErr := e.store.SetTopicEndlessMode(ctx, id, false)
 		if stopErr != nil {
 			err = errors.Join(err, stopErr)
 			continue
 		}
 		e.publishTopicUpdated(tp)
-		if last && len(cancels[id]) == 0 {
+		if waiting {
 			e.settleWorkingTopicIfIdle(id)
 		}
 	}
-	for _, group := range cancels {
-		for _, cancel := range group {
-			cancel()
-		}
+	for _, cancel := range cancels {
+		cancel()
 	}
 	for target := range remote {
 		err = errors.Join(err, cancelBridge(target.client, target.topic, agentID))

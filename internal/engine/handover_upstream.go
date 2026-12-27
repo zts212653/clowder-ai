@@ -190,6 +190,12 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 
 	if target != nil {
 		target.closeDone()
+		if msgID != "" && !e.isStopping() {
+			msg, err := e.store.GetMessage(context.Background(), msgID)
+			if err == nil && msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
+				e.settleWorkingTopicIfIdle(key.topicID)
+			}
+		}
 		e.scheduleDrainTopic(key.topicID)
 		return true
 	}
