@@ -194,26 +194,11 @@ export interface CompanionOpenLoop {
   updatedAt: string;
 }
 
-export interface CompanionCapture {
-  id: string;
-  kind: "page" | "selection" | "note";
-  source: string;
-  url?: string;
-  title?: string;
-  selection?: string;
-  excerpt?: string;
-  note?: string;
-  status: "pending" | "digested";
-  createdAt: string;
-  digestedAt?: string;
-}
-
 export interface CompanionSnapshot {
   config: CompanionConfig;
   organizing: boolean;
   memories: CompanionMemory[];
   loops: CompanionOpenLoop[];
-  captures?: CompanionCapture[];
   pendingCaptures?: number;
 }
 

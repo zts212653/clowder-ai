@@ -105,10 +105,11 @@ func isInternalClowderPrompt(text string) bool {
 }
 
 // collectExternalCLISessions scans local non-Clowder CLI sessions updated strictly after
-// since and returns compact summaries plus the latest timestamp seen (for watermark advancement).
-func (m *Manager) collectExternalCLISessions(ctx context.Context, cfg Config, now time.Time, limit int) ([]ExternalCLISessionSummary, time.Time) {
+// since in oldest-first FIFO order via a single pass in internal/runtime, returning compact
+// summaries, the cutoff timestamp of this batch, and whether additional newer sessions remain.
+func (m *Manager) collectExternalCLISessions(ctx context.Context, cfg Config, now time.Time, limit int) ([]ExternalCLISessionSummary, time.Time, bool) {
 	if !cfg.ScanExternalCLIEnabled() {
-		return nil, time.Time{}
+		return nil, time.Time{}, false
 	}
 	if limit <= 0 {
 		limit = MaxExternalCLISessionsPerRun
@@ -116,89 +117,50 @@ func (m *Manager) collectExternalCLISessions(ctx context.Context, cfg Config, no
 	since := m.externalCLISince(cfg, now)
 	dirs, configured := m.resolveExternalCLIScanDirs()
 	if !configured {
-		return nil, time.Time{}
+		return nil, time.Time{}, false
 	}
 	exclude := m.buildExternalCLIExcludeMap(ctx, cfg.IgnoredExternalCLISessionIDs)
 
-	hits, err := runtime.SearchNativeSessions(ctx, runtime.SessionSearchOptions{
+	digests, hasMore, err := runtime.ListNativeSessionsSince(ctx, runtime.NativeSessionDeltaOptions{
 		Source:            "all",
 		Since:             since,
-		Limit:             max(limit*3, 18),
+		Limit:             limit,
 		ExcludeSessionIDs: exclude,
+		SkipFirstTurn:     isInternalClowderPrompt,
 		Dirs:              dirs,
 	})
-	if err != nil || len(hits) == 0 {
-		return nil, time.Time{}
+	if err != nil || len(digests) == 0 {
+		return nil, time.Time{}, false
 	}
 
-	var out []ExternalCLISessionSummary
+	out := make([]ExternalCLISessionSummary, 0, len(digests))
 	var latest time.Time
-	seenRef := map[string]bool{}
-	for _, hit := range hits {
-		if !hit.Timestamp.After(since) || seenRef[hit.Ref] {
-			continue
-		}
-		seenRef[hit.Ref] = true
-		readRes, rErr := runtime.ReadNativeSession(ctx, hit.Source, hit.SessionID, 0, 0, false, dirs)
-		if rErr != nil || len(readRes.Turns) == 0 {
-			continue
-		}
-		if isInternalClowderPrompt(readRes.Turns[0].Text) {
-			continue
-		}
-		summary := summarizeExternalSession(hit, readRes)
-		if len(summary.UserSnippets) == 0 && summary.LastAssistantSnippet == "" {
-			continue
-		}
-		out = append(out, summary)
-		if hit.Timestamp.After(latest) {
-			latest = hit.Timestamp
-		}
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, latest
-}
-
-func summarizeExternalSession(hit runtime.SessionHit, res runtime.SessionReadResult) ExternalCLISessionSummary {
-	var userSnips []string
-	var lastAssistant string
-	for i := len(res.Turns) - 1; i >= 0; i-- {
-		turn := res.Turns[i]
-		txt := clipExternalSnippet(turn.Text, externalCLISnippetRunes)
-		if txt == "" {
-			continue
-		}
-		switch turn.Role {
-		case "user":
-			if len(userSnips) < 2 {
-				userSnips = append(userSnips, txt)
-			}
-		case "assistant":
-			if lastAssistant == "" {
-				lastAssistant = txt
+	for _, d := range digests {
+		userSnips := make([]string, 0, len(d.RecentUserTexts))
+		for _, txt := range d.RecentUserTexts {
+			if s := clipExternalSnippet(txt, externalCLISnippetRunes); s != "" {
+				userSnips = append(userSnips, s)
 			}
 		}
-		if len(userSnips) >= 2 && lastAssistant != "" {
-			break
+		lastAssistant := clipExternalSnippet(d.LastAssistantText, externalCLISnippetRunes)
+		if len(userSnips) == 0 && lastAssistant == "" {
+			continue
+		}
+		out = append(out, ExternalCLISessionSummary{
+			Source:               d.Source,
+			SessionID:            d.SessionID,
+			Ref:                  d.Ref,
+			Cwd:                  d.Cwd,
+			TotalTurns:           d.TotalTurns,
+			Timestamp:            d.Timestamp,
+			UserSnippets:         userSnips,
+			LastAssistantSnippet: lastAssistant,
+		})
+		if d.Timestamp.After(latest) {
+			latest = d.Timestamp
 		}
 	}
-	slices.Reverse(userSnips)
-	cwd := strings.TrimSpace(res.Cwd)
-	if cwd == "" {
-		cwd = strings.TrimSpace(hit.Cwd)
-	}
-	return ExternalCLISessionSummary{
-		Source:               hit.Source,
-		SessionID:            hit.SessionID,
-		Ref:                  hit.Ref,
-		Cwd:                  cwd,
-		TotalTurns:           res.TotalTurns,
-		Timestamp:            hit.Timestamp,
-		UserSnippets:         userSnips,
-		LastAssistantSnippet: lastAssistant,
-	}
+	return out, latest, hasMore
 }
 
 func clipExternalSnippet(s string, maxRunes int) string {
@@ -211,7 +173,7 @@ func clipExternalSnippet(s string, maxRunes int) string {
 }
 
 func (m *Manager) hasNewExternalCLISessions(ctx context.Context, cfg Config, now time.Time) bool {
-	sessions, _ := m.collectExternalCLISessions(ctx, cfg, now, 1)
+	sessions, _, _ := m.collectExternalCLISessions(ctx, cfg, now, 1)
 	return len(sessions) > 0
 }
 

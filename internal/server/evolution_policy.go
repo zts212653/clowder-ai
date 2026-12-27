@@ -145,7 +145,8 @@ func (s *Server) evolutionSourceTurnClean(ctx context.Context, cache map[string]
 		return false
 	}
 	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.EventMeta != nil || msg.ScheduleMeta != nil ||
-		msg.SenderType == store.SenderEvent || msg.SenderType == store.SenderSchedule {
+		msg.SenderType == store.SenderEvent || msg.SenderType == store.SenderSchedule ||
+		store.IsProactiveCompanionMessage(msg) {
 		return false
 	}
 	return s.evolutionTriggerChainClean(ctx, cache, msg)
@@ -205,7 +206,8 @@ func (s *Server) evolutionTriggerChainClean(ctx context.Context, cache map[strin
 		if store.IsExternalPeerTopicKey(tp.ExternalKey) {
 			return false
 		}
-		if anc.EventMeta != nil || anc.ScheduleMeta != nil || anc.SenderType == store.SenderEvent || anc.SenderType == store.SenderSchedule {
+		if anc.EventMeta != nil || anc.ScheduleMeta != nil || anc.SenderType == store.SenderEvent || anc.SenderType == store.SenderSchedule ||
+			store.IsProactiveCompanionMessage(anc) {
 			return false
 		}
 		curID = strings.TrimSpace(anc.TriggerMessageID)

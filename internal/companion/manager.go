@@ -637,14 +637,12 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 		}
 		loops[i] = lp
 	}
-	captures, pendingCaptures := snapshotCapturesLocked(m.captures)
 	return Snapshot{
 		Config:          cfg,
 		Organizing:      m.organizing,
 		Memories:        mems,
 		Loops:           loops,
-		Captures:        captures,
-		PendingCaptures: pendingCaptures,
+		PendingCaptures: countPendingCaptures(m.captures),
 	}, nil
 }
 

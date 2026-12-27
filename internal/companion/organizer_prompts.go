@@ -491,29 +491,30 @@ func writeOrganizerCapturesSection(usr *strings.Builder, captures []Capture, en 
 		if parsed, err := time.Parse(time.RFC3339, c.CreatedAt); err == nil {
 			ts = parsed.In(time.Local).Format("01-02 15:04")
 		}
-		title := compactInlineText(c.Title)
-		if title == "" {
-			title = c.URL
-		}
-		if title == "" {
-			title = captureKindLabel(c.Kind, en)
-		}
-		fmt.Fprintf(usr, "- [%s · %s · %s] %s", ts, captureKindLabel(c.Kind, en), c.Source, sanitizeExternalMaterial(title, 160))
-		if c.URL != "" {
-			fmt.Fprintf(usr, " (%s)", sanitizeExternalMaterial(c.URL, 300))
-		}
-		usr.WriteByte('\n')
+		fmt.Fprintf(usr, "- [%s · %s · %s]\n", ts, captureKindLabel(c.Kind, en), c.Source)
 		if note := compactInlineText(c.Note); note != "" {
 			if en {
-				fmt.Fprintf(usr, "  - User note: %s\n", sanitizeExternalMaterial(note, 400))
+				fmt.Fprintf(usr, "  - User note (quick memo, not full endorsement): %s\n", sanitizeExternalMaterial(note, 400))
 			} else {
-				fmt.Fprintf(usr, "  - 用户附言：%s\n", sanitizeExternalMaterial(note, 400))
+				fmt.Fprintf(usr, "  - 用户附言（随手备注，不代表认同正文）：%s\n", sanitizeExternalMaterial(note, 400))
 			}
 		}
+		title := sanitizeExternalMaterial(compactInlineText(c.Title), 160)
+		rawURL := sanitizeExternalMaterial(c.URL, 300)
 		sel := sanitizeExternalMaterial(c.Selection, 1200)
 		exc := sanitizeExternalMaterial(c.Excerpt, 1800)
-		if sel != "" || exc != "" {
+		if title != "" || rawURL != "" || sel != "" || exc != "" {
 			usr.WriteString("  <external_material>\n")
+			if title != "" {
+				if en {
+					fmt.Fprintf(usr, "  Title: %s\n", title)
+				} else {
+					fmt.Fprintf(usr, "  标题：%s\n", title)
+				}
+			}
+			if rawURL != "" {
+				fmt.Fprintf(usr, "  URL: %s\n", rawURL)
+			}
 			if sel != "" {
 				if en {
 					fmt.Fprintf(usr, "  Highlighted excerpt: %s\n", sel)

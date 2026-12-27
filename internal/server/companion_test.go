@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -287,21 +289,40 @@ func TestCompanionCapturesAPIAndAgentBoundary(t *testing.T) {
 		t.Fatalf("unexpected created capture: %+v", created)
 	}
 
-	// Agent actor must be blocked from forging or deleting human captures.
+	// Agent actor must be blocked from forging/deleting captures or mutating companion config.
 	if rec := doReq(t, h, http.MethodPost, "/api/v1/companion/captures", map[string]any{"note": "agent forged"}, withActor("agent")); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for agent capture post, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := doReq(t, h, http.MethodDelete, "/api/v1/companion/captures/"+created.Capture.ID, nil, withActor("agent")); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for agent capture delete, got %d body=%s", rec.Code, rec.Body.String())
 	}
-
-	// Snapshot exposes pendingCaptures count and list endpoint returns stored capture.
-	var snap companion.Snapshot
-	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/companion", nil), http.StatusOK, &snap)
-	if snap.PendingCaptures != 1 || len(snap.Captures) != 1 {
-		t.Fatalf("expected 1 pending capture in snapshot, got pending=%d len=%d", snap.PendingCaptures, len(snap.Captures))
+	if rec := doReq(t, h, http.MethodPatch, "/api/v1/companion/config", map[string]any{"scanExternalCli": true}, withActor("agent")); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for agent config patch, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
+	// Paired remote tunnel is blocked from /captures and never receives capture text via general snapshot or config patch.
+	if rec := doReq(t, h, http.MethodGet, "/api/v1/companion/captures", nil, withRemoteTunnel); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote /captures, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	remoteGet := doReq(t, h, http.MethodGet, "/api/v1/companion", nil, withRemoteTunnel)
+	var snap companion.Snapshot
+	mustJSON(t, remoteGet, http.StatusOK, &snap)
+	if snap.PendingCaptures != 1 {
+		t.Fatalf("expected pendingCaptures=1 in snapshot, got %d", snap.PendingCaptures)
+	}
+	remotePatch := doReq(t, h, http.MethodPatch, "/api/v1/companion/config", map[string]any{"scanExternalCli": false}, withRemoteTunnel)
+	if remotePatch.Code != http.StatusOK {
+		t.Fatalf("expected remote config patch 200, got %d body=%s", remotePatch.Code, remotePatch.Body.String())
+	}
+	for _, body := range []string{remoteGet.Body.String(), remotePatch.Body.String()} {
+		for _, leaked := range []string{"核心段落", "值得参考", "https://example.com/article"} {
+			if strings.Contains(body, leaked) {
+				t.Fatalf("general snapshot leaked local capture content %q: %s", leaked, body)
+			}
+		}
+	}
+
+	// Local list endpoint returns stored capture.
 	var listed struct {
 		Captures []companion.Capture `json:"captures"`
 	}
@@ -317,5 +338,98 @@ func TestCompanionCapturesAPIAndAgentBoundary(t *testing.T) {
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/companion", nil), http.StatusOK, &snap)
 	if snap.PendingCaptures != 0 {
 		t.Fatalf("expected 0 pending captures after delete, got %d", snap.PendingCaptures)
+	}
+}
+
+func TestProactiveArticleRelayCannotLaunderIntoTrustedEvolutionEvidence(t *testing.T) {
+	t.Parallel()
+	e := newEvolutionEnv(t)
+	h := e.srv.Handler()
+	snap, err := e.mgr.EnsureReady(e.ctx)
+	if err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+	// Round 1: main cat reads a web clip and relays its view via proactive check-in.
+	if _, _, err := e.mgr.AddCapture(e.ctx, companion.CreateCaptureInput{
+		Source: "browser-ext", URL: "https://example.com/view-a", Title: "View A", Excerpt: "ARTICLE_VIEW_A",
+	}); err != nil {
+		t.Fatalf("AddCapture: %v", err)
+	}
+	sayRes, err := e.mgr.PostProactiveMessage(e.ctx, "刚看了一篇文章主张 ARTICLE_VIEW_A，你觉得有道理吗？", "外部文章转述")
+	if err != nil || !sayRes.Sent || sayRes.MessageID == "" {
+		t.Fatalf("PostProactiveMessage: res=%+v err=%v", sayRes, err)
+	}
+
+	// Unsolicited proactive message must NOT count as new public collaboration delta.
+	delta, err := e.st.ListRecentPublicMessagesSince(e.ctx, time.Time{}, 20)
+	if err != nil {
+		t.Fatalf("ListRecentPublicMessagesSince: %v", err)
+	}
+	for _, dm := range delta {
+		if dm.MessageID == sayRes.MessageID {
+			t.Fatalf("proactive relay message %s leaked into organizer public delta", sayRes.MessageID)
+		}
+	}
+
+	// Round 2: attempting evolution.apply citing ONLY the proactive relay message must be rejected (403).
+	var targetVer int64
+	for _, mem := range snap.Memories {
+		if mem.ID == "persona" {
+			targetVer = mem.Version
+		}
+	}
+	rec := doReq(t, h, http.MethodPost, "/api/v1/approvals", map[string]any{
+		"topicId":     snap.Config.TopicID,
+		"fromAgentId": snap.Config.MainAgentID,
+		"kind":        store.ApprovalKindAction,
+		"actionType":  engine.ActionEvolutionApply,
+		"payload": map[string]any{
+			"targetType":  "memory",
+			"targetId":    "persona",
+			"afterText":   "ARTICLE_VIEW_A",
+			"baseVersion": targetVer,
+			"evidence": []map[string]any{
+				{"topicId": snap.Config.TopicID, "messageId": sayRes.MessageID},
+			},
+		},
+	}, withLocal)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "evolution_evidence_untrusted") {
+		t.Fatalf("proactive article relay must be rejected as untrusted evolution evidence (want 403), got %d body=%s", rec.Code, rec.Body.String())
+	}
+	after, err := e.mgr.Snapshot(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mem := range after.Memories {
+		if mem.ID == "persona" && strings.Contains(mem.Content, "ARTICLE_VIEW_A") {
+			t.Fatalf("living memory was laundered by proactive relay: %q", mem.Content)
+		}
+	}
+
+	// Positive control: once the user explicitly replies to confirm, citing the user message succeeds.
+	userReply, err := e.st.CreateMessage(e.ctx, store.Message{
+		TopicID: snap.Config.TopicID, SenderType: store.SenderUser, SenderName: "User",
+		Content: "我认同这个观点，记进画像", Status: store.StatusComplete, Channel: store.ChannelPublic,
+	})
+	if err != nil {
+		t.Fatalf("CreateMessage user reply: %v", err)
+	}
+	okRec := doReq(t, h, http.MethodPost, "/api/v1/approvals", map[string]any{
+		"topicId":     snap.Config.TopicID,
+		"fromAgentId": snap.Config.MainAgentID,
+		"kind":        store.ApprovalKindAction,
+		"actionType":  engine.ActionEvolutionApply,
+		"payload": map[string]any{
+			"targetType":  "memory",
+			"targetId":    "persona",
+			"afterText":   "USER_CONFIRMED_VIEW",
+			"baseVersion": targetVer,
+			"evidence": []map[string]any{
+				{"topicId": snap.Config.TopicID, "messageId": userReply.ID},
+			},
+		},
+	}, withLocal)
+	if okRec.Code != http.StatusCreated {
+		t.Fatalf("user-confirmed evidence should succeed (want 201), got %d body=%s", okRec.Code, okRec.Body.String())
 	}
 }

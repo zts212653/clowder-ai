@@ -82,6 +82,31 @@ type SessionReadResult struct {
 	Turns      []SessionTurn `json:"turns"`
 }
 
+// NativeSessionDeltaOptions controls single-pass FIFO scanning of native CLI sessions
+// updated strictly after Since.
+type NativeSessionDeltaOptions struct {
+	Source            string
+	Since             time.Time
+	Limit             int
+	ExcludeSessionIDs map[string]string
+	SkipFirstTurn     func(firstTurnText string) bool
+	Dirs              SessionScanDirs
+}
+
+// NativeSessionDigest is a compact single-pass summary of one native CLI session,
+// including the genuine first turn (for self-session filtering) and latest user/assistant turns.
+type NativeSessionDigest struct {
+	Source            string
+	SessionID         string
+	Ref               string
+	Cwd               string
+	TotalTurns        int
+	Timestamp         time.Time
+	FirstTurnText     string
+	RecentUserTexts   []string
+	LastAssistantText string
+}
+
 type sessionFile struct {
 	Source    string
 	SessionID string
@@ -270,21 +295,39 @@ func ReadNativeSession(ctx context.Context, source, sessionID string, fromTurn, 
 
 	dirs := resolveDirs(dirsOverride)
 	files := discoverSessionFiles(dirs, source, time.Time{}, nil)
-	var target *sessionFile
+	var parsed parsedSession
+	found := false
 	for i := range files {
 		sf := files[i]
 		if sf.SessionID == sessionID || (len(sessionID) >= 8 && strings.HasPrefix(sf.SessionID, sessionID)) {
-			target = &sf
+			p, err := parseSessionFile(sf, includeTools)
+			if err != nil {
+				return SessionReadResult{}, err
+			}
+			parsed = p
+			found = true
 			break
 		}
 	}
-	if target == nil {
-		return SessionReadResult{}, fmt.Errorf("session not found: %s:%s", source, sessionID)
+	// Fallback for sources (e.g. Gemini CLI) whose internal JSON sessionId differs from filename.
+	if !found {
+		for i := range files {
+			if err := ctx.Err(); err != nil {
+				return SessionReadResult{}, err
+			}
+			p, err := parseSessionFile(files[i], includeTools)
+			if err != nil {
+				continue
+			}
+			if p.SessionID == sessionID || (len(sessionID) >= 8 && strings.HasPrefix(p.SessionID, sessionID)) {
+				parsed = p
+				found = true
+				break
+			}
+		}
 	}
-
-	parsed, err := parseSessionFile(*target, includeTools)
-	if err != nil {
-		return SessionReadResult{}, err
+	if !found {
+		return SessionReadResult{}, fmt.Errorf("session not found: %s:%s", source, sessionID)
 	}
 	total := len(parsed.Turns)
 	if total == 0 {
@@ -331,6 +374,114 @@ func ReadNativeSession(ctx context.Context, source, sessionID string, fromTurn, 
 		ToTurn:     toTurn,
 		Turns:      slice,
 	}, nil
+}
+
+// ListNativeSessionsSince performs a single-pass scan of native CLI session files
+// updated strictly after opts.Since, returning digests in chronological (oldest-first)
+// order so callers can advance watermarks without skipping older unprocessed sessions.
+// When more sessions exist beyond opts.Limit, it extends the batch through any ties at
+// the cutoff timestamp and reports hasMore=true.
+func ListNativeSessionsSince(ctx context.Context, opts NativeSessionDeltaOptions) ([]NativeSessionDigest, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	dirs := resolveDirs(opts.Dirs)
+	source := NormalizeSessionSource(opts.Source)
+	if source == "clowder" {
+		return nil, false, nil
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	files := discoverSessionFiles(dirs, source, opts.Since, opts.ExcludeSessionIDs)
+	if len(files) == 0 {
+		return nil, false, nil
+	}
+
+	var digests []NativeSessionDigest
+	seenRef := map[string]bool{}
+	for _, sf := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		parsed, err := parseSessionFile(sf, false)
+		if err != nil || len(parsed.Turns) == 0 {
+			continue
+		}
+		if _, excluded := opts.ExcludeSessionIDs[parsed.SessionID]; excluded {
+			continue
+		}
+		if opts.SkipFirstTurn != nil && opts.SkipFirstTurn(parsed.Turns[0].Text) {
+			continue
+		}
+		last := parsed.Turns[len(parsed.Turns)-1]
+		ts := turnOrFileTime(last.Timestamp, sf.ModTime)
+		if !opts.Since.IsZero() && !ts.After(opts.Since) {
+			continue
+		}
+		ref := parsed.Source + ":" + parsed.SessionID
+		if seenRef[ref] {
+			continue
+		}
+		seenRef[ref] = true
+
+		var userTexts []string
+		var lastAssistant string
+		for i := len(parsed.Turns) - 1; i >= 0; i-- {
+			t := parsed.Turns[i]
+			txt := strings.TrimSpace(t.Text)
+			if txt == "" {
+				continue
+			}
+			switch t.Role {
+			case "user":
+				if len(userTexts) < 2 {
+					userTexts = append(userTexts, txt)
+				}
+			case "assistant":
+				if lastAssistant == "" {
+					lastAssistant = txt
+				}
+			}
+			if len(userTexts) >= 2 && lastAssistant != "" {
+				break
+			}
+		}
+		for i, j := 0, len(userTexts)-1; i < j; i, j = i+1, j-1 {
+			userTexts[i], userTexts[j] = userTexts[j], userTexts[i]
+		}
+		digests = append(digests, NativeSessionDigest{
+			Source:            parsed.Source,
+			SessionID:         parsed.SessionID,
+			Ref:               ref,
+			Cwd:               strings.TrimSpace(parsed.Cwd),
+			TotalTurns:        len(parsed.Turns),
+			Timestamp:         ts,
+			FirstTurnText:     parsed.Turns[0].Text,
+			RecentUserTexts:   userTexts,
+			LastAssistantText: lastAssistant,
+		})
+	}
+
+	// Oldest-first FIFO ordering ensures advancing the watermark to the last item in the batch
+	// never leaps past older unprocessed sessions.
+	sort.Slice(digests, func(i, j int) bool {
+		if !digests[i].Timestamp.Equal(digests[j].Timestamp) {
+			return digests[i].Timestamp.Before(digests[j].Timestamp)
+		}
+		return digests[i].Ref < digests[j].Ref
+	})
+
+	if len(digests) <= limit {
+		return digests, false, nil
+	}
+	cutoff := digests[limit-1].Timestamp
+	end := limit
+	for end < len(digests) && digests[end].Timestamp.Equal(cutoff) {
+		end++
+	}
+	return digests[:end], end < len(digests), nil
 }
 
 func resolveDirs(override SessionScanDirs) SessionScanDirs {
