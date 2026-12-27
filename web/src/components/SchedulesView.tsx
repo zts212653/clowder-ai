@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Clock, Play, Plus } from "lucide-react";
+import { ArrowUpRight, Check, Clock, Play, Plus, X } from "lucide-react";
 import { useMemo } from "react";
 import {
   isAgentReady,
@@ -79,6 +79,7 @@ function ScheduleDetailHeader({
   editor: ReturnType<typeof useScheduleEditor>;
 }) {
   const { L } = useI18n();
+  const dismissLabel = L("知道了，关闭此提示", "Dismiss error notice");
   return (
     <div className="sched-detail-head">
       <div className="sched-title-col">
@@ -93,7 +94,15 @@ function ScheduleDetailHeader({
             onBlur={editor.handleFlushText}
           />
         </div>
-        <div className={`sched-subtitle${subtitleIsError ? " is-error" : ""}`}>{subtitleText}</div>
+        <div className={`sched-subtitle${subtitleIsError ? " is-error" : ""}`}>
+          <span className="sched-subtitle-text">{subtitleText}</span>
+          {subtitleIsError && draft.enabled && (
+            <button type="button" className="sched-path-del sched-error-dismiss" title={dismissLabel} aria-label={dismissLabel}
+              disabled={editor.dismissingError} onClick={editor.handleDismissError}>
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
       <div className="sched-head-actions">
         {!draft.isNew && (
@@ -197,7 +206,7 @@ export function SchedulesView({
 
   const { draft, selectedSchedule } = editor;
   const boundTopicTitle = draft?.topicId ? topicMap.get(draft.topicId)?.title || L("绑定话题", "Bound topic") : "";
-  const subtitleIsError = Boolean(!draft?.isNew && (selectedSchedule?.lastStatus === "error" || selectedSchedule?.lastCheckStatus === "error"));
+  const subtitleIsError = Boolean(!draft?.isNew && selectedSchedule?.lastStatus !== "running" && (selectedSchedule?.lastStatus === "error" || selectedSchedule?.lastCheckStatus === "error"));
   const subtitleText = useMemo(() => buildScheduleSubtitle(draft, selectedSchedule, L, resolvedLocale), [draft, selectedSchedule, L, resolvedLocale]);
 
   return (

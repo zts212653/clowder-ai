@@ -262,35 +262,44 @@ func (s *Store) UpdateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 	if err := validateScheduleFields(sched); err != nil {
 		return Schedule{}, err
 	}
-	existing, err := s.GetSchedule(ctx, sched.ID)
-	if err != nil {
-		return Schedule{}, err
-	}
 	normalizeScheduleDefaults(&sched)
-	sched.CreatedAt = existing.CreatedAt
 	sched.UpdatedAt = s.nowUTC()
 
-	_, err = s.db.ExecContext(ctx, `
+	_, err := s.db.ExecContext(ctx, `
 		UPDATE schedules SET
 			name = ?, cron_expr = ?, timezone = ?, prompt = ?, check_cmd = ?, check_timeout_sec = ?,
 			agent_ids_json = ?, project_paths_json = ?,
 			topic_mode = ?, topic_id = ?, fresh_session = ?, enabled = ?,
-			last_run_at = ?, last_status = ?, last_error = ?, last_topic_id = ?,
-			last_check_at = ?, last_check_status = ?, last_check_summary = ?,
+			last_check_status = CASE WHEN check_cmd != '' AND ? = '' THEN '' ELSE last_check_status END,
+			last_check_summary = CASE WHEN check_cmd != '' AND ? = '' THEN '' ELSE last_check_summary END,
 			next_run_at = ?, updated_at = ?
 		WHERE id = ?`,
 		strings.TrimSpace(sched.Name), strings.TrimSpace(sched.CronExpr), strings.TrimSpace(sched.Timezone),
 		sched.Prompt, sched.CheckCmd, sched.CheckTimeoutSec,
 		marshalJSON(sched.AgentIDs, "[]"), marshalJSON(sched.ProjectPaths, "[]"),
 		string(sched.TopicMode), strings.TrimSpace(sched.TopicID), boolToInt(sched.FreshSession), boolToInt(sched.Enabled),
-		formatOptTime(sched.LastRunAt), sched.LastStatus, sched.LastError, strings.TrimSpace(sched.LastTopicID),
-		formatOptTime(sched.LastCheckAt), sched.LastCheckStatus, sched.LastCheckSummary,
-		formatOptTime(sched.NextRunAt), formatSortableTimestamp(sched.UpdatedAt), sched.ID,
+		sched.CheckCmd, sched.CheckCmd, formatOptTime(sched.NextRunAt), formatSortableTimestamp(sched.UpdatedAt), sched.ID,
 	)
 	if err != nil {
 		return Schedule{}, err
 	}
 	return s.GetSchedule(ctx, sched.ID)
+}
+
+func (s *Store) ClearScheduleError(ctx context.Context, id string) (Schedule, error) {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE schedules SET
+			last_status = CASE WHEN last_status = 'error' THEN '' ELSE last_status END,
+			last_error = CASE WHEN last_status = 'error' THEN '' ELSE last_error END,
+			last_check_status = CASE WHEN last_check_status = 'error' THEN '' ELSE last_check_status END,
+			last_check_summary = CASE WHEN last_check_status = 'error' THEN '' ELSE last_check_summary END,
+			updated_at = ?
+		WHERE id = ? AND last_status != 'running' AND (last_status = 'error' OR last_check_status = 'error')`,
+		formatSortableTimestamp(s.nowUTC()), id)
+	if err != nil {
+		return Schedule{}, err
+	}
+	return s.GetSchedule(ctx, id)
 }
 
 // ClaimScheduleTick atomically advances next_run_at from prevNextRun to newNextRun
