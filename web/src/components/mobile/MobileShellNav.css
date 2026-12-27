@@ -233,7 +233,7 @@
 
 .m-tabbar {
   min-height: 54px;
-  padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 4px calc(4px + max(env(safe-area-inset-bottom, 0px), var(--clowder-inset-bottom, 0px)));
   background: var(--paper);
   border-top: 1px solid var(--hairline);
   display: grid;

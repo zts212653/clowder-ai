@@ -8,7 +8,7 @@
   flex-direction: column;
   background: var(--paper);
   color: var(--ink);
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: max(env(safe-area-inset-top, 0px), var(--clowder-inset-top, 0px));
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
@@ -424,7 +424,7 @@
 /* Thumb-Zone Quick Strip */
 .m-bottom {
   background: var(--paper);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--clowder-inset-bottom, 0px));
   flex-shrink: 0;
 }
 
