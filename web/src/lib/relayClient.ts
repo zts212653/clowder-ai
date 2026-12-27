@@ -33,6 +33,7 @@ import {
   formatRelayDropReason,
   formatRelayHandshakeError,
   parseSSEChunks,
+  parseTunneledMediaResponse,
   randomId,
   readStoredActiveHostId,
   teardownLiveSession,
@@ -780,25 +781,8 @@ class RelayClientManager {
     return this.media.acquire(deviceId + "|" + path, retry, () => this.fetchMedia(path, deviceId));
   }
 
-  async fetchMedia(
-    path: string,
-    deviceId?: string,
-  ): Promise<{ blob: Blob; mimeType: string; resized: boolean }> {
-    const res = await this.request(path, { method: "GET" }, deviceId);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    let contentType = "";
-    let resized = false;
-    for (const [k, v] of Object.entries(res.headers)) {
-      const lk = k.toLowerCase();
-      if (lk === "content-type") contentType = v;
-      else if (lk === "x-clowder-resized") resized = v.trim() === "1";
-    }
-    const mimeType = contentType || "application/octet-stream";
-    return {
-      blob: new Blob([res.bytes.slice()], { type: mimeType }),
-      mimeType,
-      resized,
-    };
+  async fetchMedia(path: string, deviceId?: string) {
+    return parseTunneledMediaResponse(await this.request(path, { method: "GET" }, deviceId));
   }
 
   async fetchBlob(path: string, deviceId?: string): Promise<Blob> {
