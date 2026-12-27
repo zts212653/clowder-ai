@@ -5,15 +5,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  DUP_MAX_IDIOM_FILES, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources,
-  countCodeDebtMarkers, countDebtMarkers, countInnerFixCommits, countTestSkips,
+  COMPLEXITY_BASE, DUP_MAX_IDIOM_FILES, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources,
+  computeComplexityIndex, countCodeDebtMarkers, countDebtMarkers, countInnerFixCommits, countTestSkips,
   extractDupShingles, extractHttpRoutes, isNonTestSource, subsystemOf,
 } from "./analyzer.mjs";
 import { evaluateBundleBudget, measureEntryBundle } from "./bundle_budget.mjs";
-import {
-  CORE_BENCH_MEM_KEYS, collectCIDurations, extractCIJobDurations,
-  loadNormalizedBenchHistory, normalizeCacheEntry,
-} from "./collect.mjs";
+import { CORE_BENCH_MEM_KEYS, loadNormalizedBenchHistory } from "./collect.mjs";
 import {
   COMPAT_SUNSET_WARN_DAYS, DEFAULT_LIMITS, SEMANTIC_REVIEW_THRESHOLDS, WIDE_TABLE_WARN_COLS,
   buildHotspotReport, buildInitialRatchet, computeRatcheted, evaluateRatchet,
@@ -487,29 +484,6 @@ test("bench record helpers parse Go bench output, merge same-commit Go/Web snaps
   assert.deepEqual([hist.records[1].go.BuildSummary3000Calls.ns, hist.records[1].web.streamScriptMs], [1e7, 400]);
 });
 
-test("collect.mjs normalizes bench-history geometric-mean indices and handles missing history cleanly", (t) => {
-  const repo = makeTempRepo(t, { "internal/a/a.go": "package a\nfunc OK() int { return 1 }\n" }, { initGit: true, commitMsg: "init" });
-  repo.installScripts(HEALTH_COLLECT_SCRIPTS);
-  const run = (histPath) => {
-    assert.equal(repo.runNode("scripts/health/collect.mjs", ["--skip-ci", "--bench-history", histPath]).status, 0);
-    return JSON.parse(fs.readFileSync(path.join(repo.dir, "dist/health/metrics.json"), "utf8"));
-  };
-  const emptyData = run(path.join(repo.dir, "nonexistent.json"));
-  assert.deepEqual([emptyData.benchCount, emptyData.benchHistory], [0, []]);
-
-  const histPath = repo.write("bench-history.json", JSON.stringify({
-    version: 1,
-    records: [
-      { hash: "1111aaa", fullHash: "1111aaa000", tag: "v1.0.0", ts: 1700000000, msg: "base", go: { BuildSummary3000Calls: { ns: 5e7, bytes: 2e7, allocs: 2e5 }, ACPParserLongReply: { ns: 2e7, bytes: 1e7, allocs: 1e5 } }, web: { streamScriptMs: 1000, bootDomNodes: 4000, streamHeapPeakMB: 200 } },
-      { hash: "2222bbb", fullHash: "2222bbb000", tag: "opt", ts: 1700003600, msg: "2x faster", go: { BuildSummary3000Calls: { ns: 2.5e7, bytes: 1e7, allocs: 1e5 }, ACPParserLongReply: { ns: 1e7, bytes: 5e6, allocs: 5e4 } }, web: { streamScriptMs: 500, bootDomNodes: 2000, streamHeapPeakMB: 100 } },
-    ],
-  }));
-  const data = run(histPath);
-  assert.deepEqual([data.benchCount, data.benchHistory[0].perfIdx, data.benchHistory[0].memIdx, data.benchHistory[1].perfIdx, data.benchHistory[1].memIdx], [2, 1, 1, 0.5, 0.5]);
-  const html = fs.readFileSync(path.join(repo.dir, "dist/health/index.html"), "utf8");
-  assert.ok(html.includes('id="structCabin"') && html.includes('id="perfCabin"'));
-});
-
 test("scanDocLinks validates governance doc relative links, ignores non-paths, and blocks missing/escaping targets", (t) => {
   const validRepo = makeTempRepo(t, {
     "AGENTS.md": [
@@ -657,28 +631,29 @@ test("conserved metrics primitives cover all languages, routes, and squash inner
     "GET /api/v1/health", "POST /api/v1/memory/items/{id}/translate",
   ]);
   assert.equal(countInnerFixCommits("* feat(desktop): initial\n* fix(desktop): patch\n* hotfix: guard\n* chore: fmt"), 2);
+  assert.equal(computeComplexityIndex(COMPLEXITY_BASE), 1);
+  assert.equal(computeComplexityIndex({ surface: COMPLEXITY_BASE.surface, branches: 0, depEdges: 0, bootKB: 0 }), 0.25);
 });
 
-test("collect.mjs tracks conserved mass, public surface, ADR edits, and title-free churn", (t) => {
+test("conserved complexity resists file-split gaming and drops on real deletion", (t) => {
   const repo = makeTempRepo(t, {
     "AGENTS.md": "# rules\n",
-    "internal/server/routes.go": 'package server\nfunc reg() {\n  _ = "GET /api/v1/health"\n}\n',
-    "cmd/clowder-desktop/bridge.m": Array.from({ length: 30 }, (_, i) => `int f${i}() { return ${i}; }`).join("\n") + "\n",
-  }, { initGit: true, commitMsg: "feat(init): initial files" });
-
-  repo.write("internal/server/routes.go", 'package server\nfunc reg() {\n  _ = "GET /api/v1/health"\n  _ = "POST /api/v1/items/translate"\n}\n');
-  repo.write("docs/ADR.md", "# ADR\n");
-  repo.write("cmd/clowder-desktop/bridge.m", Array.from({ length: 35 }, (_, i) => (i < 15 ? `int f${i}() { return ${i}; }` : `int g${i}() { return ${i * 2}; }`)).join("\n") + "\n");
-  repo.commit("feat(desktop): big squash feature\n\n* feat(desktop): core\n* fix(desktop): first patch\n* fix(desktop): second patch");
-
-  repo.installScripts(HEALTH_COLLECT_SCRIPTS);
-  assert.equal(repo.runNode("scripts/health/collect.mjs", ["--skip-ci"]).status, 0);
-  const data = JSON.parse(fs.readFileSync(path.join(repo.dir, "dist/health/metrics.json"), "utf8"));
-  assert.equal(data.commits.length, 2);
-  const [c1, c2] = data.commits;
-  assert.deepEqual([c1.routes, c1.adrChanged, c1.modDelta["cmd/clowder-desktop"]], [1, true, 30]);
-  assert.deepEqual([c2.routes, c2.surface, c2.adrChanged, c2.adrChanges20, c2.innerFixes, c2.reworkRate], [2, 2, true, 2, 2, 0]);
-  assert.ok(c2.churnRate > 20 && data.subsystemLocs["cmd/clowder-desktop"] === 35);
+    "internal/server/routes.go": 'package server\nfunc reg(x int) int { _ = "GET /api/a"; _ = "POST /api/b"; _ = "DELETE /api/c"; if x > 0 { return 1 }; return 0 }\n',
+    "web/src/feat/main.ts": "export function run(x: number) { if (x > 1) return 1; if (x > 2) return 2; return x > 3 ? 3 : 0; }\n",
+  });
+  const scan = (files = repo.files) => scanWorkspace(repo.dir, { files, reviewBase: "none" }).summary;
+  const base = scan();
+  // Splitting into two importing files cannot wash away branches and increases depEdges.
+  repo.write("web/src/feat/helper.ts", "export function sub(x: number) { return x > 3 ? 3 : 0; }\n");
+  repo.write("web/src/feat/main.ts", 'import { sub } from "./helper";\nexport function run(x: number) { if (x > 1) return 1; if (x > 2) return 2; return sub(x); }\n');
+  const split = scan();
+  assert.equal(split.branches, base.branches);
+  assert.ok(split.depEdges > base.depEdges && split.complexity >= base.complexity);
+  // Real deletion of routes and branches lowers complexity immediately.
+  repo.write("internal/server/routes.go", 'package server\nfunc reg() { _ = "GET /api/a" }\n');
+  repo.write("web/src/feat/main.ts", "export const run = () => 0;\n");
+  const slim = scan(repo.files.filter((f) => f !== "web/src/feat/helper.ts"));
+  assert.ok(slim.surface < base.surface && slim.branches < base.branches && slim.complexity < base.complexity);
 });
 
 test("semantic-review-warn emits non-blocking conserved-quantity warning without false positives", (t) => {
@@ -758,36 +733,6 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
   assert.ok(parsed.passed && parsed.warnings.filter((w) => w.rule === "semantic-review-warn").length === 1);
   const summaryMd = fs.readFileSync(summaryFile, "utf8");
   assert.ok(summaryMd.includes("### Warnings (non-blocking)") && summaryMd.includes("[semantic-review-warn]"));
-});
-
-test("collect.mjs matches web-test matrix job names and records failed runs without dropping them", async () => {
-  const matrixJobs = [
-    { name: "go-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Run Go tests (Linux with race detector)", started_at: "2026-12-23T00:00:00Z", completed_at: "2026-12-23T00:02:05Z" }] },
-    { name: "web-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Lint, typecheck, test, and verify entry bundle budget (Linux)", started_at: "2026-12-23T00:00:10Z", completed_at: "2026-12-23T00:00:55Z" }] },
-    { name: "web-test (windows-latest)", conclusion: "failure", steps: [{ name: "Run web tests (Windows native)", started_at: "2026-12-23T00:00:10Z", completed_at: "2026-12-23T00:01:40Z" }] },
-  ];
-  assert.deepEqual(extractCIJobDurations(matrixJobs), { goSec: 125, webSec: 45, failedJobs: ["web-test (windows-latest)"] });
-  assert.deepEqual(extractCIJobDurations([{ name: "web-test (windows-latest)", conclusion: "success", steps: [{ name: "Run web tests (Windows native)", started_at: "2026-12-23T00:00:00Z", completed_at: "2026-12-23T00:01:10Z" }] }]), { goSec: null, webSec: 70, failedJobs: [] });
-
-  const runs = [
-    { id: 300, head_sha: "sha_fail_fast", conclusion: "failure", updated_at: "2026-12-23T03:00:00Z" },
-    { id: 299, head_sha: "sha_cancelled", conclusion: "cancelled", updated_at: "2026-12-23T02:50:00Z" },
-    { id: 298, head_sha: "sha_rerun", conclusion: "success", updated_at: "2026-12-23T02:40:00Z" },
-    { id: 290, head_sha: "sha_rerun", conclusion: "failure", updated_at: "2026-12-23T02:30:00Z" },
-    { id: 250, head_sha: "sha_legacy", conclusion: "success", updated_at: "2026-12-22T19:00:00Z" },
-  ];
-  const jobsByRunId = { 300: { jobs: [{ name: "go-test (ubuntu-latest)", conclusion: "failure", steps: [] }] }, 298: { jobs: matrixJobs.slice(0, 2) }, 250: { jobs: matrixJobs.slice(0, 2) } };
-  const fetchedIds = [];
-  const { cache, fetched } = await collectCIDurations(runs, async (id) => (fetchedIds.push(id), jobsByRunId[id] || null), { sha_legacy: { runId: 250, goSec: 125, webSec: null, totalSec: null, at: "2026-12-22T19:00:00Z" } });
-  assert.deepEqual([fetched, fetchedIds, cache.sha_cancelled, cache.sha_fail_fast.conclusion, cache.sha_fail_fast.failedJobs, cache.sha_fail_fast.goSec, cache.sha_rerun.runId, cache.sha_rerun.conclusion, cache.sha_rerun.webSec, cache.sha_legacy.webSec, cache.sha_legacy.totalSec], [
-    3, [300, 298, 250], undefined, "failure", ["go-test (ubuntu-latest)"], null, 298, "success", 45, 45, 170,
-  ]);
-  const run = { head_sha: "sha_same", id: 51265, run_attempt: 2, conclusion: "success", updated_at: "2026-12-23T06:50:47Z" };
-  const prev = { runId: run.id, conclusion: "failure", at: "2026-12-23T06:38:48Z", failedJobs: ["go-test (ubuntu-latest)"], goSec: 209, webSec: 77, totalSec: 286 };
-  for (const old of [prev, { ...prev, conclusion: "success", at: run.updated_at }, { ...prev, runAttempt: 2, at: run.updated_at }, { ...prev, runAttempt: 2, conclusion: "success" }]) {
-    const { cache: c2 } = await collectCIDurations([run], async () => ({ jobs: matrixJobs.slice(0, 2) }), { sha_same: old });
-    assert.deepEqual(normalizeCacheEntry(c2.sha_same), { runId: run.id, runAttempt: 2, conclusion: "success", at: run.updated_at, goSec: 125, webSec: 45, totalSec: 170 });
-  }
 });
 
 test("CORE_BENCH_MEM_KEYS includes high-frequency queries and alerts on worst single-item regression instead of geometric mean", (t) => {

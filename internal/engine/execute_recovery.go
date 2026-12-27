@@ -332,7 +332,7 @@ func (tr *turnRunner) waitAccountLaunchStagger() bool {
 	if !startedAt.IsZero() {
 		statusData["startedAt"] = startedAt.Format(time.RFC3339Nano)
 	}
-	tr.e.broker.Publish(tr.task.topicID, SSEEvent{Type: "agent_status", Data: statusData})
+	tr.publishAgentStatus(statusData)
 
 	timer := time.NewTimer(delay)
 	defer timer.Stop()

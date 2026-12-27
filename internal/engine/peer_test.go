@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -570,5 +571,178 @@ func TestQuietDMMirrorNoPingPongWhenBothNonSteerableActive(t *testing.T) {
 		if m.Channel == store.ChannelDM && strings.Contains(m.Content, "不再回镜") {
 			t.Fatalf("claude's mirrored follow-up must not bounce back into Topic B: %+v", m)
 		}
+	}
+}
+
+func mustNoErr(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+type quietDMFixture struct {
+	eng      *Engine
+	st       *store.Store
+	started  chan struct{}
+	release  chan struct{}
+	canceled atomic.Bool
+}
+
+func newQuietDMFixture(t *testing.T) *quietDMFixture {
+	t.Helper()
+	f := &quietDMFixture{started: make(chan struct{}), release: make(chan struct{})}
+	f.eng, f.st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
+		if req.Trigger != nil && req.Trigger.Channel == string(store.ChannelDM) {
+			close(f.started)
+			select {
+			case <-f.release:
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "DM-REPLY-ONLY"})
+			case <-ctx.Done():
+				f.canceled.Store(true)
+				emit(runtime.Event{Kind: runtime.EventError, Err: "interrupted"})
+			}
+			return
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "PUBLIC-REPLY:" + req.Prompt})
+	})
+	return f
+}
+
+func (f *quietDMFixture) startDM(t *testing.T, topicID, fromTopicID string) {
+	t.Helper()
+	if _, err := f.eng.SendPeerDM(context.Background(), PeerDMInput{
+		TopicID: topicID, FromTopicID: fromTopicID, FromAgentID: "claude", ToAgentID: "codex", Content: "DM-HOLD-BODY",
+	}); err != nil {
+		t.Fatalf("SendPeerDM: %v", err)
+	}
+	waitSignalTimeout(t, f.started, 3*time.Second, "timed out waiting for quiet DM turn")
+}
+
+func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
+	t.Parallel()
+	f := newQuietDMFixture(t)
+	ctx := context.Background()
+	topicA := mustTopicTitle(t, f.st, "DM-Origin")
+	topicB := mustTopic(t, f.st, store.Topic{Title: "DM-Target", PreferredAgentIDs: []string{"claude"}})
+	f.startDM(t, topicB.ID, topicA.ID)
+	if got := f.eng.ActiveAgents(topicB.ID); len(got) != 1 || got[0] != "codex" {
+		t.Fatalf("ActiveAgents must keep physical DM busy: %v", got)
+	}
+	pv, err := f.eng.PreviewRouting(ctx, topicB.ID, "@codex 预插话")
+	if err != nil || len(pv.SteeredAgentIDs) != 0 || len(pv.TargetAgentIDs) != 1 || pv.TargetAgentIDs[0] != "codex" {
+		t.Fatalf("preview must not mark busy DM steerable: %+v err=%v", pv, err)
+	}
+	u3 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "无@追问"})
+	if len(u3.Routing.TargetAgentIDs) != 1 || u3.Routing.TargetAgentIDs[0] != "claude" || len(u3.Routing.SteeredAgentIDs) != 0 {
+		t.Fatalf("no-@ message must route to public fallback claude: %+v", u3.Routing)
+	}
+	u1 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 公屏排队消息"})
+	if len(u1.Routing.SteeredAgentIDs) != 0 || len(u1.Routing.InterruptedAgentIDs) != 0 || u1.QueuedEntry == nil {
+		t.Fatalf("auto public msg must queue behind DM: routing=%+v queued=%+v", u1.Routing, u1.QueuedEntry)
+	}
+	if !strings.Contains(u1.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") || strings.Contains(u1.Message.RoutingNote, "结束后自动回复") || strings.Contains(u1.Message.RoutingNote, "不支持回合中引导") {
+		t.Fatalf("unexpected DM queue routing note: %q", u1.Message.RoutingNote)
+	}
+	if seen, _ := f.st.ListSeenMessageIDs(ctx, topicB.ID, "codex"); seen[u1.Message.ID] {
+		t.Fatalf("queued public message must not be marked seen before DM ends")
+	}
+	u2 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 显式插话消息", Delivery: DeliverySteer})
+	if len(u2.Routing.SteeredAgentIDs) != 0 || u2.QueuedEntry == nil || !strings.Contains(u2.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") {
+		t.Fatalf("explicit steer must queue behind DM: routing=%+v note=%q", u2.Routing, u2.Message.RoutingNote)
+	}
+	close(f.release)
+	f.eng.Wait()
+	if f.canceled.Load() {
+		t.Fatalf("DM turn must not be interrupted by public messages")
+	}
+	publicReplies := 0
+	for _, m := range mustMessages(t, f.st, topicB.ID) {
+		if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
+			if m.Channel == store.ChannelDM && strings.HasPrefix(m.Content, "PUBLIC-REPLY:") {
+				t.Fatalf("public reply leaked into DM message: %q", m.Content)
+			}
+			if m.Channel != store.ChannelDM && strings.HasPrefix(m.Content, "PUBLIC-REPLY:") {
+				publicReplies++
+			}
+		}
+	}
+	if publicReplies != 3 {
+		t.Fatalf("expected 3 public replies (2 queued + 1 immediate), got %d", publicReplies)
+	}
+	mirrored := false
+	for _, m := range mustMessages(t, f.st, topicA.ID) {
+		if m.Content == "DM-REPLY-ONLY" {
+			mirrored = true
+		}
+		if strings.Contains(m.Content, "PUBLIC-REPLY") || strings.Contains(m.Content, "无@追问") || strings.Contains(m.Content, "公屏排队消息") {
+			t.Fatalf("cross-topic DM mirror leaked public content: %q", m.Content)
+		}
+	}
+	if !mirrored {
+		t.Fatalf("expected cross-topic DM reply mirrored to origin topic")
+	}
+}
+
+func TestPublicSteerEntriesDoNotInjectIntoQuietDM(t *testing.T) {
+	t.Parallel()
+	f := newQuietDMFixture(t)
+	ctx := context.Background()
+	tp := mustTopic(t, f.st, store.Topic{Title: "Same-Class Public Entries", PreferredAgentIDs: []string{"codex"}})
+	f.startDM(t, tp.ID, "")
+	agents, err := f.st.ListAgents(ctx)
+	mustNoErr(t, err)
+	sysMsg, err := f.st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderSystem, SenderName: "evt", Content: "external event", Status: store.StatusComplete})
+	mustNoErr(t, err)
+	f.eng.deliverApprovalReceiptToAgent(store.Approval{
+		ID: "apr1", TopicID: tp.ID, Kind: store.ApprovalKindDecision, Status: store.ApprovalApproved, WakePolicy: store.ApprovalWakeNever,
+	}, sysMsg, "approval receipt", "codex")
+	if action, err := f.eng.deliverEventToTargets(ctx, tp, sysMsg, agents, []string{"codex"}, ModeIdeate, "evt-note"); err != nil || action == "steered" {
+		t.Fatalf("external event must not steer into DM: action=%q err=%v", action, err)
+	}
+	schedMsg, err := f.st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderSchedule, SenderName: "sched", Content: "scheduled prompt", Status: store.StatusComplete})
+	mustNoErr(t, err)
+	gotSched, err := f.eng.deliverScheduleMessage(ctx, tp, schedMsg, "sched", "scheduled prompt", "", []string{"codex"}, agents, false, false, i18n.LocaleZhCN)
+	if err != nil || strings.Contains(gotSched.RoutingNote, "实时注入") {
+		t.Fatalf("scheduled task must not claim live steer into DM: note=%q err=%v", gotSched.RoutingNote, err)
+	}
+	entry, _, err := f.st.EnqueueTopicEntry(ctx, store.QueueEntry{
+		TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "queued steer attempt", PendingTargets: []string{"codex"}, Mode: string(ModeExecute),
+	})
+	mustNoErr(t, err)
+	disp, err := f.eng.DispatchTopicQueueEntry(ctx, tp.ID, entry.ID, DispatchQueueInput{
+		Targets: []DispatchTargetAction{{AgentID: "codex", Mode: DispatchModeSteer}},
+	})
+	if err != nil || len(disp.SteeredIDs) != 0 || len(disp.SkippedIDs) != 1 || disp.SkippedIDs[0] != "codex" {
+		t.Fatalf("queue steer must skip busy DM: disp=%+v err=%v", disp, err)
+	}
+	qs, err := f.st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil || len(qs.Items) < 3 {
+		t.Fatalf("expected event+schedule+queue entries kept visible, got %+v err=%v", qs.Items, err)
+	}
+	seen, err := f.st.ListSeenMessageIDs(ctx, tp.ID, "codex")
+	mustNoErr(t, err)
+	if seen[sysMsg.ID] || seen[schedMsg.ID] {
+		t.Fatalf("receipt/event/schedule messages must not be marked seen by a DM turn: %v", seen)
+	}
+	close(f.release)
+	f.eng.Wait()
+	if f.canceled.Load() {
+		t.Fatalf("quiet DM turn was interrupted by public entries")
+	}
+}
+
+func TestPublicInterruptStillBreaksQuietDM(t *testing.T) {
+	t.Parallel()
+	f := newQuietDMFixture(t)
+	tp := mustTopicTitle(t, f.st, "Interrupt Quiet DM")
+	f.startDM(t, tp.ID, "")
+	u := mustPostInput(t, f.eng, PostInput{TopicID: tp.ID, Content: "@codex 立刻打断", Delivery: DeliveryInterrupt})
+	if len(u.Routing.InterruptedAgentIDs) != 1 || u.Routing.InterruptedAgentIDs[0] != "codex" || !strings.Contains(u.Message.RoutingNote, "已打断") {
+		t.Fatalf("explicit interrupt must still break DM turn: routing=%+v note=%q", u.Routing, u.Message.RoutingNote)
+	}
+	f.eng.Wait()
+	if !f.canceled.Load() {
+		t.Fatalf("expected DM turn to be interrupted")
 	}
 }

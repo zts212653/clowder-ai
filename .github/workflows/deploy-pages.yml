@@ -66,6 +66,8 @@ jobs:
           rm -rf _site
           mkdir -p _site
           cp -R site/. _site/
+          find _site -type f -name '*.test.mjs' -delete
+          rm -f _site/input.css
           if [ "$HEALTH_PAGES_EXISTS" = "true" ]; then
             if [ ! -s gh-pages/health/index.html ]; then
               echo "::error::gh-pages branch exists but gh-pages/health/index.html is missing or empty; aborting deploy." >&2

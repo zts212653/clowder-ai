@@ -16,7 +16,7 @@ import (
 
 func setupSchedulerTest(t *testing.T) (*store.Store, *engine.Engine, *Scheduler) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "scheduler.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "scheduler.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

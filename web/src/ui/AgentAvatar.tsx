@@ -405,15 +405,17 @@ export const AVATAR_SIZE = {
   hero: 46,
 } as const;
 
+export type AvatarSizeTier = (typeof AVATAR_SIZE)[keyof typeof AVATAR_SIZE];
+
 interface AgentAvatarProps {
+  size: AvatarSizeTier;
   agent?: Pick<Agent, "displayName" | "name" | "avatar" | "color" | "adapter">;
-  size?: number;
   showHarnessCorner?: boolean;
 }
 
 export function AgentAvatar({
   agent,
-  size = AVATAR_SIZE.message,
+  size,
   showHarnessCorner,
 }: AgentAvatarProps) {
   const { uiStyle, presets } = useUIStyle();

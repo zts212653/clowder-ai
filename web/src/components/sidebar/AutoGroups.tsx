@@ -70,6 +70,8 @@ export function AutoGroups({ project, agent, available, configure }: {
     auth_or_quota: L("请检查成员登录状态与可用额度。", "Check member sign-in and quota."),
     context_overflow: L("上次自动归组超出上下文上限，已跳过。", "Auto-grouping skipped because the context limit was exceeded."),
     agent_unavailable: L("当前成员或模型不可用。", "Member or model unavailable."),
+    timeout: L("上次自动归组等待超时，已跳过。", "Auto-grouping skipped after waiting too long."),
+    network: L("上次自动归组连接中断，已跳过。", "Auto-grouping skipped because the connection was interrupted."),
   };
   const reason = reasons[bound ? config?.lastErrorCode ?? "" : "agent_unavailable"]
     ?? L("上次未能自动归组，请检查成员设置。", "Auto-grouping skipped. Check member settings.");

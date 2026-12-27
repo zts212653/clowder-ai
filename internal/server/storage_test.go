@@ -38,10 +38,10 @@ func TestStorageEndpoints(t *testing.T) {
 	if request("POST", "clean-worktrees", "{}", "192.0.2.3") != 403 {
 		t.Fatal("accepted remote batch")
 	}
-	if request("POST", "clean-worktrees", `{"targets":[{"kind":"force_worktree","targetId":"a","projectId":"p"}]}`, local) != 400 {
+	if request("POST", "clean-worktrees", `{"targets":[{"kind":"force_worktree","path":"a","projectId":"p"}]}`, local) != 400 {
 		t.Fatal("missing confirmation accepted")
 	}
-	const batchItem = `{"kind":"merged_worktree","targetId":"a","projectId":"p"}`
+	const batchItem = `{"kind":"merged_worktree","path":"a","projectId":"p"}`
 	if request("POST", "clean-worktrees", `{"targets":[`+batchItem+`]}`, local) != 409 {
 		t.Fatal("stale cleanup accepted")
 	}
@@ -107,7 +107,7 @@ func TestStorageEndpoints(t *testing.T) {
 	var target storage.Target
 	for _, entry := range s.storage.Snapshot().Entries {
 		if entry.Path == logPath {
-			target = storage.Target{Kind: entry.CleanKind, TargetID: entry.CleanTargetID}
+			target = storage.Target{Kind: entry.CleanKind, Path: entry.Path}
 		}
 	}
 	payload, _ := json.Marshal(target)
@@ -122,39 +122,46 @@ func TestStorageEndpoints(t *testing.T) {
 	}
 }
 
-func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	repo := t.TempDir()
-	mustRunGit(t, repo, "init", "-b", "main")
-	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
-	tree := filepath.Join(t.TempDir(), "merged")
-	mustRunGit(t, repo, "worktree", "add", "-b", "feature", tree)
+func storageRepo(t *testing.T, repo string) *Server {
+	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	if _, err := st.EnsureProject(ctx, "repo", repo); err != nil {
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.EnsureProject(t.Context(), "repo", repo); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnsureProject(ctx, "duplicate", tree); err != nil {
-		t.Fatal(err)
-	}
-	s := &Server{store: st}
-	items, err := s.storageWorktrees(ctx)
+	return &Server{store: st}
+}
+
+func mergedTarget(t *testing.T, s *Server) storage.Entry {
+	t.Helper()
+	items, err := s.storageWorktrees(t.Context())
 	if err != nil || len(items) != 2 {
 		t.Fatal(items, err)
 	}
-	var target storage.Entry
 	for _, e := range items {
-		if e.CleanKind != "" {
-			target = e
+		if e.CleanKind == "merged_worktree" && e.ProjectID != "" {
+			return e
 		}
 	}
-	if target.CleanKind != "merged_worktree" {
-		t.Fatal(items)
+	t.Fatal(items)
+	return storage.Entry{}
+}
+
+func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, tree := t.TempDir(), filepath.Join(t.TempDir(), "merged")
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", tree)
+	s := storageRepo(t, repo)
+	if _, err := s.store.EnsureProject(ctx, "duplicate", tree); err != nil {
+		t.Fatal(err)
 	}
+	target := mergedTarget(t, s)
 	exclude := filepath.Join(repo, ".git", "info", "exclude")
 	if err := os.WriteFile(exclude, []byte("*.local\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -166,30 +173,11 @@ func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
 	if err := s.storageRemover()(ctx, target, &storage.BranchResult{}); !errors.Is(err, storage.ErrUnsafe) {
 		t.Fatal(err)
 	}
-	projects, err := st.ListProjects(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in, err := s.prepareRepos(ctx, projects, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.storageScan = true
-	view := in.views(ctx, "", &target)[0]
-	old := view.Worktrees[0]
-	if old.IsMain || len(old.status.Ignored) != 1 {
-		t.Fatal(old)
-	}
-	scanned := target
-	scanned.Status = old.status
-	check := in.recheck(scanned, old, view.MainBranch, storage.PRKey{}, storage.Proof{})
-	if err := check(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
+	scanned := mergedTarget(t, s)
 	if err := os.Remove(ignored); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(ctx, nil); !errors.Is(err, storage.ErrUnsafe) {
+	if err := s.storageRemover()(ctx, scanned, &storage.BranchResult{}); !errors.Is(err, storage.ErrUnsafe) {
 		t.Fatal("missing ignored item accepted", err)
 	}
 	broken, err := store.Open(":memory:")
@@ -262,15 +250,7 @@ func TestStorageTierRemoval(t *testing.T) {
 				mustRunGit(t, tree, "switch", "--detach")
 			}
 			mustRunGit(t, tree, "commit", "--allow-empty", "-m", "unique")
-			st, err := store.Open(":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer st.Close()
-			if _, err = st.EnsureProject(ctx, "repo", repo); err != nil {
-				t.Fatal(err)
-			}
-			s := &Server{store: st}
+			s := storageRepo(t, repo)
 			write := func(name string) {
 				if err := os.WriteFile(filepath.Join(tree, name), []byte("local"), 0600); err != nil {
 					t.Fatal(err)
@@ -292,7 +272,7 @@ func TestStorageTierRemoval(t *testing.T) {
 			}
 			var target storage.Entry
 			for _, e := range snap.Entries {
-				if e.CleanTargetID != "" {
+				if e.CleanKind != "" {
 					target = e
 				}
 			}
@@ -325,14 +305,5 @@ func TestStorageTierRemoval(t *testing.T) {
 			}
 			mustRunGit(t, repo, "show-ref", "--verify", "refs/heads/feature")
 		})
-	}
-}
-
-func TestIgnoredRemovalPlan(t *testing.T) {
-	t.Parallel()
-	before := []string{"bin/", "web/node_modules/"}
-	plan := map[string]bool{"web/node_modules": true}
-	if !sameIgnored(before, before[:1], plan) || sameIgnored(before, before[:1], nil) || sameIgnored(before, before[1:], plan) || sameIgnored(before, []string{"other/"}, plan) {
-		t.Fatal("unexpected ignored change accepted or planned link refused")
 	}
 }

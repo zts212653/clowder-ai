@@ -599,17 +599,21 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) ActiveAgents(topicID string) []string {
+func (e *Engine) ActiveAgents(topicID string) []string { return e.activeAgents(topicID, false) }
+
+func (e *Engine) ActivePublicAgents(topicID string) []string { return e.activeAgents(topicID, true) }
+
+func (e *Engine) activeAgents(topicID string, publicOnly bool) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	seen := map[string]struct{}{}
 	for k, s := range e.slots {
-		if k.topicID == topicID && s.busy {
+		if k.topicID == topicID && s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
 			seen[k.agentID] = struct{}{}
 		}
 	}
 	for k, list := range e.remoteSlots {
-		if k.topicID == topicID && len(list) > 0 {
+		if k.topicID == topicID && len(list) > 0 && (!publicOnly || remoteSlotsPublic(list)) {
 			seen[k.agentID] = struct{}{}
 		}
 	}
@@ -621,8 +625,21 @@ func (e *Engine) ActiveAgents(topicID string) []string {
 	return out
 }
 
+func remoteSlotsPublic(list []*remoteSlot) bool {
+	for _, rs := range list {
+		if rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
+			return true
+		}
+	}
+	return false
+}
+
 // ActiveAgentsByTopic returns a snapshot of currently busy agent IDs grouped by topic ID.
-func (e *Engine) ActiveAgentsByTopic() map[string][]string {
+func (e *Engine) ActiveAgentsByTopic() map[string][]string { return e.activeAgentsByTopic(false) }
+
+func (e *Engine) ActivePublicAgentsByTopic() map[string][]string { return e.activeAgentsByTopic(true) }
+
+func (e *Engine) activeAgentsByTopic(publicOnly bool) map[string][]string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	byTopic := map[string]map[string]struct{}{}
@@ -635,12 +652,12 @@ func (e *Engine) ActiveAgentsByTopic() map[string][]string {
 		set[agentID] = struct{}{}
 	}
 	for k, s := range e.slots {
-		if s.busy {
+		if s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
 			add(k.topicID, k.agentID)
 		}
 	}
 	for k, list := range e.remoteSlots {
-		if len(list) > 0 {
+		if len(list) > 0 && (!publicOnly || remoteSlotsPublic(list)) {
 			add(k.topicID, k.agentID)
 		}
 	}
@@ -731,7 +748,7 @@ func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {
 }
 
 func (e *Engine) publishTopicUpdated(tp store.Topic) {
-	tp.ActiveAgentIDs = e.ActiveAgents(tp.ID)
+	tp.ActiveAgentIDs = e.ActivePublicAgents(tp.ID)
 	ev := SSEEvent{Type: "topic_updated", Data: tp}
 	e.broker.Publish(tp.ID, ev)
 	e.broker.Publish(GlobalTopicKey, ev)

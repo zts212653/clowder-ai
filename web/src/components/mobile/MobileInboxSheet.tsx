@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { api, type Agent, type Approval, type ApprovalResolveDecision } from "../../lib/api";
+import { api, type Agent, type Approval, type ApprovalResolveBody } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
@@ -21,12 +21,6 @@ export interface MobileInboxTabProps {
   onOpenEvolution: (approval: Approval, opts?: EvolutionDetailOpenOptions) => void;
 }
 
-type InboxResolveBody = {
-  decision: ApprovalResolveDecision;
-  option?: string;
-  reason?: string;
-};
-
 function formatApprovalStateLabel(apr: Approval, L: (zh: string, en: string) => string): string {
   if (apr.chosenOption) return apr.chosenOption;
   const st = classifyApprovalState(apr);
@@ -44,7 +38,7 @@ function formatApprovalStateLabel(apr: Approval, L: (zh: string, en: string) => 
 
 function formatResolveToast(
   apr: Approval,
-  body: InboxResolveBody,
+  body: ApprovalResolveBody,
   L: (zh: string, en: string) => string,
   settled?: Approval,
 ): string {
@@ -65,7 +59,7 @@ function formatResolveToast(
 async function resolveRemoteApproval(
   hostId: string,
   approvalId: string,
-  payload: InboxResolveBody & { decidedBy: string },
+  payload: ApprovalResolveBody & { decidedBy: string },
 ): Promise<Approval | undefined> {
   const res = await relayClient.request(
     `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
@@ -105,7 +99,7 @@ function MobileInboxPendingList({
   agents: Agent[];
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
-  onResolve: (entry: MultiHostInboxEntry, body: InboxResolveBody) => Promise<void>;
+  onResolve: (entry: MultiHostInboxEntry, body: ApprovalResolveBody) => Promise<void>;
 }) {
   if (entries.length === 0) {
     return <div className="m-bs-empty">{L("全部待办已清空", "All caught up")}</div>;
@@ -303,7 +297,7 @@ export function MobileInboxTab({
 
   const handleResolveInboxApproval = async (
     entry: MultiHostInboxEntry,
-    body: InboxResolveBody,
+    body: ApprovalResolveBody,
   ) => {
     const apr = entry.approval;
     if (!apr) return;

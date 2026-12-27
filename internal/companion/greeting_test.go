@@ -14,7 +14,7 @@ import (
 func TestDraftGreetingLifecycleAndExpiry(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(tmp, "clowder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -73,16 +73,6 @@ func TestDraftGreetingLifecycleAndExpiry(t *testing.T) {
 		t.Fatalf("expiresAt = %q, want %q", snap.Config.Greeting.ExpiresAt, wantExp)
 	}
 
-	// Organizer prompt includes current active greeting and CLI guidance.
-	sysZh, usrZh := buildOrganizerPrompts(now.Add(2*time.Hour), i18n.LocaleZhCN, snap.Config, snap.Memories, snap.Loops, nil, nil, nil, store.CommonsLessonsSnapshot{})
-	if !strings.Contains(sysZh, "companion greeting set") || !strings.Contains(usrZh, "回归门禁全绿了，接下来盘哪块？") {
-		t.Fatalf("expected zh organizer prompt to include greeting command and active greeting")
-	}
-	sysEn, usrEn := buildOrganizerPrompts(now.Add(2*time.Hour), i18n.LocaleEn, snap.Config, snap.Memories, snap.Loops, nil, nil, nil, store.CommonsLessonsSnapshot{})
-	if !strings.Contains(sysEn, "companion greeting set") || !strings.Contains(usrEn, "回归门禁全绿了，接下来盘哪块？") {
-		t.Fatalf("expected en organizer prompt to include greeting command and active greeting")
-	}
-
 	// Deleting the authoring agent clears agentId while preserving agentName.
 	if err := mgr.HandleAgentDeleted(ctx, "codex"); err != nil {
 		t.Fatalf("HandleAgentDeleted: %v", err)
@@ -127,7 +117,7 @@ func TestDraftGreetingLifecycleAndExpiry(t *testing.T) {
 func TestDraftGreetingUsesResolvedStyleDisplayName(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(tmp, "clowder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

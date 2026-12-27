@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"flag"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -703,12 +706,24 @@ func syncEmbeddedWebDist(srcDir, dstDir string) error {
 	return copyDirRecursive(srcDir, dstDir)
 }
 
+func shouldPrecompressWebAsset(relSlash string, size int) bool {
+	if size < 1024 || relSlash == "index.html" {
+		return false
+	}
+	switch strings.ToLower(path.Ext(relSlash)) {
+	case ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest":
+		return true
+	default:
+		return false
+	}
+}
+
 func copyDirRecursive(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+	return filepath.WalkDir(src, func(srcPath string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(src, path)
+		rel, err := filepath.Rel(src, srcPath)
 		if err != nil {
 			return err
 		}
@@ -719,20 +734,20 @@ func copyDirRecursive(src, dst string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		in, err := os.Open(path)
+		raw, err := os.ReadFile(srcPath)
 		if err != nil {
 			return err
 		}
-		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return err
+		if shouldPrecompressWebAsset(filepath.ToSlash(rel), len(raw)) {
+			var gzBuf bytes.Buffer
+			if zw, zerr := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression); zerr == nil {
+				_, werr := zw.Write(raw)
+				cerr := zw.Close()
+				if werr == nil && cerr == nil && gzBuf.Len() < len(raw) {
+					return os.WriteFile(target+".gz", gzBuf.Bytes(), 0o644)
+				}
+			}
 		}
-		_, copyErr := io.Copy(out, in)
-		closeErr := out.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
+		return os.WriteFile(target, raw, 0o644)
 	})
 }

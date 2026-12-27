@@ -255,13 +255,13 @@ func TestListEndpointsClipHistoricalOversizedRecords(t *testing.T) {
 			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note,
 			last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source,
 			source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id,
-			preferred_agent_ids_json, agent_efforts_json, pinned, sort_order, archived_at, dm_count_used,
+			preferred_agent_ids_json, agent_efforts_json, pinned, sort_order, archived_at,
 			created_at, updated_at, last_activity_at
 		) VALUES (
 			'tp_legacy', ?, 'manual', '', '', 'idle', '', '',
 			0, '', 0, 0, '', '',
 			'', '', 0, '', '',
-			'[]', '{}', 0, 0, '', 0,
+			'[]', '{}', 0, 0, '',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 		)`, huge); err != nil {
 		t.Fatal(err)

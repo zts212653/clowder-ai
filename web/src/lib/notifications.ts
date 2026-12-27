@@ -65,7 +65,6 @@ export interface DetectTopicOptions {
 }
 
 export const NOTIFICATION_PREFS_KEY = "clowder-notifications-v1";
-const CLAIM_STORAGE_KEY = "clowder-notify-claims-v1";
 const SYNC_CHANNEL_NAME = "clowder-notify-sync-v1";
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -494,46 +493,11 @@ export function playAlertSound(kind: NotificationKind, volume: SoundVolume = "me
   }
 }
 
-interface ClaimRecord {
-  key: string;
-  tabId: string;
-  at: number;
-  suppressed?: boolean;
-}
-
-function readClaims(now: number): ClaimRecord[] {
-  try {
-    const raw = localStorage.getItem(CLAIM_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (x): x is ClaimRecord =>
-        Boolean(x) &&
-        typeof x.key === "string" &&
-        typeof x.tabId === "string" &&
-        typeof x.at === "number" &&
-        now - x.at < 30_000,
-    );
-  } catch {
-    return [];
-  }
-}
-
-function writeClaims(claims: ClaimRecord[]): void {
-  try {
-    localStorage.setItem(CLAIM_STORAGE_KEY, JSON.stringify(claims.slice(-40)));
-  } catch {
-    // ignore storage errors
-  }
-}
-
 /**
  * Coordinates multi-tab deduplication, per-topic coalescing, sound cooldowns,
  * and click-to-focus desktop notifications.
  */
 export class NotificationDispatcher {
-  private readonly tabId: string;
   private readonly recentKeys = new Map<string, number>();
   private readonly recentTopicAlerts = new Map<string, { kind: NotificationKind; at: number }>();
   private readonly lastSoundByGroup = new Map<"urgent" | "soft", number>();
@@ -544,10 +508,6 @@ export class NotificationDispatcher {
   private readonly unsubscribeDesktopClicks: () => void;
 
   constructor(onNavigate: (alert: DetectedAlert) => void) {
-    this.tabId =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     this.onNavigate = onNavigate;
 
     if (typeof BroadcastChannel !== "undefined") {
@@ -650,36 +610,21 @@ export class NotificationDispatcher {
     if (delivery.suppressedByFocus) {
       this.suppressedKeys.add(alert.dedupeKey);
       this.channel?.postMessage({ type: "suppress", key: alert.dedupeKey });
-      const claims = readClaims(now).filter((c) => c.key !== alert.dedupeKey);
-      claims.push({ key: alert.dedupeKey, tabId: this.tabId, at: now, suppressed: true });
-      writeClaims(claims);
       return;
     }
     if (!delivery.shouldDesktop && !delivery.shouldSound) return;
-    if (readClaims(now).some((c) => c.key === alert.dedupeKey)) return;
+    if (this.suppressedKeys.has(alert.dedupeKey)) return;
 
-    const nextClaims = readClaims(now);
-    nextClaims.push({ key: alert.dedupeKey, tabId: this.tabId, at: now });
-    writeClaims(nextClaims);
-
-    window.setTimeout(() => {
-      if (this.suppressedKeys.has(alert.dedupeKey)) return;
-      const latest = readClaims(Date.now()).filter((c) => c.key === alert.dedupeKey);
-      if (latest.some((c) => c.suppressed)) return;
-      if (latest[0] && latest[0].tabId !== this.tabId) return;
-
-      const fireTime = Date.now();
-      if (alert.topicId) this.recentTopicAlerts.set(alert.topicId, { kind: alert.kind, at: fireTime });
-      if (delivery.shouldSound) {
-        const group: "urgent" | "soft" = alert.kind === "ping" || alert.kind === "error" ? "urgent" : "soft";
-        const cooldown = group === "urgent" ? 900 : 2200;
-        if (fireTime - (this.lastSoundByGroup.get(group) ?? 0) >= cooldown) {
-          this.lastSoundByGroup.set(group, fireTime);
-          playAlertSound(alert.kind, prefs.soundVolume);
-        }
+    if (alert.topicId) this.recentTopicAlerts.set(alert.topicId, { kind: alert.kind, at: now });
+    if (delivery.shouldSound) {
+      const group: "urgent" | "soft" = alert.kind === "ping" || alert.kind === "error" ? "urgent" : "soft";
+      const cooldown = group === "urgent" ? 900 : 2200;
+      if (now - (this.lastSoundByGroup.get(group) ?? 0) >= cooldown) {
+        this.lastSoundByGroup.set(group, now);
+        playAlertSound(alert.kind, prefs.soundVolume);
       }
-      if (delivery.shouldDesktop) this.showDesktopPopup(alert);
-    }, 45);
+    }
+    if (delivery.shouldDesktop) this.showDesktopPopup(alert);
   }
 
   private pruneOldKeys(now: number): void {

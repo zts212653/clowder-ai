@@ -121,7 +121,7 @@ func (tr *turnRunner) publishMessageDoneAndIdle(msg store.Message) {
 	hasQueued := len(tr.slot.queue) > 0
 	e.mu.Unlock()
 	if !(msg.Status == store.StatusInterrupted && hasQueued) {
-		e.broker.Publish(task.topicID, SSEEvent{Type: "agent_status", Data: map[string]any{"agentId": tr.agent.ID, "status": "idle"}})
+		tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
 	}
 }
 
@@ -276,7 +276,7 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 	})
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_deleted", Data: map[string]any{"messageId": msg.ID}})
 	if (tr.channel == store.ChannelPublic || (tr.channel == store.ChannelDM && sig.explicit)) && sig.act != nil {
-		e.broker.Publish(task.topicID, SSEEvent{Type: "agent_status", Data: map[string]any{"agentId": tr.agent.ID, "status": "idle"}})
+		tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
 		if tr.channel == store.ChannelPublic && sig.act.Title != "" {
 			e.maybeApplyAgentTopicTitle(task.topicID, sig.act.Title)
 		}
@@ -309,7 +309,7 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 	if tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
 		return true
 	}
-	e.broker.Publish(task.topicID, SSEEvent{Type: "agent_status", Data: map[string]any{"agentId": tr.agent.ID, "status": "idle"}})
+	tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
 	if tr.channel == store.ChannelDM {
 		e.settleDMTopicWhenIdle(task.topicID, tr.agent.ID)
 	} else {

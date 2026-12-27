@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 )
 
 // ConsumeTopicReturnHook atomically reads and clears the one-shot spawn return
@@ -526,6 +527,7 @@ func resolveArchivedAtRaw(t, existing Topic) string {
 type topicAttentionTarget struct {
 	messageID string
 	agentID   string
+	at        *time.Time
 }
 
 func needsAttentionTarget(t Topic) bool {
@@ -544,6 +546,7 @@ func (s *Store) hydrateTopicAttentionTargets(ctx context.Context, topics []Topic
 		if target, ok := attentionByTopic[topics[i].ID]; ok {
 			topics[i].AttentionMessageID = target.messageID
 			topics[i].AttentionAgentID = target.agentID
+			topics[i].AttentionAt = target.at
 		}
 	}
 	return nil
@@ -560,6 +563,7 @@ func (s *Store) hydrateTopicAttentionTarget(ctx context.Context, t *Topic) error
 	if target, ok := attentionByTopic[t.ID]; ok {
 		t.AttentionMessageID = target.messageID
 		t.AttentionAgentID = target.agentID
+		t.AttentionAt = target.at
 	}
 	return nil
 }
@@ -586,30 +590,36 @@ func (s *Store) listTopicAttentionTargetsByIDs(ctx context.Context, topics []Top
 		}
 		// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT topic_id, id, agent_id, sender_type, status, ping_reason, routing_note
+			SELECT topic_id, id, channel, agent_id, sender_type, status, ping_reason, routing_note, updated_at, created_at
 			FROM messages
 			WHERE topic_id IN (`+placeholders(len(chunk))+`)
-			  AND +channel != 'dm'
-			  AND (ping_reason != '' OR status IN ('error', 'interrupted') OR (sender_type = 'event' AND routing_note != ''))
+			  AND (
+				(+channel != 'dm' AND (ping_reason != '' OR status IN ('error', 'interrupted') OR (sender_type = 'event' AND routing_note != '')))
+				OR (+channel = 'dm' AND status IN ('error', 'interrupted'))
+			  )
 			ORDER BY topic_id ASC, seq DESC`, args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var topicID, msgID, agentID, senderRaw, statusRaw, pingReason, routingNote string
-			if err := rows.Scan(&topicID, &msgID, &agentID, &senderRaw, &statusRaw, &pingReason, &routingNote); err != nil {
+			var topicID, msgID, channelRaw, agentID, senderRaw, statusRaw, pingReason, routingNote, updatedAtRaw, createdAtRaw string
+			if err := rows.Scan(&topicID, &msgID, &channelRaw, &agentID, &senderRaw, &statusRaw, &pingReason, &routingNote, &updatedAtRaw, &createdAtRaw); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
 			if _, resolved := out[topicID]; resolved {
 				continue
 			}
+			isDM := MessageChannel(channelRaw) == ChannelDM
 			wantError := statusByTopic[topicID] == TopicError
 			if wantError {
 				if MessageStatus(statusRaw) != StatusError && MessageStatus(statusRaw) != StatusInterrupted {
 					continue
 				}
 			} else {
+				if isDM {
+					continue
+				}
 				isSignal := strings.TrimSpace(pingReason) != "" ||
 					MessageStatus(statusRaw) == StatusInterrupted ||
 					(SenderType(senderRaw) == SenderEvent && strings.TrimSpace(routingNote) != "")
@@ -617,9 +627,23 @@ func (s *Store) listTopicAttentionTargetsByIDs(ctx context.Context, topics []Top
 					continue
 				}
 			}
+			// Keep DM error summaries privacy-safe (ADR 006): never expose DM message IDs.
+			targetMsgID := msgID
+			if isDM {
+				targetMsgID = ""
+			}
+			tsRaw := strings.TrimSpace(updatedAtRaw)
+			if tsRaw == "" {
+				tsRaw = strings.TrimSpace(createdAtRaw)
+			}
+			var atPtr *time.Time
+			if parsed := parseStoreTime(tsRaw); !parsed.IsZero() {
+				atPtr = &parsed
+			}
 			out[topicID] = topicAttentionTarget{
-				messageID: msgID,
+				messageID: targetMsgID,
 				agentID:   strings.TrimSpace(agentID),
+				at:        atPtr,
 			}
 		}
 		if err := rows.Err(); err != nil {

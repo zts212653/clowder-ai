@@ -274,15 +274,15 @@ func (s *Store) ResolveApprovalCAS(
 	nextStatus ApprovalStatus,
 	chosenOption string,
 	reason string,
-	decidedBy string,
+	decidedBy, attention string,
 ) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
-		SET status = ?, chosen_option = ?, decision_reason = ?, decided_by = ?, decided_at = ?, updated_at = ?
+		SET status = ?, chosen_option = ?, decision_reason = ?, decided_by = ?, decided_at = ?, updated_at = ?, attention_json = ?
 		WHERE id = ? AND status = 'pending'`,
 		string(nextStatus), strings.TrimSpace(chosenOption), strings.TrimSpace(reason),
-		strings.TrimSpace(decidedBy), now, now, id,
+		strings.TrimSpace(decidedBy), now, now, attention, id,
 	)
 	if err != nil {
 		return Approval{}, false, err
@@ -545,4 +545,57 @@ func (s *Store) CancelPendingEvolutionApprovals(ctx context.Context, targetType,
 		}
 	}
 	return canceled, nil
+}
+
+type ApprovalAttention struct {
+	VisibleMS        *int64 `json:"visibleMs"`
+	WorkOpened       *bool  `json:"workOpened,omitempty"`
+	ActiveTopics     int    `json:"activeTopics"`
+	PendingApprovals int    `json:"pendingApprovals"`
+}
+
+func (s *Store) CountOtherPendingApprovals(ctx context.Context, id string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM approvals WHERE status='pending' AND id<>?`, id).Scan(&n)
+	return n, err
+}
+
+type ApprovalAttentionSummary struct {
+	Kind, Load                                                string
+	Total, Valid, Unknown, Short, Recommended, Hits, Unopened int
+}
+
+func (s *Store) SummarizeApprovalAttention(ctx context.Context, days, limit int) ([]ApprovalAttentionSummary, error) {
+	// A read-only CLI can be newer than the running server.
+	sample := "NULL"
+	if s.hasTableColumn(ctx, "approvals", "attention_json") {
+		sample = "nullif(attention_json,'')"
+	}
+	rows, err := s.db.QueryContext(ctx, `WITH recent AS (
+ SELECT kind, preview_json, options_json, chosen_option, `+sample+` AS sample FROM approvals
+ WHERE decided_at >= ? AND status NOT IN ('pending','canceled') AND decided_by <> 'system:evolution-auto'
+ ORDER BY decided_at DESC LIMIT ?
+ ), cards AS (
+ SELECT CASE WHEN kind='action' THEN 'action'
+ WHEN EXISTS (SELECT 1 FROM json_each(preview_json) WHERE value->>'tone'='risk') THEN 'risk' ELSE 'decision' END AS bucket,
+ sample->>'visibleMs' AS ms, sample->>'activeTopics' AS active, sample->>'workOpened' AS opened,
+ EXISTS (SELECT 1 FROM json_each(options_json) WHERE value->>'recommended'=1) AS rec,
+ EXISTS (SELECT 1 FROM json_each(options_json) WHERE value->>'recommended'=1 AND value->>'label'=chosen_option) AS hit
+ FROM recent)
+ SELECT bucket, CASE WHEN active IS NULL THEN '?' WHEN active>=4 THEN '4+' ELSE '0-3' END,
+ count(*),count(ms),count(*)-count(ms),count(*) FILTER(WHERE ms<3000),sum(rec),sum(hit),count(*) FILTER(WHERE opened=0)
+ FROM cards GROUP BY 1,2 ORDER BY 1,2`, formatSortableTimestamp(s.nowUTC().AddDate(0, 0, -days)), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []ApprovalAttentionSummary{}
+	for rows.Next() {
+		var r ApprovalAttentionSummary
+		if err := rows.Scan(&r.Kind, &r.Load, &r.Total, &r.Valid, &r.Unknown, &r.Short, &r.Recommended, &r.Hits, &r.Unopened); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
 }

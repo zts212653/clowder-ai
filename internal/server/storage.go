@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
@@ -57,7 +58,11 @@ func (s *Server) storageWorktrees(ctx context.Context) ([]storage.Entry, error) 
 	inspection.storageScan = true
 	for _, view := range inspection.views(ctx, "", nil) {
 		for _, wt := range view.Worktrees {
-			e := storage.Entry{Head: wt.Head, Detached: wt.Detached, Status: wt.status, PRKey: view.prKey(wt), Path: wt.Path, Name: wt.Branch, RepoName: view.RepoName, RepoPath: view.RepoPath, Group: "worktrees", ProjectID: view.ProjectID, Lifecycle: wt.Lifecycle, TopicID: wt.TopicID}
+			e := storage.Entry{
+				MainBranch: view.MainBranch, Head: wt.Head, Detached: wt.Detached, Status: wt.status, PRKey: view.prKey(wt),
+				Path: wt.Path, Name: wt.Branch, RepoName: view.RepoName, RepoPath: view.RepoPath,
+				Group: "worktrees", ProjectID: view.ProjectID, Lifecycle: wt.Lifecycle, TopicID: wt.TopicID,
+			}
 			for _, ag := range wt.Agents {
 				if ag.Working {
 					e.AgentIDs = append(e.AgentIDs, ag.AgentID)
@@ -114,47 +119,48 @@ func (s *Server) storageRemover() func(context.Context, storage.Entry, *storage.
 			inspection.storageScan = true
 			batch = &inspection
 		}
-		for _, v := range batch.views(ctx, "", &e) {
-			main := v.RepoPath
-			for _, wt := range v.Worktrees {
-				if wt.IsMain {
-					main = wt.Path
-				}
+		return batch.removeEntry(ctx, e, branch)
+	}
+}
+
+func (batch repoInspection) removeEntry(ctx context.Context, e storage.Entry, branch *storage.BranchResult) error {
+	for _, v := range batch.views(ctx, "", &e) {
+		if v.MainBranch != e.MainBranch {
+			continue
+		}
+		for _, wt := range v.Worktrees {
+			if wt.IsMain || wt.Prunable != e.Prunable || removalPathKey(wt.Path) != removalPathKey(e.Path) {
+				continue
 			}
-			for _, wt := range v.Worktrees {
-				if wt.IsMain || wt.Prunable || removalPathKey(wt.Path) != removalPathKey(e.Path) {
-					continue
-				}
-				if !gitOID.MatchString(e.Head) || wt.Head != e.Head || wt.Branch != e.Name || wt.Detached != e.Detached {
-					return storage.ErrUnsafe
-				}
-				if e.Status == nil || wt.status == nil || !sameIgnored(e.Status.Ignored, wt.status.Ignored, nil) {
+			if (!wt.Prunable && !gitOID.MatchString(e.Head)) || wt.Head != e.Head || wt.Branch != e.Name || wt.Detached != e.Detached {
+				return storage.ErrUnsafe
+			}
+			if batch.storageScan && (e.Status == nil || wt.status == nil || !slices.Equal(e.Status.Ignored, wt.status.Ignored)) {
+				return removalFailure("changed", "", storage.ErrUnsafe)
+			}
+			if e.PRNumber > 0 && !applyProof(ctx, v, &wt, e.PRKey, storage.Proof{Number: e.PRNumber, MergeOID: e.MergeOID}) {
+				return storage.ErrUnsafe
+			}
+			if e.CleanKind == storage.KeepBranchWorktree || e.CleanKind == storage.ForceWorktree {
+				if !matchesRemoval(e, wt) {
 					return removalFailure("changed", "", storage.ErrUnsafe)
 				}
-				if e.PRNumber > 0 && !applyProof(ctx, v, &wt, e.PRKey, storage.Proof{Number: e.PRNumber, MergeOID: e.MergeOID}) {
-					return storage.ErrUnsafe
-				}
-				if e.CleanKind == storage.KeepBranchWorktree || e.CleanKind == storage.ForceWorktree {
-					if !matchesRemoval(e, wt) {
-						return removalFailure("changed", "", storage.ErrUnsafe)
-					}
-					wt.Removable = true
-					wt.keepBranch = true
-				}
-				if !wt.Removable {
-					r := storage.WorktreeResult{Reason: wt.Lifecycle, TopicID: wt.TopicID}
-					for _, a := range wt.Agents {
-						if a.Working {
-							r.AgentIDs = append(r.AgentIDs, a.AgentID)
-						}
-					}
-					return &storage.WorktreeError{WorktreeResult: r, Err: storage.ErrUnsafe}
-				}
-				return removeWorktree(ctx, main, v.MainBranch, wt, branch, batch.recheck(e, wt, v.MainBranch, e.PRKey, storage.Proof{Number: e.PRNumber, MergeOID: e.MergeOID}))
+				wt.Removable = true
+				wt.keepBranch = true
 			}
+			if !wt.Removable {
+				r := storage.WorktreeResult{Reason: wt.Lifecycle, TopicID: wt.TopicID}
+				for _, a := range wt.Agents {
+					if a.Working {
+						r.AgentIDs = append(r.AgentIDs, a.AgentID)
+					}
+				}
+				return &storage.WorktreeError{WorktreeResult: r, Err: storage.ErrUnsafe}
+			}
+			return removeWorktree(ctx, v.RepoPath, v.MainBranch, wt, branch)
 		}
-		return storage.ErrUnsafe
 	}
+	return storage.ErrUnsafe
 }
 
 func (s *Server) registerStorage() {
@@ -319,7 +325,6 @@ func summarizeWorktreeStatus(ctx context.Context, path string, raw []byte, statu
 	if parsed.invalid || len(raw) > 0 && len(parsed.files)+len(parsed.ignored) == 0 {
 		return "check_failed"
 	}
-	// Ignored paths are checked separately because unlinkJunctions removes ignored links before final validation.
 	status.Digest = sha256.Sum256(raw[:len(raw)-parsed.ignoredBytes])
 	status.Ignored = parsed.ignored
 	status.Count = len(parsed.files)

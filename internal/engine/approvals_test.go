@@ -93,6 +93,19 @@ func approvalPayloadWorkRefs(t *testing.T, a store.Approval) []store.WorkCardRef
 	return refs
 }
 
+func TestResolveApprovalSenderUsesActiveSegment(t *testing.T) {
+	t.Parallel()
+	eng, st, tp, _ := setupApprovalEngineTest(t)
+	seedAgents(t, st, defaultTestAgents()...)
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true, activeMsgID: "active"}
+	created, err := eng.CreateApproval(context.Background(), CreateApprovalInput{
+		TopicID: tp.ID, Kind: store.ApprovalKindDecision, Title: "继续", FromAgentID: "codex", SourceMessageID: "stale",
+	})
+	if err != nil || created.SourceMessageID != "active" {
+		t.Fatalf("approval source = %q, err=%v", created.SourceMessageID, err)
+	}
+}
+
 func TestDecisionApprovalWorkRefsPinnedOrderAndDedup(t *testing.T) {
 	t.Parallel()
 	eng, st, tp, _ := setupApprovalEngineTest(t)
@@ -359,5 +372,26 @@ func TestApprovedActionMissingHandlerMarksFailedAndReceiptsBothLocales(t *testin
 	}
 	if !foundEnReceipt {
 		t.Fatalf("expected English failure receipt in topic messages")
+	}
+}
+
+func TestApprovalAttentionWithPinnedWork(t *testing.T) {
+	t.Parallel()
+	eng, st, tp, _ := setupApprovalEngineTest(t)
+	ctx := context.Background()
+	publishApprovalTestWork(t, st, store.PublishWorkParams{Slug: "approval-attention", Title: "交互稿"})
+	for _, opened := range []bool{true, false} {
+		a, err := eng.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, Kind: store.ApprovalKindDecision, Title: "确认", Payload: json.RawMessage(`{"works":["approval-attention"]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := int64(3000)
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: a.ID, Decision: "skip", Attention: &store.ApprovalAttention{VisibleMS: &ms, WorkOpened: &opened}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.SummarizeApprovalAttention(ctx, 14, 200)
+	if err != nil || len(rows) != 1 || rows[0].Valid != 2 || rows[0].Short != 0 || rows[0].Unopened != 1 {
+		t.Fatal(rows, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
@@ -17,6 +18,7 @@ type userDeliveryPlan struct {
 	interruptedIDs         []string
 	immediateTargets       []string
 	persistentQueueTargets []string
+	dmQueuedIDs            []string
 	prioritizeTargets      map[string]bool
 }
 
@@ -36,7 +38,7 @@ func (e *Engine) PreviewRouting(ctx context.Context, topicID, content string) (R
 	if blocked := findUnavailableMentions(content, agents); len(blocked) > 0 {
 		return RoutingDecision{}, unavailableMentionError(blocked)
 	}
-	active := e.ActiveAgents(topicID)
+	active := e.ActivePublicAgents(topicID)
 	activeSet := map[string]bool{}
 	for _, id := range active {
 		activeSet[id] = true
@@ -95,7 +97,7 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	if err != nil {
 		return PostResult{}, err
 	}
-	routing := resolvePostRouting(content, tp, agents, history, e.ActiveAgents(in.TopicID), delivery)
+	routing := resolvePostRouting(content, tp, agents, history, e.ActivePublicAgents(in.TopicID), delivery)
 
 	// Explicit queue delivery: keep message deferred in SQLite queue_entries whenever the
 	// queue is paused, any target is currently busy, or an earlier queued item already
@@ -310,7 +312,7 @@ func (e *Engine) deliverUserMessageToTargets(
 	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, content, in.Attachments, loc, refTopics...)
 
 	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
-	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing)
+	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, loc)
 
 	var queuedEntry *store.QueueEntry
 	var enqueueErr error
@@ -374,20 +376,30 @@ func (e *Engine) planUserMessageDelivery(
 			case DeliverySteer:
 				// Explicit steer never silently escalates to a destructive interrupt;
 				// unsupported adapters fall back cleanly into the visible persistent queue.
-				if ok, _ := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...); ok {
-					plan.steeredIDs = append(plan.steeredIDs, targetID)
-					continue
-				}
-				plan.persistentQueueTargets = append(plan.persistentQueueTargets, targetID)
-				continue
-			default: // DeliveryAuto
-				ok, steerErr := e.trySteerActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
+				ok, steerErr := e.trySteerPublicActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
 				if ok {
 					plan.steeredIDs = append(plan.steeredIDs, targetID)
 					continue
 				}
+				if errors.Is(steerErr, errSteerNotPublicTurn) {
+					plan.dmQueuedIDs = append(plan.dmQueuedIDs, targetID)
+				}
+				plan.persistentQueueTargets = append(plan.persistentQueueTargets, targetID)
+				continue
+			default: // DeliveryAuto
+				ok, steerErr := e.trySteerPublicActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
+				if ok {
+					plan.steeredIDs = append(plan.steeredIDs, targetID)
+					continue
+				}
+				if errors.Is(steerErr, errSteerNotPublicTurn) {
+					plan.dmQueuedIDs = append(plan.dmQueuedIDs, targetID)
+					plan.persistentQueueTargets = append(plan.persistentQueueTargets, targetID)
+					continue
+				}
+				_, turnCh, turnActive := e.ActiveTurnInfo(topicID, targetID)
 				shouldInterrupt := errors.Is(steerErr, runtime.ErrSteerUnsupported) ||
-					(errors.Is(steerErr, runtime.ErrSteerClosed) && !runtime.AdapterSupportsSteer(agentAdapters[targetID]) && e.isAgentActive(topicID, targetID))
+					(errors.Is(steerErr, runtime.ErrSteerClosed) && !runtime.AdapterSupportsSteer(agentAdapters[targetID]) && turnActive && turnCh == store.ChannelPublic)
 				if shouldInterrupt && e.interruptSlotForReplace(topicID, targetID) {
 					plan.interruptedIDs = append(plan.interruptedIDs, targetID)
 					plan.prioritizeTargets[targetID] = true
@@ -405,6 +417,7 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 	agentNames map[string]string,
 	plan userDeliveryPlan,
 	routing *RoutingDecision,
+	loc i18n.Locale,
 ) {
 	if len(plan.steeredIDs) == 0 && len(plan.interruptedIDs) == 0 && len(plan.persistentQueueTargets) == 0 {
 		return
@@ -429,8 +442,19 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 	if len(plan.interruptedIDs) > 0 {
 		noteParts = append(noteParts, fmt.Sprintf("已打断 %s 当前回合并转入新消息", formatNames(plan.interruptedIDs)))
 	}
-	if len(plan.persistentQueueTargets) > 0 {
-		noteParts = append(noteParts, fmt.Sprintf("%s 不支持回合中引导，已自动排入队列", formatNames(plan.persistentQueueTargets)))
+	if len(plan.dmQueuedIDs) > 0 {
+		noteParts = append(noteParts, i18n.Pick(loc,
+			fmt.Sprintf("发送时 %s 正在处理私聊，消息已排队", formatNames(plan.dmQueuedIDs)),
+			fmt.Sprintf("%s was handling a peer DM; message queued", formatNames(plan.dmQueuedIDs))))
+	}
+	var otherQueued []string
+	for _, id := range plan.persistentQueueTargets {
+		if !slices.Contains(plan.dmQueuedIDs, id) {
+			otherQueued = append(otherQueued, id)
+		}
+	}
+	if len(otherQueued) > 0 {
+		noteParts = append(noteParts, fmt.Sprintf("%s 不支持回合中引导，已自动排入队列", formatNames(otherQueued)))
 	}
 	userMsg.RoutingNote = strings.Join(noteParts, "；")
 	_ = e.store.UpdateMessage(context.Background(), *userMsg)
@@ -529,7 +553,7 @@ func (e *Engine) DismissNeedsReply(ctx context.Context, topicID string) (store.T
 	}
 	tp.NeedsReplyNote = ""
 	if tp.Status == store.TopicNeedsReply || tp.Status == store.TopicError {
-		if len(e.ActiveAgents(topicID)) > 0 {
+		if len(e.ActivePublicAgents(topicID)) > 0 {
 			tp.Status = store.TopicWorking
 		} else {
 			tp.Status = store.TopicIdle

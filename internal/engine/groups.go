@@ -410,7 +410,7 @@ func (e *Engine) wakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 		if !ok {
 			continue
 		}
-		if ok, _ := e.trySteerActiveWithEventMeta(topicID, ag.ID, steerPrompt, trigger.ID, true, autoEventMeta); ok {
+		if ok, _ := e.trySteerPublicActiveWithEventMeta(topicID, ag.ID, steerPrompt, trigger.ID, true, autoEventMeta); ok {
 			continue
 		}
 		_ = e.enqueue(queuedTask{

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
-	"slices"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -25,59 +27,16 @@ func matchesRemoval(e storage.Entry, w worktreeEntryView) bool {
 	return e.CleanKind == storage.ForceWorktree && (w.Lifecycle == "dirty" || w.Detached && w.Lifecycle == "unmerged")
 }
 
-func sameIgnored(before, after []string, removed map[string]bool) bool {
-	if len(removed) > 0 {
-		before = slices.DeleteFunc(slices.Clone(before), func(path string) bool { return removed[strings.TrimSuffix(path, "/")] })
-	}
-	return slices.Equal(before, after)
-}
-
-func (in repoInspection) recheck(target storage.Entry, old worktreeEntryView, base string, key storage.PRKey, proof storage.Proof) func(context.Context, map[string]bool) error {
-	return func(ctx context.Context, removed map[string]bool) error {
-		start := time.Now()
-		defer func() { log.Printf("worktree recheck elapsed=%s", time.Since(start)) }()
-		for _, v := range in.views(ctx, "", &target) {
-			if v.MainBranch != base {
-				continue
-			}
-			for _, w := range v.Worktrees {
-				if w.IsMain || w.Prunable || w.Head != old.Head || w.Branch != old.Branch || removalPathKey(w.Path) != removalPathKey(old.Path) {
-					continue
-				}
-				if in.storageScan && (target.Status == nil || w.status == nil || !sameIgnored(target.Status.Ignored, w.status.Ignored, removed)) {
-					return removalFailure("changed", "", storage.ErrUnsafe)
-				}
-				if old.keepBranch {
-					if !storage.SameFileIdentity(target) || !matchesRemoval(target, w) {
-						return removalFailure("changed", "", storage.ErrUnsafe)
-					}
-					return nil
-				}
-				if old.PRNumber > 0 && !applyProof(ctx, v, &w, key, proof) {
-					return storage.ErrUnsafe
-				}
-				if w.Removable {
-					return nil
-				}
-			}
-		}
-		return storage.ErrUnsafe
-	}
-}
-
-func removalMessage(err error) string {
-	var failure *storage.WorktreeError
-	if errors.As(err, &failure) {
-		switch failure.Reason {
-		case "partial_removed":
-			return "Git 登记已移除，目录仍有残留，未删除任何本地分支"
-		case "remove_timeout":
-			return "移除超时，请刷新确认结果"
-		case "junction_blocked":
-			return "无法安全解除链接，已停止清理：" + failure.File
-		case "in_use":
-			return "文件被占用：" + failure.File
-		}
+func removalMessage(failure storage.WorktreeResult) string {
+	switch failure.Reason {
+	case "partial_removed":
+		return "Git 登记已移除，目录仍有残留，未删除任何本地分支"
+	case "remove_timeout":
+		return "移除超时，请刷新确认结果"
+	case "junction_blocked":
+		return "无法安全解除链接，已停止清理：" + failure.File
+	case "in_use":
+		return "文件被占用：" + failure.File
 	}
 	return "无法安全移除工位，请刷新并检查工位状态"
 }
@@ -86,7 +45,7 @@ func removalFailure(reason, file string, err error) error {
 	return &storage.WorktreeError{WorktreeResult: storage.WorktreeResult{Reason: reason, File: file}, Err: err}
 }
 
-func removeWorktree(ctx context.Context, main, base string, wt worktreeEntryView, branch *storage.BranchResult, check func(context.Context, map[string]bool) error) error {
+func removeWorktree(ctx context.Context, main, base string, wt worktreeEntryView, branch *storage.BranchResult) error {
 	if wt.IsMain || !wt.Removable || ctx.Err() != nil || procutil.IsUNCOrDevicePath(wt.Path) {
 		return storage.ErrUnsafe
 	}
@@ -101,52 +60,18 @@ func removeWorktree(ctx context.Context, main, base string, wt worktreeEntryView
 	if err != nil {
 		return err
 	}
-	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
+	if !root.IsDir() || procutil.IsLinkInfo(root) {
 		return storage.ErrUnsafe
 	}
-	var removed map[string]bool
-	validate := func() error {
-		fi, err := os.Lstat(wt.Path)
-		if err != nil {
+	if runtime.GOOS == "windows" {
+		if err := unlinkJunctions(ctx, wt.Path); err != nil {
 			return err
 		}
-		if !os.SameFile(root, fi) {
-			return storage.ErrUnsafe
+		if live, err := os.Lstat(wt.Path); err != nil || !os.SameFile(root, live) {
+			return errors.Join(storage.ErrUnsafe, err)
 		}
-		head, err := runGit(ctx, wt.Path, "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(string(head)) != wt.Head {
-			return storage.ErrUnsafe
-		}
-		if check != nil {
-			return check(ctx, removed)
-		}
-		return nil
 	}
 	start := time.Now()
-	removed, err = unlinkJunctions(ctx, wt.Path, validate)
-	changed := len(removed) > 0
-	log.Printf("worktree junctions elapsed=%s changed=%t", time.Since(start), changed)
-	if err == nil {
-		err = validate()
-	}
-	if err != nil {
-		if changed {
-			file := ""
-			var failure *storage.WorktreeError
-			if errors.As(err, &failure) {
-				file = failure.File
-			}
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return removalFailure("remove_timeout", file, errors.Join(err, ctx.Err()))
-			}
-			return removalFailure("remove_failed", file, err)
-		}
-		return err
-	}
-	start = time.Now()
 	args := []string{"-C", main, "-c", "core.fsmonitor=false", "worktree", "remove"}
 	if wt.keepBranch && wt.Lifecycle == "dirty" {
 		args = append(args, "--force")
@@ -272,4 +197,102 @@ func gitErrorStderr(err error) string {
 		return ""
 	}
 	return strings.TrimSpace(string(exitErr.Stderr))
+}
+
+func unlinkJunctions(ctx context.Context, path string) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var links []string
+	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return removalFailure("junction_blocked", name, err)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return removalFailure("junction_blocked", name, err)
+		}
+		if procutil.IsLinkInfo(fi) {
+			if target, ok := procutil.ReadLink(filepath.Join(path, name)); !ok || target == "" || procutil.IsUNCOrDevicePath(target) {
+				return removalFailure("junction_blocked", name, storage.ErrUnsafe)
+			}
+			links = append(links, name)
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+		}
+		return nil
+	})
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	if err := checkIgnored(ctx, path, links); err != nil {
+		return err
+	}
+	for _, name := range links {
+		if err := removeLink(ctx, root, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeLink(ctx context.Context, root *os.Root, name string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return removalFailure("junction_blocked", name, err)
+	}
+	if target, ok := procutil.ReadLink(filepath.Join(root.Name(), name)); !procutil.IsLinkInfo(fi) || !ok || target == "" || procutil.IsUNCOrDevicePath(target) {
+		return removalFailure("junction_blocked", name, storage.ErrUnsafe)
+	}
+	if err := root.Remove(name); err != nil {
+		return removalFailure("remove_failed", name, err)
+	}
+	return nil
+}
+
+func checkIgnored(ctx context.Context, root string, plan []string) error {
+	index, err := runGit(ctx, root, "ls-files", "-z")
+	if err != nil {
+		return removalFailure("junction_blocked", plan[0], err)
+	}
+	links := map[string]string{}
+	for _, j := range plan {
+		links[procutil.PathKey(j)] = j
+	}
+	for _, name := range strings.Split(string(index), "\x00") {
+		for p := filepath.Clean(name); p != "." && p != filepath.Dir(p); p = filepath.Dir(p) {
+			if rel, ok := links[procutil.PathKey(p)]; ok {
+				return removalFailure("junction_blocked", rel, storage.ErrUnsafe)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	defer cancel()
+	cmd := procutil.CommandContext(ctx, "git", "-C", root, "-c", "core.fsmonitor=false", "check-ignore", "--stdin", "-z")
+	cmd.Env = gitCommandEnv()
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Stdin = strings.NewReader(strings.Join(plan, "\x00") + "\x00")
+	out, err := cmd.Output()
+	if err != nil {
+		return removalFailure("junction_blocked", plan[0], err)
+	}
+	ignored := map[string]bool{}
+	for _, name := range strings.Split(string(out), "\x00") {
+		ignored[procutil.PathKey(name)] = true
+	}
+	for _, j := range plan {
+		if !ignored[procutil.PathKey(j)] {
+			return removalFailure("junction_blocked", j, storage.ErrUnsafe)
+		}
+	}
+	return nil
 }

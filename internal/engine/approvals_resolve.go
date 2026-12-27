@@ -78,8 +78,6 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 			if preflight, ok := handler.(ApprovalPreflightHandler); ok {
 				if err := preflight.Preflight(ctx, cur, ApprovalPreflightRequest{
 					ExpectedVersion: in.ExpectedVersion,
-					ExpectedDigest:  strings.TrimSpace(in.ExpectedDigest),
-					BackupCurrent:   in.BackupCurrent,
 				}); err != nil {
 					return store.Approval{}, err
 				}
@@ -87,7 +85,20 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		}
 	}
 
-	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy)
+	attention := ""
+	if a := in.Attention; a != nil && a.VisibleMS != nil {
+		if pending, err := e.store.CountOtherPendingApprovals(ctx, id); err == nil {
+			ms := max(int64(0), min(*a.VisibleMS, 86_400_000))
+			sample := store.ApprovalAttention{VisibleMS: &ms, ActiveTopics: len(e.ActiveTopicIDs()), PendingApprovals: pending}
+			var payload struct{ WorkRefs []json.RawMessage }
+			if cur.Kind == store.ApprovalKindDecision && json.Unmarshal([]byte(cur.PayloadJSON), &payload) == nil && len(payload.WorkRefs) > 0 {
+				sample.WorkOpened = a.WorkOpened
+			}
+			raw, _ := json.Marshal(sample)
+			attention = string(raw)
+		}
+	}
+	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy, attention)
 	if err != nil {
 		return store.Approval{}, err
 	}
@@ -295,7 +306,7 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 	}
 	tp.NeedsReplyNote = ""
 	if tp.Status == store.TopicNeedsReply {
-		if len(e.ActiveAgents(topicID)) > 0 {
+		if len(e.ActivePublicAgents(topicID)) > 0 {
 			tp.Status = store.TopicWorking
 		} else {
 			tp.Status = store.TopicIdle
@@ -318,8 +329,8 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 			return
 		}
 	}
-	// 1. If the proposing agent is actively running in this topic right now, push via Steer.
-	if ok, _ := e.trySteerActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
+	// 1. If the proposing agent is actively running a public turn in this topic right now, push via Steer.
+	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.

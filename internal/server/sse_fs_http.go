@@ -621,6 +621,9 @@ func newStaticUIHandler(sub fs.FS) http.Handler {
 		info, err := fs.Stat(sub, reqPath)
 		serveIndex := reqPath == "index.html"
 		if err != nil || info.IsDir() {
+			if relay.ServePrecompressedAsset(w, r, sub, reqPath) {
+				return
+			}
 			if fallbackPath, ok := familyAvatarWebPFallback(sub, reqPath); ok {
 				r.URL.Path = "/" + fallbackPath
 				fileServer.ServeHTTP(w, r)

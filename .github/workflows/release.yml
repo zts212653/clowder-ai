@@ -46,12 +46,14 @@ jobs:
           cd web
           pnpm install --frozen-lockfile || pnpm install
           pnpm build
+          cd ..
+          node scripts/sync-webdist.mjs
 
       - name: Upload web dist artifact
         uses: actions/upload-artifact@v4
         with:
           name: webdist
-          path: web/dist
+          path: internal/server/webdist
           retention-days: 1
 
   cli-release:

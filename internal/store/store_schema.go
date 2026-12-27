@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS topics (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	archived_at TEXT NOT NULL DEFAULT '',
-	dm_count_used INTEGER NOT NULL DEFAULT 0,
 	queue_paused INTEGER NOT NULL DEFAULT 0,
 	queue_pause_reason TEXT NOT NULL DEFAULT '',
 	queue_revision INTEGER NOT NULL DEFAULT 0,
@@ -92,9 +91,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	thinking TEXT NOT NULL DEFAULT '',
 	tool_events_json TEXT NOT NULL DEFAULT '[]',
 	action_json TEXT NOT NULL DEFAULT '',
-	decision_json TEXT NOT NULL DEFAULT '', -- deprecated (ADR 014): stop writing in this release; DROP COLUMN in next release
 	approval_id TEXT NOT NULL DEFAULT '',
-	work_ref_json TEXT NOT NULL DEFAULT '', -- deprecated (ADR 014): stop writing now; keep final backfill before DROP COLUMN in next release
 	work_refs_json TEXT NOT NULL DEFAULT '[]',
 	event_meta_json TEXT NOT NULL DEFAULT '',
 	schedule_meta_json TEXT NOT NULL DEFAULT '',
@@ -290,6 +287,7 @@ CREATE TABLE IF NOT EXISTS approvals (
 	title TEXT NOT NULL,
 	summary TEXT NOT NULL DEFAULT '',
 	payload_json TEXT NOT NULL DEFAULT '{}',
+	attention_json TEXT NOT NULL DEFAULT '',
 	preview_json TEXT NOT NULL DEFAULT '[]',
 	options_json TEXT NOT NULL DEFAULT '[]',
 	allow_note INTEGER NOT NULL DEFAULT 1,

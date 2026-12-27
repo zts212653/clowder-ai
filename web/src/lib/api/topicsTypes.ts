@@ -170,6 +170,7 @@ export interface Topic {
   needsReplyNote?: string;
   attentionMessageId?: string;
   attentionAgentId?: string;
+  attentionAt?: string;
   lastReadSeq: number;
   unreadCount: number;
   leadAgentId: string;
@@ -390,6 +391,7 @@ export interface Message {
 }
 
 export interface ApprovalPreviewRow {
+  tone?: "risk";
   label: string;
   value: string;
   mono?: boolean;
@@ -400,6 +402,13 @@ export interface ApprovalOption {
   label: string;
   description?: string;
   recommended?: boolean;
+}
+
+export interface ApprovalResolveBody {
+  decision: ApprovalResolveDecision;
+  option?: string;
+  reason?: string;
+  attention?: { visibleMs: number; workOpened: boolean };
 }
 
 export type ApprovalResolveDecision = "approve" | "reject" | "choose" | "steer" | "skip";

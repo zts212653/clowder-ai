@@ -193,7 +193,7 @@ func (m *Manager) StartScanWithOptions(opts ScanOptions, local bool) Snapshot {
 }
 
 // mergeSnapshot commits a scoped or full scan into the previous snapshot while
-// preserving other groups' live credentials and revoking cross-group path conflicts.
+// preserving other groups' live entries and revoking cross-group path conflicts.
 func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	for i := range next.Entries {
 		next.Entries[i].Cached = false
@@ -310,12 +310,6 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	out.Groups = computeGroupMeta(out.Entries, next.Truncated, next.TruncatedReason, prev.Groups, func(g string) bool {
 		return g == scope
 	}, now)
-	// Ensure target group has a meta entry even when empty.
-	if _, ok := out.Groups[scope]; !ok {
-		t := now
-		out.Groups[scope] = GroupMeta{ScannedAt: &t, Cached: false}
-	}
-
 	recomputeTotals(&out)
 	return out
 }
@@ -332,7 +326,7 @@ func recomputeTotals(s *Snapshot) {
 		c.Dirs += e.Dirs
 		c.SkippedCount += e.SkippedCount
 		c.UnreadableCount += e.UnreadableCount
-		if e.CleanTargetID != "" && !e.Cached {
+		if e.CleanKind != "" && !e.Cached && e.original != nil {
 			cleanBytes += e.cleanBytes()
 		}
 		if !e.Cached && e.SizeState != SizeUnmeasured {
@@ -419,7 +413,7 @@ func (m *Manager) Reveal(p string, fn func(string) error) error {
 type WorktreeResult struct {
 	PathExists bool `json:"pathExists"`
 	BranchResult
-	TargetID         string   `json:"targetId"`
+	Path             string   `json:"path"`
 	Removed          bool     `json:"removed"`
 	Reason           string   `json:"reason,omitempty"`
 	File             string   `json:"file,omitempty"`
@@ -487,10 +481,10 @@ func (m *Manager) CleanWorktrees(ctx context.Context, s Sources, targets []Targe
 		return BatchResult{}, ErrInvalidTargets
 	}
 	for _, t := range targets {
-		if !worktreeKind(t.Kind) || t.Kind == ForceWorktree && (!confirmed || len(targets) != 1) || t.ProjectID == "" || t.TargetID == "" || seen[t.TargetID] {
+		if !worktreeKind(t.Kind) || t.Kind == ForceWorktree && (!confirmed || len(targets) != 1) || t.ProjectID == "" || t.Path == "" || seen[t.Path] {
 			return BatchResult{}, ErrInvalidTargets
 		}
-		seen[t.TargetID] = true
+		seen[t.Path] = true
 	}
 	return m.cleanTargets(ctx, s, targets, true)
 }
@@ -509,135 +503,59 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 	entries := map[Target]*Entry{}
 	for i := range v.Entries {
 		e := &v.Entries[i]
-		if e.CleanTargetID != "" && !e.Cached {
-			entries[Target{Kind: e.CleanKind, TargetID: e.CleanTargetID, ProjectID: e.ProjectID}] = e
+		if e.CleanKind != "" && !e.Cached && e.original != nil && e.SizeState == SizeComplete {
+			entries[Target{Kind: e.CleanKind, Path: e.Path, ProjectID: e.ProjectID}] = e
 		}
 	}
-	if batch && !slices.ContainsFunc(targets, func(t Target) bool { return entries[t] != nil }) {
-		return result, ErrUnsafe
-	}
-	if len(targets) > 1 {
-		for _, t := range targets {
-			if e := entries[t]; e != nil && e.SingleOnly {
-				return result, ErrInvalidTargets
-			}
+	items := make([]Entry, len(targets))
+	for i, t := range targets {
+		e := entries[t]
+		if e == nil {
+			return result, ErrUnsafe
 		}
-	}
-	progress := CleanupProgress{Total: len(targets)}
-	selectTarget := func(t Target) {
-		progress.Phase = "checking"
-		progress.CurrentTargetID = t.TargetID
-		progress.CurrentPath = ""
-		if e := entries[t]; e != nil {
-			progress.CurrentPath = e.Path
+		if len(targets) > 1 && e.SingleOnly {
+			return result, ErrInvalidTargets
 		}
+		items[i] = *e
 	}
-	selectTarget(targets[0])
-	m.reportCleanup(progress)
-	runCtx = context.WithValue(runCtx, cleanupKey{}, func(phase string) {
-		progress.Phase = phase
-		m.reportCleanup(progress)
-	})
-	var keys []PRKey
-	for _, t := range targets {
-		if e := entries[t]; e != nil && e.PRNumber > 0 {
-			e.MergeOID = "" // Cleanup requires a fresh proof even when the scanner had one.
-			keys = append(keys, e.PRKey)
-		}
-	}
-	if len(keys) > 0 && s.Verify != nil {
-		start := time.Now()
-		verifyCtx, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(runCtx, cancel)
-		verified := s.Verify(verifyCtx, keys)
-		stop()
-		cancel()
-		log.Printf("storage verify targets=%d elapsed=%s", len(keys), time.Since(start))
-		for _, t := range targets {
-			if e := entries[t]; e != nil && e.PRNumber > 0 {
-				e.MergeOID = verified.Proofs[e.PRKey].MergeOID
-			}
-		}
-	}
-	removed := map[string]bool{}
+	result, singleErr := s.RemoveBatch(ctx, runCtx, items, s.cleanWithResult, m.reportCleanup)
 	v.Volumes = slices.Clone(v.Volumes)
-	var singleErr error
-	changed := false
-	for _, t := range targets {
-		if runCtx.Err() != nil {
-			singleErr = runCtx.Err()
-			break
-		}
-		if ctx.Err() != nil {
-			singleErr = ctx.Err()
-			break
-		}
-		selectTarget(t)
-		progress.Completed = len(result.Results)
-		progress.Removed = len(removed)
-		progress.Skipped = progress.Completed - progress.Removed
-		if !m.reportCleanup(progress) {
-			break
-		}
-		e, ok := entries[t]
-		var branch BranchResult
-		err := ErrUnsafe
-		if ok {
-			err = s.cleanWithResult(runCtx, *e, &branch)
-		}
-		if err != nil {
-			if !batch {
-				singleErr = err
-				var we *WorktreeError
-				if !errors.As(err, &we) {
-					break
-				}
+	removed := map[string]bool{}
+	var failure *WorktreeError
+	if !batch && singleErr != nil && !errors.As(singleErr, &failure) {
+		result.Results = nil
+	}
+	changed := len(result.Results) > 0
+	for i, r := range result.Results {
+		e := entries[targets[i]]
+		if !r.Removed {
+			e.CleanKind = ""
+			e.PRNumber = 0
+			e.PathExists = &r.PathExists
+			switch r.Reason {
+			case "partial_removed", "remove_timeout", "remove_failed", "in_use":
+				e.Counts = Counts{}
+				e.TopChildren = nil
+				e.SizeState = SizeUnmeasured
 			}
-			r := WorktreeResult{Reason: "check_failed"}
-			var failure *WorktreeError
-			if errors.As(err, &failure) {
-				r = failure.WorktreeResult
-			}
-			if ok {
-				changed = true
-				v.CleanBytes -= e.cleanBytes()
-				e.CleanTargetID, e.CleanKind = "", ""
-				e.PRNumber = 0
-				r.PathExists = unchanged(*e)
-				e.PathExists = &r.PathExists
-				switch r.Reason {
-				case "partial_removed", "remove_timeout", "remove_failed", "in_use":
-					v.subtract(e.Counts)
-					e.Counts = Counts{}
-					e.TopChildren = nil
-					e.SizeState = SizeUnmeasured
-				}
-				e.Lifecycle, e.TopicID, e.AgentIDs = r.Reason, r.TopicID, r.AgentIDs
-			}
-			r.TargetID = t.TargetID
-			result.Results = append(result.Results, r)
+			e.Lifecycle, e.TopicID, e.AgentIDs = r.Reason, r.TopicID, r.AgentIDs
 			continue
 		}
-		changed = true
-		removed[t.TargetID] = true
-		result.Results = append(result.Results, WorktreeResult{TargetID: t.TargetID, Removed: true, BranchResult: branch})
-		result.FreedBytes += e.Bytes
-		v.subtract(e.Counts)
-		v.CleanBytes -= e.cleanBytes()
+		removed[e.Path] = true
 		if vol, err := volume(filepath.Dir(e.Path)); err == nil {
-			for i, old := range v.Volumes {
+			for j, old := range v.Volumes {
 				if old.Name == vol.Name {
-					v.Volumes[i] = vol
+					v.Volumes[j] = vol
 				}
 			}
 		}
 	}
 	if changed {
-		v.Entries = slices.DeleteFunc(v.Entries, func(e Entry) bool { return removed[e.CleanTargetID] })
+		v.Entries = slices.DeleteFunc(v.Entries, func(e Entry) bool { return removed[e.Path] })
 		if v.Groups != nil {
 			v.Groups = computeGroupMeta(v.Entries, false, "", v.Groups, nil, m.currentNow().UTC())
-			recomputeTotals(&v)
 		}
+		recomputeTotals(&v)
 		if path := m.resolveCachePath(); path != "" && v.ScannedAt != nil {
 			if saveErr := saveCache(path, v); saveErr != nil {
 				log.Printf("storage save cache after cleanup failed: %v", saveErr)
@@ -655,19 +573,12 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 	final := m.current
 	m.mu.Unlock()
 	if m.notify != nil {
-		// Include receipts in the terminal event for views reopened mid-cleanup.
-		final.CleanupResults = result.Results
 		m.notify(final)
 	}
+	if batch && len(result.Results) == len(items) {
+		singleErr = nil
+	}
 	return result, singleErr
-}
-
-func (v *Snapshot) subtract(c Counts) {
-	v.Bytes -= c.Bytes
-	v.Files -= c.Files
-	v.Dirs -= c.Dirs
-	v.SkippedCount -= c.SkippedCount
-	v.UnreadableCount -= c.UnreadableCount
 }
 
 type cleanupKey struct{}
@@ -684,7 +595,7 @@ func (m *Manager) reportCleanup(p CleanupProgress) bool {
 	defer m.cleanupEvents.Unlock()
 	m.mu.Lock()
 	if old := m.current.Cleanup; old != nil {
-		if old.Stopping && old.CurrentTargetID != p.CurrentTargetID {
+		if old.Stopping && old.CurrentPath != p.CurrentPath {
 			m.mu.Unlock()
 			return false
 		}
@@ -717,4 +628,68 @@ func (m *Manager) StopCleaning() {
 	if m.notify != nil {
 		m.notify(Snapshot{Cleanup: &p})
 	}
+}
+
+// RemoveBatch verifies all requested PRs once, then checks each live target immediately before removal.
+// Topic requests supply registered worktrees, storage requests supply completed scan entries.
+func (s Sources) RemoveBatch(ctx, runCtx context.Context, items []Entry, remove func(context.Context, Entry, *BranchResult) error, report func(CleanupProgress) bool) (BatchResult, error) {
+	var result BatchResult
+	var keys []PRKey
+	for _, e := range items {
+		if e.PRNumber > 0 || e.RequireProof {
+			keys = append(keys, e.PRKey)
+		}
+	}
+	p := CleanupProgress{Phase: "checking", Total: len(items)}
+	if report != nil && len(items) > 0 {
+		p.CurrentPath = items[0].Path
+		report(p)
+		runCtx = context.WithValue(runCtx, cleanupKey{}, func(phase string) { p.Phase = phase; report(p) })
+	}
+	var verified Verification
+	if len(keys) > 0 && s.Verify != nil {
+		verifyCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(runCtx, cancel)
+		verified = s.Verify(verifyCtx, keys)
+		stop()
+		cancel()
+	}
+	var err error
+	for i, e := range items {
+		if ctx.Err() != nil || runCtx.Err() != nil {
+			return result, errors.Join(ctx.Err(), runCtx.Err())
+		}
+		p.Phase, p.CurrentPath, p.Completed = "checking", e.Path, i
+		if report != nil && !report(p) {
+			return result, nil
+		}
+		r := WorktreeResult{}
+		err = nil
+		if e.PRNumber > 0 || e.RequireProof {
+			proof := verified.Proofs[e.PRKey]
+			e.PRNumber, e.MergeOID = proof.Number, proof.MergeOID
+			if proof.Number <= 0 || proof.MergeOID == "" {
+				err = ErrUnsafe
+			}
+		}
+		if err == nil {
+			err = remove(runCtx, e, &r.BranchResult)
+		}
+		if err != nil {
+			r.Reason = "check_failed"
+			var failure *WorktreeError
+			if errors.As(err, &failure) {
+				r = failure.WorktreeResult
+			}
+			r.PathExists = unchanged(e)
+			p.Skipped++
+		} else {
+			r.Removed = true
+			result.FreedBytes += e.Bytes
+			p.Removed++
+		}
+		r.Path = e.Path
+		result.Results = append(result.Results, r)
+	}
+	return result, err
 }

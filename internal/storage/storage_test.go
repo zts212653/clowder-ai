@@ -211,7 +211,7 @@ func TestAliasedDataRootAndBackupReplacement(t *testing.T) {
 			selected = e
 		}
 	}
-	if !deleted || selected.CleanTargetID == "" {
+	if !deleted || selected.CleanKind == "" {
 		t.Fatal("linked ancestor suppressed cleanup")
 	}
 	outside := t.TempDir()
@@ -246,10 +246,10 @@ func TestWorktreeLinksAndNonblockingClean(t *testing.T) {
 	directoryLink(t, t.TempDir(), filepath.Join(root, "node_modules"))
 	entry := Entry{Group: "worktrees", Path: root, CleanKind: "merged_worktree"}
 	v := scanRoots(ctx, Sources{}, []Entry{entry, entry}, 100, nil)
-	if len(v.Entries) != 1 || v.Entries[0].CleanTargetID == "" || v.SkippedCount != 1 {
+	if len(v.Entries) != 1 || v.Entries[0].CleanKind == "" || v.SkippedCount != 1 {
 		t.Fatal(v)
 	}
-	target := Target{Kind: entry.CleanKind, TargetID: v.Entries[0].CleanTargetID}
+	target := Target{Kind: entry.CleanKind, Path: v.Entries[0].Path}
 	m := &Manager{last: v, current: v}
 	m.notify = func(Snapshot) { m.Snapshot() }
 	s := Sources{DataPath: filepath.Join(root, "clowder.db"), RemoveWorktree: func(context.Context, Entry, *BranchResult) error {
@@ -288,7 +288,7 @@ func TestCleanWorktreesPartialSnapshot(t *testing.T) {
 	v := scanRoots(ctx, Sources{}, entries, 100, nil)
 	var targets []Target
 	for _, e := range v.Entries {
-		targets = append(targets, Target{Kind: e.CleanKind, TargetID: e.CleanTargetID, ProjectID: e.ProjectID})
+		targets = append(targets, Target{Kind: e.CleanKind, Path: e.Path, ProjectID: e.ProjectID})
 	}
 	var published Snapshot
 	m := &Manager{last: v, current: v, notify: func(s Snapshot) { published = s }}
@@ -296,7 +296,7 @@ func TestCleanWorktreesPartialSnapshot(t *testing.T) {
 		if _, err := m.CleanWorktrees(ctx, Sources{}, targets, false); !errors.Is(err, ErrBusy) {
 			t.Fatal("parallel cleanup accepted")
 		}
-		if e.CleanTargetID == targets[0].TargetID {
+		if e.Path == targets[0].Path {
 			return &WorktreeError{WorktreeResult: WorktreeResult{Reason: "locked"}, Err: ErrUnsafe}
 		}
 		return nil
@@ -305,7 +305,7 @@ func TestCleanWorktreesPartialSnapshot(t *testing.T) {
 	if err != nil || len(result.Results) != 2 || result.Results[0].Reason != "locked" || !result.Results[1].Removed || result.FreedBytes != v.Entries[1].Bytes {
 		t.Fatal(result, err)
 	}
-	if len(published.Entries) != 1 || published.Entries[0].CleanTargetID != "" || published.Entries[0].Lifecycle != "locked" || published.CleanBytes != 0 || published.Entries[0].Path != v.Entries[0].Path || m.Snapshot().Bytes != v.Entries[0].Bytes || v.Entries[1].CleanTargetID == "" {
+	if len(published.Entries) != 1 || published.Entries[0].CleanKind != "" || published.Entries[0].Lifecycle != "locked" || published.CleanBytes != 0 || published.Entries[0].Path != v.Entries[0].Path || m.Snapshot().Bytes != v.Entries[0].Bytes || v.Entries[1].CleanKind == "" {
 		t.Fatal(published)
 	}
 }
@@ -347,14 +347,14 @@ func TestInventorySurvivesBudget(t *testing.T) {
 	if !v.Truncated || len(v.Entries) != 3 {
 		t.Fatalf("expected truncated inventory with 3 entries, got %+v", v)
 	}
-	if byGroup["worktrees"].Files != 2 || byGroup["worktrees"].SizeState != SizePartial || byGroup["worktrees"].CleanTargetID != "" {
-		t.Fatalf("expected merged_worktree to run first under budget=2 and stop partial without token, got %+v", byGroup["worktrees"])
+	if byGroup["worktrees"].Files != 2 || byGroup["worktrees"].SizeState != SizePartial || byGroup["worktrees"].CleanKind != "" {
+		t.Fatalf("expected merged_worktree to run first under budget=2 and stop partial and read-only, got %+v", byGroup["worktrees"])
 	}
-	if byGroup["clowder"].SizeState != SizeUnmeasured || byGroup["clowder"].CleanTargetID != "" {
-		t.Fatalf("expected clowder to remain unmeasured without cleanup token, got %+v", byGroup["clowder"])
+	if byGroup["clowder"].SizeState != SizeUnmeasured || byGroup["clowder"].CleanKind != "" {
+		t.Fatalf("expected clowder to remain unmeasured and read-only, got %+v", byGroup["clowder"])
 	}
-	if byGroup["cli"].SizeState != SizeUnmeasured || byGroup["cli"].CleanTargetID != "" {
-		t.Fatalf("expected cli to remain unmeasured without cleanup token, got %+v", byGroup["cli"])
+	if byGroup["cli"].SizeState != SizeUnmeasured || byGroup["cli"].CleanKind != "" {
+		t.Fatalf("expected cli to remain unmeasured and read-only, got %+v", byGroup["cli"])
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
 	directoryLink(t, tree, alias)
@@ -414,10 +414,10 @@ func TestOrphanSizeAndCleanupEligibility(t *testing.T) {
 					t.Fatal(v.Entries)
 				}
 				if limit == 1 {
-					if child.SizeState != SizePartial || child.CleanKind != "" || child.CleanTargetID != "" {
+					if child.SizeState != SizePartial || child.CleanKind != "" {
 						t.Fatal(child)
 					}
-				} else if child.SizeState != SizeComplete || child.CleanTargetID == "" || child.CleanKind != "orphan_topic_dir" {
+				} else if child.SizeState != SizeComplete || child.CleanKind != "orphan_topic_dir" {
 					t.Fatal(child)
 				}
 			}
@@ -450,7 +450,7 @@ func TestWorktreePRScanAndRecheck(t *testing.T) {
 		t.Fatal(v)
 		return Entry{}
 	}
-	if e := find(scan()); e.CleanTargetID != "" || e.Lifecycle != "unmerged" {
+	if e := find(scan()); e.CleanKind != "" || e.Lifecycle != "unmerged" {
 		t.Fatal(e)
 	}
 	src.Verify = func(context.Context, []PRKey) Verification {
@@ -458,10 +458,10 @@ func TestWorktreePRScanAndRecheck(t *testing.T) {
 	}
 	v := scan()
 	e := find(v)
-	if e.PRNumber != 129 || e.CleanTargetID == "" || e.Lifecycle != "merged" {
+	if e.PRNumber != 129 || e.CleanKind == "" || e.Lifecycle != "merged" {
 		t.Fatal(e)
 	}
-	target := Target{Kind: e.CleanKind, TargetID: e.CleanTargetID, ProjectID: "p"}
+	target := Target{Kind: e.CleanKind, Path: e.Path, ProjectID: "p"}
 	src.RemoveWorktree = func(_ context.Context, _ Entry, b *BranchResult) error {
 		b.BranchStatus = "kept"
 		b.BranchReason = "in_use"
@@ -507,7 +507,7 @@ func TestStorageReadOnlyVisibility(t *testing.T) {
 	counts := map[string]int{}
 	for _, e := range v.Entries {
 		counts[e.Category]++
-		if e.CleanTargetID != "" || e.original == nil {
+		if e.CleanKind != "" || e.original == nil {
 			t.Fatal(e)
 		}
 	}
@@ -539,7 +539,7 @@ func TestStorageUntrackedLinkAndBudget(t *testing.T) {
 	}
 	m := Manager{current: v}
 	for _, e := range v.Entries {
-		if e.CleanTargetID != "" {
+		if e.CleanKind != "" {
 			t.Fatal(e)
 		}
 		if e.Name == "shell" {
@@ -584,7 +584,7 @@ func TestWorktreeDirtySnapshotAndDisconnect(t *testing.T) {
 			}}
 			done := make(chan BatchResult, 1)
 			go func() {
-				r, err := m.CleanWorktrees(ctx, s, []Target{{Kind: "merged_worktree", TargetID: v.Entries[0].CleanTargetID, ProjectID: "p"}}, false)
+				r, err := m.CleanWorktrees(ctx, s, []Target{{Kind: "merged_worktree", Path: v.Entries[0].Path, ProjectID: "p"}}, false)
 				if err != nil {
 					t.Error(err)
 				}
@@ -640,7 +640,7 @@ func TestCleanupStopBetweenTargets(t *testing.T) {
 	v := scanRoots(t.Context(), Sources{}, roots, 100, nil)
 	var targets []Target
 	for _, e := range v.Entries {
-		targets = append(targets, Target{Kind: e.CleanKind, ProjectID: e.ProjectID, TargetID: e.CleanTargetID})
+		targets = append(targets, Target{Kind: e.CleanKind, ProjectID: e.ProjectID, Path: e.Path})
 	}
 	m := &Manager{last: v, current: v}
 	var events []Snapshot
@@ -661,7 +661,7 @@ func TestCleanupStopBetweenTargets(t *testing.T) {
 		t.Fatal(r, err)
 	}
 	last := events[len(events)-1]
-	if last.Cleanup != nil || len(last.CleanupResults) != 1 || len(last.Entries) != 1 || last.Entries[0].CleanTargetID != targets[1].TargetID || m.Snapshot().Cleanup != nil {
+	if last.Cleanup != nil || len(last.Entries) != 1 || last.Entries[0].Path != targets[1].Path || m.Snapshot().Cleanup != nil {
 		t.Fatal(last)
 	}
 	for _, event := range events[:len(events)-1] {
@@ -694,13 +694,13 @@ func TestTieredStorageCapabilities(t *testing.T) {
 	var targets []Target
 	var total int64
 	for i, e := range snap.Entries {
-		if e.CleanTargetID == "" || e.SingleOnly != (i >= 2) {
+		if e.CleanKind == "" || e.SingleOnly != (i >= 2) {
 			t.Fatal(e)
 		}
 		if i < 2 {
 			total += e.Bytes
 		}
-		targets = append(targets, Target{Kind: e.CleanKind, TargetID: e.CleanTargetID, ProjectID: e.ProjectID})
+		targets = append(targets, Target{Kind: e.CleanKind, Path: e.Path, ProjectID: e.ProjectID})
 	}
 	if total == 0 || snap.CleanBytes != total {
 		t.Fatal(snap)

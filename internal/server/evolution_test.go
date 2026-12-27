@@ -82,30 +82,6 @@ func (e *evolutionEnv) propose(payload map[string]any) (int, store.Approval, []b
 	return code, approval, body
 }
 
-// seedPending writes a legacy pending evolution approval directly to storage so
-// human resolve/undo compatibility can be verified after zero-approval creation.
-func (e *evolutionEnv) seedPending(payload map[string]any) store.Approval {
-	e.t.Helper()
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		e.t.Fatalf("marshal payload: %v", err)
-	}
-	val, err := (&evolutionApplyHandler{server: e.srv}).Validate(e.ctx, e.topic, raw)
-	if err != nil {
-		e.t.Fatalf("seed Validate: %v", err)
-	}
-	rec, err := e.st.CreateApproval(e.ctx, store.Approval{
-		TopicID: e.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply,
-		Title: val.Title, Summary: val.Summary, PayloadJSON: string(val.NormalizedPayload),
-		Preview: val.Preview, Status: store.ApprovalPending,
-		ExecStatus: store.ApprovalExecNone, WakePolicy: store.ApprovalWakeOnReject,
-	})
-	if err != nil {
-		e.t.Fatalf("seed pending approval: %v", err)
-	}
-	return rec
-}
-
 func (e *evolutionEnv) resolve(id string, payload map[string]any, headers map[string]string) (int, store.Approval, []byte) {
 	e.t.Helper()
 	code, body := e.do(http.MethodPost, "/api/v1/approvals/"+id+"/resolve", payload, headers)
@@ -234,6 +210,7 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("silent memory propose: %d %s", code, body)
 	}
+	assertNoStrings(t, "propose", string(body), "旧进展", "新进展：重构完成", "baseText", "afterText")
 	stored := assertAutoSilent(t, env, created)
 	if !strings.HasPrefix(stored.Title, "更新活记忆：近期项目与看法") || strings.Contains(stored.Title, mem.ID) {
 		t.Fatalf("expected human-readable memory title, got %q", stored.Title)
@@ -296,23 +273,23 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTopic friend: %v", err)
 	}
-	friendMsg, err := env.st.CreateMessage(env.ctx, store.Message{
-		TopicID: friend.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "好友",
-		Content: "好友隐私正文不应出现在详情摘录", Status: store.StatusComplete,
-	})
-	if err != nil {
-		t.Fatalf("create friend message: %v", err)
-	}
-	legacyAgent, _ := env.st.GetAgent(env.ctx, "member-pe")
+	friendMsg := autoTestMessage(t, env, friend.ID, "好友隐私正文", store.ChannelPublic, store.SenderUser, nil)
 	legacyPayload := map[string]any{
 		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": legacyAgent.Profile.Version, "afterText": "旧待审修改",
+		"afterText": "旧待审修改",
 		"evidence": []map[string]any{
 			{"messageId": "msg_missing_xyz"},
 			{"topicId": friend.ID, "messageId": friendMsg.ID},
 		},
 	}
-	legacy := env.seedPending(legacyPayload)
+	raw, err := json.Marshal(legacyPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := env.st.CreateApproval(env.ctx, store.Approval{TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply, Title: "历史证据", PayloadJSON: string(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, legacyDetail, legacyBody := env.evolutionDetail(legacy.ID, nil)
 	if code != http.StatusOK {
 		t.Fatalf("legacy detail: %d %s", code, legacyBody)
@@ -330,81 +307,9 @@ func TestEvolutionDetailEvidenceDetailsAndHumanTitle(t *testing.T) {
 	assertNoStrings(t, "legacy detail", string(legacyBody), "好友隐私正文", "好友隐私话题")
 }
 
-func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
+func TestEvolutionLegacyMoveRowReadableAndUndoable(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
-	base := env.setProfileField("member-pe", "cautions", "机密旧正文", nil)
-	secrets := []string{"机密旧正文", "机密新正文", "baseText", "afterText"}
-	approval := env.seedPending(map[string]any{
-		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": base.Profile.Version, "afterText": "机密新正文",
-	})
-	for _, path := range []string{"/api/v1/approvals", "/api/v1/inbox"} {
-		code, listBody := env.do(http.MethodGet, path, nil, nil)
-		if code != http.StatusOK || !strings.Contains(string(listBody), approval.ID) {
-			t.Fatalf("GET %s: %d %s", path, code, listBody)
-		}
-		assertNoStrings(t, "GET "+path, string(listBody), secrets...)
-	}
-	code, detail, detailBody := env.evolutionDetail(approval.ID, nil)
-	if code != http.StatusOK {
-		t.Fatalf("local detail: %d %s", code, detailBody)
-	}
-	for _, want := range []string{"机密旧正文", "机密新正文"} {
-		if !strings.Contains(string(detailBody), want) {
-			t.Fatalf("local detail missing %q: %s", want, detailBody)
-		}
-	}
-	if detail["undoable"] == true {
-		t.Fatalf("pending approval must not be undoable: %s", detailBody)
-	}
-	if detail["undoBlockedReason"] != "approval_not_undoable" || detail["targetLabel"] != "member-pe · 注意" {
-		t.Fatalf("pending detail metadata mismatch: %s", detailBody)
-	}
-	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+approval.ID+"/evolution", nil); code != http.StatusOK {
-		t.Fatalf("remote detail should be 200: %d %s", code, body)
-	}
-
-	ch, unsub := env.eng.Broker().Subscribe(engine.GlobalTopicKey)
-	defer unsub()
-	code, settled, body := env.resolve(approval.ID, map[string]any{
-		"decision": "approve", "expectedVersion": base.Profile.Version,
-	}, nil)
-	if code != http.StatusOK || settled.Status != store.ApprovalApproved || settled.ExecStatus != store.ApprovalExecSucceeded {
-		t.Fatalf("human resolve failed: %d %s", code, body)
-	}
-	assertNoStrings(t, "resolve response", string(body), "机密旧正文", "机密新正文")
-	assertNoStrings(t, "SSE updated", waitApprovalSSE(t, ch, approval.ID, "approved"), "机密旧正文", "机密新正文", "beforeText")
-	code, listBody := env.do(http.MethodGet, "/api/v1/approvals", nil, nil)
-	if code != http.StatusOK {
-		t.Fatalf("list after success: %d %s", code, listBody)
-	}
-	assertNoStrings(t, "list after success", string(listBody), "机密旧正文", "机密新正文", "beforeText")
-	after, _ := env.st.GetAgent(env.ctx, "member-pe")
-	if after.Profile.Cautions != "机密新正文" {
-		t.Fatalf("legacy human resolve did not apply: %+v", after.Profile)
-	}
-	code, appliedDetail, appliedBody := env.evolutionDetail(approval.ID, nil)
-	if code != http.StatusOK || appliedDetail["undoable"] != true || appliedDetail["undoBlockedReason"] != nil ||
-		appliedDetail["targetLabel"] != "member-pe · 注意" {
-		t.Fatalf("applied detail undo metadata mismatch: %d %s", code, appliedBody)
-	}
-	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+approval.ID+"/undo", nil, nil)
-	if code != http.StatusOK {
-		t.Fatalf("undo legacy update: %d %s", code, body)
-	}
-	afterUndo, _ := env.st.GetAgent(env.ctx, "member-pe")
-	if afterUndo.Profile.Cautions != "机密旧正文" {
-		t.Fatalf("undo did not restore manual content: %+v", afterUndo.Profile)
-	}
-	if res := decodeExecResult(t, settledAfter(t, env, approval.ID)); !res.Undone {
-		t.Fatalf("undo result not recorded: %+v", res)
-	}
-	code, undoneDetail, undoneBody := env.evolutionDetail(approval.ID, nil)
-	if code != http.StatusOK || undoneDetail["undoable"] != false || undoneDetail["undoBlockedReason"] != "already_undone" {
-		t.Fatalf("undone detail metadata mismatch: %d %s", code, undoneBody)
-	}
-
 	// Historical SQLite rows containing legacy move fields remain readable and undoable without error.
 	legacyBefore := env.setProfileField("agent-a", "cautions", "旧Move前", nil)
 	legacyAfter := env.setProfileField("agent-a", "cautions", "旧Move后", &legacyBefore.Profile.Version)
@@ -432,51 +337,20 @@ func TestEvolutionLegacyPendingResolveUndoRedactionAndGuards(t *testing.T) {
 	if restored, _ := env.st.GetAgent(env.ctx, "agent-a"); restored.Profile.Cautions != "旧Move前" {
 		t.Fatalf("legacy move row undo did not restore: %+v", restored.Profile)
 	}
-
-	// Historical pending delete still executes for a human approver.
-	autoOn := true
-	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "历史待删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"agent-a"}, AutoUpdate: &autoOn, Content: "待删正文",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory: %v", err)
-	}
-	delPending := env.seedPending(map[string]any{
-		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "delete": true,
-	})
-	code, settledDel, body := env.resolve(delPending.ID, map[string]any{"decision": "approve"}, nil)
-	if code != http.StatusOK || settledDel.ExecStatus != store.ApprovalExecSucceeded {
-		t.Fatalf("legacy human delete failed: %d %s", code, body)
-	}
-	code, delDetail, delBody := env.evolutionDetail(delPending.ID, nil)
-	if code != http.StatusOK || delDetail["undoable"] != false || delDetail["undoBlockedReason"] != "delete_not_undoable" {
-		t.Fatalf("deleted approval detail must block undo: %d %s", code, delBody)
-	}
-	snap, _ := env.mgr.Snapshot(env.ctx)
-	for _, m := range snap.Memories {
-		if m.ID == mem.ID {
-			t.Fatalf("approved historical delete did not remove memory: %+v", m)
-		}
-	}
-}
-
-func settledAfter(t *testing.T, env *evolutionEnv, id string) store.Approval {
-	t.Helper()
-	rec, err := env.st.GetApproval(env.ctx, id)
-	if err != nil {
-		t.Fatalf("GetApproval: %v", err)
-	}
-	return rec
 }
 
 func TestEvolutionLegacyPendingPreflightAndFailureRedaction(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
 	base := env.setProfileField("member-pe", "cautions", "初版注意", nil)
-	approval := env.seedPending(map[string]any{
-		"targetType": "profile", "targetId": "member-pe", "field": "cautions",
-		"baseVersion": base.Profile.Version, "afterText": "提案注意",
-	})
+	raw, err := json.Marshal(evolutionPayload{TargetType: "profile", TargetID: "member-pe", Field: "cautions", BaseVersion: base.Profile.Version, AfterText: "提案注意"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := env.st.CreateApproval(env.ctx, store.Approval{TopicID: env.topic.ID, Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply, Title: "旧基线", PayloadJSON: string(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	manual := env.setProfileField("member-pe", "cautions", "手改注意", &base.Profile.Version)
 	code, _, body := env.resolve(approval.ID, map[string]any{"decision": "approve"}, nil)
 	if code != http.StatusConflict {
@@ -493,7 +367,7 @@ func TestEvolutionLegacyPendingPreflightAndFailureRedaction(t *testing.T) {
 	}
 	exp := manual.Profile.Version
 	code, settled, body := env.resolve(approval.ID, map[string]any{
-		"decision": "approve", "expectedVersion": exp, "backupCurrent": true,
+		"decision": "approve", "expectedVersion": exp,
 	}, nil)
 	if code != http.StatusOK || settled.ExecStatus != store.ApprovalExecSucceeded {
 		t.Fatalf("resolve with current baseline: %d %s", code, body)
@@ -504,7 +378,7 @@ func TestEvolutionLegacyPendingPreflightAndFailureRedaction(t *testing.T) {
 	}
 	hist, err := env.st.GetAgentProfileHistory(env.ctx, "member-pe")
 	if err != nil || len(hist.History) == 0 || hist.History[len(hist.History)-1].Cautions != "手改注意" {
-		t.Fatalf("backupCurrent did not keep manual edit snapshot: %+v err=%v", hist, err)
+		t.Fatalf("reconfirmation did not keep manual edit snapshot: %+v err=%v", hist, err)
 	}
 
 	// Execution failures settle as approved + failed, redact public channels, keep raw error locally, and never auto-retry.
@@ -631,12 +505,11 @@ func TestEvolutionInvalidPayloadsRejectWithoutCards(t *testing.T) {
 		wantSub string
 	}{
 		{"skill target", map[string]any{"targetType": "skill", "targetId": "cyber-ppt", "baseVersion": 1, "afterText": "x"}, "targetType"},
-		{"samples rejected", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "带样张", "samples": []map[string]any{{"role": "positive"}}}, ""},
+
 		{"missing baseVersion", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "afterText": "缺基线"}, ""},
 		{"no-op after manual edit", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "目标B"}, "无需修改"},
 		{"missing afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v}, ""},
 		{"null afterText", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": nil}, ""},
-		{"legacy move with clear rejected", map[string]any{"targetType": "profile", "targetId": "member-pe", "field": "cautions", "baseVersion": v, "afterText": "", "move": map[string]any{"kind": "fact", "text": "旧转存"}}, "clowder memory save"},
 	} {
 		code, created, body := env.propose(tc.payload)
 		if code != http.StatusBadRequest || created.ID != "" || (tc.wantSub != "" && !strings.Contains(string(body), tc.wantSub)) {
@@ -654,23 +527,30 @@ func TestEvolutionInvalidPayloadsRejectWithoutCards(t *testing.T) {
 func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
-	autoOn := true
+	locked, autoOn := false, true
 	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "远程进化记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "旧正文",
+		Title: "远程进化记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &locked, Content: "旧正文",
 	})
 	if err != nil {
 		t.Fatalf("CreateMemory: %v", err)
 	}
-	msg, err := env.st.CreateMessage(env.ctx, store.Message{
-		TopicID: env.topic.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
-		Content: "任务完成后先汇报结果再附证据", Status: store.StatusComplete,
-	})
-	if err != nil {
-		t.Fatalf("create evidence: %v", err)
+	msg := autoTestMessage(t, env, env.topic.ID, "任务完成后先汇报结果再附证据", store.ChannelPublic, store.SenderUser, nil)
+	pendingCard := func(payload map[string]any) store.Approval {
+		t.Helper()
+		code, card, body := env.propose(payload)
+		if code != http.StatusCreated || card.Status != store.ApprovalPending {
+			t.Fatalf("pending card: %d %s", code, body)
+		}
+		return card
 	}
-
-	// 1. Remote: pending normal evolution proposal supports GET / approve / undo.
-	pending := env.seedPending(autoApprovalPayload(mem.Version, "memory", mem.ID, "", "远程批准正文", msg))
+	pending := pendingCard(autoApprovalPayload(mem.Version, "memory", mem.ID, "", "远程批准正文", msg))
+	for _, path := range []string{"/api/v1/approvals", "/api/v1/inbox"} {
+		code, listBody := env.do(http.MethodGet, path, nil, nil)
+		if code != http.StatusOK || !strings.Contains(string(listBody), pending.ID) {
+			t.Fatalf("GET %s: %d %s", path, code, listBody)
+		}
+		assertNoStrings(t, "GET "+path, string(listBody), "旧正文", "远程批准正文", "baseText", "afterText")
+	}
 	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+pending.ID+"/evolution", nil); code != http.StatusOK {
 		t.Fatalf("remote GET pending evolution failed: %d %s", code, body)
 	}
@@ -688,8 +568,13 @@ func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
 	}
 
 	// 1b. Remote: auto-applied evolution supports GET and undo.
-	latestMem := findEvolutionMemory(t, env, mem.ID)
-	code, autoAp, body := env.propose(autoApprovalPayload(latestMem.Version, "memory", mem.ID, "", "自动更新正文", msg))
+	delMem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "待删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "待删内容",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory delMem: %v", err)
+	}
+	code, autoAp, body := env.propose(autoApprovalPayload(delMem.Version, "memory", delMem.ID, "", "自动更新正文", msg))
 	if code != http.StatusCreated {
 		t.Fatalf("propose auto evolution failed: %d %s", code, body)
 	}
@@ -701,17 +586,12 @@ func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
 	}
 
 	// 2. Remote: delete:true can GET and reject, cannot approve (stays pending).
-	delMem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "待删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "待删内容",
-	})
-	if err != nil {
-		t.Fatalf("CreateMemory delMem: %v", err)
-	}
+	delMem = findEvolutionMemory(t, env, delMem.ID)
 	delPayload := map[string]any{
 		"targetType": "memory", "targetId": delMem.ID, "baseVersion": delMem.Version, "baseText": "待删内容",
 		"delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
 	}
-	delAp := env.seedPending(delPayload)
+	delAp := pendingCard(delPayload)
 	if code, body := env.doRemote(http.MethodGet, "/api/v1/approvals/"+delAp.ID+"/evolution", nil); code != http.StatusOK {
 		t.Fatalf("remote GET delete evolution failed: %d %s", code, body)
 	}
@@ -735,10 +615,8 @@ func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
 		{"X-Clowder-Agent-Id": "proposer"},
 		{"X-Clowder-Topic-Id": env.topic.ID},
 	}
-	delMem2, _ := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
-		Title: "隔离测试记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "原内容",
-	})
-	guardAp := env.seedPending(autoApprovalPayload(delMem2.Version, "memory", delMem2.ID, "", "新内容", msg))
+	mem = findEvolutionMemory(t, env, mem.ID)
+	guardAp := pendingCard(autoApprovalPayload(mem.Version, "memory", mem.ID, "", "新内容", msg))
 	for _, hdr := range agentHeaders {
 		for _, remote := range []bool{false, true} {
 			doReqFn := func(method, path string, reqBody any) int {

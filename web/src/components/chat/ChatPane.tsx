@@ -81,7 +81,6 @@ interface ChatPaneProps {
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
-  onEnsureAllMessagesLoaded?: () => void;
   onBackfillToAnchor?: (anchorId: string) => Promise<"found" | "exhausted" | "stale">;
   agents: Agent[];
   harnesses?: DetectedHarness[];
@@ -106,7 +105,6 @@ interface ChatPaneProps {
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
   onSetAgentEfforts?: (agentEfforts: Record<string, string>) => Promise<void>;
   onSend: (content: string, attachmentIds: string[], delivery?: DeliveryMode) => Promise<void>;
-  onCheckDeliveryStatus?: () => Promise<boolean>;
   approvalsById?: Map<string, Approval>;
   pendingApprovals?: readonly Approval[];
   onResolveApproval?: ApprovalResolver;
@@ -353,7 +351,6 @@ function ChatComposerAndOverlays({
           queue={props.queue ?? null}
           onQueueChange={props.onQueueChange}
           onSend={onSendWithScroll}
-          onCheckDeliveryStatus={props.onCheckDeliveryStatus}
           onDirectSend={friendTargets.length > 0 ? onDirectSend : undefined}
           onCancel={props.onCancel}
           notice={dragCopy.dropNotice}
@@ -647,7 +644,6 @@ export function ChatPane(props: ChatPaneProps) {
     hasMoreOnServer: props.hasMoreMessages,
     loadingOlderMessages: props.loadingOlderMessages,
     onLoadOlderMessages: props.onLoadOlderMessages,
-    onEnsureAllMessagesLoaded: props.onEnsureAllMessagesLoaded,
     onBackfillToAnchor: props.onBackfillToAnchor,
     focusMessageId: props.focusMessageId,
     focusTargetSeq: props.focusTargetSeq,

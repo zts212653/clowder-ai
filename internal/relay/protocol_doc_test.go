@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -200,5 +202,36 @@ func TestHubProtocolDocHeadlessAndHostSafety(t *testing.T) {
 	handler.ServeHTTP(jsonRec, jsonReq)
 	if ct := jsonRec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 		t.Fatalf("headless Accept: application/json expected json, got %q", ct)
+	}
+}
+
+func TestHubStaticWebServesPrecompressedGzipAsset(t *testing.T) {
+	t.Parallel()
+	rawCSS := "body{background:#fff;}" + strings.Repeat("/*c*/", 300)
+	var gzBuf bytes.Buffer
+	zw := gzip.NewWriter(&gzBuf)
+	_, _ = zw.Write([]byte(rawCSS))
+	_ = zw.Close()
+
+	hub := NewHub("", fstest.MapFS{
+		"index.html":              {Data: []byte("<!doctype html>")},
+		"assets/index-abc.css.gz": {Data: gzBuf.Bytes()},
+	}, "v-test")
+	defer hub.Close()
+	h := hub.Handler()
+
+	reqGz := httptest.NewRequest(http.MethodGet, "/assets/index-abc.css", nil)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	h.ServeHTTP(recGz, reqGz)
+	if recGz.Code != http.StatusOK || recGz.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(recGz.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("relay gzip asset: status=%d enc=%q ct=%q", recGz.Code, recGz.Header().Get("Content-Encoding"), recGz.Header().Get("Content-Type"))
+	}
+
+	reqPlain := httptest.NewRequest(http.MethodGet, "/assets/index-abc.css", nil)
+	recPlain := httptest.NewRecorder()
+	h.ServeHTTP(recPlain, reqPlain)
+	if recPlain.Code != http.StatusOK || recPlain.Header().Get("Content-Encoding") != "" || recPlain.Body.String() != rawCSS {
+		t.Fatalf("relay plain fallback: status=%d enc=%q len=%d", recPlain.Code, recPlain.Header().Get("Content-Encoding"), recPlain.Body.Len())
 	}
 }

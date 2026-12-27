@@ -355,6 +355,7 @@ type Topic struct {
 	NeedsReplyNote      string            `json:"needsReplyNote,omitempty"`
 	AttentionMessageID  string            `json:"attentionMessageId,omitempty"`
 	AttentionAgentID    string            `json:"attentionAgentId,omitempty"`
+	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`
 	LastReadSeq         int64             `json:"lastReadSeq"`
 	UnreadCount         int               `json:"unreadCount"`
 	LeadAgentID         string            `json:"leadAgentId"`
@@ -376,7 +377,6 @@ type Topic struct {
 	SortOrder           int64             `json:"sortOrder"`
 	Archived            bool              `json:"archived"`
 	ArchivedAt          *time.Time        `json:"archivedAt,omitempty"`
-	DMCountUsed         int               `json:"dmCountUsed"`
 	Truncated           bool              `json:"truncated,omitempty"`
 	CreatedAt           time.Time         `json:"createdAt"`
 	UpdatedAt           time.Time         `json:"updatedAt"`
@@ -667,6 +667,7 @@ const (
 
 // ApprovalPreviewRow is one structured key-value row rendered inside an approval card.
 type ApprovalPreviewRow struct {
+	Tone  string `json:"tone,omitempty"`
 	Label string `json:"label"`
 	Value string `json:"value"`
 	Mono  bool   `json:"mono,omitempty"`

@@ -403,7 +403,7 @@ export function collectProbeCandidates({
 
   const recentRuns = Object.values(cache || {}).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 20);
   const successRuns = recentRuns.filter((r) => !r.conclusion || r.conclusion === "success");
-  const badRuns = successRuns.filter((r) => !(r.webSec > 0 && r.goSec > 0));
+  const badRuns = successRuns.filter((r) => !((r.webSec > 0 || r.webRunSkipped) && (r.goSec > 0 || r.goRunSkipped)));
   if (badRuns.length) {
     add("collection-integrity", "scripts/health/collect.mjs", "近期 CI 测试耗时缺测或为零",
       badRuns.map((r) => `Run ${r.runId} Go=${r.goSec} Web=${r.webSec}`), "核对 Actions 步骤与采集规则", "collection",
@@ -487,6 +487,17 @@ export function collectProbeCandidates({
   return { candidates, monitor };
 }
 
+export function compareProbeCandidates(a, b) {
+  if (a.layer !== b.layer) return a.layer - b.layer;
+  const p = (LAYER_PRIORITY[a.kind] ?? 9) - (LAYER_PRIORITY[b.kind] ?? 9);
+  if (p) return p;
+  if (a.worse !== b.worse) return Number(b.worse) - Number(a.worse);
+  if (a.last !== b.last) return a.last - b.last;
+  const sa = STRENGTH_BY_KIND[a.kind]?.(a.facts) || [0, 0], sb = STRENGTH_BY_KIND[b.kind]?.(b.facts) || [0, 0];
+  for (let i = 0; i < sa.length; i++) if ((sb[i] || 0) - (sa[i] || 0)) return (sb[i] || 0) - (sa[i] || 0);
+  return String(a.path).localeCompare(String(b.path)) || String(a.key).localeCompare(String(b.key));
+}
+
 export function evaluateRsiProbe(input) {
   const { state = {}, cooldown = 0, head, now = Date.now() } = input;
   const { candidates, monitor } = collectProbeCandidates({ ...input, now });
@@ -497,16 +508,7 @@ export function evaluateRsiProbe(input) {
     c.last = prev?.at ?? -Infinity;
     return !prev || cooldown <= 0 || nowMs - prev.at >= cooldown || c.worse;
   });
-  eligible.sort((a, b) => {
-    if (a.layer !== b.layer) return a.layer - b.layer;
-    const p = (LAYER_PRIORITY[a.kind] ?? 9) - (LAYER_PRIORITY[b.kind] ?? 9);
-    if (p) return p;
-    if (a.worse !== b.worse) return Number(b.worse) - Number(a.worse);
-    if (a.last !== b.last) return a.last - b.last;
-    const sa = STRENGTH_BY_KIND[a.kind]?.(a.facts) || [0, 0], sb = STRENGTH_BY_KIND[b.kind]?.(b.facts) || [0, 0];
-    for (let i = 0; i < sa.length; i++) if ((sb[i] || 0) - (sa[i] || 0)) return (sb[i] || 0) - (sa[i] || 0);
-    return String(a.path).localeCompare(String(b.path)) || String(a.key).localeCompare(String(b.key));
-  });
+  eligible.sort(compareProbeCandidates);
   const selected = eligible[0];
   if (!selected) return null;
 

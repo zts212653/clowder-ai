@@ -324,8 +324,8 @@ a:hover { text-decoration: underline; }
 .evo-boundary-title { font-size: 12.5px; font-weight: 600; color: var(--ink-strong); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
 .evo-boundary-list { margin: 0; padding-left: 16px; font-size: 12px; color: var(--ink-2); line-height: 1.65; }
 .evo-row { flex-wrap: wrap; gap: 6px 10px; }
-.evo-row-main { flex: 1 1 200px; min-width: 0; text-decoration: none; }
-.evo-row-meta { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.evo-row-main { flex: 1 1 200px; min-width: 0; text-decoration: none; overflow-wrap: anywhere; }
+.evo-row-meta { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; max-width: 100%; }
 
 /* Responsive Breakpoints */
 @media (max-width: 1080px) {

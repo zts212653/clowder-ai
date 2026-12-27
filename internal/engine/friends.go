@@ -569,10 +569,13 @@ func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic boo
 		if isFriendTopic {
 			return false
 		}
-		ok, _ := e.trySteerRemote(topicID, agentID, promptText, seenMsgID, true, attachments...)
+		ok, _ := e.trySteerRemote(topicID, agentID, promptText, seenMsgID, true, true, attachments...)
 		return ok
 	}
 	allowLocked := func(s *agentSlot) bool {
+		if normalizeChannel(s.activeChannel) != store.ChannelPublic {
+			return false
+		}
 		if isFriendTopic {
 			return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
 		}

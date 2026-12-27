@@ -54,7 +54,7 @@ export async function loadAcpModules(ctx, entry = process.argv[1]) {
   return { acp, ndJsonStream: sdk.ndJsonStream }
 }
 
-export async function apply(ctx, { provider = "deepseek-official", model = "deepseek-v4-flash" } = {}) {
+export async function apply(ctx, { provider = "deepseek-official", model = "deepseek-flash" } = {}) {
   const { acp, ndJsonStream } = await loadAcpModules(ctx)
   const incoming = new PassThrough()
   const outgoing = new PassThrough()

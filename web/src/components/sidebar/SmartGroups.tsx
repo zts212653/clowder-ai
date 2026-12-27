@@ -37,7 +37,6 @@ export type SmartContext = {
 
 type Props = SmartContext & {
   task?: SuggestTask;
-  beginTask: () => void;
   updateTask: (v?: SuggestTask) => void;
   project: Project;
   close: () => void;
@@ -103,12 +102,11 @@ function useSmartGroupsPreviewDraft(
 function useSmartGroupsState({
   agents,
   task,
-  beginTask,
   updateTask,
   topics,
   project,
   clearError,
-}: Pick<Props, "agents" | "task" | "beginTask" | "updateTask" | "topics" | "project" | "clearError">) {
+}: Pick<Props, "agents" | "task" | "updateTask" | "topics" | "project" | "clearError">) {
   const available = agents.filter(isAgentReady);
   const [member, setMember] = useState(
     () => task?.agentId ?? localStorage.getItem("smartGroups.member") ?? "",
@@ -139,7 +137,6 @@ function useSmartGroupsState({
   async function generate(existingOnly = fixed, selected = agent) {
     if (!selected) return;
     draft.setNoMatch(false);
-    beginTask();
     setPending(true);
     setFailure("");
     clearError();
@@ -235,7 +232,10 @@ function SmartGroupsBody({
         elapsed={s.elapsed}
         available={s.available}
         agent={s.agent}
+        fast={s.fast}
+        pending={s.pending}
         onSelectMember={s.setMember}
+        onSwitchFast={() => void s.generate(s.fixed, s.fast)}
       />
     );
   }

@@ -49,29 +49,25 @@ type Manager struct {
 	socialPromptFn func(ctx context.Context, loc i18n.Locale) string
 	nowFn          func() time.Time
 
-	mu                   sync.Mutex
-	loaded               bool
-	cfg                  Config
-	memories             []Memory
-	loops                []OpenLoop
-	organizing           bool
-	organizeScopeMsgIDs  map[string]bool
-	organizeScopeSince   time.Time
-	organizeScopeActive  bool
-	runUpdatedID         map[string]bool
-	runUpdatedProfileID  map[string]bool
-	runLoopsAdded        int
-	runLoopsUpdated      map[string]bool
-	runLoopsClosed       map[string]bool
-	runSentSay           bool
-	hasPendingBacklog    bool
-	version              string
-	startedAt            time.Time
-	retryAfter           time.Time
-	proactiveSeq         uint64
-	proactiveCommittedAt string
-	proactiveCommittedTS time.Time
-	proactivePending     []proactiveReservation
+	mu                  sync.Mutex
+	loaded              bool
+	cfg                 Config
+	memories            []Memory
+	loops               []OpenLoop
+	organizing          bool
+	organizeScopeMsgIDs map[string]bool
+	organizeScopeSince  time.Time
+	organizeScopeActive bool
+	runUpdatedID        map[string]bool
+	runUpdatedProfileID map[string]bool
+	runLoopsAdded       int
+	runLoopsUpdated     map[string]bool
+	runLoopsClosed      map[string]bool
+	runSentSay          bool
+	hasPendingBacklog   bool
+	version             string
+	startedAt           time.Time
+	retryAfter          time.Time
 
 	loopMu  sync.Mutex
 	started bool

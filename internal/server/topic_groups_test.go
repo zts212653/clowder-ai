@@ -636,3 +636,67 @@ func TestAutoGroupSpawn(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestSuggestAndAutoTimeoutsAndStages(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, _, mock, _ := newMockTestServer(t, store.Agent{ID: "tester", Name: "tester", DisplayName: "Tester", Adapter: "mock", Available: true})
+	h := srv.Handler()
+	p, err := st.EnsureProject(ctx, "Timeouts", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/projects/" + p.ID + "/topic-groups"
+	postJSON(t, h, base, `{"name":"Dev"}`, http.StatusCreated, nil)
+	postJSON(t, h, "/api/v1/topics", map[string]any{"projectIds": []string{p.ID}, "title": "Slow model"}, http.StatusCreated, nil)
+	gotCtx, release, canceled := make(chan context.Context, 4), make(chan struct{}), make(chan struct{}, 2)
+	mock.Handler = func(rctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventSessionInit})
+		emit(runtime.Event{Kind: runtime.EventThinkingDelta, Text: "thinking"})
+		gotCtx <- rctx
+		select {
+		case <-rctx.Done():
+			canceled <- struct{}{}
+		case <-release:
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"groups":[{"name":"Dev","ids":[1]}]}`})
+		}
+	}
+	awaitCtx := func() context.Context {
+		select {
+		case c := <-gotCtx:
+			return c
+		case <-time.After(5 * time.Second):
+			t.Fatal("runner did not start")
+			return nil
+		}
+	}
+	postJSON(t, h, base+"/suggest/start", `{"agentId":"tester"}`, http.StatusAccepted, nil)
+	if dl, ok := awaitCtx().Deadline(); ok {
+		t.Fatalf("manual suggest should have no deadline, got %v", dl)
+	}
+	var stRes suggestResult
+	for deadline := time.Now().Add(5 * time.Second); stRes.Stage != "generating"; time.Sleep(10 * time.Millisecond) {
+		getJSON(t, h, base+"/suggest/status", &stRes)
+		if time.Now().After(deadline) {
+			t.Fatalf("expected generating stage before text delta, got %q", stRes.Stage)
+		}
+	}
+	postJSON(t, h, base+"/suggest/cancel", "", http.StatusOK, nil)
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual suggest did not honor cancel")
+	}
+	putJSON(t, h, base+"/auto", `{"enabled":true,"agentId":"tester"}`, nil)
+	srv.suggestState.mu.Lock()
+	srv.suggestState.auto.delay = 20 * time.Millisecond
+	srv.suggestState.mu.Unlock()
+	var autoTopic store.Topic
+	postJSON(t, h, "/api/v1/topics", map[string]any{"projectIds": []string{p.ID}, "title": "Auto slow"}, http.StatusCreated, &autoTopic)
+	srv.publicCompleted(autoTopic.ID)
+	if dl, ok := awaitCtx().Deadline(); !ok || time.Until(dl) <= autoGroupSafetyTimeout-time.Minute {
+		t.Fatalf("expected auto-group deadline near %v, got ok=%v remaining=%v", autoGroupSafetyTimeout, ok, time.Until(dl))
+	}
+	close(release)
+	srv.lifecycle.bgWG.Wait()
+}

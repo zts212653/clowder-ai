@@ -1006,37 +1006,36 @@ func TestDreamTransparencyRelatedRedactionAndRollback(t *testing.T) {
 	_, err = svc.GetDreamDetail(ctx, "missing-dream-id")
 	must(t, errors.Is(err, ErrNotFound), "missing detail err %v", err)
 
-	// 7. dreamTx skips stale versions and does not record unapplied changes.
-	fresh := save(t, svc, actor, Input{Text: "并发版本一", Scope: ScopeProject})
-	stale := fresh
-	freshUpdated := fresh
-	freshUpdated.Text = "并发版本二"
-	must(t, svc.UpdateItem(ctx, fresh.ID, freshUpdated.Text, freshUpdated.Kind) == nil, "bump version")
-	after := stale
-	after.Archived = "duplicate"
-	var skippedRun DreamRunView
-	must(t, svc.write(ctx, func(tx *sql.Tx) error {
-		var e error
-		skippedRun, e = svc.dreamTx(ctx, tx, ScopeProject, actor.Project, "idle", []dreamChange{{Before: stale, After: after, Action: "duplicate"}})
-		return e
-	}) == nil, "dreamTx stale")
-	must(t, skippedRun.ChangeCount == 0 && skippedRun.Summary == "无需整理", "stale edit should be skipped %+v", skippedRun)
-
-	// 8. dreamTx skips edits when Related was forgotten/modified concurrently (SE P1-2).
+	// 7. Validate both sides in the write transaction before applying any edits.
+	var run DreamRunView
+	apply := func(edits ...dreamChange) error {
+		return svc.write(ctx, func(tx *sql.Tx) error {
+			if err := checkDreamSnapshot(ctx, tx, nil, edits); err != nil {
+				return err
+			}
+			var e error
+			run, e = svc.dreamTx(ctx, tx, ScopeProject, actor.Project, "idle", edits)
+			return e
+		})
+	}
+	stale := save(t, svc, actor, Input{Text: "并发版本一", Scope: ScopeProject})
+	must(t, svc.UpdateItem(ctx, stale.ID, "并发版本二", stale.Kind) == nil, "bump version")
+	must(t, errors.Is(apply(dreamChange{Before: stale}), ErrDreamConflict), "stale version")
 	older := save(t, svc, actor, Input{Text: "保留项失效测试-旧", Scope: ScopeProject})
 	newer := save(t, svc, actor, Input{Text: "保留项失效测试-新", Scope: ScopeProject})
 	must(t, svc.DeleteItem(ctx, newer.ID) == nil, "forget newer before commit")
-	olderAfter := older
-	olderAfter.Archived = "duplicate"
-	relCopy := newer
-	var staleRelRun DreamRunView
-	must(t, svc.write(ctx, func(tx *sql.Tx) error {
-		var e error
-		staleRelRun, e = svc.dreamTx(ctx, tx, ScopeProject, actor.Project, "idle", []dreamChange{{Before: older, After: olderAfter, Related: &relCopy, Action: "duplicate"}})
-		return e
-	}) == nil, "dreamTx stale related")
-	must(t, staleRelRun.ChangeCount == 0 && staleRelRun.Summary == "无需整理", "stale related should be skipped %+v", staleRelRun)
-	stillActive, err := svc.Search(ctx, actor, Query{Query: "保留项失效测试-旧", Limit: 5})
+	edit := dreamChange{Before: older, After: older, Related: &newer, Action: "duplicate"}
+	edit.After.Archived = edit.Action
+	must(t, errors.Is(apply(edit), ErrDreamConflict), "forgotten related")
+
+	// 8. Once archived, a cannot be archived again or kept as another edit's target.
+	a := save(t, svc, actor, Input{Text: "同批归档", Scope: ScopeProject})
+	first := dreamChange{Before: a, After: a, Action: "duplicate"}
+	first.After.Archived, edit.Related = first.Action, &a
+	must(t, apply(first, first, edit) == nil, "apply batch")
+	detail, err = svc.GetDreamDetail(ctx, run.ID)
+	must(t, err == nil && len(detail.Changes) == 1 && detail.Changes[0].Before != nil && detail.Changes[0].Before.ID == a.ID, "unexpected changes %+v %v", detail, err)
+	stillActive, err := svc.Search(ctx, actor, Query{Query: older.Text, Limit: 5})
 	must(t, err == nil && len(stillActive) == 1 && stillActive[0].ID == older.ID, "older must stay active %+v %v", stillActive, err)
 
 	// 9. recordDream does not leak raw Preview (SE P1-1), and ListDreams reports RestorableCount (SE P2-2).

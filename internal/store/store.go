@@ -31,7 +31,6 @@ type Store struct {
 	nowFn                func() time.Time
 	lastNowUnixNano      atomic.Int64
 	hasStreamRevCol      bool
-	hasWorkRefCol        atomic.Bool
 	hasTitleHistoryCol   atomic.Bool
 	hasTopicArchivedCol  atomic.Bool
 	hasProjectPathKeyCol atomic.Bool
@@ -137,7 +136,6 @@ func Open(dbPath string) (*Store, error) {
 func (s *Store) initSchemaCapabilities() {
 	ctx := context.Background()
 	s.hasStreamRevCol = s.hasMessageColumn(ctx, "stream_rev")
-	s.hasWorkRefCol.Store(s.hasMessageColumn(ctx, "work_ref_json"))
 	s.hasTitleHistoryCol.Store(s.hasTableColumn(ctx, "topics", "title_history"))
 	s.hasTopicArchivedCol.Store(s.hasTableColumn(ctx, "topics", "archived_at"))
 	s.hasProjectPathKeyCol.Store(s.hasTableColumn(ctx, "projects", "path_key"))

@@ -186,6 +186,22 @@ func maybeRunBrowserInterceptShim(args []string, stderr io.Writer) bool {
 	return true
 }
 
+func isHelpFlag(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "-help"
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelpFlag(a) {
+			return true
+		}
+	}
+	return false
+}
+
 func printMainHelp(out io.Writer) {
 	fmt.Fprintf(out, cliT(`%s
 
