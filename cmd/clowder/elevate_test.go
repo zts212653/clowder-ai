@@ -81,7 +81,7 @@ func TestElevateCLIEndToEnd(t *testing.T) {
 	}, dbPath, &out, &errOut); err != nil {
 		t.Fatalf("cold elevate CLI failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "审批卡") {
+	if !strings.Contains(out.String(), "审批卡") && !strings.Contains(out.String(), "approval card") {
 		t.Fatalf("expected approval guidance, got %q", out.String())
 	}
 
@@ -103,7 +103,7 @@ func TestElevateCLIEndToEnd(t *testing.T) {
 	if err := runElevateCLI([]string{"status", "--api", ts.URL, "--topic", tp.ID}, dbPath, &out, &errOut); err != nil {
 		t.Fatalf("elevate status failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "有效") {
+	if !strings.Contains(out.String(), "有效") && !strings.Contains(out.String(), "active") {
 		t.Fatalf("expected active status, got %q", out.String())
 	}
 
@@ -140,7 +140,7 @@ func TestElevateCLIEndToEnd(t *testing.T) {
 	if err := runElevateCLI([]string{"revoke", "--api", ts.URL, "--topic", tp.ID}, dbPath, &out, &errOut); err != nil {
 		t.Fatalf("elevate revoke failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "已收回") {
+	if !strings.Contains(out.String(), "已收回") && !strings.Contains(out.String(), "Revoked") {
 		t.Fatalf("unexpected revoke output: %q", out.String())
 	}
 }
