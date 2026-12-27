@@ -598,3 +598,75 @@ func TestRelayHardeningQuotasWatermarksAndMetadata(t *testing.T) {
 		t.Fatalf("formatWriteCloseReason leaked IP or bad enum: %q", reason)
 	}
 }
+
+func TestRoomJoinSeqBlocksPreJoinHistoryPreservingOfflineSync(t *testing.T) {
+	t.Parallel()
+	hub := NewHub("", nil, "test-join-seq")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	srv := httptest.NewServer(hub.Handler())
+	defer srv.Close()
+	idA, _ := GenerateIdentityKey()
+	idB, _ := GenerateIdentityKey()
+	idC, _ := GenerateIdentityKey()
+
+	r := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms", []byte(`{}`))
+	var created RoomSummary
+	_ = json.NewDecoder(r.Body).Decode(&created)
+	r.Body.Close()
+
+	addB, _ := json.Marshal(map[string]string{"deviceId": idB.DeviceID(), "signPub": B64U(idB.PublicBytes())})
+	rb := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/members", addB)
+	rb.Body.Close()
+
+	// A sends seq=1 while B is offline (unacked).
+	m1, _ := json.Marshal(map[string]any{"msgId": "pre-1", "epoch": 1, "ct": B64U([]byte("secret-before-c"))})
+	rm1 := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/messages", m1)
+	rm1.Body.Close()
+	if rm1.StatusCode != http.StatusOK {
+		t.Fatalf("send m1 status = %d", rm1.StatusCode)
+	}
+
+	// B invites C after seq=1 -> C's join boundary is seq=1.
+	addC, _ := json.Marshal(map[string]string{"deviceId": idC.DeviceID(), "signPub": B64U(idC.PublicBytes())})
+	rc := doSignedRoomReq(t, srv.URL, idB, http.MethodPost, "/relay/rooms/"+created.RoomID+"/members", addC)
+	rc.Body.Close()
+	if rc.StatusCode != http.StatusOK {
+		t.Fatalf("add C status = %d", rc.StatusCode)
+	}
+
+	syncMsgs := func(id *IdentityKey) []RoomMessageRecord {
+		resp := doSignedRoomReq(t, srv.URL, id, http.MethodGet, "/relay/rooms/"+created.RoomID+"/messages?afterSeq=0", nil)
+		defer resp.Body.Close()
+		var out struct{ Messages []RoomMessageRecord }
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out.Messages
+	}
+
+	// C cannot see pre-join seq=1, while existing offline member B still receives seq=1.
+	if gotC := syncMsgs(idC); len(gotC) != 0 {
+		t.Fatalf("new member C must not see pre-join messages, got %+v", gotC)
+	}
+	if gotB := syncMsgs(idB); len(gotB) != 1 || gotB[0].Seq != 1 {
+		t.Fatalf("existing member B must still sync pre-join seq=1, got %+v", gotB)
+	}
+
+	// Once B acks seq=1, all pre-join members synced it -> seq=1 prunes immediately even before C acks.
+	ackB := doSignedRoomReq(t, srv.URL, idB, http.MethodPost, "/relay/rooms/"+created.RoomID+"/ack", []byte(`{"seq":1}`))
+	ackB.Body.Close()
+	var left int
+	_ = hub.rooms.db.QueryRow(`SELECT COUNT(*) FROM room_messages WHERE room_id = ?`, created.RoomID).Scan(&left)
+	if left != 0 {
+		t.Fatalf("expected seq=1 pruned after B acked, got %d remaining", left)
+	}
+
+	// Post-join seq=2 is visible to C normally.
+	m2, _ := json.Marshal(map[string]any{"msgId": "post-2", "epoch": 1, "ct": B64U([]byte("hello-c"))})
+	rm2 := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/messages", m2)
+	rm2.Body.Close()
+	if gotC := syncMsgs(idC); len(gotC) != 1 || gotC[0].Seq != 2 {
+		t.Fatalf("new member C should receive post-join seq=2, got %+v", gotC)
+	}
+}

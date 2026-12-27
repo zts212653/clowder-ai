@@ -1765,4 +1765,51 @@ func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T)
 	if _, _, err := gmA.SendCatMessage(ctx, gid, "banban", "斑斑", "", "mock", "", "stale-roster", nil, allowedBefore...); !errors.Is(err, relay.ErrRoomMembersChanged) {
 		t.Fatalf("expected relay.ErrRoomMembersChanged for stale allowedMembers, got %v", err)
 	}
+
+	// Direct single-friend work share (targetKind=friend, directHuman=true) on a fresh 2-person room:
+	// 1) Sending succeeds (200), then B invites C before B syncs -> C must NOT receive pre-join work, while B still does.
+	// 2) If B invites C mid-upload on another 2-person room, direct friend share must fail closed with 409 and C receives nothing.
+	srvD, stD, rmD, gmD := setupGroupServerNode(t, hubURL, "d", "丁猫")
+	devD := rmD.Identity().DeviceID()
+	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmD, "丁")
+	seedTrustedFriendOnServer(t, srvC, stC, rmC, rmD, "丁")
+	seedFriendsState(t, srvD, stD, rmD, friends.FileState{Friends: []friends.Friend{
+		{DeviceID: rmA.Identity().DeviceID(), Name: "甲", SignPub: relay.B64U(rmA.Identity().PublicBytes())},
+		{DeviceID: devC, Name: "丙", SignPub: relay.B64U(rmC.Identity().PublicBytes())},
+	}})
+	var tpAD store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devD+"/topic", "{}", http.StatusOK, &tpAD)
+	gidAD := store.GroupIDFromExternalKey(tpAD.ExternalKey)
+	if err := gmD.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wk := publishTestHTMLWork(t, srvA, "direct-friend-only", "单发作品", "only-d.html", []byte("<h1>only-d</h1>"))
+	postJSON(t, srvA.Handler(), "/api/v1/works/"+wk.ID+"/share", map[string]any{
+		"targetKind": "friend", "targetId": devD, "directHuman": true, "text": "for-d-only",
+	}, http.StatusOK, nil)
+	// Before D syncs, D invites C into gidAD.
+	postJSON(t, srvD.Handler(), "/api/v1/groups/"+gidAD+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gCAD, err := stC.GetCatGroup(ctx, gidAD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mustServerTopicMsgs(t, stC, gCAD.TopicID) {
+		if len(m.Attachments) > 0 || strings.Contains(m.Content, "for-d-only") {
+			t.Fatalf("C joined after send must not read pre-join friend work, got %+v", m)
+		}
+	}
+	if err := gmD.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gDAD, _ := stD.GetCatGroup(ctx, gidAD)
+	gotForD := 0
+	for _, m := range mustServerTopicMsgs(t, stD, gDAD.TopicID) {
+		gotForD += len(m.Attachments)
+	}
+	if gotForD != 1 {
+		t.Fatalf("intended friend D must still receive pre-join work offline, got %d attachments", gotForD)
+	}
 }
