@@ -49,6 +49,8 @@ export const DEFAULT_HEALTH_SELF_MAX_FILE_LOC = 1250;
 export const DEFAULT_LIMITS = {
   newFileMaxLoc: 800,
   fileBuffer: 50,
+  newFileMaxKB: 32,
+  fileKBBuffer: 2,
   newFuncMaxLoc: LONG_FUNC_MIN_LOC,
   funcBuffer: 20,
   newComponentMaxStates: 25,
@@ -56,6 +58,7 @@ export const DEFAULT_LIMITS = {
   agentsMdMaxKB: 14,
   bootDocsMaxKB: 24,
 };
+const fileSizeKB = (bytes) => Math.ceil(((bytes || 0) * 10) / 1024) / 10;
 
 const DOC_EXTERNAL_SCHEME_RE = /^(?:https?:|mailto:|tel:|data:|file:|clowder:)/i;
 const DOC_FENCE_RE = /^\s*(```|~~~)/;
@@ -397,6 +400,7 @@ export function buildInitialRatchet(scan, limits = DEFAULT_LIMITS) {
         : {}),
     },
     files: pickMap([...scan.bizFiles.values()].map((f) => [f.path, f.loc]), (v) => v > limits.newFileMaxLoc),
+    fileBytesKB: pickMap([...scan.bizFiles.values()].map((f) => [f.path, fileSizeKB(f.bytes)]), (v) => v > limits.newFileMaxKB),
     goFuncs: pickMap([...scan.goFuncs.values()].map((fn) => [fn.key, fn.loc]), (v) => v >= limits.newFuncMaxLoc),
     webFuncs: pickMap([...(scan.webFuncs?.values() || [])].map((fn) => [fn.key, fn.loc]), (v) => v >= limits.newFuncMaxLoc),
     webStates: pickMap([...scan.webComponents.values()].map((c) => [c.path, c.states + (c.refs || 0)]), (v) => v >= limits.newComponentMaxStates),
@@ -497,6 +501,26 @@ export function evaluateRatchet(scan, ratchet) {
   });
   for (const oldPath of Object.keys(ratchet.files || {})) {
     if (!seenFiles.has(oldPath)) improvements.push(`存量巨石 ${oldPath} 已删除或拆分（可移除水位）`);
+  }
+  if (typeof lim.newFileMaxKB === "number") {
+    const kbBuf = lim.fileKBBuffer ?? 2;
+    const seenKB = evalMapRatchet({
+      items: scan.bizFiles.values(), baseMap: ratchet.fileBytesKB || {}, newMax: lim.newFileMaxKB, inclusive: true,
+      buffer: kbBuf, minDrop: 4, legacyRule: "legacy-file-bytes-growth", newRule: "new-file-bytes", violations, improvements,
+      meta: (f) => {
+        const kb = fileSizeKB(f.bytes);
+        return {
+          key: f.path, val: kb, file: f.path, target: f.path,
+          legacyMsg: (b, m) => `${f.path} 体积增至 ${kb} KB，超过存量水位 ${b} KB（+${kbBuf} 缓冲 = ${m} KB）；请按领域拆分`,
+          newMsg: `业务文件 ${f.path} 达 ${kb} KB，超过单文件字节上限 ${lim.newFileMaxKB} KB（防长行文案绕过行数门禁）；请按领域拆分`,
+          gradMsg: `文件 ${f.path} 体积已降至 ${kb} KB（可移除字节豁免）`,
+          slimMsg: (b) => `文件 ${f.path} 体积已瘦身 ${b} -> ${kb} KB`,
+        };
+      },
+    });
+    for (const oldPath of Object.keys(ratchet.fileBytesKB || {})) {
+      if (!seenKB.has(oldPath)) improvements.push(`存量高字节文件 ${oldPath} 已删除或拆分（可移除字节水位）`);
+    }
   }
 
   for (const cfg of [
@@ -648,6 +672,7 @@ export function computeRatcheted(scan, ratchet) {
     version: ratchet.version || 1,
     limits: nextLimits,
     files: tightenMap(ratchet.files, (p) => scan.bizFiles.get(p)?.loc ?? null, (v) => v <= lim.newFileMaxLoc),
+    fileBytesKB: tightenMap(ratchet.fileBytesKB, (p) => (scan.bizFiles.has(p) ? fileSizeKB(scan.bizFiles.get(p).bytes) : null), (v) => v <= lim.newFileMaxKB),
     goFuncs: tightenMap(ratchet.goFuncs, (k) => scan.goFuncs.get(k)?.loc ?? null, (v) => v < lim.newFuncMaxLoc),
     webFuncs: tightenMap(ratchet.webFuncs, (k) => scan.webFuncs?.get(k)?.loc ?? null, (v) => v < lim.newFuncMaxLoc),
     webStates: tightenMap(ratchet.webStates, (p) => { const c = scan.webComponents.get(p); return c ? c.states + (c.refs || 0) : null; }, (v) => v < lim.newComponentMaxStates),

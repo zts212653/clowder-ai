@@ -14,7 +14,7 @@ import {
   countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
   isBizNonCss, isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
-import { isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
+import { isBulkSyncCommitSubject, isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -636,7 +636,7 @@ async function main() {
     const complexity = computeComplexityIndex({ surface, branches, depEdges, bootKB });
     const dupSummary = dupTracker.getSummary();
 
-    if (commitWorksetBytes > 0) pushWin(wsBytesWindow, commitWorksetBytes);
+    if (commitWorksetBytes > 0 && !isBulkSyncCommitSubject(c.subject)) pushWin(wsBytesWindow, commitWorksetBytes);
     const cogTokK = Number(((bootBytes / 2.4 + median(wsBytesWindow) / 3.5) / 1000).toFixed(1));
     const wsKB = Number((commitWorksetBytes / 1024).toFixed(1));
     const bizLoc = goBiz + webBiz, testLoc = goTest + webTest, totalLoc = bizLoc + testLoc;
