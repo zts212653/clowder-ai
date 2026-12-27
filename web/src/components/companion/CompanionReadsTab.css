@@ -55,6 +55,7 @@
 }
 
 .comp-read-row {
+  position: relative;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: flex-start;
@@ -69,7 +70,7 @@
   flex: 1;
   min-width: 0;
   text-align: left;
-  padding: 9px 6px 9px 12px;
+  padding: 9px 12px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -128,6 +129,12 @@
   white-space: nowrap;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+  transition: opacity 110ms ease;
+}
+
+.comp-read-row:hover .comp-read-time,
+.comp-read-row:focus-within .comp-read-time {
+  opacity: 0;
 }
 
 .comp-read-preview {
@@ -168,22 +175,25 @@
 }
 
 .comp-read-del {
+  position: absolute;
+  top: 6px;
+  right: 8px;
   width: 24px;
   height: 24px;
-  margin: 7px 8px 0 0;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-3);
   opacity: 0;
-  flex-shrink: 0;
+  pointer-events: none;
   transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
 }
 
 .comp-read-row:hover .comp-read-del,
 .comp-read-row:focus-within .comp-read-del {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .comp-read-del:hover {

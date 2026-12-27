@@ -404,6 +404,8 @@ export function CompanionReadDetail({
   const [deleteErr, setDeleteErr] = useState("");
   const domain = extractDomain(capture.url);
   const safeURL = isSafeHttpURL(capture.url) ? capture.url : undefined;
+  const headerTitle = capture.title || capture.url || "";
+  const isStandaloneNote = !headerTitle && !capture.selection && !capture.excerpt;
 
   const handleDelete = async () => {
     if (deleting) return;
@@ -432,10 +434,8 @@ export function CompanionReadDetail({
         </span>
       </div>
       <div className="comp-read-detail-body">
-        <div className="comp-read-detail-title">
-          {capture.title || capture.note || capture.url || formatReadKind(capture.kind, L)}
-        </div>
-        <div className="comp-read-meta" style={{ marginTop: -6 }}>
+        {headerTitle && <div className="comp-read-detail-title">{headerTitle}</div>}
+        <div className="comp-read-meta" style={headerTitle ? { marginTop: -6 } : undefined}>
           <span>{formatReadSource(capture.source, L)}</span>
           <span>·</span>
           <span>{formatRelativeTime(capture.createdAt, resolvedLocale)}</span>
@@ -448,7 +448,7 @@ export function CompanionReadDetail({
         </div>
         {capture.note && (
           <div>
-            <div className="comp-read-detail-label">{L("你的附言", "Your note")}</div>
+            {!isStandaloneNote && <div className="comp-read-detail-label">{L("你的附言", "Your note")}</div>}
             <div className="comp-read-detail-block">{capture.note}</div>
           </div>
         )}
