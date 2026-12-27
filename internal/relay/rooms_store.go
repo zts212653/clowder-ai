@@ -337,6 +337,15 @@ CREATE TABLE IF NOT EXISTS peer_files (
 CREATE INDEX IF NOT EXISTS idx_peer_files_uploader_created ON peer_files(uploader_device_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_peer_files_recipient ON peer_files(recipient_device_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_peer_files_expires ON peer_files(expires_at);
+
+CREATE TABLE IF NOT EXISTS blind_invites (
+	id TEXT PRIMARY KEY,
+	blob TEXT NOT NULL,
+	delete_hash TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at);
 `
 	if _, err := rs.db.Exec(schema); err != nil {
 		return err

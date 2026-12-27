@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -343,5 +344,90 @@ func TestHubHealthAndPeerSendWriteFailure(t *testing.T) {
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("expected immediate ErrPeerOffline, took %s", time.Since(start))
+	}
+}
+
+func TestHubCloseSendsGoingAwayAndDaemonClearsLastError(t *testing.T) {
+	t.Parallel()
+	hub := NewHub("", nil, "test-going-away")
+	hub.SetOfflineGrace(0)
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "relay.json")
+	mgr, err := NewManager(cfgPath, http.NotFoundHandler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	en := true
+	u := hubSrv.URL
+	if _, err := mgr.UpdateConfig(&en, &u, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !mgr.Status().Connected {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !mgr.Status().Connected {
+		t.Fatal("daemon failed to connect")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	wsURL := "ws" + strings.TrimPrefix(hubSrv.URL, "http") + "/relay/client"
+	clientConn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial client ws: %v", err)
+	}
+	defer clientConn.CloseNow()
+	devID := mgr.Status().DeviceID
+	if err := writeEnvelope(ctx, clientConn, &sync.Mutex{}, Envelope{Op: "watch", DeviceIDs: []string{devID}}); err != nil {
+		t.Fatal(err)
+	}
+	initEnv, err := readEnvelope(ctx, clientConn)
+	if err != nil || initEnv.Op != "device_status" || initEnv.Online == nil || !*initEnv.Online {
+		t.Fatalf("expected initial online status, got env=%+v err=%v", initEnv, err)
+	}
+
+	// Observe daemon disconnect status & read client WS concurrently so GoingAway completes immediately.
+	discCh := make(chan StatusView, 8)
+	mgr.SetStatusObserver(func(st StatusView) {
+		if !st.Connected {
+			select {
+			case discCh <- st:
+			default:
+			}
+		}
+	})
+	clientErrCh := make(chan error, 1)
+	go func() {
+		env, readErr := readEnvelope(ctx, clientConn)
+		if readErr == nil {
+			clientErrCh <- errors.New("unexpected envelope after hub.Close: " + env.Op)
+			return
+		}
+		clientErrCh <- readErr
+	}()
+
+	// Shutting down hub must send StatusGoingAway without emitting false device_status offline frames.
+	hub.Close()
+	select {
+	case readErr := <-clientErrCh:
+		if status := websocket.CloseStatus(readErr); status != websocket.StatusGoingAway {
+			t.Fatalf("expected StatusGoingAway (1001), got %v (err=%v)", status, readErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for client StatusGoingAway")
+	}
+
+	// Daemon handles StatusGoingAway quietly without surfacing a scary LastError.
+	select {
+	case st := <-discCh:
+		if st.LastError != "" {
+			t.Fatalf("expected empty LastError on GoingAway, got %q", st.LastError)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for daemon GoingAway disconnect notification")
 	}
 }

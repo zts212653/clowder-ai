@@ -187,6 +187,7 @@ func (rs *RoomStore) expireAllLocked() {
 		_, _ = rs.db.Exec("DELETE FROM room_messages WHERE created_at < ?", cutoff)
 	}
 	_, _ = rs.db.Exec("DELETE FROM peer_mailbox WHERE expires_at <= ?", now)
+	_, _ = rs.db.Exec("DELETE FROM blind_invites WHERE expires_at <= ?", now)
 	_, _ = rs.db.Exec("DELETE FROM room_msg_dedup WHERE expires_at <= ?", now)
 }
 
