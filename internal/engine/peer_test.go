@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -744,5 +745,71 @@ func TestPublicInterruptStillBreaksQuietDM(t *testing.T) {
 	f.eng.Wait()
 	if !f.canceled.Load() {
 		t.Fatalf("expected DM turn to be interrupted")
+	}
+}
+
+func TestSummarizeToolActivity(t *testing.T) {
+	t.Parallel()
+	longScript := "node -e '\nconst { spawn } = require(\"child_process\");\nconst p = spawn(\"/Applications/App/dsh\", [\"--profile\", \"acp\"]);\nconsole.log(p.pid);\n'"
+	cases := []struct {
+		name      string
+		toolName  string
+		rawInput  string
+		wantExact string
+		wantHas   string
+		wantNo    string
+	}{
+		{
+			name:     "dedupe multiline command",
+			toolName: longScript,
+			rawInput: `{"CommandLine": ` + fmt.Sprintf("%q", longScript) + `}`,
+			wantHas:  "node -e ' const { spawn }",
+			wantNo:   ": node -e",
+		},
+		{
+			name:     "dedupe long file path keeping basename",
+			toolName: "File ../clowder-ai-win-elevate/internal/elevate/win_platform_windows.go",
+			rawInput: `{"path": "../clowder-ai-win-elevate/internal/elevate/win_platform_windows.go"}`,
+			wantHas:  "win_platform_windows.go",
+			wantNo:   ": win_platform_windows.go",
+		},
+		{
+			name:      "standard read tool",
+			toolName:  "Read",
+			rawInput:  `{"file_path": "/repo/internal/server/server.go"}`,
+			wantExact: "Read: server.go",
+		},
+		{
+			name:      "standard shell tool",
+			toolName:  "run_command",
+			rawInput:  `{"CommandLine": "go test ./internal/engine"}`,
+			wantExact: "run_command: go test ./internal/engine",
+		},
+		{
+			name:      "subagent role",
+			toolName:  "invoke_subagent",
+			rawInput:  `{"Role": "Code Reviewer"}`,
+			wantExact: "子代理: Code Reviewer",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summarizeToolActivity(tc.toolName, tc.rawInput)
+			if strings.ContainsAny(got, "\r\n") {
+				t.Fatalf("activity must be single-line, got %q", got)
+			}
+			if n := len([]rune(got)); n > maxToolActivityRunes {
+				t.Fatalf("activity rune length %d > %d: %q", n, maxToolActivityRunes, got)
+			}
+			if tc.wantExact != "" && got != tc.wantExact {
+				t.Fatalf("got %q, want %q", got, tc.wantExact)
+			}
+			if tc.wantHas != "" && !strings.Contains(got, tc.wantHas) {
+				t.Fatalf("got %q, missing %q", got, tc.wantHas)
+			}
+			if tc.wantNo != "" && strings.Contains(got, tc.wantNo) {
+				t.Fatalf("got %q, must not contain %q", got, tc.wantNo)
+			}
+		})
 	}
 }

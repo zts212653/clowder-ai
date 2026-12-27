@@ -564,35 +564,66 @@ func cleanProjectPath(p string) string {
 	return filepath.Clean(p)
 }
 
+const maxToolActivityRunes = 64
+
 func summarizeToolActivity(toolName, rawInput string) string {
-	name := strings.TrimSpace(toolName)
+	name := collapseWhitespace(toolName)
 	if name == "" {
 		name = "工具"
 	}
 	raw := strings.TrimSpace(rawInput)
 	if raw == "" {
-		return name
+		return truncateRunes(name, maxToolActivityRunes)
 	}
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(raw), &obj); err == nil {
 		for _, k := range []string{"Role", "role", "subagent_type", "agentPath"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				return fmt.Sprintf("子代理: %s", truncateRunes(strings.TrimSpace(v), 44))
+			if v, ok := obj[k].(string); ok {
+				if role := collapseWhitespace(v); role != "" {
+					return truncateRunes("子代理: "+role, maxToolActivityRunes)
+				}
 			}
 		}
 		for _, k := range []string{"file_path", "path", "filepath", "file", "target_file", "Path", "TargetFile"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				return fmt.Sprintf("%s: %s", name, truncateRunes(filepath.Base(strings.TrimSpace(v)), 40))
+			if v, ok := obj[k].(string); ok {
+				if p := strings.TrimSpace(v); p != "" {
+					return formatToolActivityPair(name, filepath.Base(p))
+				}
 			}
 		}
 		for _, k := range []string{"command", "cmd", "CommandLine", "pattern", "query", "url", "description"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				compact := strings.Join(strings.Fields(v), " ")
-				return fmt.Sprintf("%s: %s", name, truncateRunes(compact, 48))
+			if v, ok := obj[k].(string); ok {
+				if compact := collapseWhitespace(v); compact != "" {
+					return formatToolActivityPair(name, compact)
+				}
 			}
 		}
 	}
-	return name
+	return truncateRunes(name, maxToolActivityRunes)
+}
+
+func formatToolActivityPair(name, detail string) string {
+	detail = collapseWhitespace(detail)
+	if detail == "" {
+		return truncateRunes(name, maxToolActivityRunes)
+	}
+	lowerName, lowerDetail := strings.ToLower(name), strings.ToLower(detail)
+	switch {
+	case lowerName == lowerDetail || strings.HasPrefix(lowerDetail, lowerName):
+		return truncateRunes(detail, maxToolActivityRunes)
+	case strings.Contains(lowerName, lowerDetail):
+		if utf8.RuneCountInString(name) <= maxToolActivityRunes {
+			return name
+		}
+		return truncateRunes(detail, maxToolActivityRunes)
+	default:
+		shortName := truncateRunes(name, 20)
+		rem := maxToolActivityRunes - utf8.RuneCountInString(shortName) - 2
+		if rem < 12 {
+			return truncateRunes(name, maxToolActivityRunes)
+		}
+		return shortName + ": " + truncateRunes(detail, rem)
+	}
 }
 
 func tailRunes(s string, max int) string {

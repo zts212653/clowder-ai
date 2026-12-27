@@ -30,6 +30,44 @@ func TestDynamicContextSnapshot(t *testing.T) {
 	if !strings.Contains(d, "new tone") || strings.Contains(d, "fallback") || next.forTurn("", i18n.LocaleZhCN, "") != "" || next.forTurn(next.hash, i18n.LocaleZhCN, "") != "" {
 		t.Fatal(d)
 	}
+	// Legacy v1 hash migrates silently without dumping unchanged sections.
+	if got := next.forTurn("v1:self=deadbeef;lead=0;team=0;mem=0;lib=0", i18n.LocaleZhCN, ""); got != "" {
+		t.Fatalf("expected silent v1 migration, got %q", got)
+	}
+
+	// Item-level team & memory diff + non-lead privacy parity + topic effort tracking.
+	self := store.Agent{ID: "peer", Name: "peer", DisplayName: "小猫", Available: true}
+	lead := store.Agent{ID: "lead", Name: "lead", DisplayName: "统筹猫", Adapter: "codex", Model: "m1", Available: true, Profile: store.AgentProfile{Summary: "统筹", Strengths: "LEAD_STR", Cautions: "LEAD_CAU"}}
+	other := store.Agent{ID: "other", Name: "other", DisplayName: "队友猫", Adapter: "deepseek", Model: "v3", Available: true, Profile: store.AgentProfile{Summary: "助手", Strengths: "OTHER_STR", Cautions: "OTHER_CAU"}}
+	nonLeadTopic := store.Topic{LeadAgentID: "lead", AgentEfforts: map[string]string{"other": "medium"}}
+	memOld := "# 关于用户（活记忆）\n说明\n- **人物画像**：不变内容\n- **近期项目**：旧进度\n"
+	memNew := "# 关于用户（活记忆）\n说明\n- **人物画像**：不变内容\n- **近期项目**：新进度\n"
+
+	baseSnap := BuildDynamicContextSnapshot(self, nonLeadTopic, []store.Agent{self, lead, other}, memOld, "")
+	// Non-lead must not see teammate strengths/cautions when only those change.
+	other.Profile.Cautions = "UPDATED_PRIVATE_CAUTION"
+	if got := BuildDynamicContextSnapshot(self, nonLeadTopic, []store.Agent{self, lead, other}, memOld, "").forTurn(baseSnap.hash, i18n.LocaleZhCN, ""); got != "" {
+		t.Fatalf("non-lead must ignore teammate caution updates, got %q", got)
+	}
+	// Updating 1 teammate's effort and 1 memory item emits ONLY those changed items.
+	nonLeadTopic.AgentEfforts = map[string]string{"other": "high"}
+	changedSnap := BuildDynamicContextSnapshot(self, nonLeadTopic, []store.Agent{self, lead, other}, memNew, "")
+	diff := changedSnap.forTurn(baseSnap.hash, i18n.LocaleZhCN, "")
+	for _, want := range []string{"other | 队友猫", "(high)", "近期项目", "新进度"} {
+		if !strings.Contains(diff, want) {
+			t.Fatalf("expected %q in incremental diff:\n%s", want, diff)
+		}
+	}
+	for _, omit := range []string{"lead | 统筹猫", "LEAD_STR", "UPDATED_PRIVATE_CAUTION", "人物画像", "不变内容"} {
+		if strings.Contains(diff, omit) {
+			t.Fatalf("unexpected unchanged/private content %q in diff:\n%s", omit, diff)
+		}
+	}
+	// Removing a teammate emits only the removal note.
+	removedDiff := BuildDynamicContextSnapshot(self, nonLeadTopic, []store.Agent{self, lead}, memNew, "").forTurn(changedSnap.hash, i18n.LocaleZhCN, "")
+	if !strings.Contains(removedDiff, "other（已不可用/已移除）") || strings.Contains(removedDiff, "lead | 统筹猫") {
+		t.Fatalf("unexpected removal diff:\n%s", removedDiff)
+	}
 }
 
 func TestEngineContextRefresh(t *testing.T) {
@@ -60,11 +98,12 @@ func TestEngineContextRefresh(t *testing.T) {
 			var fail bool
 			mock.Handler = func(_ context.Context, r runtime.RunRequest, emit func(runtime.Event)) {
 				req = r
-				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "existing"})
 				if fail {
+					emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "ephemeral-failed"})
 					emit(runtime.Event{Kind: runtime.EventError, Err: "invalid request"})
 					return
 				}
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "existing"})
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 			}
 			turn := func(want bool) string {

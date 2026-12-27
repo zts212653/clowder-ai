@@ -288,8 +288,9 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	e := tr.e
 	ctx := tr.ctx
 
+	isExternalPeer := store.IsExternalPeerTopicKey(tp.ExternalKey)
 	var commonsSchema []string
-	if apiURL != "" && dataPath != "" {
+	if apiURL != "" && dataPath != "" && !isExternalPeer {
 		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
 		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)
 		cancelSchema()
@@ -302,8 +303,8 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	}
 	lineage := e.buildTopicLineage(ctx, tp)
 	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", commonsSchema, fallbackInstr, lineage, turnLocale)
-	// Dedicated friend topics must never receive the owner's living memories.
-	if ph.companionPrompt != nil && !store.IsFriendTopicExternalKey(tp.ExternalKey) {
+	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
+	if ph.companionPrompt != nil && !isExternalPeer {
 		if compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID)); compCtx != "" {
 			sysPrompt += "\n\n" + compCtx
 		}
