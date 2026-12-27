@@ -1287,3 +1287,22 @@ func TestEngineHotResumeSeesOutOfBandProactiveMessageOnce(t *testing.T) {
 		t.Fatalf("turn 3 duplicated already-seen proactive message:\n%s", reqs[2].Prompt)
 	}
 }
+
+func TestExternalPeerTopicL0OmitsPrivateManuals(t *testing.T) {
+	t.Parallel()
+	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
+	for _, extKey := range []string{store.GroupTopicExternalKey("rg_demo"), store.FriendTopicExternalKey("dev_peer")} {
+		tp := store.Topic{ID: "tp-ext", Title: "群聊", ExternalKey: extKey}
+		for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+			got := buildSystemPromptForOSLocale(self, tp, []store.Agent{self}, true, TopicLineageContext{}, "darwin", loc)
+			for _, forbidden := range []string{"session search", "memory search", "companion memory set", "topic spawn", "clowder db"} {
+				if strings.Contains(got, forbidden) {
+					t.Errorf("external topic (%s, %s) L0 must omit private CLI manual %q", extKey, loc, forbidden)
+				}
+			}
+			if !strings.Contains(got, "peer list") {
+				t.Errorf("external topic (%s, %s) L0 should retain peer coordination reference", extKey, loc)
+			}
+		}
+	}
+}

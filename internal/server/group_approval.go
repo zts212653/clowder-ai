@@ -202,7 +202,11 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	catList := strings.Join(targetNames, "、")
 
 	result.Title = fmt.Sprintf("允许「%s」在群内 @ 唤醒 %s", sender, catList)
-	result.Summary = "当前群设为「每次先提示再运行」，批准后将唤醒所选本机猫并将回复发回该群。"
+	if g.WakePolicy == store.GroupWakeFriends {
+		result.Summary = "发信人不在你的猫咖好友列表中（当前群设为「仅好友直唤」），批准后将唤醒所选本机猫并将回复发回该群。"
+	} else {
+		result.Summary = "当前群设为「每次先提示再运行」，批准后将唤醒所选本机猫并将回复发回该群。"
+	}
 	result.OverrideMetadata = true
 	preview := []store.ApprovalPreviewRow{
 		{Label: "目标群聊", Value: g.Name},

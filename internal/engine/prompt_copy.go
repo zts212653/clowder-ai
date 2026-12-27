@@ -20,6 +20,7 @@ type systemPromptCopy struct {
 	cliQuickRefHeading       string
 	cliCollabEndless         string
 	cliCollabNormal          string
+	cliCollabExternal        string
 	cliHostDiag              string
 	cliLibTools              string
 	cliProductGuide          string
@@ -89,6 +90,7 @@ var zhSystemCopy = systemPromptCopy{
 	cliQuickRefHeading:       "- `clowder` 能力速览：\n",
 	cliCollabEndless:         "  - 协作与记忆：`handoff`、`peer`、`topic`、`project`、`companion`（活记忆与挂念）、`agent`（成员与画像）、`memory`、`db`、`session`、`work`\n",
 	cliCollabNormal:          "  - 协作与记忆：`handoff`、`ask`、`approve`、`ping`、`peer`、`topic`、`project`、`schedule`、`companion`（活记忆与挂念）、`agent`（成员与画像）、`memory`、`db`、`session`、`work`\n",
+	cliCollabExternal:        "  - 协作与工具：`handoff`、`ask`、`approve`、`ping`、`peer`、`topic`、`work`、`group`\n",
 	cliHostDiag:              "  - 宿主与诊断：`status`、`usage`（用量与订阅额度）、`logs`、`reload` / `restart`（热重启，源码构建加 `--build`）、`update`、`emit`\n",
 	cliLibTools:              "  - 资源库与工具：`library`（指令集/Skills/MCP）、`accounts`、`cli`、`plugin`、`browser`、`search`、`docs`\n",
 	cliProductGuide:          "- 产品引导：用户问猫咖怎么用或新手入门时，按需运行 `clowder docs` 查阅后用人话给 2–3 个马上可试的动作（勿向小白裸露底层命令）。\n",
@@ -157,6 +159,7 @@ var enSystemCopy = systemPromptCopy{
 	cliQuickRefHeading:       "- `clowder` quick reference:\n",
 	cliCollabEndless:         "  - Collaboration & memory: `handoff`, `peer`, `topic`, `project`, `companion` (living memory & follow-ups), `agent` (members & profiles), `memory`, `db`, `session`, `work`\n",
 	cliCollabNormal:          "  - Collaboration & memory: `handoff`, `ask`, `approve`, `ping`, `peer`, `topic`, `project`, `schedule`, `companion` (living memory & follow-ups), `agent` (members & profiles), `memory`, `db`, `session`, `work`\n",
+	cliCollabExternal:        "  - Collaboration & tools: `handoff`, `ask`, `approve`, `ping`, `peer`, `topic`, `work`, `group`\n",
 	cliHostDiag:              "  - Host & diagnostics: `status`, `usage` (quotas), `logs`, `reload` / `restart` (zero-downtime handover; add `--build` from source), `update`, `emit`\n",
 	cliLibTools:              "  - Library & tools: `library` (instructions/Skills/MCP), `accounts`, `cli`, `plugin`, `browser`, `search`, `docs`\n",
 	cliProductGuide:          "- Product guide: When asked what Clowder can do or how to start, run `clowder docs` on demand and give 2–3 plain-language next steps (skip internal flags for beginners).\n",

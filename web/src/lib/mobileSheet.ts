@@ -96,11 +96,6 @@ export function isRelayTunneledMediaPath(url: string | undefined | null): boolea
   return trimmed.startsWith("/api/v1/");
 }
 
-// RelayImage can fetch group images directly. The file viewer still needs a local path.
-export function requiresDesktopFileViewer(att: { url?: string; path?: string; isImage?: boolean }): boolean {
-  return !att.isImage && !att.path && !!att.url?.startsWith("/api/v1/groups/");
-}
-
 /**
  * Appends download=1 safely without corrupting blob: or data: URLs.
  */

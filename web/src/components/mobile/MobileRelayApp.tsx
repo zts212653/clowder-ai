@@ -1,13 +1,12 @@
 import { Inbox, LayoutGrid, MessageSquare, Users } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, groupIdFromTopic, type Approval, type Topic, type TopicFilePreview } from "../../lib/api";
+import { api, groupIdFromTopic, type Approval, type Topic } from "../../lib/api";
 import { openFriendTopicIfHostActive } from "../../lib/friendPrivacy";
 import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
 import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
-import { parseFileRefRange } from "../../lib/mobileSheet";
 import { relayClient } from "../../lib/relayClient";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
@@ -24,7 +23,7 @@ import {
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { MobileChatsTab } from "./MobileChatsTab";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
-import { MobileFilePreviewSheet } from "./MobileFilePreviewSheet";
+import { MobileFilePreviewSheet, useMobileFilePreview, type FilePreviewState } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
 import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
@@ -46,20 +45,6 @@ import "./MobileShellNav.css";
 const MobileFriendsTab = lazy(() => import("./MobileFriendsSheet"));
 const MobileWorkbenchView = lazy(() => import("./workbench/MobileWorkbenchView"));
 
-interface FilePreviewState {
-  ref: string;
-  data: TopicFilePreview | null;
-  loading: boolean;
-  error: string;
-}
-
-const EMPTY_FILE_PREVIEW: FilePreviewState = {
-  ref: "",
-  data: null,
-  loading: false,
-  error: "",
-};
-
 function buildAgentRuntimeMetaMap(
   agents: import("../../lib/api").Agent[],
   harnesses: import("../../lib/api").DetectedHarness[],
@@ -79,39 +64,6 @@ function buildAgentRuntimeMetaMap(
     });
   }
   return map;
-}
-
-function useMobileFilePreview(
-  activeTopicId: string | undefined,
-  L: (zh: string, en: string) => string,
-  setSheet: (s: MobileSheet) => void,
-) {
-  const [filePreview, setFilePreview] = useState<FilePreviewState>(EMPTY_FILE_PREVIEW);
-  const handleOpenFilePreview = useCallback(
-    (rawRef: string) => {
-      if (!activeTopicId) return;
-      const parsed = parseFileRefRange(rawRef);
-      setFilePreview({ ref: rawRef, data: null, loading: true, error: "" });
-      setSheet("filePreview");
-      void api
-        .getTopicFile(activeTopicId, parsed.path, {
-          start: parsed.startLine,
-          end: parsed.endLine,
-        })
-        .then((data) => {
-          setFilePreview((prev) => ({ ...prev, data, loading: false }));
-        })
-        .catch((e) => {
-          setFilePreview((prev) => ({
-            ...prev,
-            error: e instanceof Error ? e.message : L("读取文件失败", "Failed to load file"),
-            loading: false,
-          }));
-        });
-    },
-    [activeTopicId, L, setSheet],
-  );
-  return { filePreview, handleOpenFilePreview };
 }
 
 function useMobileEvolutionDetail(
@@ -463,6 +415,8 @@ interface MobileRelayMainBodyProps {
   mobileTimelineMentionAgents: import("../../lib/api").Agent[];
   mobileComposerAgents: import("../../lib/api").Agent[];
   activeGroupMembers?: readonly import("../../lib/api").CatGroupMember[];
+  activeGroupWakePolicy?: string;
+  onTightenGroupPolicy?: () => Promise<void>;
   composerFocused: boolean;
   externalFillRequest: { id: number; text: string } | null;
   hasAttentionTargets: boolean;
@@ -507,6 +461,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           activeHost={host.activeHost} activeTopic={session.activeTopic}
           agents={host.agents} mentionAgents={p.mobileTimelineMentionAgents}
           composerAgents={p.mobileComposerAgents} groupMembers={p.activeGroupMembers}
+          groupWakePolicy={p.activeGroupWakePolicy}
+          onTightenGroupPolicy={p.onTightenGroupPolicy}
           harnesses={host.harnesses} agentById={host.agentById}
           worksById={session.worksById} agentRuntimeMetaById={derived.agentRuntimeMetaById}
           activeAgentStates={session.activeAgentStates} topicApprovals={session.topicApprovals}
@@ -686,6 +642,17 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     const gid = groupIdFromTopic(session.activeTopic);
     return gid ? (host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null) : null;
   }, [session.activeTopic, host.groupsSnapshot]);
+  const handleTightenGroupPolicy = useMemo(() => {
+    if (!activeGroup) return undefined;
+    const gid = activeGroup.id;
+    return async () => {
+      const updated = await api.updateGroup(gid, { wakePolicy: "confirm" });
+      host.setGroupsSnapshot((prev) =>
+        prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
+      );
+      showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
+    };
+  }, [activeGroup, host.setGroupsSnapshot, showToast, L]);
   const mobileGroupDeviceId = host.groupsSnapshot?.myDeviceId ?? "";
   const mobileTimelineMentionAgents = useMemo(
     () => activeGroup ? buildGroupTimelineMentionAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
@@ -739,6 +706,8 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 host={host} session={session} scroll={scroll} derived={derived}
                 mobileTimelineMentionAgents={mobileTimelineMentionAgents}
                 mobileComposerAgents={mobileComposerAgents} activeGroupMembers={activeGroup?.members}
+                activeGroupWakePolicy={activeGroup?.wakePolicy}
+                onTightenGroupPolicy={handleTightenGroupPolicy}
                 composerFocused={composerFocused} externalFillRequest={externalFillRequest}
                 hasAttentionTargets={attentionTargets.length > 0}
                 topicPendingCounts={topicPendingCounts} L={L}

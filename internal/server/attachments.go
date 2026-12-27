@@ -495,7 +495,8 @@ func serveAttachmentFile(w http.ResponseWriter, r *http.Request, fullPath, origN
 	} else {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", url.PathEscape(origName)))
 	}
-	http.ServeContent(w, r, origName, info.ModTime(), f)
+	isSafeRasterImage := isImage && !isActiveDoc && ext != ".svg" && ext != ".svgz"
+	serveFileOrRemotePreview(w, r, f, info, origName, isSafeRasterImage, forceDownload)
 }
 
 func inspectAttachmentFile(attID, origName, fullPath, topicID string) store.Attachment {

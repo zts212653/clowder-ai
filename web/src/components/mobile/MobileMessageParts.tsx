@@ -3,19 +3,23 @@ import {
   Compass,
   CornerDownRight,
   ExternalLink,
-  FileText,
-  Film,
   Webhook,
 } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { isAutoAuthorizedGroupReply, type Agent, type Approval, type ApprovalResolveDecision, type Attachment, type Message, type Work } from "../../lib/api";
+import {
+  isAutoAuthorizedGroupReply,
+  type Agent,
+  type Approval,
+  type ApprovalResolveDecision,
+  type Attachment,
+  type Message,
+  type Work,
+} from "../../lib/api";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
-import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
 import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
-import { requiresDesktopFileViewer } from "../../lib/mobileSheet";
 import {
   buildMobileQuoteDraft,
   mobileBubbleGroupClass,
@@ -37,11 +41,13 @@ import { InlineApprovalCard } from "../InlineApprovalCard";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../../ui/MessageWorkCard";
 import { ProcessSteps } from "../ProcessSteps";
-import { RelayImage } from "../../ui/RelayImage";
 import { useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isRichSystemMessageContent, RichSystemNotice } from "../RichSystemNotice";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
+import { MobileMessageAttachments, formatAttSize } from "./MobileMessageAttachments";
 import { MobileCatMessageFooter, MobileMessageActionPopover } from "./MobileMessagePopover";
+
+export { MobileMessageAttachments, formatAttSize };
 
 export interface AgentRuntimeBadgeMeta {
   line: string;
@@ -66,12 +72,6 @@ export function formatMsgTime(iso?: string): string {
   }
 }
 
-export function formatAttSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export interface MobileUserMessageProps {
   msg: Message;
   topicId: string;
@@ -91,71 +91,6 @@ export interface MobileUserMessageProps {
   onCopyText: (text: string) => void;
   onCopyUserMsg: (atts: Attachment[]) => void;
   onToast?: (msg: string) => void;
-}
-
-export function MobileMessageAttachments({
-  attachments,
-  onOpenLightbox,
-  onOpenFile,
-  onCopyText,
-}: {
-  attachments: readonly Attachment[];
-  onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
-  onOpenFile: (path: string) => void;
-  onCopyText: (text: string) => void;
-}) {
-  const { L } = useI18n();
-  const imageAtts: Attachment[] = [];
-  const fileAtts: Attachment[] = [];
-  for (const att of attachments) {
-    if (att.isImage && att.url) imageAtts.push(att);
-    else fileAtts.push(att);
-  }
-  return (
-    <>
-      {imageAtts.length > 0 && (
-        <div className={`m-user-att-imgs${imageAtts.length === 1 ? " is-single" : ""}`}>
-          {imageAtts.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className="m-user-att-img-btn"
-              onClick={() => { if (a.url) onOpenLightbox({ src: a.url, alt: a.name, fileRef: a.path }); }}
-            >
-              <RelayImage src={a.url} alt={a.name} className="m-user-att-img" />
-            </button>
-          ))}
-        </div>
-      )}
-      {fileAtts.length > 0 && (
-        <div className="m-user-att-files">
-          {fileAtts.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              disabled={requiresDesktopFileViewer(a)}
-              className="m-user-att-chip"
-              onClick={() => (a.path ? onOpenFile(a.path) : onCopyText(a.name))}
-            >
-              {a.mimeType?.startsWith("video/") || classifyFileRefMediaKind(a.name) === "video" ? (
-                <Film size={12.5} />
-              ) : (
-                <FileText size={12.5} />
-              )}
-              <span className="m-user-att-chip-name">{a.name}</span>
-              <span className="m-user-att-chip-meta">
-                {requiresDesktopFileViewer(a)
-                  ? L("请在电脑端查看", "View on desktop")
-                  : a.lines && a.lines > 0
-                  ? L(`${a.lines} 行`, `${a.lines} ${a.lines === 1 ? "line" : "lines"}`)
-                  : formatAttSize(a.size)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </>
-  );
 }
 
 export function MobileUserMessage({
@@ -483,6 +418,8 @@ interface MobileAgentMessageHeaderProps {
   msg: Message;
   agent?: Agent;
   isLead: boolean;
+  groupWakeTightened?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   msgRuntime: ReturnType<typeof resolveMessageRuntime>;
   showSilenceInHead: boolean;
   silentHint?: string;
@@ -492,6 +429,8 @@ function MobileAgentMessageHeader({
   msg,
   agent,
   isLead,
+  groupWakeTightened,
+  onTightenGroupPolicy,
   msgRuntime,
   showSilenceInHead,
   silentHint,
@@ -529,7 +468,13 @@ function MobileAgentMessageHeader({
 
       {hasRightStatus && (
         <div className="m-msg-agent-acts">
-          {showAutoWarn && <AutoAllowWarningBadge kind="group" />}
+          {showAutoWarn && (
+            <AutoAllowWarningBadge
+              kind="group"
+              alreadyTightened={groupWakeTightened}
+              onTighten={onTightenGroupPolicy}
+            />
+          )}
           {showSilent && <span className="m-msg-agent-time">{silentHint}</span>}
           {isInterrupted && (
             <span className="m-msg-interrupted">{L("已中断", "Interrupted")}</span>
@@ -662,6 +607,8 @@ function resolveAgentRuntimeWithFallback(
 export type MobileAgentMessageProps = MobileMessageSharedProps & {
   agent?: Agent;
   isLead: boolean;
+  groupWakeTightened?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   runtimeMeta?: AgentRuntimeBadgeMeta;
   worksById?: Map<string, Work>;
   approval?: Approval;
@@ -678,7 +625,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
 
 export function MobileAgentMessage(props: MobileAgentMessageProps) {
   const {
-    msg, agent, isLead, runtimeMeta, topicId, agents, worksById, worksList, approval,
+    msg, agent, isLead, groupWakeTightened, onTightenGroupPolicy, runtimeMeta, topicId, agents, worksById, worksList, approval,
     copied, infoOpen, silentHint, workPreview, openWork, onToggleInfo, onCopyText,
     onResolveApproval, onOpenFile, onFillComposer, onOpenLightbox,
   } = props;
@@ -703,7 +650,10 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
   return (
     <article className="m-msg-agent" id={`msg-${msg.id}`}>
       <MobileAgentMessageHeader
-        msg={msg} agent={agent} isLead={isLead} msgRuntime={msgRuntime}
+        msg={msg} agent={agent} isLead={isLead}
+        groupWakeTightened={groupWakeTightened}
+        onTightenGroupPolicy={onTightenGroupPolicy}
+        msgRuntime={msgRuntime}
         showSilenceInHead={msg.status === "streaming" && !isWaitingFirstToken && !hasLiveTrailingSteps}
         silentHint={silentHint}
       />

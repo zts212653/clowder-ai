@@ -6,6 +6,7 @@ import {
   parseGroupFileAttachmentUrl,
   type Attachment,
 } from "../lib/api";
+import { downloadFileFromHref } from "../lib/desktopDownload";
 import { useI18n } from "../lib/i18n";
 import {
   copyImageUrlToClipboard,
@@ -13,9 +14,11 @@ import {
   rememberCopiedUserMessage,
   writeTextToClipboard,
 } from "../lib/messageCopy";
+import { relayClient } from "../lib/relayClient";
 import { toast } from "../lib/toast";
 import { useFileActions } from "../ui/FileContextMenu";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
+import { RelayImage } from "../ui/RelayImage";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 
 export function formatAttSize(n: number): string {
@@ -123,7 +126,7 @@ function UserAttachmentImages({
                 });
               }}
             >
-              <img src={a.url} alt={a.name} loading="lazy" />
+              <RelayImage src={a.url} alt={a.name} loading="lazy" />
             </button>
             <button
               type="button"
@@ -170,6 +173,10 @@ function UserAttachmentFiles({
   if (fileAtts.length === 0) return null;
 
   const openGroupAttachment = async (att: Attachment, groupFile: { groupId: string; fileId: string }) => {
+    if (relayClient.isRemoteMode()) {
+      if (att.url) onOpenFile(att.url);
+      return;
+    }
     const cached = materializedPathsRef.current.get(att.id);
     if (cached) {
       onOpenFile(cached);
@@ -265,6 +272,12 @@ function UserAttachmentFiles({
                 download={a.name}
                 className="msg-att-chip-main"
                 title={L(`点击下载 ${a.name}`, `Download ${a.name}`)}
+                onClick={(e) => {
+                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
+                    e.preventDefault();
+                    void downloadFileFromHref(downloadHref, a.name);
+                  }
+                }}
               >
                 {chipInner}
               </a>
@@ -288,6 +301,12 @@ function UserAttachmentFiles({
                 download={a.name}
                 className="msg-att-chip-dl"
                 title={L("下载文件", "Download file")}
+                onClick={(e) => {
+                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
+                    e.preventDefault();
+                    void downloadFileFromHref(downloadHref, a.name);
+                  }
+                }}
               >
                 <Download size={12} />
               </a>

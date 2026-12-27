@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1485,5 +1488,139 @@ func TestRemovedFriendCannotAutoWakeExistingGroupUnderFriendsOnlyPolicy(t *testi
 	}
 	if afterCount := countAgentReplies(); afterCount != beforeCount {
 		t.Fatalf("SECURITY REGRESSION: removed friend woke B's local cat under GroupWakeFriends (before=%d after=%d)", beforeCount, afterCount)
+	}
+	// Non-friend @-mentions under GroupWakeFriends downgrade to pending group.wake approval cards instead of silent drop.
+	aprs, err := stB.ListApprovals(ctx, store.ApprovalFilter{TopicID: gB.TopicID, Status: "pending", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wakeCardCount int
+	for _, a := range aprs {
+		if a.ActionType == groupWakeAction && strings.Contains(a.Summary, "不在你的猫咖好友列表中") {
+			wakeCardCount++
+		}
+	}
+	if wakeCardCount < 2 {
+		t.Fatalf("expected >=2 pending group.wake approval cards for non-friend @-mentions under GroupWakeFriends, got %d (%+v)", wakeCardCount, aprs)
+	}
+}
+
+func TestGroupFileRemotePreviewResizeAndDirectPolicySync(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+	srvA, stA, rmA, _ := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, _ := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	_, _, rmC, _ := setupGroupServerNode(t, hubURL, "mimi", "咪咪")
+	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "老王", ReplyPolicy: friends.ReplyPolicyAuto},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "阿澈"},
+		},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "政东"}},
+	})
+
+	// 1) Direct 2-person friend group inherits friend's auto replyPolicy as GroupWakeFriends and syncs bidirectionally.
+	var tpA store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpA)
+	gid := store.GroupIDFromExternalKey(tpA.ExternalKey)
+	gA, err := stA.GetCatGroup(ctx, gid)
+	if err != nil || gA.WakePolicy != store.GroupWakeFriends {
+		t.Fatalf("new 2-person group WakePolicy = %q (err=%v), want friends", gA.WakePolicy, err)
+	}
+	// Tightening the 2-person group to confirm syncs the friend's replyPolicy back to ask_before_send.
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "confirm"}, http.StatusOK, nil)
+	if f, ok := srvA.friendsManager().GetFriend(devB); !ok || f.ReplyPolicy != friends.ReplyPolicyAskBeforeSend {
+		t.Fatalf("expected friend replyPolicy synced to ask_before_send, got %+v ok=%v", f, ok)
+	}
+	// Switching friend replyPolicy back to auto syncs the 2-person group back to friends.
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]any{"replyPolicy": "auto"}, http.StatusOK, nil)
+	if gA, _ = stA.GetCatGroup(ctx, gid); gA.WakePolicy != store.GroupWakeFriends {
+		t.Fatalf("expected 2-person group synced back to friends, got %q", gA.WakePolicy)
+	}
+	// Expanding to 3 members decouples group wakePolicy from individual friend replyPolicy.
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+gid+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "confirm"}, http.StatusOK, nil)
+	if f, ok := srvA.friendsManager().GetFriend(devB); !ok || f.ReplyPolicy != friends.ReplyPolicyAuto {
+		t.Fatalf("3-person group wake change must not mutate single friend replyPolicy, got %q", f.ReplyPolicy)
+	}
+
+	// 2) Remote ?preview=1 returns text/HTML source without host path or sandboxUrl, and >8 MiB image auto-resizes.
+	attDir, err := srvA.engine.TopicAttachmentsDir(tpA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(attDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Build a valid uncompressed PNG strictly larger than MaxTunnelRawMediaBytes (~13 MiB) and wider than 2048px.
+	img := image.NewRGBA(image.Rect(0, 0, 2400, 1400))
+	for y := 0; y < 1400; y++ {
+		for x := 0; x < 2400; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8((x*7 + y*13) & 0xff), G: uint8((x*11 ^ y*5) & 0xff), B: uint8((x + y*3) & 0xff), A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	if int64(pngBuf.Len()) <= relay.MaxTunnelRawMediaBytes {
+		t.Fatalf("test PNG size = %d, must exceed MaxTunnelRawMediaBytes (%d)", pngBuf.Len(), relay.MaxTunnelRawMediaBytes)
+	}
+	hugeBin := bytes.Repeat([]byte{0x00, 0x01, 0x02, 0x03}, int(relay.MaxTunnelRawMediaBytes/4)+1024)
+	index := map[string]friends.GroupFileRef{
+		"rf_html_doc":  {FileID: "rf_html_doc", Name: "report.html", MimeType: "text/html", IsText: true},
+		"rf_huge_img":  {FileID: "rf_huge_img", Name: "photo.png", MimeType: "image/png", IsImage: true},
+		"rf_huge_file": {FileID: "rf_huge_file", Name: "archive.bin", MimeType: "application/octet-stream"},
+	}
+	idxBytes, _ := json.Marshal(index)
+	_ = os.WriteFile(filepath.Join(attDir, ".group_files.json"), idxBytes, 0o600)
+	_ = os.WriteFile(filepath.Join(attDir, "gf_rf_html_doc_report.html"), []byte("<h1>hello</h1>\n<script>alert(1)</script>"), 0o600)
+	hugeImgPath := filepath.Join(attDir, "gf_rf_huge_img_photo.png")
+	_ = os.WriteFile(hugeImgPath, pngBuf.Bytes(), 0o600)
+	_ = os.WriteFile(filepath.Join(attDir, "gf_rf_huge_file_archive.bin"), hugeBin, 0o600)
+
+	// Remote preview of HTML: source text returned, no host path leak, no executable sandboxUrl.
+	var prev map[string]any
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+gid+"/files/rf_html_doc?preview=1", nil, http.StatusOK, &prev, withRemoteTunnel)
+	if prev["path"] != "" {
+		t.Fatalf("remote group preview leaked host path: %v", prev["path"])
+	}
+	if _, hasSandbox := prev["sandboxUrl"]; hasSandbox {
+		t.Fatalf("external group HTML preview must never expose sandboxUrl: %+v", prev)
+	}
+	if prev["previewKind"] != "text" || !strings.Contains(prev["content"].(string), "<h1>hello</h1>") {
+		t.Fatalf("unexpected group HTML text preview: %+v", prev)
+	}
+
+	// Remote inline fetch of >8 MiB image: auto-resized to JPEG within tunnel budget without altering disk file.
+	recImg := doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+gid+"/files/rf_huge_img", nil, http.StatusOK, nil, withRemoteTunnel)
+	if ct := recImg.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Fatalf("resized remote image Content-Type = %q, want image/jpeg", ct)
+	}
+	if recImg.Header().Get("X-Clowder-Resized") != "1" {
+		t.Fatalf("expected X-Clowder-Resized=1 header")
+	}
+	if int64(recImg.Body.Len()) == 0 || int64(recImg.Body.Len()) > relay.MaxTunnelRawMediaBytes {
+		t.Fatalf("resized remote image len = %d, want (0, %d]", recImg.Body.Len(), relay.MaxTunnelRawMediaBytes)
+	}
+	if diskInfo, serr := os.Stat(hugeImgPath); serr != nil || diskInfo.Size() != int64(pngBuf.Len()) {
+		t.Fatalf("original disk image must remain unmodified: size=%v want=%d err=%v", diskInfo, pngBuf.Len(), serr)
+	}
+
+	// Remote explicit ?download=1 of >8 MiB image and >8 MiB non-image both fail fast with 413 remote_file_too_large.
+	for _, u := range []string{
+		"/api/v1/groups/" + gid + "/files/rf_huge_img?download=1",
+		"/api/v1/groups/" + gid + "/files/rf_huge_file",
+	} {
+		var errBody map[string]any
+		doJSON(t, srvA.Handler(), http.MethodGet, u, nil, http.StatusRequestEntityTooLarge, &errBody, withRemoteTunnel)
+		if errBody["code"] != "remote_file_too_large" {
+			t.Fatalf("%s expected code=remote_file_too_large, got %+v", u, errBody)
+		}
 	}
 }

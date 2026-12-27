@@ -232,7 +232,7 @@ export function AutoAllowWarningBadge({
     : !onTighten
       ? kind === "friend"
         ? L("此消息在自动放行模式下未经确认发出，可在好友隐私设置中调整外发策略。", "Sent automatically without confirmation. You can adjust this in Friend Privacy settings.")
-        : L("此群回复在自动放行模式下未经确认发出，可在电脑端猫猫群设置中调整唤醒策略。", "Sent automatically without confirmation. You can adjust group wake policy on desktop.")
+        : L("此群回复在自动放行模式下未经确认发出，可在猫猫群设置中调整唤醒策略。", "Sent automatically without confirmation. You can adjust group wake policy in group settings.")
       : kind === "friend"
         ? L("该好友当前允许本机猫自动外发消息与文件，可能外泄敏感信息。你可以立刻切回「发送前问我」。", "This friend currently allows automatic outbound relays. Switch back to \"Ask before sending\" anytime.")
         : L("当前猫猫群允许免确认自动唤醒或代发，可能外泄隐私上下文。你可以立刻切回「每次先提示再运行」。", "This group currently allows auto-wake or auto-relay. Switch back to \"Ask before running\" anytime.");

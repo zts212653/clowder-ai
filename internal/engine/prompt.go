@@ -185,9 +185,12 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 		b.WriteString(c.windowsSilentRule)
 	}
 	if cliEnabled {
+		isExternalPeer := store.IsExternalPeerTopicKey(topic.ExternalKey)
 		fmt.Fprintf(b, c.localCLIFmt, sv.cliCmd, sv.winShellNote)
 		b.WriteString(c.cliQuickRefHeading)
-		if topic.EndlessMode {
+		if isExternalPeer {
+			b.WriteString(c.cliCollabExternal)
+		} else if topic.EndlessMode {
 			b.WriteString(c.cliCollabEndless)
 		} else {
 			b.WriteString(c.cliCollabNormal)
@@ -334,20 +337,27 @@ func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, hasTeamm
 		b.WriteString(c.humanPingHead)
 		fmt.Fprintf(b, c.humanPingCmd, sv.cliCmd)
 	}
-	b.WriteString(c.dbMemoryHeading)
-	fmt.Fprintf(b, c.dbLineFmt, sv.cliCmd)
-	fmt.Fprintf(b, c.memoryCmdsFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd)
-	b.WriteString(c.correctionLadder)
+	isExternalPeer := store.IsExternalPeerTopicKey(topic.ExternalKey)
+	if !isExternalPeer {
+		b.WriteString(c.dbMemoryHeading)
+		fmt.Fprintf(b, c.dbLineFmt, sv.cliCmd)
+		fmt.Fprintf(b, c.memoryCmdsFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd)
+		b.WriteString(c.correctionLadder)
+	}
 
 	b.WriteString(c.collabHeading)
-	fmt.Fprintf(b, c.sessionLineFmt, sv.cliCmd, sv.cliCmd, sv.selfTopicRef)
+	if !isExternalPeer {
+		fmt.Fprintf(b, c.sessionLineFmt, sv.cliCmd, sv.cliCmd, sv.selfTopicRef)
+	}
 	fmt.Fprintf(b, c.peerLineFmt, sv.cliCmd, sv.cliCmd)
 	if hasTeammates {
 		fmt.Fprintf(b, c.peerDMSameFmt, sv.cliCmd, sv.cliCmd)
 	} else {
 		fmt.Fprintf(b, c.peerDMNoTeamFmt, sv.cliCmd)
 	}
-	fmt.Fprintf(b, c.subtopicLineFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd)
+	if !isExternalPeer {
+		fmt.Fprintf(b, c.subtopicLineFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd)
+	}
 }
 
 func writeSystemOutputAndWorks(b *strings.Builder, cliEnabled bool, sv systemPromptShellVars, c *systemPromptCopy) {
