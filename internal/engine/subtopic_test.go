@@ -238,7 +238,7 @@ func TestSpawnSubtopicDailyCrossProjectAndStandalone(t *testing.T) {
 	}
 
 	msgs1, _ := st.ListMessages(ctx, res1.Topic.ID, 0)
-	if len(msgs1) == 0 || !strings.Contains(msgs1[0].SenderName, "伙伴转派") {
+	if len(msgs1) == 0 || msgs1[0].AgentID != "claude" || !strings.Contains(msgs1[0].SenderName, "伙伴转派") {
 		t.Fatalf("expected zh companion transfer sender label, got %+v", msgs1)
 	}
 	waitRoutingNote(res1.Topic.ID, "由伙伴对话转派")

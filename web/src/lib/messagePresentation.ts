@@ -147,7 +147,35 @@ export function formatGroupCatByline(
   return `${ownerTag} · ${tr("回复", "re:", locale)} ${group.replyTo}`;
 }
 
+// Match only generated first-turn bylines, including legacy rows without a member ID.
+export function dispatchByline(m: { senderType: string; agentId?: string; senderName?: string; seq?: number; channel?: string }) {
+  if (m.senderType !== "user" || m.seq !== 1 || m.channel !== "public") return;
+  if (m.agentId === "system:agent-spawn") {
+    const name = tr("未知成员", "Unknown member");
+    return { original: tr("未知成员（派单）", "Unknown member (Assignment)"), name, label: tr("派单", "Assignment") };
+  }
+  const match = /^(.+)(?:（(派生任务|伙伴转派|转派任务)）| \((Spawned|Companion handoff|Delegated)\))$/s.exec(m.senderName ?? "");
+  if (match) return { original: match[0], name: match[1], label: match[2] ?? match[3] };
+}
+
+type DispatchSpeaker = {
+  kind: "dispatch";
+  catName: string;
+  label: string;
+  catAgent: Pick<Agent, "name" | "displayName" | "avatar" | "color" | "adapter">;
+  known: boolean;
+};
+
+export type TimelineSpeaker = NormalizedGroupMessage | DispatchSpeaker;
+
+export function speakerContent(speaker: TimelineSpeaker, content: string) {
+  return speaker.kind === "dispatch" && content === "-"
+    ? tr("这条派单只保存了 `-`", "Only `-` was saved for this assignment")
+    : content;
+}
+
 export interface TimelineMessageContext {
+  agentMap?: ReadonlyMap<string, Agent>;
   topicExternalKey?: string;
   groupMembers?: readonly CatGroupMember[];
   locale?: Locale;
@@ -156,6 +184,7 @@ export interface TimelineMessageContext {
 export type ClassifiedTimelineMessage =
   | { kind: "friend_glass" }
   | { kind: "user" }
+  | { kind: "dispatch"; group: DispatchSpeaker }
   | { kind: "group_human"; group: Extract<NormalizedGroupMessage, { kind: "human" }> }
   | { kind: "group_cat"; group: Extract<NormalizedGroupMessage, { kind: "cat" }> }
   | { kind: "event" }
@@ -168,13 +197,22 @@ export type ClassifiedTimelineMessage =
  * across both desktop and mobile renderers.
  */
 export function classifyTimelineMessage(
-  message: Pick<Message, "channel" | "senderType" | "senderName" | "peerTopicId" | "eventMeta">,
+  message: Pick<Message, "seq" | "agentId" | "channel" | "senderType" | "senderName" | "peerTopicId" | "eventMeta">,
   ctx: TimelineMessageContext = {},
 ): ClassifiedTimelineMessage {
   if (isFlatFriendTopicMessage(message, ctx.topicExternalKey)) {
     return { kind: "friend_glass" };
   }
   if (message.senderType === "user") {
+    const byline = dispatchByline(message);
+    if (byline) {
+      const id = message.agentId;
+      const agent = id && id !== "system:agent-spawn" ? ctx.agentMap?.get(id) : undefined;
+      return { kind: "dispatch", group: {
+        kind: "dispatch", catName: byline.name, label: byline.label, known: !!agent,
+        catAgent: agent ?? { displayName: byline.name, name: "", avatar: "mono:?", color: "", adapter: "" },
+      } };
+    }
     return { kind: "user" };
   }
   if (message.senderType === "event") {

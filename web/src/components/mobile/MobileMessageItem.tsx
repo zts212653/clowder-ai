@@ -23,7 +23,8 @@ import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/mess
 import {
   classifyTimelineMessage,
   formatGroupCatByline,
-  type NormalizedGroupMessage,
+  speakerContent,
+  type TimelineSpeaker,
 } from "../../lib/messagePresentation";
 import { useAgentSilenceHint } from "../../lib/useAgentSilenceHint";
 import { workQuote } from "../../lib/works";
@@ -128,7 +129,7 @@ function MobileGroupMessage({
   onOpenLightbox,
 }: {
   msg: Message;
-  group: NormalizedGroupMessage;
+  group: TimelineSpeaker;
   topicId: string;
   agents: Agent[];
   worksList?: Work[];
@@ -141,7 +142,7 @@ function MobileGroupMessage({
 }) {
   const { L, resolvedLocale } = useI18n();
   const atts = msg.attachments ?? [];
-  const isCat = group.kind === "cat";
+  const isCat = group.kind !== "human";
   const senderLabel = isCat ? group.catName : group.ownerName;
 
   const head = (
@@ -149,7 +150,7 @@ function MobileGroupMessage({
       <div className="m-msg-agent-who">
         <span className="msg-author-group">
           {isCat ? (
-            <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.compact} showHarnessCorner={group.kind === "cat" || group.known} />
           ) : (
             <HumanAvatar
               name={group.ownerName}
@@ -160,14 +161,15 @@ function MobileGroupMessage({
           )}
           <span className="m-msg-agent-name">{senderLabel}</span>
         </span>
-        {isCat && (
+        {group.kind === "dispatch" && <span className="m-msg-group-owner">{group.label}</span>}
+        {group.kind === "cat" && (
           <span className="m-msg-group-owner">
             {formatGroupCatByline(group, resolvedLocale)}
           </span>
         )}
       </div>
       <div className="m-msg-agent-acts">
-        {isCat && isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
+        {group.kind === "cat" && isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
         <span className="m-msg-agent-time">{formatMsgTime(msg.createdAt)}</span>
         {msg.content?.trim() && (
           <button
@@ -185,12 +187,12 @@ function MobileGroupMessage({
 
   const md = msg.content ? (
     <MarkdownContent
-      content={msg.content}
+      content={speakerContent(group, msg.content)}
       topicId={topicId}
       agents={agents}
       works={worksList}
       compact={!isCat}
-      untrusted
+      untrusted={group.kind !== "dispatch"}
       onOpenFile={onOpenFile}
       onOpenWork={openWork}
       onOpenLightbox={onOpenLightbox}
@@ -243,6 +245,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
   const [preview, setPreview] = useState<{ id: string; version?: number; title: string } | null>(null);
 
   const classified = classifyTimelineMessage(msg, {
+    agentMap: agentById,
     topicExternalKey,
     groupMembers,
     locale: resolvedLocale,
@@ -319,7 +322,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       />
     );
   }
-  if (classified.kind === "group_cat" || classified.kind === "group_human") {
+  if (classified.kind === "dispatch" || classified.kind === "group_cat" || classified.kind === "group_human") {
     return (
       <MobileGroupMessage
         {...shared}

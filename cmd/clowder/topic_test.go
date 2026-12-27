@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -54,14 +57,24 @@ func TestTopicCLISpawnRelationsAndTags(t *testing.T) {
 	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	t.Setenv("CLOWDER_AGENT_ID", "claude")
 
+	for _, input := range []io.Reader{strings.NewReader("\xff"), strings.NewReader(" \n"), strings.NewReader(strings.Repeat("x", store.MaxContentBytes+1))} {
+		if err := runTopicCLI([]string{"fork", "invalid", "--prompt", "-"}, "", input, io.Discard); err == nil {
+			t.Fatal("accepted invalid, blank or oversized prompt")
+		}
+	}
+	if err := runTopicCLI([]string{"new", "invalid", "--prompt", "-"}, "", iotest.ErrReader(io.ErrUnexpectedEOF), io.Discard); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("prompt read error: %v", err)
+	}
+
 	// 1. Spawn a native child subtopic via CLI
+	prompt := strings.Repeat("定位路径大小写问题\n", 3000) + "末行"
 	var spawnOut bytes.Buffer
 	if err := runTopicCLI([]string{
 		"spawn", "Windows 路径修复",
 		"--to", "codex",
-		"--prompt", "定位路径大小写问题",
+		"--prompt", "-",
 		"--json",
-	}, "", nil, &spawnOut); err != nil {
+	}, "", strings.NewReader(prompt), &spawnOut); err != nil {
 		t.Fatalf("topic spawn failed: %v", err)
 	}
 	var spawned engine.SpawnSubtopicResult
@@ -73,6 +86,11 @@ func TestTopicCLISpawnRelationsAndTags(t *testing.T) {
 	}
 	if len(spawned.WokeTargets) != 1 || spawned.WokeTargets[0] != "codex" {
 		t.Fatalf("expected codex woken, got %#v", spawned.WokeTargets)
+	}
+
+	msgs, err := st.ListMessages(ctx, spawned.Topic.ID, 0)
+	if err != nil || len(msgs) == 0 || msgs[0].AgentID != "claude" || msgs[0].Content != prompt {
+		t.Fatalf("spawn lost sender or multiline prompt: %v", err)
 	}
 
 	// 2. Check relations from spawned topic sees parent
