@@ -428,6 +428,9 @@ ready:
 			select {
 			case msg, ok := <-c.resCh:
 				if ok && msg.ID == id && msg.Result != nil {
+					if errors.Is(ctx.Err(), context.Canceled) {
+						return *msg.Result, ErrCanceled
+					}
 					if msg.Error != "" {
 						return *msg.Result, errors.New(msg.Error)
 					}

@@ -559,6 +559,17 @@ func runElevatedCommand(ctx context.Context, req ExecRequest) (ExecResult, error
 		_ = windows.CloseHandle(pi.Process)
 		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("绑定 Windows Job Object 失败: %w", err)
 	}
+	if ctx.Err() != nil {
+		_ = windows.CloseHandle(job)
+		job = 0
+		_ = windows.TerminateProcess(pi.Process, 1)
+		_ = windows.CloseHandle(pi.Thread)
+		_ = windows.CloseHandle(pi.Process)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, fmt.Errorf("管理员命令执行超时（上限 %s）", req.Timeout)
+		}
+		return ExecResult{ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}, ErrCanceled
+	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		_ = windows.TerminateProcess(pi.Process, 1)
 		_ = windows.CloseHandle(pi.Thread)

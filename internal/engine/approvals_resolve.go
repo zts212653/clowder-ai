@@ -114,9 +114,10 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		return store.Approval{}, execErr
 	}
 
+	persistCtx := context.WithoutCancel(ctx)
 	e.publishApprovalUpdated(settled)
-	e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
-	e.publishApprovalReceipt(ctx, settled, decidedBy)
+	e.reconcileTopicAfterApprovalChange(persistCtx, settled.TopicID)
+	e.publishApprovalReceipt(persistCtx, settled, decidedBy)
 
 	applog.Info("engine", "approval.resolved",
 		"id", settled.ID,
@@ -185,14 +186,15 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 	if settled.Status != store.ApprovalApproved || settled.Kind != store.ApprovalKindAction {
 		return settled, nil
 	}
+	persistCtx := context.WithoutCancel(ctx)
 	handler, ok := e.lookupApprovalHandler(settled.ActionType)
 	if !ok {
 		errMsg := i18n.Pick(
-			e.resolvedLocale(ctx),
+			e.resolvedLocale(persistCtx),
 			fmt.Sprintf("未注册的 actionType %q，服务端未执行", settled.ActionType),
 			fmt.Sprintf("unregistered actionType %q; not executed on server", settled.ActionType),
 		)
-		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", errMsg)
+		updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecFailed, "", "", errMsg)
 		if uErr != nil {
 			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
@@ -210,7 +212,7 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		}
 	}
 	if execErr != nil {
-		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error())
+		updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error())
 		if uErr != nil {
 			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
@@ -222,7 +224,7 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
 		return updated, nil
 	}
-	updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
+	updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
 	if uErr != nil {
 		applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 		settled.ExecStatus = store.ApprovalExecFailed

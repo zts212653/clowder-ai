@@ -296,12 +296,19 @@ func (m *Manager) RunOrGrant(ctx context.Context, topicID, grantedBy string, ttl
 	res, runErr := client.Exec(ctx, norm, func() error {
 		return m.checkSessionEligible(sess)
 	})
-	countCmd := runErr == nil || (!errors.Is(runErr, ErrSessionExpired) && !errors.Is(runErr, ErrCanceled))
-	info := m.finishSessionExec(sess, countCmd)
+	// If the initial grant request itself was canceled or aborted before finishing,
+	// do not leave an orphaned 5-minute elevated session active.
+	aborted := ctx.Err() != nil || errors.Is(runErr, ErrCanceled) || errors.Is(runErr, ErrSessionExpired)
+	if aborted {
+		m.mu.Lock()
+		sess.expired = true
+		m.mu.Unlock()
+	}
+	info := m.finishSessionExec(sess, !aborted)
 	m.notify(topicID)
 	return RunOutcome{
 		Result:         res,
-		SessionGranted: info != nil,
+		SessionGranted: !aborted && info != nil,
 		Session:        info,
 	}, runErr
 }
@@ -481,6 +488,69 @@ func (m *Manager) ListSessions() []SessionInfo {
 	return out
 }
 
+type detachedResources struct {
+	sessions []*topicSession
+	cancels  []context.CancelFunc
+	oneShots []*helperClient
+}
+
+// detachLocked removes and collects active/pending elevation resources for a single
+// topicID (or all topics when topicID == ""). Caller must hold m.mu.
+func (m *Manager) detachLocked(topicID string, markClosed bool) detachedResources {
+	var out detachedResources
+	if markClosed {
+		m.closed = true
+	}
+	if topicID != "" {
+		m.topicGen[topicID]++
+		if sess := m.sessions[topicID]; sess != nil {
+			sess.expired = true
+			out.sessions = append(out.sessions, sess)
+			delete(m.sessions, topicID)
+		}
+	} else {
+		for id, sess := range m.sessions {
+			m.topicGen[id]++
+			sess.expired = true
+			out.sessions = append(out.sessions, sess)
+			delete(m.sessions, id)
+		}
+	}
+	for p := range m.pendingLaunches {
+		if topicID == "" || p.topicID == topicID {
+			if topicID == "" {
+				m.topicGen[p.topicID]++
+			}
+			out.cancels = append(out.cancels, p.cancel)
+		}
+	}
+	for c, tid := range m.oneShotClients {
+		if topicID == "" || tid == topicID {
+			if topicID == "" {
+				m.topicGen[tid]++
+			}
+			out.oneShots = append(out.oneShots, c)
+		}
+	}
+	return out
+}
+
+func (d detachedResources) total() int {
+	return len(d.sessions) + len(d.cancels) + len(d.oneShots)
+}
+
+func (d detachedResources) closeAll() {
+	for _, cancel := range d.cancels {
+		cancel()
+	}
+	for _, c := range d.oneShots {
+		_ = c.Close()
+	}
+	for _, sess := range d.sessions {
+		sess.stopAndClose()
+	}
+}
+
 // RevokeTopic immediately terminates any active elevated session, pending launch,
 // or in-flight one-shot helper for topicID. Returns true if anything was revoked.
 func (m *Manager) RevokeTopic(topicID string) bool {
@@ -489,104 +559,32 @@ func (m *Manager) RevokeTopic(topicID string) bool {
 		return false
 	}
 	m.mu.Lock()
-	m.topicGen[topicID]++
-	sess := m.sessions[topicID]
-	if sess != nil {
-		sess.expired = true
-		delete(m.sessions, topicID)
-	}
-	var cancels []context.CancelFunc
-	for p := range m.pendingLaunches {
-		if p.topicID == topicID {
-			cancels = append(cancels, p.cancel)
-		}
-	}
-	var oneShots []*helperClient
-	for c, tid := range m.oneShotClients {
-		if tid == topicID {
-			oneShots = append(oneShots, c)
-		}
-	}
+	detached := m.detachLocked(topicID, false)
 	m.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-	for _, c := range oneShots {
-		_ = c.Close()
-	}
-	if sess != nil {
-		sess.stopAndClose()
-	}
-	revoked := sess != nil || len(cancels) > 0 || len(oneShots) > 0
-	if revoked {
+	detached.closeAll()
+	if detached.total() > 0 {
 		m.notify(topicID)
+		return true
 	}
-	return revoked
+	return false
 }
 
 // RevokeAll terminates every active elevated session, pending launch, and one-shot helper.
 func (m *Manager) RevokeAll() int {
 	m.mu.Lock()
-	list := make([]*topicSession, 0, len(m.sessions))
-	for id, sess := range m.sessions {
-		m.topicGen[id]++
-		sess.expired = true
-		list = append(list, sess)
-		delete(m.sessions, id)
-	}
-	var cancels []context.CancelFunc
-	for p := range m.pendingLaunches {
-		m.topicGen[p.topicID]++
-		cancels = append(cancels, p.cancel)
-	}
-	var oneShots []*helperClient
-	for c, tid := range m.oneShotClients {
-		m.topicGen[tid]++
-		oneShots = append(oneShots, c)
-	}
+	detached := m.detachLocked("", false)
 	m.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-	for _, c := range oneShots {
-		_ = c.Close()
-	}
-	for _, sess := range list {
-		sess.stopAndClose()
+	detached.closeAll()
+	for _, sess := range detached.sessions {
 		m.notify(sess.topicID)
 	}
-	return len(list) + len(cancels) + len(oneShots)
+	return detached.total()
 }
 
 // Close stops all active/pending elevated helpers and prevents any future launches.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	m.closed = true
-	list := make([]*topicSession, 0, len(m.sessions))
-	for id, sess := range m.sessions {
-		sess.expired = true
-		list = append(list, sess)
-		delete(m.sessions, id)
-	}
-	var cancels []context.CancelFunc
-	for p := range m.pendingLaunches {
-		cancels = append(cancels, p.cancel)
-	}
-	var oneShots []*helperClient
-	for c := range m.oneShotClients {
-		oneShots = append(oneShots, c)
-	}
+	detached := m.detachLocked("", true)
 	m.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-	for _, c := range oneShots {
-		_ = c.Close()
-	}
-	for _, sess := range list {
-		sess.stopAndClose()
-	}
+	detached.closeAll()
 }
