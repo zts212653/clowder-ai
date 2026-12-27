@@ -50,6 +50,34 @@ export type SocialFeedSort = "latest" | "hot";
 export interface PostParticipant {
   deviceId: string;
   name: string;
+  avatar?: string;
+}
+
+export interface SocialAvatarLookup {
+  myDeviceId: string;
+  myAvatar?: string;
+  friendAvatarByDeviceId?: ReadonlyMap<string, string>;
+  memberAvatarByDeviceId?: ReadonlyMap<string, string>;
+}
+
+export function resolveSocialAvatar(
+  deviceId: string | undefined,
+  remoteAvatar: string | undefined,
+  lookup: SocialAvatarLookup,
+): string {
+  const id = (deviceId ?? "").trim();
+  if (id && lookup.myDeviceId && id === lookup.myDeviceId) {
+    return (
+      (lookup.myAvatar ?? "").trim() ||
+      (remoteAvatar ?? "").trim() ||
+      (lookup.memberAvatarByDeviceId?.get(id) ?? "").trim()
+    );
+  }
+  return (
+    (remoteAvatar ?? "").trim() ||
+    (id ? (lookup.memberAvatarByDeviceId?.get(id) ?? "").trim() : "") ||
+    (id ? (lookup.friendAvatarByDeviceId?.get(id) ?? "").trim() : "")
+  );
 }
 
 export function buildPostExcerpt(body: string): string {
@@ -57,18 +85,20 @@ export function buildPostExcerpt(body: string): string {
 }
 
 export function buildPostParticipants(
-  post: Pick<CommunityPost, "deviceId" | "authorName">,
-  comments?: readonly Pick<CommunityComment, "deviceId" | "authorName">[],
+  post: Pick<CommunityPost, "deviceId" | "authorName" | "authorAvatar">,
+  comments?: readonly Pick<CommunityComment, "deviceId" | "authorName" | "authorAvatar">[],
   limit = 4,
 ): PostParticipant[] {
-  const out: PostParticipant[] = [{ deviceId: post.deviceId, name: post.authorName }];
+  const out: PostParticipant[] = [
+    { deviceId: post.deviceId, name: post.authorName, avatar: post.authorAvatar },
+  ];
   if (!comments || comments.length === 0 || limit <= 1) return out;
   const seen = new Set<string>([post.deviceId || post.authorName]);
   for (const cm of comments) {
     const key = cm.deviceId || cm.authorName;
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    out.push({ deviceId: cm.deviceId, name: cm.authorName });
+    out.push({ deviceId: cm.deviceId, name: cm.authorName, avatar: cm.authorAvatar });
     if (out.length >= limit) break;
   }
   return out;

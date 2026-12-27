@@ -372,3 +372,65 @@ func TestSocialAgentLikeAndCommentPolicies(t *testing.T) {
 		t.Fatalf("expected 403 when cardLike=off, got %d", lOffResp.StatusCode)
 	}
 }
+
+func TestSocialProfileCarriesAndSyncsLocalUserAvatar(t *testing.T) {
+	t.Parallel()
+	srv, apiTS, _, _, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	// 1. Set local user avatar before publishing: unpublished profile must stay unpublished.
+	putAvatar := func(av string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"name": "无限", "avatar": av})
+		req, _ := http.NewRequest(http.MethodPut, apiTS.URL+"/api/v1/user-profile", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("put user-profile: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("put user-profile status=%d", resp.StatusCode)
+		}
+	}
+
+	putAvatar("emoji:🐾")
+	if srv.remoteState.social.Config().Published {
+		t.Fatalf("updating local avatar must never auto-publish an unpublished plaza card")
+	}
+
+	// 2. Publishing without explicit avatar auto-fills local user avatar on relay.
+	pubBody, _ := json.Marshal(relay.CommunityProfileInput{
+		DisplayName: "无限",
+		Bio:         "AI 探索者",
+		Circles:     []string{"rsi"},
+		GateMode:    "open",
+	})
+	pubReq, _ := http.NewRequest(http.MethodPut, apiTS.URL+"/api/v1/social/profile", bytes.NewReader(pubBody))
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubResp, err := http.DefaultClient.Do(pubReq)
+	if err != nil {
+		t.Fatalf("publish profile: %v", err)
+	}
+	var pubOut struct {
+		Profile relay.CommunityProfile `json:"profile"`
+	}
+	_ = json.NewDecoder(pubResp.Body).Decode(&pubOut)
+	_ = pubResp.Body.Close()
+	if pubResp.StatusCode != http.StatusOK || pubOut.Profile.Avatar != "emoji:🐾" {
+		t.Fatalf("expected published profile to auto-fill local avatar, status=%d prof=%+v", pubResp.StatusCode, pubOut.Profile)
+	}
+
+	// 3. Updating local avatar after publish asynchronously syncs to relay.
+	putAvatar("mono:sage")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
+		if live != nil && live.Avatar == "mono:sage" {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
+	t.Fatalf("expected published plaza profile avatar to sync to mono:sage, got %+v", live)
+}

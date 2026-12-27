@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 func signedCommunityReq(t *testing.T, id *IdentityKey, method, fullURL string, bodyObj any) *http.Request {
@@ -258,5 +261,92 @@ func TestCommunityDisabledReturns501(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotImplemented {
 		t.Fatalf("disabled status=%d, want 501", resp.StatusCode)
+	}
+}
+
+func TestCommunityProfileAvatarSanitizationPropagationAndMigration(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// Simulate an existing pre-avatar community.db lacking the avatar column.
+	dbPath := filepath.Join(dir, "community.db")
+	legacyDB, err := sqliteutil.OpenWAL("file:"+filepath.ToSlash(dbPath), "_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	if _, err := legacyDB.Exec(`
+		CREATE TABLE community_profiles (
+			device_id TEXT PRIMARY KEY,
+			sign_pub TEXT NOT NULL,
+			display_name TEXT NOT NULL,
+			bio TEXT NOT NULL DEFAULT '',
+			now_text TEXT NOT NULL DEFAULT '',
+			now_updated_at TEXT NOT NULL,
+			looking_for TEXT NOT NULL DEFAULT '',
+			tags_json TEXT NOT NULL DEFAULT '[]',
+			circles_json TEXT NOT NULL DEFAULT '[]',
+			gate_mode TEXT NOT NULL DEFAULT 'cat_screen',
+			updated_at TEXT NOT NULL,
+			banned INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO community_profiles (device_id, sign_pub, display_name, now_updated_at, updated_at)
+		VALUES ('legacy-dev', 'pub0', '老用户', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+	`); err != nil {
+		t.Fatalf("seed legacy schema: %v", err)
+	}
+	_ = legacyDB.Close()
+
+	cs, err := OpenCommunityStore(dir)
+	if err != nil {
+		t.Fatalf("open migrated community store: %v", err)
+	}
+	defer cs.Close()
+
+	now := time.Now().UTC()
+	legacyProf, err := cs.GetProfile(context.Background(), "legacy-dev", now)
+	if err != nil || legacyProf.DisplayName != "老用户" || legacyProf.Avatar != "" {
+		t.Fatalf("legacy profile after migration = %+v, err=%v", legacyProf, err)
+	}
+
+	// Unsafe SVG/external avatar must be stripped; safe emoji/mono avatar propagates to posts & comments.
+	badProf, err := cs.UpsertProfile(context.Background(), "dev-bad", "pub-bad", CommunityProfileInput{
+		DisplayName: "Bad",
+		Avatar:      "data:image/svg+xml;base64,PHN2Zy8+",
+		Circles:     []string{"rsi"},
+	}, now)
+	if err != nil || badProf.Avatar != "" {
+		t.Fatalf("expected unsafe svg avatar stripped, got %+v err=%v", badProf, err)
+	}
+
+	okProf, err := cs.UpsertProfile(context.Background(), "dev-ok", "pub-ok", CommunityProfileInput{
+		DisplayName: "无限",
+		Avatar:      "emoji:🐾",
+		Circles:     []string{"rsi"},
+	}, now)
+	if err != nil || okProf.Avatar != "emoji:🐾" {
+		t.Fatalf("expected avatar preserved on profile, got %+v err=%v", okProf, err)
+	}
+
+	post, err := cs.CreatePost(context.Background(), "dev-ok", CommunityPostInput{
+		CircleID: "rsi",
+		Kind:     "finding",
+		Title:    "头像透传验证",
+		Body:     "正文",
+	}, now)
+	if err != nil || post.AuthorAvatar != "emoji:🐾" {
+		t.Fatalf("expected authorAvatar on created post, got %+v err=%v", post, err)
+	}
+
+	feed, err := cs.ListFeed(context.Background(), "dev-ok", "rsi", "", 10, now)
+	if err != nil || len(feed) != 1 || feed[0].AuthorAvatar != "emoji:🐾" {
+		t.Fatalf("expected authorAvatar on feed, got %+v err=%v", feed, err)
+	}
+
+	cm, err := cs.CreateComment(context.Background(), "dev-ok", post.ID, "回复一条", now)
+	if err != nil || cm.AuthorAvatar != "emoji:🐾" {
+		t.Fatalf("expected authorAvatar on created comment, got %+v err=%v", cm, err)
+	}
+	cmts, err := cs.ListComments(context.Background(), post.ID, 10)
+	if err != nil || len(cmts) != 1 || cmts[0].AuthorAvatar != "emoji:🐾" {
+		t.Fatalf("expected authorAvatar on listed comments, got %+v err=%v", cmts, err)
 	}
 }

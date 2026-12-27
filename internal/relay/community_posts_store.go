@@ -71,12 +71,13 @@ func (s *CommunityStore) CreatePost(ctx context.Context, deviceID string, in Com
 		return CommunityPost{}, err
 	}
 
-	authorName, authorPub, authorGate := s.authorMetaLocked(ctx, deviceID)
+	authorName, authorAvatar, authorPub, authorGate := s.authorMetaLocked(ctx, deviceID)
 	return CommunityPost{
 		ID:            postID,
 		CircleID:      circleID,
 		DeviceID:      deviceID,
 		AuthorName:    authorName,
+		AuthorAvatar:  authorAvatar,
 		AuthorSignPub: authorPub,
 		AuthorGate:    authorGate,
 		Kind:          kind,
@@ -149,7 +150,7 @@ func (s *CommunityStore) ListFeed(ctx context.Context, viewerDeviceID, circleID,
 	args := []any{}
 	sqlStr := `
 		SELECT p.id, p.circle_id, p.device_id,
-		       COALESCE(pr.display_name, ''), COALESCE(pr.sign_pub, ''), COALESCE(pr.gate_mode, 'cat_screen'),
+		       COALESCE(pr.display_name, ''), COALESCE(pr.avatar, ''), COALESCE(pr.sign_pub, ''), COALESCE(pr.gate_mode, 'cat_screen'),
 		       p.kind, p.title, p.body, p.likes_count, p.comments_count, p.created_at
 		FROM community_posts p
 		LEFT JOIN community_profiles pr ON pr.device_id = p.device_id
@@ -171,7 +172,7 @@ func (s *CommunityStore) ListFeed(ctx context.Context, viewerDeviceID, circleID,
 		var p CommunityPost
 		if err := rows.Scan(
 			&p.ID, &p.CircleID, &p.DeviceID,
-			&p.AuthorName, &p.AuthorSignPub, &p.AuthorGate,
+			&p.AuthorName, &p.AuthorAvatar, &p.AuthorSignPub, &p.AuthorGate,
 			&p.Kind, &p.Title, &p.Body, &p.LikesCount, &p.CommentsCount, &p.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -287,7 +288,7 @@ func (s *CommunityStore) ListComments(ctx context.Context, postID string, limit 
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT c.id, c.post_id, c.device_id, COALESCE(pr.display_name, ''), c.body, c.created_at
+		SELECT c.id, c.post_id, c.device_id, COALESCE(pr.display_name, ''), COALESCE(pr.avatar, ''), c.body, c.created_at
 		FROM community_comments c
 		LEFT JOIN community_profiles pr ON pr.device_id = c.device_id
 		WHERE c.post_id = ? AND c.hidden = 0 AND COALESCE(pr.banned, 0) = 0
@@ -301,7 +302,7 @@ func (s *CommunityStore) ListComments(ctx context.Context, postID string, limit 
 	out := make([]CommunityComment, 0)
 	for rows.Next() {
 		var cm CommunityComment
-		if err := rows.Scan(&cm.ID, &cm.PostID, &cm.DeviceID, &cm.AuthorName, &cm.Body, &cm.CreatedAt); err != nil {
+		if err := rows.Scan(&cm.ID, &cm.PostID, &cm.DeviceID, &cm.AuthorName, &cm.AuthorAvatar, &cm.Body, &cm.CreatedAt); err != nil {
 			return nil, err
 		}
 		if cm.AuthorName == "" {
@@ -379,14 +380,15 @@ func (s *CommunityStore) CreateComment(ctx context.Context, deviceID, postID, ra
 		return CommunityComment{}, err
 	}
 
-	authorName, _, _ := s.authorMetaLocked(ctx, deviceID)
+	authorName, authorAvatar, _, _ := s.authorMetaLocked(ctx, deviceID)
 	return CommunityComment{
-		ID:         cid,
-		PostID:     postID,
-		DeviceID:   deviceID,
-		AuthorName: authorName,
-		Body:       body,
-		CreatedAt:  createdAt,
+		ID:           cid,
+		PostID:       postID,
+		DeviceID:     deviceID,
+		AuthorName:   authorName,
+		AuthorAvatar: authorAvatar,
+		Body:         body,
+		CreatedAt:    createdAt,
 	}, nil
 }
 
@@ -508,12 +510,12 @@ func (s *CommunityStore) SetPostHidden(ctx context.Context, postID string, hidde
 	return err
 }
 
-func (s *CommunityStore) authorMetaLocked(ctx context.Context, deviceID string) (name, signPub, gate string) {
-	err := s.db.QueryRowContext(ctx, `SELECT display_name, sign_pub, gate_mode FROM community_profiles WHERE device_id = ?`, deviceID).Scan(&name, &signPub, &gate)
+func (s *CommunityStore) authorMetaLocked(ctx context.Context, deviceID string) (name, avatar, signPub, gate string) {
+	err := s.db.QueryRowContext(ctx, `SELECT display_name, COALESCE(avatar, ''), sign_pub, gate_mode FROM community_profiles WHERE device_id = ?`, deviceID).Scan(&name, &avatar, &signPub, &gate)
 	if err != nil || strings.TrimSpace(name) == "" {
-		return shortDeviceLabel(deviceID), signPub, "cat_screen"
+		return shortDeviceLabel(deviceID), avatar, signPub, "cat_screen"
 	}
-	return name, signPub, gate
+	return name, avatar, signPub, gate
 }
 
 func shortDeviceLabel(deviceID string) string {

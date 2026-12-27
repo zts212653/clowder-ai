@@ -37,6 +37,7 @@ export interface MyProfileHeaderProps {
 function MyVisibilityMenu({
   socialState,
   titleName,
+  effectiveAvatar,
   published,
   shownGate,
   onOpenEditProfile,
@@ -45,6 +46,7 @@ function MyVisibilityMenu({
 }: {
   socialState: SocialStateView;
   titleName: string;
+  effectiveAvatar: string;
   published: boolean;
   shownGate?: SocialGateMode;
   onOpenEditProfile: () => void;
@@ -88,6 +90,7 @@ function MyVisibilityMenu({
     try {
       const res = await api.publishSocialProfile({
         displayName,
+        avatar: effectiveAvatar || (published ? remote?.avatar : "") || draft.avatar || "",
         bio: (published ? remote?.bio : "") || draft.bio || "",
         nowText: (published ? remote?.nowText : "") || draft.nowText || "",
         lookingFor: (published ? remote?.lookingFor : "") || draft.lookingFor || "",
@@ -264,6 +267,7 @@ export function MyProfileHeader({
               <MyVisibilityMenu
                 socialState={socialState}
                 titleName={titleName}
+                effectiveAvatar={effectiveAvatar}
                 published={published}
                 shownGate={shownGate}
                 onOpenEditProfile={onOpenEditProfile}

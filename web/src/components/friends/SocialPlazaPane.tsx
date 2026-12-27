@@ -16,11 +16,13 @@ import {
   buildCatScoutPrompt,
   filterAndSortSocialPosts,
   resolvePostLastActivity,
+  resolveSocialAvatar,
   socialPlazaCacheKey,
   type SocialFeedSort,
   type SocialKindFilter,
   type SocialPlazaCacheEntry,
 } from "../../lib/socialPlaza";
+import { useUserProfile } from "../../lib/uiStyle";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { SearchField } from "../../ui/SearchField";
 import {
@@ -36,6 +38,7 @@ export interface MemberPeekTarget {
   deviceId: string;
   signPub?: string;
   displayName: string;
+  avatar?: string;
   bio?: string;
   nowText?: string;
   lookingFor?: string;
@@ -415,6 +418,7 @@ function SocialMembersSection({
   myDeviceId,
   friendIds,
   submittedQuery,
+  resolveAvatar,
   onPeekMember,
   onOpenFriend,
   onGoToMe,
@@ -423,6 +427,7 @@ function SocialMembersSection({
   myDeviceId: string;
   friendIds: ReadonlySet<string>;
   submittedQuery: string;
+  resolveAvatar: (deviceId: string, remoteAvatar?: string) => string;
   onPeekMember: (target: MemberPeekTarget) => void;
   onOpenFriend: (deviceId: string) => void;
   onGoToMe: () => void;
@@ -444,29 +449,34 @@ function SocialMembersSection({
   }
   return (
     <div className="social-member-grid">
-      {members.map((member) => (
-        <SocialMemberCard
-          key={member.deviceId}
-          member={member}
-          myDeviceId={myDeviceId}
-          isFriend={friendIds.has(member.deviceId)}
-          onPeek={() =>
-            onPeekMember({
-              deviceId: member.deviceId,
-              signPub: member.signPub,
-              displayName: member.displayName,
-              bio: member.bio,
-              nowText: member.nowText,
-              lookingFor: member.lookingFor,
-              tags: member.tags,
-              gateMode: member.gateMode,
-              updatedAt: member.nowUpdatedAt || member.updatedAt,
-            })
-          }
-          onOpenFriend={() => onOpenFriend(member.deviceId)}
-          onGoToMe={onGoToMe}
-        />
-      ))}
+      {members.map((member) => {
+        const avatar = resolveAvatar(member.deviceId, member.avatar);
+        return (
+          <SocialMemberCard
+            key={member.deviceId}
+            member={member}
+            avatar={avatar}
+            myDeviceId={myDeviceId}
+            isFriend={friendIds.has(member.deviceId)}
+            onPeek={() =>
+              onPeekMember({
+                deviceId: member.deviceId,
+                signPub: member.signPub,
+                displayName: member.displayName,
+                avatar,
+                bio: member.bio,
+                nowText: member.nowText,
+                lookingFor: member.lookingFor,
+                tags: member.tags,
+                gateMode: member.gateMode,
+                updatedAt: member.nowUpdatedAt || member.updatedAt,
+              })
+            }
+            onOpenFriend={() => onOpenFriend(member.deviceId)}
+            onGoToMe={onGoToMe}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -533,6 +543,38 @@ function useForumViewState({
   };
 }
 
+function useSocialAvatarResolver(
+  myDeviceId: string,
+  myAvatar: string,
+  friends: readonly FriendView[],
+  members: readonly CommunityProfile[],
+) {
+  const friendAvatarByDeviceId = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const f of friends) {
+      if (f.avatar) out.set(f.deviceId, f.avatar);
+    }
+    return out;
+  }, [friends]);
+  const memberAvatarByDeviceId = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const m of members) {
+      if (m.avatar) out.set(m.deviceId, m.avatar);
+    }
+    return out;
+  }, [members]);
+  return useCallback(
+    (deviceId: string, remoteAvatar?: string) =>
+      resolveSocialAvatar(deviceId, remoteAvatar, {
+        myDeviceId,
+        myAvatar,
+        friendAvatarByDeviceId,
+        memberAvatarByDeviceId,
+      }),
+    [myDeviceId, myAvatar, friendAvatarByDeviceId, memberAvatarByDeviceId],
+  );
+}
+
 export function SocialPlazaPane({
   socialState,
   circles,
@@ -550,6 +592,7 @@ export function SocialPlazaPane({
   onFlashNotice,
 }: SocialPlazaPaneProps) {
   const { L, resolvedLocale } = useI18n();
+  const { userProfile } = useUserProfile();
   const [subTab, setSubTab] = useState<PlazaSubTab>("feed");
   const [plazaSearchDraft, setPlazaSearchDraft] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -576,9 +619,16 @@ export function SocialPlazaPane({
   const circleNameById = useMemo(() => new Map(circles.map((c) => [c.id, c.name])), [circles]);
   const friendIds = useMemo(() => new Set(friends.map((f) => f.deviceId)), [friends]);
   const memberByDeviceId = useMemo(() => new Map(st.members.map((m) => [m.deviceId, m])), [st.members]);
+  const resolveAvatar = useSocialAvatarResolver(myDeviceId, userProfile.avatar, friends, st.members);
   const totalActive7d = circles.reduce((sum, c) => sum + (c.active7d || 0), 0);
 
-  const peekDevice = (deviceId: string, name: string, signPub?: string, gate?: string) => {
+  const peekDevice = (
+    deviceId: string,
+    name: string,
+    remoteAvatar?: string,
+    signPub?: string,
+    gate?: string,
+  ) => {
     if (myDeviceId && deviceId === myDeviceId) {
       onGoToMe();
       return;
@@ -588,6 +638,7 @@ export function SocialPlazaPane({
       deviceId,
       signPub: known?.signPub || signPub,
       displayName: known?.displayName || name,
+      avatar: resolveAvatar(deviceId, remoteAvatar || known?.avatar),
       bio: known?.bio,
       nowText: known?.nowText,
       lookingFor: known?.lookingFor,
@@ -648,6 +699,7 @@ export function SocialPlazaPane({
             myDeviceId={myDeviceId}
             commentState={st.comments.commentsByPost[forum.selectedPost.id]}
             confirmDelete={st.confirmDeletePostId === forum.selectedPost.id}
+            resolveAvatar={resolveAvatar}
             onBack={() => {
               forum.setSelectedPostId(null);
               clearDeleteConfirm();
@@ -663,9 +715,11 @@ export function SocialPlazaPane({
             }}
             onPeekAuthor={() => {
               const p = forum.selectedPost!;
-              peekDevice(p.deviceId, p.authorName, p.authorSignPub, p.authorGate);
+              peekDevice(p.deviceId, p.authorName, p.authorAvatar, p.authorSignPub, p.authorGate);
             }}
-            onPeekCommentAuthor={(cm: CommunityComment) => peekDevice(cm.deviceId, cm.authorName)}
+            onPeekCommentAuthor={(cm: CommunityComment) =>
+              peekDevice(cm.deviceId, cm.authorName, cm.authorAvatar)
+            }
             onReport={() => onOpenReport("post", forum.selectedPost!.id, forum.selectedPost!.title)}
             onBlock={() => {
               void st.handleBlockAuthor(forum.selectedPost!).then((blocked) => {
@@ -694,6 +748,7 @@ export function SocialPlazaPane({
                 circleNameById={circleNameById}
                 showCircleTag={!activeCircle}
                 commentsByPost={st.comments.commentsByPost}
+                resolveAvatar={resolveAvatar}
                 onOpenPost={(postId) => {
                   forum.setSelectedPostId(postId);
                   clearDeleteConfirm();
@@ -709,6 +764,7 @@ export function SocialPlazaPane({
           myDeviceId={myDeviceId}
           friendIds={friendIds}
           submittedQuery={submittedQuery}
+          resolveAvatar={resolveAvatar}
           onPeekMember={onPeekMember}
           onOpenFriend={onOpenFriend}
           onGoToMe={onGoToMe}

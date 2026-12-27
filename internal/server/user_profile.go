@@ -113,5 +113,8 @@ func (s *Server) handlePutUserProfile(w http.ResponseWriter, r *http.Request) {
 	resolved := s.resolveUserProfile(r.Context())
 	s.publishUserProfileUpdated(resolved)
 	s.broadcastGroupProfileAsync()
+	if cleanAvatarPtr != nil {
+		s.syncPublishedSocialAvatarAsync(resolved.Avatar)
+	}
 	writeJSON(w, http.StatusOK, resolved)
 }

@@ -50,6 +50,7 @@ type CommunityCircle struct {
 // their public cat profile card. Private local living memories are never transmitted.
 type CommunityProfileInput struct {
 	DisplayName string   `json:"displayName"`
+	Avatar      string   `json:"avatar,omitempty"`
 	Bio         string   `json:"bio"`
 	NowText     string   `json:"nowText"`
 	LookingFor  string   `json:"lookingFor"`
@@ -63,6 +64,7 @@ type CommunityProfile struct {
 	DeviceID     string   `json:"deviceId"`
 	SignPub      string   `json:"signPub"`
 	DisplayName  string   `json:"displayName"`
+	Avatar       string   `json:"avatar,omitempty"`
 	Bio          string   `json:"bio"`
 	NowText      string   `json:"nowText"`
 	NowUpdatedAt string   `json:"nowUpdatedAt"`
@@ -88,6 +90,7 @@ type CommunityPost struct {
 	CircleID      string  `json:"circleId"`
 	DeviceID      string  `json:"deviceId"`
 	AuthorName    string  `json:"authorName"`
+	AuthorAvatar  string  `json:"authorAvatar,omitempty"`
 	AuthorSignPub string  `json:"authorSignPub,omitempty"`
 	AuthorGate    string  `json:"authorGate,omitempty"`
 	Kind          string  `json:"kind"`
@@ -107,12 +110,13 @@ type CommunityCommentInput struct {
 
 // CommunityComment is a single flat comment on a circle card.
 type CommunityComment struct {
-	ID         string `json:"id"`
-	PostID     string `json:"postId"`
-	DeviceID   string `json:"deviceId"`
-	AuthorName string `json:"authorName"`
-	Body       string `json:"body"`
-	CreatedAt  string `json:"createdAt"`
+	ID           string `json:"id"`
+	PostID       string `json:"postId"`
+	DeviceID     string `json:"deviceId"`
+	AuthorName   string `json:"authorName"`
+	AuthorAvatar string `json:"authorAvatar,omitempty"`
+	Body         string `json:"body"`
+	CreatedAt    string `json:"createdAt"`
 }
 
 // CommunityReportInput is the signed payload for reporting abuse or spam.
