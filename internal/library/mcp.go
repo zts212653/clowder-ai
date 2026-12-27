@@ -458,6 +458,13 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 	switch format {
 	case fmtClaude, fmtZCode:
 		e["type"] = normalizeTransport(s)
+	case fmtCopilot:
+		if s.Remote() {
+			e["type"] = normalizeTransport(s)
+		} else {
+			e["type"] = "local"
+		}
+		e["tools"] = []string{"*"}
 	case fmtDevin, fmtKimi:
 		e["transport"] = normalizeTransport(s)
 	}
@@ -467,6 +474,13 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 			if s.Transport == "http" {
 				e["httpUrl"] = s.URL
 			} else {
+				e["url"] = s.URL
+			}
+		case fmtQwen:
+			if s.Transport == "http" {
+				e["httpUrl"] = s.URL
+			} else {
+				e["type"] = "sse"
 				e["url"] = s.URL
 			}
 		case fmtAntigravity:
@@ -495,7 +509,7 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 	}
 	if s.CallTimeout > 0 {
 		switch format {
-		case fmtClaude, fmtGemini:
+		case fmtClaude, fmtGemini, fmtQwen:
 			e["timeout"] = s.CallTimeout * 1000
 		case fmtKimi:
 			e["toolTimeoutMs"] = s.CallTimeout * 1000
@@ -505,8 +519,10 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 
 func ownedJSONKeys(format mcpFormat) []string {
 	switch format {
-	case fmtGemini:
+	case fmtGemini, fmtQwen:
 		return []string{"type", "httpUrl", "url", "headers", "command", "args", "env"}
+	case fmtCopilot:
+		return []string{"type", "url", "headers", "command", "args", "env", "tools"}
 	case fmtAntigravity:
 		return []string{"type", "serverUrl", "url", "headers", "command", "args", "env"}
 	case fmtOpenCode:

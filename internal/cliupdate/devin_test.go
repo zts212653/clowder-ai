@@ -128,12 +128,14 @@ func TestBuiltinInstallPaths(t *testing.T) {
 		"grok":        {".grok/bin/grok", ".grok/bin/grok.exe"},
 		"opencode":    {".opencode/bin/opencode", ".opencode/bin/opencode.exe"},
 		"devin":       {".local/share/devin/cli/_versions/3000.17.20/bin/devin", "AppData/Local/devin/cli/bin/devin.exe"},
+		"copilot":     {".local/bin/copilot", ".copilot/bin/copilot.exe"},
+		"cursor":      {".local/bin/cursor-agent", "AppData/Local/cursor-agent/cursor-agent.exe"},
 	}
 	mustWriteFile(t, home+"/bin/npm", "")
 	mustWriteFile(t, home+"/lib/npm.cmd", "")
 	for _, sp := range BuiltinSpecs() {
 		list := paths[sp.ID]
-		if sp.ID == "deepseek" || sp.ID == "gemini" {
+		if sp.ID == "deepseek" || sp.ID == "gemini" || sp.ID == "qwen" || sp.ID == "codebuddy" {
 			list = []string{"lib/node_modules/" + sp.NPM[0] + "/bin/" + sp.Binary}
 		}
 		if len(list) == 0 {

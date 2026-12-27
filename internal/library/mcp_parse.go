@@ -94,7 +94,7 @@ func parseJSONMCPServerEntry(name string, val any, format mcpFormat) (parsedMCPS
 	if u := firstString(mp, "serverUrl", "httpUrl", "url"); u != "" {
 		srv.URL = u
 		t := strings.ToLower(firstString(mp, "type", "transport"))
-		if t == "sse" || (format == fmtGemini && mp["httpUrl"] == nil && mp["url"] != nil && t != "http") {
+		if t == "sse" || ((format == fmtGemini || format == fmtQwen) && mp["httpUrl"] == nil && mp["url"] != nil && t != "http") {
 			srv.Transport = "sse"
 		} else {
 			srv.Transport = "http"

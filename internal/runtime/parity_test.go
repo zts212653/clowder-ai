@@ -70,9 +70,9 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 		case *ClaudeRunner, *AntigravityRunner:
 			mode = SystemPromptNativeSnapshot
 			steer = true
-		case *DeepSeekRunner, *DevinRunner, *OpenCodeRunner:
+		case *DeepSeekRunner, *DevinRunner, *OpenCodeRunner, *CopilotRunner:
 			steer = true
-		case *GeminiRunner, *KimiRunner, *GrokRunner:
+		case *GeminiRunner, *KimiRunner, *GrokRunner, *CursorRunner, *QwenRunner, *CodeBuddyRunner:
 		default:
 			t.Fatal(s.ID)
 		}

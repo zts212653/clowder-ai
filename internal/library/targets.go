@@ -26,6 +26,8 @@ const (
 	fmtZCode       mcpFormat = "zcode"       // mcp.servers.{name} with type/command/args/env
 	fmtCursor      mcpFormat = "cursor"      // mcpServers.{name} command/args/env or url/headers
 	fmtOpenCode    mcpFormat = "opencode"    // mcp.{name} with type: local|remote
+	fmtCopilot     mcpFormat = "copilot"     // mcpServers.{name} with type: local|http|sse + tools: ["*"]
+	fmtQwen        mcpFormat = "qwen"        // mcpServers.{name} with httpUrl for http and type: sse + url for sse
 	fmtCustom      mcpFormat = "custom"      // plugin-provided read_mcp / sync_mcp hook
 )
 
@@ -252,6 +254,8 @@ var projectSkillsDirs = map[string]string{
 	"cursor":      ".agents/skills",
 	"opencode":    ".agents/skills",
 	"codebuddy":   ".codebuddy/skills",
+	"copilot":     ".github/skills",
+	"qwen":        ".agents/skills",
 }
 
 var projectMCPFiles = map[string]projectMCPSpec{
@@ -266,6 +270,8 @@ var projectMCPFiles = map[string]projectMCPSpec{
 	"codebuddy":   {Rel: ".mcp.json", Format: fmtClaude},
 	"cursor":      {Rel: ".cursor/mcp.json", Format: fmtCursor},
 	"opencode":    {Rel: "opencode.json", Format: fmtOpenCode},
+	"copilot":     {Rel: ".copilot/mcp-config.json", Format: fmtCopilot},
+	"qwen":        {Rel: ".qwen/settings.json", Format: fmtQwen},
 }
 
 var projectInstrNames = map[string][]string{
@@ -280,6 +286,8 @@ var projectInstrNames = map[string][]string{
 	"codebuddy": {"CODEBUDDY.md"},
 	"cursor":    {"AGENTS.md"},
 	"grok":      {"AGENTS.md"},
+	"copilot":   {".github/copilot-instructions.md", "AGENTS.md"},
+	"qwen":      {"QWEN.md", "AGENTS.md"},
 }
 
 var projectInstrLookupOrder = map[string][]string{
@@ -292,7 +300,7 @@ const cursorFrontmatter = "---\ndescription: Clowder Library instructions\nalway
 // TargetOrder defines canonical display ordering for targets.
 var TargetOrder = []string{
 	"claude", "codex", "agy", "antigravity", "gemini", "devin", "dsh",
-	"pi", "kimi", "grok", "zcode", "codebuddy", "workbuddy", "cursor", "opencode",
+	"pi", "kimi", "grok", "copilot", "qwen", "zcode", "codebuddy", "workbuddy", "cursor", "opencode",
 }
 
 // TargetIDForRuntimeSpec maps a runtime.BuiltinSpecs() ID to its canonical library Target ID.

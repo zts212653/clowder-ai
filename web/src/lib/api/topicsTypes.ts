@@ -107,7 +107,7 @@ export interface Agent {
   customName?: boolean;
   avatar: string;
   color: string;
-  adapter: "claude" | "codex" | "antigravity" | "pi" | "kimi" | "opencode" | "deepseek" | "grok" | "devin" | "gemini" | "mock" | string;
+  adapter: "claude" | "codex" | "antigravity" | "pi" | "kimi" | "opencode" | "deepseek" | "grok" | "devin" | "gemini" | "copilot" | "cursor" | "qwen" | "codebuddy" | "mock" | string;
   accountId?: string;
   model: string;
   reasoningEffort: string;

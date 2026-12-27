@@ -74,6 +74,14 @@ export function terminalLoginCommandForAdapter(
       return "opencode auth login";
     case "grok":
       return "grok login";
+    case "copilot":
+      return "copilot login";
+    case "cursor":
+      return "cursor-agent login";
+    case "qwen":
+      return "qwen";
+    case "codebuddy":
+      return "codebuddy";
     default: {
       const bin = binary?.trim() || id || "cli";
       return `${bin} login`;

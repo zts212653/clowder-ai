@@ -128,6 +128,14 @@ func ResolveCLIBinary(name string, extraDirs ...string) (string, bool) {
 		} else if home != "" {
 			preferred = append(preferred, filepath.Join(home, ".local", "bin"))
 		}
+	case "cursor-agent":
+		if goruntime.GOOS == "windows" {
+			if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+				preferred = append(preferred, filepath.Join(localAppData, "cursor-agent"))
+			}
+		} else if home != "" {
+			preferred = append(preferred, filepath.Join(home, ".local", "bin"))
+		}
 	case "devin":
 		if home != "" {
 			preferred = append(preferred, filepath.Join(home, ".local", "share", "devin", "cli", "bin"))

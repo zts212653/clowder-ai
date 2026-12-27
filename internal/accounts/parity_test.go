@@ -104,6 +104,10 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 	m.dshHomeFn = func() string { return filepath.Join(tmp, "dsh") }
 	m.opencodeAuthPathFn = func() string { return filepath.Join(tmp, "opencode", "auth.json") }
 	m.piAgentDirFn = func() string { return filepath.Join(tmp, "pi") }
+	m.copilotHomeFn = func() string { return filepath.Join(tmp, "copilot") }
+	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
+	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
+	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// 1. Antigravity: live token + isolated import + switch
@@ -245,6 +249,10 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	m.dshHomeFn = func() string { return filepath.Join(tmp, "dsh") }
 	m.opencodeAuthPathFn = func() string { return filepath.Join(tmp, "opencode", "auth.json") }
 	m.piAgentDirFn = func() string { return filepath.Join(tmp, "pi") }
+	m.copilotHomeFn = func() string { return filepath.Join(tmp, "copilot") }
+	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
+	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
+	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// Seed host configs to verify they are preserved in isolated profiles.
@@ -302,6 +310,22 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		ID: "pi-a", Adapter: AdapterPi, User: "pi@test", Alias: "Pi A", InPool: true,
 		Auth: json.RawMessage(`{"openai":{"apiKey":"pi-tok-a"}}`),
 	}
+	copilotAcc := Account{
+		ID: "copilot-a", Adapter: AdapterCopilot, User: "octocat", Alias: "Copilot A", InPool: true,
+		Auth: json.RawMessage(`{"logged_in_user":"octocat","oauth_token":"gho_test_a"}`),
+	}
+	cursorAcc := Account{
+		ID: "cursor-a", Adapter: AdapterCursor, User: "cur@test", Alias: "Cursor A", InPool: true,
+		Auth: json.RawMessage(`{"apiKey":"key_cursor_test_a"}`),
+	}
+	qwenAcc := Account{
+		ID: "qwen-a", Adapter: AdapterQwen, User: "qwen@test", Alias: "Qwen A", InPool: true,
+		Auth: json.RawMessage(`{"access_token":"qwen-tok-a","refresh_token":"qwen-ref-a"}`),
+	}
+	codebuddyAcc := Account{
+		ID: "codebuddy-a", Adapter: AdapterCodeBuddy, User: "cb@test", Alias: "CodeBuddy A", InPool: true,
+		Auth: json.RawMessage(`{"apiKey":"cb_test_a","internetEnvironment":"internal"}`),
+	}
 	lapsedAcc := Account{
 		ID: "codex-lapsed", Adapter: AdapterCodex, User: "old@codex.test", Alias: "Expired", Lapsed: "401 expired",
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
@@ -312,7 +336,8 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		Version: 1,
 		Accounts: []Account{
 			codexA, codexB, claudeOAuth, claudeSetup, dshKey, agyAcc, grokAcc,
-			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc, lapsedAcc,
+			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc,
+			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, lapsedAcc,
 		},
 	})
 	m.mu.Unlock()
@@ -329,6 +354,10 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		AdapterGrok:        grokAcc,
 		AdapterDevin:       devinAcc,
 		AdapterGemini:      geminiAcc,
+		AdapterCopilot:     copilotAcc,
+		AdapterCursor:      cursorAcc,
+		AdapterQwen:        qwenAcc,
+		AdapterCodeBuddy:   codebuddyAcc,
 	}
 	for _, sp := range clowderruntime.BuiltinSpecs() {
 		acc, ok := byAdapter[sp.ID]

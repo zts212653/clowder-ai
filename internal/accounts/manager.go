@@ -90,6 +90,10 @@ type Manager struct {
 	onProviderChange     func(string)
 	opencodeAuthPathFn   func() string
 	piAgentDirFn         func() string
+	copilotHomeFn        func() string
+	cursorConfigDirFn    func() string
+	qwenHomeFn           func() string
+	codebuddyConfigDirFn func() string
 	magpieLoginsPathFn   func() string
 	allowKeychain        bool
 	devinLiveSwapForTest bool
@@ -173,6 +177,10 @@ func NewManager(vaultPath string) *Manager {
 		dshHomeFn:            defaultDSHHome,
 		opencodeAuthPathFn:   defaultOpenCodeAuthPath,
 		piAgentDirFn:         defaultPiAgentDir,
+		copilotHomeFn:        defaultCopilotHome,
+		cursorConfigDirFn:    defaultCursorConfigDir,
+		qwenHomeFn:           defaultQwenHome,
+		codebuddyConfigDirFn: defaultCodeBuddyConfigDir,
 		magpieLoginsPathFn:   defaultMagpieLoginsPath,
 		allowKeychain:        flag.Lookup("test.v") == nil,
 		runCmdFn:             runCmdDefault,

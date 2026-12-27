@@ -165,14 +165,49 @@ func OpenCodeAuthPath() string {
 func PiAgentDir() string { return piAgentDir(os.Getenv) }
 
 func piAgentDir(getenv func(string) string) string {
-	if v := strings.TrimSpace(getenv("PI_CODING_AGENT_DIR")); v != "" {
-		return v
+	return envOrHomeSubdir(getenv, "PI_CODING_AGENT_DIR", ".pi", "agent")
+}
+
+// CopilotHomeDir resolves the active GitHub Copilot CLI directory (COPILOT_HOME or ~/.copilot).
+func CopilotHomeDir() string { return copilotHomeDir(os.Getenv) }
+
+func copilotHomeDir(getenv func(string) string) string {
+	return envOrHomeSubdir(getenv, "COPILOT_HOME", ".copilot")
+}
+
+// CursorConfigDir resolves the active Cursor CLI configuration directory (CURSOR_CONFIG_DIR or ~/.cursor).
+func CursorConfigDir() string { return cursorConfigDir(os.Getenv) }
+
+func cursorConfigDir(getenv func(string) string) string {
+	return envOrHomeSubdir(getenv, "CURSOR_CONFIG_DIR", ".cursor")
+}
+
+// QwenHomeDir resolves the active Qwen Code configuration directory (QWEN_HOME or ~/.qwen).
+func QwenHomeDir() string { return qwenHomeDir(os.Getenv) }
+
+func qwenHomeDir(getenv func(string) string) string {
+	return envOrHomeSubdir(getenv, "QWEN_HOME", ".qwen")
+}
+
+// CodeBuddyConfigDir resolves the active CodeBuddy Code directory (CODEBUDDY_CONFIG_DIR or ~/.codebuddy).
+func CodeBuddyConfigDir() string { return codebuddyConfigDir(os.Getenv) }
+
+func codebuddyConfigDir(getenv func(string) string) string {
+	return envOrHomeSubdir(getenv, "CODEBUDDY_CONFIG_DIR", ".codebuddy")
+}
+
+func envOrHomeSubdir(getenv func(string) string, envKey string, elems ...string) string {
+	if envKey != "" && getenv != nil {
+		if v := strings.TrimSpace(getenv(envKey)); v != "" {
+			return v
+		}
 	}
 	home := procutil.HostHomeDir()
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".pi", "agent")
+	parts := append([]string{home}, elems...)
+	return filepath.Join(parts...)
 }
 
 func dirHasAnyFile(dir string, names ...string) bool {

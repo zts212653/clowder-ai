@@ -156,6 +156,48 @@ func TestKimiLibrarySyncRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCopilotAndQwenMCPRoundTrip(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager(filepath.Join(t.TempDir(), "library"), Options{HomeDir: t.TempDir(), DisablePATH: true})
+	desired := map[string]MCPServer{
+		"local-srv": {Name: "local-srv", Transport: "stdio", Command: "npx", Args: []string{"-y", "demo"}, Env: map[string]string{"K": "V"}},
+		"http-srv":  {Name: "http-srv", Transport: "http", URL: "https://example.com/mcp", Headers: map[string]string{"X-Key": "1"}},
+		"sse-srv":   {Name: "sse-srv", Transport: "sse", URL: "https://example.com/sse"},
+	}
+	for _, tc := range []struct {
+		format   mcpFormat
+		file     string
+		contains []string
+	}{
+		{fmtCopilot, "mcp-config.json", []string{`"type": "local"`, `"tools": [`, `"*"`, `"type": "http"`, `"type": "sse"`}},
+		{fmtQwen, "settings.json", []string{`"httpUrl": "https://example.com/mcp"`, `"type": "sse"`, `"url": "https://example.com/sse"`}},
+	} {
+		path := filepath.Join(t.TempDir(), tc.file)
+		if _, err := mgr.syncMCPFile(path, tc.format, desired, map[string]bool{}, false); err != nil {
+			t.Fatalf("%s sync failed: %v", tc.format, err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.contains {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s missing %q in:\n%s", tc.format, want, raw)
+			}
+		}
+		parsed := readAgentMCPServersParsed(path, tc.format)
+		if len(parsed) != len(desired) {
+			t.Fatalf("%s parsed %d servers, want %d", tc.format, len(parsed), len(desired))
+		}
+		for _, item := range parsed {
+			want := desired[item.Server.Name]
+			if item.Server.Transport != want.Transport || item.Server.Command != want.Command || item.Server.URL != want.URL {
+				t.Errorf("%s mismatch for %s: got %+v want %+v", tc.format, item.Server.Name, item.Server, want)
+			}
+		}
+	}
+}
+
 func isolateLibraryProbeEnv(t *testing.T) (home string, binDir string) {
 	t.Helper()
 	home = t.TempDir()
@@ -169,6 +211,7 @@ func isolateLibraryProbeEnv(t *testing.T) (home string, binDir string) {
 		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "DSH_HOME", "DSH_DESKTOP_ROOT",
 		"PI_CODING_AGENT_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "GROK_HOME",
 		"GROK_BIN_DIR", "CODEBUDDY_CONFIG_DIR", "WORKBUDDY_CONFIG_DIR",
+		"COPILOT_HOME", "CURSOR_CONFIG_DIR", "QWEN_HOME",
 		"NPM_CONFIG_PREFIX", "NPM_CONFIG_CACHE", "PNPM_HOME", "NVM_DIR",
 		"NVM_HOME", "NVM_SYMLINK", "FNM_DIR",
 	} {
@@ -219,6 +262,8 @@ func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
 		filepath.Join(home, ".kimi"),
 		filepath.Join(home, ".kimi-code"),
 		filepath.Join(home, ".grok"),
+		filepath.Join(home, ".copilot"),
+		filepath.Join(home, ".qwen"),
 		filepath.Join(home, ".zcode", "cli"),
 		filepath.Join(home, ".codebuddy"),
 		filepath.Join(home, ".workbuddy", "app"),
