@@ -157,9 +157,6 @@ func prepareWinDesktopSyso(repoRoot, goarch, ver string) (func(), error) {
 }
 
 func buildWinDesktopFromSource(opts DesktopSourceOptions, tmpDir, ver, ldflags string) error {
-	if opts.Out != nil {
-		fmt.Fprintf(opts.Out, "正在从源码构建桌面版（%s）...\n", opts.Install.Path)
-	}
 	cleanupSyso, err := prepareWinDesktopSyso(opts.RepoRoot, runtime.GOARCH, ver)
 	if err != nil {
 		return fmt.Errorf("准备 Windows 桌面版图标与资源失败: %w", err)
@@ -176,16 +173,13 @@ func buildWinDesktopFromSource(opts DesktopSourceOptions, tmpDir, ver, ldflags s
 		return fmt.Errorf("构建 Windows 桌面版失败: %w", err)
 	}
 	items := []fileReplace{{target: opts.Install.Path, src: desktopBin}}
-	if opts.CLIBinPath != "" && opts.Install.CLIBinPath != "" && !sameCleanPath(opts.CLIBinPath, opts.Install.CLIBinPath) {
+	if opts.CLIBinPath != "" && opts.Install.CLIBinPath != "" && !sameAbsPath(opts.CLIBinPath, opts.Install.CLIBinPath) {
 		items = append(items, fileReplace{target: opts.Install.CLIBinPath, src: opts.CLIBinPath})
 	}
 	if err := replaceFilesAtomic(items); err != nil {
 		return fmt.Errorf("更新 Windows 桌面版及同目录 CLI 失败: %w", err)
 	}
 	notifyWindowsShellIconUpdated(opts.Install.Path)
-	if opts.Out != nil {
-		fmt.Fprintf(opts.Out, "已同步更新桌面版至 %s（%s）\n", ver, opts.Install.Path)
-	}
 	return nil
 }
 

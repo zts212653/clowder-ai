@@ -58,10 +58,10 @@ var nonConsoleOrUnixExecLiterals = map[string]bool{
 // target is a GUI executable (desktop app / OS file opener / Linux browser) rather
 // than a background console subprocess on Windows.
 var allowedDynamicExecFuncs = map[string]bool{
-	"cmd/clowder-desktop/main.go:launchDesktopSuccessor": true,
-	"internal/updater/retire.go:LaunchDesktopBeside":     true,
-	"internal/updater/desktop.go:launchDesktopAppOS":     true,
-	"internal/server/server.go:pickLocalFolderOS":        true, // macOS/Linux branches; Windows uses native IFileOpenDialog COM
+	"cmd/clowder-desktop/main.go:launchDesktopSuccessor":     true,
+	"internal/updater/retire.go:LaunchDesktopBeside":         true,
+	"internal/updater/desktop_process.go:launchDesktopAppOS": true,
+	"internal/server/server.go:pickLocalFolderOS":            true, // macOS/Linux branches; Windows uses native IFileOpenDialog COM
 }
 
 // TestWindowsCompatSubprocessHideAudit is a structural enforcement guard:
