@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -145,7 +146,11 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 		if !e.markDelegateSeen(ev.ReplyMsgID) {
 			return
 		}
-		go e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
+		}()
 	}
 }
 
@@ -192,8 +197,13 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 		target.closeDone()
 		if msgID != "" && !e.isStopping() {
 			msg, err := e.store.GetMessage(context.Background(), msgID)
-			if err == nil && msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
-				e.settleWorkingTopicIfIdle(key.topicID)
+			if err == nil {
+				if msg.Status == store.StatusComplete {
+					// Idempotent fallback when draining an older predecessor that predates deferred approvals.
+					e.publishDeferredApprovalsForTurn(context.Background(), key.topicID, key.agentID, msg.ID, []string{msg.ID})
+				} else if msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
+					e.settleWorkingTopicIfIdle(key.topicID)
+				}
 			}
 		}
 		e.scheduleDrainTopic(key.topicID)
@@ -236,11 +246,17 @@ func (e *Engine) handleDelegatedPostCompletion(topicID, speakerID, replyMsgID st
 		e.maybeNotifySpawnReturnOnError(ctx, topicID, speaker.ID, reply, reply.ErrorText)
 		return
 	}
+	if reply.SenderType != store.SenderAgent {
+		note := i18n.Pick(e.resolvedLocale(ctx), "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
+		_ = e.dispatchTargetsWithPriority(topicID, []string{speaker.ID}, ModeExecute, reply, hasTag(reply.Content, "critique"), "", note, 0, "", map[string]bool{speaker.ID: true})
+		return
+	}
+	suppressReturn := e.publishDeferredApprovalsForTurn(ctx, topicID, speaker.ID, reply.ID, []string{reply.ID}) > 0
 	allAgents, err := e.listResolvedAgents(ctx)
 	if err != nil {
 		return
 	}
-	e.handlePostCompletion(topicID, speaker, reply, allAgents)
+	e.handlePostCompletionWithReturn(topicID, speaker, reply, allAgents, "", suppressReturn)
 }
 
 func (e *Engine) detachUpstream(up *upstreamBridge) {

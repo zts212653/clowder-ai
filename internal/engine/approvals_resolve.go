@@ -41,6 +41,9 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	if err != nil {
 		return store.Approval{}, err
 	}
+	if cur.Status == store.ApprovalDeferred {
+		return store.Approval{}, errors.New("拍板卡将在本轮回复完成后发布，请稍候")
+	}
 	if cur.Status != store.ApprovalPending {
 		return cur, nil
 	}
@@ -333,23 +336,13 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 			return
 		}
 	}
-	// 1. If the proposing agent is actively running a public turn in this topic right now, push via Steer.
-	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
+	// 1. If the proposing agent is actively running a public turn in this topic right now,
+	// push via Steer with segment splitting so post-decision output lands below the receipt.
+	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, true); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.
-	shouldWake := false
-	switch settled.WakePolicy {
-	case store.ApprovalWakeAlways:
-		shouldWake = true
-	case store.ApprovalWakeOnReject:
-		shouldWake = settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
-	case store.ApprovalWakeNever:
-		shouldWake = false
-	default:
-		shouldWake = settled.Kind == store.ApprovalKindDecision
-	}
-	if !shouldWake {
+	if !approvalShouldWake(settled) {
 		return
 	}
 	// Preserve historical approval attribution and receipt, but skip waking a deleted proposing agent.
@@ -368,6 +361,34 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 		note = i18n.Pick(loc, "人类已批准你的提案，但服务端执行失败，请根据回执中的失败原因处理", "The user approved your proposal, but server-side execution failed—check the receipt and handle the error.")
 	}
 	_ = e.dispatchTargets(settled.TopicID, []string{targetAgent}, ModeExecute, receiptMsg, false, note, "", 0, "")
+}
+
+func approvalShouldWake(settled store.Approval) bool {
+	if settled.IsSkippedDecision() {
+		return false
+	}
+	switch settled.WakePolicy {
+	case store.ApprovalWakeAlways:
+		return true
+	case store.ApprovalWakeOnReject:
+		return settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
+	case store.ApprovalWakeNever:
+		return false
+	default:
+		return settled.Kind == store.ApprovalKindDecision
+	}
+}
+
+func isWakeableApprovalReceipt(ctx context.Context, st *store.Store, m store.Message) bool {
+	if m.SenderType != store.SenderSystem || strings.TrimSpace(m.TriggerMessageID) == "" {
+		return false
+	}
+	card, err := st.GetMessage(ctx, m.TriggerMessageID)
+	if err != nil || strings.TrimSpace(card.ApprovalID) == "" {
+		return false
+	}
+	apr, err := st.GetApproval(ctx, card.ApprovalID)
+	return err == nil && approvalShouldWake(apr)
 }
 
 func formatApprovalReceipt(a store.Approval) string {

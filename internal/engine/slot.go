@@ -42,6 +42,7 @@ type queuedTask struct {
 	stopEpoch           uint64
 	endlessEpoch        uint64
 	endlessTimerID      uint64
+	resumedSourceMsgID  string
 	done                chan store.MessageStatus
 }
 
@@ -106,6 +107,7 @@ type agentSlot struct {
 	pendingAction        *store.ActionIntent
 	pendingThenExplicit  bool
 	proposedApproval     bool
+	finalizing           bool
 	cancelReason         string
 	cancelTopicNote      string
 	startedAt            time.Time
@@ -670,6 +672,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	s.pendingAction = nil
 	s.pendingThenExplicit = false
 	s.proposedApproval = false
+	s.finalizing = false
 	s.cancelReason = ""
 	s.cancelTopicNote = ""
 	s.startedAt = time.Now().UTC()
@@ -721,6 +724,7 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	s.pendingAction = nil
 	s.pendingThenExplicit = false
 	s.proposedApproval = false
+	s.finalizing = false
 	s.lastEventAt = time.Time{}
 	s.lastActivity = ""
 	s.recentTools = nil

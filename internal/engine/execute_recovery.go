@@ -58,6 +58,8 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 		if curID := tr.seg.currentMsgID(); curID != "" {
 			if fresh, gErr := tr.e.store.GetMessage(context.Background(), curID); gErr == nil && len(fresh.WorkRefs) > 0 {
 				hasSideEffect = true
+			} else if ids, dErr := tr.e.store.ListDeferredApprovalIDsByMessages(context.Background(), tr.task.topicID, tr.agent.ID, []string{curID}); dErr == nil && len(ids) > 0 {
+				hasSideEffect = true
 			}
 		}
 	}

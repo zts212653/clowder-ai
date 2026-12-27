@@ -245,23 +245,23 @@ func (seg *runSegment) cancelSteer(tok uint64) {
 	seg.mu.Unlock()
 }
 
-func (seg *runSegment) commitSteer(tok uint64, steerMsgID string) {
-	seg.commitSteerWithMeta(tok, steerMsgID, nil)
+func (seg *runSegment) commitSteer(tok uint64, steerMsgID string) bool {
+	return seg.commitSteerWithMeta(tok, steerMsgID, nil)
 }
 
-func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *store.EventMeta) {
+func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *store.EventMeta) bool {
 	if seg == nil || strings.TrimSpace(steerMsgID) == "" {
-		return
+		return true
 	}
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
 	if seg.closed || seg.channel != store.ChannelPublic {
-		return
+		return false
 	}
 	// If runtime already emitted post-steer output while h.Steer was in flight,
 	// prepareForOutputLocked already consumed pendingSteerMsgID and rotated cleanly.
 	if tok != 0 && (seg.pendingSteerSeq != tok || seg.pendingSteerMsgID == "") {
-		return
+		return true
 	}
 	seg.pendingSteerMsgID = ""
 	seg.pendingSteerEventMeta = cloneEventMeta(meta)
@@ -279,7 +279,7 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 				seg.applyEventMetaToCurrentLocked(m)
 			}
 		}
-		return
+		return true
 	}
 	// If the active segment was already promoted after steerMsg (e.g. runtime emitted
 	// post-steer output before remote/async commitSteer ran), it already belongs after
@@ -293,10 +293,11 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 				seg.applyEventMetaToCurrentLocked(m)
 			}
 		}
-		return
+		return true
 	}
 	seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
 	seg.rotateLocked(steerMsgID)
+	return true
 }
 
 func (seg *runSegment) appendTextDelta(text string, maxTailRunes int) (msgID string, sepRev, rev int64, tail string) {
