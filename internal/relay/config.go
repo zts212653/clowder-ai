@@ -111,15 +111,8 @@ type PairedClient struct {
 	LastSeenAt string `json:"lastSeenAt,omitempty"`
 }
 
-func normalizeClientKind(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "desktop":
-		return "desktop"
-	case "mobile":
-		return "mobile"
-	default:
-		return ""
-	}
+func (cs *configStore) isOwnedNodeClientLocked(clientID string) bool {
+	return slices.ContainsFunc(cs.cfg.Nodes, func(n OwnedNode) bool { return n.DeviceID == clientID })
 }
 
 // OwnedNode represents another computer belonging to the same user (same-sovereignty host).
@@ -137,13 +130,14 @@ type OwnedNode struct {
 
 // Config is persisted at <dataDir>/relay.json (0600) — zero SQLite schema changes.
 type Config struct {
-	Enabled    bool           `json:"enabled"`
-	RelayURL   string         `json:"relayUrl"`
-	Token      string         `json:"token,omitempty"`
-	DeviceName string         `json:"deviceName"`
-	IdentityD  string         `json:"identityD"` // b64u 32-byte ECDSA P-256 private scalar
-	Clients    []PairedClient `json:"clients,omitempty"`
-	Nodes      []OwnedNode    `json:"nodes,omitempty"`
+	Enabled        bool             `json:"enabled"`
+	RelayURL       string           `json:"relayUrl"`
+	Token          string           `json:"token,omitempty"`
+	DeviceName     string           `json:"deviceName"`
+	IdentityD      string           `json:"identityD"` // b64u 32-byte ECDSA P-256 private scalar
+	Clients        []PairedClient   `json:"clients,omitempty"`
+	Nodes          []OwnedNode      `json:"nodes,omitempty"`
+	RevokedClients map[string]int64 `json:"revokedClients,omitempty"`
 }
 
 // ActivePairing describes an ephemeral one-time QR pairing session.
@@ -192,12 +186,13 @@ type pairingTicket struct {
 }
 
 type configStore struct {
-	mu       sync.RWMutex
-	path     string
-	cfg      Config
-	identity *IdentityKey
-	ticket   *pairingTicket
-	closed   bool
+	mu           sync.RWMutex
+	path         string
+	cfg          Config
+	identity     *IdentityKey
+	ticket       *pairingTicket
+	usedVouchers map[string]int64
+	closed       bool
 }
 
 func newConfigStore(path string) (*configStore, error) {
@@ -276,6 +271,7 @@ func cloneConfig(cfg Config) Config {
 			cp.Nodes[i] = nc
 		}
 	}
+	cp.RevokedClients = cloneInt64Map(cfg.RevokedClients)
 	return cp
 }
 
@@ -496,7 +492,7 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clie
 
 	// Not paired yet — require active pairing ticket and valid HMAC proof.
 	if cs.ticket == nil {
-		return false, errors.New("client not paired")
+		return false, cs.unpairedAuthErrorLocked(clientID)
 	}
 	if time.Now().After(cs.ticket.expiresAt) {
 		cs.ticket = nil
@@ -528,6 +524,7 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clie
 		PairedAt:   now,
 		LastSeenAt: now,
 	})
+	clearRevokedClients(&next, clientID)
 	if err := cs.commitLocked(next); err != nil {
 		return false, err
 	}
@@ -565,6 +562,7 @@ func (cs *configStore) revoke(nodeID, clientID string) (map[string]bool, error) 
 		}
 		return false
 	})
+	recordRevokedClients(&next, removed, time.Now().UTC().Unix())
 	return removed, cs.commitLocked(next)
 }
 
@@ -785,7 +783,9 @@ func (cs *configStore) AuthenticateNodePair(node OwnedNode, client *PairedClient
 		if c.Name == "" {
 			c.Name = saved.Name
 		}
+		clearRevokedClients(&next, client.ClientID)
 	}
+	clearRevokedClients(&next, id)
 
 	if err := cs.commitLocked(next); err != nil {
 		return OwnedNode{}, false, err

@@ -210,6 +210,29 @@ export async function removeLocalOwnedDevice(deviceId: string): Promise<void> {
   if (!res.ok && res.status !== 404) throw new Error((await res.text()) || `HTTP ${res.status}`);
 }
 
+function mergeHostMetadataFromNode(
+  existing: RelayHostState,
+  rec: PairedHost,
+  opts: { adoptOwnedNode?: boolean; vouchedByHostId?: string },
+): boolean {
+  const nextLan = cleanLanAddrs([...(rec.lanAddrs ?? []), ...(existing.lanAddrs ?? [])]);
+  const lanDiff = nextLan.join(",") !== (existing.lanAddrs ?? []).join(",");
+  const relayDiff = Boolean(rec.relayUrl && !existing.relayUrl);
+  const nameDiff = Boolean(rec.deviceName && rec.deviceName !== existing.deviceName);
+  const ownedDiff = Boolean(opts.adoptOwnedNode && !existing.ownedNode);
+  const voucherDiff = Boolean(opts.vouchedByHostId && existing.ownedNode && !existing.vouchedByHostId);
+  if (!ownedDiff && !lanDiff && !relayDiff && !nameDiff && !voucherDiff) return false;
+  if (ownedDiff) existing.ownedNode = true;
+  existing.lanAddrs = nextLan.length > 0 ? nextLan : undefined;
+  if (relayDiff) {
+    existing.relayUrl = rec.relayUrl;
+    if (rec.token && !existing.token) existing.token = rec.token;
+  }
+  if (nameDiff) existing.deviceName = rec.deviceName;
+  if (voucherDiff) existing.vouchedByHostId = opts.vouchedByHostId;
+  return true;
+}
+
 export async function mergeOwnedNodesIntoHostMap(
   hosts: Map<string, RelayHostState>,
   nodes: readonly OwnedNodeView[],
@@ -219,8 +242,11 @@ export async function mergeOwnedNodesIntoHostMap(
   let changed = false;
   const writes: Promise<void>[] = [];
   const ids = new Set(nodes.map((n) => n.deviceId));
-  for (const h of hosts.values()) {
-    if (h.ownedNode && !ids.has(h.deviceId)) writes.push(remove(h.deviceId));
+  for (const h of Array.from(hosts.values())) {
+    if (h.ownedNode && !ids.has(h.deviceId)) {
+      writes.push(remove(h.deviceId));
+      changed = true;
+    }
   }
   for (const node of nodes) {
     const rec = ownedNodeToPairedHost(node, fallbackRelayUrl);
@@ -238,15 +264,7 @@ export async function mergeOwnedNodesIntoHostMap(
       changed = true;
       continue;
     }
-    const nextLan = cleanLanAddrs([...(rec.lanAddrs ?? []), ...(existing.lanAddrs ?? [])]);
-    const lanDiff = nextLan.join(",") !== (existing.lanAddrs ?? []).join(",");
-    const relayDiff = Boolean(rec.relayUrl && !existing.relayUrl);
-    const nameDiff = Boolean(rec.deviceName && rec.deviceName !== existing.deviceName);
-    if (!existing.ownedNode || lanDiff || relayDiff || nameDiff) {
-      existing.ownedNode = true;
-      existing.lanAddrs = nextLan.length > 0 ? nextLan : undefined;
-      if (relayDiff) existing.relayUrl = rec.relayUrl;
-      if (nameDiff) existing.deviceName = rec.deviceName;
+    if (mergeHostMetadataFromNode(existing, rec, { adoptOwnedNode: true })) {
       writes.push(savePairedHost(toPairedHostRecord(existing)));
       changed = true;
     }
@@ -263,21 +281,33 @@ export async function mergeOwnedNodesIntoHostMap(
 }
 
 /**
- * Additively merges same-sovereignty peer computers discovered via a paired host's
- * GET /api/v1/devices into the mobile client's host map without removing hosts learned
- * from other peers. Records `vouchedByHostId` so first-time handshake can fetch a voucher.
+ * Syncs same-sovereignty peer computers discovered via a paired host's GET /api/v1/devices
+ * into the mobile client's host map: prunes ghosts previously auto-discovered from this
+ * source host while preserving manually-paired hosts and hosts discovered from other peers.
  */
 export async function mergeMobileDiscoveredOwnedNodes(
   hosts: Map<string, RelayHostState>,
   sourceHost: RelayHostState,
   snap: OwnedNodesSnapshot,
+  remove?: (id: string) => Promise<void>,
 ): Promise<boolean> {
   let changed = false;
   const writes: Promise<void>[] = [];
   const fallbackRelay = (snap.relayUrl || sourceHost.relayUrl || "").replace(/\/+$/, "");
+  const validNodes = (snap.nodes ?? []).filter(
+    (n) => Boolean(n.deviceId) && n.deviceId !== sourceHost.deviceId && Boolean(n.signPub),
+  );
+  const seenIds = new Set(validNodes.map((n) => n.deviceId));
 
-  for (const node of snap.nodes ?? []) {
-    if (!node.deviceId || node.deviceId === sourceHost.deviceId || !node.signPub) continue;
+  for (const h of Array.from(hosts.values())) {
+    if (h.ownedNode && h.vouchedByHostId === sourceHost.deviceId && !seenIds.has(h.deviceId)) {
+      if (remove) writes.push(remove(h.deviceId));
+      else hosts.delete(h.deviceId);
+      changed = true;
+    }
+  }
+
+  for (const node of validNodes) {
     const rec = ownedNodeToPairedHost(node, fallbackRelay);
     if (!rec.relayUrl) rec.relayUrl = fallbackRelay;
     if (rec.relayUrl && rec.relayUrl === sourceHost.relayUrl && sourceHost.token) {
@@ -287,25 +317,12 @@ export async function mergeMobileDiscoveredOwnedNodes(
 
     const existing = hosts.get(node.deviceId);
     if (!existing) {
-      const next = buildHostStateFromPaired(rec);
-      hosts.set(node.deviceId, next);
+      hosts.set(node.deviceId, buildHostStateFromPaired(rec));
       writes.push(savePairedHost(rec));
       changed = true;
       continue;
     }
-    const nextLan = cleanLanAddrs([...(rec.lanAddrs ?? []), ...(existing.lanAddrs ?? [])]);
-    const lanDiff = nextLan.join(",") !== (existing.lanAddrs ?? []).join(",");
-    const relayDiff = Boolean(rec.relayUrl && !existing.relayUrl);
-    const nameDiff = Boolean(rec.deviceName && rec.deviceName !== existing.deviceName);
-    const voucherDiff = !existing.vouchedByHostId;
-    if (lanDiff || relayDiff || nameDiff || voucherDiff) {
-      existing.lanAddrs = nextLan.length > 0 ? nextLan : undefined;
-      if (relayDiff) {
-        existing.relayUrl = rec.relayUrl;
-        if (rec.token && !existing.token) existing.token = rec.token;
-      }
-      if (nameDiff) existing.deviceName = rec.deviceName;
-      if (voucherDiff) existing.vouchedByHostId = sourceHost.deviceId;
+    if (mergeHostMetadataFromNode(existing, rec, { vouchedByHostId: sourceHost.deviceId })) {
       writes.push(savePairedHost(toPairedHostRecord(existing)));
       changed = true;
     }
@@ -319,16 +336,17 @@ export async function discoverRemoteOwnedNodes(params: {
   sourceDeviceId: string;
   hosts: Map<string, RelayHostState>;
   request: (path: string, init: RequestInit & { timeoutMs?: number }, deviceId: string) => Promise<TunneledResponse>;
+  remove?: (id: string) => Promise<void>;
 }): Promise<boolean> {
-  const { sourceDeviceId, hosts, request } = params;
+  const { sourceDeviceId, hosts, request, remove } = params;
   const sourceHost = hosts.get(sourceDeviceId);
   if (!sourceHost) return false;
   try {
     const res = await request("/api/v1/devices", { method: "GET", timeoutMs: 8000 }, sourceDeviceId);
     if (!res.ok) return false;
     const snap = res.json<OwnedNodesSnapshot>();
-    if (!Array.isArray(snap?.nodes) || snap.nodes.length === 0) return false;
-    return mergeMobileDiscoveredOwnedNodes(hosts, sourceHost, snap);
+    if (!Array.isArray(snap?.nodes)) return false;
+    return mergeMobileDiscoveredOwnedNodes(hosts, sourceHost, snap, remove);
   } catch {
     return false;
   }
