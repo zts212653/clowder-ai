@@ -22,7 +22,7 @@ func buildOrganizerPrompts(now time.Time, loc i18n.Locale, cfg Config, mems []Me
 	writeOrganizerLoopsSection(&usr, now, loops, loopTopicMsgs, false)
 	writeOrganizerLessonsSection(&usr, lessons, false)
 	writeOrganizerDeltaSection(&usr, deltaMsgs, false)
-	usr.WriteString("\n先核销再新增，无变化不写。独立命令可在一次工具调用中顺序执行，逐项检查结果，部分失败不得报全成功。请按上述纪律执行整理：先逐条核查待跟进挂念（已结案立刻 `loop done`，有进展及时 `loop update`，到期或明确未闭环事项按「先做再说 · 三档边界」直修、开项目会话接手或克制提醒），再按需调用 `clowder companion ...`、`clowder memory ...`（热记忆退场事实顺手转冷、按需回查冷记忆升热）与 `clowder agent profile set ...` 命令（若近期对话里有某位未锁定成员的协作实证，顺手沉淀其猫猫画像）；若近期对话里有用户明确纠正且跨任务可复用的做法，过门禁后顺手查重写入/更新 `clowder db` 的 `lessons` 表并对反复踩坑按归属升维，完成后简短输出一行总结即可。")
+	usr.WriteString("\n先核销挂念再新增，无变化不写。独立命令可在单次工具调用中顺序执行，逐项核验结果，部分失败不得报全成功。按上述纪律完成整理后输出一行简短总结即可。")
 	return sys, usr.String()
 }
 
@@ -36,7 +36,7 @@ func buildOrganizerPromptsEn(now time.Time, cfg Config, mems []Memory, loops []O
 	writeOrganizerLoopsSection(&usr, now, loops, loopTopicMsgs, true)
 	writeOrganizerLessonsSection(&usr, lessons, true)
 	writeOrganizerDeltaSection(&usr, deltaMsgs, true)
-	usr.WriteString("\nClose before adding. Skip unchanged writes. Independent commands may run sequentially in one tool call. Check each result and report partial failures. Execute the pass following the rules above: first audit every pending follow-up (close completed ones with `loop done`, refresh ongoing ones with `loop update`, and handle due or clearly unresolved items under the act-first three-tier boundary—fix lightweight local chores, spawn a standalone project topic for repo work, or send a restrained check-in), then call the needed `clowder companion ...`, `clowder memory ...` (offload retiring hot facts to cold memory and promote recurring cold patterns when warranted), and `clowder agent profile set ...` commands (also update unlocked member profiles whenever recent conversations give concrete evidence); if recent conversations contain an explicit user correction reusable across similar tasks, record or increment it in `clowder db` (`lessons`) and escalate recurring mistakes to profiles, living memories, or structural checks, then output a brief one-line summary.")
+	usr.WriteString("\nClose follow-ups before adding; skip unchanged writes. Independent commands may run sequentially in one tool call—check each result and report partial failures. Complete the pass per the rules above and output a brief one-line summary.")
 	return sys, usr.String()
 }
 
@@ -328,11 +328,19 @@ func writeOrganizerLessonsSection(usr *strings.Builder, lessons store.CommonsLes
 	} else {
 		usr.WriteString("\n## 四、共享教训档案概览（`clowder db` · `lessons`）\n")
 	}
-	if !lessons.TableExists || lessons.TotalCount == 0 {
+	if !lessons.TableExists {
 		if en {
-			usr.WriteString("- (no lessons archived yet; create `lessons` lazily via `clowder db` only when a correction passes both gates)\n")
+			fmt.Fprintf(usr, "- (no `lessons` table yet; create lazily only when a correction passes both gates: `%s`)\n", lessonsCreateTableSQL)
 		} else {
-			usr.WriteString("- （暂无教训记录；仅在出现符合两道门禁的用户纠正时按需建表写入 `clowder db`）\n")
+			fmt.Fprintf(usr, "- （尚无 `lessons` 表；仅在出现符合双门禁的用户纠正时按需先建表：`%s`）\n", lessonsCreateTableSQL)
+		}
+		return
+	}
+	if lessons.TotalCount == 0 {
+		if en {
+			usr.WriteString("- (no lessons archived yet)\n")
+		} else {
+			usr.WriteString("- （暂无教训记录）\n")
 		}
 		return
 	}

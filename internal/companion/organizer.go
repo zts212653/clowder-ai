@@ -630,13 +630,14 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		cwd = home
 	}
 	handle, err := runner.Run(runCtx, runtime.RunRequest{
-		AgentID:      agent.ID,
-		Model:        agent.Model,
-		SystemPrompt: sysPrompt,
-		Prompt:       userPrompt,
-		Cwd:          cwd,
-		Env:          cliEnv,
-		StripEnv:     stripEnv,
+		AgentID:         agent.ID,
+		Model:           agent.Model,
+		ReasoningEffort: organizerReasoningEffort(agent.ReasoningEffort),
+		SystemPrompt:    sysPrompt,
+		Prompt:          userPrompt,
+		Cwd:             cwd,
+		Env:             cliEnv,
+		StripEnv:        stripEnv,
 	})
 	if err != nil {
 		m.reportOrganizerAuthFailure(agent, err)
@@ -650,6 +651,18 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		m.engine.ReportTurnSuccess(agent)
 	}
 	return nil
+}
+
+// organizerReasoningEffort caps background organizer runs at "medium" so a main cat
+// configured with high/xhigh/max does not burn top-tier reasoning every periodic pass,
+// while preserving lighter explicit settings (off/none/minimal/low).
+func organizerReasoningEffort(configured string) string {
+	switch strings.ToLower(strings.TrimSpace(configured)) {
+	case "off", "none", "minimal", "low":
+		return strings.ToLower(strings.TrimSpace(configured))
+	default:
+		return "medium"
+	}
 }
 
 func (m *Manager) reportOrganizerAuthFailure(agent store.Agent, err error) {
