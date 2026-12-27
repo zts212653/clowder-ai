@@ -108,4 +108,22 @@ func TestLibraryCLIWorkflow(t *testing.T) {
 	}
 	_ = os.Remove(blocker)
 	run("", "mcp", "rm", "demo", "--cleanup-external")
+
+	// 7. Reject misplaced "router" subcommand under instructions/skill (only valid under mcp).
+	for _, bad := range [][]string{{"instructions", "router"}, {"skill", "router"}} {
+		var errBuf bytes.Buffer
+		if err := runLibraryWithManager(mgr, bad, strings.NewReader(""), &errBuf); err == nil {
+			t.Fatalf("expected unknown subcommand error for %v, got nil (out=%s)", bad, errBuf.String())
+		}
+	}
+
+	// 8. MCP add with "--" passthrough args + project overrides.
+	run("", "mcp", "add", "dash", "--agents", "claude", "--", "demo-bin", "--flag-x")
+	if got := run("", "mcp", "show", "dash"); !strings.Contains(got, `"--flag-x"`) {
+		t.Fatalf("expected --flag-x preserved after --:\n%s", got)
+	}
+	projDir := t.TempDir()
+	run("", "project", "add", projDir)
+	run("", "project", "skill", projDir, "cli-skill", "all")
+	run("", "project", "mcp", projDir, "dash", "claude")
 }

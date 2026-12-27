@@ -25,11 +25,10 @@
   },
   "files": {
     "cmd/clowder-desktop/notify_bridge.go": 1147,
-    "cmd/clowder/library.go": 918,
+    "cmd/clowder/library.go": 871,
     "internal/accounts/runtime_profile.go": 872,
     "internal/cliupdate/manager.go": 827,
     "internal/plugins/installer.go": 802,
-    "internal/updater/desktop.go": 1074,
     "internal/updater/release.go": 885,
     "internal/usage/quotas.go": 982
   },

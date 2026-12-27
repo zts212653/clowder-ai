@@ -782,19 +782,15 @@ func printLastLinesFiltered(r io.Reader, limit int, filter logLineFilter, out io
 }
 
 func sameCleanPath(a, b string) bool {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
 		return false
 	}
-	aa, err1 := filepath.Abs(a)
-	bb, err2 := filepath.Abs(b)
-	if err1 != nil {
-		aa = filepath.Clean(a)
+	if aa, err := filepath.Abs(a); err == nil {
+		a = aa
 	}
-	if err2 != nil {
-		bb = filepath.Clean(b)
+	if bb, err := filepath.Abs(b); err == nil {
+		b = bb
 	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(aa, bb)
-	}
-	return aa == bb
+	return procutil.SamePath(a, b)
 }

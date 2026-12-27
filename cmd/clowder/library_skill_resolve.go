@@ -1,7 +1,8 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,87 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/library"
 )
+
+func runLibrarySkill(mgr *library.Manager, args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		view, err := mgr.View()
+		if err != nil {
+			return err
+		}
+		for _, sk := range view.Skills {
+			fmt.Fprintf(out, "%-24s agents=[%s]\n", sk.Name, resourceScope(sk.Agents, sk.AllAgents))
+		}
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	if libraryHelpRequested(sub, rest, out, "agents", "how", "mode") {
+		return nil
+	}
+	switch sub {
+	case "add", "install", "import":
+		return runLibrarySkillAdd(mgr, rest, out)
+	case "agents":
+		if len(rest) < 2 {
+			return fmt.Errorf("usage: clowder library skill agents <name> <a,b...|all|none>")
+		}
+		agents, all := resourceSelection(rest[1])
+		res, err := mgr.SetSkillAgents(rest[0], agents, all)
+		return finishSync(out, res, err)
+	case "how", "mode":
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: clowder library skill how <link|copy>")
+		}
+		res, err := mgr.SetSkillMode(rest[0])
+		return finishSync(out, res, err)
+	case "resolve":
+		return runLibrarySkillResolve(mgr, rest, out)
+	case "rm", "delete":
+		fs := flag.NewFlagSet("library skill rm", flag.ContinueOnError)
+		noBackup := fs.Bool("no-backup", false, "Delete without backup")
+		if err := fs.Parse(reorderFlagsFirst(rest, nil, flagPairSet("no-backup"))); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: clowder library skill rm <name> [--no-backup]")
+		}
+		res, err := mgr.DeleteSkill(fs.Arg(0), *noBackup)
+		return finishSync(out, res, err)
+	default:
+		return fmt.Errorf("unknown skill subcommand %q", sub)
+	}
+}
+
+func runLibrarySkillAdd(mgr *library.Manager, rest []string, out io.Writer) error {
+	fs := flag.NewFlagSet("library skill add", flag.ContinueOnError)
+	agentsFlag := fs.String("agents", "all", "Comma-separated agents, all, or none")
+	replaceFlag := fs.String("replace", "", "Comma-separated existing skill names to back up and replace")
+	if err := fs.Parse(reorderFlagsFirst(rest, flagPairSet("agents", "replace"), nil)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: clowder library skill add <local-dir | owner/repo | git-url> [--agents a,b...|all] [--replace name1,name2]")
+	}
+	agents, all := resourceSelection(*agentsFlag)
+	var replaceNames []string
+	if raw := strings.TrimSpace(*replaceFlag); raw != "" {
+		replaceNames = explicitAgentIDs(raw)
+	}
+	imported, res, err := mgr.ImportSkillsWithReplace(context.Background(), fs.Arg(0), agents, all, replaceNames)
+	if err != nil {
+		var existsErr *library.SkillExistsError
+		if errors.As(err, &existsErr) {
+			joined := strings.Join(existsErr.Existing, ",")
+			return fmt.Errorf("库内已存在同名技能: %s（本批尚未导入）。如需先备份再覆盖并保留原分发范围，请加参数 --replace %s", joined, joined)
+		}
+		return err
+	}
+	var names []string
+	for _, sk := range imported {
+		names = append(names, sk.Name)
+	}
+	fmt.Fprintf(out, "已导入 %d 个技能: %s\n", len(imported), strings.Join(names, ", "))
+	return printSyncResult(out, res, false)
+}
 
 type skillResolveOutput struct {
 	Action  string                            `json:"action"`
@@ -30,11 +112,7 @@ func runLibrarySkillResolve(mgr *library.Manager, args []string, out io.Writer) 
 	allFlag := fs.Bool("all", false, "Resolve all current unmanaged skill conflicts")
 	agentsFlag := fs.String("agents", "", "Comma-separated target agent IDs")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	reordered := reorderFlagsFirst(
-		args[1:],
-		map[string]bool{"--agents": true, "-agents": true},
-		map[string]bool{"--all": true, "-all": true, "--json": true, "-json": true},
-	)
+	reordered := reorderFlagsFirst(args[1:], flagPairSet("agents"), flagPairSet("all", "json"))
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
@@ -51,9 +129,7 @@ func runLibrarySkillResolve(mgr *library.Manager, args []string, out io.Writer) 
 	}
 	if len(items) == 0 {
 		if *asJSON {
-			enc := json.NewEncoder(out)
-			enc.SetIndent("", "  ")
-			return enc.Encode(skillResolveOutput{Action: action, Results: []library.SkillConflictResolution{}})
+			return writeJSONOut(out, skillResolveOutput{Action: action, Results: []library.SkillConflictResolution{}})
 		}
 		fmt.Fprintln(out, "没有待处理的未托管同名技能冲突。")
 		return nil
@@ -137,9 +213,7 @@ func printSkillResolveOutput(
 	asJSON bool,
 ) error {
 	if asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(skillResolveOutput{Action: action, Backups: backups, Results: results, Sync: res})
+		return writeJSONOut(out, skillResolveOutput{Action: action, Backups: backups, Results: results, Sync: res})
 	}
 	okCount, failCount, skipCount := 0, 0, 0
 	for _, r := range results {
@@ -168,21 +242,4 @@ func printSkillResolveOutput(
 		}
 	}
 	return nil
-}
-
-func libraryHelpRequested(sub string, rest []string, out io.Writer, handParsed ...string) bool {
-	if isHelpFlag(sub) || sub == "help" {
-		printLibraryHelp(out)
-		return true
-	}
-	if !hasHelpFlag(rest) {
-		return false
-	}
-	for _, name := range handParsed {
-		if sub == name {
-			printLibraryHelp(out)
-			return true
-		}
-	}
-	return false
 }
