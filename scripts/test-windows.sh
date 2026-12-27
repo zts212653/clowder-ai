@@ -32,6 +32,7 @@ Options:
   --changed                Auto-select Go packages and web tests changed vs --base (including uncommitted/untracked files)
   --base <git-ref>         Base ref for --changed (default: main)
   --dry-run                Print resolved packages/command without connecting to Windows host
+  --list-archive           Print archive file paths (one per line) without connecting to Windows host
   --build                  Force running `CGO_ENABLED=0 go build -trimpath ./cmd/clowder ./cmd/clowder-desktop`
   --no-build               Skip the Windows `go build` check
   --web                    Force running native Windows `web` `pnpm test`
@@ -71,6 +72,7 @@ KEEP_REMOTE=0
 CHANGED_ONLY=0
 BASE_REF="main"
 DRY_RUN=0
+LIST_ARCHIVE=0
 GO_TEST_ARGS=()
 
 while [ $# -gt 0 ]; do
@@ -101,6 +103,10 @@ while [ $# -gt 0 ]; do
       ;;
     --dry-run)
       DRY_RUN=1
+      shift
+      ;;
+    --list-archive)
+      LIST_ARCHIVE=1
       shift
       ;;
     --build)
@@ -230,7 +236,7 @@ PY
   fi
 fi
 
-if [ "${DRY_RUN}" -eq 0 ] && [ -z "${WIN_HOST}" ]; then
+if [ "${DRY_RUN}" -eq 0 ] && [ "${LIST_ARCHIVE}" -eq 0 ] && [ -z "${WIN_HOST}" ]; then
   cat >&2 <<EOF
 Error: remote Windows SSH host is not configured.
 Pass --host <ssh-host>, set WIN_TEST_HOST, or create ${CONFIG_FILE}:
@@ -320,12 +326,45 @@ if [ "${RUN_GO}" -eq 1 ]; then
   fi
 fi
 
-if [ "${RUN_GO}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ] && [ "${RUN_WEB}" -eq 1 ]; then
-  ARCHIVE_SPECS=(web)
-elif [ "${RUN_WEB}" -eq 1 ]; then
-  ARCHIVE_SPECS=(go.mod go.sum ':(top,glob)*.go' changelog.json cmd internal scripts web build/desktop/windows)
-else
-  ARCHIVE_SPECS=(go.mod go.sum ':(top,glob)*.go' changelog.json cmd internal scripts web/public build/desktop/windows)
+# Default to archiving all non-ignored repo files except large non-build dirs so newly added
+# embedded or test assets (e.g. .agents/, build/) are synced automatically.
+ARCHIVE_EXCLUDES=(site docs assets)
+
+emit_archive_files() {
+  local sep="${1:-nul}"
+  local specs=()
+  local filter_web_non_public=0
+  if [ "${RUN_GO}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ] && [ "${RUN_WEB}" -eq 1 ]; then
+    specs=(web)
+  else
+    specs=(.)
+    local dir
+    for dir in "${ARCHIVE_EXCLUDES[@]}"; do
+      specs+=(":(top,exclude)${dir}")
+    done
+    if [ "${RUN_WEB}" -eq 0 ]; then
+      filter_web_non_public=1
+    fi
+  fi
+
+  git ls-files -co --exclude-standard -z -- "${specs[@]}" \
+    | python3 -c '
+import os, sys
+filter_web = sys.argv[1] == "1"
+sep = b"\0" if sys.argv[2] == "nul" else b"\n"
+out = sys.stdout.buffer
+for p in sys.stdin.buffer.read().split(b"\0"):
+    if not p or not os.path.exists(p):
+        continue
+    if filter_web and p.startswith(b"web/") and not p.startswith(b"web/public/"):
+        continue
+    out.write(p + sep)
+' "${filter_web_non_public}" "${sep}"
+}
+
+if [ "${LIST_ARCHIVE}" -eq 1 ]; then
+  emit_archive_files lines
+  exit 0
 fi
 
 if [ "${DRY_RUN}" -eq 1 ]; then
@@ -371,15 +410,7 @@ if tar --help 2>&1 | grep -q -- '--no-xattrs'; then
   TAR_EXTRA+=(--no-xattrs)
 fi
 
-git ls-files -co --exclude-standard -z -- "${ARCHIVE_SPECS[@]}" \
-  | python3 -c '
-import os, sys
-raw = sys.stdin.buffer.read().split(b"\0")
-out = sys.stdout.buffer
-for p in raw:
-    if p and os.path.exists(p):
-        out.write(p + b"\0")
-' \
+emit_archive_files nul \
   | COPYFILE_DISABLE=1 tar ${TAR_EXTRA[@]+"${TAR_EXTRA[@]}"} --null -T - -czf "${LOCAL_TAR}"
 
 TAR_KB="$(( ( $(wc -c < "${LOCAL_TAR}") + 1023 ) / 1024 ))"

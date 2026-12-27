@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 	_ "modernc.org/sqlite"
 )
 
@@ -20,7 +21,6 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrInvalidProjectPath = errors.New("invalid project path")
 	ErrInvalidTopicStatus = errors.New("invalid topic status")
-	memDBSeq              atomic.Uint64
 )
 
 // Store is the single owner of SQLite persistence.
@@ -102,20 +102,16 @@ type scanner interface {
 }
 
 func Open(dbPath string) (*Store, error) {
-	if dbPath != ":memory:" {
+	var db *sql.DB
+	var err error
+	if dbPath == ":memory:" {
+		db, err = sqliteutil.OpenMemory()
+	} else {
 		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 			return nil, fmt.Errorf("mkdir db dir: %w", err)
 		}
+		db, err = sqliteutil.OpenWAL("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
 	}
-
-	dsn := dbPath
-	if dbPath != ":memory:" {
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)", dbPath)
-	} else {
-		dsn = fmt.Sprintf("file:clowder_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(ON)", memDBSeq.Add(1))
-	}
-
-	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

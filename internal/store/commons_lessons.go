@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // CommonsLesson is a compact read-only projection of a row from the shared workspace `lessons` table.
@@ -56,7 +58,7 @@ func ReadCommonsLessonsSnapshot(ctx context.Context, dataPath string, recurringL
 		return CommonsLessonsSnapshot{}, nil
 	}
 
-	db, err := sql.Open("sqlite", sqliteFileURI(path)+"?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(ON)")
+	db, err := sqliteutil.OpenReadOnly(sqliteutil.FileURI(path), 1000)
 	if err != nil {
 		return CommonsLessonsSnapshot{}, err
 	}

@@ -105,7 +105,7 @@ func TestExtractAntigravityResponseModel(t *testing.T) {
 	}
 }
 
-func TestAntigravityConversationDBPathAndURI(t *testing.T) {
+func TestAntigravityConversationDBPath(t *testing.T) {
 	t.Parallel()
 	home := filepath.Join(t.TempDir(), "isolated-home")
 	got, ok := antigravityConversationDBPath(RunRequest{Env: map[string]string{"HOME": home}}, "conv-123")
@@ -147,11 +147,6 @@ func TestAntigravityConversationDBPathAndURI(t *testing.T) {
 		if p, ok := antigravityConversationDBPath(RunRequest{Env: map[string]string{"HOME": home}}, badSID); ok {
 			t.Fatalf("expected invalid sessionID %q to be rejected, got %q", badSID, p)
 		}
-	}
-
-	winURI := antigravitySQLiteReadOnlyURI(`C:\Users\Alice\App Data\.gemini\antigravity-cli\conversations\s1.db`)
-	if !strings.HasPrefix(winURI, "file:///C:/Users/Alice/App%20Data/.gemini/antigravity-cli/conversations/s1.db?mode=ro") {
-		t.Fatalf("unexpected Windows SQLite URI: %q", winURI)
 	}
 }
 

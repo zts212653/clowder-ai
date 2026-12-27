@@ -315,7 +315,7 @@ export const LONG_FUNC_MIN_LOC = 200;
 export const COMPLEXITY_BASE = { surface: 350, branches: 40000, depEdges: 2800, bootKB: 20 };
 export const ASSEMBLY_PKGS = new Set(["internal/server"]);
 export const LEAF_INFRA_PKGS = new Set([
-  "internal/procutil", "internal/applog", "internal/netproxy", "internal/i18n", "internal/opener",
+  "internal/procutil", "internal/sqliteutil", "internal/applog", "internal/netproxy", "internal/i18n", "internal/opener",
 ]);
 export const FOUNDATION_PKGS = new Set([
   ...LEAF_INFRA_PKGS, "internal/mcpstdio", "internal/handoff", "internal/runtime", "internal/store",

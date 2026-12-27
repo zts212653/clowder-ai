@@ -4,15 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/google/uuid"
 	"math"
-	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
+	_ "modernc.org/sqlite"
 )
 
 type Store struct {
@@ -36,7 +38,7 @@ func openStore(dir string) (*Store, error) {
 	if !strings.HasPrefix(slash, "/") {
 		slash = "/" + slash
 	}
-	db, err := sql.Open("sqlite", "file:"+slash+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
+	db, err := sqliteutil.OpenWAL("file:"+slash, "_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}

@@ -2,7 +2,6 @@ package relay
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // TelemetryQueryOptions configures read-only aggregation over telemetry.db.
@@ -155,8 +156,7 @@ func OpenTelemetryStoreReadOnly(dir string) (*TelemetryStore, error) {
 	if info.IsDir() {
 		return nil, fmt.Errorf("telemetry db path is a directory: %s", dbPath)
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=query_only(ON)&_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteutil.OpenReadOnly("file:"+filepath.ToSlash(dbPath), 5000)
 	if err != nil {
 		return nil, fmt.Errorf("open telemetry db read-only: %w", err)
 	}

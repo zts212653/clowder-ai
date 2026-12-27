@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // SearchOptions filters Clowder-internal topic & message search.
@@ -76,8 +78,7 @@ func OpenReadOnly(dbPath string) (*Store, error) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil, err
 	}
-	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(3000)&_pragma=query_only(ON)", dbPath)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteutil.OpenReadOnly("file:"+dbPath, 3000)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite read-only: %w", err)
 	}

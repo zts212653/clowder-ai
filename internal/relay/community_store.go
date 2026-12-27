@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 	_ "modernc.org/sqlite"
 )
 
@@ -109,8 +110,7 @@ func OpenCommunityStore(dir string) (*CommunityStore, error) {
 		return nil, fmt.Errorf("create community dir: %w", err)
 	}
 	dbPath := filepath.Join(dir, "community.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", filepath.ToSlash(dbPath))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteutil.OpenWAL("file:"+filepath.ToSlash(dbPath), "_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, fmt.Errorf("open community db: %w", err)
 	}

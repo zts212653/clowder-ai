@@ -383,7 +383,7 @@ for target in darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
     set -euo pipefail
     GOOS="${target%/*}"
     GOARCH="${target#*/}"
-    STAGE="${OUT_DIR}/stage_${GOOS}_${GOARCH}"
+    STAGE="${CLI_STAGE_DIR}/${GOOS}_${GOARCH}"
     mkdir -p "${STAGE}"
     if [ "${GOOS}" = "windows" ]; then
       BIN_NAME="clowder.exe"
@@ -393,14 +393,11 @@ for target in darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
     CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
       go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/${BIN_NAME}" ./cmd/clowder
     chmod 0755 "${STAGE}/${BIN_NAME}"
-    # Preserve darwin/arm64 and windows/amd64 binaries so desktop packaging reuses them without recompiling.
-    cp "${STAGE}/${BIN_NAME}" "${CLI_STAGE_DIR}/clowder_${GOOS}_${GOARCH}"
     if [ "${GOOS}" = "windows" ]; then
       (cd "${STAGE}" && zip -q "${OUT_DIR}/clowder_${TAG}_${GOOS}_${GOARCH}.zip" "${BIN_NAME}")
     else
       tar -C "${STAGE}" -czf "${OUT_DIR}/clowder_${TAG}_${GOOS}_${GOARCH}.tar.gz" "${BIN_NAME}"
     fi
-    rm -rf "${STAGE}"
   ) &
   CLI_PIDS+=($!)
 done
@@ -411,11 +408,15 @@ done
 
 # 5. Package macOS (arm64) and Windows (amd64) desktop apps in parallel, reusing prebuilt CLI binaries
 log_step "Packaging macOS (arm64) + Windows (amd64) desktop apps in parallel"
+# Finish the temporary .syso in cmd/clowder-desktop before Go indexes that directory for macOS.
+make desktop-windows-binaries SKIP_WEB_BUILD=1 PREBUILT_CLI="${CLI_STAGE_DIR}/windows_amd64/clowder.exe" \
+  WAILS3="$(command -v wails3)" VERSION="${TAG}" APP_VERSION="${BASE_VER}" COMMIT="${SHORT_SHA}" \
+  WIN_ARCH="amd64"
 wails3 generate webview2bootstrapper -dir build/desktop/windows/nsis
 
 (
   set -euo pipefail
-  make desktop-macos SKIP_WEB_BUILD=1 PREBUILT_CLI="${CLI_STAGE_DIR}/clowder_darwin_arm64" \
+  make desktop-macos SKIP_WEB_BUILD=1 PREBUILT_CLI="${CLI_STAGE_DIR}/darwin_arm64/clowder" \
     VERSION="${TAG}" APP_VERSION="${BASE_VER}" COMMIT="${SHORT_SHA}" \
     MAC_ARCH="arm64" CODESIGN_IDENTITY="${CLOWDER_CODESIGN_IDENTITY:--}"
   DMG_NAME="Clowder-AI_${TAG}_darwin_arm64.dmg"
@@ -426,9 +427,7 @@ MAC_PID=$!
 
 (
   set -euo pipefail
-  make desktop-windows SKIP_WEB_BUILD=1 PREBUILT_CLI="${CLI_STAGE_DIR}/clowder_windows_amd64" \
-    WAILS3="$(command -v wails3)" VERSION="${TAG}" APP_VERSION="${BASE_VER}" COMMIT="${SHORT_SHA}" \
-    WIN_ARCH="amd64"
+  make -o desktop-windows-binaries desktop-windows WIN_ARCH=amd64 APP_VERSION="${BASE_VER}"
   WIN_ZIP="Clowder-AI_${TAG}_windows_amd64.zip"
   WIN_EXE="Clowder-AI_${TAG}_windows_amd64-installer.exe"
   mv "bin/Clowder-AI-windows-amd64.zip" "${OUT_DIR}/${WIN_ZIP}"
@@ -444,10 +443,13 @@ rm -rf "${CLI_STAGE_DIR}"
 # 8. Optional Windows live smoke test on a remote Windows host (e.g. windows-host)
 if [ -n "${WIN_SMOKE_HOST}" ]; then
   log_step "Running live Windows static-UI smoke test on ${WIN_SMOKE_HOST}"
-  SSH_ARGS=()
+  SSH_ARGS=(-o BatchMode=yes -o ConnectTimeout=10)
   if [ -n "${WIN_SMOKE_JUMP}" ]; then
-    SSH_ARGS+=(-J "${WIN_SMOKE_JUMP}")
+    SSH_ARGS+=(-o "ProxyJump=${WIN_SMOKE_JUMP}")
   fi
+  # A PowerShell login shell may not forward SSH stdin to the nested PowerShell process.
+  REMOTE_CLI=".clowder-smoke-$(uuidgen).exe"
+  scp -q "${SSH_ARGS[@]}" bin/windows-amd64/clowder.exe "${WIN_SMOKE_HOST}:${REMOTE_CLI}"
   PS_SMOKE='
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
@@ -457,8 +459,7 @@ New-Item -ItemType Directory -Path $smokeDir | Out-Null
 $proc = $null
 try {
   $exe = Join-Path $smokeDir "clowder.exe"
-  $file = [IO.File]::Create($exe)
-  try { [Console]::OpenStandardInput().CopyTo($file) } finally { $file.Dispose() }
+  Move-Item -LiteralPath (Join-Path $HOME "__REMOTE_CLI__") -Destination $exe
   $db = Join-Path $smokeDir "smoke.db"
   $port = 18394
   $env:DO_NOT_TRACK = "1"
@@ -485,8 +486,8 @@ try {
   Remove-Item -LiteralPath $smokeDir -Recurse -Force
 }
 '
-  ENC="$(python3 -c 'import base64,sys; print(base64.b64encode(sys.argv[1].encode("utf-16le")).decode())' "${PS_SMOKE}")"
-  ssh -T "${SSH_ARGS[@]}" "${WIN_SMOKE_HOST}" "powershell -NoProfile -NonInteractive -EncodedCommand ${ENC}" < bin/windows-amd64/clowder.exe
+  ENC="$(python3 -c 'import base64,sys; print(base64.b64encode(sys.argv[1].encode("utf-16le")).decode())' "${PS_SMOKE/__REMOTE_CLI__/$REMOTE_CLI}")"
+  ssh -T "${SSH_ARGS[@]}" "${WIN_SMOKE_HOST}" "powershell -NoProfile -NonInteractive -EncodedCommand ${ENC}"
 fi
 
 # 7. Verify all 11 release assets exist and are non-empty

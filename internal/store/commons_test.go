@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 func TestCommonsSchema(t *testing.T) {
@@ -91,8 +93,24 @@ func TestSQLiteFileURI(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := sqliteFileURI(tc.in); got != tc.want {
-			t.Errorf("sqliteFileURI(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := sqliteutil.FileURI(tc.in); got != tc.want {
+			t.Errorf("sqliteutil.FileURI(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestSQLiteReadOnlyDoesNotCreate(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "missing db")
+	db, err := sqliteutil.OpenReadOnly(sqliteutil.FileURI(path), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if db.Ping() == nil {
+		t.Fatal("read-only connection opened a missing database")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected no database on disk, stat error: %v", err)
 	}
 }

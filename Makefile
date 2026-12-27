@@ -1,4 +1,4 @@
-.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-linux release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
+.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 APP_VERSION ?= $(shell echo "$(VERSION)" | grep -Eo '^[vV]?[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^[vV]//' | grep . || echo 2.0.0)
@@ -17,6 +17,7 @@ WIN_ARCH ?= amd64
 LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
+	bash scripts/test-build.sh
 	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
@@ -52,52 +53,62 @@ build-web:
 	cd web && pnpm install && pnpm build
 	node scripts/sync-webdist.mjs
 
+# Never truncate a live executable (macOS can kill subsequent launches).
+# The producer writes $$tmp beside the target, so mv only renames a complete file.
+define atomic
+(target="$(1)"; stage=$$(mktemp -d "$$target.XXXXXX") || exit 1; \
+ trap 'rm -rf "$$stage"' EXIT; \
+ tmp="$$stage/$${target##*/}"; \
+ $(2) && mv -f "$$tmp" "$$target")
+endef
+
 build: build-web
 	mkdir -p bin
-	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/clowder ./cmd/clowder
+	$(call atomic,bin/clowder,go build -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder)
 
 install: build
 	mkdir -p "$(INSTALL_DIR)"
-	cp bin/clowder "$(INSTALL_DIR)/.clowder.tmp"
-	chmod 0755 "$(INSTALL_DIR)/.clowder.tmp"
-	mv -f "$(INSTALL_DIR)/.clowder.tmp" "$(INSTALL_DIR)/clowder"
+	$(call atomic,$(INSTALL_DIR)/clowder,install -m 0755 bin/clowder "$$tmp")
 	@echo "Installed $(VERSION) to $(INSTALL_DIR)/clowder"
 
 run:
 	go run ./cmd/clowder
 
+MAC_APP := bin/dmg-stage/Clowder AI.app
+MAC_DESKTOP := $(MAC_APP)/Contents/MacOS/clowder-desktop
+MAC_CLI := $(MAC_APP)/Contents/Resources/bin/clowder
+
 desktop-macos: $(WEB_BUILD_DEP)
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)
-	mkdir -p bin
+	rm -rf "bin/dmg-stage"
+	mkdir -p "$(MAC_APP)/Contents/MacOS" "$(MAC_APP)/Contents/Resources/bin"
 	MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 GOOS=darwin GOARCH=$(MAC_ARCH) \
 		CGO_CFLAGS="-mmacosx-version-min=13.0 -arch $(MAC_CLANG_ARCH)" \
 		CGO_LDFLAGS="-mmacosx-version-min=13.0 -arch $(MAC_CLANG_ARCH)" \
-		go build -tags production -trimpath -ldflags "$(LDFLAGS)" -o "bin/clowder-desktop" ./cmd/clowder-desktop
-	@if [ -n "$(PREBUILT_CLI)" ]; then \
-		cp "$(PREBUILT_CLI)" "bin/clowder"; \
-	else \
-		CGO_ENABLED=0 GOOS=darwin GOARCH=$(MAC_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o "bin/clowder" ./cmd/clowder; \
-	fi
-	rm -rf "bin/Clowder AI.app" "bin/dmg-stage" "bin/Clowder-AI-darwin-$(MAC_ARCH).dmg"
-	mkdir -p "bin/Clowder AI.app/Contents/MacOS" "bin/Clowder AI.app/Contents/Resources/bin"
-	sed 's/__VERSION__/$(APP_VERSION)/g' build/desktop/darwin/Info.plist > "bin/Clowder AI.app/Contents/Info.plist"
-	cp build/desktop/darwin/icons.icns "bin/Clowder AI.app/Contents/Resources/icons.icns"
-	cp "bin/clowder-desktop" "bin/Clowder AI.app/Contents/MacOS/clowder-desktop"
-	cp "bin/clowder" "bin/Clowder AI.app/Contents/Resources/bin/clowder"
-	chmod 0755 "bin/Clowder AI.app/Contents/MacOS/clowder-desktop" "bin/Clowder AI.app/Contents/Resources/bin/clowder"
-	xattr -cr "bin/Clowder AI.app"
+		go build -tags production -trimpath -ldflags "$(LDFLAGS)" -o "$(MAC_DESKTOP)" ./cmd/clowder-desktop
+ifneq ($(PREBUILT_CLI),)
+	cp "$(PREBUILT_CLI)" "$(MAC_CLI)"
+else
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$(MAC_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o "$(MAC_CLI)" ./cmd/clowder
+	$(call atomic,bin/clowder,install -m 0755 "$(MAC_CLI)" "$$tmp")
+	$(call atomic,bin/clowder-desktop,install -m 0755 "$(MAC_DESKTOP)" "$$tmp")
+endif
+	sed 's/__VERSION__/$(APP_VERSION)/g' build/desktop/darwin/Info.plist > "$(MAC_APP)/Contents/Info.plist"
+	cp build/desktop/darwin/icons.icns "$(MAC_APP)/Contents/Resources/icons.icns"
+	chmod 0755 "$(MAC_DESKTOP)" "$(MAC_CLI)"
+	xattr -cr "$(MAC_APP)"
 	@SIGN_ID="$(CODESIGN_IDENTITY)"; \
 	if [ -z "$$SIGN_ID" ]; then \
 		SIGN_ID=$$(security find-identity -p codesigning 2>/dev/null | awk '/Valid identities only/{exit} /"Clowder AI Local"/{if ($$0 !~ /EXPIRED|REVOKED|NOT_VALID_YET/) {if ($$0 !~ /\(CSSMERR_/) {best=$$2; exit} if (!fb) fb=$$2}} END{print (best ? best : fb)}'); \
 	fi; \
 	if [ -z "$$SIGN_ID" ]; then SIGN_ID="-"; fi; \
-	echo "Signing bin/Clowder AI.app with identity: $$SIGN_ID"; \
-	codesign --force --sign "$$SIGN_ID" --identifier "com.clowder-ai.cli" "bin/Clowder AI.app/Contents/Resources/bin/clowder" && \
-	codesign --force --sign "$$SIGN_ID" "bin/Clowder AI.app"
-	mkdir -p "bin/dmg-stage"
-	cp -R "bin/Clowder AI.app" "bin/dmg-stage/"
+	echo "Signing $(MAC_APP) with identity: $$SIGN_ID"; \
+	codesign --force --sign "$$SIGN_ID" --identifier "com.clowder-ai.cli" "$(MAC_CLI)" && \
+	codesign --force --sign "$$SIGN_ID" "$(MAC_APP)"
 	ln -s /Applications "bin/dmg-stage/Applications"
 	hdiutil create -volname "Clowder AI" -srcfolder "bin/dmg-stage" -ov -format UDZO "bin/Clowder-AI-darwin-$(MAC_ARCH).dmg"
+	rm -rf "bin/Clowder AI.app"
+	mv "$(MAC_APP)" "bin/Clowder AI.app"
 	rm -rf "bin/dmg-stage"
 	@echo "Built bin/Clowder AI.app and bin/Clowder-AI-darwin-$(MAC_ARCH).dmg"
 
@@ -109,7 +120,7 @@ install-desktop-macos: desktop-macos
 	mv "/Applications/.Clowder AI.app.new" "/Applications/Clowder AI.app"
 	@echo "Installed /Applications/Clowder AI.app"
 
-desktop-windows: $(WEB_BUILD_DEP)
+desktop-windows-binaries: $(WEB_BUILD_DEP)
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)
 	mkdir -p "bin/windows-$(WIN_ARCH)"
 	$(WAILS3) generate syso -arch $(WIN_ARCH) \
@@ -117,15 +128,17 @@ desktop-windows: $(WEB_BUILD_DEP)
 		-manifest build/desktop/windows/wails.exe.manifest \
 		-info build/desktop/windows/info.json \
 		-out "cmd/clowder-desktop/rsrc_windows_$(WIN_ARCH).syso"
-	CGO_ENABLED=0 GOOS=windows GOARCH=$(WIN_ARCH) \
-		go build -tags production -trimpath -ldflags "$(LDFLAGS) -H windowsgui" -o "bin/windows-$(WIN_ARCH)/clowder-desktop.exe" ./cmd/clowder-desktop; \
+	$(call atomic,bin/windows-$(WIN_ARCH)/clowder-desktop.exe,CGO_ENABLED=0 GOOS=windows GOARCH=$(WIN_ARCH) \
+		go build -tags production -trimpath -ldflags "$(LDFLAGS) -H windowsgui" -o "$$tmp" ./cmd/clowder-desktop); \
 		status=$$?; rm -f "cmd/clowder-desktop/rsrc_windows_$(WIN_ARCH).syso"; exit $$status
-	@if [ -n "$(PREBUILT_CLI)" ]; then \
-		cp "$(PREBUILT_CLI)" "bin/windows-$(WIN_ARCH)/clowder.exe"; \
-	else \
-		CGO_ENABLED=0 GOOS=windows GOARCH=$(WIN_ARCH) \
-			go build -trimpath -ldflags "$(LDFLAGS)" -o "bin/windows-$(WIN_ARCH)/clowder.exe" ./cmd/clowder; \
-	fi
+ifneq ($(PREBUILT_CLI),)
+	$(call atomic,bin/windows-$(WIN_ARCH)/clowder.exe,install -m 0755 "$(PREBUILT_CLI)" "$$tmp")
+else
+	$(call atomic,bin/windows-$(WIN_ARCH)/clowder.exe,CGO_ENABLED=0 GOOS=windows GOARCH=$(WIN_ARCH) \
+		go build -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder)
+endif
+
+desktop-windows: desktop-windows-binaries
 	@(cd "bin/windows-$(WIN_ARCH)" && \
 		if command -v zip >/dev/null 2>&1; then \
 			zip -q "../Clowder-AI-windows-$(WIN_ARCH).zip" clowder-desktop.exe clowder.exe; \
@@ -166,12 +179,12 @@ desktop-windows: $(WEB_BUILD_DEP)
 					fi; \
 				done ;; \
 		esac; \
-		env $$NSIS_ENV "$$MAKENSIS_BIN" -INPUTCHARSET UTF8 $$SKIP_WV2 $$BUNDLED_ARG \
+		$(call atomic,bin/Clowder-AI-windows-$(WIN_ARCH)-installer.exe,env $$NSIS_ENV "$$MAKENSIS_BIN" -INPUTCHARSET UTF8 $$SKIP_WV2 $$BUNDLED_ARG \
 			-DINFO_PRODUCTVERSION="$(APP_VERSION)" \
 			-DARG_WAILS_$${ARCH_UPPER}_BINARY="$${ROOT_DIR}$${SEP}bin$${SEP}windows-$(WIN_ARCH)$${SEP}clowder-desktop.exe" \
 			-DARG_CLI_BINARY="$${ROOT_DIR}$${SEP}bin$${SEP}windows-$(WIN_ARCH)$${SEP}clowder.exe" \
-			-DARG_OUTFILE="$${ROOT_DIR}$${SEP}bin$${SEP}Clowder-AI-windows-$(WIN_ARCH)-installer.exe" \
-			build/desktop/windows/nsis/project.nsi && \
+			-DARG_OUTFILE="$${ROOT_DIR}$${SEP}bin$${SEP}$${stage##*/}$${SEP}$${tmp##*/}" \
+			build/desktop/windows/nsis/project.nsi) && \
 		echo "Built bin/Clowder-AI-windows-$(WIN_ARCH)-installer.exe"; \
 	else \
 		echo "Built bin/Clowder-AI-windows-$(WIN_ARCH).zip (install makensis to also generate NSIS installer .exe)"; \
@@ -179,16 +192,15 @@ desktop-windows: $(WEB_BUILD_DEP)
 
 desktop-linux: $(WEB_BUILD_DEP)
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)
-	rm -rf bin/linux
 	mkdir -p bin/linux
 	@if [ "$$(go env GOOS)" = "linux" ] && [ "$$(go env GOARCH)" = "$(LINUX_ARCH)" ]; then \
-		go build -tags production -trimpath -ldflags "$(LDFLAGS)" -o "bin/linux/clowder-desktop" ./cmd/clowder-desktop; \
+		$(call atomic,bin/linux/clowder-desktop,go build -tags production -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder-desktop); \
 	else \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) \
-			go build -tags "production,purego" -trimpath -ldflags "$(LDFLAGS)" -o "bin/linux/clowder-desktop" ./cmd/clowder-desktop; \
+		$(call atomic,bin/linux/clowder-desktop,CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) \
+			go build -tags "production purego" -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder-desktop); \
 	fi
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) \
-		go build -trimpath -ldflags "$(LDFLAGS)" -o "bin/linux/clowder" ./cmd/clowder
+	$(call atomic,bin/linux/clowder,CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) \
+		go build -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder)
 	sed -e 's/__ARCH__/$(LINUX_ARCH)/g' -e 's/__VERSION__/$(APP_VERSION)/g' build/desktop/linux/nfpm/nfpm.yaml > bin/linux/nfpm.yaml
 	tar -C bin/linux -czf "bin/Clowder-AI-linux-$(LINUX_ARCH).tar.gz" clowder-desktop clowder
 	$(WAILS3) tool package -format deb -name "Clowder-AI-linux-$(LINUX_ARCH)" -config bin/linux/nfpm.yaml -out bin
@@ -214,7 +226,7 @@ deploy-relay: $(WEB_BUILD_DEP)
 	@test -n "$(RELAY_HOST)" || (echo "Set RELAY_HOST to the relay SSH host" >&2; exit 1)
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)
 	mkdir -p bin
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/clowder-linux-amd64 ./cmd/clowder
+	$(call atomic,bin/clowder-linux-amd64,CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder)
 	scp bin/clowder-linux-amd64 "$(RELAY_HOST):/tmp/clowder-linux-amd64"
 	ssh "$(RELAY_HOST)" 'set -euo pipefail; sudo install -m 0755 /tmp/clowder-linux-amd64 /usr/local/bin/.clowder.tmp; sudo mv -f /usr/local/bin/.clowder.tmp /usr/local/bin/clowder; rm -f /tmp/clowder-linux-amd64; sudo systemctl restart clowder-relay.service; sleep 1; sudo systemctl is-active clowder-relay.service; curl -fsS http://127.0.0.1:8787/relay/health; echo ""'
 	rm -f bin/clowder-linux-amd64

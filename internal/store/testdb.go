@@ -2,13 +2,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 var (
@@ -68,8 +68,7 @@ func OpenTest(dbPath string) (*Store, error) {
 			return nil, fmt.Errorf("clone template db: %w", err)
 		}
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)", dbPath)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteutil.OpenWAL("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
