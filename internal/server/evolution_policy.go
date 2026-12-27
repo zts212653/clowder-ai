@@ -37,6 +37,9 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 		if errors.Is(err, store.ErrNotFound) {
 			return engine.ApprovalCreateCard, evolutionReject(http.StatusConflict, "evolution_target_missing", "提案目标已不存在")
 		}
+		if errors.Is(err, errCompanionNotConfigured) {
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+		}
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 	}
 	if store.IsExternalPeerTopicKey(tp.ExternalKey) {
@@ -68,7 +71,7 @@ func (s *Server) evolutionBackgroundOrganizeScope(tp store.Topic, record *store.
 	if tp.ExternalKey != store.CompanionTopicExternalKey || strings.TrimSpace(record.SourceMessageID) != "" {
 		return nil, time.Time{}, false
 	}
-	if mgr := s.companionMgr(); mgr != nil {
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
 		if ids, wm, active := mgr.ActiveOrganizeScope(); active {
 			return ids, wm, true
 		}

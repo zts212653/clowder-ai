@@ -100,9 +100,9 @@ func (s *Server) evolutionUndoSnapshotExists(ctx context.Context, result evoluti
 		}
 		return false, nil
 	case "memory":
-		mgr := s.companionMgr()
-		if mgr == nil {
-			return false, nil
+		mgr, err := s.companionMgr()
+		if err != nil {
+			return false, err
 		}
 		view, err := mgr.GetMemoryHistory(ctx, result.TargetID)
 		if err != nil {

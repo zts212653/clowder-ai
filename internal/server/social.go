@@ -176,8 +176,8 @@ func (s *Server) resolveSocialApprovalTopic(ctx context.Context, requestedTopicI
 			return tid, nil
 		}
 	}
-	if s.companion != nil {
-		if snap, err := s.companion.EnsureReady(ctx); err == nil && snap.Config.TopicID != "" {
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
+		if snap, err := mgr.EnsureReady(ctx); err == nil && snap.Config.TopicID != "" {
 			return snap.Config.TopicID, nil
 		}
 	}
@@ -226,8 +226,10 @@ func (s *Server) handleProposeSocialProfile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	fromAgent := strings.TrimSpace(req.FromAgentID)
-	if fromAgent == "" && s.companion != nil {
-		fromAgent = s.companion.MainAgentID(r.Context())
+	if fromAgent == "" {
+		if mgr := s.loadedCompanionMgr(); mgr != nil {
+			fromAgent = mgr.MainAgentID(r.Context())
+		}
 	}
 	apr, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
 		TopicID:     topicID,

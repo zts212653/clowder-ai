@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,7 +157,8 @@ func TestCompanionOrganizeEndpointRejectsUnreadyMainAgent(t *testing.T) {
 
 func TestCompanionMemoryHistoryAndRestoreHTTP(t *testing.T) {
 	t.Parallel()
-	srv, _ := newTestSecurityServer(t)
+	srv, st, eng, dbPath := newTestServer(t)
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(filepath.Dir(dbPath), "companion"), st, eng, srv.runners))
 	h := srv.Handler()
 
 	// Create memory (v1) and update to v2.
@@ -432,4 +434,83 @@ func TestProactiveArticleRelayCannotLaunderIntoTrustedEvolutionEvidence(t *testi
 	if okRec.Code != http.StatusCreated {
 		t.Fatalf("user-confirmed evidence should succeed (want 201), got %d body=%s", okRec.Code, okRec.Body.String())
 	}
+}
+
+func TestCompanionLazyInitRequiresDataPath(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+
+	assertHomeClean := func(t *testing.T) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(fakeHome, ".clowder-l")); !os.IsNotExist(err) {
+			t.Fatalf("expected isolated HOME to remain clean, stat err=%v", err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		dataPath string
+	}{
+		{name: "empty dataPath", dataPath: ""},
+		{name: "whitespace dataPath", dataPath: "  \t\n "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st, eng, _ := newTestServer(t, store.Agent{
+				ID: "proposer", Name: "proposer", DisplayName: "proposer", Adapter: "mock", Available: true,
+			})
+			if tc.dataPath != "" {
+				eng.SetCLIEnv("", "", tc.dataPath)
+			}
+			h := srv.Handler()
+
+			for _, req := range []struct {
+				method, path string
+				body         any
+			}{
+				{http.MethodGet, "/api/v1/companion", nil},
+				{http.MethodPost, "/api/v1/companion/memories", map[string]any{"title": "probe", "content": "x"}},
+			} {
+				if rec := doReq(t, h, req.method, req.path, req.body); rec.Code != http.StatusInternalServerError {
+					t.Fatalf("%s %s: got %d want 500 body=%s", req.method, req.path, rec.Code, rec.Body.String())
+				}
+			}
+
+			tp, err := st.CreateTopic(context.Background(), store.Topic{Title: "no-companion"}, nil)
+			if err != nil {
+				t.Fatalf("CreateTopic: %v", err)
+			}
+			rec := doReq(t, h, http.MethodPost, "/api/v1/approvals", map[string]any{
+				"topicId":     tp.ID,
+				"fromAgentId": "proposer",
+				"kind":        store.ApprovalKindAction,
+				"actionType":  engine.ActionEvolutionApply,
+				"payload": map[string]any{
+					"targetType":  "memory",
+					"targetId":    "persona",
+					"afterText":   "blocked",
+					"baseVersion": 1,
+				},
+			}, withLocal)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("evolution.apply memory without dataPath: got %d want 500 body=%s", rec.Code, rec.Body.String())
+			}
+			assertHomeClean(t)
+		})
+	}
+
+	t.Run("valid dataPath writes beside DB without touching HOME", func(t *testing.T) {
+		srv, _, eng, dbPath := newTestServer(t)
+		eng.SetCLIEnv("", "", dbPath)
+
+		var snap companion.Snapshot
+		mustJSON(t, doReq(t, srv.Handler(), http.MethodGet, "/api/v1/companion", nil), http.StatusOK, &snap)
+		if snap.Config.TopicID == "" || len(snap.Memories) == 0 {
+			t.Fatalf("unexpected companion snapshot: %+v", snap)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dbPath), "companion", "memories.json")); err != nil {
+			t.Fatalf("expected companion files beside DB: %v", err)
+		}
+		assertHomeClean(t)
+	})
 }

@@ -601,8 +601,8 @@ func (s *Server) deleteAgentCascade(ctx context.Context, id string) error {
 	if cleanup.SchedulesAffected {
 		s.publishSchedulesChanged()
 	}
-	if s.companion != nil {
-		_ = s.companion.HandleAgentDeleted(ctx, id)
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
+		_ = mgr.HandleAgentDeleted(ctx, id)
 	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.HandleAgentDeleted(id)
