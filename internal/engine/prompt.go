@@ -107,7 +107,7 @@ func resolveLeadAndTeammates(self store.Agent, topic store.Topic, allAgents []st
 			}
 		}
 	}
-	var teammates []store.Agent
+	teammates := make([]store.Agent, 0, len(allAgents))
 	for _, a := range allAgents {
 		if a.ID != self.ID && a.IsCallable() {
 			teammates = append(teammates, a)
@@ -128,6 +128,11 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 	sv := newSystemPromptShellVars(goos, i18n.IsEnglish(loc))
 	leadAgent, teammates := resolveLeadAndTeammates(self, topic, allAgents)
 	var b strings.Builder
+	if cliEnabled {
+		b.Grow(8192)
+	} else {
+		b.Grow(2048)
+	}
 
 	writeSystemIdentity(&b, self, topic, cliEnabled, goos, sv, c)
 	writeSystemProjectsAndLineage(&b, topic, lineage, cliEnabled, sv, c)
@@ -356,14 +361,20 @@ func writeSystemOutputAndWorks(b *strings.Builder, cliEnabled bool, sv systemPro
 	fmt.Fprintf(b, c.worksRulesFmt, sv.cliCmd)
 }
 
-func formatAgentRuntimeSpec(a store.Agent, topicEfforts map[string]string) string {
-	spec := strings.TrimSpace(a.Adapter)
-	if m := strings.TrimSpace(a.Model); m != "" {
-		if spec != "" {
-			spec += " × " + m
-		} else {
-			spec = m
+func writeAgentRuntimeSpec(b *strings.Builder, a store.Agent, topicEfforts map[string]string) bool {
+	adapter := strings.TrimSpace(a.Adapter)
+	model := strings.TrimSpace(a.Model)
+	if adapter == "" && model == "" {
+		return false
+	}
+	if adapter != "" {
+		b.WriteString(adapter)
+		if model != "" {
+			b.WriteString(" × ")
+			b.WriteString(model)
 		}
+	} else {
+		b.WriteString(model)
 	}
 	effort := ""
 	if topicEfforts != nil {
@@ -372,10 +383,21 @@ func formatAgentRuntimeSpec(a store.Agent, topicEfforts map[string]string) strin
 	if effort == "" {
 		effort = strings.TrimSpace(a.ReasoningEffort)
 	}
-	if effort != "" && spec != "" {
-		spec += " (" + effort + ")"
+	if effort != "" {
+		b.WriteString(" (")
+		b.WriteString(effort)
+		b.WriteByte(')')
 	}
-	return spec
+	return true
+}
+
+func formatAgentRuntimeSpec(a store.Agent, topicEfforts map[string]string) string {
+	var b strings.Builder
+	b.Grow(len(a.Adapter) + len(a.Model) + len(a.ReasoningEffort) + 8)
+	if !writeAgentRuntimeSpec(&b, a, topicEfforts) {
+		return ""
+	}
+	return b.String()
 }
 
 func formatBytesShort(n int64) string {

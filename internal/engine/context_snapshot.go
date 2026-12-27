@@ -2,9 +2,12 @@ package engine
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"hash"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -33,9 +36,9 @@ type environmentSnapshot struct {
 }
 
 type envPart struct {
-	key, group, zh, en, body string
-	inSystem                 bool // lives in SystemPrompt (skipped on initial <environment> and on NativeMutable resume)
-	liveRealtime             bool // surfaced on legacy v1/v2 -> v3 migration turn when non-empty
+	key, group, zh, en, prefix, body string
+	inSystem                         bool // lives in SystemPrompt (skipped on initial <environment> and on NativeMutable resume)
+	liveRealtime                     bool // surfaced on legacy v1/v2 -> v3 migration turn when non-empty
 }
 
 // BuildEnvironmentSnapshot captures all dynamic runtime environment state outside the
@@ -49,14 +52,14 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	isExternalPeer := store.IsExternalPeerTopicKey(in.topic.ExternalKey)
 	sort.Slice(teammates, func(i, j int) bool { return teammates[i].ID < teammates[j].ID })
 
-	p := in.self.Profile
-	selfSpec := formatAgentRuntimeSpec(in.self, in.topic.AgentEfforts)
-	parts := []envPart{
-		{key: "self", group: "self", zh: "我的画像", en: "My profile", inSystem: true, body: strings.Join([]string{in.self.DisplayName, in.self.Name, selfSpec, p.Personality, p.Moments, p.Summary, p.Strengths, p.Cautions}, "\n")},
-		{key: "lead", group: "lead", zh: "话题统筹 ID", en: "Topic lead ID", inSystem: true, body: in.topic.LeadAgentID},
-		{key: "title", group: "title", zh: "当前话题", en: "Current Topic", body: formatEnvTopicTitle(in.topic.Title, in.loc)},
-		{key: "rel", group: "rel", zh: "同族活跃话题", en: "Related Active Topics", body: formatEnvRelationsTable(in.lineage.Relations, in.loc)},
-	}
+	h := sha256.New()
+	parts := make([]envPart, 0, 10+len(teammates)+len(in.commonsSchema))
+	parts = append(parts,
+		envPart{key: "self", group: "self", zh: "我的画像", en: "My profile", inSystem: true, body: formatEnvSelfBody(in.self, in.topic.AgentEfforts)},
+		envPart{key: "lead", group: "lead", zh: "话题统筹 ID", en: "Topic lead ID", inSystem: true, body: in.topic.LeadAgentID},
+		envPart{key: "title", group: "title", zh: "当前话题", en: "Current Topic", body: formatEnvTopicTitle(in.topic.Title, in.loc)},
+		envPart{key: "rel", group: "rel", zh: "同族活跃话题", en: "Related Active Topics", body: formatEnvRelationsTable(in.lineage.Relations, in.loc)},
+	)
 	for _, a := range teammates {
 		parts = append(parts, envPart{
 			key: "team:" + a.ID, group: "team", zh: "同伴成员", en: "Teammates",
@@ -64,20 +67,49 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 		})
 	}
 	if !isExternalPeer {
-		parts = appendSchemaSnapshotParts(parts, in.commonsSchema, in.loc)
-		parts = appendMemorySnapshotParts(parts, in.companionMemory)
+		parts = appendSchemaSnapshotParts(parts, in.commonsSchema, in.loc, h)
+		parts = appendMemorySnapshotParts(parts, in.companionMemory, h)
 	}
+	libPrefix, libBody := formatEnvFallbackInstructions(in.fallbackInstructions, c)
 	parts = append(parts,
-		envPart{key: "lib", group: "lib", zh: "资源库共享指令", en: "Shared Library Instructions", body: formatEnvFallbackInstructions(in.fallbackInstructions, c)},
+		envPart{key: "lib", group: "lib", zh: "资源库共享指令", en: "Shared Library Instructions", prefix: libPrefix, body: libBody},
 		envPart{key: "quota", group: "quota", zh: "同伴额度状态", en: "Teammate Quota", liveRealtime: true, body: FormatExhaustedPeersNotice(in.exhaustedPeers, in.loc)},
 		envPart{key: "concurrent", group: "concurrent", zh: "同项目并发状态", en: "Same-Project Concurrent Activity", liveRealtime: true, body: formatConcurrentPeersNotice(in.concurrentPeers, in.loc)},
 	)
 
-	sections := make([]string, len(parts))
+	var hashBuf strings.Builder
+	hashBuf.Grow(len(environmentSnapshotVersionPrefix) + len(parts)*26)
+	hashBuf.WriteString(environmentSnapshotVersionPrefix)
+	var sum [sha256.Size]byte
+	var hexBuf [16]byte
 	for i, part := range parts {
-		sections[i] = part.key + "=" + snapshotHashHex(part.body)
+		if i > 0 {
+			hashBuf.WriteByte(';')
+		}
+		hashBuf.WriteString(part.key)
+		hashBuf.WriteByte('=')
+		hashCollapsedChunks(h, &sum, part.prefix, part.body)
+		hex.Encode(hexBuf[:], sum[:8])
+		hashBuf.Write(hexBuf[:])
 	}
-	return environmentSnapshot{hash: environmentSnapshotVersionPrefix + strings.Join(sections, ";"), parts: parts}
+	return environmentSnapshot{hash: hashBuf.String(), parts: parts}
+}
+
+func formatEnvSelfBody(self store.Agent, topicEfforts map[string]string) string {
+	p := self.Profile
+	fields := [7]string{self.DisplayName, self.Name, p.Personality, p.Moments, p.Summary, p.Strengths, p.Cautions}
+	var b strings.Builder
+	b.Grow(len(self.DisplayName) + len(self.Name) + len(p.Personality) + len(p.Moments) + len(p.Summary) + len(p.Strengths) + len(p.Cautions) + 40)
+	b.WriteString(fields[0])
+	b.WriteByte('\n')
+	b.WriteString(fields[1])
+	b.WriteByte('\n')
+	writeAgentRuntimeSpec(&b, self, topicEfforts)
+	for _, f := range fields[2:] {
+		b.WriteByte('\n')
+		b.WriteString(f)
+	}
+	return b.String()
 }
 
 func formatEnvTopicTitle(rawTitle string, loc i18n.Locale) string {
@@ -88,7 +120,7 @@ func formatEnvTopicTitle(rawTitle string, loc i18n.Locale) string {
 	if i18n.IsEnglish(loc) {
 		return fmt.Sprintf("%q", t)
 	}
-	return fmt.Sprintf("「%s」", t)
+	return "「" + t + "」"
 }
 
 func formatEnvRelationsTable(relations []store.TopicRelation, loc i18n.Locale) string {
@@ -111,78 +143,180 @@ func formatEnvRelationsTable(relations []store.TopicRelation, loc i18n.Locale) s
 }
 
 func formatEnvTeammateEntry(a store.Agent, topicEfforts map[string]string, leadAgent *store.Agent, showDetails bool, c *systemPromptCopy) string {
-	label := a.DisplayName
-	if leadAgent != nil && a.ID == leadAgent.ID {
-		label += c.leadSuffix
+	est := 64 + len(a.ID) + len(a.DisplayName) + len(a.Adapter) + len(a.Model) + len(a.Profile.Summary)
+	if showDetails {
+		est += len(a.Profile.Strengths) + len(a.Profile.Cautions) + 32
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "- `%s` **%s**", a.ID, label)
-	if spec := formatAgentRuntimeSpec(a, topicEfforts); spec != "" {
-		fmt.Fprintf(&b, " · `%s`", spec)
+	b.Grow(est)
+	b.WriteString("- `")
+	b.WriteString(a.ID)
+	b.WriteString("` **")
+	b.WriteString(a.DisplayName)
+	if leadAgent != nil && a.ID == leadAgent.ID {
+		b.WriteString(c.leadSuffix)
+	}
+	b.WriteString("**")
+	if strings.TrimSpace(a.Adapter) != "" || strings.TrimSpace(a.Model) != "" {
+		b.WriteString(" · `")
+		writeAgentRuntimeSpec(&b, a, topicEfforts)
+		b.WriteByte('`')
 	}
 	if sum := strings.TrimSpace(a.Profile.Summary); sum != "" {
-		fmt.Fprintf(&b, "｜%s", collapseWhitespace(sum))
+		b.WriteString("｜")
+		writeCollapsedWhitespace(&b, sum)
 	}
 	if showDetails {
 		if st := strings.TrimSpace(a.Profile.Strengths); st != "" {
-			fmt.Fprintf(&b, "\n%s", strings.TrimRight(fmt.Sprintf(c.strengthsFmt, collapseWhitespace(st)), "\n"))
+			writeLabeledCollapsedLine(&b, c.strengthsFmt, st)
 		}
 		if ca := strings.TrimSpace(a.Profile.Cautions); ca != "" {
-			fmt.Fprintf(&b, "\n%s", strings.TrimRight(fmt.Sprintf(c.cautionsFmt, collapseWhitespace(ca)), "\n"))
+			writeLabeledCollapsedLine(&b, c.cautionsFmt, ca)
 		}
 	}
 	return b.String()
 }
 
-func formatEnvFallbackInstructions(raw string, c *systemPromptCopy) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+func writeLabeledCollapsedLine(b *strings.Builder, fmtStr, text string) {
+	pre, suf, ok := strings.Cut(fmtStr, "%s")
+	b.WriteByte('\n')
+	if !ok {
+		b.WriteString(strings.TrimRight(fmtStr, "\n"))
+		return
 	}
-	if utf8.RuneCountInString(trimmed) > maxFallbackInstructionsRunes {
-		trimmed = truncateRunes(trimmed, maxFallbackInstructionsRunes) + c.fallbackTruncSuffix
-	}
-	return c.fallbackIntro + trimmed
+	b.WriteString(pre)
+	writeCollapsedWhitespace(b, text)
+	b.WriteString(strings.TrimRight(suf, "\n"))
 }
 
-func appendSchemaSnapshotParts(parts []envPart, ddls []string, loc i18n.Locale) []envPart {
+// streamCollapsedWhitespace scans chunks and calls emit on non-space spans separated by " ".
+func streamCollapsedWhitespace(emit func(string), chunks ...string) {
+	inSpace, wrote := false, false
+	for _, s := range chunks {
+		for i := 0; i < len(s); {
+			if c := s[i]; c < utf8.RuneSelf {
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+					inSpace = wrote
+					i++
+					continue
+				}
+				start := i
+				for i++; i < len(s) && s[i] < utf8.RuneSelf && s[i] > ' '; i++ {
+				}
+				if inSpace {
+					emit(" ")
+					inSpace = false
+				}
+				emit(s[start:i])
+				wrote = true
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) {
+				inSpace = wrote
+			} else {
+				if inSpace {
+					emit(" ")
+					inSpace = false
+				}
+				emit(s[i : i+size])
+				wrote = true
+			}
+			i += size
+		}
+	}
+}
+
+func writeCollapsedWhitespace(b *strings.Builder, s string) {
+	streamCollapsedWhitespace(func(span string) { b.WriteString(span) }, s)
+}
+
+func formatEnvFallbackInstructions(raw string, c *systemPromptCopy) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	if len(trimmed) > maxFallbackInstructionsRunes && utf8.RuneCountInString(trimmed) > maxFallbackInstructionsRunes {
+		trimmed = truncateRunes(trimmed, maxFallbackInstructionsRunes) + c.fallbackTruncSuffix
+	}
+	return c.fallbackIntro, trimmed
+}
+
+func appendSchemaSnapshotParts(parts []envPart, ddls []string, loc i18n.Locale, h hash.Hash) []envPart {
 	rendered := strings.TrimSpace(formatCommonsSchemaForLocale(ddls, maxCommonsSchemaChars, loc))
 	if rendered == "" {
 		return parts
 	}
-	used := map[string]int{}
-	for _, line := range strings.Split(rendered, "\n") {
+	var used map[string]int
+	rest := rendered
+	for rest != "" {
+		var line string
+		line, rest, _ = strings.Cut(rest, "\n")
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		k := schemaLineKey(line)
-		used[k]++
-		if used[k] > 1 {
-			k = fmt.Sprintf("%s_%d", k, used[k])
+		k := schemaLineKey(line, h)
+		if used != nil || rest != "" {
+			if used == nil {
+				used = make(map[string]int, len(ddls)+1)
+			}
+			used[k]++
+			if used[k] > 1 {
+				k = fmt.Sprintf("%s_%d", k, used[k])
+			}
 		}
 		parts = append(parts, envPart{key: "schema:" + k, group: "schema", zh: "共享库已有表", en: "Shared SQLite Tables", body: line})
 	}
 	return parts
 }
 
-func schemaLineKey(line string) string {
+func schemaLineKey(line string, h hash.Hash) string {
+	var sum [sha256.Size]byte
 	if _, after, ok := strings.Cut(line, "`"); ok {
 		if name, _, found := strings.Cut(after, "`"); found && strings.TrimSpace(name) != "" {
-			return snapshotHashHex("tbl:" + name)[:10]
+			hashCollapsedChunks(h, &sum, "tbl:", name)
+			return encodeHash10(&sum)
 		}
 	}
-	return snapshotHashHex("raw:" + line)[:10]
+	hashCollapsedChunks(h, &sum, "raw:", line)
+	return encodeHash10(&sum)
 }
 
-func snapshotHashHex(s string) string {
-	digest := sha256.Sum256([]byte(collapseWhitespace(s)))
-	return fmt.Sprintf("%x", digest[:8])
+func encodeHash10(sum *[sha256.Size]byte) string {
+	var hexBuf [10]byte
+	hex.Encode(hexBuf[:], sum[:5])
+	return string(hexBuf[:])
+}
+
+// hashCollapsedChunks computes SHA-256 over whitespace-collapsed chunks via a reusable hasher.
+func hashCollapsedChunks(h hash.Hash, sum *[sha256.Size]byte, chunks ...string) {
+	h.Reset()
+	var buf [256]byte
+	n := 0
+	flush := func() {
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+			n = 0
+		}
+	}
+	streamCollapsedWhitespace(func(span string) {
+		for len(span) > 0 {
+			k := copy(buf[n:], span)
+			n += k
+			span = span[k:]
+			if n == len(buf) {
+				flush()
+			}
+		}
+	}, chunks...)
+	flush()
+	h.Sum(sum[:0])
 }
 
 // appendMemorySnapshotParts splits rendered living-memory / companion markdown into
 // item-level blocks so updating a single memory or follow-up only re-injects that item.
-func appendMemorySnapshotParts(parts []envPart, memory string) []envPart {
+func appendMemorySnapshotParts(parts []envPart, memory string, h hash.Hash) []envPart {
 	trimmed := strings.TrimSpace(memory)
 	if trimmed == "" {
 		return parts
@@ -214,7 +348,7 @@ func appendMemorySnapshotParts(parts []envPart, memory string) []envPart {
 
 	used := map[string]int{}
 	for _, blk := range rawBlocks {
-		k := memoryBlockKey(blk)
+		k := memoryBlockKey(blk, h)
 		used[k]++
 		if used[k] > 1 {
 			k = fmt.Sprintf("%s_%d", k, used[k])
@@ -224,75 +358,133 @@ func appendMemorySnapshotParts(parts []envPart, memory string) []envPart {
 	return parts
 }
 
-func memoryBlockKey(blk string) string {
+func memoryBlockKey(blk string, h hash.Hash) string {
+	var sum [sha256.Size]byte
 	first, _, _ := strings.Cut(blk, "\n")
 	first = strings.TrimSpace(first)
 	if after, ok := strings.CutPrefix(first, "- **"); ok {
 		if title, _, found := strings.Cut(after, "**"); found && strings.TrimSpace(title) != "" {
-			return snapshotHashHex("item:" + title)[:10]
+			hashCollapsedChunks(h, &sum, "item:", title)
+			return encodeHash10(&sum)
 		}
 	}
 	if after, ok := strings.CutPrefix(first, "- "); ok {
 		for _, sep := range []string{"：", ":"} {
 			if label, _, found := strings.Cut(after, sep); found && strings.TrimSpace(label) != "" {
-				return snapshotHashHex("bullet:" + label)[:10]
+				hashCollapsedChunks(h, &sum, "bullet:", label)
+				return encodeHash10(&sum)
 			}
 		}
 	}
-	return snapshotHashHex("blk:" + first)[:10]
+	hashCollapsedChunks(h, &sum, "blk:", first)
+	return encodeHash10(&sum)
 }
 
 type envGroupCollector struct {
 	loc    i18n.Locale
-	groups map[string]*envGroupBuf
-	order  []string
+	groups []envGroupBuf
 }
 
 type envGroupBuf struct {
-	label string
-	lines []string
+	key, label string
+	lines      []envPart
 }
 
 func newEnvGroupCollector(loc i18n.Locale) *envGroupCollector {
-	return &envGroupCollector{loc: loc, groups: map[string]*envGroupBuf{}}
+	return &envGroupCollector{loc: loc}
 }
 
-func (c *envGroupCollector) add(group, zh, en, line string) {
-	if strings.TrimSpace(line) == "" {
+func (c *envGroupCollector) add(group, zh, en, prefix, body string) {
+	if strings.TrimSpace(body) == "" && strings.TrimSpace(prefix) == "" {
 		return
 	}
-	g := c.groups[group]
-	if g == nil {
-		g = &envGroupBuf{label: i18n.Pick(c.loc, zh, en)}
-		c.groups[group] = g
-		c.order = append(c.order, group)
+	item := envPart{prefix: prefix, body: body}
+	for i := range c.groups {
+		if c.groups[i].key == group {
+			c.groups[i].lines = append(c.groups[i].lines, item)
+			return
+		}
 	}
-	g.lines = append(g.lines, line)
+	c.groups = append(c.groups, envGroupBuf{key: group, label: i18n.Pick(c.loc, zh, en), lines: []envPart{item}})
 }
 
 func (c *envGroupCollector) render(tag string) string {
-	if len(c.order) == 0 {
+	if len(c.groups) == 0 {
 		return ""
 	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "<%s>\n", tag)
-	for _, gk := range c.order {
-		fmt.Fprintf(&out, "## %s\n%s\n", c.groups[gk].label, strings.Join(c.groups[gk].lines, "\n"))
+	total := len(tag)*2 + 8
+	for i := range c.groups {
+		total += 4 + len(c.groups[i].label)
+		for _, ln := range c.groups[i].lines {
+			total += len(ln.prefix) + len(ln.body) + 1
+		}
 	}
-	fmt.Fprintf(&out, "</%s>\n\n", tag)
+	var out strings.Builder
+	out.Grow(total)
+	out.WriteString("<" + tag + ">\n")
+	for i := range c.groups {
+		out.WriteString("## ")
+		out.WriteString(c.groups[i].label)
+		out.WriteByte('\n')
+		for j, ln := range c.groups[i].lines {
+			if j > 0 {
+				out.WriteByte('\n')
+			}
+			out.WriteString(ln.prefix)
+			out.WriteString(ln.body)
+		}
+		out.WriteByte('\n')
+	}
+	out.WriteString("</" + tag + ">\n\n")
 	return out.String()
 }
 
 // forInitialTurn renders the full initial <environment> block prepended on fresh sessions.
+// Parts produced by BuildEnvironmentSnapshot are contiguous by group, so we pre-size and write directly.
 func (s environmentSnapshot) forInitialTurn(loc i18n.Locale) string {
-	col := newEnvGroupCollector(loc)
-	for _, part := range s.parts {
-		if part.inSystem || strings.TrimSpace(part.body) == "" {
+	const tag = "environment"
+	total, prev := 0, ""
+	for i := range s.parts {
+		p := &s.parts[i]
+		if p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
 			continue
 		}
-		col.add(part.group, part.zh, part.en, part.body)
+		if p.group != prev {
+			total += 5 + len(i18n.Pick(loc, p.zh, p.en))
+			prev = p.group
+		} else {
+			total++
+		}
+		total += len(p.prefix) + len(p.body)
 	}
-	return col.render("environment")
+	if prev == "" {
+		return ""
+	}
+	var out strings.Builder
+	out.Grow(total + len(tag)*2 + 8)
+	out.WriteString("<" + tag + ">\n")
+	prev = ""
+	for i := range s.parts {
+		p := &s.parts[i]
+		if p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
+			continue
+		}
+		if p.group != prev {
+			if prev != "" {
+				out.WriteByte('\n')
+			}
+			out.WriteString("## ")
+			out.WriteString(i18n.Pick(loc, p.zh, p.en))
+			out.WriteByte('\n')
+			prev = p.group
+		} else {
+			out.WriteByte('\n')
+		}
+		out.WriteString(p.prefix)
+		out.WriteString(p.body)
+	}
+	out.WriteString("\n</" + tag + ">\n\n")
+	return out.String()
 }
 
 // forResumeTurn renders only the changed items as <environment_update> on resumed sessions.
@@ -308,7 +500,7 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 	if !strings.HasPrefix(previous, environmentSnapshotVersionPrefix) {
 		for _, part := range s.parts {
 			if part.liveRealtime && strings.TrimSpace(part.body) != "" {
-				col.add(part.group, part.zh, part.en, part.body)
+				col.add(part.group, part.zh, part.en, part.prefix, part.body)
 			}
 		}
 		return col.render("environment_update")
@@ -332,15 +524,15 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 		if part.inSystem && mode == runtime.SystemPromptNativeMutable {
 			continue
 		}
-		body := part.body
-		if strings.TrimSpace(body) == "" {
-			body = clearedEnvNotice(part.key, loc)
+		prefix, body := part.prefix, part.body
+		if strings.TrimSpace(body) == "" && strings.TrimSpace(prefix) == "" {
+			prefix, body = "", clearedEnvNotice(part.key, loc)
 		}
-		col.add(part.group, part.zh, part.en, body)
+		col.add(part.group, part.zh, part.en, prefix, body)
 	}
 	for _, oldKey := range oldOrder {
 		if id, ok := strings.CutPrefix(oldKey, "team:"); ok && !curKeys[oldKey] {
-			col.add("team", "同伴成员", "Teammates", i18n.Pick(loc, fmt.Sprintf("- `%s`（已不可用/已移除）", id), fmt.Sprintf("- `%s` (removed/unavailable)", id)))
+			col.add("team", "同伴成员", "Teammates", "", i18n.Pick(loc, fmt.Sprintf("- `%s`（已不可用/已移除）", id), fmt.Sprintf("- `%s` (removed/unavailable)", id)))
 		}
 	}
 	return col.render("environment_update")
