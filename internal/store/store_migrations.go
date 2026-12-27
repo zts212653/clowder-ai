@@ -442,7 +442,7 @@ func (s *Store) migrateSeenMessagesBackfill(ctx context.Context) error {
 		WHERE s.cli_session_id != ''
 		  AND m.status != 'streaming'
 		  AND (
-		    (m.sender_type = 'agent' AND m.agent_id = s.agent_id)
+		    (m.sender_type = 'agent' AND m.agent_id = s.agent_id AND m.routing_note != 'proactive' AND m.routing_note NOT LIKE 'proactive:%')
 		    OR m.id IN (
 		      SELECT own.trigger_message_id
 		      FROM messages own

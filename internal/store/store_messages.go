@@ -635,3 +635,21 @@ func (s *Store) UnmarkMessagesSeen(ctx context.Context, topicID, agentID string,
 	}
 	return tx.Commit()
 }
+
+// IsProactiveRoutingNote reports whether a message routing note marks a
+// background companion proactive message (written out-of-band without running
+// inside the topic's active CLI session).
+func IsProactiveRoutingNote(routingNote string) bool {
+	trimmed := strings.TrimSpace(routingNote)
+	return trimmed == "proactive" || strings.HasPrefix(trimmed, "proactive:")
+}
+
+// ProactiveCueFromRoutingNote extracts the optional human-readable cue from a
+// proactive routing note ("proactive:<cue>").
+func ProactiveCueFromRoutingNote(routingNote string) string {
+	trimmed := strings.TrimSpace(routingNote)
+	if !strings.HasPrefix(trimmed, "proactive:") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(trimmed, "proactive:"))
+}
