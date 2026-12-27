@@ -29,17 +29,24 @@ export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
 export function detectDriftAlert(rounds) {
-  let streak = 0;
-  const ids = [];
+  let stalled = 0;
+  const ids = [], epochs = new Set();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i];
-    const gain = !/未晋级|无净收益|回退|退化|破底线|失败/.test(r.result) && /净收益|晋级|基线/.test(r.result);
-    if (/同层调参/.test(r.layer) && !gain) { streak += 1; ids.unshift(r.id); } else break;
+    const negative = /(?:[未无不]|没有)(?:能|获|取得)?(?:净收益|晋级|新冠军)|未通过|回退|退化|破底线|失败|驳回|待(?:独立)?复验/.test(r.result);
+    if (!negative && (/净收益|晋级|新冠军/.test(r.result) || (i === 0 && /基线/.test(r.result)))) break;
+    if (ids.length === stalled && /同层调参/.test(r.layer)) ids.push(r.id);
+    if (r.epoch?.trim()) epochs.add(r.epoch.trim());
+    stalled++;
   }
-  if (streak >= 3) {
-    return { tone: "warn", title: `同层内卷黄牌预警：${ids.join(" → ")} 连续 ${streak} 轮「同层调参」无推进`, body: "建议触发外环：改切正交架构、升级尺子或焊入守卫。" };
+  const body = "先否决收益上限不足目标缺口 1/5 或落在噪声底内的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。";
+  if (ids.length >= 3) {
+    return { tone: "warn", title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
   }
-  return { tone: "ok", title: "当前未触发同层内卷预警", body: "请结合多维证据与独立复验判断实际进展。" };
+  if (stalled >= 5 || epochs.size >= 2) {
+    return { tone: "warn", title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+  }
+  return { tone: "ok", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
 function parseEpochs(lines) {
