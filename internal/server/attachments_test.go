@@ -13,6 +13,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -315,6 +316,8 @@ func TestAttachmentSecurityHeadersAndActiveDocumentBlocking(t *testing.T) {
 		{"rust-not-xml", "main.rs", []byte("fn main() {}\n"), "inline;", attachmentSandboxCSP, "text/plain"},
 		{"rtf", "memo.rtf", []byte(`{\rtf1\ansi hello}`), "inline;", attachmentSandboxCSP, "text/rtf"},
 		{"pdf", "doc.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"), "inline;", attachmentSandboxCSP, "application/pdf"},
+		{"mp4-video", "clip.mp4", []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, "attachment;", attachmentSandboxCSP, "video/mp4"},
+		{"mov-video", "clip.mov", []byte{0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'q', 't', ' ', ' '}, "attachment;", attachmentSandboxCSP, "video/quicktime"},
 		{"binary", "blob.bin", []byte{0x00, 0x01, 0x02, 0x03, 0xff}, "attachment;", attachmentSandboxCSP, ""},
 	}
 
@@ -377,6 +380,8 @@ func TestDetectAttachmentMIMEDeterministicCrossPlatform(t *testing.T) {
 		{"lib.rs", "application/rls-services+xml", "text/plain", []byte("pub fn f() {}")},
 		{"Cargo.toml", "", "text/plain", []byte("[package]")},
 		{"pkg.json", "", "application/json", []byte(`{"ok":true}`)},
+		{"clip.mov", "application/octet-stream", "video/quicktime", []byte{0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p'}},
+		{"demo.mp4", "", "video/mp4", []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p'}},
 	} {
 		if got := detectAttachmentMIME(tc.filename, tc.headerCT, tc.sample); got != tc.want {
 			t.Errorf("detectAttachmentMIME(%q, %q) = %q, want %q", tc.filename, tc.headerCT, got, tc.want)
@@ -518,4 +523,39 @@ func TestAttachmentUploadCrossPlatformNamesAndErrors(t *testing.T) {
 		t.Fatalf("expected 500 when worksRoot blocked, got %d", wRec.Code)
 	}
 	assertJSONErrorNoPathLeak(t, "work publish error", wRec.Body.Bytes(), hostRoot, worksRoot)
+}
+
+func TestAttachmentRemoteTunnelLimitAndVideoExt(t *testing.T) {
+	t.Parallel()
+	srv, st, _, _, _ := newAttachmentTestServer(t)
+	h := srv.Handler()
+	tp, err := st.CreateTopic(context.Background(), store.Topic{Title: "remote-limit"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Extensionless video with Content-Type should receive a matching video extension.
+	if got := preferredExtForMIME("video/quicktime"); got != ".mov" {
+		t.Fatalf("preferredExtForMIME(video/quicktime) = %q, want .mov", got)
+	}
+
+	payload := bytes.Repeat([]byte("v"), relay.MaxTunnelRawMediaBytes+1)
+	// Over remote tunnel, >8 MiB is rejected with 413.
+	remoteRec := postMultipart(t, h, "/api/v1/attachments", map[string]string{"topicId": tp.ID}, []multipartFile{{name: "clip.mp4", data: payload}}, func(r *http.Request) {
+		*r = *r.WithContext(relay.WithRemoteTunnel(r.Context()))
+	})
+	if remoteRec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(remoteRec.Body.String(), "8 MB") {
+		t.Fatalf("remote upload >8MB: status=%d body=%s", remoteRec.Code, remoteRec.Body.String())
+	}
+
+	// Direct local/LAN upload of the same 8 MiB + 1 video succeeds (<=32 MiB).
+	localRec := uploadMultipartFile(t, h, tp.ID, "clip.mp4", payload)
+	if localRec.Code != http.StatusCreated {
+		t.Fatalf("local upload >8MB video: status=%d body=%s", localRec.Code, localRec.Body.String())
+	}
+	var att store.Attachment
+	mustDecodeJSON(t, localRec.Body.Bytes(), &att)
+	if att.IsImage || att.MimeType != "video/mp4" || att.Size != int64(len(payload)) {
+		t.Fatalf("unexpected video attachment: %+v", att)
+	}
 }

@@ -588,12 +588,34 @@ export function getRevealActionLabel(os?: string): string {
   }
 }
 
+// Keep in sync with internal/server/attachments.go (maxAttachmentsPerMsg / maxAttachmentBytes).
+export const MAX_ATTACHMENTS_PER_MSG = 16;
+export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 // Keep in sync with internal/relay/ws_transport.go (MaxTunnelRawMediaBytes).
 export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = 8 * 1024 * 1024;
 // Keep in sync with internal/server/topic_file_preview.go (maxRichMediaBytes).
 export const LAN_MAX_VIDEO_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 // Keep in sync with internal/server/works.go (maxWorkVideoBytes).
 export const MAX_WORK_VIDEO_BYTES = 1024 * 1024 * 1024;
+
+export function getAttachmentUploadLimitBytes(isRemoteMode: boolean): number {
+  return isRemoteMode ? REMOTE_TUNNEL_MAX_VIDEO_BYTES : MAX_ATTACHMENT_BYTES;
+}
+
+export function formatAttachmentOversizeMessage(
+  fileName: string,
+  isRemoteMode: boolean,
+  locale?: Locale,
+): string {
+  const name = fileName || tr("文件", "File", locale);
+  return isRemoteMode
+    ? tr(
+        `${name} 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）`,
+        `${name} exceeds the 8 MB remote relay limit (up to 32 MB on LAN/local)`,
+        locale,
+      )
+    : tr(`${name} 超过 32 MB 上限`, `${name} exceeds the 32 MB limit`, locale);
+}
 
 export function getVideoSaveWorkLimitKind(
   previewKind: string,
