@@ -1120,6 +1120,10 @@ async function captureTabAndSend(tab, { note = "", selectionOverride = "", kindO
 
 async function captureActiveTab(opts = {}) {
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (opts.preview && (active?.id !== opts.preview.tabId ||
+      (isCapturableURL(active?.url) ? active.url : "") !== opts.preview.url)) {
+    throw new Error("页面已变化，请重新打开扩展确认");
+  }
   return captureTabAndSend(active, opts);
 }
 
@@ -1181,7 +1185,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "popup_capture") {
-    captureActiveTab({ note: msg.note || "" })
+    captureActiveTab({ note: msg.note || "", preview: msg, selectionOverride: msg.selection })
       .then((res) => sendResponse({ ok: true, ...res }))
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;

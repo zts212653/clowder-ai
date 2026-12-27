@@ -78,7 +78,11 @@ function submitCapture() {
   sending = true;
   showFeedback("");
   updateCaptureButton();
-  chrome.runtime.sendMessage({ type: "popup_capture", note: noteInput.value }, (res) => {
+  const { activeTabId, activeTab } = lastState;
+  chrome.runtime.sendMessage({
+    type: "popup_capture", note: noteInput.value, tabId: activeTabId,
+    url: activeTab.url, selection: activeTab.selection,
+  }, (res) => {
     sending = false;
     if (chrome.runtime.lastError) {
       showFeedback(chrome.runtime.lastError.message || "发送失败", true);
