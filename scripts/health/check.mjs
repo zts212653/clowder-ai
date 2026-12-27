@@ -547,72 +547,49 @@ export function evaluateRatchet(scan, ratchet) {
     }
   }
 
+  const pushV = (rule, target, actual, limit, message, file) =>
+    violations.push({ rule, ...(file ? { file } : {}), target, actual, limit, message });
+
   if (typeof lim.healthSelfMaxFileLoc === "number" && scan.healthSelfFiles) {
     for (const [file, loc] of [...scan.healthSelfFiles.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
       if (loc > lim.healthSelfMaxFileLoc) {
-        violations.push({
-          rule: "health-self-file-size", file, target: file, actual: loc, limit: lim.healthSelfMaxFileLoc,
-          message: `看门狗文件 ${file} 达 ${loc} 行，超过单文件上限 ${lim.healthSelfMaxFileLoc} 行；请拆分或精简`,
-        });
+        pushV("health-self-file-size", file, loc, lim.healthSelfMaxFileLoc, `看门狗文件 ${file} 达 ${loc} 行，超过单文件上限 ${lim.healthSelfMaxFileLoc} 行；请拆分或精简`, file);
       }
     }
   }
 
   if ((scan.summary.webCycleNodes ?? 0) > 0) {
     const cycleDesc = (scan.webCycles || []).slice(0, 3).map((c) => c.join(" <-> ")).join(" | ");
-    violations.push({
-      rule: "web-coupling-cycles", target: "web/src/*", actual: scan.summary.webCycleNodes, limit: 0,
-      message: `web/src/* 检测到 ${scan.summary.webCycleNodes} 个模块存在循环依赖（硬红线 = 0，不允许放水）：${cycleDesc || "请运行 make health-hotspots 查看环详情"}`,
-    });
+    pushV("web-coupling-cycles", "web/src/*", scan.summary.webCycleNodes, 0, `web/src/* 检测到 ${scan.summary.webCycleNodes} 个模块存在循环依赖（硬红线 = 0，不允许放水）：${cycleDesc || "请运行 make health-hotspots 查看环详情"}`);
   }
   for (const fv of scan.webFoundationViolations || []) {
-    violations.push({
-      rule: "web-foundation-reverse-dep", file: fv.fromFile, target: fv.fromFile, actual: 1, limit: 0,
-      message: `基础层 ${fv.srcMod} 禁止反向依赖上层模块 ${fv.dstMod}（${fv.fromFile} -> ${fv.toFile}）；请将共享逻辑/类型下沉至 web/src/lib 或通过 props/回调注入`,
-    });
+    pushV("web-foundation-reverse-dep", fv.fromFile, 1, 0, `基础层 ${fv.srcMod} 禁止反向依赖上层模块 ${fv.dstMod}（${fv.fromFile} -> ${fv.toFile}）；请将共享逻辑/类型下沉至 web/src/lib 或通过 props/回调注入`, fv.fromFile);
   }
   if (typeof lim.agentsMdMaxKB === "number" && scan.summary.agentsKB > lim.agentsMdMaxKB) {
-    violations.push({
-      rule: "agents-md-size", file: "AGENTS.md", target: "AGENTS.md", actual: scan.summary.agentsKB, limit: lim.agentsMdMaxKB,
-      message: `AGENTS.md 膨胀至 ${scan.summary.agentsKB} KB（上限 ${lim.agentsMdMaxKB} KB）；请删旧写新控制开机规则税`,
-    });
+    pushV("agents-md-size", "AGENTS.md", scan.summary.agentsKB, lim.agentsMdMaxKB, `AGENTS.md 膨胀至 ${scan.summary.agentsKB} KB（上限 ${lim.agentsMdMaxKB} KB）；请删旧写新控制开机规则税`, "AGENTS.md");
   }
   if (typeof lim.bootDocsMaxKB === "number" && scan.summary.bootKB > lim.bootDocsMaxKB) {
-    violations.push({
-      rule: "boot-docs-size", target: "AGENTS.md + DESIGN.md + CONTRIBUTING.md", actual: scan.summary.bootKB, limit: lim.bootDocsMaxKB,
-      message: `开机规则文档总计膨胀至 ${scan.summary.bootKB} KB（上限 ${lim.bootDocsMaxKB} KB）；请精简热启动文档或将低频/子系统细则下沉至 docs/`,
-    });
+    pushV("boot-docs-size", "AGENTS.md + DESIGN.md + CONTRIBUTING.md", scan.summary.bootKB, lim.bootDocsMaxKB, `开机规则文档总计膨胀至 ${scan.summary.bootKB} KB（上限 ${lim.bootDocsMaxKB} KB）；请精简热启动文档或将低频/子系统细则下沉至 docs/`);
   }
 
   // 5-6. Go hard perf, doc links, compat sunsets
   for (const issue of scan.goPerfIssues || []) {
     if (!HARD_GO_PERF_RULES.has(issue.rule)) continue;
-    violations.push({
-      rule: `go-perf:${issue.rule}`, file: issue.path, target: `${issue.path}:${issue.line}`, actual: 1, limit: 0,
-      message: `${issue.path}:${issue.line} 命中性能红线 [${issue.rule}]：${issue.detail}`,
-    });
+    pushV(`go-perf:${issue.rule}`, `${issue.path}:${issue.line}`, 1, 0, `${issue.path}:${issue.line} 命中性能红线 [${issue.rule}]：${issue.detail}`, issue.path);
   }
   for (const issue of scan.docLinkIssues || []) {
-    violations.push({
-      rule: "doc-broken-link", file: issue.file, target: `${issue.file}:${issue.line}`, actual: 1, limit: 0,
-      message: `${issue.file}:${issue.line} 引用了不存在的仓内路径 ${issue.target}`,
-    });
+    pushV("doc-broken-link", `${issue.file}:${issue.line}`, 1, 0, `${issue.file}:${issue.line} 引用了不存在的仓内路径 ${issue.target}`, issue.file);
   }
   for (const m of scan.compatSunsets || []) {
+    const loc = `${m.file}:${m.line}`;
     if (m.status === "invalid") {
-      violations.push({
-        rule: "compat-sunset-invalid", file: m.file, target: `${m.file}:${m.line}`, actual: 1, limit: 0,
-        message: `${m.file}:${m.line} 的 compat(sunset: ${m.sunset}) 日期格式无效，请使用合法的 YYYY-MM-DD 自然日`,
-      });
+      pushV("compat-sunset-invalid", loc, 1, 0, `${loc} 的 compat(sunset: ${m.sunset}) 日期格式无效，请使用合法的 YYYY-MM-DD 自然日`, m.file);
     } else if (m.status === "expired") {
-      violations.push({
-        rule: "compat-sunset-expired", file: m.file, target: `${m.file}:${m.line}`, actual: Math.abs(m.daysLeft ?? 0), limit: 0,
-        message: `${m.file}:${m.line} 历史兼容代码已过退役日 ${m.sunset}（当前 ${m.today}，已超期 ${Math.abs(m.daysLeft ?? 0)} 天），请清理历史包袱`,
-      });
+      pushV("compat-sunset-expired", loc, Math.abs(m.daysLeft ?? 0), 0, `${loc} 历史兼容代码已过退役日 ${m.sunset}（当前 ${m.today}，已超期 ${Math.abs(m.daysLeft ?? 0)} 天），请清理历史包袱`, m.file);
     } else if (m.status === "soon") {
       warnings.push({
-        rule: "compat-sunset-soon", target: `${m.file}:${m.line}`, actual: m.daysLeft ?? 0, limit: COMPAT_SUNSET_WARN_DAYS,
-        message: `${m.file}:${m.line} 历史兼容代码将于 ${m.sunset} 退役（剩余 ${m.daysLeft ?? 0} 天），请提前安排清理`,
+        rule: "compat-sunset-soon", target: loc, actual: m.daysLeft ?? 0, limit: COMPAT_SUNSET_WARN_DAYS,
+        message: `${loc} 历史兼容代码将于 ${m.sunset} 退役（剩余 ${m.daysLeft ?? 0} 天），请提前安排清理`,
       });
     }
   }

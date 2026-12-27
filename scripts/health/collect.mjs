@@ -12,7 +12,7 @@ import {
   BOOT_DOCS, COMPLEXITY_BASE, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer,
   analyzeWebImports, batchReadGitBlobs, classifyFile, computeComplexityIndex,
   countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
-  isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
+  isBizNonCss, isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
@@ -445,10 +445,7 @@ function applyBaseTreeState(baseCommit, state) {
     const meta = rec.slice(0, tab).split(" "), filePath = rec.slice(tab + 1);
     if (meta[1] === "blob" && meta[2]) entries.push({ sha: meta[2], path: filePath });
   }
-  const needed = entries.filter((e) => {
-    const { cat } = classifyFile(e.path);
-    return BOOT_DOCS.has(e.path) || isComplexityTracked(e.path) || isNonTestSource(e.path) || cat !== "other";
-  });
+  const needed = entries.filter((e) => isComplexityTracked(e.path) || isNonTestSource(e.path) || classifyFile(e.path).cat !== "other");
   const blobs = batchReadGitBlobs(REPO_ROOT, needed.map((e) => e.sha));
   const goBuffers = new Map();
   for (const e of needed) if (isComplexityTracked(e.path) && blobs.get(e.sha)) goBuffers.set(`${baseCommit}:${e.path}`, blobs.get(e.sha));
@@ -673,7 +670,7 @@ async function main() {
   }
 
   const topBigFiles = [...fileLines.entries()]
-    .filter(([p, ln]) => { const { cat } = classifyFile(p); return (cat === "go_biz" || (cat === "web_biz" && !p.endsWith(".css"))) && ln >= 1000; })
+    .filter(([p, ln]) => isBizNonCss(p) && ln >= 1000)
     .map(([p, loc]) => ({ path: p, loc, kind: classifyFile(p).cat === "go_biz" ? "Go" : "Web" }))
     .sort((a, b) => b.loc - a.loc);
 

@@ -381,27 +381,21 @@ const JS_TO_TS_EXTS = {
 
 export const webModule = (filePath) => (filePath.startsWith("web/src/") ? subsystemOf(filePath) : topModule(filePath));
 
-export function resolveWebImport(fromFile, spec, knownFiles = null) {
+export function resolveWebImport(fromFile, spec, knownFiles) {
   if (!spec || (!spec.startsWith(".") && !spec.startsWith("@/")) || NON_CODE_ASSET_RE.test(spec)) return null;
   const base = spec.startsWith("@/")
     ? path.posix.normalize("web/src/" + spec.slice(2))
     : path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
   if (!base.startsWith("web/src")) return null;
   const extMatch = /\.(m?js|cjs|jsx)$/i.exec(base);
-  if (knownFiles) {
-    const candidates = [base];
-    if (extMatch) {
-      const stem = base.slice(0, -extMatch[0].length);
-      for (const ext of JS_TO_TS_EXTS[extMatch[0].toLowerCase()] || []) candidates.push(`${stem}${ext}`);
-    } else {
-      for (const suf of [".ts", ".tsx", ".mts", ".cts", "/index.ts", "/index.tsx"]) candidates.push(`${base}${suf}`);
-    }
-    return candidates.find((c) => knownFiles.has(c)) || null;
-  }
+  const candidates = [base];
   if (extMatch) {
-    return `${base.slice(0, -extMatch[0].length)}${JS_TO_TS_EXTS[extMatch[0].toLowerCase()]?.[0] || ".ts"}`;
+    const stem = base.slice(0, -extMatch[0].length);
+    for (const ext of JS_TO_TS_EXTS[extMatch[0].toLowerCase()] || []) candidates.push(`${stem}${ext}`);
+  } else {
+    for (const suf of [".ts", ".tsx", ".mts", ".cts", "/index.ts", "/index.tsx"]) candidates.push(`${base}${suf}`);
   }
-  return /\.(ts|tsx|mts|cts)$/.test(base) ? base : `${base}.ts`;
+  return candidates.find((c) => knownFiles.has(c)) || null;
 }
 
 export function isHealthyWebStructuralEdge(edge) {
@@ -424,8 +418,9 @@ export function analyzeWebImports(webImportsByFile, knownWebFiles) {
       seenTargets.add(resolved);
       const dstMod = webModule(resolved);
       if (dstMod === srcMod) continue;
-      webEdgeSet.add(`${srcMod}->${dstMod}`);
-      if (!WEB_FOUNDATION_PKGS.has(srcMod) || ((srcMod === "web/src/ui" || srcMod === "web/src/components/ui") && dstMod === "web/src/lib")) continue;
+      const edge = `${srcMod}->${dstMod}`;
+      webEdgeSet.add(edge);
+      if (!WEB_FOUNDATION_PKGS.has(srcMod) || isHealthyWebStructuralEdge(edge)) continue;
       const key = `${filePath}->${resolved}`;
       if (!seenViol.has(key)) { seenViol.add(key); violations.push({ srcMod, dstMod, fromFile: filePath, toFile: resolved, spec }); }
     }
