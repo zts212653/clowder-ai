@@ -4,6 +4,7 @@ import { RelayMediaPool } from "./relayMediaPool.ts";
 
 import {
   b64uDecode,
+  clearStoredClientIdentity,
   deletePairedHost,
   formatFingerprint,
   loadOrCreateClientIdentity,
@@ -19,6 +20,7 @@ import {
   establishDirectLanSession,
   fetchLocalOwnedDevices,
   mergeOwnedNodesIntoHostMap,
+  signLocalDeviceHandshake,
   type OwnedNodeView,
 } from "./relayLanTunnel.ts";
 import {
@@ -40,6 +42,7 @@ import {
   toPairedHostRecord,
   toRelayClientWSURL,
   verifyHandshakeRespAndDerive,
+  webCryptoHandshakeSigner,
   writeStoredActiveHostId,
   type HandshakeClientOptions,
   type HandshakeResp,
@@ -104,11 +107,6 @@ class RelayClientManager {
   getActiveHostId(): string { return this.activeHostId; }
   getSnapshot(): RelayClientSnapshot { return this.snapshot; }
 
-  async getClientIdentityPublic(): Promise<{ clientId: string; clientSignPub: string }> {
-    if (!this.identity) this.identity = await loadOrCreateClientIdentity();
-    return { clientId: this.identity.clientId, clientSignPub: this.identity.signPubB64 };
-  }
-
   private ownedRevision = 0;
 
   async refreshOwnedNodes() {
@@ -165,9 +163,9 @@ class RelayClientManager {
     }
   }
 
-  private async hydrateSavedHosts(forceIdentity: boolean): Promise<PairedHost[]> {
+  private async hydrateSavedHosts(loadBrowserIdentity: boolean): Promise<PairedHost[]> {
     const saved = await loadPairedHosts();
-    if (forceIdentity || saved.length > 0) {
+    if (loadBrowserIdentity) {
       this.identity = await loadOrCreateClientIdentity();
     }
     for (const h of saved) {
@@ -185,6 +183,7 @@ class RelayClientManager {
     if (!isRelayOrigin) {
       this.relayShell = false;
       this.activeHostId = "";
+      void clearStoredClientIdentity();
       try {
         const saved = await this.hydrateSavedHosts(false);
         if (saved.length > 0) {
@@ -264,7 +263,7 @@ class RelayClientManager {
     if (opts?.localDeviceId && parsed.deviceId === opts.localDeviceId) {
       throw new Error(tr("不能配对本机自己，请粘贴另一台电脑的配对链接", "Cannot pair with this computer itself — paste a pairing link from another computer"));
     }
-    if (!this.identity) this.identity = await loadOrCreateClientIdentity();
+    if (this.relayShell && !this.identity) this.identity = await loadOrCreateClientIdentity();
     if (opts?.clientName?.trim()) this.desktopClientName = opts.clientName.trim();
     const handshakeOpts: HandshakeClientOptions = {
       clientName: opts?.clientName?.trim() || (!this.relayShell ? this.desktopClientName || undefined : undefined),
@@ -476,15 +475,15 @@ class RelayClientManager {
     pairSecret?: Uint8Array,
     clientOpts?: HandshakeClientOptions,
   ): Promise<LiveSession> {
-    if (!this.identity) {
-      this.identity = await loadOrCreateClientIdentity();
-    }
+    const signer = this.relayShell
+      ? webCryptoHandshakeSigner((this.identity ??= await loadOrCreateClientIdentity()))
+      : signLocalDeviceHandshake;
     const resolvedOpts: HandshakeClientOptions = clientOpts ?? {
       clientName: !this.relayShell ? this.desktopClientName || undefined : undefined,
       clientKind: this.relayShell ? "mobile" : "desktop",
     };
-    const { sessionId, ephPriv, ephPubB64, nonceB64, payload } = await buildHandshakeInitBundle(
-      this.identity,
+    const { sessionId, clientId, ephPriv, ephPubB64, nonceB64, payload } = await buildHandshakeInitBundle(
+      signer,
       host.deviceId,
       pairSecret,
       resolvedOpts,
@@ -498,6 +497,7 @@ class RelayClientManager {
 
       this.handshakes.set(sessionId, {
         deviceId: host.deviceId,
+        clientId,
         sessionId,
         clientEphPriv: ephPriv,
         clientEphPubB64: ephPubB64,
@@ -591,8 +591,7 @@ class RelayClientManager {
     this.handshakes.delete(sessionId);
     clearTimeout(hs.timer);
     try {
-      if (!this.identity) throw new Error("missing client identity");
-      hs.resolve(await verifyHandshakeRespAndDerive(this.identity, hs, resp), resp);
+      hs.resolve(await verifyHandshakeRespAndDerive(hs, resp), resp);
     } catch (err) {
       hs.reject(err instanceof Error ? err : new Error(String(err)));
     }

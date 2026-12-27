@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -340,4 +342,101 @@ func TestPairingExpiryReconcilesOnlyLatestTicket(t *testing.T) {
 			t.Fatal("pairing expiry did not reconcile LAN demand")
 		}
 	})
+}
+
+func TestSignDesktopHandshakeInitAndOwnedNodeTunnelAuth(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Host A signs outbound desktop hs_init using its persistent relay.json identity;
+	// Host B trusts Host A solely via Nodes[] (no separate PairedClient entry required) and drops the live tunnel on RemoveNode.
+	hostA, err := NewManager(filepath.Join(t.TempDir(), "a.json"), http.NotFoundHandler(), "a-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostA.Close()
+	hostB, err := NewManager(filepath.Join(t.TempDir(), "b.json"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), "b-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostB.Close()
+
+	// Disabled host must reject local handshake signing.
+	eph, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ephB64 := B64U(eph.PublicKey().Bytes())
+	nonce, _ := RandomBytes(16)
+	nonceB64 := B64U(nonce)
+	if _, _, _, err := hostA.SignDesktopHandshakeInit(hostB.Identity().DeviceID(), ephB64, nonceB64); !errors.Is(err, ErrRemoteAccessOff) {
+		t.Fatalf("expected ErrRemoteAccessOff when disabled, got %v", err)
+	}
+
+	on := true
+	urlStr := "http://127.0.0.1:1"
+	if _, err := hostA.UpdateConfig(&on, &urlStr, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostB.UpdateConfig(&on, &urlStr, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Self target, malformed eph pubkey, and wrong nonce length must all fail.
+	if _, _, _, err := hostA.SignDesktopHandshakeInit(hostA.Identity().DeviceID(), ephB64, nonceB64); err == nil {
+		t.Fatal("expected self-target sign rejection")
+	}
+	if _, _, _, err := hostA.SignDesktopHandshakeInit(hostB.Identity().DeviceID(), "bad-key", nonceB64); err == nil {
+		t.Fatal("expected bad eph pubkey rejection")
+	}
+	if _, _, _, err := hostA.SignDesktopHandshakeInit(hostB.Identity().DeviceID(), ephB64, B64U([]byte("short"))); err == nil {
+		t.Fatal("expected short nonce rejection")
+	}
+
+	clientID, clientPub, sigB64, err := hostA.SignDesktopHandshakeInit(hostB.Identity().DeviceID(), ephB64, nonceB64)
+	if err != nil {
+		t.Fatalf("SignDesktopHandshakeInit: %v", err)
+	}
+	if clientID != hostA.Identity().DeviceID() || clientPub != B64U(hostA.Identity().PublicBytes()) {
+		t.Fatalf("unexpected desktop client identity: %s", clientID)
+	}
+
+	// Add Host A to Host B's Nodes[] only (no PairedClient entry), then connect over direct LAN tunnel.
+	if _, err := hostB.UpsertNode(OwnedNode{DeviceID: clientID, SignPub: clientPub, Name: "Host A"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(hostB.ServeDirectTunnel))
+	defer srv.Close()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial direct tunnel: %v", err)
+	}
+	defer conn.CloseNow()
+
+	hsPayload, _ := json.Marshal(HandshakeInit{
+		ClientID: clientID, ClientSignPub: clientPub, ClientEphPub: ephB64,
+		ClientNonce: nonceB64, ClientName: "Host A", ClientKind: "desktop", Sig: sigB64,
+	})
+	if err := writeEnvelope(ctx, conn, &sync.Mutex{}, Envelope{
+		Op: "hs_init", DeviceID: hostB.Identity().DeviceID(), SessionID: "s-node-1", Payload: hsPayload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	respEnv, err := readEnvelope(ctx, conn)
+	if err != nil || respEnv.Op != "hs_resp" {
+		t.Fatalf("expected hs_resp for OwnedNode desktop client, got env=%+v err=%v", respEnv, err)
+	}
+	if hostB.Status().ActiveSessions != 1 {
+		t.Fatalf("expected 1 active session, got %d", hostB.Status().ActiveSessions)
+	}
+	// Removing Host A from Nodes[] must immediately tear down its live tunnel session.
+	if err := hostB.RemoveNode(clientID); err != nil {
+		t.Fatalf("RemoveNode: %v", err)
+	}
+	if hostB.Status().ActiveSessions != 0 {
+		t.Fatalf("expected 0 active sessions after RemoveNode, got %d", hostB.Status().ActiveSessions)
+	}
 }

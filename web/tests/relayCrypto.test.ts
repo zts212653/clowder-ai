@@ -318,3 +318,43 @@ test("timed-out direct request probes and resets only the direct session", async
     await relayClient.removeHost(deviceId);
   }
 });
+
+test("desktop relay handshake signs via local daemon endpoint without WebCrypto identity storage", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const { buildHandshakeInitBundle } = await import("../src/lib/relayClientHelpers.ts");
+  const { signLocalDeviceHandshake } = await import("../src/lib/relayLanTunnel.ts");
+  const mgr = relayClient as unknown as { relayShell: boolean; identity: unknown };
+  const origFetch = globalThis.fetch;
+  const origShell = mgr.relayShell;
+  const origId = mgr.identity;
+  mgr.relayShell = false;
+  mgr.identity = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(String(input), "/api/v1/devices/handshake-sign");
+    const body = JSON.parse(String(init?.body ?? "{}")) as { deviceId: string; clientEphPub: string; clientNonce: string };
+    assert.equal(body.deviceId, "36df64e93f8b57fa");
+    assert.equal(b64uDecode(body.clientEphPub).length, 65);
+    assert.equal(b64uDecode(body.clientNonce).length, 16);
+    return new Response(JSON.stringify({
+      clientId: "a1b2c3d4e5f60718", clientSignPub: "B" + "A".repeat(86), sig: "S".repeat(86),
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const bundle = await buildHandshakeInitBundle(
+      signLocalDeviceHandshake,
+      "36df64e93f8b57fa",
+      new Uint8Array(32).fill(9),
+      { clientName: "MacMini", clientKind: "desktop" },
+    );
+    assert.equal(bundle.clientId, "a1b2c3d4e5f60718");
+    assert.equal(bundle.payload.sig, "S".repeat(86));
+    assert.ok(bundle.payload.pairProof);
+    assert.equal(mgr.identity, null);
+  } finally {
+    globalThis.fetch = origFetch;
+    mgr.relayShell = origShell;
+    mgr.identity = origId;
+  }
+});

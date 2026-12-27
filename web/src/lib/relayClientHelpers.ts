@@ -109,6 +109,7 @@ export interface LiveSession {
 
 export interface PendingHandshake {
   deviceId: string;
+  clientId: string;
   sessionId: string;
   clientEphPriv: CryptoKey;
   clientEphPubB64: string;
@@ -394,13 +395,38 @@ export interface HandshakeClientOptions {
   clientKind?: "mobile" | "desktop";
 }
 
+export interface HandshakeSignResult {
+  clientId: string;
+  clientSignPub: string;
+  sig: string;
+}
+
+export type HandshakeInitSigner = (params: {
+  deviceId: string;
+  clientEphPub: string;
+  clientNonce: string;
+}) => Promise<HandshakeSignResult>;
+
+export function webCryptoHandshakeSigner(identity: ClientIdentity): HandshakeInitSigner {
+  return async ({ deviceId, clientEphPub, clientNonce }) => {
+    const t1 = buildHandshakeInitTranscript(deviceId, identity.clientId, clientEphPub, clientNonce);
+    const sig = await signRawECDSA(identity.privateKey, t1);
+    return {
+      clientId: identity.clientId,
+      clientSignPub: identity.signPubB64,
+      sig: b64uEncode(sig),
+    };
+  };
+}
+
 export async function buildHandshakeInitBundle(
-  identity: ClientIdentity,
+  signer: HandshakeInitSigner,
   deviceId: string,
   pairSecret?: Uint8Array,
   clientOpts?: HandshakeClientOptions,
 ): Promise<{
   sessionId: string;
+  clientId: string;
   ephPriv: CryptoKey;
   ephPubB64: string;
   nonceB64: string;
@@ -411,33 +437,36 @@ export async function buildHandshakeInitBundle(
   const nonce = new Uint8Array(16);
   crypto.getRandomValues(nonce);
   const nonceB64 = b64uEncode(nonce);
-  const t1 = buildHandshakeInitTranscript(deviceId, identity.clientId, eph.publicRawB64, nonceB64);
-  const sig = await signRawECDSA(identity.privateKey, t1);
+  const signed = await signer({
+    deviceId,
+    clientEphPub: eph.publicRawB64,
+    clientNonce: nonceB64,
+  });
   const resolvedName = clientOpts?.clientName?.trim() || (await resolvePhoneName());
   const payload: Record<string, string> = {
-    clientId: identity.clientId,
-    clientSignPub: identity.signPubB64,
+    clientId: signed.clientId,
+    clientSignPub: signed.clientSignPub,
     clientEphPub: eph.publicRawB64,
     clientNonce: nonceB64,
     clientName: resolvedName,
-    sig: b64uEncode(sig),
+    sig: signed.sig,
   };
   if (clientOpts?.clientKind) {
     payload.clientKind = clientOpts.clientKind;
   }
   if (pairSecret && pairSecret.length > 0) {
+    const t1 = buildHandshakeInitTranscript(deviceId, signed.clientId, eph.publicRawB64, nonceB64);
     payload.pairProof = b64uEncode(await computePairProof(pairSecret, t1));
   }
-  return { sessionId, ephPriv: eph.privateKey, ephPubB64: eph.publicRawB64, nonceB64, payload };
+  return { sessionId, clientId: signed.clientId, ephPriv: eph.privateKey, ephPubB64: eph.publicRawB64, nonceB64, payload };
 }
 
 export async function verifyHandshakeRespAndDerive(
-  identity: ClientIdentity,
   hs: PendingHandshake,
   resp: HandshakeResp,
 ): Promise<LiveSession> {
   const t2 = buildHandshakeRespTranscript(
-    hs.deviceId, identity.clientId, hs.clientEphPubB64, hs.clientNonceB64,
+    hs.deviceId, hs.clientId, hs.clientEphPubB64, hs.clientNonceB64,
     resp.daemonEphPub, resp.daemonNonce,
   );
   const ok = await verifyRawECDSA(hs.daemonSignPub, t2, b64uDecode(resp.sig));

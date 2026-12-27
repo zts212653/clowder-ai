@@ -434,6 +434,22 @@ export async function loadOrCreateClientIdentity(): Promise<ClientIdentity> {
   return created;
 }
 
+export async function clearStoredClientIdentity(): Promise<void> {
+  memIdentity = null;
+  const db = await openVaultDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_IDENTITY, "readwrite");
+      tx.objectStore(STORE_IDENTITY).delete("self");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function loadPairedHosts(): Promise<PairedHost[]> {
   const db = await openVaultDB();
   if (!db) return Array.from(memHosts.values());

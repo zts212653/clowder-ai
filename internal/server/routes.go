@@ -115,6 +115,7 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	// My Devices (Same-Sovereignty Owned Computers: Bidirectional Pairing & Cross-Device Dispatch)
 	s.mux.HandleFunc("GET /api/v1/devices", s.handleGetDevices)
 	s.mux.HandleFunc("POST /api/v1/devices/pair", s.handlePairDevice)
+	s.mux.HandleFunc("POST /api/v1/devices/handshake-sign", s.handleSignDeviceHandshake)
 	s.mux.HandleFunc("POST /api/v1/devices/send", s.handleSendDeviceMessage)
 	s.mux.HandleFunc("POST /api/v1/devices/{id}/probe", s.handleProbeDevice)
 	s.mux.HandleFunc("PATCH /api/v1/devices/{id}", s.handleUpdateDevice)

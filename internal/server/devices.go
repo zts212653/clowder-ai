@@ -9,6 +9,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -130,6 +131,14 @@ func (s *Server) handlePairDevice(w http.ResponseWriter, r *http.Request) {
 		writeDecodeErr(w, err, "invalid json body")
 		return
 	}
+	if strings.TrimSpace(body.ClientID) == "" && strings.TrimSpace(body.ClientSignPub) == "" {
+		if rm := s.remoteState.relay; rm != nil {
+			if id := rm.Identity(); id != nil {
+				body.ClientID = id.DeviceID()
+				body.ClientSignPub = relay.B64U(id.PublicBytes())
+			}
+		}
+	}
 	node, err := fm.PairOwnedNode(r.Context(), body.PairingURL, body.ClientID, body.ClientSignPub, body.ClientName)
 	if err != nil {
 		switch {
@@ -141,6 +150,33 @@ func (s *Server) handlePairDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleSignDeviceHandshake(w http.ResponseWriter, r *http.Request) {
+	rm := s.remoteState.relay
+	if rm == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("relay manager unavailable"))
+		return
+	}
+	var body struct {
+		DeviceID     string `json:"deviceId"`
+		ClientEphPub string `json:"clientEphPub"`
+		ClientNonce  string `json:"clientNonce"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeDecodeErr(w, err, "invalid json body")
+		return
+	}
+	clientID, clientSignPub, sig, err := rm.SignDesktopHandshakeInit(body.DeviceID, body.ClientEphPub, body.ClientNonce)
+	if err != nil {
+		writeRelayError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"clientId":      clientID,
+		"clientSignPub": clientSignPub,
+		"sig":           sig,
+	})
 }
 
 func (s *Server) handleProbeDevice(w http.ResponseWriter, r *http.Request) {

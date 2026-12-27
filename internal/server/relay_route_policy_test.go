@@ -139,6 +139,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"DELETE /api/v1/relay/clients/{id}":                       relayPolicyLocalOnly,
 	"GET /api/v1/devices":                                     relayPolicyLocalOnly,
 	"POST /api/v1/devices/pair":                               relayPolicyLocalOnly,
+	"POST /api/v1/devices/handshake-sign":                     relayPolicyLocalOnly,
 	"POST /api/v1/devices/send":                               relayPolicyLocalOnly,
 	"POST /api/v1/devices/{id}/probe":                         relayPolicyLocalOnly,
 	"PATCH /api/v1/devices/{id}":                              relayPolicyLocalOnly,

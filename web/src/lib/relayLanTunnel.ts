@@ -155,6 +155,17 @@ export async function fetchLocalOwnedDevices(): Promise<OwnedNodesSnapshot | nul
   }
 }
 
+function parseFetchErrorMessage(text: string, status: number): string {
+  let msg = text;
+  try {
+    const parsed = JSON.parse(text) as { error?: string };
+    if (parsed.error) msg = parsed.error;
+  } catch {
+    // plain text error
+  }
+  return msg || `HTTP ${status}`;
+}
+
 export async function pairLocalOwnedDevice(payload: {
   pairingUrl: string;
   clientId?: string;
@@ -167,17 +178,27 @@ export async function pairLocalOwnedDevice(payload: {
     body: JSON.stringify(payload),
   });
   const text = await res.text();
-  if (!res.ok) {
-    let msg = text;
-    try {
-      const parsed = JSON.parse(text) as { error?: string };
-      if (parsed.error) msg = parsed.error;
-    } catch {
-      // plain text error
-    }
-    throw new Error(msg || `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(parseFetchErrorMessage(text, res.status));
   return JSON.parse(text) as OwnedNodeView;
+}
+
+export async function signLocalDeviceHandshake(params: {
+  deviceId: string;
+  clientEphPub: string;
+  clientNonce: string;
+}): Promise<{ clientId: string; clientSignPub: string; sig: string }> {
+  const res = await fetch("/api/v1/devices/handshake-sign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(parseFetchErrorMessage(text, res.status));
+  const signed = JSON.parse(text) as { clientId?: string; clientSignPub?: string; sig?: string };
+  if (!signed.clientId || !signed.clientSignPub || !signed.sig) {
+    throw new Error("invalid local handshake signature response");
+  }
+  return { clientId: signed.clientId, clientSignPub: signed.clientSignPub, sig: signed.sig };
 }
 
 export async function removeLocalOwnedDevice(deviceId: string): Promise<void> {
