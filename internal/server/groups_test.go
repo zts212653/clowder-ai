@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1549,11 +1551,19 @@ func TestGroupSecurityBoundariesFailClosedPreviewAndResize(t *testing.T) {
 		"agentId": "xiaoju", "text": "sample", "filePaths": []string{marker},
 	}, http.StatusAccepted, nil)
 	// Even if B explicitly sets this 3-member group to GroupWakeFriends, non-friend C in the room
-	// must fail-closed outbound CLI sends back to 202 pending_approval.
+	// must fail-closed outbound CLI sends AND work-share sends back to 202 pending_approval.
 	doJSON(t, srvB.Handler(), http.MethodPatch, "/api/v1/groups/"+multi.ID, map[string]any{"wakePolicy": "friends"}, http.StatusOK, nil)
+	workB := publishTestHTMLWork(t, srvB, "sec-share-work", "测试作品", "demo.html", []byte("<h1>review sample</h1>"))
 	postJSON(t, srvB.Handler(), "/api/v1/groups/"+multi.ID+"/messages", map[string]any{
 		"agentId": "xiaoju", "text": "friends-only-must-gate", "filePaths": []string{marker},
 	}, http.StatusAccepted, nil)
+	postJSON(t, srvB.Handler(), "/api/v1/works/"+workB.ID+"/share", map[string]any{
+		"agentId": "xiaoju", "targetKind": "group", "targetId": multi.ID, "text": "work-share-must-gate",
+	}, http.StatusAccepted, nil)
+	// Direct human share still passes immediately without approval.
+	postJSON(t, srvB.Handler(), "/api/v1/works/"+workB.ID+"/share", map[string]any{
+		"directHuman": true, "targetKind": "group", "targetId": multi.ID, "text": "direct-human-ok",
+	}, http.StatusOK, nil)
 
 	// 2) Direct 2-person group starts as confirm, rejects invalid/empty wakePolicy with 400 without
 	//    mutating friend replyPolicy, and never auto-widens on friend replyPolicy updates.
@@ -1652,5 +1662,107 @@ func TestGroupSecurityBoundariesFailClosedPreviewAndResize(t *testing.T) {
 		if errBody["code"] != "remote_file_too_large" {
 			t.Fatalf("%s expected code=remote_file_too_large, got %+v", u, errBody)
 		}
+	}
+}
+
+func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	started, resume := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(resume) }) }
+	defer release()
+
+	hubURL := newTestGroupHub(t, "", func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/files") {
+				select {
+				case <-started:
+				default:
+					close(started)
+				}
+				select {
+				case <-resume:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "c", "丙猫")
+	devB, devC := rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "乙")
+	seedTrustedFriendOnServer(t, srvC, stC, rmC, rmB, "乙")
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{Friends: []friends.Friend{
+		{DeviceID: rmA.Identity().DeviceID(), Name: "甲", SignPub: relay.B64U(rmA.Identity().PublicBytes())},
+		{DeviceID: devC, Name: "丙", SignPub: relay.B64U(rmC.Identity().PublicBytes())},
+	}})
+
+	var tp store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tp)
+	gid := store.GroupIDFromExternalKey(tp.ExternalKey)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/groups/"+gid, map[string]any{"wakePolicy": "friends"}, http.StatusOK, nil)
+	allowedBefore, okBefore := gmA.VerifyAllRemoteMembersAreFriends(ctx, gid)
+	if !okBefore || len(allowedBefore) != 2 {
+		t.Fatalf("expected 2 verified friend members before join, got ok=%v members=%v", okBefore, allowedBefore)
+	}
+
+	sample := filepath.Join(t.TempDir(), "mid-upload.txt")
+	if err := os.WriteFile(sample, []byte("harmless test fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	respCh := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		respCh <- doReq(t, srvA.Handler(), http.MethodPost, "/api/v1/groups/"+gid+"/messages", map[string]any{
+			"agentId": "banban", "text": "upload-race", "filePaths": []string{sample},
+		})
+	}()
+	select {
+	case <-started:
+	case rec := <-respCh:
+		t.Fatalf("send returned before upload paused: status=%d body=%s", rec.Code, rec.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for upload pause")
+	}
+
+	// Non-friend C joins while A's file upload is in flight.
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+gid+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-respCh:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for downgraded send response")
+	}
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 pending_approval after mid-upload non-friend join, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gC, err := stC.GetCatGroup(ctx, gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mustServerTopicMsgs(t, stC, gC.TopicID) {
+		if len(m.Attachments) > 0 || strings.Contains(m.Content, "upload-race") {
+			t.Fatalf("non-friend C must not receive mid-upload message/file, got msg=%+v", m)
+		}
+	}
+
+	// Hub-side atomic guard also rejects stale allowedMembers even if a client skips pre-broadcast re-check.
+	if _, _, err := gmA.SendCatMessage(ctx, gid, "banban", "斑斑", "", "mock", "", "stale-roster", nil, allowedBefore...); !errors.Is(err, relay.ErrRoomMembersChanged) {
+		t.Fatalf("expected relay.ErrRoomMembersChanged for stale allowedMembers, got %v", err)
 	}
 }

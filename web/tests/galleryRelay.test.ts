@@ -71,17 +71,30 @@ test("100 members share concurrent loads and release every URL, including late a
   assert.equal(new Set(revoke.mock.calls.map(c => c.arguments[0])).size, 102);
 });
 
-test("failed relay loads leave no cached rejection", async t => {
-  const error = new Error("offline");
-  t.mock.method(relayClient, "request", async () => { throw error; });
-  const first = relayClient.acquireBlobUrl("/image", "A");
-  await assert.rejects(first.url, e => e === error);
-  t.mock.restoreAll();
-  t.mock.method(relayClient, "request", async () => ({ ok: true, headers: {}, bytes: new Uint8Array() }));
-  const next = relayClient.acquireBlobUrl("/image", "A");
-  first.release();
-  assert.match(await next.url, /^blob:/);
-  next.release();
+test("failed relay loads leave no cached rejection and emit no unhandledrejection when only meta is awaited", async t => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const error = new Error("HTTP 404");
+    t.mock.method(relayClient, "request", async () => { throw error; });
+    const metaOnly = relayClient.acquireBlobUrl("/missing", "A");
+    await assert.rejects(metaOnly.meta, e => e === error);
+    metaOnly.release();
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(unhandled, []);
+
+    const first = relayClient.acquireBlobUrl("/image", "A");
+    await assert.rejects(first.url, e => e === error);
+    t.mock.restoreAll();
+    t.mock.method(relayClient, "request", async () => ({ ok: true, headers: {}, bytes: new Uint8Array() }));
+    const next = relayClient.acquireBlobUrl("/image", "A");
+    first.release();
+    assert.match(await next.url, /^blob:/);
+    next.release();
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
 
 test("relay download preserves 413 and original reason, then saves one image with a live attached link", async t => {

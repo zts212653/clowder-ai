@@ -38,8 +38,13 @@ export class RelayMediaPool {
     entry.refs++;
     const owned = entry;
     let released = false;
+    let urlPromise: Promise<string> | null = null;
     return {
-      url: owned.meta.then((m) => m.url),
+      // Derive url lazily so consumers that only await `meta` (e.g. RelayImage) do not
+      // trigger an unhandledRejection on HTTP 404/failure.
+      get url() {
+        return (urlPromise ??= owned.meta.then((m) => m.url));
+      },
       meta: owned.meta,
       release: () => {
         if (released) return;

@@ -204,7 +204,7 @@ func writeRoomError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, ErrRoomForbidden), errors.Is(err, ErrRoomSingleMemberUpload), errors.Is(err, ErrPeerFileSelfUpload), errors.Is(err, ErrPeerFileRecipientUnknown):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, ErrRoomFull):
+	case errors.Is(err, ErrRoomFull), errors.Is(err, ErrRoomMembersChanged):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, ErrRoomLimitReached), errors.Is(err, ErrUploadQuotaExceeded):
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
@@ -516,16 +516,17 @@ func (h *Hub) handleRoomSendMessage(w http.ResponseWriter, r *http.Request) {
 		rs.UpdateMemberProto(r.Context(), roomID, devID, pv)
 	}
 	var req struct {
-		MsgID      string `json:"msgId"`
-		Epoch      int    `json:"epoch"`
-		Ct         string `json:"ct"`
-		HideSender bool   `json:"hideSender,omitempty"`
+		MsgID          string   `json:"msgId"`
+		Epoch          int      `json:"epoch"`
+		Ct             string   `json:"ct"`
+		HideSender     bool     `json:"hideSender,omitempty"`
+		AllowedMembers []string `json:"allowedMembers,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	rec, members, created, err := rs.AppendMessage(r.Context(), roomID, devID, req.MsgID, req.Epoch, req.Ct, req.HideSender)
+	rec, members, created, err := rs.AppendMessage(r.Context(), roomID, devID, req.MsgID, req.Epoch, req.Ct, req.HideSender, req.AllowedMembers...)
 	if err != nil {
 		writeRoomError(w, err)
 		return

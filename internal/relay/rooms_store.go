@@ -33,6 +33,7 @@ var (
 	ErrRoomNotFound             = errors.New("room not found")
 	ErrRoomForbidden            = errors.New("not a member of this room")
 	ErrRoomFull                 = errors.New("room member limit reached")
+	ErrRoomMembersChanged       = errors.New("room members changed")
 	ErrRoomLimitReached         = errors.New("device active room limit reached")
 	ErrRoomSingleMemberUpload   = errors.New("room requires at least two members before uploading files")
 	ErrPeerFileSelfUpload       = errors.New("cannot upload peer file addressed to self")

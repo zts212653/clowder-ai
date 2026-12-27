@@ -285,14 +285,100 @@ func (s *Server) resolveGroupByIDOrName(ctx context.Context, query string) (stor
 	return store.CatGroup{}, errors.New("未找到该猫猫群")
 }
 
-func (s *Server) sendStagedFilesToGroup(
-	ctx context.Context,
+var errGroupSendApprovalRequired = errors.New("group send requires owner approval")
+
+type groupSendOpts struct {
+	approved        bool
+	isExplicitHuman bool
+}
+
+// authorizeGroupAutoSend evaluates whether an unapproved, non-human group send must pause for
+// a group.send approval card. It always re-reads the current wakePolicy from store and, under
+// GroupWakeFriends, verifies live hub membership fail-closed, returning the verified allowed
+// recipient roster to bind the subsequent broadcast against concurrent room joins.
+func (s *Server) authorizeGroupAutoSend(ctx context.Context, groupID string) (needApproval bool, allowedMembers []string) {
+	g, err := s.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return true, nil
+	}
+	switch g.WakePolicy {
+	case store.GroupWakeAll:
+		return false, nil
+	case store.GroupWakeFriends:
+		if s.remoteState.groups == nil {
+			return true, nil
+		}
+		members, ok := s.remoteState.groups.VerifyAllRemoteMembersAreFriends(ctx, g.ID)
+		if !ok {
+			return true, nil
+		}
+		return false, members
+	default:
+		return true, nil
+	}
+}
+
+func evalOrCleanPath(p string) string {
+	if eval, err := procutil.EvalPath(p); err == nil {
+		return eval
+	}
+	return filepath.Clean(p)
+}
+
+func (s *Server) downgradeGroupSendToApproval(
+	w http.ResponseWriter,
+	r *http.Request,
 	g store.CatGroup,
 	text string,
-	files []stagedWorkShareFile,
-	agentID string,
-) (seq int64, topicID string, err error) {
-	return s.sendStagedFilesToGroupWithOpts(ctx, g, text, files, agentID, false)
+	stagedFiles []stagedWorkShareFile,
+	requestedTopicID, agentID string,
+) {
+	if s.engine == nil {
+		writeErr(w, http.StatusConflict, errors.New("群成员或权限已变更，请重新发起审批发送"))
+		return
+	}
+	approvalTopicID := strings.TrimSpace(requestedTopicID)
+	if approvalTopicID == "" {
+		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
+			approvalTopicID = tp.ID
+		}
+	}
+	persisted := make([]stagedWorkShareFile, len(stagedFiles))
+	copy(persisted, stagedFiles)
+	var moved []string
+	cleanupMoved := func() {
+		for _, p := range moved {
+			_ = procutil.Remove(p)
+		}
+	}
+	if stagingDir, serr := s.engine.StagingAttachmentsDir(); serr == nil && strings.TrimSpace(stagingDir) != "" && len(persisted) > 0 {
+		stagingReal := evalOrCleanPath(stagingDir)
+		var attDir string
+		for i, f := range persisted {
+			fReal := evalOrCleanPath(f.Path)
+			if !isPathWithin(fReal, stagingReal) {
+				continue
+			}
+			if attDir == "" {
+				d, derr := s.engine.TopicAttachmentsDir(approvalTopicID)
+				if approvalTopicID == "" || derr != nil || os.MkdirAll(d, 0o700) != nil {
+					cleanupMoved()
+					writeErr(w, http.StatusConflict, errors.New("群成员或权限已变更，请重新发起审批发送"))
+					return
+				}
+				attDir = d
+			}
+			dst := filepath.Join(attDir, filepath.Base(fReal))
+			if procutil.RenameWithRetry(fReal, dst) != nil {
+				cleanupMoved()
+				writeErr(w, http.StatusConflict, errors.New("群成员或权限已变更，请重新发起审批发送"))
+				return
+			}
+			moved = append(moved, dst)
+			persisted[i].Path = dst
+		}
+	}
+	s.requestGroupSendApprovalFromStaged(w, r, g, text, persisted, approvalTopicID, agentID, cleanupMoved)
 }
 
 func (s *Server) sendStagedFilesToGroupWithOpts(
@@ -301,7 +387,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	text string,
 	files []stagedWorkShareFile,
 	agentID string,
-	approved bool,
+	opts groupSendOpts,
 ) (seq int64, topicID string, err error) {
 	if s.remoteState.groups == nil {
 		return 0, "", errors.New("cat groups unavailable")
@@ -322,6 +408,18 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		localAtts = append(localAtts, friends.BuildLazyAttachment(g.ID, ref))
 	}
 
+	// Re-verify live policy and roster right before broadcasting references/keys so a room
+	// expansion or policy tightening during slow file upload can never widen auto-send audience.
+	enforceAutoPolicy := !opts.approved && !opts.isExplicitHuman
+	var allowedMembers []string
+	if enforceAutoPolicy {
+		var needApproval bool
+		needApproval, allowedMembers = s.authorizeGroupAutoSend(ctx, g.ID)
+		if needApproval {
+			return 0, g.TopicID, errGroupSendApprovalRequired
+		}
+	}
+
 	aid := strings.TrimSpace(agentID)
 	if aid != "" {
 		ag, aerr := s.store.GetAgent(ctx, aid)
@@ -332,20 +430,26 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		if catName == "" {
 			catName = strings.TrimSpace(ag.Name)
 		}
-		rec, wire, serr := s.remoteState.groups.SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs)
+		rec, wire, serr := s.remoteState.groups.SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs, allowedMembers...)
 		if serr != nil {
+			if enforceAutoPolicy && errors.Is(serr, relay.ErrRoomMembersChanged) {
+				return 0, g.TopicID, errGroupSendApprovalRequired
+			}
 			return 0, g.TopicID, serr
 		}
 		if rec.Seq > 0 && s.engine != nil {
 			delivery := engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts)
-			delivery.AutoAuth = !approved
+			delivery.AutoAuth = !opts.approved
 			_, _ = s.engine.DeliverGroupIncoming(ctx, delivery)
 		}
 		return rec.Seq, g.TopicID, nil
 	}
 
-	rec, wire, serr := s.remoteState.groups.SendHumanMessage(ctx, g.ID, text, refs)
+	rec, wire, serr := s.remoteState.groups.SendHumanMessage(ctx, g.ID, text, refs, allowedMembers...)
 	if serr != nil {
+		if enforceAutoPolicy && errors.Is(serr, relay.ErrRoomMembersChanged) {
+			return 0, g.TopicID, errGroupSendApprovalRequired
+		}
 		return 0, g.TopicID, serr
 	}
 	if g.TopicID != "" && s.engine != nil {
@@ -481,7 +585,10 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		}
 	}
 	isHumanUI := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
-	needApproval := !isHumanUI && g.WakePolicy == store.GroupWakeConfirm
+	needApproval := false
+	if !isHumanUI {
+		needApproval, _ = s.authorizeGroupAutoSend(r.Context(), g.ID)
+	}
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
 		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
@@ -510,8 +617,12 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		return
 	}
 
-	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, false)
+	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, groupSendOpts{isExplicitHuman: isHumanUI})
 	if serr != nil {
+		if errors.Is(serr, errGroupSendApprovalRequired) {
+			s.downgradeGroupSendToApproval(w, r, g, body.Text, files, body.TopicID, aid)
+			return
+		}
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
 	}
@@ -559,7 +670,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 			writeErr(w, http.StatusInternalServerError, gerr)
 			return
 		}
-		seq, topicID, serr := s.sendStagedFilesToGroup(r.Context(), g, body.Text, files, "")
+		seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, "", groupSendOpts{isExplicitHuman: true})
 		if serr != nil {
 			writeErr(w, groupSendHTTPStatus(serr), serr)
 			return

@@ -335,6 +335,9 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		if msg == "" {
 			msg = resp.Status
 		}
+		if resp.StatusCode == http.StatusConflict && strings.Contains(msg, relay.ErrRoomMembersChanged.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, msg)
+		}
 		return fmt.Errorf("群服错误 (%d): %s", resp.StatusCode, msg)
 	}
 	if len(raw) > maxHubResponseBytes {
