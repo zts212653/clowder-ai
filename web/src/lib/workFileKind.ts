@@ -72,11 +72,50 @@ export function resolveWorkFileKind(
   return TEXT_EXT.split(" ").includes(ext) || mime.startsWith("text/") ? "text" : "unsupported";
 }
 
-export function workDocPreview(fileName?: string, mimeType?: string, excerpt?: string) {
+function normalizeDocCompare(text: string): string {
+  return text
+    .replace(/^#+\s*/, "")
+    .toLowerCase()
+    .replace(/[\s·•—–\-_.,:;!?()[\]{}"'“”‘’《》【】（）·/\\]+/g, "");
+}
+
+function isDuplicateLead(lead: string, workTitle?: string): boolean {
+  if (!lead || !workTitle) return false;
+  const a = normalizeDocCompare(lead);
+  const b = normalizeDocCompare(workTitle);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  return shorter.length >= 4 && longer.startsWith(shorter);
+}
+
+export function workDocPreview(
+  fileName?: string,
+  mimeType?: string,
+  excerpt?: string,
+  workTitle?: string,
+) {
   const kind = resolveWorkFileKind(fileName, mimeType);
   const lines = kind !== "markdown" && kind !== "text"
     ? []
     : (excerpt ?? "").split("\n").map(line => line.trim()).filter(Boolean);
-  const lead = kind === "markdown" && lines.length > 1 ? lines.shift() : "";
-  return { lead, body: lines.join("\n"), kind };
+  let lead = kind === "markdown" && lines.length > 1 ? (lines.shift() ?? "") : "";
+  if (lead && isDuplicateLead(lead, workTitle)) {
+    lead = "";
+  }
+  const ext = extractFileExt(fileName).toUpperCase();
+  return { lead, body: lines.join("\n"), kind, ext };
+}
+
+export function workCardSecondaryLabel(params: {
+  projectName?: string;
+  agentName?: string;
+  kindLabel: string;
+  hideProject?: boolean;
+}): string {
+  const proj = params.projectName?.trim();
+  if (proj && !params.hideProject) return proj;
+  const agent = params.agentName?.trim();
+  return agent ? `${agent} · ${params.kindLabel}` : params.kindLabel;
 }

@@ -10,7 +10,12 @@ import {
 } from "../src/lib/fileRef.ts";
 import { canSaveSource } from "../src/lib/saveWork.ts";
 import { SerialTaskQueue } from "../src/lib/workCardCover.ts";
-import { resolveWorkFileKind, resolveWorkVersionKind } from "../src/lib/workFileKind.ts";
+import {
+  resolveWorkFileKind,
+  resolveWorkVersionKind,
+  workCardSecondaryLabel,
+  workDocPreview,
+} from "../src/lib/workFileKind.ts";
 import {
   buildWorkPreviewSrcDoc,
   mergeDetectedWideWidth,
@@ -95,6 +100,39 @@ test("work file/version kind blocks active-content spoofing and binary text fall
   assert.equal(resolveWorkVersionKind("demo.mp4", "video/mp4", "html"), "media");
   assert.equal(resolveWorkVersionKind("board.html", "text/html; charset=utf-8", "doc"), "html");
   assert.equal(resolveWorkVersionKind("board.htm", "", "image"), "html");
+});
+
+test("workDocPreview strips duplicate H1 leads and workCardSecondaryLabel picks incremental metadata", () => {
+  const exact = workDocPreview(
+    "meta-rsi-v3-spec.md",
+    "text/markdown",
+    "Meta-RSI v3 架构与落地规范\n一句话定义：人定义为什么进化。",
+    "Meta-RSI v3 架构与落地规范",
+  );
+  assert.deepEqual(exact, { lead: "", body: "一句话定义：人定义为什么进化。", kind: "markdown", ext: "MD" });
+
+  const prefixed = workDocPreview(
+    "spec.md",
+    "text/markdown",
+    "# Meta-RSI v3 架构与落地规范\n正文第一段",
+    "Meta-RSI v3 架构与落地规范（终版）",
+  );
+  assert.equal(prefixed.lead, "");
+  assert.equal(prefixed.body, "正文第一段");
+
+  const distinct = workDocPreview("notes.md", "text/markdown", "引言摘要\n正文内容", "年度复盘");
+  assert.equal(distinct.lead, "引言摘要");
+  assert.equal(distinct.body, "正文内容");
+
+  assert.equal(
+    workCardSecondaryLabel({ projectName: "clowder-ai", agentName: "斑斑", kindLabel: "交互页" }),
+    "clowder-ai",
+  );
+  assert.equal(
+    workCardSecondaryLabel({ projectName: "clowder-ai", agentName: "斑斑", kindLabel: "交互页", hideProject: true }),
+    "斑斑 · 交互页",
+  );
+  assert.equal(workCardSecondaryLabel({ kindLabel: "文档" }), "文档");
 });
 
 test("canSaveSource excludes remote/re-save URLs and video save limits enforce LAN/local/remote caps", () => {
