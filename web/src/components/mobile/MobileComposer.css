@@ -462,6 +462,11 @@
   color: var(--ink-strong);
 }
 
+.m-tool-btn.is-active {
+  background: var(--selected);
+  color: var(--blue);
+}
+
 .m-composer-right {
   display: flex;
   align-items: center;

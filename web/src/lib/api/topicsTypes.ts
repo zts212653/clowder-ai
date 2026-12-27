@@ -312,6 +312,7 @@ export interface Attachment {
   size: number;
   path?: string;
   isImage?: boolean;
+  isSticker?: boolean;
   isText?: boolean;
   lines?: number;
   url?: string;

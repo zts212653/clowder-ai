@@ -89,6 +89,12 @@
   align-self: flex-start;
 }
 
+.m-msg-user.is-sticker-only,
+.m-msg-group-bubble.is-sticker-only {
+  background: transparent;
+  padding: 2px 0;
+}
+
 .m-msg-user.is-tappable,
 .m-msg-group-bubble.is-tappable {
   cursor: pointer;
@@ -147,11 +153,23 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.m-user-att-img-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+
 .m-user-att-img-btn {
   border-radius: 9px;
   overflow: hidden;
   display: block;
   background: var(--paper);
+}
+
+.m-user-att-img-btn.is-sticker {
+  background: transparent;
+  border-radius: 10px;
 }
 
 .m-user-att-img {
@@ -160,6 +178,31 @@
   max-height: 220px;
   object-fit: cover;
   border-radius: 9px;
+}
+
+.m-user-att-img.is-sticker {
+  width: auto;
+  max-width: 128px;
+  max-height: 128px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.m-sticker-fav-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-sticker-fav-btn.is-saved {
+  color: var(--danger);
 }
 
 .m-user-att-files {

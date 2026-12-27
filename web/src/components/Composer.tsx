@@ -13,9 +13,11 @@ import {
 } from "react";
 import {
   isAgentReady,
+  stickersApi,
   type Agent,
   type DeliveryMode,
   type DetectedHarness,
+  type LocalSticker,
   type Message,
   type RoutingDecision,
   type TopicQueueSnapshot,
@@ -321,6 +323,7 @@ interface ComposerBoxContentProps {
   onClearFeedback: () => void;
   onOpenLightbox: (img: LightboxOpenRequest | null) => void;
   onCloseLightbox: () => void;
+  onSendSticker: (sticker: LocalSticker) => Promise<void>;
 }
 
 function ComposerFeedbackAndLightbox({
@@ -456,6 +459,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         onFocusInput={() => c.editorRef.current?.focus()}
         onInsertText={(text) => c.editorRef.current?.insertTextAtSelection(text)}
         onPickFilesClick={attachments.handlePickFilesClick}
+        onSendSticker={c.onSendSticker}
         onCancel={props.onCancel}
         onSubmit={(delivery) => void c.onSubmit(delivery)}
       />
@@ -741,6 +745,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }}
       onOpenLightbox={ctrl.setLightboxImg}
       onCloseLightbox={() => ctrl.setLightboxImg(null)}
+      onSendSticker={async (sticker) => {
+        const att = await stickersApi.attachSticker(sticker.id, topicId);
+        await props.onSend("", [att.id], ctrl.queueAwareBusy ? "queue" : "auto", EMPTY_DRAFT);
+      }}
     />
   );
 

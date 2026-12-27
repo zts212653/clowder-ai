@@ -16,6 +16,7 @@ import {
   type Topic,
   type Work,
 } from "../lib/api";
+import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
   friendDirectTargetToAgent,
   type FriendDirectTarget,
@@ -440,8 +441,10 @@ export function UserMessageRow(props: UserMessageRowProps) {
             : t.isDefault),
       ) ?? props.friendTargets?.[0]
     : undefined;
+  const stickerOnly = isStickerOnlyMessage(m.content, atts);
   const bubbleClass = [
     "msg-user",
+    stickerOnly ? "is-sticker-only" : "",
     directInfo ? (directInfo.offline ? "is-friend-failed" : "is-friend-direct") : "",
   ]
     .filter(Boolean)

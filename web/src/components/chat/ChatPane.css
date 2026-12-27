@@ -1017,11 +1017,35 @@ button.dm-peer-topic:hover {
   max-height: 280px;
 }
 
+.msg-att-img-btn.is-sticker,
+.msg-att-imgs.is-single .msg-att-img-btn.is-sticker {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 10px;
+  max-width: 144px;
+  max-height: 144px;
+}
+
 .msg-att-img-btn img {
   display: block;
   max-width: 100%;
   max-height: inherit;
   object-fit: cover;
+}
+
+.msg-att-img-btn.is-sticker img {
+  width: auto;
+  height: auto;
+  max-width: 144px;
+  max-height: 144px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.msg-user.is-sticker-only {
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 0;
 }
 
 .msg-att-chip {

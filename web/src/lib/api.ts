@@ -30,6 +30,7 @@ export * from "./api/usage.ts";
 export * from "./api/friends.ts";
 export * from "./api/social.ts";
 export * from "./api/groups.ts";
+export * from "./api/stickers.ts";
 export * from "./api/system.ts";
 export * from "./api/sse.ts";
 
@@ -37,6 +38,7 @@ import { fetchAttachment } from "./api/client.ts";
 import { accountsApi } from "./api/accounts.ts";
 import { friendsApi } from "./api/friends.ts";
 import { groupsApi } from "./api/groups.ts";
+import { stickersApi } from "./api/stickers.ts";
 import { socialApi } from "./api/social.ts";
 import { libraryApi } from "./api/library.ts";
 import { systemApi } from "./api/system.ts";
@@ -57,4 +59,5 @@ export const api = {
   ...friendsApi,
   ...socialApi,
   ...groupsApi,
+  ...stickersApi,
 };

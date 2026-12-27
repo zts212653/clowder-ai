@@ -144,6 +144,7 @@ type PeerFileRef struct {
 	SHA256     string `json:"sha256"`
 	FileKeyB64 string `json:"fileKey"`
 	NonceB64   string `json:"nonce"`
+	IsSticker  bool   `json:"isSticker,omitempty"`
 }
 
 // SendRequest describes a local request to send a text and/or file message to a friend's cat.

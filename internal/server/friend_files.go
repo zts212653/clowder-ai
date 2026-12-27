@@ -36,6 +36,9 @@ func (s *Server) materializeIncomingFriendAttachments(
 	atts := make([]store.Attachment, 0, len(files))
 	for _, ref := range files {
 		attID := uuid.NewString()
+		if ref.IsSticker {
+			attID = stickerAttachmentIDPrefix + attID
+		}
 		safeName := friends.SanitizeFileName(ref.Name)
 		destPath := filepath.Join(targetDir, attID+"__"+safeName)
 		if _, err := mgr.MaterializeIncomingFile(ctx, senderDeviceID, ref, destPath); err != nil {
@@ -59,19 +62,35 @@ func inspectFriendAttachment(id, name, path, topicID string) store.Attachment {
 			att.IsImage = friends.IsSafeGroupImageMIME(http.DetectContentType(head[:n]))
 		}
 	}
+	att.IsSticker = att.IsImage && strings.HasPrefix(id, stickerAttachmentIDPrefix)
 	return att
 }
 
-// Topic attachments on disk are named <uuid>__<original>. Keep the original
-// name on resend, including when the original name contains "__".
-func friendAttachmentName(fp string) string {
-	name := filepath.Base(fp)
-	if prefix, rest, ok := strings.Cut(name, "__"); ok && len(prefix) == 36 {
-		if _, err := uuid.Parse(prefix); err == nil {
-			name = rest
+// Topic attachments on disk are named <uuid>__<original> or stk_<uuid>__<original>.
+// Keep the original name on resend, including when the original name contains "__".
+func parseFriendAttachmentPrefix(fp string) (name string, isSticker bool) {
+	base := filepath.Base(fp)
+	if prefix, rest, ok := strings.Cut(base, "__"); ok {
+		rawUUID := prefix
+		if strings.HasPrefix(prefix, stickerAttachmentIDPrefix) {
+			rawUUID = strings.TrimPrefix(prefix, stickerAttachmentIDPrefix)
+			if len(rawUUID) == 36 {
+				if _, err := uuid.Parse(rawUUID); err == nil {
+					return friends.SanitizeFileName(rest), true
+				}
+			}
+		} else if len(rawUUID) == 36 {
+			if _, err := uuid.Parse(rawUUID); err == nil {
+				return friends.SanitizeFileName(rest), false
+			}
 		}
 	}
-	return friends.SanitizeFileName(name)
+	return friends.SanitizeFileName(base), false
+}
+
+func friendAttachmentName(fp string) string {
+	name, _ := parseFriendAttachmentPrefix(fp)
+	return name
 }
 
 func removeFriendAttachments(atts []store.Attachment) {
@@ -92,7 +111,11 @@ func (s *Server) snapshotFriendAttachments(topicID string, req *friends.SendRequ
 	}
 	var atts []store.Attachment
 	for i, fp := range req.FilePaths {
-		id, name := uuid.NewString(), friendAttachmentName(fp)
+		name, isSticker := parseFriendAttachmentPrefix(fp)
+		id := uuid.NewString()
+		if isSticker {
+			id = stickerAttachmentIDPrefix + id
+		}
 		dest := filepath.Join(dir, id+"__"+name)
 		if err := copyFriendAttachment(fp, dest); err != nil {
 			removeFriendAttachments(atts)

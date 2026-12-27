@@ -109,13 +109,14 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	defer file.Close()
 
 	topicID := strings.TrimSpace(r.FormValue("topicId"))
+	wantSticker := r.FormValue("isSticker") == "1" || strings.EqualFold(strings.TrimSpace(r.FormValue("isSticker")), "true")
 	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
 	if err != nil {
 		writeErr(w, status, err)
 		return
 	}
 
-	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file, maxBytes)
+	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file, maxBytes, wantSticker)
 	if err != nil {
 		writeErr(w, status, err)
 		return
@@ -148,7 +149,7 @@ func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string)
 	return targetDir, 0, nil
 }
 
-func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64) (string, string, string, int, error) {
+func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64, wantSticker bool) (string, string, string, int, error) {
 	// Read leading bytes to sniff content type and enforce exact size limit.
 	head := make([]byte, 8192)
 	nHead, readErr := io.ReadFull(file, head)
@@ -170,6 +171,9 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 	}
 
 	attID := uuid.NewString()
+	if wantSticker && len(head) > 0 && isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(head))) {
+		attID = stickerAttachmentIDPrefix + attID
+	}
 	destPath := filepath.Join(targetDir, attID+"__"+origName)
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -539,17 +543,22 @@ func inspectAttachmentFile(attID, origName, fullPath, topicID string) store.Atta
 	if topicID != "" {
 		attURL = fmt.Sprintf("/api/v1/topics/%s/attachments/%s", url.PathEscape(topicID), url.PathEscape(attID))
 	}
+	isSticker := false
+	if strings.HasPrefix(attID, stickerAttachmentIDPrefix) && len(sample) > 0 && size <= maxStickerBytes {
+		isSticker = isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(sample)))
+	}
 
 	return store.Attachment{
-		ID:       attID,
-		Name:     origName,
-		MimeType: mimeType,
-		Size:     size,
-		Path:     fullPath,
-		IsImage:  isImage,
-		IsText:   isText,
-		Lines:    lines,
-		URL:      attURL,
+		ID:        attID,
+		Name:      origName,
+		MimeType:  mimeType,
+		Size:      size,
+		Path:      fullPath,
+		IsImage:   isImage,
+		IsSticker: isSticker,
+		IsText:    isText,
+		Lines:     lines,
+		URL:       attURL,
 	}
 }
 

@@ -1,4 +1,4 @@
-import { AtSign, Check, Copy, CornerUpLeft, Info, MessageSquare } from "lucide-react";
+import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -57,6 +57,7 @@ export interface MobileMessageActionPopoverProps {
   onEdit?: () => void;
   onMention?: () => void;
   onQuote?: () => void;
+  onSaveSticker?: () => void;
   anchorRef: RefObject<HTMLElement | null>;
 }
 
@@ -74,6 +75,7 @@ export function MobileMessageActionPopover({
   onEdit,
   onMention,
   onQuote,
+  onSaveSticker,
   anchorRef,
 }: MobileMessageActionPopoverProps) {
   const { L } = useI18n();
@@ -117,7 +119,7 @@ export function MobileMessageActionPopover({
     observer.observe(row);
     observer.observe(pop);
     return () => observer.disconnect();
-  }, [align, anchorRef, canCopy, copied, onEdit, onMention, onQuote, timeLabel]);
+  }, [align, anchorRef, canCopy, copied, onEdit, onMention, onQuote, onSaveSticker, timeLabel]);
 
   const actions: Array<{
     key: string;
@@ -158,6 +160,14 @@ export function MobileMessageActionPopover({
       label: L("引用", "Quote"),
       icon: <MessageSquare size={13} />,
       onClick: onQuote,
+    });
+  }
+  if (onSaveSticker) {
+    actions.push({
+      key: "save-sticker",
+      label: L("收藏表情", "Save"),
+      icon: <Heart size={13} />,
+      onClick: onSaveSticker,
     });
   }
 

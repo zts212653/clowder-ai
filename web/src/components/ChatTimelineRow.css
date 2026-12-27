@@ -155,33 +155,39 @@
   max-width: 100%;
 }
 
-.msg-att-img-copy {
+.msg-att-img-acts {
   position: absolute;
   top: 6px;
   right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.msg-att-img-wrap:hover .msg-att-img-acts,
+.msg-att-img-wrap:focus-within .msg-att-img-acts,
+.msg-att-img-acts.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-att-img-act {
   width: 24px;
   height: 24px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--paper) 90%, transparent);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
   color: var(--ink-2);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--hairline);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+  transition: color 0.12s ease, background-color 0.12s ease;
 }
 
-.msg-att-img-wrap:hover .msg-att-img-copy,
-.msg-att-img-wrap:focus-within .msg-att-img-copy,
-.msg-att-img-copy.is-copied {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.msg-att-img-copy:hover {
+.msg-att-img-act:hover {
   background: var(--paper);
   color: var(--ink-strong);
 }
@@ -189,6 +195,11 @@
 .msg-att-img-copy.is-copied {
   background: var(--paper);
   color: var(--green);
+}
+
+.msg-att-img-fav.is-saved {
+  background: var(--paper);
+  color: var(--danger);
 }
 
 .msg-att-chip-copy {

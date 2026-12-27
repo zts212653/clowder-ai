@@ -217,15 +217,16 @@ type ToolEvent struct {
 
 // Attachment represents a file or image attached to a message.
 type Attachment struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	MimeType string `json:"mimeType"`
-	Size     int64  `json:"size"`
-	Path     string `json:"path,omitempty"`
-	IsImage  bool   `json:"isImage,omitempty"`
-	IsText   bool   `json:"isText,omitempty"`
-	Lines    int    `json:"lines,omitempty"`
-	URL      string `json:"url,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	MimeType  string `json:"mimeType"`
+	Size      int64  `json:"size"`
+	Path      string `json:"path,omitempty"`
+	IsImage   bool   `json:"isImage,omitempty"`
+	IsSticker bool   `json:"isSticker,omitempty"`
+	IsText    bool   `json:"isText,omitempty"`
+	Lines     int    `json:"lines,omitempty"`
+	URL       string `json:"url,omitempty"`
 }
 
 type Message struct {

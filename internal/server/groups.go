@@ -441,6 +441,7 @@ func (s *Server) handlePostGroupTopicMessage(
 			writeErr(w, http.StatusBadRequest, uerr)
 			return
 		}
+		ref.IsSticker = att.IsSticker && ref.IsImage
 		fileRefs = append(fileRefs, ref)
 	}
 

@@ -31,6 +31,7 @@ import React, {
   type VideoHTMLAttributes,
 } from "react";
 import type { Work } from "../../lib/api";
+import { decorateCatEmotesInText } from "./catEmoteDecorator";
 import {
   findInlineTokensInText,
   GROUP_DISPLAY_LABELS,
@@ -302,26 +303,19 @@ export function decorateMentions(
   ctx: MarkdownRenderContext,
   insideLink = false,
 ): ReactNode {
-  if (ctx.disableMentions) return node;
   return Children.map(node, (child, idx) => {
-    if (
-      typeof child !== "string" ||
-      (!child.includes("@") &&
-        !child.includes("#") &&
-        !child.toLowerCase().includes("clowder://topic/") &&
-        !child.toLowerCase().includes("clowder://loop/"))
-    ) {
-      return child;
-    }
-    const matches = findInlineTokensInText(child, ctx.mentionAliasTable, {
-      friendTargets: ctx.friendTargets,
-    });
-    if (matches.length === 0) return child;
+    if (typeof child !== "string") return child;
+    const hasMention =
+      !ctx.disableMentions &&
+      (child.includes("@") || child.includes("#") || child.toLowerCase().includes("clowder://topic/") || child.toLowerCase().includes("clowder://loop/"));
+    if (!hasMention) return decorateCatEmotesInText(child, `em-${idx}`);
+    const matches = findInlineTokensInText(child, ctx.mentionAliasTable, { friendTargets: ctx.friendTargets });
+    if (matches.length === 0) return decorateCatEmotesInText(child, `em-${idx}`);
 
     const parts: ReactNode[] = [];
     let lastIndex = 0;
     for (const m of matches) {
-      if (m.start > lastIndex) parts.push(child.slice(lastIndex, m.start));
+      if (m.start > lastIndex) parts.push(decorateCatEmotesInText(child.slice(lastIndex, m.start), `em-${idx}-${lastIndex}`));
       const rawToken = child.slice(m.start, m.end);
       if (m.kind === "topic" && m.topicRef) {
         parts.push(
@@ -412,7 +406,9 @@ export function decorateMentions(
       }
       lastIndex = m.end;
     }
-    if (lastIndex < child.length) parts.push(child.slice(lastIndex));
+    if (lastIndex < child.length) {
+      parts.push(decorateCatEmotesInText(child.slice(lastIndex), `em-${idx}-${lastIndex}`));
+    }
     return parts;
   });
 }

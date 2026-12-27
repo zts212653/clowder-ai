@@ -202,6 +202,7 @@ type Server struct {
 	scheduler     *scheduler.Scheduler
 	fsWatcher     *fsWatcher
 	ingestLimiter *ingestRateLimiter
+	stickersMu    sync.Mutex
 
 	libraryState serverLibraryState
 	remoteState  serverRemoteState

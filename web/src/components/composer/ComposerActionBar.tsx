@@ -1,10 +1,11 @@
-import { ArrowUp, ListPlus, Paperclip, Puzzle, Send, Square, X } from "lucide-react";
+import { ArrowUp, ListPlus, Paperclip, Puzzle, Send, Smile, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Agent, DeliveryMode, DetectedHarness, RoutingDecision } from "../../lib/api";
+import type { Agent, DeliveryMode, DetectedHarness, LocalSticker, RoutingDecision } from "../../lib/api";
 import type { FriendDirectTarget } from "../../lib/friendDirect";
 import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
 import { MemberMentionPicker } from "./MemberMentionPicker";
 import { PluginViewFrame, usePluginSlots } from "../../ui/PluginViewFrame";
 import { TopicEffortPicker } from "./TopicEffortPicker";
@@ -36,6 +37,7 @@ interface ComposerActionBarProps {
   onFocusInput: () => void;
   onInsertText: (text: string) => void;
   onPickFilesClick: () => void;
+  onSendSticker?: (sticker: LocalSticker) => Promise<void>;
   onCancel?: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onSubmit: (explicitDelivery?: DeliveryMode) => void;
 }
@@ -429,6 +431,9 @@ function ComposerSendControls({
 export function ComposerActionBar(props: ComposerActionBarProps) {
   const { L } = useI18n();
   const pluginSlots = usePluginSlots("composer_toolbar");
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const emojiBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => setEmojiOpen(false), [props.draftKey, props.topicId]);
   const hasRunning =
     props.variant === "chat" &&
     (props.activeAgentItems.length > 0 || props.endlessMode) &&
@@ -442,6 +447,17 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
 
   return (
     <div className="composer-bar">
+      {props.onSendSticker && (
+        <EmojiStickerPicker
+          variant="desktop"
+          open={emojiOpen}
+          disableStickers={Boolean(props.activeDirectTarget)}
+          anchorRef={emojiBtnRef}
+          onClose={() => setEmojiOpen(false)}
+          onInsertToken={props.onInsertText}
+          onSendSticker={props.onSendSticker}
+        />
+      )}
       <div className="composer-left-tools">
         {props.leftSlot}
         <MemberMentionPicker
@@ -493,6 +509,19 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
               <Paperclip size={14} />
             </button>
           </>
+        )}
+        {props.onSendSticker && (
+          <button
+            ref={emojiBtnRef}
+            type="button"
+            className={`composer-tool-btn${emojiOpen ? " is-active" : ""}`}
+            title={L("表情与收藏贴纸", "Emotes & Stickers")}
+            aria-label={L("表情与收藏贴纸", "Emotes & Stickers")}
+            aria-expanded={emojiOpen}
+            onClick={() => setEmojiOpen((v) => !v)}
+          >
+            <Smile size={14.5} />
+          </button>
         )}
       </div>
 

@@ -1,0 +1,371 @@
+/* Scheme A Emoji & Local Favorite Sticker Picker (shared across Desktop popover & Mobile tray) */
+
+.ep-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(382px, calc(100vw - 24px));
+  height: 374px;
+  border-radius: 14px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: var(--z-popover);
+}
+
+.ep-mobile-tray {
+  width: 100%;
+  height: 286px;
+  margin-top: 4px;
+  border-radius: 14px;
+  background: var(--canvas);
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ep-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ep-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ep-sticker-section {
+  flex: 1;
+}
+
+.ep-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78571rem;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.ep-manage-btn {
+  font-size: 0.78571rem;
+  font-weight: 600;
+  color: var(--blue);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.ep-manage-btn:hover {
+  background: var(--hover);
+}
+
+.ep-recent-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+
+.ep-recent-btn {
+  height: 38px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 100ms ease, transform 100ms ease;
+}
+
+.ep-recent-btn:hover {
+  background: var(--hover);
+  transform: scale(1.07);
+}
+
+.ep-recent-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+}
+
+.ep-recent-btn.is-emoji {
+  font-size: 1.42857rem;
+  line-height: 1;
+}
+
+.ep-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+
+.ep-cat-cell {
+  height: 54px;
+  border-radius: 9px;
+  padding: 3px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: background 95ms ease, transform 95ms ease;
+}
+
+.ep-cat-cell:hover {
+  background: var(--hover);
+  transform: scale(1.07);
+}
+
+.ep-cat-cell img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
+}
+
+.ep-cat-name {
+  font-size: 0.71429rem;
+  line-height: 1.1;
+  color: var(--ink-3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ep-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+
+.ep-emoji-btn {
+  height: 36px;
+  border-radius: 8px;
+  font-size: 1.42857rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 95ms ease, transform 95ms ease;
+}
+
+.ep-emoji-btn:hover {
+  background: var(--hover);
+  transform: scale(1.1);
+}
+
+.ep-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.ep-sticker-add {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  border: 1.5px dashed var(--hairline-strong);
+  color: var(--ink-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.ep-sticker-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.ep-sticker-tile {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background: var(--subtle);
+  padding: 5px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 100ms ease, transform 100ms ease, opacity 100ms ease;
+}
+
+.ep-sticker-tile:hover {
+  background: var(--selected);
+  transform: translateY(-1px);
+}
+
+.ep-sticker-tile.is-sending {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.ep-sticker-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+
+.ep-sticker-acts {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.ep-sticker-tile:hover .ep-sticker-acts,
+.ep-sticker-tile:focus-within .ep-sticker-acts,
+.ep-sticker-grid.is-managing .ep-sticker-acts {
+  opacity: 1;
+}
+
+.ep-st-act {
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ep-st-act:hover {
+  color: var(--ink-strong);
+}
+
+.ep-st-act.is-del:hover {
+  color: var(--danger);
+}
+
+.ep-empty {
+  flex: 1;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 16px;
+  color: var(--ink-3);
+}
+
+.ep-empty-title {
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.ep-empty-desc {
+  font-size: 0.82143rem;
+  max-width: 240px;
+  line-height: 1.45;
+}
+
+.ep-empty-cta {
+  margin-top: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-size: 0.85714rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ep-empty-cta:hover:not(:disabled) {
+  background: var(--selected-strong);
+}
+
+.ep-foot {
+  flex: none;
+  height: 40px;
+  padding: 0 10px;
+  border-top: 1px solid var(--hairline);
+  background: var(--subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ep-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ep-tab {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.ep-tab:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.ep-tab.is-active {
+  background: var(--card);
+  color: var(--ink-strong);
+  font-weight: 600;
+  box-shadow: var(--card-shadow);
+}
+
+.ep-heart-active {
+  color: var(--danger);
+}
+
+.ep-hover-label {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 132px;
+}
+
+.ep-backspace-btn {
+  width: 34px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ep-backspace-btn:hover,
+.ep-backspace-btn:active {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
