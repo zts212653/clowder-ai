@@ -96,7 +96,7 @@ function ScheduleDetailHeader({
         </div>
         <div className={`sched-subtitle${subtitleIsError ? " is-error" : ""}`}>
           <span className="sched-subtitle-text">{subtitleText}</span>
-          {subtitleIsError && draft.enabled && (
+          {subtitleIsError && (
             <button type="button" className="sched-path-del sched-error-dismiss" title={dismissLabel} aria-label={dismissLabel}
               disabled={editor.dismissingError} onClick={editor.handleDismissError}>
               <X size={13} />
