@@ -1,12 +1,14 @@
 package library
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
@@ -193,6 +195,13 @@ func createFakeExecutable(t *testing.T, dir, name string) string {
 	return p
 }
 
+func cliTargetIDForSpec(specID string) string {
+	if specID == "antigravity" {
+		return "agy"
+	}
+	return TargetIDForRuntimeSpec(specID)
+}
+
 func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
 	home, binDir := isolateLibraryProbeEnv(t)
 
@@ -265,16 +274,6 @@ func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
 	}
 
 	// 2. Every built-in runtime CLI must flip Installed in lockstep with runtime.IsAdapterInstalled.
-	cliTargetIDForSpec := func(specID string) string {
-		switch specID {
-		case "deepseek":
-			return "dsh"
-		case "antigravity":
-			return "agy"
-		default:
-			return specID
-		}
-	}
 	for _, sp := range runtime.BuiltinSpecs() {
 		if sp.Binary == "" {
 			continue
@@ -389,5 +388,186 @@ func TestDetectTargetsDesktopAndPluginSingleSourceOfTruth(t *testing.T) {
 	pluginInstalled = true
 	if byID := targetMap(DetectTargets(home, true)); !byID["fakeplug"].Installed {
 		t.Fatalf("expected plugin target Installed=true when ResolveBinary returns true")
+	}
+}
+
+// serial: isolates HOME and PATH for real target detection.
+func TestAllBuiltinHarnessesBundledSkillParity(t *testing.T) {
+	home, bin := isolateLibraryProbeEnv(t)
+	for _, sp := range runtime.BuiltinSpecs() {
+		if sp.Binary != "" {
+			createFakeExecutable(t, bin, sp.Binary)
+		}
+	}
+	dir := filepath.Join(home, "library")
+	open := func() *Manager { return NewManager(dir, Options{HomeDir: home}) }
+	m := open()
+	if _, err := m.View(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("View created library: %v", err)
+	}
+	if res, err := m.SyncBuiltinSkills(); err != nil || len(res.Problems) != 0 {
+		t.Fatalf("seed: %+v %v", res, err)
+	}
+	const name = "rsi-evolution"
+	targets := targetMap(DetectTargets(home, true))
+	for _, sp := range runtime.BuiltinSpecs() {
+		tg := targets[cliTargetIDForSpec(sp.ID)]
+		if !tg.Installed {
+			if sp.Binary != "" {
+				t.Errorf("%s not detected", sp.ID)
+			}
+			continue
+		}
+		for _, file := range []string{"SKILL.md", "scripts/render_report.mjs"} {
+			want := readBundledFile(t, filepath.Join("../../.agents/skills", name, file))
+			if readBundledFile(t, filepath.Join(tg.SkillsDir, name, file)) != want {
+				t.Errorf("%s: wrong %s", sp.ID, file)
+			}
+		}
+	}
+	before, err := os.Stat(m.metaPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := open().SyncBuiltinSkills(); err != nil || !res.SyncedAt.IsZero() {
+		t.Fatalf("restart: %+v %v", res, err)
+	}
+	if after, err := os.Stat(m.metaPath()); err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("restart rewrote metadata: %v", err)
+	}
+}
+
+func readBundledFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// serial: forces link failure via the shared linkSkillDirFn hook.
+func TestBuiltinSkillLifecycle(t *testing.T) {
+	const name, script = "rsi-evolution", "scripts/render_report.mjs"
+	for _, mode := range []string{"copy", "link"} {
+		t.Run(mode, func(t *testing.T) {
+			m, home := setupResolveTestManager(t, "codex", "claude")
+			if mode == "link" {
+				orig := linkSkillDirFn
+				defer func() { linkSkillDirFn = orig }()
+				linkSkillDirFn = func(string, string) error { return os.ErrPermission }
+			}
+			check := func(res SyncResult, err error) {
+				t.Helper()
+				if err != nil || len(res.Problems) != 0 {
+					t.Fatalf("sync: %+v %v", res, err)
+				}
+			}
+			check(m.SetSkillMode(mode))
+			check(m.SyncBuiltinSkills())
+			codex := filepath.Join(home, ".codex/skills", name)
+			claude := filepath.Join(home, ".claude/skills", name)
+			check(m.SetSkillAgents(name, []string{"codex"}, false))
+			src := fstest.MapFS{
+				"SKILL.md": {Data: []byte(readBundledFile(t, filepath.Join(codex, "SKILL.md")))},
+				script:     {Data: []byte("new script")},
+			}
+			m.builtinSkills = []builtinSkillSpec{{name, src}}
+			check(m.SyncBuiltinSkills())
+			if readBundledFile(t, filepath.Join(codex, script)) != "new script" {
+				t.Fatal("script not refreshed")
+			}
+			if _, err := os.Lstat(claude); !os.IsNotExist(err) {
+				t.Fatalf("scope expanded: %v", err)
+			}
+			check(m.SetSkillAgents(name, nil, false))
+			m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
+			check(m.SyncBuiltinSkills())
+			if _, err := os.Lstat(codex); !os.IsNotExist(err) {
+				t.Fatalf("disabled skill restored: %v", err)
+			}
+			check(m.DeleteSkill(name, true))
+			m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
+			check(m.SyncBuiltinSkills())
+			if view, err := m.View(); err != nil || len(view.Skills) != 0 {
+				t.Fatalf("deleted skill restored: %v", err)
+			}
+		})
+	}
+}
+
+func TestBuiltinSkillConflicts(t *testing.T) {
+	t.Parallel()
+	const name = "rsi-evolution"
+	for _, where := range []string{"library", "disk", "cli"} {
+		t.Run(where, func(t *testing.T) {
+			m, home := setupResolveTestManager(t, "codex")
+			dst, want := m.skillPath(name), "user-"+name
+			switch where {
+			case "library":
+				seedLibrarySkill(t, m, name, want, nil, false)
+			case "disk":
+				seedUnmanagedSkill(t, m.skillsRoot(), name, "")
+			case "cli":
+				dst = seedUnmanagedSkill(t, filepath.Join(home, ".codex/skills"), name, "")
+			}
+			res, err := m.SyncBuiltinSkills()
+			if err != nil || (where == "cli" && !slices.ContainsFunc(res.Problems, func(p Problem) bool { return p.Code == ProblemCodeSkillUnmanaged })) {
+				t.Fatalf("conflict: %+v %v", res, err)
+			}
+			if _, err := m.SyncBuiltinSkills(); err != nil || readBundledFile(t, filepath.Join(dst, "SKILL.md")) != want {
+				t.Fatalf("user skill overwritten: %v", err)
+			}
+		})
+	}
+}
+
+// Block the atomic rename after the initial library read, even when running as root.
+type blockSkillSaveFS string
+
+func (s blockSkillSaveFS) Open(name string) (fs.File, error) {
+	_ = os.Remove(string(s)) // Replace existing metadata only in this isolated test.
+	if err := os.MkdirAll(string(s), 0o755); err != nil {
+		return nil, err
+	}
+	return os.DirFS("../../.agents/skills/rsi-evolution").Open(name)
+}
+
+func TestBuiltinSkillFirstSaveRetryAndUpgrade(t *testing.T) {
+	t.Parallel()
+	m, home := setupResolveTestManager(t, "codex")
+	const name, script = "rsi-evolution", "scripts/render_report.mjs"
+	m.builtinSkills = []builtinSkillSpec{{name, blockSkillSaveFS(m.metaPath())}}
+	if _, err := m.SyncBuiltinSkills(); err == nil {
+		t.Fatal("expected library save failure")
+	}
+	cli := filepath.Join(home, ".codex/skills", name)
+	for _, dir := range []string{m.skillPath(name), cli} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Errorf("unexpected skill after failed save at %s: %v", dir, err)
+		}
+	}
+	if err := os.Remove(m.metaPath()); err != nil {
+		t.Fatal(err)
+	}
+	m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
+	if _, err := m.SyncBuiltinSkills(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(); err != nil || len(v.Skills) != 1 || v.Skills[0].Source != "builtin:"+name || readBundledFile(t, filepath.Join(cli, "SKILL.md")) == "" {
+		t.Fatalf("retry failed: %v", err)
+	}
+
+	want := readBundledFile(t, filepath.Join(m.skillPath(name), script))
+	writeTestSkillDir(t, m.skillPath(name), "", map[string]string{script: "old"})
+	if _, err := m.SetSkillMode("copy"); err != nil || readBundledFile(t, filepath.Join(cli, script)) != "old" {
+		t.Fatalf("prepare old copy: %v", err)
+	}
+	m.builtinSkills = []builtinSkillSpec{{name, blockSkillSaveFS(m.metaPath())}}
+	if _, err := m.SyncBuiltinSkills(); err == nil || readBundledFile(t, filepath.Join(cli, script)) != want {
+		t.Fatalf("expected updated copy despite save failure: %v", err)
 	}
 }
