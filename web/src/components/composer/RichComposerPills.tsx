@@ -31,7 +31,7 @@ export interface PillHost {
   seg: HighlightSegment;
 }
 
-const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain">, string> = {
+const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain" | "emote">, string> = {
   mention: "composer-pill is-mention",
   friend: "composer-pill is-friend",
   group: "composer-pill is-group",
@@ -40,7 +40,6 @@ const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain">, string> = {
   work: "composer-pill is-work",
   topic: "composer-pill is-topic",
   loop: "composer-pill is-loop",
-  emote: "composer-pill is-emote",
 };
 
 function renderWorkPillIcon(work?: Work) {
@@ -144,16 +143,6 @@ export function renderPillInner(seg: HighlightSegment) {
       </>
     );
   }
-  if (seg.kind === "emote" && seg.emote) {
-    return (
-      <img
-        className="composer-emote-img"
-        src={seg.emote.url}
-        alt={seg.emote.code}
-        draggable={false}
-      />
-    );
-  }
   return <span className="composer-pill-label">{seg.text}</span>;
 }
 
@@ -216,9 +205,6 @@ export function pillTitle(seg: HighlightSegment): string {
           `${seg.loopRef.raw} (Backspace to remove)`,
         );
   }
-  if (seg.kind === "emote" && seg.emote) {
-    return seg.emote.code;
-  }
   return seg.text;
 }
 
@@ -226,10 +212,11 @@ export function refreshPillHostsMetadata(
   prev: PillHost[],
   chipSegments: HighlightSegment[],
 ): PillHost[] {
-  if (prev.length !== chipSegments.length) return prev;
+  const portalSegments = chipSegments.filter((s) => s.kind !== "emote");
+  if (prev.length !== portalSegments.length) return prev;
   let changed = false;
   const updated = prev.map((host, idx) => {
-    const nextSeg = chipSegments[idx];
+    const nextSeg = portalSegments[idx];
     if (
       host.seg.workLabel === nextSeg.workLabel &&
       host.seg.work?.kind === nextSeg.work?.kind &&
@@ -240,7 +227,6 @@ export function refreshPillHostsMetadata(
       host.seg.agent?.avatar === nextSeg.agent?.avatar &&
       host.seg.friendTarget?.displayLabel === nextSeg.friendTarget?.displayLabel &&
       host.seg.friendTarget?.avatar === nextSeg.friendTarget?.avatar &&
-      host.seg.emote?.id === nextSeg.emote?.id &&
       host.el.title === pillTitle(nextSeg)
     ) {
       return host;
@@ -268,9 +254,22 @@ export function buildRichEditorFragment(
       }
       continue;
     }
+    if (seg.kind === "emote" && seg.emote) {
+      // Render emotes as native inline <img> instead of contentEditable="false" inline-flex spans:
+      // WebKit/WKWebView disables insertText after a lone non-editable inline-flex element.
+      const img = document.createElement("img");
+      img.className = "composer-emote-img";
+      img.src = seg.emote.url;
+      img.alt = seg.emote.code;
+      img.title = seg.emote.code;
+      img.draggable = false;
+      img.setAttribute("data-token", seg.text);
+      frag.appendChild(img);
+      continue;
+    }
     const span = document.createElement("span");
     span.contentEditable = "false";
-    span.className = PILL_CLASS_BY_KIND[seg.kind];
+    span.className = PILL_CLASS_BY_KIND[seg.kind as Exclude<HighlightKind, "plain" | "emote">];
     span.setAttribute("data-token", seg.text);
     span.title = pillTitle(seg);
     if (seg.color) {
