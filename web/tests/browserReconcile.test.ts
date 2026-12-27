@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyBrowserError } from "../src/lib/browserViewport.ts";
+import { browserLoadOverlay, classifyBrowserError } from "../src/lib/browserViewport.ts";
 import {
   createBrowserRevLedger,
   isStaleBrowserRev,
@@ -244,4 +244,18 @@ test("classifyBrowserError, retryLimitedPage, and BrowserCommandError status con
     browserCommand("create", "tab-1", { url: "https://example.org/" }),
     (err: unknown) => err instanceof BrowserCommandError && err.status === undefined && err.disconnected,
   );
+});
+
+test("a slow load only covers the page while there is nothing to show yet", () => {
+  const blank = { title: "", canBack: false };
+  const rendered = { title: "Article", canBack: false };
+  const revisited = { title: "", canBack: true };
+
+  // Nothing rendered: hold the page back, then offer retry once it is slow.
+  assert.deepEqual(browserLoadOverlay(true, false, undefined), { waiting: true, slow: false });
+  assert.deepEqual(browserLoadOverlay(true, true, blank), { waiting: true, slow: true });
+  // Rendered pages stay visible however long trailing resources take.
+  assert.deepEqual(browserLoadOverlay(true, true, rendered), { waiting: false, slow: false });
+  assert.deepEqual(browserLoadOverlay(true, true, revisited), { waiting: false, slow: false });
+  assert.deepEqual(browserLoadOverlay(false, false, blank), { waiting: false, slow: false });
 });

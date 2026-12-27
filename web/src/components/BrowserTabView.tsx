@@ -11,6 +11,7 @@ import {
   type BrowserState,
 } from "../lib/desktopBridge";
 import { browserRevLedger, mergeBrowserLimitState } from "../lib/desktopBrowserBridge";
+import { browserLoadOverlay } from "../lib/browserViewport";
 import { tr, useI18n } from "../lib/i18n";
 import { writeTextToClipboard } from "../lib/messageCopy";
 import { openExternalLink } from "../lib/openRouter";
@@ -261,7 +262,7 @@ export function BrowserTabView({
   const supported = supportsEmbeddedBrowser();
   const address = useRef<HTMLInputElement>(null);
   const {
-    url, setURL, state, error, slow, notice, setNotice, releasing,
+    url, setURL, state, error, slow: slowLoad, notice, setNotice, releasing,
     controlBusy, disconnected, reconnecting, eventBanner, setEventBanner,
     fail, current, loading, run, runControl, replacePage, cleanManagedTabs, cancelKeep, reconnect,
   } = useBrowserTabSync(tab, topicId, supported, address, onReleased);
@@ -270,7 +271,7 @@ export function BrowserTabView({
     if (limit && !state?.owner && current && current !== tab.url) onPendingUrl?.(current);
   }, [limit, state?.owner, current, tab.url, onPendingUrl]);
   const issue = error || state?.error;
-  const waiting = loading && ((!state?.canBack && !state?.title) || slow);
+  const { waiting, slow } = browserLoadOverlay(loading, slowLoad, state);
   const { slot, covered } = useBrowserViewport(tab.id, supported && !!current && !issue && !waiting && !limit, fail);
 
   const external = () => void openExternalLink(current);
@@ -313,7 +314,7 @@ export function BrowserTabView({
         onDismissBanner={() => setEventBanner(undefined)}
       />
       <div className="browser-slot" ref={slot}>
-        {(!supported || limit || issue || slow || !current || waiting || covered) && (
+        {(!supported || limit || issue || !current || waiting || covered) && (
           <BrowserStatusOverlay
             supported={supported}
             limit={limit}
