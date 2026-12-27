@@ -116,7 +116,7 @@ function MyNetworkDock({
         <div className="mycard-dock-body">
           <div className="friends-row-item">
             <div>
-              <div className="friends-row-label">{L("内网直连独立端口", "Isolated LAN Direct Listener")}</div>
+              <div className="friends-row-label">{L("内网直连", "LAN Direct")}</div>
               <div className="friends-row-sub-text">
                 {L("仅收发验签加密好友包，主服务继续仅监听 127.0.0.1", "Accepts signed E2EE friend packets only; main API stays loopback-only")}
               </div>
@@ -133,7 +133,7 @@ function MyNetworkDock({
             <>
               <div className="friends-row-item">
                 <div>
-                  <div className="friends-row-label">{L("直连监听端口", "LAN Port")}</div>
+                  <div className="friends-row-label">{L("监听端口", "LAN Port")}</div>
                   <div className="friends-row-sub-text">
                     {snapshot?.lanError ||
                       (isDormant
@@ -157,7 +157,7 @@ function MyNetworkDock({
 
               <div className="friends-row-item">
                 <div style={{ minWidth: 0 }}>
-                  <div className="friends-row-label">{L("本机可达内网地址", "Detected LAN Addresses")}</div>
+                  <div className="friends-row-label">{L("本机内网地址", "Local LAN Addresses")}</div>
                   <div className="friends-row-sub-text friends-mono">
                     {(snapshot?.detectedLanAddrs || []).length > 0
                       ? snapshot!.detectedLanAddrs.join(" · ")
@@ -179,7 +179,7 @@ function MyNetworkDock({
               <div className="friends-row-label">
                 {snapshot?.publicRelayDisabled && snapshot?.relayUrl
                   ? L("盲转中继", "Blind Relay")
-                  : L("公网盲转中继", "Public Blind Relay")}
+                  : L("公网中继", "Public Relay")}
               </div>
               <div className="friends-row-sub-text friends-mono">
                 {snapshot?.relayUrl
