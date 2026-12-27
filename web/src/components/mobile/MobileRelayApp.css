@@ -238,6 +238,8 @@
 .m-msg-agent.is-jump-highlight,
 .m-msg-sys-wrap.is-jump-highlight,
 .m-msg-event.is-jump-highlight,
+.m-msg-row.is-jump-highlight,
+.m-msg-group-human.is-jump-highlight,
 .m-msg-user-wrap.is-jump-highlight {
   border-radius: 10px;
   animation: msg-jump-flash 1.6s ease-out;
@@ -282,7 +284,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 
 .m-load-more-wrap {
