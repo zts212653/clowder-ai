@@ -11,6 +11,8 @@ func TestIsolateTestHomeRedirectsAndRestores(t *testing.T) {
 	t.Setenv("HOME", origHost)
 	t.Setenv("USERPROFILE", origHost)
 	t.Setenv("CODEX_HOME", filepath.Join(origHost, ".codex"))
+	t.Setenv("PNPM_HOME", filepath.Join(origHost, "pnpm"))
+	t.Setenv("CODEX_DESKTOP_ROOT", filepath.Join(origHost, "codex-app"))
 
 	cleanup := IsolateTestHome()
 	isoHome := HostHomeDir()
@@ -22,9 +24,11 @@ func TestIsolateTestHomeRedirectsAndRestores(t *testing.T) {
 		cleanup()
 		t.Fatalf("expected os.UserHomeDir()=%q to match isolated home %q (err=%v)", uhome, isoHome, err)
 	}
-	if v := os.Getenv("CODEX_HOME"); v != "" {
-		cleanup()
-		t.Fatalf("expected CODEX_HOME to be unset during isolation, got %q", v)
+	for _, k := range []string{"CODEX_HOME", "PNPM_HOME", "CODEX_DESKTOP_ROOT"} {
+		if v := os.Getenv(k); v != "" {
+			cleanup()
+			t.Fatalf("expected %s to be unset during isolation, got %q", k, v)
+		}
 	}
 
 	cleanup()
@@ -33,6 +37,12 @@ func TestIsolateTestHomeRedirectsAndRestores(t *testing.T) {
 	}
 	if got := os.Getenv("CODEX_HOME"); !SamePath(got, filepath.Join(origHost, ".codex")) {
 		t.Fatalf("expected CODEX_HOME restored, got %q", got)
+	}
+	if got := os.Getenv("PNPM_HOME"); !SamePath(got, filepath.Join(origHost, "pnpm")) {
+		t.Fatalf("expected PNPM_HOME restored, got %q", got)
+	}
+	if got := os.Getenv("CODEX_DESKTOP_ROOT"); !SamePath(got, filepath.Join(origHost, "codex-app")) {
+		t.Fatalf("expected CODEX_DESKTOP_ROOT restored, got %q", got)
 	}
 	if _, err := os.Stat(isoHome); !os.IsNotExist(err) {
 		t.Fatalf("expected isolated temp dir %q removed on cleanup, stat err=%v", isoHome, err)

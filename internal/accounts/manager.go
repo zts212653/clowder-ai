@@ -274,9 +274,20 @@ func (m *Manager) Capabilities() []AdapterCapability {
 	}
 	m.mu.Unlock()
 
+	installed := make([]bool, len(specs))
+	var wg sync.WaitGroup
+	for i, sp := range specs {
+		wg.Add(1)
+		go func(idx int, spec clowderruntime.AdapterSpec) {
+			defer wg.Done()
+			installed[idx] = isHarnessInstalled(spec)
+		}(i, sp)
+	}
+	wg.Wait()
+
 	out := make([]AdapterCapability, 0, len(specs))
-	for _, sp := range specs {
-		inst := isHarnessInstalled(sp)
+	for i, sp := range specs {
+		inst := installed[i]
 		if d, ok := m.Driver(sp.ID); ok {
 			out = append(out, d.Capability(sp, inst))
 		} else {

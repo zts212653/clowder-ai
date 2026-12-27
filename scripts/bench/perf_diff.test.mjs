@@ -18,8 +18,9 @@ import {
 
 test("server overrides replace an independent sample without mixing CPU groups", () => {
   const name = "BenchmarkHTTPListMessagesPageHeavyTools";
+  const publish512 = "BenchmarkPublishWorkFromLocal/512MiB";
   assert.deepEqual(selectBenchOverrides(["./internal/store"]), []);
-  assert.deepEqual(selectBenchOverrides(["./internal/server"]).map(s => s.name), [name]);
+  assert.deepEqual(selectBenchOverrides(["./internal/server"]).map(s => s.name), [name, publish512]);
   const original = parseBenchText([
     name + "-16 3 500 ns/op 13000000 B/op 1590 allocs/op",
     "BenchmarkOther-16 3 200 ns/op 100 B/op 2 allocs/op",

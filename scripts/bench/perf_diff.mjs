@@ -260,9 +260,11 @@ export function formatMarkdownSummary(result, meta = {}) {
   return lines.join("\n") + "\n";
 }
 
-// Large JSON buffers make this benchmark sensitive to scheduler and GC timing.
+// Large JSON buffers or slow disk-streaming ops (where --benchtime=150ms collapses to b.N=1)
+// are sensitive to single-iteration GC/scheduler noise; pin deterministic iteration counts.
 const BENCH_OVERRIDES = [
   { pkg: "./internal/server", name: "BenchmarkHTTPListMessagesPageHeavyTools", cpu: 1, benchtime: "20x", count: 3 },
+  { pkg: "./internal/server", name: "BenchmarkPublishWorkFromLocal/512MiB", cpu: 1, benchtime: "5x", count: 3 },
 ];
 
 export function selectBenchOverrides(packages) {

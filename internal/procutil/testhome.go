@@ -29,14 +29,24 @@ func IsolateTestHome() func() {
 	clearVars := []string{
 		"CLAUDE_CONFIG_DIR",
 		"CODEX_HOME",
+		"CODEX_DESKTOP_ROOT",
 		"GEMINI_CLI_HOME",
 		"DSH_HOME",
 		"DSH_DESKTOP_ROOT",
 		"GROK_HOME",
+		"GROK_BIN_DIR",
 		"KIMI_CODE_HOME",
 		"KIMI_SHARE_DIR",
+		"KIMI_INSTALL_DIR",
 		"PI_CODING_AGENT_DIR",
 		"OPENCODE_CONFIG_DIR",
+		"PNPM_HOME",
+		"NPM_CONFIG_PREFIX",
+		"npm_config_cache",
+		"NVM_DIR",
+		"NVM_HOME",
+		"NVM_SYMLINK",
+		"FNM_DIR",
 	}
 
 	type savedEnv struct {

@@ -34,8 +34,8 @@ Beta 频道定位为面向作者多机与少量内测桌面端用户的 **1–3 
 
 ## 3. 本机一键发布全平台产物
 
-**受保护的 `main`**：先提交 PR 更新 `changelog.json` 和 5 个版本文件（`build/desktop/windows/` 下的 `info.json`、`nsis/project.nsi`、`nsis/wails_tools.nsh`、`wails.exe.manifest`，以及 `web/package.json`）。
-合入后在干净的 `main` 上执行 `git pull --ff-only origin main`，核对发布提交，再运行 `bash scripts/release-local.sh vX.Y.Z --skip-bump`。脚本仅推送标签并发布 Release，无需绕过分支保护。
+**受保护的 `main`**：先提交 PR 更新 `changelog.json` 和 5 个版本文件（`build/desktop/windows/` 下的 `info.json`、`nsis/project.nsi`、`nsis/wails_tools.nsh`、`wails.exe.manifest`，以及 `web/package.json`；若本地还有待同步改动需一并发版，合并进同一笔准备 PR 一次过 CI，不拆成两轮串行 PR）。
+合入后在干净的 `main` 上执行 `git pull --ff-only origin main`，核对发布提交，再运行 `bash scripts/release-local.sh vX.Y.Z --skip-bump --skip-tests`（仅在当前 `HEAD` 刚通过完整远端 CI 时附 `--skip-tests`，跳过本地重复复跑 `make test`；脚本仍会执行 `gen-changelog.mjs --strict` 校验、重建内嵌前端、构建并校验全部 11 个资产，并随后跑 `make verify-release` 公网验收）。脚本仅推送标签并发布 Release，无需绕过分支保护。
 
 允许直推 `main` 的仓库可用以下命令自动更新版本：
 

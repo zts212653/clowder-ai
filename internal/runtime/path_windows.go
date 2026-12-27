@@ -7,10 +7,44 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"golang.org/x/sys/windows/registry"
 )
+
+const winDesktopRegistryCacheTTL = 30 * time.Second
+
+type winTTLCache[T any] struct {
+	mu       sync.Mutex
+	loadedAt time.Time
+	val      T
+}
+
+func (c *winTTLCache[T]) get(ttl time.Duration, load func() T) T {
+	c.mu.Lock()
+	if !c.loadedAt.IsZero() && time.Since(c.loadedAt) < ttl {
+		v := c.val
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := load()
+	c.mu.Lock()
+	c.val = v
+	c.loadedAt = time.Now()
+	c.mu.Unlock()
+	return v
+}
+
+func (c *winTTLCache[T]) reset() {
+	c.mu.Lock()
+	c.loadedAt = time.Time{}
+	var zero T
+	c.val = zero
+	c.mu.Unlock()
+}
 
 var (
 	winRegPathMu     sync.Mutex
@@ -47,6 +81,8 @@ func resetPlatformPATHCache() {
 	winRegPathLoaded = false
 	winRegPathCache = nil
 	winRegPathMu.Unlock()
+	winDSHRegCache.reset()
+	winCodexRegCache.reset()
 }
 
 func readWindowsRegistryPATHDirs() []string {

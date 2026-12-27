@@ -53,3 +53,29 @@ func TestPathIncludesSystemDirsWindows(t *testing.T) {
 		t.Fatalf("standard Windows System32 PATH must match system dirs")
 	}
 }
+
+// serial: mutates package-level Windows desktop registry caches
+func TestResetPlatformPATHCacheClearsWindowsDesktopCaches(t *testing.T) {
+	calls := 0
+	got := winDSHRegCache.get(winDesktopRegistryCacheTTL, func() []string {
+		calls++
+		return []string{`C:\Fake\DSH`}
+	})
+	_ = winDSHRegCache.get(winDesktopRegistryCacheTTL, func() []string {
+		calls++
+		return []string{`C:\Unexpected`}
+	})
+	if calls != 1 || len(got) != 1 || got[0] != `C:\Fake\DSH` {
+		t.Fatalf("expected TTL cache hit on second call (calls=%d, got=%v)", calls, got)
+	}
+	_ = winCodexRegCache.get(winDesktopRegistryCacheTTL, func() string { return `C:\Fake\codex.exe` })
+
+	resetPlatformPATHCache()
+
+	if !winDSHRegCache.loadedAt.IsZero() || winDSHRegCache.val != nil {
+		t.Fatalf("expected resetPlatformPATHCache to clear DSH desktop registry cache")
+	}
+	if !winCodexRegCache.loadedAt.IsZero() || winCodexRegCache.val != "" {
+		t.Fatalf("expected resetPlatformPATHCache to clear Codex AppModel registry cache")
+	}
+}
