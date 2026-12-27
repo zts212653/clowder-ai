@@ -124,7 +124,7 @@ test("only a real gain ends a stalled tail across layers and epochs", () => {
   assert.equal(tone(same, same, same, arch), "ok");
   assert.equal(tone(...tail), "ok");
   assert.equal(tone(...tail, arch), "warn");
-  for (const result of ["新冠军回退", "无新冠军", "晋级待独立复验", "无净收益"]) {
+  for (const result of ["新冠军回退", "无新冠军", "晋级待独立复验", "无净收益", "未取得净收益", "没有净收益", "不晋级"]) {
     assert.equal(tone(...tail, { ...arch, result }), "warn");
   }
   assert.equal(tone(arch, { ...scale, epoch: "" }), "ok");

@@ -33,7 +33,7 @@ export function detectDriftAlert(rounds) {
   const ids = [], epochs = new Set();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i];
-    const negative = /未能?晋级|无净收益|未获净收益|无新冠军|未通过|回退|退化|破底线|失败|驳回|待(?:独立)?复验/.test(r.result);
+    const negative = /(?:[未无不]|没有)(?:能|获|取得)?(?:净收益|晋级|新冠军)|未通过|回退|退化|破底线|失败|驳回|待(?:独立)?复验/.test(r.result);
     if (!negative && (/净收益|晋级|新冠军/.test(r.result) || (i === 0 && /基线/.test(r.result)))) break;
     if (ids.length === stalled && /同层调参/.test(r.layer)) ids.push(r.id);
     if (r.epoch?.trim()) epochs.add(r.epoch.trim());
