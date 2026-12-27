@@ -452,3 +452,29 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
     restore();
   }
 });
+
+test("mobile group attachments render two previews and keep pathless documents disabled", async () => {
+  const restore = createMinimalReactDom().install();
+  try {
+    await withViteSSR(async (vite) => {
+      const { MobileMessageAttachments } = await vite.ssrLoadModule("/src/components/mobile/MobileMessageParts.tsx");
+      const { collectTopicImages, resolveLightboxGallery } = await vite.ssrLoadModule("/src/lib/topicImages.ts");
+      const attachments = ["a.png", "b.png", "c.pdf"].map((name, i) => ({
+        id: name, name, size: 24, isImage: i < 2, mimeType: i < 2 ? "image/png" : "application/pdf",
+        url: "/api/v1/groups/g/files/" + i,
+      }));
+      const html = renderToStaticMarkup(React.createElement(MobileMessageAttachments, {
+        attachments, onOpenLightbox() {}, onOpenFile() {}, onCopyText() {},
+      }));
+      assert.equal(html.match(/m-user-att-img-btn/g)?.length, 2);
+      assert.match(html, /<button(?=[^>]*m-user-att-chip)[^>]*disabled/);
+      assert.match(html, /c\.pdf/);
+      const pool = collectTopicImages([makeMessage({ attachments })]);
+      const gallery = resolveLightboxGallery({ src: attachments[1].url }, pool);
+      assert.equal(gallery.items.length, 2);
+      assert.equal(gallery.initialIndex, 1);
+    });
+  } finally {
+    restore();
+  }
+});
