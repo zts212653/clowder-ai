@@ -1,6 +1,7 @@
 package library
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -530,5 +531,41 @@ func TestBuiltinSkillConflicts(t *testing.T) {
 				t.Fatalf("user skill overwritten: %v", err)
 			}
 		})
+	}
+}
+
+// Block the atomic rename after the initial library read, even when running as root.
+type blockSkillSaveFS string
+
+func (s blockSkillSaveFS) Open(name string) (fs.File, error) {
+	if err := os.MkdirAll(string(s), 0o755); err != nil {
+		return nil, err
+	}
+	return os.DirFS("../../.agents/skills/rsi-evolution").Open(name)
+}
+
+func TestBuiltinSkillFirstSaveRetry(t *testing.T) {
+	t.Parallel()
+	m, home := setupResolveTestManager(t, "codex")
+	const name = "rsi-evolution"
+	m.builtinSkills = []builtinSkillSpec{{name, blockSkillSaveFS(m.metaPath())}}
+	if _, err := m.SyncBuiltinSkills(); err == nil {
+		t.Fatal("expected library save failure")
+	}
+	cli := filepath.Join(home, ".codex/skills", name)
+	for _, dir := range []string{m.skillPath(name), cli} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Errorf("unexpected skill after failed save at %s: %v", dir, err)
+		}
+	}
+	if err := os.Remove(m.metaPath()); err != nil {
+		t.Fatal(err)
+	}
+	m = NewManager(m.dir, Options{HomeDir: home, DisablePATH: true})
+	if _, err := m.SyncBuiltinSkills(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(); err != nil || len(v.Skills) != 1 || v.Skills[0].Source != "builtin:"+name || readBundledFile(t, filepath.Join(cli, "SKILL.md")) == "" {
+		t.Fatalf("retry failed: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package library
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,7 +25,7 @@ type builtinSkillSpec struct {
 }
 
 // SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
-func (m *Manager) SyncBuiltinSkills() (SyncResult, error) {
+func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	specs := m.builtinSkills
@@ -40,12 +41,18 @@ func (m *Manager) SyncBuiltinSkills() (SyncResult, error) {
 		return SyncResult{}, err
 	}
 	seeded := len(lib.SeededBuiltinSkills)
-	var changed []string
+	var changed, created []string
+	defer func() {
+		for _, dir := range created {
+			err = errors.Join(err, removeAllForce(dir))
+		}
+	}()
 	for _, spec := range specs {
 		name, src := spec.name, spec.src
 		dst, source := m.skillPath(name), "builtin:"+name
 		sk := findSkillByName(lib, name)
-		if !slices.Contains(lib.SeededBuiltinSkills, name) {
+		first := !slices.Contains(lib.SeededBuiltinSkills, name)
+		if first {
 			lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
 			if sk != nil {
 				continue
@@ -75,19 +82,26 @@ func (m *Manager) SyncBuiltinSkills() (SyncResult, error) {
 		if err := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); err != nil {
 			return SyncResult{}, err
 		}
+		if first {
+			created = append(created, dst)
+		}
 		sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
 		changed = append(changed, name)
 	}
-	var res SyncResult
 	if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
 		return res, nil
 	}
 	if err := m.materializeFreshBuiltinsLocked(lib, fresh); err != nil {
 		return res, err
 	}
-	if len(changed) > 0 {
-		res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+	if err := m.saveLocked(lib); err != nil {
+		return res, err
 	}
+	created = nil // Ownership is durable before any CLI receives the skill.
+	if len(changed) == 0 {
+		return res, nil
+	}
+	res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
 	return res, m.saveLocked(lib)
 }
 
