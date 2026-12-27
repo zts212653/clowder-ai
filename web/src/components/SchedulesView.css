@@ -965,6 +965,15 @@
     padding: 14px 12px 22px;
   }
 
+  .sched-detail-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .sched-title-col { width: 100%; }
+  .sched-head-actions { padding-left: 15px; flex-wrap: wrap; }
+
   .sched-inset-row {
     flex-direction: column;
     align-items: stretch;
