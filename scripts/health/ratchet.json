@@ -19,8 +19,8 @@
     "maxGoSerialTests": 179,
     "maxWebCouplingEdges": 22,
     "maxWebCycleNodes": 0,
-    "maxDupLines": 724,
-    "maxHealthSelfLoc": 8138,
+    "maxDupLines": 718,
+    "maxHealthSelfLoc": 6716,
     "healthSelfMaxFileLoc": 1250,
     "maxEntryJsGzipKB": 960,
     "maxEntryCssGzipKB": 145
@@ -35,13 +35,12 @@
     "internal/usage/quotas.go": 982
   },
   "fileBytesKB": {
-    "web/src/components/StorageSettingsTab.tsx": 37.6,
-    "web/src/components/mobile/MobileRelayApp.tsx": 33.5
+    "web/src/components/mobile/MobileRelayApp.tsx": 33.5,
+    "web/src/components/StorageSettingsTab.tsx": 37.6
   },
   "goFuncs": {},
   "webFuncs": {},
   "webStates": {
-    "web/src/components/settings/AgentProfilePane.tsx": 32,
     "web/src/components/settings/useMembersDraft.ts": 27,
     "web/src/hooks/useWorkspaceData.ts": 31
   }

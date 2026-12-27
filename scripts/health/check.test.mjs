@@ -10,7 +10,8 @@ import {
   extractDupShingles, extractHttpRoutes, isNonTestSource, subsystemOf,
 } from "./analyzer.mjs";
 import { evaluateBundleBudget, measureEntryBundle } from "./bundle_budget.mjs";
-import { CORE_BENCH_MEM_KEYS, loadNormalizedBenchHistory } from "./collect.mjs";
+import { CORE_BENCH_MEM_KEYS, SITE_HEALTH_JS_FILES, inlineHealthModules, loadNormalizedBenchHistory } from "./collect.mjs";
+import { buildAuthorRunPins, layoutAvatarPins, pinLabelForRun } from "../../site/health/shared.js";
 import {
   COMPAT_SUNSET_WARN_DAYS, DEFAULT_LIMITS, SEMANTIC_REVIEW_THRESHOLDS, WIDE_TABLE_WARN_COLS,
   buildHotspotReport, buildInitialRatchet, computeRatcheted, evaluateRatchet,
@@ -42,12 +43,15 @@ test("real Git paths survive quoting, renames and dashboard embedding", (t) => {
   assert.deepEqual(JSON.parse(metrics).commits.map((c) => [c.maxFile, c.webBiz]), [[src, 801], [dst, 801]]);
   const html = read("index.html");
   assert.ok(Buffer.byteLength(html) < 50 * 1024);
-  assert.ok(html.includes("const INLINE_DATA = null;") && html.includes('href="./health.css"') && html.includes('src="./health.js"'));
-  assert.ok(html.includes('id="evoCabin"') && html.includes('href="./favicon.svg"') && !html.includes("var(--border)"));
-  assert.ok(read("health.css").length > 0 && read("health.js").length > 0 && read("favicon.svg").includes("<svg"));
+  assert.ok(html.includes("window.__HEALTH_INLINE_DATA__ = null;") && html.includes('href="./health.css"') && html.includes('src="./app.js"'));
+  assert.ok(html.includes('id="evoCabin"') && html.includes('id="topoCard"') && html.includes('href="./favicon.svg"') && !html.includes("var(--border)"));
+  assert.ok(read("health.css").length > 0 && read("favicon.svg").includes("<svg"));
+  for (const mod of SITE_HEALTH_JS_FILES) assert.ok(read(mod).length > 0, mod);
 
   assert.equal(repo.runNode("scripts/health/collect.mjs", ["--skip-ci", "--inline"]).status, 0);
-  assert.deepEqual(JSON.parse(read("index.html").match(/const INLINE_DATA = (.*);/)[1]), JSON.parse(read("metrics.json")));
+  const inlineHtml = read("index.html");
+  assert.deepEqual(JSON.parse(inlineHtml.match(/window\.__HEALTH_INLINE_DATA__ = (.*);/)[1]), JSON.parse(read("metrics.json")));
+  assert.doesNotThrow(() => new Function(inlineHealthModules(path.join(repo.dir, "site/health"))));
 });
 
 test("Go counts physical function spans and raw imports, excluding following declarations", (t) => {
@@ -166,11 +170,6 @@ test("buildHotspotReport filters accurately by directory and returns line ranges
 });
 
 test("author run pins anchor at each run tail with cumulative batch delta and degrade overlapping pills to avatar dots", () => {
-  const js = fs.readFileSync(new URL("./health.js", import.meta.url), "utf8");
-  const s = js.indexOf("// --- author-run-pins:start ---"), e = js.indexOf("// --- author-run-pins:end ---");
-  assert.ok(s >= 0 && e > s, "health.js must contain author-run-pins marker block");
-  const { buildAuthorRunPins, pinLabelForRun, layoutAvatarPins } = new Function(js.slice(s, e) + "\nreturn { buildAuthorRunPins, pinLabelForRun, layoutAvatarPins };")();
-
   const allCommits = [
     { i: 1, a: "zd", total: 1000, complexity: 1.0, testSec: null },
     { i: 2, a: "zd", total: 1500, complexity: 1.1, testSec: 60 },
@@ -579,14 +578,20 @@ test("debt split ignores SkippedCount, isolates t.Skip to test files, and blocks
   assert.ok(!res.passed && res.violations.some((v) => v.rule === "code-debt-markers") && res.violations.some((v) => v.rule === "debt-markers"));
 });
 
-test("health dashboard static guards: no fake 60fps/0 TBT fallbacks, no undefined CSS vars/badge-danger, no keyframes/setInterval", () => {
-  const dir = path.dirname(fileURLToPath(import.meta.url));
-  const [tpl, css, js] = ["template.html", "health.css", "health.js"].map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
-  assert.ok(tpl.includes('data-cabin="evo"') && tpl.includes('id="evoCabin"'));
-  assert.ok(!js.includes("?? 60") && !js.includes("streamTbtMs ?? 0") && !js.includes("badge-danger") && !js.includes("setInterval("));
-  assert.ok(!css.includes("@keyframes") && js.includes("requestAnimationFrame"));
+test("health dashboard static guards: modular <500 LOC files, no fake fallbacks, no undefined CSS vars/badge-danger, no keyframes/setInterval", () => {
+  const siteDir = fileURLToPath(new URL("../../site/health", import.meta.url));
+  const tpl = fs.readFileSync(path.join(siteDir, "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(siteDir, "health.css"), "utf8");
+  const mods = SITE_HEALTH_JS_FILES.map((name) => ({ name, src: fs.readFileSync(path.join(siteDir, name), "utf8") }));
+  assert.ok(tpl.includes('data-cabin="evo"') && tpl.includes('id="evoCabin"') && tpl.includes('id="topoCard"'));
+  for (const { name, src } of mods) {
+    assert.ok(src.split("\n").length <= 500, `${name} exceeds 500 LOC`);
+    assert.ok(!src.includes("?? 60") && !src.includes("streamTbtMs ?? 0") && !src.includes("badge-danger") && !src.includes("setInterval("), name);
+  }
+  const allJs = mods.map((m) => m.src).join("\n");
+  assert.ok(!css.includes("@keyframes") && allJs.includes("requestAnimationFrame"));
   const definedVars = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
-  const missingVars = [...new Set([...css.matchAll(/var\(\s*(--[a-z0-9-]+)\b/gi)].map((m) => m[1]).filter((v) => !definedVars.has(v)))];
+  const missingVars = [...new Set([...`${css}\n${allJs}`.matchAll(/var\(\s*(--[a-z0-9-]+)\b/gi)].map((m) => m[1]).filter((v) => !definedVars.has(v)))];
   assert.deepEqual(missingVars, []);
 });
 

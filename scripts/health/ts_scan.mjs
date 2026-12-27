@@ -485,42 +485,71 @@ function extractHooks(tokens, pairs) {
   return counts;
 }
 
+function isRuntimeClause(tokens, pairs, start, end) {
+  let j = start;
+  if (tokens[j]?.type === "id" && tokens[j].value === "type" && !(tokens[j + 1]?.type === "id" && tokens[j + 1].value === "from")) return false;
+  for (; j < end; j++) {
+    const tk = tokens[j];
+    if (tk.type === "punc" && tk.value === "{" && pairs[j] > j) {
+      let atItem = true;
+      for (let k = j + 1; k < pairs[j]; k++) {
+        const it = tokens[k];
+        if (it.type === "punc" && it.value === ",") { atItem = true; continue; }
+        if (!atItem) continue;
+        atItem = false;
+        if (it.type === "id" && it.value === "type" && tokens[k + 1]?.type === "id" && tokens[k + 1].value !== "as" && tokens[k + 1].value !== ",") { k++; continue; }
+        if (it.type === "id") return true;
+      }
+      j = pairs[j];
+    } else if (tk.type === "id" || (tk.type === "punc" && tk.value === "*")) return true;
+  }
+  return false;
+}
+
 function extractImports(tokens, pairs) {
-  const specs = [];
+  const specs = [], runtimeSpecs = [];
+  const push = (spec, isRuntime) => { specs.push(spec); if (isRuntime) runtimeSpecs.push(spec); };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== "id") continue;
     if (t.value === "import") {
       if (tokens[i + 1]?.type === "punc" && tokens[i + 1].value === "(") {
         const arg = tokens[i + 2], next = tokens[i + 3];
-        if (arg?.type === "str" || (arg?.type === "tpl" && next?.type === "punc" && (next.value === ")" || next.value === ","))) specs.push(arg.value);
+        if (arg?.type === "str" || (arg?.type === "tpl" && next?.type === "punc" && (next.value === ")" || next.value === ","))) push(arg.value, true);
       } else if (tokens[i + 1]?.type === "str") {
-        specs.push(tokens[i + 1].value);
+        push(tokens[i + 1].value, true);
       } else {
         for (let j = i + 1; j < tokens.length; j++) {
           if (tokens[j].type === "punc" && tokens[j].value === "{" && pairs[j] > j) { j = pairs[j]; continue; }
-          if (tokens[j].type === "id" && tokens[j].value === "from" && tokens[j + 1]?.type === "str") { specs.push(tokens[j + 1].value); break; }
+          if (tokens[j].type === "id" && tokens[j].value === "from" && tokens[j + 1]?.type === "str") {
+            push(tokens[j + 1].value, isRuntimeClause(tokens, pairs, i + 1, j));
+            break;
+          }
           if (tokens[j].type === "punc" && (tokens[j].value === ";" || tokens[j].value === "=")) break;
         }
       }
     } else if (t.value === "export") {
       let j = i + 1;
-      if (tokens[j]?.type === "id" && tokens[j].value === "type") j++;
+      const typeExport = tokens[j]?.type === "id" && tokens[j].value === "type";
+      if (typeExport) j++;
       if (tokens[j]?.type === "punc" && tokens[j].value === "*") {
         j += tokens[j + 1]?.type === "id" && tokens[j + 1].value === "as" ? 3 : 1;
-        if (tokens[j]?.type === "id" && tokens[j].value === "from" && tokens[j + 1]?.type === "str") specs.push(tokens[j + 1].value);
+        if (tokens[j]?.type === "id" && tokens[j].value === "from" && tokens[j + 1]?.type === "str") push(tokens[j + 1].value, !typeExport);
       } else if (tokens[j]?.type === "punc" && tokens[j].value === "{" && pairs[j] > j) {
         const close = pairs[j];
-        if (tokens[close + 1]?.type === "id" && tokens[close + 1].value === "from" && tokens[close + 2]?.type === "str") specs.push(tokens[close + 2].value);
+        if (tokens[close + 1]?.type === "id" && tokens[close + 1].value === "from" && tokens[close + 2]?.type === "str") {
+          push(tokens[close + 2].value, !typeExport && isRuntimeClause(tokens, pairs, j, close + 1));
+        }
       }
     }
   }
-  return specs;
+  return { specs, runtimeSpecs };
 }
 
 export function analyzeTsSource(filePath, text, { minFuncLines = 200 } = {}) {
   const tokens = tokenizeTS(text, filePath.endsWith(".tsx") || filePath.endsWith(".jsx"));
   const pairs = buildPairMap(tokens);
   const hooks = extractHooks(tokens, pairs);
-  return { functions: extractFunctions(tokens, pairs, minFuncLines), branches: countBranches(tokens, 0, tokens.length - 1), ...hooks, imports: extractImports(tokens, pairs) };
+  const { specs, runtimeSpecs } = extractImports(tokens, pairs);
+  return { functions: extractFunctions(tokens, pairs, minFuncLines), branches: countBranches(tokens, 0, tokens.length - 1), ...hooks, imports: specs, runtimeImports: runtimeSpecs };
 }

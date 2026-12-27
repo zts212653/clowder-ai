@@ -3,8 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export const SITE_HEALTH_FILES = [
+  "index.html", "health.css", "shared.js", "chart.js", "perf.js", "evo.js", "topology.js", "app.js",
+];
 export const HEALTH_COLLECT_SCRIPTS = [
-  "collect.mjs", "check.mjs", "review_warn.mjs", "rsi_probe.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "template.html", "health.css", "health.js", "scan.go",
+  "collect.mjs", "check.mjs", "review_warn.mjs", "rsi_probe.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "scan.go",
 ];
 export const HEALTH_CHECK_SCRIPTS = ["check.mjs", "review_warn.mjs", "churn.mjs", "analyzer.mjs", "ts_scan.mjs", "scan.go"];
 export const HEALTH_PROBE_SCRIPTS = [...HEALTH_CHECK_SCRIPTS, "collect.mjs", "rsi_probe.mjs"];
@@ -35,6 +38,11 @@ export function makeTempRepo(t, fileMap = {}, opts = {}) {
     const scriptsDir = path.join(dir, "scripts/health");
     fs.mkdirSync(scriptsDir, { recursive: true });
     for (const f of list) fs.copyFileSync(new URL(f, import.meta.url), path.join(scriptsDir, f));
+    if (list.includes("collect.mjs")) {
+      const siteDir = path.join(dir, "site/health");
+      fs.mkdirSync(siteDir, { recursive: true });
+      for (const f of SITE_HEALTH_FILES) fs.copyFileSync(new URL(`../../site/health/${f}`, import.meta.url), path.join(siteDir, f));
+    }
     return scriptsDir;
   };
   const runNode = (script, args = [], extra = {}) =>

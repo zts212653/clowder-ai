@@ -15,6 +15,7 @@ import {
   analyzeSourceBuffer,
   analyzeWebImports,
   applyAlterTableStatements,
+  buildModuleTopology,
   classifyFile,
   computeComplexityIndex,
   computeHubs,
@@ -224,7 +225,7 @@ function listWorkspaceFiles(rootDir) {
 export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
   const files = opts.files || listWorkspaceFiles(rootDir);
   const bizFiles = new Map(), goFuncs = new Map(), webFuncs = new Map(), webComponents = new Map();
-  const webImportsByFile = new Map(), debtByFile = new Map(), healthSelfFiles = new Map();
+  const webImportsByFile = new Map(), webRuntimeImportsByFile = new Map(), debtByFile = new Map(), healthSelfFiles = new Map();
   const goPerfIssues = [], sqliteTableKeys = new Set(), knownWebFiles = new Set(), edgeSet = new Set();
   const dupTracker = new DuplicationTracker();
   const sources = new Map(), goTestSources = new Map();
@@ -270,7 +271,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
 
   const goBatch = new Map(sources);
   for (const [rel, buf] of goTestSources) goBatch.set(rel, buf);
-  const go = analyzeGoSources(goBatch);
+  const go = analyzeGoSources(goBatch, { symbols: Boolean(opts.includeSymbols) });
   const goSerialTests = [];
   for (const rel of [...goTestSources.keys()].sort()) {
     for (const st of go.get(rel)?.SerialTests || []) goSerialTests.push({ path: rel, name: st.name, line: st.line });
@@ -295,6 +296,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
       webBranches += info.branches || 0;
       knownWebFiles.add(rel);
       if (info.webImports.length > 0) webImportsByFile.set(rel, info.webImports);
+      if (info.webRuntimeImports.length > 0) webRuntimeImportsByFile.set(rel, info.webRuntimeImports);
     }
     for (const r of info.httpRoutes || []) httpRouteSet.add(r);
     if (info.sqliteTables?.length) {
@@ -369,6 +371,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
     webMutualPairs: webCouplingGraph.mutualPairs, webFoundationViolations,
     pkgHubs: computeHubs(edgeSet), webPkgHubs: computeHubs(webEdgeSet),
     debtByFile, dupTracker,
+    ...(opts.includeSymbols ? { topology: buildModuleTopology({ goEdgeSet: edgeSet, webEdgeSet, bizFiles, goMap: go, webImportsByFile, webRuntimeImportsByFile, knownWebFiles }) } : {}),
   };
 }
 

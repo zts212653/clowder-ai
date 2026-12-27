@@ -242,3 +242,38 @@ test("CI collector aligns with real ci.yml, aggregates Go shards, skips filtered
     assert.deepEqual(normalizeCacheEntry(c2.sha_same), { runId: 51265, runAttempt: 2, conclusion: "success", at: sameRun.updated_at, goSec: 125, webSec: 45, totalSec: 170 });
   }
 });
+
+test("module topology distinguishes outer cycles, Web runtime vs import-type cycles, and Go intra-package function calls", (t) => {
+  const repo = makeTempRepo(t, {
+    "AGENTS.md": "# ok\n",
+    "internal/core/a.go": "package core\ntype S struct{ Helper int }\nfunc Alpha() int { return Helper() }\n",
+    "internal/core/b.go": "package core\nfunc Helper() int { return Alpha() }\nfunc FieldOnly(s S) int { return s.Helper }\n",
+    "internal/core/c.go": "package core\nfunc Leaf(s S) int { return s.Helper }\n",
+    "web/src/lib/a.ts": 'import { bVal } from "./b";\nexport interface AType { v: number }\nexport const aVal = () => bVal() + 1;\n',
+    "web/src/lib/b.ts": 'import type { AType } from "./a";\nimport { type AType as A2 } from "./a";\nexport const bVal = () => 2;\nexport const useT = (x: AType, y: A2) => x.v + y.v;\n',
+    "web/src/components/chat/x.ts": 'import { y } from "../sidebar/y";\nexport const x = () => y();\n',
+    "web/src/components/sidebar/y.ts": 'import { x } from "../chat/x";\nexport const y = () => x();\n',
+  }, { initGit: true, branch: "main", commitMsg: "init" });
+  const scan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none", includeSymbols: true });
+  const topo = scan.topology;
+  assert.equal(topo.outer.cycleNodes, 2);
+  assert.equal(topo.outer.cycleRate, 50); // 2 of 4 modules (core, lib, chat, sidebar)
+  assert.ok(topo.outer.e.some(([, , kind]) => kind === 2));
+
+  const lib = topo.inner["web/src/lib"];
+  assert.deepEqual([lib.rc.length, lib.ac.length, lib.ac[0].length], [0, 1, 2]);
+  assert.equal(lib.e.filter(([, , rt]) => rt === 1).length, 1);
+
+  const core = topo.inner["internal/core"];
+  assert.deepEqual([core.cn, core.mc], [2, 2]);
+  // c.go only accesses struct field `s.Helper`, so it must NOT create a false function-call edge to b.go.
+  const cIdx = core.n.findIndex(([name]) => name === "c.go");
+  assert.equal(core.e.some(([src]) => src === cIdx), false);
+  assert.ok(core.e.some(([, , syms]) => syms.includes("Helper")) && core.e.some(([, , syms]) => syms.includes("Alpha")));
+
+  repo.installScripts(HEALTH_COLLECT_SCRIPTS);
+  const out = path.join(repo.dir, "dist/h");
+  assert.equal(repo.runNode("scripts/health/collect.mjs", ["--skip-ci", "--out", out]).status, 0);
+  const metrics = JSON.parse(fs.readFileSync(path.join(out, "metrics.json"), "utf8"));
+  assert.deepEqual([metrics.commits.at(-1).cycleRate, metrics.commits.at(-1).moduleCount, metrics.topology.outer.cycleNodes], [50, 4, 2]);
+});

@@ -430,11 +430,8 @@ export function analyzeWebImports(webImportsByFile, knownWebFiles) {
   return { webEdgeSet, webDepEdges, webFoundationViolations: violations, webCouplingGraph: analyzeWebCouplingGraph(webEdgeSet) };
 }
 
-export function analyzeWebCouplingGraph(edgeSet) {
-  const allEdges = [...edgeSet].sort();
-  const netEdges = allEdges.filter((e) => !isHealthyWebStructuralEdge(e));
-  const { adj, nodes } = buildAdj(allEdges);
-
+export function findSccCycles(edgeSet) {
+  const allEdges = [...edgeSet].sort(), { adj, nodes } = buildAdj(allEdges);
   let nextIdx = 0;
   const stack = [], onStack = new Set(), indices = new Map(), lowlink = new Map(), sccs = [];
   function strongconnect(v) {
@@ -462,9 +459,13 @@ export function analyzeWebCouplingGraph(edgeSet) {
     }
   }
   for (const n of [...nodes].sort()) if (!indices.has(n)) strongconnect(n);
+  const cycles = sccs.filter((c) => c.length > 1).sort((a, b) => b.length - a.length || a[0].localeCompare(b[0]));
+  return { allEdges, nodes, cycles, cycleNodes: cycles.reduce((sum, c) => sum + c.length, 0) };
+}
 
-  const cycles = sccs.filter((c) => c.length > 1);
-  const cycleNodes = cycles.reduce((sum, c) => sum + c.length, 0);
+export function analyzeWebCouplingGraph(edgeSet) {
+  const { allEdges, cycles, cycleNodes } = findSccCycles(edgeSet);
+  const netEdges = allEdges.filter((e) => !isHealthyWebStructuralEdge(e));
   const mutualPairs = [];
   for (const e of allEdges) {
     const [a, b] = e.split("->");
@@ -473,11 +474,114 @@ export function analyzeWebCouplingGraph(edgeSet) {
   return { totalEdges: allEdges.length, netEdges, coupling: netEdges.length, cycles, cycleNodes, mutualPairs };
 }
 
-export function analyzeGoSources(buffers, { historical = false } = {}) {
+export function countTrackedModules(paths, edgeSet, webEdgeSet) {
+  const mods = new Set();
+  for (const p of paths) {
+    if (isInternalBizGo(p)) mods.add(topModule(p));
+    else if (p.startsWith("web/src/") && !p.endsWith(".css")) mods.add(webModule(p));
+  }
+  for (const e of [...(edgeSet || []), ...(webEdgeSet || [])]) {
+    const [s, d] = e.split("->");
+    if (s) mods.add(s);
+    if (d) mods.add(d);
+  }
+  return mods.size;
+}
+
+export function buildModuleTopology({ goEdgeSet, webEdgeSet, bizFiles, goMap, webImportsByFile, webRuntimeImportsByFile, knownWebFiles }) {
+  const modMap = new Map(), goByPkg = new Map(), webByMod = new Map();
+  const ensureMod = (id, k) => {
+    if (!modMap.has(id)) modMap.set(id, { id, k, fi: 0, fo: 0, ni: 0, no: 0, files: 0, w1: 0, allCyc: 0 });
+    return modMap.get(id);
+  };
+  const pushFile = (map, key, item) => { if (!map.has(key)) map.set(key, []); map.get(key).push(item); };
+  for (const [p, f] of bizFiles.entries()) {
+    if (isInternalBizGo(p)) { const pkg = topModule(p); ensureMod(pkg, "g"); pushFile(goByPkg, pkg, { p, loc: f.loc || 0 }); }
+    else if (p.startsWith("web/src/") && !p.endsWith(".css")) { const m = webModule(p); ensureMod(m, "w"); pushFile(webByMod, m, { p, loc: f.loc || 0 }); }
+  }
+
+  const webScc = findSccCycles(webEdgeSet || new Set()), webCycSccOf = new Map();
+  webScc.cycles.forEach((c, ci) => c.forEach((m) => webCycSccOf.set(m, ci)));
+
+  const rawOuterEdges = [];
+  for (const [set, k, isHealthy] of [[goEdgeSet, "g", isHealthyStructuralEdge], [webEdgeSet, "w", isHealthyWebStructuralEdge]]) {
+    for (const e of [...(set || [])].sort()) {
+      const [src, dst] = e.split("->");
+      if (!src || !dst) continue;
+      const a = ensureMod(src, k), b = ensureMod(dst, k);
+      const isCyc = k === "w" && webCycSccOf.has(src) && webCycSccOf.get(src) === webCycSccOf.get(dst);
+      const isNet = !isCyc && !isHealthy(e);
+      a.fo++; b.fi++;
+      if (isNet) { a.no++; b.ni++; }
+      rawOuterEdges.push([src, dst, isCyc ? 2 : isNet ? 1 : 0]);
+    }
+  }
+
+  const inner = {};
+  for (const [mod, files] of webByMod.entries()) {
+    const rel = (p) => (mod === "web/src" ? p.slice(8) : p.startsWith(mod + "/") ? p.slice(mod.length + 1) : path.posix.basename(p));
+    const nodes = files.map((f) => ({ id: f.p, lbl: rel(f.p), loc: f.loc })).sort((a, b) => a.lbl.localeCompare(b.lbl));
+    const nIdx = new Map(nodes.map((n, i) => [n.id, i])), edgeMap = new Map();
+    for (const f of files) {
+      const rtSet = new Set(webRuntimeImportsByFile?.get(f.p) || []);
+      for (const spec of webImportsByFile?.get(f.p) || []) {
+        const dst = resolveWebImport(f.p, spec, knownWebFiles);
+        if (!dst || dst === f.p || webModule(dst) !== mod || !nIdx.has(dst)) continue;
+        const k = `${f.p}->${dst}`, rt = rtSet.has(spec) ? 1 : 0;
+        if (!edgeMap.has(k)) edgeMap.set(k, { s: nIdx.get(f.p), d: nIdx.get(dst), rt, k });
+        else if (rt) edgeMap.get(k).rt = 1;
+      }
+    }
+    const eList = [...edgeMap.values()];
+    const rtScc = findSccCycles(new Set(eList.filter((e) => e.rt).map((e) => e.k)));
+    const allScc = findSccCycles(new Set(eList.map((e) => e.k)));
+    inner[mod] = {
+      k: "w", n: nodes.map((x) => [x.lbl, x.loc]), e: eList.map((x) => [x.s, x.d, x.rt]),
+      rc: rtScc.cycles.map((c) => c.map((id) => nIdx.get(id))), ac: allScc.cycles.map((c) => c.map((id) => nIdx.get(id))),
+    };
+    Object.assign(modMap.get(mod), { files: nodes.length, w1: rtScc.cycleNodes, allCyc: allScc.cycleNodes });
+  }
+
+  for (const [pkg, files] of goByPkg.entries()) {
+    const nodes = files.map((f) => ({ id: f.p, lbl: path.posix.basename(f.p), loc: f.loc })).sort((a, b) => a.lbl.localeCompare(b.lbl));
+    const nIdx = new Map(nodes.map((n, i) => [n.id, i])), declOwner = new Map();
+    for (const n of nodes) for (const fn of goMap?.get(n.id)?.TopFuncs || []) declOwner.set(fn, n.id);
+    const eSet = new Set(), eList = [];
+    for (const n of nodes) {
+      const byDst = new Map();
+      for (const ident of goMap?.get(n.id)?.Idents || []) {
+        const owner = declOwner.get(ident);
+        if (owner && owner !== n.id) pushFile(byDst, owner, ident);
+      }
+      for (const [dst, syms] of [...byDst.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        eSet.add(`${n.id}->${dst}`);
+        eList.push([nIdx.get(n.id), nIdx.get(dst), syms.sort().slice(0, 4)]);
+      }
+    }
+    const scc = findSccCycles(eSet), mc = scc.cycles[0]?.length || 0;
+    inner[pkg] = { k: "g", n: nodes.map((x) => [x.lbl, x.loc]), e: eList, c: scc.cycles.map((c) => c.map((id) => nIdx.get(id))), cn: scc.cycleNodes, mc };
+    Object.assign(modMap.get(pkg), { files: nodes.length, w1: mc });
+  }
+
+  const ordered = [...modMap.values()].sort((a, b) => (a.k !== b.k ? (a.k === "g" ? -1 : 1) : (b.fi + b.fo) - (a.fi + a.fo) || a.id.localeCompare(b.id)));
+  const oIdx = new Map(ordered.map((m, i) => [m.id, i]));
+  const totalMods = ordered.length, cycleNodes = webScc.cycleNodes;
+  return {
+    outer: {
+      m: ordered.map((m) => [m.id, m.k, m.fi, m.fo, m.ni, m.no, m.files, m.w1, m.allCyc, webCycSccOf.has(m.id) ? 1 : 0]),
+      e: rawOuterEdges.map(([s, d, t]) => [oIdx.get(s), oIdx.get(d), t]),
+      cycleNodes, cycleRate: totalMods > 0 ? Number(((cycleNodes / totalMods) * 100).toFixed(1)) : 0,
+      netCount: rawOuterEdges.filter((x) => x[2] === 1).length,
+    },
+    inner,
+  };
+}
+
+export function analyzeGoSources(buffers, { historical = false, symbols = false } = {}) {
   const keys = [...buffers.keys()].filter((k) => k.endsWith(".go") && buffers.get(k));
   if (!keys.length) return new Map();
   const script = fileURLToPath(new URL("./scan.go", import.meta.url));
-  const output = execFileSync("go", ["run", script], {
+  const output = execFileSync("go", ["run", script, ...(symbols ? ["-symbols"] : [])], {
     input: keys.map((k) => JSON.stringify(buffers.get(k).toString("utf8"))).join("\n"),
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,
@@ -723,7 +827,7 @@ export function analyzeSourceBuffer(filePath, buf, go) {
   if (!buf) return null;
   const base = {
     bytes: buf.length, loc: 0, branches: 0, longFuncs: 0, goLongFuncs: 0, webLongFuncs: 0,
-    edges: [], webImports: [], states: 0, refs: 0, effects: 0,
+    edges: [], webImports: [], webRuntimeImports: [], states: 0, refs: 0, effects: 0,
     codeDebtCount: 0, testSkipCount: 0, debtCount: 0,
     goFuncDetails: [], webFuncDetails: [], goPerfIssues: [], httpRoutes: [], sqliteTables: [], dup: null,
   };
@@ -759,6 +863,7 @@ export function analyzeSourceBuffer(filePath, buf, go) {
     base.refs = tsInfo.refs || 0;
     base.effects = tsInfo.effects;
     base.webImports = tsInfo.imports.filter((s) => s.startsWith(".") || s.startsWith("@/"));
+    base.webRuntimeImports = tsInfo.runtimeImports.filter((s) => s.startsWith(".") || s.startsWith("@/"));
     pushUniqueFuncs(base.webFuncDetails, filePath, tsInfo.functions);
     base.webLongFuncs = base.webFuncDetails.length;
   }

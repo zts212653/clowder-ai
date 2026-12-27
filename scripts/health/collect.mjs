@@ -11,13 +11,25 @@ import { parseArgs as parseNodeArgs } from "node:util";
 import {
   BOOT_DOCS, COMPLEXITY_BASE, DuplicationTracker, analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer,
   analyzeWebImports, batchReadGitBlobs, classifyFile, computeComplexityIndex,
-  countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, execGit, isAdrOrRulesDoc,
+  countCodeDebtMarkers, countInnerFixCommits, countLines, countTestSkips, countTrackedModules, execGit, isAdrOrRulesDoc,
   isBizNonCss, isComplexityTracked, isDebtTracked, isNonTestSource, isTestFile, median, readJsonFile, subsystemOf, topModule, tryExecGit,
 } from "./analyzer.mjs";
 import { isBulkSyncCommitSubject, isFixCommitSubject, churnLogArgs, recentBusinessChurn } from "./churn.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
+const SITE_HEALTH_DIR = path.join(REPO_ROOT, "site/health");
+export const SITE_HEALTH_JS_FILES = ["shared.js", "chart.js", "perf.js", "evo.js", "topology.js", "app.js"];
+
+export function inlineHealthModules(siteDir = SITE_HEALTH_DIR) {
+  const parts = SITE_HEALTH_JS_FILES.map((name) => {
+    const src = fs.readFileSync(path.join(siteDir, name), "utf8");
+    return src
+      .replace(/^\s*import\s+[\s\S]*?\s+from\s+["']\.\/[^"']+["'];?\s*\n?/gm, "")
+      .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, "");
+  });
+  return `(() => {\n${parts.join("\n")}\n})();`;
+}
 
 function parseArgs(argv) {
   const s = { type: "string" }, b = { type: "boolean" };
@@ -628,7 +640,9 @@ async function main() {
     const totalLongFuncs = goLongFuncs + webLongFuncs;
     const wFileLoc = bizNonCssSum > 0 ? Math.round(bizNonCssSqSum / bizNonCssSum) : 0;
     const couplingGraph = analyzeCouplingGraph(edgeSet);
-    const { webCouplingGraph, webDepEdges } = analyzeWebImports(webImportsByFile, knownWebFiles);
+    const { webEdgeSet, webCouplingGraph, webDepEdges } = analyzeWebImports(webImportsByFile, knownWebFiles);
+    const moduleCount = countTrackedModules(fileAnalysis.keys(), edgeSet, webEdgeSet);
+    const cycleRate = moduleCount > 0 ? Number(((webCouplingGraph.cycleNodes / moduleCount) * 100).toFixed(1)) : 0;
     const coupling = couplingGraph.coupling + webCouplingGraph.coupling;
     const branches = goBranches + webBranches, depEdges = goDepEdges + webDepEdges;
     const routes = new Set([...serverRoutesByFile.values()].flat()).size, surface = routes + curTables;
@@ -678,7 +692,7 @@ async function main() {
       wFileLoc, longFuncs: totalLongFuncs, goLongFuncs, webLongFuncs,
       coupling, goCoupling: couplingGraph.coupling, webCoupling: webCouplingGraph.coupling,
       totalCoupling: couplingGraph.totalEdges, webTotalCoupling: webCouplingGraph.totalEdges,
-      maxChainDepth: couplingGraph.maxDepth, webCycleNodes: webCouplingGraph.cycleNodes,
+      maxChainDepth: couplingGraph.maxDepth, webCycleNodes: webCouplingGraph.cycleNodes, moduleCount, cycleRate,
       bootKB, wsKB, cogTokK, dupRate: dupSummary.dupRate, dupLines: dupSummary.dupLines,
       bizNet, mass20, routes, surface, adrChanged, adrChanges20: adrWindow.reduce((s, v) => s + v, 0),
       churnRate, innerFixes: countInnerFixCommits(c.body), ...(modDelta ? { modDelta } : {}),
@@ -719,7 +733,7 @@ async function main() {
   const { buildHotspotReport, evaluateRatchet, scanWorkspace } = await import("./check.mjs");
   const { parseChurnLog } = await import("./churn.mjs");
   const ratchet = readJsonFile(path.join(REPO_ROOT, "scripts/health/ratchet.json"), { version: 1, limits: { fileBuffer: 50 }, files: {} });
-  const scan = scanWorkspace(REPO_ROOT), files = new Map(scan.bizFiles);
+  const scan = scanWorkspace(REPO_ROOT, { includeSymbols: true }), files = new Map(scan.bizFiles);
   for (const [f, e] of recentChurn) if (f.endsWith(".css") && (e.fixCount >= 3 || e.reworkCount >= 2) && fileLines.has(f)) files.set(f, { loc: fileLines.get(f) });
   const { candidates } = collectProbeCandidates({
     cache: ciMap, benchHistory, files, ratchet, result: evaluateRatchet(scan, ratchet), churn: recentChurn,
@@ -736,20 +750,30 @@ async function main() {
     repo: args.repoSlug, branch: "main", generatedAt: Math.floor(Date.now() / 1000),
     ciMeasuredCount, ciFailedCount, ciCounts, benchCount: benchHistory.length, benchHistory,
     complexityBaseline: COMPLEXITY_BASE, authors: Object.values(authors), subsystemLocs,
-    topBigFiles: topBigFiles.slice(0, 15), complexityHotspots, topDuplicates, rsi, commits: records,
+    topBigFiles: topBigFiles.slice(0, 15), complexityHotspots, topDuplicates, rsi, topology: scan.topology, commits: records,
   };
 
   fs.mkdirSync(args.outDir, { recursive: true });
   writeBrandAssets(REPO_ROOT, args.outDir);
   fs.writeFileSync(path.join(args.outDir, "metrics.json"), JSON.stringify(payload), "utf8");
 
-  const css = fs.readFileSync(path.join(__dirname, "health.css"), "utf8");
-  const js = fs.readFileSync(path.join(__dirname, "health.js"), "utf8");
-  const tpl = fs.readFileSync(path.join(__dirname, "template.html"), "utf8");
-  const styleTag = args.inline ? `<style>\n${css}\n</style>` : `<link rel="stylesheet" href="./health.css" />`;
-  const scriptTag = args.inline ? `<script>\nconst INLINE_DATA = ${JSON.stringify(payload).replace(/<\//g, "<\\/")};\n${js}\n</script>` : `<script>const INLINE_DATA = null;</script>\n<script src="./health.js" defer></script>`;
-  if (!args.inline) { fs.writeFileSync(path.join(args.outDir, "health.css"), css, "utf8"); fs.writeFileSync(path.join(args.outDir, "health.js"), js, "utf8"); }
-  fs.writeFileSync(path.join(args.outDir, "index.html"), tpl.replace("<!--__HEALTH_STYLE__-->", () => styleTag).replace("<!--__HEALTH_SCRIPT__-->", () => scriptTag), "utf8");
+  const css = fs.readFileSync(path.join(SITE_HEALTH_DIR, "health.css"), "utf8");
+  const tpl = fs.readFileSync(path.join(SITE_HEALTH_DIR, "index.html"), "utf8");
+  let html = tpl;
+  if (args.inline) {
+    const inlineData = JSON.stringify(payload).replace(/<\//g, "<\\/");
+    const bundledJs = inlineHealthModules(SITE_HEALTH_DIR).replace(/<\//g, "<\\/");
+    html = html
+      .replace(/<!--__HEALTH_STYLE_START__-->[\s\S]*?<!--__HEALTH_STYLE_END__-->/, () => `<style>\n${css}\n</style>`)
+      .replace(/<!--__HEALTH_SCRIPT_START__-->[\s\S]*?<!--__HEALTH_SCRIPT_END__-->/, () => `<script>\nwindow.__HEALTH_INLINE_DATA__ = ${inlineData};\n${bundledJs}\n</script>`);
+  } else {
+    fs.writeFileSync(path.join(args.outDir, "health.css"), css, "utf8");
+    for (const name of SITE_HEALTH_JS_FILES) {
+      fs.copyFileSync(path.join(SITE_HEALTH_DIR, name), path.join(args.outDir, name));
+    }
+    fs.rmSync(path.join(args.outDir, "health.js"), { force: true });
+  }
+  fs.writeFileSync(path.join(args.outDir, "index.html"), html, "utf8");
 
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2), last = records.at(-1);
   console.log(

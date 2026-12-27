@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "lint": "oxlint -c .oxlintrc.json src tests",
+    "lint": "cd .. && oxlint -c web/.oxlintrc.json web/src web/tests site/health",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && node ../scripts/health/bundle_budget.mjs"

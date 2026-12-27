@@ -426,7 +426,7 @@ jobs:
 
           WEB_RUN=true
           if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
-            if ! printf '%s\n' "$FILES" | grep -Eq '(^web/|^Makefile$|^\.github/workflows/ci\.yml$|^scripts/health/bundle_budget\.mjs$|^scripts/test-budget\.)'; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^web/|^site/health/|^Makefile$|^\.github/workflows/ci\.yml$|^scripts/health/bundle_budget\.mjs$|^scripts/test-budget\.)'; then
               WEB_RUN=false
             fi
           fi
