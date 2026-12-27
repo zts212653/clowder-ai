@@ -552,3 +552,16 @@ test("TSX/CSS guard: disallow bare flex:1 text spans and narrow fixed-width cust
   );
   assert.deepEqual(fixedPopViolations, [], fixedPopViolations.join("\n"));
 });
+
+test("CSS guard: companion main-cat menu scrolls when the roster outgrows the viewport", () => {
+  const css = stripCssComments(
+    fs.readFileSync(path.join(SRC_DIR, "components/CompanionPanel.css"), "utf8"),
+  );
+  const pop = css.match(/\.comp-maincat-pop\s*\{([^}]+)\}/);
+  assert.ok(pop, ".comp-maincat-pop rule must exist");
+  assert.match(pop[1], /\bmax-height\s*:/, "main-cat menu needs a max-height cap");
+  assert.match(pop[1], /\boverflow-y\s*:\s*auto\b/, "main-cat menu must scroll vertically");
+  assert.match(pop[1], /\boverflow-x\s*:\s*hidden\b/, "main-cat menu must declare overflow-x");
+  const row = css.match(/\.comp-maincat-pop-row\s*\{([^}]+)\}/);
+  assert.ok(row && /\bflex-shrink\s*:\s*0\b/.test(row[1]), "main-cat rows must not shrink inside the scroll column");
+});
