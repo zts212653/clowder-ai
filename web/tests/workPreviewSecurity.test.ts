@@ -13,6 +13,7 @@ import { SerialTaskQueue } from "../src/lib/workCardCover.ts";
 import {
   resolveWorkFileKind,
   resolveWorkVersionKind,
+  workCardHoverOrigin,
   workCardSecondaryLabel,
   workDocPreview,
 } from "../src/lib/workFileKind.ts";
@@ -125,14 +126,20 @@ test("workDocPreview strips duplicate H1 leads and workCardSecondaryLabel picks 
   assert.equal(distinct.body, "正文内容");
 
   assert.equal(
-    workCardSecondaryLabel({ projectName: "clowder-ai", agentName: "斑斑", kindLabel: "交互页" }),
-    "clowder-ai",
+    workCardSecondaryLabel({ agentName: "斑斑", projectName: "clowder-ai", kindLabel: "交互页" }),
+    "斑斑",
   );
   assert.equal(
-    workCardSecondaryLabel({ projectName: "clowder-ai", agentName: "斑斑", kindLabel: "交互页", hideProject: true }),
-    "斑斑 · 交互页",
+    workCardSecondaryLabel({ projectName: "clowder-ai", kindLabel: "交互页" }),
+    "clowder-ai",
   );
   assert.equal(workCardSecondaryLabel({ kindLabel: "文档" }), "文档");
+  assert.equal(
+    workCardHoverOrigin({ projectName: "clowder-ai", topicLabel: "来自「遥测看板」" }),
+    "clowder-ai · 来自「遥测看板」",
+  );
+  assert.equal(workCardHoverOrigin({ projectName: "clowder-ai" }), "clowder-ai");
+  assert.equal(workCardHoverOrigin({}), "");
 });
 
 test("canSaveSource excludes remote/re-save URLs and video save limits enforce LAN/local/remote caps", () => {

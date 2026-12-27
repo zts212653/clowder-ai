@@ -374,7 +374,6 @@ export function WorksLibrary({
                 key={w.id}
                 work={w}
                 agent={w.agentId ? agentMap.get(w.agentId) : undefined}
-                hideProject={projectFilter !== "all"}
                 onClick={() => onSelectWork(w.id, w.latestVersion)}
                 onJumpToTopic={onJumpToTopic}
                 onShareClick={canShare ? (anchor) => toggleCardShare(w, anchor) : undefined}

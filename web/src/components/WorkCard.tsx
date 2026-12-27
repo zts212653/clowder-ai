@@ -1,5 +1,5 @@
 import "./WorkCard.css";
-import { workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
+import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
 import { FileText, Film, Globe, MessageSquare, Music, Play, Send } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover } from "../lib/api";
@@ -359,18 +359,16 @@ export function WorkExtra({ count, duration, slides }: { count?: number; duratio
 interface WorkCardProps {
   work: Work;
   agent?: Agent;
-  hideProject?: boolean;
   onClick: () => void;
   onJumpToTopic?: (topicId: string) => void;
   onShareClick?: (anchor: HTMLElement) => void;
   shareOpen?: boolean;
 }
 
-/** Borderless editorial preview card with incremental non-repeating metadata. */
+/** Borderless editorial preview card with author-first footer and hover origin reveal. */
 export function WorkCard({
   work,
   agent,
-  hideProject = false,
   onClick,
   onJumpToTopic,
   onShareClick,
@@ -378,12 +376,16 @@ export function WorkCard({
 }: WorkCardProps) {
   const { L, resolvedLocale } = useI18n();
   const secondaryLabel = workCardSecondaryLabel({
-    projectName: work.projectName,
     agentName: agent?.name || work.agentName,
+    projectName: work.projectName,
     kindLabel: getWorkKindLabel(work.kind, resolvedLocale),
-    hideProject,
   });
   const topicTitle = work.topicTitle?.trim();
+  const hoverOrigin = workCardHoverOrigin({
+    projectName: work.projectName,
+    topicLabel: topicTitle ? L(`来自「${topicTitle}」`, `From “${topicTitle}”`) : undefined,
+  });
+  const showHoverOrigin = Boolean(hoverOrigin && hoverOrigin !== secondaryLabel);
   const canJumpTopic = Boolean(onJumpToTopic && work.topicId);
   const hasActions = canJumpTopic || Boolean(onShareClick);
 
@@ -403,13 +405,11 @@ export function WorkCard({
         <div className="work-card-sub">
           <div className="work-card-origin">
             <AgentAvatar agent={agent} size={AVATAR_SIZE.compact} />
-            <span className={topicTitle ? "work-card-topic is-default-meta" : "work-card-topic"}>
+            <span className={showHoverOrigin ? "work-card-topic is-default-meta" : "work-card-topic"}>
               {secondaryLabel}
             </span>
-            {topicTitle && (
-              <span className="work-card-topic is-hover-meta">
-                {L(`来自「${topicTitle}」`, `From “${topicTitle}”`)}
-              </span>
+            {showHoverOrigin && (
+              <span className="work-card-topic is-hover-meta">{hoverOrigin}</span>
             )}
           </div>
           <span className="work-card-time">

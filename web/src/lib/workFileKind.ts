@@ -109,13 +109,20 @@ export function workDocPreview(
 }
 
 export function workCardSecondaryLabel(params: {
-  projectName?: string;
   agentName?: string;
+  projectName?: string;
   kindLabel: string;
-  hideProject?: boolean;
 }): string {
-  const proj = params.projectName?.trim();
-  if (proj && !params.hideProject) return proj;
   const agent = params.agentName?.trim();
-  return agent ? `${agent} · ${params.kindLabel}` : params.kindLabel;
+  if (agent) return agent;
+  const proj = params.projectName?.trim();
+  return proj || params.kindLabel;
+}
+
+export function workCardHoverOrigin(params: {
+  projectName?: string;
+  topicLabel?: string;
+}): string {
+  const parts = [params.projectName?.trim(), params.topicLabel?.trim()].filter(Boolean);
+  return parts.join(" · ");
 }
