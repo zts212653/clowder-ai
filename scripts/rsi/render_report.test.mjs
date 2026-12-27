@@ -113,3 +113,23 @@ test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes at
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("only a real gain ends a stalled tail across layers and epochs", () => {
+  const same = { layer: "同层调参", result: "回退", epoch: "e1" };
+  const arch = { layer: "换架构", result: "未晋级", epoch: "e1" };
+  const scale = { layer: "升尺子", result: "基线", epoch: "e1" };
+  const tail = [arch, scale, arch, scale];
+  const tone = (...rounds) => detectDriftAlert(rounds).tone;
+  assert.equal(tone(same, same, { ...same, result: "基线" }), "warn");
+  assert.equal(tone(same, same, same, arch), "ok");
+  assert.equal(tone(...tail), "ok");
+  assert.equal(tone(...tail, arch), "warn");
+  for (const result of ["新冠军回退", "无新冠军", "晋级待独立复验", "无净收益"]) {
+    assert.equal(tone(...tail, { ...arch, result }), "warn");
+  }
+  assert.equal(tone(arch, { ...scale, epoch: "" }), "ok");
+  assert.equal(tone(arch, { ...scale, epoch: "e2" }), "warn");
+  for (const result of ["晋级", "净收益", "新冠军"]) {
+    assert.equal(tone(...tail, arch, { ...scale, epoch: "e2", result }), "ok");
+  }
+});
