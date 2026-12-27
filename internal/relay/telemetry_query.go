@@ -135,7 +135,7 @@ type TelemetryPruneResult struct {
 }
 
 type telemetryDailySnapshot struct {
-	day, installID, version                      string
+	day, installID, version, receivedAt          string
 	activeTopics, agentTurns                     int64
 	tokens24h, input24h, output24h, cacheRead24h int64
 	cliTokens                                    map[string]int64
@@ -228,11 +228,13 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		}
 		matchedIDs[row.InstallID] = struct{}{}
 		summary.Overview.TotalInstalls++
+		active1d := false
 		if ts, err := time.Parse(time.RFC3339, row.LastSeenAt); err == nil {
-			if !ts.Before(cutoff24h) {
-				summary.Overview.Active1d++
-			}
-		} else if row.LastSeenDay >= day1Cutoff {
+			active1d = !ts.Before(cutoff24h)
+		} else {
+			active1d = row.LastSeenDay >= day1Cutoff
+		}
+		if active1d {
 			summary.Overview.Active1d++
 		}
 		if row.LastSeenDay >= day7Cutoff {
@@ -251,27 +253,29 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		if row.MessagesTotal >= 20 || row.TokensTotal >= 10_000_000 {
 			summary.Overview.HeavyInstalls++
 		}
-		if row.AgentTurns24h > 0 {
-			turnsNonZero = append(turnsNonZero, row.AgentTurns24h)
-		}
 		summary.Overview.TopicsTotal += row.TopicsTotal
 		summary.Overview.ProjectsTotal += row.ProjectsTotal
 		summary.Overview.AgentsTotal += row.AgentsTotal
 		summary.Overview.MessagesTotal += row.MessagesTotal
 		summary.Overview.TokensTotal += row.TokensTotal
-		summary.Overview.ActiveTopicsLatest += row.ActiveTopics24h
-		summary.Overview.AgentTurnsLatest += row.AgentTurns24h
-		summary.Overview.Tokens24hLatest += row.Tokens24h
-		summary.Overview.CacheReadLatest += row.CacheReadTokens24h
+		if active1d {
+			if row.AgentTurns24h > 0 {
+				turnsNonZero = append(turnsNonZero, row.AgentTurns24h)
+			}
+			summary.Overview.ActiveTopicsLatest += row.ActiveTopics24h
+			summary.Overview.AgentTurnsLatest += row.AgentTurns24h
+			summary.Overview.Tokens24hLatest += row.Tokens24h
+			summary.Overview.CacheReadLatest += row.CacheReadTokens24h
+			for cli, tok := range row.CLITokens24h {
+				byCLITokens[cli] += tok
+			}
+		}
 
 		byVersion[row.Version]++
 		byPlatform[row.OS+"/"+row.Arch]++
 		byMode[row.Mode]++
 		for _, cli := range row.EnabledCLIs {
 			byEnabledCLI[cli]++
-		}
-		for cli, tok := range row.CLITokens24h {
-			byCLITokens[cli] += tok
 		}
 		summary.Installs = append(summary.Installs, row)
 	}
@@ -292,7 +296,7 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 	summary.ByEnabledCLI = sortTelemetryBuckets(byEnabledCLI)
 	summary.ByCLITokens24h = sortTelemetryTokenBuckets(byCLITokens)
 	summary.Daily = buildTelemetryDailyRollups(filteredWindow, firstSeenByID)
-	offsets, cohorts, d1Num, d1Den := buildTelemetryCohorts(filteredAll, firstSeenByID, 7)
+	offsets, cohorts, d1Num, d1Den := buildTelemetryCohorts(filteredAll, firstSeenByID, now, 7)
 	summary.CohortOffsets = offsets
 	summary.Cohorts = cohorts
 	summary.Overview.D1RetainedNum = d1Num
@@ -393,7 +397,7 @@ func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest boo
 
 func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, []telemetryDailySnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT day, install_id, version, active_topics_24h, agent_turns_24h,
+		SELECT day, install_id, version, received_at, active_topics_24h, agent_turns_24h,
 			tokens_24h, input_tokens_24h, output_tokens_24h, cache_read_tokens_24h, cli_tokens_24h_json
 		FROM telemetry_daily ORDER BY day DESC, received_at DESC`)
 	if err != nil {
@@ -408,7 +412,7 @@ func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff strin
 		var snap telemetryDailySnapshot
 		var cliTokensJSON string
 		if err := rows.Scan(
-			&snap.day, &snap.installID, &snap.version, &snap.activeTopics, &snap.agentTurns,
+			&snap.day, &snap.installID, &snap.version, &snap.receivedAt, &snap.activeTopics, &snap.agentTurns,
 			&snap.tokens24h, &snap.input24h, &snap.output24h, &snap.cacheRead24h, &cliTokensJSON,
 		); err != nil {
 			return nil, nil, nil, err
@@ -559,12 +563,13 @@ func filterDailyByIDs(rows []telemetryDailySnapshot, allowed map[string]struct{}
 	return out
 }
 
-func buildTelemetryCohorts(allRows []telemetryDailySnapshot, firstSeenByID map[string]string, maxRows int) ([]int, []TelemetryCohortRow, int, int) {
+func buildTelemetryCohorts(allRows []telemetryDailySnapshot, firstSeenByID map[string]string, now time.Time, maxRows int) ([]int, []TelemetryCohortRow, int, int) {
 	if len(allRows) == 0 {
 		return nil, nil, 0, 0
 	}
 	cohortBase := map[string]map[string]struct{}{}
 	dayActive := map[string]map[string]struct{}{}
+	firstSeenAt := map[string]time.Time{}
 	latestDay := ""
 	minDay := ""
 	for _, snap := range allRows {
@@ -573,6 +578,11 @@ func buildTelemetryCohorts(allRows []telemetryDailySnapshot, firstSeenByID map[s
 		}
 		if minDay == "" || snap.day < minDay {
 			minDay = snap.day
+		}
+		if ts, err := time.Parse(time.RFC3339, snap.receivedAt); err == nil {
+			if prev, ok := firstSeenAt[snap.installID]; !ok || ts.Before(prev) {
+				firstSeenAt[snap.installID] = ts
+			}
 		}
 		fday := firstSeenByID[snap.installID]
 		if fday == "" {
@@ -619,16 +629,26 @@ func buildTelemetryCohorts(allRows []telemetryDailySnapshot, firstSeenByID map[s
 				continue
 			}
 			targetSet := dayActive[target.Format("2006-01-02")]
-			hit := 0
+			hit, eligible := 0, 0
 			for id := range base {
-				if _, ok := targetSet[id]; ok {
+				_, hitOK := targetSet[id]
+				if off > 0 && !hitOK && !now.IsZero() {
+					if t0, ok := firstSeenAt[id]; ok && t0.Add(time.Duration(off)*24*time.Hour).After(now) {
+						continue
+					}
+				}
+				eligible++
+				if hitOK {
 					hit++
 				}
 			}
-			row.Cells = append(row.Cells, TelemetryCohortCell{Offset: off, Hit: hit, Total: len(base)})
+			if eligible == 0 {
+				continue
+			}
+			row.Cells = append(row.Cells, TelemetryCohortCell{Offset: off, Hit: hit, Total: eligible})
 			if off == 1 {
 				d1Num += hit
-				d1Den += len(base)
+				d1Den += eligible
 			}
 		}
 		rows = append(rows, row)

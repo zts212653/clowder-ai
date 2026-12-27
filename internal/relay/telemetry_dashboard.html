@@ -753,7 +753,8 @@ function renderCohorts(summary) {
                 const c = map.get(o);
                 if (!c) return '<td class="cohort-empty">—</td>';
                 const pct = c.total ? (c.hit * 100 / c.total) : 0;
-                return `<td><div class="cohort-cell" style="${cohortBg(pct)}" title="${r.day} 批次在 D${o}：${c.hit} / ${c.total} 台回访">${pct.toFixed(0)}%</div></td>`;
+                const matNote = c.total < r.size ? `（已满窗 ${c.total}/${r.size} 台）` : '';
+                return `<td><div class="cohort-cell" style="${cohortBg(pct)}" title="${r.day} 批次在 D${o}：${c.hit} / ${c.total} 台回访${matNote}">${pct.toFixed(0)}%</div></td>`;
               }).join('')}
             </tr>
           `;
@@ -783,11 +784,17 @@ function renderBarList(items, maxVal, opts) {
   }).join('')}</div>`;
 }
 
-function renderDevicesTable(installs, latestDay) {
+function isActive24h(r, cutoffMs, latestDay) {
+  const ts = Date.parse(r.lastSeenAt || '');
+  if (!Number.isNaN(ts) && !Number.isNaN(cutoffMs)) return ts >= cutoffMs;
+  return r.lastSeenDay === latestDay;
+}
+
+function renderDevicesTable(installs, cutoffMs, latestDay) {
   let list = (installs || []).slice();
   if (state.segFilter === 'activated') list = list.filter(isActivated);
   else if (state.segFilter === 'heavy') list = list.filter(isHeavy);
-  else if (state.segFilter === 'active24h') list = list.filter(r => r.lastSeenDay === latestDay);
+  else if (state.segFilter === 'active24h') list = list.filter(r => isActive24h(r, cutoffMs, latestDay));
 
   const q = state.search.trim().toLowerCase();
   if (q) {
@@ -931,7 +938,9 @@ function renderDashboard() {
   const activeChips = Object.entries(state.filters).filter(([, v]) => !!v);
   const chipNames = { version: '版本', platform: '平台', mode: '形态', cli: 'CLI' };
   const installs = s.installs || [];
-  const active24hCount = installs.filter(r => r.lastSeenDay === latestDay).length;
+  const genMs = Date.parse(s.generatedAt || '');
+  const cutoff24hMs = Number.isNaN(genMs) ? NaN : genMs - 24 * 3600 * 1000;
+  const active24hCount = installs.filter(r => isActive24h(r, cutoff24hMs, latestDay)).length;
   const verShort = String(h.version || '').split(' ').slice(0, 2).join(' ') || 'relay';
 
   return `
@@ -1098,7 +1107,7 @@ function renderDashboard() {
               <button class="pill-btn ${state.segFilter === 'all' ? 'is-on' : ''}" data-seg="all">全部 ${installs.length}</button>
               <button class="pill-btn ${state.segFilter === 'activated' ? 'is-on' : ''}" data-seg="activated">已激活 ${ov.activatedInstalls || 0}</button>
               <button class="pill-btn ${state.segFilter === 'heavy' ? 'is-on' : ''}" data-seg="heavy">重度 ${ov.heavyInstalls || 0}</button>
-              <button class="pill-btn ${state.segFilter === 'active24h' ? 'is-on' : ''}" data-seg="active24h">最新日活跃 ${active24hCount}</button>
+              <button class="pill-btn ${state.segFilter === 'active24h' ? 'is-on' : ''}" data-seg="active24h">24h 活跃 ${active24hCount}</button>
               ${s.excludedTestCount > 0 ? (state.pruneConfirm
                 ? `<button class="pill-btn is-danger" id="pruneConfirmBtn">确认清理 ${s.excludedTestCount} 台测试记录</button><button class="pill-btn" id="pruneCancelBtn">取消</button>`
                 : `<button class="pill-btn" id="pruneBtn">清理测试记录 (${s.excludedTestCount})</button>`
@@ -1109,7 +1118,7 @@ function renderDashboard() {
               <input id="searchInput" placeholder="搜 ID / 版本 / 平台 / CLI…" value="${esc(state.search)}" />
             </div>
           </div>
-          ${renderDevicesTable(installs, latestDay)}
+          ${renderDevicesTable(installs, cutoff24hMs, latestDay)}
         </section>
       </main>
     </div>

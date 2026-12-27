@@ -57,7 +57,7 @@ func TestTelemetryEndpointsAndRelayEndToEnd(t *testing.T) {
 	srv := New(st, nil, nil)
 	defer srv.Close()
 	srv.SetVersion("v2.1.0")
-	srv.SetDesktopEmbedded(true)
+	srv.SetManagedByDesktop(true)
 
 	// 1. GET /api/v1/telemetry -> enabled by default
 	rec := httptest.NewRecorder()

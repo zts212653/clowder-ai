@@ -484,6 +484,9 @@ func (s *Server) SetColdRestartHandler(fn func(ctx context.Context, reason strin
 // and GET /api/v1/system/runtime reporting).
 func (s *Server) SetManagedByDesktop(managed bool) {
 	s.lifecycle.managedByDesktop.Store(managed)
+	if managed {
+		s.SetDesktopEmbedded(true)
+	}
 }
 
 // SetShutdownHandler registers the callback invoked by POST /api/v1/local/shutdown

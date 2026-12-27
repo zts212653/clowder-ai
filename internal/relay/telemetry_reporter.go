@@ -21,6 +21,7 @@ const (
 	TelemetryDefaultHTTPTimeout   = 3 * time.Second
 	telemetryJitterMin            = 30 * time.Second
 	telemetryJitterSpan           = 60 * time.Second
+	telemetryFirstRunDelay        = 10 * time.Minute
 )
 
 // TelemetryStoreAdapter bridges local SQLite settings and aggregated counters to TelemetryReporter.
@@ -163,15 +164,10 @@ func (r *TelemetryReporter) Start() {
 	r.cancel = cancel
 	r.mu.Unlock()
 
-	delay := r.initialDelay
-	if delay <= 0 {
-		delay = randomTelemetryInitialDelay()
-	}
-
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		initTimer := time.NewTimer(delay)
+		initTimer := time.NewTimer(r.initialDelayForStart(loopCtx))
 		select {
 		case <-stopCh:
 			initTimer.Stop()
@@ -362,6 +358,20 @@ func (r *TelemetryReporter) SendIfDue(ctx context.Context) bool {
 	}
 	_ = r.store.SetSetting(ctx, TelemetrySettingLastSentAt, now.UTC().Format(time.RFC3339))
 	return true
+}
+
+func (r *TelemetryReporter) initialDelayForStart(ctx context.Context) time.Duration {
+	if r.initialDelay > 0 {
+		return r.initialDelay
+	}
+	jitter := randomTelemetryInitialDelay()
+	if r.store == nil {
+		return jitter
+	}
+	if lastSent, err := r.store.GetSetting(ctx, TelemetrySettingLastSentAt); err == nil && strings.TrimSpace(lastSent) == "" {
+		return telemetryFirstRunDelay + jitter
+	}
+	return jitter
 }
 
 func randomTelemetryInitialDelay() time.Duration {

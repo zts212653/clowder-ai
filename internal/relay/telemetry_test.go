@@ -148,8 +148,14 @@ func TestTelemetryReporterSendCadenceAndControls(t *testing.T) {
 		Now:         func() time.Time { return now },
 	})
 
+	if d := rep.initialDelayForStart(context.Background()); d < telemetryFirstRunDelay || d > telemetryFirstRunDelay+telemetryJitterMin+telemetryJitterSpan {
+		t.Fatalf("expected first-run initial delay around %s, got %s", telemetryFirstRunDelay, d)
+	}
 	if !rep.SendIfDue(context.Background()) {
 		t.Fatalf("expected first SendIfDue to succeed")
+	}
+	if d := rep.initialDelayForStart(context.Background()); d < telemetryJitterMin || d > telemetryJitterMin+telemetryJitterSpan {
+		t.Fatalf("expected returning initial delay in [%s,%s], got %s", telemetryJitterMin, telemetryJitterMin+telemetryJitterSpan, d)
 	}
 	if hits.Load() != 1 || received.Mode != "desktop" || received.Stats.Tokens24h != 4200 {
 		t.Fatalf("unexpected first send: hits=%d payload=%+v", hits.Load(), received)
@@ -411,8 +417,10 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	ctx := context.Background()
 	idReal1, _ := NewTelemetryInstallID()
 	idReal2, _ := NewTelemetryInstallID()
+	idStale, _ := NewTelemetryInstallID()
 	idTest, _ := NewTelemetryInstallID()
 
+	tStale := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	t1 := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 	t2 := time.Date(2026, 12, 24, 1, 30, 0, 0, time.UTC)
 
@@ -464,6 +472,29 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 		t.Fatalf("Record real2: %v", err)
 	}
 	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idStale,
+		Version:     "v2.0.51",
+		OS:          "linux",
+		Arch:        "amd64",
+		Mode:        "cli",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"claude"},
+		Stats: TelemetryStats{
+			TopicsTotal:        3,
+			ActiveTopics24h:    3,
+			ProjectsTotal:      1,
+			AgentsTotal:        2,
+			MessagesTotal:      20,
+			AgentTurns24h:      99,
+			TokensTotal:        90000,
+			Tokens24h:          90000,
+			CacheReadTokens24h: 80000,
+			CLITokens24h:       map[string]int64{"claude": 90000},
+		},
+	}, tStale); err != nil {
+		t.Fatalf("Record stale: %v", err)
+	}
+	if err := ts.Record(ctx, TelemetryPayload{
 		InstallID:   idTest,
 		Version:     "v2.9.9-test",
 		OS:          "darwin",
@@ -486,13 +517,14 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary: %v", err)
 	}
-	if sum.Overview.TotalInstalls != 2 || sum.ExcludedTestCount != 1 {
+	if sum.Overview.TotalInstalls != 3 || sum.ExcludedTestCount != 1 {
 		t.Fatalf("unexpected counts: total=%d excluded=%d", sum.Overview.TotalInstalls, sum.ExcludedTestCount)
 	}
-	if sum.Overview.Active1d != 2 || sum.Overview.TokensTotal != 510000 || sum.Overview.Tokens24hLatest != 210000 {
+	// Stale install (>24h old) counts toward lifetime TokensTotal, but NOT rolling 24h metrics or ByCLITokens24h.
+	if sum.Overview.Active1d != 2 || sum.Overview.TokensTotal != 600000 || sum.Overview.Tokens24hLatest != 210000 || sum.Overview.AgentTurnsLatest != 42 || sum.Overview.ActiveTopicsLatest != 5 || sum.Overview.CacheReadLatest != 160000 {
 		t.Fatalf("unexpected overview: %+v", sum.Overview)
 	}
-	if len(sum.Daily) != 2 || sum.Daily[0].Day != "2026-12-24" || sum.Daily[1].Day != "2026-12-23" {
+	if len(sum.Daily) != 3 || sum.Daily[0].Day != "2026-12-24" || sum.Daily[1].Day != "2026-12-23" {
 		t.Fatalf("unexpected daily rollups: %+v", sum.Daily)
 	}
 	if len(sum.ByCLITokens24h) != 2 || sum.ByCLITokens24h[0].CLI != "codex" || sum.ByCLITokens24h[0].Tokens != 130000 {
@@ -503,7 +535,7 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary includeTest: %v", err)
 	}
-	if sumAll.Overview.TotalInstalls != 3 || sumAll.ExcludedTestCount != 0 {
+	if sumAll.Overview.TotalInstalls != 4 || sumAll.ExcludedTestCount != 0 {
 		t.Fatalf("unexpected includeTest counts: total=%d excluded=%d", sumAll.Overview.TotalInstalls, sumAll.ExcludedTestCount)
 	}
 
@@ -519,8 +551,21 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary after prune: %v", err)
 	}
-	if after.Overview.TotalInstalls != 2 {
-		t.Fatalf("expected 2 installs remaining after prune, got %d", after.Overview.TotalInstalls)
+	if after.Overview.TotalInstalls != 3 {
+		t.Fatalf("expected 3 installs remaining after prune, got %d", after.Overview.TotalInstalls)
+	}
+
+	// Cohort maturity: install first seen <24h before now must not inflate D1 denominator.
+	idImmature, _ := NewTelemetryInstallID()
+	_ = ts.Record(ctx, TelemetryPayload{InstallID: idImmature, Version: "v2.1.1", OS: "darwin", Arch: "arm64", Mode: "desktop"}, time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC))
+	_ = ts.Record(ctx, TelemetryPayload{InstallID: idReal1, Version: "v2.1.1", OS: "windows", Arch: "amd64", Mode: "desktop"}, time.Date(2026, 12, 24, 9, 30, 0, 0, time.UTC))
+	matSum, err := ro.QuerySummary(ctx, TelemetryQueryOptions{Days: 7, Now: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatalf("QuerySummary maturity: %v", err)
+	}
+	// Stale (Dec 20, missed D1) + real1 (Dec 23 09:00, hit D1) are matured; immature (Dec 23 20:00, only 16h old) is excluded.
+	if matSum.Overview.D1RetainedNum != 1 || matSum.Overview.D1RetainedDen != 2 {
+		t.Fatalf("expected matured D1=1/2, got %d/%d (cohorts=%+v)", matSum.Overview.D1RetainedNum, matSum.Overview.D1RetainedDen, matSum.Cohorts)
 	}
 }
 
