@@ -228,6 +228,7 @@ func sanitizeIncomingPeerFiles(in []PeerFileRef) ([]PeerFileRef, error) {
 			SHA256:     strings.TrimSpace(ref.SHA256),
 			FileKeyB64: strings.TrimSpace(ref.FileKeyB64),
 			NonceB64:   strings.TrimSpace(ref.NonceB64),
+			IsSticker:  ref.IsSticker,
 		})
 	}
 	return out, nil
@@ -298,7 +299,12 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 			return nil, nil, relay.ErrRoomFileTooLarge
 		}
 
-		safeName := SanitizeFileName(filepath.Base(realPath))
+		rawBase := filepath.Base(realPath)
+		safeName := SanitizeFileName(rawBase)
+		isSticker := false
+		if prefix, _, ok := strings.Cut(rawBase, "__"); ok && strings.HasPrefix(prefix, "stk_") && len(prefix) == 40 {
+			isSticker = true
+		}
 		prepared = append(prepared, preparedPeerFile{
 			ref: PeerFileRef{
 				Name:       safeName,
@@ -306,6 +312,7 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 				SHA256:     encRes.PlainSHA256,
 				FileKeyB64: encRes.FileKeyB64,
 				NonceB64:   encRes.NonceB64,
+				IsSticker:  isSticker,
 			},
 			cipherSize: encRes.CipherSize,
 			cipherHash: encRes.CipherHash,

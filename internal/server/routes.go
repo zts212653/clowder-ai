@@ -261,6 +261,15 @@ func (s *Server) registerTopicInteractionRoutes() {
 	s.mux.HandleFunc("GET /api/v1/attachments/{attId}", s.handleGetAttachment)
 	s.mux.HandleFunc("DELETE /api/v1/attachments/{attId}", s.handleDeleteAttachment)
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/attachments/{attId}", s.handleGetTopicAttachment)
+
+	// Local favorite stickers (zero new SQLite tables, file-backed under <data>.stickers)
+	s.mux.HandleFunc("GET /api/v1/stickers", s.handleListStickers)
+	s.mux.HandleFunc("POST /api/v1/stickers", s.handleUploadSticker)
+	s.mux.HandleFunc("POST /api/v1/stickers/from-attachment", s.handleSaveStickerFromAttachment)
+	s.mux.HandleFunc("GET /api/v1/stickers/{id}/file", s.handleGetStickerFile)
+	s.mux.HandleFunc("POST /api/v1/stickers/{id}/attach", s.handleAttachSticker)
+	s.mux.HandleFunc("POST /api/v1/stickers/{id}/pin", s.handlePinSticker)
+	s.mux.HandleFunc("DELETE /api/v1/stickers/{id}", s.handleDeleteSticker)
 }
 
 func (s *Server) registerDeliverableAndLibraryRoutes() {

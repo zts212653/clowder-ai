@@ -288,6 +288,13 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/attachments":                          relayPolicyAllowed,
 	"GET /api/v1/attachments/{attId}":                   relayPolicyAllowed,
 	"DELETE /api/v1/attachments/{attId}":                relayPolicyAllowed,
+	"GET /api/v1/stickers":                              relayPolicyAllowed,
+	"POST /api/v1/stickers":                             relayPolicyAllowed,
+	"POST /api/v1/stickers/from-attachment":             relayPolicyAllowed,
+	"GET /api/v1/stickers/{id}/file":                    relayPolicyAllowed,
+	"POST /api/v1/stickers/{id}/attach":                 relayPolicyAllowed,
+	"POST /api/v1/stickers/{id}/pin":                    relayPolicyAllowed,
+	"DELETE /api/v1/stickers/{id}":                      relayPolicyAllowed,
 	"GET /api/v1/topics/{id}/attachments/{attId}":       relayPolicyAllowed,
 
 	// --- Deliverables, Commons, Schedules & Library ---

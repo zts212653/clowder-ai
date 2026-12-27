@@ -36,6 +36,7 @@ type GroupFileRef struct {
 	FileKeyB64 string `json:"fileKey"`
 	NonceB64   string `json:"nonce"`
 	IsImage    bool   `json:"isImage,omitempty"`
+	IsSticker  bool   `json:"isSticker,omitempty"`
 	IsText     bool   `json:"isText,omitempty"`
 	Lines      int    `json:"lines,omitempty"`
 	LocalPath  string `json:"-"` // populated locally once downloaded & decrypted

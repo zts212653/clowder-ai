@@ -729,6 +729,19 @@ button.md-loop-ref:hover {
   text-overflow: ellipsis;
 }
 
+/* Inline Clowder cat emoticons rendered from [猫笑] shortcodes in plain text (never inside code blocks) */
+.md-cat-emote {
+  display: inline-block;
+  width: 1.44em;
+  height: 1.44em;
+  vertical-align: -0.32em;
+  margin: 0 1.5px;
+  object-fit: contain;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* Images: inline-block by default (GitHub parity for badges, <p align="center">, and explicit width/height) */
 .md-img {
   display: inline-block;

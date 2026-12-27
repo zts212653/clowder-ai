@@ -16,8 +16,8 @@ func IsAllowedRemoteRequest(method, rawPath string) bool {
 		return false
 	}
 
-	// Member avatar assets (read-only).
-	if segs[0] == "avatars" {
+	// Member avatar & built-in emote assets (read-only).
+	if segs[0] == "avatars" || segs[0] == "emotes" {
 		return method == http.MethodGet && len(segs) >= 2
 	}
 
@@ -110,6 +110,8 @@ func matchRemoteAPIV1Route(method string, rest []string) bool {
 		return matchRemoteGroupRoute(method, rest)
 	case "attachments":
 		return matchRemoteAttachmentRoute(method, rest)
+	case "stickers":
+		return matchRemoteStickerRoute(method, rest)
 	case "works":
 		return matchRemoteWorkRoute(method, rest)
 	case "topics":
@@ -313,6 +315,32 @@ func matchRemoteAttachmentRoute(method string, rest []string) bool {
 		return method == http.MethodPost
 	case 2:
 		return method == http.MethodGet || method == http.MethodDelete
+	default:
+		return false
+	}
+}
+
+func matchRemoteStickerRoute(method string, rest []string) bool {
+	switch len(rest) {
+	case 1:
+		return method == http.MethodGet || method == http.MethodPost
+	case 2:
+		if rest[1] == "from-attachment" {
+			return method == http.MethodPost
+		}
+		return method == http.MethodDelete
+	case 3:
+		if rest[1] == "from-attachment" {
+			return false
+		}
+		switch rest[2] {
+		case "file":
+			return method == http.MethodGet
+		case "attach", "pin":
+			return method == http.MethodPost
+		default:
+			return false
+		}
 	default:
 		return false
 	}

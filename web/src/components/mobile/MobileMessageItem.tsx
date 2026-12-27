@@ -4,6 +4,7 @@ import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api,
   isAutoAuthorizedGroupReply,
+  stickersApi,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -15,6 +16,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
+import { isStickerOnlyMessage } from "../../lib/catEmotes";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
@@ -259,9 +261,11 @@ function MobileGroupHumanMessage({
   const { L, resolvedLocale } = useI18n();
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const hasCopyableText = Boolean(msg.content?.trim());
+  const stickerOnly = isStickerOnlyMessage(msg.content, msg.attachments);
+  const firstImageAtt = (msg.attachments ?? []).find((a) => a.isImage && a.url);
   const ownerName = group.ownerName.trim();
   const articleCls = `m-msg-group-human${tightFollow ? " is-tight-follow" : ""}${isActionOpen ? " is-popover-host" : ""}`;
-  const bubbleCls = `m-msg-group-bubble is-tappable${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
+  const bubbleCls = `m-msg-group-bubble is-tappable${stickerOnly ? " is-sticker-only" : ""}${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
 
   return (
     <article className={articleCls} id={`msg-${msg.id}`}>
@@ -315,6 +319,25 @@ function MobileGroupHumanMessage({
                   if (quote) onFillComposer(quote);
                   onCloseAction?.();
                   onToast(L("已引用到输入框", "Quoted into composer"));
+                }
+              : undefined
+          }
+          onSaveSticker={
+            firstImageAtt?.url
+              ? () => {
+                  onCloseAction?.();
+                  void stickersApi
+                    .saveStickerFromAttachment(firstImageAtt.url!, firstImageAtt.name)
+                    .then((res) =>
+                      onToast(
+                        res.duplicate
+                          ? L("该表情已经在收藏里了", "Already in favorites")
+                          : L("已添加到收藏表情", "Added to favorite stickers"),
+                      ),
+                    )
+                    .catch((err) =>
+                      onToast(err instanceof Error ? err.message : L("收藏失败", "Save failed")),
+                    );
                 }
               : undefined
           }

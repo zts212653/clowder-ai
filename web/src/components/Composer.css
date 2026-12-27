@@ -647,6 +647,11 @@
   color: var(--ink-strong);
 }
 
+.composer-tool-btn.is-active {
+  background: var(--selected);
+  color: var(--blue);
+}
+
 .composer-stop-ghost-btn:hover {
   background: var(--danger-tint);
   color: var(--danger);

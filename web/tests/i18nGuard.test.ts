@@ -7,7 +7,7 @@ import ts from "typescript";
 const CJK_RE = /[\u4e00-\u9fff]/;
 
 // Dictionaries where bilingual zh/en literals are intentionally defined.
-const DICTIONARY_FILES = new Set(["lib/i18n.ts", "lib/uiStyle.tsx", "lib/avatarCatalog.ts"]);
+const DICTIONARY_FILES = new Set(["lib/i18n.ts", "lib/uiStyle.tsx", "lib/avatarCatalog.ts", "lib/catEmotes.ts"]);
 
 // Explicit narrow allowlist of non-UI protocol/backend matcher literals.
 // Never add display copy here — wrap UI copy in t(...), L(zh, en), or tr(zh, en).

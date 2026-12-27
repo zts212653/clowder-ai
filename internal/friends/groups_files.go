@@ -208,15 +208,16 @@ func (m *GroupManager) DownloadGroupFile(ctx context.Context, groupID, fileID st
 	// Cache hit: already downloaded & verified on disk.
 	if info, serr := os.Stat(destPath); serr == nil && info.Size() >= 0 {
 		return store.Attachment{
-			ID:       ref.FileID,
-			Name:     ref.Name,
-			MimeType: ref.MimeType,
-			Size:     info.Size(),
-			Path:     destPath,
-			IsImage:  safeIsImage,
-			IsText:   ref.IsText,
-			Lines:    ref.Lines,
-			URL:      attURL,
+			ID:        ref.FileID,
+			Name:      ref.Name,
+			MimeType:  ref.MimeType,
+			Size:      info.Size(),
+			Path:      destPath,
+			IsImage:   safeIsImage,
+			IsSticker: ref.IsSticker && safeIsImage,
+			IsText:    ref.IsText,
+			Lines:     ref.Lines,
+			URL:       attURL,
 		}, nil
 	}
 
@@ -277,29 +278,32 @@ func (m *GroupManager) DownloadGroupFile(ctx context.Context, groupID, fileID st
 	}
 
 	return store.Attachment{
-		ID:       ref.FileID,
-		Name:     ref.Name,
-		MimeType: ref.MimeType,
-		Size:     plainBytes,
-		Path:     destPath,
-		IsImage:  safeIsImage,
-		IsText:   ref.IsText,
-		Lines:    ref.Lines,
-		URL:      attURL,
+		ID:        ref.FileID,
+		Name:      ref.Name,
+		MimeType:  ref.MimeType,
+		Size:      plainBytes,
+		Path:      destPath,
+		IsImage:   safeIsImage,
+		IsSticker: ref.IsSticker && safeIsImage,
+		IsText:    ref.IsText,
+		Lines:     ref.Lines,
+		URL:       attURL,
 	}, nil
 }
 
 // BuildLazyAttachment constructs the store.Attachment descriptor stored for a group file.
 // Images auto-fetch and decrypt via GET /api/v1/groups/{id}/files/{fileId}; non-images download on demand.
 func BuildLazyAttachment(groupID string, ref GroupFileRef) store.Attachment {
+	safeIsImage := ref.IsImage && IsSafeGroupImageMIME(ref.MimeType)
 	return store.Attachment{
-		ID:       strings.TrimSpace(ref.FileID),
-		Name:     SanitizeFileName(ref.Name),
-		MimeType: ref.MimeType,
-		Size:     ref.Size,
-		IsImage:  ref.IsImage && IsSafeGroupImageMIME(ref.MimeType),
-		IsText:   ref.IsText,
-		Lines:    ref.Lines,
-		URL:      fmt.Sprintf("/api/v1/groups/%s/files/%s", url.PathEscape(strings.TrimSpace(groupID)), url.PathEscape(strings.TrimSpace(ref.FileID))),
+		ID:        strings.TrimSpace(ref.FileID),
+		Name:      SanitizeFileName(ref.Name),
+		MimeType:  ref.MimeType,
+		Size:      ref.Size,
+		IsImage:   safeIsImage,
+		IsSticker: ref.IsSticker && safeIsImage,
+		IsText:    ref.IsText,
+		Lines:     ref.Lines,
+		URL:       fmt.Sprintf("/api/v1/groups/%s/files/%s", url.PathEscape(strings.TrimSpace(groupID)), url.PathEscape(strings.TrimSpace(ref.FileID))),
 	}
 }
