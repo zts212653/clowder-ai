@@ -32,8 +32,20 @@ var (
 //go:embed assets/icon.png
 var appIcon []byte
 
+//go:embed assets/icon-dark.png
+var appIconDark []byte
+
+//go:embed assets/dock-light.png
+var dockLightIcon []byte
+
+//go:embed assets/dock-dark.png
+var dockDarkIcon []byte
+
 //go:embed assets/tray.png
 var trayIcon []byte
+
+//go:embed assets/tray-dark.png
+var trayIconDark []byte
 
 var (
 	hidePredecessorFromDockFn    = hidePredecessorFromDock
@@ -56,13 +68,15 @@ type desktopShell struct {
 	dataPath          string
 	startHidden       bool
 
-	uiMu      sync.Mutex
-	app       *application.App
-	mainWin   *application.WebviewWindow
-	tray      *application.SystemTray
-	bridge    *desktopBridge
-	badgeCtrl *wailsBadgeController
-	sysCtrl   *desktopSystemController
+	uiMu          sync.Mutex
+	app           *application.App
+	mainWin       *application.WebviewWindow
+	tray          *application.SystemTray
+	bridge        *desktopBridge
+	badgeCtrl     *wailsBadgeController
+	sysCtrl       *desktopSystemController
+	hasThemeDark  bool
+	lastThemeDark bool
 
 	startExe         string
 	startDesktopInst *updater.DesktopInstall
@@ -225,6 +239,7 @@ func (s *desktopShell) cleanup() {
 	if curBadge != nil {
 		curBadge.Close()
 	}
+	cleanupPlatformAppIcon()
 	if curBridge != nil {
 		_ = curBridge.Close()
 	}

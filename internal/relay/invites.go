@@ -1,8 +1,10 @@
 package relay
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -43,6 +45,7 @@ type rateWindow struct {
 
 type blindInviteStore struct {
 	mu      sync.Mutex
+	db      *sql.DB
 	entries map[string]blindInviteEntry
 	putRate map[string]rateWindow
 	getRate map[string]rateWindow
@@ -53,6 +56,40 @@ func newBlindInviteStore() *blindInviteStore {
 		entries: make(map[string]blindInviteEntry),
 		putRate: make(map[string]rateWindow),
 		getRate: make(map[string]rateWindow),
+	}
+}
+
+func (s *blindInviteStore) attachDB(db *sql.DB) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db = db
+	if db == nil {
+		return
+	}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	nowStr := now.Format(peerMailboxCreatedFormat)
+	_, _ = db.ExecContext(ctx, `DELETE FROM blind_invites WHERE expires_at <= ?`, nowStr)
+	if rows, err := db.QueryContext(ctx, `SELECT id, blob, delete_hash, expires_at FROM blind_invites WHERE expires_at > ?`, nowStr); err == nil {
+		for rows.Next() {
+			var id, blob, delHash, expStr string
+			if rows.Scan(&id, &blob, &delHash, &expStr) == nil {
+				if exp, err := time.Parse(peerMailboxCreatedFormat, expStr); err == nil && exp.After(now) {
+					if _, exists := s.entries[id]; !exists {
+						s.entries[id] = blindInviteEntry{blob: blob, deleteHash: delHash, expiresAt: exp}
+					}
+				}
+			}
+		}
+		_ = rows.Close()
+	}
+	for id, e := range s.entries {
+		if e.expiresAt.After(now) {
+			_, _ = db.ExecContext(ctx,
+				`INSERT OR REPLACE INTO blind_invites(id, blob, delete_hash, expires_at) VALUES (?, ?, ?, ?)`,
+				id, e.blob, e.deleteHash, e.expiresAt.UTC().Format(peerMailboxCreatedFormat),
+			)
+		}
 	}
 }
 
@@ -104,22 +141,34 @@ func (s *blindInviteStore) put(ip, id, blob, deleteHash string, ttl time.Duratio
 		}
 	}
 
-	if len(s.entries) >= maxBlindInviteEntries {
+	var evictedID string
+	if _, exists := s.entries[id]; !exists && len(s.entries) >= maxBlindInviteEntries {
 		// Evict the entry expiring soonest.
-		var oldestID string
 		var oldestExp time.Time
 		for k, e := range s.entries {
-			if oldestID == "" || e.expiresAt.Before(oldestExp) {
-				oldestID = k
+			if evictedID == "" || e.expiresAt.Before(oldestExp) {
+				evictedID = k
 				oldestExp = e.expiresAt
 			}
 		}
-		if oldestID != "" {
-			delete(s.entries, oldestID)
-		}
 	}
 
-	exp := now.Add(ttl)
+	exp := now.Add(ttl).UTC()
+	if s.db != nil {
+		ctx := context.Background()
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT OR REPLACE INTO blind_invites(id, blob, delete_hash, expires_at) VALUES (?, ?, ?, ?)`,
+			id, blob, deleteHash, exp.Format(peerMailboxCreatedFormat),
+		); err != nil {
+			return time.Time{}, http.StatusInternalServerError, err
+		}
+		if evictedID != "" {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM blind_invites WHERE id = ?`, evictedID)
+		}
+	}
+	if evictedID != "" {
+		delete(s.entries, evictedID)
+	}
 	s.entries[id] = blindInviteEntry{
 		blob:       blob,
 		deleteHash: deleteHash,
@@ -152,6 +201,9 @@ func (s *blindInviteStore) delete(id, deleteToken string, now time.Time) (int, e
 	e, ok := s.entries[id]
 	if !ok || !e.expiresAt.After(now) {
 		delete(s.entries, id)
+		if s.db != nil {
+			_, _ = s.db.ExecContext(context.Background(), `DELETE FROM blind_invites WHERE id = ?`, id)
+		}
 		return http.StatusOK, nil
 	}
 	if e.deleteHash == "" || strings.TrimSpace(deleteToken) == "" {
@@ -161,6 +213,11 @@ func (s *blindInviteStore) delete(id, deleteToken string, now time.Time) (int, e
 	gotHash := hex.EncodeToString(sum[:])
 	if subtle.ConstantTimeCompare([]byte(gotHash), []byte(e.deleteHash)) != 1 {
 		return http.StatusForbidden, errors.New("invalid delete token")
+	}
+	if s.db != nil {
+		if _, err := s.db.ExecContext(context.Background(), `DELETE FROM blind_invites WHERE id = ?`, id); err != nil {
+			return http.StatusInternalServerError, err
+		}
 	}
 	delete(s.entries, id)
 	return http.StatusOK, nil

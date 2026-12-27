@@ -4,14 +4,31 @@
   container-type: size;
 }
 
+.work-doc-thumb.is-editorial {
+  background: var(--scene-bg);
+}
+
 .work-doc-thumb-page {
   height: 100%;
-  padding: clamp(10px, 4cqw, 16px);
+  padding: clamp(11px, 4.5cqw, 16px);
   display: flex;
   flex-direction: column;
   gap: 6px;
   text-align: left;
   color: var(--ink-strong);
+}
+
+.work-doc-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-code);
+  font-size: 0.71429rem;
+  font-weight: 600;
+  line-height: 1.35;
+  background: var(--amber-tint);
+  color: var(--amber);
 }
 
 .work-doc-thumb-head {
@@ -125,3 +142,90 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-align: center;
 }
 .work-media-thumb-size { font-size: 0.78571rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* Hover floating actions on editorial WorkCard */
+.work-card-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.work-card-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.work-card-wrap:hover .work-card-actions,
+.work-card-wrap:focus-within .work-card-actions,
+.work-card-wrap.is-actions-open .work-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.work-card-act-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.82143rem;
+  font-weight: 500;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(15, 15, 15, 0.12), 0 0 0 1px var(--hairline);
+  transition: color 110ms ease, background-color 110ms ease;
+}
+
+.work-card-act-btn.is-icon-only {
+  width: 26px;
+  padding: 0;
+}
+
+.work-card-act-btn:hover,
+.work-card-act-btn.is-open {
+  background: var(--paper);
+  color: var(--blue);
+}
+
+/* Keep card hover lift & topic preview alive when pointer moves onto top-right actions */
+.work-card-wrap:hover .work-card-thumb,
+.work-card:hover .work-card-thumb {
+  box-shadow: 0 6px 16px rgba(15, 15, 15, 0.08), 0 0 0 1px var(--hairline-strong);
+  transform: translateY(-1px);
+}
+
+:root[data-theme="dark"] .work-card-wrap:hover .work-card-thumb,
+:root[data-theme="dark"] .work-card:hover .work-card-thumb {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34), 0 0 0 1px var(--hairline-strong);
+}
+
+.work-card-wrap:hover .work-card-title,
+.work-card:hover .work-card-title {
+  color: var(--blue);
+}
+
+.work-card-topic.is-hover-meta {
+  display: none;
+  color: var(--ink-2);
+}
+
+@media (hover: hover) {
+  .work-card-wrap:hover .work-card-topic.is-default-meta,
+  .work-card:hover .work-card-topic.is-default-meta {
+    display: none;
+  }
+
+  .work-card-wrap:hover .work-card-topic.is-hover-meta,
+  .work-card:hover .work-card-topic.is-hover-meta {
+    display: inline;
+  }
+}

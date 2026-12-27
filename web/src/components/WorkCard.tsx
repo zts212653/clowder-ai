@@ -1,6 +1,6 @@
 import "./WorkCard.css";
-import { workDocPreview } from "../lib/workFileKind";
-import { FileText, Film, Globe, Music, Play, Send } from "lucide-react";
+import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
+import { FileText, Film, Globe, MessageSquare, Music, Play, Send } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -24,7 +24,7 @@ import {
 import { computeHtmlThumbLayout, observeHtmlThumbVisibility } from "../lib/workThumbScale";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
-import { formatRelativeWorkTime, formatWorkSize } from "./WorkPreviewSurface";
+import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "./WorkPreviewSurface";
 
 const AUDIO_WAVE_HEIGHTS = [16, 30, 42, 22, 38, 28, 18, 36, 44, 26, 20, 34, 24, 14];
 
@@ -216,23 +216,34 @@ function LazyVideoThumb({ work, src }: { work: Work; src: string }) {
 function DocFallbackThumb({ work, hostRef }: { work: Work; hostRef?: React.RefObject<HTMLDivElement | null> }) {
   const { L } = useI18n();
   const latest = work.latest;
-  const { lead, body, kind } = workDocPreview(latest?.fileName, latest?.mimeType, latest?.excerpt);
-  const showFooter = kind === "markdown" && !!body;
+  const { lead, body, kind, ext } = workDocPreview(
+    latest?.fileName,
+    latest?.mimeType,
+    latest?.excerpt,
+    work.title,
+  );
+  const showCompactFoot = (kind === "markdown" || kind === "text") && !!body;
   const size = formatWorkSize(latest?.sizeBytes ?? 0);
   return (
-    <div ref={hostRef} className="work-doc-thumb">
+    <div ref={hostRef} className={showCompactFoot ? "work-doc-thumb is-editorial" : "work-doc-thumb"}>
       <div className="work-doc-thumb-page">
         {lead && <div className="work-doc-thumb-lead">{lead}</div>}
         {body && <div className="work-doc-thumb-copy">{body}</div>}
-        <div className={showFooter ? "work-doc-thumb-foot" : "work-doc-thumb-head"}>
-          <FileText size={13} style={{ color: "var(--amber)", flexShrink: 0 }} />
-          <span>{latest?.fileName || work.title}</span>
-          {showFooter && <small>{size}</small>}
-        </div>
-        {!body && (
-          <div className="work-doc-thumb-size">
-            {kind === "pdf" ? L("PDF 文档 · " + size, "PDF · " + size) : size}
+        {showCompactFoot ? (
+          <div className="work-doc-thumb-foot">
+            {ext && <span className="work-doc-ext-badge">{ext}</span>}
+            {size && <small>{size}</small>}
           </div>
+        ) : (
+          <>
+            <div className="work-doc-thumb-head">
+              <FileText size={13} style={{ color: "var(--amber)", flexShrink: 0 }} />
+              <span>{latest?.fileName || work.title}</span>
+            </div>
+            <div className="work-doc-thumb-size">
+              {kind === "pdf" ? L("PDF 文档 · " + size, "PDF · " + size) : size}
+            </div>
+          </>
         )}
       </div>
     </div>
@@ -349,13 +360,35 @@ interface WorkCardProps {
   work: Work;
   agent?: Agent;
   onClick: () => void;
+  onJumpToTopic?: (topicId: string) => void;
   onShareClick?: (anchor: HTMLElement) => void;
   shareOpen?: boolean;
 }
 
-/** Borderless surface preview card for a published work. */
-export function WorkCard({ work, agent, onClick, onShareClick, shareOpen }: WorkCardProps) {
+/** Borderless editorial preview card with author-first footer and hover origin reveal. */
+export function WorkCard({
+  work,
+  agent,
+  onClick,
+  onJumpToTopic,
+  onShareClick,
+  shareOpen,
+}: WorkCardProps) {
   const { L, resolvedLocale } = useI18n();
+  const secondaryLabel = workCardSecondaryLabel({
+    agentName: agent?.name || work.agentName,
+    projectName: work.projectName,
+    kindLabel: getWorkKindLabel(work.kind, resolvedLocale),
+  });
+  const topicTitle = work.topicTitle?.trim();
+  const hoverOrigin = workCardHoverOrigin({
+    projectName: work.projectName,
+    topicLabel: topicTitle ? L(`来自「${topicTitle}」`, `From “${topicTitle}”`) : undefined,
+  });
+  const showHoverOrigin = Boolean(hoverOrigin && hoverOrigin !== secondaryLabel);
+  const canJumpTopic = Boolean(onJumpToTopic && work.topicId);
+  const hasActions = canJumpTopic || Boolean(onShareClick);
+
   const cardEl = (
     <button type="button" className="work-card" onClick={onClick}>
       <div className="work-card-thumb">
@@ -365,39 +398,68 @@ export function WorkCard({ work, agent, onClick, onShareClick, shareOpen }: Work
         <div className="work-card-title-row">
           <span className="work-card-title">{work.title}</span>
           <WorkExtra count={work.latest?.itemCount} />
-          {work.latestVersion > 1 && <span className="work-ver-pill">v{work.latestVersion}</span>}
+          {work.latestVersion > 1 && (
+            <span className="work-ver-inline">v{work.latestVersion}</span>
+          )}
         </div>
         <div className="work-card-sub">
           <div className="work-card-origin">
             <AgentAvatar agent={agent} size={AVATAR_SIZE.compact} />
-            <span className="work-card-topic">
-              {work.topicTitle || work.projectName || work.slug}
+            <span className={showHoverOrigin ? "work-card-topic is-default-meta" : "work-card-topic"}>
+              {secondaryLabel}
             </span>
+            {showHoverOrigin && (
+              <span className="work-card-topic is-hover-meta">{hoverOrigin}</span>
+            )}
           </div>
-          <span style={{ flexShrink: 0 }}>
+          <span className="work-card-time">
             {formatRelativeWorkTime(work.updatedAt, resolvedLocale)}
           </span>
         </div>
       </div>
     </button>
   );
-  if (!onShareClick) return cardEl;
+
+  if (!hasActions) return cardEl;
   return (
-    <div className="work-card-wrap">
+    <div className={`work-card-wrap${shareOpen ? " is-actions-open" : ""}`}>
       {cardEl}
-      <button
-        type="button"
-        className={`work-card-share-btn${shareOpen ? " is-open" : ""}`}
-        title={L("发给好友或猫猫群", "Share to friend or cat group")}
-        aria-label={L(`分享作品「${work.title}」`, `Share “${work.title}”`)}
-        aria-expanded={Boolean(shareOpen)}
-        onClick={(e) => {
-          e.stopPropagation();
-          onShareClick(e.currentTarget);
-        }}
-      >
-        <Send size={12.5} />
-      </button>
+      <div className="work-card-actions">
+        {canJumpTopic && (
+          <button
+            type="button"
+            className="work-card-act-btn"
+            title={
+              topicTitle
+                ? L(`跳回话题「${topicTitle}」`, `Open topic “${topicTitle}”`)
+                : L("跳回来源话题", "Open source topic")
+            }
+            aria-label={L(`跳回话题「${topicTitle || work.title}」`, `Open topic for “${work.title}”`)}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (work.topicId) onJumpToTopic?.(work.topicId);
+            }}
+          >
+            <MessageSquare size={11.5} />
+            <span>{L("话题", "Topic")}</span>
+          </button>
+        )}
+        {onShareClick && (
+          <button
+            type="button"
+            className={`work-card-act-btn is-icon-only${shareOpen ? " is-open" : ""}`}
+            title={L("发给好友或猫猫群", "Share to friend or cat group")}
+            aria-label={L(`分享作品「${work.title}」`, `Share “${work.title}”`)}
+            aria-expanded={Boolean(shareOpen)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onShareClick(e.currentTarget);
+            }}
+          >
+            <Send size={12} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

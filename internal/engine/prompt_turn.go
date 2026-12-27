@@ -223,8 +223,15 @@ func writeTurnHistorySection(
 	// Only the unread suffix is new work. Own output cannot crowd it out.
 	// Keep older slots in the window for unseen gaps, without counting old
 	// history as a fresh omission on every resume.
+	// Background proactive messages (companion say) are authored out-of-band
+	// outside this topic's CLI session, so they stay eligible as unseen history
+	// until delivered once and recorded in seenIDs.
 	own := func(m *store.Message) bool {
-		return hasSession && m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent && m.AgentID == selfID
+		return hasSession &&
+			m.Channel != store.ChannelDM &&
+			m.SenderType == store.SenderAgent &&
+			m.AgentID == selfID &&
+			!store.IsProactiveRoutingNote(m.RoutingNote)
 	}
 	type rendered struct {
 		msg  *store.Message
@@ -461,7 +468,20 @@ func formatMessageSpeakerForLocale(m store.Message, selfID string, agentNames ma
 		if n, ok := agentNames[m.AgentID]; ok && n != "" {
 			who = n
 		}
-		if selfID != "" && m.AgentID == selfID {
+		isSelf := selfID != "" && m.AgentID == selfID
+		if store.IsProactiveRoutingNote(m.RoutingNote) {
+			if cue := store.ProactiveCueFromRoutingNote(m.RoutingNote); cue != "" {
+				if isSelf {
+					return who + fmt.Sprintf(c.speakerSelfProactiveCueFmt, cue)
+				}
+				return who + fmt.Sprintf(c.speakerProactiveCueFmt, cue)
+			}
+			if isSelf {
+				return who + c.speakerSelfProactiveSuffix
+			}
+			return who + c.speakerProactiveSuffix
+		}
+		if isSelf {
 			who += c.speakerSelfReplySuffix
 		}
 		return who

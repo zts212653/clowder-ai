@@ -165,7 +165,7 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 	}
 
 	senderName := mainID
-	if a, err := m.store.GetAgent(ctx, mainID); err == nil && a.DisplayName != "" {
+	if a, err := m.store.GetResolvedAgent(ctx, mainID); err == nil && a.DisplayName != "" {
 		senderName = a.DisplayName
 	}
 	routingNote := "proactive"

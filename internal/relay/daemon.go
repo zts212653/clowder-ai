@@ -549,12 +549,21 @@ func (m *Manager) connectLoop(ctx context.Context) {
 		}
 		wait := jitterDuration(backoff)
 		if err != nil {
+			goingAway := websocket.CloseStatus(err) == websocket.StatusGoingAway
 			m.mu.Lock()
 			m.connected = false
-			m.lastError = err.Error()
+			if goingAway {
+				m.lastError = ""
+			} else {
+				m.lastError = err.Error()
+			}
 			m.mu.Unlock()
 			m.notifyStatus()
-			log.Printf("relay: disconnected (%v), retrying in %s", err, wait.Round(10*time.Millisecond))
+			if goingAway {
+				log.Printf("relay: server restarting, reconnecting in %s", wait.Round(10*time.Millisecond))
+			} else {
+				log.Printf("relay: disconnected (%v), retrying in %s", err, wait.Round(10*time.Millisecond))
+			}
 		}
 		select {
 		case <-ctx.Done():

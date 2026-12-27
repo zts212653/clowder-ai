@@ -18,6 +18,7 @@ import {
   type DesktopWindowState,
   type NativeResizeEdge,
 } from "../lib/desktopBridge";
+import { getBrandIconSrc, getThemeDarkSnapshot, subscribeThemeDark } from "../lib/notifications";
 import { projectTitlebarUpdate, type TitlebarUpdateTone } from "../lib/titlebarUpdate";
 import { useI18n } from "../lib/i18n";
 import "./DesktopTitlebar.css";
@@ -201,6 +202,7 @@ function useDesktopWindowState() {
 }
 
 function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
+  const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
   return (
     <div className="dt-left">
       {isMac ? (
@@ -209,7 +211,7 @@ function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
         <div className="dt-brand">
           <img
             className="dt-brand-icon"
-            src="/favicon-32x32.png"
+            src={getBrandIconSrc("favicon", isDark)}
             alt=""
             width={16}
             height={16}

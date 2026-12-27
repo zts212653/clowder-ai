@@ -1,5 +1,7 @@
-import { Compass, Plus, QrCode, Sparkles } from "lucide-react";
+import { AlertTriangle, Compass, Plus, QrCode, Sparkles } from "lucide-react";
+import { useState } from "react";
 import type { CommunityCircle, FriendsSnapshot, SocialStateView } from "../../lib/api";
+import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import {
   filterCirclesByQuery,
@@ -76,6 +78,126 @@ function SocialPlazaCirclesSection({
   );
 }
 
+function SocialRailFriendsSection({
+  friends,
+  visibleFriends,
+  autoAllowCount,
+  activeAutoOnly,
+  plazaAvailable,
+  loading,
+  mobile,
+  query,
+  hasKnocks,
+  incomingCount,
+  selection,
+  onToggleAutoOnly,
+  onSelect,
+}: {
+  friends: NonNullable<FriendsSnapshot["friends"]>;
+  visibleFriends: NonNullable<FriendsSnapshot["friends"]>;
+  autoAllowCount: number;
+  activeAutoOnly: boolean;
+  plazaAvailable: boolean;
+  loading: boolean;
+  mobile: boolean;
+  query: string;
+  hasKnocks: boolean;
+  incomingCount: number;
+  selection: SocialSelection;
+  onToggleAutoOnly: () => void;
+  onSelect: (next: SocialSelection) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      <div className="social-rail-sec">
+        <span>
+          {L("好友", "Friends")}
+          {friends.length > 0 ? ` · ${friends.length}` : ""}
+        </span>
+        {autoAllowCount > 0 ? (
+          <button
+            type="button"
+            className={`social-rail-auto-filter${activeAutoOnly ? " is-active" : ""}`}
+            aria-pressed={activeAutoOnly}
+            title={L("筛选本机猫「自动放行」的好友进行核对", "Filter friends with Automatic cat relays")}
+            onClick={onToggleAutoOnly}
+          >
+            {activeAutoOnly
+              ? L(`仅看自动 (${autoAllowCount}) ×`, `Auto only (${autoAllowCount}) ×`)
+              : L(`${autoAllowCount} 自动放行`, `${autoAllowCount} auto`)}
+          </button>
+        ) : (
+          <span>{friends.length}</span>
+        )}
+      </div>
+
+      {hasKnocks && (
+        <button
+          type="button"
+          className={`social-rail-row${selection.kind === "knocks" ? " is-selected" : ""}`}
+          onClick={() => onSelect({ kind: "knocks" })}
+        >
+          <span className="social-rail-ico is-accent">
+            <Sparkles size={14} strokeWidth={1.85} />
+          </span>
+          <span className="social-rail-label">
+            {plazaAvailable ? L("新的敲门", "New Knocks") : L("新的好友", "Friend Requests")}
+          </span>
+          {incomingCount > 0 && <span className="friends-req-count">{incomingCount}</span>}
+        </button>
+      )}
+
+      {loading && friends.length === 0 ? (
+        <div className="social-rail-empty">{L("加载中…", "Loading…")}</div>
+      ) : visibleFriends.length === 0 ? (
+        <div className="social-rail-empty">
+          {query.trim()
+            ? L("没有匹配的好友", "No matching friends")
+            : plazaAvailable
+              ? L("还没有好友，可从广场敲门或点 + 添加", "No friends yet")
+              : mobile
+                ? L("还没有好友", "No friends yet")
+                : L("还没有好友，点右上角二维码或 + 添加", "No friends yet. Share your Friend ID or click + to add.")}
+        </div>
+      ) : (
+        visibleFriends.map((friend) => {
+          const active = selection.kind === "friend" && selection.deviceId === friend.deviceId;
+          const isAuto = effectiveReplyPolicy(friend.replyPolicy) === "auto";
+          const statusLabel = formatFriendStatusLabel(friend.status, friend.latencyMs, L);
+          return (
+            <button
+              key={friend.deviceId}
+              type="button"
+              className={`social-rail-row${active ? " is-selected" : ""}`}
+              title={`${friend.name} · ${statusLabel}${isAuto ? ` · ${L("自动放行", "Automatic")}` : ""}`}
+              onClick={() => onSelect({ kind: "friend", deviceId: friend.deviceId })}
+            >
+              <HumanAvatar
+                name={friend.name}
+                avatar={friend.avatar}
+                size={20}
+                fallbackInitial="?"
+                badge={<span className={`friends-status-dot is-${friend.status}`} />}
+              />
+              <span className="social-rail-label">{friend.name}</span>
+              {isAuto && (
+                <span
+                  className="social-rail-auto-mark"
+                  title={L("本机猫向该好友代发为「自动放行」", "Local cat relays set to Automatic")}
+                  aria-label={L("自动放行", "Automatic")}
+                >
+                  <AlertTriangle size={12} strokeWidth={2.05} aria-hidden="true" />
+                </span>
+              )}
+            </button>
+          );
+        })
+      )}
+    </>
+  );
+}
+
 export function SocialRailPane({
   snapshot,
   socialState,
@@ -109,7 +231,13 @@ export function SocialRailPane({
 
   const visibleCircles = plazaAvailable ? filterCirclesByQuery(circles, query) : [];
   const friends = snapshot?.friends ?? [];
-  const visibleFriends = filterFriendsByQuery(friends, query);
+  const autoAllowCount = friends.filter((f) => effectiveReplyPolicy(f.replyPolicy) === "auto").length;
+  const [autoOnly, setAutoOnly] = useState(false);
+  const activeAutoOnly = autoOnly && autoAllowCount > 0;
+  const filteredFriends = filterFriendsByQuery(friends, query);
+  const visibleFriends = activeAutoOnly
+    ? filteredFriends.filter((f) => effectiveReplyPolicy(f.replyPolicy) === "auto")
+    : filteredFriends;
   const incomingCount = snapshot?.incomingRequests.length ?? 0;
   const outgoingCount = snapshot?.outgoingRequests.length ?? 0;
   const hasKnocks = incomingCount > 0 || outgoingCount > 0;
@@ -198,63 +326,21 @@ export function SocialRailPane({
           />
         )}
 
-        <div className="social-rail-sec">
-          <span>{L("好友", "Friends")}</span>
-          <span>{friends.length}</span>
-        </div>
-
-        {hasKnocks && (
-          <button
-            type="button"
-            className={`social-rail-row${selection.kind === "knocks" ? " is-selected" : ""}`}
-            onClick={() => onSelect({ kind: "knocks" })}
-          >
-            <span className="social-rail-ico is-accent">
-              <Sparkles size={14} strokeWidth={1.85} />
-            </span>
-            <span className="social-rail-label">
-              {plazaAvailable ? L("新的敲门", "New Knocks") : L("新的好友", "Friend Requests")}
-            </span>
-            {incomingCount > 0 && <span className="friends-req-count">{incomingCount}</span>}
-          </button>
-        )}
-
-        {loading && friends.length === 0 ? (
-          <div className="social-rail-empty">{L("加载中…", "Loading…")}</div>
-        ) : visibleFriends.length === 0 ? (
-          <div className="social-rail-empty">
-            {query.trim()
-              ? L("没有匹配的好友", "No matching friends")
-              : plazaAvailable
-                ? L("还没有好友，可从广场敲门或点 + 添加", "No friends yet")
-                : mobile
-                  ? L("还没有好友", "No friends yet")
-                  : L("还没有好友，点右上角二维码或 + 添加", "No friends yet. Share your Friend ID or click + to add.")}
-          </div>
-        ) : (
-          visibleFriends.map((friend) => {
-            const active = selection.kind === "friend" && selection.deviceId === friend.deviceId;
-            const statusLabel = formatFriendStatusLabel(friend.status, friend.latencyMs, L);
-            return (
-              <button
-                key={friend.deviceId}
-                type="button"
-                className={`social-rail-row${active ? " is-selected" : ""}`}
-                title={`${friend.name} · ${statusLabel}`}
-                onClick={() => onSelect({ kind: "friend", deviceId: friend.deviceId })}
-              >
-                <HumanAvatar
-                  name={friend.name}
-                  avatar={friend.avatar}
-                  size={20}
-                  fallbackInitial="?"
-                  badge={<span className={`friends-status-dot is-${friend.status}`} />}
-                />
-                <span className="social-rail-label">{friend.name}</span>
-              </button>
-            );
-          })
-        )}
+        <SocialRailFriendsSection
+          friends={friends}
+          visibleFriends={visibleFriends}
+          autoAllowCount={autoAllowCount}
+          activeAutoOnly={activeAutoOnly}
+          plazaAvailable={plazaAvailable}
+          loading={loading}
+          mobile={mobile}
+          query={query}
+          hasKnocks={hasKnocks}
+          incomingCount={incomingCount}
+          selection={selection}
+          onToggleAutoOnly={() => setAutoOnly((prev) => !prev)}
+          onSelect={onSelect}
+        />
       </div>
     </aside>
   );

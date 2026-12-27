@@ -185,26 +185,21 @@
 
 .works-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(242px, 100%), 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(248px, 100%), 1fr));
+  gap: 20px 16px;
 }
 
-/* Borderless surface card (no heavy stroke) */
+/* Borderless editorial folio card (no outer grey brick) */
 .work-card {
   width: 100%;
   min-width: 0;
   border-radius: 10px;
-  background: var(--subtle);
-  padding: 6px;
+  background: transparent;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: left;
-  transition: background 120ms ease;
-}
-
-.work-card:hover {
-  background: var(--hover);
 }
 
 .work-card-thumb {
@@ -214,13 +209,15 @@
   min-height: 128px;
   max-height: 200px;
   isolation: isolate;
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--paper);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: box-shadow 140ms ease, transform 140ms ease;
 }
 
 .work-card-thumb img,
@@ -286,16 +283,16 @@
 }
 
 .work-card-meta {
-  padding: 2px 6px 6px;
+  padding: 0 2px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
 }
 
 .work-card-title-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
 }
@@ -310,6 +307,16 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 110ms ease;
+}
+
+.work-ver-inline {
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .work-card-sub {
@@ -317,7 +324,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.82143rem;
+  font-size: 0.85714rem;
   color: var(--ink-3);
 }
 
@@ -332,6 +339,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.work-card-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Badges */

@@ -170,6 +170,10 @@ type turnPromptCopy struct {
 	speakerSameDMFmt           string
 	speakerDMOnlyFmt           string
 	speakerSelfReplySuffix     string
+	speakerSelfProactiveSuffix string
+	speakerSelfProactiveCueFmt string
+	speakerProactiveSuffix     string
+	speakerProactiveCueFmt     string
 	replySeqFmt                string
 	replyNoSeqFmt              string
 	verbHandoff                string
@@ -485,6 +489,10 @@ var zhTurnCopy = turnPromptCopy{
 	speakerSameDMFmt:           "私聊 %s→%s",
 	speakerDMOnlyFmt:           "私聊 %s",
 	speakerSelfReplySuffix:     "（你之前的发言）",
+	speakerSelfProactiveSuffix: "（你的后台主动提醒）",
+	speakerSelfProactiveCueFmt: "（你的后台主动提醒 · 来自：%s）",
+	speakerProactiveSuffix:     "（后台主动提醒）",
+	speakerProactiveCueFmt:     "（后台主动提醒 · 来自：%s）",
 	replySeqFmt:                "回复 #%d %s",
 	replyNoSeqFmt:              "回复 %s",
 	verbHandoff:                "交接",
@@ -535,6 +543,10 @@ var enTurnCopy = turnPromptCopy{
 	speakerSameDMFmt:           "DM %s→%s",
 	speakerDMOnlyFmt:           "DM %s",
 	speakerSelfReplySuffix:     " (your earlier reply)",
+	speakerSelfProactiveSuffix: " (your background proactive message)",
+	speakerSelfProactiveCueFmt: " (your background proactive message · From: %s)",
+	speakerProactiveSuffix:     " (background proactive message)",
+	speakerProactiveCueFmt:     " (background proactive message · From: %s)",
 	replySeqFmt:                "replying to #%d %s",
 	replyNoSeqFmt:              "replying to %s",
 	verbHandoff:                "handoff",

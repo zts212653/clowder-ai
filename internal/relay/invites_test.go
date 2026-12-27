@@ -158,3 +158,45 @@ func TestHubBlindInviteLifecycleAndRateLimit(t *testing.T) {
 		t.Fatalf("expected 404 after delete, got code=%d err=%v", code, err)
 	}
 }
+
+func TestHubBlindInvitePersistsAcrossRestart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	delSecret := "persist-secret-456"
+	sum := sha256.Sum256([]byte(delSecret))
+	delHash := hex.EncodeToString(sum[:])
+	inviteID := "fedcba9876543210fedcba9876543210"
+
+	hub1 := NewHub("", nil, "test-1")
+	if err := hub1.EnableRooms(dir); err != nil {
+		t.Fatalf("EnableRooms hub1: %v", err)
+	}
+	if _, code, err := hub1.invites.put("198.51.100.1", inviteID, "ciphertext-v1", delHash, 10*time.Minute, time.Now()); err != nil || code != http.StatusOK {
+		t.Fatalf("put hub1: code=%d err=%v", code, err)
+	}
+	hub1.Close()
+
+	// Re-open on same directory to simulate relay restart.
+	hub2 := NewHub("", nil, "test-2")
+	if err := hub2.EnableRooms(dir); err != nil {
+		t.Fatalf("EnableRooms hub2: %v", err)
+	}
+	defer hub2.Close()
+
+	entry, code, err := hub2.invites.get("198.51.100.2", inviteID, time.Now())
+	if err != nil || code != http.StatusOK || entry.blob != "ciphertext-v1" {
+		t.Fatalf("expected persisted invite after restart, got code=%d err=%v entry=%+v", code, err, entry)
+	}
+	if _, code, err := hub2.invites.put("198.51.100.2", inviteID, "hijack", strings.Repeat("b", 64), time.Minute, time.Now()); code != http.StatusConflict || err == nil {
+		t.Fatalf("expected 409 conflict on persisted slot, got code=%d err=%v", code, err)
+	}
+	if code, err := hub2.invites.delete(inviteID, "wrong", time.Now()); code != http.StatusForbidden || err == nil {
+		t.Fatalf("expected 403 wrong delete token, got code=%d err=%v", code, err)
+	}
+	if code, err := hub2.invites.delete(inviteID, delSecret, time.Now()); code != http.StatusOK || err != nil {
+		t.Fatalf("expected 200 delete, got code=%d err=%v", code, err)
+	}
+	if _, code, err := hub2.invites.get("198.51.100.3", inviteID, time.Now()); code != http.StatusNotFound || err == nil {
+		t.Fatalf("expected 404 after persisted delete, got code=%d err=%v", code, err)
+	}
+}

@@ -251,7 +251,7 @@ input { border: none; outline: none; background: transparent; }
 
 /* SVG Chart */
 .chart-box { position: relative; width: 100%; }
-.chart-svg { width: 100%; display: block; overflow: visible; }
+.chart-svg { width: 100%; display: block; overflow: hidden; }
 .chart-tip {
   position: absolute; pointer-events: none; z-index: 30;
   background: var(--card); color: var(--ink);
@@ -583,24 +583,42 @@ async function doPruneTest() {
 
 function renderTrendSVG(dailyAsc, metric) {
   const W = 720, H = 232;
-  const padL = 46, padR = 16, padT = 16, padB = 28;
+  const dualAxis = metric === 'activated' || metric === 'turns';
+  const padL = 46, padR = dualAxis ? 44 : 16, padT = 22, padB = 28;
   const pw = W - padL - padR, ph = H - padT - padB;
   const n = dailyAsc.length;
   if (!n) return '<div class="card-sub" style="padding:48px 0;text-align:center">当前时间窗内暂无上报记录</div>';
 
   const getVals = (d) => {
-    if (metric === 'active') return { primary: d.activeInstalls, secondary: d.newInstalls, pColor: '#2383e2', sColor: '#0f7b6c' };
-    if (metric === 'activated') return { primary: d.activatedInstalls || 0, secondary: d.activeTopics24h || 0, pColor: '#0f7b6c', sColor: '#c47f17' };
-    if (metric === 'turns') return { primary: d.agentTurns24h || 0, secondary: d.activeTopics24h || 0, pColor: '#c47f17', sColor: '#2383e2' };
-    if (metric === 'tokens') return { primary: d.tokens24h || 0, cache: d.cacheReadTokens24h || 0, pColor: '#2383e2', sColor: '#0f7b6c' };
-    return { primary: d.activeInstalls, secondary: d.newInstalls, pColor: '#0f7b6c', sColor: '#2383e2' };
+    if (metric === 'active') return { primary: d.activeInstalls || 0, secondary: d.newInstalls || 0, pColor: 'var(--blue)', sColor: 'var(--green)' };
+    if (metric === 'activated') return { primary: d.activatedInstalls || 0, secondary: d.activeTopics24h || 0, pColor: 'var(--green)', sColor: 'var(--amber)' };
+    if (metric === 'turns') return { primary: d.agentTurns24h || 0, secondary: d.activeTopics24h || 0, pColor: 'var(--amber)', sColor: 'var(--blue)' };
+    if (metric === 'tokens') return { primary: d.tokens24h || 0, cache: d.cacheReadTokens24h || 0, pColor: 'var(--blue)', sColor: 'var(--green)' };
+    return { primary: d.activeInstalls || 0, secondary: d.newInstalls || 0, pColor: 'var(--green)', sColor: 'var(--blue)' };
   };
 
+  const calcNiceMax = (m) => {
+    const v = Math.max(1, Number(m || 0));
+    if (v <= 4) return 4;
+    return Math.ceil((v * 1.15) / 4) * 4;
+  };
+  const fmtAxis = (val) => metric === 'tokens'
+    ? fmtTok(val)
+    : (val >= 1000 ? (val / 1000).toFixed(1) + 'K' : String(Math.round(val)));
+
   const vals = dailyAsc.map(getVals);
-  const maxVal = Math.max(1, ...vals.map(v => v.primary));
-  const niceMax = maxVal <= 10 ? Math.ceil(maxVal / 2) * 2 : maxVal * 1.15;
+  const maxVal = metric === 'tokens'
+    ? Math.max(1, ...vals.map(v => Math.max(v.primary, v.cache)))
+    : (dualAxis
+      ? Math.max(1, ...vals.map(v => v.primary))
+      : Math.max(1, ...vals.map(v => Math.max(v.primary, v.secondary))));
+  const niceMax = calcNiceMax(maxVal);
+  const niceSecMax = dualAxis
+    ? calcNiceMax(Math.max(1, ...vals.map(v => v.secondary)))
+    : niceMax;
   const xOf = (i) => n === 1 ? padL + pw / 2 : padL + (i + 0.5) * (pw / n);
-  const yOf = (v) => padT + ph - (v / niceMax) * ph;
+  const clampH = (val, scale) => Math.min(ph, Math.max(0, (Math.max(0, Number(val || 0)) / scale) * ph));
+  const yOf = (v) => padT + ph - clampH(v, niceMax);
   const barW = Math.min(34, Math.max(10, (pw / n) * 0.42));
 
   let grid = '';
@@ -608,26 +626,37 @@ function renderTrendSVG(dailyAsc, metric) {
     const val = (niceMax * t) / 4;
     const y = yOf(val);
     grid += `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--grid-line)" stroke-width="1" />`;
-    const lbl = metric === 'tokens' ? fmtTok(val) : (val >= 1000 ? (val / 1000).toFixed(1) + 'K' : Math.round(val));
-    grid += `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--ink-3)" font-size="10.5" font-family="var(--font-mono)">${lbl}</text>`;
+    grid += `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="${dualAxis ? vals[0].pColor : 'var(--ink-3)'}" fill-opacity="${dualAxis ? '0.85' : '1'}" font-size="10.5" font-family="var(--font-mono)">${fmtAxis(val)}</text>`;
+    if (dualAxis) {
+      const secVal = (niceSecMax * t) / 4;
+      grid += `<text x="${W - padR + 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="${vals[0].sColor}" fill-opacity="0.85" font-size="10.5" font-family="var(--font-mono)">${fmtAxis(secVal)}</text>`;
+    }
   }
 
   let series = '';
   if (metric === 'tokens') {
     vals.forEach((v, i) => {
       const cx = xOf(i);
-      const hTotal = (v.primary / niceMax) * ph;
-      const hCache = (v.cache / niceMax) * ph;
+      const hTotal = clampH(v.primary, niceMax);
+      const hCache = Math.min(hTotal, clampH(v.cache, niceMax));
       const hNon = Math.max(0, hTotal - hCache);
-      const yTop = padT + ph - hTotal;
-      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, hCache).toFixed(1)}" rx="3" fill="rgba(15,123,108,0.28)" />`;
-      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - hNon).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, hNon).toFixed(1)}" rx="2" fill="#2383e2" />`;
+      const drawNon = hNon > 0 ? Math.min(ph, Math.max(1, hNon)) : 0;
+      const drawCache = hCache > 0 ? Math.min(ph - drawNon, Math.max(1, hCache)) : 0;
+      if (drawCache > 0) {
+        series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - drawNon - drawCache).toFixed(1)}" width="${barW.toFixed(1)}" height="${drawCache.toFixed(1)}" rx="3" fill="rgba(15,123,108,0.28)" />`;
+      }
+      if (drawNon > 0) {
+        series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - drawNon).toFixed(1)}" width="${barW.toFixed(1)}" height="${drawNon.toFixed(1)}" rx="2" fill="var(--blue)" />`;
+      }
     });
   } else {
     vals.forEach((v, i) => {
       const cx = xOf(i);
-      const hSec = (v.secondary / niceMax) * ph;
-      series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - hSec).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, hSec).toFixed(1)}" rx="4" fill="${v.sColor}" fill-opacity="0.20" />`;
+      const hSec = clampH(v.secondary, niceSecMax);
+      if (hSec > 0) {
+        const drawH = Math.min(ph, Math.max(2, hSec));
+        series += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + ph - drawH).toFixed(1)}" width="${barW.toFixed(1)}" height="${drawH.toFixed(1)}" rx="4" fill="${v.sColor}" fill-opacity="0.20" />`;
+      }
     });
     if (n > 1) {
       const pts = vals.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v.primary).toFixed(1)}`).join(' ');
@@ -887,9 +916,9 @@ function renderDashboard() {
 
   const metricTitles = {
     active: ['日活与新增装机趋势（UTC 日）', '蓝线：当日活跃设备 · 浅绿柱：当日新增'],
-    activated: ['每日真实开口设备 & 活跃话题', '绿线：产生对话/Token 设备 · 浅琥珀柱：活跃话题'],
+    activated: ['每日真实开口设备 & 活跃话题', '绿线（左轴）：产生对话/Token 设备 · 浅琥珀柱（右轴）：活跃话题'],
     retention: ['活跃与新增走势（配合右侧 Cohort 留存矩阵）', '绿线：日活跃设备 · 浅蓝柱：当日新增'],
-    turns: ['每日 24h Agent 对话轮次', '琥珀线：总对话轮次 · 浅蓝柱：活跃话题数'],
+    turns: ['每日 24h Agent 对话轮次', '琥珀线（左轴）：总对话轮次 · 浅蓝柱（右轴）：活跃话题数'],
     tokens: ['每日 24h Token 消耗（分层堆叠）', '深蓝：非缓存输入/输出 · 浅松石青：Cache Read'],
   };
   const [chartTitle, chartSub] = metricTitles[state.metric] || metricTitles.active;
@@ -1207,9 +1236,9 @@ function bindDashboardEvents() {
         const cPct = d.tokens24h ? (d.cacheReadTokens24h * 100 / d.tokens24h).toFixed(1) + '%' : '-';
         tip.innerHTML = `
           <div class="chart-tip-day">${d.day} (UTC)</div>
-          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#2383e2"></i>日活跃设备</span><strong class="mono">${d.activeInstalls} 台</strong></div>
-          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#0f7b6c"></i>当日新增</span><strong class="mono">+${d.newInstalls}</strong></div>
-          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#c47f17"></i>24h 轮次</span><strong class="mono">${fmtInt(d.agentTurns24h)}</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:var(--blue)"></i>日活跃设备</span><strong class="mono">${d.activeInstalls} 台</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:var(--green)"></i>开口 / 新增</span><strong class="mono">${d.activatedInstalls || 0} 台 / +${d.newInstalls}</strong></div>
+          <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:var(--amber)"></i>活跃话题 / 轮次</span><strong class="mono">${fmtInt(d.activeTopics24h)} / ${fmtInt(d.agentTurns24h)}</strong></div>
           <div class="chart-tip-row"><span class="chart-tip-lbl"><i class="chart-tip-dot" style="background:#7d4bc0"></i>24h Tokens</span><strong class="mono">${fmtTok(d.tokens24h)} (${cPct})</strong></div>
         `;
         tip.classList.add('is-show');

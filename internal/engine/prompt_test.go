@@ -1171,3 +1171,102 @@ func TestConcurrentPeerIdentity(t *testing.T) {
 		t.Fatalf("unexpected concurrent peers: %s", got.Prompt)
 	}
 }
+
+func TestHistoryWindowProactiveMessageOnHotResume(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	msgs := []store.Message{
+		{ID: "u1", Seq: 1, SenderType: store.SenderUser, Content: "早", CreatedAt: now},
+		{ID: "a1", Seq: 2, SenderType: store.SenderAgent, AgentID: "claude", Status: store.StatusComplete, Content: "普通回复", CreatedAt: now.Add(time.Second)},
+		{ID: "p1", Seq: 3, SenderType: store.SenderAgent, AgentID: "claude", RoutingNote: "proactive:无穷模式防空转拍板", Status: store.StatusComplete, Content: "顺嘴提一嘴 #2587", CreatedAt: now.Add(2 * time.Second)},
+		{ID: "p2", Seq: 4, SenderType: store.SenderAgent, AgentID: "claude", RoutingNote: "proactive", Status: store.StatusComplete, Content: "喝水了吗", CreatedAt: now.Add(3 * time.Second)},
+	}
+	trigger := store.Message{ID: "u2", Seq: 5, SenderType: store.SenderUser, Content: "那边在干啥来着？", CreatedAt: now.Add(4 * time.Second)}
+	seen := map[string]bool{"u1": true, "a1": true}
+
+	zh := zhHistoryPrompt(t, msgs, trigger, true, seen, maxHistoryRunes, maxPerMsgRunes)
+	if !containsID(zh.DeliveredMessageIDs, "p1") || !containsID(zh.DeliveredMessageIDs, "p2") || containsID(zh.DeliveredMessageIDs, "a1") {
+		t.Fatalf("unexpected delivered IDs on hot resume: %v", zh.DeliveredMessageIDs)
+	}
+	for _, want := range []string{"Claude（你的后台主动提醒 · 来自：无穷模式防空转拍板）", "顺嘴提一嘴 #2587", "Claude（你的后台主动提醒）", "喝水了吗"} {
+		if !strings.Contains(zh.Prompt, want) {
+			t.Errorf("zh hot prompt missing %q:\n%s", want, zh.Prompt)
+		}
+	}
+	if strings.Contains(zh.Prompt, "普通回复") {
+		t.Errorf("normal own reply leaked on hot resume:\n%s", zh.Prompt)
+	}
+
+	en := enHistoryPrompt(t, msgs, trigger, true, seen, maxHistoryRunes, maxPerMsgRunes)
+	for _, want := range []string{"Claude (your background proactive message · From: 无穷模式防空转拍板)", "Claude (your background proactive message)"} {
+		if !strings.Contains(en.Prompt, want) {
+			t.Errorf("en hot prompt missing %q:\n%s", want, en.Prompt)
+		}
+	}
+	peer := testBuildTurnPrompt(store.Agent{ID: "codex"}, historyTestNames(), msgs, nil, false, trigger, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil)
+	if !strings.Contains(peer.Prompt, "Claude（后台主动提醒 · 来自：无穷模式防空转拍板）") {
+		t.Errorf("peer prompt missing proactive label:\n%s", peer.Prompt)
+	}
+
+	seen["p1"], seen["p2"] = true, true
+	again := zhHistoryPrompt(t, msgs, trigger, true, seen, maxHistoryRunes, maxPerMsgRunes)
+	if len(again.DeliveredMessageIDs) != 1 || again.DeliveredMessageIDs[0] != "u2" || strings.Contains(again.Prompt, "顺嘴提一嘴") {
+		t.Fatalf("proactive messages re-injected after seen: delivered=%v prompt=%s", again.DeliveredMessageIDs, again.Prompt)
+	}
+}
+
+func TestEngineHotResumeSeesOutOfBandProactiveMessageOnce(t *testing.T) {
+	t.Parallel()
+	var (
+		mu   sync.Mutex
+		reqs []runtime.RunRequest
+	)
+	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		reqs = append(reqs, req)
+		mu.Unlock()
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "cli-sess-companion-1"})
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收到"})
+	})
+	tp := mustTopicTitle(t, st, "daily-companion")
+
+	// Turn 1 establishes the persistent CLI session.
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 第一轮"})
+	eng.Wait()
+
+	// Out-of-band proactive message authored by background organizer as self.
+	if _, err := st.CreateMessage(context.Background(), store.Message{
+		TopicID:     tp.ID,
+		Channel:     store.ChannelPublic,
+		SenderType:  store.SenderAgent,
+		SenderName:  "Claude",
+		AgentID:     "claude",
+		Content:     "无穷模式防空转（#2587）之前定今天上午拍板",
+		RoutingNote: "proactive:无穷模式防空转拍板",
+		Status:      store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 2 resumes the same CLI session and must receive the unseen proactive message.
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 哎，那边是在干啥来着？"})
+	eng.Wait()
+	// Turn 3 must not re-inject the already delivered proactive message.
+	mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@claude 好的知道了"})
+	eng.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reqs) != 3 {
+		t.Fatalf("expected 3 runs, got %d", len(reqs))
+	}
+	if reqs[1].SessionID != "cli-sess-companion-1" {
+		t.Fatalf("turn 2 did not resume CLI session: %q", reqs[1].SessionID)
+	}
+	if !strings.Contains(reqs[1].Prompt, "无穷模式防空转（#2587）之前定今天上午拍板") || !strings.Contains(reqs[1].Prompt, "来自：无穷模式防空转拍板") {
+		t.Fatalf("turn 2 missed out-of-band proactive message:\n%s", reqs[1].Prompt)
+	}
+	if strings.Contains(reqs[2].Prompt, "无穷模式防空转（#2587）之前定今天上午拍板") {
+		t.Fatalf("turn 3 duplicated already-seen proactive message:\n%s", reqs[2].Prompt)
+	}
+}

@@ -99,15 +99,6 @@
   cursor: not-allowed;
 }
 
-.safety-policy-warn-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  font-size: 0.82143rem;
-  color: var(--danger);
-}
-
 /* Inline red auto-allow badge + popover */
 .safety-badge-anchor {
   position: relative;

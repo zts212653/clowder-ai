@@ -209,6 +209,9 @@ func (h *Hub) EnableRooms(dir string, opts ...RoomStoreOptions) error {
 	old := h.rooms
 	h.rooms = rs
 	h.mu.Unlock()
+	if h.invites != nil {
+		h.invites.attachDB(rs.db)
+	}
 	if h.mailbox != nil {
 		h.mailbox.attachDB(rs.db)
 	}
@@ -218,16 +221,62 @@ func (h *Hub) EnableRooms(dir string, opts ...RoomStoreOptions) error {
 	return nil
 }
 
-// Close stops any pending offline-grace timers and closes attached stores if enabled.
+// Close sends StatusGoingAway to active WebSockets, stops pending timers, and closes attached stores.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	for id, t := range h.offlineTimers {
 		t.Stop()
 		delete(h.offlineTimers, id)
 	}
+	daemons := make([]*hubDaemon, 0, len(h.daemons))
+	for id, d := range h.daemons {
+		daemons = append(daemons, d)
+		delete(h.daemons, id)
+	}
+	clients := make([]*hubClient, 0, len(h.clients))
+	for c := range h.clients {
+		clients = append(clients, c)
+		delete(h.clients, c)
+	}
+	clear(h.sessions)
 	rs := h.rooms
 	h.rooms = nil
 	h.mu.Unlock()
+
+	if len(clients)+len(daemons) > 0 {
+		var wg sync.WaitGroup
+		closeConn := func(conn *websocket.Conn, cancel context.CancelFunc) {
+			defer wg.Done()
+			if conn != nil {
+				_ = conn.Close(websocket.StatusGoingAway, "relay_restarting")
+			}
+			if cancel != nil {
+				cancel()
+			}
+		}
+		for _, c := range clients {
+			c.setCloseReason("relay_restarting")
+			wg.Add(1)
+			go closeConn(c.conn, c.cancel)
+		}
+		for _, d := range daemons {
+			d.setCloseReason("relay_restarting")
+			wg.Add(1)
+			go closeConn(d.conn, d.cancel)
+		}
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(800 * time.Millisecond):
+		}
+	}
+	if h.invites != nil {
+		h.invites.attachDB(nil)
+	}
 	if h.mailbox != nil {
 		h.mailbox.attachDB(nil)
 	}

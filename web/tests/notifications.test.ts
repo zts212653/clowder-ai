@@ -10,11 +10,17 @@ import {
   detectTopicAlert,
   detectWorkAlert,
   evaluateAlertDelivery,
+  getBrandIconSrc,
   getDesktopPermissionState,
+  getThemeDarkSnapshot,
   normalizeNotificationPrefs,
   refreshDesktopPermissionState,
   requestDesktopPermission,
+  resetBrowserAttentionBadgeForTest,
+  setBrowserFaviconTheme,
   shouldCoalesceTopicAlert,
+  subscribeThemeDark,
+  updateBrowserAttentionBadge,
 } from "../src/lib/notifications.ts";
 
 function makeTopic(overrides: Partial<Topic> = {}): Topic {
@@ -363,5 +369,65 @@ test("desktop bridge permission flow bypasses browser Notification API", async (
   } finally {
     setDesktopBridgeForTest(null);
     globalThis.fetch = origFetch;
+  }
+});
+
+test("setBrowserFaviconTheme switches light/dark favicon links and notifies subscribers", () => {
+  const origDoc = globalThis.document;
+  const pngLink = {
+    href: "/favicon-32x32.png",
+    type: "image/png",
+    getAttribute: (k: string) => (k === "type" ? "image/png" : k === "href" ? pngLink.href : null),
+  };
+  const icoLink = {
+    href: "/favicon.ico",
+    type: "",
+    getAttribute: (k: string) => (k === "href" ? icoLink.href : null),
+  };
+  (globalThis as unknown as { document: unknown }).document = {
+    documentElement: { dataset: { theme: "light" } },
+    querySelector: (sel: string) => (sel.includes("image/png") ? pngLink : icoLink),
+    querySelectorAll: () => [icoLink, pngLink],
+  };
+
+  resetBrowserAttentionBadgeForTest();
+  let notified = 0;
+  const unsub = subscribeThemeDark(() => {
+    notified += 1;
+  });
+
+  try {
+    setBrowserFaviconTheme(false);
+    assert.equal(getThemeDarkSnapshot(), false);
+    assert.equal(getBrandIconSrc("favicon"), "/favicon-32x32.png");
+    assert.equal(getBrandIconSrc("icon192"), "/icon-192.png");
+    assert.equal(pngLink.href, "/favicon-32x32.png");
+    assert.equal(icoLink.href, "/favicon.ico");
+    assert.equal(notified, 1);
+
+    setBrowserFaviconTheme(true);
+    assert.equal(getThemeDarkSnapshot(), true);
+    assert.equal(getBrandIconSrc("favicon", true), "/favicon-32x32-dark.png");
+    assert.equal(getBrandIconSrc("icon192", true), "/icon-192-dark.png");
+    assert.equal(pngLink.href, "/favicon-32x32-dark.png");
+    assert.equal(icoLink.href, "/favicon-dark.ico");
+    assert.equal(notified, 2);
+
+    // Repeating same theme does not re-notify.
+    setBrowserFaviconTheme(true);
+    assert.equal(notified, 2);
+
+    // Clean badge returns to the active dark favicon.
+    updateBrowserAttentionBadge(0, false);
+    assert.equal(pngLink.href, "/favicon-32x32-dark.png");
+
+    // Flipping back to light restores light favicon links.
+    setBrowserFaviconTheme(false);
+    assert.equal(pngLink.href, "/favicon-32x32.png");
+    assert.equal(icoLink.href, "/favicon.ico");
+  } finally {
+    unsub();
+    resetBrowserAttentionBadgeForTest();
+    (globalThis as unknown as { document: unknown }).document = origDoc;
   }
 });
