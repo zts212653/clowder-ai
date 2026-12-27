@@ -444,6 +444,16 @@ func (cs *configStore) HasActivePairing() bool {
 	return cs.ticket != nil && time.Now().Before(cs.ticket.expiresAt)
 }
 
+// isAuthorizedClient reports whether (clientID, signPub) matches a paired browser/phone client
+// or a paired same-sovereignty OwnedNode (used by peer desktop UIs without browser-side key storage).
+func (cfg Config) isAuthorizedClient(clientID, signPub string) bool {
+	return slices.ContainsFunc(cfg.Clients, func(c PairedClient) bool {
+		return c.ClientID == clientID && c.SignPub == signPub
+	}) || slices.ContainsFunc(cfg.Nodes, func(n OwnedNode) bool {
+		return n.DeviceID == clientID && n.SignPub == signPub
+	})
+}
+
 // AuthenticateClient checks whether a client is already paired or holds a valid one-time pairProof.
 // Returns (newlyPaired, error).
 func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clientKind string, transcript, pairProof []byte) (bool, error) {
@@ -468,6 +478,17 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clie
 			if kind != "" && next.Clients[i].ClientKind == "" {
 				next.Clients[i].ClientKind = kind
 			}
+			_ = cs.commitLocked(next)
+			return false, nil
+		}
+	}
+	for i := range cs.cfg.Nodes {
+		if cs.cfg.Nodes[i].DeviceID == clientID {
+			if cs.cfg.Nodes[i].SignPub != signPubB64 {
+				return false, errors.New("client public key mismatch")
+			}
+			next := cloneConfig(cs.cfg)
+			next.Nodes[i].LastSeenAt = now
 			_ = cs.commitLocked(next)
 			return false, nil
 		}
@@ -534,8 +555,11 @@ func (cs *configStore) revoke(nodeID, clientID string) (map[string]bool, error) 
 		return nil, ErrNodeNotFound
 	}
 	removed := map[string]bool{}
+	if nodeID != "" {
+		removed[nodeID] = true
+	}
 	next.Clients = slices.DeleteFunc(next.Clients, func(c PairedClient) bool {
-		if (clientID != "" && c.ClientID == clientID) || (nodeID != "" && c.NodeID == nodeID) {
+		if (clientID != "" && c.ClientID == clientID) || (nodeID != "" && (c.NodeID == nodeID || c.ClientID == nodeID)) {
 			removed[c.ClientID] = true
 			return true
 		}

@@ -13,7 +13,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 
@@ -73,7 +72,7 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 	// the live grant here so Close/revoke cannot miss a half-built session.
 	cfg, _ := m.store.snapshot()
 	if ctx.Err() != nil || m.closed || m.policy.DisableRemoteDevices || !cfg.Enabled || (!isDirect && m.activeConn != conn) ||
-		!slices.ContainsFunc(cfg.Clients, func(c PairedClient) bool { return c.ClientID == sess.clientID && c.SignPub == initMsg.ClientSignPub }) {
+		!cfg.isAuthorizedClient(sess.clientID, initMsg.ClientSignPub) {
 		m.mu.Unlock()
 		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
 		return

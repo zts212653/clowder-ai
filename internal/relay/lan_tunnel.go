@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -115,6 +116,42 @@ func (m *Manager) RefreshNode(node OwnedNode) {
 
 func (m *Manager) RemoveNode(deviceID string) error {
 	return m.revoke(strings.TrimSpace(deviceID), "")
+}
+
+// SignDesktopHandshakeInit signs an outbound E2EE hs_init transcript using this daemon's
+// persistent relay.json identity so desktop WebViews never store CryptoKeys in IndexedDB.
+func (m *Manager) SignDesktopHandshakeInit(targetDeviceID, clientEphPub, clientNonce string) (clientID, clientSignPub, sigB64 string, err error) {
+	if err := m.CheckRemoteAccess(); err != nil {
+		return "", "", "", err
+	}
+	id := m.Identity()
+	if id == nil {
+		return "", "", "", errors.New("relay identity unavailable")
+	}
+	target := strings.TrimSpace(targetDeviceID)
+	ephPub := strings.TrimSpace(clientEphPub)
+	nonce := strings.TrimSpace(clientNonce)
+	if target == "" || target == id.DeviceID() {
+		return "", "", "", errors.New("invalid target deviceId")
+	}
+	ephRaw, err := DecodeB64U(ephPub)
+	if err != nil {
+		return "", "", "", errors.New("invalid clientEphPub")
+	}
+	if _, err := ParsePublicKeyRaw(ephRaw); err != nil {
+		return "", "", "", errors.New("invalid clientEphPub")
+	}
+	nonceRaw, err := DecodeB64U(nonce)
+	if err != nil || len(nonceRaw) != 16 {
+		return "", "", "", errors.New("invalid clientNonce")
+	}
+	clientID = id.DeviceID()
+	t1 := BuildHandshakeInitTranscript(target, clientID, ephPub, nonce)
+	sig, err := id.Sign(t1)
+	if err != nil {
+		return "", "", "", err
+	}
+	return clientID, B64U(id.PublicBytes()), B64U(sig), nil
 }
 
 // CheckRemoteAccess gates owned devices independently of shared friend/group transports.

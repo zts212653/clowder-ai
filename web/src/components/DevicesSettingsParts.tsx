@@ -354,11 +354,8 @@ export function DevicesConnectedHostsSection({
     try {
       let deviceName = "";
       try {
-        const clientIdPub = await relayClient.getClientIdentityPublic();
         const node = await pairLocalOwnedDevice({
           pairingUrl: raw,
-          clientId: clientIdPub.clientId,
-          clientSignPub: clientIdPub.clientSignPub,
           clientName: localDeviceName?.trim() || undefined,
         });
         await relayClient.refreshOwnedNodes();

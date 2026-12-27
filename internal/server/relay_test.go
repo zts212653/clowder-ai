@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -64,6 +66,28 @@ func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/relay/pair", nil), http.StatusOK, &officialPair)
 	if !strings.HasPrefix(officialPair.URL, officialURL+"/#pair=") || !strings.Contains(officialPair.QRSVG, "<svg") {
 		t.Fatalf("unexpected official pairing response: url=%q", officialPair.URL)
+	}
+	// Local desktop handshake signing returns a verifiable ECDSA P-256 signature for relay.json's identity.
+	ephKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ephB64 := relay.B64U(ephKey.PublicKey().Bytes())
+	nonceRaw, _ := relay.RandomBytes(16)
+	nonceB64 := relay.B64U(nonceRaw)
+	var signed struct {
+		ClientID      string `json:"clientId"`
+		ClientSignPub string `json:"clientSignPub"`
+		Sig           string `json:"sig"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/devices/handshake-sign", map[string]any{
+		"deviceId": "peer-device-1", "clientEphPub": ephB64, "clientNonce": nonceB64,
+	}), http.StatusOK, &signed)
+	pubRaw, _ := relay.DecodeB64U(signed.ClientSignPub)
+	sigRaw, _ := relay.DecodeB64U(signed.Sig)
+	t1 := relay.BuildHandshakeInitTranscript("peer-device-1", signed.ClientID, ephB64, nonceB64)
+	if signed.ClientID != st.DeviceID || !relay.VerifyRawSignature(pubRaw, t1, sigRaw) {
+		t.Fatalf("desktop handshake-sign returned unverifiable signature: %+v", signed)
 	}
 
 	// 3. Configure custom relayUrl + token + deviceName, and create one-time QR pairing ticket.
@@ -238,6 +262,7 @@ func TestServerHostPluginRelayPolicyEnforcementAndFriendsLANOnly(t *testing.T) {
 		method, path string
 		body         any
 	}{
+		{http.MethodPost, "/api/v1/devices/handshake-sign", map[string]any{"deviceId": "d1", "clientEphPub": "x", "clientNonce": "y"}},
 		{http.MethodPost, "/api/v1/devices/send", map[string]any{"device": "d1", "text": "blocked"}},
 		{http.MethodPost, "/api/v1/devices/d1/probe", nil},
 		{http.MethodPut, "/api/v1/relay/config", map[string]any{"enabled": true}},
