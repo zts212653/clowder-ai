@@ -518,3 +518,41 @@ func TestTopicGitStatusAndDiffWorktrees(t *testing.T) {
 		t.Fatalf("expected 403 for unrelated repo outside topic worktrees, got %d", code)
 	}
 }
+
+func TestInspectGitBranchStatusCapsLargeDiffsAndSkipsNumstat(t *testing.T) {
+	t.Parallel()
+	var nsBuf bytes.Buffer
+	for i := 0; i < maxGitBranchDiffFiles+100; i++ {
+		nsBuf.WriteString("M\x00dir/file_")
+		nsBuf.WriteString(strings.Repeat("0", 4))
+		nsBuf.WriteString(string(rune('a' + i%26)))
+		nsBuf.WriteString("_")
+		nsBuf.WriteString(string(rune('0' + (i/100)%10)))
+		nsBuf.WriteString(string(rune('0' + (i/10)%10)))
+		nsBuf.WriteString(string(rune('0' + i%10)))
+		nsBuf.WriteString(".go\x00")
+	}
+	var calls [][]string
+	runner := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string(nil), args...))
+		switch {
+		case len(args) > 0 && args[0] == "status":
+			return []byte("# branch.head upstream-next\x00"), nil
+		case len(args) > 0 && args[0] == "merge-base":
+			return []byte("abc1234\n"), nil
+		case len(args) >= 2 && args[0] == "diff" && args[1] == "--name-status":
+			return nsBuf.Bytes(), nil
+		default:
+			t.Fatalf("unexpected git call when branch diff exceeds cap: %v", args)
+			return nil, nil
+		}
+	}
+	st := inspectGitBranchStatusWithRunner(context.Background(), store.Project{ID: "p1", Name: "repo", Path: "/repo"}, "mainhead", runner)
+	if !st.FilesTruncated || st.TotalFiles != maxGitBranchDiffFiles+100 || len(st.Files) != maxGitBranchDiffFiles {
+		t.Fatalf("expected capped branch diff (%d/%d truncated=true), got len=%d total=%d truncated=%v",
+			maxGitBranchDiffFiles, maxGitBranchDiffFiles+100, len(st.Files), st.TotalFiles, st.FilesTruncated)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected exactly 3 git calls (status, merge-base, diff --name-status) skipping numstat, got %d: %v", len(calls), calls)
+	}
+}

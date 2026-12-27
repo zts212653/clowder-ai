@@ -231,7 +231,11 @@ function SceneChangeGroupHead({
   const visibleAgents = (repo.agents ?? []).slice(0, 2);
   const canJumpTopic = Boolean(onSelectTopic && repo.topicId && !repo.isCurrentTopic);
   const hasQuickActions = Boolean(onBrowseWorktree || canJumpTopic);
-  const countLabel = committedOnly ? L(`${aheadMain} 提交`, `${aheadMain}c`) : String(files.length);
+  const countLabel = committedOnly
+    ? L(`${aheadMain} 提交`, `${aheadMain}c`)
+    : repo.filesTruncated
+      ? `${files.length}+`
+      : String(files.length);
 
   return (
     <div
@@ -522,18 +526,28 @@ export function SceneChangesList({
                     </button>
                   </div>
                 ) : (
-                  files.map((file) => (
-                    <SceneChangeFileRow
-                      key={file.path}
-                      repo={repo}
-                      file={file}
-                      diffScope={diffScope}
-                      indented
-                      openTabIds={openTabIds}
-                      onOpenDiff={onOpenDiff}
-                      onQuoteFile={onQuoteFile}
-                    />
-                  ))
+                  <>
+                    {files.map((file) => (
+                      <SceneChangeFileRow
+                        key={file.path}
+                        repo={repo}
+                        file={file}
+                        diffScope={diffScope}
+                        indented
+                        openTabIds={openTabIds}
+                        onOpenDiff={onOpenDiff}
+                        onQuoteFile={onQuoteFile}
+                      />
+                    ))}
+                    {repo.filesTruncated && (
+                      <div className="tree-meta" style={{ paddingLeft: 22 }}>
+                        {L(
+                          `仅展示前 ${files.length} 个变更文件（共 ${repo.totalFiles ?? files.length} 个）`,
+                          `Showing first ${files.length} of ${repo.totalFiles ?? files.length} changed files`,
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}

@@ -149,6 +149,8 @@ func resolveMergeBaseWithRunner(ctx context.Context, repoPath, baseRef string, r
 	return strings.TrimSpace(string(out))
 }
 
+const maxGitBranchDiffFiles = 500
+
 func inspectGitBranchStatusWithRunner(ctx context.Context, proj store.Project, baseRef string, runner gitRunnerFunc) gitRepoStatus {
 	res := inspectGitRepoStatusWithRunner(ctx, proj, runner)
 	if !res.IsGitRepo || res.Error != "" || strings.TrimSpace(baseRef) == "" {
@@ -163,18 +165,9 @@ func inspectGitBranchStatusWithRunner(ctx context.Context, proj store.Project, b
 		return res
 	}
 	files := parseGitDiffNameStatusZ(proj.Path, nsOut)
-	stats := map[string]gitNumstatPair{}
-	if len(files) > 0 {
-		if numOut, nErr := runner(ctx, proj.Path, "diff", "--numstat", "-z", mb); nErr == nil {
-			parseGitNumstatZ(numOut, stats)
-		}
-	}
 	seen := make(map[string]struct{}, len(files))
-	for i := range files {
-		st := stats[files[i].RelPath]
-		files[i].Additions = st.add
-		files[i].Deletions = st.del
-		seen[files[i].RelPath] = struct{}{}
+	for _, f := range files {
+		seen[f.RelPath] = struct{}{}
 	}
 	// Preserve untracked files from working tree status (git diff <base> only covers tracked paths).
 	for _, f := range res.Files {
@@ -188,6 +181,29 @@ func inspectGitBranchStatusWithRunner(ctx context.Context, proj store.Project, b
 	sort.Slice(files, func(i, j int) bool {
 		return strings.ToLower(files[i].RelPath) < strings.ToLower(files[j].RelPath)
 	})
+
+	totalFiles := len(files)
+	if totalFiles > maxGitBranchDiffFiles {
+		res.FilesTruncated = true
+		res.TotalFiles = totalFiles
+		res.Files = files[:maxGitBranchDiffFiles]
+		return res
+	}
+
+	stats := map[string]gitNumstatPair{}
+	if len(files) > 0 {
+		if numOut, nErr := runner(ctx, proj.Path, "diff", "--numstat", "-z", mb); nErr == nil {
+			parseGitNumstatZ(numOut, stats)
+		}
+	}
+	for i := range files {
+		if files[i].Status == "U" {
+			continue
+		}
+		st := stats[files[i].RelPath]
+		files[i].Additions = st.add
+		files[i].Deletions = st.del
+	}
 	res.Files = files
 	return res
 }
