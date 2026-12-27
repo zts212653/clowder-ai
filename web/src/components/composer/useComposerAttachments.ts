@@ -15,15 +15,19 @@ import {
   appendQuoteBlockToDraftText,
   formatQuoteBlockAppendText,
 } from "../../lib/selectionQuote";
+import {
+  formatAttachmentOversizeMessage,
+  getAttachmentUploadLimitBytes,
+} from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { extractPastedLoopLinks } from "../../lib/loopLink";
 import { fetchAttachmentsAsFiles, resolvePastedUserMessage } from "../../lib/messageCopy";
+import { relayClient } from "../../lib/relayClient";
 import { extractPastedTopicLinks } from "../../lib/topicLink";
 import type { RichComposerHandle } from "./RichComposerInput";
 import {
   LONG_PASTE_CHAR_THRESHOLD,
   LONG_PASTE_LINE_THRESHOLD,
-  MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_MSG,
   makeLocalId,
   normalizePastedFile,
@@ -60,7 +64,8 @@ function enqueueSingleAttachment({
   const isText = Boolean(pastedText) || file.type.startsWith("text/");
   const lines = pastedText ? pastedText.split(/\r?\n/).length : undefined;
 
-  if (file.size > MAX_ATTACHMENT_BYTES) {
+  const isRemote = relayClient.isRemoteMode();
+  if (file.size > getAttachmentUploadLimitBytes(isRemote)) {
     onDraftChange((prev) => ({
       ...prev,
       attachments: [
@@ -74,10 +79,12 @@ function enqueueSingleAttachment({
           isText,
           lines,
           status: "error",
-          error: L(
-            "超过 32 MB（本地文件请复制后粘贴或点回形针选取路径，无需上传）",
-            "Exceeds 32 MB (for local files, paste their path or use the paperclip button instead of uploading)",
-          ),
+          error: isRemote
+            ? formatAttachmentOversizeMessage(file.name, true)
+            : L(
+                "超过 32 MB（本地文件请复制后粘贴或点回形针选取路径，无需上传）",
+                "Exceeds 32 MB (for local files, paste their path or use the paperclip button instead of uploading)",
+              ),
           pastedText,
         },
       ],

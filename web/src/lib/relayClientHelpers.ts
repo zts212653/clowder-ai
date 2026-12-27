@@ -14,6 +14,7 @@ import {
   type PairedHost,
 } from "./relayCrypto.ts";
 import { tr } from "./i18n.ts";
+import type { Locale } from "./api.ts";
 
 export interface RelayHostState extends PairedHost {
   online: boolean;
@@ -114,9 +115,80 @@ export interface PendingHandshake {
 }
 
 export const ACTIVE_HOST_STORAGE_KEY = "clowder.relay.activeHostId";
+// Keep in sync with internal/relay/ws_transport.go (wsMaxSendEnvelope / MaxTunnelRawMediaBytes).
+export const RELAY_MAX_SEND_ENVELOPE_BYTES = 15 * 1024 * 1024;
+export const RELAY_MAX_RAW_UPLOAD_BYTES = 8 * 1024 * 1024;
 export const td = new TextDecoder();
 export const te = new TextEncoder();
 export const SUPPORTS_GZIP_STREAM = typeof DecompressionStream !== "undefined";
+
+/**
+ * Estimates the serialized outer relay envelope byte size for a UTF-8 plaintext frame.
+ * Mirrors internal/relay/daemon_tunnel.go: (len(pt)+64)*4/3+256.
+ * When envelopeOverheadBytes exceeds 256 (e.g. unusually long IDs), uses the larger overhead.
+ */
+export function estimateEncryptedEnvelopeBytes(
+  plaintextBytes: number,
+  envelopeOverheadBytes = 256,
+): number {
+  const safePt = Math.max(0, plaintextBytes);
+  const overhead = Math.max(256, envelopeOverheadBytes);
+  return Math.floor(((safePt + 64) * 4) / 3) + overhead;
+}
+
+export function formatRelayFrameTooLargeMessage(): string {
+  return tr(
+    "发送内容超过远程中继 15 MiB 封包上限，未发送（当前连接不受影响）。附件建议控制在 8 MB 以内，或改用局域网/本机直连。",
+    "Payload exceeds the 15 MiB remote relay frame limit and was not sent (connection unaffected). Keep attachments within 8 MB or use LAN/local direct mode.",
+  );
+}
+
+export function formatRemoteUploadTooLargeMessage(fileName?: string, locale?: Locale): string {
+  const name = fileName || tr("文件", "File", locale);
+  return tr(
+    `${name} 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）`,
+    `${name} exceeds the 8 MB remote relay limit (up to 32 MB on LAN/local)`,
+    locale,
+  );
+}
+
+function base64EncodedLength(rawBytes: number): number {
+  if (rawBytes <= 0) return 0;
+  return Math.ceil(rawBytes / 3) * 4;
+}
+
+/**
+ * Computes a conservative lower bound on raw request body byte length without
+ * reading Blob/File contents into memory, so oversized uploads fail before allocation.
+ */
+export function estimateTunnelBodyMinBytes(body: BodyInit): number | null {
+  if (typeof body === "string") return body.length;
+  if (body instanceof Uint8Array) return body.byteLength;
+  if (body instanceof ArrayBuffer) return body.byteLength;
+  if (ArrayBuffer.isView(body)) return body.byteLength;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return body.size;
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    let total = 0;
+    for (const [key, value] of body.entries()) {
+      total += key.length;
+      if (typeof value === "string") {
+        total += value.length;
+      } else {
+        total += value.size;
+      }
+    }
+    return total;
+  }
+  return null;
+}
+
+function assertRawBodyWithinEnvelopeBudget(rawBytes: number): void {
+  if (
+    estimateEncryptedEnvelopeBytes(base64EncodedLength(rawBytes)) > RELAY_MAX_SEND_ENVELOPE_BYTES
+  ) {
+    throw new Error(formatRelayFrameTooLargeMessage());
+  }
+}
 
 export async function gunzipBytes(compressed: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream("gzip");
@@ -260,19 +332,29 @@ export async function encodeTunnelRequestPayload(init?: RequestInit): Promise<{
   }
   let bodyB64: string | undefined;
   if (init?.body != null) {
+    const minRawBytes = estimateTunnelBodyMinBytes(init.body);
+    if (minRawBytes !== null) {
+      assertRawBodyWithinEnvelopeBudget(minRawBytes);
+    }
     if (typeof init.body === "string") {
-      bodyB64 = b64StdEncode(te.encode(init.body));
+      const encoded = te.encode(init.body);
+      assertRawBodyWithinEnvelopeBudget(encoded.byteLength);
+      bodyB64 = b64StdEncode(encoded);
     } else if (init.body instanceof Uint8Array) {
       bodyB64 = b64StdEncode(init.body);
     } else if (init.body instanceof ArrayBuffer) {
       bodyB64 = b64StdEncode(new Uint8Array(init.body));
     } else if (typeof Blob !== "undefined" && init.body instanceof Blob) {
-      bodyB64 = b64StdEncode(new Uint8Array(await init.body.arrayBuffer()));
+      const buf = new Uint8Array(await init.body.arrayBuffer());
+      assertRawBodyWithinEnvelopeBudget(buf.byteLength);
+      bodyB64 = b64StdEncode(buf);
     } else if (typeof FormData !== "undefined" && init.body instanceof FormData) {
       const res = new Response(init.body);
       const ct = res.headers.get("Content-Type");
       if (ct) headers["Content-Type"] = ct;
-      bodyB64 = b64StdEncode(new Uint8Array(await res.arrayBuffer()));
+      const buf = new Uint8Array(await res.arrayBuffer());
+      assertRawBodyWithinEnvelopeBudget(buf.byteLength);
+      bodyB64 = b64StdEncode(buf);
     }
   }
   return { method, headers, bodyB64 };

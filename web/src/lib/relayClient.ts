@@ -16,14 +16,18 @@ import {
 import { tr } from "./i18n.ts";
 import {
   ACTIVE_HOST_STORAGE_KEY,
+  RELAY_MAX_SEND_ENVELOPE_BYTES,
   buildHandshakeInitBundle,
   buildRelaySnapshot,
   decodeTunneledHttpResponse,
   encodeTunnelRequestPayload,
+  estimateEncryptedEnvelopeBytes,
   formatRelayDropReason,
+  formatRelayFrameTooLargeMessage,
   formatRelayHandshakeError,
   parseSSEChunks,
   randomId,
+  te,
   toPairedHostRecord,
   toRelayClientWSURL,
   verifyHandshakeRespAndDerive,
@@ -677,6 +681,21 @@ class RelayClientManager {
       }
       const host = this.hosts.get(sess.deviceId);
       if (!host) throw new Error(tr("目标设备不存在", "Target device does not exist"));
+      // Pre-check UTF-8 plaintext + outer envelope size BEFORE opening/encrypting so oversized
+      // payloads never advance cipher seq or tear down concurrent chat/SSE traffic.
+      const ptBytes = te.encode(JSON.stringify(frame)).byteLength;
+      const envelopeMetaBytes = te.encode(
+        JSON.stringify({
+          op: "frame",
+          deviceId: sess.deviceId,
+          sessionId: sess.sessionId,
+          seq: 9999999999,
+          ct: "",
+        }),
+      ).byteLength;
+      if (estimateEncryptedEnvelopeBytes(ptBytes, envelopeMetaBytes) > RELAY_MAX_SEND_ENVELOPE_BYTES) {
+        throw new Error(formatRelayFrameTooLargeMessage());
+      }
       const ws = await this.openOrGetSocket(host.relayUrl, host.token);
       if (this.sessionById.get(sess.sessionId) !== sess) {
         throw new Error(formatRelayDropReason("session_closed"));
