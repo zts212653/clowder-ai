@@ -14,7 +14,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
 <link rel="icon" href="./favicon.ico" sizes="any" />
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-<link rel="stylesheet" href="./health.css" />
+<!--__HEALTH_STYLE_START__--><link rel="stylesheet" href="./health.css" /><!--__HEALTH_STYLE_END__-->
 </head>
 <body>
 
@@ -117,6 +117,8 @@
     <div class="inspector-bar" id="inspector"></div>
   </div>
 
+  <div class="card topo-card" id="topoCard" style="display:none"></div>
+
   <div class="grid-2">
     <div class="card card-pad">
       <div class="section-head">
@@ -148,7 +150,6 @@
 </main>
 </div>
 
-<script>const INLINE_DATA = null;</script>
-<script src="./health.js" defer></script>
+<!--__HEALTH_SCRIPT_START__--><script>window.__HEALTH_INLINE_DATA__ = null;</script><script type="module" src="./app.js"></script><!--__HEALTH_SCRIPT_END__-->
 </body>
 </html>
