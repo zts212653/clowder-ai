@@ -26,6 +26,16 @@ export function partitionApprovalPreview(rows: NonNullable<Approval["preview"]>)
   return { risks: rows.filter(r => r.tone === "risk"), rest: rows.filter(r => r.tone !== "risk") };
 }
 
+export function hasDecisionArchiveDetails(
+  approval: Pick<Approval, "summary" | "options" | "preview">,
+): boolean {
+  return Boolean(
+    approval.summary?.trim() ||
+      (approval.options && approval.options.length > 0) ||
+      (approval.preview && approval.preview.length > 0),
+  );
+}
+
 // One mounted card only. No observation means unknown, including submissions before the first intersection.
 export function useApprovalAttention(pending: boolean) {
   const card = useRef<HTMLDivElement>(null);

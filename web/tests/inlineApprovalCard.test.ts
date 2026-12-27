@@ -8,6 +8,7 @@ import {
   classifyApprovalState, classifyApprovalRisk, partitionApprovalPreview, stripLegacyRecSuffix,
   clearApprovalDraft,
   getApprovalDraft,
+  hasDecisionArchiveDetails,
   hasPinnedWork,
   resolveApprovalDraftKey,
   resolveDecisionForm,
@@ -178,4 +179,8 @@ test("risk rows lead without changing legacy option identity or ordinary action 
   assert.equal(stripLegacyRecSuffix("方案 A（推荐）"), "方案 A");
   assert.equal(stripLegacyRecSuffix("A (Recommended)"), "A");
   assert.equal(stripLegacyRecSuffix("推荐算法"), "推荐算法");
+  assert.equal(hasDecisionArchiveDetails({ summary: "  ", options: [], preview: [] }), false);
+  assert.equal(hasDecisionArchiveDetails({ summary: "背景", options: [], preview: [] }), true);
+  assert.equal(hasDecisionArchiveDetails({ summary: "", options: TEST_OPTIONS, preview: [] }), true);
+  assert.equal(hasDecisionArchiveDetails({ summary: "", options: [], preview: [row] }), true);
 });
