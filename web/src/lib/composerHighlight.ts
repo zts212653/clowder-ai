@@ -1,4 +1,5 @@
 import { isAutolinkUrlBoundary, trimAutolinkTrailingPunctuation } from "./autolinkBoundary.ts";
+import { findCatEmoteMatches, type CatEmote } from "./catEmotes.ts";
 import { isInsideCodeSpan } from "./composerCompletion.ts";
 import { parseCodePathRef, type CodePathRef } from "./codePathRef.ts";
 import { isAgentReady, type Agent, type CatCafePreset, type Work } from "./api.ts";
@@ -35,7 +36,8 @@ export type HighlightKind =
   | "file"
   | "work"
   | "topic"
-  | "loop";
+  | "loop"
+  | "emote";
 
 export interface FriendChipTarget {
   id: string;
@@ -67,6 +69,7 @@ export interface HighlightSegment {
   topicLabel?: string;
   loopRef?: LoopLinkRef;
   loopLabel?: string;
+  emote?: CatEmote;
 }
 
 export interface InlineTokenMatch {
@@ -77,6 +80,7 @@ export interface InlineTokenMatch {
   friendTarget?: FriendChipTarget;
   topicRef?: TopicLinkRef;
   loopRef?: LoopLinkRef;
+  emote?: CatEmote;
 }
 
 export const GROUP_MENTION_TOKENS = [
@@ -433,6 +437,7 @@ interface HighlightSpan {
   work?: Work;
   topicRef?: TopicLinkRef;
   loopRef?: LoopLinkRef;
+  emote?: CatEmote;
 }
 
 function maskHighlightPattern(
@@ -525,6 +530,7 @@ function buildHighlightSegments(
       topicLabel: resolvedTopicTitle,
       loopRef: sp.loopRef,
       loopLabel: resolvedLoopTitle,
+      emote: sp.emote,
     });
     cursor = sp.end;
   }
@@ -585,12 +591,21 @@ export function tokenizeComposerHighlights(
       agent: tok.agent,
       friendTarget: tok.friendTarget,
     });
+    maskRange(utf16Chars, tok.start, tok.end);
+  }
+  for (const em of findCatEmoteMatches(utf16Chars.join(""))) {
+    spans.push({
+      start: em.start,
+      end: em.end,
+      kind: "emote",
+      emote: em.emote,
+    });
   }
 
   const activeSpans = spans.filter((sp) => {
     if (activeCaret === undefined) return true;
-    if (sp.kind === "topic" || sp.kind === "loop") {
-      // Pasted/inserted deep links fold immediately even when the caret sits right at the boundary.
+    if (sp.kind === "topic" || sp.kind === "loop" || sp.kind === "emote") {
+      // Deep links and completed [emote] shortcodes fold immediately even when the caret sits at the boundary.
       return activeCaret <= sp.start || activeCaret >= sp.end;
     }
     return activeCaret < sp.start || activeCaret > sp.end;
