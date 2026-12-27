@@ -18,12 +18,15 @@ export function computeRemainingSec(expiresAt?: string, nowMs = Date.now()): num
 
 // Shared module-level store so the topbar tag and all historical approval cards
 // share ONE initial fetch, ONE SSE subscription, and ONE 1-second tick timer.
+// Monotonic `storeVersion` prevents a late GET snapshot from overwriting newer
+// SSE notifications or local revoke actions.
 type StoreListener = () => void;
 const listeners = new Set<StoreListener>();
 const sessionsByTopic = new Map<string, ElevateSessionInfo>();
 const revokingTopics = new Set<string>();
 let cachedSupported: boolean | null = null;
 let loadedOnce = false;
+let storeVersion = 0;
 let unsubSSE: (() => void) | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -63,24 +66,81 @@ function syncTickTimer() {
   }
 }
 
+export function applyElevateSessionSnapshot(
+  reqVersion: number,
+  supported: boolean,
+  sessions?: ElevateSessionInfo[],
+): boolean {
+  if (reqVersion !== storeVersion) {
+    return false;
+  }
+  cachedSupported = supported;
+  loadedOnce = true;
+  sessionsByTopic.clear();
+  if (supported && Array.isArray(sessions)) {
+    const now = Date.now();
+    for (const s of sessions) {
+      if (computeRemainingSec(s.expiresAt, now) > 0) {
+        sessionsByTopic.set(s.topicId, s);
+      }
+    }
+  }
+  syncTickTimer();
+  emitStore();
+  return true;
+}
+
+export function applyElevateSessionEvent(
+  topicId: string,
+  active: boolean,
+  session?: ElevateSessionInfo,
+): void {
+  storeVersion += 1;
+  cachedSupported = true;
+  if (active && session && computeRemainingSec(session.expiresAt) > 0) {
+    sessionsByTopic.set(topicId, session);
+  } else {
+    sessionsByTopic.delete(topicId);
+  }
+  syncTickTimer();
+  emitStore();
+}
+
+export function getElevateStoreStateForTest(topicId: string): {
+  version: number;
+  active: boolean;
+} {
+  const s = sessionsByTopic.get(topicId);
+  return {
+    version: storeVersion,
+    active: Boolean(s && computeRemainingSec(s.expiresAt) > 0),
+  };
+}
+
+export function resetElevateStoreForTest(): void {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+  if (unsubSSE) {
+    unsubSSE();
+    unsubSSE = null;
+  }
+  listeners.clear();
+  sessionsByTopic.clear();
+  revokingTopics.clear();
+  cachedSupported = null;
+  loadedOnce = false;
+  storeVersion = 0;
+}
+
 function refreshAllSessions() {
   if (relayClient.isRemoteMode() || cachedSupported === false) return;
+  const reqVersion = storeVersion;
   void api
     .getElevateSession()
     .then((res) => {
-      cachedSupported = res.supported;
-      loadedOnce = true;
-      sessionsByTopic.clear();
-      if (res.supported && Array.isArray(res.sessions)) {
-        const now = Date.now();
-        for (const s of res.sessions) {
-          if (computeRemainingSec(s.expiresAt, now) > 0) {
-            sessionsByTopic.set(s.topicId, s);
-          }
-        }
-      }
-      syncTickTimer();
-      emitStore();
+      applyElevateSessionSnapshot(reqVersion, res.supported, res.sessions);
     })
     .catch(() => {
       // Non-critical status poll; keep quiet on transient errors.
@@ -92,14 +152,7 @@ function ensureStoreActive() {
   if (!unsubSSE) {
     unsubSSE = subscribeGlobalEvents({
       onElevateSessionUpdated: (ev) => {
-        cachedSupported = true;
-        if (ev.active && ev.session && computeRemainingSec(ev.session.expiresAt) > 0) {
-          sessionsByTopic.set(ev.topicId, ev.session);
-        } else {
-          sessionsByTopic.delete(ev.topicId);
-        }
-        syncTickTimer();
-        emitStore();
+        applyElevateSessionEvent(ev.topicId, ev.active, ev.session);
       },
       onReconnect: refreshAllSessions,
     });
@@ -145,10 +198,12 @@ export function useElevateTopicSession(topicId: string, enabled = true) {
 
   const revoke = useCallback(async () => {
     if (!isLocal || revokingTopics.has(topicId)) return;
+    storeVersion += 1;
     revokingTopics.add(topicId);
     emitStore();
     try {
       await api.revokeElevateSession(topicId);
+      storeVersion += 1;
       sessionsByTopic.delete(topicId);
       syncTickTimer();
     } finally {

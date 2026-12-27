@@ -358,4 +358,44 @@ func TestWindowsElevatePreviewIntegrityRSIPreflightAuditAndRevokeHTTP(t *testing
 	if len(pendingAfter) != len(pendingBefore) {
 		t.Fatalf("revoked mid-run must not re-propose pending card: before=%d after=%d", len(pendingBefore), len(pendingAfter))
 	}
+
+	// 5. Client disconnect during initial session_5m approval must still settle execStatus=failed
+	//    in SQLite and must not leave an orphaned active elevated session.
+	srv.elevate.RevokeAll()
+	blockStart := make(chan struct{})
+	launcher.mu.Lock()
+	launcher.runner = func(c context.Context, _ elevate.ExecRequest) (elevate.ExecResult, error) {
+		close(blockStart)
+		<-c.Done()
+		return elevate.ExecResult{ExitCode: -1}, c.Err()
+	}
+	launcher.mu.Unlock()
+
+	var discResp struct{ Approval store.Approval }
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/elevate/run", map[string]any{
+		"topicId": tp.ID, "fromAgentId": "mock-cat", "command": "slow-first",
+	}, withLocal), http.StatusAccepted, &discResp)
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	doneResolve := make(chan struct{})
+	go func() {
+		defer close(doneResolve)
+		_ = doReq(t, h, http.MethodPost, "/api/v1/approvals/"+discResp.Approval.ID+"/resolve", map[string]any{
+			"decision": "approve", "option": "session_5m",
+		}, withLocal, func(r *http.Request) { *r = *r.WithContext(reqCtx) })
+	}()
+	<-blockStart
+	cancelReq()
+	<-doneResolve
+
+	stored, err := st.GetApproval(ctx, discResp.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != store.ApprovalApproved || stored.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("expected disconnected approval settled as approved+failed in store, got status=%s exec=%s err=%q", stored.Status, stored.ExecStatus, stored.ExecError)
+	}
+	if _, active := srv.elevate.SessionForTopic(tp.ID); active {
+		t.Fatal("disconnected initial grant must not leave an active elevated session")
+	}
 }
