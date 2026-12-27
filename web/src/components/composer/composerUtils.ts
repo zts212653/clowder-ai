@@ -1,7 +1,6 @@
 export { CLOWDER_FILE_REF_MIME, extractDroppedFiles } from "../../lib/composerDrag";
+export { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MSG } from "../../lib/fileRef";
 
-export const MAX_ATTACHMENTS_PER_MSG = 16;
-export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 export const LONG_PASTE_LINE_THRESHOLD = 150;
 export const LONG_PASTE_CHAR_THRESHOLD = 8000;
 

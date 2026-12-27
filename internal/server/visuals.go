@@ -111,6 +111,9 @@ func deterministicAttachmentMIME(ext string) (string, bool) {
 	if m, ok := safePDFMIMEs[ext]; ok {
 		return m, true
 	}
+	if m, ok := safeVideoMIMEs[ext]; ok {
+		return m, true
+	}
 	if m, ok := safeTextMIMEs[ext]; ok {
 		return m, true
 	}

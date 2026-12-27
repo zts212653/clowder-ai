@@ -1,12 +1,13 @@
 import { Copy, FileCode2, X } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { TopicFilePreview } from "../../lib/api";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../../lib/fileRef";
 import { writeTextToClipboard } from "../../lib/messageCopy";
 import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
+import { VideoPreviewPlayer } from "../VideoPreviewPlayer";
 import { MobileBottomSheet } from "./MobileBottomSheet";
-import { RelayImage } from "../../ui/RelayImage";
+import { RelayImage, useRelayMediaUrl } from "../../ui/RelayImage";
 
 export interface MobileFilePreviewSheetProps {
   open: boolean;
@@ -31,10 +32,20 @@ export function MobileFilePreviewSheet({
   onOpenLightbox,
   showToast,
 }: MobileFilePreviewSheetProps) {
+  const [videoRetry, setVideoRetry] = useState(0);
   const filePreviewLines = useMemo(() => {
     if (!filePreviewData?.content) return [];
     return filePreviewData.content.split(/\r?\n/);
   }, [filePreviewData?.content]);
+  const isVideoPreview = filePreviewData?.previewKind === "video" && Boolean(filePreviewData.rawUrl);
+  const remoteVideoBlocked = Boolean(
+    isVideoPreview && relayClient.isRemoteMode() && filePreviewData.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+  );
+  const { resolvedUrl: videoSrc, failed: videoFailed } = useRelayMediaUrl(
+    isVideoPreview && !remoteVideoBlocked ? filePreviewData?.rawUrl : null,
+    undefined,
+    videoRetry,
+  );
 
   return (
     <MobileBottomSheet
@@ -90,15 +101,19 @@ export function MobileFilePreviewSheet({
             }
           />
         </div>
-      ) : filePreviewData?.previewKind === "video" &&
-        relayClient.isRemoteMode() &&
-        filePreviewData.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES ? (
-        <div className="m-bs-empty">
-          {L(
-            "当前远程连接暂不支持预览大视频，请在本机打开。",
-            "This remote connection cannot preview large videos right now. Open it on the host machine.",
-          )}
-        </div>
+      ) : isVideoPreview ? (
+        videoFailed ? (
+          <div className="m-bs-empty">{L("视频加载失败，请稍后重试。", "Failed to load video. Please try again.")}</div>
+        ) : (
+          <VideoPreviewPlayer
+            src={videoSrc}
+            title={filePreviewData.name}
+            sizeBytes={filePreviewData.size}
+            remoteBlocked={remoteVideoBlocked}
+            variant="viewer"
+            onRetry={() => setVideoRetry((n) => n + 1)}
+          />
+        )
       ) : filePreviewData?.isBinary ? (
         <div className="m-bs-empty">
           {L("二进制文件暂不支持文本预览", "Binary file cannot be previewed as text")}

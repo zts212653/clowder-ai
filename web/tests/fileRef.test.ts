@@ -8,10 +8,14 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { Project } from "../src/lib/api.ts";
 import {
+  MAX_ATTACHMENT_BYTES,
+  REMOTE_TUNNEL_MAX_VIDEO_BYTES,
   basenameOfPath,
   canonicalizeFileRef,
   classifyFileRefMediaKind,
   classifyMarkdownHref,
+  formatAttachmentOversizeMessage,
+  getAttachmentUploadLimitBytes,
   getRevealActionLabel,
   isBareFileWithLineRef,
   markdownUrlTransform,
@@ -411,4 +415,13 @@ test("clowder://member links block path traversal", () => {
     assert.equal(markdownUrlTransform(bad), "", bad);
     assert.notEqual(classifyMarkdownHref(bad).kind, "member", bad);
   }
+});
+
+test("attachment upload limits and oversize messages distinguish direct vs remote relay", () => {
+  assert.equal(getAttachmentUploadLimitBytes(false), MAX_ATTACHMENT_BYTES);
+  assert.equal(getAttachmentUploadLimitBytes(true), REMOTE_TUNNEL_MAX_VIDEO_BYTES);
+  assert.match(formatAttachmentOversizeMessage("clip.mov", false, "zh"), /32 MB/);
+  assert.match(formatAttachmentOversizeMessage("clip.mov", false, "en"), /32 MB/);
+  assert.match(formatAttachmentOversizeMessage("clip.mov", true, "zh"), /8 MB.*32 MB/);
+  assert.match(formatAttachmentOversizeMessage("clip.mov", true, "en"), /8 MB.*32 MB/);
 });

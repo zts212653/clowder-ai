@@ -140,8 +140,8 @@ export function VideoPreviewPlayer({
         </div>
         <div className="center-viewer-fallback-sub">
           {L(
-            "当前远程连接暂不支持预览大视频，请在本机打开。",
-            "This remote connection cannot preview large videos right now. Open it on the host machine.",
+            "当前远程连接仅支持预览 8 MB 以内视频，请在本机打开。",
+            "Remote preview supports videos up to 8 MB. Open larger videos on the host machine.",
           )}
         </div>
         {(onOpenInDefaultApp || onCopyPath) && (

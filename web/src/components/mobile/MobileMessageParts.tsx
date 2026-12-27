@@ -7,6 +7,7 @@ import {
   CornerUpLeft,
   ExternalLink,
   FileText,
+  Film,
   Info,
   Webhook,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import type { ReactNode } from "react";
 import { isAutoAuthorizedGroupReply, type Agent, type Approval, type ApprovalResolveDecision, type Attachment, type Message, type Work } from "../../lib/api";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
+import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
 import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
@@ -126,7 +128,11 @@ export function MobileMessageAttachments({
               className="m-user-att-chip"
               onClick={() => (a.path ? onOpenFile(a.path) : onCopyText(a.name))}
             >
-              <FileText size={12.5} />
+              {a.mimeType?.startsWith("video/") || classifyFileRefMediaKind(a.name) === "video" ? (
+                <Film size={12.5} />
+              ) : (
+                <FileText size={12.5} />
+              )}
               <span className="m-user-att-chip-name">{a.name}</span>
               <span className="m-user-att-chip-meta">
                 {isLocalGroupFile(a.url) && !a.path

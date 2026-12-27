@@ -658,7 +658,6 @@ export function MobileComposer(props: MobileComposerProps) {
         <input
           ref={c.fileInputRef} type="file" multiple style={{ display: "none" }}
           onChange={c.attachments.handleFileInputChange}
-          accept="image/*,application/pdf,text/*,.md,.json,.ts,.tsx,.js,.py,.go,.csv,.log"
         />
         <MobileComposerToolbar
           jumpBottomSlot={props.jumpBottomSlot}

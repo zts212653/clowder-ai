@@ -255,6 +255,12 @@
   white-space: nowrap;
 }
 
+.m-att-file-meta {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
 .m-att-state {
   position: absolute;
   inset: 0;

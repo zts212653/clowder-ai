@@ -1,12 +1,15 @@
 import { useCallback, type ChangeEvent, type ClipboardEvent, type MutableRefObject } from "react";
 import { api, type Agent, type DetectedHarness } from "../../lib/api";
 import type { DraftAttachment, TopicDraft } from "../../lib/draftStore";
+import {
+  formatAttachmentOversizeMessage,
+  getAttachmentUploadLimitBytes,
+  MAX_ATTACHMENTS_PER_MSG,
+} from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { fetchAttachmentsAsFiles, resolvePastedUserMessage } from "../../lib/messageCopy";
+import { relayClient } from "../../lib/relayClient";
 import { resolveAgentEffortMeta } from "../../lib/topicEffort";
-
-const MAX_ATTACHMENTS_PER_MSG = 16;
-const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 
 export function makeLocalAttachmentId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -39,10 +42,11 @@ export function buildEffortCapableAgents(
 
 function createUploadPlaceholder(file: File, localId: string): DraftAttachment {
   const isImage = file.type.startsWith("image/");
+  const isVideo = file.type.startsWith("video/");
   const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
   return {
     localId,
-    name: file.name || (isImage ? "photo.jpg" : "file"),
+    name: file.name || (isImage ? "photo.jpg" : isVideo ? "video.mp4" : "file"),
     size: file.size,
     mimeType: file.type || "application/octet-stream",
     isImage,
@@ -56,6 +60,7 @@ function uploadSingleAttachment(
   file: File,
   topicId: string,
   onDraftChange: (next: TopicDraft | ((prev: TopicDraft) => TopicDraft)) => void,
+  onToast: (msg: string) => void,
   L: (zh: string, en: string) => string,
 ) {
   const localId = makeLocalAttachmentId();
@@ -86,16 +91,12 @@ function uploadSingleAttachment(
       }));
     })
     .catch((err) => {
+      const msg = err instanceof Error ? err.message : L("上传失败", "Upload failed");
+      onToast(msg);
       onDraftChange((prev) => ({
         ...prev,
         attachments: prev.attachments.map((a) =>
-          a.localId === localId
-            ? {
-                ...a,
-                status: "error",
-                error: err instanceof Error ? err.message : L("上传失败", "Upload failed"),
-              }
-            : a,
+          a.localId === localId ? { ...a, status: "error", error: msg } : a,
         ),
       }));
     });
@@ -182,12 +183,14 @@ export function useMobileComposerAttachments({
         );
         return;
       }
+      const isRemote = relayClient.isRemoteMode();
+      const maxBytes = getAttachmentUploadLimitBytes(isRemote);
       for (const file of files.slice(0, room)) {
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          onToast(L(`${file.name} 超过 32MB 上限`, `${file.name} exceeds the 32MB limit`));
+        if (file.size > maxBytes) {
+          onToast(formatAttachmentOversizeMessage(file.name, isRemote));
           continue;
         }
-        uploadSingleAttachment(file, topicId, onDraftChange, L);
+        uploadSingleAttachment(file, topicId, onDraftChange, onToast, L);
       }
     },
     [topicId, draftRef, onDraftChange, onToast, L],

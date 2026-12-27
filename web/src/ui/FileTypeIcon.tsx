@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FileTerminal,
   FileText,
+  FileVideo,
 } from "lucide-react";
 
 interface FileTypeIconProps {
@@ -50,6 +51,7 @@ const CODE_EXTS = new Set([
 
 const CONFIG_EXTS = new Set(["json", "jsonc", "yaml", "yml", "toml", "xml", "ini", "env"]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "ico", "bmp"]);
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
 const SHELL_EXTS = new Set(["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd"]);
 const TABLE_EXTS = new Set(["csv", "tsv", "xlsx", "xls"]);
 
@@ -77,6 +79,9 @@ export function FileTypeIcon({ name, size = 15, className = "tree-file-ico" }: F
         aria-hidden="true"
       />
     );
+  }
+  if (VIDEO_EXTS.has(ext)) {
+    return <FileVideo size={size} strokeWidth={1.7} className={`${className} is-img`} aria-hidden="true" />;
   }
   if (CONFIG_EXTS.has(ext)) {
     return (

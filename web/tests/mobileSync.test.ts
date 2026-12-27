@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { TopicQueueSnapshot } from "../src/lib/api/topicsTypes.ts";
 import { loadMobileHostAppearance } from "../src/lib/mobileHostAppearance.ts";
 import {
@@ -363,6 +364,83 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
         await drain();
         assert.equal(legacyCalls, 1, "legacy non-search focus must stop after 1 failed page instead of looping");
       } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("mobile composer omits restrictive accept filter and enforces direct vs remote upload size limits", async () => {
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  try {
+    await withViteSSR(async (vite) => {
+      const { MobileComposer } = (await vite.ssrLoadModule("/src/components/mobile/MobileComposer.tsx")) as typeof import("../src/components/mobile/MobileComposer.tsx");
+      const { useMobileComposerAttachments } = (await vite.ssrLoadModule("/src/components/mobile/useMobileComposerAttachments.ts")) as typeof import("../src/components/mobile/useMobileComposerAttachments.ts");
+      const { relayClient } = (await vite.ssrLoadModule("/src/lib/relayClient.ts")) as typeof import("../src/lib/relayClient.ts");
+      const { api } = (await vite.ssrLoadModule("/src/lib/api.ts")) as typeof import("../src/lib/api.ts");
+
+      const toasts: string[] = [];
+      const uploaded: string[] = [];
+      const origUpload = api.uploadAttachment;
+      const origIsRemote = relayClient.isRemoteMode;
+      let remoteMode = false;
+      relayClient.isRemoteMode = () => remoteMode;
+      api.uploadAttachment = async (file: File) => {
+        uploaded.push(file.name);
+        return { id: "att-1", name: file.name, mimeType: file.type || "video/mp4", size: file.size, isImage: false, isText: false, url: "/api/v1/attachments/att-1" };
+      };
+
+      let handler!: ReturnType<typeof useMobileComposerAttachments>;
+      const draftRef = { current: { text: "", attachments: [] as never[] } };
+      function Harness() {
+        handler = useMobileComposerAttachments({
+          topicId: "tp-1",
+          draftRef,
+          onDraftChange: (next) => { draftRef.current = typeof next === "function" ? next(draftRef.current) : next; },
+          onToast: (m) => toasts.push(m),
+        });
+        return null;
+      }
+
+      const root = createRoot(dom.container as unknown as Element);
+      const makeSizedFile = (name: string, type: string, size: number) =>
+        Object.defineProperty(new File(["x"], name, { type }), "size", { value: size });
+      try {
+        const html = renderToStaticMarkup(React.createElement(MobileComposer, {
+          draftKey: "mobile-video-test", topicId: "tp-1", agents: [], harnesses: [], agentEfforts: {},
+          onChangeAgentEfforts: async () => {}, activeAgents: [], isWorking: false, queue: null,
+          onQueueChange: () => {}, onSend: async () => ({}), onCancel: async () => {},
+          onFocusChange: () => {}, onToast: () => {}, onOpenLightbox: () => {},
+        }));
+        const fileInputTag = html.match(/<input[^>]*type="file"[^>]*>/i)?.[0] ?? "";
+        assert.ok(fileInputTag, "expected hidden file input in MobileComposer");
+        assert.equal(/\baccept=/i.test(fileInputTag), false, "mobile file input must not block video via accept whitelist");
+
+        await act(async () => { root.render(React.createElement(Harness)); });
+
+        // Remote mode: 9 MB video rejected with 8 MB / 32 MB hint; 4 MB video accepted.
+        remoteMode = true;
+        await act(async () => {
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("big.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("short.mp4", "video/mp4", 4 * 1024 * 1024)], value: "" } } as never);
+        });
+        assert.deepEqual(uploaded, ["short.mp4"]);
+        assert.match(toasts[0] ?? "", /8 MB.*32 MB/);
+
+        // Direct mode: 9 MB video accepted; 33 MB video rejected with 32 MB hint.
+        remoteMode = false;
+        await act(async () => {
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("lan.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("huge.mp4", "video/mp4", 33 * 1024 * 1024)], value: "" } } as never);
+        });
+        assert.deepEqual(uploaded, ["short.mp4", "lan.mov"]);
+        assert.match(toasts[1] ?? "", /32 MB/);
+      } finally {
+        api.uploadAttachment = origUpload;
+        relayClient.isRemoteMode = origIsRemote;
         await act(async () => { root.unmount(); });
       }
     });

@@ -79,13 +79,22 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	s.maybeCleanupStaging()
 
-	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxAttachmentBytes+256*1024)
+	maxBytes := int64(maxAttachmentBytes)
+	if relay.IsRemoteTunnel(r.Context()) {
+		maxBytes = relay.MaxTunnelRawMediaBytes
+	}
+	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024)))
+			return
+		}
 		if hasHostPathError(err) {
 			writeErr(w, http.StatusInternalServerError, errors.New("failed to parse multipart upload"))
 			return
 		}
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload (max %d MB): %w", maxAttachmentBytes/(1024*1024), err))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload (max %d MB): %w", maxBytes/(1024*1024), err))
 		return
 	}
 	if r.MultipartForm != nil {
@@ -106,7 +115,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file)
+	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file, maxBytes)
 	if err != nil {
 		writeErr(w, status, err)
 		return
@@ -139,14 +148,14 @@ func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string)
 	return targetDir, 0, nil
 }
 
-func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader) (string, string, string, int, error) {
+func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64) (string, string, string, int, error) {
 	// Read leading bytes to sniff content type and enforce exact size limit.
 	head := make([]byte, 8192)
 	nHead, readErr := io.ReadFull(file, head)
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(readErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxAttachmentBytes/(1024*1024))
+			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
 		return "", "", "", http.StatusBadRequest, errors.New("failed to read uploaded file")
 	}
@@ -180,14 +189,14 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 		}
 	}
 
-	nCopy, copyErr := io.Copy(out, io.LimitReader(file, maxAttachmentBytes-written+1))
+	nCopy, copyErr := io.Copy(out, io.LimitReader(file, maxBytes-written+1))
 	written += nCopy
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = procutil.Remove(destPath)
 		var maxErr *http.MaxBytesError
 		if errors.As(copyErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxAttachmentBytes/(1024*1024))
+			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
 		if hasHostPathError(copyErr) {
 			status, safeErr := sanitizeStorageWriteError(copyErr, "failed to save uploaded attachment")
@@ -200,9 +209,9 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 		status, safeErr := sanitizeStorageWriteError(closeErr, "failed to save uploaded attachment")
 		return "", "", "", status, safeErr
 	}
-	if written > maxAttachmentBytes {
+	if written > maxBytes {
 		_ = procutil.Remove(destPath)
-		return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxAttachmentBytes/(1024*1024))
+		return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 	}
 	return attID, origName, destPath, 0, nil
 }
@@ -611,33 +620,27 @@ func detectAttachmentMIME(filename, headerCT string, sample []byte) string {
 	return "application/octet-stream"
 }
 
+var mimePreferredExt = map[string]string{
+	"image/png":        ".png",
+	"image/jpeg":       ".jpg",
+	"image/gif":        ".gif",
+	"image/webp":       ".webp",
+	"image/svg+xml":    ".svg",
+	"image/bmp":        ".bmp",
+	"image/avif":       ".avif",
+	"video/mp4":        ".mp4",
+	"video/quicktime":  ".mov",
+	"video/webm":       ".webm",
+	"video/x-m4v":      ".m4v",
+	"video/ogg":        ".ogv",
+	"application/pdf":  ".pdf",
+	"text/plain":       ".txt",
+	"text/markdown":    ".md",
+	"application/json": ".json",
+}
+
 func preferredExtForMIME(m string) string {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg":
-		return ".jpg"
-	case "image/gif":
-		return ".gif"
-	case "image/webp":
-		return ".webp"
-	case "image/svg+xml":
-		return ".svg"
-	case "image/bmp":
-		return ".bmp"
-	case "image/avif":
-		return ".avif"
-	case "application/pdf":
-		return ".pdf"
-	case "text/plain":
-		return ".txt"
-	case "text/markdown":
-		return ".md"
-	case "application/json":
-		return ".json"
-	default:
-		return ""
-	}
+	return mimePreferredExt[strings.ToLower(strings.TrimSpace(m))]
 }
 
 // --- Topic Workspace Fuzzy File Search (for composer `#` file mention) ---
