@@ -10,6 +10,9 @@ export const MIN_REWRITE_DEL_LINES = 20;
 export const isFixCommitSubject = (subject) =>
   /^(fix|hotfix|bugfix)(\(|:|\s)/i.test(subject) || subject.includes("修复");
 
+export const isBulkSyncCommitSubject = (subject) =>
+  /^chore\((?:release|sync)\):/i.test(String(subject || "").trim());
+
 export const churnLogArgs = [
   "log", "--first-parent", "-100", "--raw", "--numstat", "-M", "-z", "--format=%x00%x01%H %s",
 ];

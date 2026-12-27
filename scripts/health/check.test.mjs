@@ -105,12 +105,13 @@ test("ratchet gate passes clean baseline and blocks new monoliths, long funcs, s
     ...Array.from({ length: 6 }, (_, i) => ({ name: `Pad${i + 1}`, lines: 120 })),
   ], ["internal/b"]));
   repo.write("web/src/BadComp.tsx", "// oxlint-disable-next-line\n" + tsxComponent(26, 2));
+  repo.write("internal/c/bigcopy.go", `package c\nvar copy = "${"x".repeat(34 * 1024)}"\n`);
   repo.write("AGENTS.md", "x".repeat(47 * 1024));
 
   const rAll = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), ratchet);
   const rules = new Set(rAll.violations.map((v) => v.rule));
   assert.equal(rAll.passed, false);
-  for (const r of ["new-file-size", "new-long-func", "new-web-state-overload", "coupling-edges", "agents-md-size", "debt-markers"]) {
+  for (const r of ["new-file-size", "new-file-bytes", "new-long-func", "new-web-state-overload", "coupling-edges", "agents-md-size", "debt-markers"]) {
     assert.ok(rules.has(r), `should catch ${r}`);
   }
 });
@@ -119,22 +120,27 @@ test("computeRatcheted strictly tightens downward, graduates slimmed files, and 
   const repo = makeTempRepo(t, {
     "AGENTS.md": "# ok\n",
     "internal/a/a.go": goFile("a", [{ name: "Giant", lines: 260 }], ["internal/b"]),
+    "internal/a/prose.go": `package a\nvar p = "${"y".repeat(35 * 1024)}"\n`,
     "internal/b/b.go": goFile("b", [{ name: "Small", lines: 20 }]),
     "web/src/Big.tsx": tsxComponent(32, 4, 1100),
   });
   const baseScan = scanWorkspace(repo.dir, { files: repo.files });
   const ratchet = buildInitialRatchet(baseScan, DEFAULT_LIMITS);
   const initialGiantLoc = baseScan.goFuncs.get("internal/a/a.go::Giant").loc;
-  assert.ok(ratchet.files["web/src/Big.tsx"] > 1100 && ratchet.goFuncs["internal/a/a.go::Giant"] === initialGiantLoc);
+  assert.ok(ratchet.files["web/src/Big.tsx"] > 1100 && ratchet.fileBytesKB["internal/a/prose.go"] > 32 && ratchet.goFuncs["internal/a/a.go::Giant"] === initialGiantLoc);
 
+  repo.write("internal/a/prose.go", `package a\nvar p = "${"y".repeat(38 * 1024)}"\n`);
+  assert.ok(evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), ratchet).violations.some((v) => v.rule === "legacy-file-bytes-growth"));
   repo.write("web/src/Big.tsx", tsxComponent(10, 2, 200));
+  repo.write("internal/a/prose.go", 'package a\nvar p = "short"\n');
   repo.write("internal/a/a.go", goFile("a", [{ name: "Giant", lines: 220 }], []));
   const slimScan = scanWorkspace(repo.dir, { files: repo.files });
   const slimGiantLoc = slimScan.goFuncs.get("internal/a/a.go::Giant").loc;
   assert.ok(slimGiantLoc < initialGiantLoc);
   const { next, tightened } = computeRatcheted(slimScan, ratchet);
-  assert.ok(tightened >= 4);
+  assert.ok(tightened >= 5);
   assert.equal(next.files["web/src/Big.tsx"], undefined);
+  assert.equal(next.fileBytesKB["internal/a/prose.go"], undefined);
   assert.equal(next.webStates["web/src/Big.tsx"], undefined);
   assert.equal(next.goFuncs["internal/a/a.go::Giant"], slimGiantLoc);
   assert.equal(next.limits.maxCouplingEdges, 0);

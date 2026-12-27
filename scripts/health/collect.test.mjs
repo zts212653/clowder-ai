@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { scanWorkspace } from "./check.mjs";
+import { isBulkSyncCommitSubject } from "./churn.mjs";
 import { JOB_SPECS, buildCIWorkflowRunsPath, buildCiCountsSummary, collectCIDurations, extractCIJobDurations, extractCiCountsFromJobs, fetchGithubText, filterMainlineCIRuns, normalizeCacheEntry, parseTestBudgetCounts, selectPublicProbeTargets } from "./collect.mjs";
 import { compareProbeCandidates } from "./rsi_probe.mjs";
 import { HEALTH_COLLECT_SCRIPTS, makeTempRepo } from "./test_helpers.mjs";
@@ -69,6 +70,8 @@ test("collect.mjs --since-commit seeds state from <sha>^ and matches full-histor
 
   repo.write("cmd/clowder/main.go", "package main\nfunc main() { print(2) }\n");
   repo.commit("feat: fourth commit");
+  repo.write("internal/store/bundle.go", `package store\nvar big = "${"z".repeat(70 * 1024)}"\n`);
+  repo.commit("chore(sync): bundle local fixes");
 
   repo.installScripts(HEALTH_COLLECT_SCRIPTS);
   const histPath = repo.write("bench-history.json", JSON.stringify({
@@ -89,13 +92,15 @@ test("collect.mjs --since-commit seeds state from <sha>^ and matches full-histor
   const since = run(["--since-commit", sinceSha, "--bench-history", path.join(repo.dir, "missing.json")], "since");
   const rootSince = run(["--since-commit", rootSha, "--bench-history", histPath], "since-root");
 
-  assert.equal(full.commits.length, 4);
+  assert.equal(full.commits.length, 5);
+  assert.equal(full.commits[4].cogTokK, full.commits[3].cogTokK);
+  assert.ok(full.commits[4].wsKB > 60 && isBulkSyncCommitSubject("chore(release): v1") && !isBulkSyncCommitSubject("chore(engine): trim"));
   assert.deepEqual([full.benchCount, full.benchHistory[0].perfIdx, full.benchHistory[1].perfIdx, full.benchHistory[1].memIdx, since.benchCount], [2, 1, 0.5, 0.5, 0]);
   assert.deepEqual([full.commits[0].adrChanged, full.commits[0].modDelta["cmd/clowder-desktop"], full.commits[1].adrChanges20, full.commits[1].innerFixes], [true, 30, 2, 2]);
   assert.ok(full.commits[1].churnRate > 0 && full.subsystemLocs["cmd/clowder-desktop"] === 35);
   const html = fs.readFileSync(path.join(repo.dir, "dist/full/index.html"), "utf8");
   assert.ok(html.includes('id="structCabin"') && html.includes('id="perfCabin"'));
-  assert.equal(since.commits.length, 3);
+  assert.equal(since.commits.length, 4);
   assert.equal(since.commits[0].hash, sinceSha);
   assert.equal(since.commits.at(-1).hash, repo.git("rev-parse", "HEAD").trim());
   assert.equal(since.commits[0].i, 1);

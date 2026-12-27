@@ -3,6 +3,8 @@
   "limits": {
     "newFileMaxLoc": 800,
     "fileBuffer": 50,
+    "newFileMaxKB": 32,
+    "fileKBBuffer": 2,
     "newFuncMaxLoc": 200,
     "funcBuffer": 20,
     "newComponentMaxStates": 25,
@@ -31,6 +33,10 @@
     "internal/plugins/installer.go": 802,
     "internal/updater/release.go": 885,
     "internal/usage/quotas.go": 982
+  },
+  "fileBytesKB": {
+    "web/src/components/StorageSettingsTab.tsx": 37.6,
+    "web/src/components/mobile/MobileRelayApp.tsx": 33.5
   },
   "goFuncs": {},
   "webFuncs": {},
