@@ -827,7 +827,7 @@ func (deepseekDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return nil, nil, nil, err
 	}
-	symlinkHostItems(m.dshHomeFn(), profileDir, "profiles", "settings.yaml", ".env", "config.yaml", "skills", "prompts", "AGENTS.md")
+	symlinkHostItems(m.dshHomeFn(), profileDir, "profiles", "cordis.patch.yml", "settings.yaml", ".env", "config.yaml", "skills", "prompts", "AGENTS.md")
 
 	credPath := filepath.Join(profileDir, ".credentials.yaml")
 	if err := writeProfileAuth(m, profileDir, credPath, []byte(stored.YAML)); err != nil {

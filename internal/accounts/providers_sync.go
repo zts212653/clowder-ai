@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -251,8 +252,74 @@ func dshEnvKeyForProvider(p APIProvider) string {
 	return "CLOWDER_PROV_" + slug + "_KEY"
 }
 
-// syncDSHProviders updates ~/.dsh/.env and surgical marker blocks in ~/.dsh/settings.yaml
-// while preserving unrelated env vars and existing providers (such as magpie).
+func dshProviderConfigTarget(dir string) (path string, useCordis bool) {
+	patch := filepath.Join(dir, "cordis.patch.yml")
+	_, pe := os.Stat(patch)
+	_, de := os.Stat(filepath.Join(dir, "profiles"))
+	_, legacy := os.Stat(filepath.Join(dir, "settings.yaml"))
+	if pe == nil || de == nil || os.IsNotExist(legacy) {
+		return patch, true
+	}
+	return filepath.Join(dir, "settings.yaml"), false
+}
+
+// ReconcileDSHProviders heals DSH provider sync drift (for example after DSH
+// migrates legacy settings.yaml -> settings.yaml.imported and switches to Cordis
+// cordis.patch.yml) when the vault still records synced non-official DSH providers.
+func (m *Manager) ReconcileDSHProviders() error {
+	if m == nil {
+		return nil
+	}
+	dir := m.dshHomeFn()
+	if dir == "" {
+		return nil
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.readVaultLocked()
+	hasDesiredYAML := false
+	for _, p := range v.Providers {
+		if !p.Targets[AdapterDeepSeek] {
+			continue
+		}
+		if _, ok := p.activeKey(); !ok {
+			continue
+		}
+		if !(p.Preset == "deepseek" && isOfficialDeepSeekURL(p.BaseURL)) && p.BaseURL != "" {
+			hasDesiredYAML = true
+			break
+		}
+	}
+	if !hasDesiredYAML {
+		return nil
+	}
+	targetPath, _ := dshProviderConfigTarget(dir)
+	if raw, err := os.ReadFile(targetPath); err == nil && strings.Contains(string(raw), strings.TrimSpace(dshYAMLBeginMarker)) {
+		return nil
+	}
+	nextOwned, err := syncDSHProviders(m, v.Providers, v.ProviderApplied[AdapterDeepSeek])
+	if err != nil {
+		return err
+	}
+	if v.ProviderApplied == nil {
+		v.ProviderApplied = map[string][]string{}
+	}
+	if !slices.Equal(v.ProviderApplied[AdapterDeepSeek], nextOwned) {
+		if len(nextOwned) == 0 {
+			delete(v.ProviderApplied, AdapterDeepSeek)
+		} else {
+			v.ProviderApplied[AdapterDeepSeek] = nextOwned
+		}
+		return m.writeVaultLocked(v)
+	}
+	return nil
+}
+
+// syncDSHProviders updates ~/.dsh/.env and surgical marker blocks in ~/.dsh/cordis.patch.yml
+// (or legacy ~/.dsh/settings.yaml) while preserving unrelated env vars and existing providers.
 func syncDSHProviders(m *Manager, providers []APIProvider, prevOwned []string) ([]string, error) {
 	dir := m.dshHomeFn()
 	if dir == "" {
@@ -299,15 +366,12 @@ func syncDSHProviders(m *Manager, providers []APIProvider, prevOwned []string) (
 		return prevOwned, err
 	}
 	if len(desiredYAML) > 0 || len(prevYAMLSlugs) > 0 {
-		patch := filepath.Join(dir, "cordis.patch.yml")
-		_, pe := os.Stat(patch)
-		_, de := os.Stat(filepath.Join(dir, "profiles"))
+		targetPath, useCordis := dshProviderConfigTarget(dir)
 		var err error
-		_, legacy := os.Stat(filepath.Join(dir, "settings.yaml"))
-		if pe == nil || de == nil || os.IsNotExist(legacy) {
-			err = patchDSHCordis(patch, desiredYAML)
+		if useCordis {
+			err = patchDSHCordis(targetPath, desiredYAML)
 		} else {
-			err = patchDSHSettingsYAML(filepath.Join(dir, "settings.yaml"), desiredYAML)
+			err = patchDSHSettingsYAML(targetPath, desiredYAML)
 		}
 		if err != nil {
 			return prevOwned, err

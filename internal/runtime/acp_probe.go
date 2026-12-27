@@ -144,6 +144,7 @@ func appendACPConfigModelOptions(res *probedModelsResult, modelOpt *acpConfigOpt
 		res.Options = append(res.Options, ModelOption{
 			ID:            id,
 			Label:         label,
+			Group:         strings.TrimSpace(o.GroupName),
 			Description:   strings.TrimSpace(o.Description),
 			IsDefault:     isDef,
 			EffortLevels:  append([]string{}, efforts...),

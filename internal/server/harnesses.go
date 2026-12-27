@@ -278,6 +278,9 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen 
 	if detectFn != nil {
 		detected = detectFn(probeCtx)
 	} else {
+		if baseCtx.Err() == nil && s.accounts != nil {
+			_ = s.accounts.ReconcileDSHProviders()
+		}
 		detected = runtime.DetectLocalHarnesses(probeCtx)
 		if baseCtx.Err() == nil && s.accounts != nil {
 			managedCtx, managedCancel := context.WithTimeout(baseCtx, 15*time.Second)
