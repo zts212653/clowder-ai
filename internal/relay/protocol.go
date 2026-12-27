@@ -41,13 +41,14 @@ type Envelope struct {
 	Error string `json:"error,omitempty"`
 }
 
-// HandshakeInit is sent by the phone client to establish or pair an E2EE session with a daemon.
+// HandshakeInit is sent by a phone or peer desktop client to establish or pair an E2EE session with a daemon.
 type HandshakeInit struct {
 	ClientID      string `json:"clientId"`
 	ClientSignPub string `json:"clientSignPub"`
 	ClientEphPub  string `json:"clientEphPub"`
 	ClientNonce   string `json:"clientNonce"`
 	ClientName    string `json:"clientName,omitempty"`
+	ClientKind    string `json:"clientKind,omitempty"` // "" | "mobile" | "desktop"
 	PairProof     string `json:"pairProof,omitempty"`
 	Sig           string `json:"sig"`
 }

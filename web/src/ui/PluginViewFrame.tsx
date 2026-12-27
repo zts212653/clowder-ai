@@ -13,6 +13,7 @@ import { api, subscribeGlobalEvents } from "../lib/api";
 import { tr, useI18n } from "../lib/i18n";
 import { handlePluginCopyText } from "../lib/pluginCopyText";
 import { handlePluginState } from "../lib/pluginState";
+import { relayClient } from "../lib/relayClient";
 import { useUIStyle } from "../lib/uiStyle";
 import "./PluginViewFrame.css";
 export type { ActivePluginSlot } from "../lib/activePlugins";
@@ -21,6 +22,7 @@ const MAX_BYTES = 32 * 1024 * 1024;
 let booted = false;
 const initialPlugins = getActivePlugins();
 async function refreshPlugins() {
+  if (relayClient.isRemoteMode()) return;
   const previous = getActivePlugins();
   try {
     const { plugins } = await api.listPlugins();
@@ -42,7 +44,9 @@ function subscribePlugins(cb: () => void) {
 }
 const useActivePlugins = () => useSyncExternalStore(subscribePlugins, getActivePlugins, getActivePlugins);
 export function usePluginSlots(slot: "composer_toolbar" | "sidebar_nav"): ActivePluginSlot[] {
-  return useActivePlugins().flatMap((p) => (p.uiSlots ?? []).filter((s) => s?.slot === slot && s.entry?.trim()).map((s) => slotOf(p, s.entry, s.title)));
+  const plugins = useActivePlugins();
+  if (relayClient.isRemoteMode()) return [];
+  return plugins.flatMap((p) => (p.uiSlots ?? []).filter((s) => s?.slot === slot && s.entry?.trim()).map((s) => slotOf(p, s.entry, s.title)));
 }
 export function useContentProvider(fileName?: string): ActivePluginSlot | null {
   return findContentProvider(useActivePlugins(), fileName);

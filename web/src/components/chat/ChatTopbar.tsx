@@ -1,10 +1,11 @@
 import {
   ChevronDown,
+  Monitor,
   PanelRight,
   Pin,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -20,6 +21,7 @@ import { buildCompanionTopbarTooltip } from "../../lib/companionDisplay";
 import type { FriendDirectTarget } from "../../lib/friendDirect";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
+import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster } from "../../ui/LeadRoster";
@@ -591,6 +593,28 @@ function FinderToggleButton({ open, onToggle, L }: { open: boolean; onToggle: ()
   );
 }
 
+function RemoteHostCrumb() {
+  const { L } = useI18n();
+  const snap = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.getSnapshot(),
+  );
+  if (snap.relayShell || !snap.activeHostId) return null;
+  const host = snap.hosts.find((h) => h.deviceId === snap.activeHostId);
+  const name = host?.deviceName || snap.activeHostId;
+  return (
+    <button
+      type="button"
+      className="crumb-remote-host"
+      title={L(`正在操控远端设备 ${name} · 点击返回本机`, `Viewing remote host ${name} · Click to return to this computer`)}
+      onClick={() => relayClient.setActiveHost("")}
+    >
+      <Monitor size={11.5} strokeWidth={1.9} aria-hidden="true" />
+      <span>{name}</span>
+    </button>
+  );
+}
+
 export function ChatTopbar({
   topic,
   projects,
@@ -652,6 +676,7 @@ export function ChatTopbar({
       style={chatRightInset > 0 ? { paddingRight: `${18 + chatRightInset}px` } : undefined}
     >
       <div className="chat-topbar-left">
+        <RemoteHostCrumb />
         {isCompanionTopic ? (
           <CompanionTopbarLeft
             topicId={topic.id}

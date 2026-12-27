@@ -97,13 +97,25 @@ func IsCustomRelayURL(customURL string) bool {
 	return isCustomRelayURLWithPolicy(customURL, Policy{})
 }
 
-// PairedClient represents an authorized remote browser/phone identity.
+// PairedClient represents an authorized remote browser/phone or peer desktop identity.
 type PairedClient struct {
 	ClientID   string `json:"clientId"`
 	Name       string `json:"name"`
+	ClientKind string `json:"clientKind,omitempty"` // "" | "mobile" | "desktop"
 	SignPub    string `json:"signPub"`
 	PairedAt   string `json:"pairedAt"`
 	LastSeenAt string `json:"lastSeenAt,omitempty"`
+}
+
+func normalizeClientKind(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "desktop":
+		return "desktop"
+	case "mobile":
+		return "mobile"
+	default:
+		return ""
+	}
 }
 
 // Config is persisted at <dataDir>/relay.json (0600) — zero SQLite schema changes.
@@ -377,10 +389,11 @@ func (cs *configStore) CreatePairingWithPolicy(p Policy) (ActivePairing, error) 
 
 // AuthenticateClient checks whether a client is already paired or holds a valid one-time pairProof.
 // Returns (newlyPaired, error).
-func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName string, transcript, pairProof []byte) (bool, error) {
+func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clientKind string, transcript, pairProof []byte) (bool, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
+	kind := normalizeClientKind(clientKind)
 	now := time.Now().UTC().Format(time.RFC3339)
 	for i := range cs.cfg.Clients {
 		if cs.cfg.Clients[i].ClientID == clientID {
@@ -391,6 +404,9 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName strin
 			next.Clients[i].LastSeenAt = now
 			if strings.TrimSpace(clientName) != "" && next.Clients[i].Name == "" {
 				next.Clients[i].Name = strings.TrimSpace(clientName)
+			}
+			if kind != "" && next.Clients[i].ClientKind == "" {
+				next.Clients[i].ClientKind = kind
 			}
 			_ = cs.commitLocked(next)
 			return false, nil
@@ -416,12 +432,17 @@ func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName strin
 	// Persist newly paired client before mutating in-memory state or consuming the one-time ticket.
 	name := strings.TrimSpace(clientName)
 	if name == "" {
-		name = "手机浏览器"
+		if kind == "desktop" {
+			name = "桌面端"
+		} else {
+			name = "手机浏览器"
+		}
 	}
 	next := cloneConfig(cs.cfg)
 	next.Clients = append(next.Clients, PairedClient{
 		ClientID:   clientID,
 		Name:       name,
+		ClientKind: kind,
 		SignPub:    signPubB64,
 		PairedAt:   now,
 		LastSeenAt: now,

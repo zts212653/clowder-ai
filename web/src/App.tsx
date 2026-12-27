@@ -11,6 +11,7 @@ import {
 } from "react";
 import { AppWorkspaceShell } from "./components/app/AppWorkspaceShell";
 import { DesktopTitlebar } from "./components/DesktopTitlebar";
+import { HostSwitcher } from "./components/HostSwitcher";
 import { GlobalToast } from "./ui/GlobalToast";
 import { GlobalTooltip } from "./ui/GlobalTooltip";
 import { usePluginSlots } from "./ui/PluginViewFrame";
@@ -18,6 +19,7 @@ import { TopicLinkProvider } from "./ui/TopicLinkContext";
 import { useAppModals } from "./hooks/useAppModals";
 import { useAppPreferences } from "./hooks/useAppPreferences";
 import { useCompanionAndExtras } from "./hooks/useCompanionAndExtras";
+import { useDesktopMultiHost } from "./hooks/useDesktopMultiHost";
 import { useDesktopWindowAndBadges } from "./hooks/useDesktopWindowAndBadges";
 import { useGlobalEventStream } from "./hooks/useGlobalEventStream";
 import { useTopicActions } from "./hooks/useTopicActions";
@@ -37,6 +39,11 @@ import {
   isDesktopApp,
   supportsEmbeddedBrowser,
 } from "./lib/desktopBridge";
+import {
+  consumeOpenLocalDevicesSettings,
+  consumePendingHostJump,
+  mergeCrossHostPendingEntries,
+} from "./lib/desktopHostSync";
 import { I18nContext } from "./lib/i18n";
 import type { FocusContext } from "./lib/notifications";
 import { openQuickBrowserLink } from "./lib/openRouter";
@@ -171,7 +178,7 @@ function useAppNavigationActions(params: AppNavigationActionsParams) {
   };
 }
 
-function useAppNavigationState() {
+function useAppNavigationState(hostScope: string) {
   const [worksOpen, setWorksOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryCount, setLibraryCount] = useState(0);
@@ -185,13 +192,21 @@ function useAppNavigationState() {
 
   const [inboxOpen, setInboxOpen] = useState(false);
   const inboxButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [activeInboxKey, setActiveInboxKey] = useState<string | null>(null);
+  const [initialNav] = useState(() => {
+    const jump = consumePendingHostJump(hostScope);
+    return {
+      jump,
+      selection: jump
+        ? { activeTopicId: jump.topicId, creatingNewTopic: false }
+        : readInitialTopicSelection(hostScope || undefined),
+    };
+  });
+  const [activeInboxKey, setActiveInboxKey] = useState<string | null>(initialNav.jump?.approvalKey ?? null);
   const [activeWorkId, setActiveWorkId] = useState<string | null>(null);
   const [activeWorkVersion, setActiveWorkVersion] = useState<number | null>(null);
 
-  const [initialTopicSelection] = useState(readInitialTopicSelection);
-  const [activeTopicId, setActiveTopicId] = useState<string | null>(initialTopicSelection.activeTopicId);
-  const [creatingNewTopic, setCreatingNewTopic] = useState(initialTopicSelection.creatingNewTopic);
+  const [activeTopicId, setActiveTopicId] = useState<string | null>(initialNav.selection.activeTopicId);
+  const [creatingNewTopic, setCreatingNewTopic] = useState(initialNav.selection.creatingNewTopic);
   const [newTopicFocusTick, setNewTopicFocusTick] = useState(0);
   const [newTopicPresetProject, setNewTopicPresetProject] = useState<{
     projectId: string | null;
@@ -222,8 +237,8 @@ function useAppNavigationState() {
     !worksOpen && !libraryOpen && !usageOpen && !dataOpen && !schedulesOpen && !friendsOpen && !activeSidebarSlot;
 
   useEffect(() => {
-    persistTopicSelection({ activeTopicId, creatingNewTopic });
-  }, [activeTopicId, creatingNewTopic]);
+    persistTopicSelection({ activeTopicId, creatingNewTopic }, hostScope || undefined);
+  }, [activeTopicId, creatingNewTopic, hostScope]);
 
   useEffect(() => {
     if (pluginNavKey && !activeSidebarSlot) setPluginNavKey(null);
@@ -244,6 +259,7 @@ function useAppNavigationState() {
     activeTopicId, setActiveTopicId, creatingNewTopic, setCreatingNewTopic,
     newTopicFocusTick, newTopicPresetProject,
     activeTopicIdRef, creatingNewTopicRef, windowFocusedRef, closeRefPickerRef,
+    initialJump: initialNav.jump,
     ...actions, chatViewActive,
   };
 }
@@ -417,13 +433,19 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
     openDataView();
   }, [setMemoryFocusTick, openDataView]);
 
-  const toggleInboxDrawer = useCallback(() => {
-    setInboxOpen((prev) => {
-      const next = !prev;
-      if (next) void refreshInbox();
-      return next;
-    });
-  }, [refreshInbox, setInboxOpen]);
+  const toggleInboxDrawer = useCallback(
+    (onOpenExtra?: () => void) => {
+      setInboxOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          void refreshInbox();
+          onOpenExtra?.();
+        }
+        return next;
+      });
+    },
+    [refreshInbox, setInboxOpen],
+  );
 
   const viewingActiveChat = Boolean(nav.activeTopicId && !nav.creatingNewTopic && nav.chatViewActive);
   const windowState = useDesktopWindowAndBadges({
@@ -497,8 +519,41 @@ function buildAppShellNavProp(params: {
   };
 }
 
+function buildDesktopHostSwitchers(params: {
+  multiHost: ReturnType<typeof useDesktopMultiHost>;
+  countByHost: Record<string, number>;
+  otherHostsCount: number;
+  customDesktopTitlebar: boolean;
+  desktopPlatform: string;
+  onManageDevices: () => void;
+}) {
+  const { multiHost, countByHost, otherHostsCount, customDesktopTitlebar, desktopPlatform, onManageDevices } = params;
+  if (multiHost.localHost.remoteDisabled) return { titlebarHostSwitcher: undefined, sidebarHostSwitcher: undefined };
+  const shortcutLabel = desktopPlatform === "darwin" ? "⌘⇧D" : "Ctrl+Shift+D";
+  const shared = {
+    activeHostId: multiHost.activeHostId,
+    activeHostName: multiHost.activeHostName,
+    isRemoteHost: multiHost.isRemoteHost,
+    localHost: multiHost.localHost,
+    hosts: multiHost.hosts,
+    countByHost,
+    otherHostsCount,
+    shortcutLabel,
+    onSelectHost: multiHost.switchHost,
+    onManageDevices,
+  };
+  return {
+    titlebarHostSwitcher: customDesktopTitlebar ? <HostSwitcher {...shared} /> : undefined,
+    sidebarHostSwitcher:
+      !customDesktopTitlebar && (multiHost.hosts.length > 0 || multiHost.isRemoteHost)
+        ? <HostSwitcher compact {...shared} />
+        : undefined,
+  };
+}
+
 export function App() {
-  const nav = useAppNavigationState();
+  const multiHost = useDesktopMultiHost();
+  const nav = useAppNavigationState(multiHost.activeHostId);
   const rt = useAppRuntimeState(nav);
   const cliUpdateView = useSyncExternalStore(
     subscribeCLIUpdateState,
@@ -506,6 +561,39 @@ export function App() {
     getCLIUpdateState,
   );
   const cliUpdatableCount = getCLIUpdateBadgeCount(cliUpdateView);
+
+  const { initialJump } = nav;
+  const { requestFocusMessage } = rt.workbench;
+  useEffect(() => {
+    if (initialJump?.focusMessageId) {
+      requestFocusMessage(initialJump.topicId, initialJump.focusMessageId);
+    }
+  }, [initialJump, requestFocusMessage]);
+
+  const { openSettingsTab } = rt.modals;
+  useEffect(() => {
+    if (!multiHost.isRemoteHost && consumeOpenLocalDevicesSettings()) {
+      openSettingsTab("devices");
+    }
+  }, [multiHost.isRemoteHost, openSettingsTab]);
+
+  const mergedInbox = useMemo(
+    () =>
+      mergeCrossHostPendingEntries({
+        activeHostId: multiHost.activeHostId,
+        activeHostName: multiHost.activeHostName,
+        activePendingApprovals: rt.workspace.pendingApprovals,
+        activeTopics: rt.workspace.topics,
+        otherHostsEntries: multiHost.otherHostsInbox,
+      }),
+    [
+      multiHost.activeHostId,
+      multiHost.activeHostName,
+      multiHost.otherHostsInbox,
+      rt.workspace.pendingApprovals,
+      rt.workspace.topics,
+    ],
+  );
 
   function handleMigrationStarted(topic: Topic) {
     rt.workspace.updateKnownTopic(topic);
@@ -561,12 +649,29 @@ export function App() {
   const showDraftCanvas = nav.chatViewActive && !resolvingTopic && (nav.creatingNewTopic || !rt.activeTopic);
   const customDesktopTitlebar = hasCustomDesktopTitlebar();
   const desktopPlatform = getDesktopPlatform();
+  const handleManageDevices = useCallback(() => {
+    multiHost.openLocalDevicesSettings(() => rt.modals.openSettingsTab("devices"));
+  }, [multiHost, rt.modals]);
+  const { titlebarHostSwitcher, sidebarHostSwitcher } = buildDesktopHostSwitchers({
+    multiHost,
+    countByHost: mergedInbox.countByHost,
+    otherHostsCount: mergedInbox.otherHostsCount,
+    customDesktopTitlebar,
+    desktopPlatform,
+    onManageDevices: handleManageDevices,
+  });
+
+  const shellNav = buildAppShellNavProp({
+    nav, rt, resolvingTopic, showDraftCanvas, cliUpdatableCount, customDesktopTitlebar,
+  });
+  shellNav.toggleInboxDrawer = () =>
+    rt.toggleInboxDrawer(() => {
+      void multiHost.refreshOtherHostsInbox();
+    });
 
   const shellContent = (
     <AppWorkspaceShell
-      nav={buildAppShellNavProp({
-        nav, rt, resolvingTopic, showDraftCanvas, cliUpdatableCount, customDesktopTitlebar,
-      })}
+      nav={shellNav}
       activeTopic={rt.activeTopic}
       activeTopicWorks={activeTopicWorks}
       approvalsById={rt.approvalsById}
@@ -586,6 +691,9 @@ export function App() {
       worktrees={rt.worktrees}
       actions={rt.actions}
       windowState={rt.windowState}
+      multiHost={multiHost}
+      inboxPendingCount={mergedInbox.totalCount}
+      topHostSwitcher={sidebarHostSwitcher}
     />
   );
 
@@ -603,10 +711,11 @@ export function App() {
                 }
                 onOpenSearch={() => rt.modals.openSearch()}
                 onOpenQuickBrowser={
-                  supportsEmbeddedBrowser() && rt.activeTopic
+                  supportsEmbeddedBrowser() && rt.activeTopic && !multiHost.isRemoteHost
                     ? () => void openQuickBrowserLink()
                     : undefined
                 }
+                hostSwitcher={titlebarHostSwitcher}
               />
               {shellContent}
             </div>

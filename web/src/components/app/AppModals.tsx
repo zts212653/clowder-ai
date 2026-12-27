@@ -15,6 +15,9 @@ import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
+import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
+import { dismissTopicAttentionOnHost, LOCAL_HOST_ID } from "../../lib/desktopHostSync";
+import type { InboxHostOption } from "../InboxDrawer";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, type Topic } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION } from "../../lib/approvalCard";
@@ -40,6 +43,7 @@ export interface AppModalsProps {
   workbench: ReturnType<typeof useTopicWorkbench>;
   actions: ReturnType<typeof useTopicActions>;
   windowState: ReturnType<typeof useDesktopWindowAndBadges>;
+  multiHost: DesktopMultiHostState;
 }
 
 function AppSettingsModalSlot({
@@ -140,7 +144,18 @@ export function AppModals(props: AppModalsProps) {
     modals,
     extras,
     workbench,
+    multiHost,
   } = props;
+
+  const hostOptions: InboxHostOption[] =
+    multiHost.hosts.length > 0 || multiHost.isRemoteHost
+      ? [
+          { hostId: LOCAL_HOST_ID, hostName: multiHost.localHost.deviceName, isLocal: true },
+          ...multiHost.hosts
+            .filter((h) => h.online || h.deviceId === multiHost.activeHostId)
+            .map((h) => ({ hostId: h.deviceId, hostName: h.deviceName, isLocal: false })),
+        ]
+      : [];
 
   return (
     <>
@@ -152,8 +167,28 @@ export function AppModals(props: AppModalsProps) {
           agents={workspace.agents}
           activeTopicId={activeTopicId}
           activeApprovalKey={activeInboxKey}
+          activeHostId={multiHost.activeHostId}
+          activeHostName={multiHost.activeHostName}
+          hostOptions={hostOptions}
+          otherHostsInbox={multiHost.otherHostsInbox}
           anchorRef={inboxButtonRef}
           onSelectEntry={(entry) => {
+            if (entry.hostId !== undefined && entry.hostId !== multiHost.activeHostId) {
+              onCloseInbox();
+              multiHost.jumpToHostEntry({
+                key: entry.key,
+                kind: "action",
+                topicId: entry.topicId,
+                topicTitle: "",
+                focusMessageId: entry.focusMessageId,
+                title: "",
+                badgeLabel: "",
+                timestamp: "",
+                hostId: entry.hostId,
+                hostName: entry.hostName || "",
+              });
+              return;
+            }
             onSetActiveInboxKey(entry.key);
             if (entry.approval?.actionType === EVOLUTION_APPLY_ACTION && entry.approval.status !== "pending") {
               modals.setEvolutionDetail(entry.approval);
@@ -167,7 +202,12 @@ export function AppModals(props: AppModalsProps) {
             workbench.setSceneExpanded(false);
             workbench.requestFocusMessage(entry.topicId, entry.focusMessageId);
           }}
-          onDismissTopicAttention={async (topicId) => {
+          onDismissTopicAttention={async (topicId, hostId) => {
+            if (hostId !== undefined && hostId !== multiHost.activeHostId) {
+              await dismissTopicAttentionOnHost(hostId, topicId);
+              await multiHost.refreshOtherHostsInbox();
+              return;
+            }
             const updated = await api.dismissNeedsReply(topicId);
             workspace.updateKnownTopic(updated);
           }}

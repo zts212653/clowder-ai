@@ -1,5 +1,5 @@
 import { Cat, Inbox, Plus } from "lucide-react";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
   isFriendTopic,
@@ -92,6 +92,7 @@ interface SidebarProps {
   onOpenSearch: (initialQuery?: string) => void;
   onSearchQueryChange?: (query: string) => void;
   hideTopSearchBar?: boolean;
+  topHostSwitcher?: ReactNode;
   newTopicButtonPosition?: NewTopicButtonPosition;
   width?: number;
 }
@@ -592,19 +593,12 @@ export function Sidebar(props: SidebarProps) {
   const ctrl = useSidebarController(props);
   const [projectTarget, setProjectTarget] = useState<TopicContextMenuState | null>(null);
 
-  const archivedTopics = props.archivedTopics ?? [];
-  const agents = props.agents ?? [];
-  const chatViewActive = props.chatViewActive ?? true;
-  const newTopicActive = props.newTopicActive ?? false;
-  const inboxActive = props.inboxActive ?? false;
-  const inboxPendingCount = props.inboxPendingCount ?? 0;
-  const companion = props.companion ?? null;
-  const companionTopic = props.companionTopic ?? null;
-  const notificationsMuted = props.notificationsMuted ?? false;
-  const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
-  const hideTopSearchBar = props.hideTopSearchBar ?? false;
-  const newTopicButtonPosition =
-    props.newTopicButtonPosition ?? DEFAULT_NEW_TOPIC_BUTTON_POSITION;
+  const {
+    archivedTopics = [], agents = [], chatViewActive = true, newTopicActive = false,
+    inboxActive = false, inboxPendingCount = 0, companion = null, companionTopic = null,
+    notificationsMuted = false, manuallyUnreadTopicId = null, hideTopSearchBar = false,
+    newTopicButtonPosition = DEFAULT_NEW_TOPIC_BUTTON_POSITION,
+  } = props;
   const topicsById = useMemo(() => new Map(props.topics.map((tp) => [tp.id, tp])), [props.topics]);
   const { ctxMenu, closeTopicContextMenu, sidebarRef } = ctrl;
   const menuTopic = resolveContextMenuTopic(ctxMenu, topicsById, archivedTopics);
@@ -655,6 +649,7 @@ export function Sidebar(props: SidebarProps) {
       ref={ctrl.sidebarRef}
       style={props.width !== undefined ? { width: props.width } : undefined}
     >
+      {props.topHostSwitcher}
       {!hideTopSearchBar && (
         <SidebarSearchStrip
           query={ctrl.state.query}

@@ -1,6 +1,6 @@
 import "@fontsource-variable/noto-sans-sc";
 import "@fontsource-variable/noto-sans-mono";
-import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/primitives.css";
@@ -29,19 +29,23 @@ const MobileRelayApp = lazy(() =>
 function RootEntry() {
   const [boot, setBoot] = useState<{
     ready: boolean;
-    remoteMode: boolean;
+    relayShell: boolean;
     pairError?: string;
-  }>({ ready: false, remoteMode: false });
+  }>({ ready: false, relayShell: false });
+  const relaySnap = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.getSnapshot(),
+  );
 
   useEffect(() => {
     let active = true;
     void relayClient
       .bootstrap()
       .then((res) => {
-        if (active) setBoot({ ready: true, remoteMode: res.remoteMode, pairError: res.pairError });
+        if (active) setBoot({ ready: true, relayShell: res.relayShell, pairError: res.pairError });
       })
       .catch(() => {
-        if (active) setBoot({ ready: true, remoteMode: false });
+        if (active) setBoot({ ready: true, relayShell: false });
       });
     return () => {
       active = false;
@@ -51,14 +55,14 @@ function RootEntry() {
   if (!boot.ready) {
     return null;
   }
-  if (boot.remoteMode) {
+  if (boot.relayShell) {
     return (
       <Suspense fallback={null}>
         <MobileRelayApp initialPairError={boot.pairError} />
       </Suspense>
     );
   }
-  return <App />;
+  return <App key={relaySnap.activeHostId || "__local__"} />;
 }
 
 async function bootstrap() {

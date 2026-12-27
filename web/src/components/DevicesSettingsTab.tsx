@@ -1,9 +1,11 @@
 import { Check, ChevronRight, Lock, QrCode } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, subscribeGlobalEvents, type RelayActivePairing, type RelayStatusView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import { toast } from "../lib/toast";
 import {
+  DevicesConnectedHostsSection,
   DevicesEmptyStage,
   DevicesHostCard,
   DevicesPairedClientsList,
@@ -279,7 +281,7 @@ function DevicesRelaySubpage({
   return (
     <>
       <SettingsHeader
-        back={{ label: L("远程设备", "Remote Devices"), onClick: a.handleBackToOverview }}
+        back={{ label: L("我的设备", "My Devices"), onClick: a.handleBackToOverview }}
         title={L("中继设置", "Relay Settings")} onClose={onClose}
         actions={
           <>
@@ -318,15 +320,21 @@ function DevicesRelaySubpage({
 }
 
 function DevicesOverviewBody({
-  s, a, clients, effectiveUrl, hostRelayLabel,
+  s, a, clients, effectiveUrl, hostRelayLabel, onClose,
 }: {
   s: ReturnType<typeof useDevicesRelayState>;
   a: ReturnType<typeof useDevicesRelayActions>;
   clients: NonNullable<RelayStatusView["clients"]>;
   effectiveUrl: string;
   hostRelayLabel: string;
+  onClose: () => void;
 }) {
   const { L, resolvedLocale } = useI18n();
+  const relaySnap = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.getSnapshot(),
+  );
+
   return (
     <div className="devices-wrap">
       <div className="devices-scroll">
@@ -355,8 +363,18 @@ function DevicesOverviewBody({
           />
         )}
 
+        <DevicesConnectedHostsSection
+          hosts={relaySnap.hosts}
+          localDeviceId={s.status?.deviceId}
+          localDeviceName={s.deviceName.trim() || s.status?.deviceName}
+          onSwitchHost={(deviceId) => {
+            onClose();
+            relayClient.setActiveHost(deviceId);
+          }}
+        />
+
         {s.loading ? (
-          <div className="devices-loading">{L("正在读取远程设备状态…", "Loading remote device status…")}</div>
+          <div className="devices-loading">{L("正在读取设备状态…", "Loading device status…")}</div>
         ) : clients.length > 0 ? (
           <DevicesPairedClientsList
             clients={clients} editingClientId={a.editingClientId} editingClientName={a.editingClientName}
@@ -369,7 +387,9 @@ function DevicesOverviewBody({
             onRevoke={(id) => void a.handleRevoke(id)}
           />
         ) : (
-          !s.pairing && <DevicesEmptyStage pairingBusy={a.pairingBusy} onStartPair={() => void a.handleStartPair()} />
+          !s.pairing && relaySnap.hosts.length === 0 && (
+            <DevicesEmptyStage pairingBusy={a.pairingBusy} onStartPair={() => void a.handleStartPair()} />
+          )
         )}
       </div>
 
@@ -414,27 +434,25 @@ export function DevicesSettingsTab({ onClose }: DevicesSettingsTabProps) {
   return (
     <>
       <SettingsHeader
-        title={L("远程设备", "Remote Devices")} extra={connPill} onClose={onClose}
+        title={L("我的设备", "My Devices")} extra={connPill} onClose={onClose}
         actions={
           <>
             {s.savedFlash && (
               <span className="devices-saved-pill"><Check size={12} /><span>{L("已保存", "Saved")}</span></span>
             )}
-            {(clients.length > 0 || s.pairing) && (
-              <button
-                type="button" className={`btn btn-sm${s.pairing ? " subtle" : " primary"}`}
-                disabled={a.pairingBusy || s.loading}
-                onClick={() => { if (s.pairing) s.setPairing(null); else void a.handleStartPair(); }}
-              >
-                <QrCode size={13} />
-                <span>{s.pairing ? L("收起二维码", "Hide QR") : a.pairingBusy ? L("生成中…", "Generating…") : L("配对手机", "Pair phone")}</span>
-              </button>
-            )}
+            <button
+              type="button" className={`btn btn-sm${s.pairing ? " subtle" : " primary"}`}
+              disabled={a.pairingBusy || s.loading}
+              onClick={() => { if (s.pairing) s.setPairing(null); else void a.handleStartPair(); }}
+            >
+              <QrCode size={13} />
+              <span>{s.pairing ? L("收起二维码", "Hide QR") : a.pairingBusy ? L("生成中…", "Generating…") : L("配对新设备", "Pair device")}</span>
+            </button>
           </>
         }
       />
       <DevicesOverviewBody
-        s={s} a={a} clients={clients} effectiveUrl={effectiveUrl} hostRelayLabel={hostRelayLabel}
+        s={s} a={a} clients={clients} effectiveUrl={effectiveUrl} hostRelayLabel={hostRelayLabel} onClose={onClose}
       />
     </>
   );

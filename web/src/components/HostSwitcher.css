@@ -1,0 +1,220 @@
+/* Quiet Host Switcher Pill (Desktop Titlebar & Browser Fallback) */
+
+.host-switcher-btn {
+  height: 25px;
+  max-width: 210px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: min(0.85714rem, 13px);
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5.5px;
+  min-width: 0;
+  flex-shrink: 1;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.host-switcher-btn:hover,
+.host-switcher-btn.is-open {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.host-switcher-btn.is-remote {
+  background: var(--blue-tint);
+  color: var(--blue-hover);
+}
+
+.host-switcher-btn.is-remote:hover,
+.host-switcher-btn.is-remote.is-open {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  color: var(--blue-hover);
+}
+
+.host-switcher-btn.is-compact {
+  width: 100%;
+  max-width: none;
+  height: 30px;
+  padding: 0 8px;
+  justify-content: flex-start;
+  background: rgba(55, 53, 47, 0.042);
+}
+
+:root[data-theme="dark"] .host-switcher-btn.is-compact {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.host-switcher-btn.is-compact .host-switcher-chev {
+  margin-left: auto;
+}
+
+.host-switcher-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.host-switcher-dot.is-online {
+  background: var(--green);
+}
+
+.host-switcher-dot.is-remote {
+  background: var(--blue);
+}
+
+.host-switcher-dot.is-offline {
+  background: var(--dot-idle);
+}
+
+.host-switcher-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-switcher-tag {
+  font-size: 0.78571rem;
+  font-weight: 500;
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.host-switcher-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: var(--blue-solid);
+  color: var(--blue-on-solid);
+  font-size: 0.71429rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.host-switcher-chev {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+/* Floating Popover */
+.host-switcher-pop {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: 288px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.host-pop-head {
+  padding: 6px 8px 4px;
+  font-size: 0.78571rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.host-pop-row {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  color: var(--ink);
+  transition: background 100ms ease;
+}
+
+.host-pop-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.host-pop-row.is-selected {
+  background: var(--selected);
+}
+
+.host-pop-row.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.host-pop-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--subtle);
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.host-pop-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.host-pop-name {
+  font-size: 0.92857rem;
+  font-weight: 550;
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.host-pop-name > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-pop-sub {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-pop-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.host-pop-empty {
+  padding: 6px 8px 8px;
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+}
+
+.host-pop-div {
+  height: 1px;
+  background: var(--hairline);
+  margin: 5px 6px;
+}

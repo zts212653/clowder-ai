@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { BrowsingWorktree } from "../ui/WorktreePopover";
 import { api, type ProjectWorktrees, type Topic } from "../lib/api";
 import { tr } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 
 export interface UseTopicWorktreesOptions {
   activeTopic: Topic | null;
@@ -30,7 +31,7 @@ export function useTopicWorktrees({
   const allowedTopicIdRef = useRef<string | null>(null);
 
   const loadWorktrees = useCallback(async (topicId: string | null, silent = false) => {
-    if (!topicId || allowedTopicIdRef.current !== topicId) return;
+    if (!topicId || allowedTopicIdRef.current !== topicId || relayClient.isRemoteMode()) return;
     const currentInFlight = inFlightRef.current;
     if (currentInFlight) {
       if (currentInFlight.topicId === topicId) {

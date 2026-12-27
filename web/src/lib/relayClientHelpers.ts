@@ -25,6 +25,7 @@ export interface RelayHostState extends PairedHost {
 }
 
 export interface RelayClientSnapshot {
+  relayShell: boolean;
   remoteMode: boolean;
   hosts: RelayHostState[];
   activeHostId: string;
@@ -384,10 +385,16 @@ export async function encodeTunnelRequestPayload(init?: RequestInit): Promise<{
   return { method, headers, bodyB64 };
 }
 
+export interface HandshakeClientOptions {
+  clientName?: string;
+  clientKind?: "mobile" | "desktop";
+}
+
 export async function buildHandshakeInitBundle(
   identity: ClientIdentity,
   deviceId: string,
   pairSecret?: Uint8Array,
+  clientOpts?: HandshakeClientOptions,
 ): Promise<{
   sessionId: string;
   ephPriv: CryptoKey;
@@ -402,14 +409,18 @@ export async function buildHandshakeInitBundle(
   const nonceB64 = b64uEncode(nonce);
   const t1 = buildHandshakeInitTranscript(deviceId, identity.clientId, eph.publicRawB64, nonceB64);
   const sig = await signRawECDSA(identity.privateKey, t1);
+  const resolvedName = clientOpts?.clientName?.trim() || (await resolvePhoneName());
   const payload: Record<string, string> = {
     clientId: identity.clientId,
     clientSignPub: identity.signPubB64,
     clientEphPub: eph.publicRawB64,
     clientNonce: nonceB64,
-    clientName: await resolvePhoneName(),
+    clientName: resolvedName,
     sig: b64uEncode(sig),
   };
+  if (clientOpts?.clientKind) {
+    payload.clientKind = clientOpts.clientKind;
+  }
   if (pairSecret && pairSecret.length > 0) {
     payload.pairProof = b64uEncode(await computePairProof(pairSecret, t1));
   }
@@ -447,6 +458,7 @@ export function formatRelayHandshakeError(code?: string): string {
 }
 
 export function buildRelaySnapshot(params: {
+  relayShell: boolean;
   remoteMode: boolean;
   hosts: Iterable<RelayHostState>;
   activeHostId: string;
@@ -469,6 +481,7 @@ export function buildRelaySnapshot(params: {
     relayState = params.hasEverConnected ? "reconnecting" : "connecting";
   }
   return {
+    relayShell: params.relayShell,
     remoteMode: params.remoteMode,
     hosts,
     activeHostId: params.activeHostId,
@@ -507,6 +520,68 @@ export function toPairedHostRecord(host: RelayHostState): PairedHost {
     pairedAt: host.pairedAt,
     lastConnectedAt: host.lastConnectedAt,
   };
+}
+
+export function buildHostStateFromPaired(h: PairedHost): RelayHostState {
+  return { ...h, online: false, statusKnown: false, sessionReady: false };
+}
+
+export function buildPendingHostStateFromPairing(
+  parsed: {
+    deviceId: string;
+    deviceName: string;
+    relay: string;
+    token?: string;
+    signPub: string;
+  },
+  fingerprint: string,
+  now: string,
+): RelayHostState {
+  return {
+    deviceId: parsed.deviceId,
+    deviceName: parsed.deviceName,
+    relayUrl: parsed.relay,
+    token: parsed.token,
+    signPubB64: parsed.signPub,
+    fingerprint,
+    pairedAt: now,
+    lastConnectedAt: now,
+    online: true,
+    statusKnown: true,
+    sessionReady: false,
+  };
+}
+
+export function readStoredActiveHostId(): string {
+  try {
+    return typeof localStorage !== "undefined" ? (localStorage.getItem(ACTIVE_HOST_STORAGE_KEY) ?? "") : "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeStoredActiveHostId(deviceId: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (deviceId) localStorage.setItem(ACTIVE_HOST_STORAGE_KEY, deviceId);
+    else localStorage.removeItem(ACTIVE_HOST_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolean> {
+  if (hasHashPayload || typeof fetch !== "function") return hasHashPayload;
+  try {
+    const res = await fetch("/api/v1/health", { cache: "no-store" });
+    if (res.ok) {
+      const data = (await res.json()) as { mode?: string };
+      return data.mode === "relay";
+    }
+  } catch {
+    // Ignore network errors on boot
+  }
+  return false;
 }
 
 export async function decodeTunneledHttpResponse(tf: TunnelFrame): Promise<TunneledResponse> {
