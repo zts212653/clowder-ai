@@ -188,6 +188,7 @@ export const JOB_SPECS = [
 ];
 
 const isLinuxJob = (name, spec) => name === `${spec.base} (ubuntu-latest)` || name === spec.base || (spec.linuxJobRe?.test(name) ?? false);
+const CI_DUR_V2_SINCE = Date.parse("2026-12-26T15:30:00Z");
 function stepDurationSec(step) {
   if (!step || step.conclusion === "skipped" || !step.started_at || !step.completed_at) return null;
   const startMs = Date.parse(step.started_at), endMs = Date.parse(step.completed_at);
@@ -205,11 +206,12 @@ export function extractCIJobDurations(jobs) {
       const slot = best[spec.key], linux = isLinuxJob(name, spec);
       const any = linux || name.startsWith(`${spec.base} (`) || name.startsWith(`${spec.base}(`) || (spec.anyJobRe?.test(name) ?? false);
       if (!any) continue;
-      const step = j.steps.find((s) => (linux ? spec.linuxRe : spec.anyRe).test(s.name || ""));
-      if (step?.conclusion === "skipped") slot.skipped = true;
+      const matched = j.steps.filter((s) => (linux ? spec.linuxRe : spec.anyRe).test(s.name || ""));
+      if (!matched.length) continue;
+      if (matched.every((s) => s.conclusion === "skipped")) slot.skipped = true;
       else {
-        const sec = stepDurationSec(step), k = linux ? "linux" : "fb";
-        if (sec !== null) slot[k] = slot[k] === null ? sec : Math.max(slot[k], sec);
+        const secs = matched.map(stepDurationSec).filter((v) => v !== null);
+        if (secs.length) { const k = linux ? "linux" : "fb"; slot[k] = (slot[k] || 0) + secs.reduce((a, b) => a + b, 0); }
       }
     }
   }
@@ -277,7 +279,7 @@ export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, f
     );
     const legacy = existing && (
       !existing.conclusion || missingModes.length > 0 ||
-      (existing.conclusion === "success" && ((!existing.webSec && !existing.webRunSkipped) || existing.goSec === 1 || existing.webSec === 1))
+      (existing.conclusion === "success" && ((!existing.webSec && !existing.webRunSkipped) || existing.goSec === 1 || existing.webSec === 1 || (Date.parse(existing.at) >= CI_DUR_V2_SINCE && existing.durV !== 2)))
     );
     if (existing && !changed && !legacy) {
       if (isTarget) { for (const m of modes) if (existing[`${m}Passed`] != null) need[m] = false; lookback--; }
@@ -296,12 +298,14 @@ export async function collectCIDurations(runs, fetchJobsFn, initialCache = {}, f
     if (rawCounts?.countsError) noteErr(rawCounts.countsErrorReason || `run ${r.id}: counts fetch failed`);
     const { countsError: _e, countsErrorReason: _er, ...cleanCounts } = rawCounts || {};
     const kept = sameRun ? Object.fromEntries(CI_COUNT_KEYS.filter((k) => k in existing).map((k) => [k, existing[k]])) : {};
+    const at = r.updated_at || r.created_at;
     const next = {
       runId: r.id, ...(r.run_attempt ? { runAttempt: r.run_attempt } : {}), conclusion,
       ...(failedJobs.length ? { failedJobs } : {}), ...kept, ...cleanCounts,
       ...(goRunSkipped || cleanCounts.goRunSkipped ? { goRunSkipped: true } : {}),
       ...(webRunSkipped || cleanCounts.webRunSkipped ? { webRunSkipped: true } : {}),
-      goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null, at: r.updated_at || r.created_at,
+      ...(Date.parse(at) >= CI_DUR_V2_SINCE ? { durV: 2 } : {}),
+      goSec, webSec, totalSec: goSec !== null && webSec !== null ? goSec + webSec : null, at,
     };
     if (goSec !== null || webSec !== null || next.goRunSkipped || next.webRunSkipped || conclusion !== "success") { cache[sha] = next; fetched++; }
     if (isTarget) {

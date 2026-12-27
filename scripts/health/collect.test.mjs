@@ -166,7 +166,8 @@ test("CI collector aligns with real ci.yml, aggregates Go shards, skips filtered
   const shards = ciYml.match(/go-linux-shard:[\s\S]*?shard:\s*\[([^\]]+)\]/)?.[1].split(",").map((s) => s.trim()).filter(Boolean) || [];
   const goStep = ciYml.match(/name:\s*(Run Go tests \(Linux[^\n]+)/)?.[1]?.trim();
   const webStep = ciYml.match(/name:\s*([^\n]*unit test web[^\n]*)/i)?.[1]?.trim();
-  assert.ok(shards.length >= 2 && goStep && webStep && JOB_SPECS[0].linuxRe.test(goStep.replace(/\$\{\{[^}]+\}\}/g, shards[0])) && JOB_SPECS[1].linuxRe.test(webStep));
+  const webBuildStep = ciYml.match(/name:\s*([^\n]*bundle budget[^\n]*)/i)?.[1]?.trim();
+  assert.ok(shards.length >= 2 && goStep && webStep && webBuildStep && JOB_SPECS[0].linuxRe.test(goStep.replace(/\$\{\{[^}]+\}\}/g, shards[0])) && JOB_SPECS[1].linuxRe.test(webStep) && JOB_SPECS[1].linuxRe.test(webBuildStep));
 
   const mkJobs = (sha, id, { goSkipped = false, webSkipped = false } = {}) => [
     ...shards.map((sh, i) => ({
@@ -174,12 +175,16 @@ test("CI collector aligns with real ci.yml, aggregates Go shards, skips filtered
       steps: [{ name: goStep.replace(/\$\{\{[^}]+\}\}/g, sh), conclusion: goSkipped ? "skipped" : "success", started_at: "2026-12-26T00:00:00Z", completed_at: goSkipped ? "2026-12-26T00:00:00Z" : `2026-12-26T00:00:${String(20 + i * 5).padStart(2, "0")}Z` }],
     })),
     { id: id * 10 + 9, run_id: id, run_attempt: 1, head_sha: sha, name: "go-test (ubuntu-latest)", conclusion: "success", steps: [{ name: "Verify Linux Go shards passed", conclusion: "success", started_at: "2026-12-26T00:00:40Z", completed_at: "2026-12-26T00:00:41Z" }] },
-    { id: id * 10 + 8, run_id: id, run_attempt: 1, head_sha: sha, name: "web-test (ubuntu-latest)", conclusion: "success", steps: [{ name: webStep, conclusion: webSkipped ? "skipped" : "success", started_at: "2026-12-26T00:00:00Z", completed_at: webSkipped ? "2026-12-26T00:00:00Z" : "2026-12-26T00:00:18Z" }] },
+    { id: id * 10 + 8, run_id: id, run_attempt: 1, head_sha: sha, name: "web-test (ubuntu-latest)", conclusion: "success", steps: [
+      { name: webStep, conclusion: webSkipped ? "skipped" : "success", started_at: "2026-12-26T00:00:00Z", completed_at: webSkipped ? "2026-12-26T00:00:00Z" : "2026-12-26T00:00:18Z" },
+      { name: webBuildStep, conclusion: webSkipped ? "skipped" : "success", started_at: "2026-12-26T00:00:18Z", completed_at: webSkipped ? "2026-12-26T00:00:18Z" : "2026-12-26T00:00:55Z" },
+    ] },
   ];
 
   const goJobs = mkJobs("head_go", 200, { webSkipped: true }), webJobs = mkJobs("prev_web", 199, { goSkipped: true });
-  assert.deepEqual(extractCIJobDurations(goJobs), { goSec: 20 + (shards.length - 1) * 5, webSec: null, webRunSkipped: true, failedJobs: [] });
-  assert.deepEqual(extractCIJobDurations(webJobs), { goSec: null, webSec: 18, goRunSkipped: true, failedJobs: [] });
+  const expectedGoSum = shards.reduce((sum, _, i) => sum + 20 + i * 5, 0);
+  assert.deepEqual(extractCIJobDurations(goJobs), { goSec: expectedGoSum, webSec: null, webRunSkipped: true, failedJobs: [] });
+  assert.deepEqual(extractCIJobDurations(webJobs), { goSec: null, webSec: 55, goRunSkipped: true, failedJobs: [] });
 
   const logCalls = [];
   const fetchLog = async (_id, job) => (logCalls.push(job.name), { ok: true, text: job.name.startsWith("go-linux-shard") ? "[test-budget-counts:go] passed=100 skipped=1 failed=0" : "[test-budget-counts:web] passed=545 skipped=0 failed=0" });
