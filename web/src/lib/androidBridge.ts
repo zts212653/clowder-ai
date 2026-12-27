@@ -9,6 +9,8 @@ export interface AndroidHostInfo {
   keepAliveEnabled: boolean;
   notificationsGranted: boolean;
   canNotify: boolean;
+  safeInsetTop?: number;
+  safeInsetBottom?: number;
 }
 
 export interface AndroidNotificationPayload {
@@ -42,7 +44,8 @@ export type AndroidNativeEvent =
   | { type: "network_changed"; transport: AndroidNetworkTransport }
   | { type: "share"; text?: string; subject?: string; files?: AndroidSharedFileMeta[] }
   | { type: "file_save_result"; requestId: string; saved?: boolean; path?: string; error?: string }
-  | { type: "state_changed"; keepAliveEnabled: boolean; notificationsGranted: boolean };
+  | { type: "state_changed"; keepAliveEnabled: boolean; notificationsGranted: boolean }
+  | { type: "insets_changed"; top: number; bottom: number };
 
 export interface AndroidDownloadResult {
   saved?: boolean;
@@ -131,7 +134,21 @@ export function isAndroidKeepAliveActive(): boolean {
   return cachedKeepAlive;
 }
 
+function applySafeInsetsToDocument(top?: number, bottom?: number): void {
+  if (typeof document === "undefined" || !document.documentElement?.style) return;
+  if (typeof top === "number" && Number.isFinite(top) && top >= 0) {
+    document.documentElement.style.setProperty("--clowder-inset-top", `${Math.round(top)}px`);
+  }
+  if (typeof bottom === "number" && Number.isFinite(bottom) && bottom >= 0) {
+    document.documentElement.style.setProperty("--clowder-inset-bottom", `${Math.round(bottom)}px`);
+  }
+}
+
 function dispatchNativeEvent(ev: AndroidNativeEvent): void {
+  if (ev.type === "insets_changed") {
+    applySafeInsetsToDocument(ev.top, ev.bottom);
+    return;
+  }
   if (ev.type === "state_changed") {
     cachedKeepAlive = Boolean(ev.keepAliveEnabled);
   } else if (ev.type === "qr_result" && pendingQrScan) {
@@ -167,7 +184,10 @@ export function installAndroidBridgeHooks(): void {
   if (!hooksInstalled) {
     hooksInstalled = true;
     const info = getAndroidHostInfo();
-    if (info) cachedKeepAlive = Boolean(info.keepAliveEnabled);
+    if (info) {
+      cachedKeepAlive = Boolean(info.keepAliveEnabled);
+      applySafeInsetsToDocument(info.safeInsetTop, info.safeInsetBottom);
+    }
   }
   win.__clowderAndroidEvent = (rawJson: string) => {
     const ev = parseJsonSafe<AndroidNativeEvent>(rawJson);

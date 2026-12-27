@@ -121,6 +121,13 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         shareInbox = ShareInbox(applicationContext)
         assetServer = LocalAssetServer(applicationContext, shareInbox)
@@ -270,11 +277,17 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
 
     private fun installInsetsHandler() {
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
-            val mask = WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout() or
-                WindowInsetsCompat.Type.ime()
-            val pad = insets.getInsets(mask)
-            v.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            // Keep WebView full-bleed behind transparent status/nav bars so sheet backdrops
+            // dim smoothly edge-to-edge; only shrink bottom when the soft keyboard is visible.
+            v.setPadding(0, 0, 0, ime.bottom)
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val topDp = kotlin.math.ceil(sys.top / density).toInt()
+            val bottomDp = if (ime.bottom > 0) 0 else kotlin.math.ceil(sys.bottom / density).toInt()
+            bridge.updateSafeInsets(topDp, bottomDp)
             insets
         }
     }
@@ -387,10 +400,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
     override fun onSetSystemBars(bgColorHex: String, isDark: Boolean) {
         val parsed = runCatching { Color.parseColor(bgColorHex) }.getOrNull() ?: return
         rootContainer.setBackgroundColor(parsed)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = parsed
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = parsed
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
         ctrl.isAppearanceLightStatusBars = !isDark
         ctrl.isAppearanceLightNavigationBars = !isDark

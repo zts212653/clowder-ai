@@ -53,8 +53,27 @@ class AndroidBridge(
 
     private var jsReady: Boolean = false
 
+    @Volatile
+    private var safeInsetTopDp: Int = 0
+
+    @Volatile
+    private var safeInsetBottomDp: Int = 0
+
     fun attachWebView(wv: WebView) {
         webView = wv
+    }
+
+    fun updateSafeInsets(topDp: Int, bottomDp: Int) {
+        if (topDp == safeInsetTopDp && bottomDp == safeInsetBottomDp) return
+        safeInsetTopDp = topDp
+        safeInsetBottomDp = bottomDp
+        emitEvent(
+            JSONObject()
+                .put("type", "insets_changed")
+                .put("top", topDp)
+                .put("bottom", bottomDp)
+                .toString(),
+        )
     }
 
     fun resetPageReady() {
@@ -107,6 +126,8 @@ class AndroidBridge(
         .put("keepAliveEnabled", RelayKeepAliveService.isEnabled(context))
         .put("notificationsGranted", NotificationHelper.isPermissionGranted(context))
         .put("canNotify", true)
+        .put("safeInsetTop", safeInsetTopDp)
+        .put("safeInsetBottom", safeInsetBottomDp)
         .toString()
 
     @JavascriptInterface
