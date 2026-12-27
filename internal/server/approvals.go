@@ -34,6 +34,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(&evolutionApplyHandler{server: s})
 	s.engine.SetApprovalCreatePolicy(s.decideEvolutionApprovalCreate)
 	s.engine.RegisterApprovalHandler(&feedbackDraftApprovalHandler{})
+	s.engine.RegisterApprovalHandler(&windowsElevateApprovalHandler{server: s})
 }
 
 // --- HTTP Handlers ---
@@ -241,6 +242,17 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 			return true
 		}
 		return s.rejectNonHumanRequest(w, r, "问题反馈确认仅限本机人类操作，Agent/CLI 不能自行批准")
+	case store.ActionWindowsElevate:
+		if isAgentOrCLIRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("Windows 管理员提权审批仅限人类操作，Agent/CLI 不能自行处理"))
+			return true
+		}
+		isReject := strings.EqualFold(strings.TrimSpace(decision), "reject")
+		if !isReject && (relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r)) {
+			writeErr(w, http.StatusForbidden, errors.New("Windows 管理员提权仅限本机桌面端批准（需确认系统 UAC），远程端可查看或拒绝"))
+			return true
+		}
+		return false
 	case friendSendAction, groupWakeAction, groupSendAction:
 		if isAgentOrCLIRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("外发与群唤醒审批仅限本人确认，Agent/CLI 不能自行结算"))

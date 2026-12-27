@@ -83,7 +83,10 @@ func (e *ApprovalCreateError) Error() string {
 
 type ApprovalCreatePolicy func(ctx context.Context, tp store.Topic, record *store.Approval) (ApprovalCreateDecision, error)
 
-const EvolutionAutoDecider = "system:evolution-auto"
+const (
+	EvolutionAutoDecider      = "system:evolution-auto"
+	ElevateSessionAutoDecider = "system:elevate-session"
+)
 
 func (e *Engine) SetApprovalCreatePolicy(fn ApprovalCreatePolicy) {
 	e.approvalPolicy = fn
@@ -226,6 +229,56 @@ func (e *Engine) supersedePendingEvolutionApprovals(ctx context.Context, payload
 	for tid := range topics {
 		e.reconcileTopicAfterApprovalChange(ctx, tid)
 	}
+}
+
+// RecordSilentApprovedAction persists an already-executed audit record in approvals
+// (no chat card message, no agent wake), used for short-lived elevated session reuse.
+func (e *Engine) RecordSilentApprovedAction(
+	ctx context.Context,
+	in CreateApprovalInput,
+	decidedBy string,
+	execStatus store.ApprovalExecStatus,
+	execResult any,
+	execSummary string,
+	execErr string,
+) (store.Approval, error) {
+	topicID := strings.TrimSpace(in.TopicID)
+	if topicID == "" {
+		return store.Approval{}, errors.New("topicId 不能为空")
+	}
+	tp, err := e.store.GetTopic(ctx, topicID)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	fromID, fromName, sourceMsgID, err := e.resolveApprovalSender(ctx, topicID, in.FromAgentID, in.SourceMessageID)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	record, err := e.buildApprovalRecord(ctx, tp, in, fromID, fromName, sourceMsgID)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	record.Status = store.ApprovalApproved
+	record.WakePolicy = store.ApprovalWakeNever
+	record.AllowNote = false
+	record.DecidedBy = decidedBy
+	record.DecidedAt = nil
+	created, err := e.store.CreateApproval(ctx, record)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	resJSON := ""
+	if execResult != nil {
+		if raw, mErr := json.Marshal(execResult); mErr == nil {
+			resJSON = string(raw)
+		}
+	}
+	updated, uErr := e.store.UpdateApprovalExecution(ctx, created.ID, execStatus, resJSON, execSummary, execErr)
+	if uErr != nil {
+		return created, uErr
+	}
+	e.publishApprovalUpdated(updated)
+	return updated, nil
 }
 
 func (e *Engine) createSilentEvolutionApproval(ctx context.Context, record store.Approval) (store.Approval, error) {

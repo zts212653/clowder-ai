@@ -57,6 +57,10 @@ func validateApprovalFields(a Approval) error {
 // feedback draft that opens the existing Settings → Feedback dialog for human review.
 const ActionFeedbackDraft = "feedback.draft"
 
+// ActionWindowsElevate is the built-in approval action for running a Windows
+// command with UAC administrator privileges (single-shot or short-lived session).
+const ActionWindowsElevate = "windows.elevate"
+
 var (
 	ErrApprovalPendingDuplicate = errors.New("pending approval already exists for topic")
 	ErrApprovalTopicRejected    = errors.New("approval previously rejected for topic")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -34,6 +35,9 @@ func resolveDefaultCLIDBPath() string {
 }
 
 func main() {
+	if maybeRunElevatedHelper(os.Args, os.Stderr) {
+		return
+	}
 	if maybeRunBrowserInterceptShim(os.Args, os.Stderr) {
 		return
 	}
@@ -44,6 +48,10 @@ func main() {
 		sub = os.Args[1]
 	}
 	if err := dispatchMainCommand(sub, os.Args, defaultDB); err != nil && err != flag.ErrHelp {
+		var ec cliExitCodeError
+		if errors.As(err, &ec) {
+			os.Exit(ec.code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -146,6 +154,8 @@ func dispatchCollabCommand(sub string, args []string, defaultDB string) (error, 
 		return runAskCLI(args, defaultDB, os.Stdout), true
 	case "approve", "approval", "approvals":
 		return runApproveCLI(args, defaultDB, os.Stdout), true
+	case "elevate":
+		return runElevateCLI(args, defaultDB, os.Stdout, os.Stderr), true
 	case "schedule", "schedules":
 		return runScheduleCLI(args, defaultDB, os.Stdout), true
 	case "companion":
@@ -220,7 +230,7 @@ func printMainHelp(out io.Writer) {
   clowder version                                           查看当前版本
 
 内部/协作子命令:
-  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / schedule / companion / agent / emit / ping
+  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / companion / agent / emit / ping
 `, `%s
 
 Usage:
@@ -238,7 +248,7 @@ Usage:
   clowder version                                           Show current version
 
 Collaboration & Tooling Subcommands:
-  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / schedule / companion / agent / emit / ping
+  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / companion / agent / emit / ping
 `), formatVersionString())
 }
 

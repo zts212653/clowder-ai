@@ -12,6 +12,7 @@ import type { Agent, Approval, ApprovalResolveBody, ApprovalResolveDecision, Wor
 import {
   DECISION_NOTE_MAX_RUNES,
   EVOLUTION_APPLY_ACTION,
+  WINDOWS_ELEVATE_ACTION,
   appendReplacementRequest,
   buildDecisionSkipSubmission,
   approvalWorks,
@@ -29,9 +30,10 @@ import {
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
-import { ApprovalPreview, ApprovalPreviewRows, ApprovalRiskBanner, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
+import { ApprovalActionFooterShell, ApprovalPreview, ApprovalPreviewRows, ApprovalRiskBanner, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
 import { EvolutionApprovalFooter } from "./EvolutionDetailModal";
+import { ElevateApprovalFooter } from "./ElevateApprovalFooter";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import "./InlineApprovalCard.css";
@@ -347,88 +349,30 @@ function ApprovalActionFooter({
   onRunResolve: (body: { decision: ApprovalResolveDecision; reason?: string }) => void;
 }) {
   const { L } = useI18n();
-  const rejectInputRef = useRef<HTMLInputElement>(null);
-  const focusRejectRef = useRef(false);
-
-  useEffect(() => {
-    if (!rejectOpen || !focusRejectRef.current) return;
-    focusRejectRef.current = false;
-    rejectInputRef.current?.focus();
-  }, [rejectOpen]);
 
   return (
-    <>
-      {rejectOpen && (
-        <div className="inline-apr-input-row">
-          <input
-            ref={rejectInputRef}
-            type="text"
-            className="inline-apr-input"
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                onRunResolve({ decision: "reject", reason: rejectReason });
-              } else if (e.key === "Escape") {
-                setRejectOpen(false);
-              }
-            }}
-            placeholder={L(
-              `写一句拒绝理由（可选，会回传给${targetName}）`,
-              `Optional reason for rejecting (sent to ${targetName})`,
-            )}
-            disabled={submitting}
-          />
-          <button
-            type="button"
-            className="btn danger"
-            disabled={submitting}
-            onClick={() => onRunResolve({ decision: "reject", reason: rejectReason })}
-          >
-            {L("确认拒绝", "Reject")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={submitting}
-            onClick={() => setRejectOpen(false)}
-          >
-            {L("取消", "Cancel")}
-          </button>
-        </div>
-      )}
-      <div className="inline-apr-foot">
-        <span className="inline-apr-gate-hint">
-          {L("服务端门禁 · 批准前不产生副作用", "Server-gated · No side effects until approved")}
+    <ApprovalActionFooterShell
+      targetName={targetName}
+      hint={L("服务端门禁 · 批准前不产生副作用", "Server-gated · No side effects until approved")}
+      rejectOpen={rejectOpen}
+      setRejectOpen={setRejectOpen}
+      rejectReason={rejectReason}
+      setRejectReason={setRejectReason}
+      submitting={submitting}
+      onReject={() => onRunResolve({ decision: "reject", reason: rejectReason })}
+    >
+      <button
+        type="button"
+        className="btn primary"
+        disabled={submitting}
+        onClick={() => onRunResolve({ decision: "approve" })}
+      >
+        <Check size={13} />
+        <span>
+          {submittingAction === "approve" ? L("执行中…", "Running…") : L("批准并执行", "Approve & run")}
         </span>
-        <div className="inline-apr-btns">
-          {!rejectOpen && (
-            <button
-              type="button"
-              className="btn"
-              disabled={submitting}
-              onClick={() => {
-                focusRejectRef.current = true;
-                setRejectOpen(true);
-              }}
-            >
-              {L("拒绝", "Reject")}
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn primary"
-            disabled={submitting}
-            onClick={() => onRunResolve({ decision: "approve" })}
-          >
-            <Check size={13} />
-            <span>
-              {submittingAction === "approve" ? L("执行中…", "Running…") : L("批准并执行", "Approve & run")}
-            </span>
-          </button>
-        </div>
-      </div>
-    </>
+      </button>
+    </ApprovalActionFooterShell>
   );
 }
 
@@ -642,6 +586,24 @@ function ApprovalCardFooter({
       />
     );
   }
+  if (approval.actionType === WINDOWS_ELEVATE_ACTION) {
+    return (
+      <ElevateApprovalFooter
+        approval={approval}
+        isPending={isPending}
+        isRemoteHost={isRemoteHost}
+        targetName={targetName}
+        submitting={ctrl.submitting}
+        submittingAction={ctrl.submittingAction}
+        rejectOpen={ctrl.rejectOpen}
+        setRejectOpen={ctrl.setRejectOpen}
+        rejectReason={ctrl.rejectReason}
+        setRejectReason={ctrl.setRejectReason}
+        settledSummary={<ApprovalSettledSummary approval={approval} approvalState={approvalState} />}
+        onRunResolve={(body) => void ctrl.runResolve(body)}
+      />
+    );
+  }
   if (!isPending) {
     return <ApprovalSettledSummary approval={approval} approvalState={approvalState} />;
   }
@@ -697,8 +659,10 @@ function ApprovalCard({
   const label =
     approval.actionType === FEEDBACK_DRAFT_ACTION
       ? L("问题反馈", "Feedback")
-      : approval.actionLabel ||
-        (approval.kind === "decision" ? L("方案拍板", "Decision") : L("系统审批", "Approval"));
+      : approval.actionType === WINDOWS_ELEVATE_ACTION
+        ? L("管理员提权", "Elevation")
+        : approval.actionLabel ||
+          (approval.kind === "decision" ? L("方案拍板", "Decision") : L("系统审批", "Approval"));
   const previewRows =
     approval.actionType === FEEDBACK_DRAFT_ACTION
       ? localizeFeedbackDraftPreview(approval, L)

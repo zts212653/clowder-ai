@@ -176,7 +176,6 @@ func (s *Server) forgetProject(project string) {
 
 func (s *Server) forgetTopic(id string) {
 	s.suggestState.mu.Lock()
-	defer s.suggestState.mu.Unlock()
 	a := &s.suggestState.auto
 	delete(a.pending, id)
 	if a.active[id] {
@@ -185,6 +184,8 @@ func (s *Server) forgetTopic(id string) {
 			a.cancel()
 		}
 	}
+	s.suggestState.mu.Unlock()
+	s.revokeElevateTopic(id)
 }
 
 func (s *Server) scheduleAutoLocked() {
