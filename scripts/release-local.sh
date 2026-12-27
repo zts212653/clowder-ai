@@ -16,10 +16,11 @@ case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
 esac
 
 # Fast single-machine multi-platform release script for Clowder AI (macOS host).
-# Builds all 11 release assets in parallel locally:
+# Builds all 13 release assets in parallel locally:
 #   - 4 CLI archives + checksums.txt (darwin/arm64, linux/amd64, linux/arm64, windows/amd64)
 #   - macOS Apple Silicon desktop .dmg + .sha256 (arm64)
 #   - Windows desktop .zip + NSIS -installer.exe + .sha256 (amd64)
+#   - Android signed release .apk + .sha256
 # Never modifies or restarts the developer's locally installed clowder / .app.
 
 usage() {
@@ -33,7 +34,7 @@ Options:
   --notes-file <path>        Optional Markdown override (defaults to reading <TAG> from changelog.json)
   --notes <markdown>         Optional inline Markdown override (defaults to changelog.json)
   --render-notes-only        Render and validate the full release body (from changelog.json or override) to stdout and exit
-  --dry-run                  Build and verify all 11 assets locally without committing, tagging, pushing, or publishing
+  --dry-run                  Build and verify all 13 assets locally without committing, tagging, pushing, or publishing
   --skip-tests               Skip pre-release Go & web unit tests
   --skip-bump                Use current HEAD without bumping versions or pushing main
   --repo <owner/repo>        GitHub repository (default: derived from git remote 'origin')
@@ -178,6 +179,19 @@ if [ "${DRY_RUN}" -eq 0 ] && ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
+# Load local Android release signing config (~/.config/clowder/android-signing.env) when not already in env.
+ANDROID_SIGNING_ENV="${CLOWDER_ANDROID_SIGNING_ENV:-${HOME}/.config/clowder/android-signing.env}"
+if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] && [ -f "${ANDROID_SIGNING_ENV}" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${ANDROID_SIGNING_ENV}"
+  set +a
+fi
+if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] || [ ! -f "${CLOWDER_ANDROID_KEYSTORE}" ]; then
+  echo "Missing Android release signing keystore (set CLOWDER_ANDROID_KEYSTORE or configure ${ANDROID_SIGNING_ENV})." >&2
+  exit 1
+fi
+
 if [ -z "${REPO}" ]; then
   ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
   REPO="$(echo "${ORIGIN_URL}" | sed -E 's#^(https?://github\.com/|git@github\.com:)##; s#\.git$##')"
@@ -238,19 +252,20 @@ prepare_release_notes() {
   fi
 
   local base_dl="https://github.com/${REPO}/releases/download/${TAG}"
-  if printf '%s' "${raw}" | grep -q '^### 桌面客户端下载'; then
+  if printf '%s' "${raw}" | grep -qE '^### (桌面)?客户端下载'; then
     printf '%s\n' "${raw}" > "${RENDERED_NOTES_TMP}"
   else
     cat > "${RENDERED_NOTES_TMP}" <<EOF
-### 桌面客户端下载
+### 客户端下载
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
 | **Windows**（推荐） | [Clowder-AI_${TAG}_windows_amd64-installer.exe](${base_dl}/Clowder-AI_${TAG}_windows_amd64-installer.exe) | 安装器（桌面端 + 内置 CLI） |
 | **Windows 便携版** | [Clowder-AI_${TAG}_windows_amd64.zip](${base_dl}/Clowder-AI_${TAG}_windows_amd64.zip) | 解压即用，无需管理员权限 |
 | **macOS（Apple Silicon）** | [Clowder-AI_${TAG}_darwin_arm64.dmg](${base_dl}/Clowder-AI_${TAG}_darwin_arm64.dmg) | M1 / M2 / M3 / M4 芯片 |
+| **Android** | [Clowder-AI_${TAG}_android.apk](${base_dl}/Clowder-AI_${TAG}_android.apk) | 安卓客户端（Android 8.0+，直连局域网 / E2EE 中继） |
 
-> Linux（\`amd64\` / \`arm64\`）及其他命令行用户请下载下方 \`clowder_${TAG}_*\` 独立 CLI 二进制（或使用 \`scripts/install.sh\`）；\`checksums.txt\` 与 \`.sha256\` 为应用内自动更新校验使用，普通桌面端用户无需手动下载。
+> Linux（\`amd64\` / \`arm64\`）及其他命令行用户请下载下方 \`clowder_${TAG}_*\` 独立 CLI 二进制（或使用 \`scripts/install.sh\`）；\`checksums.txt\` 与 \`.sha256\` 为应用内自动更新校验使用，普通用户无需手动下载。
 
 ${raw}
 EOF
@@ -406,8 +421,8 @@ for pid in "${CLI_PIDS[@]}"; do
 done
 (cd "${OUT_DIR}" && shasum -a 256 clowder_*.tar.gz clowder_*.zip > checksums.txt)
 
-# 5. Package macOS (arm64) and Windows (amd64) desktop apps in parallel, reusing prebuilt CLI binaries
-log_step "Packaging macOS (arm64) + Windows (amd64) desktop apps in parallel"
+# 5. Package macOS (arm64), Windows (amd64), and signed Android APK in parallel, reusing prebuilt CLI & web assets
+log_step "Packaging macOS (arm64) + Windows (amd64) + Android release APK in parallel"
 # Finish the temporary .syso in cmd/clowder-desktop before Go indexes that directory for macOS.
 make desktop-windows-binaries SKIP_WEB_BUILD=1 PREBUILT_CLI="${CLI_STAGE_DIR}/windows_amd64/clowder.exe" \
   WAILS3="$(command -v wails3)" VERSION="${TAG}" APP_VERSION="${BASE_VER}" COMMIT="${SHORT_SHA}" \
@@ -436,8 +451,27 @@ MAC_PID=$!
 ) &
 WIN_PID=$!
 
+(
+  set -euo pipefail
+  make android-apk SKIP_WEB_BUILD=1 ANDROID_VARIANT=release ANDROID_REQUIRE_SIGNING=1 ANDROID_VERSION_NAME="${APP_VER}"
+  APK_NAME="Clowder-AI_${TAG}_android.apk"
+  mv "bin/Clowder-AI-android-release.apk" "${OUT_DIR}/${APK_NAME}"
+  APKSIGNER="$(ls -1 /opt/homebrew/share/android-commandlinetools/build-tools/*/apksigner "${ANDROID_SDK_ROOT:-/nonexistent}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "${APKSIGNER}" ]; then
+    ANDROID_JDK="${JAVA_HOME:-$(mise where java@temurin-17 2>/dev/null || true)}"
+    CERT_INFO="$(JAVA_HOME="${ANDROID_JDK}" "${APKSIGNER}" verify --print-certs "${OUT_DIR}/${APK_NAME}")"
+    if printf '%s' "${CERT_INFO}" | grep -q "CN=Android Debug"; then
+      echo "Refusing release APK signed with Android Debug key." >&2
+      exit 1
+    fi
+  fi
+  (cd "${OUT_DIR}" && shasum -a 256 "${APK_NAME}" > "${APK_NAME}.sha256")
+) &
+ANDROID_PID=$!
+
 wait "${MAC_PID}"
 wait "${WIN_PID}"
+wait "${ANDROID_PID}"
 rm -rf "${CLI_STAGE_DIR}"
 
 # 8. Optional Windows live smoke test on a remote Windows host (e.g. windows-host)
@@ -490,8 +524,8 @@ try {
   ssh -T "${SSH_ARGS[@]}" "${WIN_SMOKE_HOST}" "powershell -NoProfile -NonInteractive -EncodedCommand ${ENC}"
 fi
 
-# 7. Verify all 11 release assets exist and are non-empty
-log_step "Verifying all 11 release assets in ${OUT_DIR}"
+# 7. Verify all 13 release assets exist and are non-empty
+log_step "Verifying all 13 release assets in ${OUT_DIR}"
 EXPECTED_ASSETS=(
   "checksums.txt"
   "clowder_${TAG}_darwin_arm64.tar.gz"
@@ -504,6 +538,8 @@ EXPECTED_ASSETS=(
   "Clowder-AI_${TAG}_windows_amd64.zip.sha256"
   "Clowder-AI_${TAG}_windows_amd64-installer.exe"
   "Clowder-AI_${TAG}_windows_amd64-installer.exe.sha256"
+  "Clowder-AI_${TAG}_android.apk"
+  "Clowder-AI_${TAG}_android.apk.sha256"
 )
 
 ASSET_PATHS=()

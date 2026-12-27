@@ -147,15 +147,16 @@ function formatDesktopDownloadSection(version, repoUrl) {
     );
   }
   lines.push(
-    "### 桌面客户端下载",
+    "### 客户端下载",
     "",
     "| 平台 | 安装包 | 说明 |",
     "| --- | --- | --- |",
     `| **Windows**（推荐） | [Clowder-AI_${tag}_windows_amd64-installer.exe](${base}/Clowder-AI_${tag}_windows_amd64-installer.exe) | 安装器（桌面端 + 内置 CLI） |`,
     `| **Windows 便携版** | [Clowder-AI_${tag}_windows_amd64.zip](${base}/Clowder-AI_${tag}_windows_amd64.zip) | 解压即用，无需管理员权限 |`,
     `| **macOS（Apple Silicon）** | [Clowder-AI_${tag}_darwin_arm64.dmg](${base}/Clowder-AI_${tag}_darwin_arm64.dmg) | M1 / M2 / M3 / M4 芯片 |`,
+    `| **Android** | [Clowder-AI_${tag}_android.apk](${base}/Clowder-AI_${tag}_android.apk) | 安卓客户端（Android 8.0+，直连局域网 / E2EE 中继） |`,
     "",
-    `> Linux（\`amd64\` / \`arm64\`）及其他命令行用户请下载下方 \`clowder_${tag}_*\` 独立 CLI 二进制（或使用 \`scripts/install.sh\`）；\`checksums.txt\` 与 \`.sha256\` 为应用内自动更新校验使用，普通桌面端用户无需手动下载。`,
+    `> Linux（\`amd64\` / \`arm64\`）及其他命令行用户请下载下方 \`clowder_${tag}_*\` 独立 CLI 二进制（或使用 \`scripts/install.sh\`）；\`checksums.txt\` 与 \`.sha256\` 为应用内自动更新校验使用，普通用户无需手动下载。`,
   );
   return lines.join("\n");
 }

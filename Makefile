@@ -210,7 +210,10 @@ desktop-linux: $(WEB_BUILD_DEP)
 ANDROID_JAVA_HOME ?= $(firstword $(wildcard $(JAVA_HOME) $(shell mise where java@temurin-17 2>/dev/null) /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home /usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home))
 ANDROID_SDK_DIR ?= $(firstword $(wildcard $(ANDROID_SDK_ROOT) $(ANDROID_HOME) /opt/homebrew/share/android-commandlinetools $(HOME)/Library/Android/sdk))
 ANDROID_GRADLE ?= $(if $(wildcard android/gradlew),./gradlew,$(firstword $(wildcard $(shell mise where gradle@8.11.1 2>/dev/null)/bin/gradle $(shell mise where gradle@8.11.1 2>/dev/null)/gradle-*/bin/gradle) gradle))
+ANDROID_SIGNING_ENV ?= $(HOME)/.config/clowder/android-signing.env
 ANDROID_VARIANT ?= debug
+ANDROID_VERSION_NAME ?=
+ANDROID_REQUIRE_SIGNING ?= 0
 
 android-sync-web: $(WEB_BUILD_DEP)
 	@test -f web/dist/index.html || (echo "missing web/dist/index.html (run build-web first)" >&2; exit 1)
@@ -225,8 +228,15 @@ android-test:
 
 android-apk: android-sync-web
 	@test -n "$(ANDROID_SDK_DIR)" || (echo "Android SDK not found; set ANDROID_SDK_ROOT or install android-commandlinetools" >&2; exit 1)
-	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
-		$(ANDROID_GRADLE) --no-daemon $(if $(filter release,$(ANDROID_VARIANT)),assembleRelease,assembleDebug)
+	@set -euo pipefail; \
+	if [ -z "$${CLOWDER_ANDROID_KEYSTORE:-}" ] && [ -f "$(ANDROID_SIGNING_ENV)" ]; then \
+		set -a; . "$(ANDROID_SIGNING_ENV)"; set +a; \
+	fi; \
+	extra_props=""; \
+	if [ -n "$(ANDROID_VERSION_NAME)" ]; then extra_props="$$extra_props -PclowderVersionName=$(ANDROID_VERSION_NAME)"; fi; \
+	if [ "$(ANDROID_REQUIRE_SIGNING)" = "1" ]; then extra_props="$$extra_props -PclowderRequireReleaseSigning=true"; fi; \
+	(cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
+		$(ANDROID_GRADLE) --no-daemon $$extra_props $(if $(filter release,$(ANDROID_VARIANT)),assembleRelease,assembleDebug))
 	mkdir -p bin
 	@src=$$(if [ "$(ANDROID_VARIANT)" = "release" ]; then echo "android/app/build/outputs/apk/release/app-release.apk"; else echo "android/app/build/outputs/apk/debug/app-debug.apk"; fi); \
 	out="bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"; \
