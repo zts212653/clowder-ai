@@ -111,6 +111,8 @@ export interface GitRepoStatus {
   isCurrentTopic?: boolean;
   agents?: WorktreeAgent[];
   files: GitChangeFile[];
+  filesTruncated?: boolean;
+  totalFiles?: number;
   error?: string;
 }
 

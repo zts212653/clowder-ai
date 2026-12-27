@@ -224,7 +224,11 @@ function WorkbenchPanelNav({
             }}>
             <Icon size={14} strokeWidth={1.8} />
             {!compact && <span>{label}</span>}
-            {count > 0 && <span className={compact ? "scene-nav-badge" : "scene-tab-count"}>{count}</span>}
+            {count > 0 && (
+              <span className={compact ? "scene-nav-badge" : "scene-tab-count"}>
+                {count > 999 ? "999+" : count}
+              </span>
+            )}
           </button>
         );
       })}

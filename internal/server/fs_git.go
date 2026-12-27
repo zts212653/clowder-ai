@@ -69,6 +69,8 @@ type gitRepoStatus struct {
 	IsCurrentTopic bool                `json:"isCurrentTopic,omitempty"`
 	Agents         []worktreeAgentView `json:"agents,omitempty"`
 	Files          []gitChangeFile     `json:"files"`
+	FilesTruncated bool                `json:"filesTruncated,omitempty"`
+	TotalFiles     int                 `json:"totalFiles,omitempty"`
 	Error          string              `json:"error,omitempty"`
 }
 
