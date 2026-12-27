@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/browser"
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 )
@@ -37,6 +39,23 @@ func (s *Server) SetCompanionManager(mgr *companion.Manager) {
 	}
 	if s.engine != nil {
 		s.engine.SetCompanionPromptResolver(mgr.BuildPromptContext)
+	}
+	if s.browserState.relay != nil {
+		s.browserState.relay.SetCaptureHandler(func(ctx context.Context, payload browser.CapturePayload) (browser.CaptureResult, error) {
+			capItem, dedup, err := mgr.AddCapture(ctx, companion.CreateCaptureInput{
+				Kind:      payload.Kind,
+				Source:    payload.Source,
+				URL:       payload.URL,
+				Title:     payload.Title,
+				Selection: payload.Selection,
+				Excerpt:   payload.Excerpt,
+				Note:      payload.Note,
+			})
+			if err != nil {
+				return browser.CaptureResult{}, err
+			}
+			return browser.CaptureResult{ID: capItem.ID, Deduplicated: dedup}, nil
+		})
 	}
 }
 
@@ -318,4 +337,60 @@ func (s *Server) handleClearCompanionGreeting(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleListCompanionCaptures(w http.ResponseWriter, r *http.Request) {
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	items, err := s.companionMgr().ListCaptures(r.Context(), status, limit)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"captures": items})
+}
+
+func (s *Server) handleCreateCompanionCapture(w http.ResponseWriter, r *http.Request) {
+	if s.rejectAgentOrCLIRequest(w, r, "外部阅读投喂仅限用户本人或浏览器扩展提交") {
+		return
+	}
+	var in companion.CreateCaptureInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	item, deduplicated, err := s.companionMgr().AddCapture(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	code := http.StatusCreated
+	if deduplicated {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, map[string]any{
+		"capture":      item,
+		"deduplicated": deduplicated,
+	})
+}
+
+func (s *Server) handleDeleteCompanionCapture(w http.ResponseWriter, r *http.Request) {
+	if s.rejectAgentOrCLIRequest(w, r, "删除外部阅读投喂仅限用户本人操作") {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := s.companionMgr().DeleteCapture(r.Context(), id); err != nil {
+		if errors.Is(err, companion.ErrCaptureNotFound) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }

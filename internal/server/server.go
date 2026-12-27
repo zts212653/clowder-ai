@@ -401,6 +401,7 @@ func (s *Server) AttachDefaultServices(ctx context.Context, absData, ver string,
 
 	compMgr := companion.NewManager(companion.DefaultDirForDB(absData), s.store, s.engine, s.runners)
 	compMgr.SetRuntimeInfo(ver, startedAt)
+	compMgr.SetSessionScanDirs(companion.DefaultExternalCLIScanDirs())
 	s.SetCompanionManager(compMgr)
 	_, _ = compMgr.EnsureReady(ctx)
 

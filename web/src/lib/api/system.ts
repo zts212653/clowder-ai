@@ -272,6 +272,7 @@ export const systemApi = {
   updateCompanionConfig: (body: {
     mainAgentId?: string;
     autoOrganize?: boolean;
+    scanExternalCli?: boolean;
     intervalHours?: number;
     maxProactivePerDay?: number;
     proactiveCooldownHours?: number;

@@ -544,3 +544,55 @@ func TestCompanionGreetingCLISetShowClear(t *testing.T) {
 		t.Fatalf("expected nil greeting after clear, got %+v", clearRes.Greeting)
 	}
 }
+
+func TestCompanionCaptureCLI(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.OpenTest(filepath.Join(tmp, "clowder.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(tmp, "companion"), st, eng, reg))
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+
+	var out bytes.Buffer
+	if err := runCompanionCLI([]string{"capture", "https://example.com/paper", "--title", "Paper", "--selection", "重点句子", "--note", "回头对照", "--json"}, "", &out); err != nil {
+		t.Fatalf("companion capture failed: %v", err)
+	}
+	var added struct {
+		Capture companion.Capture `json:"capture"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &added); err != nil || added.Capture.ID == "" || added.Capture.Kind != "selection" {
+		t.Fatalf("unexpected capture CLI output: %s err=%v", out.String(), err)
+	}
+
+	out.Reset()
+	if err := runCompanionCLI([]string{"captures", "--status", "pending"}, "", &out); err != nil {
+		t.Fatalf("companion captures failed: %v", err)
+	}
+	if !strings.Contains(out.String(), added.Capture.ID) || !strings.Contains(out.String(), "Paper") {
+		t.Fatalf("unexpected captures output:\n%s", out.String())
+	}
+
+	// Agent subprocess cannot forge or delete human captures via CLI.
+	t.Setenv("CLOWDER_AGENT_ID", "codex")
+	out.Reset()
+	if err := runCompanionCLI([]string{"capture", "https://example.com/forged"}, "", &out); err == nil {
+		t.Fatal("expected agent subprocess capture to be rejected")
+	}
+
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	out.Reset()
+	if err := runCompanionCLI([]string{"capture", "rm", added.Capture.ID}, "", &out); err != nil {
+		t.Fatalf("companion capture rm failed: %v", err)
+	}
+}

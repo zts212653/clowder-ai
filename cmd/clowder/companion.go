@@ -29,13 +29,17 @@ func runCompanionCLI(args []string, defaultDB string, out io.Writer) error {
 		return runCompanionMemoryCLI(args[1:], defaultDB, out)
 	case "loop", "loops":
 		return runCompanionLoopCLI(args[1:], defaultDB, out)
+	case "capture", "clip", "feed":
+		return runCompanionCaptureCLI(args[1:], defaultDB, out)
+	case "captures":
+		return runCompanionCaptureListCLI(args[1:], defaultDB, out)
 	case "say":
 		return runCompanionSayCLI(args[1:], defaultDB, out)
 	case "greeting", "greet":
 		return runCompanionGreetingCLI(args[1:], defaultDB, out)
 	default:
 		printCompanionUsage(out)
-		return fmt.Errorf("unknown companion subcommand %q (expected: list | organize | memory | loop | say | greeting)", args[0])
+		return fmt.Errorf("unknown companion subcommand %q (expected: list | organize | memory | loop | capture | captures | say | greeting)", args[0])
 	}
 }
 
@@ -73,6 +77,9 @@ func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder companion loop done <id> [--json]")
 	fmt.Fprintln(w, "  clowder companion loop snooze <id> --due <RFC3339|2h|1d|2d|1w> [--when <note>] [--json]")
 	fmt.Fprintln(w, "  clowder companion loop rm <id>... [--api <url>] [--json]")
+	fmt.Fprintln(w, "  clowder companion capture [<url>] [--title <text>] [--selection <text>] [--excerpt <text>] [--note <text>] [--stdin] [--json]")
+	fmt.Fprintln(w, "  clowder companion capture rm <id> [--json]")
+	fmt.Fprintln(w, "  clowder companion captures [--status pending|digested] [--limit 30] [--json]")
 	fmt.Fprintln(w, "  clowder companion say <text> [--cue <label>] [--json]")
 	fmt.Fprintln(w, "  clowder companion greeting [show] [--json]")
 	fmt.Fprintln(w, "  clowder companion greeting set <text> [--ttl <12h|6h|1d|RFC3339>] [--agent <id>] [--json]")

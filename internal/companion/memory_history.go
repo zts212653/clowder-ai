@@ -89,6 +89,10 @@ func (m *Manager) saveLoopsLocked() error {
 	return atomicWriteJSON(m.loopsPath(), m.loops)
 }
 
+func (m *Manager) saveCapturesLocked() error {
+	return atomicWriteJSON(m.capturesPath(), m.captures)
+}
+
 func loadJSONFile[T any](path string, fallback T) T {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
@@ -111,6 +115,14 @@ func loadLoopsFile(path string) []OpenLoop {
 		return []OpenLoop{}
 	}
 	return loops
+}
+
+func loadCapturesFile(path string) []Capture {
+	captures := loadJSONFile[[]Capture](path, nil)
+	if captures == nil {
+		return []Capture{}
+	}
+	return captures
 }
 
 // loadMemoriesFile returns (memories, exists, err).
