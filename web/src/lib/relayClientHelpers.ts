@@ -516,6 +516,7 @@ export function formatRelayDropReason(reason?: string): string {
 export function toPairedHostRecord(host: RelayHostState): PairedHost {
   return {
     deviceId: host.deviceId,
+    ownedNode: host.ownedNode,
     deviceName: host.deviceName,
     relayUrl: host.relayUrl,
     token: host.token,

@@ -87,6 +87,15 @@ func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 		t.Fatalf("expected reset to official relay, got %+v", st)
 	}
 
+	srv.PauseFriendsLAN()
+	if _, err := mgr.UpdateConfig(nil, nil, nil, &st.DeviceName); err == nil {
+		t.Error("predecessor still writes relay.json after giving up server.lock")
+	}
+	srv.ResumeFriendsLAN()
+	if _, err := mgr.UpdateConfig(nil, nil, nil, &st.DeviceName); err != nil {
+		t.Fatalf("rollback did not reopen relay config: %v", err)
+	}
+
 	// 5. Renaming or revoking non-existent client returns 404; empty name returns 400.
 	for _, tc := range []struct {
 		method, path string
@@ -229,6 +238,8 @@ func TestServerHostPluginRelayPolicyEnforcementAndFriendsLANOnly(t *testing.T) {
 		method, path string
 		body         any
 	}{
+		{http.MethodPost, "/api/v1/devices/send", map[string]any{"device": "d1", "text": "blocked"}},
+		{http.MethodPost, "/api/v1/devices/d1/probe", nil},
 		{http.MethodPut, "/api/v1/relay/config", map[string]any{"enabled": true}},
 		{http.MethodPost, "/api/v1/relay/pair", nil},
 		{http.MethodPatch, "/api/v1/relay/clients/c1", map[string]any{"name": "phone"}},

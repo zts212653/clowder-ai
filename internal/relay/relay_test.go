@@ -1200,7 +1200,7 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 
 	// 3d. RevokeClient save failure must not remove client from memory.
-	if err := cs.RevokeClient("client-1"); err == nil {
+	if _, err := cs.revoke("", "client-1"); err == nil {
 		t.Fatalf("expected RevokeClient to fail when save fails")
 	}
 	if got, _ := cs.snapshot(); !reflect.DeepEqual(got, beforeDiskFail) {

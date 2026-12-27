@@ -9,7 +9,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -134,12 +133,10 @@ func (s *Server) handlePairDevice(w http.ResponseWriter, r *http.Request) {
 	node, err := fm.PairOwnedNode(r.Context(), body.PairingURL, body.ClientID, body.ClientSignPub, body.ClientName)
 	if err != nil {
 		switch {
-		case errors.Is(err, relay.ErrRemoteDevicesDisabled):
-			writeErr(w, http.StatusForbidden, err)
 		case errors.Is(err, friends.ErrDeviceOffline):
 			writeErr(w, http.StatusConflict, err)
 		default:
-			writeErr(w, http.StatusBadRequest, err)
+			writeRelayError(w, err)
 		}
 		return
 	}
@@ -155,11 +152,7 @@ func (s *Server) handleProbeDevice(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	node, err := fm.ProbeOwnedNode(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, relay.ErrNodeNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, err)
+		writeRelayError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, node)
@@ -182,11 +175,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := fm.UpdateOwnedNode(id, body.Name, body.ManualLANAddrs)
 	if err != nil {
-		if errors.Is(err, relay.ErrNodeNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, err)
+		writeRelayError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, node)
@@ -200,11 +189,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if err := fm.RemoveOwnedNode(id); err != nil {
-		if errors.Is(err, relay.ErrNodeNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, err)
+		writeRelayError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, fm.ListOwnedNodes(r.Context()))
@@ -233,6 +218,12 @@ func (s *Server) handleSendDeviceMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if rm := s.remoteState.relay; rm != nil {
+		if err := rm.CheckRemoteAccess(); err != nil {
+			writeRelayError(w, err)
+			return
+		}
+	}
 	rawFiles, rawWorks, err := parseCrossHostSendMedia(body.FilePaths, body.WorkRefs, body.Text)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -241,11 +232,7 @@ func (s *Server) handleSendDeviceMessage(w http.ResponseWriter, r *http.Request)
 
 	node, err := fm.ResolveOwnedNode(body.Device)
 	if err != nil {
-		if errors.Is(err, relay.ErrNodeNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, err)
+		writeRelayError(w, err)
 		return
 	}
 
@@ -364,11 +351,7 @@ func (s *Server) handleSendDeviceMessage(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusConflict, res)
 			return
 		}
-		if errors.Is(sendErr, relay.ErrNodeNotFound) {
-			writeErr(w, http.StatusNotFound, sendErr)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, sendErr)
+		writeRelayError(w, sendErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

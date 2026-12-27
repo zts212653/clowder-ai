@@ -16,6 +16,9 @@ import (
 
 // SendDeviceMessage delivers a same-sovereignty text and/or encrypted-file message to another of the user's computers.
 func (m *Manager) SendDeviceMessage(ctx context.Context, req DeviceSendRequest) (DeviceSendResult, error) {
+	if err := m.checkDeviceAccess(); err != nil {
+		return DeviceSendResult{}, err
+	}
 	id, err := m.identity()
 	if err != nil {
 		return DeviceSendResult{}, err
@@ -221,8 +224,8 @@ func (m *Manager) finalizeOutgoingDeviceSend(
 }
 
 func (m *Manager) handleIncomingDevicePacket(ctx context.Context, id *relay.IdentityKey, fromDeviceID string, raw []byte, via TransportVia) ([]byte, error) {
-	if m.relayMgr == nil {
-		return nil, ErrRelayNotReady
+	if err := m.checkDeviceAccess(); err != nil {
+		return nil, err
 	}
 	// Strict trust-domain isolation: ONLY relay.json Nodes[] are accepted here, never friends.json.
 	node, ok := m.relayMgr.GetNode(fromDeviceID)
@@ -292,9 +295,6 @@ func (m *Manager) processIncomingDeviceMessage(
 		return nil, errors.New("empty incoming device message")
 	}
 	m.syncOwnedNodeMetadata(node, "", req.SenderLANAddrs, req.SenderCats)
-	if refreshed, exists := m.relayMgr.GetNode(node.DeviceID); exists {
-		node = refreshed
-	}
 
 	peerKey := deviceThreadPeerID(node.DeviceID)
 	var matched *ThreadRoute
@@ -318,10 +318,17 @@ func (m *Manager) processIncomingDeviceMessage(
 
 	fromCatClean := sanitizeDisplayLabel(req.FromCatName, 48)
 	var res IncomingResult
+	if err := m.checkDeviceAccess(); err != nil {
+		return nil, err
+	}
+	refreshed, exists := m.relayMgr.GetNode(node.DeviceID)
+	if !exists || refreshed.SignPub != node.SignPub {
+		return nil, ErrUnauthorizedPeer
+	}
 	if handler != nil {
 		var herr error
 		res, herr = handler(ctx, DeviceIncomingMessage{
-			Node:          node,
+			Node:          refreshed,
 			FromCatName:   fromCatClean,
 			TargetCatID:   targetCatID,
 			TargetCatName: targetCatName,

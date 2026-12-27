@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   LOCAL_HOST_ID,
-  fetchLocalHostIdentity,
   fetchLocalHostInboxEntries,
   fetchRemoteHostInboxEntries,
   pickNextDesktopHostId,
@@ -12,7 +11,7 @@ import {
 } from "../lib/desktopHostSync";
 import { tr } from "../lib/i18n";
 import { relayClient, type RelayHostState } from "../lib/relayClient";
-import { fetchLocalOwnedDevices } from "../lib/relayLanTunnel";
+import { subscribeGlobalEvents } from "../lib/api/sse";
 import { toast } from "../lib/toast";
 
 const REMOTE_INBOX_POLL_MS = 25_000;
@@ -49,19 +48,21 @@ export function useDesktopMultiHost(): DesktopMultiHostState {
   useEffect(() => {
     let alive = true;
     const syncLocal = () => {
-      void fetchLocalHostIdentity().then((info) => {
-        if (alive && info) setLocalHost(info);
-      });
-      void fetchLocalOwnedDevices().then((devSnap) => {
-        if (alive && devSnap && devSnap.nodes.length > 0) {
-          void relayClient.syncOwnedNodes(devSnap.nodes, devSnap.relayUrl);
-        }
+      void relayClient.refreshOwnedNodes().then((snap) => {
+        if (alive && snap) setLocalHost({
+          deviceId: snap.localDeviceId,
+          deviceName: snap.localDeviceName || tr("本机", "This computer"),
+          remoteDisabled: Boolean(snap.remoteDisabled),
+        });
       });
     };
+    if (relayClient.isRelayShell()) return;
     syncLocal();
+    const unsubscribe = subscribeGlobalEvents({ onDevicesUpdated: syncLocal, onReconnect: syncLocal });
     window.addEventListener("focus", syncLocal);
     return () => {
       alive = false;
+      unsubscribe();
       window.removeEventListener("focus", syncLocal);
     };
   }, []);
@@ -120,7 +121,9 @@ export function useDesktopMultiHost(): DesktopMultiHostState {
     }
     void refreshOtherHostsInbox();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refreshOtherHostsInbox();
+      if (document.visibilityState !== "visible") return;
+      if (isRemoteHost) void relayClient.refreshOwnedNodes();
+      void refreshOtherHostsInbox();
     }, REMOTE_INBOX_POLL_MS);
     const onFocus = () => void refreshOtherHostsInbox();
     window.addEventListener("focus", onFocus);

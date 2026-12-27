@@ -244,6 +244,7 @@ export interface GlobalSSEHandlers {
   onUsageQuotasUpdated?: (q: UsageQuotasResponse) => void;
   onPluginsUpdated?: (d: { plugins: PluginInfo[]; presets?: CatCafePreset[] }) => void;
   onRelayStatusUpdated?: (st: RelayStatusView) => void;
+  onDevicesUpdated?: () => void;
   onRelayClientPaired?: (c: RelayPairedClient) => void;
   onFriendsUpdated?: (snap: FriendsSnapshot) => void;
   onSocialUpdated?: (ev: SocialUpdatedEvent) => void;
@@ -302,6 +303,7 @@ const GLOBAL_SSE_DISPATCHERS: Record<string, (val: unknown) => void> = {
   usage_quotas_updated: (v) => dispatchGlobal((s, d) => s.onUsageQuotasUpdated?.(d), v as UsageQuotasResponse),
   plugins_updated: (v) => dispatchGlobal((s, d) => s.onPluginsUpdated?.(d), v as { plugins: PluginInfo[]; presets?: CatCafePreset[] }),
   relay_status_updated: (v) => dispatchGlobal((s, d) => s.onRelayStatusUpdated?.(d), v as RelayStatusView),
+  devices_updated: () => dispatchGlobal((s) => s.onDevicesUpdated?.(), undefined),
   relay_client_paired: (v) => dispatchGlobal((s, d) => s.onRelayClientPaired?.(d), v as RelayPairedClient),
   friends_updated: (v) => dispatchGlobal((s, d) => s.onFriendsUpdated?.(d), v as FriendsSnapshot),
   social_updated: (v) => dispatchGlobal((s, d) => s.onSocialUpdated?.(d), v as SocialUpdatedEvent),
@@ -407,6 +409,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
     "plugins_updated",
     "relay_status_updated",
     "relay_client_paired",
+    "devices_updated",
     "friends_updated",
     "social_updated",
     "groups_updated",

@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,6 +24,18 @@ func TestDirectLANTunnelEndToEndAndRevocation(t *testing.T) {
 	defer cancel()
 
 	localMux := http.NewServeMux()
+	entered, canceled, release := make(chan struct{}, 2), make(chan struct{}, 2), make(chan struct{})
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+		canceled <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	localMux.HandleFunc("GET /api/v1/events", slow)
+	localMux.HandleFunc("GET /api/v1/topics", slow)
 	localMux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		if !IsRemoteTunnel(r.Context()) {
 			http.Error(w, "missing remote tunnel ctx", http.StatusInternalServerError)
@@ -131,14 +145,18 @@ func TestDirectLANTunnelEndToEndAndRevocation(t *testing.T) {
 		t.Fatalf("DeriveSessionCipher: %v", err)
 	}
 
-	sendReq := func(method, path string) TunnelFrame {
+	writeFrame := func(tf TunnelFrame) {
 		t.Helper()
-		pt, _ := json.Marshal(TunnelFrame{Type: "http_req", ID: "r1", Method: method, Path: path})
+		pt, _ := json.Marshal(tf)
 		seq, ct := cipherObj.Seal(pt)
 		wire, _ := json.Marshal(Envelope{Op: "frame", SessionID: sessID, Seq: seq, Ct: base64.StdEncoding.EncodeToString(ct)})
 		if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
 			t.Fatalf("write frame: %v", err)
 		}
+	}
+	sendReq := func(method, path string) TunnelFrame {
+		t.Helper()
+		writeFrame(TunnelFrame{Type: "http_req", ID: "r1", Method: method, Path: path})
 		_, raw, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatalf("read frame: %v", err)
@@ -171,9 +189,49 @@ func TestDirectLANTunnelEndToEndAndRevocation(t *testing.T) {
 		t.Fatalf("expected 403 for local-only route over direct LAN tunnel, got %+v", blockedRes)
 	}
 
-	// 3) Revoking client immediately closes the live direct LAN session.
-	if err := mgr.RevokeClient(clientID); err != nil {
-		t.Fatalf("RevokeClient: %v", err)
+	// Upgrade an existing desktop grant, then remove the node during HTTP and SSE.
+	peer, _ := GenerateIdentityKey()
+	if _, err := mgr.CreatePairing(); err != nil {
+		t.Fatal(err)
+	}
+	transcript := BuildNodePairTranscript(payload.DeviceID, peer.DeviceID(), "upgrade")
+	_, _, err = mgr.AuthenticateNodePair(OwnedNode{DeviceID: peer.DeviceID(), SignPub: B64U(peer.PublicBytes())},
+		&PairedClient{ClientID: clientID, SignPub: B64U(clientIDKey.PublicBytes())}, transcript, ComputePairProof(mgr.store.ticket.secret, transcript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFrame(TunnelFrame{Type: "http_req", ID: "http", Method: "GET", Path: "/api/v1/topics"})
+	writeFrame(TunnelFrame{Type: "sse_open", ID: "events", Path: "/api/v1/events"})
+	waitBoth := func(ch <-chan struct{}) {
+		t.Helper()
+		for range 2 {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				t.Fatal("HTTP/SSE handler did not progress")
+			}
+		}
+	}
+	waitBoth(entered)
+	if err := mgr.RemoveNode(peer.DeviceID()); err != nil {
+		t.Fatal(err)
+	}
+	waitBoth(canceled)
+	closed := make(chan struct{})
+	go func() { mgr.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("Close returned while HTTP/SSE were still running")
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("Close stalled after handler exit")
+	}
+	if st := mgr.Status(); st.ActiveSessions != 0 || len(st.Clients) != 0 {
+		t.Fatal("dangling session or grant")
 	}
 	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer readCancel()
@@ -240,4 +298,46 @@ func TestAuthenticateNodePairSingleUseAndClientPreAuth(t *testing.T) {
 	if _, _, err := mgr.AuthenticateNodePair(saved, nil, transcript, proof); err == nil {
 		t.Fatalf("expected ticket replay to fail")
 	}
+	if err := mgr.RevokeClient(desktopClientKey.DeviceID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mgr.GetNode(saved.DeviceID); ok {
+		t.Error("revoked desktop can still dispatch device messages")
+	}
+}
+
+func TestPairingExpiryReconcilesOnlyLatestTicket(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, err := NewManager("", nil, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		on := true
+		if _, err := m.store.UpdateConfig(&on, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		var expired atomic.Int32
+		m.SetNodesObserver(func() {
+			if !m.HasActivePairing() {
+				expired.Add(1)
+			}
+		})
+		for range 2 {
+			if _, err := m.CreatePairing(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(pairingTTL - time.Second)
+			synctest.Wait()
+			if !m.HasActivePairing() || expired.Load() != 0 {
+				t.Fatal("premature expiry")
+			}
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if m.HasActivePairing() || expired.Load() != 1 {
+			t.Fatal("pairing expiry did not reconcile LAN demand")
+		}
+	})
 }

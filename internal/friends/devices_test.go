@@ -211,6 +211,7 @@ func TestOwnedDevicesBidirectionalPairDispatchFilesAndIsolation(t *testing.T) {
 	}
 
 	// 5) Removing Host A from Host B's owned nodes immediately invalidates Host A's device key.
+	before, _ := rmB.GetNode(rmA.Identity().DeviceID())
 	if err := fmB.RemoveOwnedNode(rmA.Identity().DeviceID()); err != nil {
 		t.Fatalf("RemoveOwnedNode: %v", err)
 	}
@@ -220,5 +221,75 @@ func TestOwnedDevicesBidirectionalPairDispatchFilesAndIsolation(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("expected removed owned node to be rejected immediately")
 	}
+	if len(rmB.Status().Clients) != 0 {
+		t.Error("removed computer still has remote access")
+	}
+	fmB.syncOwnedNodeMetadata(before, "", []string{"192.168.23.17:18991"}, nil)
+	if _, ok := rmB.GetNode(before.DeviceID); ok {
+		t.Error("late probe restored revoked trust")
+	}
 	_ = fmC
+}
+
+func TestDeviceAccessGates(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	hub := httptest.NewServer(relay.NewHub("", nil, "test").Handler())
+	defer hub.Close()
+	rm := newDormantTestRelay(t, dir, hub.URL, "host")
+	defer rm.Close()
+	fm, err := NewManager(filepath.Join(dir, "friends.json"), rm, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fm.Close()
+	on, off := true, false
+	if _, err := rm.UpdateConfig(&on, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	fm.Start()
+	peer, _ := relay.GenerateIdentityKey()
+	node, err := rm.UpsertNode(relay.OwnedNode{DeviceID: peer.DeviceID(), SignPub: relay.B64U(peer.PublicBytes())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := SealPacket(peer, rm.Identity().DeviceID(), rm.Identity().PublicBytes(), KindDevicePing, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fm.store.saveThread(ThreadRoute{ThreadID: "device-thread", FriendDeviceID: deviceThreadPeerID(node.DeviceID)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, policy := range []bool{true, false} {
+		waitConnected(t, rm)
+		if !fm.ListOwnedNodes(t.Context()).LANListening {
+			t.Fatal("device did not start LAN")
+		}
+		want := relay.ErrRemoteAccessOff
+		if !policy {
+			if _, err := rm.UpdateConfig(&off, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			rm.SetPolicy(relay.Policy{DisableRemoteDevices: true})
+			want = relay.ErrRemoteDevicesDisabled
+		}
+		ctx := t.Context()
+		if fm.ListOwnedNodes(ctx).LANListening || rm.Status().Connected {
+			t.Errorf("disabled (policy=%t) kept device transports active", policy)
+		}
+		if _, err := fm.handleIncomingPacket(ctx, packet, ViaRelay); err == nil {
+			t.Errorf("disabled (policy=%t) accepted device ping", policy)
+		}
+		if _, err := fm.SendDeviceMessage(ctx, DeviceSendRequest{DeviceID: node.DeviceID, Text: "blocked"}); !errors.Is(err, want) {
+			t.Errorf("send: got %v, want %v", err, want)
+		}
+		if _, err := fm.ProbeOwnedNode(ctx, node.DeviceID); !errors.Is(err, want) {
+			t.Errorf("disabled (policy=%t) probed peer", policy)
+		}
+		if _, err := rm.CreatePairing(); err == nil || fm.ListOwnedNodes(ctx).LANListening {
+			t.Errorf("disabled (policy=%t) opened pairing listener", policy)
+		}
+		rm.SetPolicy(relay.Policy{})
+	}
 }
