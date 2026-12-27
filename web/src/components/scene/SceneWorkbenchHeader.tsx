@@ -1,4 +1,5 @@
 import {
+  Activity,
   AppWindow,
   ArrowRightToLine,
   Minus,
@@ -23,6 +24,7 @@ import { getBatchCloseCounts, isTabPinned, type CloseScope, type WorkbenchTab } 
 import { useFileActions } from "../../ui/FileContextMenu";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { FolderPickerPopover } from "../../ui/FolderPickerPopover";
+import { relayClient } from "../../lib/relayClient";
 import type { PanelTab } from "./sceneUtils";
 
 interface SceneWorkbenchHeaderProps {
@@ -174,17 +176,9 @@ function WorkbenchTabItem({
   );
 }
 
-function WorkbenchCompactPanelNav({
-  sceneTabsRef,
-  activeTab,
-  isViewingTab,
-  topicWorksCount,
-  changeCount,
-  hasProjects,
-  refPickerOpen,
-  onSelectPanelTab,
-  onLoadChanges,
-  onToggleRefPicker,
+function WorkbenchPanelNav({
+  sceneTabsRef, activeTab, isViewingTab, topicWorksCount, changeCount, hasProjects,
+  refPickerOpen, onSelectPanelTab, onLoadChanges, onToggleRefPicker, onNewTerminal, compact,
 }: {
   sceneTabsRef: RefObject<HTMLDivElement | null>;
   activeTab: PanelTab | "viewer";
@@ -196,158 +190,48 @@ function WorkbenchCompactPanelNav({
   onSelectPanelTab: (tab: PanelTab) => void;
   onLoadChanges: () => void;
   onToggleRefPicker: () => void;
+  onNewTerminal?: () => void;
+  compact: boolean;
 }) {
   const { L } = useI18n();
-  const worksTitle =
-    topicWorksCount > 0 ? L(`作品（${topicWorksCount}）`, `Works (${topicWorksCount})`) : L("作品", "Works");
-  const changesTitle =
-    changeCount > 0 ? L(`更改（${changeCount}）`, `Changes (${changeCount})`) : L("更改", "Changes");
   const attachLabel = !hasProjects
     ? L("挂载工作目录", "Attach workspace folder")
     : L("附挂参考目录", "Attach reference folder");
-
+  const panels = [
+    ["files", Files, L("文件", "Files"), 0],
+    ["works", Layers, L("作品", "Works"), topicWorksCount],
+    ["changes", FileDiff, L("更改", "Changes"), changeCount],
+    ["running", Activity, L("运行", "Running"), 0],
+  ] as const;
   return (
-    <div
-      className="scene-nav-compact"
-      ref={sceneTabsRef}
-      role="tablist"
-      aria-label={L("工作台面板", "Workbench panels")}
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "files"}
-        className={`scene-nav-btn${activeTab === "files" ? " is-active" : ""}`}
-        title={L("文件", "Files")}
-        aria-label={L("文件", "Files")}
-        onClick={() => onSelectPanelTab("files")}
-      >
-        <Files size={14} strokeWidth={1.8} />
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "works"}
-        className={`scene-nav-btn${activeTab === "works" ? " is-active" : ""}`}
-        title={worksTitle}
-        aria-label={worksTitle}
-        onClick={() => onSelectPanelTab("works")}
-      >
-        <Layers size={14} strokeWidth={1.8} />
-        {topicWorksCount > 0 && <span className="scene-nav-badge">{topicWorksCount}</span>}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "changes"}
-        className={`scene-nav-btn${activeTab === "changes" ? " is-active" : ""}`}
-        title={changesTitle}
-        aria-label={changesTitle}
-        onClick={() => {
-          onSelectPanelTab("changes");
-          if (activeTab !== "changes") onLoadChanges();
-        }}
-      >
-        <FileDiff size={14} strokeWidth={1.8} />
-        {changeCount > 0 && <span className="scene-nav-badge">{changeCount}</span>}
-      </button>
+    <div className={compact ? "scene-nav-compact" : "scene-tabs no-scrollbar"}
+      ref={sceneTabsRef} role="tablist" aria-label={L("工作台面板", "Workbench panels")}>
+      {panels.map(([tab, Icon, label, count]) => {
+        if (tab === "running" && relayClient.isRemoteMode()) return null;
+        const title = count ? L(`${label}（${count}）`, `${label} (${count})`) : label;
+        return (
+          <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
+            className={`${compact ? "scene-nav-btn" : "scene-tab"}${activeTab === tab ? " is-active" : ""}`}
+            title={title} aria-label={title}
+            onClick={() => {
+              onSelectPanelTab(tab);
+              if (tab === "changes" && activeTab !== tab) onLoadChanges();
+            }}>
+            <Icon size={14} strokeWidth={1.8} />
+            {!compact && <span>{label}</span>}
+            {count > 0 && <span className={compact ? "scene-nav-badge" : "scene-tab-count"}>{count}</span>}
+          </button>
+        );
+      })}
       {!isViewingTab && (
-        <button
-          type="button"
-          className={`scene-head-plus${refPickerOpen ? " is-active" : ""}`}
-          title={attachLabel}
-          aria-label={attachLabel}
-          onClick={onToggleRefPicker}
-        >
+        <button type="button" className={`scene-head-plus${refPickerOpen ? " is-active" : ""}`}
+          title={attachLabel} aria-label={attachLabel} onClick={onToggleRefPicker}>
           <Plus size={15} strokeWidth={1.8} />
         </button>
       )}
-    </div>
-  );
-}
-
-function SceneFullPanelTabs({
-  sceneTabsRef,
-  activeTab,
-  topicWorksCount,
-  changeCount,
-  hasProjects,
-  refPickerOpen,
-  onSelectPanelTab,
-  onLoadChanges,
-  onToggleRefPicker,
-  onNewTerminal,
-}: {
-  sceneTabsRef: RefObject<HTMLDivElement | null>;
-  activeTab: PanelTab | "viewer";
-  topicWorksCount: number;
-  changeCount: number;
-  hasProjects: boolean;
-  refPickerOpen: boolean;
-  onSelectPanelTab: (tab: PanelTab) => void;
-  onLoadChanges: () => void;
-  onToggleRefPicker: () => void;
-  onNewTerminal?: () => void;
-}) {
-  const { L } = useI18n();
-  const attachLabel = !hasProjects
-    ? L("挂载工作目录", "Attach workspace folder")
-    : L("附挂参考目录", "Attach reference folder");
-
-  return (
-    <div className="scene-tabs no-scrollbar" ref={sceneTabsRef} role="tablist" aria-label={L("右侧面板", "Right panel")}>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "files"}
-        className={`scene-tab${activeTab === "files" ? " is-active" : ""}`}
-        onClick={() => onSelectPanelTab("files")}
-      >
-        <Files size={14} strokeWidth={1.8} />
-        <span>{L("文件", "Files")}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "works"}
-        className={`scene-tab${activeTab === "works" ? " is-active" : ""}`}
-        onClick={() => onSelectPanelTab("works")}
-      >
-        <Layers size={14} strokeWidth={1.8} />
-        <span>{L("作品", "Works")}</span>
-        {topicWorksCount > 0 && <span className="scene-tab-count">{topicWorksCount}</span>}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "changes"}
-        className={`scene-tab${activeTab === "changes" ? " is-active" : ""}`}
-        onClick={() => {
-          onSelectPanelTab("changes");
-          if (activeTab !== "changes") onLoadChanges();
-        }}
-      >
-        <FileDiff size={14} strokeWidth={1.8} />
-        <span>{L("更改", "Changes")}</span>
-        {changeCount > 0 && <span className="scene-tab-count">{changeCount}</span>}
-      </button>
-      <button
-        type="button"
-        className={`scene-head-plus${refPickerOpen ? " is-active" : ""}`}
-        title={attachLabel}
-        aria-label={attachLabel}
-        onClick={onToggleRefPicker}
-      >
-        <Plus size={15} strokeWidth={1.8} />
-      </button>
-      {onNewTerminal && (
-        <button
-          type="button"
-          className="scene-nav-btn"
-          onClick={onNewTerminal}
-          title={L("新建终端", "New terminal")}
-          aria-label={L("新建终端", "New terminal")}
-        >
+      {!compact && onNewTerminal && (
+        <button type="button" className="scene-nav-btn" onClick={onNewTerminal}
+          title={L("新建终端", "New terminal")} aria-label={L("新建终端", "New terminal")}>
           <Terminal size={14} strokeWidth={1.85} />
         </button>
       )}
@@ -572,33 +456,22 @@ export function SceneWorkbenchHeader(p: SceneWorkbenchHeaderProps) {
             </button>
           )}
           <span className="scene-head-sep" aria-hidden="true" />
-          <WorkbenchCompactPanelNav
-            sceneTabsRef={sceneTabsRef}
-            activeTab={p.activeTab}
-            isViewingTab={p.isViewingTab}
-            topicWorksCount={p.topicWorksCount}
-            changeCount={p.changeCount}
-            hasProjects={p.topic.projects.length > 0}
-            refPickerOpen={p.refPickerOpen}
-            onSelectPanelTab={p.onSelectPanelTab}
-            onLoadChanges={p.onLoadChanges}
-            onToggleRefPicker={() => p.onRefPickerOpenChange(!p.refPickerOpen)}
-          />
         </>
-      ) : (
-        <SceneFullPanelTabs
-          sceneTabsRef={sceneTabsRef}
-          activeTab={p.activeTab}
-          topicWorksCount={p.topicWorksCount}
-          changeCount={p.changeCount}
-          hasProjects={p.topic.projects.length > 0}
-          refPickerOpen={p.refPickerOpen}
-          onSelectPanelTab={p.onSelectPanelTab}
-          onLoadChanges={p.onLoadChanges}
-          onToggleRefPicker={() => p.onRefPickerOpenChange(!p.refPickerOpen)}
-          onNewTerminal={p.onNewTerminal}
-        />
-      )}
+      ) : null}
+      <WorkbenchPanelNav
+        compact={hasWorkbenchTabs}
+        isViewingTab={p.isViewingTab}
+        sceneTabsRef={sceneTabsRef}
+        activeTab={p.activeTab}
+        topicWorksCount={p.topicWorksCount}
+        changeCount={p.changeCount}
+        hasProjects={p.topic.projects.length > 0}
+        refPickerOpen={p.refPickerOpen}
+        onSelectPanelTab={p.onSelectPanelTab}
+        onLoadChanges={p.onLoadChanges}
+        onToggleRefPicker={() => p.onRefPickerOpenChange(!p.refPickerOpen)}
+        onNewTerminal={p.onNewTerminal}
+      />
 
       <SceneWorkbenchWindowControls
         isViewingTab={p.isViewingTab}

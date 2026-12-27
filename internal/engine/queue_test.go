@@ -520,3 +520,70 @@ func TestTryDrainTopicHonorsCancelDuringMaterialize(t *testing.T) {
 		t.Fatalf("expected topic not working after Cancel, got %+v", gotTP)
 	}
 }
+
+func TestStopRunningSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	started := make(chan struct{}, 5)
+	first := make(chan struct{}, 1)
+	first <- struct{}{}
+	eng, st := setupTestEngine(t, func(run context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		select {
+		case <-first:
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "首轮完成"})
+			return
+		default:
+		}
+		started <- struct{}{}
+		<-run.Done()
+	})
+	a := mustTopicTitle(t, st, "多人")
+	b := mustTopic(t, st, store.Topic{Title: "私聊", Status: store.TopicNeedsReply, NeedsReplyNote: "保留"})
+	c := mustTopic(t, st, store.Topic{Title: "等待续跑", LeadAgentID: "claude", EndlessMode: true})
+	d := mustTopic(t, st, store.Topic{Title: "运行中续跑", LeadAgentID: "gemini", EndlessMode: true})
+	eng.SetEndlessTuningForTest(nil, time.Hour, time.Hour, 0)
+	mustPost(t, eng, c.ID, "开始续跑")
+	waitUntil(t, 3*time.Second, func() bool {
+		r := eng.RunningTopics()[c.ID]
+		return r != nil && r.Waiting && len(r.Members) == 0
+	}, "waiting for next round")
+	mustPost(t, eng, a.ID, "@claude @codex 开始")
+	mustPost(t, eng, d.ID, "@gemini 开始")
+	if _, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: b.ID, FromAgentID: "codex", ToAgentID: "claude", Content: "私聊"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		waitSignal(t, started, "missing run")
+	}
+	runs := eng.RunningTopics()
+	if len(runs) != 4 || len(runs[a.ID].Members) != 2 || runs[b.ID].Members["claude"] != "dm" || !runs[c.ID].Waiting {
+		t.Fatalf("runs: %+v", runs)
+	}
+	stop := func(id, member string) {
+		t.Helper()
+		if err := eng.StopRunning(id, member); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop(a.ID, "claude")
+	waitUntil(t, 3*time.Second, func() bool { return len(eng.ActiveAgents(a.ID)) == 1 }, "individual stop")
+	if ids := eng.ActiveAgents(a.ID); len(ids) != 1 || ids[0] != "codex" {
+		t.Fatalf("remaining: %v", ids)
+	}
+	queued := mustPostInput(t, eng, PostInput{TopicID: a.ID, Content: "@codex 保留", Delivery: DeliveryQueue})
+	stop("", "")
+	waitUntil(t, 3*time.Second, func() bool { return len(eng.RunningTopics()) == 0 }, "global stop")
+	stop(b.ID, "")
+	if tp := mustGetTopic(t, st, b.ID); tp.Status != store.TopicNeedsReply || tp.NeedsReplyNote != "保留" {
+		t.Fatalf("changed public topic: %+v", tp)
+	}
+	if mustGetTopic(t, st, c.ID).EndlessMode || mustGetTopic(t, st, d.ID).EndlessMode {
+		t.Fatal("still endless")
+	}
+	if q, err := eng.GetTopicQueue(ctx, a.ID); err != nil || !q.Paused || len(q.Items) != 1 || q.Items[0].ID != queued.QueuedEntry.ID {
+		t.Fatalf("queue: %+v %v", q, err)
+	}
+	mustPost(t, eng, d.ID, "@gemini 再开工")
+	waitSignal(t, started, "new work blocked")
+	stop(d.ID, "gemini")
+}

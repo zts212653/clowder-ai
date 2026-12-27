@@ -69,5 +69,4 @@
   .scene-head .wb-tab-btn[aria-pressed="false"] { display: none; }
   .scene-head .wb-tab { padding-inline: 3px; gap: 2px; }
   .scene-head .wb-tab .wb-tab-name { min-width: 0; }
-  .scene-head .scene-nav-compact { max-width: 56px; overflow: auto; scrollbar-width: none; }
 }

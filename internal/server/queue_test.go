@@ -134,3 +134,26 @@ func TestQueueHTTPAPIControlFlow(t *testing.T) {
 		t.Fatalf("expected paused queue keeping id2, got %+v", snap2)
 	}
 }
+
+func TestRunningLocalUserOnly(t *testing.T) {
+	t.Parallel()
+	srv, _, _, _ := newTestServer(t)
+	for _, route := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/api/v1/running", http.StatusOK},
+		{http.MethodPost, "/api/v1/topics/cancel-all", http.StatusNoContent},
+	} {
+		for _, cli := range []string{"1", ""} {
+			rec := doReq(t, srv.Handler(), route.method, route.path, nil, withLocal, withHeader("X-Clowder-CLI", cli))
+			want := route.want
+			if cli != "" {
+				want = http.StatusForbidden
+			}
+			if rec.Code != want {
+				t.Errorf("%s cli=%q: %d, want %d", route.path, cli, rec.Code, want)
+			}
+		}
+	}
+}

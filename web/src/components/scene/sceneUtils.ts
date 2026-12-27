@@ -1,6 +1,6 @@
 import type { TreeEntry } from "../../lib/api";
 
-export type PanelTab = "files" | "works" | "changes";
+export type PanelTab = "files" | "works" | "changes" | "running";
 export type SortMode = "name" | "modified" | "type";
 
 export function readInitialShowHidden(): boolean {

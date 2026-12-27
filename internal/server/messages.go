@@ -664,17 +664,45 @@ func (s *Server) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dec)
 }
 
+func (s *Server) handleRunning(w http.ResponseWriter, r *http.Request) {
+	if s.rejectNonHumanRequest(w, r, "local user required") {
+		return
+	}
+	if r.Method == http.MethodPost {
+		if err := decodeOptionalJSON(r, &struct{}{}); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := s.engine.StopRunning("", ""); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.engine.RunningTopics())
+}
+
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	topicID := r.PathValue("id")
 	var body struct {
-		AgentID   string `json:"agentId"`
-		KeepQueue bool   `json:"keepQueue"`
+		AgentID     string `json:"agentId"`
+		KeepQueue   bool   `json:"keepQueue"`
+		RunningOnly bool   `json:"runningOnly"`
 	}
 	if err := decodeOptionalJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.KeepQueue {
+	if body.RunningOnly {
+		if s.rejectNonHumanRequest(w, r, "local user required") {
+			return
+		}
+		if err := s.engine.StopRunning(topicID, body.AgentID); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else if body.KeepQueue {
 		s.engine.CancelRunningKeepQueue(topicID, body.AgentID)
 	} else {
 		s.engine.Cancel(topicID, body.AgentID)

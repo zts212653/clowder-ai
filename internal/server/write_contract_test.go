@@ -213,6 +213,7 @@ func TestWriteContractMalformedJSONMatrix(t *testing.T) {
 		{"spawn subtopic", http.MethodPost, "/api/v1/topics/" + env.topic.ID + "/spawn"},
 		{"set topic title", http.MethodPut, "/api/v1/topics/" + env.topic.ID + "/title"},
 		{"set topic projects", http.MethodPut, "/api/v1/topics/" + env.topic.ID + "/projects"},
+		{"cancel all", http.MethodPost, "/api/v1/topics/cancel-all"},
 		{"topic cancel", http.MethodPost, "/api/v1/topics/" + env.topic.ID + "/cancel"},
 		{"topic auto-archive", http.MethodPut, "/api/v1/topics/auto-archive"},
 		// Projects

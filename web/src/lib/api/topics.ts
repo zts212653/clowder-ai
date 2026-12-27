@@ -372,9 +372,12 @@ export const topicsApi = {
       body: JSON.stringify({ content }),
       signal,
     }),
+  runningTopics: (signal?: AbortSignal) =>
+    req<Record<string, { members: Record<string, string>; waiting: boolean }>>("/api/v1/running", { signal }),
+  cancelAllRunning: () => req("/api/v1/topics/cancel-all", { method: "POST", body: "{}" }),
   cancelTopic: (
     topicId: string,
-    opts?: string | { agentId?: string; keepQueue?: boolean },
+    opts?: string | { agentId?: string; keepQueue?: boolean; runningOnly?: boolean },
   ) => {
     const agentId = typeof opts === "string" ? opts : opts?.agentId ?? "";
     const keepQueue = typeof opts === "string" ? false : Boolean(opts?.keepQueue);
@@ -382,7 +385,7 @@ export const topicsApi = {
       `/api/v1/topics/${encodeURIComponent(topicId)}/cancel`,
       {
         method: "POST",
-        body: JSON.stringify({ agentId, keepQueue }),
+        body: JSON.stringify({ agentId, keepQueue, runningOnly: typeof opts === "object" ? opts.runningOnly : undefined }),
       },
     );
   },

@@ -225,6 +225,8 @@ func (s *Server) registerTopicInteractionRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/topics/{id}/queue", s.handleClearTopicQueue)
 	s.mux.HandleFunc("DELETE /api/v1/topics/{id}/queue/{entryId}", s.handleDeleteTopicQueueEntry)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/queue/{entryId}/dispatch", s.handleDispatchTopicQueueEntry)
+	s.mux.HandleFunc("GET /api/v1/running", s.handleRunning)
+	s.mux.HandleFunc("POST /api/v1/topics/cancel-all", s.handleRunning)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/cancel", s.handleCancel)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/retry", s.handleRetryAgent)
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/events", s.handleTopicEvents)
