@@ -250,3 +250,40 @@ test("test-windows.sh archive covers every non-ignored Windows //go:embed file a
     assert.deepEqual(leaked, [], `Windows archive should exclude ${excludedPrefix}`);
   }
 });
+
+test("test-windows.sh streams PowerShell payload over stdin so SSH command line stays under cmd.exe 8191-char limit", (t) => {
+  const dir = initTempRepo(t);
+  const fakeBin = path.join(dir, ".fake-bin");
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const captureArgs = path.join(dir, ".ssh-args.txt");
+  const captureStdin = path.join(dir, ".ssh-stdin.txt");
+
+  writeFile(fakeBin, "scp", "#!/usr/bin/env bash\nexit 0\n");
+  writeFile(
+    fakeBin,
+    "ssh",
+    `#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${captureArgs}"
+cat > "${captureStdin}"
+exit 0
+`
+  );
+  fs.chmodSync(path.join(fakeBin, "scp"), 0o755);
+  fs.chmodSync(path.join(fakeBin, "ssh"), 0o755);
+
+  const res = spawnSync("bash", ["scripts/test-windows.sh", "--host", "dummy-win", "./internal/a"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, WIN_TEST_JUMP: "" },
+  });
+  assert.equal(res.status, 0, res.stderr);
+
+  const sshArgs = fs.readFileSync(captureArgs, "utf8").trim().split("\n");
+  const remoteCmd = sshArgs[sshArgs.length - 1];
+  assert.ok(remoteCmd.length < 1000, `remote SSH command too long for cmd.exe: ${remoteCmd.length} chars`);
+  assert.match(remoteCmd, /^powershell -NoProfile -OutputFormat Text -EncodedCommand [A-Za-z0-9+/=]+$/);
+
+  const encodedPayload = fs.readFileSync(captureStdin, "utf8").trim();
+  const decodedScript = Buffer.from(encodedPayload, "base64").toString("utf16le");
+  assert.match(decodedScript, /go test @effectiveTestArgs/);
+});
