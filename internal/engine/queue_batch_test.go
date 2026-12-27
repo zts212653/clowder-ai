@@ -168,7 +168,7 @@ func TestQueueBatchPauseCancelDeleteFailure(t *testing.T) {
 		} else if mode == "pause" {
 			_, _ = eng.SetTopicQueuePaused(ctx, tp.ID, true, "p")
 		} else {
-			eng.CancelRunningKeepQueue(tp.ID, "")
+			eng.StopRunning(tp.ID, "")
 		}
 		eng.tryDrainTopic(tp.ID)
 		if mode == "delete-fail" {

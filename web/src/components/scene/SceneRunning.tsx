@@ -48,7 +48,7 @@ export function SceneRunning({ topics, agents, current, open }: {
     setConfirm(false);
     try {
       if (id && waiting) await api.updateTopic(id, { endlessMode: false });
-      else if (id) await api.cancelTopic(id, { agentId, keepQueue: true, runningOnly: true });
+      else if (id) await api.cancelTopic(id, { agentId, keepQueue: true });
       else await api.cancelAllRunning();
       if (!id) setRuns(undefined);
       setNotice(id ? "reading" : "all");

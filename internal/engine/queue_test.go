@@ -164,7 +164,7 @@ func TestQueuePerTargetDispatchAndCancelKeepQueue(t *testing.T) {
 	if _, err := eng.SetTopicQueuePaused(ctx, tp.ID, true, "手动暂停"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	eng.CancelRunningKeepQueue(tp.ID, "")
+	eng.StopRunning(tp.ID, "")
 	qs, err := eng.GetTopicQueue(ctx, tp.ID)
 	if err != nil || !qs.Paused || len(qs.Items) != 1 || qs.Items[0].ID != q2.QueuedEntry.ID {
 		t.Fatalf("expected q2 preserved and paused, got %+v err=%v", qs, err)
@@ -208,7 +208,7 @@ func TestCancelSingleAgentWhileSiblingRunning(t *testing.T) {
 	}
 
 	// Stop ONLY codex while claude is still running.
-	eng.CancelRunningKeepQueue(tp.ID, "codex")
+	eng.StopRunning(tp.ID, "codex")
 	waitSignal(t, codexCanceled, "timed out waiting for codex to cancel")
 	waitUntil(t, 3*time.Second, func() bool {
 		active := eng.ActiveAgents(tp.ID)
@@ -224,19 +224,18 @@ func TestCancelSingleAgentWhileSiblingRunning(t *testing.T) {
 	}
 
 	// Stale cancel on already-stopped codex must be a no-op.
-	eng.CancelRunningKeepQueue(tp.ID, "codex")
+	eng.StopRunning(tp.ID, "codex")
 	if curTp := mustGetTopic(t, st, tp.ID); curTp.Status != store.TopicWorking {
 		t.Fatalf("stale cancel clobbered working topic: %+v", curTp)
 	}
 
 	// Stop the last remaining agent (claude) -> topic goes idle and queue pauses.
-	eng.CancelRunningKeepQueue(tp.ID, "claude")
+	eng.StopRunning(tp.ID, "claude")
 	waitSignal(t, claudeCanceled, "timed out waiting for claude to cancel")
-	waitUntil(t, 3*time.Second, func() bool { return len(eng.ActiveAgents(tp.ID)) == 0 }, "all active agents stopped")
-
-	if gotTp = mustGetTopic(t, st, tp.ID); gotTp.Status != store.TopicIdle {
-		t.Fatalf("expected topic idle after stopping last agent, got %q", gotTp.Status)
-	}
+	// Slot release precedes the worker's final status update.
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(eng.ActiveAgents(tp.ID)) == 0 && mustGetTopic(t, st, tp.ID).Status == store.TopicIdle
+	}, "last agent stopped and topic settled")
 	if qs, err := eng.GetTopicQueue(ctx, tp.ID); err != nil || !qs.Paused || len(qs.Items) != 1 {
 		t.Fatalf("expected queue paused with 1 preserved item after stopping last agent, got %+v err=%v", qs, err)
 	}
@@ -245,7 +244,7 @@ func TestCancelSingleAgentWhileSiblingRunning(t *testing.T) {
 	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicNeedsReply, "等你拍板", "等你拍板"); err != nil {
 		t.Fatalf("set needs_reply: %v", err)
 	}
-	eng.CancelRunningKeepQueue(tp.ID, "codex")
+	eng.StopRunning(tp.ID, "codex")
 	if curTp := mustGetTopic(t, st, tp.ID); curTp.Status != store.TopicNeedsReply || curTp.NeedsReplyNote != "等你拍板" {
 		t.Fatalf("stale single-agent cancel clobbered needs_reply: %+v", curTp)
 	}
@@ -588,6 +587,13 @@ func TestStopRunningSnapshot(t *testing.T) {
 		if q, err := eng.GetTopicQueue(ctx, id); err != nil || !q.Paused || len(q.Items) != 1 || q.Items[0].ID != post.QueuedEntry.ID {
 			t.Fatalf("queue: %+v %v", q, err)
 		}
+	}
+	eng.Cancel(b.ID, "")
+	if tp := mustGetTopic(t, st, b.ID); tp.Status != store.TopicIdle || tp.NeedsReplyNote != "" || tp.StatusNote == "" {
+		t.Fatalf("explicit stop did not clear attention: %+v", tp)
+	}
+	if q, err := eng.GetTopicQueue(ctx, b.ID); err != nil || q.Paused || len(q.Items) != 0 {
+		t.Fatalf("explicit stop did not clear queue: %+v %v", q, err)
 	}
 	mustPost(t, eng, d.ID, "@gemini 再开工")
 	waitSignal(t, started, "new work blocked")

@@ -185,7 +185,7 @@ func TestParallelBarrierReportsPerTargetOutcomes(t *testing.T) {
 	mustPost(t, eng, tp.ID, "@claude 开始并行")
 	waitSignal(t, startedCodex, "parallel target did not start")
 	waitSignal(t, startedExtra, "parallel target did not start")
-	eng.CancelRunningKeepQueue(tp.ID, "extra")
+	eng.StopRunning(tp.ID, "extra")
 	close(releaseCodex)
 	eng.Wait()
 
