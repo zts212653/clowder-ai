@@ -1,4 +1,4 @@
-/* SkillConflictCard — white floating card with subtle amber header and aligned CLI grid */
+/* SkillConflictCard — direct-action chip rows matching AgentHandChips + single-agent portal dialog */
 
 .lib-card.lib-conflict-card {
   display: flex;
@@ -7,8 +7,8 @@
 }
 
 .lib-conflict-head,
-.lib-conflict-toolbar,
-.lib-conflict-entry-head {
+.lib-conflict-entry-head,
+.lib-conflict-chip-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -34,83 +34,47 @@
   white-space: nowrap;
 }
 
-.lib-conflict-toolbar {
-  flex-wrap: wrap;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.lib-conflict-toolbar .lib-conflict-check {
-  color: var(--ink-2);
-}
-
 .lib-conflict-push {
   margin-left: auto;
 }
 
 .lib-conflict-list {
   width: 100%;
-  max-height: clamp(220px, 44vh, 380px);
+  max-height: clamp(220px, 50vh, 460px);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .lib-conflict-entry {
-  padding: 10px 14px;
+  padding: 11px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.lib-conflict-entry.is-single {
-  padding: 8px 14px;
-  gap: 6px;
 }
 
 .lib-conflict-entry + .lib-conflict-entry {
   border-top: 1px solid var(--hairline);
 }
 
-.lib-conflict-entry.is-single:hover {
-  background: var(--hover);
-}
-
-.lib-conflict-entry.is-single.is-selected {
-  background: var(--selected);
-}
-
 .lib-conflict-entry-head {
   min-width: 0;
+  flex-wrap: wrap;
 }
 
-.lib-conflict-line {
-  display: grid;
-  grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.lib-conflict-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  min-height: 24px;
-  cursor: pointer;
-  font-size: 0.89286rem;
-  color: var(--ink);
-}
-
-.lib-conflict-check input[type="checkbox"] {
-  accent-color: var(--blue);
-  margin: 0;
+.lib-conflict-glyph {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
-  width: 14px;
-  height: 14px;
 }
 
-.lib-conflict-skill {
+.lib-conflict-skill-name {
+  font-size: 0.96429rem;
   font-weight: 600;
   color: var(--ink-strong);
 }
@@ -122,44 +86,23 @@
   white-space: nowrap;
 }
 
-.lib-conflict-targets {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
-  gap: 2px 10px;
-  padding-left: 21px;
-}
-
-.lib-conflict-target {
-  padding: 3px 6px;
-  margin-left: -6px;
-  border-radius: 6px;
-  font-size: 0.85714rem;
-  transition: background 110ms ease;
-}
-
-.lib-conflict-target:hover {
-  background: var(--hover);
-}
-
-.lib-conflict-target.is-checked {
-  background: var(--selected);
-}
-
-.lib-conflict-brand {
+.lib-conflict-row-acts {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  min-height: 24px;
-  font-size: 0.85714rem;
-  color: var(--ink);
+  flex-wrap: wrap;
+}
+
+.lib-conflict-chips {
+  padding-left: 30px;
 }
 
 .lib-conflict-path-toggle {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  min-height: 24px;
+  min-height: 28px;
   padding: 0 7px;
   border-radius: 6px;
   font-size: 0.82143rem;
@@ -176,14 +119,18 @@
 }
 
 .lib-conflict-row-err {
-  padding-left: 21px;
+  padding-left: 30px;
   font-size: 0.82143rem;
   color: color-mix(in srgb, var(--danger), var(--ink) 25%);
   overflow-wrap: anywhere;
 }
 
+.lib-conflict-row-err.is-compact {
+  padding-left: 0;
+}
+
 .lib-conflict-paths {
-  margin-left: 21px;
+  margin-left: 30px;
   padding: 8px 10px;
   border-radius: 7px;
   background: var(--subtle);
@@ -216,11 +163,11 @@
 }
 
 .lib-conflict-foot {
-  padding: 10px 14px 12px;
+  padding: 8px 14px 10px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .lib-conflict-foot .lib-conflict-code {
@@ -233,6 +180,47 @@
 }
 
 .lib-conflict-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-conflict-chip-card {
+  position: fixed;
+  z-index: var(--z-popover);
+  min-width: 256px;
+  max-width: min(320px, calc(100vw - 20px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lib-conflict-chip-head {
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.89286rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.lib-conflict-chip-path {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--subtle);
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.lib-conflict-chip-acts {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -266,28 +254,14 @@
     row-gap: 4px;
   }
 
-  .lib-conflict-line {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 8px;
-  }
-
-  .lib-conflict-line .lib-conflict-brand {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    padding-left: 21px;
-  }
-
-  .lib-conflict-targets {
-    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  .lib-conflict-row-acts {
+    width: 100%;
+    margin-left: 0;
+    padding-left: 30px;
   }
 
   .lib-conflict-path-item {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
-  }
-
-  .lib-conflict-actions .lib-conflict-push {
-    width: 100%;
-    margin-left: 0;
   }
 }
