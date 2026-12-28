@@ -71,15 +71,16 @@ const (
 
 // EventMeta captures provenance and structured metadata for an external event message.
 type EventMeta struct {
-	SourceID   string    `json:"sourceId"`
-	SourceName string    `json:"sourceName,omitempty"`
-	EventType  string    `json:"eventType,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	URL        string    `json:"url,omitempty"`
-	ExternalID string    `json:"externalId,omitempty"`
-	TopicKey   string    `json:"topicKey,omitempty"`
-	Mode       EventMode `json:"mode,omitempty"`
-	Local      bool      `json:"local,omitempty"`
+	SourceID     string    `json:"sourceId"`
+	SourceName   string    `json:"sourceName,omitempty"`
+	EventType    string    `json:"eventType,omitempty"`
+	Title        string    `json:"title,omitempty"`
+	URL          string    `json:"url,omitempty"`
+	ExternalID   string    `json:"externalId,omitempty"`
+	TopicKey     string    `json:"topicKey,omitempty"`
+	Mode         EventMode `json:"mode,omitempty"`
+	Local        bool      `json:"local,omitempty"`
+	ReplyTracked bool      `json:"replyTracked,omitempty"`
 }
 
 // IngressSource configures one authenticated external event source (/api/v1/ingest/{id}).
@@ -99,9 +100,6 @@ type IngressSource struct {
 	Truncated        bool       `json:"truncated,omitempty"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
-	// ReplyCommand is an optional argv (no shell) that receives each completed public agent
-	// reply directly triggered by this source as JSON on stdin. Empty disables forwarding.
-	ReplyCommand []string `json:"replyCommand,omitempty"`
 }
 
 // IngressSourceSecret holds server-only credentials alongside the public IngressSource view.

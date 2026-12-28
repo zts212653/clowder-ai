@@ -373,6 +373,8 @@ func (s *Server) registerBuiltinMCPIngressAndUtilityRoutes() {
 
 	// External Event Ingress (isolated /api/v1/ingest/* for reverse-proxy exposure + local CLI + management)
 	s.mux.HandleFunc("POST /api/v1/ingest/{sourceId}", s.handleIngestEvent)
+	s.mux.HandleFunc("GET /api/v1/ingest/{sourceId}/events", s.handleIngressReplies)
+	s.mux.HandleFunc("GET /api/v1/local/events/{sourceId}/events", s.handleLocalReplies)
 	s.mux.HandleFunc("POST /api/v1/local/events", s.handleLocalEvent)
 	s.mux.HandleFunc("POST /api/v1/local/handover", s.handleLocalHandover)
 	s.mux.HandleFunc("POST /api/v1/local/planned-restart", s.handleLocalPlannedRestart)

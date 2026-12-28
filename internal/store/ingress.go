@@ -40,28 +40,6 @@ func NormalizeEventMode(raw EventMode) (EventMode, error) {
 	}
 }
 
-// MaxReplyCommandArgs caps the argv length of an ingress source's reply command.
-const MaxReplyCommandArgs = 32
-
-// normalizeReplyCommand trims each argv token and drops empty ones; an all-empty
-// or single-token list collapses to nil (a command needs an executable plus room for args).
-func normalizeReplyCommand(raw []string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(raw))
-	for _, tok := range raw {
-		tok = strings.TrimSpace(tok)
-		if tok != "" {
-			out = append(out, tok)
-		}
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
-}
-
 func (s *Store) GetTopicByExternalKey(ctx context.Context, externalKey string) (Topic, error) {
 	externalKey = strings.TrimSpace(externalKey)
 	if externalKey == "" {
@@ -86,16 +64,16 @@ func (s *Store) GetTopicByExternalKey(ctx context.Context, externalKey string) (
 const ingressSelectCols = `
 	id, name, token_prefix, token_hash, hmac_secret,
 	default_project_id, default_topic_id, default_targets_json, default_mode,
-	max_wakes_per_hour, reply_command, enabled, last_event_at, created_at, updated_at`
+	max_wakes_per_hour, enabled, last_event_at, created_at, updated_at`
 
 func scanIngressSourceSecret(r scanner) (IngressSourceSecret, error) {
 	var src IngressSourceSecret
-	var targetsRaw, modeRaw, replyCmdRaw, lastEventRaw, createdRaw, updatedRaw string
+	var targetsRaw, modeRaw, lastEventRaw, createdRaw, updatedRaw string
 	var enabledInt int
 	err := r.Scan(
 		&src.ID, &src.Name, &src.TokenPrefix, &src.TokenHash, &src.HMACSecret,
 		&src.DefaultProjectID, &src.DefaultTopicID, &targetsRaw, &modeRaw,
-		&src.MaxWakesPerHour, &replyCmdRaw, &enabledInt, &lastEventRaw, &createdRaw, &updatedRaw,
+		&src.MaxWakesPerHour, &enabledInt, &lastEventRaw, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
 		return IngressSourceSecret{}, err
@@ -104,10 +82,6 @@ func scanIngressSourceSecret(r scanner) (IngressSourceSecret, error) {
 	src.HasHMACSecret = strings.TrimSpace(src.HMACSecret) != ""
 	src.DefaultTargets = []string{}
 	unmarshalJSON(targetsRaw, &src.DefaultTargets)
-	if strings.TrimSpace(replyCmdRaw) != "" && replyCmdRaw != "[]" {
-		src.ReplyCommand = []string{}
-		unmarshalJSON(replyCmdRaw, &src.ReplyCommand)
-	}
 	if m, mErr := NormalizeEventMode(EventMode(modeRaw)); mErr == nil {
 		src.DefaultMode = m
 	} else {
@@ -178,17 +152,16 @@ func (s *Store) CreateIngressSource(ctx context.Context, src IngressSourceSecret
 	if src.DefaultTargets == nil {
 		src.DefaultTargets = []string{}
 	}
-	src.ReplyCommand = normalizeReplyCommand(src.ReplyCommand)
 	now := formatSortableTimestamp(time.Now())
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO ingress_sources (
 			id, name, token_prefix, token_hash, hmac_secret,
 			default_project_id, default_topic_id, default_targets_json, default_mode,
-			max_wakes_per_hour, reply_command, enabled, last_event_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+			max_wakes_per_hour, enabled, last_event_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
 		id, name, strings.TrimSpace(src.TokenPrefix), strings.TrimSpace(src.TokenHash), strings.TrimSpace(src.HMACSecret),
 		strings.TrimSpace(src.DefaultProjectID), strings.TrimSpace(src.DefaultTopicID), marshalJSON(src.DefaultTargets, "[]"),
-		string(mode), maxWakes, marshalJSON(src.ReplyCommand, "[]"), boolToInt(src.Enabled), now, now,
+		string(mode), maxWakes, boolToInt(src.Enabled), now, now,
 	)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -233,11 +206,6 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 	if targets == nil {
 		targets = existing.DefaultTargets
 	}
-	replyCommand := src.ReplyCommand
-	if replyCommand == nil {
-		replyCommand = existing.ReplyCommand
-	}
-	replyCommand = normalizeReplyCommand(replyCommand)
 	maxWakes := src.MaxWakesPerHour
 	if maxWakes == 0 {
 		maxWakes = DefaultMaxWakesPerHour
@@ -247,11 +215,11 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 		UPDATE ingress_sources SET
 			name = ?, token_prefix = ?, token_hash = ?, hmac_secret = ?,
 			default_project_id = ?, default_topic_id = ?, default_targets_json = ?,
-			default_mode = ?, max_wakes_per_hour = ?, reply_command = ?, enabled = ?, updated_at = ?
+			default_mode = ?, max_wakes_per_hour = ?, enabled = ?, updated_at = ?
 		WHERE id = ?`,
 		name, tokenPrefix, tokenHash, hmacSecret,
 		strings.TrimSpace(src.DefaultProjectID), strings.TrimSpace(src.DefaultTopicID), marshalJSON(targets, "[]"),
-		string(mode), maxWakes, marshalJSON(replyCommand, "[]"), boolToInt(src.Enabled), now, existing.ID,
+		string(mode), maxWakes, boolToInt(src.Enabled), now, existing.ID,
 	)
 	if err != nil {
 		return IngressSource{}, err

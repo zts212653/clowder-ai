@@ -1,14 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -23,18 +25,33 @@ type emitCLIArgs struct {
 	sourceID string
 	dedup    string
 	asJSON   bool
+	wait     bool
+	timeout  time.Duration
 	payload  map[string]any
 }
+
+// emitReply is one `event: reply` server-sent event on a source's reply stream.
+// Field names mirror the daemon contract shared with external subscribers.
+type emitReply struct {
+	SourceID         string `json:"sourceId"`
+	TopicID          string `json:"topicId"`
+	RequestMessageID string `json:"requestMessageId"`
+	ExternalID       string `json:"externalId"`
+	TopicKey         string `json:"topicKey"`
+	MessageID        string `json:"messageId"`
+	AgentID          string `json:"agentId"`
+	Content          string `json:"content"`
+	Final            bool   `json:"final"`
+	Status           string `json:"status"`
+	Error            string `json:"error"`
+}
+
+const defaultEmitWaitTimeout = 30 * time.Minute
 
 func runEmitCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printEmitUsage(out)
 		return nil
-	}
-	// A reply command runs as a child of the engine; letting it emit back into Clowder
-	// would wake another agent and forward again, so refuse with an actionable hint.
-	if os.Getenv(engine.IngressReplyEnv) != "" {
-		return fmt.Errorf("emit is disabled inside an ingress reply command (CLOWDER_INGRESS_REPLY is set); reply commands must call the external system directly")
 	}
 	parsed, err := parseEmitCLIArgs(args, defaultDB, stdin, out)
 	if err != nil {
@@ -44,7 +61,18 @@ func runEmitCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer)
 	if err != nil {
 		return err
 	}
+	if parsed.wait && wokeAgent(result) {
+		return waitEmitReply(context.Background(), parsed, result.MessageID, out)
+	}
 	return writeEmitCLIResult(result, parsed.asJSON, out)
+}
+
+// wokeAgent reports whether the event actually started a member turn; record, notify,
+// rate-limited and deduplicated deliveries never produce a new reply worth waiting for.
+// A deduplicated POST echoes the original receipt (including Action=woken), so the
+// Deduplicated flag must veto the action.
+func wokeAgent(r engine.EventResult) bool {
+	return !r.Deduplicated && (r.Action == "woken" || r.Action == "steered")
 }
 
 func parseEmitCLIArgs(args []string, defaultDB string, stdin io.Reader, out io.Writer) (emitCLIArgs, error) {
@@ -65,6 +93,8 @@ func parseEmitCLIArgs(args []string, defaultDB string, stdin io.Reader, out io.W
 	modeFlag := fs.String("mode", "", "Delivery mode: wake | record | notify")
 	dedupFlag := fs.String("dedup", "", "Idempotency key for deduplication")
 	asJSON := fs.Bool("json", false, "Output raw JSON response")
+	waitFlag := fs.Bool("wait", false, "Block until the woken agent replies and print the reply (SSE from the local daemon)")
+	timeoutFlag := fs.Duration("timeout", defaultEmitWaitTimeout, "Give up waiting after this duration (0 = wait forever)")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true, "-token": true, "--token": true,
@@ -74,7 +104,8 @@ func parseEmitCLIArgs(args []string, defaultDB string, stdin io.Reader, out io.W
 		"-type": true, "--type": true, "-url": true, "--url": true,
 		"-targets": true, "--targets": true, "-wake": true, "--wake": true,
 		"-mode": true, "--mode": true, "-dedup": true, "--dedup": true,
-	}, map[string]bool{"-json": true, "--json": true, "-h": true, "--help": true})
+		"-timeout": true, "--timeout": true,
+	}, map[string]bool{"-json": true, "--json": true, "-wait": true, "--wait": true, "-h": true, "--help": true})
 	if err := fs.Parse(reordered); err != nil {
 		if err == flag.ErrHelp {
 			return emitCLIArgs{}, err
@@ -115,6 +146,8 @@ func parseEmitCLIArgs(args []string, defaultDB string, stdin io.Reader, out io.W
 		sourceID: sourceID,
 		dedup:    dedup,
 		asJSON:   *asJSON,
+		wait:     *waitFlag,
+		timeout:  *timeoutFlag,
 		payload: map[string]any{
 			"source": sourceID, "sourceName": strings.TrimSpace(*sourceNameFlag),
 			"topicId": strings.TrimSpace(*topicIDFlag), "topicKey": strings.TrimSpace(*topicKeyFlag),
@@ -191,6 +224,120 @@ func postEmitEvent(a emitCLIArgs) (engine.EventResult, error) {
 	return result, nil
 }
 
+// waitEmitReply subscribes to the daemon's reply stream for one request and prints
+// the first final reply. progress events are swallowed; needs_reply and error are
+// final for the CLI even though the topic may continue later.
+func waitEmitReply(ctx context.Context, a emitCLIArgs, requestMessageID string, out io.Writer) error {
+	if strings.TrimSpace(requestMessageID) == "" {
+		return fmt.Errorf("cannot wait: daemon returned no message id for the event")
+	}
+	if a.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.timeout)
+		defer cancel()
+	}
+	endpoint := a.apiURL + "/api/v1/local/events/" + url.PathEscape(a.sourceID) + "/events?requestMessageId=" + url.QueryEscape(requestMessageID)
+	if a.token != "" {
+		endpoint = a.apiURL + "/api/v1/ingest/" + url.PathEscape(a.sourceID) + "/events?requestMessageId=" + url.QueryEscape(requestMessageID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if a.token != "" {
+		req.Header.Set("Authorization", "Bearer "+a.token)
+	}
+	resp, err := (&http.Client{}).Do(req) // no client timeout: ctx bounds the wait
+	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("emit --wait: timed out after %s waiting for a reply to message %s", a.timeout, requestMessageID)
+		}
+		return fmt.Errorf("subscribe reply stream: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return parsePeerHTTPError("emit --wait", resp.StatusCode, body)
+	}
+	stream := bufio.NewReader(resp.Body)
+	for {
+		reply, ok, err := readEmitReplyEvent(stream)
+		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("emit --wait: timed out after %s waiting for a reply to message %s", a.timeout, requestMessageID)
+			}
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("emit --wait: reply stream closed before a final reply to message %s (daemon restarted or dropped the connection)", requestMessageID)
+			}
+			return fmt.Errorf("emit --wait: read reply stream: %w", err)
+		}
+		if !ok || !reply.Final {
+			continue
+		}
+		// The stream is scoped server-side, but a daemon restart may replay cursor
+		// frames; only the reply bound to this exact request terminates the wait.
+		if reply.RequestMessageID != "" && reply.RequestMessageID != requestMessageID {
+			continue
+		}
+		// --wait prints the terminal reply as JSON (same shape as the SSE data line)
+		// so scripts get status, agent and content in one parseable document.
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(reply); err != nil {
+			return err
+		}
+		switch reply.Status {
+		case "complete":
+			return nil
+		case "needs_reply":
+			return fmt.Errorf("emit --wait: agent %s needs a human reply in the topic before this can finish", reply.AgentID)
+		default:
+			return fmt.Errorf("emit --wait: agent %s failed: %s", reply.AgentID, firstNonEmpty(reply.Error, reply.Content))
+		}
+	}
+}
+
+// readEmitReplyEvent reads the next `event: reply` server-sent event. ok=false means
+// the frame was something else (ready signal, comment, keep-alive, non-JSON data);
+// err is io.EOF when the daemon closes the stream.
+func readEmitReplyEvent(br *bufio.Reader) (reply emitReply, ok bool, err error) {
+	var data []string
+	isReply := false
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return emitReply{}, false, err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if len(data) == 0 {
+				continue
+			}
+			if !isReply {
+				data, isReply = nil, false
+				continue
+			}
+			var reply emitReply
+			if json.Unmarshal([]byte(strings.Join(data, "\n")), &reply) != nil {
+				return emitReply{}, false, nil
+			}
+			return reply, true, nil
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		name, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch name {
+		case "event":
+			isReply = value == "reply"
+		case "data":
+			data = append(data, value)
+		}
+	}
+}
+
 func writeEmitCLIResult(result engine.EventResult, asJSON bool, out io.Writer) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
@@ -217,15 +364,17 @@ func printEmitUsage(w io.Writer) {
   clowder emit [--source ci] [--key <topicKey> | --topic <topicId>] [--project <dir>]
                [--title <标题>] [--type <事件类型>] [--url <链接>]
                [--targets codex,claude] [--mode wake|record|notify] [--dedup <key>]
-               [--token <ingressToken>] [--api <url>] [--json] [--] <正文 | ->
+               [--token <ingressToken>] [--api <url>] [--wait [--timeout 30m]] [--json] [--] <正文 | ->
 
 提示: 正文若以 '-' 开头（如 -x / --foo），可在正文前加 '--'，或使用 '-' 从 stdin 读入。
+--wait: 事件唤醒成员后阻塞到终态，把终态 reply 的 JSON 写到标准输出；未唤醒则直接返回投递结果。
 `, `Usage:
   clowder emit [--source ci] [--key <topicKey> | --topic <topicId>] [--project <dir>]
                [--title <title>] [--type <eventType>] [--url <url>]
                [--targets codex,claude] [--mode wake|record|notify] [--dedup <key>]
-               [--token <ingressToken>] [--api <url>] [--json] [--] <body | ->
+               [--token <ingressToken>] [--api <url>] [--wait [--timeout 30m]] [--json] [--] <body | ->
 
 Tip: if the body starts with '-' (e.g. -x / --foo), place '--' before it or pass '-' to read from stdin.
+--wait: after the event wakes a member, block until the terminal reply and print that reply as JSON; without a wake it returns the delivery result at once.
 `))
 }

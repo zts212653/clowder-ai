@@ -190,7 +190,6 @@ CREATE TABLE IF NOT EXISTS ingress_sources (
 	default_targets_json TEXT NOT NULL DEFAULT '[]',
 	default_mode TEXT NOT NULL DEFAULT 'wake',
 	max_wakes_per_hour INTEGER NOT NULL DEFAULT 10,
-	reply_command TEXT NOT NULL DEFAULT '',
 	enabled INTEGER NOT NULL DEFAULT 1,
 	last_event_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,

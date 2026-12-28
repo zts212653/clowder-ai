@@ -48,31 +48,6 @@ func generateIngressToken() (token, prefix, hash string, err error) {
 	return token, prefix, hash, nil
 }
 
-// validateReplyCommand guards the optional reply-forward argv: bounded length, no empty
-// tokens, and an empty list is allowed (disables forwarding).
-func validateReplyCommand(raw []string) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	if len(raw) > store.MaxReplyCommandArgs {
-		return fmt.Errorf("replyCommand accepts at most %d arguments", store.MaxReplyCommandArgs)
-	}
-	seen := 0
-	for _, tok := range raw {
-		if strings.TrimSpace(tok) == "" {
-			continue
-		}
-		seen++
-		if err := store.CheckMaxRunes("replyCommand", tok, store.MaxPromptRunes); err != nil {
-			return err
-		}
-	}
-	if seen == 1 {
-		return errors.New("replyCommand needs an executable plus at least one argument (reply JSON goes to stdin)")
-	}
-	return nil
-}
-
 func hashIngressToken(token string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
 	return hex.EncodeToString(sum[:])
@@ -407,7 +382,6 @@ func (s *Server) handleCreateIngressSource(w http.ResponseWriter, r *http.Reques
 		DefaultTargets   []string        `json:"defaultTargets"`
 		DefaultMode      store.EventMode `json:"defaultMode"`
 		MaxWakesPerHour  int             `json:"maxWakesPerHour"`
-		ReplyCommand     []string        `json:"replyCommand"`
 		Enabled          *bool           `json:"enabled"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -430,14 +404,6 @@ func (s *Server) handleCreateIngressSource(w http.ResponseWriter, r *http.Reques
 		writeErr(w, status, err)
 		return
 	}
-	if len(body.ReplyCommand) > 0 && !isLoopbackRequest(r) {
-		writeErr(w, http.StatusForbidden, errors.New("replyCommand requires a direct loopback request"))
-		return
-	}
-	if err := validateReplyCommand(body.ReplyCommand); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
 	token, prefix, hash, err := generateIngressToken()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -457,7 +423,6 @@ func (s *Server) handleCreateIngressSource(w http.ResponseWriter, r *http.Reques
 			DefaultTargets:   body.DefaultTargets,
 			DefaultMode:      body.DefaultMode,
 			MaxWakesPerHour:  body.MaxWakesPerHour,
-			ReplyCommand:     body.ReplyCommand,
 			Enabled:          enabled,
 		},
 		TokenHash:  hash,
@@ -493,7 +458,6 @@ func (s *Server) handleUpdateIngressSource(w http.ResponseWriter, r *http.Reques
 		DefaultTargets   *[]string        `json:"defaultTargets"`
 		DefaultMode      *store.EventMode `json:"defaultMode"`
 		MaxWakesPerHour  *int             `json:"maxWakesPerHour"`
-		ReplyCommand     *[]string        `json:"replyCommand"`
 		Enabled          *bool            `json:"enabled"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -528,13 +492,6 @@ func (s *Server) handleUpdateIngressSource(w http.ResponseWriter, r *http.Reques
 	if body.Enabled != nil {
 		next.Enabled = *body.Enabled
 	}
-	if body.ReplyCommand != nil {
-		if !isLoopbackRequest(r) {
-			writeErr(w, http.StatusForbidden, errors.New("replyCommand requires a direct loopback request"))
-			return
-		}
-		next.ReplyCommand = *body.ReplyCommand
-	}
 
 	if _, err := store.NormalizeEventMode(next.DefaultMode); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -546,10 +503,6 @@ func (s *Server) handleUpdateIngressSource(w http.ResponseWriter, r *http.Reques
 	}
 	if status, err := s.validateIngressSourceDefaults(r.Context(), next.DefaultProjectID, next.DefaultTopicID, next.DefaultTargets); err != nil {
 		writeErr(w, status, err)
-		return
-	}
-	if err := validateReplyCommand(next.ReplyCommand); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
