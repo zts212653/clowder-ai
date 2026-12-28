@@ -141,7 +141,7 @@ func (s *Store) ApplyAutoGroups(ctx context.Context, id string, assignments []As
 		out.Updated = append(out.Updated, Assignment{TopicID: a.TopicID, GroupName: a.GroupName})
 		out.Previous.Assignments = append(out.Previous.Assignments, Assignment{TopicID: a.TopicID, Expected: &a.GroupName})
 	}
-	if err := persistGroupChangesTx(ctx, tx, id, groups, groups, out.Updated); err != nil {
+	if err := s.persistGroupChangesTx(ctx, tx, id, groups, groups, out.Updated); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()

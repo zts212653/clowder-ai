@@ -300,11 +300,13 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 	return val, err
 }
 
+const upsertSettingSQL = `
+		INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	now := formatSortableTimestamp(s.nowUTC())
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+	_, err := s.db.ExecContext(ctx, upsertSettingSQL,
 		key, value, now,
 	)
 	return err

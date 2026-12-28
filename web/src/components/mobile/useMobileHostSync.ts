@@ -377,7 +377,7 @@ async function fetchActiveHostDataBundle(isStale: () => boolean) {
   return Promise.all([
     loadMobileHostAppearance(api, isStale),
     api.listHarnesses(false).catch(() => null),
-    api.listProjects().catch(() => null),
+    api.listProjects().then((r) => r.projects).catch(() => null),
     api.listTopics(),
     api.getFriends().catch(() => null),
     api.getGroups().catch(() => null),

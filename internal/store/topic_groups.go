@@ -20,6 +20,16 @@ func (g groupList) Scan(src any) error {
 	return json.Unmarshal([]byte(raw), g.dest)
 }
 
+const NoProjectGroupID = "__none__"
+const freeGroupsKey = "unassigned_topic_groups"
+const freeGroupsQuery = "SELECT COALESCE((SELECT value FROM settings WHERE key=?), '[]')"
+
+func (s *Store) ListUnassignedTopicGroups(ctx context.Context) ([]string, error) {
+	var names []string
+	err := s.db.QueryRowContext(ctx, freeGroupsQuery, freeGroupsKey).Scan(groupList{&names})
+	return names, err
+}
+
 const primaryProject = "(SELECT tp.project_id FROM topic_projects tp JOIN projects p ON p.id=tp.project_id WHERE tp.topic_id=t.id ORDER BY tp.position,tp.added_at,p.name LIMIT 1)"
 
 var ErrInvalidGroupName = errors.New("Invalid group name")
@@ -59,7 +69,12 @@ func (s *Store) ChangeGroups(ctx context.Context, id string, op GroupOperation) 
 	defer tx.Rollback()
 
 	p := &out.Project
-	*p, err = scanGroupProject(tx.QueryRowContext(ctx, groupProjectByID, id))
+	if id == NoProjectGroupID {
+		p.ID = id
+		err = tx.QueryRowContext(ctx, freeGroupsQuery, freeGroupsKey).Scan(groupList{&p.TopicGroups})
+	} else {
+		*p, err = scanGroupProject(tx.QueryRowContext(ctx, groupProjectByID, id))
+	}
 	if err != nil {
 		return out, err
 	}
@@ -84,7 +99,7 @@ func (s *Store) ChangeGroups(ctx context.Context, id string, op GroupOperation) 
 	}
 	out.Updated = updated
 
-	if err = persistGroupChangesTx(ctx, tx, id, before, p.TopicGroups, out.Updated); err != nil {
+	if err = s.persistGroupChangesTx(ctx, tx, id, before, p.TopicGroups, out.Updated); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
@@ -148,7 +163,11 @@ func applyGroupListOperation(p *Project, op *GroupOperation, prev *GroupChanges,
 }
 
 func loadProjectTopicGroupsTx(ctx context.Context, tx *sql.Tx, projectID string, op *GroupOperation) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,group_name,external_key FROM topics t WHERE "+primaryProject+"=?", projectID)
+	var primary any = projectID
+	if projectID == NoProjectGroupID {
+		primary = nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,group_name,external_key FROM topics t WHERE "+primaryProject+" IS ?", primary)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +178,7 @@ func loadProjectTopicGroupsTx(ctx context.Context, tx *sql.Tx, projectID string,
 		if err = rows.Scan(&tid, &name, &key); err != nil {
 			return nil, err
 		}
-		if key == CompanionTopicExternalKey {
+		if key == CompanionTopicExternalKey || (projectID == NoProjectGroupID && IsExternalPeerTopicKey(key)) {
 			continue
 		}
 		current[tid] = name
@@ -197,13 +216,18 @@ func resolveGroupAssignments(validGroups []string, op GroupOperation, current ma
 	return updated, nil
 }
 
-func persistGroupChangesTx(ctx context.Context, tx *sql.Tx, projectID string, before, after []string, updated []Assignment) error {
+func (s *Store) persistGroupChangesTx(ctx context.Context, tx *sql.Tx, projectID string, before, after []string, updated []Assignment) error {
 	if !slices.Equal(before, after) {
 		data, err := json.Marshal(after)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE projects SET topic_groups_json=? WHERE id=?", string(data), projectID); err != nil {
+		if projectID == NoProjectGroupID {
+			_, err = tx.ExecContext(ctx, upsertSettingSQL, freeGroupsKey, string(data), formatSortableTimestamp(s.nowUTC()))
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE projects SET topic_groups_json=? WHERE id=?", string(data), projectID)
+		}
+		if err != nil {
 			return err
 		}
 	}

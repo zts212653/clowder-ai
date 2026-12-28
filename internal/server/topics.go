@@ -20,8 +20,13 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	groups, err := s.store.ListUnassignedTopicGroups(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	clipProjectsForRead(projects)
-	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
+	writeJSON(w, http.StatusOK, map[string]any{"projects": projects, "unassignedTopicGroups": groups})
 }
 
 func (s *Server) publishProjectsChanged(ctx context.Context, deletedProjectID string) {

@@ -85,7 +85,7 @@ export function SceneRunning({ topics, agents, current, open }: {
           return (
             <section key={id}>
               <div className="run-line">
-                <span>{topic?.projects.map(p => p.name).join(" / ") || L("未关联项目", "No project")}</span>
+                <span>{topic?.projects.map(p => p.name).join(" / ") || L("自由话题", "Free Topics")}</span>
                 {id === current && <small>{L("当前话题", "Current")}</small>}
                 {rows.length > 1 && <button className="btn btn-sm danger-ghost" disabled={busy || confirm}
                   onClick={() => stop(id)}>{L("停话题", "Stop topic")}</button>}

@@ -41,6 +41,18 @@ func TestTopicGroupHTTP(t *testing.T) {
 		return result
 	}
 
+	base := "/api/v1/projects/" + store.NoProjectGroupID + "/topic-groups"
+	postJSON(t, h, base, `{"name":"Notes"}`, http.StatusCreated, nil)
+	var list struct {
+		Projects              []store.Project
+		UnassignedTopicGroups []string
+	}
+	getJSON(t, h, "/api/v1/projects", &list)
+	if len(list.Projects) != 1 || list.Projects[0].ID != p.ID || !slices.Equal(list.UnassignedTopicGroups, []string{"Notes"}) {
+		t.Fatal(list)
+	}
+	doJSON(t, h, http.MethodGet, base+"/auto", nil, http.StatusNotFound, nil)
+	doJSON(t, h, http.MethodPost, base+"/apply", store.GroupChanges{Assignments: []store.Assignment{{TopicID: topic.ID, GroupName: "Notes"}}}, http.StatusConflict, nil)
 	doJSON(t, h, http.MethodPost, "/api/v1/projects/missing/topic-groups", map[string]string{"name": "A"}, http.StatusNotFound, nil)
 	call(http.MethodPost, "", map[string]string{"name": " "}, http.StatusBadRequest)
 	call(http.MethodPost, "", map[string]string{"name": "A"}, http.StatusCreated)

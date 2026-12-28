@@ -11,6 +11,7 @@ import {
   type Topic,
   type Work,
 } from "../lib/api";
+import { applyProjectGroupToTopics, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
 import type { FocusContext } from "../lib/notifications";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 import { createTopicRefreshCoalescer } from "../lib/topicRefreshCoalescer";
@@ -299,18 +300,6 @@ function useWorkspaceSecondaryResources(
   };
 }
 
-function applyProjectGroupToTopics(
-  list: Topic[],
-  project: Project,
-  changes: Map<string, string | undefined>,
-): Topic[] {
-  return list.map((t) =>
-    t.projects[0]?.id === project.id
-      ? { ...t, projects: [project, ...t.projects.slice(1)], groupName: changes.get(t.id) ?? t.groupName }
-      : t,
-  );
-}
-
 function useArchivedTopicsCache(
   knownTopicsRef: React.RefObject<Map<string, Topic>>,
   lastPingNoteByTopicRef: React.RefObject<Map<string, string>>,
@@ -441,6 +430,7 @@ export function useWorkspaceData({
   getCurrentFocusContext,
 }: UseWorkspaceDataOptions) {
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [unassignedTopicGroups, setUnassignedTopicGroups] = useState<string[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [topicsLoaded, setTopicsLoaded] = useState(false);
@@ -479,13 +469,16 @@ export function useWorkspaceData({
     const changes = new Map(
       ("updatedTopics" in result ? result.updatedTopics : []).map((t) => [t.topicId, t.groupName]),
     );
-    setProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
+    if (project.id === NO_PROJECT_GROUP_ID) setUnassignedTopicGroups(project.topicGroups ?? []);
+    else setProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
     setTopics((prev) => applyProjectGroupToTopics(prev, project, changes));
     setArchivedTopics((prev) => applyProjectGroupToTopics(prev, project, changes));
   }, [setArchivedTopics]);
 
   const refreshProjects = useCallback(async () => {
-    setProjects(await api.listProjects());
+    const result = await api.listProjects();
+    setProjects(result.projects);
+    setUnassignedTopicGroups(result.unassignedTopicGroups ?? []);
   }, []);
 
   // Single-flight coalescer for refreshTopics: concurrent triggers (e.g. message_created bursts
@@ -551,7 +544,7 @@ export function useWorkspaceData({
   });
 
   return {
-    agents, setAgents, refreshAgents, projects, setProjects, refreshProjects, applyGroups,
+    agents, setAgents, refreshAgents, projects, unassignedTopicGroups, setProjects, refreshProjects, applyGroups,
     topics, setTopics, archivedTopics, setArchivedTopics, archivedTopicsCount,
     archivedTopicsLoaded, archivedTopicsLoading, ensureArchivedTopicsLoaded, refreshArchivedTopics,
     syncArchivedTopicUpdated, syncArchivedTopicDeleted, topicsLoaded, externalTopic,
