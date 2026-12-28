@@ -461,7 +461,7 @@ func TestUnboundCodexProviderIgnoresOfficialAccounts(t *testing.T) {
 		if !srv.evaluateSingleAgentReadiness(bound, "", h, nil).RuntimeUnavailable {
 			t.Fatal("expired binding ignored")
 		}
-		b, err := prepareTurnAccountBinding(t.Context(), mgr, a)
+		b, err := srv.prepareTurnAccountBinding(t.Context(), mgr, a)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -469,7 +469,7 @@ func TestUnboundCodexProviderIgnoresOfficialAccounts(t *testing.T) {
 		if b.AccountLabel != "" || b.ResetSession || b.ExtraEnv["CODEX_HOME"] == "" {
 			t.Fatal("expected isolated local provider")
 		}
-		if _, ok := handleTurnQuotaExhausted(t.Context(), mgr, a); ok {
+		if _, ok := srv.handleTurnQuotaExhausted(t.Context(), mgr, a); ok {
 			t.Fatal("switched official account")
 		}
 	}
