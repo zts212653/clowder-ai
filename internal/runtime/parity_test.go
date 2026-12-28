@@ -88,6 +88,36 @@ func runParityHelper(mode string) {
 		}
 		return
 	}
+	if mode == "gemini-acp" {
+		if p := os.Getenv("PARITY_FILE"); p != "" {
+			_ = os.WriteFile(p, []byte(strings.Join(os.Args[1:], " ")), 0o600)
+		}
+		scan := bufio.NewScanner(os.Stdin)
+		for scan.Scan() {
+			var q struct {
+				ID     int
+				Method string
+			}
+			if json.Unmarshal(scan.Bytes(), &q) != nil {
+				os.Exit(2)
+			}
+			reply := func(result string) { fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", q.ID, result) }
+			switch q.Method {
+			case "initialize":
+				reply(`{"protocolVersion":1,"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}],"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}}}`)
+			case "session/new":
+				reply(`{"sessionId":"gem-sess-1","models":{"currentModelId":"auto","availableModels":[{"modelId":"auto","name":"Auto"},{"modelId":"gemini-3.1-pro-preview","name":"gemini-3.1-pro-preview"}]}}`)
+			case "session/load":
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gem-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"REPLAY_DROPPED"}}}}`)
+				reply(`{"models":{"currentModelId":"auto","availableModels":[{"modelId":"auto","name":"Auto"}]}}`)
+			case "session/prompt":
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gem-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello acp"}}}}`)
+				reply(`{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10},"_meta":{"quota":{"model_usage":[{"model":"gemini-3.8-flash"}]}}}`)
+				return
+			}
+		}
+		return
+	}
 	if strings.HasPrefix(mode, "pi-recovery-") {
 		runPiRecoveryHelper(strings.TrimPrefix(mode, "pi-recovery-"))
 		return

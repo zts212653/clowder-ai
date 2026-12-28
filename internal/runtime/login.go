@@ -385,6 +385,7 @@ func (f *loginFlow) cancelFlow() {
 }
 
 func (f *loginFlow) snapshot() LoginFlowSnapshot {
+	f.syncCapturedShimURL()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cp := f.snap

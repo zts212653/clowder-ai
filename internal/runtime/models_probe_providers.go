@@ -343,10 +343,16 @@ func parseDevinModelsOutput(raw string) (probedModelsResult, bool) {
 	return probedModelsResult{Options: opts}, true
 }
 
-// probeGeminiModels discovers live Gemini models from Google AI Studio when
-// GEMINI_API_KEY / GOOGLE_API_KEY is available, combined with any default model
-// configured in ~/.gemini/settings.json or GEMINI_MODEL.
-func probeGeminiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
+// probeGeminiModels prefers live ACP model discovery (`gemini --acp --yolo`) so
+// signed-in OAuth/subscription users see their actual routable models (including
+// `auto` and preview tiers), falling back to the Google AI Studio API and local
+// settings.json when ACP is unavailable or unauthenticated.
+func probeGeminiModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
+	if strings.TrimSpace(binPath) != "" {
+		if res, ok := ProbeACPModels(ctx, binPath, []string{"--acp", "--yolo"}, 15*time.Second); ok {
+			return res, true
+		}
+	}
 	getenv := probeGetenv(ctx)
 	defaultModel := readGeminiDefaultModel(getenv)
 

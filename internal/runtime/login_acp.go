@@ -174,6 +174,7 @@ func waitACPAuthenticateResult(ctx context.Context, f *loginFlow, authCh <-chan 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-launchedTimer.C:
+			f.syncCapturedShimURL()
 			f.mu.Lock()
 			if (f.snap.Status == "starting" || f.snap.Status == "waiting") && !f.shimIntercepted {
 				f.snap.BrowserLaunched = true

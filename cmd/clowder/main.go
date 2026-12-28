@@ -191,6 +191,12 @@ func maybeRunBrowserInterceptShim(args []string, stderr io.Writer) bool {
 		trimmed := strings.TrimSpace(raw)
 		lower := strings.ToLower(trimmed)
 		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			if exe, err := os.Executable(); err == nil && exe != "" {
+				if f, err := os.OpenFile(filepath.Join(filepath.Dir(exe), "captured-auth-url.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+					_, _ = fmt.Fprintln(f, trimmed)
+					_ = f.Close()
+				}
+			}
 			_, _ = fmt.Fprintf(stderr, "\n[clowder-auth-url] %s\n", trimmed)
 			return true
 		}

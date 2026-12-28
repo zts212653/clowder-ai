@@ -704,19 +704,60 @@ func TestFormatJSONRPCErrorPreservesDataDetail(t *testing.T) {
 	}
 }
 
-func TestGeminiParserResultAndTopLevelErrors(t *testing.T) {
+func TestGeminiRunnerACPAndQuotaModelUsage(t *testing.T) {
 	t.Parallel()
-	var got []Event
-	emit := func(ev Event) { got = append(got, ev) }
-
-	parseGeminiLine([]byte(`{"type":"error","message":"NOT_FOUND (code 404): Requested entity was not found."}`), emit)
-	parseGeminiLine([]byte(`{"type":"result","status":"error","error":{"message":"503 Service Unavailable"}}`), emit)
-
-	if len(got) != 2 || got[0].Kind != EventError || !strings.Contains(got[0].Err, "Requested entity was not found") {
-		t.Fatalf("unexpected first gemini error event: %+v", got)
+	// 1. Verify _meta.quota.model_usage resolves the real routed model when top-level model is omitted (e.g. `auto`).
+	var usageEv Event
+	emitACPPromptResultUsage(json.RawMessage(`{
+		"stopReason":"end_turn",
+		"usage":{"inputTokens":120,"outputTokens":45,"cachedReadTokens":30,"thoughtTokens":12},
+		"_meta":{"quota":{"model_usage":[{"model":"gemini-3.1-pro-preview","token_count":{"input_tokens":120,"output_tokens":45}}]}}
+	}`), "auto", func(ev Event) { usageEv = ev })
+	if usageEv.Kind != EventUsage || usageEv.Model != "gemini-3.1-pro-preview" || usageEv.InputTokens != 120 || usageEv.OutputTokens != 45 || usageEv.CacheReadTokens != 30 || usageEv.ReasoningTokens != 12 {
+		t.Fatalf("unexpected gemini ACP usage event: %+v", usageEv)
 	}
-	if got[1].Kind != EventError || !strings.Contains(got[1].Err, "503 Service Unavailable") {
-		t.Fatalf("unexpected second gemini error event: %+v", got)
+	if !acpIsAuthError(errors.New("Gemini API key is missing or not configured.")) {
+		t.Fatalf("expected Gemini missing API key error to classify as auth error")
+	}
+
+	// 2. Cross-platform end-to-end check against `gemini --acp --yolo` helper: probe, session/load replay suppression, usage.
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	argvPath := filepath.Join(dir, "argv.txt")
+	env := map[string]string{"GO_PARITY_HELPER": "gemini-acp", "PARITY_FILE": argvPath}
+	probed, ok := probeGeminiModels(withProbeEnv(context.Background(), ProbeEnvOverrides{ExtraEnv: env}), bin)
+	if !ok || probed.DefaultModel != "auto" || len(probed.Options) != 2 {
+		t.Fatalf("probeGeminiModels ACP failed: ok=%v %+v", ok, probed)
+	}
+	if raw, _ := os.ReadFile(argvPath); string(raw) != "--acp --yolo" {
+		t.Fatalf("gemini args = %q, want %q", string(raw), "--acp --yolo")
+	}
+
+	r := &GeminiRunner{Binary: bin}
+	h, err := r.Run(context.Background(), RunRequest{Cwd: dir, SessionID: "gem-sess-1", Prompt: "hi", Env: env})
+	if err != nil {
+		t.Fatalf("GeminiRunner.Run(session/load): %v", err)
+	}
+	var text strings.Builder
+	var gotUsage Event
+	for ev := range h.Events() {
+		switch ev.Kind {
+		case EventTextDelta:
+			text.WriteString(ev.Text)
+		case EventUsage:
+			gotUsage = ev
+		case EventError:
+			t.Fatalf("unexpected error: %s", ev.Err)
+		}
+	}
+	if text.String() != "hello acp" {
+		t.Fatalf("got text %q, want %q (history replay must be suppressed)", text.String(), "hello acp")
+	}
+	if gotUsage.Model != "gemini-3.8-flash" || gotUsage.InputTokens != 50 || gotUsage.OutputTokens != 10 {
+		t.Fatalf("unexpected usage: %+v", gotUsage)
 	}
 }
 

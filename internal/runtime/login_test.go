@@ -658,6 +658,15 @@ func TestIngestACPChunkIgnoresNoiseAndExtractsShimURL(t *testing.T) {
 	if snap.AuthURL != "https://app.devin.ai/auth/cli/continue?code_challenge=abc" || snap.BrowserLaunched {
 		t.Fatalf("expected shim URL with BrowserLaunched=false, got %+v", snap)
 	}
+
+	// File-backed capture catches URLs even when the CLI spawns `open` with stdio: "ignore".
+	shimDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(shimDir, browserShimURLFile), []byte("https://accounts.google.com/o/oauth2/v2/auth?state=123\n"), 0o600)
+	f2 := &loginFlow{shimDir: shimDir, snap: LoginFlowSnapshot{Status: "starting", BrowserLaunched: true}}
+	snap2 := f2.snapshot()
+	if snap2.AuthURL != "https://accounts.google.com/o/oauth2/v2/auth?state=123" || snap2.BrowserLaunched || snap2.Status != "waiting" {
+		t.Fatalf("expected file-captured shim URL, got %+v", snap2)
+	}
 }
 
 func TestAntigravityProbeFailures(t *testing.T) {
