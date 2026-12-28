@@ -12,6 +12,7 @@ export interface AccountQuotaWindow {
 
 export interface AdapterAccountCapability {
   id: string;
+  source?: "builtin" | "plugin";
   label: string;
   installed: boolean;
   supported: boolean;

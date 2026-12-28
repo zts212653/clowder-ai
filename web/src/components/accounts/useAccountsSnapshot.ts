@@ -12,6 +12,7 @@ import { mergeAccountReadings } from "../../lib/quotaTrend";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { toast } from "../../lib/toast";
 import {
+  canAddAccount,
   platformAdapters,
   resolveRailSelection,
   type AddModalRequest,
@@ -23,6 +24,11 @@ export interface UseAccountsSnapshotArgs {
   initialAdapter?: string;
   onAccountsChanged?: () => void;
   onRequestAddModal: (req: AddModalRequest) => void;
+}
+
+function defaultAccountAdapter(data: AccountsSnapshot) {
+  const choices = platformAdapters(data.adapters, data.accounts, data.dismissedLive).filter(canAddAccount);
+  return choices.find((a) => a.installed)?.id ?? choices[0]?.id ?? "codex";
 }
 
 function applyInitialAccountFocus(
@@ -38,10 +44,8 @@ function applyInitialAccountFocus(
     return;
   }
   if (focus?.kind === "add") {
-    const nativeList = platformAdapters(data.adapters, data.accounts);
-    const defaultAdapter = nativeList.find((a) => a.installed)?.id ?? nativeList[0]?.id ?? "codex";
     onRequestAddModal({
-      adapterId: defaultAdapter,
+      adapterId: defaultAccountAdapter(data),
       presetAlias: "",
       entityKind: "account",
       keyTargetProvider: null,
@@ -64,10 +68,8 @@ function applyInitialAccountFocus(
   }
   setSelection((prev) => resolveRailSelection(data, prev, preferAdapter));
   if (focus) {
-    const nativeList = platformAdapters(data.adapters, data.accounts);
-    const defaultAdapter = nativeList.find((a) => a.installed)?.id ?? nativeList[0]?.id ?? "codex";
     onRequestAddModal({
-      adapterId: defaultAdapter,
+      adapterId: defaultAccountAdapter(data),
       presetAlias: "",
       entityKind: "provider",
       keyTargetProvider: null,
@@ -393,6 +395,7 @@ export function useAccountsSnapshot({
     latestSnap.current = next;
     setCached(VIEW_CACHE_KEYS.accounts, next);
     setSnap(next);
+    setSelection((prev) => resolveRailSelection(next, prev));
   }, []);
 
   const showNotice = useCallback((msg: string) => {
