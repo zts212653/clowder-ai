@@ -1,4 +1,4 @@
-import { useEffect, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from "react";
+import { useLayoutEffect, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from "react";
 import { useI18n } from "../lib/i18n";
 import { isRelayTunneledMediaPath } from "../lib/mobileSheet";
 import { relayClient } from "../lib/relayClient";
@@ -26,24 +26,22 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
   } | null>(null);
   const current = result?.src === src && result?.host === activeHostId && result.retry === retry ? result : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!needsRelay || !src) {
       setResult(null);
       return;
     }
     let cancelled = false;
     const lease = relayClient.acquireBlobUrl(src, activeHostId || undefined, retry);
-    void lease.meta
-      .then((m) => {
-        if (!cancelled) {
-          setResult({ src, host: activeHostId, retry, url: m.url, mimeType: m.mimeType, resized: m.resized });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setResult({ src, host: activeHostId, retry, url: "", mimeType: "", resized: false });
-        }
-      });
+    const apply = (m: { url: string; mimeType: string; resized: boolean }) =>
+      setResult({ src, host: activeHostId, retry, ...m });
+    if (lease.resolved) {
+      apply(lease.resolved);
+    } else {
+      void lease.meta
+        .then((m) => { if (!cancelled) apply(m); })
+        .catch(() => { if (!cancelled) apply({ url: "", mimeType: "", resized: false }); });
+    }
     return () => {
       cancelled = true;
       lease.release();

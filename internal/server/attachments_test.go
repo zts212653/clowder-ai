@@ -348,7 +348,18 @@ func TestAttachmentSecurityHeadersAndActiveDocumentBlocking(t *testing.T) {
 			if tc.wantContentType != "" && topicAtt.MimeType != tc.wantContentType {
 				t.Fatalf("topic upload MimeType=%q want %q", topicAtt.MimeType, tc.wantContentType)
 			}
-			assertHeaders(t, "topic-route", doReq(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID, nil), tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			localRec := doReq(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID, nil)
+			assertHeaders(t, "topic-route", localRec, tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			if cc := localRec.Header().Get("Cache-Control"); cc != "" {
+				t.Fatalf("local topic-route should preserve uncached contract, got Cache-Control=%q", cc)
+			}
+			remoteRec := doReq(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/attachments/"+topicAtt.ID, nil, func(r *http.Request) {
+				*r = *r.WithContext(relay.WithRemoteTunnel(r.Context()))
+			})
+			assertHeaders(t, "remote-topic-route", remoteRec, tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
+			if got := remoteRec.Header().Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+				t.Fatalf("remote-topic-route Cache-Control=%q want immutable", got)
+			}
 			assertHeaders(t, "direct-topic-route", doReq(t, h, http.MethodGet, "/api/v1/attachments/"+topicAtt.ID+"?topicId="+tp.ID, nil), tc.wantDispositionPfx, tc.wantCSP, tc.wantContentType)
 
 			stagedUpload := uploadMultipartFile(t, h, "", tc.filename, tc.data)
