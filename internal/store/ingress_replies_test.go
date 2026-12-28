@@ -80,12 +80,16 @@ func TestIngressReplyChainIsolationAndReplay(t *testing.T) {
 	create(Message{SenderType: SenderAgent, TriggerMessageID: failed, Status: StatusError, ErrorText: "quota exhausted"})
 	reply(failed)
 	create(Message{SenderType: SenderAgent, TriggerMessageID: interrupted, Status: StatusInterrupted})
+	resumed := wake()
+	prior := create(Message{SenderType: SenderAgent, TriggerMessageID: resumed, Status: StatusInterrupted})
+	continuation := create(Message{SenderType: SenderSystem, TriggerMessageID: prior})
+	answer := reply(continuation)
 	record()
 	rows, err = s.IngressReplies(ctx, "ci", "", false, cursor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{clean: "complete", source: "needs_reply", card: "needs_reply", failed: "error", interrupted: "error"}
+	want := map[string]string{clean: "complete", source: "needs_reply", card: "needs_reply", failed: "error", interrupted: "error", resumed: "complete"}
 	for _, r := range rows {
 		if r.Cursor <= cursor {
 			t.Fatalf("cursor %d after %d", r.Cursor, cursor)
@@ -96,6 +100,9 @@ func TestIngressReplyChainIsolationAndReplay(t *testing.T) {
 		}
 		if want[r.RequestMessageID] != r.Status || r.RequestMessageID == failed && r.Error != "quota exhausted" || r.RequestMessageID == interrupted && r.Error == "" {
 			t.Fatalf("wrong terminal: %+v", r)
+		}
+		if r.RequestMessageID == resumed && r.MessageID != answer {
+			t.Fatalf("expected resumed answer, got %+v", r)
 		}
 		delete(want, r.RequestMessageID)
 	}

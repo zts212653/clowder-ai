@@ -78,7 +78,10 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
  EXISTS(SELECT 1 FROM json_each(e.event_meta_json,'$.replies') j WHERE j.value->>'id'=m.id),
  EXISTS(SELECT 1 FROM queue_entries q JOIN chain p ON q.source_message_id=p.id WHERE q.topic_id=m.topic_id AND p.root=c.root),
  EXISTS(SELECT 1 FROM approvals a JOIN chain p ON p.id IN (a.source_message_id,a.card_message_id)
-        WHERE a.topic_id=m.topic_id AND p.root=c.root AND a.status='pending')
+        WHERE a.topic_id=m.topic_id AND p.root=c.root AND a.status='pending'),
+ m.status='interrupted' AND EXISTS(SELECT 1 FROM messages child
+        WHERE child.topic_id=m.topic_id AND child.channel='public' AND child.sender_type='system'
+        AND child.trigger_message_id=m.id)
  FROM chain c JOIN messages m ON m.id=c.id JOIN messages e ON e.id=c.root
  WHERE m.sender_type='agent' OR (m.id=c.root AND NOT EXISTS(SELECT 1 FROM chain child WHERE child.root=c.root AND child.id!=c.root))
  ORDER BY c.root,coalesce(nullif(m.updated_at,''),m.created_at),m.seq`, topic, topic)
@@ -86,13 +89,13 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 		return nil, true, err
 	}
 	type entry struct {
-		root, id, status, source                 string
-		ping, recorded, queued, awaitingApproval bool
+		root, id, status, source                          string
+		ping, recorded, queued, awaitingApproval, resumed bool
 	}
 	var list []entry
 	for rows.Next() {
 		var a entry
-		if err = rows.Scan(&a.root, &a.id, &a.status, &a.ping, &a.source, &a.recorded, &a.queued, &a.awaitingApproval); err != nil {
+		if err = rows.Scan(&a.root, &a.id, &a.status, &a.ping, &a.source, &a.recorded, &a.queued, &a.awaitingApproval, &a.resumed); err != nil {
 			rows.Close()
 			return nil, true, err
 		}
@@ -127,7 +130,7 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 		status := "complete"
 		failed := -1
 		for i, a := range group {
-			if a.status == "error" || a.status == "interrupted" {
+			if a.status == "error" || (a.status == "interrupted" && !a.resumed) {
 				failed = i
 			}
 			if a.status == "streaming" {

@@ -182,8 +182,10 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 		if !e.startTask() {
 			return
 		}
+		e.beginIngressDelegate(ev.TopicID)
 		go func() {
 			defer e.finishTask()
+			defer e.finishIngressDelegate(ev.TopicID)
 			e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
 		}()
 	}
