@@ -73,17 +73,17 @@ func (e *Engine) ActiveFriendTurnBinding(topicID, agentID string) (string, strin
 
 func (e *Engine) formatExternalEventPromptForLocale(m store.Message, loc i18n.Locale) string {
 	note := ""
-	groupName := ""
 	if m.EventMeta != nil {
 		switch m.EventMeta.EventType {
 		case FriendEventType:
 			friendID := strings.TrimPrefix(strings.TrimSpace(m.EventMeta.SourceID), "friend:")
 			note = e.friendShareNoteFor(friendID)
 		case GroupEventType:
-			groupName = e.groupNameForMessage(m)
+			groupName, isDirectGroup := e.groupContextForMessage(m)
+			return formatGroupMessagePromptWithMode(m, groupName, isDirectGroup, loc)
 		}
 	}
-	return formatExternalEventPromptForLocaleWithOpts(m, loc, note, groupName)
+	return formatExternalEventPromptForLocaleWithOpts(m, loc, note, "")
 }
 
 // FriendOutboundRecord captures an outgoing cross-machine friend message (or synchronous offline failure)

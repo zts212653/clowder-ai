@@ -77,6 +77,7 @@ type InvitePayload struct {
 	Name        string             `json:"name"`
 	RoomKeyB64  string             `json:"roomKey"`
 	Epoch       int                `json:"epoch"`
+	RoomKind    string             `json:"roomKind,omitempty"` // "direct" | "group" | "" (legacy peer)
 	InviterName string             `json:"inviterName"`
 	Members     []InviteMemberHint `json:"members,omitempty"`
 }
@@ -109,6 +110,7 @@ type GroupView struct {
 	LastSyncedSeq         int64                    `json:"lastSyncedSeq"`
 	MyCatIDs              []string                 `json:"myCatIds"`
 	WakePolicy            store.CatGroupWakePolicy `json:"wakePolicy"`
+	IsDirect              bool                     `json:"isDirect,omitempty"`
 	Members               []store.CatGroupMember   `json:"members"`
 	Working               []WorkingPayload         `json:"working,omitempty"`
 	FailedInviteDeviceIDs []string                 `json:"failedInviteDeviceIds,omitempty"`
@@ -140,6 +142,37 @@ type IncomingMessageEvent struct {
 // SanitizeFileName strips path separators and unsafe characters from untrusted remote filenames.
 func SanitizeFileName(raw string) string {
 	return procutil.SanitizeFileName(raw, "file.bin", 96)
+}
+
+func sanitizeGroupCats(cats []store.CatGroupCat) []store.CatGroupCat {
+	return sanitizeGroupCatsWithBudget(cats, true)
+}
+
+func sanitizeGroupCatsWithBudget(cats []store.CatGroupCat, enforceTotal bool) []store.CatGroupCat {
+	if len(cats) == 0 {
+		return []store.CatGroupCat{}
+	}
+	out := make([]store.CatGroupCat, 0, len(cats))
+	usedBytes := 0
+	for _, c := range cats {
+		name := sanitizeDisplayLabel(c.Name, 48)
+		if name == "" {
+			continue
+		}
+		avatar := sanitizeFriendCatAvatar(c.Avatar)
+		if enforceTotal {
+			avatar = applyCatAvatarBudget(avatar, &usedBytes)
+		}
+		out = append(out, store.CatGroupCat{
+			ID:      strings.TrimSpace(c.ID),
+			Name:    name,
+			Color:   sanitizeDisplayLabel(c.Color, 24),
+			Avatar:  avatar,
+			Adapter: sanitizeDisplayLabel(c.Adapter, 32),
+			Model:   sanitizeDisplayLabel(c.Model, 64),
+		})
+	}
+	return out
 }
 
 var (

@@ -91,6 +91,7 @@ var columnMigrationStatements = []string{
 	// compat(ADR 014): topics.dm_count_used stopped being read/written in this release; DROP COLUMN in next release.
 	`ALTER TABLE messages DROP COLUMN decision_json`,
 	`ALTER TABLE cat_group_members ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE cat_groups ADD COLUMN direct_peer_id TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,
 }

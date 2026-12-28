@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"image"
@@ -734,6 +736,58 @@ func TestServerGroupCLIUploadSensitiveBlocklist(t *testing.T) {
 	}
 }
 
+// legacyHubInviteMember simulates a legacy pre-isDirect peer directly adding a third device
+// to a hub room, bypassing the new client-side 1:1 invite guard so fail-closed server defenses
+// stay tested against older peers.
+func legacyHubInviteMember(t *testing.T, hubURL string, inviterRM *relay.Manager, inviterStore *store.Store, roomID string, targetRM *relay.Manager) {
+	t.Helper()
+	g, err := inviterStore.GetCatGroup(context.Background(), roomID)
+	if err != nil {
+		t.Fatalf("legacyHubInviteMember load group %s: %v", roomID, err)
+	}
+	invBytes, err := json.Marshal(friends.InvitePayload{
+		RoomID:      g.ID,
+		HubURL:      g.HubURL,
+		Name:        g.Name,
+		RoomKeyB64:  g.RoomKeyB64,
+		Epoch:       g.Epoch,
+		InviterName: "legacy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetPub := relay.B64U(targetRM.Identity().PublicBytes())
+	sealed, err := friends.SealInviteForPeer(inviterRM.Identity(), targetRM.Identity().DeviceID(), targetPub, invBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"deviceId":     targetRM.Identity().DeviceID(),
+		"signPub":      targetPub,
+		"sealedInvite": sealed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(hubURL, "/")+"/relay/rooms/"+url.PathEscape(roomID)+"/members", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	sum := sha256.Sum256(body)
+	if err := relay.SignRoomRequest(req, inviterRM.Identity(), hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		t.Fatalf("legacyHubInviteMember status=%d", resp.StatusCode)
+	}
+}
+
 func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 	t.Parallel()
 	hubURL := newTestGroupHub(t, "", nil)
@@ -752,16 +806,39 @@ func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 	seedFriendsState(t, srvA, stA, rmA, friends.FileState{Friends: []friends.Friend{friendOf(rmB, "Felix"), friendOf(rmC, "阿澈")}})
 	seedFriendsState(t, srvB, stB, rmB, friends.FileState{Friends: []friends.Friend{friendOf(rmA, "政东")}})
 
-	// 1) A opens chat with B -> standard 2-person cat group.
+	// 0) A named 2-person cat group (even one ending with " 的好友对话") must NOT be hijacked as a 1:1 chat.
+	var namedGroup friends.GroupView
+	postJSON(t, srvA.Handler(), "/api/v1/groups", map[string]any{
+		"name": "读书会 的好友对话", "myCatIds": []string{"banban"}, "friendDeviceIds": []string{devB},
+	}, http.StatusCreated, &namedGroup)
+	if namedGroup.IsDirect {
+		t.Fatalf("explicitly created cat group must have isDirect=false")
+	}
+	if gNamed, err := stA.GetCatGroup(context.Background(), namedGroup.ID); err != nil || gNamed.DirectPeerID != store.CatGroupModeMulti {
+		t.Fatalf("expected named group DirectPeerID=%q, got %+v err=%v", store.CatGroupModeMulti, gNamed, err)
+	}
+
+	// 1) A opens 1:1 chat with B -> dedicated direct E2EE room (directPeerId=devB, no noisy creation banner).
 	var tp1, tp2, tpB, tp3, tpRemote store.Topic
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tp1)
 	if !store.IsGroupTopicExternalKey(tp1.ExternalKey) {
 		t.Fatalf("expected group topic externalKey, got %q", tp1.ExternalKey)
 	}
 	if tp1.Title != "政东 的好友对话" {
-		t.Fatalf("expected default 2-person group title '政东 的好友对话', got %q", tp1.Title)
+		t.Fatalf("expected default direct chat title '政东 的好友对话', got %q", tp1.Title)
 	}
 	groupID1 := store.GroupIDFromExternalKey(tp1.ExternalKey)
+	if groupID1 == namedGroup.ID {
+		t.Fatalf("1:1 friend chat must not hijack named 2-person cat group %s", namedGroup.ID)
+	}
+	if gA1, err := stA.GetCatGroup(context.Background(), groupID1); err != nil || gA1.DirectPeerID != devB {
+		t.Fatalf("expected direct chat DirectPeerID=%s on A, got %+v err=%v", devB, gA1, err)
+	}
+	for _, m := range mustServerTopicMsgs(t, stA, tp1.ID) {
+		if strings.Contains(m.Content, "创建了猫猫群") {
+			t.Fatalf("1:1 direct chat must not post noisy group creation banner, got %q", m.Content)
+		}
+	}
 
 	// 2) Idempotent reuse on A.
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tp2)
@@ -769,15 +846,26 @@ func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 		t.Fatalf("expected idempotent reuse of topic %s, got %s", tp1.ID, tp2.ID)
 	}
 
-	// 3) B opens chat with A -> SyncRoomsStrict pulls invite and converges onto groupID1.
+	// 3) B opens chat with A -> SyncRoomsStrict pulls invite and converges onto groupID1 with DirectPeerID=devA,
+	// while B's copy of the explicitly named group stays CatGroupModeMulti (isDirect=false).
 	postJSON(t, srvB.Handler(), "/api/v1/friends/"+devA+"/topic", "{}", http.StatusOK, &tpB)
 	if store.GroupIDFromExternalKey(tpB.ExternalKey) != groupID1 {
 		t.Fatalf("expected B to converge onto room %s, got %q", groupID1, tpB.ExternalKey)
 	}
+	if gB1, err := stB.GetCatGroup(context.Background(), groupID1); err != nil || gB1.DirectPeerID != devA {
+		t.Fatalf("expected direct chat DirectPeerID=%s on B, got %+v err=%v", devA, gB1, err)
+	}
+	if gBNamed, err := stB.GetCatGroup(context.Background(), namedGroup.ID); err != nil || gBNamed.DirectPeerID != store.CatGroupModeMulti {
+		t.Fatalf("expected B's named group DirectPeerID=%q, got %+v err=%v", store.CatGroupModeMulti, gBNamed, err)
+	}
 
-	// 4) B invites C (3 members); A opening chat with B must discover C and open a fresh 2-person room.
+	// 4) Direct 1:1 chats reject 3rd-party invites, renames, and wakePolicy=all on current clients,
+	// while still failing closed if a legacy peer adds C directly on the hub.
 	seedFriendsState(t, srvB, stB, rmB, friends.FileState{Friends: []friends.Friend{friendOf(rmA, "政东"), friendOf(rmC, "阿澈")}})
-	postJSON(t, srvB.Handler(), "/api/v1/groups/"+groupID1+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+groupID1+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusBadRequest, nil)
+	doJSON(t, srvB.Handler(), http.MethodPatch, "/api/v1/groups/"+groupID1, map[string]any{"name": "乱改群名"}, http.StatusBadRequest, nil)
+	doJSON(t, srvB.Handler(), http.MethodPatch, "/api/v1/groups/"+groupID1, map[string]any{"wakePolicy": "all"}, http.StatusBadRequest, nil)
+	legacyHubInviteMember(t, hubURL, rmB, stB, groupID1, rmC)
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tp3)
 	if store.GroupIDFromExternalKey(tp3.ExternalKey) == groupID1 {
 		t.Fatalf("SECURITY REGRESSION: A reused expanded 3-member group %s without discovering C", groupID1)
@@ -820,6 +908,182 @@ func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 	if len(groupsAfterShare) != len(groupsBeforeShare) {
 		t.Fatalf("work share under PreferDirectFriendTopic must not create new cat group: before=%d after=%d", len(groupsBeforeShare), len(groupsAfterShare))
 	}
+}
+
+func TestDirectChatSecurityHardeningAndLegacyInterop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "mimi", "咪咪")
+	devB := rmB.Identity().DeviceID()
+
+	friendOf := func(rm *relay.Manager, name string) friends.Friend {
+		return friends.Friend{DeviceID: rm.Identity().DeviceID(), SignPub: relay.B64U(rm.Identity().PublicBytes()), Name: name}
+	}
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{Friends: []friends.Friend{friendOf(rmB, "B")}})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{Friends: []friends.Friend{friendOf(rmA, "A"), friendOf(rmC, "C")}})
+	seedFriendsState(t, srvC, stC, rmC, friends.FileState{Friends: []friends.Friend{friendOf(rmB, "B")}})
+
+	// 1) Open-window human send + irreversible AB -> ABC -> AC demotion.
+	var tpAB store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpAB)
+	gidAB := store.GroupIDFromExternalKey(tpAB.ExternalKey)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy peer B expands gidAB to ABC without A's knowledge.
+	legacyHubInviteMember(t, hubURL, rmB, stB, gidAB, rmC)
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A's already-open window tries to send -> must fail closed 409 and leak nothing to C.
+	if rec := doReq(t, srvA.Handler(), http.MethodPost, "/api/v1/topics/"+tpAB.ID+"/messages", map[string]any{
+		"content": "绝密私聊内容",
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when sending to legacy-expanded 1:1 room, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gC, err := stC.GetCatGroup(ctx, gidAB); err == nil {
+		for _, m := range mustServerTopicMsgs(t, stC, gC.TopicID) {
+			if strings.Contains(m.Content, "绝密私聊内容") {
+				t.Fatalf("SECURITY REGRESSION: third party C received direct chat message %q", m.Content)
+			}
+		}
+	}
+	// After B leaves (room becomes {A, C}), gidAB must remain permanently demoted (isDirect=false).
+	if _, err := gmB.LeaveGroup(ctx, gidAB); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gAAfter, err := stA.GetCatGroup(ctx, gidAB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gAAfter.DirectPeerID != store.CatGroupModeMulti || gmA.IsDirectChat(ctx, gAAfter) {
+		t.Fatalf("AB->ABC->AC must never re-classify as direct chat: group=%+v", gAAfter)
+	}
+
+	// 2) Approval Execute path binds original 1:1 pair when legacy peer expands before approve.
+	var tpAB2 store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpAB2)
+	gidAB2 := store.GroupIDFromExternalKey(tpAB2.ExternalKey)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var aprResp struct {
+		ApprovalID string `json:"approvalId"`
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+gidAB2+"/messages", map[string]any{
+		"agentId": "banban", "text": "审批私发秘密", "topicId": tpAB2.ID,
+	}, http.StatusAccepted, &aprResp)
+	legacyHubInviteMember(t, hubURL, rmB, stB, gidAB2, rmC)
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var settled store.Approval
+	postJSON(t, srvA.Handler(), "/api/v1/approvals/"+aprResp.ApprovalID+"/resolve", map[string]any{"decision": "approve"}, http.StatusOK, &settled)
+	if settled.ExecStatus != store.ApprovalExecFailed {
+		t.Fatalf("expected approved 1:1 send to fail closed after legacy expansion, got exec=%s err=%q", settled.ExecStatus, settled.ExecError)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gC2, err := stC.GetCatGroup(ctx, gidAB2); err == nil {
+		for _, m := range mustServerTopicMsgs(t, stC, gC2.TopicID) {
+			if strings.Contains(m.Content, "审批私发秘密") {
+				t.Fatalf("SECURITY REGRESSION: C received approved 1:1 message %q", m.Content)
+			}
+		}
+	}
+
+	// 3) Legacy default-named 2-person room with WakePolicy=all tightens on snapshot/authorize/reopen,
+	// and legacy peer rename wire frames are ignored on 1:1 rooms.
+	var tpAB3 store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpAB3)
+	gidAB3 := store.GroupIDFromExternalKey(tpAB3.ExternalKey)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pre-migration legacy DB row (empty direct_peer_id + wake_policy='all').
+	rawDB, err := sql.Open("sqlite", stA.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`UPDATE cat_groups SET direct_peer_id = '', wake_policy = 'all' WHERE id = ?`, gidAB3); err != nil {
+		t.Fatal(err)
+	}
+	snapA := gmA.Snapshot(ctx)
+	var legacyView *friends.GroupView
+	for i := range snapA.Groups {
+		if snapA.Groups[i].ID == gidAB3 {
+			legacyView = &snapA.Groups[i]
+			break
+		}
+	}
+	if legacyView == nil || !legacyView.IsDirect || legacyView.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("expected legacy direct row tightened to isDirect=true wakePolicy=confirm, got %+v", legacyView)
+	}
+	if needApr, _ := srvA.authorizeGroupAutoSend(ctx, gidAB3); !needApr {
+		t.Fatalf("legacy 1:1 row with wake_policy=all must require approval, not auto-allow")
+	}
+	var tpReused store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpReused)
+	if tpReused.ID != tpAB3.ID {
+		t.Fatalf("expected reuse of legacy direct room %s, got %s", tpAB3.ID, tpReused.ID)
+	}
+	gA3, err := stA.GetCatGroup(ctx, gidAB3)
+	if err != nil || gA3.DirectPeerID != devB || gA3.WakePolicy != store.GroupWakeConfirm {
+		t.Fatalf("expected upgraded legacy room directPeer=%s wakePolicy=confirm, got %+v err=%v", devB, gA3, err)
+	}
+
+	// Simulate legacy peer B sending a rename frame in the 1:1 room -> A ignores it completely.
+	gB3, err := stB.GetCatGroup(ctx, gidAB3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamePlain, err := friends.SignGroupWireMessage(rmB.Identity(), gB3.ID, gB3.Epoch, "gm_legacy_ren_1", friends.WireMessage{
+		Version: 1, Kind: "rename", SenderName: "B", GroupName: "旧端强改名", Text: "B 将群名修改为「旧端强改名」",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := friends.SealGroupPayload(gB3.RoomKeyB64, gB3.ID, gB3.Epoch, renamePlain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postHubBody, _ := json.Marshal(map[string]any{"msgId": "gm_legacy_ren_1", "epoch": gB3.Epoch, "ct": ct})
+	req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(hubURL, "/")+"/relay/rooms/"+url.PathEscape(gidAB3)+"/messages", bytes.NewReader(postHubBody))
+	req.Header.Set("Content-Type", "application/json")
+	sum := sha256.Sum256(postHubBody)
+	if err := relay.SignRoomRequest(req, rmB.Identity(), hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		t.Fatalf("post legacy rename failed: err=%v resp=%v", err, resp)
+	}
+	resp.Body.Close()
+
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gA3After, _ := stA.GetCatGroup(ctx, gidAB3)
+	if gA3After.Name == "旧端强改名" {
+		t.Fatalf("1:1 direct chat must ignore legacy rename wire frame, got name=%q", gA3After.Name)
+	}
+	for _, m := range mustServerTopicMsgs(t, stA, tpAB3.ID) {
+		if strings.Contains(m.Content, "旧端强改名") {
+			t.Fatalf("1:1 direct chat must not persist legacy rename system message, got %q", m.Content)
+		}
+	}
+	_ = srvC
 }
 
 func TestDirectFriendGroupPrivacyAliasCollisionAndInviteRollback(t *testing.T) {
@@ -1039,11 +1303,7 @@ func TestDirectFriendGroupRevokePartialInviteAndStaleDBTruth(t *testing.T) {
 		if err := gmB.SyncAll(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := gmB.InviteMember(ctx, gid1, friends.InviteTarget{
-			DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()),
-		}); err != nil {
-			t.Fatal(err)
-		}
+		legacyHubInviteMember(t, hubURL, rmB, stB, gid1, rmC)
 
 		// Simulate local SQLite failure when persisting C into A's cat_group_members table.
 		rawDB, err := sql.Open("sqlite", stA.Path())
@@ -1732,9 +1992,11 @@ func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T)
 		{DeviceID: devC, Name: "丙", SignPub: relay.B64U(rmC.Identity().PublicBytes())},
 	}})
 
-	var tp store.Topic
-	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tp)
-	gid := store.GroupIDFromExternalKey(tp.ExternalKey)
+	var createdGroup friends.GroupView
+	postJSON(t, srvA.Handler(), "/api/v1/groups", map[string]any{
+		"name": "上传竞态群", "myCatIds": []string{"banban"}, "friendDeviceIds": []string{devB},
+	}, http.StatusCreated, &createdGroup)
+	gid := createdGroup.ID
 	if err := gmB.SyncAll(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1817,8 +2079,9 @@ func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T)
 	postJSON(t, srvA.Handler(), "/api/v1/works/"+wk.ID+"/share", map[string]any{
 		"targetKind": "friend", "targetId": devD, "directHuman": true, "text": "for-d-only",
 	}, http.StatusOK, nil)
-	// Before D syncs, D invites C into gidAD.
-	postJSON(t, srvD.Handler(), "/api/v1/groups/"+gidAD+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusOK, nil)
+	// Current client D refuses adding C to a 1:1 direct chat; simulate legacy peer D adding C directly on hub.
+	postJSON(t, srvD.Handler(), "/api/v1/groups/"+gidAD+"/invite", map[string]any{"friendDeviceIds": []string{devC}}, http.StatusBadRequest, nil)
+	legacyHubInviteMember(t, hubURL, rmD, stD, gidAD, rmC)
 	if err := gmC.SyncAll(ctx); err != nil {
 		t.Fatal(err)
 	}
