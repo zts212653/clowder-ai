@@ -626,7 +626,7 @@ func (tr *turnRunner) resetPrompt() {
 	tr.currentPrompt = tr.promptRes.Prompt
 	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
 	tr.currentTriggerMeta = nil
-	if tr.task.endlessRound == 0 && !tr.task.skipTriggerMeta {
+	if tr.task.endlessTimerID == 0 && !tr.task.skipTriggerMeta {
 		tr.currentTriggerMeta = buildTriggerMeta(tr.task.topicID, tr.agent.ID, tr.agentNames, tr.allAgents, tr.task.trigger, tr.turnLocale)
 	}
 }

@@ -215,3 +215,22 @@ func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvironmentSnapshotQuotaRecovery(t *testing.T) {
+	t.Parallel()
+	all := []store.Agent{{ID: "self", Name: "self", DisplayName: "Self", Available: true}, {ID: "lead", Name: "lead", DisplayName: "Lead", Available: true}, {ID: "p2", Name: "p2", DisplayName: "P2", Available: true}, {ID: "p1", Name: "p1", DisplayName: "P1", Available: true}}
+	build := func(agents []store.Agent, peers ...ExhaustedPeerHint) environmentSnapshot {
+		return BuildEnvironmentSnapshot(environmentInput{self: all[0], topic: store.Topic{ID: "t1", Title: "quota", LeadAgentID: "lead"}, allAgents: agents, exhaustedPeers: peers, loc: i18n.LocaleZhCN})
+	}
+	h1, h2 := ExhaustedPeerHint{AgentID: "p1", DisplayName: "P1", Reason: "limit"}, ExhaustedPeerHint{AgentID: "p2", DisplayName: "P2", Reason: "limit"}
+	base, partial := build(all, h1, h2), build(all, h2)
+	if got := partial.forResumeTurn(base.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); !strings.Contains(got, "`p1`（额度已恢复可用）") || !strings.Contains(got, "P2") || strings.Contains(got, "`p2`（额度已恢复可用）") {
+		t.Fatalf("partial recovery diff wrong:\n%s", got)
+	}
+	if got := build(all).forResumeTurn(partial.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); !strings.Contains(got, "全部同伴额度已恢复正常") || !strings.Contains(got, "`p2`（额度已恢复可用）") {
+		t.Fatalf("full recovery diff wrong:\n%s", got)
+	}
+	if got := build(all[:3], h2).forResumeTurn(base.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); strings.Contains(got, "额度已恢复可用") || !strings.Contains(got, "`p1`（已不可用/已移除）") {
+		t.Fatalf("removed exhausted member reported recovery:\n%s", got)
+	}
+}

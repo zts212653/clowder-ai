@@ -351,6 +351,14 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	if !strings.HasPrefix(captured[0].prompt, "[RSI 模式 · 首次起草初始任务基线]") {
 		t.Fatalf("expected round 1 coordinator prompt to request first draft at top, got:\n%s", captured[0].prompt)
 	}
+	for _, w := range []string{"不可变的外部终极目标", "硬验收容差", "安全边界", "成员分工", "临时顶班", "局部实验配方", "<environment>"} {
+		if !strings.Contains(captured[0].prompt, w) {
+			t.Errorf("zh goal draft missing %q", w)
+		}
+	}
+	if en := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, false, i18n.LocaleEn); !strings.Contains(en, "immutable external end goal") || !strings.Contains(en, "hard acceptance tolerances") || !strings.Contains(en, "safety boundaries") || !strings.Contains(en, "member assignments") || !strings.Contains(en, "temporary staffing") || !strings.Contains(en, "local experiment recipes") || !strings.Contains(en, "<environment>") {
+		t.Errorf("en goal draft missing constraints:\n%s", en)
+	}
 	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
 	}

@@ -101,7 +101,7 @@ var zhTurnCopy = turnPromptCopy{
 	goalLockRound1:             "初始任务基线（冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准）",
 	goalLockManual:             "人类锁定目标（仅人类可修改，Agent 只读遵循）",
 	goalSetFmt:                 "[RSI 模式 · %s]\n%s",
-	goalDraftFmt:               "[RSI 模式 · 首次起草初始任务基线]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后作为初始任务基线注入，冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准。",
+	goalDraftFmt:               "[RSI 模式 · 首次起草初始任务基线]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼）：仅锚定不可变的外部终极目标、硬验收容差与安全边界，严禁写入具体成员分工、临时顶班安排或局部实验配方（动态分工随实时 <environment> 自主调整）。提交后作为初始任务基线注入，冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准。",
 	newTopicFallback:           "新话题",
 	titleAutoFmt:               "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
 }
@@ -154,7 +154,7 @@ var enTurnCopy = turnPromptCopy{
 	goalLockRound1:             "initial task baseline (latest human public corrections and evolution.md locked constraints prevail on conflict)",
 	goalLockManual:             "human-locked target (human-editable only; read-only for agents)",
 	goalSetFmt:                 "[RSI Mode · %s]\n%s",
-	goalDraftFmt:               "[RSI Mode · Draft Initial Task Baseline]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it is injected as the initial task baseline; on conflict, latest human public corrections and evolution.md locked constraints prevail.",
+	goalDraftFmt:               "[RSI Mode · Draft Initial Task Baseline]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines: anchor only the immutable external end goal, hard acceptance tolerances, and safety boundaries—never member assignments, temporary staffing, or local experiment recipes (dynamic staffing adapts from live <environment>). Once submitted it is injected as the initial task baseline; on conflict, latest human public corrections and evolution.md locked constraints prevail.",
 	newTopicFallback:           "New Topic",
 	titleAutoFmt:               "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
 }
