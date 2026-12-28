@@ -27,21 +27,6 @@
   margin-left: -6px;
 }
 
-.sb-mail-ava-badge {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 3.5px;
-  background: var(--paper);
-  color: var(--blue);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 0 1.2px var(--shell);
-}
-
 .sb-group-mail-tag {
   font-size: 0.71429rem;
   font-weight: 500;
@@ -120,8 +105,24 @@
 .sb-social-more-row {
   display: flex;
   align-items: center;
+  gap: 4px;
   min-height: 26px;
   margin-top: 1px;
+}
+
+.sb-social-collapse-btn {
+  flex-shrink: 0;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-social-collapse-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .sb-social-more-btn {

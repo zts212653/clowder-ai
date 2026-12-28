@@ -215,6 +215,7 @@ export function resolveCatGroupDisplayName(
 }
 
 export const SOCIAL_INITIAL_LIMIT = 3;
+export const SOCIAL_EXPAND_STEP = 10;
 export const SOCIAL_TAIL_GRACE = 1;
 
 export type SidebarCollapsibleSection = "groups" | "pinned";
@@ -288,6 +289,7 @@ export interface SidebarSectionSummary {
 export interface SocialVisibleWindow {
   visibleItems: SidebarSocialItem[];
   hiddenCount: number;
+  nextStepCount: number;
   canCollapse: boolean;
 }
 
@@ -459,11 +461,14 @@ export function computeSocialVisibleWindow(
   items: readonly SidebarSocialItem[],
   opts?: {
     expanded?: boolean;
+    visibleLimit?: number;
     initialLimit?: number;
+    expandStep?: number;
     tailGrace?: number;
   },
 ): SocialVisibleWindow {
   const initialLimit = Math.max(1, opts?.initialLimit ?? SOCIAL_INITIAL_LIMIT);
+  const expandStep = Math.max(1, opts?.expandStep ?? SOCIAL_EXPAND_STEP);
   const tailGrace = Math.max(0, opts?.tailGrace ?? SOCIAL_TAIL_GRACE);
 
   const foldedVisible = items.filter(
@@ -476,6 +481,7 @@ export function computeSocialVisibleWindow(
     return {
       visibleItems: [...items],
       hiddenCount: 0,
+      nextStepCount: 0,
       canCollapse: false,
     };
   }
@@ -484,14 +490,37 @@ export function computeSocialVisibleWindow(
     return {
       visibleItems: [...items],
       hiddenCount: 0,
+      nextStepCount: 0,
       canCollapse: true,
     };
   }
 
+  const effectiveLimit = Math.max(initialLimit, opts?.visibleLimit ?? initialLimit);
+  const visibleItems = items.filter(
+    (item, idx) => idx < effectiveLimit || isPrioritySocialItem(item),
+  );
+  const hiddenCount = items.length - visibleItems.length;
+  if (hiddenCount <= tailGrace) {
+    return {
+      visibleItems: [...items],
+      hiddenCount: 0,
+      nextStepCount: 0,
+      canCollapse: effectiveLimit > initialLimit,
+    };
+  }
+
+  const nextLimit = effectiveLimit + expandStep;
+  const nextVisible = items.filter(
+    (item, idx) => idx < nextLimit || isPrioritySocialItem(item),
+  );
+  const nextRemaining = items.length - nextVisible.length;
+  const nextTotalVisible = nextRemaining <= tailGrace ? items.length : nextVisible.length;
+
   return {
-    visibleItems: foldedVisible,
-    hiddenCount: foldedHiddenCount,
-    canCollapse: false,
+    visibleItems,
+    hiddenCount,
+    nextStepCount: Math.max(0, nextTotalVisible - visibleItems.length),
+    canCollapse: effectiveLimit > initialLimit,
   };
 }
 

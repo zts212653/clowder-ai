@@ -3,6 +3,7 @@ import test from "node:test";
 import type { CatGroupView, FriendView, Topic } from "../src/lib/api.ts";
 import {
   buildSidebarSocialItems,
+  computeSocialVisibleWindow,
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
   resolveDirectFriendPeer,
@@ -114,6 +115,52 @@ test("buildSidebarSocialItems flattens unassigned friend-thread mails with sende
   assert.equal(items[0].friendDeviceId, "dev-felix");
   assert.equal(items[0].unread, 2);
   assert.equal(items[0].isNeedsReply, true);
+});
+
+test("computeSocialVisibleWindow paginates incrementally with show-more, tail grace, priority pinning, and collapse", () => {
+  const topics = Array.from({ length: 16 }, (_, i) =>
+    makeTopic({
+      id: `tm-${i}`,
+      title: `来信 ${i}`,
+      externalKey: `clowder:friend-thread:dev-1:ft_${i}`,
+      lastActivityAt: `2026-12-${String(28 - i).padStart(2, "0")}T10:00:00Z`,
+      unreadCount: i === 12 ? 1 : 0,
+    }),
+  );
+  const items = buildSidebarSocialItems({
+    groups: [],
+    friendTopics: [],
+    friendMailTopics: topics,
+    topicsById: new Map(),
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+
+  // Initial window shows top 3 + priority unread item at index 12 (4 visible, 12 hidden).
+  const w0 = computeSocialVisibleWindow(items);
+  assert.equal(w0.visibleItems.length, 4);
+  assert.equal(w0.hiddenCount, 12);
+  assert.equal(w0.canCollapse, false);
+  assert.equal(w0.nextStepCount, 9);
+
+  // One step (+10 -> visibleLimit 13) shows 13 items, leaving 3 hidden and enabling collapse.
+  const w1 = computeSocialVisibleWindow(items, { visibleLimit: 13 });
+  assert.equal(w1.visibleItems.length, 13);
+  assert.equal(w1.hiddenCount, 3);
+  assert.equal(w1.canCollapse, true);
+  assert.equal(w1.nextStepCount, 3);
+
+  // Next step reveals all remaining items and keeps collapse available.
+  const w2 = computeSocialVisibleWindow(items, { visibleLimit: 23 });
+  assert.equal(w2.visibleItems.length, 16);
+  assert.equal(w2.hiddenCount, 0);
+  assert.equal(w2.canCollapse, true);
+
+  // Tail grace absorbs a single leftover item (15/16 -> all 16).
+  const wTail = computeSocialVisibleWindow(items, { visibleLimit: 15 });
+  assert.equal(wTail.visibleItems.length, 16);
+  assert.equal(wTail.hiddenCount, 0);
+  assert.equal(wTail.canCollapse, true);
 });
 
 test("summarizeSocialSection and summarizePinnedSection aggregate badges for collapsed headers", () => {

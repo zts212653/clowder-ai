@@ -186,21 +186,9 @@ export function MobileChatsStream({
               >
                 {item.kind === "group" && item.group && !item.isDirect ? (
                   <GroupAvatarPair group={item.group} />
-                ) : item.kind === "mail" ? (
-                  <HumanAvatar
-                    name={item.friend?.name || item.displayName}
-                    avatar={item.friend?.avatar}
-                    size={38}
-                    fallbackInitial="?"
-                    badge={
-                      <span className="m-fr-mail-badge" aria-hidden="true">
-                        <Mail size={10} strokeWidth={2.2} />
-                      </span>
-                    }
-                  />
                 ) : (
                   <HumanAvatar
-                    name={item.displayName}
+                    name={item.kind === "mail" ? (item.friend?.name || item.displayName) : item.displayName}
                     avatar={item.friend?.avatar || item.peerAvatar}
                     size={38}
                     fallbackInitial="?"

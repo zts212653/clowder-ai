@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Mail, Pin, Plus, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Pin, Plus, Users } from "lucide-react";
 import {
   groupCatToAgent,
   type CatGroupView,
@@ -10,6 +10,7 @@ import { useI18n } from "../../lib/i18n";
 import {
   buildSidebarSocialItems,
   computeSocialVisibleWindow,
+  SOCIAL_EXPAND_STEP,
   SOCIAL_INITIAL_LIMIT,
   summarizeSocialSection,
   type SidebarSocialItem,
@@ -141,21 +142,7 @@ function SidebarSocialRow({
           <span className="sb-group-working-wrap">
             <WorkingIndicator size={12} />
           </span>
-        ) : kind === "mail" ? (
-          <span className="sb-group-avas">
-            <HumanAvatar
-              name={friend?.name || name}
-              avatar={friend?.avatar || peerAvatar}
-              size={18}
-              fallbackInitial="?"
-              badge={
-                <span className="sb-mail-ava-badge" aria-hidden="true">
-                  <Mail size={8.5} strokeWidth={2.4} />
-                </span>
-              }
-            />
-          </span>
-        ) : kind === "friend" || isDirect ? (
+        ) : kind === "mail" || kind === "friend" || isDirect ? (
           <span className="sb-group-avas">
             <HumanAvatar
               name={friend?.name || name}
@@ -199,6 +186,66 @@ function SidebarSocialRow({
   );
 }
 
+function SocialMoreRow({
+  hiddenCount,
+  nextStepCount,
+  canCollapse,
+  onExpandMore,
+  onCollapse,
+  L,
+}: {
+  hiddenCount: number;
+  nextStepCount: number;
+  canCollapse: boolean;
+  onExpandMore: () => void;
+  onCollapse: () => void;
+  L: (zh: string, en: string) => string;
+}) {
+  if (hiddenCount <= 0 && !canCollapse) return null;
+  if (hiddenCount <= 0) {
+    return (
+      <div className="sb-social-more-row">
+        <button
+          type="button"
+          className="sb-social-more-btn"
+          title={L(`只显示最近 ${SOCIAL_INITIAL_LIMIT} 个`, `Show latest ${SOCIAL_INITIAL_LIMIT} only`)}
+          onClick={onCollapse}
+        >
+          <ChevronUp size={12} className="sb-social-more-ico" />
+          <span className="sb-social-more-label">{L("收起", "Show less")}</span>
+        </button>
+      </div>
+    );
+  }
+  const expandTitle =
+    nextStepCount >= hiddenCount
+      ? L(`展开其余 ${hiddenCount} 个对话`, `Show remaining ${hiddenCount}`)
+      : L(
+          `再展开 ${nextStepCount} 个对话（共剩 ${hiddenCount} 个）`,
+          `Show ${nextStepCount} more (${hiddenCount} remaining)`,
+        );
+  return (
+    <div className="sb-social-more-row">
+      <button type="button" className="sb-social-more-btn" title={expandTitle} onClick={onExpandMore}>
+        <ChevronDown size={12} className="sb-social-more-ico" />
+        <span className="sb-social-more-label">
+          {L(`显示更多（还有 ${hiddenCount} 个）`, `Show more (${hiddenCount} left)`)}
+        </span>
+      </button>
+      {canCollapse && (
+        <button
+          type="button"
+          className="sb-social-collapse-btn"
+          title={L(`只显示最近 ${SOCIAL_INITIAL_LIMIT} 个`, `Show latest ${SOCIAL_INITIAL_LIMIT} only`)}
+          onClick={onCollapse}
+        >
+          {L("收起", "Less")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function SidebarCatGroupsSection({
   groups,
   myDeviceId,
@@ -218,7 +265,7 @@ export function SidebarCatGroupsSection({
   revealTopicId = null,
 }: SidebarCatGroupsSectionProps) {
   const { L } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(SOCIAL_INITIAL_LIMIT);
 
   const items = useMemo(
     () =>
@@ -250,22 +297,27 @@ export function SidebarCatGroupsSection({
 
   const summary = useMemo(() => summarizeSocialSection(items), [items]);
   const baseWindow = useMemo(
-    () => computeSocialVisibleWindow(items, { expanded }),
-    [items, expanded],
+    () => computeSocialVisibleWindow(items, { visibleLimit }),
+    [items, visibleLimit],
   );
-  const needsReveal = Boolean(
-    revealTopicId &&
-      !expanded &&
-      items.some((it) => it.topicId === revealTopicId) &&
-      !baseWindow.visibleItems.some((it) => it.topicId === revealTopicId),
+  const revealIndex = useMemo(
+    () => (revealTopicId ? items.findIndex((it) => it.topicId === revealTopicId) : -1),
+    [items, revealTopicId],
   );
+  const neededRevealLimit =
+    revealIndex >= 0 && !baseWindow.visibleItems.some((it) => it.topicId === revealTopicId)
+      ? revealIndex + 1
+      : 0;
   const visibleWindow = useMemo(
-    () => (needsReveal ? computeSocialVisibleWindow(items, { expanded: true }) : baseWindow),
-    [needsReveal, items, baseWindow],
+    () =>
+      neededRevealLimit > visibleLimit
+        ? computeSocialVisibleWindow(items, { visibleLimit: neededRevealLimit })
+        : baseWindow,
+    [neededRevealLimit, visibleLimit, items, baseWindow],
   );
   useEffect(() => {
-    if (needsReveal) setExpanded(true);
-  }, [needsReveal]);
+    if (neededRevealLimit > visibleLimit) setVisibleLimit(neededRevealLimit);
+  }, [neededRevealLimit, visibleLimit]);
 
   // In LAN-only / public-relay-disabled mode with no self-hosted relay hub, hide the empty
   // group section entirely; if LAN friend chats exist, keep them visible without a dead "+".
@@ -283,7 +335,7 @@ export function SidebarCatGroupsSection({
 
   const handleToggleSection = () => {
     if (!onToggleCollapsed) return;
-    if (!collapsed) setExpanded(false);
+    if (!collapsed) setVisibleLimit(SOCIAL_INITIAL_LIMIT);
     onToggleCollapsed();
   };
 
@@ -353,43 +405,14 @@ export function SidebarCatGroupsSection({
               L={L}
             />
           ))}
-          {visibleWindow.hiddenCount > 0 && (
-            <div className="sb-social-more-row">
-              <button
-                type="button"
-                className="sb-social-more-btn"
-                title={L(
-                  `展开其余 ${visibleWindow.hiddenCount} 个对话`,
-                  `Show ${visibleWindow.hiddenCount} more`,
-                )}
-                onClick={() => setExpanded(true)}
-              >
-                <ChevronDown size={12} className="sb-social-more-ico" />
-                <span className="sb-social-more-label">
-                  {L(
-                    `展开其余 ${visibleWindow.hiddenCount} 个`,
-                    `Show ${visibleWindow.hiddenCount} more`,
-                  )}
-                </span>
-              </button>
-            </div>
-          )}
-          {visibleWindow.hiddenCount === 0 && visibleWindow.canCollapse && (
-            <div className="sb-social-more-row">
-              <button
-                type="button"
-                className="sb-social-more-btn"
-                title={L(
-                  `只显示最近 ${SOCIAL_INITIAL_LIMIT} 个`,
-                  `Show latest ${SOCIAL_INITIAL_LIMIT} only`,
-                )}
-                onClick={() => setExpanded(false)}
-              >
-                <ChevronUp size={12} className="sb-social-more-ico" />
-                <span className="sb-social-more-label">{L("收起", "Show less")}</span>
-              </button>
-            </div>
-          )}
+          <SocialMoreRow
+            hiddenCount={visibleWindow.hiddenCount}
+            nextStepCount={visibleWindow.nextStepCount}
+            canCollapse={visibleWindow.canCollapse}
+            onExpandMore={() => setVisibleLimit((cur) => cur + SOCIAL_EXPAND_STEP)}
+            onCollapse={() => setVisibleLimit(SOCIAL_INITIAL_LIMIT)}
+            L={L}
+          />
         </>
       )}
     </div>
