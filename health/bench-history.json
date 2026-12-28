@@ -23444,6 +23444,186 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "5d3c488b9",
+      "fullHash": "5d3c488b98de1ca897fd124a11526b4dd02ffa44",
+      "tag": "",
+      "ts": 1798435496,
+      "msg": "feat: group protected profile edits per member and approve visible rounds (#2748)",
+      "env": "linux/x64 · CI",
+      "go": {
+        "ACPParserLongReply": {
+          "ns": 22049528,
+          "bytes": 5165816,
+          "allocs": 5798,
+          "mbps": 126.62
+        },
+        "ClaudeParserLongReply": {
+          "ns": 12261534,
+          "bytes": 4850398,
+          "allocs": 5781,
+          "mbps": 209.32
+        },
+        "CodexParserLongReply": {
+          "ns": 18030392,
+          "bytes": 3359865,
+          "allocs": 4070,
+          "mbps": 141.93
+        },
+        "StreamBufferLongTurn": {
+          "ns": 2655710,
+          "bytes": 2501414,
+          "allocs": 1097
+        },
+        "BrokerPublish4WayBurst": {
+          "ns": 904761,
+          "bytes": 368880,
+          "allocs": 4021
+        },
+        "BuildSystemPrompt": {
+          "ns": 286254,
+          "bytes": 69460,
+          "allocs": 128
+        },
+        "BuildTurnPrompt": {
+          "ns": 182388,
+          "bytes": 127232,
+          "allocs": 342
+        },
+        "BuildSystemPromptFullProfileHistory": {
+          "ns": 233585,
+          "bytes": 69441,
+          "allocs": 128
+        },
+        "ListAgentsWithProfileHistory/baseline_no_history": {
+          "ns": 156288,
+          "bytes": 67225,
+          "allocs": 549
+        },
+        "ListAgentsWithProfileHistory/full_10_snapshot_history": {
+          "ns": 367388,
+          "bytes": 166509,
+          "allocs": 549
+        },
+        "GetAgentProfileHistoryFull": {
+          "ns": 63839,
+          "bytes": 18645,
+          "allocs": 100
+        },
+        "ListTopics300": {
+          "ns": 5566896,
+          "bytes": 946052,
+          "allocs": 13692
+        },
+        "ListAttentionTopics300": {
+          "ns": 492460,
+          "bytes": 24094,
+          "allocs": 399
+        },
+        "ListMessagesPageHeavyTools": {
+          "ns": 7634686,
+          "bytes": 8504338,
+          "allocs": 1739
+        },
+        "SearchFTS3000Messages": {
+          "ns": 4776529,
+          "bytes": 185017,
+          "allocs": 879
+        },
+        "UpdateStreamingProgress/ContentOnly_SkipTools": {
+          "ns": 111354,
+          "bytes": 519,
+          "allocs": 11
+        },
+        "UpdateStreamingProgress/With120KBToolEvents": {
+          "ns": 332748,
+          "bytes": 212175,
+          "allocs": 17
+        },
+        "RoutingHistoryLargeTopic/FullListMessages": {
+          "ns": 255939972,
+          "bytes": 282957960,
+          "allocs": 54860
+        },
+        "RoutingHistoryLargeTopic/SlimListRoutingHistory": {
+          "ns": 22805442,
+          "bytes": 451424,
+          "allocs": 7048
+        },
+        "LatestPublicMessagesByTopic/LegacyRowNumberWindow": {
+          "ns": 7959758,
+          "bytes": 903520,
+          "allocs": 8484
+        },
+        "LatestPublicMessagesByTopic/IndexedPerTopicSeek": {
+          "ns": 1618637,
+          "bytes": 903842,
+          "allocs": 8486
+        },
+        "WorktreeHistoryWindow/LegacyFullThenSlice16": {
+          "ns": 260937103,
+          "bytes": 282947400,
+          "allocs": 54840
+        },
+        "WorktreeHistoryWindow/BoundedListRecentMessages": {
+          "ns": 5812150,
+          "bytes": 6474748,
+          "allocs": 1339
+        },
+        "ListWorks200": {
+          "ns": 879206,
+          "bytes": 373135,
+          "allocs": 7672
+        },
+        "BuildSummary3000Calls": {
+          "ns": 23668595,
+          "bytes": 9196134,
+          "allocs": 67696
+        },
+        "HTTPListTopics300": {
+          "ns": 5645633,
+          "bytes": 1649648,
+          "allocs": 13760
+        },
+        "HTTPInbox300": {
+          "ns": 739964,
+          "bytes": 41816,
+          "allocs": 574
+        },
+        "HTTPListMessagesPageHeavyTools": {
+          "ns": 10684644,
+          "bytes": 12402151,
+          "allocs": 931
+        },
+        "SSEStream200Deltas": {
+          "ns": 764935,
+          "bytes": 269268,
+          "allocs": 3876
+        },
+        "StorageUntrackedDirectory/normal": {
+          "ns": 2721277
+        },
+        "StorageUntrackedDirectory/all": {
+          "ns": 4428800
+        },
+        "PublishWorkFromLocal/32MiB": {
+          "ns": 15018028,
+          "bytes": 56162,
+          "allocs": 585
+        },
+        "PublishWorkFromLocal/102MiB": {
+          "ns": 45103377,
+          "bytes": 42346,
+          "allocs": 502
+        },
+        "PublishWorkFromLocal/512MiB": {
+          "ns": 222297716,
+          "bytes": 41776,
+          "allocs": 482
+        }
+      },
+      "web": {}
     }
   ]
 }
