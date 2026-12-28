@@ -92,10 +92,9 @@ export class RelaySocketPool {
       return waitForConnectingSocket(existing);
     }
 
-    const wsUrl = toRelayClientWSURL(relayUrl, token);
     const factory = this.hooks.createSocket ?? ((url: string) => new WebSocket(url));
     return new Promise((resolve, reject) => {
-      const ws = factory(wsUrl);
+      const ws = factory(toRelayClientWSURL(relayUrl, token));
       this.sockets.set(key, ws);
       let settled = false;
 
@@ -122,14 +121,19 @@ export class RelaySocketPool {
       });
 
       ws.addEventListener("close", (ev) => {
-        if (this.sockets.get(key) === ws) this.sockets.delete(key);
-        this.hooks.onSocketClosed(key);
+        const isCurrent = this.sockets.get(key) === ws;
+        if (isCurrent) {
+          this.sockets.delete(key);
+          this.hooks.onSocketClosed(key);
+        }
         this.hooks.onStateChange();
         if (!settled) {
           settled = true;
           reject(new Error(tr("中继连接已断开", "Relay connection closed")));
         }
-        this.scheduleReconnect(relayUrl, token, ev.code === 1001);
+        if (isCurrent) {
+          this.scheduleReconnect(relayUrl, token, ev.code === 1001);
+        }
       });
 
       ws.addEventListener("error", () => {

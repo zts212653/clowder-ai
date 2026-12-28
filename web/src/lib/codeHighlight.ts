@@ -6,7 +6,7 @@ type LanguageLoader = () => Promise<LanguageModule>;
 // On-demand loaders for the 46 languages previously bundled via highlight.js/lib/common
 // plus the 10 extra languages registered in CodeBlock. Keeping them lazy removes ~111 KB gz
 // (~409 KB raw) from the synchronous entry bundle while preserving full syntax coverage.
-const LANGUAGE_LOADERS: Record<string, LanguageLoader> = {
+const LANGUAGE_LOADERS: Record<string, LanguageLoader> = Object.assign(Object.create(null), {
   bash: () => import("highlight.js/lib/languages/bash"),
   c: () => import("highlight.js/lib/languages/c"),
   cmake: () => import("highlight.js/lib/languages/cmake"),
@@ -53,9 +53,9 @@ const LANGUAGE_LOADERS: Record<string, LanguageLoader> = {
   wasm: () => import("highlight.js/lib/languages/wasm"),
   xml: () => import("highlight.js/lib/languages/xml"),
   yaml: () => import("highlight.js/lib/languages/yaml"),
-};
+});
 
-const LANGUAGE_ALIASES: Record<string, string> = {
+const LANGUAGE_ALIASES: Record<string, string> = Object.assign(Object.create(null), {
   html: "xml",
   xhtml: "xml",
   rss: "xml",
@@ -139,14 +139,15 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   ps: "powershell",
   ps1: "powershell",
   proto: "protobuf",
-};
+});
 
-const LANGUAGE_DEPS: Record<string, readonly string[]> = {
+const LANGUAGE_DEPS: Record<string, readonly string[]> = Object.assign(Object.create(null), {
+  xml: ["css", "javascript"],
   markdown: ["xml"],
   "php-template": ["php", "xml"],
   shell: ["bash"],
   "python-repl": ["python"],
-};
+});
 
 let hljsCore: HLJSApi | null = null;
 let coreLoadPromise: Promise<HLJSApi> | null = null;
@@ -164,8 +165,10 @@ export function resolveHighlightLanguage(rawLang: string | undefined): string | 
   const key = (rawLang ?? "").trim().toLowerCase();
   if (!key || key === "text" || key === "txt" || key === "plaintext") return null;
   if (Object.prototype.hasOwnProperty.call(LANGUAGE_LOADERS, key)) return key;
-  const aliased = LANGUAGE_ALIASES[key];
-  if (aliased && aliased !== "plaintext") return aliased;
+  if (Object.prototype.hasOwnProperty.call(LANGUAGE_ALIASES, key)) {
+    const aliased = LANGUAGE_ALIASES[key];
+    if (aliased && aliased !== "plaintext") return aliased;
+  }
   return null;
 }
 
