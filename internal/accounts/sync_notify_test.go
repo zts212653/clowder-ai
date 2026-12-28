@@ -194,7 +194,7 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 
 	// 4. Seed account B into the vault with unchanged credentials, then test A->empty->B.
 	authB := makeCodexAuthJSON("b@example.com", "team", "acct-b", "tok-b-1", "ref-b-1")
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	idB := stableAccountID(AdapterCodex, "b@example.com")
 	v.Accounts = append(v.Accounts, Account{
@@ -202,10 +202,10 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
 	})
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	if err := os.Remove(codexAuth); err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonActiveSwitch})
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v = m.readVaultLocked()
 	for i := range v.Accounts {
 		if v.Accounts[i].ID == idA {
@@ -229,10 +229,10 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 		}
 	}
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	// Lapsed recovery for A->A emits credential_refresh (not active_switch).
 	authAV3 := makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-3", "ref-a-3")
@@ -252,7 +252,7 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 	log.want(t)
 
 	// 6. Non-active account credential update while B stays active -> credential_refresh.
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	_, evs, _ := m.applyLiveProbeLocked(&v, []liveProbeResult{{
 		adapter:  AdapterCodex,
 		activeID: idB,
@@ -261,7 +261,7 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 			Source: "live", AuthKind: AuthKindOAuth, Auth: json.RawMessage(makeCodexAuthJSON("a@example.com", "pro", "acct-a", "tok-a-4", "ref-a-4")),
 		}},
 	}})
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	if !slices.Equal(evs, []SwitchEvent{{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh}}) {
 		t.Fatalf("non-active credential update events = %v, want credential_refresh", evs)
 	}
@@ -309,18 +309,18 @@ func TestSwitchWriteLiveFailureDoesNotEmitActiveSwitch(t *testing.T) {
 	log.want(t, SwitchEvent{Adapter: AdapterCodex, Reason: SwitchReasonCredentialRefresh})
 
 	idB := stableAccountID(AdapterCodex, "b@example.com")
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = append(v.Accounts, Account{
 		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
 		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
 	})
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
 	m.drivers[AdapterCodex] = failingWriteLiveDriver{AccountDriver: m.drivers[AdapterCodex]}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	if _, err := m.Switch(ctx, idB); err == nil {
 		t.Fatal("expected Switch to fail when WriteLive returns error")
@@ -367,17 +367,17 @@ func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
 
 	idA := stableAccountID(AdapterCodex, "a@example.com")
 	idB := stableAccountID(AdapterCodex, "b@example.com")
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = append(v.Accounts, Account{
 		ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
 		Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
 	})
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	var (
 		wg       sync.WaitGroup

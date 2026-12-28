@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -185,7 +186,7 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(hostDSH, "settings.yaml"), []byte("llm-pi-ai: {}\n"), 0o600)
 	m.dshHomeFn = func() string { return hostDSH }
 	dshAuth, _ := json.Marshal(dshStoredAuth{YAML: "api_key: sk-dsh-yaml\n"})
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = append(v.Accounts, Account{
 		ID:       "deepseek-yaml-test",
@@ -196,7 +197,7 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 		Auth:     dshAuth,
 	})
 	_ = m.writeVaultLocked(v)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	dshPrep, err := m.PrepareAccountRuntime(ctx, AdapterDeepSeek, "deepseek-yaml-test")
 	if err != nil {
 		t.Fatalf("PrepareAccountRuntime dsh: %v", err)
@@ -215,7 +216,7 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 	_ = os.WriteFile(hostClaudeProf, []byte(`{"mcpServers":{"initial":{"command":"echo"}}}`), 0o600)
 	m.claudeDirFn = func() string { return hostClaudeDir }
 	m.claudeProfilePathFn = func() string { return hostClaudeProf }
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v = m.readVaultLocked()
 	v.Accounts = append(v.Accounts, Account{
 		ID:       "claude-mcp-test",
@@ -228,7 +229,7 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 		Profile:  json.RawMessage(`{"emailAddress":"claude@example.com"}`),
 	})
 	_ = m.writeVaultLocked(v)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	clPrep1, err := m.PrepareAccountRuntime(ctx, AdapterClaude, "claude-mcp-test")
 	if err != nil {
@@ -337,14 +338,14 @@ func TestConcurrentProfileTurnsPreserveRotatedTokenAndRespectManualSwitch(t *tes
 	m := NewManager(filepath.Join(tmp, "vault", "accounts.json"))
 	m.allowKeychain = false
 	m.codexHomeFn = func() string { return hostCodex }
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = []Account{
 		{ID: "codex-a", Adapter: AdapterCodex, User: "a@example.com", Email: "a@example.com", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(tokenA1)},
 		{ID: "codex-b", Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(tokenB1)},
 	}
 	_ = m.writeVaultLocked(v)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	_ = os.WriteFile(filepath.Join(hostCodex, "auth.json"), []byte(tokenA1), 0o600)
 
 	// Turn 1 starts on account A (currently host active).
@@ -381,9 +382,9 @@ func TestConcurrentProfileTurnsPreserveRotatedTokenAndRespectManualSwitch(t *tes
 	if !strings.Contains(string(hostAfter), "rt-b1") {
 		t.Fatalf("Turn 1 cleanup reverted manual host switch back from B: %s", string(hostAfter))
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	vAfter := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	idx := findAccountIndex(vAfter.Accounts, "codex-a", AdapterCodex)
 	if idx < 0 || !strings.Contains(string(vAfter.Accounts[idx].Auth), "rt-a2") {
 		t.Fatalf("expected vault to persist rotated rt-a2, got %s", string(vAfter.Accounts[idx].Auth))
@@ -657,7 +658,7 @@ func TestPrepareAccountRuntimeDoesNotBlockGlobalManagerLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddTokenAccount grok: %v", err)
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = append(v.Accounts, Account{
 		ID:       "slowtest-acc-1",
@@ -668,10 +669,10 @@ func TestPrepareAccountRuntimeDoesNotBlockGlobalManagerLock(t *testing.T) {
 		InPool:   true,
 	})
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	slowDone := make(chan struct{})
 	var slowPrep PreparedRuntime
@@ -815,8 +816,8 @@ func (d slowReadLiveDriver) ReadLive(context.Context, *Manager) ([]Account, stri
 	return nil, ""
 }
 
-// serial: asserts tight 500ms/2s wall-clock ListFresh latency while probing drivers on disk
 func TestLiveProbeDoesNotBlockGlobalManagerLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 
@@ -829,34 +830,158 @@ func TestLiveProbeDoesNotBlockGlobalManagerLock(t *testing.T) {
 	// Replace an existing built-in driver on this isolated Manager so probeAllDriversLive invokes it.
 	m.drivers[AdapterGrok] = drv
 
-	listDone := make(chan ListSnapshot, 1)
-	go func() {
-		listDone <- m.ListFresh(ctx)
+	checkWhileBlocked(t, drv.started, drv.release, func() error {
+		m.ListFresh(ctx)
+		return nil
+	}, func() error {
+		m.CheckAgentAccountReadiness(AdapterAntigravity, "")
+		return nil
+	})
+}
+
+// Timeouts only bound a deadlock. The competing operation must finish while
+// the slow one is still parked at the actual I/O boundary.
+func checkWhileBlocked(t *testing.T, entered, release chan struct{}, slow, concurrent func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- slow() }()
+	defer func() {
+		close(release)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("slow operation did not return after release")
+		}
 	}()
-
 	select {
-	case <-drv.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for slow ReadLive to start")
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not reach I/O boundary")
 	}
-
-	// While ListFresh is blocked in probeAllDriversLive (e.g., slow plugin hook or host I/O),
-	// readiness checks (used by /messages, /routing/preview, POST /messages) MUST NOT block.
-	readinessDone := make(chan AgentAccountReadiness, 1)
-	go func() {
-		readinessDone <- m.CheckAgentAccountReadiness(AdapterAntigravity, "")
-	}()
+	result := make(chan error, 1)
+	go func() { result <- concurrent() }()
 	select {
-	case <-readinessDone:
-	case <-time.After(500 * time.Millisecond):
-		close(drv.release)
-		t.Fatal("CheckAgentAccountReadiness blocked while slow ReadLive was running (m.mu held during I/O!)")
-	}
-
-	close(drv.release)
-	select {
-	case <-listDone:
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for ListFresh to finish after releasing ReadLive")
+		t.Fatal("manager blocked behind slow I/O")
+	}
+}
+
+func TestRemovalDoesNotBlockReadiness(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"account", "keychain", "provider", "key", "sync", "vault"} {
+		t.Run(op, func(t *testing.T) {
+			if op == "keychain" && runtime.GOOS != "darwin" {
+				t.Skip("macOS keychain")
+			}
+			ctx := t.Context()
+			m, _ := newIsolatedProviderManager(t)
+			adapter := AdapterPi
+			var binding string
+			var remove func() error
+			if op == "account" || op == "keychain" || op == "vault" {
+				adapter = AdapterClaude
+				a, err := m.saveImportedAccount(ctx, Account{Adapter: adapter, User: "test", Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"test"}}`)}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding = a.ID
+				remove = func() error { return m.Remove(ctx, binding) }
+			} else {
+				p, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "openai", APIKey: "test-key", Targets: map[string]bool{AdapterPi: true}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding = p.Keys[0].BindingID
+				remove = func() error {
+					if op == "key" {
+						_, _, err := m.DeleteProviderKey(ctx, p.ID, p.Keys[0].ID)
+						return err
+					}
+					_, err := m.DeleteProvider(ctx, p.ID)
+					return err
+				}
+			}
+			prep, err := m.PrepareAccountRuntime(ctx, adapter, binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prep.Cleanup != nil {
+				prep.Cleanup()
+			}
+			dir := prep.ProfileDir
+			m.writeVaultFn = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+			if err := remove(); !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("vault failure: %v", err)
+			}
+			if _, err := os.Stat(dir); err != nil || !m.CheckAgentAccountReadiness(adapter, binding).ExplicitlyValid {
+				t.Fatalf("failed commit lost profile or binding: %v", err)
+			}
+			m.writeVaultFn = writeFileAtomic
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			pause := sync.OnceFunc(func() { close(entered); <-release })
+			switch op {
+			case "vault":
+				m.writeVaultFn = func(path string, data []byte, mode os.FileMode) error {
+					pause()
+					return writeFileAtomic(path, data, mode)
+				}
+			case "keychain":
+				m.allowKeychain = true
+				m.runCmdFn = func(_ context.Context, _ string, _ []string, _ string, args ...string) ([]byte, []byte, error) {
+					if len(args) > 0 && args[0] == "delete-generic-password" {
+						pause()
+					}
+					return nil, nil, nil
+				}
+			case "sync":
+				home := m.piAgentDirFn()
+				m.piAgentDirFn = func() string { pause(); return home }
+			default:
+				m.removeProfileFn = func(path string) error {
+					if procutil.SamePath(path, dir) {
+						pause()
+					}
+					return procutil.RemoveAll(path)
+				}
+			}
+			checkWhileBlocked(t, entered, release, remove, func() error {
+				ready := m.CheckAgentAccountReadiness(adapter, binding)
+				if op == "sync" || op == "vault" {
+					if !ready.ExplicitlyValid {
+						return errors.New("binding disappeared before commit")
+					}
+				} else {
+					if !ready.ExplicitlyInvalid {
+						return errors.New("binding still visible during purge")
+					}
+					if lock := m.profileLock(dir); lock.TryLock() {
+						lock.Unlock()
+						return errors.New("profile can be recreated during purge")
+					}
+				}
+				if op != "vault" {
+					_, err := m.SetAutoSwitch(AdapterCodex, true)
+					return err
+				}
+				return nil
+			})
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatalf("profile survived: %v", err)
+			}
+			if op != "vault" && !m.readVault().AutoSwitch[AdapterCodex] {
+				t.Fatal("concurrent vault edit lost")
+			}
+			if _, err := m.PrepareAccountRuntime(ctx, adapter, binding); err == nil {
+				t.Fatal("deleted binding prepared")
+			}
+		})
 	}
 }

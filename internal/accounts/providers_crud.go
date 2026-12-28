@@ -11,6 +11,26 @@ import (
 // ErrProviderNotFound is returned when an API provider ID does not exist in the vault.
 var ErrProviderNotFound = errors.New("API provider not found")
 
+// Caller holds providerMu. Host and plugin I/O may be slow. Merge only the
+// provider fields into the latest vault, preserving concurrent account changes.
+func (m *Manager) commitProviders(v VaultFile, syncHost bool) error {
+	if syncHost {
+		if err := m.syncAPIProvidersLocked(&v); err != nil {
+			return err
+		}
+	}
+	m.vaultMu.Lock()
+	defer m.vaultMu.Unlock()
+	latest, err := m.loadVault()
+	if err != nil {
+		return err
+	}
+	latest.Providers = v.Providers
+	latest.ProvidersSeeded = v.ProvidersSeeded
+	latest.ProviderApplied = v.ProviderApplied
+	return m.writeVaultLocked(latest)
+}
+
 func findProviderIdx(providers []APIProvider, id string) int {
 	for i := range providers {
 		if providers[i].ID == id {
@@ -80,9 +100,8 @@ func (m *Manager) CreateProvider(ctx context.Context, req CreateAPIProviderReque
 		keyAlias = "默认 Key"
 	}
 
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 
 	baseSlug := sanitizeProviderSlug(presetID)
 	if presetID == "custom" {
@@ -115,16 +134,12 @@ func (m *Manager) CreateProvider(ctx context.Context, req CreateAPIProviderReque
 	}
 	v.Providers = append(v.Providers, prov)
 
-	if err := m.syncAPIProvidersLocked(&v); err != nil {
-		m.mu.Unlock()
+	if err := m.commitProviders(v, true); err != nil {
+		m.providerMu.Unlock()
 		return APIProviderView{}, err
 	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
-		return APIProviderView{}, err
-	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	probes := m.providerProbesSnapshot()
 	m.notifyProviderChange(prov.Preset)
 
 	for targetID, on := range targets {
@@ -141,12 +156,11 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 		return APIProviderView{}, errors.New("provider id is required")
 	}
 
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	idx := findProviderIdx(v.Providers, id)
 	if idx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, fmt.Errorf("未找到 API 服务商 %q", id)
 	}
 
@@ -161,11 +175,11 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 	if req.Name != nil {
 		n, err := validateSingleLineText(*req.Name, "服务商名称")
 		if err != nil {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 		if n == "" {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, errors.New("服务商名称不能为空")
 		}
 		p.Name = n
@@ -176,11 +190,11 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 	if req.BaseURL != nil {
 		baseURL, err := validateProviderBaseURL(*req.BaseURL)
 		if err != nil {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 		if p.Preset == "custom" && baseURL == "" {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, errors.New("自定义端点需要填写 Base URL")
 		}
 		p.BaseURL = baseURL
@@ -188,7 +202,7 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 	if req.Models != nil {
 		models, err := validateProviderModels(*req.Models)
 		if err != nil {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 		p.Models = models
@@ -204,16 +218,12 @@ func (m *Manager) UpdateProvider(ctx context.Context, id string, req UpdateAPIPr
 	p.UpdatedAt = time.Now().UTC()
 	v.Providers[idx] = p
 
-	if err := m.syncAPIProvidersLocked(&v); err != nil {
-		m.mu.Unlock()
+	if err := m.commitProviders(v, true); err != nil {
+		m.providerMu.Unlock()
 		return APIProviderView{}, err
 	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
-		return APIProviderView{}, err
-	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	probes := m.providerProbesSnapshot()
 	m.notifyProviderChange(p.Preset)
 
 	for t := range affected {
@@ -228,33 +238,26 @@ func (m *Manager) DeleteProvider(ctx context.Context, id string) ([]string, erro
 		return nil, errors.New("provider id is required")
 	}
 
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	idx := findProviderIdx(v.Providers, id)
 	if idx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return nil, fmt.Errorf("未找到 API 服务商 %q", id)
 	}
 	removed := v.Providers[idx]
 	v.Providers = append(v.Providers[:idx], v.Providers[idx+1:]...)
 
+	if err := m.commitProviders(v, true); err != nil {
+		m.providerMu.Unlock()
+		return nil, err
+	}
+	m.providerMu.Unlock()
 	removedBindings := make([]string, 0, len(removed.Keys))
 	for _, k := range removed.Keys {
-		delete(m.providerProbes, providerKeyProbeCacheKey(removed.ID, k.ID))
 		m.removeProviderKeyProfileDirs(removed.ID, k.ID)
 		removedBindings = append(removedBindings, providerBindingID(removed.ID, k.ID))
 	}
-
-	if err := m.syncAPIProvidersLocked(&v); err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-	m.mu.Unlock()
 	m.notifyProviderChange(removed.Preset)
 
 	for t, on := range removed.Targets {
@@ -275,12 +278,11 @@ func (m *Manager) AddProviderKey(ctx context.Context, providerID string, req Add
 		return APIProviderView{}, err
 	}
 
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	idx := findProviderIdx(v.Providers, providerID)
 	if idx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, fmt.Errorf("未找到 API 服务商 %q", providerID)
 	}
 
@@ -306,16 +308,12 @@ func (m *Manager) AddProviderKey(ctx context.Context, providerID string, req Add
 	p.UpdatedAt = now
 	v.Providers[idx] = p
 
-	if err := m.syncAPIProvidersLocked(&v); err != nil {
-		m.mu.Unlock()
+	if err := m.commitProviders(v, true); err != nil {
+		m.providerMu.Unlock()
 		return APIProviderView{}, err
 	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
-		return APIProviderView{}, err
-	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	probes := m.providerProbesSnapshot()
 	m.notifyProviderChange(p.Preset)
 
 	if makeActive {
@@ -329,18 +327,17 @@ func (m *Manager) AddProviderKey(ctx context.Context, providerID string, req Add
 }
 
 func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID string, req UpdateAPIProviderKeyRequest) (APIProviderView, error) {
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	pIdx := findProviderIdx(v.Providers, providerID)
 	if pIdx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, fmt.Errorf("未找到 API 服务商 %q", providerID)
 	}
 	p := v.Providers[pIdx]
 	kIdx := findProviderKeyIdx(p.Keys, keyID)
 	if kIdx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, fmt.Errorf("未找到 Key %q", keyID)
 	}
 
@@ -349,7 +346,7 @@ func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID strin
 	if req.Alias != nil {
 		alias, err := validateSingleLineText(*req.Alias, "Key 备注")
 		if err != nil {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 		p.Keys[kIdx].Alias = alias
@@ -357,11 +354,10 @@ func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID strin
 	if req.APIKey != nil {
 		nk, err := validateAPIKey(*req.APIKey, 6)
 		if err != nil {
-			m.mu.Unlock()
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 		p.Keys[kIdx].APIKey = nk
-		delete(m.providerProbes, providerKeyProbeCacheKey(providerID, keyID))
 		if p.Keys[kIdx].Active {
 			needSync = true
 		}
@@ -376,18 +372,15 @@ func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID strin
 	p.UpdatedAt = now
 	v.Providers[pIdx] = p
 
-	if needSync {
-		if err := m.syncAPIProvidersLocked(&v); err != nil {
-			m.mu.Unlock()
-			return APIProviderView{}, err
-		}
-	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+	if err := m.commitProviders(v, needSync); err != nil {
+		m.providerMu.Unlock()
 		return APIProviderView{}, err
 	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	if req.APIKey != nil {
+		m.forgetProviderProbe(providerID, keyID)
+	}
+	probes := m.providerProbesSnapshot()
 	m.notifyProviderChange(p.Preset)
 
 	if needSync {
@@ -401,41 +394,35 @@ func (m *Manager) UpdateProviderKey(ctx context.Context, providerID, keyID strin
 }
 
 func (m *Manager) DeleteProviderKey(ctx context.Context, providerID, keyID string) (APIProviderView, string, error) {
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	pIdx := findProviderIdx(v.Providers, providerID)
 	if pIdx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, "", fmt.Errorf("未找到 API 服务商 %q", providerID)
 	}
 	p := v.Providers[pIdx]
 	kIdx := findProviderKeyIdx(p.Keys, keyID)
 	if kIdx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, "", fmt.Errorf("未找到 Key %q", keyID)
 	}
 
 	wasActive := p.Keys[kIdx].Active
 	p.Keys = append(p.Keys[:kIdx], p.Keys[kIdx+1:]...)
-	delete(m.providerProbes, providerKeyProbeCacheKey(providerID, keyID))
-	m.removeProviderKeyProfileDirs(providerID, keyID)
 	if wasActive && len(p.Keys) > 0 {
 		p.Keys[0].Active = true
 	}
 	p.UpdatedAt = time.Now().UTC()
 	v.Providers[pIdx] = p
 
-	if err := m.syncAPIProvidersLocked(&v); err != nil {
-		m.mu.Unlock()
+	if err := m.commitProviders(v, true); err != nil {
+		m.providerMu.Unlock()
 		return APIProviderView{}, "", err
 	}
-	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
-		return APIProviderView{}, "", err
-	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	m.removeProviderKeyProfileDirs(providerID, keyID)
+	probes := m.providerProbesSnapshot()
 	m.notifyProviderChange(p.Preset)
 
 	if wasActive {
@@ -456,12 +443,11 @@ func (m *Manager) ReorderProviderKeys(_ context.Context, providerID string, orde
 	if id == "" {
 		return APIProviderView{}, errors.New("provider id is required")
 	}
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
+	m.providerMu.Lock()
+	v := m.readProviders()
 	pIdx := findProviderIdx(v.Providers, id)
 	if pIdx < 0 {
-		m.mu.Unlock()
+		m.providerMu.Unlock()
 		return APIProviderView{}, fmt.Errorf("%w: %q", ErrProviderNotFound, id)
 	}
 	p := v.Providers[pIdx]
@@ -486,12 +472,12 @@ func (m *Manager) ReorderProviderKeys(_ context.Context, providerID string, orde
 		p.Keys = reordered
 		p.UpdatedAt = time.Now().UTC()
 		v.Providers[pIdx] = p
-		if err := m.writeVaultLocked(v); err != nil {
-			m.mu.Unlock()
+		if err := m.commitProviders(v, false); err != nil {
+			m.providerMu.Unlock()
 			return APIProviderView{}, err
 		}
 	}
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	m.providerMu.Unlock()
+	probes := m.providerProbesSnapshot()
 	return m.toProviderView(p, probes), nil
 }

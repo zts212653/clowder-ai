@@ -494,9 +494,7 @@ func (m *Manager) providerTargets(in map[string]bool) map[string]bool {
 
 // ActiveAPIProviderKey is for in-process quota probes only. Never serialize its result.
 func (m *Manager) ActiveAPIProviderKey(preset string) (key, baseURL string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, p := range m.readVaultLocked().Providers {
+	for _, p := range m.readVault().Providers {
 		if p.Preset == preset {
 			if k, ok := p.activeKey(); ok {
 				return k.APIKey, p.BaseURL

@@ -68,9 +68,9 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 	}
 	results := m.probeAllDriversLive(ctx)
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return AccountView{}, context.Canceled
 	}
 	v := m.readVaultLocked()
@@ -113,7 +113,7 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 	if len(jobs) > 0 {
 		m.bgWG.Add(1)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	if len(jobs) > 0 {
 		for _, j := range jobs {
@@ -147,7 +147,7 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 	}
 	wg.Wait()
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed || ctx.Err() != nil {
 		abortErr := ctx.Err()
 		if abortErr == nil {
@@ -158,10 +158,11 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 			delete(m.probeInFlight, j.acc.ID)
 			close(j.done)
 		}
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return
 	}
 	v := m.readVaultLocked()
+	m.mu.Lock()
 	applied := 0
 	for _, j := range jobs {
 		m.applyQuotaJobResultLocked(&v, j)
@@ -169,10 +170,12 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 			applied++
 		}
 	}
+	m.mu.Unlock()
 	var writeErr error
 	if applied > 0 {
 		writeErr = m.writeVaultLocked(v)
 	}
+	m.mu.Lock()
 	observe := m.quotaObserver
 	for _, j := range jobs {
 		if j.err == nil {
@@ -181,6 +184,7 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 		delete(m.probeInFlight, j.acc.ID)
 	}
 	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	var committed []AccountView
 	for _, j := range jobs {
@@ -296,23 +300,21 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 		m.mu.Unlock()
 		return nil, false
 	}
-	v := m.readVaultLocked()
-	if !v.AutoSwitch[adp] {
-		m.mu.Unlock()
+	m.mu.Unlock()
+	if !m.readVault().AutoSwitch[adp] {
 		return nil, false
 	}
-	m.mu.Unlock()
 
 	results := m.probeAllDriversLive(ctx)
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return nil, false
 	}
-	v = m.readVaultLocked()
+	v := m.readVaultLocked()
 	if !v.AutoSwitch[adp] {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return nil, false
 	}
 	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
@@ -321,12 +323,12 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	}
 	activeID := liveIDs[adp]
 	if activeID == "" {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return nil, false
 	}
 	activeQuota := m.quotas[activeID]
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 
 	now := time.Now().UTC()
@@ -388,12 +390,12 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 		}
 	}
 
+	v := m.readVault()
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return AgentQuotaStatus{}
 	}
-	v := m.readVaultLocked()
 	autoSwitch := v.AutoSwitch[adp]
 	liveID := m.cachedLiveIDs[adp]
 	var matching []Account

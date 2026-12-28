@@ -239,11 +239,13 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 			break
 		}
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
+	m.mu.Lock()
 	i := findAccountIndex(v.Accounts, id, AdapterClaude)
 	if id == "" || i < 0 || v.Accounts[i].Adapter != AdapterClaude || (m.cachedLiveIDs[AdapterClaude] != "" && m.cachedLiveIDs[AdapterClaude] != id) {
 		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return
 	}
 	if len(bytes.TrimSpace(liveAuth)) > 0 && !jsonRawEqual(v.Accounts[i].Auth, liveAuth) {
@@ -265,9 +267,10 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 	q.Error = ""
 	v.Accounts[i].LastQuota = &q
 	m.quotas[id] = q
-	err := m.writeVaultLocked(v)
 	notify := m.quotaObserver
 	m.mu.Unlock()
+	err := m.writeVaultLocked(v)
+	m.vaultMu.Unlock()
 	if err == nil && notify != nil {
 		sample := toAccountView(v.Accounts[i], true, q)
 		sample.Quota = &q
