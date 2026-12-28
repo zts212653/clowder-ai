@@ -132,4 +132,7 @@ test("only a real gain ends a stalled tail across layers and epochs", () => {
   for (const result of ["晋级", "净收益", "新冠军"]) {
     assert.equal(tone(...tail, arch, { ...scale, epoch: "e2", result }), "ok");
   }
+  const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R1 | 换架构 | 晋级 |\n${"\n".repeat(255)}`);
+  assert.equal(bloated.driftAlert.tone, "warn");
+  assert.match(bloated.driftAlert.title, /账本膨胀/);
 });
