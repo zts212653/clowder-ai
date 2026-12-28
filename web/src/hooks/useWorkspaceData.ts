@@ -9,7 +9,6 @@ import {
 } from "../lib/api";
 import { applyProjectGroupToTopics, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
 import type { FocusContext } from "../lib/notifications";
-
 import { createTopicRefreshCoalescer } from "../lib/topicRefreshCoalescer";
 import {
   applyFetchedExternalTopic,
@@ -213,7 +212,6 @@ function useExternalTopicAndTitles(params: {
 
   return { topicTitles, ensureTopicTitles };
 }
-
 
 export function useWorkspaceData({
   activeTopicId,

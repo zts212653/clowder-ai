@@ -283,6 +283,7 @@ function useApprovalCardController({
   hostId,
 }: Pick<Props, "approval" | "agents" | "onResolve"> & { hostId?: string }) {
   const { L } = useI18n();
+  const openEvolution = useContext(EvolutionDetailOpenerContext);
   const attention = useApprovalAttention(approval.status === "pending");
   const [preview, setPreview] = useState<WorkCardRef | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -352,7 +353,12 @@ function useApprovalCardController({
       clearDraft();
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      if (openEvolution && body.decision === "approve" && approval.actionType === EVOLUTION_APPLY_ACTION &&
+          e instanceof ApiError && e.status === 409 && (e.data?.reopenable === true || e.code?.endsWith("_version_conflict"))) {
+        openEvolution(approval, hostId ? { hostId } : undefined);
+      } else {
+        setErrMsg(e instanceof Error ? e.message : String(e));
+      }
       return { ok: false };
     } finally {
       setSubmittingAction(null);
