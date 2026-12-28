@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "brand": {
+    "title": "猫咖防腐化监控",
+    "icon": "web/public/icon-192-dark.png"
+  },
   "topology": {
     "foundationModules": [
       "internal/procutil",
