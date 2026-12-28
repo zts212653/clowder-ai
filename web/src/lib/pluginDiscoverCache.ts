@@ -1,4 +1,4 @@
-import type { DiscoveredPlugin, PluginDiscoverResponse, PluginInfo } from "./api";
+import type { PluginDiscoverResponse } from "./api";
 
 const DISCOVER_CACHE_STORAGE_KEY = "clowder:plugins:discover-cache:v1";
 
@@ -91,17 +91,6 @@ export function mergeDiscoverRefresh(
     };
   }
   return next;
-}
-
-export function isDiscoveredPluginInstalled(
-  item: Pick<DiscoveredPlugin, "id" | "installed">,
-  installedByID: ReadonlyMap<string, PluginInfo>,
-  installedLoaded: boolean,
-): boolean {
-  if (installedLoaded) {
-    return installedByID.has(item.id);
-  }
-  return installedByID.has(item.id) || Boolean(item.installed);
 }
 
 export interface DiscoverViewStateInput {

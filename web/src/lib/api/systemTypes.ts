@@ -290,8 +290,7 @@ export interface PluginInfo {
   status: "active" | "disabled" | "builtin" | "error" | string;
   supersededByBuiltin?: boolean;
   error?: string;
-  sourceType: "git" | "archive" | "local" | "manual" | "bundled" | string;
-  bundled?: boolean;
+  sourceType: "git" | "archive" | "local" | "manual" | string;
   source?: string;
   subpath?: string;
   ref?: string;

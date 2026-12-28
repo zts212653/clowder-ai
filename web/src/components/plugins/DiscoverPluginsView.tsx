@@ -1,10 +1,11 @@
-import { AlertTriangle, Check, Compass, Download, ExternalLink, LogIn, Star, Terminal } from "lucide-react";
+import { AlertTriangle, ArrowUp, Check, Compass, Download, ExternalLink, LogIn, Star, Terminal } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DiscoveredPlugin, DiscoverSourceStatus, PluginDiscoverResponse, PluginInfo } from "../../lib/api";
 import { supportsDesktopPluginAuth } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
-import { isDiscoveredPluginInstalled, resolveDiscoverViewState } from "../../lib/pluginDiscoverCache";
+import { resolveDiscoverViewState } from "../../lib/pluginDiscoverCache";
 import { filterDiscoveredPlugins, formatPluginKindLabel } from "../../lib/pluginFilter";
+import { resolveDiscoveredPluginState } from "../../lib/pluginUpdates";
 import { SearchField } from "../../ui/SearchField";
 import { SelectField, type SelectOption } from "../../ui/SelectField";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
@@ -110,6 +111,8 @@ function DiscoverControls({
 interface DiscoverPluginRowProps {
   item: DiscoveredPlugin;
   isInstalled: boolean;
+  isUpdatable: boolean;
+  currentVersion: string;
   isInstalling: boolean;
   needsSignIn: boolean;
   isSigningIn: boolean;
@@ -120,6 +123,8 @@ interface DiscoverPluginRowProps {
 function DiscoverPluginRow({
   item,
   isInstalled,
+  isUpdatable,
+  currentVersion,
   isInstalling,
   needsSignIn,
   isSigningIn,
@@ -128,6 +133,7 @@ function DiscoverPluginRow({
 }: DiscoverPluginRowProps) {
   const { L } = useI18n();
   const actionBusy = isInstalling || isSigningIn;
+  const showActionBtn = !isInstalled || isUpdatable;
   return (
     <div className="plg-row-wrap">
       <div className="plg-row is-static">
@@ -137,6 +143,9 @@ function DiscoverPluginRow({
           <div className="plg-title-line">
             <span className="plg-name">{item.name}</span>
             <span className="plg-ver">v{item.version}</span>
+            {isUpdatable && currentVersion && (
+              <span className="plg-tag is-accent">{`v${currentVersion} → v${item.version}`}</span>
+            )}
             {item.sourceBadge ? (
               <span className={`plg-tag${item.official ? " is-accent" : ""}`}>{item.sourceBadge}</span>
             ) : item.official ? (
@@ -177,7 +186,7 @@ function DiscoverPluginRow({
         </div>
 
         <div className="plg-actions">
-          {isInstalled ? (
+          {!showActionBtn ? (
             <span className="plg-installed-pill">
               <Check size={12} />
               <span>{L("已安装", "Installed")}</span>
@@ -189,22 +198,34 @@ function DiscoverPluginRow({
               disabled={actionBusy}
               onClick={() => onInstall(item)}
             >
-              {needsSignIn && !isInstalling ? <LogIn size={12} /> : <Download size={12} />}
+              {needsSignIn && !isInstalling ? (
+                <LogIn size={12} />
+              ) : isUpdatable ? (
+                <ArrowUp size={12} />
+              ) : (
+                <Download size={12} />
+              )}
               <span>
                 {isInstalling
-                  ? L("安装中…", "Installing…")
+                  ? isUpdatable
+                    ? L("更新中…", "Updating…")
+                    : L("安装中…", "Installing…")
                   : isSigningIn
                     ? L("登录中…", "Signing in…")
                     : needsSignIn
-                      ? L("登录后安装", "Sign in & install")
-                      : L("安装", "Install")}
+                      ? isUpdatable
+                        ? L("登录后更新", "Sign in & update")
+                        : L("登录后安装", "Sign in & install")
+                      : isUpdatable
+                        ? L("更新", "Update")
+                        : L("安装", "Install")}
               </span>
             </button>
           )}
         </div>
       </div>
 
-      {!isInstalled && installError && (
+      {showActionBtn && installError && (
         <div className="plg-disc-err" role="alert">
           <AlertTriangle size={12} />
           <span className="plg-disc-err-text">{installError}</span>
@@ -473,11 +494,14 @@ export function DiscoverPluginsView({
               const authSrc = item.sourceId ? authSourceByID.get(item.sourceId) : undefined;
               const needsSignIn = Boolean(authSrc && authSrc.canBrowserAuth && desktopAuthAvailable);
               const isSigningIn = Boolean(authSrc && authenticatingSourceId === authSrc.id);
+              const state = resolveDiscoveredPluginState(item, installedByID, installedLoaded);
               return (
                 <DiscoverPluginRow
                   key={key}
                   item={item}
-                  isInstalled={isDiscoveredPluginInstalled(item, installedByID, installedLoaded)}
+                  isInstalled={state.installed}
+                  isUpdatable={state.updatable}
+                  currentVersion={state.currentVersion}
                   isInstalling={installingDiscover.has(key) || installingIDSet.has(item.id)}
                   needsSignIn={needsSignIn}
                   isSigningIn={isSigningIn}

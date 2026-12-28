@@ -37,7 +37,6 @@ export function renderPluginIcon(
 
 export function compactSourceLabel(p: PluginInfo, locale?: Locale): string {
   if (!p.source) {
-    if (p.bundled || p.sourceType === "bundled") return tr("随包预装", "Bundled", locale);
     return p.sourceType === "manual" ? tr("本机目录", "Local folder", locale) : p.sourceType;
   }
   const cleaned = p.source

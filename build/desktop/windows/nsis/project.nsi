@@ -142,6 +142,7 @@ install:
         File "/oname=clowder.exe" "${ARG_CLI_BINARY}"
     !endif
     !ifdef ARG_BUNDLED_PLUGINS_DIR
+        RMDir /r "$INSTDIR\bundled-plugins"
         SetOutPath "$INSTDIR\bundled-plugins"
         File /r "${ARG_BUNDLED_PLUGINS_DIR}\*.*"
         SetOutPath $INSTDIR
