@@ -169,6 +169,17 @@ func TestTelemetryReporterSendCadenceAndControls(t *testing.T) {
 		t.Fatalf("expected hits=1, got %d", hits.Load())
 	}
 
+	// Proxy returning 200 text/plain BOM+HTML must NOT mark telemetry as sent (relay contract is 204).
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write(append([]byte{0xEF, 0xBB, 0xBF}, []byte("<html>blocked</html>")...))
+	}))
+	defer proxySrv.Close()
+	proxyRep := NewTelemetryReporter(TelemetryOptions{Store: newFakeTelemetryStore(), Endpoint: proxySrv.URL, Version: "v2.1.0", Mode: "desktop", Now: func() time.Time { return now }})
+	if proxyRep.SendIfDue(context.Background()) {
+		t.Fatalf("expected 200 HTML proxy response not to count as successful telemetry send")
+	}
+
 	firstID := received.InstallID
 	now = now.Add(2 * time.Hour)
 	if !rep.SendIfDue(context.Background()) {

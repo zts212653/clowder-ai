@@ -188,7 +188,7 @@ func newRelayDialClient(useProxy bool) *http.Client {
 	if useProxy {
 		tr.Proxy = http.ProxyFromEnvironment
 	}
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: NoRelayRedirect}
 }
 
 func hasEnvProxyForURL(rawWSURL string) bool {
@@ -230,8 +230,18 @@ func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string, isCustom 
 			HTTPHeader: baseHeaders,
 		}
 		dctx, dcancel := context.WithTimeout(ctx, timeout)
-		conn, _, err := websocket.Dial(dctx, wsURL, opts)
+		conn, resp, err := websocket.Dial(dctx, wsURL, opts)
 		dcancel()
+		if err != nil && resp != nil {
+			var sample []byte
+			if resp.Body != nil {
+				sample, _ = io.ReadAll(io.LimitReader(resp.Body, 1024))
+				_ = resp.Body.Close()
+			}
+			if ierr := CheckRelayInterception(http.MethodGet, "/relay/daemon", resp, sample); ierr != nil {
+				return nil, ierr
+			}
+		}
 		return conn, err
 	}
 	// For the default relay (built-in official or plugin-provided), prefer a direct TCP connection

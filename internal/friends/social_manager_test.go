@@ -2,9 +2,12 @@ package friends
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -233,7 +236,39 @@ func TestSocialLocalSaveFailureWarnsAndRemoteReconciles(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-publish: %v", err)
 	}
+	// HTML interception (200/404) and 204 empty responses must fail cleanly without clobbering local published state.
+	var proxyStatus atomic.Int32
+	proxyStatus.Store(http.StatusOK)
+	htmlProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st := int(proxyStatus.Load())
+		if st != http.StatusNoContent {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		w.WriteHeader(st)
+		if st != http.StatusNoContent {
+			_, _ = w.Write([]byte("<html><body>proxy warning</body></html>"))
+		}
+	}))
+	defer htmlProxy.Close()
+	proxyURL := htmlProxy.URL
+	if _, err := relayMgr.UpdateConfig(nil, &proxyURL, nil, nil); err != nil {
+		t.Fatalf("switch to html proxy: %v", err)
+	}
+	if err := mgrReloaded.DeletePost(ctx, "post_1"); !errors.Is(err, relay.ErrRelayInvalidResponse) {
+		t.Fatalf("expected DeletePost (out==nil) to reject 200 HTML interception, got %v", err)
+	}
+	for _, stCode := range []int{http.StatusNotFound, http.StatusNoContent} {
+		proxyStatus.Store(int32(stCode))
+		st := mgrReloaded.State(ctx, true)
+		if !st.Config.Published || st.Config.Draft.DisplayName != "离线保持" || st.RemoteSyncError == "" {
+			t.Fatalf("status=%d must preserve published profile and surface RemoteSyncError, got %+v", stCode, st)
+		}
+	}
+
 	ts.Close()
+	if _, err := relayMgr.UpdateConfig(nil, &hubURL, nil, nil); err != nil {
+		t.Fatalf("restore closed hub: %v", err)
+	}
 	stOffline := mgrReloaded.State(ctx, true)
 	if !stOffline.Config.Published || stOffline.RemoteSyncError == "" {
 		t.Fatalf("expected network error to preserve published=true and set RemoteSyncError, got %+v", stOffline)

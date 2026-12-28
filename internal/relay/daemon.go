@@ -468,12 +468,41 @@ func (m *Manager) stopLoop() {
 	}
 }
 
+const (
+	relayMinBackoff        = 500 * time.Millisecond
+	relayMaxBackoff        = 2 * time.Minute
+	relayDisconnectLogWait = 5 * time.Minute
+)
+
+type reconnectPolicy struct {
+	backoff    time.Duration
+	lastLogAt  time.Time
+	suppressed int
+}
+
+func (p *reconnectPolicy) reset() { *p = reconnectPolicy{} }
+
+func (p *reconnectPolicy) nextDelay() time.Duration {
+	if p.backoff <= 0 {
+		p.backoff = relayMinBackoff
+	}
+	wait := jitterDuration(p.backoff)
+	p.backoff = min(p.backoff*2, relayMaxBackoff)
+	return wait
+}
+
+func (p *reconnectPolicy) shouldLogDisconnect(now time.Time) (bool, int) {
+	if p.lastLogAt.IsZero() || now.Sub(p.lastLogAt) >= relayDisconnectLogWait {
+		suppressed := p.suppressed
+		p.lastLogAt, p.suppressed = now, 0
+		return true, suppressed
+	}
+	p.suppressed++
+	return false, 0
+}
+
 func (m *Manager) connectLoop(ctx context.Context) {
-	const (
-		minBackoff = 500 * time.Millisecond
-		maxBackoff = 15 * time.Second
-	)
-	backoff := minBackoff
+	var rp reconnectPolicy
 	for {
 		if ctx.Err() != nil {
 			return
@@ -492,10 +521,10 @@ func (m *Manager) connectLoop(ctx context.Context) {
 			return
 		}
 		if wasConnected {
-			// Reset backoff after any healthy registered session so transient drops recover immediately.
-			backoff = minBackoff
+			// Reset backoff and disconnect log throttle after any healthy registered session.
+			rp.reset()
 		}
-		wait := jitterDuration(backoff)
+		wait := rp.nextDelay()
 		if err != nil {
 			goingAway := websocket.CloseStatus(err) == websocket.StatusGoingAway
 			m.mu.Lock()
@@ -507,20 +536,22 @@ func (m *Manager) connectLoop(ctx context.Context) {
 			}
 			m.mu.Unlock()
 			m.notifyStatus()
-			if goingAway {
-				log.Printf("relay: server restarting, reconnecting in %s", wait.Round(10*time.Millisecond))
-			} else {
-				log.Printf("relay: disconnected (%v), retrying in %s", err, wait.Round(10*time.Millisecond))
+			if ok, suppressed := rp.shouldLogDisconnect(time.Now()); ok {
+				suffix := ""
+				if suppressed > 0 {
+					suffix = fmt.Sprintf(" (suppressed %d similar logs)", suppressed)
+				}
+				if goingAway {
+					log.Printf("relay: server restarting, reconnecting in %s%s", wait.Round(10*time.Millisecond), suffix)
+				} else {
+					log.Printf("relay: disconnected (%v), retrying in %s%s", err, wait.Round(10*time.Millisecond), suffix)
+				}
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
-		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
 		}
 	}
 }

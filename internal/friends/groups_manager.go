@@ -76,7 +76,6 @@ type GroupManager struct {
 	store          *store.Store
 	relayMgr       *relay.Manager
 	attachmentsDir string
-	httpClient     *http.Client
 
 	lifeMu sync.Mutex
 	bg     bgGroup
@@ -121,7 +120,6 @@ func NewGroupManager(st *store.Store, relayMgr *relay.Manager, attachmentsDir st
 		attachmentsDir:  attDir,
 		dataDir:         dataDir,
 		visualsDir:      visualsDir,
-		httpClient:      &http.Client{Timeout: httpRequestTimeout},
 		workingTTL:      defaultWorkingTTL,
 		workingByGroup:  make(map[string]map[string]workingEntry),
 		workingTimers:   make(map[string]*time.Timer),
@@ -329,24 +327,21 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(raw))
-		if msg == "" {
-			msg = resp.Status
-		}
-		if resp.StatusCode == http.StatusConflict && strings.Contains(msg, relay.ErrRoomMembersChanged.Error()) {
-			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, msg)
-		}
-		return fmt.Errorf("群服错误 (%d): %s", resp.StatusCode, msg)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
+	if err != nil {
+		return fmt.Errorf("读取群服响应失败（%s %s）：%w", method, reqPath, err)
 	}
-	if len(raw) > maxHubResponseBytes {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && len(raw) > maxHubResponseBytes {
+		if ierr := relay.CheckRelayInterception(method, reqPath, resp, raw); ierr != nil {
+			return ierr
+		}
 		return errHubResponseTooLarge
 	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return err
+	if err := relay.DecodeRelayJSONResponse(method, reqPath, resp, raw, out); err != nil {
+		if resp.StatusCode == http.StatusConflict && !errors.Is(err, relay.ErrRelayInvalidResponse) && strings.Contains(err.Error(), relay.ErrRoomMembersChanged.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, strings.TrimSpace(string(raw)))
 		}
+		return err
 	}
 	return nil
 }

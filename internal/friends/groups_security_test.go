@@ -746,3 +746,49 @@ func TestGroupFileFormatFreshMemberProtoCheck(t *testing.T) {
 		t.Fatalf("expected mixed room with newly invited v1 member to fall back to CGF1 immediately")
 	}
 }
+
+func TestGroupHubRejectsInterceptionAndTruncatedBody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var mode atomic.Int32 // 0=html, 1=302, 2=truncated
+	var redirHits atomic.Int32
+	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirHits.Add(1) }))
+	defer portal.Close()
+	proxyHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 1:
+			http.Redirect(w, r, portal.URL+"/warn", http.StatusFound)
+		case 2:
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", "64")
+			w.WriteHeader(http.StatusOK)
+			if hj, ok := w.(http.Hijacker); ok {
+				if c, _, err := hj.Hijack(); err == nil {
+					_ = c.Close()
+				}
+			}
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html>blocked</html>"))
+		}
+	}))
+	defer proxyHub.Close()
+
+	dir := t.TempDir()
+	rm := newDormantTestRelay(t, dir, proxyHub.URL, "Host")
+	defer rm.Close()
+	gm := NewGroupManager(nil, rm, filepath.Join(dir, ".attachments"))
+	defer gm.Close()
+
+	if err := gm.doHubJSON(ctx, proxyHub.URL, http.MethodPost, "/relay/rooms/r1/ack", map[string]any{"seq": 1}, nil); !errors.Is(err, relay.ErrRelayInvalidResponse) {
+		t.Fatalf("200 HTML (out==nil) want ErrRelayInvalidResponse, got %v", err)
+	}
+	mode.Store(1)
+	if err := gm.doHubJSON(ctx, proxyHub.URL, http.MethodGet, "/relay/rooms/mine", nil, new(map[string]any)); !errors.Is(err, relay.ErrRelayInvalidResponse) || redirHits.Load() != 0 {
+		t.Fatalf("302 want ErrRelayInvalidResponse and 0 redirect hits, got err=%v hits=%d", err, redirHits.Load())
+	}
+	mode.Store(2)
+	if err := gm.doHubJSON(ctx, proxyHub.URL, http.MethodPost, "/relay/rooms/r1/ack", map[string]any{"seq": 1}, nil); err == nil {
+		t.Fatalf("truncated 200 body (out==nil) must fail")
+	}
+}
