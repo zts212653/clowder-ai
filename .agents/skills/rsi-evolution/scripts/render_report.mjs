@@ -33,12 +33,15 @@ const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
 const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
 
+function isValidDay(day) { const d = new Date(day); return Number.isFinite(+d) && d.toISOString().startsWith(day); }
+
 function verificationTime(row) {
   const cells = "time" in row || "date" in row || "at" in row ? [row.time, row.date, row.at] : Object.values(row);
   for (const cell of cells) {
     const stamp = cell?.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
     if (stamp) {
       const iso = stamp.replaceAll("/", "-").replace(" ", "T").replace(/([-T])(\d)(?!\d)/gi, (_, sep, digit) => sep + "0" + digit);
+      if (!isValidDay(iso.slice(0, 10))) continue;
       const value = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(iso) || !/T/i.test(iso) ? iso : iso + "Z");
       if (Number.isFinite(value)) return { scale: "date", value };
       continue;
@@ -238,9 +241,7 @@ export function writeFileAtomic(outputPath, content) {
 
 function timestamp(value) {
   if (!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)) return NaN;
-  const day = value.slice(0, 10);
-  const date = new Date(day);
-  return Number.isFinite(+date) && date.toISOString().startsWith(day) ? Date.parse(value) : NaN;
+  return isValidDay(value.slice(0, 10)) ? Date.parse(value) : NaN;
 }
 
 function reviewLedger(input) {

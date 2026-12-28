@@ -238,6 +238,7 @@ review_at: 2025-01-01T01:00:00Z`;
   const history = "基于 2026-01-01 基线";
   const explicit = rounds + dead + "## 复验\n| state | time | detail |\n| --- | --- | --- |\n";
   for (const [header, first, last] of [
+    [byTime, "2026-02-29", "2026-02-28"],
     [byTime, "2026-01-01T08:00:00+08:00", "2026-01-01T01:00:00Z"],
     [complete, history, "10:05"], [byTime, "2026-01-01", "10:05"],
     [explicit, " | " + history, "10:05 | "], [explicit, "10:01 | " + history, "10:05 | "],
