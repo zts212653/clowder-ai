@@ -355,3 +355,41 @@ export async function sendDirectLanStreamRequest(
     }
   });
 }
+
+export async function tryDirectLanStreamRequest(
+  ensureSession: () => Promise<LiveSession>,
+  path: string,
+  init?: RequestInit & { stream?: boolean },
+): Promise<TunneledResponse | null> {
+  if (!shouldUseDirectLanStream(init)) return null;
+  const sess = await ensureSession();
+  if (sess.via !== "lan" || !sess.directAddr) return null;
+  try {
+    return await sendDirectLanStreamRequest(sess, path, init);
+  } catch (err) {
+    if (err instanceof DirectStreamUnsupportedError) return null;
+    throw err;
+  }
+}
+
+export function parseTunneledMediaResponse(
+  res: TunneledResponse,
+): { blob: Blob; mimeType: string; resized: boolean } {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let contentType = "";
+  let resized = false;
+  for (const [k, v] of Object.entries(res.headers)) {
+    const lk = k.toLowerCase();
+    if (lk === "content-type") contentType = v;
+    else if (lk === "x-clowder-resized") resized = v.trim() === "1";
+  }
+  const mimeType = contentType || "application/octet-stream";
+  const parts: BlobPart[] = res.chunks
+    ? res.chunks.map((c) => c.slice())
+    : [res.bytes.slice()];
+  return {
+    blob: new Blob(parts, { type: mimeType }),
+    mimeType,
+    resized,
+  };
+}

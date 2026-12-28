@@ -777,25 +777,3 @@ export async function decodeTunneledHttpResponse(tf: TunnelFrame): Promise<Tunne
     json: <T = unknown>() => JSON.parse(td.decode(bytes)) as T,
   };
 }
-
-export function parseTunneledMediaResponse(
-  res: TunneledResponse,
-): { blob: Blob; mimeType: string; resized: boolean } {
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  let contentType = "";
-  let resized = false;
-  for (const [k, v] of Object.entries(res.headers)) {
-    const lk = k.toLowerCase();
-    if (lk === "content-type") contentType = v;
-    else if (lk === "x-clowder-resized") resized = v.trim() === "1";
-  }
-  const mimeType = contentType || "application/octet-stream";
-  const parts: BlobPart[] = res.chunks
-    ? res.chunks.map((c) => c.slice())
-    : [res.bytes.slice()];
-  return {
-    blob: new Blob(parts, { type: mimeType }),
-    mimeType,
-    resized,
-  };
-}

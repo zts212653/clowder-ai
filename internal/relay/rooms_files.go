@@ -93,6 +93,7 @@ func (rs *RoomStore) effectiveMaxCipherBytes() int64 {
 	}
 	return limit
 }
+
 // PutFileWithDigest streams an opaque encrypted file blob to disk and verifies expectedSHA256 (when non-empty)
 // before committing the file or inserting metadata, leaving zero orphaned blobs or DB rows on mismatch.
 func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDeviceID string, body io.Reader, expectedSHA256 string) (RoomFileMeta, error) {
