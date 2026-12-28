@@ -3,7 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
-  Inbox,
+  MessageSquare,
   Pin,
 } from "lucide-react";
 import { useState, type RefObject } from "react";
@@ -239,7 +239,7 @@ function SidebarFilterProjectSection({
             className={`custom-pop-item sb-filter-proj-row${projectIds.includes(NO_PROJECT_FILTER) ? " is-active" : ""}`}
             onClick={() => onToggleProject(NO_PROJECT_FILTER)}
           >
-            <Inbox size={13} className="sb-filter-row-ico" />
+            <MessageSquare size={13} className="sb-filter-row-ico" />
             <span className="sb-filter-row-label">{L("自由话题", "Free Topics")}</span>
             <span className="sb-filter-cnt">{unassignedCount}</span>
             <span className="sb-filter-check">
