@@ -19,6 +19,7 @@ import java.util.UUID
 
 interface AndroidBridgeHost {
     fun onSetSystemBars(bgColorHex: String, isDark: Boolean)
+    fun onVideoAccepted(key: String, name: String)
     fun onOpenQrScanner()
     fun onSetKeepAliveEnabled(enabled: Boolean)
     fun onRequestNotificationPermission()
@@ -48,6 +49,18 @@ class AndroidBridge(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val eventLock = Any()
     private val pendingEvents = PendingEvents()
+    internal val videoRequests = VideoRequests()
+
+    @JavascriptInterface
+    fun prepareVideoCapture(draftKey: String?, direct: Boolean) {
+        videoRequests.prepare(draftKey, direct)
+    }
+
+    @JavascriptInterface
+    fun videoAccepted(key: String?, name: String?) {
+        if (key != null && name != null) mainHandler.post { host.onVideoAccepted(key, name) }
+    }
+
     private val downloads = DownloadStaging(context.cacheDir)
 
     @Volatile
@@ -101,6 +114,7 @@ class AndroidBridge(
     }
 
     fun resetPageReady() {
+        videoRequests.take()
         synchronized(eventLock) {
             jsReady = false
         }

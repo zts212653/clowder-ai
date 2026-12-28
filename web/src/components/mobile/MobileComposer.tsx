@@ -658,6 +658,7 @@ export function MobileComposer(props: MobileComposerProps) {
       />
       <MobileAttachmentPicker
         key={draftKey}
+        draftKey={draftKey}
         open={c.activeSheet === "attachment"}
         onClose={() => c.setActiveSheet("none")}
         onChange={c.attachments.handleFileInputChange}
