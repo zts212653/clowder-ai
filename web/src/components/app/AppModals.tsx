@@ -264,6 +264,8 @@ export function AppModals(props: AppModalsProps) {
           initialQuery={modals.searchInitialQuery}
           projects={workspace.projects}
           agents={workspace.agents}
+          topics={workspace.topics}
+          archivedTopicsCount={workspace.archivedTopicsCount}
           onJump={(topicId, msgId, seq) => {
             openTopicById(topicId);
             workbench.setSceneExpanded(false);
