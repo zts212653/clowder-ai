@@ -650,13 +650,17 @@ func (e *Engine) RetryAgent(ctx context.Context, topicID, agentID string) error 
 	}
 	loc := e.resolvedLocale(ctx)
 	e.updateTopicStatus(topicID, store.TopicWorking, i18n.Pick(loc, agent.ID+" 干活中", agent.ID+" working"))
-	return e.enqueue(queuedTask{
+	err = e.enqueue(queuedTask{
 		topicID:         topicID,
 		agentID:         agent.ID,
 		trigger:         trigger,
 		routingNote:     "登录后重新执行",
 		skipTriggerMeta: true,
 	})
+	if err != nil {
+		e.settleWorkingTopicIfIdle(topicID)
+	}
+	return err
 }
 
 // ArchiveTopic stops any active agents in the topic, clears pending attention/pin/unread flags,

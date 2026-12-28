@@ -93,6 +93,14 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 	}
 	inst.idleRestartMu.Unlock()
 
+	if req.Immediate {
+		cancel()
+		if err := execFn(req); err != nil {
+			return server.DeferRestartResult{}, err
+		}
+		return server.DeferRestartResult{Armed: true, Mode: "immediate", WorkingTopics: working}, nil
+	}
+
 	log.Printf("deferred idle restart armed (target=%s, working=%d, reason=%s)",
 		strings.TrimSpace(req.TargetVersion), len(working), strings.TrimSpace(req.Reason))
 
@@ -145,7 +153,9 @@ func (inst *Instance) spawnDeferredColdRestart(req server.DeferRestartRequest) e
 		exe = strings.TrimSuffix(resolved, " (deleted)")
 	}
 	args := []string{"restart", "--data", inst.dataPath, "--force", "--cold"}
-	if strings.TrimSpace(inst.addr) != "" {
+	if addr := strings.TrimSpace(req.Addr); addr != "" {
+		args = append(args, "--addr", addr)
+	} else if strings.TrimSpace(inst.addr) != "" {
 		args = append(args, "--addr", inst.addr)
 	}
 	if bkp := strings.TrimSpace(req.BackupBinPath); bkp != "" {

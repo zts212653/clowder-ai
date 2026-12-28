@@ -649,26 +649,14 @@ func (inst *Instance) Engine() *engine.Engine { return inst.eng }
 
 // PreparePlannedRestart flushes active streams and persists a one-shot short-TTL
 // handover manifest so the next startup automatically resumes interrupted public turns.
-// When cancelActive is true, active local turns are canceled immediately and awaited
-// briefly so FinalizeMessage persists the planned-restart reason before exit/kill.
-func (inst *Instance) PreparePlannedRestart(ctx context.Context, reason string, cancelActive bool) (engine.PlannedRestartManifest, error) {
+func (inst *Instance) PreparePlannedRestart(ctx context.Context, reason string) (engine.PlannedRestartManifest, error) {
 	if inst == nil || inst.eng == nil {
 		return engine.PlannedRestartManifest{}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	manifest, err := inst.eng.PreparePlannedRestart(ctx, reason)
-	if err != nil {
-		return engine.PlannedRestartManifest{}, err
-	}
-	if cancelActive {
-		inst.eng.CancelAllForPlannedRestart(reason)
-		waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_ = inst.eng.WaitContext(waitCtx)
-		cancel()
-	}
-	return manifest, nil
+	return inst.eng.PreparePlannedRestart(ctx, reason)
 }
 
 // ClearPlannedRestart removes a pending planned-restart manifest (e.g. if relaunch scheduling fails).
@@ -687,12 +675,12 @@ func (inst *Instance) CloseForPlannedRestart(ctx context.Context, reason string)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, _ = inst.PreparePlannedRestart(ctx, reason, false)
+	_, _ = inst.PreparePlannedRestart(ctx, reason)
 	return inst.Close(ctx)
 }
 
 func (inst *Instance) handlePlannedRestart(ctx context.Context, req server.PlannedRestartRequest) (server.PlannedRestartResult, error) {
-	manifest, err := inst.PreparePlannedRestart(ctx, req.Reason, req.CancelActive)
+	manifest, err := inst.PreparePlannedRestart(ctx, req.Reason)
 	if err != nil {
 		return server.PlannedRestartResult{}, err
 	}

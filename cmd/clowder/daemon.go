@@ -3,12 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -55,38 +53,26 @@ func resolveExecutablePath() (string, error) {
 }
 
 func queryWorkingTopics(addr string) ([]string, error) {
-	if strings.TrimSpace(addr) == "" {
-		return nil, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	snap, err := handoff.QueryRuntime(ctx, addr)
+	if errors.Is(err, handoff.ErrHandoverNotSupported) {
+		return updater.QueryWorkingTopics(addr)
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(normalizeLoopbackURL(addr) + "/api/v1/topics")
+	return snap.WorkingTopics, err
+}
+
+func prepareColdRestart(addr, reason string, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	res, err := localserver.RequestPlannedRestart(ctx, addr, server.PlannedRestartRequest{Reason: reason})
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("保存重启快照失败: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("topics HTTP %d", resp.StatusCode)
+	if res.CapturedTurns > 0 && out != nil {
+		fmt.Fprintf(out, "已保存 %d 个运行中回合，重启后将自动续接\n", res.CapturedTurns)
 	}
-	var body struct {
-		Topics []struct {
-			Title  string `json:"title"`
-			Status string `json:"status"`
-		} `json:"topics"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
-		return nil, err
-	}
-	var working []string
-	for _, t := range body.Topics {
-		if t.Status == "working" {
-			title := strings.TrimSpace(t.Title)
-			if title == "" {
-				title = "未命名话题"
-			}
-			working = append(working, title)
-		}
-	}
-	return working, nil
+	return nil
 }
 
 func checkWorkingGuard(addr string, force bool) error {
@@ -212,14 +198,9 @@ func stopRunningServerWithOptions(dataPath string, force bool, plannedRestartRea
 	plannedPreparedAddr := ""
 	if strings.TrimSpace(plannedRestartReason) != "" && strings.TrimSpace(st.Addr) != "" {
 		plannedPreparedAddr = st.Addr
-		prepCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		if res, prepErr := localserver.RequestPlannedRestart(prepCtx, st.Addr, server.PlannedRestartRequest{
-			Reason:       plannedRestartReason,
-			CancelActive: true,
-		}); prepErr == nil && res.CapturedTurns > 0 && out != nil {
-			fmt.Fprintf(out, "已安全保存 %d 个运行中回合，重启后将自动续接\n", res.CapturedTurns)
+		if err := prepareColdRestart(st.Addr, plannedRestartReason, out); err != nil {
+			return prevAddr, true, err
 		}
-		cancel()
 	}
 
 	stoppedGracefully := false
@@ -295,6 +276,9 @@ func runStopCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := guardAgentForce("stop", *force); err != nil {
+		return err
+	}
 	absData, err := filepath.Abs(*dataPath)
 	if err != nil {
 		return err
@@ -332,10 +316,16 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	explicitData := false
+	if err := guardAgentForce("restart", *force); err != nil {
+		return err
+	}
+	explicitData, verify := false, false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "data" {
 			explicitData = true
+		}
+		if f.Name == "verify-backup" {
+			verify = true
 		}
 	})
 	absData, err := filepath.Abs(*dataPath)
@@ -355,14 +345,14 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 
 	if svc, ok := detectInstalledOSService(); ok && sameCleanPath(svc.DataPath, absData) {
-		if err := restartManagedOSService(svc, absData, strings.TrimSpace(*addr), *force || *waitIdle, out); err != nil {
+		if err := restartManagedOSService(svc, absData, strings.TrimSpace(*addr), out); err != nil {
 			return err
 		}
 		targetAddr := strings.TrimSpace(*addr)
 		if targetAddr == "" {
 			targetAddr = svc.Addr
 		}
-		return finalizeRestartPostChecks(targetAddr, absData, strings.TrimSpace(*verifyBackup), strings.TrimSpace(*restartDesktopPath), out)
+		return finalizeRestartPostChecks(targetAddr, absData, verify, strings.TrimSpace(*verifyBackup), strings.TrimSpace(*restartDesktopPath), out)
 	}
 
 	forceStop := *force || *waitIdle
@@ -370,7 +360,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	if st, err := readServerState(absData); err == nil && st != nil {
 		prevManaged = st.ManagedByDesktop
 		if isProcessAlive(st.PID) {
-			if err := checkWorkingGuard(st.Addr, forceStop); err != nil {
+			if handled, err := delegateBusyRestart(st, *addr, *verifyBackup, *restartDesktopPath, forceStop, out); handled || err != nil {
 				return err
 			}
 		}
@@ -395,7 +385,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 		if err := startDetachedServerWithOptions(exe, targetAddr, absData, prevManaged, out); err != nil {
 			return err
 		}
-		return finalizeRestartPostChecks(targetAddr, absData, strings.TrimSpace(*verifyBackup), "", out)
+		return finalizeRestartPostChecks(targetAddr, absData, verify, strings.TrimSpace(*verifyBackup), "", out)
 	}
 
 	if dp := strings.TrimSpace(*restartDesktopPath); dp != "" && updater.IsDesktopRunningForData(absData) {
@@ -431,7 +421,7 @@ func waitForIdleBeforeRestart(absData, explicitAddr string, out io.Writer) {
 				addr = st.Addr
 			}
 		}
-		working, err := updater.QueryWorkingTopics(addr)
+		working, err := queryWorkingTopics(addr)
 		if err != nil {
 			idleCount++
 		} else if len(working) > 0 {
@@ -449,10 +439,13 @@ func waitForIdleBeforeRestart(absData, explicitAddr string, out io.Writer) {
 	}
 }
 
-func finalizeRestartPostChecks(addr, absData, verifyBackup, restartDesktopPath string, out io.Writer) error {
-	if verifyBackup != "" {
+func finalizeRestartPostChecks(addr, absData string, verify bool, verifyBackup, restartDesktopPath string, out io.Writer) error {
+	if verify {
 		exe, _ := resolveExecutablePath()
 		if perr := probeUpdatedServerHealth(addr, postUpdateProbeTimeout); perr != nil {
+			if verifyBackup == "" {
+				return perr
+			}
 			if out != nil {
 				fmt.Fprintf(out, "警告：新版本健康检查未通过（%v），正在自动回滚至上一版本...\n", perr)
 			}
@@ -508,26 +501,24 @@ func tryRestartHotHandover(absData, wantAddr string, explicitData bool, out io.W
 	return false
 }
 
-func restartManagedOSService(svc installedOSService, absData, wantAddr string, force bool, out io.Writer) error {
+func restartManagedOSService(svc installedOSService, absData, wantAddr string, out io.Writer) error {
 	targetAddr := svc.Addr
 	if targetAddr == "" {
 		targetAddr = defaultListenAddr
 	}
 	plannedPreparedAddr := ""
 	if st, err := readServerState(absData); err == nil && isProcessAlive(st.PID) {
-		if err := checkWorkingGuard(st.Addr, force); err != nil {
+		if working, err := queryWorkingTopics(st.Addr); err != nil {
 			return err
+		} else if len(working) > 0 {
+			return errors.New("系统服务仍有活跃回合，请等空闲后再重启")
 		}
 		targetAddr = st.Addr
 		if strings.TrimSpace(st.Addr) != "" {
 			plannedPreparedAddr = st.Addr
-			prepCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if res, prepErr := localserver.RequestPlannedRestart(prepCtx, st.Addr, server.PlannedRestartRequest{
-				Reason: "clowder restart", CancelActive: true,
-			}); prepErr == nil && res.CapturedTurns > 0 && out != nil {
-				fmt.Fprintf(out, "已安全保存 %d 个运行中回合，重启后将自动续接\n", res.CapturedTurns)
+			if err := prepareColdRestart(st.Addr, "clowder restart", out); err != nil {
+				return err
 			}
-			cancel()
 		}
 	}
 	var err error

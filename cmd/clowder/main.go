@@ -34,6 +34,17 @@ func resolveDefaultCLIDBPath() string {
 	return localserver.DefaultDBPath()
 }
 
+func inManagedAgentTurn() bool {
+	return os.Getenv("CLOWDER_AGENT_ID") != "" || os.Getenv("CLOWDER_TOPIC_ID") != ""
+}
+
+func guardAgentForce(action string, force bool) error {
+	if force && inManagedAgentTurn() {
+		return fmt.Errorf("Agent 回合内禁止 %s --force，会中断当前回合。请用 clowder update 挂载空闲重启（defer-restart），或等空闲后在外部终端操作", action)
+	}
+	return nil
+}
+
 func main() {
 	if maybeRunElevatedHelper(os.Args, os.Stderr) {
 		return

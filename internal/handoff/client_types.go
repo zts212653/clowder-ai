@@ -61,7 +61,7 @@ type HandoverResult struct {
 // POST /api/v1/local/planned-restart right before stopping the running server.
 type PlannedRestartRequest struct {
 	Reason       string `json:"reason,omitempty"`
-	CancelActive bool   `json:"cancelActive,omitempty"`
+	CancelActive bool   `json:"cancelActive,omitempty"` // Deprecated: ignored. Only shutdown cancels turns.
 }
 
 // PlannedRestartResult reports how many active public turns were captured for auto-resume.
@@ -75,6 +75,8 @@ type PlannedRestartResult struct {
 // DeferRestartRequest arms an automatic idle-triggered restart (used on platforms without
 // live TCP socket handover, such as Windows) via POST /api/v1/local/defer-restart.
 type DeferRestartRequest struct {
+	Immediate      bool   `json:"immediate,omitempty"`
+	Addr           string `json:"addr,omitempty"`
 	TargetVersion  string `json:"targetVersion,omitempty"`
 	CLIBinPath     string `json:"cliBinPath,omitempty"`
 	BackupBinPath  string `json:"backupBinPath,omitempty"`

@@ -61,4 +61,22 @@ func TestLocalDeferRestartArmsAndFiresWhenIdle(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected deferred idle restart watcher to fire once idle")
 	}
+	req := server.DeferRestartRequest{Immediate: true, BackupBinPath: "backup", DesktopPath: "desktop", RestartDesktop: true, Addr: "127.0.0.1:9876"}
+	if res, err := RequestDeferRestart(ctx, inst.URL(), req); err != nil || !res.Armed || res.Mode != "immediate" {
+		t.Fatalf("immediate restart: %+v %v", res, err)
+	}
+	select {
+	case got := <-fired:
+		if got != req {
+			t.Fatalf("lost options: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("helper never started")
+	}
+	inst.idleRestartMu.Lock()
+	inst.idleRestartExecFn = func(server.DeferRestartRequest) error { return context.Canceled }
+	inst.idleRestartMu.Unlock()
+	if _, err := RequestDeferRestart(ctx, inst.URL(), req); err == nil {
+		t.Fatal("spawn failure reported as success")
+	}
 }
