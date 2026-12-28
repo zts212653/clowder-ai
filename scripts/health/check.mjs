@@ -7,33 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  BOOT_DOCS,
-  DuplicationTracker,
-  LONG_FUNC_MIN_LOC,
-  analyzeCouplingGraph,
-  analyzeGoSources,
-  analyzeSourceBuffer,
-  analyzeWebImports,
-  applyAlterTableStatements,
-  buildModuleTopology,
-  classifyFile,
-  computeComplexityIndex,
-  computeHubs,
-  countCodeDebtMarkers,
-  countLines,
-  countTestSkips,
-  execGit,
-  extractGoStringLiterals,
-  extractSqliteTableNames,
-  isBizNonCss,
-  isDebtTracked,
-  isInternalBizGo,
-  isNonTestSource,
-  isTestFile,
-  isTestSource,
-  parseCreateTableStatements,
-  readFileIfFile,
-  topModule,
+  BOOT_DOCS, DuplicationTracker, LONG_FUNC_MIN_LOC,
+  analyzeCouplingGraph, analyzeGoSources, analyzeSourceBuffer, analyzeWebImports,
+  applyAlterTableStatements, buildModuleTopology, classifyFile, computeComplexityIndex, computeHubs,
+  countCodeDebtMarkers, countLines, countTestSkips, execGit, extractGoStringLiterals, extractSqliteTableNames,
+  isBizNonCss, isDebtTracked, isInternalBizGo, isNonTestSource, isTestFile, isTestSource,
+  normalizedByteLength, parseCreateTableStatements, readFileIfFile, topModule,
 } from "./analyzer.mjs";
 import { SEMANTIC_REVIEW_THRESHOLDS, evaluateSemanticReviewWarning, resolveReviewBase, scanSemanticReviewDelta } from "./review_warn.mjs";
 export { SEMANTIC_REVIEW_THRESHOLDS, evaluateSemanticReviewWarning, resolveReviewBase, scanSemanticReviewDelta };
@@ -247,10 +226,11 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
 
     const entry = readFileIfFile(abs, null);
     if (!entry) continue;
-    const { stat, content: buf } = entry;
+    const { content: buf } = entry;
     if (isBoot) {
-      bootBytes += stat.size;
-      if (rel === "AGENTS.md") agentsBytes = stat.size;
+      const bytes = normalizedByteLength(buf);
+      bootBytes += bytes;
+      if (rel === "AGENTS.md") agentsBytes = bytes;
       continue;
     }
     if (isHealthSelf) {

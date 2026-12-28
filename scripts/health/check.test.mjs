@@ -73,6 +73,15 @@ test("Go counts physical function spans and raw imports, excluding following dec
   assert.throws(() => scanWorkspace(repo.dir, { files: repo.files }), /internal\/a\/a.go:/);
 });
 
+test("CRLF source and boot docs use LF byte budgets", (t) => {
+  const src = "web/src/sample.ts", lf = ("// " + "猫".repeat(16) + "ab\n").repeat(600);
+  const repo = makeTempRepo(t, { [src]: lf.replaceAll("\n", "\r\n"), "AGENTS.md": "a\r\n".repeat(7 * 1024) });
+  const scan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  assert.equal(scan.bizFiles.get(src).bytes, Buffer.byteLength(lf));
+  assert.equal(scan.summary.bootKB, 14);
+  assert.equal(evaluateRatchet(scan, {}).passed, true);
+});
+
 test("document limits compare bytes before rounding KB and block total boot docs bloat", (t) => {
   const repo = makeTempRepo(t, { "AGENTS.md": "a".repeat(14 * 1024), "DESIGN.md": "b".repeat(10 * 1024) });
   const check = () => evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files }), {});

@@ -801,6 +801,12 @@ export function topModule(filePath) {
     : parts[0];
 }
 
+export function normalizedByteLength(buf) {
+  let bytes = buf.length;
+  for (let i = 1; i < buf.length; i++) if (buf[i] === 10 && buf[i - 1] === 13) bytes--;
+  return bytes;
+}
+
 export function countLines(text) {
   if (!text) return 0;
   let n = 1;
@@ -826,7 +832,7 @@ function pushUniqueFuncs(target, filePath, items) {
 export function analyzeSourceBuffer(filePath, buf, go) {
   if (!buf) return null;
   const base = {
-    bytes: buf.length, loc: 0, branches: 0, longFuncs: 0, goLongFuncs: 0, webLongFuncs: 0,
+    bytes: normalizedByteLength(buf), loc: 0, branches: 0, longFuncs: 0, goLongFuncs: 0, webLongFuncs: 0,
     edges: [], webImports: [], webRuntimeImports: [], states: 0, refs: 0, effects: 0,
     codeDebtCount: 0, testSkipCount: 0, debtCount: 0,
     goFuncDetails: [], webFuncDetails: [], goPerfIssues: [], httpRoutes: [], sqliteTables: [], dup: null,
