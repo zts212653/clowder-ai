@@ -58,6 +58,14 @@ var windowsFocusDeferrer = newWinFocusDeferrer(winFocusOps{
 		r := winRect{mi.RcWork.Left, mi.RcWork.Top, mi.RcWork.Right, mi.RcWork.Bottom}
 		return r, !r.empty()
 	},
+	windowRect: func(hwnd uintptr) (winRect, bool) {
+		r := w.GetWindowRect(w.HWND(hwnd))
+		if r == nil {
+			return winRect{}, false
+		}
+		rect := winRect{r.Left, r.Top, r.Right, r.Bottom}
+		return rect, !rect.empty()
+	},
 	clientScreenRect: func(hwnd uintptr) (winRect, bool) {
 		h := w.HWND(hwnd)
 		if !w.IsWindow(h) {

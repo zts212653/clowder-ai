@@ -390,3 +390,36 @@ func TestWinFocusDeferrerWorkAreaRefreshCoalescesAndRepairsDrift(t *testing.T) {
 		t.Fatalf("guarded states must skip setWindowRect, got %+v", applied)
 	}
 }
+func TestNormalFirstShowFitsWorkArea(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ window, work, want winRect }{
+		{winRect{-9, -33, 1288, 704}, winRect{0, 0, 1280, 672}, winRect{0, 0, 1280, 672}},
+		{winRect{-1500, 15, -600, 815}, winRect{-1600, 40, 0, 760}, winRect{-1500, 40, -600, 760}},
+		{winRect{10, 10, 900, 650}, winRect{0, 0, 1280, 672}, winRect{}},
+	} {
+		var posted uint32
+		var got winRect
+		d := newWinFocusDeferrer(winFocusOps{
+			isMaximised:   func(uintptr) bool { return false },
+			isVisible:     func(uintptr) bool { return true },
+			postMessage:   func(_ uintptr, msg uint32, _, _ uintptr) { posted = msg },
+			workArea:      func(uintptr, *winRect) (winRect, bool) { return tc.work, true },
+			windowRect:    func(uintptr) (winRect, bool) { return tc.window, true },
+			setWindowRect: func(_ uintptr, r winRect) { got = r },
+		})
+		d.register(&trackedWin{hwnd: 1, frameless: true})
+		d.handleMessage(1, winMsgShowWindow, 1, 0)
+		if posted == 0 {
+			t.Fatal("missing deferred first show")
+		}
+		d.handleMessage(1, posted, 0, 0)
+		if got != tc.want {
+			t.Errorf("got %v want %v", got, tc.want)
+		}
+		posted = 0
+		d.handleMessage(1, winMsgShowWindow, 1, 0)
+		if posted != 0 {
+			t.Error("later shows must preserve user placement")
+		}
+	}
+}
