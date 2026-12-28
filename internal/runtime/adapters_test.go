@@ -60,11 +60,15 @@ func TestExtractACPExecutorErrorAndWarningBuffer(t *testing.T) {
 		{name: "natural chinese warning ignored", in: "⚠ 注意：不要直接修改 main 分支", want: ""},
 		{name: "chinese doc mentioning http 404 ignored", in: "⚠ HTTP 404 处理建议", want: ""},
 		{name: "plain short http reply without warning ignored", in: "HTTP 404 Not Found", want: ""},
+		{name: "warning-prefixed cursor intercept", in: "⚠ Upgrade your plan to continue", want: "Upgrade your plan to continue"},
 	}
 	for _, tc := range cases {
 		if got := extractACPExecutorError(tc.in); got != tc.want {
 			t.Errorf("%s: extractACPExecutorError(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
 		}
+	}
+	if !acpIsAuthError(errors.New("Please sign in to continue")) {
+		t.Fatalf("expected cursor sign-in notice to classify as ACP auth error")
 	}
 }
 
@@ -138,11 +142,56 @@ func TestACPParserWarningLineBuffer(t *testing.T) {
 	if want := "⚠ 注意：先备份\n再执行迁移\n⚠ 准备检查\n⚠ 最后一行普通提示"; text3.String() != want {
 		t.Fatalf("flushed text = %q, want %q", text3.String(), want)
 	}
+
+	// 4. Standalone plain-text ACP intercepts (e.g. Cursor ACP) suppress reply text only when whole-turn.
+	thoughtEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"translating..."}}}`)
+	toolEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read_file"}}`)
+	imgEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"AAAA","mimeType":"image/png"}}}`)
+	usageEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"usage_update","inputTokens":10,"outputTokens":5}}`)
+	for _, tc := range []struct {
+		name              string
+		updates           []json.RawMessage
+		wantErr, wantText string
+	}{
+		{"cursor upgrade single chunk", []json.RawMessage{makeChunk("Upgrade your plan to continue")}, "Upgrade your plan to continue", ""},
+		{"cursor upgrade split + period + usage", []json.RawMessage{makeChunk("Upgrade "), makeChunk("your plan "), makeChunk("to continue.\n"), usageEv}, "Upgrade your plan to continue.", ""},
+		{"cursor payment method", []json.RawMessage{makeChunk("Add a payment method to continue")}, "Add a payment method to continue", ""},
+		{"cursor sign in + leading whitespace", []json.RawMessage{makeChunk("\n "), makeChunk("Please sign in to continue")}, "Please sign in to continue", ""},
+		{"leading whitespace before warning error", []json.RawMessage{makeChunk("  "), makeChunk("⚠ NOT_FOUND (code 404): Requested entity was not found.")}, "NOT_FOUND (code 404): Requested entity was not found.", ""},
+		{"prose continuing after intercept phrase", []json.RawMessage{makeChunk("Upgrade your plan to continue"), makeChunk(" is what Cursor returns.")}, "", "Upgrade your plan to continue is what Cursor returns."},
+		{"multiline reply quoting phrase on last line", []json.RawMessage{makeChunk("Cursor says:\nUpgrade your plan to continue")}, "", "Cursor says:\nUpgrade your plan to continue"},
+		{"backtick quoted phrase", []json.RawMessage{makeChunk("`Upgrade your plan to continue`")}, "", "`Upgrade your plan to continue`"},
+		{"preceded by thinking stays normal", []json.RawMessage{thoughtEv, makeChunk("Upgrade your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"preceded by tool call stays normal", []json.RawMessage{toolEv, makeChunk("Upgrade your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"prefix flushed before tool call", []json.RawMessage{makeChunk("Upgrade "), toolEv, makeChunk("your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"reply image flushes buffered phrase", []json.RawMessage{makeChunk("Upgrade your plan to continue"), imgEv}, "", "Upgrade your plan to continue"},
+		{"incomplete prefix flushes at turn end", []json.RawMessage{makeChunk("Please")}, "", "Please"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &acpEventParser{}
+			var gotText strings.Builder
+			emit := func(ev Event) {
+				if ev.Kind == EventTextDelta {
+					gotText.WriteString(ev.Text)
+				}
+			}
+			for _, u := range tc.updates {
+				p.HandleUpdate(u, "s1", emit)
+			}
+			if gotErr := p.finishTurn(emit); gotErr != tc.wantErr {
+				t.Fatalf("finishTurn = %q, want %q", gotErr, tc.wantErr)
+			}
+			if gotText.String() != tc.wantText {
+				t.Fatalf("emitted text = %q, want %q", gotText.String(), tc.wantText)
+			}
+		})
+	}
 }
 
 func TestHelperACPWarningErrorProcess(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER") != "1" {
+	mode := os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER")
+	if mode != "1" && mode != "cursor-intercept" {
 		return
 	}
 	sc := bufio.NewScanner(os.Stdin)
@@ -160,6 +209,11 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 		case "session/new":
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-err-1","configOptions":[]}}`+"\n", req.ID)
 		case "session/prompt":
+			if mode == "cursor-intercept" {
+				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Upgrade your plan to continue"}}}}`)
+				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", req.ID)
+				continue
+			}
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspecting..."}}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"read_file"}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","rawOutput":"ok"}}}`)
@@ -172,35 +226,44 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 
 func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	runner := &ACPRunner{
-		AllowConcurrentPromptSteer: true,
-		Binary:                     os.Args[0],
-		Args:                       []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
-	}
-	handle, err := runner.Run(ctx, RunRequest{
-		Prompt: "check pr #155",
-		Env:    map[string]string{"CLOWDER_TEST_ACP_WARN_HELPER": "1"},
-	})
-	if err != nil {
-		t.Fatalf("run failed: %v", err)
-	}
-	var text strings.Builder
-	var gotErr string
-	for ev := range handle.Events() {
-		switch ev.Kind {
-		case EventTextDelta:
-			text.WriteString(ev.Text)
-		case EventError:
-			gotErr = ev.Err
-		}
-	}
-	if text.Len() != 0 {
-		t.Fatalf("expected warning 404 error suppressed from text deltas, got %q", text.String())
-	}
-	if gotErr != "NOT_FOUND (code 404): Requested entity was not found." {
-		t.Fatalf("expected EventError with 404 message, got %q", gotErr)
+	for _, tc := range []struct {
+		mode, wantErr string
+	}{
+		{"1", "NOT_FOUND (code 404): Requested entity was not found."},
+		{"cursor-intercept", "Upgrade your plan to continue"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			runner := &ACPRunner{
+				AllowConcurrentPromptSteer: true,
+				Binary:                     os.Args[0],
+				Args:                       []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
+			}
+			handle, err := runner.Run(ctx, RunRequest{
+				Prompt: "check pr #155",
+				Env:    map[string]string{"CLOWDER_TEST_ACP_WARN_HELPER": tc.mode},
+			})
+			if err != nil {
+				t.Fatalf("run failed: %v", err)
+			}
+			var text strings.Builder
+			var gotErr string
+			for ev := range handle.Events() {
+				switch ev.Kind {
+				case EventTextDelta:
+					text.WriteString(ev.Text)
+				case EventError:
+					gotErr = ev.Err
+				}
+			}
+			if text.Len() != 0 {
+				t.Fatalf("expected error text suppressed from text deltas, got %q", text.String())
+			}
+			if gotErr != tc.wantErr {
+				t.Fatalf("EventError = %q, want %q", gotErr, tc.wantErr)
+			}
+		})
 	}
 }
 
