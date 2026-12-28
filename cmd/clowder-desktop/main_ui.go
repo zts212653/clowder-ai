@@ -80,16 +80,11 @@ func (s *desktopShell) showMainWindow() {
 		return
 	}
 	s.uiMu.Lock()
-	w := s.mainWin
+	reveal := s.revealWindow
 	s.uiMu.Unlock()
-	if w == nil {
-		return
+	if reveal != nil {
+		reveal()
 	}
-	if w.IsMinimised() {
-		w.UnMinimise()
-	}
-	w.Show()
-	w.Focus()
 }
 
 func (s *desktopShell) initBridge(backendURL string) *safeNotificationService {
@@ -168,15 +163,22 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	}
 
 	winOpts := buildMainWindowOptions(windowURL)
-	winOpts.Hidden = s.startHidden
+	winOpts.Hidden = true // Apply geometry before mapping the native window.
 	startedAt := time.Now()
 	if br != nil {
 		br.SetUIReadyHandler(func() { s.markUIReady(backendURL, startedAt) })
 	}
 	newWin := app.Window.NewWithOptions(winOpts)
+	reveal := bindPlacement(app, newWin, s.dataPath+".window.json", winOpts, &s.quitting)
+	autoShow := func() {
+		if !s.startHidden {
+			reveal(false)
+		}
+	}
 	if navEv, ok := webViewNavCompletedEvent(runtime.GOOS); ok {
 		newWin.OnWindowEvent(navEv, func(*application.WindowEvent) {
 			if s.navCompleted.CompareAndSwap(false, true) {
+				autoShow()
 				applog.Info("desktop", "webview.nav_completed", "url", s.resolvedBackendURL(backendURL), "elapsedMs", time.Since(startedAt).Milliseconds())
 			}
 		})
@@ -186,6 +188,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	})
 	s.uiMu.Lock()
 	s.mainWin = newWin
+	s.revealWindow = func() { reveal(true) }
 	s.uiMu.Unlock()
 	var onActivated func()
 	if br != nil {
@@ -220,6 +223,8 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		s.writeDesktopState()
+		// A failed navigation must not strand the window.
+		time.AfterFunc(3*time.Second, autoShow)
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
 		s.showMainWindow()
@@ -399,6 +404,7 @@ func (s *desktopShell) buildTrayMenu(
 		}
 	})
 	deskUpdater = newDesktopUpdater(app, mainWin, backend.URL, backend.Attached, &s.quitting, &s.keepBackendOnQuit, updateItem, version)
+	deskUpdater.revealWindow = s.showMainWindow
 	deskUpdater.SetBuildDate(buildDate)
 	deskUpdater.SetDataPath(s.dataPath)
 	if br != nil {

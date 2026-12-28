@@ -31,6 +31,7 @@ const (
 type desktopUpdater struct {
 	app                     *application.App
 	mainWin                 *application.WebviewWindow
+	revealWindow            func()
 	backendURL              string
 	attached                bool
 	dataPath                string
@@ -280,6 +281,10 @@ func (u *desktopUpdater) OnMenuClick() {
 }
 
 func (u *desktopUpdater) showWindow() {
+	if u.revealWindow != nil {
+		u.revealWindow()
+		return
+	}
 	if u.mainWin == nil {
 		return
 	}
