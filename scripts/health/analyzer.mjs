@@ -273,7 +273,9 @@ export const isAdrOrRulesDoc = (filePath) => ADR_RULE_DOCS.has(filePath);
 
 export function isNonTestSource(filePath) {
   if (!filePath || GENERATED_PATH_RE.test(filePath) || TEST_PATH_RE.test(filePath) || NON_SOURCE_EXT_RE.test(filePath)) return false;
-  return /^(?:internal|cmd|web\/src|scripts)\//.test(filePath) || (!filePath.includes("/") && filePath.endsWith(".go"));
+  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|res\/xml))\//.test(filePath)
+    || filePath === "android/app/src/main/AndroidManifest.xml"
+    || (!filePath.includes("/") && filePath.endsWith(".go"));
 }
 
 export const isTestSource = (p) => !!p && !GENERATED_PATH_RE.test(p) && !NON_SOURCE_EXT_RE.test(p) && TEST_PATH_RE.test(p);
