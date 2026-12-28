@@ -544,6 +544,9 @@ func serveAttachmentFile(w http.ResponseWriter, r *http.Request, fullPath, origN
 
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if relay.IsRemoteTunnel(r.Context()) {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
 	if isImage {
 		w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	} else {

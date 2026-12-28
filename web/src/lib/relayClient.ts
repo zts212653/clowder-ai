@@ -154,6 +154,7 @@ class RelayClientManager {
         this.setActiveHost("");
         for (const id of this.sessions.keys()) this.dropSession(id, "session_closed");
         for (const ws of this.sockets.values()) ws.close();
+        this.media.evict();
       }
       this.emit();
     }
@@ -615,6 +616,7 @@ class RelayClientManager {
   }
 
   private dropSession(deviceId: string, reason: string): void {
+    this.media.evict(deviceId + "|");
     const sess = this.sessions.get(deviceId);
     if (!sess) return;
     this.sessions.delete(deviceId);
@@ -676,6 +678,7 @@ class RelayClientManager {
       if (hs) {
         this.handshakes.delete(env.sessionId);
         clearTimeout(hs.timer);
+        if (env.error === "client_revoked") this.media.evict(hs.deviceId + "|");
         hs.reject(new Error(formatRelayHandshakeError(env.error)));
       }
       return;
