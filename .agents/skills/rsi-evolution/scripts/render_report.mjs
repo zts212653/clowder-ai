@@ -34,17 +34,19 @@ const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净�
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
 
 function verificationTime(row) {
-  const cells = [row.time, row.date, row.at, ...Object.values(row)];
+  const cells = "time" in row || "date" in row || "at" in row ? [row.time, row.date, row.at] : Object.values(row);
   for (const cell of cells) {
     const stamp = cell?.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
     if (stamp) {
       const iso = stamp.replaceAll("/", "-").replace(" ", "T").replace(/([-T])(\d)(?!\d)/gi, (_, sep, digit) => sep + "0" + digit);
-      return Date.parse(iso);
+      const value = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(iso) || !/T/i.test(iso) ? iso : iso + "Z");
+      if (Number.isFinite(value)) return { scale: "date", value };
+      continue;
     }
     const clock = cell?.match(/\b([01]?\d|2[0-3])(:[0-5]\d(?::[0-5]\d)?)\b/);
-    if (clock) return Date.parse("1970-01-01T" + clock[1].padStart(2, "0") + clock[2] + "Z");
+    if (clock) return { scale: "clock", value: Date.parse("1970-01-01T" + clock[1].padStart(2, "0") + clock[2] + "Z") };
   }
-  return NaN;
+  return null;
 }
 
 function isVerifyFailure(v) {
@@ -270,8 +272,9 @@ function reviewLedger(input) {
     console.log("[账本自修信号] 先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
   }
   const rows = report.verifications;
-  const dated = rows.filter((row) => Number.isFinite(row.time));
-  const newestFirst = dated[0]?.time > dated.at(-1)?.time;
+  const dated = rows.map((row) => row.time).filter(Boolean);
+  const first = dated[0], last = dated.at(-1);
+  const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
   const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
   if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
     console.log("[外环熔断信号] 立即停止同套路增量分支，排查系统性公共开销或代理尺子偏差，或切换到零历史包袱的架构轨。");
