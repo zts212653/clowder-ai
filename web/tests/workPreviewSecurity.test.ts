@@ -204,14 +204,32 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
       id: "grp_direct",
       topicId: "tp_1",
       hubUrl: "",
-      name: "直连",
+      name: "好友对话",
       epoch: 1,
       lastSyncedSeq: 0,
       myCatIds: [],
-      wakePolicy: "all",
+      wakePolicy: "friends",
+      isDirect: true,
       members: [
         { groupId: "grp_direct", deviceId: "dev_me", displayName: "Me", cats: [], online: true, joinedAt: "" },
         { groupId: "grp_direct", deviceId: "dev_b", displayName: "泽丰", cats: [], online: true, joinedAt: "" },
+      ],
+      createdAt: "",
+      updatedAt: "",
+    },
+    {
+      id: "grp_named_two",
+      topicId: "tp_2",
+      hubUrl: "",
+      name: "项目合作群",
+      epoch: 1,
+      lastSyncedSeq: 0,
+      myCatIds: [],
+      wakePolicy: "confirm",
+      isDirect: false,
+      members: [
+        { groupId: "grp_named_two", deviceId: "dev_me", displayName: "Me", cats: [], online: true, joinedAt: "" },
+        { groupId: "grp_named_two", deviceId: "dev_b", displayName: "泽丰", cats: [], online: true, joinedAt: "" },
       ],
       createdAt: "",
       updatedAt: "",
@@ -221,11 +239,11 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
   assert.equal(lanOnly.friends[0].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].subtitle, "offline");
-  assert.equal(lanOnly.groups.length, 1);
+  assert.equal(lanOnly.groups.length, 2);
   assert.equal(lanOnly.groups[0].id, "grp_direct");
   const withDirectGroups = buildWorkShareTargets(friends, groups, "dev_me", true);
   assert.equal(withDirectGroups.friends[1].offlineTolerant, true);
-  assert.equal(withDirectGroups.groups.length, 0);
+  assert.deepEqual(withDirectGroups.groups.map((g) => g.id), ["grp_named_two"]);
 
   // Gallery raw/download URL preserves item/archive selector alongside download=1.
   assert.equal(workVersionRawUrl("wk/1", 2, true, { item: 3 }), "/api/v1/works/wk%2F1/versions/2/raw?download=1&item=3");

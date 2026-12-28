@@ -10,7 +10,11 @@ import {
 import { extractFriendDeviceIdFromTopic } from "./friendDirect.ts";
 import { effectiveReplyPolicy } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
-import { buildSidebarSocialItems, type SidebarSocialItem } from "./sidebarCatGroups.ts";
+import {
+  buildSidebarSocialItems,
+  resolveDirectFriendPeer,
+  type SidebarSocialItem,
+} from "./sidebarCatGroups.ts";
 
 export type MobileFriendsSubTab = "chats" | "groups" | "friends" | "requests";
 
@@ -49,6 +53,7 @@ export function buildMobileSocialConversations(args: {
   groups: readonly CatGroupView[];
   topics: readonly Topic[];
   friends: readonly FriendView[];
+  myDeviceId?: string;
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId?: string | null;
 }): MobileSocialConversationItem[] {
@@ -62,6 +67,7 @@ export function buildMobileSocialConversations(args: {
   const items = buildSidebarSocialItems({
     groups: args.groups,
     friendTopics,
+    myDeviceId: args.myDeviceId,
     friendsByDeviceId,
     topicsById,
     topicPendingCounts: args.topicPendingCounts,
@@ -70,16 +76,21 @@ export function buildMobileSocialConversations(args: {
   });
 
   return items.map((item) => {
+    const directPeer =
+      item.kind === "group" && item.group && item.isDirect
+        ? resolveDirectFriendPeer(item.group, args.myDeviceId, friendsByDeviceId)
+        : null;
     const friendDeviceId =
       item.kind === "friend"
         ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromTopic(item.topic) : ""))
-        : "";
+        : (directPeer?.deviceId ?? "");
     const displayName =
       item.kind === "friend"
         ? item.friend?.name?.trim() || stripLegacyFriendTitlePrefix(item.name)
-        : item.name;
+        : directPeer?.label || item.name;
     return {
       ...item,
+      friend: item.friend ?? directPeer?.friend,
       displayName,
       friendDeviceId,
     };

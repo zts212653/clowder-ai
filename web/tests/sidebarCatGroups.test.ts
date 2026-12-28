@@ -3,7 +3,9 @@ import test from "node:test";
 import type { CatGroupView, FriendView, Topic } from "../src/lib/api.ts";
 import {
   buildSidebarSocialItems,
+  isDirectFriendGroup,
   resolveCatGroupDisplayName,
+  resolveDirectFriendPeer,
   summarizePinnedSection,
   summarizeSocialSection,
 } from "../src/lib/sidebarCatGroups.ts";
@@ -119,9 +121,16 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
   const gThree = makeGroup({ id: "g5", topicId: "t5", name: "Alice 的好友对话", members: [me, peerNamed, third] });
   assert.equal(resolveCatGroupDisplayName(gThree, "dev-me", friends, "好友 · "), "Alice 的好友对话");
 
-  // 5. buildSidebarSocialItems applies per-viewer display name automatically.
+  // 5. buildSidebarSocialItems applies per-viewer display name and marks direct chats automatically.
+  const gMarkedDirect = makeGroup({ id: "g6", topicId: "t6", name: "自定义同步名", isDirect: true, members: [me, peerNamed] });
+  const gMarkedDirectThree = makeGroup({ id: "g7", topicId: "t7", name: "好友对话", isDirect: true, members: [me, peerNamed, third] });
+  assert.equal(isDirectFriendGroup(gMarkedDirect, "dev-me"), true);
+  assert.equal(resolveDirectFriendPeer(gMarkedDirect, "dev-me", friends)?.label, "Bob");
+  assert.equal(isDirectFriendGroup(gCustom, "dev-me"), false);
+  assert.equal(isDirectFriendGroup(gMarkedDirectThree, "dev-me"), false);
+
   const items = buildSidebarSocialItems({
-    groups: [g1, g2],
+    groups: [g1, g2, gCustom],
     friendTopics: [],
     myDeviceId: "dev-me",
     friendPrefix: "好友 · ",
@@ -130,5 +139,10 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
     activeTopicId: null,
     isTopicSelectionAllowed: true,
   });
-  assert.deepEqual(items.map((x) => x.name).sort(), ["好友 · Bob", "好友 · LocalRemark"]);
+  const byKey = new Map(items.map((x) => [x.key, x]));
+  assert.equal(byKey.get("group:g1")?.name, "好友 · Bob");
+  assert.equal(byKey.get("group:g1")?.isDirect, true);
+  assert.equal(byKey.get("group:g2")?.name, "好友 · LocalRemark");
+  assert.equal(byKey.get("group:g2")?.friend?.name, "LocalRemark");
+  assert.equal(byKey.get("group:g4")?.isDirect, false);
 });

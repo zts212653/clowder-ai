@@ -32,6 +32,7 @@ import {
   buildGroupComposerAgents,
   buildGroupTimelineMentionAgents,
 } from "../../lib/groupMentions";
+import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import { useI18n } from "../../lib/i18n";
 import type { ApprovalResolver } from "../ChatTimelineContext";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
@@ -312,6 +313,9 @@ function ChatComposerAndOverlays({
   const { L } = useI18n();
   const { topic, messages, agents, activeAgents } = props;
   const isCatGroup = Boolean(props.groupCtx);
+  const isDirectFriendChat = Boolean(
+    props.groupCtx && isDirectFriendGroup(props.groupCtx.group, props.groupCtx.myDeviceId),
+  );
   const composerAgents = useMemo(
     () =>
       props.groupCtx
@@ -341,6 +345,7 @@ function ChatComposerAndOverlays({
           hasProjects={topic.projects.length > 0}
           agents={composerAgents}
           isCatGroup={isCatGroup}
+          isDirectFriendChat={isDirectFriendChat}
           friendTargets={friendTargets}
           works={works}
           harnesses={harnesses}

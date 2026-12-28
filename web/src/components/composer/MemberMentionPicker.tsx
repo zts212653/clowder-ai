@@ -203,7 +203,7 @@ function MentionPickerMemberRow({
           <span className="member-pop-sub">
             {isRemoteGroupCat ? (
               <span className="member-pop-model">
-                {L(`@${agent.name} · 群友的猫`, `@${agent.name} · Peer's cat`)}
+                {L(`@${agent.name} · 对方的猫`, `@${agent.name} · Peer's cat`)}
               </span>
             ) : (
               <>
@@ -367,7 +367,7 @@ function MentionPickerMenu({
       <div className="member-pop-head">
         <span>
           {isCatGroup
-            ? L("群内可唤醒的猫", "Cats in this group")
+            ? L("对话中可唤醒的猫", "Cats in this chat")
             : friendTargets.length > 0
               ? L("本机成员（代转或协作）", "Local members (relay / discuss)")
               : L("选择要呼叫的成员", "Mention members")}

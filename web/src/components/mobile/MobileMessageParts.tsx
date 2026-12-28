@@ -450,6 +450,7 @@ interface MobileAgentMessageHeaderProps {
   agent?: Agent;
   isLead: boolean;
   groupWakeTightened?: boolean;
+  groupIsDirect?: boolean;
   onTightenGroupPolicy?: () => Promise<void>;
   msgRuntime: ReturnType<typeof resolveMessageRuntime>;
   showSilenceInHead: boolean;
@@ -461,6 +462,7 @@ function MobileAgentMessageHeader({
   agent,
   isLead,
   groupWakeTightened,
+  groupIsDirect,
   onTightenGroupPolicy,
   msgRuntime,
   showSilenceInHead,
@@ -501,7 +503,7 @@ function MobileAgentMessageHeader({
         <div className="m-msg-agent-acts">
           {showAutoWarn && (
             <AutoAllowWarningBadge
-              kind="group"
+              kind={groupIsDirect ? "direct" : "group"}
               alreadyTightened={groupWakeTightened}
               onTighten={onTightenGroupPolicy}
             />
@@ -639,6 +641,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
   agent?: Agent;
   isLead: boolean;
   groupWakeTightened?: boolean;
+  groupIsDirect?: boolean;
   onTightenGroupPolicy?: () => Promise<void>;
   runtimeMeta?: AgentRuntimeBadgeMeta;
   worksById?: Map<string, Work>;
@@ -656,7 +659,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
 
 export function MobileAgentMessage(props: MobileAgentMessageProps) {
   const {
-    msg, agent, isLead, groupWakeTightened, onTightenGroupPolicy, runtimeMeta, topicId, agents, worksById, worksList, approval,
+    msg, agent, isLead, groupWakeTightened, groupIsDirect, onTightenGroupPolicy, runtimeMeta, topicId, agents, worksById, worksList, approval,
     copied, infoOpen, silentHint, workPreview, openWork, onToggleInfo, onCopyText,
     onResolveApproval, onOpenFile, onFillComposer, onOpenLightbox,
   } = props;
@@ -683,6 +686,7 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
       <MobileAgentMessageHeader
         msg={msg} agent={agent} isLead={isLead}
         groupWakeTightened={groupWakeTightened}
+        groupIsDirect={groupIsDirect}
         onTightenGroupPolicy={onTightenGroupPolicy}
         msgRuntime={msgRuntime}
         showSilenceInHead={msg.status === "streaming" && !isWaitingFirstToken && !hasLiveTrailingSteps}
