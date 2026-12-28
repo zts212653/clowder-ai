@@ -70,12 +70,12 @@ type idleDeadlineConn struct {
 }
 
 func (c *idleDeadlineConn) bump(force bool) {
-	now := time.Now()
 	step := lanIdleRefreshStep
 	if q := c.idle / 4; q > 0 && q < step {
 		step = q
 	}
 	c.mu.Lock()
+	now := time.Now()
 	if force || c.lastActivity.IsZero() || now.Sub(c.lastActivity) >= step {
 		c.lastActivity = now
 		_ = c.Conn.SetDeadline(now.Add(c.idle))
