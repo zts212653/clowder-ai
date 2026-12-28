@@ -90,7 +90,44 @@ func probeCodexModels(ctx context.Context, binPath string) (probedModelsResult, 
 		}
 		cursor = resp.NextCursor
 	}
-	return parseCodexModelsPayload(allRaw)
+	res, ok := parseCodexModelsPayload(allRaw)
+	if !ok {
+		return res, false
+	}
+	// model/list marks the catalog default. An unpinned thread uses the
+	// effective config of this app-server, including the managed account.
+	if raw, err := conn.Call(tctx, "config/read", map[string]any{}); err == nil {
+		applyCodexConfiguredDefault(&res, raw)
+	}
+	return res, true
+}
+
+func applyCodexConfiguredDefault(res *probedModelsResult, raw json.RawMessage) {
+	var result struct {
+		Config struct {
+			Model string `json:"model"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return
+	}
+	model := strings.TrimSpace(result.Config.Model)
+	if model == "" {
+		return
+	}
+	res.DefaultModel = model
+	res.DefaultModelLabel = model
+	res.DefaultEffortLevels = nil
+	res.DefaultEffort = ""
+	for i := range res.Options {
+		opt := &res.Options[i]
+		opt.IsDefault = opt.ID == model
+		if opt.IsDefault {
+			res.DefaultModelLabel = opt.Label
+			res.DefaultEffortLevels = append([]string(nil), opt.EffortLevels...)
+			res.DefaultEffort = opt.DefaultEffort
+		}
+	}
 }
 
 func parseCodexModelsPayload(items []codexModelPayload) (probedModelsResult, bool) {
