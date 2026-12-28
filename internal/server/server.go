@@ -653,16 +653,22 @@ func (s *Server) Handler() http.Handler {
 		if s.lifecycle.draining.Load() {
 			w.Header().Set("Connection", "close")
 		}
-		if relay.IsRemoteTunnel(r.Context()) && !relay.IsAllowedRemoteRequest(r.Method, r.URL.EscapedPath()) {
-			writeErr(w, http.StatusForbidden, errors.New("endpoint blocked over remote tunnel"))
-			return
+		if relay.IsRemoteTunnel(r.Context()) {
+			allowed := relay.IsAllowedRemoteRequest(r.Method, r.URL.EscapedPath())
+			if relay.IsOwnedNodeTunnel(r.Context()) {
+				allowed = relay.IsAllowedOwnedNodeRequest(r.Method, r.URL.EscapedPath())
+			}
+			if !allowed {
+				writeErr(w, http.StatusForbidden, errors.New("endpoint blocked over remote tunnel"))
+				return
+			}
 		}
-		if (r.URL.Path == "/api/v1/storage" || strings.HasPrefix(r.URL.Path, "/api/v1/storage/")) && !localStorageRequest(r) {
+		if (r.URL.Path == "/api/v1/storage" || strings.HasPrefix(r.URL.Path, "/api/v1/storage/")) && !isOwnerControlRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("storage API is local-only"))
 			return
 		}
 		if (r.URL.Path == "/api/v1/memory" || strings.HasPrefix(r.URL.Path, "/api/v1/memory/")) &&
-			(relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r)) {
+			!isOwnerControlRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("memory API is local-only"))
 			return
 		}

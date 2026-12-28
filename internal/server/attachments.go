@@ -421,7 +421,7 @@ func (s *Server) handleGetTopicAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if strings.HasPrefix(attID, "timg_") && r.URL.Query().Get("resolve") == "1" {
-		if relay.IsRemoteTunnel(r.Context()) {
+		if relay.IsRestrictedRemoteTunnel(r.Context()) {
 			writePermissionDenied(w, "resolving local attachment paths is not allowed over remote tunnel")
 			return
 		}

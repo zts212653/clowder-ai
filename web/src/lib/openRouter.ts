@@ -55,6 +55,19 @@ export function parseSafeExternalURL(raw: string | undefined): ParsedExternalURL
   }
 }
 
+export function openHtmlBlobInNewTab(html: string): boolean {
+  if (typeof window === "undefined" || typeof Blob === "undefined" || !html.trim()) return false;
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+  try {
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return true;
+  } catch {
+    URL.revokeObjectURL(url);
+    return false;
+  }
+}
+
 export interface ExternalLinkFailure { url: string; code?: string; message?: string }
 const listeners = new Set<(failure: ExternalLinkFailure) => void>();
 

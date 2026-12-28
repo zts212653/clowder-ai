@@ -26,6 +26,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { supportsDesktopFileDrop } from "../../lib/desktopBridge";
+import { relayClient } from "../../lib/relayClient";
 import {
   buildGroupComposerAgents,
   buildGroupTimelineMentionAgents,
@@ -348,7 +349,7 @@ function ChatComposerAndOverlays({
           <div className="drop-overlay-card">
             <Upload size={22} />
             <span>
-              {dragCopy.dragMode === "ref" || supportsDesktopFileDrop()
+              {dragCopy.dragMode === "ref" || (supportsDesktopFileDrop() && !relayClient.isRemoteMode())
                 ? L("松手插入引用到输入框", "Drop to insert reference into composer")
                 : L("松手添加图片或文件到消息", "Drop to attach images or files")}
             </span>

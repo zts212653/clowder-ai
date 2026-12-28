@@ -101,7 +101,7 @@ func (s *Server) validateRemoteProjectIDs(ctx context.Context, projectIDs []stri
 }
 
 func (s *Server) resolveTopicProjectIDs(ctx context.Context, projectIDs, projectPaths []string) ([]string, error) {
-	if relay.IsRemoteTunnel(ctx) {
+	if relay.IsRestrictedRemoteTunnel(ctx) {
 		if len(projectPaths) > 0 {
 			return nil, errRemoteProjectPathForbidden
 		}
@@ -122,7 +122,7 @@ func (s *Server) resolveTopicProjectIDs(ctx context.Context, projectIDs, project
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writePermissionDenied(w, errRemoteProjectPathForbidden.Error())
 		return
 	}
@@ -267,7 +267,7 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
 		writePermissionDenied(w, "remote tunnel is not allowed to enable RSI/endless mode or set its goal")
 		return
 	}
@@ -394,7 +394,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	leadCleared := body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == ""
-	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
 		writePermissionDenied(w, "remote tunnel is not allowed to change RSI/endless control fields")
 		return
 	}

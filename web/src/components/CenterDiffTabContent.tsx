@@ -18,6 +18,7 @@ import {
   type SideBySideRow,
 } from "../lib/diffView";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
 import { useFileActions } from "../ui/FileContextMenu";
 
@@ -76,24 +77,28 @@ function DiffTabFileActionButtons({
           >
             <FolderSearch size={13.5} />
           </button>
-          <button
-            type="button"
-            className="center-viewer-icon-btn"
-            onClick={() => void fileActions.revealInFileManager(fullPath)}
-            title={fileActions.revealLabel}
-            aria-label={fileActions.revealLabel}
-          >
-            <FolderOpen size={13.5} />
-          </button>
-          <button
-            type="button"
-            className="center-viewer-icon-btn"
-            onClick={() => void fileActions.openInDefaultApp(fullPath)}
-            title={L("用默认应用打开", "Open in default app")}
-            aria-label={L("用默认应用打开", "Open in default app")}
-          >
-            <ExternalLink size={13.5} />
-          </button>
+          {!relayClient.isRemoteMode() && (
+            <>
+              <button
+                type="button"
+                className="center-viewer-icon-btn"
+                onClick={() => void fileActions.revealInFileManager(fullPath)}
+                title={fileActions.revealLabel}
+                aria-label={fileActions.revealLabel}
+              >
+                <FolderOpen size={13.5} />
+              </button>
+              <button
+                type="button"
+                className="center-viewer-icon-btn"
+                onClick={() => void fileActions.openInDefaultApp(fullPath)}
+                title={L("用默认应用打开", "Open in default app")}
+                aria-label={L("用默认应用打开", "Open in default app")}
+              >
+                <ExternalLink size={13.5} />
+              </button>
+            </>
+          )}
         </>
       )}
       <button

@@ -329,7 +329,7 @@ export function TopicContextPrimaryActions({
   const busy = topic.status === "working";
   return (
     <div className="topic-ctx-group">
-      {activeLocalTopic && !isCompanionDailyTopic(topic) && !relayClient.isRemoteMode() && (
+      {activeLocalTopic && !isCompanionDailyTopic(topic) && !relayClient.isRestrictedRemoteMode() && (
         <button type="button" role="menuitem" className="topic-ctx-item" onMouseEnter={scheduleCloseSub}
           disabled={busy} title={busy ? L("请等话题空闲后再操作", "Wait until the topic is idle.") : undefined}
           onClick={() => { onClose(); onChooseProject(); }}>

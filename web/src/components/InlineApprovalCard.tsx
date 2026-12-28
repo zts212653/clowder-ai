@@ -26,6 +26,7 @@ import {
 
 type ApprovalState = ReturnType<typeof classifyApprovalState>;
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalActionFooterShell, ApprovalPreview, ApprovalPreviewRows, ApprovalRiskBanner, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { DecisionCardBody } from "./DecisionCardBody";
@@ -370,6 +371,7 @@ function ApprovalCardFooter({
   targetName,
   ctrl,
   isRemoteHost,
+  isRestrictedRemote,
   hostId,
   hostName,
 }: {
@@ -379,6 +381,7 @@ function ApprovalCardFooter({
   targetName: string;
   ctrl: ReturnType<typeof useApprovalCardController>;
   isRemoteHost: boolean;
+  isRestrictedRemote: boolean;
   hostId?: string;
   hostName?: string;
 }) {
@@ -388,7 +391,7 @@ function ApprovalCardFooter({
         approval={approval}
         isPending={isPending}
         approvalState={approvalState}
-        isRemoteHost={isRemoteHost}
+        isRemoteHost={isRestrictedRemote}
         submitting={ctrl.submitting}
         submittingAction={ctrl.submittingAction}
         onRunResolve={(body) => ctrl.runResolve(body)}
@@ -400,7 +403,7 @@ function ApprovalCardFooter({
       <EvolutionApprovalFooter
         approval={approval}
         isPending={isPending}
-        isRemoteHost={isRemoteHost}
+        isRemoteHost={isRestrictedRemote}
         hostId={hostId}
         hostName={hostName}
         submitting={ctrl.submitting}
@@ -544,7 +547,8 @@ function ApprovalCard({
             isPending={isPending}
             targetName={targetName}
             ctrl={ctrl}
-            isRemoteHost={Boolean(hostId)}
+            isRemoteHost={Boolean(hostId) || relayClient.isRemoteMode()}
+            isRestrictedRemote={Boolean(hostId) || relayClient.isRestrictedRemoteMode()}
             hostId={hostId}
             hostName={hostName}
           />

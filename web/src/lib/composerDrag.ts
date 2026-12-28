@@ -1,4 +1,5 @@
 import type { LocalPathInsertInput } from "./composerHighlight.ts";
+import { readDesktopDroppedFile, type DesktopDroppedPathItem } from "./desktopBridge.ts";
 
 export const CLOWDER_FILE_REF_MIME = "application/x-clowder-file-ref";
 
@@ -8,6 +9,55 @@ export interface ComposerHandle {
   insertLocalPaths: (items: readonly (string | LocalPathInsertInput)[]) => void;
   insertInlineTokens: (tokens: readonly string[]) => void;
   focus: () => void;
+}
+
+/**
+ * Reads dropped local desktop files via the authenticated desktop bridge so they can
+ * be uploaded to a remote host as attachments instead of inserting unreachable local paths.
+ */
+export async function loadRemoteDroppedFiles(
+  items: readonly DesktopDroppedPathItem[],
+): Promise<{ files: File[]; skippedDirs: number; failedCount: number }> {
+  const files: File[] = [];
+  let skippedDirs = 0;
+  let failedCount = 0;
+  for (const item of items) {
+    if (item.isDir) {
+      skippedDirs += 1;
+      continue;
+    }
+    const f = await readDesktopDroppedFile(item);
+    if (f) files.push(f);
+    else failedCount += 1;
+  }
+  return { files, skippedDirs, failedCount };
+}
+
+export function uploadRemoteDroppedItems(
+  items: readonly DesktopDroppedPathItem[],
+  composer: ComposerHandle | null,
+  setNotice: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+): void {
+  void loadRemoteDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
+    if (skippedDirs > 0) {
+      setNotice(
+        L(
+          "跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件",
+          "Uploading folders across devices isn't supported yet — drop individual images or files instead",
+        ),
+      );
+    } else if (failedCount > 0 && files.length === 0) {
+      setNotice(
+        L(
+          "无法读取拖入的本地文件，请点击回形针重新选择",
+          "Failed to read dropped file — click the paperclip button to select it",
+        ),
+      );
+    }
+    if (files.length > 0) composer?.addFiles(files);
+    window.requestAnimationFrame(() => composer?.focus());
+  });
 }
 
 export function extractDroppedFiles(dt: DataTransfer): { files: File[]; skippedDirs: number } {

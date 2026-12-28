@@ -42,7 +42,7 @@ func (s *Server) publishSchedulesChanged() {
 }
 
 func (s *Server) validateRemoteScheduleInput(ctx context.Context, in scheduleInput, existingCheckCmd string) error {
-	if !relay.IsRemoteTunnel(ctx) {
+	if !relay.IsRestrictedRemoteTunnel(ctx) {
 		return nil
 	}
 	if in.CheckCmd != nil && strings.TrimSpace(*in.CheckCmd) != strings.TrimSpace(existingCheckCmd) {

@@ -88,6 +88,7 @@ function enqueueSingleAttachment({
   }
 
   const localPreviewUrl = isImage ? URL.createObjectURL(file) : undefined;
+  const hostId = relayClient.getActiveHostId();
   onDraftChange((prev) => ({
     ...prev,
     attachments: [
@@ -108,13 +109,12 @@ function enqueueSingleAttachment({
   }));
 
   void api
-    .uploadAttachment(file, topicId)
+    .uploadAttachment(file, topicId, hostId || undefined)
     .then((serverAtt) => {
       onDraftChange((prev) => ({
         ...prev,
         attachments: prev.attachments.map((item) => {
           if (item.localId !== localId) return item;
-          if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
           return {
             ...item,
             name: serverAtt.name,
@@ -124,7 +124,7 @@ function enqueueSingleAttachment({
             isText: Boolean(serverAtt.isText),
             lines: serverAtt.lines || item.lines,
             status: "ready",
-            previewUrl: serverAtt.isImage ? serverAtt.url : undefined,
+            previewUrl: localPreviewUrl ?? (serverAtt.isImage ? serverAtt.url : undefined),
             server: serverAtt,
           };
         }),
@@ -361,6 +361,12 @@ function useComposerTextInserters({
   );
 
   const handlePickFilesClick = useCallback(() => {
+    if (relayClient.isRemoteMode()) {
+      // Trigger browser file picker synchronously inside the user gesture so WKWebView/Safari
+      // never blocks the dialog and selected local files upload cleanly to the remote host.
+      fileInputRef.current?.click();
+      return;
+    }
     if (pickingFilesRef.current) return;
     pickingFilesRef.current = true;
     void api
@@ -501,6 +507,10 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
           editorRef.current?.insertTextAtSelection(plain.replace(/\r\n/g, "\n"), savedSel);
         }
       };
+      if (relayClient.isRemoteMode()) {
+        fallbackToFilesOrText();
+        return true;
+      }
       void api
         .readClipboardPaths()
         .then((res) => {

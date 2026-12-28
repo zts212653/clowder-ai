@@ -20,7 +20,7 @@ export function MobileAttachmentPicker({
   const video = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const title = L("添加附件", "Add attachment");
-  const limit = getAttachmentUploadLimitBytes(relayClient.isRemoteMode()) / (1024 * 1024);
+  const limit = getAttachmentUploadLimitBytes(relayClient.isRelayOnlyMode()) / (1024 * 1024);
   const options = [
     { ref: photo, Icon: Camera, label: L("拍照", "Take photo") },
     { ref: video, Icon: Video, label: L("录视频", "Record video") },

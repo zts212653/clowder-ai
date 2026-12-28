@@ -54,6 +54,7 @@ export interface DesktopDroppedPathItem {
   name: string;
   isDir: boolean;
   size?: number;
+  readToken?: string;
 }
 
 export interface DesktopFilesDroppedEvent {
@@ -304,6 +305,18 @@ export async function saveDesktopDownloadBlob(
 
 export const revealDesktopDownload = (token: string): Promise<boolean> =>
   token ? bridgeOk("/download/reveal", { token }) : Promise.resolve(false);
+
+export async function readDesktopDroppedFile(item: DesktopDroppedPathItem): Promise<File | null> {
+  if (item.isDir || !item.readToken) return null;
+  const res = await bridgeFetch(`/dropped-file/${encodeURIComponent(item.readToken)}`, { method: "GET" });
+  if (!res || !res.ok) return null;
+  const blob = await res.blob();
+  const mimeType = (res.headers.get("Content-Type") || blob.type || "application/octet-stream")
+    .split(";")[0]
+    ?.trim() || "application/octet-stream";
+  const name = item.name?.trim() || item.path.split(/[\\/]/).pop() || "file";
+  return new File([blob], name, { type: mimeType });
+}
 
 export interface DesktopPluginAuthResult { ok: boolean; cancelled?: boolean; capturedAt?: string; }
 
@@ -592,6 +605,7 @@ function normalizeFilesDroppedEvent(parsed: Partial<DesktopFilesDroppedEvent>): 
       name: typeof item.name === "string" ? item.name : "",
       isDir: Boolean(item.isDir),
       size: typeof item.size === "number" ? item.size : undefined,
+      readToken: typeof item.readToken === "string" && item.readToken ? item.readToken : undefined,
     }));
   if (items.length === 0) return null;
   return {

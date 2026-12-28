@@ -1,4 +1,4 @@
-import { useEffect, useState, type ImgHTMLAttributes } from "react";
+import { useEffect, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from "react";
 import { useI18n } from "../lib/i18n";
 import { isRelayTunneledMediaPath } from "../lib/mobileSheet";
 import { relayClient } from "../lib/relayClient";
@@ -81,4 +81,23 @@ export function RelayImage({ src, alt = "", className = "", ...rest }: RelayImag
     return <span className={`m-img-skeleton ${className}`.trim()} aria-hidden="true" />;
   }
   return <img src={resolvedUrl} alt={alt} className={className} {...rest} />;
+}
+
+interface RelayVideoProps extends Omit<VideoHTMLAttributes<HTMLVideoElement>, "src" | "poster"> {
+  src: string;
+  poster?: string;
+}
+
+export function RelayVideo({ src, poster, controls, playsInline, ...rest }: RelayVideoProps) {
+  const { resolvedUrl: resolvedSrc } = useRelayMediaUrl(src);
+  const { resolvedUrl: resolvedPoster } = useRelayMediaUrl(poster ?? null);
+  return (
+    <video
+      {...rest}
+      src={resolvedSrc || undefined}
+      poster={resolvedPoster || undefined}
+      controls={controls ?? true}
+      playsInline={playsInline ?? true}
+    />
+  );
 }

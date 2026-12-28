@@ -20,6 +20,8 @@ export interface DesktopMultiHostState {
   activeHostId: string;
   activeHostName: string;
   isRemoteHost: boolean;
+  isFullControl: boolean;
+  isRestrictedRemote: boolean;
   localHost: LocalHostIdentity;
   hosts: RelayHostState[];
   otherHostsInbox: Record<string, CrossHostInboxEntry[]>;
@@ -44,6 +46,9 @@ export function useDesktopMultiHost(): DesktopMultiHostState {
 
   const activeHostId = snap.activeHostId;
   const isRemoteHost = !snap.relayShell && activeHostId !== "";
+  const activeHost = activeHostId ? snap.hosts.find((h) => h.deviceId === activeHostId) : undefined;
+  const isFullControl = !isRemoteHost || Boolean(activeHost?.fullControl);
+  const isRestrictedRemote = isRemoteHost && !isFullControl;
 
   useEffect(() => {
     let alive = true;
@@ -198,6 +203,8 @@ export function useDesktopMultiHost(): DesktopMultiHostState {
     activeHostId,
     activeHostName,
     isRemoteHost,
+    isFullControl,
+    isRestrictedRemote,
     localHost,
     hosts: snap.hosts,
     otherHostsInbox,

@@ -32,6 +32,15 @@ import {
   tryDirectLanStreamRequest,
 } from "./relayLanStream.ts";
 import {
+  computeRelayReconnectDelayMs,
+  enqueueEncryptedTunnelFrame,
+  installRelayWakeListeners,
+  openTunneledSSE,
+  openTunneledWS,
+  runWithIdempotentRetry,
+  type TunnelWSHandlers,
+} from "./relayTunnelWS.ts";
+import {
   buildHandshakeInitBundle,
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
@@ -86,6 +95,7 @@ class RelayClientManager {
   private snapshot: RelayClientSnapshot = {
     relayShell: false,
     remoteMode: false,
+    fullControl: true,
     hosts: [],
     activeHostId: "",
     relayConnected: false,
@@ -108,6 +118,17 @@ class RelayClientManager {
 
   isRelayShell(): boolean { return this.relayShell; }
   isRemoteMode(): boolean { return this.relayShell || this.activeHostId !== ""; }
+  /** True for local desktop AND mutually-paired same-sovereignty desktop hosts (OwnedNode). */
+  isFullControlMode(): boolean {
+    if (!this.isRemoteMode()) return true;
+    if (this.relayShell) return false;
+    const sess = this.sessions.get(this.activeHostId);
+    if (sess && typeof sess.fullControl === "boolean") return sess.fullControl;
+    const host = this.hosts.get(this.activeHostId);
+    return Boolean(host?.fullControl ?? host?.ownedNode);
+  }
+  /** True only for restricted remote clients (e.g. mobile PWA or older un-upgraded remote hosts). */
+  isRestrictedRemoteMode(): boolean { return this.isRemoteMode() && !this.isFullControlMode(); }
   isDirectLan(deviceId?: string): boolean {
     const id = deviceId || this.activeHostId;
     if (!id) return false;
@@ -326,18 +347,12 @@ class RelayClientManager {
   }
 
   private installWakeListeners(): void {
-    if (this.wakeInstalled || typeof window === "undefined") return;
+    if (this.wakeInstalled) return;
     this.wakeInstalled = true;
-    const onWake = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      this.wakeAndVerify();
-    };
-    window.addEventListener("online", onWake);
-    window.addEventListener("focus", onWake);
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onWake);
-    window.setInterval(() => {
-      if (!shouldSkipHiddenIdleProbe()) this.probeIdleSessions();
-    }, 25000);
+    installRelayWakeListeners(
+      () => this.wakeAndVerify(),
+      () => { if (!shouldSkipHiddenIdleProbe()) this.probeIdleSessions(); },
+    );
   }
 
   private probeIdleSessions(): void {
@@ -463,13 +478,11 @@ class RelayClientManager {
     if (this.remoteDisabled || this.reconnectTimers.has(key)) return;
     if (!Array.from(this.hosts.values()).some((h) => this.socketKey(h.relayUrl, h.token) === key)) return;
     const attempt = plannedRestart ? 0 : (this.reconnectAttempts.get(key) ?? 0);
-    const delays = [600, 1200, 2500, 5000];
-    const delay = plannedRestart ? 300 + Math.floor(Math.random() * 600) : delays[Math.min(attempt, delays.length - 1)];
+    const delay = computeRelayReconnectDelayMs(attempt, plannedRestart);
     this.reconnectAttempts.set(key, attempt + 1);
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(key);
-      if (this.remoteDisabled) return;
-      void this.openOrGetSocket(relayUrl, token).catch(() => this.scheduleSocketReconnect(relayUrl, token));
+      if (!this.remoteDisabled) void this.openOrGetSocket(relayUrl, token).catch(() => this.scheduleSocketReconnect(relayUrl, token));
     }, delay);
     this.reconnectTimers.set(key, timer);
   }
@@ -528,6 +541,7 @@ class RelayClientManager {
           }
           host.deviceName = resp.deviceName || host.deviceName;
           host.daemonVersion = resp.daemonVersion;
+          host.fullControl = !this.relayShell && Boolean(resp.fullControl);
           host.online = true;
           host.statusKnown = true;
           host.sessionReady = true;
@@ -689,30 +703,18 @@ class RelayClientManager {
   }
 
   private sendEncrypted(sess: LiveSession, frame: TunnelFrame): Promise<void> {
-    const run = async (): Promise<void> => {
-      if (this.sessionById.get(sess.sessionId) !== sess) {
-        throw new Error(formatRelayDropReason("session_closed"));
-      }
-      const host = this.hosts.get(sess.deviceId);
-      if (!host) throw new Error(tr("目标设备不存在", "Target device does not exist"));
-      // Pre-check UTF-8 plaintext + outer envelope size BEFORE opening/encrypting so oversized
-      // payloads never advance cipher seq or tear down concurrent chat/SSE traffic.
-      const pt = encodeTunnelFrameWithinBudget(frame, sess.deviceId, sess.sessionId);
-      const ws = sess.directWs ?? (await this.openOrGetSocket(host.relayUrl, host.token));
-      if (this.sessionById.get(sess.sessionId) !== sess) {
-        throw new Error(formatRelayDropReason("session_closed"));
-      }
-      const { seq, ctB64 } = await sess.cipher.sealBytes(pt);
-      if (ws.readyState !== (typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1)) {
-        throw new Error(formatRelayDropReason(sess.directWs ? "session_closed" : "relay_disconnected"));
-      }
-      ws.send(JSON.stringify({
-        op: "frame", deviceId: sess.deviceId, sessionId: sess.sessionId, seq, ct: ctB64,
-      }));
-    };
-    const next = sess.sendChain.catch(() => {}).then(run);
-    sess.sendChain = next.catch(() => {});
-    return next;
+    return enqueueEncryptedTunnelFrame({
+      sess,
+      isCurrent: () => this.sessionById.get(sess.sessionId) === sess,
+      encodePlaintext: () => encodeTunnelFrameWithinBudget(frame, sess.deviceId, sess.sessionId),
+      resolveSocket: async () => {
+        const host = this.hosts.get(sess.deviceId);
+        if (!host) throw new Error(tr("目标设备不存在", "Target device does not exist"));
+        return sess.directWs ?? this.openOrGetSocket(host.relayUrl, host.token);
+      },
+      closedMessage: () => formatRelayDropReason("session_closed"),
+      disconnectedMessage: (direct) => formatRelayDropReason(direct ? "session_closed" : "relay_disconnected"),
+    });
   }
 
   async request(
@@ -725,31 +727,18 @@ class RelayClientManager {
     const payload = await encodeTunnelRequestPayload(init);
     const timeoutMs = init?.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 25000;
     const isIdempotent = payload.method === "GET" || payload.method === "HEAD";
-    try {
-      return await this.sendTunneledRequest(path, payload, timeoutMs, deviceId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const retryable = isIdempotent && (msg === formatRelayDropReason("relay_disconnected") || msg === formatRelayDropReason("session_closed"));
-      if (!retryable) throw err;
-      await new Promise((r) => setTimeout(r, 500));
-      return this.sendTunneledRequest(path, payload, timeoutMs, deviceId);
-    }
-  }
-
-  private async sendTunneledRequest(
-    path: string,
-    payload: { method: string; headers: Record<string, string>; bodyB64?: string },
-    timeoutMs: number,
-    deviceId?: string,
-  ): Promise<TunneledResponse> {
-    const sess = await this.ensureSession(deviceId);
-    return dispatchTunneledHttpFrame(
-      sess,
-      path,
-      payload,
-      timeoutMs,
-      (s, frame) => this.sendEncrypted(s, frame),
-      (s) => void this.probeSessionOrReset(s),
+    return runWithIdempotentRetry(
+      isIdempotent,
+      (msg) => msg === formatRelayDropReason("relay_disconnected") || msg === formatRelayDropReason("session_closed"),
+      async () =>
+        dispatchTunneledHttpFrame(
+          await this.ensureSession(deviceId),
+          path,
+          payload,
+          timeoutMs,
+          (s, frame) => this.sendEncrypted(s, frame),
+          (s) => void this.probeSessionOrReset(s),
+        ),
     );
   }
 
@@ -760,27 +749,29 @@ class RelayClientManager {
     deviceId?: string,
   ): () => void {
     const targetId = deviceId || this.activeHostId;
-    const sseId = randomId("e");
-    let closed = false;
-    let activeSess: LiveSession | null = null;
+    return openTunneledSSE({
+      sseId: randomId("e"),
+      path,
+      ensureSession: () => this.ensureSession(targetId),
+      sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
+      onEvent,
+      onClose,
+    });
+  }
 
-    void this.ensureSession(targetId)
-      .then(async (sess) => {
-        if (closed) return;
-        activeSess = sess;
-        sess.sseStreams.set(sseId, { id: sseId, path, buffer: "", onEvent, onClose: () => { if (!closed) onClose?.(); } });
-        await this.sendEncrypted(sess, { t: "sse_open", id: sseId, path });
-      })
-      .catch(() => { if (!closed) onClose?.(); });
-
-    return () => {
-      if (closed) return;
-      closed = true;
-      if (activeSess) {
-        activeSess.sseStreams.delete(sseId);
-        void this.sendEncrypted(activeSess, { t: "sse_close", id: sseId }).catch(() => {});
-      }
-    };
+  openWS(
+    path: string,
+    handlers: TunnelWSHandlers,
+    deviceId?: string,
+  ): { send: (data: string | Uint8Array) => void; close: () => void } {
+    const targetId = deviceId || this.activeHostId;
+    return openTunneledWS({
+      wsId: randomId("w"),
+      path,
+      handlers,
+      ensureSession: () => this.ensureSession(targetId),
+      sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
+    });
   }
 
   acquireBlobUrl(path: string, deviceId = this.activeHostId, retry = 0) {

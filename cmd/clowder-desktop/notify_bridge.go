@@ -247,6 +247,9 @@ type desktopBridge struct {
 	downloadMu   sync.RWMutex
 	downloadCtrl desktopDownloadHandler
 
+	droppedMu     sync.Mutex
+	droppedTokens map[string]droppedFileGrant
+
 	mu             sync.Mutex
 	onUIReady      func()
 	clients        map[chan bridgeSSEEvent]struct{}
@@ -255,10 +258,11 @@ type desktopBridge struct {
 }
 
 type desktopDroppedPathItem struct {
-	Path  string `json:"path"`
-	Name  string `json:"name"`
-	IsDir bool   `json:"isDir"`
-	Size  int64  `json:"size,omitempty"`
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	IsDir     bool   `json:"isDir"`
+	Size      int64  `json:"size,omitempty"`
+	ReadToken string `json:"readToken,omitempty"`
 }
 
 type desktopFilesDroppedEvent struct {
@@ -367,6 +371,7 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	b.registerSystemRoutes(mux)
 	b.registerPluginAuthRoutes(mux)
 	b.registerDownloadRoutes(mux)
+	b.registerDroppedFileRoutes(mux)
 	mux.HandleFunc("/events", b.handleEvents)
 
 	b.server = &http.Server{
@@ -510,7 +515,7 @@ func (b *desktopBridge) EmitFilesDropped(ev desktopFilesDroppedEvent) {
 	if len(ev.Items) == 0 {
 		return
 	}
-	b.emitSSE("files_dropped", ev)
+	b.emitSSE("files_dropped", b.attachDroppedFileTokens(ev))
 }
 
 func buildDesktopFilesDroppedEvent(rawPaths []string, details *application.DropTargetDetails) desktopFilesDroppedEvent {

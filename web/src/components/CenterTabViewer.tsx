@@ -229,11 +229,13 @@ function FileTabMediaBody({
   const fileActions = useFileActions();
   const [videoRetry, setVideoRetry] = useState(0);
   const isVideo = previewKind === "video" && Boolean(data.rawUrl);
+  const isTunneledStream =
+    Boolean(data.rawUrl) && (previewKind === "video" || previewKind === "pdf" || previewKind === "audio");
   const remoteBlocked = Boolean(
     isVideo && relayClient.isRelayOnlyMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
   );
-  const { resolvedUrl: resolvedVideoUrl } = useRelayMediaUrl(
-    isVideo && !remoteBlocked ? data.rawUrl : null,
+  const { resolvedUrl: resolvedMediaUrl } = useRelayMediaUrl(
+    isTunneledStream && !remoteBlocked ? data.rawUrl : null,
     undefined,
     videoRetry,
   );
@@ -261,13 +263,15 @@ function FileTabMediaBody({
     );
   }
   if (previewKind === "pdf" && data.rawUrl) {
-    return <iframe src={data.rawUrl} title={data.name} className="center-viewer-embed" />;
+    return resolvedMediaUrl
+      ? <iframe src={resolvedMediaUrl} title={data.name} className="center-viewer-embed" />
+      : <div className="md-file-modal-state">{L("正在读取文件…", "Loading file…")}</div>;
   }
   if (previewKind === "video" && data.rawUrl) {
     return (
       <div className="center-viewer-media-wrap">
         <VideoPreviewPlayer
-          src={resolvedVideoUrl || ""}
+          src={resolvedMediaUrl || ""}
           title={data.name}
           sizeBytes={data.size}
           downloadHref={remoteBlocked ? undefined : downloadHref}
@@ -289,7 +293,7 @@ function FileTabMediaBody({
       <Music size={28} className="center-viewer-fallback-ico" />
       <div className="center-viewer-fallback-title">{data.name}</div>
       <div className="center-viewer-fallback-sub">{formatBytes(data.size)}</div>
-      <audio controls src={data.rawUrl} className="center-viewer-audio" />
+      <audio controls src={resolvedMediaUrl || ""} className="center-viewer-audio" />
     </div>
   );
 }
@@ -331,10 +335,11 @@ function FileTabPreviewBody(props: FileTabPreviewBodyProps) {
   if (previewKind === "dir" && data) {
     return <FileTabDirectoryView data={data} onOpenFile={props.onOpenFile} />;
   }
-  if (showRenderedHtml && data?.sandboxUrl) {
+  if (showRenderedHtml && (data?.sandboxUrl || typeof data?.content === "string")) {
     return (
       <iframe
-        src={data.sandboxUrl}
+        src={data?.sandboxUrl || undefined}
+        srcDoc={data?.sandboxUrl ? undefined : data?.content}
         title={data.name}
         sandbox="allow-scripts allow-downloads"
         allowFullScreen
@@ -409,7 +414,16 @@ function resolveFileTabModes(
       !data.isDir &&
       isMarkdownFileName(data.name || tabTitle),
   );
-  const isHtmlPreviewable = Boolean(data && previewKind === "html" && data.sandboxUrl);
+  const isHtmlPreviewable = Boolean(
+    data &&
+      !data.isImage &&
+      !data.isBinary &&
+      !data.isDir &&
+      ((previewKind === "html" && data.sandboxUrl) ||
+        (relayClient.isRemoteMode() &&
+          (previewKind === "html" || /\.html?$/i.test(data.name || tabTitle)) &&
+          typeof data.content === "string")),
+  );
   const showRenderedMd = isMd && richMode === "render";
   const showRenderedHtml = isHtmlPreviewable && richMode === "render";
   const isCodeView = Boolean(

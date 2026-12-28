@@ -443,7 +443,7 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
 
   const canShare = Boolean(
     props.shareContext &&
-      !relayClient.isRemoteMode() &&
+      !relayClient.isRestrictedRemoteMode() &&
       !props.fallbackRef &&
       ((props.shareContext.friends?.length ?? 0) > 0 ||
         (props.shareContext.catGroups?.length ?? 0) > 0),

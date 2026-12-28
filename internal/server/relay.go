@@ -19,6 +19,9 @@ func EmbeddedWebFS() (fs.FS, error) {
 // SetRelayManager wires the optional remote E2EE relay tunnel manager onto the HTTP server.
 func (s *Server) SetRelayManager(mgr *relay.Manager) {
 	s.remoteState.relay = mgr
+	if mgr != nil {
+		mgr.SetTunnelWSHandler(s.handleTunnelWS)
+	}
 	if mgr != nil && s.engine != nil {
 		mgr.SetStatusObserver(func(status relay.StatusView) {
 			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{

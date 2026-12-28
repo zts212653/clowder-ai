@@ -177,3 +177,17 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
     return presentDesktopDownloadResult({ error: detail }, suggestedName);
   }
 }
+
+/** Intercepts an `<a download>` click when viewing a remote host so `/api/v1/` (or blob) downloads tunnel cleanly. */
+export function interceptRemoteDownloadClick(
+  e: { preventDefault: () => void },
+  href: string,
+  suggestedName?: string,
+  apiOnly = true,
+): boolean {
+  if (!relayClient.isRemoteMode()) return false;
+  if (apiOnly && !href.startsWith("/api/v1/")) return false;
+  e.preventDefault();
+  void downloadFileFromHref(href, suggestedName);
+  return true;
+}

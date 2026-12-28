@@ -22,6 +22,7 @@ import {
   waitForRestartRecovery,
 } from "../../lib/desktopSystem";
 import { useI18n } from "../../lib/i18n";
+import { relayClient } from "../../lib/relayClient";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 
 function formatRuntimeSummary(
@@ -320,8 +321,9 @@ export function useSystemRuntimeState(hasDesktopSystem: boolean) {
 
 export function SystemRuntimeControls({ ctrl }: { ctrl: ReturnType<typeof useSystemRuntimeState> }) {
   const { L } = useI18n();
-  const desktopApp = isDesktopApp();
-  const hasDesktopSystem = supportsDesktopSystemControls();
+  const isRemote = relayClient.isRemoteMode();
+  const desktopApp = isDesktopApp() && !isRemote;
+  const hasDesktopSystem = supportsDesktopSystemControls() && !isRemote;
 
   const canRestart = Boolean(ctrl.desktopState?.canRestart || ctrl.runtime?.canRestart);
   const canOpenLocal = Boolean(hasDesktopSystem || ctrl.runtime?.canOpenLocalPaths);

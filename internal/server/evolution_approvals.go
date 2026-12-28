@@ -12,7 +12,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -476,7 +475,7 @@ func (s *Server) rejectAgentOrCLIRequest(w http.ResponseWriter, r *http.Request,
 	return false
 }
 func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, msg string) bool {
-	if relay.IsRemoteTunnel(r.Context()) || isAgentOrCLIRequest(r) {
+	if !isOwnerControlRequest(r) || isAgentOrCLIRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New(msg))
 		return true
 	}

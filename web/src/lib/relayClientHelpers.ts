@@ -14,7 +14,10 @@ import {
   type PairedHost,
 } from "./relayCrypto.ts";
 import { isAndroidApp, isAndroidKeepAliveActive } from "./androidBridge.ts";
+import { routeTunnelWSFrame, teardownTunnelWSStreams, type ActiveWS } from "./relayTunnelWS.ts";
 import { tr } from "./i18n.ts";
+
+export type { ActiveWS };
 import type { Locale } from "./api.ts";
 
 export interface PairPayloadOptions {
@@ -28,6 +31,7 @@ export interface RelayHostState extends PairedHost {
   online: boolean;
   statusKnown: boolean;
   sessionReady: boolean;
+  fullControl?: boolean;
   via?: "lan" | "relay";
   latencyMs?: number;
   lastError?: string;
@@ -37,6 +41,7 @@ export interface RelayHostState extends PairedHost {
 export interface RelayClientSnapshot {
   relayShell: boolean;
   remoteMode: boolean;
+  fullControl: boolean;
   hosts: RelayHostState[];
   activeHostId: string;
   activeHostVia?: "lan" | "relay";
@@ -64,11 +69,12 @@ export interface HandshakeResp {
   daemonEphPub: string;
   daemonNonce: string;
   paired?: boolean;
+  fullControl?: boolean;
   sig: string;
 }
 
 export interface TunnelFrame {
-  t: "http_req" | "http_res" | "sse_open" | "sse_chunk" | "sse_close" | "ping" | "pong";
+  t: "http_req" | "http_res" | "sse_open" | "sse_chunk" | "sse_close" | "ws_open" | "ws_msg" | "ws_close" | "ping" | "pong";
   id?: string;
   method?: string;
   path?: string;
@@ -76,6 +82,7 @@ export interface TunnelFrame {
   headers?: Record<string, string>;
   bodyB64?: string;
   bodyEnc?: string;
+  bin?: boolean;
   chunk?: string;
   error?: string;
 }
@@ -109,11 +116,13 @@ export interface LiveSession {
   deviceId: string;
   sessionId: string;
   cipher: BrowserSessionCipher;
+  fullControl?: boolean;
   directWs?: WebSocket;
   directAddr?: string;
   via?: "lan" | "relay";
   pendingHttp: Map<string, PendingHTTP>;
   sseStreams: Map<string, ActiveSSE>;
+  wsStreams: Map<string, ActiveWS>;
   sendChain: Promise<void>;
   recvChain: Promise<void>;
 }
@@ -506,7 +515,8 @@ export async function verifyHandshakeRespAndDerive(
   const cipher = await BrowserSessionCipher.derive(hs.sessionId, hs.clientEphPriv, b64uDecode(resp.daemonEphPub), t2);
   return {
     deviceId: hs.deviceId, sessionId: hs.sessionId, cipher,
-    pendingHttp: new Map(), sseStreams: new Map(),
+    fullControl: Boolean(resp.fullControl),
+    pendingHttp: new Map(), sseStreams: new Map(), wsStreams: new Map(),
     sendChain: Promise.resolve(), recvChain: Promise.resolve(),
   };
 }
@@ -551,9 +561,11 @@ export function buildRelaySnapshot(params: {
   const activeHost = params.activeHostId
     ? hosts.find((h) => h.deviceId === params.activeHostId)
     : undefined;
+  const fullControl = !params.remoteMode || (!params.relayShell && Boolean(activeHost?.fullControl ?? activeHost?.ownedNode));
   return {
     relayShell: params.relayShell,
     remoteMode: params.remoteMode,
+    fullControl,
     hosts,
     activeHostId: params.activeHostId,
     activeHostVia: activeHost?.via,
@@ -703,6 +715,8 @@ export function routeDecryptedTunnelFrame(
       sess.sseStreams.delete(tf.id);
       stream.onClose?.();
     }
+  } else {
+    routeTunnelWSFrame(sess.wsStreams, tf);
   }
 }
 
@@ -755,6 +769,7 @@ export function teardownLiveSession(sess: LiveSession, reason: string): void {
     s.onClose?.();
   }
   sess.sseStreams.clear();
+  teardownTunnelWSStreams(sess.wsStreams, reason);
 }
 
 export async function decodeTunneledHttpResponse(tf: TunnelFrame): Promise<TunneledResponse> {

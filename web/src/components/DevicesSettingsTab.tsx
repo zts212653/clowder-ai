@@ -364,15 +364,17 @@ function DevicesOverviewBody({
           />
         )}
 
-        <DevicesConnectedHostsSection
-          hosts={relaySnap.hosts}
-          localDeviceId={s.status?.deviceId}
-          localDeviceName={s.deviceName.trim() || s.status?.deviceName}
-          onSwitchHost={(deviceId) => {
-            onClose();
-            relayClient.setActiveHost(deviceId);
-          }}
-        />
+        {!relayClient.isRemoteMode() && (
+          <DevicesConnectedHostsSection
+            hosts={relaySnap.hosts}
+            localDeviceId={s.status?.deviceId}
+            localDeviceName={s.deviceName.trim() || s.status?.deviceName}
+            onSwitchHost={(deviceId) => {
+              onClose();
+              relayClient.setActiveHost(deviceId);
+            }}
+          />
+        )}
 
         {s.loading ? (
           <div className="devices-loading">{L("正在读取设备状态…", "Loading device status…")}</div>

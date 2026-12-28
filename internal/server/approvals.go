@@ -231,14 +231,14 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 			return true
 		}
 		if payload, pErr := parseEvolutionPayload(approval.PayloadJSON); pErr == nil &&
-			payload.Delete && relay.IsRemoteTunnel(r.Context()) &&
+			payload.Delete && relay.IsRestrictedRemoteTunnel(r.Context()) &&
 			!strings.EqualFold(strings.TrimSpace(decision), "reject") {
 			writeErr(w, http.StatusForbidden, errors.New("永久删除活记忆仅限本机桌面端批准，手机远程端可查看详情或拒绝"))
 			return true
 		}
 		return false
 	case store.ActionFeedbackDraft:
-		if !isLoopbackRequest(r) {
+		if !isOwnerControlRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 			return true
 		}

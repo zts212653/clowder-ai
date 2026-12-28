@@ -13,6 +13,8 @@ import {
 } from "../lib/api";
 import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/companionGreeting";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
+import { uploadRemoteDroppedItems } from "../lib/composerDrag";
+import { relayClient } from "../lib/relayClient";
 import { NEW_TOPIC_DRAFT_KEY, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
 import {
@@ -199,10 +201,14 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       dragDepthRef.current = 0;
       setDragActive(false);
       setDropNotice("");
+      if (relayClient.isRemoteMode()) {
+        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
+        return;
+      }
       composerRef.current?.insertLocalPaths(ev.items);
       window.requestAnimationFrame(() => composerRef.current?.focus());
     });
-  }, [composerRef]);
+  }, [composerRef, L]);
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
@@ -411,7 +417,7 @@ function DraftDropOverlay() {
       <div className="drop-overlay-card">
         <Upload size={22} />
         <span>
-          {supportsDesktopFileDrop()
+          {supportsDesktopFileDrop() && !relayClient.isRemoteMode()
             ? L("松手插入文件路径到输入框", "Drop to insert file paths")
             : L("松手添加图片或文件到首条消息", "Drop to attach images or files")}
         </span>

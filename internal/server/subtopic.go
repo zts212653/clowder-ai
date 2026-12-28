@@ -25,7 +25,7 @@ func (s *Server) handleSpawnSubtopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		if len(body.ProjectPaths) > 0 {
 			writePermissionDenied(w, errRemoteProjectPathForbidden.Error())
 			return

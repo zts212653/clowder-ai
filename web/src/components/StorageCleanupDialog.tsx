@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type StorageEntry } from "../lib/api";
+import { relayClient } from "../lib/relayClient";
 import { storageSize as size, isOpenPRWorktree } from "../lib/storage";
 
 type BilingualFn = (zh: string, en: string) => string;
@@ -52,7 +53,9 @@ function WorktreeTargets({ targets, L }: { targets: StorageEntry[]; L: Bilingual
         <p>{targets.length > 1 && <strong>{e.name} · {size(e.bytes)}<br /></strong>}{e.path}</p>
         {!!e.worktreeStatus?.ignored?.length && <small>{L("以下 Git 忽略项随目录一起移除", "Ignored items below will be removed with the folder")}</small>}
         <WorktreePaths status={e.worktreeStatus} L={L} />
-        <button className="storage-link" onClick={() => void api.revealStorage(e.path, true).catch(err => setError(String(err)))}>{L("打开文件夹", "Open folder")}</button>
+        {!relayClient.isRemoteMode() && (
+          <button className="storage-link" onClick={() => void api.revealStorage(e.path, true).catch(err => setError(String(err)))}>{L("打开文件夹", "Open folder")}</button>
+        )}
       </div>)}
     </section>)}
     {error && <p role="alert">{error}</p>}
