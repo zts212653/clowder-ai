@@ -421,10 +421,11 @@ func (m *Manager) fetchGitHubPlugins(ctx context.Context, st *discoverState, now
 		m.storeGitHubDiscoverCache(st, now, "github", updAt, items)
 		return items, "github", updAt, ""
 	}
+	msg := formatDiscoverFetchError(ghErr)
 	if catalogErr != nil {
-		return nil, "github", "", fmt.Sprintf("预聚合索引与 GitHub 直连均失败: %v", ghErr)
+		return nil, "github", "", fmt.Sprintf("预聚合索引与 GitHub 直连均失败：%s", msg)
 	}
-	return nil, "github", "", ghErr.Error()
+	return nil, "github", "", msg
 }
 
 func (m *Manager) storeGitHubDiscoverCache(st *discoverState, now time.Time, src, upd string, list []DiscoveredPlugin) {
