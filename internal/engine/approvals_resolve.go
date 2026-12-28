@@ -208,6 +208,17 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		return updated, nil
 	}
 	resVal, execSummary, execErr := handler.Execute(ctx, settled)
+	// Evolution version checks fail before any target mutation. Keep the original
+	// task pending and use ResolveApproval's error path (SSE, no receipt or wake).
+	var conflict *ApprovalPreflightError
+	if settled.DecidedAt != nil && settled.ActionType == ActionEvolutionApply && errors.As(execErr, &conflict) &&
+		(conflict.Code == "profile_version_conflict" || conflict.Code == "memory_version_conflict") {
+		pending, err := e.store.RevertApprovalToPendingCAS(persistCtx, settled.ID)
+		if err != nil {
+			return settled, fmt.Errorf("恢复待审批状态失败: %w", err)
+		}
+		return pending, conflict
+	}
 	resJSON := ""
 	if resVal != nil {
 		if raw, mErr := json.Marshal(resVal); mErr == nil {

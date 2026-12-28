@@ -20,6 +20,7 @@ type ApprovalPreflightHandler interface {
 type ApprovalPreflightError struct {
 	Code, Message, TargetType, TargetID, Field, CurrentContent string
 	ExpectedVersion, CurrentVersion                            int64
+	RefreshRequired                                            bool // The conflict is known but the latest target could not be read.
 }
 
 func (e *ApprovalPreflightError) Error() string {

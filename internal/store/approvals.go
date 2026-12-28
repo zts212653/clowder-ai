@@ -299,6 +299,26 @@ func (s *Store) ResolveApprovalCAS(
 	return a, n > 0, nil
 }
 
+// RevertApprovalToPendingCAS releases only an in-flight evolution decision whose
+// version-checked write did not happen. Never revive a recorded failure or success.
+func (s *Store) RevertApprovalToPendingCAS(ctx context.Context, id string) (Approval, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET status = 'pending',
+		chosen_option = '', decision_reason = '', decided_by = '', decided_at = '',
+		attention_json = '', updated_at = ?
+		WHERE id = ? AND kind = 'action' AND action_type = 'evolution.apply'
+		AND status = 'approved' AND exec_status = 'none'`, now, id)
+	if err != nil {
+		return Approval{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Approval{}, err
+	} else if n == 0 {
+		return Approval{}, errors.New("审批状态已改变，请刷新后重试")
+	}
+	return s.GetApproval(ctx, id)
+}
+
 // CancelApprovalCAS atomically cancels a still-pending or deferred approval.
 func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())

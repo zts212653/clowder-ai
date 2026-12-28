@@ -159,6 +159,11 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 			return nil, "", err
 		}
 		if err := mgr.DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
+			// A version conflict here (memory edited between preflight and delete) must take the
+			// same structured 409 path as updates, never an opaque failure or a success receipt.
+			if errors.Is(err, companion.ErrMemoryVersionConflict) {
+				return nil, "", h.executionConflict(ctx, payload, expected)
+			}
 			return nil, "", err
 		}
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil
@@ -206,9 +211,27 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		}
 	}
 	if err != nil {
+		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
+			return nil, "", h.executionConflict(ctx, payload, expected)
+		}
 		return nil, "", err
 	}
 	return result, fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion), nil
+}
+
+// executionConflict builds the structured conflict for a write that raced a newer target
+// version. It never reuses the preflight-time state: if the current target cannot be read, the
+// conflict carries no version/content and asks the client to refresh.
+func (h *evolutionApplyHandler) executionConflict(ctx context.Context, payload evolutionPayload, expected int64) *engine.ApprovalPreflightError {
+	code := payload.TargetType + "_version_conflict"
+	fresh, err := h.server.readEvolutionTarget(context.WithoutCancel(ctx), payload.TargetType, payload.TargetID, payload.Field)
+	if err != nil {
+		return &engine.ApprovalPreflightError{Code: code, TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field,
+			ExpectedVersion: expected, RefreshRequired: true,
+			Message: "起草基线已过期，且暂时读不到最新内容，请刷新后重新确认"}
+	}
+	return evolutionPreflightError(code,
+		fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, fresh.Version), payload, expected, fresh)
 }
 func parseEvolutionPayload(raw string) (evolutionPayload, error) {
 	var p evolutionPayload
@@ -484,10 +507,16 @@ func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, m
 func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent bool) {
 	fields := map[string]any{
 		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
-		"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion,
+		"expectedVersion": pre.ExpectedVersion,
 	}
-	if includeContent {
-		fields["currentContent"] = pre.CurrentContent
+	if pre.RefreshRequired {
+		// Latest state unknown: do not ship a stale version/content as "current".
+		fields["refreshRequired"] = true
+	} else {
+		fields["currentVersion"] = pre.CurrentVersion
+		if includeContent {
+			fields["currentContent"] = pre.CurrentContent
+		}
 	}
 	writeErrWithFields(w, http.StatusConflict, pre, fields)
 }
