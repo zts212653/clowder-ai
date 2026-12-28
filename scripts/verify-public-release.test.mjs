@@ -10,8 +10,10 @@ import test from "node:test";
 import {
   awaitHelperPid,
   buildIsolatedEnv,
+  canonicalizePath,
   downloadHttps,
   extractAssetRefs,
+  isSamePath,
   parseChecksumIndex,
   parseTagFromReleaseLocation,
   prepareWindowsHelper,
@@ -160,7 +162,40 @@ test("persisted project presence rejects missing record and field mismatches", (
   assert.throws(() => verifyProjectPresence({ projects: [] }, expected), /missing from/);
   assert.throws(() => verifyProjectPresence({ projects: [{ id: "proj-1", name: "wrong", path: "/tmp/smoke-project" }] }, expected), /name mismatch/);
   assert.throws(() => verifyProjectPresence({ projects: [{ id: "proj-1", name: "smoke", path: "/tmp/other" }] }, expected), /path mismatch/);
+  assert.throws(() => verifyProjectPresence({ projects: [{ id: "proj-1", name: "smoke", path: "" }] }, { id: "proj-1", name: "smoke", path: process.cwd() }), /path mismatch/);
   assert.throws(() => verifyProjectPresence({ nope: true }, expected), /missing projects array/);
+});
+
+test("canonical path comparison aligns Windows 8.3 short paths, casing, symlinks and withTempRoot", async () => {
+  const winOpts = {
+    platform: "win32",
+    realpath: (p) => {
+      if (p.includes("nonexistent")) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return p.replace(/RUNNER~1/i, "runneradmin");
+    },
+  };
+  const shortProj = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\clowder-public-verify-abc\\smoke-project";
+  const longProj = "c:\\Users\\runneradmin\\AppData\\Local\\Temp\\clowder-public-verify-abc\\smoke-project";
+  assert.equal(isSamePath(shortProj, longProj, winOpts), true);
+  assert.equal(isSamePath(`${shortProj}\\nonexistent.db`, `${longProj}\\nonexistent.db`, winOpts), true);
+  assert.equal(isSamePath(shortProj, "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\other", winOpts), false);
+  assert.equal(
+    verifyProjectPresence(
+      { projects: [{ id: "p-win", name: "smoke", path: longProj }] },
+      { id: "p-win", name: "smoke", path: shortProj },
+      winOpts,
+    ).id,
+    "p-win",
+  );
+  await withTempRoot(async (root) => {
+    assert.equal(root, fs.realpathSync.native(root));
+    assert.equal(canonicalizePath(root), root);
+    const realDir = path.join(root, "real-proj");
+    const linkDir = path.join(root, "link-proj");
+    fs.mkdirSync(realDir);
+    try { fs.symlinkSync(realDir, linkDir, "dir"); } catch { return; }
+    assert.equal(verifyProjectPresence({ projects: [{ id: "p-sym", name: "smoke", path: realDir }] }, { id: "p-sym", name: "smoke", path: linkDir }).id, "p-sym");
+  });
 });
 
 test("offline HTTP stub covers health/assets, write/read, HTML spoof and missing persistence", async () => {
