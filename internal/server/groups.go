@@ -474,9 +474,10 @@ func (s *Server) handleGetGroups(w http.ResponseWriter, r *http.Request) {
 	if s.remoteState.groups == nil {
 		p := s.currentHostRelayPolicy()
 		writeJSON(w, http.StatusOK, friends.GroupSnapshotView{
-			HubAvailable:        false,
-			PublicRelayDisabled: p.DisablePublicRelay,
-			Groups:              []friends.GroupView{},
+			HubAvailable:            false,
+			PublicRelayDisabled:     p.DisablePublicRelay,
+			PreferDirectFriendTopic: p.PreferDirectFriendTopic,
+			Groups:                  []friends.GroupView{},
 		})
 		return
 	}

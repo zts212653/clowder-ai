@@ -382,9 +382,11 @@ function TopicSceneSlot({
             friends: extras.friendsSnapshot?.friends ?? [],
             catGroups: extras.groupsSnapshot?.groups ?? [],
             myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
-            catGroupsHubAvailable: extras.groupsSnapshot
-              ? extras.groupsSnapshot.hubAvailable !== false
-              : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl),
+            catGroupsHubAvailable:
+              (extras.groupsSnapshot
+                ? extras.groupsSnapshot.hubAvailable !== false
+                : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl)) &&
+              !extras.groupsSnapshot?.preferDirectFriendTopic,
             onJumpToTopic: (topicId) => {
               openTopicById(topicId);
               workbench.setSceneExpanded(false);

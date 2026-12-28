@@ -790,6 +790,36 @@ func TestEnsureFriendTopicUnifiesOntoTwoPersonCatGroup(t *testing.T) {
 		t.Fatalf("expected remote mobile open to reuse 2-person group topic %s, got %s", tp3.ID, tpRemote.ID)
 	}
 	postJSON(t, srvA.Handler(), "/api/v1/groups/"+groupID1+"/files/f1/materialize", `{}`, http.StatusForbidden, nil, withRemoteTunnel)
+
+	// 6) Host policy PreferDirectFriendTopic keeps 1v1 open & work share on clowder:friend:*
+	// even while the relay hub and multi-person Cat Groups remain available.
+	rmA.SetPolicy(relay.Policy{PreferDirectFriendTopic: true})
+	var gSnap friends.GroupSnapshotView
+	mustJSON(t, doReq(t, srvA.Handler(), http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
+	if !gSnap.HubAvailable || !gSnap.PreferDirectFriendTopic {
+		t.Fatalf("expected hubAvailable=true and preferDirectFriendTopic=true, got %+v", gSnap)
+	}
+	var tpDirect store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpDirect)
+	if tpDirect.ExternalKey != store.FriendTopicExternalKey(devB) {
+		t.Fatalf("expected dedicated friend topic %q under PreferDirectFriendTopic, got %q", store.FriendTopicExternalKey(devB), tpDirect.ExternalKey)
+	}
+	if rec := doReq(t, srvA.Handler(), http.MethodPost, "/api/v1/friends/send", map[string]any{
+		"friend": devB, "text": "直传校验", "topicId": tpDirect.ID, "directHuman": true,
+	}); rec.Code == http.StatusBadRequest {
+		t.Fatalf("directHuman send on PreferDirectFriendTopic topic must not return 400: %d %s", rec.Code, rec.Body.String())
+	}
+	groupsBeforeShare, _ := stA.ListCatGroups(context.Background())
+	work := publishTestHTMLWork(t, srvA, "direct-note", "直传笔记", "note.html", []byte("<html><body>ok</body></html>"))
+	if rec := doReq(t, srvA.Handler(), http.MethodPost, "/api/v1/works/"+work.ID+"/share", map[string]any{
+		"targetKind": "friend", "targetId": devB, "text": "发给好友", "directHuman": true,
+	}); rec.Code != http.StatusOK && rec.Code != http.StatusConflict {
+		t.Fatalf("work share under PreferDirectFriendTopic expected 200/409 direct friend send, got %d %s", rec.Code, rec.Body.String())
+	}
+	groupsAfterShare, _ := stA.ListCatGroups(context.Background())
+	if len(groupsAfterShare) != len(groupsBeforeShare) {
+		t.Fatalf("work share under PreferDirectFriendTopic must not create new cat group: before=%d after=%d", len(groupsBeforeShare), len(groupsAfterShare))
+	}
 }
 
 func TestDirectFriendGroupPrivacyAliasCollisionAndInviteRollback(t *testing.T) {

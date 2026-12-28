@@ -665,7 +665,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 	}
 
 	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == "" && !isAgentOrCLIRequest(r)
-	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.HasHub() {
+	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.UseDirectFriendGroup() {
 		work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
 		if stErr != nil {
 			writeErr(w, stStatus, stErr)

@@ -248,6 +248,18 @@ func (m *GroupManager) HasHub() bool {
 	return m.defaultHubURL() != ""
 }
 
+// PreferDirectFriendTopic reports whether the active host policy keeps 1-on-1 friend
+// conversations on dedicated friend topics (`clowder:friend:*`) even when a relay hub is available.
+func (m *GroupManager) PreferDirectFriendTopic() bool {
+	return m.relayMgr != nil && m.relayMgr.Policy().PreferDirectFriendTopic
+}
+
+// UseDirectFriendGroup reports whether 1-on-1 friend conversations should unify onto a
+// 2-person Cat Group room.
+func (m *GroupManager) UseDirectFriendGroup() bool {
+	return m.HasHub() && !m.PreferDirectFriendTopic()
+}
+
 // PublicRelayDisabled reports whether the active host plugin policy disables the official public relay.
 func (m *GroupManager) PublicRelayDisabled() bool {
 	return m.relayMgr != nil && m.relayMgr.Policy().DisablePublicRelay

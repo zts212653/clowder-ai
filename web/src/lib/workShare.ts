@@ -35,7 +35,7 @@ export function buildWorkShareTargets(
   const directPairGroupIds = new Set<string>();
   const friendHasDirectGroup = new Set<string>();
 
-  if (myDeviceId) {
+  if (myDeviceId && hubAvailable) {
     for (const g of groups) {
       const uniqueIds = Array.from(new Set(g.members.map((m) => m.deviceId).filter(Boolean)));
       if (uniqueIds.length === 2 && uniqueIds.includes(myDeviceId)) {
