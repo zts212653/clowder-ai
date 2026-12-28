@@ -8,6 +8,7 @@ import {
   type BatchTopicSection,
 } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
+import { Checkbox } from "../../ui/Checkbox";
 
 export type BatchState = { project: Project; target?: string; ids: string[] };
 
@@ -49,11 +50,10 @@ function BatchSectionRows({
         const inTarget = Boolean(target && t.groupName === target);
         return (
           <label key={t.id} className={inTarget ? "is-disabled" : undefined}>
-            <input
-              type="checkbox"
+            <Checkbox
               disabled={inTarget}
               checked={!inTarget && selectedIdSet.has(t.id)}
-              onChange={(e) => onToggleTopic(t.id, e.target.checked)}
+              onChange={(checked) => onToggleTopic(t.id, checked)}
             />
             <span className="tg-batch-row-title">{getTopicDisplayTitle(t.title, L)}</span>
             {inTarget && (

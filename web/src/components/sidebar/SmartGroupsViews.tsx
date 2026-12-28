@@ -11,6 +11,7 @@ import {
   type Suggestion,
 } from "../../lib/smartGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { Checkbox } from "../../ui/Checkbox";
 import { SelectField } from "../../ui/SelectField";
 
 const STAGES = ["preparing", "starting_member", "generating", "merging"] as const;
@@ -401,13 +402,10 @@ function SmartGroupsPreviewGroup({
         <button type="button" aria-expanded={expanded} aria-label={label} onClick={onToggleExpand}>
           <ChevronRight size={15} />
         </button>
-        <input
-          type="checkbox"
-          aria-label={label}
+        <Checkbox
+          ariaLabel={label}
           checked={checked}
-          ref={(el) => {
-            if (el) el.indeterminate = !checked && list.some((r) => r.selected);
-          }}
+          indeterminate={!checked && list.some((r) => r.selected)}
           onChange={() => onToggleGroupChecked(!checked)}
         />
         {existing.includes(groupKey) ? (
@@ -431,14 +429,12 @@ function SmartGroupsPreviewGroup({
       {expanded &&
         list.map((r) => (
           <div className="sg-topic" key={r.topicId}>
-            <label>
-              <input
-                type="checkbox"
-                checked={r.selected}
-                onChange={() => onUpdateRow(r.topicId, { selected: !r.selected })}
-              />
-              <span>{titles.get(r.topicId) ?? r.topicId}</span>
-            </label>
+            <Checkbox
+              checked={r.selected}
+              onChange={() => onUpdateRow(r.topicId, { selected: !r.selected })}
+            >
+              {titles.get(r.topicId) ?? r.topicId}
+            </Checkbox>
             <SelectField
               variant="field"
               ariaLabel={L("改派分组", "Change group")}

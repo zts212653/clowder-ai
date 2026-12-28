@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type StorageEntry } from "../lib/api";
 import { relayClient } from "../lib/relayClient";
 import { storageSize as size, isOpenPRWorktree } from "../lib/storage";
+import { Checkbox } from "../ui/Checkbox";
 
 type BilingualFn = (zh: string, en: string) => string;
 
@@ -91,7 +92,15 @@ export function StorageCleanupDialog({
         <p>{warnings[target.cleanKind]}</p>
         <b>{L("清理后无法撤销", "Cleanup cannot be undone")}</b>
         </>}
-        {review && <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> {target.detached && target.worktreeStatus?.count ? L("确认丢弃未提交改动，并知晓独有提交可能失去引用", "Discard uncommitted changes and accept that unique commits may lose their reference") : target.worktreeStatus?.count ? L("已核对，确认丢弃这些改动", "I reviewed and accept discarding these changes") : L("已核对，确认移除分离的工作树", "I reviewed this detached worktree")}</label>}
+        {review && (
+          <Checkbox tone="danger" align="top" checked={confirmed} onChange={setConfirmed}>
+            {target.detached && target.worktreeStatus?.count
+              ? L("确认丢弃未提交改动，并知晓独有提交可能失去引用", "Discard uncommitted changes and accept that unique commits may lose their reference")
+              : target.worktreeStatus?.count
+                ? L("已核对，确认丢弃这些改动", "I reviewed and accept discarding these changes")
+                : L("已核对，确认移除分离的工作树", "I reviewed this detached worktree")}
+          </Checkbox>
+        )}
         <div className="storage-line">
           <button className="btn" onClick={() => dialog.current?.close()}>{L("取消", "Cancel")}</button>
           <button className="btn storage-clean" disabled={busy || (review && !confirmed)} onClick={() => onConfirm(confirmed)}>{action}</button>
