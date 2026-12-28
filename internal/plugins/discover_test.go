@@ -3,11 +3,14 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -742,5 +745,30 @@ func TestPluginSourcesFingerprintReflectsSharedPrimaryAuthChanges(t *testing.T) 
 	fpAfterClear := pluginSourcesFingerprint([]ActivePluginSource{src})
 	if fpAfterClear != fpBefore {
 		t.Fatalf("expected fingerprint after clear to match initial missing state: got %q, want %q", fpAfterClear, fpBefore)
+	}
+}
+
+func TestFormatDiscoverFetchErrorSanitizesProxy407AndRawURL(t *testing.T) {
+	t.Parallel()
+	proxy407 := &url.Error{
+		Op:  "Get",
+		URL: "https://api.github.com/search/repositories?order=desc&page=1&per_page=100&q=topic%3Aclowder-plugin",
+		Err: errors.New("proxyconnect tcp: Proxy Authentication Required"),
+	}
+	msg := formatDiscoverFetchError(proxy407)
+	if !strings.Contains(msg, "HTTP 407") {
+		t.Fatalf("expected friendly HTTP 407 guidance, got %q", msg)
+	}
+	if strings.Contains(msg, "api.github.com") || strings.Contains(msg, "search/repositories") {
+		t.Fatalf("raw query URL must not leak into user-facing error: %q", msg)
+	}
+
+	timeoutErr := &url.Error{
+		Op:  "Get",
+		URL: "https://api.github.com/search/repositories?q=test",
+		Err: context.DeadlineExceeded,
+	}
+	if got := formatDiscoverFetchError(timeoutErr); !strings.Contains(got, "超时") || strings.Contains(got, "search/repositories") {
+		t.Fatalf("expected friendly timeout message without URL, got %q", got)
 	}
 }

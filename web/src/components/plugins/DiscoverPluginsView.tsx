@@ -20,6 +20,7 @@ export interface DiscoverPluginsViewProps {
   installedIDSet: Set<string>;
   installedLoaded: boolean;
   installingDiscover: ReadonlyMap<string, string>;
+  discoverInstallErrors: ReadonlyMap<string, string>;
   authenticatingSourceId: string | null;
   onQueryChange: (q: string) => void;
   onInstall: (item: DiscoveredPlugin) => void;
@@ -110,6 +111,9 @@ interface DiscoverPluginRowProps {
   item: DiscoveredPlugin;
   isInstalled: boolean;
   isInstalling: boolean;
+  needsSignIn: boolean;
+  isSigningIn: boolean;
+  installError?: string;
   onInstall: (item: DiscoveredPlugin) => void;
 }
 
@@ -117,9 +121,13 @@ function DiscoverPluginRow({
   item,
   isInstalled,
   isInstalling,
+  needsSignIn,
+  isSigningIn,
+  installError,
   onInstall,
 }: DiscoverPluginRowProps) {
   const { L } = useI18n();
+  const actionBusy = isInstalling || isSigningIn;
   return (
     <div className="plg-row-wrap">
       <div className="plg-row is-static">
@@ -178,15 +186,38 @@ function DiscoverPluginRow({
             <button
               type="button"
               className="btn primary btn-sm"
-              disabled={isInstalling}
+              disabled={actionBusy}
               onClick={() => onInstall(item)}
             >
-              <Download size={12} />
-              <span>{isInstalling ? L("安装中…", "Installing…") : L("安装", "Install")}</span>
+              {needsSignIn && !isInstalling ? <LogIn size={12} /> : <Download size={12} />}
+              <span>
+                {isInstalling
+                  ? L("安装中…", "Installing…")
+                  : isSigningIn
+                    ? L("登录中…", "Signing in…")
+                    : needsSignIn
+                      ? L("登录后安装", "Sign in & install")
+                      : L("安装", "Install")}
+              </span>
             </button>
           )}
         </div>
       </div>
+
+      {!isInstalled && installError && (
+        <div className="plg-disc-err" role="alert">
+          <AlertTriangle size={12} />
+          <span className="plg-disc-err-text">{installError}</span>
+          <button
+            type="button"
+            className="btn ghost btn-sm"
+            disabled={actionBusy}
+            onClick={() => onInstall(item)}
+          >
+            {L("重试", "Retry")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -280,6 +311,7 @@ export function DiscoverPluginsView({
   installedIDSet,
   installedLoaded,
   installingDiscover,
+  discoverInstallErrors,
   authenticatingSourceId,
   onQueryChange,
   onInstall,
@@ -292,6 +324,14 @@ export function DiscoverPluginsView({
   const [discoverUninstalledOnly, setDiscoverUninstalledOnly] = useState(false);
 
   const installingIDSet = useMemo(() => new Set(installingDiscover.values()), [installingDiscover]);
+  const authSourceByID = useMemo(() => {
+    const map = new Map<string, DiscoverSourceStatus>();
+    for (const s of discoverData?.sources ?? []) {
+      if (s.authRequired) map.set(s.id, s);
+    }
+    return map;
+  }, [discoverData?.sources]);
+  const desktopAuthAvailable = supportsDesktopPluginAuth();
 
   const discoverOriginOptions = useMemo<SelectOption<string>[]>(() => {
     const base: SelectOption<string>[] = [
@@ -430,12 +470,18 @@ export function DiscoverPluginsView({
           <div className="plg-list">
             {discoveredFiltered.items.map((item) => {
               const key = `${item.repo}:${item.id}`;
+              const authSrc = item.sourceId ? authSourceByID.get(item.sourceId) : undefined;
+              const needsSignIn = Boolean(authSrc && authSrc.canBrowserAuth && desktopAuthAvailable);
+              const isSigningIn = Boolean(authSrc && authenticatingSourceId === authSrc.id);
               return (
                 <DiscoverPluginRow
                   key={key}
                   item={item}
                   isInstalled={isDiscoveredPluginInstalled(item, installedByID, installedLoaded)}
                   isInstalling={installingDiscover.has(key) || installingIDSet.has(item.id)}
+                  needsSignIn={needsSignIn}
+                  isSigningIn={isSigningIn}
+                  installError={discoverInstallErrors.get(key)}
                   onInstall={onInstall}
                 />
               );

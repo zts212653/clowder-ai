@@ -764,6 +764,28 @@
   cursor: auto;
 }
 
+.plg-disc-err {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px 12px 60px;
+  font-size: 0.85714rem;
+  color: var(--danger);
+}
+
+.plg-disc-err > svg {
+  flex-shrink: 0;
+}
+
+.plg-disc-err-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
 .plg-foot-note {
   display: flex;
   align-items: center;
@@ -875,5 +897,9 @@
 
   .plg-sub-input {
     text-align: left;
+  }
+
+  .plg-disc-err {
+    padding-left: 16px;
   }
 }
