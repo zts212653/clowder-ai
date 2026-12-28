@@ -50,7 +50,7 @@ func serveFileOrRemotePreview(
 	isSafeInlineImage bool,
 	forceDownload bool,
 ) {
-	if !relay.IsRemoteTunnel(r.Context()) || info.Size() <= relay.MaxTunnelRawMediaBytes {
+	if !relay.IsRelayOnlyTunnel(r.Context()) || info.Size() <= relay.MaxTunnelRawMediaBytes {
 		http.ServeContent(w, r, safeName, info.ModTime(), f)
 		return
 	}

@@ -79,16 +79,17 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	isExternalPeerTopic := store.IsExternalPeerTopicKey(tp.ExternalKey)
 	isLocal := localStorageRequest(r)
 	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
+	isRelayOnly := relay.IsRelayOnlyTunnel(r.Context())
 	// Remote tunnels (phone / remote web) cannot load sandboxed iframes over the E2EE WS tunnel and
 	// must render HTML as plain source text; local desktop preserves strict visualHTMLCSP sandbox.
 	allowHTMLSandbox := isHTML && !isRemoteTunnel
 
 	if isDownloadMode {
-		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isRemoteTunnel, isVideo)
+		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isRelayOnly, isVideo)
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, allowHTMLSandbox, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo)
+		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, allowHTMLSandbox, isPreviewMedia, isImage, isRelayOnly, isVideo)
 		return
 	}
 
@@ -253,17 +254,17 @@ func serveTopicFileDownload(
 	r *http.Request,
 	cleanPath, resolved, displayName, ext, mediaMIME string,
 	info os.FileInfo,
-	isLocal, isRemoteTunnel, isVideo bool,
+	isRelayOnly, isVideo bool,
 ) {
-	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
-			"error": "video too large for remote tunnel",
-			"code":  "remote_video_too_large",
-		})
-		return
-	}
-	if !(isVideo && isLocal) && info.Size() > maxRichMediaBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
+	if isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
+		if isVideo {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"error": "video too large for remote tunnel",
+				"code":  "remote_video_too_large",
+			})
+			return
+		}
+		writeRemoteFileTooLarge(w, "文件超过 8 MB 远程传输上限，请在电脑端查看或下载")
 		return
 	}
 	f, openErr := os.Open(resolved)
@@ -295,13 +296,9 @@ func serveTopicFileRaw(
 	r *http.Request,
 	cleanPath, resolved, displayName, mediaMIME string,
 	info os.FileInfo,
-	isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo bool,
+	isSandboxMode, isHTML, isPreviewMedia, isImage, isRelayOnly, isVideo bool,
 ) {
 	if isSandboxMode && isHTML {
-		if info.Size() > maxHTMLFilePreviewBytes {
-			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("HTML file exceeds 20 MB preview limit"))
-			return
-		}
 		f, openErr := os.Open(resolved)
 		if openErr != nil {
 			writeOpenFileError(w, cleanPath, openErr)
@@ -319,22 +316,12 @@ func serveTopicFileRaw(
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("raw mode only supports previewable media files"))
 		return
 	}
-	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideo && isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
 		})
 		return
-	}
-	if !(isVideo && isLocal) {
-		sizeLimit := int64(maxRichMediaBytes)
-		if isImage {
-			sizeLimit = maxRawFileBytes
-		}
-		if info.Size() > sizeLimit {
-			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
-			return
-		}
 	}
 	f, openErr := os.Open(resolved)
 	if openErr != nil {
@@ -418,7 +405,7 @@ func serveTextPreviewJSON(
 		"downloadUrl":     downloadURL,
 		"canPublishLocal": isLocal,
 	}
-	if allowHTMLSandbox && info.Size() <= maxHTMLFilePreviewBytes {
+	if allowHTMLSandbox {
 		previewKind = "html"
 		resp["sandboxUrl"] = rawURL + "&sandbox=1"
 	}

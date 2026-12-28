@@ -46,12 +46,10 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 
 	dir := t.TempDir()
 	over64Video := filepath.Join(dir, "big65.mp4")
-	over1GVideo := filepath.Join(dir, "huge.mp4")
 	over64Audio := filepath.Join(dir, "audio65.mp3")
 
 	const size65MiB = 65 * 1024 * 1024
 	createSizedVideoStub(t, over64Video, size65MiB)
-	createSizedVideoStub(t, over1GVideo, maxWorkVideoBytes+1024)
 	createSizedFile(t, over64Audio, size65MiB)
 
 	rejectCases := []struct {
@@ -66,8 +64,6 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 		{"relative", map[string]any{"topicId": tp.ID, "path": "relative/video.mp4"}, []func(*http.Request){withLocal}, http.StatusBadRequest, ""},
 		{"directory", map[string]any{"topicId": tp.ID, "path": dir}, []func(*http.Request){withLocal}, http.StatusBadRequest, ""},
 		{"missing", map[string]any{"topicId": tp.ID, "path": filepath.Join(dir, "missing.mp4")}, []func(*http.Request){withLocal}, http.StatusNotFound, "not_found"},
-		{"audio_65m", map[string]any{"topicId": tp.ID, "path": over64Audio, "slug": "audio-too-big"}, []func(*http.Request){withLocal}, http.StatusRequestEntityTooLarge, ""},
-		{"video_over_1g", map[string]any{"topicId": tp.ID, "path": over1GVideo, "slug": "video-over-1g"}, []func(*http.Request){withLocal}, http.StatusRequestEntityTooLarge, "file_too_large"},
 	}
 	if runtime.GOOS == "windows" {
 		rejectCases = append(rejectCases, struct {
@@ -94,7 +90,10 @@ func TestPublishWorkFromLocalPoliciesAndLimits(t *testing.T) {
 		t.Fatalf("expected temp upload cleanup, found %v", left)
 	}
 
-	// Local 65 MiB video succeeds and streams with Range/206.
+	// Local 65 MiB audio and 65 MiB video both succeed without artificial local caps.
+	postJSON(t, h, "/api/v1/works/from-local", map[string]any{
+		"topicId": tp.ID, "path": over64Audio, "slug": "audio-65m-ok", "silent": true,
+	}, http.StatusCreated, nil, withLocal)
 	var pub workPublication
 	postJSON(t, h, "/api/v1/works/from-local", map[string]any{
 		"topicId": tp.ID, "path": over64Video, "slug": "video-65m-ok", "silent": true,
@@ -196,13 +195,16 @@ func TestPublishWorkPreRejectsOversizedBeforeTempCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cr := &countingZeroReader{remaining: maxWorkVideoBytes + 1}
-	_, status, err := srv.publishWork(ctx, workPublishInput{
-		Root: worksRoot, File: cr, FileName: "huge.mp4", Size: maxWorkVideoBytes + 1,
+	// Public relay tunnel pre-rejects >8 MiB works before staging temp copies;
+	// direct LAN tunnels and localhost have no artificial cap.
+	relayCtx := relay.WithRemoteTunnel(ctx)
+	cr := &countingZeroReader{remaining: relay.MaxTunnelRawMediaBytes + 1}
+	_, status, err := srv.publishWork(relayCtx, workPublishInput{
+		Root: worksRoot, File: cr, FileName: "huge.mp4", Size: relay.MaxTunnelRawMediaBytes + 1,
 		TopicID: tp.ID, Slug: "pre-reject-huge", Silent: true,
 	})
 	if err == nil || status != http.StatusRequestEntityTooLarge || cr.readBytes > excerptBytes {
-		t.Fatalf("expected early 413 (read<=%d), got status=%d read=%d err=%v", excerptBytes, status, cr.readBytes, err)
+		t.Fatalf("expected early 413 on relay tunnel (read<=%d), got status=%d read=%d err=%v", excerptBytes, status, cr.readBytes, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(worksRoot, ".upload-*")); len(left) != 0 {
 		t.Fatalf("expected no temp upload files, found %v", left)

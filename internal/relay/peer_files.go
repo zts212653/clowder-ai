@@ -58,16 +58,7 @@ func (rs *RoomStore) putPeerFileWithQuota(
 		return PeerFileMeta{}, err
 	}
 	fileID := "pf_" + B64U(rawID)
-	limit := rs.opts.MaxFileBytes
-	if limit == DefaultMaxRoomFileBytes {
-		limit = MaxPeerCipherBytes
-	}
-	if rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
-		limit = rs.opts.MaxBlobQuota
-	}
-	if rs.opts.MaxTotalBlobBytes > 0 && limit > rs.opts.MaxTotalBlobBytes {
-		limit = rs.opts.MaxTotalBlobBytes
-	}
+	limit := rs.effectiveMaxCipherBytes()
 	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, peerFilesBlobSubdir), fileID, body, limit, expectedSHA256)
 	if err != nil {
 		return PeerFileMeta{}, err

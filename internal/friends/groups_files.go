@@ -88,22 +88,34 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 		_ = procutil.Remove(tmpPath)
 	}()
 
+	maxPlain := probeRelayMaxFileBytes(ctx, m.hubHTTPClient(base, 2*time.Second), base)
+	if maxPlain > 0 {
+		if info, serr := src.Stat(); serr == nil && info.Size() > maxPlain {
+			return GroupFileRef{}, relay.ErrRoomFileTooLarge
+		}
+	}
 	useV2 := m.groupSupportsV2Files(ctx, g)
+	var srcReader io.Reader = src
+	if maxPlain > 0 {
+		srcReader = io.LimitReader(src, maxPlain+1)
+	}
 	var encRes EncryptedFileResult
 	if useV2 {
-		encRes, err = EncryptFileStream(src, tmpEnc)
+		encRes, err = EncryptFileStream(srcReader, tmpEnc)
 	} else {
-		encRes, err = EncryptFileStreamV1(src, tmpEnc)
+		encRes, err = EncryptFileStreamV1(srcReader, tmpEnc)
 	}
 	if err != nil {
 		return GroupFileRef{}, err
 	}
-	maxCipher := int64(relay.DefaultMaxRoomFileBytes)
-	if useV2 {
-		maxCipher = relay.MaxPeerCipherBytes
-	}
-	if encRes.PlainSize > relay.DefaultMaxRoomFileBytes || encRes.CipherSize > maxCipher {
-		return GroupFileRef{}, relay.ErrRoomFileTooLarge
+	if maxPlain > 0 {
+		maxCipher := CGF1CipherSize(maxPlain)
+		if useV2 {
+			maxCipher = CGF2CipherSize(maxPlain)
+		}
+		if encRes.PlainSize > maxPlain || (maxCipher > 0 && encRes.CipherSize > maxCipher) {
+			return GroupFileRef{}, relay.ErrRoomFileTooLarge
+		}
 	}
 	if want := strings.TrimSpace(expectedPlainSHA256); want != "" && !strings.EqualFold(encRes.PlainSHA256, want) {
 		return GroupFileRef{}, errors.New("待发附件内容已变更，请重新提交审批")

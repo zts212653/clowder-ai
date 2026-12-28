@@ -173,8 +173,6 @@ func TestWorksGalleryPublishRejectsBadMembersAndLimits(t *testing.T) {
 	for i := range many {
 		many[i] = multipartFile{name: "a.png", data: pngBytes("a")}
 	}
-	big := append(pngBytes("big"), bytes.Repeat([]byte{0xAB}, maxWorkFileBytes+1)...)
-	half := append(pngBytes("half"), bytes.Repeat([]byte{0xCD}, maxWorkFileBytes-len(pngBytes("half")))...)
 
 	for _, tc := range []struct {
 		name  string
@@ -188,8 +186,6 @@ func TestWorksGalleryPublishRejectsBadMembersAndLimits(t *testing.T) {
 		{"pdf", []multipartFile{{name: "doc.pdf", data: []byte("%PDF-1.4")}, {name: "ok.png", data: pngBytes("ok")}}, http.StatusBadRequest},
 		{"fake_png", []multipartFile{{name: "fake.png", data: jpgBytes("actually-jpeg")}, {name: "ok.png", data: pngBytes("ok")}}, http.StatusBadRequest},
 		{"mid_bad_gif", []multipartFile{{name: "ok.png", data: pngBytes("ok")}, {name: "bad.gif", data: []byte("not-a-gif")}}, http.StatusBadRequest},
-		{"oversize_member", []multipartFile{{name: "big.png", data: big}, {name: "ok.png", data: pngBytes("ok")}}, http.StatusRequestEntityTooLarge},
-		{"oversize_total", []multipartFile{{name: "p1.png", data: half}, {name: "p2.png", data: half}, {name: "p3.png", data: pngBytes("extra")}}, http.StatusRequestEntityTooLarge},
 	} {
 		if rec := postGallery(t, h, map[string]string{"slug": tc.name}, tc.files); rec.Code != tc.want {
 			t.Fatalf("%s: status=%d want %d body=%s", tc.name, rec.Code, tc.want, rec.Body.String())

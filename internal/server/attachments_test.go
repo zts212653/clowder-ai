@@ -548,7 +548,15 @@ func TestAttachmentRemoteTunnelLimitAndVideoExt(t *testing.T) {
 		t.Fatalf("remote upload >8MB: status=%d body=%s", remoteRec.Code, remoteRec.Body.String())
 	}
 
-	// Direct local/LAN upload of the same 8 MiB + 1 video succeeds (<=32 MiB).
+	// Direct LAN E2EE tunnel bypasses the 8 MiB public-relay cap.
+	directRec := postMultipart(t, h, "/api/v1/attachments", map[string]string{"topicId": tp.ID}, []multipartFile{{name: "clip.mp4", data: payload}}, func(r *http.Request) {
+		*r = *r.WithContext(relay.WithDirectTunnel(relay.WithRemoteTunnel(r.Context())))
+	})
+	if directRec.Code != http.StatusCreated {
+		t.Fatalf("direct LAN tunnel upload >8MB video: status=%d body=%s", directRec.Code, directRec.Body.String())
+	}
+
+	// Direct localhost upload of the same 8 MiB + 1 video succeeds without artificial local caps.
 	localRec := uploadMultipartFile(t, h, tp.ID, "clip.mp4", payload)
 	if localRec.Code != http.StatusCreated {
 		t.Fatalf("local upload >8MB video: status=%d body=%s", localRec.Code, localRec.Body.String())
