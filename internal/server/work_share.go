@@ -128,25 +128,16 @@ func (s *Server) stageWorkFilesForTransfer(
 		if serr != nil || !info.Mode().IsRegular() {
 			return stagedWorkShareFile{}, http.StatusNotFound, errors.New("作品快照文件不可用")
 		}
-		if info.Size() > relay.DefaultMaxRoomFileBytes {
-			return stagedWorkShareFile{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("作品文件 %q 超过单文件 20 MiB 传输上限", safeName)
-		}
 		destPath := filepath.Join(realTargetDir, uuid.NewString()+"__"+safeName)
 		dst, cerr := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if cerr != nil {
 			return stagedWorkShareFile{}, http.StatusInternalServerError, errors.New("暂存作品文件失败")
 		}
-		n, copyErr := io.Copy(dst, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
+		n, copyErr := io.Copy(dst, src)
 		closeErr := dst.Close()
 		if copyErr != nil || closeErr != nil {
 			_ = procutil.Remove(destPath)
 			return stagedWorkShareFile{}, http.StatusInternalServerError, errors.New("暂存作品文件失败")
-		}
-		if n > relay.DefaultMaxRoomFileBytes {
-			_ = procutil.Remove(destPath)
-			return stagedWorkShareFile{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("作品文件 %q 超过单文件 20 MiB 传输上限", safeName)
 		}
 		return stagedWorkShareFile{
 			Path:     destPath,
@@ -188,7 +179,7 @@ func (s *Server) stageWorkFilesForTransfer(
 		return work, ver, staged, cleanup, 0, nil
 	}
 
-	// Large gallery (> 8 images): bundle as a single ZIP archive (capped at 20 MiB).
+	// Large gallery (> 8 images): bundle as a single ZIP archive.
 	entries, openStatus, openErr := openGalleryZipEntries(worksRoot, work, ver)
 	if openErr != nil {
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, openStatus, openErr
@@ -205,38 +196,30 @@ func (s *Server) stageWorkFilesForTransfer(
 	if err != nil {
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusInternalServerError, errors.New("创建图集压缩包失败")
 	}
-	lim := &limitedWriter{w: dst, max: relay.DefaultMaxRoomFileBytes}
-	writeErr := writeGalleryZip(lim, ctx, entries)
+	cw := &countingWriter{w: dst}
+	writeErr := writeGalleryZip(cw, ctx, entries)
 	closeErr := dst.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = procutil.Remove(destPath)
-		if errors.Is(writeErr, relay.ErrRoomFileTooLarge) {
-			return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusRequestEntityTooLarge,
-				errors.New("图集打包后超过单文件 20 MiB 传输上限")
-		}
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusInternalServerError, errors.New("打包图集失败")
 	}
 	staged = append(staged, stagedWorkShareFile{
 		Path:     destPath,
 		Name:     zipName,
 		MimeType: "application/zip",
-		Size:     lim.written,
+		Size:     cw.written,
 	})
 	return work, ver, staged, cleanup, 0, nil
 }
 
-type limitedWriter struct {
+type countingWriter struct {
 	w       io.Writer
-	max     int64
 	written int64
 }
 
-func (lw *limitedWriter) Write(p []byte) (int, error) {
-	if lw.written+int64(len(p)) > lw.max {
-		return 0, relay.ErrRoomFileTooLarge
-	}
-	n, err := lw.w.Write(p)
-	lw.written += int64(n)
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.written += int64(n)
 	return n, err
 }
 
