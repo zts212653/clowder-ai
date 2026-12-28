@@ -126,9 +126,10 @@ type RuntimeSpec struct {
 }
 
 type ACPConfig struct {
-	Mode               string            `json:"mode,omitempty"`
-	ConfigOptions      map[string]string `json:"configOptions,omitempty"`
-	InitTimeoutSeconds int               `json:"initTimeoutSeconds,omitempty"`
+	Mode                      string            `json:"mode,omitempty"`
+	ConfigOptions             map[string]string `json:"configOptions,omitempty"`
+	InitTimeoutSeconds        int               `json:"initTimeoutSeconds,omitempty"`
+	RequireModelOptionSuccess bool              `json:"requireModelOptionSuccess,omitempty"`
 }
 
 type AuthManifest struct {

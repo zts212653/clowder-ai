@@ -37,10 +37,6 @@ var (
 	}
 )
 
-var acpModelEffortSuffixes = []string{
-	"-persistent", "-minimal", "-medium", "-xhigh", "-ultra", "-high", "-none", "-low", "-max", "-off",
-}
-
 func acpSupportsMidTurnPrompts(meta map[string]any) bool {
 	if len(meta) == 0 {
 		return false
@@ -214,6 +210,8 @@ func isOnlyLineBreaks(s string) bool {
 
 type acpAppliedOptions struct {
 	model           string
+	requestedModel  string
+	modelMismatch   bool
 	effort          string
 	requestedEffort string
 	effortMismatch  bool
@@ -269,7 +267,7 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSes
 		model, forceModelApply = fallbackACPDefaultModel(meta)
 	}
 
-	model, effort, err := applyACPModelOption(ctx, conn, meta, model, effort, forceModelApply)
+	model, requestedModel, modelMismatch, effort, err := applyACPModelOption(ctx, conn, meta, model, effort, forceModelApply, strict)
 	if strict && err != nil {
 		return acpAppliedOptions{}, err
 	}
@@ -289,6 +287,8 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSes
 	}
 	return acpAppliedOptions{
 		model:           model,
+		requestedModel:  requestedModel,
+		modelMismatch:   modelMismatch,
 		effort:          actualEffort,
 		requestedEffort: requestedEffort,
 		effortMismatch:  effortMismatch,
@@ -335,38 +335,77 @@ func applyACPExtraConfigOptions(ctx context.Context, conn *jsonrpcConn, meta *ac
 	}
 }
 
-func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string, forceApply bool) (string, string, error) {
-	var err error
+func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string, forceApply, strict bool) (actualModel, requestedModel string, mismatched bool, outEffort string, err error) {
 	if model == "" {
-		return model, effort, err
+		return "", "", false, effort, nil
 	}
-	if opt := findACPConfigOption(meta.ConfigOptions, "model"); opt != nil {
-		normalizedModel, inferredEffort := resolveACPModelOption(opt, model)
-		if normalizedModel != "" {
+	requested := model
+	opt := findACPConfigOption(meta.ConfigOptions, "model")
+	var before string
+	var catalog []string
+	if opt != nil {
+		before = strings.TrimSpace(opt.CurrentValue)
+		for _, c := range opt.flatChoices() {
+			if v := strings.TrimSpace(c.Value); v != "" {
+				catalog = append(catalog, v)
+			}
+		}
+		if normalizedModel, inferredEffort := resolveACPModelOption(opt, model); normalizedModel != "" {
 			model = normalizedModel
 			if effort == "" && inferredEffort != "" {
 				effort = inferredEffort
 			}
 		}
-		if forceApply || strings.TrimSpace(opt.CurrentValue) != model {
-			_, err = setACPConfigOption(ctx, conn, meta, opt.ID, model)
+	} else if meta.Models != nil {
+		before = strings.TrimSpace(meta.Models.CurrentModelID)
+		for _, m := range meta.Models.AvailableModels {
+			if id := firstNonEmptyStr(m.ModelID, m.ID); id != "" {
+				catalog = append(catalog, id)
+			}
 		}
-		return model, effort, err
+		if len(catalog) > 0 {
+			model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
+		}
 	}
-	if meta.Models != nil && len(meta.Models.AvailableModels) > 0 {
-		model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
+	if len(catalog) > 0 && !slices.Contains(catalog, model) {
+		applog.Warn("runtime", "acp.model_not_in_catalog", "session", applog.ShortID(meta.SessionID), "requested", requested, "resolved", model, "current", before, "strict", strict)
+		if strict {
+			return "", "", false, effort, fmt.Errorf("requested model %q is not in advertised ACP model catalog", requested)
+		}
 	}
-	if forceApply || meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
+	if !forceApply && before == model && (opt != nil || meta.Models != nil) {
+		return model, "", false, effort, nil
+	}
+	var refreshed bool
+	var setErr error
+	if opt != nil {
+		refreshed, setErr = setACPConfigOption(ctx, conn, meta, opt.ID, model)
+	} else {
 		var raw json.RawMessage
-		raw, err = conn.Call(ctx, "session/set_model", map[string]any{
-			"sessionId": meta.SessionID,
-			"modelId":   model,
-		})
-		if err == nil {
+		raw, setErr = conn.Call(ctx, "session/set_model", map[string]any{"sessionId": meta.SessionID, "modelId": model})
+		if setErr == nil {
 			refreshACPConfigOptions(meta, raw)
 		}
 	}
-	return model, effort, err
+	if setErr != nil {
+		applog.Warn("runtime", "acp.model_set_failed", "session", applog.ShortID(meta.SessionID), "requested", requested, "resolved", model, "current", before, "err", setErr)
+		if strict {
+			return "", "", false, effort, setErr
+		}
+		return before, requested, before != "" && !acpResponseModelMatchesRequested(requested, before), effort, nil
+	}
+	if opt != nil && refreshed {
+		if updated := findACPConfigOption(meta.ConfigOptions, opt.ID); updated != nil {
+			if actual := strings.TrimSpace(updated.CurrentValue); actual != "" && actual != model {
+				applog.Warn("runtime", "acp.model_not_applied", "session", applog.ShortID(meta.SessionID), "configId", opt.ID, "requested", requested, "resolved", model, "actual", actual)
+				if strict {
+					return "", "", false, effort, fmt.Errorf("model %q was not applied (active: %q)", model, actual)
+				}
+				return actual, requested, !acpResponseModelMatchesRequested(requested, actual), effort, nil
+			}
+		}
+	}
+	return model, "", false, effort, nil
 }
 
 func applyACPEffortOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string) (actualEffort string, mismatched bool) {
@@ -431,144 +470,6 @@ func applyACPEffortOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessi
 		}
 	}
 	return resolvedEffort, resolvedEffort != effort
-}
-
-func resolveACPFlatModelID(available []acpFlatModel, requested string) string {
-	req := strings.TrimSpace(requested)
-	if req == "" || len(available) == 0 {
-		return requested
-	}
-	var ciMatches, slugMatches []string
-	reqSlug := normalizeACPModelSlug(req)
-	for _, m := range available {
-		id := strings.TrimSpace(m.ModelID)
-		if id == "" {
-			id = strings.TrimSpace(m.ID)
-		}
-		if id == "" {
-			continue
-		}
-		if id == req {
-			return id
-		}
-		if strings.EqualFold(id, req) {
-			ciMatches = append(ciMatches, id)
-		} else if reqSlug != "" && normalizeACPModelSlug(id) == reqSlug {
-			slugMatches = append(slugMatches, id)
-		}
-	}
-	if len(ciMatches) == 1 {
-		return ciMatches[0]
-	}
-	if len(slugMatches) == 1 {
-		return slugMatches[0]
-	}
-	return requested
-}
-
-func resolveACPModelOption(opt *acpConfigOption, requested string) (model string, inferredEffort string) {
-	choices := opt.flatChoices()
-	if len(choices) == 0 {
-		return requested, ""
-	}
-	for _, o := range choices {
-		if o.Value == requested {
-			return requested, ""
-		}
-	}
-	// Support matching bare model IDs (or "provider/model") against JSON-tuple
-	// ACP model values such as DeepSeek DSH's `["deepseek-official","deepseek-v4-flash"]`
-	// when the match is unambiguous.
-	var tupleMatches []string
-	for _, o := range choices {
-		var pair []string
-		if json.Unmarshal([]byte(o.Value), &pair) == nil && len(pair) == 2 {
-			if pair[1] == requested || pair[0]+"/"+pair[1] == requested {
-				tupleMatches = append(tupleMatches, o.Value)
-			}
-		}
-	}
-	if len(tupleMatches) == 1 {
-		return tupleMatches[0], ""
-	}
-	// Legacy Antigravity model IDs combined model + effort (e.g. "gemini-4-hydrogen-high").
-	// When the ACP catalog exposes base models + separate thought_level, split cleanly.
-	for _, suffix := range []string{"xhigh", "high", "medium", "low", "minimal", "none", "max"} {
-		dash := "-" + suffix
-		if strings.HasSuffix(requested, dash) {
-			base := strings.TrimSuffix(requested, dash)
-			for _, o := range choices {
-				if o.Value == base {
-					return base, suffix
-				}
-			}
-		}
-	}
-	return requested, ""
-}
-
-func normalizeACPModelSlug(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	if idx := strings.LastIndex(s, "/"); idx >= 0 {
-		s = s[idx+1:]
-	}
-	return s
-}
-
-func stripACPModelDateSuffix(slug string) (string, bool) {
-	if len(slug) > 9 && slug[len(slug)-9] == '-' {
-		tail := slug[len(slug)-8:]
-		if tail[0] == '2' && tail[1] == '0' {
-			allDigits := true
-			for i := 2; i < 8; i++ {
-				if tail[i] < '0' || tail[i] > '9' {
-					allDigits = false
-					break
-				}
-			}
-			if allDigits {
-				return slug[:len(slug)-9], true
-			}
-		}
-	}
-	return slug, false
-}
-
-func stripACPModelEffortSuffix(slug string) (string, bool) {
-	for _, suffix := range acpModelEffortSuffixes {
-		if len(slug) > len(suffix) && strings.HasSuffix(slug, suffix) {
-			return slug[:len(slug)-len(suffix)], true
-		}
-	}
-	return slug, false
-}
-
-// acpResponseModelMatchesRequested reports whether a backend-returned response model
-// represents the same underlying model as the requested model ID.
-// Tolerates provider prefixes, `-YYYYMMDD` date snapshot suffixes, and an effort suffix
-// present on one side only (e.g. requested `gemini-4-neon-high` vs response `gemini-4-neon`),
-// while still treating canary/variant suffixes (e.g. `gemini-4-neon-r`, `gemini-4-neon-d`,
-// `gemini-4-hydrogen-tiered-high`) and effort mismatches as distinct models.
-func acpResponseModelMatchesRequested(requested, actual string) bool {
-	reqSlug := normalizeACPModelSlug(requested)
-	actSlug := normalizeACPModelSlug(actual)
-	if reqSlug == "" || actSlug == "" {
-		return true
-	}
-	if reqSlug == actSlug {
-		return true
-	}
-	reqNoDate, reqHasDate := stripACPModelDateSuffix(reqSlug)
-	actNoDate, actHasDate := stripACPModelDateSuffix(actSlug)
-	if (reqHasDate || actHasDate) && reqNoDate == actNoDate {
-		return true
-	}
-	reqNoEffort, reqHasEffort := stripACPModelEffortSuffix(reqNoDate)
-	actNoEffort, actHasEffort := stripACPModelEffortSuffix(actNoDate)
-	if reqHasEffort != actHasEffort && reqNoEffort == actNoEffort {
-		return true
-	}
-	return false
 }
 
 func resolveACPEffortOption(opt *acpConfigOption, requested string) string {

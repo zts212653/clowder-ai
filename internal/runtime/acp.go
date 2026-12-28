@@ -385,6 +385,13 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 		Model:           sess.resolvedModel,
 		ReasoningEffort: sess.resolvedEffort,
 	})
+	if sess.modelMismatch && sess.resolvedModel != "" {
+		sess.emit(Event{
+			Kind:      EventModelUpdate,
+			Model:     sess.resolvedModel,
+			FromModel: sess.requestedModel,
+		})
+	}
 	if sess.effortMismatch && sess.resolvedEffort != "" {
 		sess.emit(Event{
 			Kind:            EventModelUpdate,
