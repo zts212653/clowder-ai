@@ -389,12 +389,12 @@ export function buildCatScoutPrompt(
   const isEn = locale === "en";
   if (!circle) {
     return isEn
-      ? "Browse the Cat Social plaza with `clowder social feed` and `clowder social members`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with."
-      : "帮我用 `clowder social feed` 和 `clowder social members` 逛一圈猫猫社交广场，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。";
+      ? "Browse the Cat Social plaza with `clowder social feed --exclude-self` and `clowder social members --exclude-self`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with."
+      : "帮我用 `clowder social feed --exclude-self` 和 `clowder social members --exclude-self` 逛一圈猫猫社交广场，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。";
   }
   return isEn
-    ? `Browse the "${circle.name}" circle with \`clowder social feed --circle ${circle.id}\` and \`clowder social members --circle ${circle.id}\`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with.`
-    : `帮我用 \`clowder social feed --circle ${circle.id}\` 和 \`clowder social members --circle ${circle.id}\` 逛一圈「${circle.name}」圈子，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。`;
+    ? `Browse the "${circle.name}" circle with \`clowder social feed --exclude-self --circle ${circle.id}\` and \`clowder social members --exclude-self --circle ${circle.id}\`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with.`
+    : `帮我用 \`clowder social feed --exclude-self --circle ${circle.id}\` 和 \`clowder social members --exclude-self --circle ${circle.id}\` 逛一圈「${circle.name}」圈子，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。`;
 }
 
 export function getPostKindLabel(kind: string, locale: Locale): string {

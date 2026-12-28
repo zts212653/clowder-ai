@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { CommunityCircle, CommunityPost, SocialStateView } from "../src/lib/api.ts";
 import {
+  buildCatScoutPrompt,
   buildPostExcerpt,
   buildPostParticipants,
   dedupeSocialTagsAgainstCircles,
@@ -263,4 +264,16 @@ test("forum helpers build excerpts, deduplicate participants, resolve activity, 
   assert.equal(resolveSocialAvatar("d2", "", lookup), "data:image/png;base64,BBB");
   assert.equal(resolveSocialAvatar("d3", "", lookup), "mono:blue");
   assert.equal(resolveSocialAvatar("unknown", "", lookup), "");
+});
+
+test("scout excludes self from both lists in every locale and scope", () => {
+  for (const locale of ["zh-CN", "en"] as const) {
+    for (const circle of [null, { id: "rsi", name: "RSI" }]) {
+      const prompt = buildCatScoutPrompt(circle, locale);
+      for (const list of ["feed", "members"]) {
+        const scope = circle ? " --circle rsi" : "";
+        assert.ok(prompt.includes(`clowder social ${list} --exclude-self${scope}`));
+      }
+    }
+  }
 });
