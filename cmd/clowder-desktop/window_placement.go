@@ -30,8 +30,8 @@ func placementFor(screen *application.Screen, r application.Rect) windowPlacemen
 }
 
 func (p windowPlacement) target(screens []*application.Screen, current *application.Screen) *application.Screen {
-	var match *application.Screen
-	count := 0
+	var match, overlap *application.Screen
+	count, best := 0, 0
 	for _, s := range screens {
 		if s.Name != p.Display {
 			continue
@@ -39,8 +39,14 @@ func (p windowPlacement) target(screens []*application.Screen, current *applicat
 		if p.Area.Width > 0 && s.WorkArea.X == p.Area.X && s.WorkArea.Y == p.Area.Y {
 			return s
 		}
+		if hit := p.Area.Intersect(s.WorkArea); hit.Width*hit.Height > best {
+			overlap, best = s, hit.Width*hit.Height
+		}
 		match = s
 		count++
+	}
+	if overlap != nil {
+		return overlap
 	}
 	if count == 1 && p.Display != "" {
 		return match
@@ -150,19 +156,34 @@ func (s *placementSession) constrain(area application.Rect) {
 	}
 }
 
+func (s *placementSession) screenFor(r application.Rect) *application.Screen {
+	if r.Width <= 0 || r.Height <= 0 {
+		return nil
+	}
+	screen := s.nearest(r)
+	if screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+		return nil
+	}
+	return screen
+}
+
 func (s *placementSession) capture() bool {
 	w := s.win
 	if !s.shown || s.hidden.Load() || w.IsMinimised() || w.IsFullscreen() {
 		return false
 	}
+	r := w.Bounds()
+	screen := s.screenFor(r)
 	if w.IsMaximised() {
 		s.mw, s.mh = 0, 0 // Wails disables constraints while maximised.
 		s.state.Maximised = true
-		return s.state.Normal.Width > 0
+		if screen != nil {
+			s.state.Display = screen.Name
+			s.state.Area = screen.WorkArea
+		}
+		return s.state.Normal.Width > 0 && s.state.Normal.Height > 0
 	}
-	r := w.Bounds()
-	screen := s.nearest(r)
-	if screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 || r.Width <= 0 || r.Height <= 0 {
+	if screen == nil {
 		return false
 	}
 	s.constrain(screen.WorkArea)
@@ -216,7 +237,9 @@ func (s *placementSession) place(screens []*application.Screen) bool {
 	}
 	if screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
 		area := screen.WorkArea
-		s.constrain(area)
+		if !w.IsMaximised() {
+			s.constrain(area)
+		}
 		if !s.shown || rescue {
 			if rescue {
 				s.state = windowPlacement{Normal: application.Rect{Width: bounds.Width, Height: bounds.Height}}
@@ -265,6 +288,9 @@ func bindPlacement(app *application.App, win *application.WebviewWindow, path st
 	capture := func(*application.WindowEvent) { dispatch(persist) }
 	for _, ev := range []events.WindowEventType{events.Common.WindowDidMove, events.Common.WindowDidResize, events.Common.WindowMaximise, events.Common.WindowUnMaximise, events.Common.WindowDPIChanged} {
 		win.OnWindowEvent(ev, capture)
+	}
+	if runtime.GOOS == "darwin" {
+		win.OnWindowEvent(events.Mac.WindowDidChangeScreen, capture)
 	}
 	// WindowRestore also fires on ordinary Windows drag-resizes.
 	win.OnWindowEvent(events.Common.WindowUnMinimise, func(*application.WindowEvent) {

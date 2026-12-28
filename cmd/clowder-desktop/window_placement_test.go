@@ -114,15 +114,26 @@ func (w *placementStub) UnMinimise() {
 }
 func (w *placementStub) Maximise() application.Window { w.maxi = true; return w }
 
+func nearestFor(screens *[]*application.Screen, fallback *application.Screen) func(application.Rect) *application.Screen {
+	return func(r application.Rect) *application.Screen {
+		best, bestArea := fallback, 0
+		for _, s := range *screens {
+			if hit := r.Intersect(s.WorkArea); hit.Width*hit.Height > bestArea {
+				best, bestArea = s, hit.Width*hit.Height
+			}
+		}
+		return best
+	}
+}
+
 func TestPlacementSession(t *testing.T) {
 	t.Parallel()
 	a := &application.Screen{Name: "same", WorkArea: application.Rect{Width: 1920, Height: 1040}}
 	b := &application.Screen{Name: "same", WorkArea: application.Rect{X: -960, Width: 960, Height: 492}}
 	screens := []*application.Screen{a, b}
 	w := &placementStub{}
-	current := a
 	p := windowPlacement{Display: b.Name, Area: b.WorkArea, Normal: application.Rect{Width: 820, Height: 420}, Maximised: true}
-	s := placementSession{win: w, opts: buildMainWindowOptions(""), state: p, nearest: func(application.Rect) *application.Screen { return current }}
+	s := placementSession{win: w, opts: buildMainWindowOptions(""), state: p, nearest: nearestFor(&screens, a)}
 	if s.capture() {
 		t.Fatal("pre-show capture")
 	}
@@ -173,13 +184,14 @@ func TestPlacementSession(t *testing.T) {
 	w.visible = true
 	w.r = application.Rect{X: -32000, Y: -32000, Width: 160, Height: 28}
 	w.restored = application.Rect{X: -910, Y: 40, Width: 820, Height: 430}
-	s.reveal(screens[:1], true)
+	screens = screens[:1]
+	s.reveal(screens, true)
 	if w.sets != 2 || w.r.X != 550 || w.r.Y != 210 || !w.visible {
 		t.Fatal(w)
 	}
 	p.Display = ""
 	a.Name, b.Name = "", ""
-	if p.target(screens, a) != b {
+	if p.target([]*application.Screen{a, b}, a) != b {
 		t.Fatal("unnamed display")
 	}
 }
@@ -271,5 +283,83 @@ func TestPlacementDelayedMaximise(t *testing.T) {
 	}
 	if s.reveal(screens, true) {
 		t.Fatal("ordinary re-show should not write a new placement")
+	}
+}
+
+func TestPlacementMaximisedCrossDisplay(t *testing.T) {
+	t.Parallel()
+	opts := buildMainWindowOptions("")
+	areaA := application.Rect{Width: 1920, Height: 1040}
+	for _, tc := range []struct {
+		name               string
+		nameA, nameB       string
+		areaB, restartArea application.Rect // zero restartArea simulates unplugging B
+		normalA, want      application.Rect
+		wantMinH           int
+	}{
+		{"mixed DPI smaller B clamps restore", `\\.\DISPLAY1`, `\\.\DISPLAY2`,
+			application.Rect{X: 1920, Width: 1280, Height: 672}, application.Rect{X: 1920, Width: 1280, Height: 672},
+			application.Rect{X: 100, Y: 80, Width: 1200, Height: 760}, application.Rect{X: 2000, Y: 0, Width: 1200, Height: 672}, 537},
+		{"larger B preserves size and offset", `\\.\DISPLAY1`, `\\.\DISPLAY2`,
+			application.Rect{X: 1920, Y: 40, Width: 2560, Height: 1400}, application.Rect{X: 1920, Y: 40, Width: 2560, Height: 1400},
+			application.Rect{X: 100, Y: 80, Width: 1000, Height: 650}, application.Rect{X: 2020, Y: 120, Width: 1000, Height: 650}, 620},
+		{"duplicate names survive work-area shift", "DELL", "DELL",
+			application.Rect{X: 1920, Width: 1920, Height: 1040}, application.Rect{X: 1920, Y: 40, Width: 1920, Height: 1000},
+			application.Rect{X: 120, Y: 60, Width: 1100, Height: 700}, application.Rect{X: 2040, Y: 100, Width: 1100, Height: 700}, 620},
+		{"unplugged B falls back to A", `\\.\DISPLAY1`, `\\.\DISPLAY2`,
+			application.Rect{X: 1920, Width: 1280, Height: 720}, application.Rect{},
+			application.Rect{X: 100, Y: 80, Width: 1000, Height: 650}, application.Rect{X: 100, Y: 80, Width: 1000, Height: 650}, 620},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := &application.Screen{Name: tc.nameA, WorkArea: areaA}
+			b := &application.Screen{Name: tc.nameB, WorkArea: tc.areaB}
+			screens := []*application.Screen{a, b}
+			w := &placementStub{}
+			s := placementSession{win: w, opts: opts, nearest: nearestFor(&screens, a)}
+			s.reveal(screens, false)
+
+			// Move normal window on A, maximise on A, then move maximised to B without normal sampling.
+			w.r = tc.normalA
+			if !s.capture() {
+				t.Fatal("normal capture on A")
+			}
+			w.maxi, w.r = true, a.WorkArea
+			if !s.capture() || s.state.Display != a.Name {
+				t.Fatalf("maximise on A: %+v", s.state)
+			}
+			w.r = b.WorkArea
+			if !s.capture() || !s.state.Maximised || s.state.Display != b.Name || s.state.Area != b.WorkArea || s.state.Normal != placementFor(a, tc.normalA).Normal {
+				t.Fatalf("cross-screen maximised capture: %+v", s.state)
+			}
+			// Transient empty bounds keep the target display; place() while maximised skips SetMinSize.
+			w.r = application.Rect{}
+			if !s.capture() || s.state.Display != b.Name || s.state.Area != b.WorkArea {
+				t.Fatalf("transient empty bounds clobbered state: %+v", s.state)
+			}
+			w.r, w.mw, w.mh = b.WorkArea, 0, 0
+			s.place(screens)
+			if w.mw != 0 || w.mh != 0 {
+				t.Fatalf("place while maximised applied min size %dx%d", w.mw, w.mh)
+			}
+
+			writer := placementWriter{path: filepath.Join(t.TempDir(), "cross.window.json")}
+			writer.save(s.state)
+			writer.flush()
+
+			restartScreens := []*application.Screen{a}
+			wantArea := areaA
+			if tc.restartArea.Width > 0 {
+				wantArea = tc.restartArea
+				restartScreens = append(restartScreens, &application.Screen{Name: tc.nameB, WorkArea: tc.restartArea})
+			}
+			restarted := &placementStub{}
+			next := placementSession{win: restarted, opts: opts, state: readPlacement(writer.path), nearest: nearestFor(&restartScreens, a)}
+			next.reveal(restartScreens, false)
+			if !restarted.maxi || restarted.r != tc.want || restarted.r.Intersect(wantArea) != restarted.r || restarted.mw != 760 || restarted.mh != tc.wantMinH {
+				t.Fatalf("restart got maxi=%v r=%+v min=%dx%d want r=%+v min=760x%d",
+					restarted.maxi, restarted.r, restarted.mw, restarted.mh, tc.want, tc.wantMinH)
+			}
+		})
 	}
 }
