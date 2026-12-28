@@ -5,7 +5,7 @@ import {
   classifyApprovalState,
   isReopenableApproval,
 } from "../src/lib/approvalCard.ts";
-import { buildInboxPendingEntries, countUnreadBadgeTopics } from "../src/lib/inbox.ts";
+import { approvalBelongsToPending, buildInboxPendingEntries, countUnreadBadgeTopics } from "../src/lib/inbox.ts";
 import { makeApproval, makeTopic } from "./_helpers.ts";
 
 const legacyFailedEvolution = () =>
@@ -72,4 +72,17 @@ test("a topic with a needs-re-confirm card is not duplicated as a generic ping r
   const entries = buildInboxPendingEntries([legacy], topics);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].kind, "action");
+});
+
+test("approvalBelongsToPending keeps the live SSE merge in sync with the server inbox", () => {
+  // Pending cards and reopenable evolution cards go to the pending list; everything else to history.
+  assert.equal(approvalBelongsToPending(makeApproval({ status: "pending" })), true);
+  assert.equal(approvalBelongsToPending(legacyFailedEvolution()), true);
+  // Non-evolution failed cards stay in history (not reopenable, may have side effects).
+  assert.equal(approvalBelongsToPending(makeApproval({ actionType: "schedule.create", status: "approved", execStatus: "failed" })), false);
+  // Applied / rejected / canceled / undone evolution cards stay in history.
+  assert.equal(approvalBelongsToPending(makeApproval({ actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "succeeded" })), false);
+  assert.equal(approvalBelongsToPending(makeApproval({ actionType: EVOLUTION_APPLY_ACTION, status: "rejected" })), false);
+  assert.equal(approvalBelongsToPending(makeApproval({ actionType: EVOLUTION_APPLY_ACTION, status: "canceled" })), false);
+  assert.equal(approvalBelongsToPending(makeApproval({ kind: "decision", status: "approved" })), false);
 });

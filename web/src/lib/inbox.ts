@@ -187,6 +187,19 @@ export function topicNeedsReadSync(tp: Topic | null | undefined): boolean {
 }
 
 /**
+ * Inbox placement for a single approval, shared by the live `approval_updated` SSE merge and
+ * the pending-entry builder so both agree with the server's inbox: pending cards and
+ * approved-but-failed evolution cards ("needs re-confirm", reopenable) belong to the pending
+ * list; everything else belongs to history. Without this a live SSE for a reopenable card would
+ * move it to history while the next refresh puts it back in pending.
+ */
+export function approvalBelongsToPending(
+  a: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus">>,
+): boolean {
+  return a.status === "pending" || isReopenableApproval(a);
+}
+
+/**
  * Counts distinct attention-worthy topics for Dock / taskbar / menu-bar / tab
  * unread badges:
  * - all pending inbox items (approvals, decisions, @me pings, errors)

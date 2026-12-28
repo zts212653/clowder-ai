@@ -12,7 +12,7 @@ import {
   type Work,
 } from "../lib/api";
 import type { FocusContext } from "../lib/notifications";
-import { isReopenableApproval } from "../lib/approvalCard";
+import { approvalBelongsToPending } from "../lib/inbox";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 import { createTopicRefreshCoalescer } from "../lib/topicRefreshCoalescer";
 import {
@@ -255,10 +255,7 @@ function useWorkspaceSecondaryResources(
   }, []);
 
   const upsertApproval = useCallback((a: Approval) => {
-    // Mirror the server inbox placement: pending cards and approved-but-failed evolution cards
-    // ("needs re-confirm", reopenable) live in the pending list so a live approval_updated SSE
-    // never moves such a card into history while a refresh puts it back in pending.
-    if (a.status === "pending" || isReopenableApproval(a)) {
+    if (approvalBelongsToPending(a)) {
       setPendingApprovals((prev) => [a, ...prev.filter((item) => item.id !== a.id)]);
       setHandledApprovals((prev) => prev.filter((item) => item.id !== a.id));
     } else {
