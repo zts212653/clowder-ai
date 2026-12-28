@@ -11,6 +11,7 @@ import {
 } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import { resolveCatGroupDisplayName } from "../../lib/sidebarCatGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
@@ -102,11 +103,13 @@ function GroupMembersSection({
 
 function GroupLeaveConfirmModal({
   group,
+  displayName,
   busy,
   onClose,
   onConfirm,
 }: {
   group: CatGroupView;
+  displayName: string;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -122,7 +125,7 @@ function GroupLeaveConfirmModal({
       }}
     >
       <div className="modal grp-modal-card">
-        <h3 className="modal-title">{L(`退出「${group.name}」？`, `Leave "${group.name}"?`)}</h3>
+        <h3 className="modal-title">{L(`退出「${displayName}」？`, `Leave "${displayName}"?`)}</h3>
         <p className="grp-modal-desc">
           {group.members.length <= 1
             ? L(
@@ -208,6 +211,7 @@ export function GroupInspectorPanel({
   onLeftGroup,
 }: GroupInspectorPanelProps) {
   const { L } = useI18n();
+  const displayName = resolveCatGroupDisplayName(group, myDeviceId, friends, L("好友 · ", "Friend · "));
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
@@ -369,6 +373,7 @@ export function GroupInspectorPanel({
       {leaveConfirmOpen && (
         <GroupLeaveConfirmModal
           group={group}
+          displayName={displayName}
           busy={busy}
           onClose={() => setLeaveConfirmOpen(false)}
           onConfirm={() => void handleLeave()}
@@ -378,7 +383,7 @@ export function GroupInspectorPanel({
       <AutoAllowDangerModal
         open={pendingPolicy !== null}
         kind={pendingPolicy === "all" ? "group_all" : "group_friends"}
-        targetName={group.name}
+        targetName={displayName}
         busy={busy}
         onCancel={() => setPendingPolicy(null)}
         onConfirm={async () => {

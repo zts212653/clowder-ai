@@ -3,6 +3,7 @@ import test from "node:test";
 import type { CatGroupView, FriendView, Topic } from "../src/lib/api.ts";
 import {
   buildSidebarSocialItems,
+  resolveCatGroupDisplayName,
   summarizePinnedSection,
   summarizeSocialSection,
 } from "../src/lib/sidebarCatGroups.ts";
@@ -87,4 +88,47 @@ test("summarizeSocialSection and summarizePinnedSection aggregate badges for col
   assert.equal(socialSummary.hasWorking, true);
   assert.equal(socialSummary.hasNeedsReply, true);
   assert.equal(socialSummary.hasActive, true);
+});
+
+test("resolveCatGroupDisplayName disambiguates 2-person default direct groups per viewer without altering custom or multi-person groups", () => {
+  const me = { deviceId: "dev-me", displayName: "Alice", cats: [], online: true };
+  const peerNamed = { deviceId: "dev-bob", displayName: "Bob", cats: [], online: false };
+  const peerBlank = { deviceId: "dev-anon-12345678", displayName: "", cats: [], online: false };
+  const peerGeneric = { deviceId: "dev-gen-9999", displayName: "我的猫咖", cats: [], online: false };
+  const third = { deviceId: "dev-3", displayName: "Carol", cats: [], online: true };
+
+  const friends = new Map<string, FriendView>([
+    ["dev-anon-12345678", { friendId: "f-anon", deviceId: "dev-anon-12345678", name: "LocalRemark", status: "relay" } as FriendView],
+  ]);
+
+  // 1. Default creator-named 2-person direct group shows peer public displayName.
+  const g1 = makeGroup({ id: "g1", topicId: "t1", name: "Alice 的好友对话", members: [me, peerNamed] });
+  assert.equal(resolveCatGroupDisplayName(g1, "dev-me", friends, "好友 · "), "好友 · Bob");
+
+  // 2. Peer with blank displayName falls back to local friend remark (never leaks remotely).
+  const g2 = makeGroup({ id: "g2", topicId: "t2", name: "好友对话", members: [me, peerBlank] });
+  assert.equal(resolveCatGroupDisplayName(g2, "dev-me", friends, "好友 · "), "好友 · LocalRemark");
+
+  // 3. Peer with generic default name ("我的猫咖") and no local remark falls back to short deviceId.
+  const g3 = makeGroup({ id: "g3", topicId: "t3", name: "Alice 的好友对话", members: [me, peerGeneric] });
+  assert.equal(resolveCatGroupDisplayName(g3, "dev-me", friends, "好友 · "), "好友 · dev-gen-");
+
+  // 4. Custom-named 2-person group and 3-person group stay untouched.
+  const gCustom = makeGroup({ id: "g4", topicId: "t4", name: "周会碰头", members: [me, peerNamed] });
+  assert.equal(resolveCatGroupDisplayName(gCustom, "dev-me", friends, "好友 · "), "周会碰头");
+  const gThree = makeGroup({ id: "g5", topicId: "t5", name: "Alice 的好友对话", members: [me, peerNamed, third] });
+  assert.equal(resolveCatGroupDisplayName(gThree, "dev-me", friends, "好友 · "), "Alice 的好友对话");
+
+  // 5. buildSidebarSocialItems applies per-viewer display name automatically.
+  const items = buildSidebarSocialItems({
+    groups: [g1, g2],
+    friendTopics: [],
+    myDeviceId: "dev-me",
+    friendPrefix: "好友 · ",
+    friendsByDeviceId: friends,
+    topicsById: new Map(),
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+  assert.deepEqual(items.map((x) => x.name).sort(), ["好友 · Bob", "好友 · LocalRemark"]);
 });

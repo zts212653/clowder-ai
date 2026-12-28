@@ -21,6 +21,7 @@ import "./SidebarCatGroups.css";
 
 interface SidebarCatGroupsSectionProps {
   groups: CatGroupView[];
+  myDeviceId?: string;
   hubAvailable?: boolean;
   friendTopics?: Topic[];
   friendsByDeviceId?: Map<string, FriendView>;
@@ -106,8 +107,8 @@ function SidebarSocialRow({
   const baseTitle =
     kind === "group" && group
       ? L(
-          `${group.name} · ${group.members.length} 人`,
-          `${group.name} · ${group.members.length} members`,
+          `${name} · ${group.members.length} 人`,
+          `${name} · ${group.members.length} members`,
         )
       : name;
   const rowTitle = attentionNote ? `${baseTitle}\n${attentionNote}` : baseTitle;
@@ -176,6 +177,7 @@ function SidebarSocialRow({
 
 export function SidebarCatGroupsSection({
   groups,
+  myDeviceId,
   hubAvailable = true,
   friendTopics = [],
   friendsByDeviceId,
@@ -191,12 +193,15 @@ export function SidebarCatGroupsSection({
 }: SidebarCatGroupsSectionProps) {
   const { L } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const friendPrefix = L("好友 · ", "Friend · ");
 
   const items = useMemo(
     () =>
       buildSidebarSocialItems({
         groups,
         friendTopics,
+        myDeviceId,
+        friendPrefix,
         friendsByDeviceId,
         topicsById,
         topicPendingCounts,
@@ -206,6 +211,8 @@ export function SidebarCatGroupsSection({
     [
       groups,
       friendTopics,
+      myDeviceId,
+      friendPrefix,
       friendsByDeviceId,
       topicsById,
       topicPendingCounts,

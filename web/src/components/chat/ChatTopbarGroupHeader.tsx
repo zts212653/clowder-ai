@@ -1,9 +1,10 @@
 import { AlertTriangle, PanelRight, Pin, UserPlus, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { groupCatToAgent, type CatGroupView } from "../../lib/api";
+import { groupCatToAgent, type CatGroupView, type FriendView } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
+import { resolveCatGroupDisplayName } from "../../lib/sidebarCatGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import "../../ui/OutboundSafetyUI.css";
@@ -11,6 +12,8 @@ import "./ChatTopbarGroupHeader.css";
 
 interface GroupTopbarLeftProps {
   group: CatGroupView;
+  myDeviceId?: string;
+  friends?: readonly FriendView[];
   pinned: boolean;
   onRenameGroup: (name: string) => void;
   onTogglePin?: () => Promise<void>;
@@ -19,20 +22,23 @@ interface GroupTopbarLeftProps {
 
 export function GroupTopbarLeft({
   group,
+  myDeviceId,
+  friends,
   pinned,
   onRenameGroup,
   onTogglePin,
   onOpenInspector,
 }: GroupTopbarLeftProps) {
   const { L } = useI18n();
+  const displayName = resolveCatGroupDisplayName(group, myDeviceId, friends, L("好友 · ", "Friend · "));
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(group.name);
+  const [draft, setDraft] = useState(displayName);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setDraft(group.name);
+    setDraft(displayName);
     setEditing(false);
-  }, [group.id, group.name]);
+  }, [group.id, displayName]);
 
   useEffect(() => {
     if (editing) {
@@ -44,8 +50,8 @@ export function GroupTopbarLeft({
   const commit = () => {
     const clean = draft.trim();
     setEditing(false);
-    if (clean && clean !== group.name) onRenameGroup(clean);
-    else setDraft(group.name);
+    if (clean && clean !== displayName && clean !== group.name) onRenameGroup(clean);
+    else setDraft(displayName);
   };
 
   return (
@@ -74,7 +80,7 @@ export function GroupTopbarLeft({
               e.preventDefault();
               commit();
             } else if (e.key === "Escape") {
-              setDraft(group.name);
+              setDraft(displayName);
               setEditing(false);
             }
           }}
@@ -86,7 +92,7 @@ export function GroupTopbarLeft({
           title={L("点击修改群名", "Click to rename group")}
           onClick={() => setEditing(true)}
         >
-          {group.name}
+          {displayName}
         </button>
       )}
       {onTogglePin && (

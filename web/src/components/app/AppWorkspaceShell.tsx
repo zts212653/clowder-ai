@@ -203,6 +203,7 @@ function AppSidebarSlot({
         companionTopic={companionTopic}
         onOpenCompanion={handlers.onOpenCompanion}
         catGroups={extras.groupsSnapshot?.groups ?? []}
+        catGroupsMyDeviceId={extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? ""}
         catGroupsHubAvailable={catGroupsHubAvailable}
         friends={extras.friendsSnapshot?.friends ?? []}
         onOpenCreateGroup={() => {

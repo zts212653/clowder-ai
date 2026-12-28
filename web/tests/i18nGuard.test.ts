@@ -17,6 +17,7 @@ const PROTOCOL_CJK_ALLOWLIST: Record<string, ReadonlySet<string>> = {
   "lib/changelogView.ts": new Set(["新功能", "改进", "优化", "修复"]),
   "lib/composerHighlight.ts": new Set(["全体", "本帖", "本话题"]),
   "lib/notifications.ts": new Set(["外部事件提醒：", "已暂停自动接力"]),
+  "lib/sidebarCatGroups.ts": new Set(["好友对话", "的好友对话", "我的猫咖"]),
   "lib/routingPreview.ts": new Set([
     "本帖",
     "本话题",

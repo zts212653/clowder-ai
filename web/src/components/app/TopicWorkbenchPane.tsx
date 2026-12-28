@@ -276,7 +276,8 @@ function TopicChatSlot(
         activeGroup
           ? {
               group: activeGroup,
-              myDeviceId: extras.groupsSnapshot?.myDeviceId ?? "",
+              myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
+              friends: extras.friendsSnapshot?.friends,
               onOpenInvite: onOpenGroupInvite,
               onOpenSafetySettings: onOpenGroupSafetySettings,
               onTightenWakePolicy: onTightenGroupWakePolicy,
