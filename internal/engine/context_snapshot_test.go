@@ -25,15 +25,19 @@ func TestDynamicEnvironmentSnapshot(t *testing.T) {
 	if build(in2).hash != old.hash {
 		t.Fatal("volatile metadata churned hash")
 	}
-	// Self profile change skips NativeMutable (lives in SystemPrompt) but updates Snapshot/UserPrepend.
+	// Self profile changes hot-update every CLI (NativeMutable and default) without touching SystemPrompt.
 	a2.Profile.Personality = "new tone"
 	in2.self = a2
 	next := build(in2)
-	if next.forResumeTurn(old.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable) != "" {
-		t.Fatal("duplicate in-system self context for NativeMutable")
+	for _, mode := range []runtime.SystemPromptMode{runtime.SystemPromptNativeMutable, ""} {
+		d := next.forResumeTurn(old.hash, i18n.LocaleZhCN, mode)
+		if !strings.Contains(d, "<environment_update>") || !strings.Contains(d, "new tone") || strings.Contains(d, "fallback") || next.forResumeTurn("", i18n.LocaleZhCN, mode) != "" || next.forResumeTurn(next.hash, i18n.LocaleZhCN, mode) != "" {
+			t.Fatalf("mode %q missing self profile update: %s", mode, d)
+		}
 	}
-	d := next.forResumeTurn(old.hash, i18n.LocaleZhCN, "")
-	if !strings.Contains(d, "<environment_update>") || !strings.Contains(d, "new tone") || strings.Contains(d, "fallback") || next.forResumeTurn("", i18n.LocaleZhCN, "") != "" || next.forResumeTurn(next.hash, i18n.LocaleZhCN, "") != "" {
+	cleared := in2
+	cleared.self.Profile.Personality = ""
+	if d := build(cleared).forResumeTurn(next.hash, i18n.LocaleZhCN, ""); !strings.Contains(d, "画像已清空") {
 		t.Fatal(d)
 	}
 	// Legacy v1/v2 hash migrates silently for static items while still surfacing live quota/concurrent alerts.
@@ -111,7 +115,7 @@ func TestDynamicEnvironmentSnapshot(t *testing.T) {
 
 func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 	t.Parallel()
-	for _, adapter := range []string{"claude", "pi"} {
+	for _, adapter := range []string{"claude", "pi", "codex"} {
 		t.Run(adapter, func(t *testing.T) {
 			ctx := context.Background()
 			eng, st := setupTestEngine(t, nil)
@@ -197,15 +201,17 @@ func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 			// Next turn with no new changes emits no update.
 			turn(false)
 
-			// Self personality update only goes via <environment_update> for NativeSnapshot (claude), not NativeMutable (pi).
+			// Self personality update goes via <environment_update> for every CLI while SystemPrompt stays byte-identical.
 			tone := "PROFILE_SENTINEL"
 			if _, err := st.UpdateAgentProfile(ctx, a.ID, store.AgentProfilePatch{Personality: &tone}); err != nil {
 				t.Fatal(err)
 			}
-			turn(adapter == "claude")
-			if adapter == "claude" && !strings.Contains(req.Prompt, tone) {
-				t.Fatal("missing personality update for NativeSnapshot")
+			_, sys4 := turn(true)
+			if !strings.Contains(req.Prompt, tone) || sys4 != sys1 {
+				t.Fatalf("profile update must inject delta only for %s:\n%s", adapter, req.Prompt)
 			}
+			// Next turn with no new changes emits no update again.
+			turn(false)
 		})
 	}
 }

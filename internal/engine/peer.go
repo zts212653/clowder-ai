@@ -458,6 +458,9 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 	}
 
 	var hints []ConcurrentPeerHint
+	hideRSISiblings := false
+	siblingsChecked := false
+	currentParentID := strings.TrimSpace(currentTopic.SourceTopicID)
 	for _, tid := range otherActiveIDs {
 		tp, err := e.store.GetTopic(ctx, tid)
 		if err != nil || tp.Archived {
@@ -471,6 +474,17 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 			}
 		}
 		if !shared {
+			continue
+		}
+		if !siblingsChecked {
+			siblingsChecked = true
+			if currentParentID != "" {
+				if parent, pErr := e.store.GetTopic(ctx, currentParentID); pErr == nil && parent.EndlessMode {
+					hideRSISiblings = true
+				}
+			}
+		}
+		if hideRSISiblings && strings.TrimSpace(tp.SourceTopicID) == currentParentID {
 			continue
 		}
 		hints = append(hints, ConcurrentPeerHint{

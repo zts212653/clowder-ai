@@ -426,11 +426,14 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	} else {
 		res.Prompt = tr.env.forResumeTurn(tr.sessLastContextHash, tr.turnLocale, tr.spec.SystemPromptMode) + res.Prompt
 	}
-	if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "") {
-		if strings.TrimSpace(res.Prompt) != "" {
-			res.Prompt = goalPrefix + "\n\n" + res.Prompt
-		} else {
-			res.Prompt = goalPrefix
+	isCrossTopicDM := isDMTurn && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
+	if !isCrossTopicDM {
+		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn) {
+			if strings.TrimSpace(res.Prompt) != "" {
+				res.Prompt = goalPrefix + "\n\n" + res.Prompt
+			} else {
+				res.Prompt = goalPrefix
+			}
 		}
 	}
 	return res, seenAtStart

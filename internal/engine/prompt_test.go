@@ -393,11 +393,11 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 	peerEmpty := store.Agent{ID: "codex", Name: "砚砚", DisplayName: "砚砚", Adapter: "codex", Model: "gpt-6.3-astra", Available: true}
 	plainSys := buildSystemPromptForOS(selfEmpty, topic, []store.Agent{selfEmpty, peerEmpty}, true, TopicLineageContext{}, "darwin")
 	plainEnv := BuildEnvironmentSnapshot(environmentInput{self: selfEmpty, topic: topic, allAgents: []store.Agent{selfEmpty, peerEmpty}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
-	if strings.Contains(plainSys, "你的协作画像") || strings.Contains(plainEnv, "擅长：") || strings.Contains(plainEnv, "注意：") {
+	if strings.Contains(plainSys+plainEnv, "你的协作画像") || strings.Contains(plainSys+plainEnv, "你的性格与口吻") || strings.Contains(plainEnv, "擅长：") || strings.Contains(plainEnv, "注意：") {
 		t.Fatalf("expected no profile sections when profiles are empty:\nsys=%s\nenv=%s", plainSys, plainEnv)
 	}
 
-	// Populated profiles inject self profile in L0 and teammate profile in <environment>.
+	// Populated profiles inject self profile in <environment> (never static L0) and teammate profile in <environment>.
 	selfPop := selfEmpty
 	selfPop.Profile = store.AgentProfile{
 		Summary:     "全线主力 · UI 原型与全栈落地",
@@ -421,6 +421,17 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 	withProfSys := buildSystemPromptForOS(selfPop, topic, []store.Agent{selfPop, peerPop, peerSilent}, true, TopicLineageContext{}, "darwin")
 	withProfEnv := BuildEnvironmentSnapshot(environmentInput{self: selfPop, topic: topic, allAgents: []store.Agent{selfPop, peerPop, peerSilent}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
 	for _, want := range []string{
+		"`agent`（成员与画像）",
+		"`usage`（用量与订阅额度）",
+	} {
+		if !strings.Contains(withProfSys, want) {
+			t.Errorf("system prompt missing %q:\n%s", want, withProfSys)
+		}
+	}
+	if strings.Contains(withProfSys, "嘴快靠谱") || strings.Contains(withProfSys, "全线主力") {
+		t.Errorf("self profile must stay out of static SystemPrompt:\n%s", withProfSys)
+	}
+	for _, want := range []string{
 		"- 你的性格与口吻：嘴快靠谱、熟了会接梗吐槽",
 		"- 你和主人的相处片段与共同梗（自然承接，不要生硬复述）：",
 		"  - 管额度叫猫粮",
@@ -428,14 +439,6 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 		"- 你的协作画像：全线主力 · UI 原型与全栈落地",
 		"  - 擅长：快速产出可交互原型并端到端实现",
 		"  - 注意：注意发版不更本机",
-		"`agent`（成员与画像）",
-		"`usage`（用量与订阅额度）",
-	} {
-		if !strings.Contains(withProfSys, want) {
-			t.Errorf("system prompt with profiles missing %q:\n%s", want, withProfSys)
-		}
-	}
-	for _, want := range []string{
 		"- `codex` **砚砚** · `codex × gpt-6.3-astra`｜严谨审校与实验纠偏",
 		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
 		"  - 注意：不要让它负责极简重构第一刀",

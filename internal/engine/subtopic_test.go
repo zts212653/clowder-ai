@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +351,53 @@ func TestSpawnSubtopicDailyCrossProjectAndStandalone(t *testing.T) {
 		if err == nil || (tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr)) {
 			t.Fatalf("SpawnSubtopic(%q) err=%v, want %q", tc.req.Title, err, tc.wantErr)
 		}
+	}
+}
+
+func TestRSISubtopicBlindIsolationHidesParallelSiblings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng, st := setupTestEngine(t, nil)
+	proj, _ := st.EnsureProject(ctx, "rsi-blind", t.TempDir())
+	mk := func(title, parentID string, endless bool) store.Topic {
+		return mustTopic(t, st, store.Topic{Title: title, SourceTopicID: parentID, LeadAgentID: "claude", EndlessMode: endless}, proj.ID)
+	}
+	rp := mk("RSI父", "", true)
+	ra, rb := mk("子A", rp.ID, false), mk("子B", rp.ID, false)
+	rg := mustTopic(t, st, store.Topic{Title: "孙G", SourceTopicID: ra.ID, SpawnDepth: 2}, proj.ID)
+	pp := mk("普通父", "", false)
+	pa, pb := mk("普通子A", pp.ID, false), mk("普通子B", pp.ID, false)
+	has := func(rels []store.TopicRelation, id string, role store.TopicRelationRole) bool {
+		return slices.ContainsFunc(rels, func(rel store.TopicRelation) bool { return rel.Topic.ID == id && rel.Role == role })
+	}
+	lineageA := eng.buildTopicLineage(ctx, ra)
+	relsA, _ := eng.ListSubtopicRelations(ctx, ra.ID)
+	self := store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true}
+	env := BuildEnvironmentSnapshot(environmentInput{self: self, topic: ra, allAgents: []store.Agent{self}, lineage: lineageA, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	for _, rels := range [][]store.TopicRelation{lineageA.Relations, relsA} {
+		if !has(rels, rp.ID, store.TopicRelParent) || !has(rels, rg.ID, store.TopicRelChild) || has(rels, rb.ID, store.TopicRelSibling) {
+			t.Fatalf("RSI child relations wrong: %+v", rels)
+		}
+	}
+	if strings.Contains(env, rb.ID) || strings.Contains(env, "子B") || !strings.Contains(env, "RSI父") || !strings.Contains(env, "孙G") {
+		t.Fatalf("RSI child context isolation failed:\n%s", env)
+	}
+	lineageP := eng.buildTopicLineage(ctx, rp)
+	relsP, _ := eng.ListSubtopicRelations(ctx, rp.ID)
+	if !has(lineageP.Relations, ra.ID, store.TopicRelChild) || !has(relsP, ra.ID, store.TopicRelChild) || !has(relsP, rb.ID, store.TopicRelChild) {
+		t.Fatalf("RSI parent must see all children: lineage=%+v rels=%+v", lineageP.Relations, relsP)
+	}
+	lineagePA := eng.buildTopicLineage(ctx, pa)
+	if !has(lineagePA.Relations, pp.ID, store.TopicRelParent) || !has(lineagePA.Relations, pb.ID, store.TopicRelSibling) {
+		t.Fatalf("non-RSI child must keep sibling visibility: %+v", lineagePA.Relations)
+	}
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: rb.ID, agentID: "claude"}] = &agentSlot{busy: true}
+	eng.slots[slotKey{topicID: pb.ID, agentID: "claude"}] = &agentSlot{busy: true}
+	eng.mu.Unlock()
+	names := map[string]string{"claude": "Claude"}
+	hintsA := eng.SameProjectActivePeers(ctx, ra, names)
+	if len(hintsA) != 1 || hintsA[0].TopicID != pb.ID || len(eng.SameProjectActivePeers(ctx, pa, names)) != 2 {
+		t.Fatalf("concurrent hints wrong: A=%+v", hintsA)
 	}
 }
