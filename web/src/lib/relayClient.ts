@@ -24,15 +24,14 @@ import {
   mergeOwnedNodesIntoHostMap,
   pingTunnelSession,
   signLocalDeviceHandshake,
-  waitForConnectingSocket,
   type OwnedNodeView,
 } from "./relayLanTunnel.ts";
 import {
   parseTunneledMediaResponse,
   tryDirectLanStreamRequest,
 } from "./relayLanStream.ts";
+import { RelaySocketPool, relaySocketKey } from "./relaySocketPool.ts";
 import {
-  computeRelayReconnectDelayMs,
   enqueueEncryptedTunnelFrame,
   installRelayWakeListeners,
   openTunneledSSE,
@@ -41,37 +40,38 @@ import {
   type TunnelWSHandlers,
 } from "./relayTunnelWS.ts";
 import {
+  dispatchTunneledHttpFrame,
+  encodeTunnelFrameWithinBudget,
+  encodeTunnelRequestPayload,
+  formatRelayDropReason,
+  randomId,
+  routeDecryptedTunnelFrame,
+  teardownLiveSession,
+  type LiveSession,
+  type TunnelFrame,
+  type TunneledResponse,
+  type WireEnvelope,
+} from "./relayTunnelCodec.ts";
+import {
   buildHandshakeInitBundle,
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
   buildRelaySnapshot,
   detectRelayOrigin,
-  dispatchTunneledHttpFrame,
-  encodeTunnelFrameWithinBudget,
-  encodeTunnelRequestPayload,
-  formatRelayDropReason,
   formatRelayHandshakeError,
-  randomId,
   readStoredActiveHostId,
-  routeDecryptedTunnelFrame,
   shouldAttemptDirectLan,
   shouldSkipHiddenIdleProbe,
-  teardownLiveSession,
   toPairedHostRecord,
-  toRelayClientWSURL,
   verifyHandshakeRespAndDerive,
   webCryptoHandshakeSigner,
   writeStoredActiveHostId,
   type HandshakeClientOptions,
   type HandshakeResp,
-  type LiveSession,
   type PairPayloadOptions,
   type PendingHandshake,
   type RelayClientSnapshot,
   type RelayHostState,
-  type TunnelFrame,
-  type TunneledResponse,
-  type WireEnvelope,
 } from "./relayClientHelpers.ts";
 
 export {
@@ -102,12 +102,6 @@ class RelayClientManager {
     relayState: "idle",
   };
 
-  // Relay socket keyed by `${relayUrl}|${token || ""}`
-  private sockets = new Map<string, WebSocket>();
-  private lastActivity = new Map<string, number>();
-  private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private reconnectAttempts = new Map<string, number>();
-  private hasEverConnected = false;
   private wakeInstalled = false;
   private pendingPings = new Map<string, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
   private sessions = new Map<string, LiveSession>(); // deviceId -> live session
@@ -115,6 +109,26 @@ class RelayClientManager {
   private handshakes = new Map<string, PendingHandshake>(); // sessionId -> pending
   private connectingHost = new Map<string, Promise<LiveSession>>();
   private media = new RelayMediaPool();
+  private socketPool = new RelaySocketPool({
+    isDisabled: () => this.remoteDisabled,
+    getHosts: () => this.hosts.values(),
+    onEnvelope: (env) => void this.handleEnvelope(env),
+    onSocketClosed: (key) => {
+      for (const h of this.hosts.values()) {
+        if (relaySocketKey(h.relayUrl, h.token) !== key) continue;
+        const active = this.sessions.get(h.deviceId);
+        if (active?.directWs && active.directWs.readyState === WebSocket.OPEN) continue;
+        h.statusKnown = false;
+        h.sessionReady = false;
+        this.dropSession(h.deviceId, "relay_disconnected");
+      }
+    },
+    onStateChange: () => this.emit(),
+  });
+
+  private get sockets(): Map<string, WebSocket> {
+    return this.socketPool.sockets;
+  }
 
   isRelayShell(): boolean { return this.relayShell; }
   isRemoteMode(): boolean { return this.relayShell || this.activeHostId !== ""; }
@@ -153,13 +167,13 @@ class RelayClientManager {
       if (disabled) {
         this.setActiveHost("");
         for (const id of this.sessions.keys()) this.dropSession(id, "session_closed");
-        for (const ws of this.sockets.values()) ws.close();
+        this.socketPool.closeAll();
         this.media.evict();
       }
       this.emit();
     }
     await this.syncOwnedNodes(snap.nodes, snap.relayUrl);
-    if (changed && !this.remoteDisabled) this.ensureSocketsForAllHosts();
+    if (changed && !this.remoteDisabled) this.socketPool.ensureForAllHosts();
     if (revision === this.ownedRevision) return snap;
   }
 
@@ -171,8 +185,8 @@ class RelayClientManager {
       request: (p, init, id) => this.request(p, init, id), remove: (id) => this.removeHost(id),
     });
     if (changed) {
-      this.ensureSocketsForAllHosts();
-      this.sendWatchOnAllSockets();
+      this.socketPool.ensureForAllHosts();
+      this.socketPool.sendWatchAll();
       this.emit();
     }
   }
@@ -181,7 +195,7 @@ class RelayClientManager {
     if (this.relayShell) return;
     if (await mergeOwnedNodesIntoHostMap(this.hosts, nodes, fallbackRelayUrl, (id) => this.removeHost(id))) {
       this.installWakeListeners();
-      this.ensureSocketsForAllHosts();
+      this.socketPool.ensureForAllHosts();
       this.emit();
     }
   }
@@ -193,7 +207,7 @@ class RelayClientManager {
       hosts: this.remoteDisabled ? [] : this.hosts.values(),
       activeHostId: this.activeHostId,
       sockets: this.sockets.values(),
-      hasEverConnected: this.hasEverConnected,
+      hasEverConnected: this.socketPool.hasEverConnected,
     });
   }
 
@@ -235,7 +249,7 @@ class RelayClientManager {
         if (saved.length > 0) {
           await this.refreshOwnedNodes();
           this.installWakeListeners();
-          this.ensureSocketsForAllHosts();
+          this.socketPool.ensureForAllHosts();
           this.emit();
         }
       } catch {
@@ -249,7 +263,7 @@ class RelayClientManager {
     const saved = await this.hydrateSavedHosts(true);
     const storedActive = readStoredActiveHostId();
     this.activeHostId = storedActive && this.hosts.has(storedActive) ? storedActive : (saved[0]?.deviceId ?? "");
-    this.ensureSocketsForAllHosts();
+    this.socketPool.ensureForAllHosts();
     this.emit();
 
     let pairError: string | undefined;
@@ -297,7 +311,7 @@ class RelayClientManager {
       clearViewCache();
       if (this.relayShell) writeStoredActiveHostId(this.activeHostId);
     }
-    this.sendWatchOnAllSockets();
+    this.socketPool.sendWatchAll();
     this.emit();
     await deleted;
   }
@@ -324,7 +338,7 @@ class RelayClientManager {
 
     let sess: LiveSession;
     try {
-      const ws = await this.openOrGetSocket(parsed.relay, parsed.token);
+      const ws = await this.socketPool.openOrGet(parsed.relay, parsed.token);
       sess = await this.performHandshake(ws, hostState, b64uDecode(parsed.pairSecret), handshakeOpts);
     } catch (err) {
       if (prevHost) this.hosts.set(parsed.deviceId, prevHost);
@@ -341,7 +355,7 @@ class RelayClientManager {
       clearViewCache();
       if (this.relayShell) writeStoredActiveHostId(hostState.deviceId);
     }
-    this.sendWatchOnAllSockets();
+    this.socketPool.sendWatchAll();
     this.emit();
     if (this.relayShell) void this.refreshRemoteOwnedNodes(hostState.deviceId);
     return hostState;
@@ -373,19 +387,17 @@ class RelayClientManager {
   }
 
   wakeAndVerify(): void {
-    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
-    this.reconnectTimers.clear();
+    this.socketPool.clearReconnectTimers();
     const active = this.sessions.get(this.activeHostId);
     if (active) void this.probeSessionOrReset(active);
-    this.ensureSocketsForAllHosts();
+    this.socketPool.ensureForAllHosts();
   }
 
   private async probeSessionOrReset(sess: LiveSession, idleOnly = false): Promise<void> {
     const host = this.hosts.get(sess.deviceId);
     if (!host || this.sessions.get(sess.deviceId) !== sess) return;
-    const key = this.socketKey(host.relayUrl, host.token);
-    if (idleOnly && !sess.directWs && Date.now() - (this.lastActivity.get(key) ?? 0) <= 30000) return;
-    const ws = sess.directWs ?? this.sockets.get(key);
+    if (idleOnly && !sess.directWs && Date.now() - this.socketPool.getLastActivity(host.relayUrl, host.token) <= 30000) return;
+    const ws = sess.directWs ?? this.socketPool.getSocket(host.relayUrl, host.token);
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const pingId = randomId("p");
     const ok = await pingTunnelSession(pingId, this.pendingPings, () =>
@@ -395,110 +407,9 @@ class RelayClientManager {
     if (sess.directWs) {
       this.dropSession(sess.deviceId, "session_closed");
       this.emit();
-    } else if (this.sockets.get(key) === ws) {
+    } else if (this.socketPool.getSocket(host.relayUrl, host.token) === ws) {
       try { ws.close(); } catch { /* ignore */ }
     }
-  }
-
-  private socketKey(relayUrl: string, token?: string): string {
-    return `${relayUrl.replace(/\/+$/, "")}|${token ?? ""}`;
-  }
-
-  private ensureSocketsForAllHosts(): void {
-    if (this.remoteDisabled) return;
-    const seen = new Set<string>();
-    for (const h of this.hosts.values()) {
-      if (!h.relayUrl) continue;
-      const key = this.socketKey(h.relayUrl, h.token);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const ws = this.sockets.get(key);
-      if (ws?.readyState === WebSocket.OPEN) this.sendWatchForSocket(key, ws);
-      else if (ws?.readyState !== WebSocket.CONNECTING) {
-        this.reconnectAttempts.set(key, 0);
-        void this.openOrGetSocket(h.relayUrl, h.token).catch(() => this.scheduleSocketReconnect(h.relayUrl, h.token));
-      }
-    }
-  }
-
-  private openOrGetSocket(relayUrl: string, token?: string): Promise<WebSocket> {
-    if (this.remoteDisabled) return Promise.reject(new Error(formatRelayDropReason("session_closed")));
-    const key = this.socketKey(relayUrl, token);
-    const existing = this.sockets.get(key);
-    if (existing && existing.readyState === WebSocket.OPEN) return Promise.resolve(existing);
-    if (existing && existing.readyState === WebSocket.CONNECTING) {
-      return waitForConnectingSocket(existing);
-    }
-
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(toRelayClientWSURL(relayUrl, token));
-      this.sockets.set(key, ws);
-      let settled = false;
-
-      ws.addEventListener("open", () => {
-        settled = true;
-        this.hasEverConnected = true;
-        this.lastActivity.set(key, Date.now());
-        this.reconnectAttempts.set(key, 0);
-        this.sendWatchForSocket(key, ws);
-        this.emit();
-        resolve(ws);
-      });
-
-      ws.addEventListener("message", (ev) => {
-        this.lastActivity.set(key, Date.now());
-        if (typeof ev.data !== "string") return;
-        let env: WireEnvelope;
-        try { env = JSON.parse(ev.data) as WireEnvelope; } catch { return; }
-        void this.handleEnvelope(env);
-      });
-
-      ws.addEventListener("close", (ev) => {
-        if (this.sockets.get(key) === ws) this.sockets.delete(key);
-        for (const h of this.hosts.values()) {
-          if (this.socketKey(h.relayUrl, h.token) !== key) continue;
-          const active = this.sessions.get(h.deviceId);
-          if (active?.directWs && active.directWs.readyState === WebSocket.OPEN) continue;
-          h.statusKnown = false;
-          h.sessionReady = false;
-          this.dropSession(h.deviceId, "relay_disconnected");
-        }
-        this.emit();
-        if (!settled) { settled = true; reject(new Error(tr("中继连接已断开", "Relay connection closed"))); }
-        this.scheduleSocketReconnect(relayUrl, token, ev.code === 1001);
-      });
-
-      ws.addEventListener("error", () => {
-        if (!settled) { settled = true; reject(new Error(tr("无法连接到中继服务器", "Cannot connect to relay server"))); }
-      });
-    });
-  }
-
-  private scheduleSocketReconnect(relayUrl: string, token?: string, plannedRestart = false): void {
-    const key = this.socketKey(relayUrl, token);
-    if (this.remoteDisabled || this.reconnectTimers.has(key)) return;
-    if (!Array.from(this.hosts.values()).some((h) => this.socketKey(h.relayUrl, h.token) === key)) return;
-    const attempt = plannedRestart ? 0 : (this.reconnectAttempts.get(key) ?? 0);
-    const delay = computeRelayReconnectDelayMs(attempt, plannedRestart);
-    this.reconnectAttempts.set(key, attempt + 1);
-    const timer = setTimeout(() => {
-      this.reconnectTimers.delete(key);
-      if (!this.remoteDisabled) void this.openOrGetSocket(relayUrl, token).catch(() => this.scheduleSocketReconnect(relayUrl, token));
-    }, delay);
-    this.reconnectTimers.set(key, timer);
-  }
-
-  private sendWatchOnAllSockets(): void {
-    for (const [key, ws] of this.sockets.entries()) {
-      if (ws.readyState === WebSocket.OPEN) this.sendWatchForSocket(key, ws);
-    }
-  }
-
-  private sendWatchForSocket(key: string, ws: WebSocket): void {
-    const deviceIds = Array.from(this.hosts.values())
-      .filter((h) => this.socketKey(h.relayUrl, h.token) === key)
-      .map((h) => h.deviceId);
-    ws.send(JSON.stringify({ op: "watch", deviceIds }));
   }
 
   private async performHandshake(
@@ -599,7 +510,7 @@ class RelayClientManager {
           return lanSess;
         }
         if (this.remoteDisabled || this.hosts.get(targetId) !== host) throw new Error(formatRelayDropReason("removed"));
-        const ws = await this.openOrGetSocket(host.relayUrl, host.token);
+        const ws = await this.socketPool.openOrGet(host.relayUrl, host.token);
         const sess = await hs(ws, host);
         sess.via = "relay";
         host.via = "relay";
@@ -713,7 +624,7 @@ class RelayClientManager {
       resolveSocket: async () => {
         const host = this.hosts.get(sess.deviceId);
         if (!host) throw new Error(tr("目标设备不存在", "Target device does not exist"));
-        return sess.directWs ?? this.openOrGetSocket(host.relayUrl, host.token);
+        return sess.directWs ?? this.socketPool.openOrGet(host.relayUrl, host.token);
       },
       closedMessage: () => formatRelayDropReason("session_closed"),
       disconnectedMessage: (direct) => formatRelayDropReason(direct ? "session_closed" : "relay_disconnected"),
