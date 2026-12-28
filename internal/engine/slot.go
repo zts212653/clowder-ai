@@ -280,6 +280,7 @@ func (e *Engine) dispatchTargetsWithDispatches(
 			hopDepth:        hopDepth,
 			prioritize:      prioritizeIDs[agentID],
 		}); err != nil {
+			e.settleWorkingTopicIfIdle(topicID)
 			return err
 		}
 	}
@@ -308,6 +309,7 @@ func (e *Engine) dispatchSequentialTargets(
 	prioritizeIDs map[string]bool,
 ) {
 	if !e.startTask() {
+		e.settleWorkingTopicIfIdle(topicID)
 		return
 	}
 	go func() {
@@ -326,6 +328,7 @@ func (e *Engine) dispatchSequentialTargets(
 				prioritize:     prioritizeIDs[agentID],
 				done:           done,
 			}); err != nil {
+				e.settleWorkingTopicIfIdle(topicID)
 				e.publishSystemNotice(topicID, fmt.Sprintf("@%s 队列已满，未入队", agentID))
 				continue
 			}
@@ -377,6 +380,7 @@ func (e *Engine) dispatchParallelGroupTargets(
 			e.mu.Lock()
 			e.finishLocked(task, store.StatusError, false)
 			e.mu.Unlock()
+			e.settleWorkingTopicIfIdle(topicID)
 		}
 	}
 }

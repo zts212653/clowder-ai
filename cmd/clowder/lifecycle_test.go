@@ -296,7 +296,7 @@ func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
 		t.Fatalf("start failed: err=%v out=%s", err, string(startOut))
 	}
 	defer func() {
-		_ = exec.Command(binPath, "stop", "--data", dbPath, "--force").Run()
+		_ = exec.Command(binPath, "stop", "--data", dbPath).Run()
 	}()
 
 	// 3. status shows running + version

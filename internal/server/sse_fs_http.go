@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -429,12 +428,6 @@ func (s *Server) handleLocalPlannedRestart(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
-	}
-	if req.CancelActive {
-		s.engine.CancelAllForPlannedRestart(req.Reason)
-		waitCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		_ = s.engine.WaitContext(waitCtx)
-		cancel()
 	}
 	topicSeen := make(map[string]struct{}, len(manifest.Turns))
 	topicIDs := make([]string, 0, len(manifest.Turns))

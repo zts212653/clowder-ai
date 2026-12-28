@@ -143,6 +143,7 @@ type engineHandoverState struct {
 // ioMu serializes SQLite manifest persistence/deletion and is always acquired before Engine.mu.
 type enginePlannedRestartState struct {
 	ioMu            sync.Mutex
+	turns           []PlannedRestartTurn // guarded by ioMu
 	active          bool
 	reason          string
 	expiresAt       time.Time

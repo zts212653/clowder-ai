@@ -230,6 +230,13 @@ func TestPlannedRestartEndpointAndStartupQueueResumeVsCrashPause(t *testing.T) {
 	if res.Status != "prepared" {
 		t.Fatalf("unexpected planned restart result: %+v", res)
 	}
+	tp2, err := inst1.st.CreateTopic(ctx, store.Topic{Title: "准备快照后仍能接单"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst1.eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp2.ID, Content: "hello"}); err != nil {
+		t.Fatalf("legacy cancelActive blocked dispatch: %v", err)
+	}
 	_ = inst1.Close(ctx)
 
 	// 2. Restarting with a valid planned-restart manifest must consume it atomically and NOT pause queues.

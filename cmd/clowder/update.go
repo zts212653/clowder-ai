@@ -65,6 +65,9 @@ func runUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := guardAgentForce("update", *dataPath, *force && !*noRestart && !*checkOnly); err != nil {
+		return err
+	}
 	explicitData := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "data" {
@@ -403,8 +406,13 @@ func rollbackUpdatedBinary(targetBin, backupBin, addr, absData string, useHandov
 		}
 	}
 	if absData != "" {
-		cmd := exec.Command(targetBin, "restart", "--data", absData, "--force")
-		procutil.HideWindow(cmd)
+		if inManagedAgentTurn(absData) {
+			if !armDeferredRestartAfterUpdate(targetBin, absData, addr, "回滚版本", "", "", out) {
+				return errors.New("已恢复备份，未能挂载空闲重启")
+			}
+			return nil
+		}
+		cmd := localserver.ColdRestartCommand(targetBin, absData)
 		cmd.Stdout = out
 		cmd.Stderr = out
 		if err := cmd.Run(); err != nil {
@@ -431,9 +439,19 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 		}
 	}
 
+	desktopPath := ""
+	if restartDesktop && desktopInst != nil {
+		desktopPath = desktopInst.Path
+	}
+	if running && inManagedAgentTurn(absData) {
+		if !armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin, out) {
+			return errors.New("更新已安装，但无法挂载空闲重启，请等空闲后在外部终端执行 clowder restart")
+		}
+		return nil
+	}
 	if running || svcMatches || restartDesktop {
 		if err := checkWorkingGuard(addr, force); err != nil {
-			if armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopInst, restartDesktop, backupBin, out) {
+			if armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin, out) {
 				return nil
 			}
 			fmt.Fprintf(out, "已更新至 %s，但暂未重启服务/桌面版：%v\n", newVer, err)
@@ -444,8 +462,8 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 
 	if !running && !svcMatches {
 		fmt.Fprintf(out, "后台服务当前未运行，随时可执行 `clowder start` 启动 %s。\n", newVer)
-	} else if err := restartUpdatedServerCold(newBinPath, absData, addr, backupBin, out); err != nil {
-		return err
+	} else {
+		return restartUpdatedServerCold(newBinPath, absData, addr, backupBin, desktopPath, out)
 	}
 
 	if restartDesktop && desktopInst != nil {
@@ -460,18 +478,14 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 	return nil
 }
 
-func armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer string, desktopInst *updater.DesktopInstall, restartDesktop bool, backupBin string, out io.Writer) bool {
-	desktopPath := ""
-	if desktopInst != nil {
-		desktopPath = desktopInst.Path
-	}
+func armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin string, out io.Writer) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	res, err := localserver.RequestDeferRestart(ctx, addr, server.DeferRestartRequest{
 		TargetVersion:  newVer,
 		CLIBinPath:     newBinPath,
 		BackupBinPath:  backupBin,
 		DesktopPath:    desktopPath,
-		RestartDesktop: restartDesktop,
+		RestartDesktop: desktopPath != "",
 		Reason:         "clowder update " + newVer,
 	})
 	cancel()
@@ -489,14 +503,14 @@ func armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer string, des
 	}
 	// Running server predates /api/v1/local/defer-restart: spawn a detached --wait-idle helper
 	// using the newly installed binary so this upgrade still switches cleanly once idle.
-	if err := spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPath, restartDesktop); err != nil {
+	if err := spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPath); err != nil {
 		return false
 	}
 	fmt.Fprintf(out, "已更新至 %s；当前有话题干活中，已启动后台空闲守望，全部空闲后将自动静默切到新版本。\n", newVer)
 	return true
 }
 
-func spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPath string, restartDesktop bool) error {
+func spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPath string) error {
 	args := []string{"restart", "--wait-idle", "--cold", "--data", absData}
 	if strings.TrimSpace(addr) != "" {
 		args = append(args, "--addr", strings.TrimSpace(addr))
@@ -504,7 +518,7 @@ func spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPat
 	if strings.TrimSpace(backupBin) != "" {
 		args = append(args, "--verify-backup", strings.TrimSpace(backupBin))
 	}
-	if restartDesktop && strings.TrimSpace(desktopPath) != "" {
+	if strings.TrimSpace(desktopPath) != "" {
 		args = append(args, "--restart-desktop", strings.TrimSpace(desktopPath))
 	}
 	logPath := serverLogPath(absData)
@@ -579,30 +593,20 @@ func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, desktopInst *up
 	return true, nil
 }
 
-func restartUpdatedServerCold(newBinPath, absData, addr, backupBin string, out io.Writer) error {
-	cmd := exec.Command(newBinPath, "restart", "--data", absData, "--force")
-	procutil.HideWindow(cmd)
+func restartUpdatedServerCold(newBinPath, absData, addr, backupBin, desktopPath string, out io.Writer) error {
+	// The new CLI may delegate asynchronously. It owns verification and desktop recovery.
+	cmd := localserver.ColdRestartCommand(newBinPath, absData)
+	cmd.Args = append(cmd.Args, "--verify-backup", backupBin, "--restart-desktop", desktopPath)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
-		if backupBin != "" {
-			fmt.Fprintf(out, "警告：新版本重启失败（%v），正在自动回滚至上一版本...\n", err)
+		if _, alive := queryServerHealth(addr); !alive && backupBin != "" && fileExists(backupBin) {
 			if rerr := rollbackUpdatedBinary(newBinPath, backupBin, addr, absData, false, out); rerr != nil {
-				return fmt.Errorf("二进制已更新但重启服务失败（%v），且自动回滚失败: %w", err, rerr)
+				return fmt.Errorf("重启失败（%v），且回滚失败: %w", err, rerr)
 			}
-			return fmt.Errorf("新版本重启失败，已自动回滚到上一版本: %w", err)
+			return fmt.Errorf("重启失败，已自动回滚: %w", err)
 		}
 		return fmt.Errorf("二进制已更新，但重启服务失败: %w", err)
-	}
-	if perr := probeUpdatedServerHealth(addr, postUpdateProbeTimeout); perr != nil {
-		if backupBin != "" {
-			fmt.Fprintf(out, "警告：新版本健康检查未通过（%v），正在自动回滚至上一版本...\n", perr)
-			if rerr := rollbackUpdatedBinary(newBinPath, backupBin, addr, absData, false, out); rerr != nil {
-				return fmt.Errorf("新版本健康检查失败（%v），且自动回滚失败: %w", perr, rerr)
-			}
-			return fmt.Errorf("新版本健康检查失败，已自动回滚到上一版本: %w", perr)
-		}
-		return fmt.Errorf("新版本健康检查失败: %w", perr)
 	}
 	return nil
 }
