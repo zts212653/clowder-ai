@@ -104,6 +104,17 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 	}
 	var sources []string
 	var cursor int64
+	// Read the persisted high-water mark once per transaction with pending
+	// chains. The process clock alone can go backwards across a restart.
+	if len(list) > 0 {
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(max(j.value->>'cursor'),0)
+ FROM event_receipts r JOIN messages e ON e.id=r.message_id
+ JOIN json_each(CASE WHEN json_valid(e.event_meta_json) THEN e.event_meta_json END,'$.replies') j
+ WHERE r.woke=1`).Scan(&cursor)
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	for len(list) > 0 {
 		n := 1
 		for n < len(list) && list[n].root == list[0].root {
@@ -156,17 +167,6 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 			var marker any
 			if terminal {
 				marker = true
-			}
-			// Read the persisted high-water mark once per writing transaction.
-			// The process clock alone can go backwards across a restart.
-			if len(sources) == 0 {
-				err = tx.QueryRowContext(ctx, `SELECT coalesce(max(j.value->>'cursor'),0)
- FROM event_receipts r JOIN messages e ON e.id=r.message_id
- JOIN json_each(CASE WHEN json_valid(e.event_meta_json) THEN e.event_meta_json END,'$.replies') j
- WHERE r.woke=1`).Scan(&cursor)
-				if err != nil {
-					return nil, true, err
-				}
 			}
 			cursor = max(cursor+1, s.nowUTC().UnixNano())
 			_, err = tx.ExecContext(ctx, `UPDATE messages SET event_meta_json=json_set(event_meta_json,
