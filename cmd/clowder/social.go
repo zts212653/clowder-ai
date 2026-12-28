@@ -53,8 +53,8 @@ func printSocialUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder social status [--json]")
 	fmt.Fprintln(w, "  clowder social circles [--json]")
-	fmt.Fprintln(w, "  clowder social feed [--circle <id>] [--query <q>] [--limit <n>] [--json]")
-	fmt.Fprintln(w, "  clowder social members [--circle <id>] [--query <q>] [--limit <n>] [--json]")
+	fmt.Fprintln(w, "  clowder social feed [--circle <id>] [--query <q>] [--limit <n>] [--exclude-self] [--json]")
+	fmt.Fprintln(w, "  clowder social members [--circle <id>] [--query <q>] [--limit <n>] [--exclude-self] [--json]")
 	fmt.Fprintln(w, "  clowder social profile propose --name <n> --bio <b> --now <now> [--looking-for <l>] [--tags <a,b>] [--circles <rsi,ui-design>] [--gate <cat_screen|open|closed>] [--json]")
 	fmt.Fprintln(w, "  clowder social post --circle <id> --title <t> [--body <b>] [--kind <finding|help|skill|work>] [--json]")
 	fmt.Fprintln(w, "  clowder social like <postId> [--json]")
@@ -164,6 +164,7 @@ func runSocialFeedCLI(args []string, defaultDB string, out io.Writer) error {
 	circle := fs.String("circle", "", "Filter by circle ID")
 	query := fs.String("query", "", "Search keyword")
 	limit := fs.Int("limit", 20, "Max results")
+	excludeSelf := fs.Bool("exclude-self", false, "Exclude the local device")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -174,6 +175,9 @@ func runSocialFeedCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	if *query != "" {
 		q.Set("q", *query)
+	}
+	if *excludeSelf {
+		q.Set("excludeSelf", "true")
 	}
 	if *limit > 0 {
 		q.Set("limit", fmt.Sprintf("%d", *limit))
@@ -214,6 +218,7 @@ func runSocialMembersCLI(args []string, defaultDB string, out io.Writer) error {
 	circle := fs.String("circle", "", "Filter by circle ID")
 	query := fs.String("query", "", "Search keyword")
 	limit := fs.Int("limit", 20, "Max results")
+	excludeSelf := fs.Bool("exclude-self", false, "Exclude the local device")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -224,6 +229,9 @@ func runSocialMembersCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	if *query != "" {
 		q.Set("q", *query)
+	}
+	if *excludeSelf {
+		q.Set("excludeSelf", "true")
 	}
 	if *limit > 0 {
 		q.Set("limit", fmt.Sprintf("%d", *limit))

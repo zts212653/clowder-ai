@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -274,6 +275,12 @@ func (s *Server) handleListSocialFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if r.URL.Query().Get("excludeSelf") == "true" {
+		self := mgr.State(r.Context(), false).DeviceID
+		posts = slices.DeleteFunc(posts, func(item relay.CommunityPost) bool {
+			return item.DeviceID == self
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"posts": posts})
 }
 
@@ -287,6 +294,12 @@ func (s *Server) handleListSocialMembers(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
+	}
+	if r.URL.Query().Get("excludeSelf") == "true" {
+		self := mgr.State(r.Context(), false).DeviceID
+		members = slices.DeleteFunc(members, func(item relay.CommunityProfile) bool {
+			return item.DeviceID == self
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": members})
 }

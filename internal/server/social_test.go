@@ -190,6 +190,51 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 		t.Fatalf("human post status=%d, want 201", hpResp.StatusCode)
 	}
 
+	// A second device with the same display name must remain discoverable.
+	dir := t.TempDir()
+	peer, err := relay.NewManager(filepath.Join(dir, "relay.json"), srv.Handler(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := srv.remoteState.social.State(t.Context(), false).RelayURL
+	if _, err := peer.UpdateConfig(nil, &url, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	other, err := friends.NewSocialManager(filepath.Join(dir, "social.json"), peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, _, err := other.PublishProfile(t.Context(), relay.CommunityProfileInput{
+		DisplayName: live.DisplayName, Bio: "Go", NowText: "RSI", Circles: []string{"rsi"}, GateMode: "open",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.CreatePost(t.Context(), relay.CommunityPostInput{
+		CircleID: "rsi", Kind: "finding", Title: "RSI", Body: "Go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for endpoint, key := range map[string]string{"members": "members", "feed": "posts"} {
+		for suffix, want := range map[string]int{"": 2, "&excludeSelf=true": 1} {
+			resp, err := http.Get(apiTS.URL + "/api/v1/social/" + endpoint + "?circle=rsi" + suffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data map[string][]struct {
+				DeviceID string `json:"deviceId"`
+			}
+			err = json.NewDecoder(resp.Body).Decode(&data)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK || len(data[key]) != want {
+				t.Fatalf("%s%s: status=%d count=%d want=%d err=%v", endpoint, suffix, resp.StatusCode, len(data[key]), want, err)
+			}
+			if suffix != "" && data[key][0].DeviceID != profile.DeviceID {
+				t.Fatalf("%s dropped same-name peer", endpoint)
+			}
+		}
+	}
+
 	// 4. Knock with policy=off rejects agent; policy=ask returns 202 approval card.
 	if _, err := srv.remoteState.social.UpdateConfig(friends.SocialConfigPatch{
 		Policy: &friends.SocialSemiAutoPolicy{
