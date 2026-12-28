@@ -8,6 +8,7 @@ import {
 } from "./topicFilter.ts";
 import {
   buildSidebarTreeRows,
+  sidebarAnchorId,
   type BuiltSidebarTree,
   type SidebarTopUnit,
 } from "./topicTree.ts";
@@ -710,10 +711,29 @@ export function buildBatchTopicSections(
   };
 }
 
-export function revealSelection(prev: Record<string, boolean>, previous: string | null, selected: string, pid: string, group: string) {
-  const key = pid + "::" + group;
-  if (previous === selected || (!prev[pid] && !prev[key])) return prev;
-  return { ...prev, [pid]: false, [key]: false };
+export interface SidebarSelectionKey {
+  selectedId: string | null;
+  useProjectGroups: boolean;
+}
+
+export function sidebarLocateTarget(id: string, topics: Topic[], pending?: ReadonlyMap<string, number>) {
+  const targetId = sidebarAnchorId(id, topics, pending);
+  return topics.find((topic) => topic.id === targetId && !topic.archived);
+}
+
+export function shouldAutoRevealSelection(
+  prev: SidebarSelectionKey | null,
+  next: SidebarSelectionKey,
+): boolean {
+  if (!next.selectedId) return false;
+  if (!prev) return true;
+  return prev.selectedId !== next.selectedId || prev.useProjectGroups !== next.useProjectGroups;
+}
+
+export function revealSelection(prev: Record<string, boolean>, pid: string, group: string) {
+  const key = group ? `${pid}::${group}` : "";
+  if (!prev[pid] && (!key || !prev[key])) return prev;
+  return key ? { ...prev, [pid]: false, [key]: false } : { ...prev, [pid]: false };
 }
 
 /**

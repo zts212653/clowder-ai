@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { isFriendTopic, isGroupTopic, type Agent, type Project, type Topic } from "../../lib/api";
 import {
   readSidebarSectionCollapsed,
@@ -13,6 +13,7 @@ import {
   computeNextFolderDisplayLimit,
   findActiveFolderEntry,
   revealSelection,
+  sidebarLocateTarget,
   FOLDER_TOPIC_INITIAL_LIMIT,
   getPrimaryProjectId,
   NO_PROJECT_GROUP_ID,
@@ -34,6 +35,7 @@ import {
   EMPTY_TOPIC_FILTER,
   filterTopics,
   hasActiveTopicFilter,
+  matchesTopicQuery,
   type TopicFilterState,
   type TopicSortBy,
   type TopicStatusFilter,
@@ -46,121 +48,48 @@ import {
   type SidebarTreeRow,
 } from "../../lib/topicTree";
 
-function useActiveTopicExpansion({
-  activeTopicId,
-  topics,
-  archivedTopics,
-  useProjectGroups,
-  projectGroups,
-  setCollapsedProjectIds,
-  setCollapsedParentIds,
-  setFolderDisplayLimits,
-}: {
-  activeTopicId: string | null;
-  topics: Topic[];
-  archivedTopics: Topic[];
-  useProjectGroups: boolean;
-  projectGroups: SidebarProjectGroup[];
-  setCollapsedProjectIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setCollapsedParentIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setFolderDisplayLimits: React.Dispatch<React.SetStateAction<Record<string, number>>>;
-}) {
-  const lastSelection = useRef<string | null>(null);
-  const lastRevealedRef = useRef("");
-  const activeMeta = useMemo(() => {
-    if (!activeTopicId) {
-      return { pinned: false, projectId: "", groupName: "", ancestorsKey: "" };
+function revealTopic(
+  target: Topic,
+  topics: Topic[],
+  prefs: ReturnType<typeof useSidebarPrefs>,
+  projectGroups: SidebarProjectGroup[],
+) {
+  if (isFriendTopic(target) || isGroupTopic(target)) {
+    prefs.expandSection("groups");
+    return "groups";
+  }
+  if (target.pinned && !target.archived) {
+    prefs.expandSection("pinned");
+    return "pinned";
+  }
+  if (projectGroups.length) {
+    prefs.expandProjectSection(getPrimaryProjectId(target), target.groupName ?? "");
+    const entry = findActiveFolderEntry(projectGroups, target.id);
+    if (entry && entry.index >= FOLDER_TOPIC_INITIAL_LIMIT) {
+      prefs.setFolderDisplayLimits((prev) =>
+        (prev[entry.folderKey] ?? 0) > entry.index ? prev : { ...prev, [entry.folderKey]: entry.index + 1 },
+      );
     }
-    const active =
-      topics.find((t) => t.id === activeTopicId) ??
-      archivedTopics.find((t) => t.id === activeTopicId);
-    if (!active) {
-      return { pinned: false, projectId: "", groupName: "", ancestorsKey: "" };
-    }
-    const ancestors = active.sourceTopicId ? ancestorTopicIdsForTopic(active, topics) : [];
-    return {
-      pinned: Boolean(active.pinned && !active.archived),
-      projectId: getPrimaryProjectId(active),
-      groupName: active.groupName ?? "",
-      ancestorsKey: ancestors.join(","),
-    };
-  }, [activeTopicId, topics, archivedTopics]);
-
-  const activeFolderEntry = useMemo(
-    () => (useProjectGroups && !activeMeta.pinned ? findActiveFolderEntry(projectGroups, activeTopicId) : null),
-    [useProjectGroups, activeMeta.pinned, projectGroups, activeTopicId],
-  );
-
-  useEffect(() => {
-    const previous = lastSelection.current;
-    lastSelection.current = useProjectGroups && !activeMeta.pinned && activeMeta.projectId ? activeTopicId : null;
-    if (!activeTopicId || activeMeta.pinned || !activeMeta.projectId) return;
-
-    if (useProjectGroups) {
-      const pid = activeMeta.projectId;
-      setCollapsedProjectIds((prev) => {
-        const next = revealSelection(prev, previous, activeTopicId, pid, activeMeta.groupName);
-        if (next !== prev) writeCollapsedProjectIds(next);
-        return next;
-      });
-    }
-
-    if (!activeMeta.ancestorsKey) return;
-    const toExpand = activeMeta.ancestorsKey.split(",").filter(Boolean);
-    if (toExpand.length === 0) return;
-    setCollapsedParentIds((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const id of toExpand) {
-        if (next[id]) {
-          next[id] = false;
-          changed = true;
-        }
+  }
+  const toExpand = target.sourceTopicId ? ancestorTopicIdsForTopic(target, topics) : [];
+  if (toExpand.length === 0) return;
+  prefs.setCollapsedParentIds((prev) => {
+    let changed = false;
+    const next = { ...prev };
+    for (const id of toExpand) {
+      if (next[id]) {
+        next[id] = false;
+        changed = true;
       }
-      if (!changed) return prev;
-      try {
-        window.localStorage.setItem("clowder.collapsedParentIds.v1", JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, [
-    activeTopicId,
-    activeMeta.pinned,
-    activeMeta.projectId,
-    activeMeta.groupName,
-    activeMeta.ancestorsKey,
-    useProjectGroups,
-    setCollapsedProjectIds,
-    setCollapsedParentIds,
-  ]);
-
-  useEffect(() => {
-    if (!useProjectGroups || !activeTopicId || activeMeta.pinned) {
-      lastRevealedRef.current = "";
-      return;
     }
-    if (!activeFolderEntry) return;
-    const sig = `${activeTopicId}::${activeFolderEntry.folderKey}`;
-    if (lastRevealedRef.current === sig) return;
-    lastRevealedRef.current = sig;
-    const needed = activeFolderEntry.index + 1;
-    if (needed <= FOLDER_TOPIC_INITIAL_LIMIT) return;
-    setFolderDisplayLimits((prev) => {
-      const cur = prev[activeFolderEntry.folderKey] ?? FOLDER_TOPIC_INITIAL_LIMIT;
-      if (cur >= needed) return prev;
-      return { ...prev, [activeFolderEntry.folderKey]: needed };
-    });
-  }, [
-    useProjectGroups,
-    activeTopicId,
-    activeMeta.pinned,
-    activeFolderEntry,
-    setFolderDisplayLimits,
-  ]);
-
-  return activeMeta.pinned;
+    if (!changed) return prev;
+    try {
+      window.localStorage.setItem("clowder.collapsedParentIds.v1", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    return next;
+  });
 }
 
 function useSidebarPrefs() {
@@ -227,8 +156,8 @@ function useSidebarPrefs() {
 
   const expandProjectSection = useCallback((projectId: string, sectionName: string) => {
     setCollapsedProjectIds((prev) => {
-      const next = { ...prev, [projectId]: false, [projectId + "::" + sectionName]: false };
-      writeCollapsedProjectIds(next);
+      const next = revealSelection(prev, projectId, sectionName);
+      if (next !== prev) writeCollapsedProjectIds(next);
       return next;
     });
   }, []);
@@ -559,21 +488,35 @@ export function useSidebarState({
     collapsedParentIds: prefs.collapsedParentIds,
   });
 
-  const activePinned = useActiveTopicExpansion({
-    activeTopicId,
-    topics,
-    archivedTopics,
-    useProjectGroups: derived.useProjectGroups,
-    projectGroups: derived.projectGroups,
-    setCollapsedProjectIds: prefs.setCollapsedProjectIds,
-    setCollapsedParentIds: prefs.setCollapsedParentIds,
-    setFolderDisplayLimits: prefs.setFolderDisplayLimits,
-  });
+  const [locateTargetId, setLocateTargetId] = useState<string | null>(null);
+  const requestLocateTopic = (topic: Topic) => {
+    const target = sidebarLocateTarget(topic.id, topics, topicPendingCounts);
+    if (!target) return;
+    if (!isFriendTopic(target) && !isGroupTopic(target)) {
+      const { query, filter, filterActive } = filterState;
+      if (query.trim() && !matchesTopicQuery(target, query)) filterState.setQuery("");
+      if (filterActive && !filterTopics([target], [], "", filter, companionTopicId, topicPendingCounts).items.length) {
+        filterState.resetFilters();
+      }
+    }
+    setLocateTargetId(target.id);
+  };
+  const targetId = locateTargetId ?? activeTopicId;
+  const target = useMemo(() => topics.find((t) => t.id === targetId && !t.archived)
+    ?? (!locateTargetId ? archivedTopics.find((t) => t.id === targetId) : undefined),
+    [topics, archivedTopics, targetId, locateTargetId],
+  );
 
   const lookup = useSidebarLookupMeta(topics, archivedTopics, archivedTopicsCount, agents, derived.pool, topicPendingCounts);
 
   return {
+    selectedTopicId: selectedId,
     activeTopicId,
+    locateTargetId,
+    setLocateTargetId,
+    requestLocateTopic,
+    target,
+    revealTopic: (topic: Topic) => revealTopic(topic, topics, prefs, derived.projectGroups),
     query: filterState.query,
     setQuery: filterState.setQuery,
     filter: filterState.filter,
@@ -602,7 +545,6 @@ export function useSidebarState({
     mainList: derived.mainList,
     pinnedItems: derived.pinnedItems,
     regularItems: derived.regularItems,
-    activePinned,
     useProjectGroups: derived.useProjectGroups,
     projectGroups: derived.projectGroups,
     useTopicTree: derived.useTopicTree,

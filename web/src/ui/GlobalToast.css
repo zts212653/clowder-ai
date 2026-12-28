@@ -26,6 +26,11 @@
   top: 46px;
 }
 
+.global-toast-layer.is-bottom {
+  top: auto;
+  bottom: calc(18px + var(--safe-bottom, 0px));
+}
+
 .global-toast-pill {
   pointer-events: auto;
   display: inline-flex;

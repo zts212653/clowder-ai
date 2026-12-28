@@ -26,7 +26,6 @@ import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
-import { toast } from "../../lib/toast";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu } from "./ChatTopbarRepoMenu";
@@ -117,8 +116,6 @@ function ChatPinButton({
         setBusy(true);
         try {
           await onTogglePin();
-        } catch {
-          toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."));
         } finally {
           setBusy(false);
         }
