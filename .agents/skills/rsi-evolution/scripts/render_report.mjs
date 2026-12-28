@@ -29,13 +29,23 @@ export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
 export const MAX_HOT_LEDGER_LINES = 200;
+const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
+const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留旧基线/;
+const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "g");
+
+function isVerifyFailure(v) {
+  const verdict = `${v.state} ${v.detail}`;
+  if (PENDING_RE.test(verdict)) return false;
+  const rest = verdict.replace(NEGATIVE_G, "");
+  return rest !== verdict && !/晋级|刷新|新冠军/.test(rest);
+}
 
 export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
   let stalled = 0;
   const ids = [], epochs = new Set();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i];
-    const negative = /(?:[未无不]|没有)(?:能|获|取得)?(?:净收益|晋级|新冠军)|未通过|回退|退化|破底线|失败|驳回|待(?:独立)?复验/.test(r.result);
+    const negative = PENDING_RE.test(r.result) || NEGATIVE_RE.test(r.result);
     if (!negative && (/净收益|晋级|新冠军/.test(r.result) || (i === 0 && /基线/.test(r.result)))) break;
     if (ids.length === stalled && /同层调参/.test(r.layer)) ids.push(r.id);
     if (r.epoch?.trim()) epochs.add(r.epoch.trim());
@@ -46,10 +56,10 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
     : "";
   const body = ["先否决收益上限不足目标缺口 1/5 或落在噪声底内的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
   if (ids.length >= 3) {
-    return { tone: "warn", title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
+    return { tone: "warn", stagnant: true, title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
   }
   if (stalled >= 5 || epochs.size >= 2) {
-    return { tone: "warn", title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+    return { tone: "warn", stagnant: true, title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
   }
   if (!rounds.length) {
     const missingNote = hasRecords
@@ -89,6 +99,7 @@ function parseEpochs(lines) {
             : "blue";
       return {
         cells: cells.filter((_, i) => i !== roleIdx),
+        failed: !PENDING_RE.test(verdict) && NEGATIVE_RE.test(verdict),
         vTone,
         cls: role === "champ" || /当前冠军|新冠军|当前基线/.test(verdict) ? "is-champ" : role === "rejected" || /已物理回退|破底线|误判|拦截/.test(verdict) ? "is-rejected" : "",
       };
@@ -131,7 +142,12 @@ export function parseEvolutionMarkdown(markdown) {
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
   const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
+  const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0;
+  const hasDeadEndsSection = sections.some((s) => /死路|dead/i.test(s.title));
+  const hasFailures = rounds.some((r) => !PENDING_RE.test(r.result) && NEGATIVE_RE.test(r.result))
+    || epochs.some((e) => e.rows.some((r) => r.failed)) || verifications.some(isVerifyFailure);
   return {
+    meta, lineCount, hasRecords, hasDeadEndsSection, hasFailures,
     title: meta.title || "RSI 机制偏航透视报告",
     subtitle: meta.subtitle || "纯离线只读报告 · 会话即唯一控制面",
     status: meta.status || "观测中",
@@ -141,7 +157,7 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds,
-    driftAlert: detectDriftAlert(rounds, lineCount, epochs.some((e) => e.rows.length > 0) || verifications.length > 0),
+    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
@@ -221,7 +237,8 @@ function reviewLedger(input) {
     if (err.code === "ENOENT" || err.code === "ENOTDIR") return;
     throw err;
   }
-  const { topic_id, evidence_at, evidence_ref, last_progress, review_at } = parseHeader(src).meta;
+  const report = parseEvolutionMarkdown(src);
+  const { topic_id, evidence_at, evidence_ref, last_progress, review_at } = report.meta;
   if (topic_id !== topic) return;
 
   const now = Date.now(), at = timestamp(evidence_at), review = timestamp(review_at);
@@ -234,6 +251,18 @@ function reviewLedger(input) {
     : valid && review <= at ? "复查时间未晚于实证，请核对"
     : review <= now ? "到期无新实证，请核因、换向或说明继续依据" : "未到期";
   console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule} | 反馈不代表达标`);
+  const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
+  if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
+    console.log("[账本自修信号] 先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
+  }
+  let streak = 0;
+  for (let i = report.verifications.length - 1; i >= 0 && streak < 4; i--) {
+    if (!isVerifyFailure(report.verifications[i])) break;
+    streak++;
+  }
+  if (report.driftAlert.stagnant || streak >= 4) {
+    console.log("[外环熔断信号] 立即停止同套路增量分支，排查系统性公共开销或代理尺子偏差，或切换到零历史包袱的架构轨。");
+  }
 }
 
 export function runCli(args = process.argv.slice(2)) {

@@ -168,8 +168,8 @@ test("review reads only the selected topic ledger, without rendering or renewing
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-pr-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const md = path.join(cwd, "review notes.md");
-  const review = (header, topic = "A") => {
-    const src = `\uFEFF---  \n${header}\n---  \n`.replaceAll("\n", "\r\n");
+  const review = (header, topic = "A", body = "") => {
+    const src = `\uFEFF---  \n${header}\n---  \n${body}`.replaceAll("\n", "\r\n");
     if (header) fs.writeFileSync(md, src);
     const run = spawnSync(process.execPath, [RENDER, "--review", md], {
       cwd, encoding: "utf8", env: { ...process.env, CLOWDER_TOPIC_ID: topic },
@@ -197,6 +197,36 @@ review_at: 2025-01-01T01:00:00Z`;
   }
   assert.match(review(pr.replace("2025-01-01T01", "2999-01-01T01")), /未到期/);
   assert.match(review(pr.replace("01:00:00Z", "00:00:00Z")), /请核对/);
+  const signals = (body) => review(pr, "A", body).split(/\r?\n/).slice(1).map((line) => line.split(" ")[0]);
+  const repair = "[账本自修信号]", stop = "[外环熔断信号]";
+  const rounds = "## 轮次\n| id | result |\n| --- | --- |\n| R1 | 晋级 |\n";
+  const emptyDead = "## 死路\n| title | reason |\n| --- | --- |\n";
+  const dead = emptyDead + "| 预热 | 启动变慢 |\n";
+  const ratchet = "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n";
+  const verify = "## 复验\n| state | detail |\n| --- | --- |\n";
+  const three = "| 未晋级 | |\n| 已复验 | 未刷新新冠军 |\n| 未刷新 | |\n";
+  const four = three + "| 已复验 | 保留旧基线 |\n";
+  const pending = "| 待复验 | 上轮未晋级，本轮重测 |";
+  assert.deepEqual(signals(rounds + ratchet + emptyDead), []);
+  assert.deepEqual(signals(rounds + ratchet), [repair]);
+  assert.deepEqual(signals(rounds + ratchet + "| 回退方案 | 当前冠军 |\n" + emptyDead), []);
+  assert.deepEqual(signals(rounds + ratchet + "| R2 | 失败 |\n" + emptyDead), [repair]);
+  assert.deepEqual(signals(rounds + "| R2 | 未晋级 |\n" + ratchet + emptyDead), [repair]);
+  assert.deepEqual(signals(rounds + emptyDead + verify + "| 已复验·驳回 | |"), [repair]);
+  assert.deepEqual(signals(rounds + emptyDead + verify + pending), []);
+  assert.deepEqual(signals(dead + ratchet), [repair]);
+  assert.deepEqual(signals(rounds + verify + three), [repair]);
+  assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
+  assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), [stop]);
+  const complete = rounds + dead + verify;
+  assert.deepEqual(signals(complete + three), []);
+  assert.deepEqual(signals(complete + four), [stop]);
+  assert.deepEqual(signals(verify + four), [repair, stop]);
+  const rejected = "| 已复验·驳回 | |\n| 已复验 | 破底线 |\n| 回退 | |\n| 未通过 | |\n";
+  assert.deepEqual(signals(complete + rejected), [stop]);
+  for (const row of ["| 晋级 | 原方案未晋级 |", "| 待复验 | |", pending, "| 待独立盲评 | 上轮失败 |"]) {
+    assert.deepEqual(signals(complete + four + row + "\n" + three), []);
+  }
   assert.deepEqual(fs.readdirSync(cwd), [path.basename(md)]);
 });
 
