@@ -26,6 +26,15 @@
   top: 46px;
 }
 
+/* Shell inset + 46px chat topbar + 10px gap. Desktop adds the 36/38px titlebar. */
+.global-toast-layer.is-below-topbar {
+  top: calc(66px + var(--safe-top, 0px));
+}
+
+.global-toast-layer.has-titlebar.is-below-topbar {
+  top: calc(96px + var(--safe-top, 0px));
+}
+
 .global-toast-pill {
   pointer-events: auto;
   display: inline-flex;

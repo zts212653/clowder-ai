@@ -148,6 +148,11 @@ export function SidebarPinnedSection({
     [L],
   );
 
+  const pinnedIdsKey = useMemo(() => pinnedItems.map((t) => t.id).join(","), [pinnedItems]);
+  useEffect(() => {
+    clearPreview();
+  }, [pinnedIdsKey, clearPreview]);
+
   useEffect(() => {
     if (rowCtx.draggingKey || rowCtx.renamingTopicId || rowCtx.ctxMenuTopicId) {
       clearPreview();

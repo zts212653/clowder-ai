@@ -197,8 +197,9 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
   const restore = dom.install();
 
   const pageUrls: string[] = [];
+  const readUpToSeqs: number[] = [];
   let customMsgHandler: ((url: URL) => Promise<Response> | Response | null) | null = null;
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname.endsWith("/messages")) {
       const override = customMsgHandler ? await customMsgHandler(url) : null;
@@ -212,6 +213,10 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
       const lo = Math.max(after + 1, hi - limit + 1);
       const msgs = Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => seqMsg(lo + i, { topicId: tid }));
       return Response.json({ messages: msgs, hasMore: lo > after + 1, oldestSeq: msgs[0]?.seq ?? 0, activeAgents: [] });
+    }
+    if (url.pathname.endsWith("/read")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { upToSeq?: number };
+      if (typeof body.upToSeq === "number") readUpToSeqs.push(body.upToSeq);
     }
     if (url.pathname.endsWith("/approvals")) return Response.json({ approvals: [] });
     if (url.pathname.endsWith("/works")) return Response.json({ works: [] });
@@ -366,6 +371,24 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
         await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-legacy-missing", focusSeq: 6 })); });
         await drain();
         assert.equal(legacyCalls, 1, "legacy non-search focus must stop after 1 failed page instead of looping");
+
+        // 5. Snapshot with earlier streaming placeholder + higher completed sibling marks read at max completed seq (not streaming seq).
+        readUpToSeqs.length = 0;
+        customMsgHandler = (url) => {
+          if (!url.pathname.includes("/tp-1/") || url.searchParams.get("beforeSeq")) return null;
+          return Response.json({
+            messages: [
+              seqMsg(1, { topicId: "tp-1", senderType: "user" }),
+              seqMsg(2, { topicId: "tp-1", status: "streaming", content: "" }),
+              seqMsg(3, { topicId: "tp-1", status: "complete", content: "sibling done" }),
+              seqMsg(4, { topicId: "tp-1", senderType: "system", status: "complete", content: "return" }),
+            ],
+            hasMore: false, oldestSeq: 1, activeAgents: ["claude"],
+          });
+        };
+        await act(async () => { latestSession.selectTopic("tp-1"); });
+        await drain(() => readUpToSeqs.length > 0);
+        assert.equal(readUpToSeqs.at(-1), 4);
       } finally {
         await act(async () => { root.unmount(); });
       }
@@ -380,6 +403,7 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
   const restore = dom.install();
   try {
     await withViteSSR(async (vite) => {
+      const { MobileAttachmentPicker } = (await vite.ssrLoadModule("/src/components/mobile/MobileAttachmentPicker.tsx")) as typeof import("../src/components/mobile/MobileAttachmentPicker.tsx");
       const { MobileComposer } = (await vite.ssrLoadModule("/src/components/mobile/MobileComposer.tsx")) as typeof import("../src/components/mobile/MobileComposer.tsx");
       const { useMobileComposerAttachments } = (await vite.ssrLoadModule("/src/components/mobile/useMobileComposerAttachments.ts")) as typeof import("../src/components/mobile/useMobileComposerAttachments.ts");
       const { relayClient } = (await vite.ssrLoadModule("/src/lib/relayClient.ts")) as typeof import("../src/lib/relayClient.ts");
@@ -433,6 +457,17 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
           assert.match(capture, /\bcapture="environment"/);
           assert.doesNotMatch(capture, /\bmultiple\b/);
         }
+        const directPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.doesNotMatch(directPickerHtml, /Infinity/i, "direct mode picker must not render Infinity MB");
+        assert.match(directPickerHtml, /不限制单个文件大小/);
+        relayOnlyMode = true;
+        const relayPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.match(relayPickerHtml, /8 MB/);
+        relayOnlyMode = false;
 
         await act(async () => { root.render(React.createElement(Harness)); });
 

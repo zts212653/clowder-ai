@@ -10,13 +10,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isFriendTopic,
-  isGroupTopic,
+  isSocialSidebarTopic,
   type Agent,
   type MessageSearchHit,
   type Project,
   type Topic,
 } from "../../lib/api";
 import type { RelayHostState } from "../../lib/relayClient";
+import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
 import { splitPinnedTopics } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
@@ -66,7 +67,7 @@ function filterTopicsBySelection(
     );
   }
   if (projectFilter === GENERAL_PROJECT_ID) {
-    list = list.filter((t) => t.projects.length === 0 && !isGroupTopic(t) && !isFriendTopic(t));
+    list = list.filter((t) => t.projects.length === 0 && !isSocialSidebarTopic(t));
   } else if (projectFilter) {
     list = list.filter((t) => t.projects.some((p) => p.id === projectFilter));
   }
@@ -99,7 +100,7 @@ function ChatTopicRow({
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
       t.statusNote ||
-      (isGroupTopic(t) || isFriendTopic(t)
+      (isSocialSidebarTopic(t)
         ? L("好友与群聊", "Friends & Groups")
         : L("纯讨论", "General"));
 
@@ -125,7 +126,9 @@ function ChatTopicRow({
         <span className="m-bs-row-main">
           <span className="m-bs-row-title-line">
             {t.pinned && <Pin size={11} className="m-topic-pin-ico" />}
-            <span className="m-bs-row-title">{getTopicDisplayTitle(t.title, L)}</span>
+            <span className="m-bs-row-title">
+              {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
+            </span>
             {t.endlessMode && <InfinityIcon size={12} className="m-topic-endless-ico" />}
           </span>
           <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
@@ -460,11 +463,11 @@ export function MobileChatsTab({
     [filteredTopics],
   );
   const friendAndGroupTopics = useMemo(
-    () => regularTopics.filter((t) => isGroupTopic(t) || isFriendTopic(t)),
+    () => regularTopics.filter((t) => isSocialSidebarTopic(t)),
     [regularTopics],
   );
   const regularWorkspaceTopics = useMemo(
-    () => regularTopics.filter((t) => !isGroupTopic(t) && !isFriendTopic(t)),
+    () => regularTopics.filter((t) => !isSocialSidebarTopic(t)),
     [regularTopics],
   );
 

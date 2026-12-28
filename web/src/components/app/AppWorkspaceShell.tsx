@@ -36,7 +36,8 @@ import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, type Approval, type Topic, type Work } from "../../lib/api";
+import { api, isSocialSidebarTopic, type Approval, type Topic, type Work } from "../../lib/api";
+import { toast } from "../../lib/toast";
 import { newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
@@ -108,7 +109,10 @@ export interface AppWorkspaceShellProps {
 type SidebarSlotProps = Pick<
   AppWorkspaceShellProps,
   "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
->;
+> & {
+  onTogglePin: (t: Topic) => Promise<void>;
+  locateTopicRef: React.MutableRefObject<((topic: Topic) => void) | null>;
+};
 
 function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
   const { nav, workspace, extras } = props;
@@ -129,11 +133,6 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
         if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
         nav.openTopicById(tid);
       })();
-    },
-    onTogglePin: async (t: Topic) => {
-      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
-      workspace.updateKnownTopic(updated);
-      await workspace.refreshTopics();
     },
     onRenameTopic: async (t: Topic, nextTitle: string) => {
       const trimmed = nextTitle.trim();
@@ -169,6 +168,8 @@ function AppSidebarSlot({
   windowState,
   inboxPendingCount,
   topHostSwitcher,
+  onTogglePin,
+  locateTopicRef,
 }: SidebarSlotProps) {
   const handlers = buildSidebarHandlers({ nav, workspace, extras });
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -220,7 +221,8 @@ function AppSidebarSlot({
         onSelectTopic={nav.openTopicById}
         onToggleInbox={nav.toggleInboxDrawer}
         onNewTopic={() => nav.startNewTopic()}
-        onTogglePin={handlers.onTogglePin}
+        onTogglePin={onTogglePin}
+        locateTopicRef={locateTopicRef}
         onRenameTopic={handlers.onRenameTopic}
         onInsertTopicRef={handlers.onInsertTopicRef}
         onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
@@ -574,6 +576,31 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
     nav.dataOpen || nav.usageOpen || nav.libraryOpen || nav.worksOpen,
   );
+  const sidebarLocateRef = useRef<((topic: Topic) => void) | null>(null);
+  const { L } = prefs.i18nCtxValue;
+  const handleTogglePin = async (t: Topic) => {
+    try {
+      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
+      workspace.updateKnownTopic(updated);
+      await workspace.refreshTopics();
+      const isSocial = isSocialSidebarTopic(updated);
+      const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
+      const label = updated.pinned && !isSocial ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
+      toast.dismiss("sidebar:pin-toggle");
+      toast.success(title, {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+        durationMs: 5200,
+        action: { label, onClick: () => sidebarLocateRef.current?.(updated) },
+      });
+    } catch {
+      toast.dismiss("sidebar:pin-toggle");
+      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+      });
+    }
+  };
 
   return (
     <div className="app-shell">
@@ -595,6 +622,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         windowState={windowState}
         inboxPendingCount={inboxPendingCount}
         topHostSwitcher={topHostSwitcher}
+        onTogglePin={handleTogglePin}
+        locateTopicRef={sidebarLocateRef}
       />
 
       <main
@@ -627,6 +656,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             openWorkLibrary={nav.openWorkLibrary}
             onMigrationStarted={onMigrationStarted}
             onOpenTopic={onOpenTopic}
+            onTogglePin={handleTogglePin}
           />
         ) : (
           <AppNewTopicDraftSlot

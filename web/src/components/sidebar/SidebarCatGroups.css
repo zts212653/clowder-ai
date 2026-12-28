@@ -16,15 +16,28 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  width: 20px;
+  min-width: 20px;
 }
 
 .sb-group-avas > span {
   display: inline-flex;
 }
 
-.sb-group-avas > span:last-child:not(:first-child) {
+.sb-group-avas.is-multi > span:last-child:not(:first-child) {
   margin-left: -6px;
+}
+
+.sb-group-mail-tag {
+  font-size: 0.71429rem;
+  font-weight: 500;
+  line-height: 16px;
+  height: 16px;
+  padding: 0 4.5px;
+  border-radius: 4px;
+  background: var(--blue-tint);
+  color: var(--blue);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sb-group-fallback-ico {
@@ -92,8 +105,24 @@
 .sb-social-more-row {
   display: flex;
   align-items: center;
+  gap: 4px;
   min-height: 26px;
   margin-top: 1px;
+}
+
+.sb-social-collapse-btn {
+  flex-shrink: 0;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-social-collapse-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .sb-social-more-btn {

@@ -14,7 +14,7 @@ import (
 func TestUIStyleAPIAndAgentIdentityLifecycle(t *testing.T) {
 	defer i18n.SetHostLocaleForTest(i18n.LocaleZhCN)()
 	srv, _, eng, _ := newTestServer(t,
-		store.Agent{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true},
+		store.Agent{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true, Avatar: "/avatars/family/custom/photo.png"},
 		store.Agent{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "codex", Available: true},
 	)
 	h := srv.Handler()
@@ -54,8 +54,16 @@ func TestUIStyleAPIAndAgentIdentityLifecycle(t *testing.T) {
 	if updated := patchAgent("claude", map[string]any{"name": "宪宪", "displayName": "宪宪", "adapter": "claude", "model": "claude-sonnet-4-6", "available": true}); updated.CustomName || updated.DisplayName != "宪宪" || updated.Model != "claude-sonnet-4-6" {
 		t.Fatalf("updating model should keep customName=false: %+v", updated)
 	}
-	if updated := patchAgent("codex", map[string]any{"name": "小太阳", "displayName": "小太阳", "adapter": "codex", "available": true}); !updated.CustomName || updated.DisplayName != "小太阳" {
+	if updated := patchAgent("codex", map[string]any{"avatar": "/avatars/family/inky-se.png", "name": "小太阳", "displayName": "小太阳", "adapter": "codex", "available": true}); !updated.CustomName || updated.DisplayName != "小太阳" {
 		t.Fatalf("renaming codex should set customName=true: %+v", updated)
+	}
+
+	for _, url := range []string{"/api/v1/ui-style", "/api/v1/agents"} {
+		var out struct{ Agents []store.Agent }
+		getJSON(t, h, url, &out)
+		if len(out.Agents) != 2 || out.Agents[0].Avatar != "/avatars/family/custom/photo.png" || out.Agents[1].Avatar != "/avatars/family/inky-se.webp" {
+			t.Fatalf("%s: unexpected avatars: %+v", url, out.Agents)
+		}
 	}
 
 	// 3. Switch to minimal + cross-style @mentions + resetDefaultName.

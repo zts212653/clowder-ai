@@ -355,7 +355,7 @@ function createMobileTopicSyncController(params: {
             initialSyncPending: false,
           };
         });
-        const lastSeq = reconciledLatest[reconciledLatest.length - 1]?.seq ?? 0;
+        const lastSeq = reconciledLatest.reduce((max, m) => (m.status !== "streaming" && m.seq > max ? m.seq : max), 0);
         if (lastSeq > 0) void api.markTopicRead(tid, lastSeq).catch(() => {});
       })
       .catch(() => {

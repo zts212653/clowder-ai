@@ -75,6 +75,10 @@
   text-align: left;
 }
 
+.m-fr-row-wrap.is-stream .m-fr-row-main-btn {
+  padding: 9px 13px;
+}
+
 .m-fr-row-main-btn:active {
   background: var(--hover);
 }
@@ -196,7 +200,8 @@
   flex-shrink: 0;
 }
 
-.m-fr-tag.is-working {
+.m-fr-tag.is-working,
+.m-fr-tag.is-mail {
   background: var(--blue-tint);
   color: var(--blue);
 }

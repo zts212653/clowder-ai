@@ -17,6 +17,7 @@ export interface ToastInput {
   title: string;
   detail?: string;
   action?: ToastAction;
+  placement?: "top" | "below-topbar";
   /** Auto-dismiss delay in ms. Pass 0 to keep open until explicitly dismissed. */
   durationMs?: number;
 }
@@ -28,6 +29,7 @@ export interface ToastItem {
   title: string;
   detail?: string;
   action?: ToastAction;
+  placement?: "top" | "below-topbar";
   durationMs: number;
   count: number;
   seq: number;
@@ -80,6 +82,7 @@ function show(input: ToastInput): string {
       title,
       detail: input.detail,
       action: input.action,
+      placement: input.placement,
       durationMs,
       count: prev.count + 1,
       seq,
@@ -99,6 +102,7 @@ function show(input: ToastInput): string {
     title,
     detail: input.detail,
     action: input.action,
+    placement: input.placement,
     durationMs,
     count: 1,
     seq,

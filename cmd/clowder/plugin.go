@@ -234,10 +234,10 @@ func runPluginInstallCLI(args []string, defaultDB string, out io.Writer) error {
 	ref := fs.String("ref", "", "git branch, tag, or commit")
 	onlyRaw := fs.String("only", "", "comma-separated plugin IDs to install from a collection repo")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data", "path", "ref", "only"), flagPairSet("json"))); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("用法: clowder plugin install <source> [--path <subdir>] [--ref <ref>] [--only id1,id2]")
 	}
 	var only []string
@@ -350,10 +350,7 @@ func runPluginUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
 	all := fs.Bool("all", false, "update all installed plugins")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if len(args) > 1 && !strings.HasPrefix(args[0], "-") {
-		args = append(args[1:], args[0])
-	}
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), flagPairSet("all", "json"))); err != nil {
 		return err
 	}
 	if !*all && fs.NArg() == 0 {
@@ -424,10 +421,10 @@ func runPluginUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 func runPluginToggleCLI(args []string, defaultDB string, enabled bool, out io.Writer) error {
 	fs := flag.NewFlagSet("plugin toggle", flag.ContinueOnError)
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), nil)); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("请指定插件 ID")
 	}
 	id := fs.Arg(0)
@@ -453,10 +450,10 @@ func runPluginToggleCLI(args []string, defaultDB string, enabled bool, out io.Wr
 func runPluginRemoveCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("plugin remove", flag.ContinueOnError)
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), nil)); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("用法: clowder plugin remove <id>")
 	}
 	id := fs.Arg(0)

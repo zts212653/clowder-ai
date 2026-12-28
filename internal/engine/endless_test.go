@@ -416,3 +416,39 @@ func TestEndlessGoalInjectedReadOnlyInSameTopicDM(t *testing.T) {
 		t.Fatalf("DM must not prompt goal drafting, got %q", got)
 	}
 }
+
+func TestRSITurnDispatchAndParentScope(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := newRSIPlainEngine(t)
+	parent := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT"})
+	child, err := eng.SetTopicParent(t.Context(), mustTopicTitle(t, st, "SQLite").ID, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tp                    store.Topic
+		agent, session, reply string
+		round, reviews, goals int
+		loc                   i18n.Locale
+	}{
+		{parent, "claude", "resume", "", 0, 1, 0, i18n.LocaleZhCN},
+		{parent, "claude", "", "", 2, 1, 1, i18n.LocaleEn},
+		{parent, "codex", "", "", 0, 0, 1, i18n.LocaleZhCN},
+		{parent, "claude", "", parent.ID, 0, 0, 1, i18n.LocaleEn},
+		{child, "claude", "", "", 0, 0, 1, i18n.LocaleEn},
+		{child, "claude", "", "", 0, 0, 1, i18n.LocaleZhCN},
+		{child, "claude", "resume", "", 0, 0, 0, i18n.LocaleEn},
+		{child, "claude", "", parent.ID, 0, 0, 0, i18n.LocaleZhCN},
+	} {
+		tr := turnRunner{e: eng, ctx: t.Context(), tp: tc.tp, turnLocale: tc.loc, channel: store.ChannelPublic,
+			agent: store.Agent{ID: tc.agent}, lineage: eng.buildTopicLineage(t.Context(), tc.tp),
+			task: queuedTask{topicID: tc.tp.ID, replyToTopicID: tc.reply, endlessRound: tc.round}}
+		if tc.reply != "" {
+			tr.channel = store.ChannelDM
+		}
+		got, _ := tr.preparePrompt(tc.session)
+		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
+			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)
+		}
+	}
+}

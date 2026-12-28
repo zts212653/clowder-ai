@@ -28,10 +28,54 @@ export interface GroupTimelineItemsResult {
 const DEFAULT_GROUP_CAT_COLOR = "#D97757";
 const DEFAULT_GROUP_CAT_ADAPTER = "mock";
 
+function anchoredBeforeMessageId(m: Message): string {
+  if (m.senderType !== "system" || (m.channel && m.channel !== "public")) return "";
+  if (m.eventMeta?.eventType !== "subtopic_return") return "";
+  return m.eventMeta.externalId?.trim() || "";
+}
+
+/**
+ * Places subtopic-return receipts explicitly anchored to a live reply directly above
+ * that reply for rendering without mutating the chronological message stream used
+ * by unread tracking, scroll tail detection, and read watermarks.
+ */
+function orderMessagesForDisplay(messages: readonly Message[]): readonly Message[] {
+  let seqById: Map<string, number> | null = null;
+  let anchored: Map<string, Message[]> | null = null;
+  let movedIds: Set<string> | null = null;
+  for (const m of messages) {
+    const targetId = anchoredBeforeMessageId(m);
+    if (!targetId) continue;
+    if (!seqById) {
+      seqById = new Map();
+      for (const x of messages) seqById.set(x.id, x.seq);
+    }
+    const targetSeq = seqById.get(targetId);
+    if (targetSeq === undefined || m.seq <= targetSeq) continue;
+    if (!anchored) anchored = new Map();
+    if (!movedIds) movedIds = new Set();
+    movedIds.add(m.id);
+    const list = anchored.get(targetId);
+    if (list) list.push(m);
+    else anchored.set(targetId, [m]);
+  }
+  if (!anchored || !movedIds) return messages;
+
+  const out: Message[] = [];
+  for (const m of messages) {
+    if (movedIds.has(m.id)) continue;
+    const before = anchored.get(m.id);
+    if (before) out.push(...before);
+    out.push(m);
+  }
+  return out;
+}
+
 /**
  * Groups chronological messages into renderable timeline entries shared by desktop and mobile:
  * - Dedicated friend-topic messages stay flat (no DM fold box).
  * - Consecutive DM messages fold into a single `dm_group`.
+ * - Anchored subtopic-return receipts render directly above their target reply.
  * - When `withWorkRedirects` is enabled, standalone work-publish system rows attach their
  *   `workRefs` to the owning reply and record ID redirects for jump/search navigation.
  */
@@ -39,14 +83,15 @@ export function groupTimelineItems(
   messages: readonly Message[],
   opts: GroupTimelineItemsOptions = {},
 ): GroupTimelineItemsResult {
+  const displayMessages = orderMessagesForDisplay(messages);
   const items: TimelineItem[] = [];
   const workPlan = opts.withWorkRedirects
-    ? collectTimelineWorkRefs(messages)
+    ? collectTimelineWorkRefs(displayMessages)
     : null;
   const byMessage = workPlan?.byMessage;
   const redirects = workPlan?.redirects ?? new Map<string, string>();
 
-  for (const m of messages) {
+  for (const m of displayMessages) {
     if (isFlatFriendTopicMessage(m, opts.topicExternalKey)) {
       const workRefs = byMessage?.get(m.id);
       items.push(workRefs ? { kind: "message", message: m, workRefs } : { kind: "message", message: m });

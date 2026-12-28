@@ -221,7 +221,40 @@ review_at: 2025-01-01T01:00:00Z`;
   const complete = rounds + dead + verify;
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), [stop]);
+  const withPrior = pr + "\nprior_refs: docs/priors.md#shared, docs/more.md";
+  assert.match(review(withPrior), / \| 先验 docs\/priors\.md#shared, docs\/more\.md \| 反馈不代表达标$/);
+  for (const prior of ["", "prior_refs:", "prior_refs:   ", "prior_refs: a\nprior_refs: b"]) {
+    assert.equal(review(prior ? pr + "\n" + prior : pr), review(pr));
+  }
+  assert.match(review(withPrior, "A", complete + four), /\[外环熔断信号\].*零权重微簇.*prior_refs.*分桶/);
   assert.deepEqual(signals(verify + four), [repair, stop]);
+  const rows = ["晋级新基线", "通过，保留 baseline-3", "通过，保留 #3", "通过，保留 v1", "保留旧版本"];
+  const dated = rows.map((state, i) => "| " + state + " | 2026-01-01T10:0" + i + ":00Z |\n");
+  assert.deepEqual(signals(complete + dated.join("")), [stop]);
+  const byTime = complete.replace("detail", "time");
+  const descending = dated.toReversed().join("");
+  assert.deepEqual(signals(complete + descending), [stop]);
+  assert.deepEqual(signals(byTime + descending), [stop]);
+  for (const format of ["10:0D", "9:0D", "2026-01-01 9:0D:00", "2026/01/0D", "2026/1/D"]) {
+    const table = rows.map((state, i) => "| " + state + " | " + format.replace("D", i + 1) + " |\n");
+    assert.deepEqual(signals(byTime + table.reverse().join("")), [stop], format);
+  }
+  assert.deepEqual(signals(byTime + "| 刷新基线 | 2026-01-01T10:05:00Z |\n" + descending), []);
+  assert.deepEqual(signals(complete + rows.map((s) => "| " + s + " | |\n").join("")), [stop]);
+  const history = "基于 2026-01-01 基线";
+  const explicit = rounds + dead + "## 复验\n| state | time | detail |\n| --- | --- | --- |\n";
+  for (const [header, first, last] of [
+    [byTime, "2026-02-29", "2026-02-28"],
+    [byTime, "2026-01-01T08:00:00+08:00", "2026-01-01T01:00:00Z"],
+    [complete, history, "10:05"], [byTime, "2026-01-01", "10:05"],
+    [explicit, " | " + history, "10:05 | "], [explicit, "10:01 | " + history, "10:05 | "],
+    [explicit, " | " + history, "2025-12-31 | "], [byTime, "2026-01-01", "2026-01-01 1:00"],
+  ]) {
+    const cells = [first, ...Array(rows.length - 2).fill(header === explicit ? " | " : ""), last];
+    const table = (states) => header + states.map((state, i) => "| " + state + " | " + cells[i] + " |\n").join("");
+    assert.deepEqual(signals(table(rows)), [stop], first);
+    assert.deepEqual(signals(table(rows.toReversed())), [], first);
+  }
   const rejected = "| 已复验·驳回 | |\n| 已复验 | 破底线 |\n| 回退 | |\n| 未通过 | |\n";
   assert.deepEqual(signals(complete + rejected), [stop]);
   for (const row of ["| 晋级 | 原方案未晋级 |", "| 待复验 | |", pending, "| 待独立盲评 | 上轮失败 |"]) {
