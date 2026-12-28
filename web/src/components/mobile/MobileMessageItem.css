@@ -660,19 +660,6 @@
   gap: 8px;
 }
 
-.m-msg-system {
-  align-self: center;
-  font-size: 0.85714rem;
-  color: var(--ink-3);
-  background: var(--subtle);
-  padding: 4px 11px;
-  border-radius: 999px;
-  text-align: center;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
-}
-
 .m-dm-fold {
   border-radius: 10px;
   background: var(--subtle);
