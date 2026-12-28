@@ -136,7 +136,7 @@ function parseHeader(markdown) {
       const m = raw.trim().match(/^([^:#]+):\s*(.*)$/);
       if (m) {
         const key = m[1].trim().toLowerCase();
-        const value = key === "last_progress" || key === "evidence_ref" ? m[2] : m[2].replace(/(?:^|\s+)#.*$/, "");
+        const value = key === "last_progress" || key === "evidence_ref" || key === "prior_refs" ? m[2] : m[2].replace(/(?:^|\s+)#.*$/, "");
         meta[key] = key in meta ? null : value.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
       }
     }
@@ -255,7 +255,7 @@ function reviewLedger(input) {
     throw err;
   }
   const report = parseEvolutionMarkdown(src);
-  const { topic_id, evidence_at, evidence_ref, last_progress, review_at } = report.meta;
+  const { topic_id, evidence_at, evidence_ref, last_progress, review_at, prior_refs } = report.meta;
   if (topic_id !== topic) return;
 
   const now = Date.now(), at = timestamp(evidence_at), review = timestamp(review_at);
@@ -267,7 +267,7 @@ function reviewLedger(input) {
   const schedule = !Number.isFinite(review) ? "请核对复查时间"
     : valid && review <= at ? "复查时间未晚于实证，请核对"
     : review <= now ? "到期无新实证，请核因、换向或说明继续依据" : "未到期";
-  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule} | 反馈不代表达标`);
+  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
     console.log("[账本自修信号] 先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
@@ -278,7 +278,7 @@ function reviewLedger(input) {
   const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
   const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
   if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
-    console.log("[外环熔断信号] 立即停止同套路增量分支，排查系统性公共开销或代理尺子偏差，或切换到零历史包袱的架构轨。");
+    console.log("[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，先对照 prior_refs 或领域先验库排查已知系统性副作用、代理偏差与未测高杠杆机制，再切换主干机制或分桶探测真实权重。");
   }
 }
 

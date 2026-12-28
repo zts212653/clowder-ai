@@ -221,6 +221,12 @@ review_at: 2025-01-01T01:00:00Z`;
   const complete = rounds + dead + verify;
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), [stop]);
+  const withPrior = pr + "\nprior_refs: docs/priors.md#shared, docs/more.md";
+  assert.match(review(withPrior), / \| 先验 docs\/priors\.md#shared, docs\/more\.md \| 反馈不代表达标$/);
+  for (const prior of ["", "prior_refs:", "prior_refs:   ", "prior_refs: a\nprior_refs: b"]) {
+    assert.equal(review(prior ? pr + "\n" + prior : pr), review(pr));
+  }
+  assert.match(review(withPrior, "A", complete + four), /\[外环熔断信号\].*零权重微簇.*prior_refs.*分桶/);
   assert.deepEqual(signals(verify + four), [repair, stop]);
   const rows = ["晋级新基线", "通过，保留 baseline-3", "通过，保留 #3", "通过，保留 v1", "保留旧版本"];
   const dated = rows.map((state, i) => "| " + state + " | 2026-01-01T10:0" + i + ":00Z |\n");
