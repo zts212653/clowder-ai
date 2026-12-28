@@ -35,6 +35,8 @@ export interface SelectFieldProps<T extends string = string> {
   options: readonly SelectOption<T>[];
   variant?: "filter" | "inset" | "field" | "action";
   defaultValue?: T;
+  defaultLabel?: string;
+  icon?: React.ReactNode;
   placeholder?: string;
   align?: "left" | "right";
   searchable?: boolean;
@@ -85,16 +87,20 @@ function dispatchSelectKeyDown<T extends string>(
     closeAndFocus(true);
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
+    e.stopPropagation();
     setKbIndex((prev) => stepEnabledOptionIndex(filteredOptions, prev, 1));
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
+    e.stopPropagation();
     setKbIndex((prev) => stepEnabledOptionIndex(filteredOptions, prev, -1));
   } else if (e.key === "Home" && document.activeElement !== searchInput) {
     e.preventDefault();
+    e.stopPropagation();
     const first = filteredOptions.findIndex((o) => !o.disabled);
     if (first >= 0) setKbIndex(first);
   } else if (e.key === "End" && document.activeElement !== searchInput) {
     e.preventDefault();
+    e.stopPropagation();
     for (let i = filteredOptions.length - 1; i >= 0; i -= 1) {
       if (!filteredOptions[i].disabled) {
         setKbIndex(i);
@@ -306,6 +312,7 @@ interface SelectFieldTriggerProps {
   ariaLabel?: string;
   title?: string;
   className?: string;
+  icon?: React.ReactNode;
   displayLabel: string;
   selectedSub?: string;
   onClick: () => void;
@@ -345,7 +352,13 @@ function SelectFieldTrigger(p: SelectFieldTriggerProps) {
       onClick={p.onClick}
       onKeyDown={p.onKeyDown}
     >
-      {p.isFiltered && <span className="sf-active-dot" aria-hidden="true" />}
+      {p.icon ? (
+        <span className="sf-trigger-ico" aria-hidden="true">
+          {p.icon}
+        </span>
+      ) : (
+        p.isFiltered && <span className="sf-active-dot" aria-hidden="true" />
+      )}
       <span className="sf-trigger-main">
         <span className="sf-trigger-label">{p.displayLabel}</span>
         {p.variant === "field" && p.selectedSub && <span className="sf-trigger-sub">{p.selectedSub}</span>}
@@ -458,13 +471,16 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
     searchable: props.searchable,
   });
 
-  const isFiltered = variant === "filter" && props.defaultValue !== undefined && props.value !== props.defaultValue;
+  const isAtDefault = props.defaultValue !== undefined && props.value === props.defaultValue;
+  const isFiltered = variant === "filter" && props.defaultValue !== undefined && !isAtDefault;
   const isDefaultInset =
-    variant === "inset" && ((props.defaultValue !== undefined && props.value === props.defaultValue) || !ctrl.selectedOption);
+    variant === "inset" && (isAtDefault || !ctrl.selectedOption);
   const displayLabel =
     variant === "action"
       ? props.placeholder || L("选择…", "Select…")
-      : ctrl.selectedOption?.label ?? props.placeholder ?? String(props.value);
+      : isAtDefault && props.defaultLabel
+        ? props.defaultLabel
+        : ctrl.selectedOption?.label ?? props.placeholder ?? String(props.value);
 
   return (
     <>
@@ -482,6 +498,7 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
         ariaLabel={props.ariaLabel}
         title={props.title}
         className={props.className}
+        icon={props.icon}
         displayLabel={displayLabel}
         selectedSub={ctrl.selectedOption?.sub}
         onClick={() => {

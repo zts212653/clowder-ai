@@ -8,6 +8,7 @@ import type {
 
 export const SEARCH_GROUPED_LIMIT = 30;
 export const SEARCH_DRILL_LIMIT = 50;
+export const SEARCH_RECENT_LIMIT = 6;
 
 export interface SearchDrillTopic {
   id: string;
@@ -62,12 +63,31 @@ export function mergePaginatedMessages(
   return out;
 }
 
+function topicToSearchHit(t: Topic): TopicSearchHit {
+  return {
+    topicId: t.id,
+    title: t.title,
+    status: t.status,
+    archived: Boolean(t.archived),
+    projects: t.projects,
+    updatedAt: t.archived ? t.archivedAt || t.updatedAt : t.updatedAt,
+  };
+}
+
+function sortTimestamp(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function buildSearchDisplayItems(
   query: string,
   archivedOnly: boolean,
   archivedTopics: Topic[],
   result: SearchResult,
   inDrillMode: boolean,
+  recentTopics: readonly Topic[] = [],
+  projectId = "",
 ) {
   const trimmed = query.trim();
   const displayTopics: TopicSearchHit[] = inDrillMode
@@ -75,15 +95,13 @@ export function buildSearchDisplayItems(
     : trimmed
       ? result.topics
       : archivedOnly
-        ? archivedTopics.map((t) => ({
-            topicId: t.id,
-            title: t.title,
-            status: t.status,
-            archived: true,
-            projects: t.projects,
-            updatedAt: t.archivedAt || t.updatedAt,
-          }))
-        : [];
+        ? archivedTopics.map(topicToSearchHit)
+        : recentTopics
+            .filter((t) => !t.archived && (!projectId || t.projects?.some((p) => p.id === projectId)))
+            .slice()
+            .sort((a, b) => sortTimestamp(b.updatedAt) - sortTimestamp(a.updatedAt))
+            .slice(0, SEARCH_RECENT_LIMIT)
+            .map(topicToSearchHit);
   const works: WorkSearchHit[] = inDrillMode || !trimmed ? [] : result.works ?? [];
   const messages: MessageSearchHit[] = trimmed ? result.messages : [];
   const items: FlatSearchItem[] = [
@@ -100,9 +118,14 @@ export function resolveSearchKeyAction(params: {
   hasItems: boolean;
   inDrillMode: boolean;
   targetIsInteractive: boolean;
+  queryEmpty?: boolean;
+  targetIsInput?: boolean;
 }): "ignore" | "drill_back" | "close" | "next" | "prev" | "open" {
   if (params.composing) return "ignore";
   if (params.key === "Escape") return params.inDrillMode ? "drill_back" : "close";
+  if (params.key === "Backspace" && params.inDrillMode && params.queryEmpty && params.targetIsInput) {
+    return "drill_back";
+  }
   if (params.key === "ArrowDown" && params.hasItems) return "next";
   if (params.key === "ArrowUp" && params.hasItems) return "prev";
   if (params.key === "Enter" && params.hasItems && !params.targetIsInteractive) return "open";

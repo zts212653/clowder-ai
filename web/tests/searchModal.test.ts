@@ -112,9 +112,25 @@ test("buildSearchDisplayItems separates global grouped, drill, and scoped archiv
 
   const clearedOnScopeSwitch = buildSearchDisplayItems("", true, [], { query: "", topics: [], messages: [] }, false);
   assert.equal(clearedOnScopeSwitch.items.length, 0);
+
+  const recentPool = [
+    { id: "r-old", title: "旧话题", status: "idle", archived: false, updatedAt: "2026-12-20T00:00:00Z", projects: [{ id: "p1", name: "P1" }] },
+    { id: "r-arch", title: "已归档", status: "idle", archived: true, updatedAt: "2026-12-28T00:00:00Z", projects: [{ id: "p1", name: "P1" }] },
+    { id: "r-new", title: "最新话题", status: "working", archived: false, updatedAt: "2026-12-27T10:00:00Z", projects: [{ id: "p2", name: "P2" }] },
+  ] as unknown as Topic[];
+  const recentAll = buildSearchDisplayItems("", false, [], { query: "", topics: [], messages: [] }, false, recentPool);
+  assert.deepEqual(
+    recentAll.displayTopics.map((t) => t.topicId),
+    ["r-new", "r-old"],
+  );
+  const recentScoped = buildSearchDisplayItems("", false, [], { query: "", topics: [], messages: [] }, false, recentPool, "p1");
+  assert.deepEqual(
+    recentScoped.displayTopics.map((t) => t.topicId),
+    ["r-old"],
+  );
 });
 
-test("resolveSearchKeyAction protects IME, interactive Enter, and drill-down Esc", () => {
+test("resolveSearchKeyAction protects IME, interactive Enter, and drill-down Esc/Backspace", () => {
   assert.equal(
     resolveSearchKeyAction({ key: "Enter", composing: true, hasItems: true, inDrillMode: false, targetIsInteractive: false }),
     "ignore",
@@ -130,6 +146,30 @@ test("resolveSearchKeyAction protects IME, interactive Enter, and drill-down Esc
   assert.equal(
     resolveSearchKeyAction({ key: "Escape", composing: false, hasItems: true, inDrillMode: true, targetIsInteractive: false }),
     "drill_back",
+  );
+  assert.equal(
+    resolveSearchKeyAction({
+      key: "Backspace",
+      composing: false,
+      hasItems: true,
+      inDrillMode: true,
+      targetIsInteractive: false,
+      queryEmpty: true,
+      targetIsInput: true,
+    }),
+    "drill_back",
+  );
+  assert.equal(
+    resolveSearchKeyAction({
+      key: "Backspace",
+      composing: false,
+      hasItems: true,
+      inDrillMode: true,
+      targetIsInteractive: false,
+      queryEmpty: false,
+      targetIsInput: true,
+    }),
+    "ignore",
   );
   assert.equal(
     resolveSearchKeyAction({ key: "Escape", composing: false, hasItems: true, inDrillMode: false, targetIsInteractive: false }),

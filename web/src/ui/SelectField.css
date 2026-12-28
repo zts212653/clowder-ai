@@ -66,6 +66,14 @@
   flex-shrink: 0;
 }
 
+.sf-trigger-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: inherit;
+}
+
 .sf-caret {
   color: var(--ink-3);
   display: inline-flex;
@@ -249,13 +257,13 @@
   flex-shrink: 0;
 }
 
-.sf-search:focus-within {
-  border-bottom-color: var(--blue);
-  box-shadow: inset 0 -1px 0 var(--blue);
+.sf-search:focus-within .sf-search-ic {
+  color: var(--blue);
 }
 
 .sf-search-ic {
   flex-shrink: 0;
+  transition: color 120ms ease;
 }
 
 .sf-search-input {
@@ -266,6 +274,7 @@
   background: transparent;
   font-size: 0.89286rem;
   color: var(--ink-strong);
+  caret-color: var(--blue);
   padding: 0;
 }
 
