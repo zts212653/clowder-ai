@@ -56,6 +56,9 @@ function createUploadPlaceholder(file: File, localId: string): DraftAttachment {
   };
 }
 
+// Draft placeholders keep their identity while uploading, even across composer remounts.
+const removedWhileUploading = new WeakSet<DraftAttachment>();
+
 function uploadSingleAttachment(
   file: File,
   topicId: string,
@@ -65,11 +68,16 @@ function uploadSingleAttachment(
 ) {
   const localId = makeLocalAttachmentId();
   const placeholder = createUploadPlaceholder(file, localId);
+  const hostId = relayClient.getActiveHostId();
   onDraftChange((prev) => ({ ...prev, attachments: [...prev.attachments, placeholder] }));
 
   void api
-    .uploadAttachment(file, topicId)
+    .uploadAttachment(file, topicId, hostId)
     .then((serverAtt) => {
+      if (removedWhileUploading.has(placeholder)) {
+        void api.deleteAttachment(serverAtt.id, topicId, hostId).catch(() => {});
+        return;
+      }
       onDraftChange((prev) => ({
         ...prev,
         attachments: prev.attachments.map((a) =>
@@ -91,6 +99,7 @@ function uploadSingleAttachment(
       }));
     })
     .catch((err) => {
+      if (removedWhileUploading.has(placeholder)) return;
       const msg = err instanceof Error ? err.message : L("上传失败", "Upload failed");
       onToast(msg);
       onDraftChange((prev) => ({
@@ -170,19 +179,24 @@ export function useMobileComposerAttachments({
 }) {
   const { L } = useI18n();
 
+  const getUploadRoom = useCallback(() => {
+    const room = Math.max(0, MAX_ATTACHMENTS_PER_MSG - draftRef.current.attachments.length);
+    if (room <= 0) {
+      onToast(
+        L(
+          `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MSG} 个文件`,
+          `Up to ${MAX_ATTACHMENTS_PER_MSG} attachments per message`,
+        ),
+      );
+    }
+    return room;
+  }, [draftRef, onToast, L]);
+
   const uploadFiles = useCallback(
     (files: File[]) => {
       if (files.length === 0) return;
-      const room = Math.max(0, MAX_ATTACHMENTS_PER_MSG - draftRef.current.attachments.length);
-      if (room <= 0) {
-        onToast(
-          L(
-            `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MSG} 个文件`,
-            `Up to ${MAX_ATTACHMENTS_PER_MSG} attachments per message`,
-          ),
-        );
-        return;
-      }
+      const room = getUploadRoom();
+      if (!room) return;
       const isRemote = relayClient.isRemoteMode();
       const maxBytes = getAttachmentUploadLimitBytes(isRemote);
       for (const file of files.slice(0, room)) {
@@ -193,7 +207,7 @@ export function useMobileComposerAttachments({
         uploadSingleAttachment(file, topicId, onDraftChange, onToast, L);
       }
     },
-    [topicId, draftRef, onDraftChange, onToast, L],
+    [topicId, getUploadRoom, onDraftChange, onToast, L],
   );
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -229,6 +243,7 @@ export function useMobileComposerAttachments({
   };
 
   const removeDraftAttachment = (att: DraftAttachment) => {
+    if (att.status === "uploading") removedWhileUploading.add(att);
     if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
     if (att.server?.id) void api.deleteAttachment(att.server.id, topicId).catch(() => {});
     onDraftChange((prev) => ({
@@ -237,7 +252,7 @@ export function useMobileComposerAttachments({
     }));
   };
 
-  return { uploadFiles, handleFileInputChange, handlePaste, removeDraftAttachment };
+  return { getUploadRoom, uploadFiles, handleFileInputChange, handlePaste, removeDraftAttachment };
 }
 
 export function buildEffortMetaMap(

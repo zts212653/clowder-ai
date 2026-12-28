@@ -59,6 +59,15 @@ function getLocalStorage(): Storage | null {
   }
 }
 
+function persistedAttachment({ pastedText: _omit, preserveOnRemove: _memory, ...rest }: DraftAttachment) {
+  // Camera preview blobs are scoped to one document, including in previously saved drafts.
+  const preview = rest.previewUrl;
+  const previewUrl = typeof preview === "string" && !preview.startsWith("blob:")
+    ? preview
+    : rest.server?.isImage ? rest.server.url : undefined;
+  return { ...rest, previewUrl };
+}
+
 function sanitizeDraft(raw: unknown): TopicDraft | null {
   if (!raw || typeof raw !== "object") return null;
   const val = raw as { text?: unknown; attachments?: unknown };
@@ -66,10 +75,7 @@ function sanitizeDraft(raw: unknown): TopicDraft | null {
   const attachments: DraftAttachment[] = Array.isArray(val.attachments)
     ? (val.attachments as DraftAttachment[])
         .filter((a) => a && a.status === "ready" && a.server?.id)
-        .map(({ pastedText: _omit, preserveOnRemove: _memory, ...rest }) => ({
-          ...rest,
-          previewUrl: rest.previewUrl ?? (rest.server?.isImage ? rest.server.url : undefined),
-        }))
+        .map(persistedAttachment)
     : [];
   if (!text && attachments.length === 0) return null;
   return { text, attachments };
@@ -79,10 +85,7 @@ function serializeDraft(draft: TopicDraft | undefined): TopicDraft | null {
   if (!draft) return null;
   const attachments = draft.attachments
     .filter((a) => a.status === "ready" && a.server?.id)
-    .map(({ pastedText: _omit, preserveOnRemove: _memory, ...rest }) => ({
-      ...rest,
-      previewUrl: rest.previewUrl ?? (rest.server?.isImage ? rest.server.url : undefined),
-    }));
+    .map(persistedAttachment);
   if (!draft.text && attachments.length === 0) return null;
   return { text: draft.text, attachments };
 }

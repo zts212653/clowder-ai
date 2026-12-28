@@ -3,6 +3,7 @@ package ai.clowder.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -13,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -30,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -47,6 +50,8 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
 
     private val shareExecutor = Executors.newSingleThreadExecutor()
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private lateinit var cameraFiles: CameraFiles
+    private var requestedCapture: CameraCapture? = null
     private var lastBackPressAt = 0L
     private var pendingEnableKeepAlive = false
     private var lastTransport: String? = null
@@ -64,6 +69,51 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             }
             bridge.emitEvent(obj.toString())
         }
+
+    private val cameraLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            // EXTRA_OUTPUT cameras may return no Intent. Never forward a camera-supplied URI.
+            val file = cameraFiles.complete(result.resultCode == RESULT_OK)
+            val cb = fileUploadCallback ?: return@registerForActivityResult
+            fileUploadCallback = null
+            if (result.resultCode == RESULT_OK && file == null) showCameraError()
+            cb.onReceiveValue(file?.let { arrayOf(FileProvider.getUriForFile(this, "$packageName.camera", it)) })
+        }
+
+    private val cameraPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val mode = requestedCapture ?: return@registerForActivityResult
+            requestedCapture = null
+            if (granted) launchCamera(mode) else failCamera()
+        }
+
+    private fun launchCamera(mode: CameraCapture) {
+        try {
+            val output = FileProvider.getUriForFile(this, "$packageName.camera", cameraFiles.begin(mode))
+            cameraLauncher.launch(Intent(mode.action).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, output)
+                clipData = ClipData.newRawUri("capture", output)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                // The mobile shell always uploads via the paired tunnel. Cameras may ignore this hint.
+                if (mode == CameraCapture.VIDEO) putExtra(MediaStore.EXTRA_SIZE_LIMIT, 8L shl 20)
+            })
+        } catch (_: Exception) {
+            failCamera()
+        }
+    }
+
+    private fun showCameraError() {
+        Toast.makeText(this, R.string.camera_unavailable, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun failCamera() {
+        requestedCapture = null
+        cameraFiles.complete(false)
+        val cb = fileUploadCallback
+        fileUploadCallback = null
+        showCameraError()
+        cb?.onReceiveValue(null)
+    }
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -138,6 +188,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             window.isNavigationBarContrastEnforced = false
         }
 
+        cameraFiles = CameraFiles(cacheDir)
         shareInbox = ShareInbox(applicationContext)
         assetServer = LocalAssetServer(applicationContext, shareInbox)
         bridge = AndroidBridge(applicationContext, this, shareInbox)
@@ -200,6 +251,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         bridge.shutdown()
         rootContainer.removeView(webView)
         webView.destroy()
+        cameraFiles.close()
         super.onDestroy()
     }
 
@@ -258,10 +310,24 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             filePathCallback: ValueCallback<Array<Uri>>?,
             fileChooserParams: FileChooserParams?,
         ): Boolean {
-            fileUploadCallback?.onReceiveValue(null)
+            if (filePathCallback == null || fileUploadCallback != null) return false
             fileUploadCallback = filePathCallback
             val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
             val acceptTypes = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }.orEmpty()
+            val capture = CameraCapture.forInput(fileChooserParams?.isCaptureEnabled == true, allowMultiple, acceptTypes)
+            if (capture != null) {
+                if (webView?.url?.let { assetServer.isAppOrigin(Uri.parse(it)) } != true) {
+                    fileUploadCallback = null
+                    return false
+                }
+                requestedCapture = capture
+                try {
+                    cameraPermission.launch(Manifest.permission.CAMERA)
+                } catch (_: Exception) {
+                    failCamera()
+                }
+                return true
+            }
             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"

@@ -331,7 +331,7 @@ export const topicsApi = {
       },
     );
   },
-  uploadAttachment: async (file: File, topicId?: string): Promise<Attachment> => {
+  uploadAttachment: async (file: File, topicId?: string, hostId?: string): Promise<Attachment> => {
     const isRemote = relayClient.isRemoteMode();
     if (isRemote && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
       throw new Error(formatRemoteUploadTooLargeMessage(file.name));
@@ -343,7 +343,7 @@ export const topicsApi = {
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
           body: form,
-        })
+        }, hostId)
       : await fetch("/api/v1/attachments", {
           method: "POST",
           body: form,
@@ -360,11 +360,9 @@ export const topicsApi = {
     }
     return (await res.json()) as Attachment;
   },
-  deleteAttachment: (attId: string, topicId?: string) => {
+  deleteAttachment: (attId: string, topicId?: string, hostId?: string) => {
     const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
-    return req<void>(`/api/v1/attachments/${encodeURIComponent(attId)}${qs}`, {
-      method: "DELETE",
-    });
+    return req<void>(`/api/v1/attachments/${encodeURIComponent(attId)}${qs}`, { method: "DELETE" }, hostId);
   },
   searchTopicFiles: (topicId: string, q: string, limit = 16) => {
     const qs = new URLSearchParams();

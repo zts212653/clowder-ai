@@ -22,6 +22,7 @@ import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
 import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
+import { MobileAttachmentPicker } from "./MobileAttachmentPicker";
 import {
   MobileComposerAttachmentStrip,
   MobileComposerInlineMentions,
@@ -291,6 +292,9 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
 
       try {
         const res = await onSend(raw, attIds, delivery);
+        for (const att of attsSnapshot) {
+          if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
+        }
         if (res.queued) onToast(L("已排入队列", "Added to queue"));
       } catch (err) {
         const msg = err instanceof Error ? err.message : L("发送失败", "Failed to send");
@@ -413,6 +417,8 @@ function MobileComposerTextarea(props: MobileComposerTextareaProps) {
   );
 }
 
+type ComposerSheet = "none" | "mention" | "effort" | "stop" | "attachment";
+
 function MobileComposerSheetsGroup({
   activeSheet,
   routing,
@@ -424,7 +430,7 @@ function MobileComposerSheetsGroup({
   onChangeAgentEfforts,
   onCancel,
 }: {
-  activeSheet: "none" | "mention" | "effort" | "stop";
+  activeSheet: ComposerSheet;
   routing: ReturnType<typeof useMobileComposerRouting>;
   harnesses: DetectedHarness[];
   agentEfforts: Record<string, string>;
@@ -560,7 +566,7 @@ function useMobileComposerController(props: MobileComposerProps) {
     activeAgents, isWorking, queue, onSend, onFocusChange, onToast, externalFillRequest,
   } = props;
   const [draft, onDraftChange] = useTopicDraft(draftKey);
-  const [activeSheet, setActiveSheet] = useState<"none" | "mention" | "effort" | "stop">("none");
+  const [activeSheet, setActiveSheet] = useState<ComposerSheet>("none");
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [effortTabId, setEffortTabId] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
@@ -568,7 +574,6 @@ function useMobileComposerController(props: MobileComposerProps) {
   const [inputEpoch, setInputEpoch] = useState(0);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputEpochRef = useRef(0);
   const composingRef = useRef(false);
   const justEndedComposeRef = useRef(false);
@@ -613,7 +618,7 @@ function useMobileComposerController(props: MobileComposerProps) {
 
   return {
     draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId, setSelection, setFocused,
-    inputEpoch, inputRef, fileInputRef, inputEpochRef, composingRef, justEndedComposeRef,
+    inputEpoch, inputRef, inputEpochRef, composingRef, justEndedComposeRef,
     justEndedTimerRef, lastSentGuardRef, attachments, routing, mentions, hasUploading, hasContent,
     canSend: !sendState.sending && !hasUploading && !hasErrorAttachment && hasContent,
     queueAwareBusy: isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused),
@@ -674,10 +679,6 @@ export function MobileComposer(props: MobileComposerProps) {
           onPaste={c.attachments.handlePaste}
           onDismissTrigger={(k) => c.mentions.setDismissedTriggerKey(k)}
         />
-        <input
-          ref={c.fileInputRef} type="file" multiple style={{ display: "none" }}
-          onChange={c.attachments.handleFileInputChange}
-        />
         <MobileComposerToolbar
           jumpBottomSlot={props.jumpBottomSlot}
           hasExplicitMention={c.routing.hasExplicitMention} mentionedAll={c.routing.mentionedAll}
@@ -689,7 +690,12 @@ export function MobileComposer(props: MobileComposerProps) {
             c.setEffortTabId(c.routing.primaryEffortAgent?.id ?? "");
             c.setActiveSheet("effort");
           }}
-          onPickFiles={() => c.fileInputRef.current?.click()}
+          onPickFiles={() => {
+            if (!c.attachments.getUploadRoom()) return;
+            c.inputRef.current?.blur();
+            c.setEmojiOpen(false);
+            c.setActiveSheet("attachment");
+          }}
           emojiOpen={c.emojiOpen}
           onToggleEmoji={() => {
             c.setEmojiOpen((prev) => {
@@ -720,6 +726,12 @@ export function MobileComposer(props: MobileComposerProps) {
           const att = await stickersApi.attachSticker(sticker.id, topicId);
           await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined);
         }}
+      />
+      <MobileAttachmentPicker
+        key={draftKey}
+        open={c.activeSheet === "attachment"}
+        onClose={() => c.setActiveSheet("none")}
+        onChange={c.attachments.handleFileInputChange}
       />
       <MobileComposerSheetsGroup
         activeSheet={c.activeSheet} routing={c.routing} harnesses={harnesses}

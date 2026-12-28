@@ -80,7 +80,7 @@ test("per-topic single-key persistence isolates topics, strips memory fields, an
     const uploading: DraftAttachment = {
       localId: "up-1", name: "up.png", size: 1, mimeType: "image/png", isImage: true, isText: false, status: "uploading",
     };
-    updateTopicDraft("t1", { text: "hello", attachments: [makeReadyImg("a1", "t1"), uploading] });
+    updateTopicDraft("t1", { text: "hello", attachments: [{ ...makeReadyImg("a1", "t1"), previewUrl: "blob:camera" }, uploading] });
     updateTopicDraft("t2", { text: "world", attachments: [] });
     flushPersistedDrafts();
 
@@ -90,6 +90,7 @@ test("per-topic single-key persistence isolates topics, strips memory fields, an
     const parsed1 = JSON.parse(raw1);
     assert.equal(parsed1.text, "hello");
     assert.equal(parsed1.attachments.length, 1);
+    assert.equal(parsed1.attachments[0].previewUrl, "/api/v1/topics/t1/attachments/a1");
     assert.equal(parsed1.attachments[0].pastedText, undefined);
     assert.equal(parsed1.attachments[0].preserveOnRemove, undefined);
 
