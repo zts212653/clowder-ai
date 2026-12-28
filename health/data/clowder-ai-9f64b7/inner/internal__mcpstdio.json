@@ -1,0 +1,1 @@
+{"module":"internal/mcpstdio","lang":"go","nodes":[{"label":"http_server.go","path":"internal/mcpstdio/http_server.go","loc":195},{"label":"stdio.go","path":"internal/mcpstdio/stdio.go","loc":96}],"edges":null}
