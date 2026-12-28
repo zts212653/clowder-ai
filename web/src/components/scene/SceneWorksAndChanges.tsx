@@ -209,9 +209,33 @@ function toBrowsingWorktree(repo: GitRepoStatus): BrowsingWorktree {
   };
 }
 
+function formatRepoGitError(repo: GitRepoStatus, L: (zh: string, en: string) => string): string {
+  switch (repo.errorCode) {
+    case "timeout":
+      return L("读取超时（仓库文件较多）", "Timed out reading Git status (large working tree)");
+    case "locked":
+      return L("Git 索引被锁定（index.lock）", "Git index is locked (index.lock)");
+    case "unsafe":
+      return L("目录未加入 Git 信任列表（safe.directory）", "Directory not trusted by Git (safe.directory)");
+    case "permission":
+      return L("无权限读取仓库目录", "Permission denied reading repository");
+    case "canceled":
+      return L("已取消读取", "Git status read canceled");
+    default:
+      return repo.error || L("无法读取 Git 状态", "Unable to read Git status");
+  }
+}
+
+function repoGroupTitle(repo: GitRepoStatus, showRepoName: boolean): string {
+  return showRepoName
+    ? repo.dirName || repo.projectName || repo.branch || ""
+    : repo.branch || repo.dirName || repo.projectName;
+}
+
 function SceneChangeGroupHead({
   group,
   expanded,
+  showRepoName,
   agents,
   onToggle,
   onBrowseWorktree,
@@ -219,6 +243,7 @@ function SceneChangeGroupHead({
 }: {
   group: ChangeRepoGroup;
   expanded: boolean;
+  showRepoName: boolean;
   agents: Agent[];
   onToggle: () => void;
   onBrowseWorktree?: (wt: BrowsingWorktree) => void;
@@ -226,16 +251,20 @@ function SceneChangeGroupHead({
 }) {
   const { L } = useI18n();
   const { repo, files, committedOnly } = group;
-  const branchLabel = repo.branch || repo.dirName || repo.projectName;
+  const primaryLabel = repoGroupTitle(repo, showRepoName);
+  const showBranchMeta = showRepoName && Boolean(repo.branch) && repo.branch !== primaryLabel;
   const aheadMain = repo.aheadMain ?? 0;
   const visibleAgents = (repo.agents ?? []).slice(0, 2);
   const canJumpTopic = Boolean(onSelectTopic && repo.topicId && !repo.isCurrentTopic);
   const hasQuickActions = Boolean(onBrowseWorktree || canJumpTopic);
-  const countLabel = committedOnly
-    ? L(`${aheadMain} 提交`, `${aheadMain}c`)
-    : repo.filesTruncated
-      ? `${files.length}+`
-      : String(files.length);
+  const hasErrorOnly = Boolean(repo.error) && files.length === 0;
+  const countLabel = hasErrorOnly
+    ? L("失败", "Error")
+    : committedOnly
+      ? L(`${aheadMain} 提交`, `${aheadMain}c`)
+      : repo.filesTruncated
+        ? `${files.length}+`
+        : String(files.length);
 
   return (
     <div
@@ -257,9 +286,16 @@ function SceneChangeGroupHead({
       </span>
       <span className="scene-change-group-main">
         <span className="scene-change-group-line1">
-          <span className="scene-change-branch">{branchLabel}</span>
+          <span className="scene-change-branch">{primaryLabel}</span>
+          {showBranchMeta && (
+            <span className="scene-change-branch-meta" title={repo.branch}>
+              {repo.branch}
+            </span>
+          )}
           {repo.isCurrentTopic ? (
             <span className="scene-change-here">{L("当前", "Current")}</span>
+          ) : repo.isSubmodule ? (
+            <span className="scene-change-main-tag">{L("子仓", "Submodule")}</span>
           ) : repo.isMain ? (
             <span className="scene-change-main-tag">{L("主仓", "Main")}</span>
           ) : null}
@@ -294,7 +330,7 @@ function SceneChangeGroupHead({
             })}
           </span>
         )}
-        <span className="scene-change-count">{countLabel}</span>
+        <span className={`scene-change-count${hasErrorOnly ? " is-error" : ""}`}>{countLabel}</span>
         {hasQuickActions && (
           <span className="scene-change-acts">
             {onBrowseWorktree && (
@@ -302,7 +338,7 @@ function SceneChangeGroupHead({
                 type="button"
                 className="scene-change-mini-btn"
                 title={L("在文件树查看此目录", "Browse folder in files panel")}
-                aria-label={L(`在文件树查看 ${branchLabel}`, `Browse ${branchLabel}`)}
+                aria-label={L(`在文件树查看 ${primaryLabel}`, `Browse ${primaryLabel}`)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onBrowseWorktree(toBrowsingWorktree(repo));
@@ -334,9 +370,11 @@ function SceneChangeGroupHead({
 
 function SceneCleanWorktreesFooter({
   cleanRepos,
+  showRepoName,
   onBrowseWorktree,
 }: {
   cleanRepos: GitRepoStatus[];
+  showRepoName: boolean;
   onBrowseWorktree?: (wt: BrowsingWorktree) => void;
 }) {
   const { L } = useI18n();
@@ -361,18 +399,27 @@ function SceneCleanWorktreesFooter({
       </button>
       {open &&
         cleanRepos.map((repo) => {
-          const branchLabel = repo.branch || repo.dirName || repo.projectName;
+          const titleLabel = repoGroupTitle(repo, showRepoName);
+          const cleanStatus = repo.isSubmodule
+            ? L("子仓 · 干净", "Submodule · clean")
+            : repo.isMain
+              ? L("主仓 · 干净", "Main · clean")
+              : L("干净", "Clean");
           return (
             <div key={repo.projectPath} className="scene-change-clean-row" title={shortenHomePath(repo.projectPath)}>
-              <code className="scene-change-clean-branch">{branchLabel}</code>
+              <code className="scene-change-clean-branch">
+                {showRepoName && repo.branch && repo.branch !== titleLabel
+                  ? `${titleLabel} · ${repo.branch}`
+                  : titleLabel}
+              </code>
               <span className="scene-change-clean-right">
-                <span>{repo.isMain ? L("主仓 · 干净", "Main · clean") : L("干净", "Clean")}</span>
+                <span>{cleanStatus}</span>
                 {onBrowseWorktree && (
                   <button
                     type="button"
                     className="scene-change-mini-btn"
                     title={L("在文件树查看此目录", "Browse folder in files panel")}
-                    aria-label={L(`在文件树查看 ${branchLabel}`, `Browse ${branchLabel}`)}
+                    aria-label={L(`在文件树查看 ${titleLabel}`, `Browse ${titleLabel}`)}
                     onClick={() => onBrowseWorktree(toBrowsingWorktree(repo))}
                   >
                     <FolderOpen size={12} strokeWidth={1.85} />
@@ -383,6 +430,55 @@ function SceneCleanWorktreesFooter({
           );
         })}
     </div>
+  );
+}
+
+function SceneChangeFilesBlock({
+  repo,
+  files,
+  diffScope,
+  indented,
+  openTabIds,
+  onOpenDiff,
+  onQuoteFile,
+}: {
+  repo: GitRepoStatus;
+  files: GitRepoStatus["files"];
+  diffScope: GitDiffScope;
+  indented: boolean;
+  openTabIds: Set<string>;
+  onOpenDiff: (tab: CenterTab) => void;
+  onQuoteFile: (refText: string) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      {repo.error && (
+        <div className="scene-empty-note scene-change-error-note" title={repo.error}>
+          {formatRepoGitError(repo, L)}
+        </div>
+      )}
+      {files.map((file) => (
+        <SceneChangeFileRow
+          key={file.path}
+          repo={repo}
+          file={file}
+          diffScope={diffScope}
+          indented={indented}
+          openTabIds={openTabIds}
+          onOpenDiff={onOpenDiff}
+          onQuoteFile={onQuoteFile}
+        />
+      ))}
+      {repo.filesTruncated && (
+        <div className="tree-meta" style={{ paddingLeft: indented ? 22 : 10 }}>
+          {L(
+            `仅展示前 ${files.length} 个变更文件（共 ${repo.totalFiles ?? files.length} 个）`,
+            `Showing first ${files.length} of ${repo.totalFiles ?? files.length} changed files`,
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -421,7 +517,7 @@ export function SceneChangesList({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const q = searchQuery.trim();
 
-  const { activeGroups, cleanRepos, isMultiGroup } = useMemo(
+  const { activeGroups, cleanRepos, isMultiGroup, showRepoName } = useMemo(
     () => partitionChangeRepos(gitRepos, diffScope, searchQuery),
     [gitRepos, diffScope, searchQuery],
   );
@@ -439,8 +535,8 @@ export function SceneChangesList({
   }
   if (gitError) {
     return (
-      <div className="scene-empty-note" title={gitError}>
-        {L("无法读取 Git 更改", "Unable to read Git changes")}
+      <div className="scene-empty-note scene-change-error-note" title={gitError}>
+        {L(`无法读取 Git 更改：${gitError}`, `Unable to read Git changes: ${gitError}`)}
       </div>
     );
   }
@@ -455,7 +551,13 @@ export function SceneChangesList({
             ? L("当前各工作区相对主干无更改", "No changes vs main across workspaces")
             : L("当前工作区没有未提交更改", "No uncommitted changes")}
         </div>
-        {isMultiGroup && <SceneCleanWorktreesFooter cleanRepos={cleanRepos} onBrowseWorktree={onBrowseWorktree} />}
+        {isMultiGroup && (
+          <SceneCleanWorktreesFooter
+            cleanRepos={cleanRepos}
+            showRepoName={showRepoName}
+            onBrowseWorktree={onBrowseWorktree}
+          />
+        )}
       </>
     );
   }
@@ -464,19 +566,15 @@ export function SceneChangesList({
     const [{ repo, files }] = activeGroups;
     return (
       <div className="repo-block">
-        {repo.error && <div className="scene-empty-note">{repo.error}</div>}
-        {files.map((file) => (
-          <SceneChangeFileRow
-            key={file.path}
-            repo={repo}
-            file={file}
-            diffScope={diffScope}
-            indented={false}
-            openTabIds={openTabIds}
-            onOpenDiff={onOpenDiff}
-            onQuoteFile={onQuoteFile}
-          />
-        ))}
+        <SceneChangeFilesBlock
+          repo={repo}
+          files={files}
+          diffScope={diffScope}
+          indented={false}
+          openTabIds={openTabIds}
+          onOpenDiff={onOpenDiff}
+          onQuoteFile={onQuoteFile}
+        />
       </div>
     );
   }
@@ -498,63 +596,53 @@ export function SceneChangesList({
             <SceneChangeGroupHead
               group={group}
               expanded={expanded}
+              showRepoName={showRepoName}
               agents={agents}
               onToggle={() => toggleGroup(repo.projectPath, expanded)}
               onBrowseWorktree={onBrowseWorktree}
               onSelectTopic={onSelectTopic}
             />
-            {expanded && (
-              <>
-                {repo.error && <div className="scene-empty-note">{repo.error}</div>}
-                {committedOnly ? (
-                  <div className="scene-change-committed-hint">
-                    <span>
-                      {L(
-                        `工作区干净 · 有 ${repo.aheadMain} 笔已提交未合入 ${mainName}`,
-                        `Clean · ${repo.aheadMain} ${repo.aheadMain === 1 ? "commit" : "commits"} ahead of ${mainName}`,
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      className="scene-change-link"
-                      onClick={() => {
-                        setExpandedMap((prev) => ({ ...prev, [repo.projectPath]: true }));
-                        onDiffScopeChange("branch");
-                      }}
-                    >
-                      {L("查看分支更改", "View branch diff")}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {files.map((file) => (
-                      <SceneChangeFileRow
-                        key={file.path}
-                        repo={repo}
-                        file={file}
-                        diffScope={diffScope}
-                        indented
-                        openTabIds={openTabIds}
-                        onOpenDiff={onOpenDiff}
-                        onQuoteFile={onQuoteFile}
-                      />
-                    ))}
-                    {repo.filesTruncated && (
-                      <div className="tree-meta" style={{ paddingLeft: 22 }}>
-                        {L(
-                          `仅展示前 ${files.length} 个变更文件（共 ${repo.totalFiles ?? files.length} 个）`,
-                          `Showing first ${files.length} of ${repo.totalFiles ?? files.length} changed files`,
-                        )}
-                      </div>
+            {expanded &&
+              (committedOnly ? (
+                <div className="scene-change-committed-hint">
+                  <span>
+                    {L(
+                      `工作区干净 · 有 ${repo.aheadMain} 笔已提交未合入 ${mainName}`,
+                      `Clean · ${repo.aheadMain} ${repo.aheadMain === 1 ? "commit" : "commits"} ahead of ${mainName}`,
                     )}
-                  </>
-                )}
-              </>
-            )}
+                  </span>
+                  <button
+                    type="button"
+                    className="scene-change-link"
+                    onClick={() => {
+                      setExpandedMap((prev) => ({ ...prev, [repo.projectPath]: true }));
+                      onDiffScopeChange("branch");
+                    }}
+                  >
+                    {L("查看分支更改", "View branch diff")}
+                  </button>
+                </div>
+              ) : (
+                <SceneChangeFilesBlock
+                  repo={repo}
+                  files={files}
+                  diffScope={diffScope}
+                  indented
+                  openTabIds={openTabIds}
+                  onOpenDiff={onOpenDiff}
+                  onQuoteFile={onQuoteFile}
+                />
+              ))}
           </div>
         );
       })}
-      {!q && <SceneCleanWorktreesFooter cleanRepos={cleanRepos} onBrowseWorktree={onBrowseWorktree} />}
+      {!q && (
+        <SceneCleanWorktreesFooter
+          cleanRepos={cleanRepos}
+          showRepoName={showRepoName}
+          onBrowseWorktree={onBrowseWorktree}
+        />
+      )}
     </>
   );
 }

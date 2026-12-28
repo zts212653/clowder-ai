@@ -24,7 +24,7 @@ const (
 	maxSearchVisitedPerRepo = 8000
 	maxSearchResults        = 80
 	maxGitDiffBytes         = 256 * 1024
-	gitCmdTimeout           = 5 * time.Second
+	gitCmdTimeout           = 15 * time.Second
 )
 
 type fsSearchHit struct {
@@ -59,6 +59,7 @@ type gitRepoStatus struct {
 	IsGitRepo      bool                `json:"isGitRepo"`
 	IsWorktree     bool                `json:"isWorktree,omitempty"`
 	IsMain         bool                `json:"isMain,omitempty"`
+	IsSubmodule    bool                `json:"isSubmodule,omitempty"`
 	Branch         string              `json:"branch,omitempty"`
 	Upstream       string              `json:"upstream,omitempty"`
 	Ahead          int                 `json:"ahead,omitempty"`
@@ -72,6 +73,7 @@ type gitRepoStatus struct {
 	FilesTruncated bool                `json:"filesTruncated,omitempty"`
 	TotalFiles     int                 `json:"totalFiles,omitempty"`
 	Error          string              `json:"error,omitempty"`
+	ErrorCode      string              `json:"errorCode,omitempty"`
 }
 
 func (s *Server) handleCreateTopicFS(w http.ResponseWriter, r *http.Request) {
@@ -545,9 +547,21 @@ func (s *Server) handleTopicGitDiff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if matchedRoot == "" && repoPath != "" && !procutil.IsUNCOrDevicePath(repoPath) {
+		for _, proj := range tp.Projects {
+			if root, name, ok := resolveNestedGitRoot(cleanRepo, proj.Path); ok {
+				matchedRoot, matchedName = root, name
+				break
+			}
+		}
+	}
+	if matchedRoot == "" && repoPath != "" && !procutil.IsUNCOrDevicePath(repoPath) {
 		for _, wtRoot := range s.topicWorktreeRoots(r.Context(), tp) {
 			if procutil.SamePath(wtRoot, cleanRepo) || (cleanCanon != "" && canonicalPath(wtRoot) == cleanCanon) {
 				matchedRoot, matchedName = wtRoot, filepath.Base(wtRoot)
+				break
+			}
+			if root, name, ok := resolveNestedGitRoot(cleanRepo, wtRoot); ok {
+				matchedRoot, matchedName = root, name
 				break
 			}
 		}

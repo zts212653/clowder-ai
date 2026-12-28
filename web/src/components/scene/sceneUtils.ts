@@ -73,12 +73,24 @@ export interface PartitionedChangeRepos {
   activeGroups: ChangeRepoGroup[];
   cleanRepos: GitRepoStatus[];
   isMultiGroup: boolean;
+  showRepoName: boolean;
+}
+
+export function shouldShowRepoName(gitRepos: GitRepoStatus[]): boolean {
+  if (gitRepos.some((r) => Boolean(r.isSubmodule))) return true;
+  if (gitRepos.filter((r) => !r.isWorktree).length > 1) return true;
+  return new Set(gitRepos.map((r) => r.projectId)).size > 1;
 }
 
 export function orderChangeRepos(repos: GitRepoStatus[]): GitRepoStatus[] {
   const hasWorking = (r: GitRepoStatus) => Boolean(r.agents?.some((a) => a.working));
   const hasSignal = (r: GitRepoStatus) =>
     r.files.length > 0 || (r.aheadMain ?? 0) > 0 || Boolean(r.error);
+  const labelOf = (r: GitRepoStatus) =>
+    (r.isSubmodule
+      ? r.dirName || r.projectName || r.branch || ""
+      : r.branch || r.dirName || r.projectName
+    ).toLowerCase();
   return [...repos].sort((a, b) => {
     if (Boolean(a.isCurrentTopic) !== Boolean(b.isCurrentTopic)) {
       return a.isCurrentTopic ? -1 : 1;
@@ -91,9 +103,7 @@ export function orderChangeRepos(repos: GitRepoStatus[]): GitRepoStatus[] {
     if (aw !== bw) return aw ? -1 : 1;
     if (a.files.length !== b.files.length) return b.files.length - a.files.length;
     if (Boolean(a.isMain) !== Boolean(b.isMain)) return a.isMain ? 1 : -1;
-    const aLabel = (a.branch || a.dirName || a.projectName).toLowerCase();
-    const bLabel = (b.branch || b.dirName || b.projectName).toLowerCase();
-    return aLabel.localeCompare(bLabel);
+    return labelOf(a).localeCompare(labelOf(b));
   });
 }
 
@@ -103,7 +113,8 @@ export function partitionChangeRepos(
   searchQuery: string,
 ): PartitionedChangeRepos {
   const gitRepos = orderChangeRepos(repos.filter((r) => r.isGitRepo));
-  const isMultiGroup = gitRepos.length > 1 || gitRepos.some((r) => Boolean(r.isWorktree));
+  const isMultiGroup = gitRepos.length > 1 || gitRepos.some((r) => Boolean(r.isWorktree || r.isSubmodule));
+  const showRepoName = shouldShowRepoName(gitRepos);
   const q = searchQuery.trim().toLowerCase();
 
   const activeGroups: ChangeRepoGroup[] = [];
@@ -114,6 +125,7 @@ export function partitionChangeRepos(
       q.length > 0 &&
       ((repo.branch ?? "").toLowerCase().includes(q) ||
         (repo.dirName ?? "").toLowerCase().includes(q) ||
+        repo.projectName.toLowerCase().includes(q) ||
         (repo.topicTitle ?? "").toLowerCase().includes(q));
     const files =
       !q || repoMetaMatches
@@ -137,7 +149,7 @@ export function partitionChangeRepos(
     }
   }
 
-  return { activeGroups, cleanRepos, isMultiGroup };
+  return { activeGroups, cleanRepos, isMultiGroup, showRepoName };
 }
 
 export function pickDefaultExpandedChangePath(activeGroups: ChangeRepoGroup[]): string | null {

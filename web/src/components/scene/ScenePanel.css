@@ -738,6 +738,16 @@
   min-width: 0;
 }
 .scene-change-branch { font-family: var(--font-code); font-size: 0.85714rem; font-weight: 600; color: var(--ink-strong); }
+.scene-change-branch-meta {
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
 .scene-change-here { font-size: 0.75rem; font-weight: 600; color: var(--blue); flex-shrink: 0; }
 .scene-change-main-tag {
   font-size: 0.75rem;
@@ -772,6 +782,8 @@
   box-shadow: 0 0 0 1.5px var(--scene-bg);
 }
 .scene-change-count { font-size: 0.82143rem; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scene-change-count.is-error { color: var(--danger); font-weight: 500; }
+.scene-change-error-note { color: var(--danger); }
 .scene-change-acts { display: none; align-items: center; gap: 2px; }
 .scene-change-group-head.has-acts:hover .scene-change-acts,
 .scene-change-group-head.has-acts:focus-within .scene-change-acts { display: inline-flex; }
