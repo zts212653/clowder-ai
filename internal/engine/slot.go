@@ -619,6 +619,7 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 		aborted := e.waitForPredecessorSlots(runCtx, key)
 		status, suppress := store.StatusInterrupted, false
 		if !aborted {
+			e.applySubtopicReturnEndless(runCtx, &task)
 			if task.endlessFreshSession {
 				_ = e.store.ClearAgentSession(runCtx, task.topicID, task.agentID)
 			}
@@ -626,6 +627,32 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 		}
 		cancel()
 		e.resetSlotAfterTurn(s, task, status, suppress)
+	}
+}
+
+// applySubtopicReturnEndless counts a lead's subtopic-return wake as an RSI round and
+// flags a fresh session on the periodic boundary when no sibling slot is still in flight.
+func (e *Engine) applySubtopicReturnEndless(runCtx context.Context, task *queuedTask) {
+	if !task.requireStopEpoch || task.trigger.SenderType != store.SenderSystem ||
+		strings.TrimSpace(task.handoffGoal) == "" || task.endlessRound != 0 ||
+		normalizeChannel(task.replyChannel) != store.ChannelPublic {
+		return
+	}
+	updated, ok, err := e.store.IncrementTopicEndlessRound(runCtx, task.topicID, task.agentID)
+	if err != nil || !ok {
+		return
+	}
+	e.publishTopicUpdated(updated)
+	task.endlessRound = updated.EndlessRounds
+	tuning := e.getEndlessTuning()
+	if tuning.sessionResetKeep <= 0 || updated.EndlessRounds <= 1 || updated.EndlessRounds%tuning.sessionResetKeep != 0 {
+		return
+	}
+	e.mu.Lock()
+	idle := !e.topicHasBusyLocked(task.topicID, task.agentID)
+	e.mu.Unlock()
+	if idle {
+		task.endlessFreshSession = true
 	}
 }
 

@@ -74,6 +74,20 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	parts = append(parts,
 		envPart{key: "lib", group: "lib", zh: "资源库共享指令", en: "Shared Library Instructions", prefix: libPrefix, body: libBody},
 		envPart{key: "quota", group: "quota", zh: "同伴额度状态", en: "Teammate Quota", liveRealtime: true, body: FormatExhaustedPeersNotice(in.exhaustedPeers, in.loc)},
+	)
+	quotaIDs := make([]string, 0, len(in.exhaustedPeers))
+	seenQuota := make(map[string]bool, len(in.exhaustedPeers))
+	for _, p := range in.exhaustedPeers {
+		if id := strings.TrimSpace(p.AgentID); id != "" && !seenQuota[id] {
+			seenQuota[id] = true
+			quotaIDs = append(quotaIDs, id)
+		}
+	}
+	sort.Strings(quotaIDs)
+	for _, id := range quotaIDs {
+		parts = append(parts, envPart{key: "quota:" + id, group: "quota", zh: "同伴额度状态", en: "Teammate Quota"})
+	}
+	parts = append(parts,
 		envPart{key: "concurrent", group: "concurrent", zh: "同项目并发状态", en: "Same-Project Concurrent Activity", liveRealtime: true, body: formatConcurrentPeersNotice(in.concurrentPeers, in.loc)},
 	)
 
@@ -520,6 +534,9 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 	for _, oldKey := range oldOrder {
 		if id, ok := strings.CutPrefix(oldKey, "team:"); ok && !curKeys[oldKey] {
 			col.add("team", "同伴成员", "Teammates", "", i18n.Pick(loc, fmt.Sprintf("- `%s`（已不可用/已移除）", id), fmt.Sprintf("- `%s` (removed/unavailable)", id)))
+		}
+		if id, ok := strings.CutPrefix(oldKey, "quota:"); ok && !curKeys[oldKey] && curKeys["team:"+id] {
+			col.add("quota", "同伴额度状态", "Teammate Quota", "", i18n.Pick(loc, fmt.Sprintf("- `%s`（额度已恢复可用）", id), fmt.Sprintf("- `%s` (quota available again)", id)))
 		}
 	}
 	return col.render("environment_update")
