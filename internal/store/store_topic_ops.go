@@ -453,7 +453,7 @@ func (s *Store) SetTopicProjects(ctx context.Context, topicID string, projectIDs
 	defer func() { _ = tx.Rollback() }()
 
 	var oldPrimary sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT `+primaryProject+` FROM topics WHERE id = ?`, topicID).Scan(&oldPrimary); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+primaryProject+` FROM topics t WHERE id = ?`, topicID).Scan(&oldPrimary); err != nil {
 		return Topic{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM topic_projects WHERE topic_id = ?`, topicID); err != nil {

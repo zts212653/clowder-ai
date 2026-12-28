@@ -171,7 +171,7 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE topics SET group_name='' WHERE group_name<>'' AND `+primaryProject+`=?`, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE topics AS t SET group_name='' WHERE group_name<>'' AND `+primaryProject+`=?`, id); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE ingress_sources SET default_project_id = '' WHERE default_project_id = ?`, id); err != nil {

@@ -327,7 +327,9 @@ func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, hasTeamm
 	if !cliEnabled {
 		return
 	}
-	if !topic.EndlessMode {
+	if topic.IsSubtopic && !topic.Pinned && !topic.EndlessMode {
+		b.WriteString(c.subtopicHelp)
+	} else if !topic.EndlessMode {
 		b.WriteString(c.humanHeading)
 		b.WriteString(c.humanNoRoutine)
 		fmt.Fprintf(b, c.humanAskHead, sv.winShellNote)

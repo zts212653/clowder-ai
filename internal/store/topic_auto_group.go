@@ -85,8 +85,8 @@ func autoCandidates(ctx context.Context, q queryRunner, id string, ids []string)
 	for _, tid := range ids {
 		args = append(args, tid)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,title,title_source FROM topics WHERE id IN (`+placeholders(len(ids))+`)
-AND archived_at='' AND group_name='' AND external_key='' AND schedule_id='' AND `+primaryProject+"=?", append(args, id)...)
+	rows, err := q.QueryContext(ctx, `SELECT id,title,title_source FROM topics t WHERE id IN (`+placeholders(len(ids))+`)
+AND archived_at='' AND group_name='' AND external_key='' AND schedule_id='' AND NOT `+subtopicPredicateSQL+` AND `+primaryProject+"=?", append(args, id)...)
 	if err != nil {
 		return nil, err
 	}

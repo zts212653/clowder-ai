@@ -95,7 +95,7 @@ func (s *Server) handleAutoGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerAuto(ctx context.Context, t store.Topic) {
-	if t.ExternalKey != "" || t.ScheduleID != "" || len(t.Projects) == 0 || t.GroupName != "" {
+	if t.IsSubtopic || t.ExternalKey != "" || t.ScheduleID != "" || len(t.Projects) == 0 || t.GroupName != "" {
 		return
 	}
 	project := t.Projects[0].ID

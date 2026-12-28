@@ -61,6 +61,7 @@ type systemPromptCopy struct {
 	protocolTitleCmd         string
 	protocolRelayRule        string
 	protocolRelayPeer        string
+	subtopicHelp             string
 	humanHeading             string
 	humanNoRoutine           string
 	humanAskHead             string
@@ -130,6 +131,7 @@ var zhSystemCopy = systemPromptCopy{
 	protocolTitleCmd:         "- **刷新话题标题**（手动改名除外）：`%s topic title \"简短标题\"`（4–16 字，也可在 `handoff` 附 `--title`）\n",
 	protocolRelayRule:        "- **接力准则**：共同任务未闭环或仍需同伴复核/续跑时，**勿静默停下**，显式调 `handoff` 交接。",
 	protocolRelayPeer:        "（私聊 `peer send` 不唤醒公屏；私聊回合内可调 `handoff` 接回公屏。）",
+	subtopicHelp:             "- 需要人类介入时，用 ping 将问题回报主话题，由主话题提问或重新发起审批。\n",
 	humanHeading:             "\n# 拍板、审批与主动 @ 人类（仅需人类介入时调用）\n",
 	humanNoRoutine:           "- 无需人类回复时直接答复。等人类接话（含异步汇总后）**禁止只写正文**。\n",
 	humanAskHead:             "- **明确选项拍板必用 `ask`**（勿用 CLI 自带 `ask_question`）%s：\n",
@@ -200,6 +202,7 @@ var enSystemCopy = systemPromptCopy{
 	protocolTitleCmd:         "- **Refresh topic title** (unless manually named): `%s topic title \"Short Title\"` (3–8 words; also via `handoff --title`)\n",
 	protocolRelayRule:        "- **Relay rule**: While shared work still needs review or continuation, **do not silently stop**—call `handoff`.",
 	protocolRelayPeer:        " (`peer send` never wakes idle senders on the public thread; you may call `handoff` from a same-topic DM turn to resume public chat.)",
+	subtopicHelp:             "- Use ping to report blockers to the main topic. Ask for user input or initiate approvals there.\n",
 	humanHeading:             "\n# Decisions, Approvals & @Human (Only when human input is needed)\n",
 	humanNoRoutine:           "- Reply directly when no input is needed. **Never wait on the user via prose alone**, even after async work.\n",
 	humanAskHead:             "- **Use `ask` for explicit option choices** (skip built-in `ask_question`)%s:\n",
