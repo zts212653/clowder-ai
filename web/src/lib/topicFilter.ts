@@ -71,7 +71,7 @@ export function isHiddenSubtopic(t: Topic, pending?: ReadonlyMap<string, number>
 export function selectionAfterDelete(topics: Topic[], id: string): string | null {
   const deleted = topics.find((t) => t.id === id);
   if (deleted && isHiddenSubtopic(deleted) && deleted.sourceTopicId) return deleted.sourceTopicId;
-  return topics.find((t) => t.id !== id && !isHiddenSubtopic(t))?.id ?? null;
+  return topics.find((t) => t.id !== id && !t.archived && !isHiddenSubtopic(t))?.id ?? null;
 }
 
 export function filterTopics(
@@ -159,6 +159,7 @@ export function computeTopicStatusCounts(
   activeTopics: Topic[],
   archivedTopics: Topic[],
   archivedCountOverride?: number,
+  pending?: ReadonlyMap<string, number>,
 ) {
   let working = 0;
   let unread = 0;
@@ -166,7 +167,7 @@ export function computeTopicStatusCounts(
   let pinned = 0;
 
   for (const t of activeTopics) {
-    if (isHiddenSubtopic(t)) continue;
+    if (isHiddenSubtopic(t, pending)) continue;
     if (t.status === "working") working++;
     if ((t.unreadCount ?? 0) > 0) unread++;
     if (t.status === "needs_reply" || t.status === "error") needsReply++;

@@ -503,7 +503,7 @@ func (e *Engine) PingHuman(ctx context.Context, in PingHumanInput) (PingHumanRes
 	}
 
 	if tp.IsSubtopic && !tp.Pinned {
-		return PingHumanResult{}, e.escalateSubtopic(ctx, tp, reason, false)
+		return e.escalateSubtopic(ctx, tp, reason)
 	}
 	loc := e.resolvedLocale(ctx)
 	note := i18n.Pick(

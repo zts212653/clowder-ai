@@ -65,6 +65,10 @@ func (s *Store) ListAttentionTopics(ctx context.Context) ([]Topic, error) {
 	)
 }
 
+func (s *Store) ListActiveChildren(ctx context.Context, id string) ([]Topic, error) {
+	return s.listTopicsQuery(ctx, `WHERE t.archived_at = '' AND t.source_topic_id = ?`, "", TopicListOptions{}, topicAttentionPrefetchCap, id)
+}
+
 func (s *Store) ListArchivedTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(ctx, `WHERE t.archived_at != ''`, `ORDER BY t.archived_at DESC, t.updated_at DESC, t.id ASC`, TopicListOptions{}, topicListPrefetchCap)
 }

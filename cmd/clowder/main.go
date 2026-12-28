@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
@@ -399,11 +400,11 @@ func runPingCLI(args []string) error {
 		return fmt.Errorf("ping human HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	var res struct {
-		Reason string `json:"reason"`
-	}
+	var res engine.PingHumanResult
 	_ = json.Unmarshal(body, &res)
-	if res.Reason != "" {
+	if res.Topic.IsSubtopic && !res.Topic.Pinned {
+		fmt.Println(res.Reason)
+	} else if res.Reason != "" {
 		fmt.Printf(cliT("已 @ 人类并将本话题标为「等你回复」：%s\n", "Pinged human and marked topic as waiting for reply: %s\n"), res.Reason)
 	} else {
 		fmt.Println(cliT("已 @ 人类并将本话题标为「等你回复」", "Pinged human and marked topic as waiting for reply"))

@@ -148,7 +148,7 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}
         leadAgent={leadAgent} readyAgents={host.readyAgents} harnesses={host.harnesses} L={L}
         onClose={closeSheet} setTopics={host.setTopics}
-        onArchivedFallback={onArchivedFallback}
+        onSelectTopic={onSelectTopic} onArchivedFallback={onArchivedFallback}
         showToast={showToast}
       />
       <MobileFilePreviewSheet

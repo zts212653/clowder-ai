@@ -116,6 +116,32 @@ func TestDeleteActiveTopicCleansStateDetachesChildrenAndKeepsWorkspaceFiles(t *t
 	}
 }
 
+func TestArchiveRefreshesDirectChild(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _ := newTestServer(t)
+	parent, err := st.CreateTopic(context.Background(), store.Topic{Title: "root"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := st.CreateTopic(context.Background(), store.Topic{Title: "child", SourceTopicID: parent.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, stop := eng.Broker().Subscribe(child.ID)
+	defer stop()
+	for _, archived := range []bool{true, false} {
+		patchJSON(t, srv.Handler(), "/api/v1/topics/"+parent.ID, map[string]bool{"archived": archived}, nil)
+		select {
+		case ev := <-ch:
+			if ev.Type != "topic_updated" || ev.Data.(store.Topic).IsSubtopic == archived {
+				t.Fatal(ev)
+			}
+		default:
+			t.Fatal("missing child refresh", archived)
+		}
+	}
+}
+
 func TestDeleteProtectedCompanionDailyTopicRejected(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

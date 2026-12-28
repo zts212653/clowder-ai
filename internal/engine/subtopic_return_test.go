@@ -237,19 +237,29 @@ func TestQuietSubtopicHumanRequests(t *testing.T) {
 	})
 	eng.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "custom.deploy"})
 	root := mustTopic(t, st, store.Topic{Title: "统筹"})
-	for _, kind := range []string{"ask", "ping", "action"} {
-		sub := mustTopic(t, st, store.Topic{Title: kind, SourceTopicID: root.ID, ReturnTopicID: root.ID, ReturnAgentID: "claude"})
+	for _, kind := range []string{"ask", "anonymous", "ping", "action"} {
+		target := root
+		if kind == "action" {
+			target = mustTopic(t, st, store.Topic{Title: "中间层", SourceTopicID: root.ID})
+		}
+		sub := mustTopic(t, st, store.Topic{Title: kind, SourceTopicID: target.ID, ReturnTopicID: target.ID, ReturnAgentID: "claude"})
 		before := len(mustMessages(t, st, root.ID))
 		var err error
 		switch kind {
 		case "ping":
-			_, err = eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, FromAgentID: "codex", Reason: "环境信息"})
+			var result PingHumanResult
+			result, err = eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, FromAgentID: "codex", Reason: "环境信息"})
+			if err != nil || !strings.Contains(result.Reason, root.Title) {
+				t.Fatal(result, err)
+			}
+		case "anonymous":
+			_, err = eng.CreateApproval(ctx, CreateApprovalInput{TopicID: sub.ID, Kind: store.ApprovalKindDecision, Title: "环境信息"})
 		case "ask":
 			_, err = eng.CreateApproval(ctx, CreateApprovalInput{TopicID: sub.ID, FromAgentID: "codex", Kind: store.ApprovalKindDecision, Title: "环境信息"})
 		case "action":
 			_, err = eng.CreateApproval(ctx, CreateApprovalInput{TopicID: sub.ID, FromAgentID: "codex", Kind: store.ApprovalKindAction, ActionType: "custom.deploy", Title: "执行变更"})
 		}
-		if err == nil || !strings.Contains(err.Error(), root.ID) {
+		if kind != "ping" && (err == nil || !strings.Contains(err.Error(), root.ID)) {
 			t.Fatalf("%s: %v", kind, err)
 		}
 		eng.Wait()
@@ -281,10 +291,11 @@ func TestQuietSubtopicWithoutAvailableAgent(t *testing.T) {
 		return agents
 	})
 	root := mustTopic(t, st, store.Topic{Title: "主话题"})
-	sub := mustTopic(t, st, store.Topic{Title: "子话题", SourceTopicID: root.ID})
-	_, err := eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, Reason: "缺少配置"})
+	mid := mustTopic(t, st, store.Topic{Title: "中间层", SourceTopicID: root.ID})
+	sub := mustTopic(t, st, store.Topic{Title: "子话题", SourceTopicID: mid.ID, ReturnTopicID: mid.ID, ReturnAgentID: "claude"})
+	res, err := eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, Reason: "缺少配置"})
 	msgs := mustMessages(t, st, root.ID)
-	if err == nil || len(msgs) != 1 || msgs[0].SenderType != store.SenderSystem || !strings.Contains(msgs[0].Content, "缺少配置") || mustGetTopic(t, st, root.ID).Status != store.TopicNeedsReply {
+	if err != nil || !strings.Contains(res.Reason, root.ID) || len(msgs) != 1 || msgs[0].SenderType != store.SenderSystem || !strings.Contains(msgs[0].Content, "缺少配置") || mustGetTopic(t, st, root.ID).Status != store.TopicNeedsReply {
 		t.Fatal(err, msgs)
 	}
 }

@@ -130,7 +130,7 @@ function useSmartGroupsState({
 
   const existing = project.topicGroups ?? [];
   const fixed = only && existing.length > 0;
-  const pool = topics.filter((t) => !t.archived && t.projects[0]?.id === project.id);
+  const pool = topics.filter((t) => !t.archived && !t.isSubtopic && t.projects[0]?.id === project.id);
   const count = pool.filter((t) => all || !t.groupName).length;
   const range = targetRange(count, grain).map((n) => (fixed ? Math.min(n, existing.length) : n));
 

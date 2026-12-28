@@ -346,10 +346,11 @@ function useSidebarLookupMeta(
   archivedTopicsCount: number | undefined,
   agents: Agent[],
   pool: Topic[],
+  pending?: ReadonlyMap<string, number>,
 ) {
   const statusCounts = useMemo(
-    () => computeTopicStatusCounts(topics, archivedTopics, archivedTopicsCount),
-    [topics, archivedTopics, archivedTopicsCount],
+    () => computeTopicStatusCounts(topics, archivedTopics, archivedTopicsCount, pending),
+    [topics, archivedTopics, archivedTopicsCount, pending],
   );
   const { projects: filterProjects, unassignedCount } = useMemo(
     () => collectFilterProjects(pool),
@@ -569,7 +570,7 @@ export function useSidebarState({
     setFolderDisplayLimits: prefs.setFolderDisplayLimits,
   });
 
-  const lookup = useSidebarLookupMeta(topics, archivedTopics, archivedTopicsCount, agents, derived.pool);
+  const lookup = useSidebarLookupMeta(topics, archivedTopics, archivedTopicsCount, agents, derived.pool, topicPendingCounts);
 
   return {
     activeTopicId,

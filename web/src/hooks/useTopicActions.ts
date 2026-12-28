@@ -167,7 +167,7 @@ function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
     const remaining = topics.filter((t) => !archivedSet.has(t.id));
     if (activeTopicId && archivedSet.has(activeTopicId)) {
       setExternalTopic(null);
-      setActiveTopicId(remaining[0]?.id ?? null);
+      setActiveTopicId(selectionAfterDelete(remaining, topic.id));
     }
     archivedToastIdsRef.current = archivedIds;
     toast.info(formatArchiveToastLabel(topic.title, Math.max(0, archivedSet.size - 1)), {

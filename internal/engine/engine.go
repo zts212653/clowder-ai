@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -702,7 +703,7 @@ func (e *Engine) ArchiveTopic(ctx context.Context, topicID string) (store.Topic,
 	for _, apr := range canceledApprovals {
 		e.publishApprovalUpdated(apr)
 	}
-	e.publishTopicUpdated(updated)
+	e.PublishArchiveChange(ctx, updated)
 	return updated, nil
 }
 
@@ -718,8 +719,20 @@ func (e *Engine) UnarchiveTopic(ctx context.Context, topicID string) (store.Topi
 	if err != nil {
 		return store.Topic{}, err
 	}
-	e.publishTopicUpdated(updated)
+	e.PublishArchiveChange(ctx, updated)
 	return updated, nil
+}
+
+func (e *Engine) PublishArchiveChange(ctx context.Context, tp store.Topic) {
+	e.publishTopicUpdated(tp)
+	children, err := e.store.ListActiveChildren(ctx, tp.ID)
+	if err != nil {
+		applog.Warn("engine", "topic.children_refresh_failed", "err", err)
+		return
+	}
+	for _, child := range children {
+		e.publishTopicUpdated(child)
+	}
 }
 
 func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {

@@ -470,7 +470,8 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, updated)
 		return
 	}
-	if body.Archived != nil && !*body.Archived {
+	restoring := body.Archived != nil && !*body.Archived && existing.Archived
+	if restoring {
 		existing.Archived = false
 		existing.ArchivedAt = nil
 	}
@@ -497,10 +498,13 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
-	s.engine.Broker().Publish(updated.ID, ev)
-	s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
-
+	if restoring {
+		s.engine.PublishArchiveChange(r.Context(), updated)
+	} else {
+		ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
+		s.engine.Broker().Publish(updated.ID, ev)
+		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
+	}
 	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
 	writeJSON(w, http.StatusOK, updated)
 }

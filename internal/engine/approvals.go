@@ -189,15 +189,23 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	}
 	if tp.IsSubtopic && !tp.Pinned {
 		if record.Kind == store.ApprovalKindAction {
-			return store.Approval{}, e.escalateSubtopic(ctx, tp, "", true)
+			target, err := e.visibleTopic(ctx, tp)
+			if err != nil {
+				return store.Approval{}, err
+			}
+			return store.Approval{}, fmt.Errorf("子话题不能代理审批，请向主话题「%s」(%s) 回报，由主话题重新发起审批", target.Title, target.ID)
 		}
-		if fromID != "" && record.Kind == store.ApprovalKindDecision {
+		if record.Kind == store.ApprovalKindDecision {
 			var detail strings.Builder
 			fmt.Fprintf(&detail, "%s\n%s", record.Title, record.Summary)
 			for _, o := range record.Options {
 				fmt.Fprintf(&detail, "\n- %s %s", o.Label, o.Description)
 			}
-			return store.Approval{}, e.escalateSubtopic(ctx, tp, detail.String(), false)
+			res, err := e.escalateSubtopic(ctx, tp, detail.String())
+			if err == nil {
+				err = errors.New(res.Reason)
+			}
+			return store.Approval{}, err
 		}
 	}
 	stageDeferred := record.Kind == store.ApprovalKindDecision && fromID != "" && deferDecision && sourceMsgID != ""

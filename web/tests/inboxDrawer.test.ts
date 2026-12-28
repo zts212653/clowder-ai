@@ -35,6 +35,7 @@ test("quiet descendants are searchable, keep approval cards and anchor to the ma
   const pending = makeApproval({ topicId: sub.id, status: "pending" });
   assert.deepEqual(buildInboxPendingEntries([pending], list).map((e) => e.approval), [pending]);
   assert.equal(countUnreadBadgeTopics([pending], list), 1);
+  assert.equal(computeTopicStatusCounts(list, [], 0, new Map([[sub.id, 1]])).needsReply, 1);
   assert.deepEqual(filterTopics(list, [], "", EMPTY_TOPIC_FILTER, "", new Map([[sub.id, 1]])).pool, list);
   const pinned = { ...sub, pinned: true };
   assert.equal(countUnreadBadgeTopics([], [pinned]), 1);
