@@ -86,6 +86,7 @@ interface ComposerProps {
   routingRefreshKey?: string;
   hasProjects?: boolean;
   isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   agents: Agent[];
   friendTargets?: readonly FriendDirectTarget[];
   works?: readonly Work[];
@@ -113,6 +114,7 @@ function resolveComposerPresentation({
   queueAwareBusy,
   hasProjects,
   isCatGroup,
+  isDirectFriendChat,
   hasFriendTargets,
   activeDirectTarget,
   styleCopy,
@@ -126,6 +128,7 @@ function resolveComposerPresentation({
   queueAwareBusy: boolean;
   hasProjects: boolean;
   isCatGroup: boolean;
+  isDirectFriendChat: boolean;
   hasFriendTargets: boolean;
   activeDirectTarget: FriendDirectTarget | null;
   styleCopy: StyleCopy;
@@ -159,10 +162,15 @@ function resolveComposerPresentation({
               `Enter to steer now, ${queueShortcutLabel} to queue…`,
             )
           : isCatGroup
-            ? L(
-                "群里自由聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
-                "Chat freely without waking cats; type @ or click a cat avatar in topbar to wake…",
-              )
+            ? isDirectFriendChat
+              ? L(
+                  "直接聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
+                  "Chat directly without waking cats; type @ or click a cat avatar in topbar to wake…",
+                )
+              : L(
+                  "群里自由聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
+                  "Chat freely without waking cats; type @ or click a cat avatar in topbar to wake…",
+                )
             : hasFriendTargets
             ? L(
                 "输入消息由本机猫代转，或输入 @ / 点顶栏对方猫头像本条直传…",
@@ -575,6 +583,7 @@ function useComposerSubmitState({
     queueAwareBusy,
     hasProjects,
     isCatGroup: props.isCatGroup ?? false,
+    isDirectFriendChat: props.isDirectFriendChat ?? false,
     hasFriendTargets: friendTargets.length > 0,
     activeDirectTarget,
     styleCopy: getStyleCopy(uiStyle, resolvedLocale),

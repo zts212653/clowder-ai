@@ -146,6 +146,14 @@
   background: var(--subtle);
 }
 
+.title-btn.is-static {
+  cursor: default;
+}
+
+.title-btn.is-static:hover {
+  background: transparent;
+}
+
 .chat-topbar-right {
   display: flex;
   align-items: center;

@@ -16,6 +16,7 @@ import {
   type MobileFriendsSubTab,
   type MobileSocialConversationItem,
 } from "../../lib/mobileFriends";
+import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import type { RelayHostState } from "../../lib/relayClient";
 import { mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
 import { useUserProfile } from "../../lib/uiStyle";
@@ -24,12 +25,12 @@ import { SearchField } from "../../ui/SearchField";
 import { FriendDetailPane, MyProfilePane, SocialKnocksPane } from "../FriendsView";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import {
-  MobileConversationActionSheet,
   MobileCreateGroupDrawer,
   MobileGroupDetailDrawer,
 } from "./MobileFriendsDrawers";
 import {
   MobileChatsStream,
+  MobileConversationActionSheet,
   MobileFriendsDirectory,
   MobileGroupsList,
 } from "./MobileFriendsLists";
@@ -485,7 +486,7 @@ function MobileFriendsDrawerHost({
 
       <MobileGroupDetailDrawer
         group={activeGroup}
-        myDeviceId={groupsSnapshot?.myDeviceId ?? ""}
+        myDeviceId={groupsSnapshot?.myDeviceId ?? friendsSnapshot?.deviceId ?? ""}
         agents={agents}
         friends={friends}
         onClose={onClose}
@@ -553,13 +554,14 @@ export default function MobileFriendsSheet({
 
   const friends = friendsSnapshot?.friends ?? [];
   const groups = groupsSnapshot?.groups ?? [];
+  const myDeviceId = groupsSnapshot?.myDeviceId ?? friendsSnapshot?.deviceId ?? "";
   const incomingCount = friendsSnapshot?.incomingRequests.length ?? 0;
   const requestsTotal = incomingCount + (friendsSnapshot?.outgoingRequests.length ?? 0);
   const hubAvailable = groupsSnapshot?.hubAvailable ?? !groupsSnapshot?.publicRelayDisabled;
 
   const conversations = useMemo(
-    () => buildMobileSocialConversations({ groups, topics, friends, topicPendingCounts }),
-    [groups, topics, friends, topicPendingCounts],
+    () => buildMobileSocialConversations({ groups, topics, friends, myDeviceId, topicPendingCounts }),
+    [groups, topics, friends, myDeviceId, topicPendingCounts],
   );
   const visibleConversations = useMemo(
     () => filterMobileConversations(conversations, query),
@@ -574,8 +576,10 @@ export default function MobileFriendsSheet({
     conversations.forEach((c, idx) => {
       if (c.group) order.set(c.group.id, idx);
     });
-    return [...groups].sort((a, b) => (order.get(a.id) ?? 9999) - (order.get(b.id) ?? 9999));
-  }, [groups, conversations]);
+    return groups
+      .filter((g) => !isDirectFriendGroup(g, myDeviceId))
+      .sort((a, b) => (order.get(a.id) ?? 9999) - (order.get(b.id) ?? 9999));
+  }, [groups, conversations, myDeviceId]);
 
   const myName = userProfile.name.trim() || friendsSnapshot?.profile.displayName || L("我的名片", "My Card");
   const myAvatar = userProfile.avatar || friendsSnapshot?.profile.avatar || "";
@@ -609,7 +613,7 @@ export default function MobileFriendsSheet({
         <>
           <MobileFriendsSubTabs
             subTab={subTab}
-            counts={{ chats: conversations.length, groups: groups.length, friends: friends.length, requests: requestsTotal }}
+            counts={{ chats: conversations.length, groups: sortedGroups.length, friends: friends.length, requests: requestsTotal }}
             hasIncoming={incomingCount > 0}
             query={query}
             L={L}

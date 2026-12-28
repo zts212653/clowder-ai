@@ -149,7 +149,7 @@ function buildMentionCandidates({
   const localItems: MentionCandidate[] = [
     ...availAgents.map((a) => {
       if (isCatGroup && isGroupRemoteCatAgent(a)) {
-        const remoteSub = L("群友的猫 · 跨机唤醒", "Peer's cat · cross-host");
+        const remoteSub = L("对方的猫 · 跨机唤醒", "Peer's cat · cross-host");
         return {
           id: a.id,
           handle: a.name,

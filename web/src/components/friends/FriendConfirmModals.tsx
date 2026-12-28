@@ -210,8 +210,8 @@ export function RemoveFriendConfirmModal({
       icon={<span className="safety-modal-icon" aria-hidden="true"><AlertTriangle size={17} strokeWidth={2.1} /></span>}
       title={L(`移除好友「${labelTarget}」？`, `Remove "${labelTarget}"?`)}
       subtitle={L(
-        "移除好友不会自动退出已有双人对话群或共同群聊。",
-        "Removing a friend does not automatically leave existing 2-person chat groups or shared cat groups.",
+        "移除好友不会自动退出已有 1 对 1 好友对话或共同群聊。",
+        "Removing a friend does not automatically leave existing 1-on-1 chats or shared cat groups.",
       )}
       errorMessage={errorMessage}
       cancelLabel={L("取消", "Cancel")}
@@ -222,7 +222,7 @@ export function RemoveFriendConfirmModal({
     >
       <ul className="safety-modal-list">
         <li>{L("对方公钥将立即作废，无法再与你互发点对点好友消息。", "Their public key is revoked immediately, blocking further direct peer messages.")}</li>
-        <li>{L("如需停止群内联系，请前往对应对话或共同群聊右上角的「群设置」手动退出群聊。", "To stop group contact, open the chat or shared group and leave it from Group Settings.")}</li>
+        <li>{L("如需停止对话或群内联系，请前往对应对话或共同群聊右上角手动退出。", "To stop contact, open the chat or shared group and leave it from the top-right panel.")}</li>
         <li>{L("若已有群聊的唤醒策略为「仅我的猫咖好友」，移除后原好友将无法直接 @ 唤醒本机猫。", "If a shared group uses \"Only my Cat Friends\" wake policy, this former friend can no longer auto-wake your local cats.")}</li>
       </ul>
     </FriendConfirmDialog>
