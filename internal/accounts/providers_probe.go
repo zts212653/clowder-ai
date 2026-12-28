@@ -25,26 +25,7 @@ func (m *Manager) ProbeProviderKey(ctx context.Context, providerID, keyID string
 }
 
 func (m *Manager) probeProviderKey(ctx context.Context, providerID, keyID string, reuse bool) (APIProviderView, error) {
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
-	var prov APIProvider
-	var key APIProviderKey
-	found := false
-	for _, p := range v.Providers {
-		if p.ID != providerID {
-			continue
-		}
-		for _, k := range p.Keys {
-			if k.ID == keyID {
-				prov = p
-				key = k
-				found = true
-				break
-			}
-		}
-	}
-	m.mu.Unlock()
+	v, prov, key, found := m.lookupProviderKey(providerID, keyID)
 	if !found {
 		return APIProviderView{}, fmt.Errorf("未找到服务商或 Key (%s/%s)", providerID, keyID)
 	}

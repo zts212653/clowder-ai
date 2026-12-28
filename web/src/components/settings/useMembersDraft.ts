@@ -41,59 +41,63 @@ export interface UseMembersDraftOptions {
   L: (zh: string, en: string) => string;
 }
 
-interface MemberPersistenceRefs {
-  mountedRef: React.RefObject<boolean>;
-  boundHostIdRef: React.RefObject<string>;
-  draftRef: React.RefObject<{ draft: Agent | null; aliasesText: string }>;
-  activeAgentIdRef: React.RefObject<string>;
-  syncedAgentSigRef: React.RefObject<string>;
-  uiStyleRef: React.RefObject<UIStyle>;
-  savedAgentByIdRef: React.RefObject<Map<string, Agent>>;
-  saveTimerRef: React.RefObject<number | null>;
-  noticeTimerRef: React.RefObject<number | null>;
-  savingAgentIdsRef: React.RefObject<Set<string>>;
-  deletingAgentIdRef: React.RefObject<string | null>;
-  queuedSaveRef: React.RefObject<Map<string, { draft: Agent; aliasesText: string; hostId: string }>>;
-  deletedAgentIdsRef: React.RefObject<Set<string>>;
+interface MemberPersistenceState {
+  mounted: boolean;
+  boundHostId: string;
+  draft: { draft: Agent | null; aliasesText: string };
+  activeAgentId: string;
+  syncedAgentSig: string;
+  uiStyle: UIStyle;
+  savedAgentById: Map<string, Agent>;
+  saveTimer: number | null;
+  noticeTimer: number | null;
+  savingAgentIds: Set<string>;
+  deletingAgentId: string | null;
+  queuedSave: Map<string, { draft: Agent; aliasesText: string; hostId: string }>;
+  deletedAgentIds: Set<string>;
+}
+
+interface MemberPersistenceContext {
+  stateRef: React.RefObject<MemberPersistenceState>;
   isComposingRef: React.RefObject<boolean>;
   onAgentsChangedRef: React.RefObject<(nextAgents?: Agent[]) => Promise<void> | void>;
 }
 
 function useMemberTimers(
-  refs: MemberPersistenceRefs,
+  ctx: MemberPersistenceContext,
   setMemberNotice: React.Dispatch<React.SetStateAction<string>>,
 ) {
   const clearMemberSaveTimer = useCallback(() => {
-    if (refs.saveTimerRef.current !== null) {
-      window.clearTimeout(refs.saveTimerRef.current);
-      refs.saveTimerRef.current = null;
+    if (ctx.stateRef.current.saveTimer !== null) {
+      window.clearTimeout(ctx.stateRef.current.saveTimer);
+      ctx.stateRef.current.saveTimer = null;
     }
-  }, [refs.saveTimerRef]);
+  }, [ctx.stateRef]);
 
   const clearMemberNoticeTimer = useCallback(() => {
-    if (refs.noticeTimerRef.current !== null) {
-      window.clearTimeout(refs.noticeTimerRef.current);
-      refs.noticeTimerRef.current = null;
+    if (ctx.stateRef.current.noticeTimer !== null) {
+      window.clearTimeout(ctx.stateRef.current.noticeTimer);
+      ctx.stateRef.current.noticeTimer = null;
     }
-  }, [refs.noticeTimerRef]);
+  }, [ctx.stateRef]);
 
   const showTransientNotice = useCallback(
     (msg: string) => {
       setMemberNotice(msg);
       clearMemberNoticeTimer();
-      refs.noticeTimerRef.current = window.setTimeout(() => {
-        refs.noticeTimerRef.current = null;
-        if (refs.mountedRef.current) setMemberNotice((cur) => (cur === msg ? "" : cur));
+      ctx.stateRef.current.noticeTimer = window.setTimeout(() => {
+        ctx.stateRef.current.noticeTimer = null;
+        if (ctx.stateRef.current.mounted) setMemberNotice((cur) => (cur === msg ? "" : cur));
       }, MEMBER_SAVED_NOTICE_MS);
     },
-    [clearMemberNoticeTimer, refs.mountedRef, refs.noticeTimerRef, setMemberNotice],
+    [clearMemberNoticeTimer, ctx.stateRef, setMemberNotice],
   );
 
   return { clearMemberSaveTimer, clearMemberNoticeTimer, showTransientNotice };
 }
 
 interface MemberAutosaveParams {
-  refs: MemberPersistenceRefs;
+  ctx: MemberPersistenceContext;
   setDraft: React.Dispatch<React.SetStateAction<Agent | null>>;
   setAliasesText: React.Dispatch<React.SetStateAction<string>>;
   setOpenPop: React.Dispatch<React.SetStateAction<MemberPopover>>;
@@ -104,7 +108,7 @@ interface MemberAutosaveParams {
 }
 
 function usePersistMember(
-  refs: MemberPersistenceRefs,
+  ctx: MemberPersistenceContext,
   clearMemberNoticeTimer: () => void,
   showTransientNotice: (msg: string) => void,
   setDraft: React.Dispatch<React.SetStateAction<Agent | null>>,
@@ -117,138 +121,140 @@ function usePersistMember(
 ) {
   const persistMember = useCallback(
     async (targetDraft: Agent, targetAliasesText: string, explicitHostId?: string) => {
+      const st = ctx.stateRef.current;
       const agentId = targetDraft.id;
-      const targetHostId = explicitHostId ?? refs.boundHostIdRef.current;
-      if (refs.deletedAgentIdsRef.current.has(agentId)) return;
+      const targetHostId = explicitHostId ?? st.boundHostId;
+      if (st.deletedAgentIds.has(agentId)) return;
 
-      const saved = refs.savedAgentByIdRef.current.get(agentId);
+      const saved = st.savedAgentById.get(agentId);
       const parsed = buildMemberUpdatePayload(
-        targetDraft, targetAliasesText, saved, Array.from(refs.savedAgentByIdRef.current.values()),
+        targetDraft, targetAliasesText, saved, Array.from(st.savedAgentById.values()),
       );
       if (!parsed.ok) {
-        if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) {
+        if (st.mounted && st.activeAgentId === agentId) {
           clearMemberNoticeTimer(); setMemberNotice(""); setMemberErr(parsed.error);
         }
         return;
       }
       if (saved && !hasMemberChanges(parsed.payload, saved)) {
-        if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) setMemberErr("");
+        if (st.mounted && st.activeAgentId === agentId) setMemberErr("");
         return;
       }
-      if (refs.savingAgentIdsRef.current.has(agentId)) {
-        refs.queuedSaveRef.current.set(agentId, { draft: targetDraft, aliasesText: targetAliasesText, hostId: targetHostId });
+      if (st.savingAgentIds.has(agentId)) {
+        st.queuedSave.set(agentId, { draft: targetDraft, aliasesText: targetAliasesText, hostId: targetHostId });
         return;
       }
 
-      refs.savingAgentIdsRef.current.add(agentId);
-      if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) {
+      st.savingAgentIds.add(agentId);
+      if (st.mounted && st.activeAgentId === agentId) {
         clearMemberNoticeTimer(); setSavingMember(true); setMemberErr(""); setMemberNotice("");
       }
       try {
         const updated = await api.updateAgent(agentId, parsed.payload, targetHostId);
-        refs.savedAgentByIdRef.current.set(updated.id, updated);
+        st.savedAgentById.set(updated.id, updated);
         if (
-          refs.mountedRef.current &&
-          refs.activeAgentIdRef.current === agentId &&
-          !refs.queuedSaveRef.current.has(agentId) &&
-          refs.saveTimerRef.current === null &&
-          refs.draftRef.current.draft === targetDraft
+          st.mounted &&
+          st.activeAgentId === agentId &&
+          !st.queuedSave.has(agentId) &&
+          st.saveTimer === null &&
+          st.draft.draft === targetDraft
         ) {
           const syncedDraft: Agent = { ...updated, reasoningEffort: updated.reasoningEffort ?? "" };
           const syncedAliases = updated.aliases.join(", ");
-          refs.draftRef.current = { draft: syncedDraft, aliasesText: syncedAliases };
-          refs.syncedAgentSigRef.current = buildMemberSyncSignature(updated, refs.uiStyleRef.current);
+          st.draft = { draft: syncedDraft, aliasesText: syncedAliases };
+          st.syncedAgentSig = buildMemberSyncSignature(updated, st.uiStyle);
           setDraft(syncedDraft);
           setAliasesText(syncedAliases);
         }
         if (relayClient.getActiveHostId() === targetHostId) {
-          await refs.onAgentsChangedRef.current();
+          await ctx.onAgentsChangedRef.current();
         }
-        if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId && !refs.queuedSaveRef.current.has(agentId)) {
+        if (st.mounted && st.activeAgentId === agentId && !st.queuedSave.has(agentId)) {
           showTransientNotice(L("已自动保存", "Auto-saved"));
         }
       } catch (e) {
-        if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) {
+        if (st.mounted && st.activeAgentId === agentId) {
           setOpenPop((current) => (current === "model" ? "none" : current));
-          const latestSaved = refs.savedAgentByIdRef.current.get(agentId) ?? saved;
+          const latestSaved = st.savedAgentById.get(agentId) ?? saved;
           if (
             latestSaved &&
-            !refs.queuedSaveRef.current.has(agentId) &&
-            refs.saveTimerRef.current === null &&
-            refs.draftRef.current.draft === targetDraft &&
+            !st.queuedSave.has(agentId) &&
+            st.saveTimer === null &&
+            st.draft.draft === targetDraft &&
             shouldRollbackFailedMemberDraft(targetDraft, targetAliasesText, latestSaved)
           ) {
             const revertedDraft: Agent = { ...latestSaved, reasoningEffort: latestSaved.reasoningEffort ?? "" };
             const revertedAliases = latestSaved.aliases.join(", ");
-            refs.draftRef.current = { draft: revertedDraft, aliasesText: revertedAliases };
-            refs.syncedAgentSigRef.current = buildMemberSyncSignature(latestSaved, refs.uiStyleRef.current);
+            st.draft = { draft: revertedDraft, aliasesText: revertedAliases };
+            st.syncedAgentSig = buildMemberSyncSignature(latestSaved, st.uiStyle);
             setDraft(revertedDraft);
             setAliasesText(revertedAliases);
           }
           setMemberErr(e instanceof Error ? e.message : String(e));
         }
       } finally {
-        refs.savingAgentIdsRef.current.delete(agentId);
-        const queued = refs.queuedSaveRef.current.get(agentId);
-        if (queued && !refs.deletedAgentIdsRef.current.has(agentId)) {
-          refs.queuedSaveRef.current.delete(agentId);
+        st.savingAgentIds.delete(agentId);
+        const queued = st.queuedSave.get(agentId);
+        if (queued && !st.deletedAgentIds.has(agentId)) {
+          st.queuedSave.delete(agentId);
           void persistMember(queued.draft, queued.aliasesText, queued.hostId);
-        } else if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) {
+        } else if (st.mounted && st.activeAgentId === agentId) {
           setSavingMember(false);
         }
       }
     },
-    [clearMemberNoticeTimer, L, refs, setAliasesText, setDraft, setMemberErr, setMemberNotice, setOpenPop, setSavingMember, showTransientNotice],
+    [clearMemberNoticeTimer, ctx, L, setAliasesText, setDraft, setMemberErr, setMemberNotice, setOpenPop, setSavingMember, showTransientNotice],
   );
   return persistMember;
 }
 
 function useMemberAutosave({
-  refs, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
+  ctx, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
 }: MemberAutosaveParams) {
-  const { clearMemberSaveTimer, clearMemberNoticeTimer, showTransientNotice } = useMemberTimers(refs, setMemberNotice);
+  const { clearMemberSaveTimer, clearMemberNoticeTimer, showTransientNotice } = useMemberTimers(ctx, setMemberNotice);
   const persistMember = usePersistMember(
-    refs, clearMemberNoticeTimer, showTransientNotice, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
+    ctx, clearMemberNoticeTimer, showTransientNotice, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
   );
 
   const flushPendingMemberSave = useCallback(() => {
-    const hadPendingTimer = refs.saveTimerRef.current !== null;
+    const st = ctx.stateRef.current;
+    const hadPendingTimer = st.saveTimer !== null;
     clearMemberSaveTimer();
-    const latest = refs.draftRef.current;
+    const latest = st.draft;
     if (!latest.draft) return;
     if (hadPendingTimer) { void persistMember(latest.draft, latest.aliasesText); return; }
-    const saved = refs.savedAgentByIdRef.current.get(latest.draft.id);
+    const saved = st.savedAgentById.get(latest.draft.id);
     const parsed = buildMemberUpdatePayload(
-      latest.draft, latest.aliasesText, saved, Array.from(refs.savedAgentByIdRef.current.values()),
+      latest.draft, latest.aliasesText, saved, Array.from(st.savedAgentById.values()),
     );
     if (parsed.ok && (!saved || hasMemberChanges(parsed.payload, saved))) {
       void persistMember(latest.draft, latest.aliasesText);
     }
-  }, [clearMemberSaveTimer, persistMember, refs.draftRef, refs.saveTimerRef, refs.savedAgentByIdRef]);
+  }, [clearMemberSaveTimer, ctx.stateRef, persistMember]);
 
   const scheduleMemberSave = useCallback(
     (nextDraft: Agent, nextAliasesText: string, immediate = false) => {
       clearMemberSaveTimer();
       if (immediate) { void persistMember(nextDraft, nextAliasesText); return; }
-      if (refs.isComposingRef.current) return;
-      refs.saveTimerRef.current = window.setTimeout(() => {
-        refs.saveTimerRef.current = null;
-        const latest = refs.draftRef.current;
+      if (ctx.isComposingRef.current) return;
+      ctx.stateRef.current.saveTimer = window.setTimeout(() => {
+        ctx.stateRef.current.saveTimer = null;
+        const latest = ctx.stateRef.current.draft;
         if (latest.draft && latest.draft.id === nextDraft.id) {
           void persistMember(latest.draft, latest.aliasesText);
         }
       }, MEMBER_AUTOSAVE_DEBOUNCE_MS);
     },
-    [clearMemberSaveTimer, persistMember, refs.draftRef, refs.isComposingRef, refs.saveTimerRef],
+    [clearMemberSaveTimer, ctx.isComposingRef, ctx.stateRef, persistMember],
   );
 
   const updateMemberDraft = useCallback(
     (nextDraft: Agent, nextAliasesText: string, immediate = false) => {
-      refs.draftRef.current = { draft: nextDraft, aliasesText: nextAliasesText };
+      ctx.stateRef.current.draft = { draft: nextDraft, aliasesText: nextAliasesText };
       setDraft(nextDraft); setAliasesText(nextAliasesText);
       scheduleMemberSave(nextDraft, nextAliasesText, immediate);
     },
-    [refs.draftRef, scheduleMemberSave, setAliasesText, setDraft],
+    [ctx.stateRef, scheduleMemberSave, setAliasesText, setDraft],
   );
 
   const handleProfileFeedback = useCallback((fb: AgentProfileSaveFeedback) => {
@@ -258,9 +264,9 @@ function useMemberAutosave({
   }, [setMemberErr, setMemberNotice, setSavingMember, showTransientNotice]);
 
   const handleProfileSaved = useCallback(async (updated: Agent) => {
-    refs.savedAgentByIdRef.current.set(updated.id, updated);
-    await refs.onAgentsChangedRef.current();
-  }, [refs.onAgentsChangedRef, refs.savedAgentByIdRef]);
+    ctx.stateRef.current.savedAgentById.set(updated.id, updated);
+    await ctx.onAgentsChangedRef.current();
+  }, [ctx.onAgentsChangedRef, ctx.stateRef]);
 
   return {
     clearMemberSaveTimer, clearMemberNoticeTimer, showTransientNotice,
@@ -281,7 +287,7 @@ interface MemberCrudParams {
   setMemberErr: React.Dispatch<React.SetStateAction<string>>;
   setDeletingMemberId: React.Dispatch<React.SetStateAction<string>>;
   setDeleteMemberErr: React.Dispatch<React.SetStateAction<MemberDeleteErrorState | null>>;
-  refs: MemberPersistenceRefs;
+  ctx: MemberPersistenceContext;
   clearMemberSaveTimer: () => void;
   showTransientNotice: (msg: string) => void;
   updateMemberDraft: (nextDraft: Agent, nextAliasesText: string, immediate?: boolean) => void;
@@ -308,7 +314,7 @@ function formatSyncDetectedMessage(
 
 function useMemberCrudActions({
   agents, presets, uiStyle, selectedId, setSelectedId, draft, setDraft, setAliasesText,
-  setOpenPop, setMemberErr, setDeletingMemberId, setDeleteMemberErr, refs, clearMemberSaveTimer, showTransientNotice,
+  setOpenPop, setMemberErr, setDeletingMemberId, setDeleteMemberErr, ctx, clearMemberSaveTimer, showTransientNotice,
   updateMemberDraft, loadHarnesses, L,
 }: MemberCrudParams) {
   const [syncingDetected, setSyncingDetected] = useState(false);
@@ -319,7 +325,7 @@ function useMemberCrudActions({
     setMemberErr(""); setScanFeedback(""); setSyncingDetected(true);
     try {
       const res = await api.syncDetectedAgents(adapters);
-      await refs.onAgentsChangedRef.current();
+      await ctx.onAgentsChangedRef.current();
       if (res.created.length > 0 && (!selectedId || agents.length === 0)) setSelectedId(res.created[0].id);
       setScanFeedback(formatSyncDetectedMessage(res, L));
       void loadHarnesses(true);
@@ -329,19 +335,20 @@ function useMemberCrudActions({
 
   const handleResetDefaultName = async () => {
     if (!draft) return;
-    const targetHostId = refs.boundHostIdRef.current;
+    const st = ctx.stateRef.current;
+    const targetHostId = st.boundHostId;
     setMemberErr(""); clearMemberSaveTimer();
     try {
       const updated = await api.updateAgent(draft.id, { resetDefaultName: true }, targetHostId);
-      refs.savedAgentByIdRef.current.set(updated.id, updated);
+      st.savedAgentById.set(updated.id, updated);
       const nextDraft: Agent = { ...updated, reasoningEffort: updated.reasoningEffort ?? "" };
       const nextAliases = updated.aliases.join(", ");
-      refs.draftRef.current = { draft: nextDraft, aliasesText: nextAliases };
-      refs.syncedAgentSigRef.current = buildMemberSyncSignature(updated, refs.uiStyleRef.current);
+      st.draft = { draft: nextDraft, aliasesText: nextAliases };
+      st.syncedAgentSig = buildMemberSyncSignature(updated, st.uiStyle);
       setDraft(nextDraft);
       setAliasesText(nextAliases);
       if (relayClient.getActiveHostId() === targetHostId) {
-        await refs.onAgentsChangedRef.current();
+        await ctx.onAgentsChangedRef.current();
       }
       showTransientNotice(L("已恢复风格默认名", "Restored default style name"));
     } catch (e) { setMemberErr(e instanceof Error ? e.message : String(e)); }
@@ -361,7 +368,7 @@ function useMemberCrudActions({
         avatar: "", color: h.color || getHarnessInfo(h.id).color, adapter: h.id,
         model: "", reasoningEffort: "", aliases: [], available: true,
       });
-      await refs.onAgentsChangedRef.current();
+      await ctx.onAgentsChangedRef.current();
       setSelectedId(created.id);
     } catch (e) { setMemberErr(e instanceof Error ? e.message : String(e)); }
   };
@@ -371,7 +378,7 @@ function useMemberCrudActions({
     setMemberErr("");
     try {
       const url = await resizeImageToAvatarDataURL(file);
-      const latest = refs.draftRef.current;
+      const latest = ctx.stateRef.current.draft;
       const base = latest.draft && latest.draft.id === draft.id ? latest.draft : draft;
       updateMemberDraft({ ...base, avatar: url }, latest.aliasesText, true);
       setOpenPop("none");
@@ -379,30 +386,31 @@ function useMemberCrudActions({
   };
 
   const handleDeleteMember = async (targetIdOverride?: string) => {
+    const st = ctx.stateRef.current;
     const targetId = targetIdOverride ?? draft?.id ?? "";
-    if (!targetId || refs.deletingAgentIdRef.current !== null) return false;
-    refs.deletingAgentIdRef.current = targetId;
+    if (!targetId || st.deletingAgentId !== null) return false;
+    st.deletingAgentId = targetId;
     setDeletingMemberId(targetId);
     setDeleteMemberErr((cur) => (cur?.agentId === targetId ? null : cur));
     clearMemberSaveTimer();
-    refs.deletedAgentIdsRef.current.add(targetId);
-    refs.queuedSaveRef.current.delete(targetId);
+    st.deletedAgentIds.add(targetId);
+    st.queuedSave.delete(targetId);
     try {
       const remaining = agents.filter((a) => a.id !== targetId);
       await api.deleteAgent(targetId);
-      await refs.onAgentsChangedRef.current();
+      await ctx.onAgentsChangedRef.current();
       const nextSelected = resolvePostDeleteSelectedId(
-        refs.activeAgentIdRef.current,
+        st.activeAgentId,
         targetId,
         remaining,
       );
-      if (refs.mountedRef.current && nextSelected !== null) {
+      if (st.mounted && nextSelected !== null) {
         setSelectedId(nextSelected);
       }
       return true;
     } catch (e) {
-      refs.deletedAgentIdsRef.current.delete(targetId);
-      if (refs.mountedRef.current) {
+      st.deletedAgentIds.delete(targetId);
+      if (st.mounted) {
         setDeleteMemberErr({
           agentId: targetId,
           message: e instanceof Error ? e.message : String(e),
@@ -410,10 +418,10 @@ function useMemberCrudActions({
       }
       return false;
     } finally {
-      if (refs.deletingAgentIdRef.current === targetId) {
-        refs.deletingAgentIdRef.current = null;
+      if (st.deletingAgentId === targetId) {
+        st.deletingAgentId = null;
       }
-      if (refs.mountedRef.current) {
+      if (st.mounted) {
         setDeletingMemberId((cur) => (cur === targetId ? "" : cur));
       }
     }
@@ -431,8 +439,7 @@ function useMemberDraftSyncEffects(params: {
   setSelectedId: React.Dispatch<React.SetStateAction<string>>;
   selectedAgent: Agent | null;
   uiStyle: UIStyle;
-  refs: MemberPersistenceRefs;
-  syncedAgentSigRef: React.RefObject<string>;
+  ctx: MemberPersistenceContext;
   flushPendingMemberSave: () => void;
   clearMemberNoticeTimer: () => void;
   setDraft: React.Dispatch<React.SetStateAction<Agent | null>>;
@@ -443,25 +450,26 @@ function useMemberDraftSyncEffects(params: {
   setMemberErr: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const {
-    agents, selectedId, setSelectedId, selectedAgent, uiStyle, refs, syncedAgentSigRef,
+    agents, selectedId, setSelectedId, selectedAgent, uiStyle, ctx,
     flushPendingMemberSave, clearMemberNoticeTimer, setDraft, setAliasesText, setOpenPop,
     setSavingMember, setMemberNotice, setMemberErr,
   } = params;
 
   useEffect(() => {
-    refs.mountedRef.current = true;
+    const st = ctx.stateRef.current;
+    st.mounted = true;
     return () => {
       flushPendingMemberSave();
-      refs.mountedRef.current = false;
+      st.mounted = false;
       clearMemberNoticeTimer();
     };
-  }, [clearMemberNoticeTimer, flushPendingMemberSave, refs.mountedRef]);
+  }, [clearMemberNoticeTimer, ctx.stateRef, flushPendingMemberSave]);
 
   useEffect(() => {
     const next = new Map<string, Agent>();
     for (const a of agents) next.set(a.id, a);
-    refs.savedAgentByIdRef.current = next;
-  }, [agents, refs.savedAgentByIdRef]);
+    ctx.stateRef.current.savedAgentById = next;
+  }, [agents, ctx.stateRef]);
 
   useEffect(() => {
     if (agents.length === 0) { setSelectedId(""); return; }
@@ -469,28 +477,29 @@ function useMemberDraftSyncEffects(params: {
   }, [agents, selectedId, setSelectedId]);
 
   useEffect(() => {
+    const st = ctx.stateRef.current;
     const nextId = selectedAgent?.id ?? "";
     const nextSig = selectedAgent ? buildMemberSyncSignature(selectedAgent, uiStyle) : "";
-    const switchedAgent = nextId !== refs.activeAgentIdRef.current;
+    const switchedAgent = nextId !== st.activeAgentId;
     const idleRemoteSync =
-      !switchedAgent && nextSig !== syncedAgentSigRef.current && refs.saveTimerRef.current === null &&
-      (!nextId || !refs.savingAgentIdsRef.current.has(nextId));
+      !switchedAgent && nextSig !== st.syncedAgentSig && st.saveTimer === null &&
+      (!nextId || !st.savingAgentIds.has(nextId));
     if (!switchedAgent && !idleRemoteSync) return;
-    refs.activeAgentIdRef.current = nextId;
-    syncedAgentSigRef.current = nextSig;
+    st.activeAgentId = nextId;
+    st.syncedAgentSig = nextSig;
     clearMemberNoticeTimer();
-    refs.isComposingRef.current = false;
+    ctx.isComposingRef.current = false;
 
     if (!selectedAgent) {
-      refs.draftRef.current = { draft: null, aliasesText: "" };
+      st.draft = { draft: null, aliasesText: "" };
       setDraft(null); setAliasesText(""); setOpenPop("none"); setSavingMember(false); setMemberNotice(""); setMemberErr("");
       return;
     }
     const nextDraft: Agent = { ...selectedAgent, reasoningEffort: selectedAgent.reasoningEffort ?? "" };
     const nextAliases = selectedAgent.aliases.join(", ");
-    refs.draftRef.current = { draft: nextDraft, aliasesText: nextAliases };
+    st.draft = { draft: nextDraft, aliasesText: nextAliases };
     setDraft(nextDraft); setAliasesText(nextAliases); setOpenPop("none"); setSavingMember(false); setMemberNotice(""); setMemberErr("");
-  }, [clearMemberNoticeTimer, selectedAgent, uiStyle, refs, syncedAgentSigRef, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr]);
+  }, [clearMemberNoticeTimer, ctx, selectedAgent, uiStyle, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr]);
 }
 
 function useMemberHarnessBuckets(harnesses: DetectedHarness[], agents: Agent[]) {
@@ -520,41 +529,40 @@ export function useMembersDraft({
   const [deletingMemberId, setDeletingMemberId] = useState("");
   const [deleteMemberErr, setDeleteMemberErr] = useState<MemberDeleteErrorState | null>(null);
 
-  const mountedRef = useRef(true);
-  const boundHostIdRef = useRef(relayClient.getActiveHostId());
-  const draftRef = useRef<{ draft: Agent | null; aliasesText: string }>({ draft: null, aliasesText: "" });
-  const activeAgentIdRef = useRef<string>("");
-  const syncedAgentSigRef = useRef<string>("");
-  const uiStyleRef = useRef<UIStyle>(uiStyle);
-  uiStyleRef.current = uiStyle;
-  const savedAgentByIdRef = useRef<Map<string, Agent>>(new Map());
-  const saveTimerRef = useRef<number | null>(null);
-  const noticeTimerRef = useRef<number | null>(null);
-  const savingAgentIdsRef = useRef<Set<string>>(new Set());
-  const deletingAgentIdRef = useRef<string | null>(null);
-  const queuedSaveRef = useRef<Map<string, { draft: Agent; aliasesText: string; hostId: string }>>(new Map());
-  const deletedAgentIdsRef = useRef<Set<string>>(new Set());
+  const stateRef = useRef<MemberPersistenceState>({
+    mounted: true,
+    boundHostId: relayClient.getActiveHostId(),
+    draft: { draft: null, aliasesText: "" },
+    activeAgentId: "",
+    syncedAgentSig: "",
+    uiStyle,
+    savedAgentById: new Map(),
+    saveTimer: null,
+    noticeTimer: null,
+    savingAgentIds: new Set(),
+    deletingAgentId: null,
+    queuedSave: new Map(),
+    deletedAgentIds: new Set(),
+  });
+  stateRef.current.uiStyle = uiStyle;
   const isComposingRef = useRef(false);
   const onAgentsChangedRef = useRef(onAgentsChanged);
   onAgentsChangedRef.current = onAgentsChanged;
 
-  const refs = useMemo<MemberPersistenceRefs>(
-    () => ({
-      mountedRef, boundHostIdRef, draftRef, activeAgentIdRef, syncedAgentSigRef, uiStyleRef, savedAgentByIdRef, saveTimerRef, noticeTimerRef,
-      savingAgentIdsRef, deletingAgentIdRef, queuedSaveRef, deletedAgentIdsRef, isComposingRef, onAgentsChangedRef,
-    }),
+  const ctx = useMemo<MemberPersistenceContext>(
+    () => ({ stateRef, isComposingRef, onAgentsChangedRef }),
     [],
   );
 
   const reorder = useMemberDragReorder({ agents, onAgentsChangedRef, onError: setMemberErr });
   const autosave = useMemberAutosave({
-    refs, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
+    ctx, setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr, L,
   });
 
   const clearMemberDraftAfterStyleSwitch = useCallback(() => {
-    activeAgentIdRef.current = "";
-    syncedAgentSigRef.current = "";
-    draftRef.current = { draft: null, aliasesText: "" };
+    stateRef.current.activeAgentId = "";
+    stateRef.current.syncedAgentSig = "";
+    stateRef.current.draft = { draft: null, aliasesText: "" };
     setDeleteMemberErr(null);
   }, []);
 
@@ -573,14 +581,14 @@ export function useMembersDraft({
   const selectedAgent = useMemo(() => agents.find((a) => a.id === selectedId) ?? null, [agents, selectedId]);
 
   useMemberDraftSyncEffects({
-    agents, selectedId, setSelectedId, selectedAgent, uiStyle, refs, syncedAgentSigRef,
+    agents, selectedId, setSelectedId, selectedAgent, uiStyle, ctx,
     flushPendingMemberSave: autosave.flushPendingMemberSave, clearMemberNoticeTimer: autosave.clearMemberNoticeTimer,
     setDraft, setAliasesText, setOpenPop, setSavingMember, setMemberNotice, setMemberErr,
   });
 
   const crud = useMemberCrudActions({
     agents, presets, uiStyle, selectedId, setSelectedId, draft, setDraft, setAliasesText,
-    setOpenPop, setMemberErr, setDeletingMemberId, setDeleteMemberErr, refs, clearMemberSaveTimer: autosave.clearMemberSaveTimer,
+    setOpenPop, setMemberErr, setDeletingMemberId, setDeleteMemberErr, ctx, clearMemberSaveTimer: autosave.clearMemberSaveTimer,
     showTransientNotice: autosave.showTransientNotice, updateMemberDraft: autosave.updateMemberDraft,
     loadHarnesses, L,
   });

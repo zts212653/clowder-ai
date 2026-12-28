@@ -353,3 +353,35 @@ func probeGrokUsageCLI(ctx context.Context, m *Manager, acc Account, isActive bo
 	}
 	return q, true
 }
+
+func (grokDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Grok 凭证")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	symlinkHostItems(m.grokHomeFn(), profileDir, "AGENTS.md", "GROK.md", "config.toml", "config.json", "settings.json", "mcp.json", "skills")
+
+	authPath := filepath.Join(profileDir, "auth.json")
+	if err := writeProfileAuth(m, profileDir, authPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(authPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"GROK_HOME": profileDir},
+		[]string{"XAI_API_KEY"},
+		syncBack,
+		nil
+}

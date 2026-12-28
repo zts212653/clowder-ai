@@ -17,6 +17,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
+	"github.com/meow-club/clowder-ai-air/internal/server"
 )
 
 func runPluginCLI(args []string, defaultDB string, out io.Writer) error {
@@ -144,35 +145,7 @@ func newOfflinePluginManager(dataPath string) *plugins.Manager {
 	lib := library.NewManager(library.DefaultDirForDB(dataPath))
 	lib.SetLocaleResolver(i18n.DetectCLILocale)
 	pm.SetLibrarySyncer(func(bundled plugins.BundledLibrary) {
-		skills := make([]library.PluginBundledSkill, 0, len(bundled.Skills))
-		for _, sk := range bundled.Skills {
-			skills = append(skills, library.PluginBundledSkill{
-				PluginID: sk.PluginID,
-				Name:     sk.Name,
-				Dir:      sk.Dir,
-			})
-		}
-		mcps := make([]library.PluginBundledMCP, 0, len(bundled.MCPServers))
-		for _, srv := range bundled.MCPServers {
-			mcps = append(mcps, library.PluginBundledMCP{
-				PluginID:       srv.PluginID,
-				Name:           srv.Name,
-				Transport:      srv.Transport,
-				Command:        srv.Command,
-				Args:           srv.Args,
-				Env:            srv.Env,
-				URL:            srv.URL,
-				Headers:        srv.Headers,
-				StartupTimeout: srv.StartupTimeout,
-				CallTimeout:    srv.CallTimeout,
-				RouteMode:      srv.RouteMode,
-				Note:           srv.Note,
-			})
-		}
-		_, _ = lib.SyncPluginResources(library.PluginBundledResources{
-			Skills:     skills,
-			MCPServers: mcps,
-		})
+		_, _ = lib.SyncPluginResources(server.MapBundledLibraryResources(bundled))
 	})
 	return pm
 }

@@ -68,13 +68,14 @@ func (s *Server) attachPluginLibrarySyncer() {
 	}
 	lib := s.libraryState.mgr
 	s.plugins.SetLibrarySyncer(func(bundled plugins.BundledLibrary) {
-		if _, err := lib.SyncPluginResources(mapBundledLibraryResources(bundled)); err != nil {
+		if _, err := lib.SyncPluginResources(MapBundledLibraryResources(bundled)); err != nil {
 			log.Printf("warn: sync plugin bundled library resources failed: %v", err)
 		}
 	})
 }
 
-func mapBundledLibraryResources(bundled plugins.BundledLibrary) library.PluginBundledResources {
+// MapBundledLibraryResources converts plugin bundled skills/MCP descriptors into library sync inputs.
+func MapBundledLibraryResources(bundled plugins.BundledLibrary) library.PluginBundledResources {
 	skills := make([]library.PluginBundledSkill, 0, len(bundled.Skills))
 	for _, sk := range bundled.Skills {
 		skills = append(skills, library.PluginBundledSkill{

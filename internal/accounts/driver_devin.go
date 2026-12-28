@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -311,4 +312,40 @@ func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth
 		Windows: []QuotaWindow{{Name: "账户状态", Display: disp}},
 		ReadAt:  &now,
 	}, false
+}
+
+func (devinDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	var stored devinStoredAuth
+	if err := json.Unmarshal(acc.Auth, &stored); err != nil || strings.TrimSpace(stored.CredentialsTOML) == "" {
+		return nil, nil, nil, errors.New("无效的 Devin 凭证数据")
+	}
+	devinDir := filepath.Join(profileDir, "devin")
+	if err := os.MkdirAll(devinDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	credPath := filepath.Join(devinDir, "credentials.toml")
+	if err := writeProfileAuth(m, profileDir, credPath, []byte(stored.CredentialsTOML)); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origTOML := strings.TrimSpace(stored.CredentialsTOML)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		raw, ok := readFileTrimmed(credPath)
+		if !ok || string(raw) == origTOML {
+			return nil, nil, false
+		}
+		updated, err := json.Marshal(devinStoredAuth{CredentialsTOML: string(raw) + "\n"})
+		if err != nil {
+			return nil, nil, false
+		}
+		return updated, nil, true
+	}
+
+	env := map[string]string{"XDG_DATA_HOME": profileDir}
+	if runtime.GOOS == "windows" {
+		env["APPDATA"] = profileDir
+	}
+	return env, nil, syncBack, nil
 }

@@ -27,29 +27,28 @@ func providerKeyStripEnv() []string {
 	return keys
 }
 
-// prepareProviderKeyRuntime materializes an isolated runtime environment when a member
-// is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
-func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (PreparedRuntime, error) {
+func (m *Manager) lookupProviderKey(providerID, keyID string) (VaultFile, APIProvider, APIProviderKey, bool) {
 	m.mu.Lock()
 	v := m.readVaultLocked()
 	m.seedProvidersFromHostLocked(&v)
-	var prov APIProvider
-	var key APIProviderKey
-	found := false
+	m.mu.Unlock()
 	for _, p := range v.Providers {
 		if p.ID != providerID {
 			continue
 		}
 		for _, k := range p.Keys {
 			if k.ID == keyID {
-				prov = p
-				key = k
-				found = true
-				break
+				return v, p, k, true
 			}
 		}
 	}
-	m.mu.Unlock()
+	return v, APIProvider{}, APIProviderKey{}, false
+}
+
+// prepareProviderKeyRuntime materializes an isolated runtime environment when a member
+// is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
+func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (PreparedRuntime, error) {
+	_, prov, key, found := m.lookupProviderKey(providerID, keyID)
 
 	if !found || strings.TrimSpace(key.APIKey) == "" {
 		return PreparedRuntime{}, fmt.Errorf("成员绑定的 API 密钥 (%s) 不存在或已移除，请在「设置 → 猫猫」重新选择", providerBindingID(providerID, keyID))
