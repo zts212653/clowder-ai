@@ -208,7 +208,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		return
 	}
 
-	if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc); ok {
+	if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, retTP, ag, senderName, content, goal, routingNote, loc); ok {
 		return
 	} else if reason != "" {
 		applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
@@ -237,7 +237,8 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 // I/O, never interrupts the running turn, and falls back to the persistent queue on any
 // non-delivery. The public system receipt is persisted only after Steer succeeds so a
 // fallback never leaves an orphan message or binds SourceMessageID prematurely.
-func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale) (bool, string) {
+func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, tp store.Topic, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale) (bool, string) {
+	returnTopicID := tp.ID
 	if e.isStopping() {
 		return false, "stopping"
 	}
@@ -265,7 +266,7 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		}
 		return false, "no_active_turn"
 	}
-	steerText := buildSpawnReturnSteerText(content, goal, loc)
+	steerText := buildSpawnReturnSteerText(content, goal, loc) + formatRSIEvidence(tp, ag.ID, loc)
 	ok, steerErr := e.trySteerLocalWithGuard(returnTopicID, ag.ID, steerText, "", false, func(s *agentSlot) bool {
 		return s.busy && normalizeChannel(s.activeChannel) == store.ChannelPublic
 	})

@@ -28,7 +28,7 @@ const tableObjs = (lines) => {
 export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
-export const MAX_HOT_LEDGER_LINES = 250;
+export const MAX_HOT_LEDGER_LINES = 200;
 
 export function detectDriftAlert(rounds, lineCount = 0) {
   let stalled = 0;
@@ -50,6 +50,9 @@ export function detectDriftAlert(rounds, lineCount = 0) {
   }
   if (stalled >= 5 || epochs.size >= 2) {
     return { tone: "warn", title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+  }
+  if (!rounds.length) {
+    return { tone: "warn", title: "停滞情况未知：缺少轮次记录", body: ["请核对轮次与独立复验。", bloatNote].filter(Boolean).join(" ") };
   }
   if (bloatNote) {
     return { tone: "warn", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
@@ -98,7 +101,11 @@ export function parseEvolutionMarkdown(markdown) {
   if (fm) {
     for (const raw of fm[1].split(/\r?\n/)) {
       const m = raw.trim().match(/^([^:#]+):\s*(.*)$/);
-      if (m) meta[m[1].trim().toLowerCase()] = m[2].replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+      if (m) {
+        const key = m[1].trim().toLowerCase();
+        const value = key === "last_progress" || key === "evidence_ref" ? m[2] : m[2].replace(/\s+#.*$/, "");
+        meta[key] = value.trim().replace(/^["']|["']$/g, "");
+      }
     }
   }
   const sections = [];
@@ -114,7 +121,7 @@ export function parseEvolutionMarkdown(markdown) {
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
-  const lineCount = src ? src.split(/\r?\n/).length : 0;
+  const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
   return {
     title: meta.title || "RSI 机制偏航透视报告",
     subtitle: meta.subtitle || "纯离线只读报告 · 会话即唯一控制面",
@@ -194,7 +201,10 @@ export function runCli(args = process.argv.slice(2)) {
     if ((args[i] === "-o" || args[i] === "--output") && args[i + 1]) output = args[++i];
     else if (!args[i].startsWith("-")) input = args[i];
   }
-  const html = renderEvolutionHtml(parseEvolutionMarkdown(fs.readFileSync(input, "utf8")));
+  const report = parseEvolutionMarkdown(fs.readFileSync(input, "utf8"));
+  const { tone, title, body } = report.driftAlert;
+  if (tone !== "ok") console.error(title, body);
+  const html = renderEvolutionHtml(report);
   writeFileAtomic(output, html);
   console.log(`rendered ${output} (${Buffer.byteLength(html, "utf8")} bytes)`);
   return { input, output, bytes: Buffer.byteLength(html, "utf8") };

@@ -520,6 +520,7 @@ func (e *Engine) launchQueueTargets(
 			trigger:          triggerMsg,
 			critique:         item.Critique,
 			handoffGoal:      item.HandoffGoal,
+			spawnReturn:      isSpawnReturnEntry(item),
 			effortOverride:   effortOv,
 			returnToAgentID:  returnTo,
 			routingNote:      item.RoutingNote,
@@ -596,6 +597,11 @@ const (
 	spawnReturnBatchSeparator = "\n\n---\n\n"
 )
 
+// System posts have no goal. Same-topic handoffs use QueueSourceHandoff.
+func isSpawnReturnEntry(entry store.QueueEntry) bool {
+	return entry.SourceType == store.QueueSourceSystem && entry.HandoffGoal != ""
+}
+
 func planSpawnReturnBatches(items []store.QueueEntry) map[string][]store.QueueEntry {
 	plans := map[string][]store.QueueEntry{}
 	if len(items) < 2 {
@@ -669,7 +675,7 @@ func (e *Engine) launchQueueBatch(ctx context.Context, topicID string, stopEpoch
 	e.updateTopicStatus(topicID, store.TopicWorking, fmt.Sprintf("%s 干活中", targetAgentID))
 	if err := e.enqueue(queuedTask{
 		topicID: topicID, agentID: targetAgentID, trigger: trigger,
-		handoffGoal: goal, routingNote: note, requireStopEpoch: true, stopEpoch: stopEpoch,
+		spawnReturn: goal != "", handoffGoal: goal, routingNote: note, requireStopEpoch: true, stopEpoch: stopEpoch,
 	}); err != nil {
 		e.settleWorkingTopicIfIdle(topicID)
 		applog.Warn("engine", "queue.batch_enqueue_failed", "topic", applog.ShortID(topicID), "agent", targetAgentID, "batch", len(batch), "err", err)

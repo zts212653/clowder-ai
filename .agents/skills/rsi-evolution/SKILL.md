@@ -33,9 +33,15 @@ status: 等待独立复验
 status_tone: amber          # green | amber | blue | danger
 champion_ref: git:9a4f2c1
 epoch: e2
-last_progress: R7 · 14 分钟前
+topic_id: <本话题完整 ID>
+evidence_at: 2026-01-10T14:00:00+08:00
+review_at: 2026-01-10T15:30:00+08:00
+evidence_ref: reports/R7.md
+last_progress: R7 冷启动复测无改善，待独立复验
 ---
 ```
+
+首次建档或接入旧账时，统筹在主项目唯一账本头部维护上述一条本话题记录。先核实归属，不覆盖其他任务。用带时区的 RFC3339 写实证时间与约定的下次复查时间，出处和结论各写一行短句。没有实证就留空，仅在有实证的里程碑变化时更新，禁止重复刷表续期。到期无更新须核查卡点，转向或说明继续依据。反馈不等于达标，不改变权限或自动触发停机、提交。
 
 六个二级章节：
 1. `## 约束锁尺`：`seq | source | state | tone | quote | effect`（`state` 含 `已锁`/`已升代`/`已焊` 且不含 `待` 才计入「已锁尺」）。

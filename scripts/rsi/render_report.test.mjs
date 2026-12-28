@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -135,4 +135,31 @@ test("only a real gain ends a stalled tail across layers and epochs", () => {
   const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R1 | 换架构 | 晋级 |\n${"\n".repeat(255)}`);
   assert.equal(bloated.driftAlert.tone, "warn");
   assert.match(bloated.driftAlert.title, /账本膨胀/);
+});
+
+test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
+  assert.equal(parseEvolutionMarkdown("---\nlast_progress: PR #42 reviewed\n---\n").lastProgress, "PR #42 reviewed");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-review-"));
+  const md = path.join(tmp, "evolution.md"), out = path.join(tmp, "report.html");
+  try {
+    const render = (src) => {
+      fs.writeFileSync(md, src);
+      const run = spawnSync(process.execPath, [RENDER, md, "-o", out], { encoding: "utf8" });
+      assert.equal(run.status, 0);
+      assert.match(run.stdout, /^rendered /);
+      return run.stderr;
+    };
+    const rounds = "## 轮次\n| id | result |\n| --- | --- |\n";
+    const ok = rounds + "| R1 | 晋级 |\n" + "x\n".repeat(196);
+    assert.equal(render(ok.replaceAll("\n", "\r\n")), "");
+    assert.equal(render(ok.trimEnd()), "");
+    assert.match(render(ok + "x"), /201/);
+    assert.match(render(rounds), /未知/);
+    const warnings = render("## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n" + "\n".repeat(197));
+    assert.match(warnings, /未知/);
+    assert.match(warnings, /201/);
+    assert.match(fs.readFileSync(out, "utf8"), /冷启动重测/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
