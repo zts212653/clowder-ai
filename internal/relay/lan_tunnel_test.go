@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -438,5 +440,199 @@ func TestSignDesktopHandshakeInitAndOwnedNodeTunnelAuth(t *testing.T) {
 	}
 	if hostB.Status().ActiveSessions != 0 {
 		t.Fatalf("expected 0 active sessions after RemoveNode, got %d", hostB.Status().ActiveSessions)
+	}
+}
+
+func TestServeDirectStreamLargeUploadDownloadAndReplayGuard(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 12 MiB payload (> MaxTunnelRawMediaBytes 8 MiB) echoed back via direct stream.
+	const payloadSize = 12 << 20
+	var gotDirect, gotRelayOnly, gotRemote bool
+	localMux := http.NewServeMux()
+	localMux.HandleFunc("POST /api/v1/attachments", func(w http.ResponseWriter, r *http.Request) {
+		gotRemote = IsRemoteTunnel(r.Context())
+		gotDirect = IsDirectTunnel(r.Context())
+		gotRelayOnly = IsRelayOnlyTunnel(r.Context())
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.Copy(w, r.Body)
+	})
+
+	mgr, err := NewManager(filepath.Join(t.TempDir(), "relay.json"), localMux, "test-stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	on := true
+	urlStr := "https://relay.example.com"
+	name := "Host"
+	if _, err := mgr.UpdateConfig(&on, &urlStr, nil, &name); err != nil {
+		t.Fatal(err)
+	}
+	pair, err := mgr.CreatePairing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawFrag := strings.SplitN(pair.URL, "#pair=", 2)[1]
+	dec, err := DecodeB64U(rawFrag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload PairingPayload
+	if err := json.Unmarshal(dec, &payload); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /friends/v1/tunnel", mgr.ServeDirectTunnel)
+	mux.HandleFunc("GET /friends/v1/tunnel/stream", mgr.ServeDirectTunnel)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// Handshake on main direct LAN tunnel.
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ctrlConn, _, err := websocket.Dial(ctx, wsBase+"/friends/v1/tunnel", nil)
+	if err != nil {
+		t.Fatalf("dial tunnel: %v", err)
+	}
+	defer ctrlConn.CloseNow()
+
+	clientKey, _ := GenerateIdentityKey()
+	clientEph, _ := ecdh.P256().GenerateKey(rand.Reader)
+	clientEphB64 := B64U(clientEph.PublicKey().Bytes())
+	clientNonceRaw, _ := RandomBytes(16)
+	clientNonceB64 := B64U(clientNonceRaw)
+	clientID := clientKey.DeviceID()
+	t1 := BuildHandshakeInitTranscript(payload.DeviceID, clientID, clientEphB64, clientNonceB64)
+	sig, _ := clientKey.Sign(t1)
+	pairSecret, _ := DecodeB64U(payload.PairSecret)
+	hsPayload, _ := json.Marshal(HandshakeInit{
+		ClientID: clientID, ClientSignPub: B64U(clientKey.PublicBytes()),
+		ClientEphPub: clientEphB64, ClientNonce: clientNonceB64,
+		ClientName: "Phone", ClientKind: "mobile",
+		Sig: B64U(sig), PairProof: B64U(ComputePairProof(pairSecret, t1)),
+	})
+	sessID := "s-stream-1"
+	if err := writeEnvelope(ctx, ctrlConn, &sync.Mutex{}, Envelope{
+		Op: "hs_init", DeviceID: payload.DeviceID, SessionID: sessID, Payload: hsPayload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	respEnv, err := readEnvelope(ctx, ctrlConn)
+	if err != nil || respEnv.Op != "hs_resp" {
+		t.Fatalf("expected hs_resp, got %+v err=%v", respEnv, err)
+	}
+	var hsResp HandshakeResp
+	_ = json.Unmarshal(respEnv.Payload, &hsResp)
+	t2 := BuildHandshakeRespTranscript(payload.DeviceID, clientID, clientEphB64, clientNonceB64, hsResp.DaemonEphPub, hsResp.DaemonNonce)
+	daemonEphRaw, _ := DecodeB64U(hsResp.DaemonEphPub)
+	sessCipher, err := DeriveSessionCipher(sessID, clientEph, daemonEphRaw, t2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runStream := func(streamID, method, path string, body []byte) (int, []byte, error) {
+		sc, err := sessCipher.DeriveStreamCipher(streamID)
+		if err != nil {
+			return 0, nil, err
+		}
+		conn, _, err := websocket.Dial(ctx, wsBase+"/friends/v1/tunnel/stream", nil)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer conn.CloseNow()
+		conn.SetReadLimit(directStreamReadLimit)
+
+		metaRaw, _ := json.Marshal(streamRequestMeta{Method: method, Path: path, HasBody: len(body) > 0})
+		openFrame := sc.SealBinaryFrame(streamFlagMeta, metaRaw)
+		openText, _ := json.Marshal(streamOpenEnvelope{
+			SessionID: sessID, StreamID: streamID,
+			Ct: base64.StdEncoding.EncodeToString(openFrame[9:]),
+		})
+		if err := conn.Write(ctx, websocket.MessageText, openText); err != nil {
+			return 0, nil, err
+		}
+
+		// Concurrently stream request body while reading echoed response to avoid pipe deadlock.
+		sendErrCh := make(chan error, 1)
+		go func() {
+			if len(body) == 0 {
+				sendErrCh <- nil
+				return
+			}
+			for off := 0; off < len(body); off += directStreamChunkBytes {
+				end := min(off+directStreamChunkBytes, len(body))
+				frame := sc.SealBinaryFrame(streamFlagData, body[off:end])
+				if werr := conn.Write(ctx, websocket.MessageBinary, frame); werr != nil {
+					sendErrCh <- werr
+					return
+				}
+			}
+			sendErrCh <- conn.Write(ctx, websocket.MessageBinary, sc.SealBinaryFrame(streamFlagEOF, nil))
+		}()
+
+		mt, headFrame, err := conn.Read(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if mt != websocket.MessageBinary {
+			return 0, nil, errors.New("expected binary head frame")
+		}
+		flag, headPlain, err := sc.OpenBinaryFrame(headFrame)
+		if err != nil || flag != streamFlagMeta {
+			return 0, nil, errors.New("invalid response header frame")
+		}
+		var resMeta streamResponseMeta
+		if err := json.Unmarshal(headPlain, &resMeta); err != nil {
+			return 0, nil, err
+		}
+		var out bytes.Buffer
+		for {
+			mt, raw, rerr := conn.Read(ctx)
+			if rerr != nil {
+				return 0, nil, rerr
+			}
+			if mt != websocket.MessageBinary {
+				return 0, nil, errors.New("expected binary data frame")
+			}
+			fl, pt, derr := sc.OpenBinaryFrame(raw)
+			if derr != nil {
+				return 0, nil, derr
+			}
+			if len(pt) > 0 {
+				out.Write(pt)
+			}
+			if fl == streamFlagEOF {
+				break
+			}
+		}
+		if serr := <-sendErrCh; serr != nil {
+			return 0, nil, serr
+		}
+		return resMeta.Status, out.Bytes(), nil
+	}
+
+	// 1) 12 MiB full-duplex streaming upload + download over direct LAN stream.
+	big := bytes.Repeat([]byte("0123456789abcdef"), payloadSize/16)
+	st, echoed, err := runStream("st_big_12m", http.MethodPost, "/api/v1/attachments", big)
+	if err != nil || st != http.StatusCreated || !bytes.Equal(echoed, big) {
+		t.Fatalf("12 MiB direct stream failed: status=%d len=%d err=%v", st, len(echoed), err)
+	}
+	if !gotRemote || !gotDirect || gotRelayOnly {
+		t.Fatalf("unexpected tunnel ctx flags: remote=%v direct=%v relayOnly=%v", gotRemote, gotDirect, gotRelayOnly)
+	}
+
+	// 2) Replaying the same streamId must fail closed.
+	if _, _, err := runStream("st_big_12m", http.MethodGet, "/api/v1/health", nil); err == nil {
+		t.Fatal("expected replayed streamId to be rejected")
+	}
+
+	// 3) Blocked local-only route still returns 403 over direct stream.
+	stForbidden, _, err := runStream("st_blocked_route", http.MethodPost, "/api/v1/devices/pair", nil)
+	if err != nil || stForbidden != http.StatusForbidden {
+		t.Fatalf("expected 403 for blocked route over direct stream, got status=%d err=%v", stForbidden, err)
 	}
 }

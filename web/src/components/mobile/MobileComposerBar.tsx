@@ -18,6 +18,7 @@ import type { Agent, DeliveryMode } from "../../lib/api";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
+import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { AVATAR_SIZE, AgentAvatar, type resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { RelayImage } from "../../ui/RelayImage";
@@ -224,7 +225,9 @@ function MobileComposerLeftControls({
   | "onToggleEmoji"
 >) {
   const { L } = useI18n();
-  const uploadHint = L("添加附件：拍照、录视频或选择文件", "Add attachment: take a photo, record video or choose files");
+  const uploadHint = relayClient.isRelayOnlyMode()
+    ? L("添加附件：拍照、录视频或选择文件（公网中继限 8 MB）", "Add attachment: take a photo, record video or choose files (8 MB max via public relay)")
+    : L("添加附件：拍照、录视频或选择文件（直连无限制）", "Add attachment: take a photo, record video or choose files (unlimited over direct connection)");
   return (
     <div className="m-composer-left">
       <button

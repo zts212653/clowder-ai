@@ -9,6 +9,12 @@ import {
   formatRelayFrameTooLargeMessage,
   formatRemoteUploadTooLargeMessage,
 } from "../src/lib/relayClientHelpers.ts";
+import {
+  STREAM_FLAG_DATA,
+  buildLanStreamWSURL,
+  shouldUseDirectLanStream,
+} from "../src/lib/relayLanStream.ts";
+import { BrowserSessionCipher, generateEphemeralECDH } from "../src/lib/relayCrypto.ts";
 import { relayClient } from "../src/lib/relayClient.ts";
 
 const te = new TextEncoder();
@@ -214,11 +220,12 @@ test("encodeTunnelRequestPayload rejects oversized body before reading/encoding"
   assert.equal(small.method, "POST");
 });
 
-test("remote upload preflight rejects oversize before relay request while direct upload stays unchanged", async () => {
+test("remote upload preflight rejects oversize on public relay while direct LAN and localhost stay unlimited", async () => {
   const limit = RELAY_MAX_RAW_UPLOAD_BYTES;
   assert.equal(limit, 8 * 1024 * 1024);
   assert.equal(limit, getAttachmentUploadLimitBytes(true));
-  assert.equal(formatRemoteUploadTooLargeMessage("big.bin"), "big.bin 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）");
+  assert.equal(getAttachmentUploadLimitBytes(false), Number.POSITIVE_INFINITY);
+  assert.equal(formatRemoteUploadTooLargeMessage("big.bin"), "big.bin 超过公网中继 8 MB 上限（局域网/本机直连无限制）");
   const att: Attachment = {
     id: "att-1",
     name: "edge.bin",
@@ -229,12 +236,14 @@ test("remote upload preflight rejects oversize before relay request while direct
     url: "/api/v1/attachments/att-1",
   };
   const origIsRemote = relayClient.isRemoteMode;
+  const origIsRelayOnly = relayClient.isRelayOnlyMode;
   const origRequest = relayClient.request;
   const origFetch = globalThis.fetch;
   let relayRequestCalls = 0;
   let fetchCalls = 0;
   try {
     relayClient.isRemoteMode = () => true;
+    relayClient.isRelayOnlyMode = () => true;
     relayClient.request = async () => {
       relayRequestCalls++;
       return {
@@ -257,12 +266,18 @@ test("remote upload preflight rejects oversize before relay request while direct
         return true;
       },
     );
-    assert.equal(relayRequestCalls, 0, "oversized remote attachment must be rejected before encoding/request");
+    assert.equal(relayRequestCalls, 0, "oversized public-relay attachment must be rejected before encoding/request");
 
     const edgeFile = new File([new Uint8Array(limit)], "edge.bin");
     const uploaded = await api.uploadAttachment(edgeFile, "t1");
     assert.equal(relayRequestCalls, 1);
     assert.equal(uploaded.id, att.id);
+
+    // Direct LAN remote session bypasses the 8 MiB public-relay preflight and routes through relayClient.request.
+    relayClient.isRelayOnlyMode = () => false;
+    const lanBigAtt = await api.uploadAttachment(overFile, "t1");
+    assert.equal(relayRequestCalls, 2);
+    assert.equal(lanBigAtt.id, att.id);
 
     relayClient.isRemoteMode = () => false;
     const directFile = new File([new Uint8Array(limit + 1)], "direct.bin");
@@ -274,11 +289,29 @@ test("remote upload preflight rejects oversize before relay request while direct
     }) as typeof fetch;
     const directAtt = await api.uploadAttachment(directFile, "t1");
     assert.equal(fetchCalls, 1);
-    assert.equal(relayRequestCalls, 1, "direct upload must not go through relay request/preflight");
+    assert.equal(relayRequestCalls, 2, "localhost upload must use fetch directly");
     assert.equal(directAtt.id, att.id);
   } finally {
     relayClient.isRemoteMode = origIsRemote;
+    relayClient.isRelayOnlyMode = origIsRelayOnly;
     relayClient.request = origRequest;
     globalThis.fetch = origFetch;
   }
+});
+
+test("direct LAN stream helpers and BrowserStreamCipher key derivation", async () => {
+  assert.equal(buildLanStreamWSURL("192.168.1.9:18991", "http:"), "ws://192.168.1.9:18991/friends/v1/tunnel/stream");
+  assert.equal(buildLanStreamWSURL("192.168.1.9:18991", "https:"), null);
+  assert.equal(shouldUseDirectLanStream({ method: "GET" }), false);
+  assert.equal(shouldUseDirectLanStream({ method: "GET", stream: true }), true);
+  assert.equal(shouldUseDirectLanStream({ method: "POST", body: new FormData() }), true);
+
+  const clientEph = await generateEphemeralECDH();
+  const peerKp = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  const peerPub = new Uint8Array(await crypto.subtle.exportKey("raw", peerKp.publicKey));
+  const cipher = await BrowserSessionCipher.derive("s-1", clientEph.privateKey, peerPub, te.encode("clowder-relay-v1:resp|test"));
+  const streamCipher = await cipher.deriveStreamCipher("st_test_1");
+  const frame = await streamCipher.sealBinaryFrame(STREAM_FLAG_DATA, te.encode("hello-stream"));
+  assert.equal(frame[0], STREAM_FLAG_DATA);
+  assert.ok(frame.byteLength > 9 + 16);
 });

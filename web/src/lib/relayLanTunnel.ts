@@ -464,6 +464,7 @@ export async function establishDirectLanSession(params: {
   try {
     const sess = await performHandshake(ws, host);
     sess.directWs = ws;
+    sess.directAddr = hit.addr;
     sess.via = "lan";
     boundSess = sess;
     host.via = "lan";

@@ -258,11 +258,15 @@ func (m *Manager) RenameClient(clientID, name string) error {
 	return nil
 }
 
-// ServeDirectTunnel accepts an authenticated E2EE WebSocket tunnel directly over the
-// isolated LAN thin listener (0.0.0.0:18991/friends/v1/tunnel), reusing the exact same
-// ECDSA P-256 handshake, AES-256-GCM SessionCipher, and remote route allowlist as the
-// outbound blind relay tunnel without ever exposing 127.0.0.1:3030 directly.
+// ServeDirectTunnel accepts an authenticated E2EE WebSocket tunnel (or its sibling binary
+// streaming data channel at .../tunnel/stream) directly over the isolated LAN thin listener
+// (0.0.0.0:18991/friends/v1/tunnel), reusing the exact same ECDSA P-256 handshake,
+// AES-256-GCM SessionCipher, and remote route allowlist without exposing 127.0.0.1:3030.
 func (m *Manager) ServeDirectTunnel(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/stream") {
+		m.ServeDirectStream(w, r)
+		return
+	}
 	if m == nil {
 		http.Error(w, "relay manager unavailable", http.StatusServiceUnavailable)
 		return

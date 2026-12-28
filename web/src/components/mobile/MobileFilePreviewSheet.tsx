@@ -93,7 +93,7 @@ export function MobileFilePreviewSheet({
   }, [filePreviewData?.content]);
   const isVideoPreview = filePreviewData?.previewKind === "video" && Boolean(filePreviewData.rawUrl);
   const remoteTooLarge = Boolean(
-    filePreviewData && relayClient.isRemoteMode() && filePreviewData.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+    filePreviewData && relayClient.isRelayOnlyMode() && filePreviewData.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
   );
   const remoteVideoBlocked = Boolean(isVideoPreview && remoteTooLarge);
   const downloadHref =

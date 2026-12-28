@@ -121,15 +121,17 @@ type Manager struct {
 }
 
 type daemonSession struct {
-	sessionID string
-	clientID  string
-	cipher    *SessionCipher
-	conn      *websocket.Conn
-	writeMu   *sync.Mutex
-	isDirect  bool
-	mu        sync.Mutex
-	sseCancel map[string]context.CancelFunc
-	closed    bool
+	sessionID     string
+	clientID      string
+	cipher        *SessionCipher
+	conn          *websocket.Conn
+	writeMu       *sync.Mutex
+	isDirect      bool
+	mu            sync.Mutex
+	sseCancel     map[string]context.CancelFunc
+	streamCancels map[string]context.CancelFunc
+	usedStreams   map[string]struct{}
+	closed        bool
 }
 
 func (s *daemonSession) closeAllSSE() {
@@ -137,8 +139,14 @@ func (s *daemonSession) closeAllSSE() {
 	s.closed = true
 	cancels := s.sseCancel
 	s.sseCancel = nil
+	streamCancels := s.streamCancels
+	s.streamCancels = nil
+	s.usedStreams = nil
 	s.mu.Unlock()
 	for _, fn := range cancels {
+		fn()
+	}
+	for _, fn := range streamCancels {
 		fn()
 	}
 }

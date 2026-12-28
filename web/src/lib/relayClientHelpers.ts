@@ -39,6 +39,7 @@ export interface RelayClientSnapshot {
   remoteMode: boolean;
   hosts: RelayHostState[];
   activeHostId: string;
+  activeHostVia?: "lan" | "relay";
   relayConnected: boolean;
   relayState: "idle" | "connecting" | "connected" | "reconnecting";
 }
@@ -99,6 +100,7 @@ export interface TunneledResponse {
   statusText: string;
   headers: Record<string, string>;
   bytes: Uint8Array;
+  chunks?: Uint8Array[];
   text: () => string;
   json: <T = unknown>() => T;
 }
@@ -108,6 +110,7 @@ export interface LiveSession {
   sessionId: string;
   cipher: BrowserSessionCipher;
   directWs?: WebSocket;
+  directAddr?: string;
   via?: "lan" | "relay";
   pendingHttp: Map<string, PendingHTTP>;
   sseStreams: Map<string, ActiveSSE>;
@@ -185,8 +188,8 @@ export function encodeTunnelFrameWithinBudget(
 export function formatRemoteUploadTooLargeMessage(fileName?: string, locale?: Locale): string {
   const name = fileName || tr("文件", "File", locale);
   return tr(
-    `${name} 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）`,
-    `${name} exceeds the 8 MB remote relay limit (up to 32 MB on LAN/local)`,
+    `${name} 超过公网中继 8 MB 上限（局域网/本机直连无限制）`,
+    `${name} exceeds the 8 MB public relay limit (unlimited over LAN/local direct)`,
     locale,
   );
 }
@@ -545,11 +548,15 @@ export function buildRelaySnapshot(params: {
   } else if (hosts.length > 0) {
     relayState = params.hasEverConnected ? "reconnecting" : "connecting";
   }
+  const activeHost = params.activeHostId
+    ? hosts.find((h) => h.deviceId === params.activeHostId)
+    : undefined;
   return {
     relayShell: params.relayShell,
     remoteMode: params.remoteMode,
     hosts,
     activeHostId: params.activeHostId,
+    activeHostVia: activeHost?.via,
     relayConnected,
     relayState,
   };
@@ -783,8 +790,11 @@ export function parseTunneledMediaResponse(
     else if (lk === "x-clowder-resized") resized = v.trim() === "1";
   }
   const mimeType = contentType || "application/octet-stream";
+  const parts: BlobPart[] = res.chunks
+    ? res.chunks.map((c) => c.slice())
+    : [res.bytes.slice()];
   return {
-    blob: new Blob([res.bytes.slice()], { type: mimeType }),
+    blob: new Blob(parts, { type: mimeType }),
     mimeType,
     resized,
   };

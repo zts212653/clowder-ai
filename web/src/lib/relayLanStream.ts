@@ -1,0 +1,357 @@
+// Dedicated per-request E2EE binary WebSocket streaming channel for direct LAN tunnels.
+// Mirrors internal/relay/lan_stream.go byte-for-byte: 256 KiB binary AES-256-GCM chunks,
+// zero base64 inflation, constant-memory FormData/Blob streaming, and zero blocking of control/SSE.
+
+import { b64StdEncode, type BrowserStreamCipher } from "./relayCrypto.ts";
+import {
+  randomId,
+  td,
+  te,
+  type LiveSession,
+  type TunneledResponse,
+} from "./relayClientHelpers.ts";
+import { tr } from "./i18n.ts";
+
+export const STREAM_FLAG_DATA = 0x00;
+export const STREAM_FLAG_EOF = 0x01;
+export const STREAM_FLAG_META = 0x02;
+export const DIRECT_STREAM_CHUNK_BYTES = 256 * 1024;
+const WS_HIGH_WATER_BYTES = 2 * 1024 * 1024;
+const STREAM_IDLE_TIMEOUT_MS = 60_000;
+
+export class DirectStreamUnsupportedError extends Error {
+  readonly fallbackAllowed = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "DirectStreamUnsupportedError";
+  }
+}
+
+export function buildLanStreamWSURL(addr: string, pageProtocol?: string): string | null {
+  const clean = addr.trim();
+  if (!clean) return null;
+  const proto =
+    pageProtocol ?? (typeof window !== "undefined" ? window.location.protocol : "http:");
+  if (proto === "https:") return null;
+  return `ws://${clean}/friends/v1/tunnel/stream`;
+}
+
+export function shouldUseDirectLanStream(
+  init?: RequestInit & { stream?: boolean },
+): boolean {
+  if (init?.stream) return true;
+  const body = init?.body;
+  if (body == null) return false;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    return body.byteLength > 256 * 1024;
+  }
+  if (typeof body === "string") {
+    return body.length > 256 * 1024;
+  }
+  return false;
+}
+
+function escapeMultipartQuoted(raw: string): string {
+  return raw.replace(/[\r\n]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function waitForSendDrain(ws: WebSocket): Promise<void> {
+  if (ws.bufferedAmount <= WS_HIGH_WATER_BYTES) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const check = () => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted")));
+        return;
+      }
+      if (ws.bufferedAmount <= WS_HIGH_WATER_BYTES) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 10);
+    };
+    setTimeout(check, 10);
+  });
+}
+
+async function sendChunk(
+  ws: WebSocket,
+  sc: BrowserStreamCipher,
+  data: Uint8Array,
+): Promise<void> {
+  for (let off = 0; off < data.byteLength; off += DIRECT_STREAM_CHUNK_BYTES) {
+    if (ws.readyState !== WebSocket.OPEN) {
+      throw new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted"));
+    }
+    await waitForSendDrain(ws);
+    const slice = data.subarray(off, Math.min(off + DIRECT_STREAM_CHUNK_BYTES, data.byteLength));
+    const frame = await sc.sealBinaryFrame(STREAM_FLAG_DATA, slice);
+    ws.send(frame);
+  }
+}
+
+async function streamBlobChunks(
+  ws: WebSocket,
+  sc: BrowserStreamCipher,
+  blob: Blob,
+): Promise<void> {
+  for (let off = 0; off < blob.size; off += DIRECT_STREAM_CHUNK_BYTES) {
+    if (ws.readyState !== WebSocket.OPEN) {
+      throw new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted"));
+    }
+    await waitForSendDrain(ws);
+    const end = Math.min(off + DIRECT_STREAM_CHUNK_BYTES, blob.size);
+    const buf = new Uint8Array(await blob.slice(off, end).arrayBuffer());
+    const frame = await sc.sealBinaryFrame(STREAM_FLAG_DATA, buf);
+    ws.send(frame);
+  }
+}
+
+async function streamBodyPayload(
+  ws: WebSocket,
+  sc: BrowserStreamCipher,
+  body: BodyInit,
+  multipartBoundary?: string,
+): Promise<void> {
+  if (typeof FormData !== "undefined" && body instanceof FormData && multipartBoundary) {
+    const crlf = te.encode("\r\n");
+    for (const [key, value] of body.entries()) {
+      const safeName = escapeMultipartQuoted(key);
+      if (typeof value === "string") {
+        const part = te.encode(
+          `--${multipartBoundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n${value}\r\n`,
+        );
+        await sendChunk(ws, sc, part);
+      } else {
+        const filename = escapeMultipartQuoted(
+          "name" in value && typeof value.name === "string" && value.name ? value.name : "file",
+        );
+        const ct = (value.type || "application/octet-stream").replace(/[\r\n]/g, "");
+        const header = te.encode(
+          `--${multipartBoundary}\r\nContent-Disposition: form-data; name="${safeName}"; filename="${filename}"\r\nContent-Type: ${ct}\r\n\r\n`,
+        );
+        await sendChunk(ws, sc, header);
+        await streamBlobChunks(ws, sc, value);
+        await sendChunk(ws, sc, crlf);
+      }
+    }
+    await sendChunk(ws, sc, te.encode(`--${multipartBoundary}--\r\n`));
+  } else if (typeof Blob !== "undefined" && body instanceof Blob) {
+    await streamBlobChunks(ws, sc, body);
+  } else if (typeof body === "string") {
+    await sendChunk(ws, sc, te.encode(body));
+  } else if (body instanceof Uint8Array) {
+    await sendChunk(ws, sc, body);
+  } else if (body instanceof ArrayBuffer) {
+    await sendChunk(ws, sc, new Uint8Array(body));
+  } else if (ArrayBuffer.isView(body)) {
+    await sendChunk(ws, sc, new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+  }
+  const eofFrame = await sc.sealBinaryFrame(STREAM_FLAG_EOF, new Uint8Array(0));
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(eofFrame);
+  }
+}
+
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(totalBytes);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+export async function sendDirectLanStreamRequest(
+  sess: LiveSession,
+  path: string,
+  init?: RequestInit,
+): Promise<TunneledResponse> {
+  if (!sess.directAddr) {
+    throw new DirectStreamUnsupportedError("missing direct LAN address");
+  }
+  const url = buildLanStreamWSURL(sess.directAddr);
+  if (!url) {
+    throw new DirectStreamUnsupportedError("direct LAN stream unavailable under HTTPS origin");
+  }
+
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (init?.headers) {
+    if (init.headers instanceof Headers) {
+      init.headers.forEach((v, k) => {
+        headers[k] = v;
+      });
+    } else if (Array.isArray(init.headers)) {
+      for (const [k, v] of init.headers) headers[k] = v;
+    } else {
+      Object.assign(headers, init.headers);
+    }
+  }
+  let multipartBoundary: string | undefined;
+  const hasBody = init?.body != null;
+  if (hasBody && typeof FormData !== "undefined" && init.body instanceof FormData) {
+    multipartBoundary = `----ClowderStream${randomId("b").replace(/[^A-Za-z0-9]/g, "")}`;
+    headers["Content-Type"] = `multipart/form-data; boundary=${multipartBoundary}`;
+  }
+
+  const streamId = randomId("st");
+  const sc = await sess.cipher.deriveStreamCipher(streamId);
+
+  const ws = await new Promise<WebSocket>((resolve, reject) => {
+    let settled = false;
+    const sock = new WebSocket(url);
+    sock.binaryType = "arraybuffer";
+    const openTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+      reject(new DirectStreamUnsupportedError("direct LAN stream open timeout"));
+    }, 3000);
+    sock.addEventListener("open", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(openTimer);
+      resolve(sock);
+    });
+    const onOpenFail = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(openTimer);
+      reject(new DirectStreamUnsupportedError("direct LAN stream endpoint unavailable"));
+    };
+    sock.addEventListener("error", onOpenFail);
+    sock.addEventListener("close", onOpenFail);
+  });
+
+  const metaBytes = te.encode(JSON.stringify({ method, path, headers, hasBody }));
+  const { ct: openCt } = await sc.sealCiphertext(STREAM_FLAG_META, metaBytes);
+
+  return new Promise<TunneledResponse>((resolve, reject) => {
+    let settled = false;
+    let resStatus = 200;
+    let resHeaders: Record<string, string> = {};
+    let gotHead = false;
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let recvChain: Promise<void> = Promise.resolve();
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    };
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const bumpIdle = () => {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        finishErr(new Error(tr("局域网直连传输超时", "Direct LAN stream timed out")));
+      }, STREAM_IDLE_TIMEOUT_MS);
+    };
+    bumpIdle();
+
+    ws.addEventListener("message", (ev) => {
+      bumpIdle();
+      const data = ev.data;
+      recvChain = recvChain.then(async () => {
+        if (settled) return;
+        let raw: Uint8Array;
+        if (data instanceof ArrayBuffer) {
+          raw = new Uint8Array(data);
+        } else if (typeof Blob !== "undefined" && data instanceof Blob) {
+          raw = new Uint8Array(await data.arrayBuffer());
+        } else {
+          throw new Error("unexpected text frame on direct stream");
+        }
+        const { flag, pt } = await sc.openBinaryFrame(raw);
+        if (!gotHead) {
+          if (flag !== STREAM_FLAG_META) {
+            throw new Error("expected response header frame");
+          }
+          const parsed = JSON.parse(td.decode(pt)) as {
+            status?: number;
+            headers?: Record<string, string>;
+          };
+          resStatus = parsed.status ?? 200;
+          resHeaders = parsed.headers ?? {};
+          gotHead = true;
+          return;
+        }
+        if (pt.byteLength > 0) {
+          chunks.push(pt);
+          totalBytes += pt.byteLength;
+        }
+        if (flag === STREAM_FLAG_EOF) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          let materialized: Uint8Array | null = null;
+          const getBytes = (): Uint8Array => {
+            if (!materialized) materialized = concatChunks(chunks, totalBytes);
+            return materialized;
+          };
+          resolve({
+            ok: resStatus >= 200 && resStatus < 300,
+            status: resStatus,
+            statusText: resStatus >= 200 && resStatus < 300 ? "OK" : "Error",
+            headers: resHeaders,
+            get bytes(): Uint8Array {
+              return getBytes();
+            },
+            chunks,
+            text: () => td.decode(getBytes()),
+            json: <T = unknown>() => JSON.parse(td.decode(getBytes())) as T,
+          });
+        }
+      }).catch((err) => {
+        finishErr(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+
+    ws.addEventListener("error", () => {
+      finishErr(new Error(tr("局域网直连传输失败", "Direct LAN stream failed")));
+    });
+    ws.addEventListener("close", () => {
+      void recvChain.finally(() => {
+        if (!settled) {
+          finishErr(new Error(tr("局域网直连传输已断开", "Direct LAN stream closed unexpectedly")));
+        }
+      });
+    });
+
+    try {
+      ws.send(JSON.stringify({ sessionId: sess.sessionId, streamId, ct: b64StdEncode(openCt) }));
+    } catch (err) {
+      finishErr(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+
+    if (hasBody && init?.body != null) {
+      void streamBodyPayload(ws, sc, init.body, multipartBoundary)
+        .then(() => bumpIdle())
+        .catch((err) => {
+          finishErr(err instanceof Error ? err : new Error(String(err)));
+        });
+    }
+  });
+}

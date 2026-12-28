@@ -333,7 +333,7 @@ export const topicsApi = {
   },
   uploadAttachment: async (file: File, topicId?: string, hostId?: string): Promise<Attachment> => {
     const isRemote = relayClient.isRemoteMode();
-    if (isRemote && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
+    if (relayClient.isRelayOnlyMode() && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
       throw new Error(formatRemoteUploadTooLargeMessage(file.name));
     }
     const form = new FormData();

@@ -197,11 +197,11 @@ export function useMobileComposerAttachments({
       if (files.length === 0) return;
       const room = getUploadRoom();
       if (!room) return;
-      const isRemote = relayClient.isRemoteMode();
-      const maxBytes = getAttachmentUploadLimitBytes(isRemote);
+      const isRelayOnly = relayClient.isRelayOnlyMode();
+      const maxBytes = getAttachmentUploadLimitBytes(isRelayOnly);
       for (const file of files.slice(0, room)) {
         if (file.size > maxBytes) {
-          onToast(formatAttachmentOversizeMessage(file.name, isRemote));
+          onToast(formatAttachmentOversizeMessage(file.name, isRelayOnly));
           continue;
         }
         uploadSingleAttachment(file, topicId, onDraftChange, onToast, L);
