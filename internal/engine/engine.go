@@ -185,9 +185,9 @@ type engineSlotCoord struct {
 
 type Engine struct {
 	ingressMu     sync.Mutex
-	ingressTopics sync.Map // topics with unresolved wake receipts
+	ingressTopics sync.Map       // topics with unresolved wake receipts
 	delegates     map[string]int // in-flight bridge delegates by topic, guarded by ingressMu
-	fastNotices   sync.Map // [agent ID, CLI session ID]
+	fastNotices   sync.Map       // [agent ID, CLI session ID]
 	store         *store.Store
 	runners       *runtime.Registry
 	broker        *Broker
