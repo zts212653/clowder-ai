@@ -480,3 +480,50 @@ export async function establishDirectLanSession(params: {
   }
 }
 
+export function waitForConnectingSocket(ws: WebSocket): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      ws.removeEventListener("open", onOpen);
+      ws.removeEventListener("error", onErr);
+      ws.removeEventListener("close", onErr);
+    };
+    const onOpen = () => {
+      cleanup();
+      resolve(ws);
+    };
+    const onErr = () => {
+      cleanup();
+      reject(new Error(tr("无法连接到中继服务器", "Cannot connect to relay server")));
+    };
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("error", onErr);
+    ws.addEventListener("close", onErr);
+  });
+}
+
+export function pingTunnelSession(
+  pingId: string,
+  pendingPings: Map<string, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>,
+  sendPing: () => Promise<void>,
+  timeoutMs = 4000,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingPings.delete(pingId);
+      resolve(false);
+    }, timeoutMs);
+    pendingPings.set(pingId, {
+      resolve: () => {
+        clearTimeout(timer);
+        resolve(true);
+      },
+      timer,
+    });
+    void sendPing().catch(() => {
+      clearTimeout(timer);
+      pendingPings.delete(pingId);
+      resolve(false);
+    });
+  });
+}
+

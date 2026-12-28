@@ -103,79 +103,11 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 		m.directWG.Done()
 	}()
 
-	// 1) Read and authenticate the encrypted open metadata frame.
-	openCtx, openCancel := context.WithTimeout(ctx, registerTimeout)
-	msgType, openRaw, err := conn.Read(openCtx)
-	openCancel()
-	if err != nil || msgType != websocket.MessageText {
+	sess, sc, meta, localHandler, cleanupStream, ok := m.authenticateDirectStream(ctx, conn, cancel)
+	if !ok {
 		return
 	}
-	var openEnv streamOpenEnvelope
-	if err := json.Unmarshal(openRaw, &openEnv); err != nil {
-		return
-	}
-	sid := strings.TrimSpace(openEnv.SessionID)
-	streamID := strings.TrimSpace(openEnv.StreamID)
-	if sid == "" || !isValidStreamID(streamID) || openEnv.Ct == "" {
-		return
-	}
-
-	m.mu.RLock()
-	sess := m.sessions[sid]
-	localHandler := m.localHandler
-	m.mu.RUnlock()
-	if sess == nil || !sess.isDirect || sess.cipher == nil {
-		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized_stream")
-		return
-	}
-
-	// Register streamId atomically for replay protection and instant teardown on revoke/close.
-	sess.mu.Lock()
-	if sess.closed {
-		sess.mu.Unlock()
-		_ = conn.Close(websocket.StatusPolicyViolation, "session_closed")
-		return
-	}
-	if sess.usedStreams == nil {
-		sess.usedStreams = make(map[string]struct{})
-	}
-	if _, dup := sess.usedStreams[streamID]; dup {
-		sess.mu.Unlock()
-		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
-		return
-	}
-	if len(sess.usedStreams) >= maxUsedStreamsPerSess {
-		clear(sess.usedStreams)
-	}
-	sess.usedStreams[streamID] = struct{}{}
-	if sess.streamCancels == nil {
-		sess.streamCancels = make(map[string]context.CancelFunc)
-	}
-	sess.streamCancels[streamID] = cancel
-	sess.mu.Unlock()
-	defer func() {
-		sess.mu.Lock()
-		delete(sess.streamCancels, streamID)
-		sess.mu.Unlock()
-	}()
-
-	sc, err := sess.cipher.DeriveStreamCipher(streamID)
-	if err != nil {
-		return
-	}
-	openCt, err := base64.StdEncoding.DecodeString(openEnv.Ct)
-	if err != nil {
-		return
-	}
-	metaPlain, err := sc.OpenCiphertext(streamFlagMeta, 1, openCt)
-	if err != nil {
-		_ = conn.Close(websocket.StatusPolicyViolation, "decrypt_failed")
-		return
-	}
-	var meta streamRequestMeta
-	if err := json.Unmarshal(metaPlain, &meta); err != nil {
-		return
-	}
+	defer cleanupStream()
 
 	method := strings.ToUpper(strings.TrimSpace(meta.Method))
 	if method == "" {
@@ -200,49 +132,12 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2) Stream request body (if any) directly into an io.Pipe so localHandler reads it in O(1) memory.
 	var bodyReader io.Reader
 	var pr *io.PipeReader
 	var bodyDone chan struct{}
 	if meta.HasBody {
-		var pw *io.PipeWriter
-		pr, pw = io.Pipe()
+		pr, bodyDone = pipeDirectStreamBody(ctx, conn, sc)
 		bodyReader = pr
-		bodyDone = make(chan struct{})
-		go func() {
-			defer close(bodyDone)
-			for {
-				rctx, rcancel := context.WithTimeout(ctx, directStreamIdleTimeout)
-				mt, frame, rerr := conn.Read(rctx)
-				rcancel()
-				if rerr != nil {
-					_ = pw.CloseWithError(rerr)
-					return
-				}
-				if mt != websocket.MessageBinary {
-					_ = pw.CloseWithError(errors.New("expected binary stream frame"))
-					return
-				}
-				flag, pt, derr := sc.OpenBinaryFrame(frame)
-				if derr != nil {
-					_ = pw.CloseWithError(derr)
-					return
-				}
-				if flag != streamFlagData && flag != streamFlagEOF {
-					_ = pw.CloseWithError(errors.New("unexpected stream frame flag"))
-					return
-				}
-				if len(pt) > 0 {
-					if _, werr := pw.Write(pt); werr != nil {
-						return
-					}
-				}
-				if flag == streamFlagEOF {
-					_ = pw.Close()
-					return
-				}
-			}
-		}()
 	}
 
 	reqCtx := WithDirectTunnel(WithRemoteClientID(WithRemoteTunnel(ctx), sess.clientID))
@@ -282,6 +177,129 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "done")
+}
+
+func (m *Manager) authenticateDirectStream(
+	ctx context.Context,
+	conn *websocket.Conn,
+	cancel context.CancelFunc,
+) (*daemonSession, *StreamCipher, streamRequestMeta, http.Handler, func(), bool) {
+	openCtx, openCancel := context.WithTimeout(ctx, registerTimeout)
+	msgType, openRaw, err := conn.Read(openCtx)
+	openCancel()
+	if err != nil || msgType != websocket.MessageText {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	var openEnv streamOpenEnvelope
+	if err := json.Unmarshal(openRaw, &openEnv); err != nil {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	sid := strings.TrimSpace(openEnv.SessionID)
+	streamID := strings.TrimSpace(openEnv.StreamID)
+	if sid == "" || !isValidStreamID(streamID) || openEnv.Ct == "" {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+
+	m.mu.RLock()
+	sess := m.sessions[sid]
+	localHandler := m.localHandler
+	m.mu.RUnlock()
+	if sess == nil || !sess.isDirect || sess.cipher == nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized_stream")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+
+	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		_ = conn.Close(websocket.StatusPolicyViolation, "session_closed")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	if sess.usedStreams == nil {
+		sess.usedStreams = make(map[string]struct{})
+	}
+	if _, dup := sess.usedStreams[streamID]; dup {
+		sess.mu.Unlock()
+		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	if len(sess.usedStreams) >= maxUsedStreamsPerSess {
+		clear(sess.usedStreams)
+	}
+	sess.usedStreams[streamID] = struct{}{}
+	if sess.streamCancels == nil {
+		sess.streamCancels = make(map[string]context.CancelFunc)
+	}
+	sess.streamCancels[streamID] = cancel
+	sess.mu.Unlock()
+	cleanup := func() {
+		sess.mu.Lock()
+		delete(sess.streamCancels, streamID)
+		sess.mu.Unlock()
+	}
+
+	sc, err := sess.cipher.DeriveStreamCipher(streamID)
+	if err != nil {
+		cleanup()
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	openCt, err := base64.StdEncoding.DecodeString(openEnv.Ct)
+	if err != nil {
+		cleanup()
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	metaPlain, err := sc.OpenCiphertext(streamFlagMeta, 1, openCt)
+	if err != nil {
+		cleanup()
+		_ = conn.Close(websocket.StatusPolicyViolation, "decrypt_failed")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	var meta streamRequestMeta
+	if err := json.Unmarshal(metaPlain, &meta); err != nil {
+		cleanup()
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	return sess, sc, meta, localHandler, cleanup, true
+}
+
+func pipeDirectStreamBody(ctx context.Context, conn *websocket.Conn, sc *StreamCipher) (*io.PipeReader, chan struct{}) {
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			rctx, rcancel := context.WithTimeout(ctx, directStreamIdleTimeout)
+			mt, frame, rerr := conn.Read(rctx)
+			rcancel()
+			if rerr != nil {
+				_ = pw.CloseWithError(rerr)
+				return
+			}
+			if mt != websocket.MessageBinary {
+				_ = pw.CloseWithError(errors.New("expected binary stream frame"))
+				return
+			}
+			flag, pt, derr := sc.OpenBinaryFrame(frame)
+			if derr != nil {
+				_ = pw.CloseWithError(derr)
+				return
+			}
+			if flag != streamFlagData && flag != streamFlagEOF {
+				_ = pw.CloseWithError(errors.New("unexpected stream frame flag"))
+				return
+			}
+			if len(pt) > 0 {
+				if _, werr := pw.Write(pt); werr != nil {
+					return
+				}
+			}
+			if flag == streamFlagEOF {
+				_ = pw.Close()
+				return
+			}
+		}
+	}()
+	return pr, done
 }
 
 type streamHTTPResponseWriter struct {

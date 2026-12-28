@@ -22,13 +22,14 @@ import {
   fetchLocalOwnedDevices,
   makeVoucherAwareHandshake,
   mergeOwnedNodesIntoHostMap,
+  pingTunnelSession,
   signLocalDeviceHandshake,
+  waitForConnectingSocket,
   type OwnedNodeView,
 } from "./relayLanTunnel.ts";
 import {
-  DirectStreamUnsupportedError,
-  sendDirectLanStreamRequest,
-  shouldUseDirectLanStream,
+  parseTunneledMediaResponse,
+  tryDirectLanStreamRequest,
 } from "./relayLanStream.ts";
 import {
   buildHandshakeInitBundle,
@@ -41,7 +42,6 @@ import {
   encodeTunnelRequestPayload,
   formatRelayDropReason,
   formatRelayHandshakeError,
-  parseTunneledMediaResponse,
   randomId,
   readStoredActiveHostId,
   routeDecryptedTunnelFrame,
@@ -109,16 +109,11 @@ class RelayClientManager {
   isRelayShell(): boolean { return this.relayShell; }
   isRemoteMode(): boolean { return this.relayShell || this.activeHostId !== ""; }
   isDirectLan(deviceId?: string): boolean {
-    const targetId = deviceId || this.activeHostId;
-    if (!targetId) return false;
-    const sess = this.sessions.get(targetId);
-    if (sess) return sess.via === "lan";
-    return this.hosts.get(targetId)?.via === "lan";
+    const id = deviceId || this.activeHostId;
+    if (!id) return false;
+    return (this.sessions.get(id)?.via ?? this.hosts.get(id)?.via) === "lan";
   }
-  /** True only when traffic traverses the public/blind relay (false on localhost or direct LAN). */
-  isRelayOnlyMode(deviceId?: string): boolean {
-    return this.isRemoteMode() && !this.isDirectLan(deviceId);
-  }
+  isRelayOnlyMode(deviceId?: string): boolean { return this.isRemoteMode() && !this.isDirectLan(deviceId); }
   getActiveHostId(): string { return this.activeHostId; }
   getSnapshot(): RelayClientSnapshot { return this.snapshot; }
 
@@ -377,15 +372,9 @@ class RelayClientManager {
     const ws = sess.directWs ?? this.sockets.get(key);
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const pingId = randomId("p");
-    const ok = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => { this.pendingPings.delete(pingId); resolve(false); }, 4000);
-      this.pendingPings.set(pingId, { resolve: () => { clearTimeout(timer); resolve(true); }, timer });
-      void this.sendEncrypted(sess, { t: "ping", id: pingId }).catch(() => {
-        clearTimeout(timer);
-        this.pendingPings.delete(pingId);
-        resolve(false);
-      });
-    });
+    const ok = await pingTunnelSession(pingId, this.pendingPings, () =>
+      this.sendEncrypted(sess, { t: "ping", id: pingId }),
+    );
     if (ok || this.sessions.get(sess.deviceId) !== sess) return;
     if (sess.directWs) {
       this.dropSession(sess.deviceId, "session_closed");
@@ -422,18 +411,7 @@ class RelayClientManager {
     const existing = this.sockets.get(key);
     if (existing && existing.readyState === WebSocket.OPEN) return Promise.resolve(existing);
     if (existing && existing.readyState === WebSocket.CONNECTING) {
-      return new Promise((resolve, reject) => {
-        const cleanup = () => {
-          existing.removeEventListener("open", onOpen);
-          existing.removeEventListener("error", onErr);
-          existing.removeEventListener("close", onErr);
-        };
-        const onOpen = () => { cleanup(); resolve(existing); };
-        const onErr = () => { cleanup(); reject(new Error(tr("无法连接到中继服务器", "Cannot connect to relay server"))); };
-        existing.addEventListener("open", onOpen);
-        existing.addEventListener("error", onErr);
-        existing.addEventListener("close", onErr);
-      });
+      return waitForConnectingSocket(existing);
     }
 
     return new Promise((resolve, reject) => {
@@ -742,27 +720,11 @@ class RelayClientManager {
     init?: RequestInit & { timeoutMs?: number; stream?: boolean },
     deviceId?: string,
   ): Promise<TunneledResponse> {
-    const timeoutMs = init?.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 25000;
-    const method = (init?.method ?? "GET").toUpperCase();
-    const isIdempotent = method === "GET" || method === "HEAD";
-
-    // Prefer the dedicated binary E2EE stream when connected over direct LAN for binary/large
-    // uploads and media downloads so payloads bypass the 15 MiB JSON WS envelope and never OOM.
-    if (shouldUseDirectLanStream(init)) {
-      const sess = await this.ensureSession(deviceId);
-      if (sess.via === "lan" && sess.directAddr) {
-        try {
-          return await sendDirectLanStreamRequest(sess, path, init);
-        } catch (err) {
-          if (!(err instanceof DirectStreamUnsupportedError)) {
-            throw err;
-          }
-          // Older daemon without /friends/v1/tunnel/stream: seamlessly fall back to control WS.
-        }
-      }
-    }
-
+    const streamed = await tryDirectLanStreamRequest(() => this.ensureSession(deviceId), path, init);
+    if (streamed) return streamed;
     const payload = await encodeTunnelRequestPayload(init);
+    const timeoutMs = init?.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 25000;
+    const isIdempotent = payload.method === "GET" || payload.method === "HEAD";
     try {
       return await this.sendTunneledRequest(path, payload, timeoutMs, deviceId);
     } catch (err) {
