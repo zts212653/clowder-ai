@@ -24,81 +24,10 @@ var (
 	ErrPublicRelayDisabled   = errors.New("公网中继已被当前宿主插件策略禁用")
 )
 
-// Policy enforces host-level restrictions on remote device access, built-in public relay usage,
-// and an optional plugin-provided default relay URL.
-type Policy struct {
-	DisableRemoteDevices bool   `json:"disableRemoteDevices"`
-	DisablePublicRelay   bool   `json:"disablePublicRelay"`
-	DefaultRelayURL      string `json:"defaultRelayUrl,omitempty"`
-}
-
-// DefaultOfficialRelayURL is the built-in official Clowder E2EE blind relay.
-// Users connect here with zero configuration unless they specify a custom relayUrl.
-// May be overridden at build time via -ldflags "-X github.com/meow-club/clowder-ai-air/internal/relay.DefaultOfficialRelayURL=...".
-var DefaultOfficialRelayURL = "https://clowder.shrc.babelgo.cn"
-
 const (
 	pairingTTL         = 5 * time.Minute
 	pairingMaxFailures = 5
 )
-
-// DefaultRelayHTTPBase returns the normalized built-in official relay base URL.
-func DefaultRelayHTTPBase() string {
-	return NormalizeRelayHTTPBase(DefaultOfficialRelayURL)
-}
-
-// EffectiveRelayURL resolves the active relay HTTP base URL: customURL when set,
-// otherwise the built-in official relay URL.
-func EffectiveRelayURL(customURL string) string {
-	return effectiveRelayURLWithPolicy(customURL, Policy{})
-}
-
-// EffectiveDefaultRelayURL returns the normalized default relay HTTP base URL under policy:
-// plugin-provided DefaultRelayURL takes precedence (unless blocked by DisablePublicRelay),
-// falling back to the built-in official relay when public relay is allowed.
-func EffectiveDefaultRelayURL(p Policy) string {
-	official := DefaultRelayHTTPBase()
-	if norm := NormalizeRelayHTTPBase(p.DefaultRelayURL); norm != "" {
-		if p.DisablePublicRelay && official != "" && norm == official {
-			return ""
-		}
-		return norm
-	}
-	if p.DisablePublicRelay {
-		return ""
-	}
-	return official
-}
-
-func effectiveRelayURLWithPolicy(customURL string, p Policy) string {
-	norm := NormalizeRelayHTTPBase(customURL)
-	if norm != "" {
-		official := DefaultRelayHTTPBase()
-		if p.DisablePublicRelay && official != "" && norm == official {
-			return EffectiveDefaultRelayURL(p)
-		}
-		return norm
-	}
-	return EffectiveDefaultRelayURL(p)
-}
-
-func isCustomRelayURLWithPolicy(customURL string, p Policy) bool {
-	norm := NormalizeRelayHTTPBase(customURL)
-	if norm == "" {
-		return false
-	}
-	official := DefaultRelayHTTPBase()
-	if p.DisablePublicRelay && official != "" && norm == official {
-		return false
-	}
-	def := EffectiveDefaultRelayURL(p)
-	return def == "" || norm != def
-}
-
-// IsCustomRelayURL reports whether customURL points to a non-default user-configured relay.
-func IsCustomRelayURL(customURL string) bool {
-	return isCustomRelayURLWithPolicy(customURL, Policy{})
-}
 
 // PairedClient represents an authorized remote browser/phone or peer desktop identity.
 type PairedClient struct {

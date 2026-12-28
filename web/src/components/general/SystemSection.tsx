@@ -22,6 +22,7 @@ const LegacyMigration = lazy(() =>
 );
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { DeveloperOptionsSection } from "./DeveloperOptionsSection";
+import { ManagedRelayRow } from "./ManagedRelayRow";
 import { SystemRuntimeControls, useSystemRuntimeState } from "./SystemRuntimeControls";
 import { TelemetryRow } from "./TelemetryRow";
 
@@ -453,6 +454,8 @@ export function SystemSection({
 
         <TelemetryRow />
         <div className="inset-div" />
+
+        <ManagedRelayRow />
 
         <AppVersionRow updateState={updateState} desktopApp={desktopApp} />
         <div className="inset-div" />
