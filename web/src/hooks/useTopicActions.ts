@@ -7,7 +7,8 @@ import {
   type Work,
   type WorkVersion,
 } from "../lib/api";
-import { NEW_TOPIC_DRAFT_KEY, deleteTopicDraft, insertDraftInlineTokens } from "../lib/draftStore";
+import { newTopicDraftKey, deleteTopicDraft, insertDraftInlineTokens } from "../lib/draftStore";
+import { relayClient } from "../lib/relayClient";
 import { tr } from "../lib/i18n";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
 import {
@@ -261,7 +262,7 @@ function useTopicFeedbackAndQuoteActions({
         openTopicById(w.topicId);
         onFocusComposer();
       } else {
-        insertDraftInlineTokens(NEW_TOPIC_DRAFT_KEY, [refToken]);
+        insertDraftInlineTokens(newTopicDraftKey(relayClient.getActiveHostId()), [refToken]);
         onStartNewTopicDraft();
       }
     },

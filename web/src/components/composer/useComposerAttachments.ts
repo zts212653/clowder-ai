@@ -49,12 +49,14 @@ function enqueueSingleAttachment({
   rawFile,
   pastedText,
   topicId,
+  targetHostId,
   onDraftChange,
   L,
 }: {
   rawFile: File;
   pastedText?: string;
   topicId?: string;
+  targetHostId: string;
   onDraftChange: UseComposerAttachmentsArgs["onDraftChange"];
   L: (zh: string, en: string) => string;
 }) {
@@ -64,7 +66,7 @@ function enqueueSingleAttachment({
   const isText = Boolean(pastedText) || file.type.startsWith("text/");
   const lines = pastedText ? pastedText.split(/\r?\n/).length : undefined;
 
-  const isRelayOnly = relayClient.isRelayOnlyMode();
+  const isRelayOnly = targetHostId !== "" && relayClient.isRelayOnlyMode(targetHostId);
   if (file.size > getAttachmentUploadLimitBytes(isRelayOnly)) {
     onDraftChange((prev) => ({
       ...prev,
@@ -88,7 +90,6 @@ function enqueueSingleAttachment({
   }
 
   const localPreviewUrl = isImage ? URL.createObjectURL(file) : undefined;
-  const hostId = relayClient.getActiveHostId();
   onDraftChange((prev) => ({
     ...prev,
     attachments: [
@@ -109,8 +110,10 @@ function enqueueSingleAttachment({
   }));
 
   void api
-    .uploadAttachment(file, topicId, hostId || undefined)
+    .uploadAttachment(file, topicId, targetHostId)
     .then((serverAtt) => {
+      const nextPreviewUrl = serverAtt.isImage ? serverAtt.url : undefined;
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
       onDraftChange((prev) => ({
         ...prev,
         attachments: prev.attachments.map((item) => {
@@ -124,7 +127,7 @@ function enqueueSingleAttachment({
             isText: Boolean(serverAtt.isText),
             lines: serverAtt.lines || item.lines,
             status: "ready",
-            previewUrl: localPreviewUrl ?? (serverAtt.isImage ? serverAtt.url : undefined),
+            previewUrl: nextPreviewUrl,
             server: serverAtt,
           };
         }),
@@ -386,9 +389,12 @@ function useComposerTextInserters({
 
 function useComposerAttachmentMutations({
   topicId,
+  boundHostIdRef,
   editorRef,
   onDraftChange,
-}: Pick<UseComposerAttachmentsArgs, "topicId" | "editorRef" | "onDraftChange">) {
+}: Pick<UseComposerAttachmentsArgs, "topicId" | "editorRef" | "onDraftChange"> & {
+  boundHostIdRef: React.RefObject<string>;
+}) {
   const removeAttachment = useCallback(
     (att: DraftAttachment) => {
       if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
@@ -397,10 +403,10 @@ function useComposerAttachmentMutations({
         attachments: prev.attachments.filter((x) => x.localId !== att.localId),
       }));
       if (att.server?.id && !att.preserveOnRemove) {
-        void api.deleteAttachment(att.server.id, topicId).catch(() => {});
+        void api.deleteAttachment(att.server.id, topicId, boundHostIdRef.current).catch(() => {});
       }
     },
-    [onDraftChange, topicId],
+    [onDraftChange, topicId, boundHostIdRef],
   );
 
   const expandPastedAttachment = useCallback(
@@ -415,11 +421,11 @@ function useComposerAttachmentMutations({
         };
       });
       if (att.server?.id && !att.preserveOnRemove) {
-        void api.deleteAttachment(att.server.id, topicId).catch(() => {});
+        void api.deleteAttachment(att.server.id, topicId, boundHostIdRef.current).catch(() => {});
       }
       editorRef.current?.focus();
     },
-    [onDraftChange, topicId, editorRef],
+    [onDraftChange, topicId, boundHostIdRef, editorRef],
   );
 
   const handleRecallDraft = useCallback(
@@ -449,10 +455,12 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
   const { topicId, draftRef, editorRef, onDraftChange, onSetSendError, onClearNotice } = args;
   const { L } = useI18n();
   const pasteCounterRef = useRef(0);
+  const boundHostIdRef = useRef(relayClient.getActiveHostId());
 
   const enqueueFiles = useCallback(
-    (rawFiles: File[], pastedTextMap?: Map<File, string>) => {
+    (rawFiles: File[], pastedTextMap?: Map<File, string>, explicitHostId?: string) => {
       if (rawFiles.length === 0) return;
+      const targetHostId = explicitHostId ?? boundHostIdRef.current;
       onSetSendError("");
       onClearNotice?.();
       const room = Math.max(0, MAX_ATTACHMENTS_PER_MSG - draftRef.current.attachments.length);
@@ -478,6 +486,7 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
           rawFile,
           pastedText: pastedTextMap?.get(rawFile),
           topicId,
+          targetHostId,
           onDraftChange,
           L,
         });
@@ -487,7 +496,7 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
   );
 
   const inserters = useComposerTextInserters(args);
-  const mutations = useComposerAttachmentMutations(args);
+  const mutations = useComposerAttachmentMutations({ ...args, boundHostIdRef });
 
   const handlePasteFilesOrLongText = (e: React.ClipboardEvent<HTMLDivElement>): boolean => {
     const dt = e.clipboardData;

@@ -85,30 +85,33 @@ export const stickersApi = {
     const scopeHost = relayClient.getActiveHostId();
     if (!force && loadedOnce) return cachedStickers;
     if (inFlightList) return inFlightList;
-    inFlightList = req<{ stickers?: LocalSticker[] }>("/api/v1/stickers")
+    const run = req<{ stickers?: LocalSticker[] }>("/api/v1/stickers", undefined, scopeHost)
       .then((res) => setStickersCache(res.stickers ?? [], scopeHost))
       .finally(() => {
-        inFlightList = null;
+        if (inFlightList === run) inFlightList = null;
       });
-    return inFlightList;
+    inFlightList = run;
+    return run;
   },
 
   uploadSticker: async (file: File, name?: string): Promise<{ sticker: LocalSticker; duplicate: boolean }> => {
     if (file.size > MAX_STICKER_UPLOAD_BYTES) {
       throw new Error(tr("表情包不能超过 5 MB", "Sticker cannot exceed 5 MB"));
     }
+    const scopeHost = relayClient.getActiveHostId();
     const form = new FormData();
     form.append("file", file, file.name);
     if (name?.trim()) form.append("name", name.trim());
-    const res = relayClient.isRemoteMode()
-      ? await relayClient.request("/api/v1/stickers", { method: "POST", body: form })
+    const res = scopeHost !== ""
+      ? await relayClient.request("/api/v1/stickers", { method: "POST", body: form }, scopeHost)
       : await fetch("/api/v1/stickers", { method: "POST", body: form });
     if (!res.ok) {
       throw new Error(await parseErrorMessage(res));
     }
     const data = (await res.json()) as { sticker: LocalSticker; duplicate?: boolean };
-    if (!data.duplicate) {
-      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)]);
+    if (!data.duplicate && scopeHost === relayClient.getActiveHostId()) {
+      ensureStickersHostScope();
+      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)], scopeHost);
     }
     return { sticker: data.sticker, duplicate: Boolean(data.duplicate) };
   },
@@ -117,38 +120,55 @@ export const stickersApi = {
     url: string,
     name?: string,
   ): Promise<{ sticker: LocalSticker; duplicate: boolean }> => {
+    const scopeHost = relayClient.getActiveHostId();
     const data = await req<{ sticker: LocalSticker; duplicate?: boolean }>(
       "/api/v1/stickers/from-attachment",
       {
         method: "POST",
         body: JSON.stringify({ url, ...(name?.trim() ? { name: name.trim() } : {}) }),
       },
+      scopeHost,
     );
-    if (!data.duplicate) {
-      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)]);
+    if (!data.duplicate && scopeHost === relayClient.getActiveHostId()) {
+      ensureStickersHostScope();
+      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)], scopeHost);
     }
     return { sticker: data.sticker, duplicate: Boolean(data.duplicate) };
   },
 
-  attachSticker: (id: string, topicId?: string): Promise<Attachment> =>
-    req<Attachment>(`/api/v1/stickers/${encodeURIComponent(id)}/attach`, {
-      method: "POST",
-      body: JSON.stringify(topicId ? { topicId } : {}),
-    }),
+  attachSticker: (id: string, topicId?: string): Promise<Attachment> => {
+    const scopeHost = relayClient.getActiveHostId();
+    return req<Attachment>(
+      `/api/v1/stickers/${encodeURIComponent(id)}/attach`,
+      {
+        method: "POST",
+        body: JSON.stringify(topicId ? { topicId } : {}),
+      },
+      scopeHost,
+    );
+  },
 
   pinSticker: async (id: string): Promise<LocalSticker[]> => {
+    const scopeHost = relayClient.getActiveHostId();
     const data = await req<{ stickers?: LocalSticker[] }>(
       `/api/v1/stickers/${encodeURIComponent(id)}/pin`,
       { method: "POST" },
+      scopeHost,
     );
-    return setStickersCache(data.stickers ?? cachedStickers);
+    if (scopeHost !== relayClient.getActiveHostId()) return data.stickers ?? [];
+    ensureStickersHostScope();
+    return setStickersCache(data.stickers ?? cachedStickers, scopeHost);
   },
 
   deleteSticker: async (id: string): Promise<LocalSticker[]> => {
+    const scopeHost = relayClient.getActiveHostId();
     const data = await req<{ stickers?: LocalSticker[] }>(
       `/api/v1/stickers/${encodeURIComponent(id)}`,
       { method: "DELETE" },
+      scopeHost,
     );
-    return setStickersCache(data.stickers ?? cachedStickers.filter((s) => s.id !== id));
+    if (scopeHost !== relayClient.getActiveHostId()) return data.stickers ?? [];
+    ensureStickersHostScope();
+    return setStickersCache(data.stickers ?? cachedStickers.filter((s) => s.id !== id), scopeHost);
   },
 };

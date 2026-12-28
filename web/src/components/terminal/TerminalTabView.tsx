@@ -149,6 +149,7 @@ export function TerminalTabView({
   const [connError, setConnError] = useState<string | null>(null);
   const [quoteNotice, setQuoteNotice] = useState(false);
   const [restartSeq, setRestartSeq] = useState(0);
+  const [reconnectSeq, setReconnectSeq] = useState(0);
   const [cwdOverride, setCwdOverride] = useState<string>(tab.cwd);
 
   const dirOptions = useMemo(() => buildDirOptions(topic, worktreeRepos, L), [topic, worktreeRepos, L]);
@@ -171,6 +172,7 @@ export function TerminalTabView({
     disabled,
     cwd: cwdOverride,
     restartSeq,
+    reconnectSeq,
     termRef,
     fitRef,
     wsRef,
@@ -182,6 +184,10 @@ export function TerminalTabView({
     L,
   });
 
+  const handleReconnect = useCallback(() => {
+    setReconnectSeq((n) => n + 1);
+  }, []);
+
   const handleRestart = useCallback(
     (nextCwd?: string) => {
       const oldId = sessionIdRef.current;
@@ -189,6 +195,7 @@ export function TerminalTabView({
       if (oldId) void api.deleteTerminal(oldId).catch(() => {});
       termRef.current?.reset();
       if (nextCwd && nextCwd !== cwdOverride) setCwdOverride(nextCwd);
+      setReconnectSeq(0);
       setRestartSeq((n) => n + 1);
     },
     [cwdOverride, termRef],
@@ -248,9 +255,15 @@ export function TerminalTabView({
           <span>
             {connError || L(`终端会话已结束（退出码 ${exitCode}）`, `Terminal exited (code ${exitCode})`)}
           </span>
-          <button type="button" onClick={() => handleRestart()}>
-            {L("重新启动", "Restart")}
-          </button>
+          {connError && exitCode === null && sessionIdRef.current ? (
+            <button type="button" onClick={handleReconnect}>
+              {L("重新连接", "Reconnect")}
+            </button>
+          ) : (
+            <button type="button" onClick={() => handleRestart()}>
+              {L("重新启动", "Restart")}
+            </button>
+          )}
         </div>
       )}
     </div>

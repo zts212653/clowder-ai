@@ -1,11 +1,12 @@
 import type { LocalPathInsertInput } from "./composerHighlight.ts";
 import { readDesktopDroppedFile, type DesktopDroppedPathItem } from "./desktopBridge.ts";
+import { relayClient } from "./relayClient.ts";
 
 export const CLOWDER_FILE_REF_MIME = "application/x-clowder-file-ref";
 
 export interface ComposerHandle {
   replaceText: (text: string) => void;
-  addFiles: (files: File[]) => void;
+  addFiles: (files: File[], hostId?: string) => void;
   insertLocalPaths: (items: readonly (string | LocalPathInsertInput)[]) => void;
   insertInlineTokens: (tokens: readonly string[]) => void;
   focus: () => void;
@@ -39,7 +40,10 @@ export function uploadRemoteDroppedItems(
   setNotice: (msg: string) => void,
   L: (zh: string, en: string) => string,
 ): void {
+  const originHostId = relayClient.getActiveHostId();
   void loadRemoteDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
+    // Discard drop if user switched hosts while reading local files from disk.
+    if (relayClient.getActiveHostId() !== originHostId) return;
     if (skippedDirs > 0) {
       setNotice(
         L(
@@ -55,7 +59,7 @@ export function uploadRemoteDroppedItems(
         ),
       );
     }
-    if (files.length > 0) composer?.addFiles(files);
+    if (files.length > 0) composer?.addFiles(files, originHostId);
     window.requestAnimationFrame(() => composer?.focus());
   });
 }

@@ -15,7 +15,7 @@ import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/compan
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
 import { uploadRemoteDroppedItems } from "../lib/composerDrag";
 import { relayClient } from "../lib/relayClient";
-import { NEW_TOPIC_DRAFT_KEY, useTopicDraft, type TopicDraft } from "../lib/draftStore";
+import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
 import {
   resolveEffectiveNewTopicProjectId,
@@ -316,7 +316,7 @@ function DraftBottomDock(d: DraftBottomDockProps) {
         <Composer
           ref={d.composerRef}
           variant="draft"
-          draftKey={NEW_TOPIC_DRAFT_KEY}
+          draftKey={newTopicDraftKey(relayClient.getActiveHostId())}
           autoFocus
           leadAgentId={d.leadAgentId}
           agents={d.agents}
@@ -706,7 +706,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const recentWorks = useMemo(() => pickRecentWorks(works, 3), [works]);
   const [leadExplicitlyCleared, setLeadExplicitlyCleared] = useState(false);
-  const [draft] = useTopicDraft(NEW_TOPIC_DRAFT_KEY);
+  const [draft] = useTopicDraft(newTopicDraftKey(relayClient.getActiveHostId()));
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const [starterDismissed, setStarterDismissed] = useState(false);
   const showStarterTemplates = !starterDismissed && !hasDraft && shouldShowDraftCollabGuide(agents);
