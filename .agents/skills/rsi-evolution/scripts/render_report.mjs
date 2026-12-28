@@ -36,10 +36,13 @@ const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
 function verificationTime(row) {
   const cells = [row.time, row.date, row.at, ...Object.values(row)];
   for (const cell of cells) {
-    const stamp = cell?.match(/\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
-    if (stamp) return Date.parse(stamp.replace(" ", "T"));
-    const clock = cell?.match(/\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/)?.[0];
-    if (clock) return Date.parse("1970-01-01T" + clock + "Z");
+    const stamp = cell?.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
+    if (stamp) {
+      const iso = stamp.replaceAll("/", "-").replace(" ", "T").replace(/([-T])(\d)(?!\d)/gi, (_, sep, digit) => sep + "0" + digit);
+      return Date.parse(iso);
+    }
+    const clock = cell?.match(/\b([01]?\d|2[0-3])(:[0-5]\d(?::[0-5]\d)?)\b/);
+    if (clock) return Date.parse("1970-01-01T" + clock[1].padStart(2, "0") + clock[2] + "Z");
   }
   return NaN;
 }

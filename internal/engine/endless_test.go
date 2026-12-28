@@ -418,6 +418,7 @@ func TestEndlessGoalInjectedReadOnlyInSameTopicDM(t *testing.T) {
 }
 
 func TestRSITurnDispatchAndParentScope(t *testing.T) {
+	t.Parallel()
 	eng, st, _ := newRSIPlainEngine(t)
 	parent := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT"})
 	child, err := eng.SetTopicParent(t.Context(), mustTopicTitle(t, st, "SQLite").ID, parent.ID)

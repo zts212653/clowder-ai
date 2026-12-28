@@ -229,7 +229,10 @@ review_at: 2025-01-01T01:00:00Z`;
   const descending = dated.toReversed().join("");
   assert.deepEqual(signals(complete + descending), [stop]);
   assert.deepEqual(signals(byTime + descending), [stop]);
-  assert.deepEqual(signals(byTime + descending.replaceAll("2026-01-01T", "").replaceAll(":00Z", "")), [stop]);
+  for (const format of ["10:0D", "9:0D", "2026-01-01 9:0D:00", "2026/01/0D", "2026/1/D"]) {
+    const table = rows.map((state, i) => "| " + state + " | " + format.replace("D", i + 1) + " |\n");
+    assert.deepEqual(signals(byTime + table.reverse().join("")), [stop], format);
+  }
   assert.deepEqual(signals(byTime + "| 刷新基线 | 2026-01-01T10:05:00Z |\n" + descending), []);
   assert.deepEqual(signals(complete + rows.map((s) => "| " + s + " | |\n").join("")), [stop]);
   const rejected = "| 已复验·驳回 | |\n| 已复验 | 破底线 |\n| 回退 | |\n| 未通过 | |\n";
