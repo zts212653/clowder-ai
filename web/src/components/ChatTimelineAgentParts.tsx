@@ -47,6 +47,7 @@ import { MessageWorkCard, type OpenWork } from "../ui/MessageWorkCard";
 import { useTopicLinkContext } from "../ui/TopicLinkContext";
 import { ProcessSteps } from "./ProcessSteps";
 import { isRichSystemMessageContent, RichSystemNotice } from "./RichSystemNotice";
+import { SystemMessageNotice } from "./SystemMessageNotice";
 
 export function AgentMessageHeader({
   m,
@@ -717,6 +718,7 @@ export function SystemMessageRow({
   onFillComposer,
   onOpenWork,
   onOpenLightbox,
+  onJumpToMessage,
   approval,
   onResolveApproval,
 }: {
@@ -733,6 +735,7 @@ export function SystemMessageRow({
   onFillComposer: (text: string) => void;
   onOpenWork: OpenWork;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
+  onJumpToMessage?: (targetId: string) => void;
   approval?: Approval;
   onResolveApproval?: ApprovalResolver;
 }) {
@@ -759,7 +762,11 @@ export function SystemMessageRow({
             onOpenLightbox={onOpenLightbox}
           />
         ) : (
-          <div className="msg-system">{m.content}</div>
+          <SystemMessageNotice
+            content={m.content}
+            triggerMessageId={m.triggerMessageId}
+            onJumpToMessage={onJumpToMessage}
+          />
         ))}
       {workRefs.length > 0 && (
         <div className="msg-work-list">

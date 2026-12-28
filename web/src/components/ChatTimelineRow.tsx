@@ -741,6 +741,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         onFillComposer={actions.onFillComposer}
         onOpenWork={actions.onOpenWork}
         onOpenLightbox={actions.onOpenLightbox}
+        onJumpToMessage={actions.onJumpToMessage}
         approval={props.approval}
         onResolveApproval={env.canResolveApproval ? actions.onResolveApproval : undefined}
       />

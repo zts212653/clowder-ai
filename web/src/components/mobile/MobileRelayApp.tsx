@@ -311,6 +311,15 @@ function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () =>
   }, []);
 
   const activeTopicId = session.activeTopic?.id ?? "";
+  const timelinePlan = useMemo(
+    () =>
+      session.messagesTopicId === session.activeTopic?.id
+        ? groupTimelineItems(session.messages, {
+            topicExternalKey: session.activeTopic?.externalKey,
+          })
+        : { items: [], redirects: new Map<string, string>() },
+    [session.messages, session.messagesTopicId, session.activeTopic?.id, session.activeTopic?.externalKey],
+  );
   const scroll = useMobileTimelineScroll({
     activeTopicId,
     messagesTopicId: session.messagesTopicId,
@@ -326,6 +335,7 @@ function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () =>
     focusMessageId: focusReq && focusReq.topicId === activeTopicId ? focusReq.messageId : null,
     focusTargetSeq: focusReq && focusReq.topicId === activeTopicId ? focusReq.targetSeq : undefined,
     focusMessageSeq: focusReq && focusReq.topicId === activeTopicId ? focusReq.seq : 0,
+    redirects: timelinePlan.redirects,
     onFocusMessageHandled: clearFocusMessage,
   });
   scrollActionsRef.current = {
@@ -335,7 +345,7 @@ function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () =>
     resetScrollForTopic: scroll.resetScrollForTopic,
   };
 
-  return { host, session, scroll, requestFocusMessage };
+  return { host, session, scroll, requestFocusMessage, timelineItems: timelinePlan.items };
 }
 
 function deriveMobileShellStatus(
@@ -372,6 +382,7 @@ function deriveMobileShellStatus(
 function useMobileRelayDerived(
   host: ReturnType<typeof useMobileHostSync>,
   session: ReturnType<typeof useMobileTopicSession>,
+  timelineItems: ReturnType<typeof groupTimelineItems>["items"],
   lightboxImg: LightboxOpenRequest | null,
 ) {
   const topicImages = useMemo(
@@ -392,15 +403,6 @@ function useMobileRelayDerived(
   const agentRuntimeMetaById = useMemo(
     () => buildAgentRuntimeMetaMap(host.agents, host.harnesses, session.activeTopic?.agentEfforts),
     [host.agents, host.harnesses, session.activeTopic?.agentEfforts],
-  );
-  const timelineItems = useMemo(
-    () =>
-      session.messagesTopicId === session.activeTopic?.id
-        ? groupTimelineItems(session.messages, {
-            topicExternalKey: session.activeTopic?.externalKey,
-          }).items
-        : [],
-    [session.messages, session.messagesTopicId, session.activeTopic?.id, session.activeTopic?.externalKey],
   );
   const status = deriveMobileShellStatus(host, session, timelineItems.length);
   const topicPendingCounts = useMemo(() => {
@@ -510,7 +512,13 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           }}
           onSelectFriendTopic={p.onOpenFriendTopic} onResolveApproval={session.handleResolveApproval}
           onOpenFile={p.onOpenFilePreview} onFillComposer={p.onFillComposer}
-          onOpenLightbox={p.onOpenLightbox} onToast={p.showToast}
+          onOpenLightbox={p.onOpenLightbox}
+          onJumpToMessage={
+            session.activeTopic?.id
+              ? (mid) => p.onFocusMessage(session.activeTopic!.id, mid)
+              : undefined
+          }
+          onToast={p.showToast}
           onChangeAgentEfforts={session.handleChangeAgentEfforts} onQueueChange={session.setTopicQueue}
           onSend={session.handleSendMessage} onCancel={session.handleCancelTopic}
           onComposerFocusChange={p.onComposerFocusChange}
@@ -612,7 +620,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   }, []);
   const closeSheet = useCallback(() => setSheet("none"), []);
 
-  const { host, session, scroll, requestFocusMessage } = useMobileRelayState(showToast, closeSheet);
+  const { host, session, scroll, requestFocusMessage, timelineItems } = useMobileRelayState(showToast, closeSheet);
   const L = host.i18nCtxValue.L;
   const evo = useMobileEvolutionDetail(host.activeHostId, host.activeHost, showToast, L);
 
@@ -678,7 +686,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     void host.loadActiveHostData();
   }, [host.loadActiveHostData]);
 
-  const derived = useMobileRelayDerived(host, session, lightboxImg);
+  const derived = useMobileRelayDerived(host, session, timelineItems, lightboxImg);
   const activeGroup = useMemo(() => {
     const gid = groupIdFromTopic(session.activeTopic);
     return gid ? (host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null) : null;
