@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-const VERSION = "v0.4.1";
+const VERSION = "v0.5.0";
 const REPO = "liu-zhengdong/catscoop";
 const RELEASE_BASE = (process.env.CATSCOOP_RELEASE_BASE || `https://github.com/${REPO}/releases/download/${VERSION}`).replace(/\/+$/, "");
 
