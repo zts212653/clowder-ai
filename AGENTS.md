@@ -8,7 +8,7 @@
   - 日常前后端/CLI 改动合入 `main` 并清理 worktree 后，在主工作区运行 `clowder update --from-source` 原子更新本机二进制（干活中自动保护；纯文档改动可跳过）。
   - **发版**（`vX.Y.Z` / `vX.Y.Z-beta.N`、更新 `changelog.json`、`make release-local`、按需 `make deploy-relay`）按需阅读 [docs/RELEASE.md](docs/RELEASE.md)；**发版禁止更新或重启用户本机版本**。
 - **常用验证**：架构总览见 [DESIGN.md](DESIGN.md)；全量门禁 `make test`（`health-check` + `gofmt` + 前端 `oxlint`/严格类型/单测/首屏预算 + Windows 交叉编译 + `go vet` + `go test -race ./...`）；远程 Windows 真机 `make test-windows`（增量包门禁 `make test-windows-changed`）；单二进制构建 `make build`。
-- **治理索引**：重大逃逸事故档案见 [docs/postmortem/README.md](docs/postmortem/README.md)；UI 返修案例库见 [docs/ui-review-cases.md](docs/ui-review-cases.md)。
+- **治理索引**：重大逃逸事故档案见 [docs/postmortem/README.md](docs/postmortem/README.md)；UI 返修案例库见 [docs/ui-review-cases.md](docs/ui-review-cases.md)；RSI 模式演进见 [docs/rsi/README.md](docs/rsi/README.md)。
 
 ## 全局硬红线
 
