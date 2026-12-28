@@ -28,8 +28,7 @@ Beta 频道定位为面向作者多机与少量内测桌面端用户的 **1–3 
 - **Beta 客户端 14 天保质期提醒**：预发布版基于内嵌 `buildDate` 计算构建天数；超过 **14 天**仍未升级时，界面展示温和过期提醒引导检查更新（不阻断正常使用，正式版与源码开发版永不触发）。
 - **翻车止血与回退**：若某 Beta 存在严重缺陷，立即在 GitHub 将该 Pre-release 改回 Draft 或删除以阻断新用户拉取，修复后直接向前发 `-beta.(N+1)` 覆盖；确需退回旧正式版时，桌面端下载上一正式版安装包覆盖，CLI 执行 `clowder update --version vX.Y.(Z-1) --force`。
 - **历史兼容代码自然日退役（`compat(sunset: YYYY-MM-DD)`）**：
-  - Beta 之间及 Beta 退回正式版不承诺永久兼容；正式版历史兼容代码、旧迁移分支与旧协议适配统一添加注释标记 `// compat(sunset: YYYY-MM-DD)`（Shell 脚本用 `# compat(sunset: YYYY-MM-DD)`）。
-  - `make health-check`（`scripts/health/check.mjs`）自动扫描到期标记：距离退役日 ≤14 天输出非阻塞预警，超过自然日或日期格式非法直接红灯阻断，强制清理历史包袱。
+  - Beta 之间及 Beta 退回正式版不承诺永久兼容；正式版历史兼容代码、旧迁移分支与旧协议适配统一添加注释标记 `// compat(sunset: YYYY-MM-DD)`（Shell 脚本用 `# compat(sunset: YYYY-MM-DD)`），便于检索并按期清理历史包袱。
   - 需大范围清理远古 SQLite 历史迁移时，配合 `PRAGMA user_version` 校验最低支持世代，对超期古董库明确提示先经最后过渡版打开一次再升级，禁止静默损坏数据。
 
 ## 3. 本机一键发布全平台产物
