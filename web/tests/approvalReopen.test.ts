@@ -5,7 +5,10 @@ import {
   classifyApprovalState,
   isReopenableApproval,
 } from "../src/lib/approvalCard.ts";
-import { approvalBelongsToPending, buildInboxPendingEntries, countUnreadBadgeTopics } from "../src/lib/inbox.ts";
+import {
+  approvalBelongsToPending, buildInboxPendingEntries, countUnreadBadgeTopics,
+  resolveTopicAttentionTargets, resolveTopicPrimaryAttentionMessageId,
+} from "../src/lib/inbox.ts";
 import { makeApproval, makeTopic } from "./_helpers.ts";
 
 const legacyFailedEvolution = () =>
@@ -74,6 +77,16 @@ test("a topic with a needs-re-confirm card is not duplicated as a generic ping r
   assert.equal(entries[0].kind, "action");
 });
 
+test("notification clicks focus the recoverable card until it settles, then fall back to the ping", () => {
+  const card = { ...legacyFailedEvolution(), cardMessageId: "review", sourceMessageId: "draft" };
+  const topic = makeTopic({ id: card.topicId, status: "needs_reply", attentionMessageId: "ping" });
+  const unrelated = { ...card, id: "other", topicId: "other-topic", cardMessageId: "elsewhere" };
+  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [unrelated, card]), "review");
+  assert.deepEqual(resolveTopicAttentionTargets(topic, [card]), ["review", "ping"]);
+  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, cardMessageId: "" }]), "draft");
+  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, execStatus: "succeeded" }]), "ping");
+  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, actionType: "schedule.create" }]), "ping");
+});
 test("approvalBelongsToPending keeps the live SSE merge in sync with the server inbox", () => {
   // Pending cards and reopenable evolution cards go to the pending list; everything else to history.
   assert.equal(approvalBelongsToPending(makeApproval({ status: "pending" })), true);

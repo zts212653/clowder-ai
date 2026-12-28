@@ -38,7 +38,7 @@ export function buildInboxPendingEntries(
   for (const a of pendingApprovals) {
     // Pending cards, plus approved+failed evolution cards the server surfaces here as
     // "needs re-confirm" (they are actionable: reopen → review latest → re-confirm).
-    if (a.status !== "pending" && !isReopenableApproval(a)) continue;
+    if (!approvalBelongsToPending(a)) continue;
     topicsWithPendingApprovals.add(a.topicId);
     const reconfirm = isReopenableApproval(a);
     entries.push({
@@ -129,8 +129,7 @@ export function resolveTopicAttentionTargets(
   }
 
   const topicPending = pendingApprovals
-    .filter((a) => a.status === "pending" && a.topicId === topic.id)
-    .slice()
+    .filter((a) => a.topicId === topic.id && approvalBelongsToPending(a))
     .sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""));
   for (const a of topicPending) {
     push(a.cardMessageId || a.sourceMessageId);
