@@ -265,7 +265,6 @@ export function formatMarkdownSummary(result, meta = {}) {
 const BENCH_OVERRIDES = [
   { pkg: "./internal/server", name: "BenchmarkHTTPListMessagesPageHeavyTools", cpu: 1, benchtime: "20x", count: 3 },
   { pkg: "./internal/server", name: "BenchmarkPublishWorkFromLocal/512MiB", cpu: 1, benchtime: "5x", count: 3 },
-  { pkg: "./internal/server", name: "BenchmarkHTTPListTopics300", cpu: 1, benchtime: "20x", count: 3 },
 ];
 
 export function selectBenchOverrides(packages) {

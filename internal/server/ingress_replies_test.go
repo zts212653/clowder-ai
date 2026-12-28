@@ -36,6 +36,13 @@ func TestIngressReplyStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	deadline := func(r *http.Request) { *r = *r.WithContext(ctx) }
+	assertClosed := func(id, cursor string) {
+		t.Helper()
+		rec := doReq(t, h, "GET", url+"?requestMessageId="+id, nil, auth, deadline, withHeader("Last-Event-ID", cursor))
+		if ctx.Err() != nil || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "event: reply") {
+			t.Fatalf("expected empty stream for %s: %d %s %v", id, rec.Code, rec.Body.String(), ctx.Err())
+		}
+	}
 	var after string
 	for i := range 2 {
 		var res engine.EventResult
@@ -52,7 +59,11 @@ func TestIngressReplyStream(t *testing.T) {
 		if rec.Code != 200 || !strings.Contains(body, "id: "+after+"\nevent: reply\n") || !strings.Contains(body, `"final":true`) || !strings.Contains(body, res.MessageID) {
 			t.Fatalf("%d: %s", i, body)
 		}
+		assertClosed(res.MessageID, after)
 	}
+	var recorded engine.EventResult
+	mustJSON(t, doReq(t, h, "POST", "/api/v1/ingest/pilot", map[string]any{"body": "record", "mode": "record"}, auth), http.StatusAccepted, &recorded)
+	assertClosed(recorded.MessageID, "")
 	local, err := eng.IngestEvent(ctx, engine.EventInput{Local: true, SourceID: "pilot", Targets: []string{"codex"}, Mode: store.EventModeWake, Body: "local"})
 	if err != nil {
 		t.Fatal(err)

@@ -78,6 +78,15 @@ func (s *Server) streamIngressReplies(w http.ResponseWriter, r *http.Request, lo
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for authorized() {
+		// Check pending first: a terminal frame committed between the two
+		// reads must be delivered before we decide to close the stream.
+		pending := true
+		if request != "" {
+			pending, err = s.store.IngressReplyPending(ctx, source, request, local)
+			if err != nil {
+				return
+			}
+		}
 		replies, err := s.store.IngressReplies(ctx, source, request, local, after)
 		if err != nil {
 			return
@@ -99,6 +108,9 @@ func (s *Server) streamIngressReplies(w http.ResponseWriter, r *http.Request, lo
 		if len(replies) > 0 {
 			continue
 		}
+		if !pending {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -113,9 +125,6 @@ func (s *Server) streamIngressReplies(w http.ResponseWriter, r *http.Request, lo
 				return
 			}
 			flusher.Flush()
-			if err = s.engine.RecoverIngressReplies(ctx, source); err != nil {
-				return
-			}
 		}
 	}
 }

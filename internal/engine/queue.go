@@ -181,6 +181,9 @@ func (e *Engine) DeleteTopicQueueEntry(ctx context.Context, topicID, entryID str
 	}
 	e.publishQueueUpdated(topicID)
 	e.scheduleDrainTopic(topicID)
+	// Removing a queued target may leave an ingress chain with no remaining hop, so the
+	// external subscriber must be told instead of waiting for a reply that never comes.
+	e.recordIngressReplies(topicID)
 	snap, err := e.buildQueueSnapshot(ctx, topicID)
 	if err != nil {
 		return DeleteQueueResult{}, err
@@ -202,6 +205,9 @@ func (e *Engine) ClearTopicQueue(ctx context.Context, topicID string) (TopicQueu
 	// If queue was paused and is now empty, clear pause state so future entries behave cleanly.
 	_, _ = e.store.SetTopicQueuePaused(ctx, topicID, false, "")
 	e.publishQueueUpdated(topicID)
+	// Clearing the queue drops every pending hop at once; re-evaluate ingress roots here
+	// rather than relying on a periodic heartbeat sweep.
+	e.recordIngressReplies(topicID)
 	return e.buildQueueSnapshot(ctx, topicID)
 }
 

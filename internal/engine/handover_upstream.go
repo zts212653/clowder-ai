@@ -164,6 +164,11 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 				onDrained(ev.TopicID, ev.AgentID, ev.MessageID)
 			}
 		}
+		// A bridged slot that finished upstream may be the last hop of an ingress
+		// chain; outside the draining branch nothing else re-evaluates the topic.
+		if removed && ev.TopicID != "" {
+			e.recordIngressReplies(ev.TopicID)
+		}
 	case "delegate":
 		if e.isDraining() {
 			if onDel := e.getOnDelegate(); onDel != nil {
@@ -320,6 +325,13 @@ func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
 			continue
 		}
 		e.settleWorkingTopicIfIdle(topicID)
+	}
+	// Every abandoned topic just changed shape (interrupted slots or a settled idle):
+	// re-evaluate ingress roots so external subscribers observe the terminal error or
+	// completion. While draining this only advances progress cursors; the terminal
+	// cursor is recorded by RecoverIngressReplies once the handover finishes.
+	for _, topicID := range abandonedTopics {
+		e.recordIngressReplies(topicID)
 	}
 }
 

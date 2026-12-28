@@ -31,6 +31,15 @@ const pendingRoots = `SELECT DISTINCT r.topic_id FROM event_receipts r JOIN mess
  WHERE r.woke=1 AND e.sender_type='event' AND e.channel='public' AND json_valid(e.event_meta_json)
  AND json_extract(e.event_meta_json,'$.replyFinal') IS NULL AND json_extract(e.event_meta_json,'$.replyTracked')=1`
 
+// IngressReplyPending applies the same source and loopback boundary as replay.
+func (s *Store) IngressReplyPending(ctx context.Context, source, request string, local bool) (bool, error) {
+	var pending bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(`+pendingRoots+`
+ AND r.source_id=? AND e.id=? AND e.event_meta_json->>'sourceId'=r.source_id
+ AND coalesce(e.event_meta_json->>'local',0)=?)`, source, request, local).Scan(&pending)
+	return pending, err
+}
+
 func (s *Store) PendingIngressTopics(ctx context.Context, source string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, pendingRoots+` AND r.source_id=?`, source)
 	if err != nil {
@@ -67,21 +76,23 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
  WHERE m.topic_id=? AND m.channel='public' AND m.sender_type IN ('agent','system')
  ) SELECT c.root,m.id,m.status,m.ping_reason!='',json_extract(e.event_meta_json,'$.sourceId'),
  EXISTS(SELECT 1 FROM json_each(e.event_meta_json,'$.replies') j WHERE j.value->>'id'=m.id),
- EXISTS(SELECT 1 FROM queue_entries q JOIN chain p ON q.source_message_id=p.id WHERE q.topic_id=m.topic_id AND p.root=c.root),t.status
- FROM chain c JOIN messages m ON m.id=c.id JOIN messages e ON e.id=c.root JOIN topics t ON t.id=m.topic_id
+ EXISTS(SELECT 1 FROM queue_entries q JOIN chain p ON q.source_message_id=p.id WHERE q.topic_id=m.topic_id AND p.root=c.root),
+ EXISTS(SELECT 1 FROM approvals a JOIN chain p ON p.id IN (a.source_message_id,a.card_message_id)
+        WHERE a.topic_id=m.topic_id AND p.root=c.root AND a.status='pending')
+ FROM chain c JOIN messages m ON m.id=c.id JOIN messages e ON e.id=c.root
  WHERE m.sender_type='agent' OR (m.id=c.root AND NOT EXISTS(SELECT 1 FROM chain child WHERE child.root=c.root AND child.id!=c.root))
  ORDER BY c.root,coalesce(nullif(m.updated_at,''),m.created_at),m.seq`, topic, topic)
 	if err != nil {
 		return nil, true, err
 	}
 	type entry struct {
-		root, id, status, source, topicStatus string
-		ping, recorded, queued                bool
+		root, id, status, source                 string
+		ping, recorded, queued, awaitingApproval bool
 	}
 	var list []entry
 	for rows.Next() {
 		var a entry
-		if err = rows.Scan(&a.root, &a.id, &a.status, &a.ping, &a.source, &a.recorded, &a.queued, &a.topicStatus); err != nil {
+		if err = rows.Scan(&a.root, &a.id, &a.status, &a.ping, &a.source, &a.recorded, &a.queued, &a.awaitingApproval); err != nil {
 			rows.Close()
 			return nil, true, err
 		}
@@ -92,6 +103,7 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 		return nil, true, err
 	}
 	var sources []string
+	var cursor int64
 	for len(list) > 0 {
 		n := 1
 		for n < len(list) && list[n].root == list[0].root {
@@ -100,13 +112,17 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 		group := list[:n]
 		list = list[n:]
 		last := group[n-1]
-		final := settled && !last.queued && last.topicStatus != "working"
+		final := settled && !last.queued
 		status := "complete"
-		for _, a := range group {
+		failed := -1
+		for i, a := range group {
+			if a.status == "error" || a.status == "interrupted" {
+				failed = i
+			}
 			if a.status == "streaming" {
 				final = false
 			}
-			if a.ping {
+			if a.ping || a.awaitingApproval {
 				status = "needs_reply"
 			}
 		}
@@ -115,10 +131,15 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 		if last.id == last.root && !final {
 			continue
 		}
-		if last.id == last.root || last.status == "error" || last.status == "interrupted" || last.topicStatus == "error" {
+		if last.id == last.root || failed >= 0 {
 			status = "error"
-		} else if last.topicStatus == "needs_reply" {
-			status = "needs_reply"
+		}
+		// Keep the actual failed message (including its diagnostic) as the
+		// terminal reference even if another parallel worker finished later.
+		if final && failed >= 0 && failed != n-1 {
+			failure := group[failed]
+			copy(group[failed:], group[failed+1:])
+			group[n-1] = failure
 		}
 		for i, a := range group {
 			if a.status == "streaming" {
@@ -136,9 +157,21 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 			if terminal {
 				marker = true
 			}
+			// Read the persisted high-water mark once per writing transaction.
+			// The process clock alone can go backwards across a restart.
+			if len(sources) == 0 {
+				err = tx.QueryRowContext(ctx, `SELECT coalesce(max(j.value->>'cursor'),0)
+ FROM event_receipts r JOIN messages e ON e.id=r.message_id
+ JOIN json_each(CASE WHEN json_valid(e.event_meta_json) THEN e.event_meta_json END,'$.replies') j
+ WHERE r.woke=1`).Scan(&cursor)
+				if err != nil {
+					return nil, true, err
+				}
+			}
+			cursor = max(cursor+1, s.nowUTC().UnixNano())
 			_, err = tx.ExecContext(ctx, `UPDATE messages SET event_meta_json=json_set(event_meta_json,
  '$.replies',json_insert(coalesce(json_extract(event_meta_json,'$.replies'),'[]'),'$[#]',json_object('id',?,'cursor',?,'status',?)),
- '$.replyFinal',?) WHERE id=?`, a.id, s.nowUTC().UnixNano(), state, marker, a.root)
+ '$.replyFinal',?) WHERE id=?`, a.id, cursor, state, marker, a.root)
 			if err != nil {
 				return nil, true, fmt.Errorf("record ingress reply: %w", err)
 			}
@@ -155,10 +188,12 @@ func (s *Store) RecordIngressReplies(ctx context.Context, topic string, settled 
 }
 
 func (s *Store) IngressReplies(ctx context.Context, source, request string, local bool, after int64) ([]IngressReply, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT j.value->>'cursor',e.topic_id,e.id,coalesce(e.event_meta_json->>'externalId',''),coalesce(e.event_meta_json->>'topicKey',''),m.id,m.agent_id,m.content,j.value->>'status'
+	rows, err := s.db.QueryContext(ctx, `SELECT j.value->>'cursor',e.topic_id,e.id,coalesce(e.event_meta_json->>'externalId',''),coalesce(e.event_meta_json->>'topicKey',''),m.id,m.agent_id,m.content,j.value->>'status',
+ CASE WHEN j.value->>'status'='error' THEN coalesce(m.error_text,'') ELSE '' END
  FROM event_receipts r JOIN messages e ON e.id=r.message_id AND e.topic_id=r.topic_id
- JOIN json_each(e.event_meta_json,'$.replies') j JOIN messages m ON m.id=j.value->>'id' AND m.topic_id=e.topic_id
- WHERE r.source_id=? AND r.woke=1 AND e.sender_type='event' AND e.channel='public' AND e.event_meta_json->>'sourceId'=r.source_id
+ JOIN json_each(CASE WHEN json_valid(e.event_meta_json) THEN e.event_meta_json END,'$.replies') j ON j.type='object'
+ JOIN messages m ON m.id=j.value->>'id' AND m.topic_id=e.topic_id
+ WHERE r.source_id=? AND r.woke=1 AND e.sender_type='event' AND e.channel='public' AND json_valid(e.event_meta_json) AND e.event_meta_json->>'sourceId'=r.source_id
  AND coalesce(e.event_meta_json->>'local',0)=? AND (?='' OR e.id=?) AND (m.sender_type='agent' OR m.id=e.id) AND m.channel='public'
  AND j.value->>'cursor'>? ORDER BY 1 LIMIT 32`, source, local, request, request, after)
 	if err != nil {
@@ -168,14 +203,14 @@ func (s *Store) IngressReplies(ctx context.Context, source, request string, loca
 	var out []IngressReply
 	for rows.Next() {
 		a := IngressReply{SourceID: source}
-		if err = rows.Scan(&a.Cursor, &a.TopicID, &a.RequestMessageID, &a.ExternalID, &a.TopicKey, &a.MessageID, &a.AgentID, &a.Content, &a.Status); err != nil {
+		if err = rows.Scan(&a.Cursor, &a.TopicID, &a.RequestMessageID, &a.ExternalID, &a.TopicKey, &a.MessageID, &a.AgentID, &a.Content, &a.Status, &a.Error); err != nil {
 			return nil, err
 		}
 		a.Final = a.Status != "progress"
 		if a.MessageID == a.RequestMessageID {
 			a.Content = ""
 			a.Error = "wake ended without a reply"
-		} else if a.Status == "error" {
+		} else if a.Status == "error" && a.Error == "" {
 			a.Error = "agent turn failed or interrupted"
 		}
 		out = append(out, a)
