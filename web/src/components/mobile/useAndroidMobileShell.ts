@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Topic } from "../../lib/api";
 import {
+  checkAndroidUpdate,
   clearAndroidNotification,
   drainPendingAndroidEvents,
   fetchAndroidSharedFiles,
@@ -8,6 +9,7 @@ import {
   registerAndroidBackHandler,
   sendAndroidNotification,
   subscribeAndroidEvents,
+  supportsAndroidSelfUpdate,
   updateAndroidKeepAliveStatus,
   type AndroidNativeEvent,
   type AndroidSharePayload,
@@ -260,6 +262,12 @@ export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {
 
   useAndroidBackAndEvents(optsRef, setPendingShare);
   useAndroidAlertsAndKeepAlive(opts);
+
+  useEffect(() => {
+    if (!supportsAndroidSelfUpdate()) return;
+    const timer = window.setTimeout(() => checkAndroidUpdate(false), 2500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const share = pendingShareRef.current;

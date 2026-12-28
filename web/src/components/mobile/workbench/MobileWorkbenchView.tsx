@@ -1,7 +1,6 @@
 import {
   BarChart3,
   Brain,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -11,9 +10,11 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { hasAndroidUpdateReady } from "../../../lib/androidBridge";
 import type { Agent } from "../../../lib/api";
 import type { RelayHostState } from "../../../lib/relayClient";
 import type { MobileWorkbenchSection } from "../mobileTypes";
+import { MobileHostPill, useAndroidUpdateState } from "../MobileTabChrome";
 import { MobileCompanionMemoryPage } from "./MobileCompanionMemoryPage";
 import { MobileLongTermMemoryPage } from "./MobileLongTermMemoryPage";
 import { MobileProfilesPage } from "./MobileProfilesPage";
@@ -47,17 +48,18 @@ function MobileWorkbenchHome({
   onChangeSection: (next: MobileWorkbenchSection) => void;
   onOpenDevices: () => void;
 }) {
+  const updateState = useAndroidUpdateState();
+  const hasUpdate = hasAndroidUpdateReady(updateState);
   return (
     <div className="m-tab-page">
       <header className="m-page-header">
         <h1 className="m-page-title">{L("工作台", "Workbench")}</h1>
-        <button type="button" className="m-host-pill" onClick={onOpenDevices}>
-          <span className={`m-dot ${activeHost?.online ? "is-on" : "is-idle"}`} />
-          <span className="m-host-pill-name">
-            {activeHost?.deviceName ?? L("设备与外观", "Devices")}
-          </span>
-          <ChevronDown size={13} />
-        </button>
+        <MobileHostPill
+          activeHost={activeHost}
+          hostConnecting={false}
+          L={L}
+          onOpenDevices={onOpenDevices}
+        />
       </header>
 
       <div className="m-page-scroll">
@@ -158,11 +160,14 @@ function MobileWorkbenchHome({
             <span className="m-bs-row-main">
               <span className="m-bs-row-title">{L("设备配对与外观", "Devices & Appearance")}</span>
               <span className="m-bs-row-sub">
-                {activeHost
-                  ? L(`当前连接：${activeHost.deviceName}`, `Connected: ${activeHost.deviceName}`)
-                  : L("扫码连接你的电脑", "Pair your computer")}
+                {hasUpdate && updateState?.latestVersion
+                  ? L(`发现客户端新版 v${updateState.latestVersion}`, `App update v${updateState.latestVersion} available`)
+                  : activeHost
+                    ? L(`当前连接：${activeHost.deviceName}`, `Connected: ${activeHost.deviceName}`)
+                    : L("扫码连接你的电脑", "Pair your computer")}
               </span>
             </span>
+            {hasUpdate && <span className="m-dev-update-pill">{L("有更新", "Update")}</span>}
             <ChevronRight size={15} className="m-wb-chev" />
           </button>
           <div className="m-bs-div" />
