@@ -60,6 +60,20 @@ func TestAllBuiltinHarnessesCLIUpdateParity(t *testing.T) {
 	}
 }
 
+func TestCodeArtsManifestVersion(t *testing.T) {
+	t.Parallel()
+	manifest := `[
+		{"os":"darwin","arch":"arm64","url":"https://obs.example/codearts-install-26.12.8.5-darwin-arm64.tar.gz"},
+		{"os":"win32","arch":"x64","url":"https://obs.example/codearts-install-26.12.8.5-win32-x64.zip"}
+	]`
+	if v, ok := parseCodeArtsManifestVersion([]byte(manifest), "darwin", []string{"arm64"}); !ok || v != "26.12.8" {
+		t.Fatalf("darwin/arm64 = (%q, %v), want 26.12.8", v, ok)
+	}
+	if v, ok := parseCodeArtsManifestVersion([]byte(manifest), "win32", []string{"x64", "x64-baseline"}); !ok || v != "26.12.8" {
+		t.Fatalf("win32/x64 = (%q, %v), want 26.12.8", v, ok)
+	}
+}
+
 func TestVersionComparisonAndParsing(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

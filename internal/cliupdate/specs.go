@@ -182,7 +182,8 @@ func builtinSpecDefs() map[string]Spec {
 			InstallHint: "npm install -g @tencent-ai/codebuddy-code",
 			InstallURL:  "https://www.codebuddy.ai/cli",
 		},
-		"trae": traeSpecDef(),
+		"trae":     traeSpecDef(),
+		"codearts": codeartsSpecDef(),
 	}
 	return defs
 }
@@ -245,6 +246,30 @@ func codexSpecDef() Spec {
 			}
 			return nil
 		},
+	}
+}
+
+func codeartsSpecDef() Spec {
+	const (
+		unixScript = `sh -c "$(curl -L https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.sh)"`
+		winScript  = `irm https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.ps1 | iex`
+	)
+	return Spec{
+		InstallHint: unixScript,
+		InstallURL:  "https://www.huaweicloud.com/product/codearts.html",
+		InstallScript: &InstallScript{
+			Unix:    unixScript,
+			Windows: winScript,
+			Source:  "huaweicloud.com",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.Contains(lower, "/.codeartsdoer/") || strings.Contains(lower, "/codearts") {
+				return []string{bin, "upgrade"}
+			}
+			return nil
+		},
+		LatestFunc: fetchCodeArtsLatest,
 	}
 }
 

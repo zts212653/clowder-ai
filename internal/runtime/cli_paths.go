@@ -227,6 +227,14 @@ func traeCLIHomeDir(getenv func(string) string) string {
 	return filepath.Join(base, "cli")
 }
 
+// CodeArtsConfigDir resolves the active Huawei Cloud CodeArts CLI directory
+// (KERNEL_CONFIG_DIR or ~/.codeartsdoer).
+func CodeArtsConfigDir() string { return codeartsConfigDir(os.Getenv) }
+
+func codeartsConfigDir(getenv func(string) string) string {
+	return envOrHomeSubdir(getenv, "KERNEL_CONFIG_DIR", ".codeartsdoer")
+}
+
 func envOrHomeSubdir(getenv func(string) string, envKey string, elems ...string) string {
 	if envKey != "" && getenv != nil {
 		if v := strings.TrimSpace(getenv(envKey)); v != "" {

@@ -946,3 +946,42 @@ func TestManifestUnifiedConfigDirAndValidation(t *testing.T) {
 		}
 	}
 }
+
+// serial: mutates global plugin registries via resetPluginRegistries.
+func TestSupersededLegacyPluginGracefulTransition(t *testing.T) {
+	pluginsDir := t.TempDir()
+	legacyDir := filepath.Join(pluginsDir, "codearts")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"schemaVersion":1,"id":"codearts","version":"1.1.1","name":"CodeArts","kind":"cli-harness","binary":{"name":"codearts"},"runtime":{"protocol":"acp"}}`
+	if err := os.WriteFile(filepath.Join(legacyDir, ManifestFileName), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runners := runtime.NewDefaultRegistry()
+	resetPluginRegistries(t, runners)
+	mgr := NewManager(pluginsDir, runners)
+	mgr.Reload()
+
+	list := mgr.List()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 plugin entry, got %d", len(list))
+	}
+	got := list[0]
+	if !got.SupersededByBuiltin || got.Status != "builtin" || got.Enabled || got.Error != "" {
+		t.Fatalf("expected graceful superseded builtin status without error, got %+v", got)
+	}
+	if _, err := mgr.SetEnabled("codearts", true); err == nil {
+		t.Fatal("expected enabling a superseded plugin to fail")
+	}
+	// Built-in runner must remain intact and never shadowed by legacy plugin.
+	if len(runtime.PluginSpecs()) != 0 {
+		t.Fatalf("superseded plugin must not register runtime specs: %+v", runtime.PluginSpecs())
+	}
+	if err := mgr.Remove("codearts"); err != nil {
+		t.Fatalf("Remove legacy superseded plugin failed: %v", err)
+	}
+	if len(mgr.List()) != 0 {
+		t.Fatalf("expected legacy plugin removed, got %+v", mgr.List())
+	}
+}

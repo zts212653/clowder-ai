@@ -56,6 +56,8 @@ func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (
 		return m.preparePiProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
 	case AdapterOpenCode:
 		return m.prepareOpenCodeProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
+	case AdapterCodeArts:
+		return m.prepareCodeArtsProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
 	default:
 		if ps, ok := snapshotPluginProviderSyncers()[strings.ToLower(strings.TrimSpace(adapter))]; ok && ps.PrepareProviderKeyRuntime != nil {
 			env, strip, err := ps.PrepareProviderKeyRuntime(prov, key, profileDir)
@@ -165,7 +167,7 @@ func (m *Manager) removeProviderKeyProfileDirs(providerID, keyID string) {
 		return
 	}
 	sub := "provkey-" + providerID + "-" + keyID
-	for _, adp := range []string{AdapterPi, AdapterOpenCode, AdapterDeepSeek} {
+	for _, adp := range []string{AdapterPi, AdapterOpenCode, AdapterDeepSeek, AdapterCodeArts} {
 		_ = procutil.RemoveAll(m.accountProfileDir(adp, sub))
 	}
 	for adp := range snapshotPluginProviderSyncers() {

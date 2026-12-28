@@ -183,6 +183,16 @@ export const DEFAULT_CAT_CAFE_PRESETS: CatCafePreset[] = [
     avatar: "/avatars/cats/trae.jpg",
     accentColor: "#16A34A",
   },
+  {
+    adapter: "codearts",
+    nickname: "道道",
+    nicknameEn: "Dao",
+    breed: "蓝双布偶猫",
+    breedEn: "Blue Bicolor Ragdoll",
+    minimalName: "CodeArts",
+    avatar: "/avatars/cats/codearts.jpg",
+    accentColor: "#1677FF",
+  },
 ];
 
 export function localizeCatCafePresets(

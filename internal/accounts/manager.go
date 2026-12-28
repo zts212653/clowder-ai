@@ -77,6 +77,8 @@ type Manager struct {
 	geminiBaseURL        string
 	googleAIUltraBaseURL string
 	agyCodeAssistBaseURL string
+	codeartsInferHubURL  string
+	codeartsOpenGWURL    string
 	codexHomeFn          func() string
 	claudeDirFn          func() string
 	claudeProfilePathFn  func() string
@@ -96,6 +98,7 @@ type Manager struct {
 	codebuddyConfigDirFn func() string
 	traeHomeFn           func() string
 	traeCLIHomeFn        func() string
+	codeartsConfigDirFn  func() string
 	magpieLoginsPathFn   func() string
 	allowKeychain        bool
 	devinLiveSwapForTest bool
@@ -185,6 +188,7 @@ func NewManager(vaultPath string) *Manager {
 		codebuddyConfigDirFn: defaultCodeBuddyConfigDir,
 		traeHomeFn:           defaultTraeHome,
 		traeCLIHomeFn:        defaultTraeCLIHome,
+		codeartsConfigDirFn:  defaultCodeArtsConfigDir,
 		magpieLoginsPathFn:   defaultMagpieLoginsPath,
 		allowKeychain:        flag.Lookup("test.v") == nil,
 		runCmdFn:             runCmdDefault,

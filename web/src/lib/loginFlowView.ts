@@ -84,6 +84,8 @@ export function terminalLoginCommandForAdapter(
       return "codebuddy";
     case "trae":
       return "traecli login --personal";
+    case "codearts":
+      return "codearts auth login";
     default: {
       const bin = binary?.trim() || id || "cli";
       return `${bin} login`;

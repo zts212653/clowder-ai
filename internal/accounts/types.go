@@ -23,6 +23,7 @@ const (
 	AdapterQwen        = "qwen"
 	AdapterCodeBuddy   = "codebuddy"
 	AdapterTrae        = "trae"
+	AdapterCodeArts    = "codearts"
 
 	AuthKindOAuth      = "oauth"
 	AuthKindSetupToken = "setup_token"

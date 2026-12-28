@@ -110,6 +110,7 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
 	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
 	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
+	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// 1. Antigravity: live token + isolated import + switch
@@ -257,6 +258,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
 	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
 	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
+	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// Seed host configs to verify they are preserved in isolated profiles.
@@ -335,6 +337,10 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		ID: "trae-a", Adapter: AdapterTrae, User: "trae@test", Email: "trae@test", Alias: "TRAE A", InPool: true,
 		Auth: json.RawMessage(`{"auth_mode":"trae","trae":{"access_token":"trae-tok-a","user_email":"trae@test","user_id":"u1"}}`),
 	}
+	codeartsAcc := Account{
+		ID: "codearts-a", Adapter: AdapterCodeArts, User: "ca-user", Alias: "CodeArts A", InPool: true,
+		Auth: json.RawMessage(`{"inferhub-provider":{"type":"oauth","access":"{\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}","refresh":"REF","accountId":"{\"user_name\":\"ca-user\"}"}}`),
+	}
 	lapsedAcc := Account{
 		ID: "codex-lapsed", Adapter: AdapterCodex, User: "old@codex.test", Alias: "Expired", Lapsed: "401 expired",
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
@@ -346,7 +352,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		Accounts: []Account{
 			codexA, codexB, claudeOAuth, claudeSetup, dshKey, agyAcc, grokAcc,
 			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc,
-			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, lapsedAcc,
+			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, codeartsAcc, lapsedAcc,
 		},
 	})
 	m.mu.Unlock()
@@ -368,6 +374,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		AdapterQwen:        qwenAcc,
 		AdapterCodeBuddy:   codebuddyAcc,
 		AdapterTrae:        traeAcc,
+		AdapterCodeArts:    codeartsAcc,
 	}
 	for _, sp := range clowderruntime.BuiltinSpecs() {
 		acc, ok := byAdapter[sp.ID]

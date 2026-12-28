@@ -330,6 +330,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 	workbuddyDir := p.envDir("WORKBUDDY_CONFIG_DIR", filepath.Join(p.homeDir, ".workbuddy"))
 	cursorDir := p.envDir("CURSOR_CONFIG_DIR", filepath.Join(p.homeDir, ".cursor"))
 	opencodeDir := filepath.Join(p.homeDir, ".config", "opencode")
+	codeartsDir := p.envDir("KERNEL_CONFIG_DIR", filepath.Join(p.homeDir, ".codeartsdoer"))
 
 	return []*Target{
 		{
@@ -406,6 +407,15 @@ func (p targetProbe) detectIDETargets() []*Target {
 			MCPPath:          filepath.Join(opencodeDir, "opencode.json"),
 			MCPFormat:        fmtOpenCode,
 			SkillsDir:        filepath.Join(opencodeDir, "skills"),
+		},
+		{
+			ID:               "codearts",
+			Name:             "CodeArts",
+			Installed:        p.installed(p.hasRuntimeAdapter("codearts"), p.hasDir(codeartsDir)),
+			InstructionsPath: filepath.Join(codeartsDir, "AGENTS.md"),
+			MCPPath:          filepath.Join(codeartsDir, "codearts_cli.json"),
+			MCPFormat:        fmtOpenCode,
+			SkillsDir:        filepath.Join(codeartsDir, "skills"),
 		},
 	}
 }

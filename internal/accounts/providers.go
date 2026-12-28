@@ -125,6 +125,10 @@ func builtinProviderTargetSyncers() map[string]providerTargetSyncer {
 			configHint: "~/.local/share/opencode/auth.json",
 			sync:       syncOpenCodeProviders,
 		},
+		AdapterCodeArts: {
+			configHint: "~/.codeartsdoer/codearts_cli.json（同步时自动注册白名单复活插件，重启不丢失）",
+			sync:       syncCodeArtsProviders,
+		},
 	}
 }
 
