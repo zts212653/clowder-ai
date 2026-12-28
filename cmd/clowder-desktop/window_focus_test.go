@@ -391,6 +391,7 @@ func TestWinFocusDeferrerWorkAreaRefreshCoalescesAndRepairsDrift(t *testing.T) {
 	}
 }
 func TestNormalFirstShowFitsWorkArea(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ window, work, want winRect }{
 		{winRect{-9, -33, 1288, 704}, winRect{0, 0, 1280, 672}, winRect{0, 0, 1280, 672}},
 		{winRect{-1500, 15, -600, 815}, winRect{-1600, 40, 0, 760}, winRect{-1500, 40, -600, 760}},
