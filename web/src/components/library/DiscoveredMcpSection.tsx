@@ -8,6 +8,7 @@ import {
   type LibraryViewData,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { Checkbox } from "../../ui/Checkbox";
 import { AgentBrandIcon } from "./LibraryAgentIcons";
 import { canTakeoverVariant, safeVariantAgents } from "./mcpDedupHelpers";
 import type { LibraryNotice } from "./helpers";
@@ -211,8 +212,8 @@ export function DiffTargetFooter({
             const checked = validTargets.includes(id);
             return (
               <label key={id} className={`lib-diff-pill${checked ? " is-checked" : ""}`}>
-                <input
-                  type="checkbox"
+                <Checkbox
+                  size="sm"
                   checked={checked}
                   onChange={() => onToggleAgent(id)}
                 />

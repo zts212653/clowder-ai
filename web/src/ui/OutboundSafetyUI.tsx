@@ -1,6 +1,7 @@
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { Checkbox } from "./Checkbox";
 import "./OutboundSafetyUI.css";
 
 export type AutoAllowDangerKind = "friend_auto" | "direct_friends" | "group_friends" | "group_all";
@@ -157,15 +158,16 @@ export function AutoAllowDangerModal({
             <li key={item}>{item}</li>
           ))}
         </ul>
-        <label className="safety-modal-ack">
-          <input
-            type="checkbox"
-            checked={acked}
-            disabled={busy}
-            onChange={(e) => setAcked(e.target.checked)}
-          />
-          <span>{ackLabel}</span>
-        </label>
+        <Checkbox
+          className="safety-modal-ack"
+          tone="danger"
+          align="top"
+          checked={acked}
+          disabled={busy}
+          onChange={setAcked}
+        >
+          {ackLabel}
+        </Checkbox>
         <div className="safety-modal-foot">
           <button ref={cancelRef} type="button" className="btn" disabled={busy} onClick={onCancel}>
             {cancelLabel}

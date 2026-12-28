@@ -130,11 +130,6 @@
   user-select: none;
 }
 
-.lib-diff-pill input {
-  margin: 0;
-  accent-color: var(--blue);
-}
-
 .lib-diff-pill.is-checked {
   background: var(--paper);
   color: var(--ink-strong);

@@ -37,9 +37,7 @@
 .feedback-section-sub, .feedback-hint { font-size: 0.92857rem; line-height: 1.4; color: var(--ink-3); }
 .feedback-hint { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px; min-width: 0; }
 
-.feedback-check { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; max-width: 100%; font-size: 0.92857rem; color: var(--ink-2); cursor: pointer; }
-.feedback-check > span { min-width: 0; overflow-wrap: anywhere; }
-.feedback-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--blue); flex-shrink: 0; }
+.feedback-check { max-width: 100%; font-size: 0.92857rem; color: var(--ink-2); }
 .feedback-check strong { color: var(--ink-strong); font-weight: 500; }
 
 .feedback-linked {
