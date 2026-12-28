@@ -249,6 +249,12 @@ func TestFriendLANAddressSources(t *testing.T) {
 
 func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
 	t.Parallel()
+	const (
+		chunks    = 36
+		chunkSize = 1024
+		idle      = 400 * time.Millisecond
+		pace      = 25 * time.Millisecond
+	)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -263,9 +269,9 @@ func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		buf := make([]byte, 1024)
+		buf := make([]byte, chunkSize)
 		var total int
-		for total < 10*1024 {
+		for total < chunks*chunkSize {
 			n, rerr := conn.Read(buf)
 			total += n
 			if rerr != nil {
@@ -281,11 +287,11 @@ func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ic := &idleDeadlineConn{Conn: raw, idle: 180 * time.Millisecond}
+	ic := &idleDeadlineConn{Conn: raw, idle: idle}
 	defer ic.Close()
 
 	// Block a concurrent Read (like net/http Transport.readLoop) while streaming writes
-	// for ~400ms (> 2x idle). Active writes must keep extending the shared deadline.
+	// for ~900ms (> 2x idle). Active writes must keep extending the shared deadline.
 	readRes := make(chan error, 1)
 	go func() {
 		var ack [2]byte
@@ -301,12 +307,14 @@ func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
 		readRes <- nil
 	}()
 
-	chunk := bytes.Repeat([]byte("A"), 1024)
-	for i := 0; i < 10; i++ {
+	chunk := bytes.Repeat([]byte("A"), chunkSize)
+	for i := 0; i < chunks; i++ {
 		if _, werr := ic.Write(chunk); werr != nil {
 			t.Fatalf("write %d failed: %v", i, werr)
 		}
-		time.Sleep(40 * time.Millisecond)
+		if i+1 < chunks {
+			time.Sleep(pace)
+		}
 	}
 	if err := <-serverDone; err != nil {
 		t.Fatalf("server failed: %v", err)
