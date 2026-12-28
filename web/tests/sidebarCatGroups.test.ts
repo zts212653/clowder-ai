@@ -6,9 +6,15 @@ import {
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
   resolveDirectFriendPeer,
+  stripFriendTitlePrefix,
   summarizePinnedSection,
   summarizeSocialSection,
 } from "../src/lib/sidebarCatGroups.ts";
+import {
+  extractFriendDeviceIdFromFriendThreadTopic,
+  isSocialFriendMailTopic,
+  isSocialSidebarTopic,
+} from "../src/lib/friendPrivacy.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeGroup(overrides: Partial<CatGroupView> & { id: string; topicId: string }): CatGroupView {
@@ -58,6 +64,56 @@ test("buildSidebarSocialItems merges groups and legacy friends sorted by pinned 
   assert.equal(items[0].pinned, true);
   assert.equal(items[1].isSelected, true);
   assert.equal(items[1].friend?.name, "Landy");
+  assert.equal(items[1].name, "Landy");
+});
+
+test("buildSidebarSocialItems flattens unassigned friend-thread mails with sender metadata and drops project-bound mails", () => {
+  const g1 = makeGroup({ id: "g1", topicId: "t-g1", name: "猫猫观察局" });
+  const g1Topic = makeTopic({ id: "t-g1", externalKey: "clowder:group:g1", lastActivityAt: "2026-12-28T10:00:00Z" });
+  const mailUnread = makeTopic({
+    id: "t-m1",
+    title: "Felix来信：beta.6发版与云端解绑",
+    externalKey: "clowder:friend-thread:dev-felix:ft_1",
+    lastActivityAt: "2026-12-28T12:00:00Z",
+    unreadCount: 2,
+    status: "needs_reply",
+  });
+  const mailBound = makeTopic({
+    id: "t-m2",
+    title: "PR #2741 移动拍照录像复核",
+    externalKey: "clowder:friend-thread:dev-yuki:ft_2",
+    lastActivityAt: "2026-12-28T13:00:00Z",
+    projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+  });
+  const friendsByDeviceId = new Map<string, FriendView>([
+    ["dev-felix", { friendId: "f-felix", deviceId: "dev-felix", name: "Felix", avatar: "emoji:🦊", status: "lan" } as FriendView],
+  ]);
+
+  assert.equal(isSocialFriendMailTopic(mailUnread), true);
+  assert.equal(isSocialSidebarTopic(mailUnread), true);
+  assert.equal(isSocialFriendMailTopic(mailBound), false);
+  assert.equal(isSocialSidebarTopic(mailBound), false);
+  assert.equal(extractFriendDeviceIdFromFriendThreadTopic(mailUnread), "dev-felix");
+  assert.equal(extractFriendDeviceIdFromFriendThreadTopic(makeTopic({ id: "bad", externalKey: "clowder:friend-thread:missingcolon" })), "");
+  assert.equal(stripFriendTitlePrefix("好友 · Felix"), "Felix");
+  assert.equal(stripFriendTitlePrefix("Friend · Bob"), "Bob");
+
+  const items = buildSidebarSocialItems({
+    groups: [g1],
+    friendTopics: [],
+    friendMailTopics: [mailUnread, mailBound],
+    friendsByDeviceId,
+    topicsById: new Map([[g1Topic.id, g1Topic]]),
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+
+  assert.deepEqual(items.map((x) => x.key), ["mail:t-m1", "group:g1"]);
+  assert.equal(items[0].kind, "mail");
+  assert.equal(items[0].friend?.name, "Felix");
+  assert.equal(items[0].friendDeviceId, "dev-felix");
+  assert.equal(items[0].unread, 2);
+  assert.equal(items[0].isNeedsReply, true);
 });
 
 test("summarizeSocialSection and summarizePinnedSection aggregate badges for collapsed headers", () => {
@@ -103,23 +159,24 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
     ["dev-anon-12345678", { friendId: "f-anon", deviceId: "dev-anon-12345678", name: "LocalRemark", status: "relay" } as FriendView],
   ]);
 
-  // 1. Default creator-named 2-person direct group shows peer public displayName.
+  // 1. Default creator-named 2-person direct group shows peer public displayName (no redundant prefix by default).
   const g1 = makeGroup({ id: "g1", topicId: "t1", name: "Alice 的好友对话", members: [me, peerNamed] });
+  assert.equal(resolveCatGroupDisplayName(g1, "dev-me", friends), "Bob");
   assert.equal(resolveCatGroupDisplayName(g1, "dev-me", friends, "好友 · "), "好友 · Bob");
 
   // 2. Peer with blank displayName falls back to local friend remark (never leaks remotely).
   const g2 = makeGroup({ id: "g2", topicId: "t2", name: "好友对话", members: [me, peerBlank] });
-  assert.equal(resolveCatGroupDisplayName(g2, "dev-me", friends, "好友 · "), "好友 · LocalRemark");
+  assert.equal(resolveCatGroupDisplayName(g2, "dev-me", friends), "LocalRemark");
 
   // 3. Peer with generic default name ("我的猫咖") and no local remark falls back to short deviceId.
   const g3 = makeGroup({ id: "g3", topicId: "t3", name: "Alice 的好友对话", members: [me, peerGeneric] });
-  assert.equal(resolveCatGroupDisplayName(g3, "dev-me", friends, "好友 · "), "好友 · dev-gen-");
+  assert.equal(resolveCatGroupDisplayName(g3, "dev-me", friends), "dev-gen-");
 
   // 4. Custom-named 2-person group and 3-person group stay untouched.
   const gCustom = makeGroup({ id: "g4", topicId: "t4", name: "周会碰头", members: [me, peerNamed] });
-  assert.equal(resolveCatGroupDisplayName(gCustom, "dev-me", friends, "好友 · "), "周会碰头");
+  assert.equal(resolveCatGroupDisplayName(gCustom, "dev-me", friends), "周会碰头");
   const gThree = makeGroup({ id: "g5", topicId: "t5", name: "Alice 的好友对话", members: [me, peerNamed, third] });
-  assert.equal(resolveCatGroupDisplayName(gThree, "dev-me", friends, "好友 · "), "Alice 的好友对话");
+  assert.equal(resolveCatGroupDisplayName(gThree, "dev-me", friends), "Alice 的好友对话");
 
   // 5. buildSidebarSocialItems applies per-viewer display name and marks direct chats automatically.
   const gMarkedDirect = makeGroup({ id: "g6", topicId: "t6", name: "自定义同步名", isDirect: true, members: [me, peerNamed] });
@@ -133,16 +190,15 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
     groups: [g1, g2, gCustom],
     friendTopics: [],
     myDeviceId: "dev-me",
-    friendPrefix: "好友 · ",
     friendsByDeviceId: friends,
     topicsById: new Map(),
     activeTopicId: null,
     isTopicSelectionAllowed: true,
   });
   const byKey = new Map(items.map((x) => [x.key, x]));
-  assert.equal(byKey.get("group:g1")?.name, "好友 · Bob");
+  assert.equal(byKey.get("group:g1")?.name, "Bob");
   assert.equal(byKey.get("group:g1")?.isDirect, true);
-  assert.equal(byKey.get("group:g2")?.name, "好友 · LocalRemark");
+  assert.equal(byKey.get("group:g2")?.name, "LocalRemark");
   assert.equal(byKey.get("group:g2")?.friend?.name, "LocalRemark");
   assert.equal(byKey.get("group:g4")?.isDirect, false);
 

@@ -1,5 +1,6 @@
 import {
   isFriendTopic,
+  isSocialFriendMailTopic,
   type CatGroupSnapshot,
   type CatGroupView,
   type FriendView,
@@ -7,11 +8,16 @@ import {
   type Locale,
   type Topic,
 } from "./api.ts";
-import { effectiveReplyPolicy, extractFriendDeviceIdFromTopic } from "./friendPrivacy.ts";
+import {
+  effectiveReplyPolicy,
+  extractFriendDeviceIdFromFriendThreadTopic,
+  extractFriendDeviceIdFromTopic,
+} from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import {
   buildSidebarSocialItems,
   resolveDirectFriendPeer,
+  stripFriendTitlePrefix,
   type SidebarSocialItem,
 } from "./sidebarCatGroups.ts";
 
@@ -29,24 +35,10 @@ export interface MobileFriendsBadgeSummary {
   hasAttention: boolean;
 }
 
-function stripLegacyFriendTitlePrefix(raw: string): string {
-  const trimmed = raw.trim();
-  const prefixes = [
-    tr("好友 · ", "Friend · ", "zh-CN"),
-    tr("好友 · ", "Friend · ", "en"),
-  ];
-  for (const prefix of prefixes) {
-    if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
-      return trimmed.slice(prefix.length).trim();
-    }
-  }
-  return trimmed;
-}
-
 /**
- * Builds the WeChat-style unified mobile conversation list for cat groups and
- * 1:1 friend chats, reusing `buildSidebarSocialItems` so pinned items stay on
- * top and active conversations float immediately to the top on new activity.
+ * Builds the WeChat-style unified mobile conversation list for cat groups, 1:1 friend
+ * chats, and unassigned incoming cat-friend mail threads, reusing `buildSidebarSocialItems`
+ * so pinned items stay on top and active conversations float immediately to the top.
  */
 export function buildMobileSocialConversations(args: {
   groups: readonly CatGroupView[];
@@ -59,6 +51,7 @@ export function buildMobileSocialConversations(args: {
   const activeTopics = args.topics.filter((t) => !t.archived);
   const topicsById = new Map<string, Topic>(activeTopics.map((t) => [t.id, t]));
   const friendTopics = activeTopics.filter((t) => isFriendTopic(t));
+  const friendMailTopics = activeTopics.filter((t) => isSocialFriendMailTopic(t));
   const friendsByDeviceId = new Map<string, FriendView>(
     args.friends.map((f) => [f.deviceId, f]),
   );
@@ -66,7 +59,9 @@ export function buildMobileSocialConversations(args: {
   const items = buildSidebarSocialItems({
     groups: args.groups,
     friendTopics,
+    friendMailTopics,
     myDeviceId: args.myDeviceId,
+    friendPrefix: "",
     friendsByDeviceId,
     topicsById,
     topicPendingCounts: args.topicPendingCounts,
@@ -80,13 +75,18 @@ export function buildMobileSocialConversations(args: {
         ? resolveDirectFriendPeer(item.group, args.myDeviceId, friendsByDeviceId)
         : null;
     const friendDeviceId =
-      item.kind === "friend"
+      item.friendDeviceId ||
+      (item.kind === "friend"
         ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromTopic(item.topic) : ""))
-        : (directPeer?.deviceId ?? "");
+        : item.kind === "mail"
+          ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromFriendThreadTopic(item.topic) : ""))
+          : (directPeer?.deviceId ?? ""));
     const displayName =
       item.kind === "friend"
-        ? item.friend?.name?.trim() || stripLegacyFriendTitlePrefix(item.name)
-        : directPeer?.label || item.name;
+        ? item.friend?.name?.trim() || stripFriendTitlePrefix(item.name)
+        : item.kind === "mail"
+          ? item.name
+          : directPeer?.label || item.name;
     return {
       ...item,
       friend: item.friend ?? directPeer?.friend,
@@ -167,6 +167,7 @@ export function filterMobileConversations(
       );
     }
     if (item.friend) {
+      if (item.friend.name.toLowerCase().includes(q)) return true;
       return item.friend.cats.some((c) => c.name.toLowerCase().includes(q));
     }
     return false;

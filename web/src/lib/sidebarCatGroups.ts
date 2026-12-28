@@ -1,5 +1,9 @@
 import { isAgentReady, type Agent, type CatGroupView, type FriendView, type Topic } from "./api.ts";
-import { effectiveReplyPolicy, extractFriendDeviceIdFromTopic } from "./friendPrivacy.ts";
+import {
+  effectiveReplyPolicy,
+  extractFriendDeviceIdFromFriendThreadTopic,
+  extractFriendDeviceIdFromTopic,
+} from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
 
@@ -7,6 +11,21 @@ const DEFAULT_DIRECT_GROUP_NAME = "好友对话";
 const DEFAULT_DIRECT_GROUP_SUFFIX = " 的好友对话";
 const GENERIC_OWNER_NAMES = new Set(["我的猫咖", "My Clowder"]);
 export const VIRTUAL_FRIEND_DIRECT_GROUP_PREFIX = "friend:";
+
+/** Strips redundant leading "好友 · " / "Friend · " prefix from legacy 1:1 friend topic titles. */
+export function stripFriendTitlePrefix(raw: string): string {
+  const trimmed = raw.trim();
+  const prefixes = [
+    tr("好友 · ", "Friend · ", "zh-CN"),
+    tr("好友 · ", "Friend · ", "en"),
+  ];
+  for (const prefix of prefixes) {
+    if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
+      return trimmed.slice(prefix.length).trim();
+    }
+  }
+  return trimmed;
+}
 
 export function isVirtualFriendDirectGroup(group: Pick<CatGroupView, "id"> | null | undefined): boolean {
   return Boolean(group?.id?.startsWith(VIRTUAL_FRIEND_DIRECT_GROUP_PREFIX));
@@ -180,7 +199,7 @@ export function resolveDirectFriendPeer(
 
 /**
  * Resolves the local display name for a Cat Group.
- * For 1:1 direct friend conversations, derives the peer-facing label ("好友 · <peer>")
+ * For 1:1 direct friend conversations, derives the peer-facing label
  * using local friend remark -> peer public displayName -> short ID,
  * leaving named multi-person groups untouched.
  */
@@ -188,7 +207,7 @@ export function resolveCatGroupDisplayName(
   group: CatGroupView,
   myDeviceId?: string,
   friends?: ReadonlyMap<string, FriendView> | readonly FriendView[],
-  friendPrefix = tr("好友 · ", "Friend · "),
+  friendPrefix = "",
 ): string {
   const peer = resolveDirectFriendPeer(group, myDeviceId, friends);
   if (!peer || !peer.label) return group.name;
@@ -236,12 +255,14 @@ export function writeSidebarSectionCollapsed(state: SidebarSectionCollapsedState
 
 export interface SidebarSocialItem {
   key: string;
-  kind: "group" | "friend";
+  kind: "group" | "friend" | "mail";
   isDirect?: boolean;
   topicId: string;
   topic?: Topic;
   group?: CatGroupView;
   friend?: FriendView;
+  friendDeviceId?: string;
+  peerAvatar?: string;
   name: string;
   pinned: boolean;
   unread: number;
@@ -281,12 +302,14 @@ export function isPrioritySocialItem(item: SidebarSocialItem): boolean {
 }
 
 /**
- * Merges cat groups and non-duplicate legacy 1:1 friend topics into a single
- * unified list sorted by pinned first, then most recent activity descending.
+ * Merges cat groups, non-duplicate legacy 1:1 friend topics, and unassigned incoming
+ * cat-friend mail topics into a single unified list sorted by pinned first, then most
+ * recent activity descending.
  */
 export function buildSidebarSocialItems(args: {
   groups: readonly CatGroupView[];
   friendTopics: readonly Topic[];
+  friendMailTopics?: readonly Topic[];
   myDeviceId?: string;
   friendPrefix?: string;
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
@@ -298,8 +321,9 @@ export function buildSidebarSocialItems(args: {
   const {
     groups,
     friendTopics,
+    friendMailTopics = [],
     myDeviceId,
-    friendPrefix,
+    friendPrefix = "",
     friendsByDeviceId,
     topicsById,
     topicPendingCounts,
@@ -311,17 +335,31 @@ export function buildSidebarSocialItems(args: {
   const directGroupPeerIds = new Set<string>();
   const items: SidebarSocialItem[] = [];
 
+  const buildTopicState = (
+    tp: Topic | undefined,
+    topicId: string,
+    extraWorking = false,
+  ) => {
+    const unread = tp?.unreadCount ?? 0;
+    const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
+    const isError = tp?.status === "error";
+    const isNeedsReply = tp?.status === "needs_reply";
+    return {
+      unread,
+      pendingApprovals,
+      isError,
+      isNeedsReply,
+      hasAttention: isError || isNeedsReply || pendingApprovals > 0,
+      isWorking: Boolean(extraWorking || tp?.status === "working"),
+      isSelected: Boolean(isTopicSelectionAllowed && topicId && activeTopicId === topicId),
+      pinned: Boolean(tp?.pinned && !tp.archived),
+    };
+  };
+
   for (const g of groups) {
     if (g.topicId) groupTopicIds.add(g.topicId);
     const tp = g.topicId ? topicsById.get(g.topicId) : undefined;
-    const unread = tp?.unreadCount ?? 0;
-    const pendingApprovals = g.topicId ? (topicPendingCounts?.get(g.topicId) ?? 0) : 0;
-    const isError = tp?.status === "error";
-    const isNeedsReply = tp?.status === "needs_reply";
-    const hasAttention = isError || isNeedsReply || pendingApprovals > 0;
-    const isWorking = Boolean((g.working && g.working.length > 0) || tp?.status === "working");
-    const isSelected = Boolean(isTopicSelectionAllowed && g.topicId && activeTopicId === g.topicId);
-    const pinned = Boolean(tp?.pinned && !tp.archived);
+    const state = buildTopicState(tp, g.topicId || "", Boolean(g.working && g.working.length > 0));
     const activityAt = tp ? getTopicActivityTimestamp(tp) : g.updatedAt || g.createdAt || "";
 
     const isDirect = isDirectFriendGroup(g, myDeviceId);
@@ -337,44 +375,32 @@ export function buildSidebarSocialItems(args: {
       topic: tp,
       group: g,
       friend: directPeer?.friend,
+      friendDeviceId: directPeer?.deviceId || "",
+      peerAvatar: directPeer?.friend?.avatar || directPeer?.member?.avatar || "",
       name: resolveCatGroupDisplayName(g, myDeviceId, friendsByDeviceId, friendPrefix),
-      pinned,
-      unread,
-      pendingApprovals,
-      isError,
-      isNeedsReply,
-      hasAttention,
-      isWorking,
-      isSelected,
+      ...state,
       activityAt,
     });
   }
 
   for (const tp of friendTopics) {
     if (groupTopicIds.has(tp.id)) continue;
-    const unread = tp.unreadCount ?? 0;
-    const pendingApprovals = topicPendingCounts?.get(tp.id) ?? 0;
-    const isError = tp.status === "error";
-    const isNeedsReply = tp.status === "needs_reply";
-    const hasAttention = isError || isNeedsReply || pendingApprovals > 0;
-    const isWorking = tp.status === "working";
-    const isSelected = Boolean(isTopicSelectionAllowed && activeTopicId === tp.id);
-    const pinned = Boolean(tp.pinned && !tp.archived);
+    const state = buildTopicState(tp, tp.id);
     const friendDeviceId = extractFriendDeviceIdFromTopic(tp);
     // Avoid duplicating a peer in the sidebar when a 2-person direct room already exists,
     // unless this legacy P2P topic is actively selected or has unread/attention signals.
     if (
       friendDeviceId &&
       directGroupPeerIds.has(friendDeviceId) &&
-      !isSelected &&
-      unread === 0 &&
-      !hasAttention &&
-      !isWorking
+      !state.isSelected &&
+      state.unread === 0 &&
+      !state.hasAttention &&
+      !state.isWorking
     ) {
       continue;
     }
     const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
-    const activityAt = getTopicActivityTimestamp(tp);
+    const baseName = friend?.name?.trim() || stripFriendTitlePrefix(tp.title);
 
     items.push({
       key: `friend:${tp.id}`,
@@ -383,16 +409,31 @@ export function buildSidebarSocialItems(args: {
       topicId: tp.id,
       topic: tp,
       friend,
+      friendDeviceId,
+      peerAvatar: friend?.avatar || "",
+      name: friendPrefix ? `${friendPrefix}${baseName}` : baseName,
+      ...state,
+      activityAt: getTopicActivityTimestamp(tp),
+    });
+  }
+
+  for (const tp of friendMailTopics) {
+    if (tp.archived || groupTopicIds.has(tp.id) || (tp.projects?.length ?? 0) > 0) continue;
+    const friendDeviceId = extractFriendDeviceIdFromFriendThreadTopic(tp);
+    const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
+
+    items.push({
+      key: `mail:${tp.id}`,
+      kind: "mail",
+      isDirect: false,
+      topicId: tp.id,
+      topic: tp,
+      friend,
+      friendDeviceId,
+      peerAvatar: friend?.avatar || "",
       name: tp.title,
-      pinned,
-      unread,
-      pendingApprovals,
-      isError,
-      isNeedsReply,
-      hasAttention,
-      isWorking,
-      isSelected,
-      activityAt,
+      ...buildTopicState(tp, tp.id),
+      activityAt: getTopicActivityTimestamp(tp),
     });
   }
 

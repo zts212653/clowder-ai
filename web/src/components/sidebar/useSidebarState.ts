@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { isFriendTopic, isGroupTopic, type Agent, type Project, type Topic } from "../../lib/api";
+import { isSocialSidebarTopic, type Agent, type Project, type Topic } from "../../lib/api";
 import {
   readSidebarSectionCollapsed,
   writeSidebarSectionCollapsed,
@@ -54,7 +54,7 @@ function revealTopic(
   prefs: ReturnType<typeof useSidebarPrefs>,
   projectGroups: SidebarProjectGroup[],
 ) {
-  if (isFriendTopic(target) || isGroupTopic(target)) {
+  if (isSocialSidebarTopic(target)) {
     prefs.expandSection("groups");
     return "groups";
   }
@@ -341,7 +341,7 @@ function useSidebarDerivedViews({
   collapsedParentIds: Record<string, boolean>;
 }) {
   const nonGroupTopics = useMemo(
-    () => topics.filter((t) => !isGroupTopic(t) && !isFriendTopic(t)),
+    () => topics.filter((t) => !isSocialSidebarTopic(t)),
     [topics],
   );
   const { pool, items: filteredItems } = useMemo(
@@ -492,7 +492,7 @@ export function useSidebarState({
   const requestLocateTopic = (topic: Topic) => {
     const target = sidebarLocateTarget(topic.id, topics, topicPendingCounts);
     if (!target) return;
-    if (!isFriendTopic(target) && !isGroupTopic(target)) {
+    if (!isSocialSidebarTopic(target)) {
       const { query, filter, filterActive } = filterState;
       if (query.trim() && !matchesTopicQuery(target, query)) filterState.setQuery("");
       if (filterActive && !filterTopics([target], [], "", filter, companionTopicId, topicPendingCounts).items.length) {
