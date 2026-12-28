@@ -31,7 +31,9 @@ func runRelayCLI(args []string, out io.Writer) error {
 		defaultRoomsDir = filepath.Join(home, ".clowder-relay", "rooms")
 	}
 	roomsDir := fs.String("rooms-dir", defaultRoomsDir, "directory for encrypted group room SQLite & blob store (empty to disable)")
+	maxFileBytes := fs.Int64("max-file-bytes", 0, "per-file plaintext size cap in bytes for relay room/peer blobs (0 = 20 MiB default, -1 = unlimited; or env CLOWDER_RELAY_MAX_FILE_BYTES)")
 	maxTotalBlobBytes := fs.Int64("max-total-blob-bytes", 0, "global encrypted blob disk cap in bytes across all rooms and peer files (0 = 2 GiB default; or env CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES)")
+	maxUploadPerIPDay := fs.Int64("max-upload-bytes-per-ip-day", 0, "per-IP daily relay upload quota in bytes (0 = 200 MiB default, -1 = unlimited; or env CLOWDER_RELAY_MAX_UPLOAD_BYTES_PER_IP_DAY)")
 	telemetryDir := fs.String("telemetry-dir", "", "directory for anonymous usage telemetry SQLite store (default: sibling 'telemetry' dir beside rooms-dir; 'off' to disable)")
 	telemetryToken := fs.String("telemetry-token", "", "optional admin token enabling /relay/telemetry web dashboard (or env CLOWDER_RELAY_TELEMETRY_TOKEN)")
 	communityDir := fs.String("community-dir", "", "directory for Cat Social plaza SQLite store (default: sibling 'community' dir beside rooms-dir; 'off' to disable)")
@@ -69,6 +71,15 @@ func runRelayCLI(args []string, out io.Writer) error {
 	hub := relay.NewHub(tok, webFS, formatVersionString())
 	if rDir != "" {
 		var roomOpts relay.RoomStoreOptions
+		perFile := *maxFileBytes
+		if perFile == 0 {
+			if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_FILE_BYTES")); raw != "" {
+				_, _ = fmt.Sscanf(raw, "%d", &perFile)
+			}
+		}
+		if perFile != 0 {
+			roomOpts.MaxFileBytes = perFile
+		}
 		maxBytes := *maxTotalBlobBytes
 		if maxBytes <= 0 {
 			if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES")); raw != "" {
@@ -81,6 +92,15 @@ func runRelayCLI(args []string, out io.Writer) error {
 		if err := hub.EnableRooms(rDir, roomOpts); err != nil {
 			return fmt.Errorf("enable relay rooms store (%s): %w", rDir, err)
 		}
+	}
+	uploadDay := *maxUploadPerIPDay
+	if uploadDay == 0 {
+		if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_UPLOAD_BYTES_PER_IP_DAY")); raw != "" {
+			_, _ = fmt.Sscanf(raw, "%d", &uploadDay)
+		}
+	}
+	if uploadDay != 0 {
+		hub.SetRoomRateLimits(relay.RoomRateLimitOptions{UploadBytesPerIP: uploadDay})
 	}
 	if tDir != "" && !strings.EqualFold(tDir, "off") && !strings.EqualFold(tDir, "false") && tDir != "0" {
 		if err := hub.EnableTelemetry(tDir); err != nil {

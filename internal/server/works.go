@@ -21,10 +21,6 @@ import (
 )
 
 const (
-	maxWorkHTMLBytes  = 20 * 1024 * 1024   // 20 MiB (aligned with friend/group single-file transfer)
-	maxWorkFileBytes  = 32 * 1024 * 1024   // 32 MB for images & documents
-	maxWorkMediaBytes = 64 * 1024 * 1024   // 64 MB for audio
-	maxWorkVideoBytes = 1024 * 1024 * 1024 // 1 GiB for video works
 	workSVGSandboxCSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 )
 
@@ -47,31 +43,28 @@ func workMediaType(value string) string {
 	return typ
 }
 
-func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int64) {
+func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string) {
 	ext := strings.ToLower(filepath.Ext(fileName))
 	if ext == ".html" || ext == ".htm" {
-		return store.WorkKindHTML, "text/html; charset=utf-8", maxWorkHTMLBytes
+		return store.WorkKindHTML, "text/html; charset=utf-8"
 	}
 	if m, ok := safeMediaMIMEs[ext]; ok {
-		return store.WorkKindImage, m, maxWorkFileBytes
+		return store.WorkKindImage, m
 	}
 	if m, ok := workAudioVideoMIMEs[ext]; ok {
-		if strings.HasPrefix(m, "video/") {
-			return store.WorkKindMedia, m, maxWorkVideoBytes
-		}
-		return store.WorkKindMedia, m, maxWorkMediaBytes
+		return store.WorkKindMedia, m
 	}
 	if ext == ".pdf" {
-		return store.WorkKindDoc, "application/pdf", maxWorkFileBytes
+		return store.WorkKindDoc, "application/pdf"
 	}
 	if ext == ".json" {
-		return store.WorkKindDoc, "application/json; charset=utf-8", maxWorkFileBytes
+		return store.WorkKindDoc, "application/json; charset=utf-8"
 	}
 	if m, ok := safeTextMIMEs[ext]; ok {
-		return store.WorkKindDoc, m + "; charset=utf-8", maxWorkFileBytes
+		return store.WorkKindDoc, m + "; charset=utf-8"
 	}
 	if _, ok := extToLang[ext]; ok && !activeDocumentExts[ext] {
-		return store.WorkKindDoc, "text/plain; charset=utf-8", maxWorkFileBytes
+		return store.WorkKindDoc, "text/plain; charset=utf-8"
 	}
 
 	detected := http.DetectContentType(head)
@@ -79,34 +72,31 @@ func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int
 	// be promoted to WorkKindHTML even if content sniffing or OS MIME tables report text/html.
 	if isNonHTMLActiveDocument(ext, "") {
 		if byExt := mime.TypeByExtension(ext); byExt != "" && workMediaType(byExt) != "text/html" {
-			return store.WorkKindDoc, byExt, maxWorkFileBytes
+			return store.WorkKindDoc, byExt
 		}
 		if workMediaType(detected) != "text/html" {
-			return store.WorkKindDoc, detected, maxWorkFileBytes
+			return store.WorkKindDoc, detected
 		}
-		return store.WorkKindDoc, "application/octet-stream", maxWorkFileBytes
+		return store.WorkKindDoc, "application/octet-stream"
 	}
 	if workMediaType(detected) == "text/html" {
-		return store.WorkKindHTML, detected, maxWorkHTMLBytes
+		return store.WorkKindHTML, detected
 	}
 	if strings.HasPrefix(detected, "image/") {
-		return store.WorkKindImage, detected, maxWorkFileBytes
+		return store.WorkKindImage, detected
 	}
-	if strings.HasPrefix(detected, "video/") {
-		return store.WorkKindMedia, detected, maxWorkVideoBytes
-	}
-	if strings.HasPrefix(detected, "audio/") {
-		return store.WorkKindMedia, detected, maxWorkMediaBytes
+	if strings.HasPrefix(detected, "video/") || strings.HasPrefix(detected, "audio/") {
+		return store.WorkKindMedia, detected
 	}
 	if ext != "" {
 		if byExt := mime.TypeByExtension(ext); byExt != "" {
 			if workMediaType(byExt) == "text/html" {
-				return store.WorkKindHTML, byExt, maxWorkHTMLBytes
+				return store.WorkKindHTML, byExt
 			}
-			return store.WorkKindDoc, byExt, maxWorkFileBytes
+			return store.WorkKindDoc, byExt
 		}
 	}
-	return store.WorkKindDoc, detected, maxWorkFileBytes
+	return store.WorkKindDoc, detected
 }
 
 func sanitizeWorkFileName(name string) string {
@@ -212,11 +202,9 @@ func (s *Server) handlePublishWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	galleryMode := r.URL.Query().Get("gallery") == "1" || strings.EqualFold(r.URL.Query().Get("gallery"), "true")
-	maxUploadBody := int64(maxWorkVideoBytes + 512*1024)
-	if galleryMode {
-		maxUploadBody = maxWorkGalleryBytes + workGalleryMultipartSlack
+	if relay.IsRelayOnlyTunnel(r.Context()) {
+		r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, relay.MaxTunnelRawMediaBytes+512*1024)
 	}
-	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxUploadBody)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -286,8 +274,12 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 	if err != nil {
 		return workPublication{}, status, err
 	}
-	kind, mimeType, maxBytes := classifyWorkFile(fileName, head)
-	if in.Size > 0 && in.Size > maxBytes {
+	kind, mimeType := classifyWorkFile(fileName, head)
+	var maxBytes int64
+	if relay.IsRelayOnlyTunnel(ctx) {
+		maxBytes = relay.MaxTunnelRawMediaBytes
+	}
+	if maxBytes > 0 && in.Size > 0 && in.Size > maxBytes {
 		return workPublication{}, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
 	}
 
@@ -617,8 +609,8 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 	}
 	targetMediaType := parseBaseMediaType(targetMIME)
 	isVideoTarget := strings.HasPrefix(targetMediaType, "video/") || safeVideoMIMEs[targetExt] != ""
-	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
-	if isVideoTarget && isRemoteTunnel && targetSize > relay.MaxTunnelRawMediaBytes {
+	isRelayOnly := relay.IsRelayOnlyTunnel(r.Context())
+	if isVideoTarget && isRelayOnly && targetSize > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
@@ -642,7 +634,7 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, errors.New("snapshot file unavailable"))
 		return
 	}
-	if isVideoTarget && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideoTarget && isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",

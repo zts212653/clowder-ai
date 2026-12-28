@@ -160,7 +160,7 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		if o.MaxMessages > 0 {
 			opt.MaxMessages = o.MaxMessages
 		}
-		if o.MaxFileBytes > 0 {
+		if o.MaxFileBytes != 0 {
 			opt.MaxFileBytes = o.MaxFileBytes
 		}
 		if o.MaxBlobQuota > 0 {

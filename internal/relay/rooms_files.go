@@ -30,7 +30,11 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 		return "", 0, "", err
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(body, maxBytes+1))
+	var src io.Reader = body
+	if maxBytes > 0 {
+		src = io.LimitReader(body, maxBytes+1)
+	}
+	written, copyErr := io.Copy(io.MultiWriter(f, hasher), src)
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = procutil.Remove(tmpPath)
@@ -44,7 +48,7 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 		_ = procutil.Remove(tmpPath)
 		return "", 0, "", errors.New("empty file payload")
 	}
-	if written > maxBytes {
+	if maxBytes > 0 && written > maxBytes {
 		_ = procutil.Remove(tmpPath)
 		return "", 0, "", ErrRoomFileTooLarge
 	}
@@ -60,6 +64,35 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 	return finalPath, written, actualHash, nil
 }
 
+// effectiveMaxCipherBytes converts configured plaintext MaxFileBytes (<0 = unlimited,
+// 0 = DefaultMaxRoomFileBytes) into the ciphertext upload byte ceiling, respecting global disk cap.
+func (rs *RoomStore) effectiveMaxCipherBytes() int64 {
+	var limit int64
+	switch {
+	case rs.opts.MaxFileBytes < 0:
+		limit = 0 // unlimited per-file
+	case rs.opts.MaxFileBytes == 0 || rs.opts.MaxFileBytes == DefaultMaxRoomFileBytes:
+		limit = MaxPeerCipherBytes
+	case rs.opts.MaxFileBytes < DefaultMaxRoomFileBytes:
+		limit = rs.opts.MaxFileBytes
+	default:
+		// Cover CGF2 fixed 64 KiB block framing overhead for custom caps larger than 20 MiB.
+		const cgf2BlockDataCap = (64 << 10) - 16 - 5
+		blocks := rs.opts.MaxFileBytes/cgf2BlockDataCap + 1
+		limit = 4 + blocks*(64<<10)
+	}
+	// Preserve existing room blob-quota cap when MaxFileBytes is at or below the default 20 MiB;
+	// custom operators raising MaxFileBytes above MaxBlobQuota can still store single large files
+	// (LRU eviction keeps the newly committed blob).
+	if limit > 0 && rs.opts.MaxFileBytes >= 0 && rs.opts.MaxFileBytes <= DefaultMaxRoomFileBytes &&
+		rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
+		limit = rs.opts.MaxBlobQuota
+	}
+	if rs.opts.MaxTotalBlobBytes > 0 && (limit <= 0 || limit > rs.opts.MaxTotalBlobBytes) {
+		limit = rs.opts.MaxTotalBlobBytes
+	}
+	return limit
+}
 // PutFileWithDigest streams an opaque encrypted file blob to disk and verifies expectedSHA256 (when non-empty)
 // before committing the file or inserting metadata, leaving zero orphaned blobs or DB rows on mismatch.
 func (rs *RoomStore) PutFileWithDigest(ctx context.Context, roomID, uploaderDeviceID string, body io.Reader, expectedSHA256 string) (RoomFileMeta, error) {
@@ -89,16 +122,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		return RoomFileMeta{}, err
 	}
 	fileID := "rf_" + B64U(rawID)
-	limit := rs.opts.MaxFileBytes
-	if limit == DefaultMaxRoomFileBytes {
-		limit = MaxPeerCipherBytes
-	}
-	if rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
-		limit = rs.opts.MaxBlobQuota
-	}
-	if rs.opts.MaxTotalBlobBytes > 0 && limit > rs.opts.MaxTotalBlobBytes {
-		limit = rs.opts.MaxTotalBlobBytes
-	}
+	limit := rs.effectiveMaxCipherBytes()
 	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, roomID), fileID, body, limit, expectedSHA256)
 	if err != nil {
 		return RoomFileMeta{}, err

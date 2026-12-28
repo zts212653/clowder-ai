@@ -751,10 +751,71 @@ func (m *Manager) materializeRelayPeerFile(ctx context.Context, senderDeviceID, 
 	return written, nil
 }
 
-// relayMaxFileBytes returns the effective plaintext file size cap for relay-routed transfers.
+type relayLimitCacheEntry struct {
+	maxFileBytes int64 // 0 means unlimited
+	expiresAt    time.Time
+}
+
+var (
+	relayLimitCacheMu sync.Mutex
+	relayLimitCache   = map[string]relayLimitCacheEntry{}
+)
+
+// probeRelayMaxFileBytes queries <baseURL>/api/v1/health (cached for 5 min) for a custom
+// relay's advertised per-file plaintext limit. Returns 0 when the relay advertises unlimited
+// (< 0), the configured positive limit, or DefaultMaxRoomFileBytes when unavailable.
+func probeRelayMaxFileBytes(ctx context.Context, client *http.Client, baseURL string) int64 {
+	key := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if key == "" {
+		return relay.DefaultMaxRoomFileBytes
+	}
+	now := time.Now()
+	relayLimitCacheMu.Lock()
+	if ent, ok := relayLimitCache[key]; ok && now.Before(ent.expiresAt) {
+		relayLimitCacheMu.Unlock()
+		return ent.maxFileBytes
+	}
+	relayLimitCacheMu.Unlock()
+
+	limit := int64(relay.DefaultMaxRoomFileBytes)
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if req, err := http.NewRequestWithContext(qctx, http.MethodGet, key+"/api/v1/health", nil); err == nil {
+		if resp, err := client.Do(req); err == nil {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				var snap struct {
+					MaxFileBytes *int64 `json:"maxFileBytes"`
+				}
+				if json.Unmarshal(raw, &snap) == nil && snap.MaxFileBytes != nil {
+					if *snap.MaxFileBytes < 0 {
+						limit = 0
+					} else if *snap.MaxFileBytes > 0 {
+						limit = *snap.MaxFileBytes
+					}
+				}
+			}
+		}
+	}
+
+	relayLimitCacheMu.Lock()
+	if len(relayLimitCache) > 64 {
+		clear(relayLimitCache)
+	}
+	relayLimitCache[key] = relayLimitCacheEntry{maxFileBytes: limit, expiresAt: now.Add(5 * time.Minute)}
+	relayLimitCacheMu.Unlock()
+	return limit
+}
+
+// relayMaxFileBytes returns the effective plaintext file size cap for relay-routed transfers
+// (0 = unlimited for custom relays configured with --max-file-bytes=-1).
 // Direct LAN transfers never consult this cap.
-func (m *Manager) relayMaxFileBytes(_ context.Context, _ string) int64 {
-	return relay.DefaultMaxRoomFileBytes
+func (m *Manager) relayMaxFileBytes(ctx context.Context, baseURL string) int64 {
+	if strings.TrimSpace(baseURL) == "" {
+		return relay.DefaultMaxRoomFileBytes
+	}
+	return probeRelayMaxFileBytes(ctx, newRelayHubHTTPClient(m.relayMgr, baseURL, 2*time.Second), baseURL)
 }
 
 func (m *Manager) deleteRelayPeerFileBestEffort(ctx context.Context, id *relay.IdentityKey, baseURL, fileID string) {

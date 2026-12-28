@@ -26,7 +26,6 @@ import (
 )
 
 const (
-	maxAttachmentBytes   = 32 * 1024 * 1024 // 32 MB per uploaded attachment
 	maxAttachmentsPerMsg = 16
 	stagingCleanupPeriod = 30 * time.Minute
 	stagingMaxAge        = 24 * time.Hour
@@ -72,6 +71,8 @@ func (s *Server) maybeCleanupStaging() {
 
 // handleUploadAttachment stores an uploaded image or file into the topic's attachment directory
 // (when topicId is provided) or into the staging directory (for new-topic drafts).
+// Localhost and direct LAN tunnel uploads stream straight to disk without an artificial size cap;
+// only blind public-relay tunnel requests enforce MaxTunnelRawMediaBytes.
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if s.engine == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
@@ -79,47 +80,122 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	s.maybeCleanupStaging()
 
-	maxBytes := int64(maxAttachmentBytes)
-	if relay.IsRemoteTunnel(r.Context()) {
+	var maxBytes int64
+	if relay.IsRelayOnlyTunnel(r.Context()) {
 		maxBytes = relay.MaxTunnelRawMediaBytes
+		r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)
 	}
-	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)
-	if err := r.ParseMultipartForm(4 << 20); err != nil {
+	mr, err := r.MultipartReader()
+	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024)))
 			return
 		}
-		if hasHostPathError(err) {
-			writeErr(w, http.StatusInternalServerError, errors.New("failed to parse multipart upload"))
-			return
-		}
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload (max %d MB): %w", maxBytes/(1024*1024), err))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload: %w", err))
 		return
 	}
-	if r.MultipartForm != nil {
-		defer func() { _ = r.MultipartForm.RemoveAll() }()
+
+	var (
+		topicID     string
+		wantSticker bool
+		hasFile     bool
+		attID       string
+		origName    string
+		stagedPath  string
+		headIsStkr  bool
+	)
+	cleanupStaged := func() {
+		if stagedPath != "" {
+			_ = procutil.Remove(stagedPath)
+			stagedPath = ""
+		}
 	}
 
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	for {
+		part, perr := mr.NextPart()
+		if errors.Is(perr, io.EOF) {
+			break
+		}
+		if perr != nil {
+			cleanupStaged()
+			var maxErr *http.MaxBytesError
+			if errors.As(perr, &maxErr) {
+				writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024)))
+				return
+			}
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload: %w", perr))
+			return
+		}
+		formName := part.FormName()
+		switch formName {
+		case "file":
+			if hasFile {
+				_ = part.Close()
+				continue
+			}
+			hasFile = true
+			// Write directly into topicDir when topicId already preceded the file part;
+			// otherwise stream into stagingDir and atomically move once trailing fields arrive.
+			writeDir, dirStatus, dirErr := s.resolveAttachmentUploadDir(r.Context(), topicID)
+			if dirErr != nil {
+				_ = part.Close()
+				writeErr(w, dirStatus, dirErr)
+				return
+			}
+			var status int
+			var werr error
+			attID, origName, stagedPath, headIsStkr, status, werr = writeUploadedAttachmentFile(
+				writeDir, part.FileName(), part.Header.Get("Content-Type"), part, maxBytes, wantSticker,
+			)
+			_ = part.Close()
+			if werr != nil {
+				cleanupStaged()
+				writeErr(w, status, werr)
+				return
+			}
+		case "topicId":
+			val, rerr := io.ReadAll(io.LimitReader(part, 4096))
+			_ = part.Close()
+			if rerr == nil {
+				topicID = strings.TrimSpace(string(val))
+			}
+		case "isSticker":
+			val, rerr := io.ReadAll(io.LimitReader(part, 64))
+			_ = part.Close()
+			if rerr == nil {
+				sval := strings.TrimSpace(string(val))
+				wantSticker = sval == "1" || strings.EqualFold(sval, "true")
+			}
+		default:
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64*1024))
+			_ = part.Close()
+		}
+	}
+
+	if !hasFile {
+		cleanupStaged()
 		writeErr(w, http.StatusBadRequest, errors.New("missing multipart field 'file'"))
 		return
 	}
-	defer file.Close()
 
-	topicID := strings.TrimSpace(r.FormValue("topicId"))
-	wantSticker := r.FormValue("isSticker") == "1" || strings.EqualFold(strings.TrimSpace(r.FormValue("isSticker")), "true")
 	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
 	if err != nil {
+		cleanupStaged()
 		writeErr(w, status, err)
 		return
 	}
-
-	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file, maxBytes, wantSticker)
-	if err != nil {
-		writeErr(w, status, err)
-		return
+	if wantSticker && headIsStkr && !strings.HasPrefix(attID, stickerAttachmentIDPrefix) {
+		attID = stickerAttachmentIDPrefix + attID
+	}
+	destPath := filepath.Join(targetDir, attID+"__"+origName)
+	if !procutil.SamePath(stagedPath, destPath) {
+		if err := moveFile(stagedPath, destPath); err != nil {
+			cleanupStaged()
+			status, safeErr := sanitizeStorageWriteError(err, "failed to save uploaded attachment")
+			writeErr(w, status, safeErr)
+			return
+		}
 	}
 
 	att := inspectAttachmentFile(attID, origName, destPath, topicID)
@@ -149,16 +225,16 @@ func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string)
 	return targetDir, 0, nil
 }
 
-func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64, wantSticker bool) (string, string, string, int, error) {
-	// Read leading bytes to sniff content type and enforce exact size limit.
+func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64, wantSticker bool) (string, string, string, bool, int, error) {
+	// Read leading bytes to sniff content type and enforce optional size limit.
 	head := make([]byte, 8192)
 	nHead, readErr := io.ReadFull(file, head)
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(readErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+			return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
-		return "", "", "", http.StatusBadRequest, errors.New("failed to read uploaded file")
+		return "", "", "", false, http.StatusBadRequest, errors.New("failed to read uploaded file")
 	}
 	head = head[:nHead]
 
@@ -171,14 +247,15 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 	}
 
 	attID := uuid.NewString()
-	if wantSticker && len(head) > 0 && isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(head))) {
+	headIsSticker := len(head) > 0 && isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(head)))
+	if wantSticker && headIsSticker {
 		attID = stickerAttachmentIDPrefix + attID
 	}
 	destPath := filepath.Join(targetDir, attID+"__"+origName)
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		status, safeErr := sanitizeStorageWriteError(err, "failed to save uploaded attachment")
-		return "", "", "", status, safeErr
+		return "", "", "", false, status, safeErr
 	}
 
 	var written int64
@@ -189,35 +266,39 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 			_ = out.Close()
 			_ = procutil.Remove(destPath)
 			status, safeErr := sanitizeStorageWriteError(wErr, "failed to save uploaded attachment")
-			return "", "", "", status, safeErr
+			return "", "", "", false, status, safeErr
 		}
 	}
 
-	nCopy, copyErr := io.Copy(out, io.LimitReader(file, maxBytes-written+1))
+	var src io.Reader = file
+	if maxBytes > 0 {
+		src = io.LimitReader(file, maxBytes-written+1)
+	}
+	nCopy, copyErr := io.Copy(out, src)
 	written += nCopy
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = procutil.Remove(destPath)
 		var maxErr *http.MaxBytesError
 		if errors.As(copyErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+			return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
 		if hasHostPathError(copyErr) {
 			status, safeErr := sanitizeStorageWriteError(copyErr, "failed to save uploaded attachment")
-			return "", "", "", status, safeErr
+			return "", "", "", false, status, safeErr
 		}
-		return "", "", "", http.StatusBadRequest, errors.New("failed to read uploaded file")
+		return "", "", "", false, http.StatusBadRequest, errors.New("failed to read uploaded file")
 	}
 	if closeErr != nil {
 		_ = procutil.Remove(destPath)
 		status, safeErr := sanitizeStorageWriteError(closeErr, "failed to save uploaded attachment")
-		return "", "", "", status, safeErr
+		return "", "", "", false, status, safeErr
 	}
-	if written > maxBytes {
+	if maxBytes > 0 && written > maxBytes {
 		_ = procutil.Remove(destPath)
-		return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+		return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 	}
-	return attID, origName, destPath, 0, nil
+	return attID, origName, destPath, headIsSticker, 0, nil
 }
 
 // handleGetAttachment serves a staged or topic-scoped attachment by ID (for composer previews).

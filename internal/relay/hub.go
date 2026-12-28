@@ -186,7 +186,9 @@ func (h *Hub) SetRoomRateLimits(opt RoomRateLimitOptions) {
 	if opt.UploadPerIPMin > 0 {
 		h.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
 	}
-	if opt.UploadBytesPerIP > 0 {
+	if opt.UploadBytesPerIP < 0 {
+		h.fileUploadBytesLimit = nil
+	} else if opt.UploadBytesPerIP > 0 {
 		h.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
 	}
 }
@@ -346,9 +348,10 @@ func (h *Hub) healthSnapshot() map[string]any {
 	activeSessions := len(h.sessions)
 	telemetryEnabled := h.telemetry != nil
 	communityEnabled := h.community != nil
+	rs := h.rooms
 	h.mu.RUnlock()
 
-	return map[string]any{
+	snap := map[string]any{
 		"status":           "ok",
 		"mode":             "relay",
 		"version":          h.version,
@@ -361,6 +364,10 @@ func (h *Hub) healthSnapshot() map[string]any {
 		"communityEnabled": communityEnabled,
 		"protocolUrl":      "/relay/protocol",
 	}
+	if rs != nil {
+		snap["maxFileBytes"] = rs.opts.MaxFileBytes
+	}
+	return snap
 }
 
 func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {

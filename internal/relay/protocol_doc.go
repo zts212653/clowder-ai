@@ -49,12 +49,17 @@ func (h *Hub) renderProtocolDoc(r *http.Request) string {
 		if rs.opts.MaxMembers > 0 {
 			maxRoomMembers = rs.opts.MaxMembers
 		}
-		if rs.opts.MaxFileBytes > 0 {
+		if rs.opts.MaxFileBytes != 0 {
 			maxRoomFileBytes = rs.opts.MaxFileBytes
 		}
 		if rs.opts.MaxBlobQuota > 0 {
 			maxRoomBlobQuota = rs.opts.MaxBlobQuota
 		}
+	}
+
+	maxFileLabel := strconv.FormatInt(maxRoomFileBytes>>20, 10)
+	if maxRoomFileBytes < 0 {
+		maxFileLabel = "unlimited"
 	}
 
 	replacer := strings.NewReplacer(
@@ -71,7 +76,7 @@ func (h *Hub) renderProtocolDoc(r *http.Request) string {
 		"{{MAILBOX_MAX_PER_RECIPIENT}}", strconv.Itoa(DefaultPeerMailboxMaxPerRecipient),
 		"{{MAILBOX_TTL_DAYS}}", strconv.Itoa(int(DefaultPeerMailboxTTL.Hours()/24)),
 		"{{MAX_ROOM_MEMBERS}}", strconv.Itoa(maxRoomMembers),
-		"{{MAX_ROOM_FILE_MIB}}", strconv.FormatInt(maxRoomFileBytes>>20, 10),
+		"{{MAX_ROOM_FILE_MIB}}", maxFileLabel,
 		"{{MAX_ROOM_BLOB_QUOTA_MIB}}", strconv.FormatInt(maxRoomBlobQuota>>20, 10),
 	)
 	return replacer.Replace(relayProtocolDocTemplate)

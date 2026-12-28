@@ -306,7 +306,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 		})
 		return
 	}
-	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, sess.clientID, method, tf)
+	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, sess.clientID, sess.isDirect, method, tf)
 	if errMsg != "" {
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{
 			Type: "http_res", ID: tf.ID, Status: http.StatusBadRequest, Error: errMsg,
@@ -328,7 +328,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 	}
 }
 
-func buildTunnelHTTPRequest(ctx context.Context, clientID, method string, tf TunnelFrame) (*http.Request, bool, string) {
+func buildTunnelHTTPRequest(ctx context.Context, clientID string, isDirect bool, method string, tf TunnelFrame) (*http.Request, bool, string) {
 	var body io.Reader
 	if tf.BodyB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(tf.BodyB64)
@@ -341,6 +341,9 @@ func buildTunnelHTTPRequest(ctx context.Context, clientID, method string, tf Tun
 		return nil, false, "invalid request path"
 	}
 	reqCtx := WithRemoteClientID(WithRemoteTunnel(ctx), clientID)
+	if isDirect {
+		reqCtx = WithDirectTunnel(reqCtx)
+	}
 	req, err := http.NewRequestWithContext(reqCtx, method, "http://127.0.0.1"+tf.Path, body)
 	if err != nil {
 		return nil, false, err.Error()
@@ -393,7 +396,11 @@ func (m *Manager) dispatchSSE(ctx context.Context, conn *websocket.Conn, sess *d
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "sse_close", ID: tf.ID, Error: "forbidden"})
 		return
 	}
-	sseCtx, sseCancel := context.WithCancel(WithRemoteTunnel(ctx))
+	baseCtx := WithRemoteTunnel(ctx)
+	if sess.isDirect {
+		baseCtx = WithDirectTunnel(baseCtx)
+	}
+	sseCtx, sseCancel := context.WithCancel(baseCtx)
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()

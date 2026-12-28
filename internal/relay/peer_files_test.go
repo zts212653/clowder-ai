@@ -311,3 +311,59 @@ func TestRelayPeerFilesTTLExpiry(t *testing.T) {
 		t.Fatalf("expired blob not removed: %v", err)
 	}
 }
+
+func TestRelayCustomUnlimitedFileLimit(t *testing.T) {
+	t.Parallel()
+	hub := NewHub("", nil, "test-custom-limit")
+	if err := hub.EnableRooms(t.TempDir(), RoomStoreOptions{
+		MaxFileBytes: -1,
+	}); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	hub.SetRoomRateLimits(RoomRateLimitOptions{UploadBytesPerIP: -1})
+	defer hub.Close()
+
+	srv := httptest.NewServer(hub.Handler())
+	defer srv.Close()
+
+	// Health endpoint advertises maxFileBytes = -1 so clients lift the default 20 MiB cap.
+	resp, err := http.Get(srv.URL + "/api/v1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var health struct {
+		MaxFileBytes int64 `json:"maxFileBytes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if health.MaxFileBytes != -1 {
+		t.Fatalf("health maxFileBytes = %d, want -1", health.MaxFileBytes)
+	}
+
+	// Protocol doc renders "unlimited".
+	docResp, err := http.Get(srv.URL + "/relay/protocol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docBytes, _ := io.ReadAll(docResp.Body)
+	docResp.Body.Close()
+	if !bytes.Contains(docBytes, []byte("unlimited")) {
+		t.Fatalf("protocol doc missing unlimited label")
+	}
+
+	// Uploading a >20 MiB encrypted blob succeeds on an unlimited self-hosted relay.
+	idA, _ := GenerateIdentityKey()
+	idB, _ := GenerateIdentityKey()
+	if err := hub.mailbox.UpsertPeerKey(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), ""); err != nil {
+		t.Fatal(err)
+	}
+	over20 := make([]byte, DefaultMaxRoomFileBytes+1<<20)
+	up := doSignedPeerFileUpload(t, srv.URL, idA, idB.DeviceID(), over20, "")
+	up.Body.Close()
+	if up.StatusCode != http.StatusCreated {
+		t.Fatalf("unlimited relay >20 MiB upload status = %d, want 201", up.StatusCode)
+	}
+}

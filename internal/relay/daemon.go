@@ -15,17 +15,37 @@ import (
 )
 
 type remoteTunnelCtxKey struct{}
+type directTunnelCtxKey struct{}
 type remoteClientIDCtxKey struct{}
 
-// IsRemoteTunnel reports whether an HTTP request arrived via an authenticated E2EE relay tunnel.
+// IsRemoteTunnel reports whether an HTTP request arrived via an authenticated E2EE tunnel
+// (either blind relay or direct LAN). Security/permission boundaries always consult this.
 func IsRemoteTunnel(ctx context.Context) bool {
 	v, _ := ctx.Value(remoteTunnelCtxKey{}).(bool)
 	return v
 }
 
-// WithRemoteTunnel marks ctx as originating from an authenticated relay tunnel.
+// WithRemoteTunnel marks ctx as originating from an authenticated E2EE tunnel.
 func WithRemoteTunnel(ctx context.Context) context.Context {
 	return context.WithValue(ctx, remoteTunnelCtxKey{}, true)
+}
+
+// IsDirectTunnel reports whether an HTTP request arrived via a direct LAN E2EE tunnel
+// (not relayed through a public hub).
+func IsDirectTunnel(ctx context.Context) bool {
+	v, _ := ctx.Value(directTunnelCtxKey{}).(bool)
+	return v
+}
+
+// WithDirectTunnel marks ctx as originating from a direct LAN E2EE tunnel.
+func WithDirectTunnel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directTunnelCtxKey{}, true)
+}
+
+// IsRelayOnlyTunnel reports whether an HTTP request is traversing a public/blind relay tunnel
+// subject to relay frame-size and bandwidth caps (false for localhost and direct LAN tunnels).
+func IsRelayOnlyTunnel(ctx context.Context) bool {
+	return IsRemoteTunnel(ctx) && !IsDirectTunnel(ctx)
 }
 
 // RemoteClientID returns the authenticated E2EE client ID attached to a tunneled HTTP request context.

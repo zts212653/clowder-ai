@@ -264,7 +264,7 @@ func (s *Server) handleListStickers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUploadSticker(w http.ResponseWriter, r *http.Request) {
 	maxBytes := int64(maxStickerBytes)
-	if relay.IsRemoteTunnel(r.Context()) && relay.MaxTunnelRawMediaBytes < maxBytes {
+	if relay.IsRelayOnlyTunnel(r.Context()) && relay.MaxTunnelRawMediaBytes < maxBytes {
 		maxBytes = relay.MaxTunnelRawMediaBytes
 	}
 	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)

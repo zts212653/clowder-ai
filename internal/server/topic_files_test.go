@@ -365,12 +365,12 @@ func TestTopicFilePreviewLargeVideoLocalAndRemote(t *testing.T) {
 	largeImage := filepath.Join(dir, "big.png")
 	largeHTML := filepath.Join(dir, "big.html")
 
-	createSizedFile(t, largeVideo, maxRichMediaBytes+1024*1024)
-	createSizedFile(t, largeWebM, maxRichMediaBytes+1024*1024)
+	createSizedFile(t, largeVideo, 65*1024*1024)
+	createSizedFile(t, largeWebM, 65*1024*1024)
 	createSizedFile(t, lanVideo, relay.MaxTunnelRawMediaBytes+1024*1024)
 	createSizedFile(t, smallVideo, 1024)
-	createSizedFile(t, largeImage, maxRawFileBytes+1024)
-	createSizedFile(t, largeHTML, maxHTMLFilePreviewBytes+1024)
+	createSizedFile(t, largeImage, 17*1024*1024)
+	createSizedFile(t, largeHTML, 21*1024*1024)
 
 	getFile := func(path, query string, want int, opts ...func(*http.Request)) http.Header {
 		t.Helper()
@@ -390,14 +390,18 @@ func TestTopicFilePreviewLargeVideoLocalAndRemote(t *testing.T) {
 		t.Fatalf("missing Content-Disposition on large video download")
 	}
 
-	// Non-relay LAN keeps 64 MiB cap; local non-video limits remain enforced.
+	// Localhost and direct LAN requests have no artificial size cap for video, images, or HTML.
 	lanOpt := withRemoteAddr("192.168.1.20:54321")
+	directTunnelOpt := func(r *http.Request) {
+		*r = *r.WithContext(relay.WithDirectTunnel(relay.WithRemoteTunnel(r.Context())))
+	}
 	getFile(lanVideo, "&raw=1", http.StatusPartialContent, lanOpt, withHeader("Range", "bytes=0-15"))
-	getFile(largeVideo, "&raw=1", http.StatusRequestEntityTooLarge, lanOpt, withHeader("Range", "bytes=0-15"))
-	getFile(largeImage, "&raw=1", http.StatusRequestEntityTooLarge, withLocal)
-	getFile(largeHTML, "&raw=1&sandbox=1", http.StatusRequestEntityTooLarge, withLocal)
+	getFile(largeVideo, "&raw=1", http.StatusPartialContent, lanOpt, withHeader("Range", "bytes=0-15"))
+	getFile(largeVideo, "&raw=1", http.StatusPartialContent, withLocal, directTunnelOpt, withHeader("Range", "bytes=0-15"))
+	getFile(largeImage, "&raw=1", http.StatusOK, withLocal)
+	getFile(largeHTML, "&raw=1&sandbox=1", http.StatusOK, withLocal)
 
-	// Remote tunnel rejects oversized MP4/WebM with remote_video_too_large, allows small video.
+	// Public relay tunnel rejects oversized MP4/WebM with remote_video_too_large, allows small video.
 	for _, vp := range []string{largeVideo, largeWebM} {
 		for _, q := range []string{"&raw=1", "&download=1"} {
 			var payload map[string]any
