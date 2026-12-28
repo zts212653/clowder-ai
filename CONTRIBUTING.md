@@ -24,7 +24,10 @@ Clowder AI 是**本机纯 Go + SQLite（WAL）单进程多 Agent 工作台**，�
 ## 本地验证
 
 ```bash
-make test    # 唯一全量代码门禁：健康棘轮 + gofmt + 前端 typecheck/test/首屏体积预算 + Windows 交叉编译 + go vet + go test -race ./...
+make test               # 唯一全量代码门禁：健康棘轮 + gofmt + 前端 typecheck/test/首屏体积预算 + Windows 交叉编译 + go vet + go test -race ./...
+make health-setup-merge # 可选：启用 .catscoop.ratchet.json 本地 Git 无冲突自动合并驱动
 ```
+
+> 协作约定：普通 PR 对 `.catscoop.ratchet.json` 保持只读，无需顺手跑 `make health-ratchet`；合入 `main` 后由单线流水线自动维护唯一滚动收紧 PR，避免多人合并冲突。
 
 完整开发红线与架构决策见 [AGENTS.md](AGENTS.md) 与 [docs/ADR.md](docs/ADR.md)。
