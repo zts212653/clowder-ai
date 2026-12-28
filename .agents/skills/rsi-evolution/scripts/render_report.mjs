@@ -28,7 +28,9 @@ const tableObjs = (lines) => {
 export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
-export function detectDriftAlert(rounds) {
+export const MAX_HOT_LEDGER_LINES = 250;
+
+export function detectDriftAlert(rounds, lineCount = 0) {
   let stalled = 0;
   const ids = [], epochs = new Set();
   for (let i = rounds.length - 1; i >= 0; i--) {
@@ -39,12 +41,18 @@ export function detectDriftAlert(rounds) {
     if (r.epoch?.trim()) epochs.add(r.epoch.trim());
     stalled++;
   }
-  const body = "先否决收益上限不足目标缺口 1/5 或落在噪声底内的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。";
+  const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
+    ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/，剥离历史偶发约束防路径锁死。`
+    : "";
+  const body = ["先否决收益上限不足目标缺口 1/5 或落在噪声底内的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
   if (ids.length >= 3) {
     return { tone: "warn", title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
   }
   if (stalled >= 5 || epochs.size >= 2) {
     return { tone: "warn", title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+  }
+  if (bloatNote) {
+    return { tone: "warn", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
   }
   return { tone: "ok", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
@@ -106,6 +114,7 @@ export function parseEvolutionMarkdown(markdown) {
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
+  const lineCount = src ? src.split(/\r?\n/).length : 0;
   return {
     title: meta.title || "RSI 机制偏航透视报告",
     subtitle: meta.subtitle || "纯离线只读报告 · 会话即唯一控制面",
@@ -116,7 +125,7 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds,
-    driftAlert: detectDriftAlert(rounds),
+    driftAlert: detectDriftAlert(rounds, lineCount),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
