@@ -1,5 +1,6 @@
 import { CornerUpLeft } from "lucide-react";
 import type { ComponentProps } from "react";
+import { isApprovalReceiptContent } from "../lib/systemMessage";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 type MarkdownPassthrough = Pick<
@@ -8,9 +9,8 @@ type MarkdownPassthrough = Pick<
 >;
 
 export function isRichSystemMessageContent(content?: string): boolean {
-  return Boolean(
-    content && (content.includes("\n") || content.toLowerCase().includes("clowder://topic/")),
-  );
+  if (!content || isApprovalReceiptContent(content)) return false;
+  return content.includes("\n") || content.toLowerCase().includes("clowder://topic/");
 }
 
 interface RichSystemNoticeProps extends MarkdownPassthrough {

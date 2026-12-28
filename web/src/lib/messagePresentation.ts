@@ -7,6 +7,7 @@ import type { Agent, Locale, Message } from "./api/topicsTypes.ts";
 import type { WorkCardRef } from "./api/works.ts";
 import { isFlatFriendTopicMessage } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
+import { isAdjacentApprovalReceipt } from "./systemMessage.ts";
 import { collectTimelineWorkRefs } from "./works.ts";
 
 export type TimelineItem =
@@ -57,6 +58,11 @@ export function groupTimelineItems(
         items.push({ kind: "dm_group", id: `dm-${m.id}`, messages: [m] });
       }
     } else if (!redirects.has(m.id)) {
+      const prev = items[items.length - 1];
+      if (prev?.kind === "message" && isAdjacentApprovalReceipt(prev.message, m)) {
+        redirects.set(m.id, prev.message.id);
+        continue;
+      }
       const workRefs = byMessage?.get(m.id);
       items.push(workRefs ? { kind: "message", message: m, workRefs } : { kind: "message", message: m });
     }

@@ -8,6 +8,11 @@ import {
   groupTimelineItems,
   normalizeGroupMessage,
 } from "../src/lib/messagePresentation.ts";
+import {
+  isApprovalReceiptContent,
+  isLongSystemMessage,
+  parseApprovalReceipt,
+} from "../src/lib/systemMessage.ts";
 
 function makeMsg(overrides: Partial<Message>): Message {
   return {
@@ -263,4 +268,117 @@ test("dispatch keeps the original public byline without guessing a member from i
   assert.equal(classifyTimelineMessage({ ...msg, channel: "dm" }).kind, "user");
   assert.equal(classifyTimelineMessage({ ...msg, seq: 2 }).kind, "user");
   assert.equal(classifyTimelineMessage({ ...msg, senderName: "You" }).kind, "user");
+});
+
+test("groupTimelineItems folds adjacent approval receipts onto their card and keeps delayed or rich receipts visible", () => {
+  const messages: Message[] = [
+    makeMsg({ id: "card-1", seq: 1, senderType: "system", approvalId: "apr-1", content: "" }),
+    makeMsg({
+      id: "rcpt-adj",
+      seq: 2,
+      senderType: "system",
+      triggerMessageId: "card-1",
+      content: "【拍板回执】已选定「方案 A」（针对「收敛方向？」）",
+    }),
+    makeMsg({ id: "a1", seq: 3, senderType: "agent", content: "按方案 A 继续" }),
+    makeMsg({ id: "card-2", seq: 4, senderType: "system", approvalId: "apr-2", content: "" }),
+    makeMsg({ id: "u2", seq: 5, senderType: "user", content: "插一句" }),
+    makeMsg({
+      id: "rcpt-delayed",
+      seq: 6,
+      senderType: "system",
+      triggerMessageId: "card-2",
+      content: "[Decision Receipt] Selected \"Plan B\" (for \"Layout\") · Note: mobile too",
+    }),
+    makeMsg({ id: "card-3", seq: 7, senderType: "system", approvalId: "apr-3", content: "" }),
+    makeMsg({
+      id: "rcpt-with-work",
+      seq: 8,
+      senderType: "system",
+      triggerMessageId: "card-3",
+      content: "【审批回执】已批准「交稿」（work.publish）",
+      workRef: { workId: "w9", slug: "s", title: "T", version: 1, kind: "html", action: "created" },
+    }),
+  ];
+
+  const plan = groupTimelineItems(messages);
+  assert.deepEqual(
+    plan.items.map((item) => (item.kind === "dm_group" ? item.id : item.message.id)),
+    ["card-1", "a1", "card-2", "u2", "rcpt-delayed", "card-3", "rcpt-with-work"],
+  );
+  assert.equal(plan.redirects.get("rcpt-adj"), "card-1");
+  assert.equal(plan.redirects.has("rcpt-delayed"), false);
+  assert.equal(plan.redirects.has("rcpt-with-work"), false);
+});
+
+test("parseApprovalReceipt and isLongSystemMessage classify ZH/EN receipts and plain notices", () => {
+  const cases: Array<[string, ReturnType<typeof parseApprovalReceipt>]> = [
+    [
+      "【拍板回执】已选定「方案 A（推荐）：纯 1v1 私聊」（针对「方向收敛？」） · 附言：手机端同步",
+      {
+        kind: "decision",
+        status: "decided",
+        primary: "方案 A（推荐）：纯 1v1 私聊",
+        context: "方向收敛？",
+        detail: "手机端同步",
+        detailKind: "note",
+      },
+    ],
+    [
+      "【拍板回执】自定义回复（针对「方向收敛？」）：先看原型\n再决定",
+      {
+        kind: "decision",
+        status: "responded",
+        primary: "先看原型\n再决定",
+        context: "方向收敛？",
+      },
+    ],
+    [
+      "【拍板回执】已跳过「顺手加埋点？」",
+      { kind: "decision", status: "skipped", primary: "顺手加埋点？" },
+    ],
+    [
+      "【审批回执】已批准「早 9 点巡检」（schedule.create） · 执行失败：cron 格式无效",
+      { kind: "approval", status: "failed", primary: "早 9 点巡检", detail: "cron 格式无效" },
+    ],
+    [
+      "【审批回执】已批准「早 9 点巡检」（schedule.create） · 服务端已执行完成",
+      { kind: "approval", status: "approved", primary: "早 9 点巡检", detail: undefined },
+    ],
+    [
+      "[Approval Receipt] Rejected \"Delete task\" (schedule.delete) · Reason: keep it",
+      {
+        kind: "approval",
+        status: "rejected",
+        primary: "Delete task",
+        detail: "keep it",
+        detailKind: "reason",
+      },
+    ],
+    [
+      "[Decision Receipt] Selected \"Option A (recommended)\" (for \"UI choice\")",
+      {
+        kind: "decision",
+        status: "decided",
+        primary: "Option A",
+        context: "UI choice",
+        detail: undefined,
+        detailKind: undefined,
+      },
+    ],
+  ];
+
+  for (const [raw, expected] of cases) {
+    assert.equal(isApprovalReceiptContent(raw), true);
+    assert.deepEqual(parseApprovalReceipt(raw), expected);
+  }
+  assert.equal(isApprovalReceiptContent("已切换为并行派发模式"), false);
+  assert.equal(parseApprovalReceipt("已切换为并行派发模式"), null);
+  assert.equal(isLongSystemMessage("已切换为并行派发模式"), false);
+  assert.equal(isLongSystemMessage("Parallel mode enabled"), false);
+  assert.equal(
+    isLongSystemMessage("收到群内 @ 唤醒请求（来自 泽丰），生成审批卡失败，请手动放行。"),
+    true,
+  );
+  assert.equal(isLongSystemMessage("第一行\n第二行"), true);
 });

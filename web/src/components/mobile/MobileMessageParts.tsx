@@ -45,6 +45,7 @@ import { MessageWorkCard, type OpenWork } from "../../ui/MessageWorkCard";
 import { ProcessSteps } from "../ProcessSteps";
 import { useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isRichSystemMessageContent, RichSystemNotice } from "../RichSystemNotice";
+import { SystemMessageNotice } from "../SystemMessageNotice";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileMessageAttachments, formatAttSize } from "./MobileMessageAttachments";
 import { MobileCatMessageFooter, MobileMessageActionPopover } from "./MobileMessagePopover";
@@ -369,6 +370,7 @@ export function MobileSystemMessage({
   onOpenFile,
   onFillComposer,
   onOpenLightbox,
+  onJumpToMessage,
 }: {
   msg: Message;
   topicId: string;
@@ -386,6 +388,7 @@ export function MobileSystemMessage({
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
+  onJumpToMessage?: (targetId: string) => void;
 }) {
   const { L } = useI18n();
   const sysWorks = collectMessageWorkRefs(msg);
@@ -409,7 +412,12 @@ export function MobileSystemMessage({
             onOpenLightbox={onOpenLightbox}
           />
         ) : (
-          <div className="m-msg-system">{msg.content}</div>
+          <SystemMessageNotice
+            content={msg.content}
+            triggerMessageId={msg.triggerMessageId}
+            mobile
+            onJumpToMessage={onJumpToMessage}
+          />
         ))}
       {workPreview}
       {sysWorks.length > 0 && (

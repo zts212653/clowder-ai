@@ -84,6 +84,7 @@ export interface MobileTimelineViewProps {
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
   onChangeAgentEfforts: (next: Record<string, string>) => Promise<void>;
   onQueueChange: (q: TopicQueueSnapshot | null) => void;
@@ -230,6 +231,7 @@ interface MobileTimelineMessagesProps {
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -262,6 +264,7 @@ function MobileTimelineMessages({
   onOpenFile,
   onFillComposer,
   onOpenLightbox,
+  onJumpToMessage,
   onToast,
 }: MobileTimelineMessagesProps) {
   const { resolvedLocale } = useI18n();
@@ -354,6 +357,7 @@ function MobileTimelineMessages({
                     onOpenFile={onOpenFile}
                     onFillComposer={onFillComposer}
                     onOpenLightbox={onOpenLightbox}
+                    onJumpToMessage={onJumpToMessage}
                     onToast={onToast}
                   />
                 );
@@ -528,6 +532,7 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
               onResolveApproval={props.onResolveApproval}
               onOpenFile={props.onOpenFile}
               onFillComposer={props.onFillComposer} onOpenLightbox={props.onOpenLightbox}
+              onJumpToMessage={props.onJumpToMessage}
               onToast={props.onToast}
             />
           )}

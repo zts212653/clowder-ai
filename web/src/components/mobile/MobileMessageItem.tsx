@@ -93,6 +93,7 @@ export interface MobileMessageItemProps {
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -419,7 +420,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
     groupPosition, showSenderHeader, tightFollow, isActionOpen, onToggleAction, onCloseAction,
     groupWakePolicy, groupIsDirect, onTightenGroupPolicy,
     agents, mentionAgents, agentById, worksById, approval, onResolveApproval, onOpenFile,
-    onFillComposer, onOpenLightbox, onToast,
+    onFillComposer, onOpenLightbox, onJumpToMessage, onToast,
   } = props;
   const groupWakeTightened = groupWakePolicy === "confirm";
   const effectiveMentionAgents = mentionAgents ?? agents;
@@ -542,6 +543,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         worksById={worksById}
         approval={approval}
         onResolveApproval={onResolveApproval}
+        onJumpToMessage={onJumpToMessage}
       />
     );
   }
