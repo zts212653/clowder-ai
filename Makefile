@@ -1,4 +1,4 @@
-.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux android-sync-web android-test android-apk android-install release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
+.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux android-sync-web android-test android-apk android-install release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-setup-merge health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 APP_VERSION ?= $(shell echo "$(VERSION)" | grep -Eo '^[vV]?[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^[vV]//' | grep . || echo 2.0.0)
@@ -284,9 +284,13 @@ health-check:
 health-hotspots:
 	node scripts/catscoop.mjs hotspots --top $(if $(TOP),$(TOP),15) $(FLAGS)
 
-# Strictly one-way tighten .catscoop.ratchet.json downward after refactoring slim-downs.
+# Strictly one-way tighten .catscoop.ratchet.json downward (ordinary PRs keep it read-only; main CI auto-tightens).
 health-ratchet:
 	node scripts/catscoop.mjs ratchet
+
+# Enable local zero-conflict Git 3-way monotonic merge driver for .catscoop.ratchet.json.
+health-setup-merge:
+	node scripts/catscoop.mjs ratchet install-driver
 
 # Export sliced static anti-rot dashboard (Git history, CI timings & bench history) into dist/health/.
 health-report:

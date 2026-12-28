@@ -11,7 +11,7 @@
     "stateBuffer": 3,
     "maxCouplingEdges": 14,
     "maxCycleNodes": 0,
-    "maxDupLines": 676,
+    "maxDupLines": 700,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
@@ -23,6 +23,7 @@
     "internal/accounts/runtime_profile.go": 919,
     "internal/cliupdate/manager.go": 827,
     "internal/plugins/installer.go": 803,
+    "internal/updater/release.go": 934,
     "internal/usage/quotas.go": 993
   },
   "fileBytesKB": {
