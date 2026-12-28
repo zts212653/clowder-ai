@@ -486,6 +486,9 @@ export interface WindowsElevateExecResult {
 }
 
 export interface EvolutionPayload {
+  fields?: string[];
+  changes?: Record<string, string>;
+  bases?: Record<string, string>;
   targetType: "memory" | "profile" | string;
   targetId: string;
   field?: string;
@@ -519,6 +522,8 @@ export interface EvolutionEvidenceDetail {
   missing?: boolean;
 }
 export interface EvolutionDetailResponse {
+  currentFields?: Record<string, string>;
+  profileConflict?: boolean;
   approval: Approval;
   payload: EvolutionPayload;
   targetLabel?: string;

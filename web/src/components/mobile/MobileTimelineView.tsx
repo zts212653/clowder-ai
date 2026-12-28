@@ -20,6 +20,8 @@ import type {
   Work,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { ProfileApprovalGroup } from "../InlineApprovalCard";
+import { profileRounds } from "../../lib/approvalCard";
 import type { TimelineItem } from "../../lib/messagePresentation";
 import { annotateMobileTimelineItems } from "../../lib/mobileTimeline";
 import type { RelayHostState } from "../../lib/relayClient";
@@ -268,6 +270,7 @@ function MobileTimelineMessages({
   onToast,
 }: MobileTimelineMessagesProps) {
   const { resolvedLocale } = useI18n();
+  const rounds = useMemo(() => profileRounds(timelineItems, id => topicApprovals[id]), [timelineItems, topicApprovals]);
   const annotatedItems = useMemo(
     () =>
       annotateMobileTimelineItems(timelineItems, {
@@ -303,6 +306,10 @@ function MobileTimelineMessages({
       {annotatedItems.map((entry) => {
         const { item, dividerTime, groupPosition, showSenderHeader, tightFollow } = entry;
         const itemKey = item.kind === "dm_group" ? item.id : item.message.id;
+        const rows = rounds.get(itemKey);
+        if (rows) return rows.length ? (
+          <ProfileApprovalGroup key={itemKey} rows={rows} agents={agentById} onResolve={onResolveApproval} />
+        ) : null;
         return (
           <Fragment key={itemKey}>
             {dividerTime && (

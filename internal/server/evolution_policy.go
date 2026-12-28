@@ -49,6 +49,9 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 	if err := s.evolutionCleanEvidence(ctx, tp, record, &payload, organizeActive, organizeIDs, since); err != nil {
 		return engine.ApprovalCreateCard, err
 	}
+	for field := range payload.Changes {
+		state.Pinned = state.Pinned || state.Profile.ProtectedField(field)
+	}
 	if payload.Delete || state.Locked || state.Pinned {
 		if !organizeActive {
 			return engine.ApprovalCreateCard, nil

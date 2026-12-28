@@ -493,6 +493,76 @@ func TestEvolutionUndoSnapshotMissingAndBeforeEmpty(t *testing.T) {
 	}
 }
 
+func TestEvolutionProfileRound(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
+	const id = "member-pe"
+	locked := false
+	ag, err := env.st.UpdateAgentProfile(env.ctx, id, store.AgentProfilePatch{AutoUpdate: &locked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := ag.Profile.Version
+	payload := autoApprovalPayload(v, "profile", id, "", "", msg)
+	delete(payload, "afterText")
+	payload["changes"] = map[string]string{"summary": "新分工", "strengths": "新擅长", "cautions": "新注意", "personality": "新性格", "moments": "新片段"}
+	code, card, body := env.propose(payload)
+	if code != 201 || card.Status != store.ApprovalPending || strings.Contains(string(body), "新擅长") {
+		t.Fatalf("profile card: %d %s", code, body)
+	}
+	if code, _, _ := env.propose(autoApprovalPayload(v, "profile", id, "summary", "部分覆盖", msg)); code < 400 {
+		t.Fatal("partial replacement accepted")
+	}
+	if old, _ := env.st.GetApproval(env.ctx, card.ID); old.Status != store.ApprovalPending {
+		t.Fatal("lost original draft")
+	}
+	code, next, body := env.propose(payload)
+	if old, _ := env.st.GetApproval(env.ctx, card.ID); code != 201 || old.Status != store.ApprovalCanceled {
+		t.Fatalf("full replacement: %s", body)
+	}
+	approve := map[string]any{"decision": "approve"}
+	code, applied, body := env.resolve(next.ID, approve, nil)
+	after, _ := env.st.GetAgent(env.ctx, id)
+	if code != 200 || applied.ExecStatus != store.ApprovalExecSucceeded || after.Profile.Version != v+1 || after.Profile.Moments != "新片段" || after.Profile.Summary != "新分工" {
+		t.Fatalf("apply: %s %+v", body, after.Profile)
+	}
+	if code, body := env.doRemote("POST", "/api/v1/approvals/"+next.ID+"/undo", nil); code != 200 {
+		t.Fatalf("undo: %s", body)
+	}
+	restored, _ := env.st.GetAgent(env.ctx, id)
+	if restored.Profile.HasContent() || restored.Profile.Version != v+2 {
+		t.Fatalf("restore empty: %+v", restored.Profile)
+	}
+	payload["baseVersion"] = restored.Profile.Version
+	payload["changes"] = map[string]string{"strengths": "独立检查", "cautions": "复核"}
+	_, card, _ = env.propose(payload)
+	manual := env.setProfileField(id, "cautions", "人工修改", nil)
+	if code, _, _ := env.resolve(card.ID, approve, nil); code != 409 {
+		t.Fatalf("expected conflict: %d", code)
+	}
+	_, detail, body := env.evolutionDetail(card.ID, nil)
+	if detail["profileConflict"] != true || !strings.Contains(string(body), "人工修改") {
+		t.Fatalf("missing latest content: %s", body)
+	}
+	approve["expectedVersion"] = manual.Profile.Version
+	if code, _, body := env.resolve(card.ID, approve, nil); code != 200 {
+		t.Fatalf("confirm: %s", body)
+	}
+	hist, _ := env.st.GetAgentProfileHistory(env.ctx, id)
+	if len(hist.History) == 0 || hist.History[len(hist.History)-1].Cautions != "人工修改" {
+		t.Fatalf("history: %+v", hist)
+	}
+	_, other, _ := env.propose(autoApprovalPayload(manual.Profile.Version+1, "profile", id, "summary", "新角色", msg))
+	env.setProfileField(id, "moments", "后续记录", nil)
+	if code, _, body := env.resolve(other.ID, map[string]any{"decision": "approve"}, nil); code != 200 {
+		t.Fatalf("unrelated edit: %s", body)
+	}
+	if code, _ := env.do("POST", "/api/v1/approvals/"+card.ID+"/undo", nil, nil); code != 409 {
+		t.Fatal("undid a newer revision")
+	}
+}
+
 func TestEvolutionInvalidPayloadsRejectWithoutCards(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)

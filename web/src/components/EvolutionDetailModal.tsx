@@ -53,6 +53,14 @@ function formatEvidenceTime(iso?: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+export function profileFieldLabel(field: string, L: LFn) {
+  const labels: Record<string, string> = {
+    summary: L("分工摘要", "Role"), strengths: L("擅长", "Strengths"), cautions: L("注意", "Cautions"),
+    personality: L("性格", "Personality"), moments: L("相处片段", "Shared moments"),
+  };
+  return labels[field] ?? field;
+}
+
 function EvolutionDiffView({
   beforeText, afterText, isDelete, heading, failed,
 }: { beforeText: string; afterText: string; isDelete?: boolean; heading?: string; failed?: boolean }) {
@@ -188,7 +196,9 @@ function EvolutionFooter({
             </button>
             {canApprove && (
               <button type="button" className="btn primary" disabled={busy !== null} onClick={() => onResolve("approve")}>
-                {busy === "approve" ? L("执行中…", "Applying…") : L("批准并执行", "Approve & apply")}
+                {busy === "approve" ? L("执行中…", "Applying…") : detail.profileConflict
+                  ? L("用建议替换当前内容并批准", "Replace current content and approve")
+                  : L("批准并执行", "Approve & apply")}
               </button>
             )}
           </>
@@ -262,6 +272,7 @@ function useEvolutionDetailController({
       const resp = await api.getApprovalEvolution(initialApproval.id, hostId);
       if (!mountedRef.current || reqSeqRef.current !== seq) return;
       setDetail(resp);
+      if (resp.payload.targetType === "profile") setConflict(null);
       setLegacy403(null);
       setFetchError("");
     } catch (e) {
@@ -298,7 +309,7 @@ function useEvolutionDetailController({
     try {
       const updated = await api.resolveApproval(approval.id, {
         decision,
-        expectedVersion: decision === "approve" ? detail.payload.baseVersion : undefined,
+        expectedVersion: decision === "approve" ? (detail.profileConflict ? detail.currentVersion : detail.payload.baseVersion) : undefined,
         decidedBy: isRemoteContext ? L("手机端", "Mobile") : undefined,
       }, hostId);
       if (!mountedRef.current) return;
@@ -313,6 +324,7 @@ function useEvolutionDetailController({
           currentContent: typeof e.data?.currentContent === "string" ? e.data.currentContent : undefined,
         });
         setActionError(e.message);
+        if (detail.payload.targetType === "profile") await loadDetail("refresh");
       } else {
         setActionError(e instanceof Error ? e.message : String(e));
       }
@@ -393,7 +405,7 @@ export function EvolutionDetailModal({
     isUndone, targetMissing: detail?.targetMissing, currentVersion, currentContent,
     undoVersion: parsedExec?.undoVersion, hasConflict: Boolean(conflict),
   }, L);
-  const pinCurrentTop = currentState.isRestored || Boolean(conflict) || Boolean(actionError && !isPending);
+  const pinCurrentTop = (isPending && detail?.profileConflict) || currentState.isRestored || Boolean(conflict) || Boolean(actionError && !isPending);
   const diffHeading = isDelete
     ? (isPending ? L("将删除的内容", "Content to delete") : L("提议删除的内容", "Proposed deletion"))
     : isPending || approvalState === "rejected" ? L("拟修改内容", "Proposed changes")
@@ -449,9 +461,23 @@ export function EvolutionDetailModal({
                       <div className="evo-banner-title"><ShieldAlert size={13} />{L("永久删除无法撤回，请回本机电脑确认；手机端可直接拒绝。", "Permanent deletion cannot be undone. Confirm on the local desktop, or reject from mobile.")}</div>
                     </div>
                   )}
-                  {currentState.show && pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open />}
-                  <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={notApplied && !isPending && !isUndone} />
-                  {currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}
+                  {!detail.payload.changes && currentState.show && pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open />}
+                  {isPending && detail.profileConflict && (
+                    <div className="evo-banner is-warn">{L("起草后画像有改动，请核对当前内容再批准。", "This profile changed. Review current text before approving.")}</div>
+                  )}
+                  {detail.payload.fields?.map(field => {
+                    const current = detail.currentFields?.[field];
+                    const base = detail.payload.bases?.[field] ?? "";
+                    const changed = isPending && current !== undefined && base !== current;
+                    return <div key={field}>
+                      <EvolutionDiffView heading={profileFieldLabel(field, L)} beforeText={changed ? current : base}
+                        afterText={detail.payload.changes?.[field] ?? ""} failed={isFailed} />
+                      {changed && <EvolutionCurrentTextBox label={L("起草时", "At draft time")} content={base} open />}
+                      {current !== undefined && (changed || !isPending) &&
+                        <EvolutionCurrentTextBox label={L("当前内容", "Current content")} content={current} open={changed} />}
+                    </div>;
+                  }) ?? <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={notApplied && !isPending && !isUndone} />}
+                  {!detail.payload.changes && currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}
                   <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
                 </>
               ) : null}

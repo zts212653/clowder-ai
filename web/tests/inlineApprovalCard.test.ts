@@ -4,6 +4,7 @@ import type { ApprovalOption } from "../src/lib/api.ts";
 import {
   appendReplacementRequest,
   approvalWorks,
+  profileRounds,
   buildDecisionSkipSubmission,
   classifyApprovalState, classifyApprovalRisk, partitionApprovalPreview, stripLegacyRecSuffix,
   clearApprovalDraft,
@@ -15,7 +16,24 @@ import {
   resolvePickedOptionId,
 } from "../src/lib/approvalCard.ts";
 import { relayClient } from "../src/lib/relayClient.ts";
-import { makeApproval } from "./_helpers.ts";
+import { makeApproval, makeMessage } from "./_helpers.ts";
+
+test("profile rounds include only visible cards from the same topic, sender and turn", () => {
+  const cards = ["old", "one", "two", "memory", "other", "hidden"].map(id => makeApproval({
+    id, topicId: "t", kind: "action", actionType: "evolution.apply", agentId: "sender",
+    sourceMessageId: id === "other" ? "other" : "turn", cardMessageId: id,
+    status: id === "old" ? "approved" : "pending",
+    payloadJson: JSON.stringify({ targetType: id === "memory" ? "memory" : "profile",
+      targetId: id === "old" ? "one" : id, fields: ["summary", "strengths"], baseVersion: 2 }),
+  }));
+  const items = cards.slice(0, -1).map(a => ({
+    kind: "message" as const, message: makeMessage({ id: a.id, topicId: a.topicId, senderType: "system", approvalId: a.id }),
+  }));
+  const rounds = profileRounds(items, id => cards.find(a => a.id === id));
+  assert.deepEqual(rounds.get("two")?.map(r => r.approval.id), ["one", "two"]);
+  assert.equal(rounds.has("memory"), false);
+  assert.equal(rounds.get("other")?.length, 1);
+});
 
 const TEST_OPTIONS: ApprovalOption[] = [
   { id: "opt-1", label: "方案 A（推荐）", recommended: true },

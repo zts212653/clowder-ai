@@ -11,6 +11,7 @@ import type { Agent, Approval, ApprovalResolveBody, ApprovalResolveDecision, Wor
 import {
   DECISION_NOTE_MAX_RUNES,
   EVOLUTION_APPLY_ACTION,
+  type ProfileRow,
   WINDOWS_ELEVATE_ACTION,
   appendReplacementRequest,
   classifyApprovalState,
@@ -29,7 +30,8 @@ import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { ApprovalActionFooterShell, ApprovalPreview, ApprovalPreviewRows, ApprovalRiskBanner, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
 import { DecisionCardBody } from "./DecisionCardBody";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
-import { EvolutionApprovalFooter } from "./EvolutionDetailModal";
+import { ApiError } from "../lib/api";
+import { EvolutionApprovalFooter, EvolutionDetailOpenerContext, profileFieldLabel } from "./EvolutionDetailModal";
 import { ElevateApprovalFooter } from "./ElevateApprovalFooter";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";
@@ -53,6 +55,74 @@ type SubmittingAction = ApprovalResolveDecision | null;
 
 export function InlineApprovalCard(props: Props) {
   return <ApprovalCard key={`${props.hostId ?? ""}:${props.approval.id}`} {...props} />;
+}
+
+export function ProfileApprovalGroup({ rows, agents, onResolve, highlighted }: {
+  highlighted?: string | null;
+  rows: ProfileRow[];
+  agents: ReadonlyMap<string, Agent>;
+  onResolve: Props["onResolve"];
+}) {
+  const { L } = useI18n();
+  const open = useContext(EvolutionDetailOpenerContext);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const ready = rows.filter(({ approval: a }) => a.status === "pending" && !errors[a.id]);
+  const count = ready.reduce((n, row) => n + row.fields.length, 0);
+  const run = async (selected: ProfileRow[], decision: "approve" | "reject") => {
+    setBusy(true);
+    try {
+      for (const { approval } of selected) {
+        try {
+          await onResolve(approval.id, { decision });
+        } catch (err) {
+          const message = err instanceof ApiError && err.code === "profile_version_conflict"
+            ? L("画像已变，请单独查看", "Profile changed. Review separately.")
+            : err instanceof ApiError ? err.message : L("未收到回执，请查看改动核实结果", "No response. Review to verify the result.");
+          setErrors(prev => ({ ...prev, [approval.id]: message }));
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="inline-apr-card profile-round">
+      <div className="inline-apr-foot">
+        <strong className="inline-apr-title">{L("更新成员画像", "Update member profiles")}</strong>
+        {ready.length > 1 && <button type="button" className="btn primary" disabled={busy} onClick={() => void run(ready, "approve")}>
+          {L(`批准本轮 ${ready.length} 人 · ${count} 项`, `Approve ${ready.length} members · ${count} changes`)}
+        </button>}
+      </div>
+      {rows.map(row => {
+        const { approval: a, target, fields, version } = row;
+        const agent = agents.get(target);
+        const pending = a.status === "pending";
+        const error = pending && errors[a.id];
+        return (
+          <div key={a.id} className={`inline-apr-foot${highlighted && highlighted === a.cardMessageId ? " is-jump-highlight" : ""}`}
+            id={`msg-${a.cardMessageId}`} data-scroll-anchor={a.cardMessageId} data-approval-id={a.id}>
+            <div className="inline-apr-head-left">
+              {agent && <AgentAvatar agent={agent} size={AVATAR_SIZE.list} />}
+              <div>
+                <strong>{agent?.displayName || target}</strong>
+                <span className="inline-apr-summary"> · {L(`${fields.length} 项`, `${fields.length} changes`)} · v{version}</span>
+                <div className="inline-apr-summary">{fields.map(k => profileFieldLabel(k, L)).join(" · ")}</div>
+                {error && <div role="alert" className="inline-apr-settled-err">{error}</div>}
+              </div>
+            </div>
+            <div className="inline-apr-btns">
+              <button type="button" className="btn" disabled={busy} onClick={() => open?.(a)}>{L("查看改动", "Review")}</button>
+              {pending ? <>
+                <button type="button" className="btn" disabled={busy} onClick={() => void run([row], "reject")}>{L("拒绝", "Reject")}</button>
+                {!error && <button type="button" className={ready.length > 1 ? "btn" : "btn primary"} disabled={busy} onClick={() => void run([row], "approve")}>{L("批准", "Approve")}</button>}
+              </> : <ApprovalStatusChip approval={a} approvalState={classifyApprovalState(a)} label={a.actionLabel ?? ""} />}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 function ApprovalStatusChip({

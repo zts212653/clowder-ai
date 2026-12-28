@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -592,48 +593,51 @@ func (s *Store) UpdateApprovalResultCAS(ctx context.Context, id, expectedResultJ
 	return approval, true, err
 }
 
-// CancelPendingEvolutionApprovals supersedes older pending evolution.apply
-// cards for the same target/field so repeated requests never pile stale cards.
-func (s *Store) CancelPendingEvolutionApprovals(ctx context.Context, targetType, targetID, field, reason string) ([]Approval, error) {
-	ts := formatSortableTimestamp(s.nowUTC())
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE approvals
-		SET status = 'canceled', decision_reason = ?, decided_by = 'system', decided_at = ?, updated_at = ?
-		WHERE status = 'pending' AND action_type = 'evolution.apply'
-		  AND json_extract(payload_json, '$.targetType') = ?
-		  AND json_extract(payload_json, '$.targetId') = ?
-		  AND COALESCE(json_extract(payload_json, '$.field'), '') = ?`,
-		reason, ts, ts, targetType, targetID, field,
-	)
-	if err != nil {
+// CoveredEvolutionApprovals returns only pending drafts whose entire field set is replaced.
+func (s *Store) CoveredEvolutionApprovals(ctx context.Context, raw string) ([]string, error) {
+	type target struct {
+		TargetType, TargetID, Field string
+		Changes                     map[string]json.RawMessage
+	}
+	var next target
+	if err := json.Unmarshal([]byte(raw), &next); err != nil {
 		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return nil, nil
-	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+approvalSelectCols+`
-		FROM approvals a
-		LEFT JOIN topics t ON t.id = a.topic_id
-		WHERE a.status = 'canceled' AND a.action_type = 'evolution.apply' AND a.decided_at = ?
-		  AND json_extract(a.payload_json, '$.targetType') = ?
-		  AND json_extract(a.payload_json, '$.targetId') = ?
-		  AND COALESCE(json_extract(a.payload_json, '$.field'), '') = ?
-		ORDER BY a.created_at ASC`,
-		ts, targetType, targetID, field,
-	)
+		SELECT id, payload_json FROM approvals
+		WHERE status = 'pending' AND action_type = 'evolution.apply'
+		  AND json_extract(payload_json, '$.targetType') = ?
+		  AND json_extract(payload_json, '$.targetId') = ?`, next.TargetType, next.TargetID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var canceled []Approval
+	var ids []string
 	for rows.Next() {
-		if apr, sErr := scanApproval(rows); sErr == nil {
-			canceled = append(canceled, apr)
+		var id, payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return nil, err
+		}
+		var old target
+		if err := json.Unmarshal([]byte(payload), &old); err != nil {
+			return nil, err
+		}
+		if len(old.Changes) == 0 {
+			old.Changes = map[string]json.RawMessage{old.Field: nil}
+		}
+		matched := 0
+		for field := range old.Changes {
+			if field == next.Field || next.Changes[field] != nil {
+				matched++
+			}
+		}
+		if matched == len(old.Changes) {
+			ids = append(ids, id)
+		} else if matched > 0 {
+			return nil, errors.New("与待批画像部分重叠，请合并原稿后重新提交")
 		}
 	}
-	return canceled, nil
+	return ids, rows.Err()
 }
 
 type ApprovalAttention struct {
