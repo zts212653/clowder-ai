@@ -6,9 +6,15 @@ import (
 	"slices"
 )
 
-// RetargetStreamingMessage moves an empty segment to its actual steer trigger.
+// RetargetStreamingMessage updates a streaming segment's trigger_message_id,
+// detaches a streaming segment (parent == "") while a steer is unconfirmed, or
+// attaches a previously detached segment (even after sealing) once resolved.
 func (s *Store) RetargetStreamingMessage(ctx context.Context, id, parent string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE messages SET trigger_message_id=? WHERE id=? AND status='streaming' AND topic_id=(SELECT topic_id FROM messages WHERE id=?)`, parent, id, parent)
+	if parent == "" {
+		_, err := s.db.ExecContext(ctx, `UPDATE messages SET trigger_message_id='' WHERE id=? AND status='streaming'`, id)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET trigger_message_id=? WHERE id=? AND (status='streaming' OR trigger_message_id='') AND topic_id=(SELECT topic_id FROM messages WHERE id=?)`, parent, id, parent)
 	return err
 }
 

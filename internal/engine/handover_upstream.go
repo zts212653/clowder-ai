@@ -285,7 +285,15 @@ func (e *Engine) handleDelegatedPostCompletion(topicID, speakerID, replyMsgID st
 	}
 	if reply.SenderType != store.SenderAgent {
 		note := i18n.Pick(e.resolvedLocale(ctx), "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
-		_ = e.dispatchTargetsWithPriority(topicID, []string{speaker.ID}, ModeExecute, reply, hasTag(reply.Content, "critique"), "", note, 0, "", map[string]bool{speaker.ID: true})
+		_ = e.dispatch(dispatchRequest{
+			topicID:       topicID,
+			targets:       []string{speaker.ID},
+			mode:          ModeExecute,
+			trigger:       reply,
+			critique:      hasTag(reply.Content, "critique"),
+			routingNote:   note,
+			prioritizeIDs: map[string]bool{speaker.ID: true},
+		})
 		return
 	}
 	suppressReturn := e.publishDeferredApprovalsForTurn(ctx, topicID, speaker.ID, reply.ID, []string{reply.ID}) > 0
@@ -538,8 +546,8 @@ func (e *Engine) hasRemoteSlot(topicID, agentID string) bool {
 	return false
 }
 
-func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, splitSegment, publicOnly bool, attachments ...runtime.Attachment) (bool, error) {
-	key := slotKey{topicID: topicID, agentID: agentID}
+func (e *Engine) steerRemote(req steerRequest) (bool, error) {
+	key := slotKey{topicID: req.topicID, agentID: req.agentID}
 	e.mu.Lock()
 	list := e.remoteSlots[key]
 	clients := make([]*handoff.BridgeClient, 0, len(list))
@@ -548,7 +556,7 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 		if rs == nil {
 			continue
 		}
-		if publicOnly && normalizeChannel(rs.channel) != store.ChannelPublic {
+		if req.publicOnly && normalizeChannel(rs.channel) != store.ChannelPublic {
 			notPublic = true
 			continue
 		}
@@ -559,14 +567,14 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 	}
 	e.mu.Unlock()
 	if len(clients) == 0 {
-		if publicOnly && notPublic && !hasPublic {
+		if req.publicOnly && notPublic && !hasPublic {
 			return false, errSteerNotPublicTurn
 		}
 		return false, runtime.ErrSteerClosed
 	}
 
-	reqAtts := make([]handoff.SteerAttachment, 0, len(attachments))
-	for _, a := range attachments {
+	reqAtts := make([]handoff.SteerAttachment, 0, len(req.attachments))
+	for _, a := range req.attachments {
 		reqAtts = append(reqAtts, handoff.SteerAttachment{
 			Name:     a.Name,
 			MimeType: a.MimeType,
@@ -582,12 +590,12 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 	for _, bc := range clients {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		resp, err := bc.Steer(ctx, handoff.SteerRequest{
-			TopicID:      topicID,
-			AgentID:      agentID,
-			Text:         steerText,
-			SeenMsgID:    seenMsgID,
-			SplitSegment: splitSegment,
-			PublicOnly:   publicOnly,
+			TopicID:      req.topicID,
+			AgentID:      req.agentID,
+			Text:         req.text,
+			SeenMsgID:    req.seenMsgID,
+			SplitSegment: req.splitSegment,
+			PublicOnly:   req.publicOnly,
 			Attachments:  reqAtts,
 		})
 		cancel()

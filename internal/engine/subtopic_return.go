@@ -306,7 +306,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		}
 		e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
 		status := store.TopicNeedsReply
-		if len(e.ActiveAgents(returnTopicID)) > 0 {
+		if len(e.ActivePublicAgents(returnTopicID)) > 0 {
 			status = store.TopicWorking
 		}
 		updated, err := e.store.UpdateTopicStatus(ctx, returnTopicID, status, note, note)
@@ -380,11 +380,17 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "no_active_turn"
 	}
 	steerText := buildSpawnReturnSteerText(content, goal, loc)
-	ok, steerErr := e.trySteerLocalWithGuard(returnTopicID, ag.ID, steerText, "", false, func(s *agentSlot) bool {
-		return s.busy && normalizeChannel(s.activeChannel) == store.ChannelPublic
+	ok, steerErr := e.steerActive(steerRequest{
+		topicID:    returnTopicID,
+		agentID:    ag.ID,
+		text:       steerText,
+		publicOnly: true,
+		localOnly:  true,
 	})
 	if steerErr != nil {
 		switch {
+		case errors.Is(steerErr, errSteerNotPublicTurn):
+			return false, "not_public_turn"
 		case errors.Is(steerErr, runtime.ErrSteerUnsupported):
 			return false, "unsupported"
 		case errors.Is(steerErr, runtime.ErrSteerClosed):

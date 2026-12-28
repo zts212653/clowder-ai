@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -284,7 +285,7 @@ func TestCrossTopicPeerDMUnboundedHops(t *testing.T) {
 	// Simulate sender slot in Topic A already at a high hopDepth; cross-topic DM must still succeed.
 	key := slotKey{topicID: topicA.ID, agentID: "claude"}
 	h.eng.mu.Lock()
-	h.eng.slots[key] = &agentSlot{busy: true, hopDepth: 10}
+	h.eng.slots[key] = &agentSlot{busy: true, slotTurnState: slotTurnState{hopDepth: 10}}
 	h.eng.mu.Unlock()
 	defer func() { h.eng.mu.Lock(); delete(h.eng.slots, key); h.eng.mu.Unlock() }()
 
@@ -786,6 +787,192 @@ func TestPublicInterruptStillBreaksQuietDM(t *testing.T) {
 	if !f.canceled.Load() {
 		t.Fatalf("expected DM turn to be interrupted")
 	}
+}
+
+func TestStartingDMSlotReportsDMChannelAndIsolatesPublicAttention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newQuietDMFixture(t)
+	tp := mustTopic(t, f.st, store.Topic{Title: "DM Slot Lifecycle Isolation", LeadAgentID: "claude", EndlessMode: true})
+
+	// Cover both pre-dequeue (enqueue -> dequeueSlotTask) and post-reset (resetSlotAfterTurn -> exit) windows.
+	key := slotKey{topicID: tp.ID, agentID: "codex"}
+	s := &agentSlot{busy: true, queue: []queuedTask{{topicID: tp.ID, agentID: "codex", replyChannel: store.ChannelDM}}}
+	f.eng.mu.Lock()
+	f.eng.slots[key] = s
+	f.eng.mu.Unlock()
+	defer func() {
+		f.eng.mu.Lock()
+		delete(f.eng.slots, key)
+		f.eng.mu.Unlock()
+	}()
+
+	assertDMChannel := func(phase string) {
+		t.Helper()
+		if _, ch, active := f.eng.ActiveTurnInfo(tp.ID, "codex"); !active || ch != store.ChannelDM {
+			t.Fatalf("%s: ActiveTurnInfo=%v/%s, want active/dm", phase, active, ch)
+		}
+		if pub := f.eng.ActivePublicAgents(tp.ID); len(pub) != 0 {
+			t.Fatalf("%s: quiet DM leaked into ActivePublicAgents: %v", phase, pub)
+		}
+		if !f.eng.isAgentInActiveDMTurn(tp.ID, "codex") {
+			t.Fatalf("%s: expected isAgentInActiveDMTurn=true", phase)
+		}
+		if ok, err := f.eng.steerPublic(tp.ID, "codex", "hello", ""); ok || !errors.Is(err, errSteerNotPublicTurn) {
+			t.Fatalf("%s: steerPublic got ok=%v err=%v, want errSteerNotPublicTurn", phase, ok, err)
+		}
+	}
+	assertDMChannel("pre-dequeue")
+
+	task, _, cancel, ok := f.eng.dequeueSlotTask(key, s)
+	if !ok {
+		t.Fatal("dequeueSlotTask returned false")
+	}
+	cancel()
+	f.eng.resetSlotAfterTurn(s, task, store.StatusComplete, false)
+	assertDMChannel("post-reset")
+	mustNoErr(t, f.eng.StopRunning(tp.ID, "codex"))
+	if !mustGetTopic(t, f.st, tp.ID).EndlessMode {
+		t.Fatal("stopping quiet DM between reset and dequeue must not disable public RSI")
+	}
+	_, err := f.st.SetTopicEndlessMode(ctx, tp.ID, false)
+	mustNoErr(t, err)
+	_, err = f.eng.PingHuman(ctx, PingHumanInput{TopicID: tp.ID, FromAgentID: "claude", Reason: "需要确认"})
+	mustNoErr(t, err)
+	if cur := mustGetTopic(t, f.st, tp.ID); cur.Status != store.TopicNeedsReply {
+		t.Fatalf("PingHuman during quiet DM must surface TopicNeedsReply, got %s", cur.Status)
+	}
+}
+
+func TestQuietDMOutlivingPublicTurnPreservesSubtopicReturnAndEndless(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	newOverlapEngine := func(t *testing.T, onPublic func(req runtime.RunRequest, emit func(runtime.Event))) (*Engine, *store.Store, chan struct{}, chan struct{}) {
+		t.Helper()
+		dmStarted, releaseDM := make(chan struct{}), make(chan struct{})
+		eng, st := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "codex" && strings.Contains(req.Prompt, "dm-hold") {
+				close(dmStarted)
+				select {
+				case <-releaseDM:
+				case <-rctx.Done():
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "dm-ok"})
+				return
+			}
+			onPublic(req, emit)
+		})
+		return eng, st, dmStarted, releaseDM
+	}
+
+	t.Run("subtopic_return", func(t *testing.T) {
+		t.Parallel()
+		pubDone := make(chan struct{})
+		eng, st, dmStarted, releaseDM := newOverlapEngine(t, func(req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "public-finished"})
+			if req.AgentID == "claude" && strings.Contains(req.Prompt, "work-in-sub") {
+				close(pubDone)
+			}
+		})
+		parent := mustTopicTitle(t, st, "parent-return")
+		sub := mustTopic(t, st, store.Topic{
+			Title: "sub-dm-overlap", IsSubtopic: true, SourceTopicID: parent.ID,
+			ReturnTopicID: parent.ID, ReturnAgentID: "claude",
+		})
+		_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: sub.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+		mustNoErr(t, err)
+		waitSignal(t, dmStarted, "dm started")
+		mustPost(t, eng, sub.ID, "@claude work-in-sub")
+		waitSignal(t, pubDone, "public turn finished")
+		waitUntil(t, 3*time.Second, func() bool { return !eng.isAgentActive(sub.ID, "claude") }, "claude slot drained")
+		close(releaseDM)
+		eng.Wait()
+
+		if got := mustGetTopic(t, st, sub.ID); got.Status != store.TopicIdle || got.ReturnTopicID != "" {
+			t.Fatalf("subtopic should settle idle and consume return hook, got status=%s returnTopic=%q", got.Status, got.ReturnTopicID)
+		}
+		var foundReturn bool
+		for _, m := range mustMessages(t, st, parent.ID) {
+			if strings.Contains(m.Content, "public-finished") {
+				foundReturn = true
+			}
+		}
+		if !foundReturn {
+			t.Fatal("expected subtopic return delivered to parent after concurrent DM finished")
+		}
+	})
+
+	for _, noToolPause := range []bool{false, true} {
+		name := "endless_with_tools_continues"
+		if noToolPause {
+			name = "endless_third_no_tool_pauses"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var leadRuns atomic.Int32
+			round2Seen, round3Ready, releaseR3 := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			eng, st, dmStarted, releaseDM := newOverlapEngine(t, func(req runtime.RunRequest, emit func(runtime.Event)) {
+				n := leadRuns.Add(1)
+				if !noToolPause {
+					emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "bash"})
+					emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t1", ToolName: "bash", ToolOutput: "ok"})
+				} else if n == 3 {
+					close(round3Ready)
+					<-releaseR3
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "round-ok"})
+				if !noToolPause && n == 2 {
+					close(round2Seen)
+				}
+			})
+			eng.SetEndlessTuningForTest(nil, time.Millisecond, time.Millisecond, 15)
+			tp := mustTopic(t, st, store.Topic{Title: name, LeadAgentID: "claude", EndlessMode: true})
+			if noToolPause {
+				mustPost(t, eng, tp.ID, "@claude start-rsi")
+				waitSignal(t, round3Ready, "round 3")
+				_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+				mustNoErr(t, err)
+				waitSignal(t, dmStarted, "dm started")
+				close(releaseR3)
+				waitUntil(t, 3*time.Second, func() bool { return !eng.isAgentActive(tp.ID, "claude") }, "round 3 drained")
+				close(releaseDM)
+				eng.Wait()
+				if got := mustGetTopic(t, st, tp.ID); got.EndlessMode || leadRuns.Load() != 3 || got.Status != store.TopicNeedsReply {
+					t.Fatalf("expected RSI paused at round 3, got runs=%d status=%s endless=%v", leadRuns.Load(), got.Status, got.EndlessMode)
+				}
+				return
+			}
+			_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+			mustNoErr(t, err)
+			waitSignal(t, dmStarted, "dm started")
+			mustPost(t, eng, tp.ID, "@claude start-rsi")
+			waitUntil(t, 3*time.Second, func() bool { return leadRuns.Load() >= 1 && !eng.isAgentActive(tp.ID, "claude") }, "round 1 finished")
+			close(releaseDM)
+			waitSignalTimeout(t, round2Seen, 5*time.Second, "expected RSI round 2 to start after concurrent DM finished")
+			eng.Cancel(tp.ID, "")
+			eng.Wait()
+		})
+	}
+
+	t.Run("idle_subtopic_dm_does_not_return", func(t *testing.T) {
+		t.Parallel()
+		eng, st := setupTestEngine(t, staticReplyHandler("dm-only"))
+		parent := mustTopicTitle(t, st, "parent-idle-dm")
+		sub := mustTopic(t, st, store.Topic{
+			Title: "sub-idle-dm", IsSubtopic: true, SourceTopicID: parent.ID,
+			ReturnTopicID: parent.ID, ReturnAgentID: "claude",
+		})
+		_, err := st.CreateMessage(ctx, store.Message{TopicID: sub.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude", Content: "prior", Status: store.StatusComplete})
+		mustNoErr(t, err)
+		_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: sub.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "quiet ping"})
+		mustNoErr(t, err)
+		eng.Wait()
+		if got := mustGetTopic(t, st, sub.ID); got.ReturnTopicID != parent.ID {
+			t.Fatalf("idle subtopic DM must not consume return hook, got %+v", got)
+		}
+	})
 }
 
 func TestSummarizeToolActivity(t *testing.T) {

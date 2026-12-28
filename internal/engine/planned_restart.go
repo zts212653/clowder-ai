@@ -143,8 +143,13 @@ func (e *Engine) clearPlannedRestartLocked() {
 
 func (e *Engine) isPlannedRestartActive() bool {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.plannedRestart.active && (e.plannedRestart.expiresAt.IsZero() || !time.Now().UTC().After(e.plannedRestart.expiresAt))
+	expired := e.expirePlannedRestartLocked(time.Now().UTC())
+	active := e.plannedRestart.active
+	e.mu.Unlock()
+	if expired {
+		e.deleteExpiredPlannedRestartSetting()
+	}
+	return active
 }
 
 func (e *Engine) expirePlannedRestartLocked(now time.Time) bool {
@@ -186,7 +191,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 		if s == nil || !s.busy || s.active == nil {
 			continue
 		}
-		if normalizeChannel(s.activeChannel) != store.ChannelPublic {
+		if s.effectiveChannel() != store.ChannelPublic {
 			continue
 		}
 		g := s.activeParallel
@@ -207,7 +212,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 						continue
 					}
 					peer := e.slots[slotKey{topicID: g.topicID, agentID: id}]
-					if peer == nil || peer.active == nil || peer.activeParallel != g || normalizeChannel(peer.activeChannel) != store.ChannelPublic {
+					if peer == nil || peer.active == nil || peer.activeParallel != g || peer.effectiveChannel() != store.ChannelPublic {
 						complete = false
 						applog.Warn("engine", "planned_restart.parallel_skipped", "topic", applog.ShortID(g.topicID), "agent", id, "reason", "missing active turn")
 						break

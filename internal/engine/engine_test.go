@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -2153,5 +2154,54 @@ func TestSteerEmptySplitTailRecoversUnansweredHumanSteer(t *testing.T) {
 	}
 	if agentReplies[1].Seq <= steer2.Message.Seq {
 		t.Fatalf("expected recovery reply seq(%d) > steer2 seq(%d)", agentReplies[1].Seq, steer2.Message.Seq)
+	}
+}
+
+func TestEmptySplitTailDiscardPreservesHandoffReturnAndHooks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	emitted, release := make(chan struct{}), make(chan struct{})
+	var claudeReturned atomic.Bool
+	var successCount atomic.Int32
+
+	eng, st := setupSteerTestEngine(t, func(_ context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+		if req.AgentID == "claude" {
+			claudeReturned.Store(true)
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已验收"})
+			return
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex已完成。"})
+		close(emitted)
+		<-steerCh
+		<-release
+	})
+	eng.SetPublicTurnCompletedObserver(func(string) { successCount.Add(1) })
+
+	tp := mustTopic(t, st, store.Topic{Title: "空尾丢弃保留回传", LeadAgentID: "claude"})
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
+	trig, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "claude", Content: "请codex处理", Status: store.StatusComplete})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig, handoffGoal: "处理", thenNotify: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	<-emitted
+	waitForAgentSSE(t, evCh, "delta", "codex")
+
+	// A non-human event steer right at EOF opens an empty split tail that must be discarded
+	// without dropping turn-success hooks or the single-handoff --then return to claude.
+	if _, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", TopicID: tp.ID, Targets: []string{"codex"}, Body: "ci-ping", Mode: store.EventModeWake}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	eng.Wait()
+
+	if !claudeReturned.Load() {
+		t.Fatal("expected single-handoff --then return to claude after empty split tail discard")
+	}
+	if successCount.Load() != 2 {
+		t.Fatalf("expected turn success hook for both codex (discarded empty tail) and claude, got %d", successCount.Load())
 	}
 }

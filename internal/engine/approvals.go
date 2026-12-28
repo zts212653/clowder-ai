@@ -369,7 +369,7 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 // remoteSlot takes precedence and never binds a predecessor's card to a queued successor turn.
 func (e *Engine) activeApprovalHostLocked(key slotKey) (msgID string, deferDecision bool) {
 	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
-		return s.activeMsgID, s.active != nil && !s.finalizing && normalizeChannel(s.activeChannel) == store.ChannelPublic
+		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
 	}
 	list := e.remoteSlots[key]
 	for i := len(list) - 1; i >= 0; i-- {
@@ -689,7 +689,7 @@ func (e *Engine) finalizeCreatedApproval(
 	}
 	if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil && !fresh.Archived {
 		nextStatus, nextNote := fresh.Status, fresh.StatusNote
-		if len(e.ActiveAgents(tp.ID)) == 0 {
+		if len(e.ActivePublicAgents(tp.ID)) == 0 {
 			nextStatus, nextNote = store.TopicNeedsReply, note
 		}
 		if updatedTopic, uErr := e.store.UpdateTopicStatus(ctx, tp.ID, nextStatus, nextNote, note); uErr == nil {

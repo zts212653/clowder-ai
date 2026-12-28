@@ -654,7 +654,7 @@ func TestHandoverDeferredDecisionAndReceiptRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := a.dispatchTargets(tp.ID, []string{"codex"}, ModeExecute, trig, false, "", "", 0, "claude"); err != nil {
+				if err := a.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig, thenNotify: "claude"}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -682,7 +682,7 @@ func TestHandoverDeferredDecisionAndReceiptRecovery(t *testing.T) {
 
 			if mode == "queued" {
 				trig, _ := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderSystem, Content: "queued", Status: store.StatusComplete})
-				if err := b.dispatchTargets(tp.ID, []string{"codex"}, ModeExecute, trig, false, "", "", 0, ""); err != nil {
+				if err := b.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig}); err != nil {
 					t.Fatal(err)
 				}
 				waitUntil(t, 2*time.Second, func() bool {

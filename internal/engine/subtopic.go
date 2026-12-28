@@ -434,7 +434,13 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 			triggerMsg.SenderType = store.SenderSystem
 		}
 	}
-	_ = e.dispatchTargets(created.ID, resolvedTargets, mode, triggerMsg, false, "", routingNote, 0, "")
+	_ = e.dispatch(dispatchRequest{
+		topicID:     created.ID,
+		targets:     resolvedTargets,
+		mode:        mode,
+		trigger:     triggerMsg,
+		routingNote: routingNote,
+	})
 	if refreshed, gErr := e.store.GetTopic(ctx, created.ID); gErr == nil {
 		created = refreshed
 		e.publishTopicUpdated(refreshed)

@@ -132,7 +132,7 @@ func TestParallelSameAccountLaunchStaggerAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.dispatchTargets(tp.ID, []string{"a1", "a2", "a3", "a4"}, ModeIdeate, trig, false, "并行干活", "", 0, "human"); err != nil {
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"a1", "a2", "a3", "a4"}, mode: ModeIdeate, trigger: trig, handoffGoal: "并行干活", thenNotify: "human"}); err != nil {
 		t.Fatal(err)
 	}
 	eng.Wait()
@@ -155,11 +155,11 @@ func TestParallelSameAccountLaunchStaggerAndIsolation(t *testing.T) {
 	eng.SetAccountLaunchStagger(5 * time.Second)
 	evCh, unsub := eng.Broker().Subscribe(tp.ID)
 	defer unsub()
-	if err := eng.dispatchTargets(tp.ID, []string{"a1"}, ModeIdeate, trig, false, "占槽", "", 0, "human"); err != nil {
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"a1"}, mode: ModeIdeate, trigger: trig, handoffGoal: "占槽", thenNotify: "human"}); err != nil {
 		t.Fatal(err)
 	}
 	waitSignal(t, a1Started, "timed out waiting for a1 to occupy acct-shared slot")
-	if err := eng.dispatchTargets(tp.ID, []string{"a2", "b1"}, ModeIdeate, trig, false, "隔离验证", "", 0, "human"); err != nil {
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"a2", "b1"}, mode: ModeIdeate, trigger: trig, handoffGoal: "隔离验证", thenNotify: "human"}); err != nil {
 		t.Fatal(err)
 	}
 	waitStaggerStatusSSE(t, evCh, "a2")
@@ -206,7 +206,7 @@ func TestCancelDuringAccountLaunchStaggerStopsImmediately(t *testing.T) {
 	evCh, unsub := eng.Broker().Subscribe(tp.ID)
 	defer unsub()
 
-	if err := eng.dispatchTargets(tp.ID, []string{"a1", "a2"}, ModeIdeate, trig, false, "并行", "", 0, "human"); err != nil {
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"a1", "a2"}, mode: ModeIdeate, trigger: trig, handoffGoal: "并行", thenNotify: "human"}); err != nil {
 		t.Fatal(err)
 	}
 	waitSignal(t, firstStarted, "timed out waiting for first staggered agent to start")

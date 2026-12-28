@@ -152,13 +152,9 @@ func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
 		if len(s.recentTools) > 0 {
 			toolsCopy = append([]string(nil), s.recentTools...)
 		}
-		ch := s.activeChannel
-		if ch == "" {
-			ch = store.ChannelPublic
-		}
 		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
 			agentID:     k.agentID,
-			channel:     ch,
+			channel:     s.effectiveChannel(),
 			activity:    s.lastActivity,
 			recentTools: toolsCopy,
 			recentPaths: append([]string(nil), s.recentPaths...),
