@@ -74,7 +74,7 @@ func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSO
 			if asJSON {
 				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
-				_ = enc.Encode(map[string]any{"skipped": true, "status": status, "message": err.Error()})
+				return store.Approval{}, enc.Encode(map[string]any{"skipped": true, "status": status, "message": err.Error()})
 			} else {
 				fmt.Fprintln(out, formatEvolutionSkippedResult(status, err))
 			}
@@ -159,7 +159,7 @@ func fetchCompanionMemory(apiBase, id string) (companion.Memory, error) {
 	return companion.Memory{}, fmt.Errorf("memory %q not found", id)
 }
 func approvedAfterVersion(created store.Approval) int64 {
-	if created.Status != store.ApprovalApproved {
+	if created.Status != store.ApprovalApproved || created.ExecStatus != store.ApprovalExecSucceeded {
 		return 0
 	}
 	var result struct {
@@ -201,8 +201,12 @@ func submitAgentProfileProposals(apiBase, agentID string, current store.Agent, p
 		}
 	}
 	if len(open)+len(protected) == 0 {
-		fmt.Fprintf(out, "%s 的猫猫画像无需修改\n", current.DisplayName)
-		return nil
+		message := fmt.Sprintf("%s 的猫猫画像无需修改", current.DisplayName)
+		if asJSON {
+			return json.NewEncoder(out).Encode(map[string]any{"skipped": true, "message": message})
+		}
+		_, err := fmt.Fprintln(out, message)
+		return err
 	}
 	for _, changes := range []map[string]string{open, protected} {
 		if len(changes) == 0 {
@@ -214,7 +218,7 @@ func submitAgentProfileProposals(apiBase, agentID string, current store.Agent, p
 		}
 		if v := approvedAfterVersion(created); v > 0 {
 			baseVersion = v
-		} else {
+		} else if created.Status != store.ApprovalPending {
 			break
 		}
 	}

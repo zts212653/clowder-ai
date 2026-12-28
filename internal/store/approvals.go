@@ -171,8 +171,8 @@ func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {
 }
 
 // LatestAutoEvolutionApproval returns the newest successful auto evolution record
-// for one target/field using the status/created index and bounded LIMIT 1.
-func (s *Store) LatestAutoEvolutionApproval(ctx context.Context, actor, targetType, targetID, field string) (Approval, bool, error) {
+// for one target using the status/created index and bounded LIMIT 1.
+func (s *Store) LatestAutoEvolutionApproval(ctx context.Context, actor, targetType, targetID string) (Approval, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT `+approvalSelectCols+`
 		FROM approvals a
@@ -181,9 +181,8 @@ func (s *Store) LatestAutoEvolutionApproval(ctx context.Context, actor, targetTy
 		  AND a.exec_status = 'succeeded'
 		  AND json_extract(a.payload_json, '$.targetType') = ?
 		  AND json_extract(a.payload_json, '$.targetId') = ?
-		  AND COALESCE(json_extract(a.payload_json, '$.field'), '') = ?
 		ORDER BY a.created_at DESC, a.id DESC
-		LIMIT 1`, actor, targetType, targetID, field)
+		LIMIT 1`, actor, targetType, targetID)
 	a, err := scanApproval(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Approval{}, false, nil

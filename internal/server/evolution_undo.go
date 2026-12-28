@@ -43,7 +43,7 @@ func (s *Server) checkEvolutionUndo(ctx context.Context, approval store.Approval
 		if err != nil {
 			return out, errors.New("审批载荷无法解析")
 		}
-		latest, ok, err := s.store.LatestAutoEvolutionApproval(ctx, engine.EvolutionAutoDecider, payload.TargetType, payload.TargetID, payload.Field)
+		latest, ok, err := s.store.LatestAutoEvolutionApproval(ctx, engine.EvolutionAutoDecider, payload.TargetType, payload.TargetID)
 		if err != nil {
 			return out, err
 		}

@@ -192,10 +192,10 @@ func runAgentProfileCLI(args []string, defaultDB string, out io.Writer) error {
 }
 
 func resolveAgentIDByRef(base, ref string) (string, error) {
-	a, err := resolveAgentByRef(base, ref)
+	a, err := resolveAgentByRef(base, ref, false)
 	return a.ID, err
 }
-func resolveAgentByRef(base, ref string) (store.Agent, error) {
+func resolveAgentByRef(base, ref string, requireMatch bool) (store.Agent, error) {
 	ref = strings.TrimSpace(strings.TrimPrefix(ref, "@"))
 	if ref == "" {
 		return store.Agent{}, fmt.Errorf("missing agent id")
@@ -220,6 +220,9 @@ func resolveAgentByRef(base, ref string) (store.Agent, error) {
 				return a, nil
 			}
 		}
+	}
+	if requireMatch {
+		return store.Agent{}, fmt.Errorf("agent %q not found", ref)
 	}
 	return store.Agent{ID: ref}, nil
 }
@@ -503,10 +506,15 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	fs.Visit(func(f *flag.Flag) {
 		visited[f.Name] = true
 	})
-	if !visited["summary"] && !visited["strengths"] && !visited["cautions"] && !visited["personality"] && !visited["moments"] && !visited["sources"] {
-		return fmt.Errorf("at least one of --summary / --strengths / --cautions / --personality / --moments / --sources is required")
+	byAgent := *asAgent || evolutionProposalEnv() != ""
+	if !visited["summary"] && !visited["strengths"] && !visited["cautions"] && !visited["personality"] && !visited["moments"] {
+		if !visited["sources"] {
+			return fmt.Errorf("at least one of --summary / --strengths / --cautions / --personality / --moments / --sources is required")
+		}
+		if byAgent {
+			return fmt.Errorf("Agent 更新画像至少需要指定一个可进化字段")
+		}
 	}
-	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
 	if byAgent {
 		if !visited["expected-version"] {
 			return fmt.Errorf("Agent 写入成员画像必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
@@ -517,7 +525,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	}
 
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	current, err := resolveAgentByRef(base, fs.Arg(0))
+	current, err := resolveAgentByRef(base, fs.Arg(0), byAgent)
 	if err != nil {
 		return err
 	}
@@ -616,7 +624,7 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 		}
 	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	current, err := resolveAgentByRef(base, fs.Arg(0))
+	current, err := resolveAgentByRef(base, fs.Arg(0), byAgent)
 	if err != nil {
 		return err
 	}
