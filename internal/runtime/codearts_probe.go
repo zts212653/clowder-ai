@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -127,6 +128,36 @@ func buildCodeArtsChildEnvMap(cfgDir string, reqEnv map[string]string, serverPas
 	return out
 }
 
+// AttachCodeArtsProviderHook removes stale or duplicate hook entries and
+// reports whether a live hook remains. An empty path only cleans the list.
+func AttachCodeArtsProviderHook(doc map[string]any, hookPath string) bool {
+	plugins, _ := doc["plugin"].([]any)
+	cleaned := plugins[:0]
+	found := false
+	for _, item := range plugins {
+		p, _ := item.(string)
+		if strings.EqualFold(filepath.Base(strings.TrimSpace(p)), "codearts-provider-hook.mjs") {
+			if hookPath != "" || found {
+				continue
+			}
+			if st, err := os.Stat(strings.TrimSpace(p)); err != nil || !st.Mode().IsRegular() {
+				continue
+			}
+			found = true
+		}
+		cleaned = append(cleaned, item)
+	}
+	if hookPath != "" {
+		cleaned = append(cleaned, hookPath)
+	}
+	if len(cleaned) == 0 {
+		delete(doc, "plugin")
+	} else {
+		doc["plugin"] = cleaned
+	}
+	return found || hookPath != ""
+}
+
 // prepareCodeArtsEphemeralHookConfig ensures that when custom `provider` entries
 // exist in `codearts_cli.json` without a live whitelist-preserving hook, a temporary
 // copy with the embedded 16-line hook is created so read-only runs work out of the
@@ -151,15 +182,8 @@ func prepareCodeArtsEphemeralHookConfig(cfgDir, explicitCfg string) (tempDir, te
 	if len(provs) == 0 {
 		return "", ""
 	}
-	if rawPlugins, ok := doc["plugin"].([]any); ok {
-		for _, item := range rawPlugins {
-			p, _ := item.(string)
-			if strings.EqualFold(filepath.Base(strings.TrimSpace(p)), "codearts-provider-hook.mjs") {
-				if info, statErr := os.Stat(p); statErr == nil && !info.IsDir() {
-					return "", ""
-				}
-			}
-		}
+	if AttachCodeArtsProviderHook(doc, "") {
+		return "", ""
 	}
 	dir, err := os.MkdirTemp("", "clowder-codearts-*")
 	if err != nil {
@@ -170,24 +194,7 @@ func prepareCodeArtsEphemeralHookConfig(cfgDir, explicitCfg string) (tempDir, te
 		_ = procutil.RemoveAll(dir)
 		return "", ""
 	}
-	cleanedPlugins := make([]any, 0, 2)
-	if rawPlugins, ok := doc["plugin"].([]any); ok {
-		for _, item := range rawPlugins {
-			p, _ := item.(string)
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			if strings.EqualFold(filepath.Base(p), "codearts-provider-hook.mjs") {
-				if _, statErr := os.Stat(p); statErr != nil {
-					continue
-				}
-			}
-			cleanedPlugins = append(cleanedPlugins, p)
-		}
-	}
-	cleanedPlugins = append(cleanedPlugins, hookPath)
-	doc["plugin"] = cleanedPlugins
+	AttachCodeArtsProviderHook(doc, hookPath)
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		_ = procutil.RemoveAll(dir)
@@ -199,6 +206,37 @@ func prepareCodeArtsEphemeralHookConfig(cfgDir, explicitCfg string) (tempDir, te
 		return "", ""
 	}
 	return dir, cfgOut
+}
+
+// Seeding and trust updates are both read-modify-write operations on the
+// same small file, including concurrent turns bound to a single key.
+var codeArtsSettingsMu sync.Mutex
+
+// InitCodeArtsSettings seeds a private snapshot once and detaches old
+// symlinks (or the Windows hard-link fallback) without losing local edits.
+func InitCodeArtsSettings(dataDir, hostDir string) error {
+	codeArtsSettingsMu.Lock()
+	defer codeArtsSettingsMu.Unlock()
+	src := filepath.Join(hostDir, "cli-data", "settings.json")
+	dst := filepath.Join(dataDir, "settings.json")
+	if st, err := os.Lstat(dst); err == nil && !procutil.IsLinkInfo(st) {
+		host, err := os.Stat(src)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if !os.SameFile(st, host) {
+			return nil
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	raw, err := os.ReadFile(src)
+	if os.IsNotExist(err) {
+		raw = []byte("{}\n")
+	} else if err != nil {
+		return err
+	}
+	return procutil.WriteFileAtomic(dst, raw, 0600)
 }
 
 // ensureCodeArtsTrustedFolder idempotently records cwd in `<dataDir>/settings.json`
@@ -215,10 +253,23 @@ func ensureCodeArtsTrustedFolder(dataDir, cwd string) {
 			targets = append(targets, filepath.Clean(real))
 		}
 	}
+	codeArtsSettingsMu.Lock()
+	defer codeArtsSettingsMu.Unlock()
 	settingsPath := filepath.Join(dataDir, "settings.json")
+	if procutil.IsLink(settingsPath) {
+		real, err := procutil.EvalPath(settingsPath)
+		if err != nil {
+			return
+		}
+		settingsPath = real
+	}
 	doc := map[string]any{}
-	if raw, err := os.ReadFile(settingsPath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		_ = json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &doc)
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil && !os.IsNotExist(err) {
+		return
+	}
+	if len(bytes.TrimSpace(raw)) > 0 && (json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &doc) != nil || doc == nil) {
+		return
 	}
 	sec, _ := doc["security"].(map[string]any)
 	if sec == nil {
@@ -257,7 +308,6 @@ func ensureCodeArtsTrustedFolder(dataDir, cwd string) {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(dataDir, 0o700)
 	_ = procutil.WriteFileAtomic(settingsPath, append(out, '\n'), 0o600)
 }
 
@@ -481,7 +531,7 @@ func probeCodeArtsModels(ctx context.Context, binPath string) (probedModelsResul
 			ov := probeEnvOverrides(ctx)
 			extra := buildCodeArtsChildEnvMap(cfgDir, ov.ExtraEnv, "", "")
 			extra["KERNEL_DATA_DIR"] = probeDataDir
-			cmd.Env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(os.Environ(), extra, ov.StripEnv...))
+			cmd.Env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(os.Environ(), extra, ov.StripEnv...))
 			if out, err := cmd.Output(); err == nil {
 				cliModels = parseCodeArtsModelsOutput(string(out))
 			}

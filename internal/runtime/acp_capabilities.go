@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,18 +117,35 @@ func acpStartupError(stage string, err error, stderr string) error {
 	return fmt.Errorf("acp %s: %w", stage, err)
 }
 
+const inlineImageBudget = 6 << 20
+
+func readInlineImage(path string, budget *int64) []byte {
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > min(3<<20, *budget) {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, st.Size()+1))
+	if err != nil || int64(len(b)) != st.Size() {
+		return nil
+	}
+	*budget -= st.Size()
+	return b
+}
+
 func acpBlocks(text, system string, include bool, atts []Attachment, images bool) []map[string]any {
 	blocks := make([]map[string]any, 1)
 	var fallback []Attachment
-	budget := int64(6 << 20)
+	budget := int64(inlineImageBudget)
 	for _, a := range atts {
 		if images && a.IsImage && isSupportedInlineImageMIME(a.MimeType) {
-			if st, err := os.Stat(a.Path); err == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= 3<<20 && st.Size() <= budget {
-				if b, err := os.ReadFile(a.Path); err == nil && int64(len(b)) == st.Size() {
-					blocks = append(blocks, map[string]any{"type": "image", "mimeType": strings.ToLower(strings.TrimSpace(a.MimeType)), "data": base64.StdEncoding.EncodeToString(b)})
-					budget -= st.Size()
-					continue
-				}
+			if b := readInlineImage(a.Path, &budget); len(b) > 0 {
+				blocks = append(blocks, map[string]any{"type": "image", "mimeType": strings.ToLower(strings.TrimSpace(a.MimeType)), "data": base64.StdEncoding.EncodeToString(b)})
+				continue
 			}
 		}
 		fallback = append(fallback, a)

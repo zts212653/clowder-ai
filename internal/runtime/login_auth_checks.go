@@ -268,6 +268,12 @@ func parseAntigravityAuthOutput(raw string, ok bool) AuthStatus {
 	return AuthStatus{State: AuthStateUnknown}
 }
 
+// ProviderKeyEnvVars lists ambient provider credentials recognized by both
+// Pi and OpenCode. Return a fresh slice for each isolated runtime.
+func ProviderKeyEnvVars() []string {
+	return []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"}
+}
+
 func checkPiAuth(ctx context.Context, _ string) AuthStatus {
 	getenv := probeGetenv(ctx)
 	agentDir := piAgentDir(getenv)
@@ -317,7 +323,7 @@ func checkPiAuth(ctx context.Context, _ string) AuthStatus {
 		}
 		return AuthStatus{State: AuthStateLoggedIn, Account: label}
 	}
-	for _, envKey := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"} {
+	for _, envKey := range ProviderKeyEnvVars() {
 		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}
@@ -416,7 +422,7 @@ func checkOpenCodeAuth(ctx context.Context, _ string) AuthStatus {
 			}
 		}
 	}
-	for _, envKey := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY"} {
+	for _, envKey := range ProviderKeyEnvVars() {
 		if strings.TrimSpace(getenv(envKey)) != "" {
 			return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 		}

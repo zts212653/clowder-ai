@@ -123,6 +123,9 @@ func TestAntigravityProbeQuotaPopulatesPlanActiveAndInactive(t *testing.T) {
 				t.Errorf("update env = %v", updates)
 			}
 			if strings.HasPrefix(filepath.Base(isoHome), "clowder-agy-probe-") {
+				if strings.Contains(strings.Join(env, "\n"), "GEMINI_API_KEY=host") {
+					t.Error("inherited host key")
+				}
 				if forceFile != "1" {
 					t.Errorf("expected %s=1 for isolated inactive probe, got %q", agyForceFileTokenStorageEnv, forceFile)
 				}
@@ -154,6 +157,7 @@ func TestAntigravityProbeQuotaPopulatesPlanActiveAndInactive(t *testing.T) {
 		t.Fatalf("expected grouped windows with 5h ordered before 7d, got: %+v", qActive.Windows)
 	}
 
+	t.Setenv("GEMINI_API_KEY", "host")
 	// 2. Inactive account gets Google AI Pro using the refreshed isolated token file.
 	inactiveAcc := Account{
 		ID:      stableAccountID(AdapterAntigravity, "inactive@example.com"),
