@@ -309,7 +309,8 @@ func parseAuthURL(raw string) (shimURL, fallbackURL string) {
 			continue
 		}
 		// Stitch wrapped URL continuation lines (pure non-space URL characters on next line).
-		full := m
+		var fullBuf strings.Builder
+		fullBuf.WriteString(m)
 		for j := i + 1; j < len(lines); j++ {
 			next := strings.TrimSpace(lines[j])
 			if next == "" || strings.ContainsAny(next, " \t") {
@@ -322,13 +323,13 @@ func parseAuthURL(raw string) (shimURL, fallbackURL string) {
 				break
 			}
 			if isURLContinuation(next) {
-				full += next
+				fullBuf.WriteString(next)
 				i = j
 			} else {
 				break
 			}
 		}
-		full = strings.TrimRight(full, ".,;:")
+		full := strings.TrimRight(fullBuf.String(), ".,;:")
 		if isLikelyAuthURL(full) {
 			return "", full
 		}
