@@ -68,7 +68,12 @@ export interface InlineTokenMatch {
   emote?: CatEmote;
 }
 
+export const ALL_GROUP_MENTION_ALIASES = ["all", "全体", "所有人", "everyone"] as const;
+export const TOPIC_GROUP_MENTION_ALIASES = ["topic", "thread", "本帖", "本话题"] as const;
+
 export const GROUP_MENTION_TOKENS = [
+  "everyone",
+  "所有人",
   "本话题",
   "thread",
   "topic",
@@ -77,13 +82,15 @@ export const GROUP_MENTION_TOKENS = [
   "all",
 ] as const;
 
-export const ALL_GROUP_MENTION_TOKENS: ReadonlySet<string> = new Set(["all", "全体"]);
+export const ALL_GROUP_MENTION_TOKENS: ReadonlySet<string> = new Set(ALL_GROUP_MENTION_ALIASES);
 
 export const MODE_TAG_TOKENS = ["critique", "execute", "ideate"] as const;
 
 export const GROUP_DISPLAY_LABELS: Record<string, string> = {
   get all() { return tr("全体成员", "All members"); },
   get 全体() { return tr("全体成员", "All members"); },
+  get 所有人() { return tr("所有人", "Everyone"); },
+  get everyone() { return tr("所有人", "Everyone"); },
   get topic() { return tr("本话题", "This topic"); },
   get thread() { return tr("本话题", "This topic"); },
   get 本帖() { return tr("本话题", "This topic"); },
@@ -286,6 +293,16 @@ function scanMaskedTokens(
           rest.startsWith(entry.aliasLower) &&
           isMentionBoundaryAfter(rest, entry.aliasLower.length)
         ) {
+          // Never match a group human prefix like "@Alice" when immediately followed by
+          // "/" or "·" (which denotes a cat path "@Alice/Cat").
+          const nextCh = rest[entry.aliasLower.length];
+          if (
+            (entry.agent.id.startsWith("group-human:") ||
+              entry.agent.id.startsWith("group-human-self:")) &&
+            (nextCh === "/" || nextCh === "·")
+          ) {
+            continue;
+          }
           const end = i + 1 + entry.aliasLower.length;
           matches.push({ start: i, end, kind: "mention", agent: entry.agent });
           i = end - 1;

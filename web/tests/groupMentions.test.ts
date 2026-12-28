@@ -5,7 +5,9 @@ import { buildMentionAliasTable, findInlineTokensInText } from "../src/lib/compo
 import {
   buildGroupComposerAgents,
   buildGroupTimelineMentionAgents,
+  isGroupHumanAgent,
   isGroupRemoteCatAgent,
+  isGroupSelfHumanAgent,
 } from "../src/lib/groupMentions.ts";
 import { inspectDraftMentions } from "../src/lib/mentionDraft.ts";
 
@@ -81,10 +83,15 @@ describe("buildGroupComposerAgents", () => {
     const scoped = buildGroupComposerAgents(group, "dev_me", localAgents);
     assert.deepEqual(
       scoped.map((a) => a.id),
-      ["fb14f044", "group-cat:dev_peer:xiaoju"],
+      ["group-human:dev_peer", "fb14f044", "group-cat:dev_peer:xiaoju"],
     );
-    assert.equal(isGroupRemoteCatAgent(scoped[0]), false);
-    assert.equal(isGroupRemoteCatAgent(scoped[1]), true);
+    assert.equal(isGroupHumanAgent(scoped[0]), true);
+    assert.equal(isGroupRemoteCatAgent(scoped[1]), false);
+    assert.equal(isGroupRemoteCatAgent(scoped[2]), true);
+
+    // Mentioning a peer human matches the human entry without matching their cat.
+    const humanMention = inspectDraftMentions("@老王 看下这个方案", scoped, PRESETS);
+    assert.deepEqual(Array.from(humanMention.mentionedAgentIds), ["group-human:dev_peer"]);
 
     // Uninvited local cat @斑斑 is NOT recognized as a mention target.
     const uninvited = inspectDraftMentions("@斑斑 在嘛？", scoped, PRESETS);
@@ -191,7 +198,7 @@ describe("buildGroupComposerAgents", () => {
     const scoped = buildGroupComposerAgents(group, "121d69be", localAgents);
     assert.deepEqual(
       scoped.map((a) => a.name),
-      ["刘政东/斑斑", "老王/斑斑"],
+      ["老王", "刘政东/斑斑", "老王/斑斑"],
     );
 
     // Ambiguous bare @斑斑, preset @Antigravity, and local-only alias @bb must NOT highlight/match.
@@ -246,12 +253,16 @@ describe("buildGroupComposerAgents", () => {
     const scoped = buildGroupComposerAgents(group, "121d69be26afd92f", localAgents);
     assert.deepEqual(
       scoped.map((a) => a.name),
-      ["我的猫咖-121d/斑斑", "我的猫咖-9a8b/斑斑"],
+      ["我的猫咖-9a8b", "我的猫咖-121d/斑斑", "我的猫咖-9a8b/斑斑"],
     );
     assert.equal(inspectDraftMentions("@我的猫咖/斑斑 在吗", scoped, PRESETS).mentionedAgentIds.size, 0);
     assert.deepEqual(
       Array.from(inspectDraftMentions("@我的猫咖-9a8b/斑斑 在吗", scoped, PRESETS).mentionedAgentIds),
       ["group-cat:9a8b77cc11223344:antigravity"],
+    );
+    assert.deepEqual(
+      Array.from(inspectDraftMentions("@我的猫咖-9a8b 在吗", scoped, PRESETS).mentionedAgentIds),
+      ["group-human:9a8b77cc11223344"],
     );
   });
 
@@ -298,8 +309,105 @@ describe("buildGroupComposerAgents", () => {
     const scoped = buildGroupComposerAgents(group, "dev_me", localAgents);
     assert.deepEqual(
       scoped.map((a) => a.name),
-      ["刘政东/Antigravity-PM", "Felix/Antigravity-PM"],
+      ["Felix", "刘政东/Antigravity-PM", "Felix/Antigravity-PM"],
     );
+  });
+
+  it("drops bare cat alias when a human shares the same name and omits human entries in 1:1 direct chats", () => {
+    const localAgents: Agent[] = [
+      makeAgent({ id: "xiaohei", name: "小黑", displayName: "小黑", adapter: "claude", customName: true }),
+    ];
+    const group: CatGroupView = {
+      id: "rg_collision",
+      topicId: "tp_collision",
+      hubUrl: "https://example.com",
+      name: "同名测试群",
+      epoch: 1,
+      lastSyncedSeq: 1,
+      myCatIds: ["xiaohei"],
+      wakePolicy: "confirm",
+      members: [
+        {
+          groupId: "rg_collision",
+          deviceId: "dev_me",
+          displayName: "刘政东",
+          cats: [{ id: "xiaohei", name: "小黑", adapter: "claude" }],
+          online: true,
+          joinedAt: "",
+        },
+        {
+          groupId: "rg_collision",
+          deviceId: "dev_peer",
+          displayName: "小黑",
+          cats: [],
+          online: true,
+          joinedAt: "",
+        },
+      ],
+      createdAt: "",
+      updatedAt: "",
+    };
+
+    const multi = buildGroupComposerAgents(group, "dev_me", localAgents);
+    assert.deepEqual(
+      multi.map((a) => ({ id: a.id, name: a.name })),
+      [
+        { id: "group-human:dev_peer", name: "小黑" },
+        { id: "xiaohei", name: "刘政东/小黑" },
+      ],
+    );
+    // Bare @小黑 resolves ONLY to the human, never the cat.
+    assert.deepEqual(
+      Array.from(inspectDraftMentions("@小黑 你看下", multi, PRESETS).mentionedAgentIds),
+      ["group-human:dev_peer"],
+    );
+    // Qualified @刘政东/小黑 resolves ONLY to the cat, never the human.
+    assert.deepEqual(
+      Array.from(inspectDraftMentions("@刘政东/小黑 帮查下", multi, PRESETS).mentionedAgentIds),
+      ["xiaohei"],
+    );
+    // @所有人 is recognized as mentionedAll.
+    assert.equal(inspectDraftMentions("@所有人 开会了", multi, PRESETS).mentionedAll, true);
+    // Unknown cat under human prefix (@小黑/不存在) never falsely matches human @小黑.
+    assert.equal(inspectDraftMentions("@小黑/不存在 测一下", multi, PRESETS).mentionedAgentIds.size, 0);
+
+    // 1:1 direct chat omits peer human picker entries AND still reserves @所有人 so a cat named
+    // "所有人" cannot match bare @所有人.
+    const direct = buildGroupComposerAgents(
+      {
+        ...group,
+        isDirect: true,
+        myCatIds: ["xiaohei", "kitty_all"],
+        members: [
+          {
+            ...group.members[0],
+            cats: [
+              { id: "xiaohei", name: "小黑", adapter: "claude" },
+              { id: "kitty_all", name: "所有人", adapter: "claude" },
+            ],
+          },
+          group.members[1],
+        ],
+      },
+      "dev_me",
+      [
+        ...localAgents,
+        makeAgent({ id: "kitty_all", name: "所有人", displayName: "所有人", adapter: "claude", customName: true }),
+      ],
+    );
+    assert.equal(direct.some(isGroupHumanAgent), false);
+    const allCat = direct.find((a) => a.id === "kitty_all");
+    assert.equal(allCat?.name, "刘政东/所有人");
+    assert.equal(inspectDraftMentions("@所有人 你好", direct, PRESETS).mentionedAgentIds.size, 0);
+    assert.deepEqual(
+      Array.from(inspectDraftMentions("@刘政东/所有人 你好", direct, PRESETS).mentionedAgentIds),
+      ["kitty_all"],
+    );
+
+    // Timeline includes self human with self prefix so incoming @me renders highlighted.
+    const timeline = buildGroupTimelineMentionAgents(group, "dev_me", localAgents);
+    const selfHuman = timeline.find(isGroupSelfHumanAgent);
+    assert.equal(selfHuman?.displayName, "刘政东");
   });
 });
 

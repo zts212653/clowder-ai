@@ -1,4 +1,4 @@
-import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare } from "lucide-react";
+import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare, Reply } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -8,6 +8,7 @@ export function MobileCatMessageFooter({
   copied,
   infoOpen = false,
   onCopy,
+  onQuote,
   onToggleInfo,
 }: {
   hasCopyableBody: boolean;
@@ -15,10 +16,11 @@ export function MobileCatMessageFooter({
   copied: boolean;
   infoOpen?: boolean;
   onCopy: () => void;
+  onQuote?: () => void;
   onToggleInfo?: () => void;
 }) {
   const { L } = useI18n();
-  if (!hasCopyableBody && !hasMetaInfo) return null;
+  if (!hasCopyableBody && !hasMetaInfo && !onQuote) return null;
   return (
     <div className="m-msg-cat-footer">
       {hasCopyableBody && (
@@ -30,6 +32,17 @@ export function MobileCatMessageFooter({
         >
           {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
           <span>{copied ? L("已复制", "Copied") : L("复制", "Copy")}</span>
+        </button>
+      )}
+      {onQuote && (
+        <button
+          type="button"
+          className="m-msg-cat-foot-btn"
+          aria-label={L("引用这条消息", "Quote this message")}
+          onClick={onQuote}
+        >
+          <Reply size={12.5} />
+          <span>{L("引用", "Quote")}</span>
         </button>
       )}
       {hasMetaInfo && onToggleInfo && (

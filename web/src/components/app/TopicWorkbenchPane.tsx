@@ -121,9 +121,9 @@ function buildTopicChatHandlers(props: TopicChatSlotProps) {
     onSetAgentEfforts: async (agentEfforts: Record<string, string>) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { agentEfforts }));
     },
-    onSend: async (content: string, attachmentIds?: string[], delivery?: DeliveryMode) => {
+    onSend: async (content: string, attachmentIds?: string[], delivery?: DeliveryMode, quote?: Parameters<typeof api.postMessage>[2] extends infer O ? O extends { quote?: infer Q } ? Q : never : never) => {
       const targetTopicId = activeTopic.id;
-      const res = await api.postMessage(targetTopicId, content, { attachmentIds, delivery });
+      const res = await api.postMessage(targetTopicId, content, { attachmentIds, quote, delivery });
       stream.applySentResult(targetTopicId, res);
     },
     onCancel: async (keepQueue = false, agentId?: string) => {

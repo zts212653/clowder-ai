@@ -58,7 +58,9 @@ import {
   parseTopicDeepLink,
 } from "../../lib/topicLink";
 import { parseWorkTokenRef } from "../../lib/works";
+import { isGroupHumanAgent, isGroupSelfHumanAgent } from "../../lib/groupMentions";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import type { FileActionsContextValue } from "../../ui/FileContextMenu";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import { RelayImage, RelayVideo } from "../../ui/RelayImage";
@@ -333,19 +335,33 @@ export function decorateMentions(
             : renderLoopRefChip(m.loopRef.loopId, m.loopRef.label, ctx, `lp-${idx}-${m.start}`),
         );
       } else if (m.kind === "mention" && m.agent) {
+        const isHuman = isGroupHumanAgent(m.agent);
+        const isSelf = isHuman && isGroupSelfHumanAgent(m.agent);
+        const label = m.agent.displayName || m.agent.name;
+        const chipClass = [
+          "md-mention-chip",
+          isHuman ? "is-human" : "",
+          isSelf ? "is-mention-me" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
         parts.push(
           <span
             key={`m-${idx}-${m.start}`}
-            className="md-mention-chip"
+            className={chipClass}
             title={rawToken}
             style={
-              m.agent.color
+              !isHuman && m.agent.color
                 ? ({ "--mention-color": m.agent.color } as React.CSSProperties)
                 : undefined
             }
           >
-            <AgentAvatar agent={m.agent} size={AVATAR_SIZE.text} />
-            <span>{m.agent.displayName || m.agent.name}</span>
+            {isHuman ? (
+              <HumanAvatar name={label} avatar={m.agent.avatar} size={AVATAR_SIZE.text} />
+            ) : (
+              <AgentAvatar agent={m.agent} size={AVATAR_SIZE.text} />
+            )}
+            <span>{label}</span>
           </span>,
         );
       } else if (m.kind === "group") {
@@ -355,7 +371,9 @@ export function decorateMentions(
           ? ctx.isEn
             ? zhLabel === GROUP_DISPLAY_LABELS.all
               ? "Everyone"
-              : "This topic"
+              : zhLabel === GROUP_DISPLAY_LABELS.所有人
+                ? "Everyone"
+                : "This topic"
             : zhLabel
           : rawToken;
         parts.push(

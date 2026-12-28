@@ -5,29 +5,22 @@ import {
   ExternalLink,
   Webhook,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   isAutoAuthorizedGroupReply,
-  stickersApi,
   type Agent,
   type Approval,
   type ApprovalResolveDecision,
-  type Attachment,
+  type CatGroupMember,
   type Message,
   type Work,
 } from "../../lib/api";
-import { isStickerOnlyMessage } from "../../lib/catEmotes";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { parseProactiveRoutingNote } from "../../lib/companionDisplay";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
-import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
-import {
-  buildMobileQuoteDraft,
-  mobileBubbleGroupClass,
-  shouldIgnoreBubbleTap,
-  type MobileBubbleGroupPosition,
-} from "../../lib/mobileTimeline";
+import { resolveQuoteJumpTargetId } from "../../lib/messageQuote";
+import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
 import { buildMessageTimeline } from "../../lib/messageTimeline";
 import { formatDrawerModelLine } from "../../lib/topicEffort";
 import type { EffortTier } from "../../lib/topicEffort";
@@ -48,7 +41,8 @@ import { isRichSystemMessageContent, RichSystemNotice } from "../RichSystemNotic
 import { SystemMessageNotice } from "../SystemMessageNotice";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileMessageAttachments, formatAttSize } from "./MobileMessageAttachments";
-import { MobileCatMessageFooter, MobileMessageActionPopover } from "./MobileMessagePopover";
+import { MobileCatMessageFooter } from "./MobileMessagePopover";
+export { MobileUserMessage, type MobileUserMessageProps } from "./MobileUserMessage";
 
 export { MobileMessageAttachments, formatAttSize };
 
@@ -73,148 +67,6 @@ export function formatMsgTime(iso?: string): string {
   } catch {
     return "";
   }
-}
-
-export interface MobileUserMessageProps {
-  msg: Message;
-  topicId: string;
-  agents: Agent[];
-  worksList?: Work[];
-  copied: boolean;
-  groupPosition?: MobileBubbleGroupPosition;
-  tightFollow?: boolean;
-  isActionOpen?: boolean;
-  workPreview: ReactNode;
-  openWork: OpenWork;
-  onToggleAction?: () => void;
-  onCloseAction?: () => void;
-  onOpenFile: (path: string) => void;
-  onFillComposer: (text: string) => void;
-  onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
-  onCopyText: (text: string) => void;
-  onCopyUserMsg: (atts: Attachment[]) => void;
-  onToast?: (msg: string) => void;
-}
-
-export function MobileUserMessage({
-  msg,
-  topicId,
-  agents,
-  worksList,
-  copied,
-  groupPosition = "single",
-  tightFollow = false,
-  isActionOpen = false,
-  workPreview,
-  openWork,
-  onToggleAction,
-  onCloseAction,
-  onOpenFile,
-  onFillComposer,
-  onOpenLightbox,
-  onCopyText,
-  onCopyUserMsg,
-  onToast,
-}: MobileUserMessageProps) {
-  const { L, resolvedLocale } = useI18n();
-  const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const atts: Attachment[] = msg.attachments ?? [];
-  const canCopyUserMessage = getUserPrimaryCopyMode(msg.content, atts) !== "none";
-  const hasText = Boolean(msg.content?.trim());
-  const stickerOnly = isStickerOnlyMessage(msg.content, atts);
-  const firstImageAtt = atts.find((a) => a.isImage && a.url);
-  const timeLabel = formatMsgTime(msg.createdAt);
-  const rowCls = `m-msg-row${tightFollow ? " is-tight-follow" : ""}${isActionOpen ? " is-popover-host" : ""}`;
-  const bubbleCls = `m-msg-user is-tappable${stickerOnly ? " is-sticker-only" : ""}${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
-
-  return (
-    <div className={rowCls} id={`msg-${msg.id}`}>
-      <div className="m-msg-user-wrap">
-        <div
-          ref={bubbleRef}
-          className={bubbleCls}
-          onClick={(e) => {
-            if (!onToggleAction || shouldIgnoreBubbleTap(e.target)) return;
-            e.stopPropagation();
-            onToggleAction();
-          }}
-        >
-          <MobileMessageAttachments
-            attachments={atts}
-            onOpenLightbox={onOpenLightbox}
-            onOpenFile={onOpenFile}
-            onCopyText={onCopyText}
-          />
-          {msg.content && (
-            <div className="m-user-md">
-              <MarkdownContent
-                content={msg.content} topicId={topicId} agents={agents} works={worksList}
-                compact onOpenFile={onOpenFile} onOpenWork={openWork} onOpenLightbox={onOpenLightbox}
-              />
-            </div>
-          )}
-        </div>
-        {workPreview}
-        {msg.routingNote && <div className="m-msg-route-note is-user">{msg.routingNote}</div>}
-      </div>
-      {timeLabel && (
-        <span className="m-swipe-time" aria-hidden="true">
-          {timeLabel}
-        </span>
-      )}
-      {isActionOpen && (
-        <MobileMessageActionPopover
-          align="self"
-          timeLabel={timeLabel}
-          copied={copied}
-          canCopy={canCopyUserMessage}
-          anchorRef={bubbleRef}
-          onCopy={() => {
-            onCopyUserMsg(atts);
-            onCloseAction?.();
-          }}
-          onEdit={
-            hasText
-              ? () => {
-                  onFillComposer(msg.content);
-                  onCloseAction?.();
-                  onToast?.(L("已装入输入框", "Loaded into composer"));
-                }
-              : undefined
-          }
-          onQuote={
-            hasText
-              ? () => {
-                  const quote = buildMobileQuoteDraft(L("我", "Me"), msg.content, resolvedLocale);
-                  if (quote) onFillComposer(quote);
-                  onCloseAction?.();
-                  onToast?.(L("已引用到输入框", "Quoted into composer"));
-                }
-              : undefined
-          }
-          onSaveSticker={
-            firstImageAtt?.url
-              ? () => {
-                  onCloseAction?.();
-                  void stickersApi
-                    .saveStickerFromAttachment(firstImageAtt.url!, firstImageAtt.name)
-                    .then((res) =>
-                      onToast?.(
-                        res.duplicate
-                          ? L("该表情已经在收藏里了", "Already in favorites")
-                          : L("已添加到收藏表情", "Added to favorite stickers"),
-                      ),
-                    )
-                    .catch((err) =>
-                      onToast?.(err instanceof Error ? err.message : L("收藏失败", "Save failed")),
-                    );
-                }
-              : undefined
-          }
-        />
-      )}
-    </div>
-  );
 }
 
 export function MobileEventMessage({
@@ -649,8 +501,12 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
   copied: boolean;
   infoOpen: boolean;
   silentHint?: string;
+  groupMembers?: readonly CatGroupMember[];
+  orderedMessages?: readonly Message[];
   onToggleInfo: () => void;
   onCopyText: (text: string) => void;
+  onQuoteMessage?: (msg: Message) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onResolveApproval: (
     approvalId: string,
     body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
@@ -660,7 +516,8 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
 export function MobileAgentMessage(props: MobileAgentMessageProps) {
   const {
     msg, agent, isLead, groupWakeTightened, groupIsDirect, onTightenGroupPolicy, runtimeMeta, topicId, agents, worksById, worksList, approval,
-    copied, infoOpen, silentHint, workPreview, openWork, onToggleInfo, onCopyText,
+    copied, infoOpen, silentHint, groupMembers, orderedMessages, workPreview, openWork, onToggleInfo, onCopyText,
+    onQuoteMessage, onJumpToMessage,
     onResolveApproval, onOpenFile, onFillComposer, onOpenLightbox,
   } = props;
   const { L } = useI18n();
@@ -693,6 +550,18 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
         silentHint={silentHint}
       />
       {routing.plainNote && <div className="m-msg-route-note">{routing.plainNote}</div>}
+      {msg.quote && (
+        <MessageQuoteBar
+          variant="message"
+          compact
+          quote={msg.quote}
+          groupMembers={groupMembers}
+          onJump={(() => {
+            const targetId = resolveQuoteJumpTargetId(msg.quote, undefined, orderedMessages);
+            return targetId && onJumpToMessage ? () => onJumpToMessage(targetId) : undefined;
+          })()}
+        />
+      )}
       {routing.isProactive && routing.cue && (
         <div className="m-msg-route-note">
           {L("来自：", "From: ")}{routing.cue}
@@ -734,6 +603,7 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
           copied={copied}
           infoOpen={infoOpen}
           onCopy={() => onCopyText(msg.content)}
+          onQuote={onQuoteMessage ? () => onQuoteMessage(msg) : undefined}
           onToggleInfo={onToggleInfo}
         />
       )}

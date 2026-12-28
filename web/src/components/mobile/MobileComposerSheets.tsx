@@ -1,5 +1,6 @@
 import { AtSign, Check, Infinity as InfinityIcon, Square, Users, X } from "lucide-react";
 import type { Agent, DetectedHarness } from "../../lib/api";
+import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import {
   computeNextAgentEfforts,
@@ -9,11 +10,14 @@ import {
   resolveEffortTier,
 } from "../../lib/topicEffort";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
 export interface MobileMentionSheetProps {
   open: boolean;
   onClose: () => void;
+  isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   hasExplicitMention: boolean;
   mentionedAll: boolean;
   mentionedAgentIds: Set<string>;
@@ -28,6 +32,7 @@ export interface MobileMentionSheetProps {
 
 function MobileMentionAgentList({
   readyAgents,
+  isCatGroup,
   mentionedAll,
   mentionedAgentIds,
   harnesses,
@@ -35,13 +40,25 @@ function MobileMentionAgentList({
   onToggleAgent,
 }: Pick<
   MobileMentionSheetProps,
-  "readyAgents" | "mentionedAll" | "mentionedAgentIds" | "harnesses" | "agentEfforts" | "onToggleAgent"
+  "readyAgents" | "isCatGroup" | "mentionedAll" | "mentionedAgentIds" | "harnesses" | "agentEfforts" | "onToggleAgent"
 >) {
+  const { L } = useI18n();
   return (
     <div className="m-bs-group">
       {readyAgents.map((a, idx) => {
-        const selected = mentionedAll || mentionedAgentIds.has(a.id);
+        const isHuman = Boolean(isCatGroup && isGroupHumanAgent(a));
+        const isRemoteCat = Boolean(isCatGroup && isGroupRemoteCatAgent(a));
+        const selected = (!isCatGroup && mentionedAll) || mentionedAgentIds.has(a.id);
         const spec = resolveFormattedAgentRuntime(a, harnesses, agentEfforts[a.id]);
+        const subText = isHuman
+          ? a.model === "online"
+            ? L(`@${a.name} · 在线 · 仅提醒`, `@${a.name} · Online · notify only`)
+            : L(`@${a.name} · 离线 · 仅提醒`, `@${a.name} · Offline · notify only`)
+          : isRemoteCat
+            ? L(`@${a.name} · 对方的猫`, `@${a.name} · Peer's cat`)
+            : isCatGroup
+              ? `${L("我的猫", "My cat")} · ${spec.shortModelPart || spec.harnessLabel}`
+              : spec.shortModelPart || spec.harnessLabel;
         return (
           <div key={a.id}>
             {idx > 0 && <div className="m-bs-div" />}
@@ -50,11 +67,15 @@ function MobileMentionAgentList({
               className={`m-bs-row${selected ? " is-selected" : ""}`}
               onClick={() => onToggleAgent(a)}
             >
-              <AgentAvatar agent={a} size={AVATAR_SIZE.control} showHarnessCorner />
+              {isHuman ? (
+                <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.control} />
+              ) : (
+                <AgentAvatar agent={a} size={AVATAR_SIZE.control} showHarnessCorner={!isRemoteCat} />
+              )}
               <span className="m-bs-row-main">
                 <span className="m-bs-row-title-line">
                   <span className="m-bs-row-title">{a.displayName}</span>
-                  {spec.effortPart && (
+                  {!isHuman && !isRemoteCat && spec.effortPart && (
                     <span
                       className={`runtime-effort-kbd is-compact${spec.effortSource === "topic" ? " is-overridden" : ""}`}
                       data-effort-tier={spec.effortTier ?? undefined}
@@ -63,7 +84,7 @@ function MobileMentionAgentList({
                     </span>
                   )}
                 </span>
-                <span className="m-bs-row-sub">{spec.shortModelPart || spec.harnessLabel}</span>
+                <span className="m-bs-row-sub">{subText}</span>
               </span>
               {selected && <Check size={14} className="m-check-ico" />}
             </button>
@@ -75,6 +96,8 @@ function MobileMentionAgentList({
 }
 
 function MobileMentionQuickOptions({
+  isCatGroup,
+  isDirectFriendChat,
   hasExplicitMention,
   mentionedAll,
   readyAgentsCount,
@@ -82,6 +105,8 @@ function MobileMentionQuickOptions({
   onClearAndClose,
   onToggleAll,
 }: {
+  isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   hasExplicitMention: boolean;
   mentionedAll: boolean;
   readyAgentsCount: number;
@@ -90,36 +115,39 @@ function MobileMentionQuickOptions({
   onToggleAll: () => void;
 }) {
   const { L } = useI18n();
+  const showAll = isCatGroup ? !isDirectFriendChat : readyAgentsCount > 1;
   return (
     <div className="m-bs-group">
-      <button
-        type="button"
-        className={`m-bs-row${!hasExplicitMention ? " is-selected" : ""}`}
-        onClick={onClearAndClose}
-      >
-        <span className="m-bs-row-ico">
-          <AtSign size={14} />
-        </span>
-        <span className="m-bs-row-main">
-          <span className="m-bs-row-title">{L("自动路由（默认）", "Auto routing (default)")}</span>
-          <span className="m-bs-row-sub">
-            {routingTargets.length > 0 && !hasExplicitMention
-              ? L(
-                  `当前将由 ${routingTargets.map((a) => a.displayName).join("、")} 响应`,
-                  `Will route to ${routingTargets.map((a) => a.displayName).join(", ")}`,
-                )
-              : L(
-                  "按话题统筹或最近对话成员自动响应",
-                  "Routes automatically to the topic lead or recent responder",
-                )}
+      {!isCatGroup && (
+        <button
+          type="button"
+          className={`m-bs-row${!hasExplicitMention ? " is-selected" : ""}`}
+          onClick={onClearAndClose}
+        >
+          <span className="m-bs-row-ico">
+            <AtSign size={14} />
           </span>
-        </span>
-        {!hasExplicitMention && <Check size={14} className="m-check-ico" />}
-      </button>
+          <span className="m-bs-row-main">
+            <span className="m-bs-row-title">{L("自动路由（默认）", "Auto routing (default)")}</span>
+            <span className="m-bs-row-sub">
+              {routingTargets.length > 0 && !hasExplicitMention
+                ? L(
+                    `当前将由 ${routingTargets.map((a) => a.displayName).join("、")} 响应`,
+                    `Will route to ${routingTargets.map((a) => a.displayName).join(", ")}`,
+                  )
+                : L(
+                    "按话题统筹或最近对话成员自动响应",
+                    "Routes automatically to the topic lead or recent responder",
+                  )}
+            </span>
+          </span>
+          {!hasExplicitMention && <Check size={14} className="m-check-ico" />}
+        </button>
+      )}
 
-      {readyAgentsCount > 1 && (
+      {showAll && (
         <>
-          <div className="m-bs-div" />
+          {!isCatGroup && <div className="m-bs-div" />}
           <button
             type="button"
             className={`m-bs-row${mentionedAll ? " is-selected" : ""}`}
@@ -130,13 +158,17 @@ function MobileMentionQuickOptions({
             </span>
             <span className="m-bs-row-main">
               <span className="m-bs-row-title">
-                {L("@all 全体可用成员", "@all All available members")}
+                {isCatGroup
+                  ? L("@所有人（提醒全体群友）", "@everyone (Notify all members)")
+                  : L("@all 全体可用成员", "@all All available members")}
               </span>
               <span className="m-bs-row-sub">
-                {L(
-                  `并行呼叫全部 ${readyAgentsCount} 位成员`,
-                  `Call all ${readyAgentsCount} members in parallel`,
-                )}
+                {isCatGroup
+                  ? L("仅提醒群友，不会唤醒任何猫", "Notify people only, won't wake any cats")
+                  : L(
+                      `并行呼叫全部 ${readyAgentsCount} 位成员`,
+                      `Call all ${readyAgentsCount} members in parallel`,
+                    )}
               </span>
             </span>
             {mentionedAll && <Check size={14} className="m-check-ico" />}
@@ -150,6 +182,8 @@ function MobileMentionQuickOptions({
 export function MobileMentionSheet({
   open,
   onClose,
+  isCatGroup = false,
+  isDirectFriendChat = false,
   hasExplicitMention,
   mentionedAll,
   mentionedAgentIds,
@@ -169,11 +203,17 @@ export function MobileMentionSheet({
       ariaLabel={L("选择呼叫成员", "Choose members to call")}
       header={
         <>
-          <h3>{L("选择呼叫成员", "Choose members to call")}</h3>
+          <h3>
+            {isCatGroup
+              ? isDirectFriendChat
+                ? L("选择要唤醒的猫", "Choose cats to wake")
+                : L("提醒群友或唤醒猫", "Mention people or cats")
+              : L("选择呼叫成员", "Choose members to call")}
+          </h3>
           <div className="m-bs-head-right">
             {hasExplicitMention && (
               <button type="button" className="btn subtle btn-sm" onClick={onClearAll}>
-                {L("恢复自动", "Auto")}
+                {isCatGroup ? L("清空", "Clear") : L("恢复自动", "Auto")}
               </button>
             )}
             <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
@@ -184,6 +224,8 @@ export function MobileMentionSheet({
       }
     >
       <MobileMentionQuickOptions
+        isCatGroup={isCatGroup}
+        isDirectFriendChat={isDirectFriendChat}
         hasExplicitMention={hasExplicitMention}
         mentionedAll={mentionedAll}
         readyAgentsCount={readyAgents.length}
@@ -202,6 +244,7 @@ export function MobileMentionSheet({
 
       <MobileMentionAgentList
         readyAgents={readyAgents}
+        isCatGroup={isCatGroup}
         mentionedAll={mentionedAll}
         mentionedAgentIds={mentionedAgentIds}
         harnesses={harnesses}

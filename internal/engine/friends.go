@@ -82,10 +82,10 @@ func (e *Engine) formatExternalEventPromptForLocale(m store.Message, loc i18n.Lo
 			note = e.friendShareNoteFor(friendID)
 		case GroupEventType:
 			groupName, isDirectGroup := e.groupContextForMessage(m)
-			return formatGroupMessagePromptWithMode(m, groupName, isDirectGroup, loc)
+			return e.formatGroupMessagePromptForLocale(m, groupName, isDirectGroup, loc)
 		case FriendDirectEventType:
 			friendName, _ := e.groupContextForMessage(m)
-			return formatGroupMessagePromptWithMode(m, friendName, true, loc)
+			return e.formatGroupMessagePromptForLocale(m, friendName, true, loc)
 		}
 	}
 	return formatExternalEventPromptForLocaleWithOpts(m, loc, note, "")

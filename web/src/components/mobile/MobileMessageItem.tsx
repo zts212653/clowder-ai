@@ -1,10 +1,8 @@
 import { FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
 import { ChevronRight, MessageSquare } from "lucide-react";
-import { memo, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   api,
-  isAutoAuthorizedGroupReply,
-  stickersApi,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -16,28 +14,15 @@ import {
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
-import { isStickerOnlyMessage } from "../../lib/catEmotes";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/messageCopy";
-import {
-  classifyTimelineMessage,
-  formatGroupCatByline,
-  speakerContent,
-  type TimelineSpeaker,
-} from "../../lib/messagePresentation";
-import {
-  buildMobileQuoteDraft,
-  mobileBubbleGroupClass,
-  shouldIgnoreBubbleTap,
-  type MobileBubbleGroupPosition,
-} from "../../lib/mobileTimeline";
+import { classifyTimelineMessage } from "../../lib/messagePresentation";
+import type { MobileBubbleGroupPosition } from "../../lib/mobileTimeline";
 import { useAgentSilenceHint } from "../../lib/useAgentSilenceHint";
 import { workQuote } from "../../lib/works";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { HumanAvatar } from "../../ui/HumanAvatar";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { LightboxShell } from "../markdown/MediaLightbox";
 import type { OpenWork } from "../../ui/MessageWorkCard";
@@ -51,7 +36,7 @@ import {
   MobileUserMessage,
   type AgentRuntimeBadgeMeta,
 } from "./MobileMessageParts";
-import { MobileCatMessageFooter, MobileMessageActionPopover } from "./MobileMessagePopover";
+import { MobileGroupMessage } from "./MobileGroupMessageParts";
 import { WorkPreviewSurface } from "../WorkPreviewSurface";
 import "./MobileMessageItem.css";
 
@@ -81,6 +66,7 @@ export interface MobileMessageItemProps {
   onTightenGroupPolicy?: () => Promise<void>;
   agents: Agent[];
   mentionAgents?: Agent[];
+  orderedMessages?: readonly Message[];
   agentById: Map<string, Agent>;
   worksById?: Map<string, Work>;
   approval?: Approval;
@@ -92,6 +78,7 @@ export interface MobileMessageItemProps {
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
+  onQuoteMessage?: (msg: Message) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
@@ -134,293 +121,14 @@ function MobileWorkPreviewModal({
   );
 }
 
-interface MobileGroupMessageProps {
-  msg: Message;
-  group: TimelineSpeaker;
-  topicId: string;
-  groupWakeTightened?: boolean;
-  groupIsDirect?: boolean;
-  onTightenGroupPolicy?: () => Promise<void>;
-  agents: Agent[];
-  worksList?: Work[];
-  workPreview: ReactNode;
-  openWork: OpenWork;
-  copied: boolean;
-  groupPosition?: MobileBubbleGroupPosition;
-  showSenderHeader?: boolean;
-  tightFollow?: boolean;
-  isActionOpen?: boolean;
-  onToggleAction?: () => void;
-  onCloseAction?: () => void;
-  onCopyText: (text: string) => void;
-  onFillComposer: (text: string) => void;
-  onOpenFile: (path: string) => void;
-  onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
-  onToast: (msg: string) => void;
-}
-
-function MobileGroupCatMessage({
-  msg,
-  group,
-  md,
-  attachments,
-  workPreview,
-  copied,
-  timeLabel,
-  groupWakeTightened,
-  groupIsDirect,
-  onTightenGroupPolicy,
-  onCopyText,
-}: {
-  msg: Message;
-  group: Exclude<TimelineSpeaker, { kind: "human" }>;
-  md: ReactNode;
-  attachments: ReactNode;
-  workPreview: ReactNode;
-  copied: boolean;
-  timeLabel: string;
-  groupWakeTightened?: boolean;
-  groupIsDirect?: boolean;
-  onTightenGroupPolicy?: () => Promise<void>;
-  onCopyText: (text: string) => void;
-}) {
-  const { resolvedLocale } = useI18n();
-  const showAutoWarn = group.kind === "cat" && isAutoAuthorizedGroupReply(msg);
-  return (
-    <article className="m-msg-agent" id={`msg-${msg.id}`}>
-      <div className="m-msg-agent-head">
-        <div className="m-msg-agent-who">
-          <span className="msg-author-group">
-            <AgentAvatar
-              agent={group.catAgent}
-              size={AVATAR_SIZE.compact}
-              showHarnessCorner={group.kind === "cat" || group.known}
-            />
-            <span className="m-msg-agent-name">{group.catName}</span>
-          </span>
-          {group.kind === "dispatch" && <span className="m-msg-group-owner">{group.label}</span>}
-          {group.kind === "cat" && (
-            <span className="m-msg-group-owner">{formatGroupCatByline(group, resolvedLocale)}</span>
-          )}
-        </div>
-        {showAutoWarn && (
-          <div className="m-msg-agent-acts">
-            <AutoAllowWarningBadge
-              kind={groupIsDirect ? "direct" : "group"}
-              alreadyTightened={groupWakeTightened}
-              onTighten={onTightenGroupPolicy}
-            />
-          </div>
-        )}
-      </div>
-      {md && <div className="m-msg-body">{md}</div>}
-      {attachments}
-      <MobileCatMessageFooter
-        hasCopyableBody={Boolean(msg.content?.trim())}
-        copied={copied}
-        onCopy={() => onCopyText(msg.content)}
-      />
-      {workPreview}
-      {timeLabel && <span className="m-swipe-time is-cat-head" aria-hidden="true">{timeLabel}</span>}
-    </article>
-  );
-}
-
-function MobileGroupHumanMessage({
-  msg,
-  group,
-  md,
-  attachments,
-  hasAttachments,
-  workPreview,
-  copied,
-  timeLabel,
-  groupPosition = "single",
-  showSenderHeader = true,
-  tightFollow = false,
-  isActionOpen = false,
-  onToggleAction,
-  onCloseAction,
-  onCopyText,
-  onFillComposer,
-  onToast,
-}: {
-  msg: Message;
-  group: Extract<TimelineSpeaker, { kind: "human" }>;
-  md: ReactNode;
-  attachments: ReactNode;
-  hasAttachments: boolean;
-  workPreview: ReactNode;
-  copied: boolean;
-  timeLabel: string;
-  groupPosition?: MobileBubbleGroupPosition;
-  showSenderHeader?: boolean;
-  tightFollow?: boolean;
-  isActionOpen?: boolean;
-  onToggleAction?: () => void;
-  onCloseAction?: () => void;
-  onCopyText: (text: string) => void;
-  onFillComposer: (text: string) => void;
-  onToast: (msg: string) => void;
-}) {
-  const { L, resolvedLocale } = useI18n();
-  const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const hasCopyableText = Boolean(msg.content?.trim());
-  const stickerOnly = isStickerOnlyMessage(msg.content, msg.attachments);
-  const firstImageAtt = (msg.attachments ?? []).find((a) => a.isImage && a.url);
-  const ownerName = group.ownerName.trim();
-  const articleCls = `m-msg-group-human${tightFollow ? " is-tight-follow" : ""}${isActionOpen ? " is-popover-host" : ""}`;
-  const bubbleCls = `m-msg-group-bubble is-tappable${stickerOnly ? " is-sticker-only" : ""}${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
-
-  return (
-    <article className={articleCls} id={`msg-${msg.id}`}>
-      {showSenderHeader && (
-        <div className="m-peer-head">
-          <HumanAvatar name={group.ownerName} avatar={group.ownerAvatar} size={AVATAR_SIZE.compact} title={group.ownerName} />
-          <span className="m-msg-agent-name">{group.ownerName}</span>
-        </div>
-      )}
-      {(md || hasAttachments) && (
-        <div className="m-peer-bubble-row">
-          <div
-            ref={bubbleRef}
-            className={bubbleCls}
-            onClick={(e) => {
-              if (!onToggleAction || shouldIgnoreBubbleTap(e.target)) return;
-              e.stopPropagation();
-              onToggleAction();
-            }}
-          >
-            {attachments}
-            {md && <div className="m-user-md">{md}</div>}
-          </div>
-          {timeLabel && <span className="m-swipe-time" aria-hidden="true">{timeLabel}</span>}
-        </div>
-      )}
-      {isActionOpen && (
-        <MobileMessageActionPopover
-          align="peer"
-          timeLabel={timeLabel}
-          copied={copied}
-          canCopy={hasCopyableText}
-          anchorRef={bubbleRef}
-          onCopy={() => {
-            onCopyText(msg.content);
-            onCloseAction?.();
-          }}
-          onMention={
-            ownerName
-              ? () => {
-                  onFillComposer(`@${ownerName} `);
-                  onCloseAction?.();
-                  onToast(L(`已 @${ownerName}`, `Mentioned @${ownerName}`));
-                }
-              : undefined
-          }
-          onQuote={
-            hasCopyableText
-              ? () => {
-                  const quote = buildMobileQuoteDraft(group.ownerName, msg.content, resolvedLocale);
-                  if (quote) onFillComposer(quote);
-                  onCloseAction?.();
-                  onToast(L("已引用到输入框", "Quoted into composer"));
-                }
-              : undefined
-          }
-          onSaveSticker={
-            firstImageAtt?.url
-              ? () => {
-                  onCloseAction?.();
-                  void stickersApi
-                    .saveStickerFromAttachment(firstImageAtt.url!, firstImageAtt.name)
-                    .then((res) =>
-                      onToast(
-                        res.duplicate
-                          ? L("该表情已经在收藏里了", "Already in favorites")
-                          : L("已添加到收藏表情", "Added to favorite stickers"),
-                      ),
-                    )
-                    .catch((err) =>
-                      onToast(err instanceof Error ? err.message : L("收藏失败", "Save failed")),
-                    );
-                }
-              : undefined
-          }
-        />
-      )}
-      {workPreview}
-    </article>
-  );
-}
-
-function MobileGroupMessage(props: MobileGroupMessageProps) {
-  const { msg, group, topicId, agents, worksList, workPreview, openWork, onCopyText, onOpenFile, onOpenLightbox } = props;
-  const atts = msg.attachments ?? [];
-  const isCat = group.kind !== "human";
-  const timeLabel = formatMsgTime(msg.createdAt);
-  const md = msg.content ? (
-    <MarkdownContent
-      content={speakerContent(group, msg.content)}
-      topicId={topicId}
-      agents={agents}
-      works={worksList}
-      compact={!isCat}
-      untrusted={group.kind !== "dispatch"}
-      onOpenFile={onOpenFile}
-      onOpenWork={openWork}
-      onOpenLightbox={onOpenLightbox}
-    />
-  ) : null;
-  const attachments = (
-    <MobileMessageAttachments attachments={atts} onOpenLightbox={onOpenLightbox} onOpenFile={onOpenFile} onCopyText={onCopyText} />
-  );
-  if (isCat) {
-    return (
-      <MobileGroupCatMessage
-        msg={msg}
-        group={group}
-        md={md}
-        attachments={attachments}
-        workPreview={workPreview}
-        copied={props.copied}
-        timeLabel={timeLabel}
-        groupWakeTightened={props.groupWakeTightened}
-        groupIsDirect={props.groupIsDirect}
-        onTightenGroupPolicy={props.onTightenGroupPolicy}
-        onCopyText={onCopyText}
-      />
-    );
-  }
-  return (
-    <MobileGroupHumanMessage
-      msg={msg}
-      group={group}
-      md={md}
-      attachments={attachments}
-      hasAttachments={atts.length > 0}
-      workPreview={workPreview}
-      copied={props.copied}
-      timeLabel={timeLabel}
-      groupPosition={props.groupPosition}
-      showSenderHeader={props.showSenderHeader}
-      tightFollow={props.tightFollow}
-      isActionOpen={props.isActionOpen}
-      onToggleAction={props.onToggleAction}
-      onCloseAction={props.onCloseAction}
-      onCopyText={onCopyText}
-      onFillComposer={props.onFillComposer}
-      onToast={props.onToast}
-    />
-  );
-}
-
 export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMessageItemProps) {
   const {
     msg, agent, isLead, runtimeMeta, agentRuntimeState, topicId, topicExternalKey, groupMembers,
+    orderedMessages,
     groupPosition, showSenderHeader, tightFollow, isActionOpen, onToggleAction, onCloseAction,
     groupWakePolicy, groupIsDirect, onTightenGroupPolicy,
     agents, mentionAgents, agentById, worksById, approval, onResolveApproval, onOpenFile,
-    onFillComposer, onOpenLightbox, onJumpToMessage, onToast,
+    onFillComposer, onQuoteMessage, onOpenLightbox, onJumpToMessage, onToast,
   } = props;
   const groupWakeTightened = groupWakePolicy === "confirm";
   const effectiveMentionAgents = mentionAgents ?? agents;
@@ -501,6 +209,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
     return (
       <MobileUserMessage
         {...shared}
+        groupMembers={groupMembers}
+        orderedMessages={orderedMessages}
         copied={copied}
         groupPosition={groupPosition}
         tightFollow={tightFollow}
@@ -509,6 +219,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         onCloseAction={onCloseAction}
         onCopyText={handleCopyText}
         onCopyUserMsg={handleCopyUserMsg}
+        onQuoteMessage={onQuoteMessage}
+        onJumpToMessage={onJumpToMessage}
         onToast={onToast}
       />
     );
@@ -518,6 +230,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       <MobileGroupMessage
         {...shared}
         group={classified.group}
+        groupMembers={groupMembers}
+        orderedMessages={orderedMessages}
         groupWakeTightened={groupWakeTightened}
         groupIsDirect={groupIsDirect}
         onTightenGroupPolicy={onTightenGroupPolicy}
@@ -529,6 +243,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         onToggleAction={onToggleAction ? () => onToggleAction(msg.id) : undefined}
         onCloseAction={onCloseAction}
         onCopyText={handleCopyText}
+        onQuoteMessage={onQuoteMessage}
+        onJumpToMessage={onJumpToMessage}
         onToast={onToast}
       />
     );
@@ -563,6 +279,10 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       silentHint={silentHint}
       onToggleInfo={() => setInfoOpen((v) => !v)}
       onCopyText={handleCopyText}
+      onQuoteMessage={onQuoteMessage}
+      groupMembers={groupMembers}
+      orderedMessages={orderedMessages}
+      onJumpToMessage={onJumpToMessage}
       onResolveApproval={onResolveApproval}
     />
   );

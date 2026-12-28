@@ -27,6 +27,8 @@ export interface TimelineActions {
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage: (message: Message) => void;
   onReuseUserMessage: (message: Message) => void;
+  onQuoteMessage: (message: Message, selectedText?: string) => void;
+  onMentionGroupMember: (handle: string) => void;
   onJumpToMessage: (
     targetId: string,
     behavior?: ScrollBehavior,
@@ -44,6 +46,8 @@ export interface TimelineActions {
 }
 
 type OptionalActionKey =
+  | "onQuoteMessage"
+  | "onMentionGroupMember"
   | "onResolveApproval"
   | "onRequestHarnessLogin"
   | "onSpawnFromMessage"
@@ -66,7 +70,12 @@ export interface TimelineEnv {
   worksById: Map<string, Work>;
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
+  myDeviceId?: string;
+  messageById?: ReadonlyMap<string, Message>;
+  orderedMessages?: readonly Message[];
   friendsById?: ReadonlyMap<string, FriendView>;
+  canQuoteMessage: boolean;
+  canMentionGroupMember: boolean;
   canResolveApproval: boolean;
   canRequestLogin: boolean;
   canSpawnFromMessage: boolean;
@@ -90,6 +99,8 @@ export function createStableTimelineActions(
     onCopyContent: (msgId, text) => actionsRef.current.onCopyContent(msgId, text),
     onCopyUserMessage: (message) => actionsRef.current.onCopyUserMessage(message),
     onReuseUserMessage: (message) => actionsRef.current.onReuseUserMessage(message),
+    onQuoteMessage: (message, selectedText) => actionsRef.current.onQuoteMessage?.(message, selectedText),
+    onMentionGroupMember: (handle) => actionsRef.current.onMentionGroupMember?.(handle),
     onJumpToMessage: (targetId, behavior, block) =>
       actionsRef.current.onJumpToMessage(targetId, behavior, block),
     onResolveApproval: (approvalId, body) =>

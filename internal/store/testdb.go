@@ -77,6 +77,8 @@ func OpenTest(dbPath string) (*Store, error) {
 	s := &Store{db: db, path: dbPath}
 	if fresh {
 		s.hasStreamRevCol = true
+		s.hasQuoteCol = true
+		s.hasQueueQuoteCol = true
 		s.hasTitleHistoryCol.Store(true)
 		s.hasTopicArchivedCol.Store(true)
 		s.hasProjectPathKeyCol.Store(true)

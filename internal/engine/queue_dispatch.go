@@ -59,7 +59,7 @@ func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID s
 	}
 	loc := e.resolvedLocale(ctx)
 	refTopics := e.resolveReferencedTopicHints(ctx, topicID, entry.Content)
-	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, entry.Content, entry.Attachments, loc, refTopics...)
+	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, topicID, senderLabel, entry.Content, entry.Attachments, entry.Quote, loc, refTopics...)
 
 	state := &queueDispatchState{}
 	for _, act := range actionTargets {

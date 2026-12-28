@@ -94,6 +94,8 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE cat_groups ADD COLUMN direct_peer_id TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE messages ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE queue_entries ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

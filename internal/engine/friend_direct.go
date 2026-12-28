@@ -16,6 +16,7 @@ type FriendDirectHumanPostInput struct {
 	SenderName          string
 	Content             string
 	Attachments         []store.Attachment
+	Quote               *store.MessageQuote
 	FriendDeviceID      string
 	FriendName          string
 	Via                 string // lan | relay | offline
@@ -30,11 +31,14 @@ type FriendDirectHumanPostInput struct {
 type FriendDirectIncomingDelivery struct {
 	FriendDeviceID     string
 	FriendName         string
+	SelfDeviceID       string
+	SelfName           string
 	FromHuman          bool
 	FromCatName        string
 	CatColor           string
 	CatAdapter         string
 	ReplyTo            string
+	Quote              *store.MessageQuote
 	Via                string // lan | relay
 	Text               string
 	Attachments        []store.Attachment
@@ -110,6 +114,7 @@ func (e *Engine) PostFriendDirectHumanMessage(ctx context.Context, in FriendDire
 		PeerDirection:  store.PeerDirOut,
 		Content:        strings.TrimSpace(in.Content),
 		Attachments:    in.Attachments,
+		Quote:          store.SanitizeMessageQuote(in.Quote),
 		ErrorText:      errTxt,
 		Status:         store.StatusComplete,
 		EventMeta:      meta,
@@ -147,6 +152,7 @@ func (e *Engine) PostFriendDirectHumanMessage(ctx context.Context, in FriendDire
 		SenderName:  in.SenderName,
 		Content:     in.Content,
 		Attachments: in.Attachments,
+		Quote:       userMsg.Quote,
 		Delivery:    DeliveryAuto,
 	}, in.Content, DeliveryAuto, loc, agents, userMsg, routing)
 }
@@ -192,6 +198,22 @@ func (e *Engine) DeliverFriendDirectIncoming(ctx context.Context, in FriendDirec
 	if in.AutoAuth {
 		metaPayload += "|auth=auto"
 	}
+	quote := store.StripLocalQuoteID(in.Quote)
+	if quote != nil {
+		quote.Seq = 0
+		quote.GroupMsgID = ""
+		if strings.TrimSpace(quote.SenderName) == "" {
+			switch strings.TrimSpace(quote.SenderDeviceID) {
+			case strings.TrimSpace(in.SelfDeviceID):
+				if selfName := sanitizeFriendPromptLabel(in.SelfName, 48); selfName != "" {
+					quote.SenderName = selfName
+				}
+			case strings.TrimSpace(in.FriendDeviceID):
+				quote.SenderName = cleanFriendName
+			}
+		}
+		quote = store.SanitizeMessageQuote(quote)
+	}
 	created, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:     tp.ID,
 		Channel:     store.ChannelPublic,
@@ -199,6 +221,7 @@ func (e *Engine) DeliverFriendDirectIncoming(ctx context.Context, in FriendDirec
 		SenderName:  displayWho,
 		Content:     strings.TrimSpace(in.Text),
 		Attachments: atts,
+		Quote:       quote,
 		Status:      store.StatusComplete,
 		EventMeta: &store.EventMeta{
 			SourceID:   "friend:" + strings.TrimSpace(in.FriendDeviceID),

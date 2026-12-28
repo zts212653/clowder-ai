@@ -359,8 +359,9 @@ function useComposerTextInserters({
       registerDraftInserters(draftKey, {
         inlineTokens: (tokens) => insertInlineTokensAtRange(tokens),
         quoteBlock: insertQuoteBlock,
+        focus: () => editorRef.current?.focus(),
       }),
-    [draftKey, insertInlineTokensAtRange, insertQuoteBlock],
+    [draftKey, insertInlineTokensAtRange, insertQuoteBlock, editorRef],
   );
 
   const handlePickFilesClick = useCallback(() => {
@@ -416,6 +417,7 @@ function useComposerAttachmentMutations({
       onDraftChange((prev) => {
         const sep = prev.text && !prev.text.endsWith("\n") ? "\n" : "";
         return {
+          ...prev,
           text: `${prev.text}${sep}${textToInsert}`,
           attachments: prev.attachments.filter((x) => x.localId !== att.localId),
         };
@@ -429,7 +431,7 @@ function useComposerAttachmentMutations({
   );
 
   const handleRecallDraft = useCallback(
-    (recalled: { content: string; attachments?: Attachment[] }) => {
+    (recalled: { content: string; attachments?: Attachment[]; quote?: TopicDraft["quote"] }) => {
       const restoredAtts: DraftAttachment[] = (recalled.attachments ?? []).map((att) => ({
         localId: makeLocalId(),
         name: att.name,
@@ -442,7 +444,13 @@ function useComposerAttachmentMutations({
         previewUrl: att.isImage ? att.url : undefined,
         server: att,
       }));
-      onDraftChange((prev) => mergeRestoredDraft(prev, { text: recalled.content, attachments: restoredAtts }));
+      onDraftChange((prev) =>
+        mergeRestoredDraft(prev, {
+          text: recalled.content,
+          attachments: restoredAtts,
+          ...(recalled.quote ? { quote: recalled.quote } : {}),
+        }),
+      );
       window.setTimeout(() => editorRef.current?.focus(), 0);
     },
     [onDraftChange, editorRef],

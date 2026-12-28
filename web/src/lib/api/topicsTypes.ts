@@ -357,6 +357,18 @@ export interface IngressSource {
   updatedAt: string;
 }
 
+export interface MessageQuote {
+  messageId?: string;
+  groupMsgId?: string;
+  seq?: number;
+  senderKind?: "human" | "cat" | "agent" | "system" | "event" | "schedule" | "";
+  senderDeviceId?: string;
+  senderName?: string;
+  catName?: string;
+  snippet?: string;
+  attKind?: "image" | "sticker" | "file" | "";
+}
+
 export interface Message {
   id: string;
   topicId: string;
@@ -371,6 +383,7 @@ export interface Message {
   peerDirection?: "in" | "out" | "";
   content: string;
   attachments?: Attachment[];
+  quote?: MessageQuote;
   thinking?: string;
   toolEvents?: ToolEvent[];
   toolEventsSlimmed?: boolean;
@@ -710,6 +723,7 @@ export interface QueueEntry {
   senderName?: string;
   content: string;
   attachments?: Attachment[];
+  quote?: MessageQuote;
   pendingTargets: string[];
   mode?: string;
   critique?: boolean;
@@ -752,6 +766,7 @@ export interface DeleteQueueResult {
   recalled?: {
     content: string;
     attachments?: Attachment[];
+    quote?: MessageQuote;
   };
 }
 

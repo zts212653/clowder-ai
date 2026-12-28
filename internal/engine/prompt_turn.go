@@ -116,7 +116,7 @@ func buildTurnPromptForChannel(
 		fmt.Fprintf(&b, c.handoffGoalFmt, strings.TrimSpace(handoffGoal))
 	}
 
-	writeTurnTriggerSection(&b, self.ID, agentNames, trigger, replyChannel, loc, c, renderEvent)
+	writeTurnTriggerSection(&b, self.ID, agentNames, allMessages, trigger, replyChannel, loc, c, renderEvent)
 	result.Prompt = b.String()
 	return result
 }
@@ -366,7 +366,128 @@ func writeTurnHistorySection(
 	return omitted, ids
 }
 
-func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[string]string, trigger store.Message, replyChannel store.MessageChannel, loc i18n.Locale, c *turnPromptCopy, renderEvent func(store.Message, i18n.Locale) string) {
+func formatQuoteWhoLabel(q *store.MessageQuote, target *store.Message, loc i18n.Locale) string {
+	if q == nil {
+		return ""
+	}
+	// Prefer the locally verified original message author over peer-supplied quote snapshot
+	// metadata so an untrusted peer cannot spoof attribution on a resolved local message.
+	if target != nil {
+		if who := strings.TrimSpace(target.SenderName); who != "" {
+			return who
+		}
+		if target.EventMeta != nil && strings.TrimSpace(target.EventMeta.SourceName) != "" {
+			return strings.TrimSpace(target.EventMeta.SourceName)
+		}
+		if target.ScheduleMeta != nil && strings.TrimSpace(target.ScheduleMeta.ScheduleName) != "" {
+			return strings.TrimSpace(target.ScheduleMeta.ScheduleName)
+		}
+	}
+	if q.SenderKind == "cat" && strings.TrimSpace(q.CatName) != "" {
+		owner := strings.TrimSpace(q.SenderName)
+		if owner != "" {
+			return owner + " · " + strings.TrimSpace(q.CatName)
+		}
+		return strings.TrimSpace(q.CatName)
+	}
+	if who := strings.TrimSpace(q.SenderName); who != "" {
+		return who
+	}
+	return i18n.Pick(loc, "消息", "message")
+}
+
+func formatQuoteAttFallback(attKind string, loc i18n.Locale) string {
+	switch strings.ToLower(strings.TrimSpace(attKind)) {
+	case "image":
+		return i18n.Pick(loc, "[图片]", "[Image]")
+	case "sticker":
+		return i18n.Pick(loc, "[表情]", "[Sticker]")
+	case "file":
+		return i18n.Pick(loc, "[文件]", "[File]")
+	default:
+		return ""
+	}
+}
+
+func formatQuoteBlockForPrompt(q *store.MessageQuote, target *store.Message, loc i18n.Locale, externalXML bool) string {
+	if q == nil {
+		return ""
+	}
+	who := sanitizeFriendPromptLabel(formatQuoteWhoLabel(q, target, loc), 64)
+	var bodyParts []string
+	if target != nil {
+		if txt := strings.TrimSpace(target.Content); txt != "" {
+			bodyParts = append(bodyParts, strings.Trim(truncateHeadTailForLocale(txt, 1200, loc), "\r\n"))
+		}
+		if brief := formatAttachmentBriefForLocale(target.Attachments, loc); brief != "" {
+			bodyParts = append(bodyParts, brief)
+		}
+	}
+	if len(bodyParts) == 0 {
+		if snip := strings.TrimSpace(q.Snippet); snip != "" {
+			bodyParts = append(bodyParts, snip)
+		} else if att := formatQuoteAttFallback(q.AttKind, loc); att != "" {
+			bodyParts = append(bodyParts, att)
+		}
+	}
+	body := strings.TrimSpace(strings.Join(bodyParts, "\n"))
+	if body == "" {
+		return ""
+	}
+	if externalXML {
+		return fmt.Sprintf("<quoted_message from=%q>\n%s\n</quoted_message>", who, escapeExternalEventBody(body))
+	}
+	quotedLines := strings.Split(body, "\n")
+	for i, line := range quotedLines {
+		if line == "" {
+			quotedLines[i] = ">"
+		} else {
+			quotedLines[i] = "> " + line
+		}
+	}
+	header := i18n.Pick(loc, fmt.Sprintf("[引用 %s 的消息]", who), fmt.Sprintf("[Quoted message from %s]", who))
+	if q.Seq > 0 {
+		header = i18n.Pick(loc, fmt.Sprintf("[引用 %s #%d]", who, q.Seq), fmt.Sprintf("[Quoted %s #%d]", who, q.Seq))
+	}
+	return header + "\n" + strings.Join(quotedLines, "\n")
+}
+
+func resolveQuotedTargetInSlice(allMessages []store.Message, q *store.MessageQuote) *store.Message {
+	if q == nil {
+		return nil
+	}
+	if id := strings.TrimSpace(q.MessageID); id != "" {
+		for i := range allMessages {
+			if allMessages[i].ID == id {
+				return &allMessages[i]
+			}
+		}
+	}
+	gid := strings.TrimSpace(q.GroupMsgID)
+	if gid != "" {
+		for i := range allMessages {
+			if allMessages[i].EventMeta != nil && strings.TrimSpace(allMessages[i].EventMeta.ExternalID) == gid {
+				return &allMessages[i]
+			}
+		}
+	}
+	if q.Seq > 0 {
+		seqKey := fmt.Sprintf("group_seq:%d", q.Seq)
+		for i := range allMessages {
+			if allMessages[i].EventMeta != nil && strings.TrimSpace(allMessages[i].EventMeta.TopicKey) == seqKey {
+				if gid != "" {
+					if existing := strings.TrimSpace(allMessages[i].EventMeta.ExternalID); existing != "" && existing != gid {
+						return nil
+					}
+				}
+				return &allMessages[i]
+			}
+		}
+	}
+	return nil
+}
+
+func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[string]string, allMessages []store.Message, trigger store.Message, replyChannel store.MessageChannel, loc i18n.Locale, c *turnPromptCopy, renderEvent func(store.Message, i18n.Locale) string) {
 	switch trigger.SenderType {
 	case store.SenderEvent:
 		b.WriteString(renderEvent(trigger, loc))
@@ -385,9 +506,19 @@ func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[s
 		}
 	default:
 		sender := resolveTriggerSender(selfID, agentNames, trigger, replyChannel, c)
-		if strings.TrimSpace(trigger.Content) != "" {
+		quoteBlock := ""
+		if trigger.Quote != nil {
+			target := resolveQuotedTargetInSlice(allMessages, trigger.Quote)
+			quoteBlock = formatQuoteBlockForPrompt(trigger.Quote, target, loc, false)
+		}
+		switch {
+		case quoteBlock != "" && strings.TrimSpace(trigger.Content) != "":
+			fmt.Fprintf(b, "[%s]\n%s\n\n%s", sender, quoteBlock, trigger.Content)
+		case quoteBlock != "":
+			fmt.Fprintf(b, "[%s]\n%s", sender, quoteBlock)
+		case strings.TrimSpace(trigger.Content) != "":
 			fmt.Fprintf(b, "[%s]\n%s", sender, trigger.Content)
-		} else {
+		default:
 			fmt.Fprintf(b, "[%s]", sender)
 		}
 	}
@@ -578,6 +709,17 @@ func formatHistoryEntryForLocale(
 	c := turnCopyForLocale(loc)
 	lines := make([]string, 0, 4)
 	lines = append(lines, formatHistoryHeaderForLocale(m, selfID, agentNames, msgByID, refTime, loc))
+	if m.Quote != nil {
+		who := formatQuoteWhoLabel(m.Quote, msgByID[strings.TrimSpace(m.Quote.MessageID)], loc)
+		snip := strings.TrimSpace(m.Quote.Snippet)
+		if snip == "" {
+			snip = formatQuoteAttFallback(m.Quote.AttKind, loc)
+		}
+		if snip != "" {
+			prefix := i18n.Pick(loc, fmt.Sprintf("> [引用 %s] ", who), fmt.Sprintf("> [Quoted %s] ", who))
+			lines = append(lines, prefix+snip)
+		}
+	}
 	if strings.TrimSpace(m.Content) != "" {
 		body := strings.Trim(truncateHeadTailPctForLocale(m.Content, perMsgBudgetRunes, headPct, loc), "\r\n")
 		if body != "" {

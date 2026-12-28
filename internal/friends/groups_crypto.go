@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 const (
@@ -249,6 +250,7 @@ func OpenGroupWirePayload(
 		if ts == "" {
 			ts = strings.TrimSpace(relayCreatedAt)
 		}
+		wire.Quote = store.StripLocalQuoteID(wire.Quote)
 		return claimedSender, ts, wire, nil
 	}
 
@@ -256,6 +258,7 @@ func OpenGroupWirePayload(
 	if relaySender == "" {
 		return "", "", WireMessage{}, errInvalidGroupSenderSig
 	}
+	wire.Quote = store.StripLocalQuoteID(wire.Quote)
 	return relaySender, strings.TrimSpace(relayCreatedAt), wire, nil
 }
 

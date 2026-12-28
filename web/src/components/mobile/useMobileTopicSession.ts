@@ -8,6 +8,7 @@ import {
   type ApprovalResolveBody,
   type DeliveryMode,
   type Message,
+  type MessageQuote,
   type Topic,
   type TopicQueueSnapshot,
   type Work,
@@ -700,22 +701,19 @@ interface UseMobileTopicActionsOptions {
   onPinToBottomNext: () => void;
 }
 
-function useTopicResolutionActions({
-  activeHostId, activeSessionKeyRef,
-  setTopicApprovals,
-  refreshAllHostsInbox,
-  showToast,
-  L,
-}: UseMobileTopicActionsOptions) {
+function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
+  const {
+    activeHostId, activeSessionKeyRef, activeTopic, setTopics, setTopicQueue,
+    setTopicApprovals, refreshAllHostsInbox, showToast, L, onPinToBottomNext,
+  } = opts;
+
   const handleResolveApproval = useCallback(
-    async (
-      approvalId: string,
-      body: ApprovalResolveBody,
-    ) => {
-      const updated = await api.resolveApproval(approvalId, {
-        ...body,
-        decidedBy: L("手机端", "Mobile"),
-      }, activeHostId);
+    async (approvalId: string, body: ApprovalResolveBody) => {
+      const updated = await api.resolveApproval(
+        approvalId,
+        { ...body, decidedBy: L("手机端", "Mobile") },
+        activeHostId,
+      );
       void refreshAllHostsInbox();
       if (activeSessionKeyRef.current !== `${activeHostId}:${updated.topicId}`) return;
       setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
@@ -724,20 +722,13 @@ function useTopicResolutionActions({
     [activeHostId, activeSessionKeyRef, refreshAllHostsInbox, showToast, L, setTopicApprovals],
   );
 
-  return { handleResolveApproval };
-}
-
-function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
-  const {
-    activeTopic, setTopics, setTopicQueue, refreshAllHostsInbox, showToast, L, onPinToBottomNext,
-  } = opts;
-
   const handleSendMessage = useCallback(
-    async (content: string, attachmentIds: string[], delivery?: DeliveryMode) => {
+    async (content: string, attachmentIds: string[], delivery?: DeliveryMode, quote?: MessageQuote) => {
       if (!activeTopic) throw new Error(L("当前没有选中的话题", "No topic selected"));
       onPinToBottomNext();
       const res = await api.postMessage(activeTopic.id, content, {
         attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+        quote,
         delivery,
       });
       if (res.queue) setTopicQueue(res.queue);
@@ -787,13 +778,11 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
     [activeTopic, setTopics, showToast, L],
   );
 
-  const resolutionActions = useTopicResolutionActions(opts);
-
   return {
     handleSendMessage,
     handleCancelTopic,
     handleDismissStatus,
     handleChangeAgentEfforts,
-    ...resolutionActions,
+    handleResolveApproval,
   };
 }

@@ -24,7 +24,11 @@ import {
   type CompletionTrigger,
 } from "../../lib/composerCompletion";
 import type { TopicDraft } from "../../lib/draftStore";
-import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
+import {
+  ALL_GROUP_MENTION_ALIASES,
+  TOPIC_GROUP_MENTION_ALIASES,
+} from "../../lib/composerHighlight";
+import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
 import { formatWorkToken, pickRecentWorks } from "../../lib/works";
@@ -42,6 +46,7 @@ export interface MentionCandidate {
   subEffort: string;
   subEffortTier: ReturnType<typeof resolveFormattedAgentRuntime>["effortTier"];
   subEffortOverridden: boolean;
+  isHuman?: boolean;
   agent: Agent | undefined;
 }
 
@@ -55,6 +60,7 @@ interface UseComposerCompletionArgs {
   topicId?: string;
   hasProjects: boolean;
   isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   draftText: string;
   draftRef: MutableRefObject<TopicDraft>;
   selection: { start: number; end: number };
@@ -76,6 +82,7 @@ function buildMentionCandidates({
   availAgents,
   variant,
   isCatGroup,
+  isDirectFriendChat,
   presets,
   harnesses,
   agentEfforts,
@@ -85,6 +92,7 @@ function buildMentionCandidates({
   availAgents: Agent[];
   variant: "chat" | "draft";
   isCatGroup: boolean;
+  isDirectFriendChat: boolean;
   presets: CatCafePreset[];
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
@@ -92,12 +100,24 @@ function buildMentionCandidates({
 }): MentionCandidate[] {
   if (mentionQuery === null) return [];
   const specials = isCatGroup
-    ? []
+    ? isDirectFriendChat
+      ? []
+      : [
+          {
+            id: "__all__",
+            handle: L("所有人", "everyone"),
+            label: L("所有人", "Everyone"),
+            aliases: [...ALL_GROUP_MENTION_ALIASES],
+            sub: L("提醒全体群友 · 不唤醒猫", "Notify all members · won't wake cats"),
+            agent: undefined as Agent | undefined,
+          },
+        ]
     : [
         {
           id: "__all__",
           handle: "all",
           label: L("全体可用成员", "All available members"),
+          aliases: [...ALL_GROUP_MENTION_ALIASES],
           sub: L("并行响应", "Parallel reply"),
           agent: undefined as Agent | undefined,
         },
@@ -107,6 +127,7 @@ function buildMentionCandidates({
                 id: "__topic__",
                 handle: "topic",
                 label: L("本话题参与者", "Topic participants"),
+                aliases: [...TOPIC_GROUP_MENTION_ALIASES],
                 sub: L("帖内协作", "In-topic collaboration"),
                 agent: undefined as Agent | undefined,
               },
@@ -115,6 +136,26 @@ function buildMentionCandidates({
       ];
   const localItems: MentionCandidate[] = [
     ...availAgents.map((a) => {
+      if (isCatGroup && isGroupHumanAgent(a)) {
+        const onlineLabel = a.model === "online" ? L("在线", "Online") : L("离线", "Offline");
+        const humanSub = L(
+          `群友 · ${onlineLabel} · 仅提醒`,
+          `Member · ${onlineLabel} · notify only`,
+        );
+        return {
+          id: a.id,
+          handle: a.name,
+          label: a.displayName,
+          aliases: [...(a.aliases ?? [])],
+          sub: humanSub,
+          subModel: humanSub,
+          subEffort: "",
+          subEffortTier: null,
+          subEffortOverridden: false,
+          isHuman: true,
+          agent: a,
+        };
+      }
       if (isCatGroup && isGroupRemoteCatAgent(a)) {
         const remoteSub = L("对方的猫 · 跨机唤醒", "Peer's cat · cross-host");
         return {
@@ -160,7 +201,7 @@ function buildMentionCandidates({
     }),
     ...specials.map((s) => ({
       ...s,
-      aliases: [] as string[],
+      aliases: [...(s.aliases ?? [])],
       subModel: s.sub,
       subEffort: "",
       subEffortTier: null,
@@ -433,7 +474,7 @@ function useCompletionTriggerState(
 
 export function useComposerCompletion(args: UseComposerCompletionArgs) {
   const {
-    variant, topicId, hasProjects, isCatGroup = false, draftText, selection, isFocused,
+    variant, topicId, hasProjects, isCatGroup = false, isDirectFriendChat = false, draftText, selection, isFocused,
     availAgents, harnesses, agentEfforts, works,
   } = args;
   const { presets } = useUIStyle();
@@ -456,12 +497,13 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
         availAgents,
         variant,
         isCatGroup,
+        isDirectFriendChat,
         presets,
         harnesses,
         agentEfforts,
         L,
       }),
-    [mentionQuery, availAgents, variant, isCatGroup, presets, harnesses, agentEfforts, L],
+    [mentionQuery, availAgents, variant, isCatGroup, isDirectFriendChat, presets, harnesses, agentEfforts, L],
   );
   const fileHits = useTopicFileSearch(hashQuery, topicId, hasProjects);
   const hashCandidates = useMemo(
