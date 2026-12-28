@@ -198,6 +198,10 @@ const (
 	GroupWakeAll     CatGroupWakePolicy = "all"
 	GroupWakeFriends CatGroupWakePolicy = "friends"
 	GroupWakeConfirm CatGroupWakePolicy = "confirm"
+
+	// CatGroupModeMulti marks an explicitly created (or demoted) multi-person cat group in CatGroup.DirectPeerID
+	// so it can never be mistaken for a legacy unnamed 1:1 direct friend room regardless of its name.
+	CatGroupModeMulti = "-"
 )
 
 // CatGroupCat describes one cat exposed by a member inside a cat group.
@@ -221,6 +225,7 @@ type CatGroup struct {
 	LastSyncedSeq int64              `json:"lastSyncedSeq"`
 	MyCatIDs      []string           `json:"myCatIds"`
 	WakePolicy    CatGroupWakePolicy `json:"wakePolicy"`
+	DirectPeerID  string             `json:"directPeerId,omitempty"`
 	CreatedAt     time.Time          `json:"createdAt"`
 	UpdatedAt     time.Time          `json:"updatedAt"`
 }

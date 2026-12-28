@@ -142,7 +142,8 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 				return ""
 			}
 			members := mgr.ResolvedMembers(context.Background(), g)
-			return engine.BuildGroupSystemPrompt(g.Name, members, loc)
+			label, isDirect := s.resolveGroupDisplayContext(context.Background(), g, members)
+			return engine.BuildGroupSystemPrompt(label, members, isDirect, loc)
 		})
 		s.engine.SetGroupTurnHooks(
 			func(parentCtx context.Context, topicID string, agent store.Agent, working bool) {
@@ -173,13 +174,22 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 					catName = strings.TrimSpace(agent.Name)
 				}
 				// Upload ONLY the final dialogue text (never local tool traces or thinking steps).
-				_, wire, sendErr := mgr.SendCatMessage(sendCtx, g.ID, agent.ID, catName, agent.Color, agent.Adapter, replyTo, msg.Content, nil)
+				// For 1:1 direct chats, bind the broadcast to the original pair so a legacy peer adding
+				// a third member mid-turn can never receive the private cat reply.
+				myID := s.groupMyDeviceID()
+				members := mgr.ResolvedMembers(sendCtx, g)
+				var allowedMembers []string
+				if peerID, isDirect := mgr.DirectChatPeerWithMembers(g, members); isDirect && peerID != "" {
+					allowedMembers = []string{myID, peerID}
+				}
+				_, wire, sendErr := mgr.SendCatMessage(sendCtx, g.ID, agent.ID, catName, agent.Color, agent.Adapter, replyTo, msg.Content, nil, allowedMembers...)
 				if sendErr != nil {
+					if errors.Is(sendErr, relay.ErrRoomMembersChanged) {
+						_ = mgr.SyncAll(sendCtx)
+					}
 					return
 				}
 				// Also support same-host multi-cat relay when a local cat @-mentions another local cat in this group.
-				myID := s.groupMyDeviceID()
-				members := mgr.ResolvedMembers(sendCtx, g)
 				localTargets := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 					Group:   g,
 					Members: members,
@@ -280,6 +290,10 @@ func (s *Server) previewGroupRouting(ctx context.Context, tp store.Topic, conten
 		return dec
 	}
 	members := mgr.ResolvedMembers(ctx, g)
+	isDirect := mgr.IsDirectChatWithMembers(g, members)
+	if isDirect {
+		dec.Reason = "好友对话未显式 @ 猫（普通发言不唤醒）"
+	}
 	mentions := friends.ParseGroupMentions(content, members)
 	localTargets := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 		Group:   g,
@@ -289,7 +303,11 @@ func (s *Server) previewGroupRouting(ctx context.Context, tp store.Topic, conten
 	if len(localTargets) > 0 {
 		dec.TargetAgentIDs = localTargets
 		dec.Explicit = true
-		dec.Reason = "猫猫群显式点名"
+		if isDirect {
+			dec.Reason = "好友对话显式点名"
+		} else {
+			dec.Reason = "猫猫群显式点名"
+		}
 	}
 	return dec
 }
@@ -306,7 +324,8 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 	allowedWake := wakeIDs
 	needConfirm := false
 	if !ev.FromMe && len(wakeIDs) > 0 {
-		switch ev.Group.WakePolicy {
+		effectivePolicy := store.EffectiveGroupWakePolicy(ev.Group, mgr.IsDirectChatWithMembers(ev.Group, ev.Members))
+		switch effectivePolicy {
 		case store.GroupWakeAll:
 			// Explicitly allow any group member to wake local cats.
 		case store.GroupWakeFriends:
@@ -430,6 +449,18 @@ func (s *Server) handlePostGroupTopicMessage(
 		}
 	}
 
+	myID := s.groupMyDeviceID()
+	members := mgr.ResolvedMembers(r.Context(), g)
+	var allowedMembers []string
+	if peerID, isDirect := mgr.DirectChatPeerWithMembers(g, members); isDirect && peerID != "" {
+		allowedMembers = []string{myID, peerID}
+		if len(attachments) > 0 && !mgr.VerifyRoomMembersSubset(r.Context(), g.ID, allowedMembers) {
+			_ = mgr.SyncAll(r.Context())
+			writeErr(w, http.StatusConflict, errors.New("该对话已拉入新成员，不再是 1 对 1 好友私聊，本次发送已取消以防泄露"))
+			return
+		}
+	}
+
 	// Encrypt and upload any attached files to the hub blob store first.
 	fileRefs := make([]friends.GroupFileRef, 0, len(attachments))
 	for _, att := range attachments {
@@ -445,14 +476,17 @@ func (s *Server) handlePostGroupTopicMessage(
 		fileRefs = append(fileRefs, ref)
 	}
 
-	rec, wire, err := mgr.SendHumanMessage(r.Context(), g.ID, content, fileRefs)
+	rec, wire, err := mgr.SendHumanMessage(r.Context(), g.ID, content, fileRefs, allowedMembers...)
 	if err != nil {
+		if errors.Is(err, relay.ErrRoomMembersChanged) {
+			_ = mgr.SyncAll(r.Context())
+			writeErr(w, http.StatusConflict, errors.New("该对话已拉入新成员，不再是 1 对 1 好友私聊，本次发送已取消以防泄露"))
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
 
-	myID := s.groupMyDeviceID()
-	members := mgr.ResolvedMembers(r.Context(), g)
 	localTargets := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 		Group:   g,
 		Members: members,
@@ -572,6 +606,10 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
+	isDirect := false
+	if existing, gerr := s.store.GetCatGroup(r.Context(), id); gerr == nil {
+		isDirect = s.remoteState.groups.IsDirectChat(r.Context(), existing)
+	}
 	dissolved, err := s.remoteState.groups.LeaveGroup(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -580,6 +618,7 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"dissolved": dissolved,
+		"isDirect":  isDirect,
 		"snapshot":  s.remoteState.groups.Snapshot(r.Context()),
 	})
 }
@@ -726,68 +765,6 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "seq": seq, "groupId": g.ID, "files": len(stagedFiles)})
-}
-
-func friendToInviteTarget(f friends.Friend) friends.InviteTarget {
-	cats := make([]store.CatGroupCat, 0, len(f.Cats))
-	for _, c := range f.Cats {
-		cats = append(cats, store.CatGroupCat{
-			ID:      c.ID,
-			Name:    c.Name,
-			Color:   c.Color,
-			Avatar:  c.Avatar,
-			Adapter: c.Adapter,
-		})
-	}
-	// Never propagate local-only friend alias (f.Name) into remote group invites or system notices;
-	// the invited peer publishes its own public DisplayName via profile sync upon joining.
-	return friends.InviteTarget{
-		DeviceID: f.DeviceID,
-		SignPub:  f.SignPub,
-		Avatar:   f.Avatar,
-		Cats:     cats,
-	}
-}
-
-func (s *Server) resolveFriendInviteTargets(ctx context.Context, queries []string) []friends.InviteTarget {
-	fm := s.friendsManager()
-	if fm == nil || len(queries) == 0 {
-		return nil
-	}
-	allFriends := fm.FriendsWithPubKeys()
-	out := make([]friends.InviteTarget, 0, len(queries))
-	seen := make(map[string]struct{})
-	for _, q := range queries {
-		q = strings.TrimSpace(q)
-		if q == "" {
-			continue
-		}
-		var matched *friends.Friend
-		// Always resolve exact DeviceID first so a friend whose local alias matches another
-		// friend's DeviceID can never hijack the invite target.
-		for i := range allFriends {
-			if allFriends[i].DeviceID == q {
-				matched = &allFriends[i]
-				break
-			}
-		}
-		if matched == nil {
-			for i := range allFriends {
-				if strings.EqualFold(allFriends[i].Name, q) {
-					matched = &allFriends[i]
-					break
-				}
-			}
-		}
-		if matched == nil {
-			continue
-		}
-		if _, dup := seen[matched.DeviceID]; dup {
-			continue
-		}
-		seen[matched.DeviceID] = struct{}{}
-		out = append(out, friendToInviteTarget(*matched))
-	}
-	return out
+	isDirect := s.remoteState.groups.IsDirectChat(r.Context(), g)
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "seq": seq, "groupId": g.ID, "files": len(stagedFiles), "isDirect": isDirect})
 }

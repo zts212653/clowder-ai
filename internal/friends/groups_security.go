@@ -20,9 +20,12 @@ import (
 )
 
 var (
-	ErrInvalidGroupIdentifier = errors.New("invalid group or file identifier")
-	ErrUnsafeHubURL           = errors.New("unsafe or untrusted group hub url")
-	ErrSensitiveUploadPath    = errors.New("uploading files from sensitive directory is not allowed")
+	ErrInvalidGroupIdentifier      = errors.New("invalid group or file identifier")
+	ErrUnsafeHubURL                = errors.New("unsafe or untrusted group hub url")
+	ErrSensitiveUploadPath         = errors.New("uploading files from sensitive directory is not allowed")
+	ErrDirectChatNoInvite          = errors.New("1 对 1 好友对话不支持拉入第三方，如需多人协作请新建猫猫群")
+	ErrDirectChatNoRename          = errors.New("1 对 1 好友对话不支持修改名称")
+	ErrDirectChatInvalidWakePolicy = errors.New("1 对 1 好友对话不支持设为「所有人」唤醒策略")
 
 	reSafeGroupIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 )

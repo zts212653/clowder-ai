@@ -23,6 +23,49 @@ func (s *groupFileSliceFlag) Set(v string) error {
 	return nil
 }
 
+func runGroupListCLI(apiBase string, out io.Writer) error {
+	var snap struct {
+		Groups []struct {
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			IsDirect bool   `json:"isDirect"`
+			Members  []struct {
+				DisplayName string `json:"displayName"`
+				Online      bool   `json:"online"`
+				Cats        []struct {
+					Name string `json:"name"`
+				} `json:"cats"`
+			} `json:"members"`
+		} `json:"groups"`
+	}
+	if err := groupCLIRequest(http.MethodGet, apiBase+"/api/v1/groups", nil, &snap); err != nil {
+		return err
+	}
+	if len(snap.Groups) == 0 {
+		fmt.Fprintln(out, "暂未加入任何猫猫群（用 clowder group create <群名> 创建一个）。")
+		return nil
+	}
+	for _, g := range snap.Groups {
+		if g.IsDirect {
+			fmt.Fprintf(out, "%s  %s [1v1 好友]\n", g.ID, g.Name)
+		} else {
+			fmt.Fprintf(out, "%s  %s (%d 人)\n", g.ID, g.Name, len(g.Members))
+		}
+		for _, m := range g.Members {
+			st := "离线"
+			if m.Online {
+				st = "在线"
+			}
+			cats := make([]string, 0, len(m.Cats))
+			for _, c := range m.Cats {
+				cats = append(cats, c.Name)
+			}
+			fmt.Fprintf(out, "  - %s [%s] 猫: %s\n", m.DisplayName, st, strings.Join(cats, "、"))
+		}
+	}
+	return nil
+}
+
 func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(out, `用法: clowder group <子命令> [参数]
@@ -58,41 +101,7 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 
 	switch sub {
 	case "list", "ls":
-		var snap struct {
-			Groups []struct {
-				ID      string `json:"id"`
-				Name    string `json:"name"`
-				Members []struct {
-					DisplayName string `json:"displayName"`
-					Online      bool   `json:"online"`
-					Cats        []struct {
-						Name string `json:"name"`
-					} `json:"cats"`
-				} `json:"members"`
-			} `json:"groups"`
-		}
-		if err := groupCLIRequest(http.MethodGet, apiBase+"/api/v1/groups", nil, &snap); err != nil {
-			return err
-		}
-		if len(snap.Groups) == 0 {
-			fmt.Fprintln(out, "暂未加入任何猫猫群（用 clowder group create <群名> 创建一个）。")
-			return nil
-		}
-		for _, g := range snap.Groups {
-			fmt.Fprintf(out, "%s  %s (%d 人)\n", g.ID, g.Name, len(g.Members))
-			for _, m := range g.Members {
-				st := "离线"
-				if m.Online {
-					st = "在线"
-				}
-				cats := make([]string, 0, len(m.Cats))
-				for _, c := range m.Cats {
-					cats = append(cats, c.Name)
-				}
-				fmt.Fprintf(out, "  - %s [%s] 猫: %s\n", m.DisplayName, st, strings.Join(cats, "、"))
-			}
-		}
-		return nil
+		return runGroupListCLI(apiBase, out)
 
 	case "create":
 		fs := flag.NewFlagSet("group create", flag.ContinueOnError)
@@ -189,15 +198,20 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 			ApprovalID string `json:"approvalId"`
 			Seq        int64  `json:"seq"`
 			Files      int    `json:"files"`
+			IsDirect   bool   `json:"isDirect"`
 		}
 		if err := groupCLIRequest(http.MethodPost, apiBase+"/api/v1/groups/"+url.PathEscape(groupQuery)+"/messages", payload, &res); err != nil {
 			return err
 		}
+		targetLabel := "猫猫群"
+		if res.IsDirect {
+			targetLabel = "好友对话"
+		}
 		if res.Status == "pending_approval" {
-			fmt.Fprintf(out, "已提交给主人确认（审批单：%s），批准后将自动发往猫猫群，请勿重复发送。\n", res.ApprovalID)
+			fmt.Fprintf(out, "已提交给主人确认（审批单：%s），批准后将自动发往%s，请勿重复发送。\n", res.ApprovalID, targetLabel)
 			return nil
 		}
-		fmt.Fprintf(out, "已发送至猫猫群（seq=%d，附件=%d）\n", res.Seq, res.Files)
+		fmt.Fprintf(out, "已发送至%s（seq=%d，附件=%d）\n", targetLabel, res.Seq, res.Files)
 		return nil
 
 	case "leave":
@@ -206,9 +220,18 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 		}
 		var res struct {
 			Dissolved bool `json:"dissolved"`
+			IsDirect  bool `json:"isDirect"`
 		}
 		if err := groupCLIRequest(http.MethodPost, apiBase+"/api/v1/groups/"+url.PathEscape(rest[0])+"/leave", map[string]any{}, &res); err != nil {
 			return err
+		}
+		if res.IsDirect {
+			if res.Dissolved {
+				fmt.Fprintln(out, "已退出好友对话（双方均已退出，中继密文已自动销毁）")
+			} else {
+				fmt.Fprintln(out, "已退出好友对话")
+			}
+			return nil
 		}
 		if res.Dissolved {
 			fmt.Fprintln(out, "已退出猫猫群（你是最后一位成员，房间已自动解散并销毁）")
