@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
 
@@ -288,6 +289,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	if _, ok := m.Driver(adp); !ok {
 		return nil, false
 	}
+	effectiveModel := ResolveQuotaModel(adp, modelHint)
 
 	m.mu.Lock()
 	if m.closed {
@@ -334,7 +336,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 				activeQuota = *refreshed.Quota
 			}
 		}
-		if !isQuotaExhaustedForModel(activeQuota, now, modelHint) {
+		if !isQuotaExhaustedForModel(activeQuota, now, effectiveModel) {
 			return nil, false
 		}
 	} else {
@@ -352,7 +354,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 				q = probed.Quota
 			}
 		}
-		if q != nil && !isQuotaExhaustedForModel(*q, now, modelHint) && q.Error == "" {
+		if q != nil && !isQuotaExhaustedForModel(*q, now, effectiveModel) && q.Error == "" {
 			if target, err := m.Switch(ctx, cand.ID); err == nil {
 				applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
 				return &target, true
@@ -415,12 +417,14 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 		return AgentQuotaStatus{}
 	}
 
+	effectiveModel := ResolveQuotaModel(adp, model)
+
 	if accID != "" {
 		q, ok := quotas[accID]
 		if !ok {
 			return AgentQuotaStatus{}
 		}
-		exhausted, resetAt := quotaExhaustionForModel(q, now, model)
+		exhausted, resetAt := quotaExhaustionForModel(q, now, effectiveModel)
 		return AgentQuotaStatus{Exhausted: exhausted, ResetAt: resetAt, ReadAt: q.ReadAt}
 	}
 
@@ -443,7 +447,7 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 	if !ok {
 		return AgentQuotaStatus{}
 	}
-	exhausted, resetAt := quotaExhaustionForModel(activeQ, now, model)
+	exhausted, resetAt := quotaExhaustionForModel(activeQ, now, effectiveModel)
 	if !exhausted {
 		return AgentQuotaStatus{ReadAt: activeQ.ReadAt}
 	}
@@ -458,7 +462,7 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 			if !hasQ {
 				return AgentQuotaStatus{}
 			}
-			candEx, _ := quotaExhaustionForModel(candQ, now, model)
+			candEx, _ := quotaExhaustionForModel(candQ, now, effectiveModel)
 			if !candEx && candQ.Error == "" {
 				return AgentQuotaStatus{}
 			}
@@ -467,8 +471,21 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 	return AgentQuotaStatus{Exhausted: true, ResetAt: resetAt, ReadAt: activeQ.ReadAt}
 }
 
-// QuotaModelGroupKey normalizes a model string into its shared quota bucket key when an adapter
-// partitions subscription quotas across model families (e.g. Antigravity Gemini vs Claude/GPT).
+// ResolveQuotaModel returns model when explicitly configured, or falls back to the
+// adapter's primary fallback model from runtime.FindSpec so multi-pool adapters
+// (e.g. Antigravity) scope default-model quota checks to the pool their default model runs on.
+func ResolveQuotaModel(adapter, model string) string {
+	if m := strings.TrimSpace(model); m != "" {
+		return m
+	}
+	if spec, ok := clowderruntime.FindSpec(strings.ToLower(strings.TrimSpace(adapter))); ok && len(spec.FallbackModels) > 0 {
+		return strings.TrimSpace(spec.FallbackModels[0])
+	}
+	return ""
+}
+
+// QuotaModelGroupKey normalizes a model or quota window group name into its shared quota bucket key
+// when an adapter partitions subscription quotas across model families (e.g. Antigravity Gemini vs Claude/GPT).
 func QuotaModelGroupKey(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if m == "" {
@@ -477,7 +494,7 @@ func QuotaModelGroupKey(model string) string {
 	if strings.Contains(m, "gemini") {
 		return "gemini"
 	}
-	if strings.Contains(m, "claude") || strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "gpt") {
+	if strings.Contains(m, "claude") || strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "haiku") || strings.Contains(m, "gpt") {
 		return "claude_gpt"
 	}
 	return ""
@@ -489,11 +506,11 @@ func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) b
 }
 
 func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (bool, *time.Time) {
-	hint := strings.ToLower(strings.TrimSpace(modelHint))
+	modelGroup := QuotaModelGroupKey(modelHint)
 	matchedAnyGroup := false
-	if hint != "" {
+	if modelGroup != "" {
 		for _, w := range q.Windows {
-			if quotaWindowMatchesModelGroup(w.Group, hint) {
+			if QuotaModelGroupKey(w.Group) == modelGroup {
 				matchedAnyGroup = true
 				break
 			}
@@ -502,8 +519,11 @@ func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (b
 	exhausted := q.Held
 	var latestReset *time.Time
 	for _, w := range q.Windows {
-		if matchedAnyGroup && !quotaWindowMatchesModelGroup(w.Group, hint) {
-			continue
+		if modelGroup != "" {
+			winGroup := QuotaModelGroupKey(w.Group)
+			if winGroup != modelGroup && (winGroup != "" || (matchedAnyGroup && strings.TrimSpace(w.Group) != "")) {
+				continue
+			}
 		}
 		if w.Display != "" && w.UsedPercent == 0 {
 			continue
@@ -522,18 +542,4 @@ func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (b
 		}
 	}
 	return exhausted, latestReset
-}
-
-func quotaWindowMatchesModelGroup(group, modelLower string) bool {
-	g := strings.ToLower(strings.TrimSpace(group))
-	if g == "" || modelLower == "" {
-		return false
-	}
-	if strings.Contains(modelLower, "gemini") {
-		return strings.Contains(g, "gemini")
-	}
-	if strings.Contains(modelLower, "claude") || strings.Contains(modelLower, "opus") || strings.Contains(modelLower, "sonnet") || strings.Contains(modelLower, "gpt") {
-		return strings.Contains(g, "claude") || strings.Contains(g, "gpt")
-	}
-	return false
 }

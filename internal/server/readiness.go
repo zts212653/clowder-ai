@@ -66,14 +66,49 @@ func memberFailureKey(a store.Agent) agentAuthFailureKey {
 	return k
 }
 
+func resolveAgentQuotaModel(adapter, model string, harnessMap map[string]runtime.DetectedHarness) string {
+	if m := strings.TrimSpace(model); m != "" {
+		return m
+	}
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if h, ok := harnessMap[adp]; ok {
+		if def := strings.TrimSpace(h.DefaultModel); def != "" {
+			return def
+		}
+		for _, opt := range h.ModelOptions {
+			if opt.IsDefault {
+				if id := strings.TrimSpace(opt.ID); id != "" {
+					return id
+				}
+			}
+		}
+	}
+	return accounts.ResolveQuotaModel(adp, "")
+}
+
+func (s *Server) resolveAgentQuotaModel(a store.Agent) string {
+	if m := strings.TrimSpace(a.Model); m != "" {
+		return m
+	}
+	var harnessMap map[string]runtime.DetectedHarness
+	if s != nil {
+		harnessMap = s.snapshotHarnessesMap()
+	}
+	return resolveAgentQuotaModel(a.Adapter, "", harnessMap)
+}
+
 func memberQuotaFailureKey(a store.Agent) agentQuotaFailureKey {
+	return memberQuotaFailureKeyForModel(a, accounts.ResolveQuotaModel(a.Adapter, a.Model))
+}
+
+func memberQuotaFailureKeyForModel(a store.Agent, effectiveModel string) agentQuotaFailureKey {
 	adp := strings.ToLower(strings.TrimSpace(a.Adapter))
 	k := agentQuotaFailureKey{
 		adapter:   adp,
 		accountID: strings.TrimSpace(a.AccountID),
 	}
 	if adp == accounts.AdapterAntigravity {
-		k.modelGroup = accounts.QuotaModelGroupKey(a.Model)
+		k.modelGroup = accounts.QuotaModelGroupKey(effectiveModel)
 	}
 	if adp == "deepseek" && k.accountID == "" {
 		k.memberID = a.ID
@@ -109,7 +144,7 @@ func (s *Server) EvaluateAgentsReadiness(ctx context.Context, agents []store.Age
 	for i, a := range agents {
 		evaluated := s.evaluateSingleAgentReadinessWithHostAuth(a, loc, harnessMap, hostLoggedOut, failures)
 		if !evaluated.RuntimeUnavailable {
-			evaluated = s.evaluateSingleAgentQuota(evaluated, loc, now, quotaExhaustions)
+			evaluated = s.evaluateSingleAgentQuota(evaluated, loc, now, harnessMap, quotaExhaustions)
 		}
 		out[i] = evaluated
 	}
@@ -135,6 +170,7 @@ func (s *Server) evaluateSingleAgentQuota(
 	a store.Agent,
 	loc i18n.Locale,
 	now time.Time,
+	harnessMap map[string]runtime.DetectedHarness,
 	runtimeExhaustions map[agentQuotaFailureKey]agentQuotaExhaustion,
 ) store.Agent {
 	a.QuotaExhausted = false
@@ -145,10 +181,11 @@ func (s *Server) evaluateSingleAgentQuota(
 	if !isBuiltinAdapter(adapter) {
 		return a
 	}
+	effectiveModel := resolveAgentQuotaModel(adapter, a.Model, harnessMap)
 
 	var accountStatus accounts.AgentQuotaStatus
 	if s.accounts != nil {
-		accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, a.Model, now)
+		accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
 		if accountStatus.Exhausted {
 			a.QuotaExhausted = true
 			a.QuotaResetAt = accountStatus.ResetAt
@@ -157,7 +194,7 @@ func (s *Server) evaluateSingleAgentQuota(
 		}
 	}
 
-	if rec, ok := runtimeExhaustions[memberQuotaFailureKey(a)]; ok && now.Before(rec.expiresAt) {
+	if rec, ok := runtimeExhaustions[memberQuotaFailureKeyForModel(a, effectiveModel)]; ok && now.Before(rec.expiresAt) {
 		// If a fresh account quota probe taken AFTER the runtime failure confirms headroom,
 		// prefer the fresher authoritative probe over the stale cooldown record.
 		if accountStatus.ReadAt != nil && accountStatus.ReadAt.After(rec.recordedAt) {
@@ -503,11 +540,12 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 	}
 	now := time.Now().UTC()
 	hasProbe := s.adapterSupportsQuotaProbe(adapter)
+	effectiveModel := s.resolveAgentQuotaModel(agent)
 
 	var resetAt *time.Time
 	expiresAt := now.Add(defaultRuntimeQuotaCooldown)
 	if hasProbe && s.accounts != nil {
-		st := s.accounts.CheckAgentQuotaStatus(adapter, agent.AccountID, agent.Model, now)
+		st := s.accounts.CheckAgentQuotaStatus(adapter, agent.AccountID, effectiveModel, now)
 		if st.ResetAt != nil && st.ResetAt.After(now) {
 			cp := st.ResetAt.UTC()
 			resetAt = &cp
@@ -515,7 +553,7 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 		}
 	}
 
-	key := memberQuotaFailureKey(agent)
+	key := memberQuotaFailureKeyForModel(agent, effectiveModel)
 	var scheduleExpiry time.Duration
 	s.harnessState.quotaExhaustedMu.Lock()
 	if s.harnessState.quotaExhaustions == nil {
@@ -559,7 +597,7 @@ func (s *Server) ClearAgentQuotaExhausted(agent store.Agent) {
 	if s == nil {
 		return
 	}
-	key := memberQuotaFailureKey(agent)
+	key := memberQuotaFailureKeyForModel(agent, s.resolveAgentQuotaModel(agent))
 	now := time.Now().UTC()
 	s.harnessState.quotaExhaustedMu.Lock()
 	prev, existed := s.harnessState.quotaExhaustions[key]
@@ -651,13 +689,7 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 		if !refreshedAdapters[k.adapter] || s.accounts == nil {
 			continue
 		}
-		modelHint := ""
-		if k.modelGroup == "gemini" {
-			modelHint = "gemini"
-		} else if k.modelGroup == "claude_gpt" {
-			modelHint = "claude"
-		}
-		st := s.accounts.CheckAgentQuotaStatus(k.adapter, k.accountID, modelHint, now)
+		st := s.accounts.CheckAgentQuotaStatus(k.adapter, k.accountID, k.modelGroup, now)
 		if !st.Exhausted && st.ReadAt != nil && st.ReadAt.After(rec.recordedAt) {
 			delete(s.harnessState.quotaExhaustions, k)
 		} else if st.Exhausted && st.ResetAt != nil && st.ResetAt.After(now) {

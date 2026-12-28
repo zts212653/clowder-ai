@@ -180,10 +180,19 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 	defer srv.Close()
 
 	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
+	probeReadAt := time.Now().UTC().Add(-2 * time.Minute)
+	claudeResetAt := time.Now().UTC().Add(4 * time.Hour).Truncate(time.Second)
+	claudeOnlyExhausted := &accounts.AccountQuota{
+		ReadAt: &probeReadAt,
+		Windows: []accounts.QuotaWindow{
+			{Name: "5 小时", Group: "Gemini Models", UsedPercent: 1.1, ResetsAt: &claudeResetAt},
+			{Name: "5 小时", Group: "Claude and GPT models", UsedPercent: 100, ResetsAt: &claudeResetAt},
+		},
+	}
 	rawVault, err := json.Marshal(accounts.VaultFile{
 		Accounts: []accounts.Account{
 			{ID: "acc-feng", Adapter: accounts.AdapterAntigravity, User: "feng@example.com", InPool: true},
-			{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, User: "banban@example.com", InPool: true},
+			{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, User: "banban@example.com", InPool: true, LastQuota: claudeOnlyExhausted},
 		},
 	})
 	if err != nil {
@@ -204,31 +213,83 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 	srv.harnessState.mu.Unlock()
 
 	feng := store.Agent{ID: "fb14f044", Name: "feng", DisplayName: "斑斑·丰", Adapter: "antigravity", AccountID: "acc-feng", Model: "gemini-4-neon", Available: true}
+	fengDefault := store.Agent{ID: "agy-feng-def", Name: "feng-def", DisplayName: "默认丰", Adapter: "antigravity", AccountID: "acc-feng", Model: "", Available: true}
 	banban := store.Agent{ID: "antigravity", Name: "banban", DisplayName: "斑斑", Adapter: "antigravity", AccountID: "acc-banban", Model: "gemini-4-neon", Available: true}
+	banbanDefault := store.Agent{ID: "agy-banban-def", Name: "banban-def", DisplayName: "默认斑", Adapter: "antigravity", AccountID: "acc-banban", Model: "", Available: true}
+	banbanClaude := store.Agent{ID: "agy-banban-claude", Name: "banban-claude", DisplayName: "克斑", Adapter: "antigravity", AccountID: "acc-banban", Model: "claude-opus-5-5", Available: true}
 	xianxian := store.Agent{ID: "8183ad15", Name: "xianxian", DisplayName: "宪宪", Adapter: "antigravity", AccountID: "acc-feng", Model: "claude-opus-5-5", Available: true}
 
-	// Runtime quota exhaustion marks only the matching (adapter, accountID, modelGroup) member
+	// Runtime quota exhaustion marks matching (adapter, accountID, modelGroup) members including default-model Gemini
 	// and keeps RuntimeUnavailable=false so humans can still explicitly @mention them.
 	srv.ReportAgentQuotaExhausted(feng, "quota exceeded")
-	evaluated := srv.EvaluateAgentsReadiness(ctx, []store.Agent{feng, banban, xianxian})
-	if !evaluated[0].QuotaExhausted || evaluated[0].RuntimeUnavailable {
+	evaluated := srv.EvaluateAgentsReadiness(ctx, []store.Agent{feng, banban, xianxian, fengDefault, banbanDefault, banbanClaude})
+	if !evaluated[0].QuotaExhausted || evaluated[0].RuntimeUnavailable || evaluated[0].QuotaExhaustedReason == "" {
 		t.Fatalf("expected feng to be QuotaExhausted=true & RuntimeUnavailable=false, got %+v", evaluated[0])
 	}
-	if evaluated[0].QuotaExhaustedReason == "" {
-		t.Fatalf("expected non-empty QuotaExhaustedReason for feng")
-	}
-	if evaluated[1].QuotaExhausted {
-		t.Fatalf("different bound account (banban) must not be marked exhausted: %+v", evaluated[1])
+	if evaluated[1].QuotaExhausted || evaluated[4].QuotaExhausted {
+		t.Fatalf("different bound account with healthy Gemini pool (explicit & default model) must not be marked exhausted: %+v / %+v", evaluated[1], evaluated[4])
 	}
 	if evaluated[2].QuotaExhausted {
 		t.Fatalf("different model group on same Antigravity account (xianxian claude) must not be marked exhausted: %+v", evaluated[2])
 	}
+	if !evaluated[3].QuotaExhausted {
+		t.Fatalf("default-model Antigravity member on same account must share Gemini runtime cooldown with explicit Gemini member")
+	}
+	if !evaluated[5].QuotaExhausted || evaluated[5].QuotaResetAt == nil || !evaluated[5].QuotaResetAt.Equal(claudeResetAt) {
+		t.Fatalf("explicit Claude member on exhausted Claude/GPT pool must be exhausted with resetAt=%v, got %+v", claudeResetAt, evaluated[5])
+	}
+
+	// Live DetectedHarness.DefaultModel overrides fallback pool scoping for default ("") members.
+	for _, tc := range []struct {
+		defaultModel string
+		wantEx       bool
+	}{
+		{"gemini-4-neon", false},
+		{"claude-opus-5-5", true},
+		{"gemini-4-neon", false},
+	} {
+		srv.harnessState.mu.Lock()
+		srv.harnessState.cache = []runtime.DetectedHarness{
+			{ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: tc.defaultModel},
+		}
+		srv.harnessState.mu.Unlock()
+		got := srv.EvaluateAgentsReadiness(ctx, []store.Agent{banbanDefault})[0]
+		if got.QuotaExhausted != tc.wantEx {
+			t.Fatalf("defaultModel=%q: got QuotaExhausted=%v, want %v (%+v)", tc.defaultModel, got.QuotaExhausted, tc.wantEx, got)
+		}
+	}
+
+	// Runtime cooldown for default-model Gemini must NOT borrow Claude pool's resetAt and must clear on fresh Gemini-healthy reconcile.
+	srvRec := &Server{accounts: mgr}
+	srvRec.harnessState.cache = []runtime.DetectedHarness{
+		{ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: "gemini-4-neon"},
+	}
+	srvRec.ReportAgentQuotaExhausted(banbanDefault, "quota exceeded")
+	if got := srvRec.EvaluateAgentsReadiness(ctx, []store.Agent{banbanDefault})[0]; !got.QuotaExhausted || (got.QuotaResetAt != nil && got.QuotaResetAt.Equal(claudeResetAt)) {
+		t.Fatalf("default-model runtime cooldown must not borrow Claude pool resetAt=%v, got %+v", claudeResetAt, got)
+	}
+	freshReadAt := time.Now().UTC().Add(time.Second)
+	freshQuota := &accounts.AccountQuota{ReadAt: &freshReadAt, Windows: claudeOnlyExhausted.Windows}
+	freshVaultPath := filepath.Join(t.TempDir(), "accounts-fresh.json")
+	freshVault, _ := json.Marshal(accounts.VaultFile{
+		Accounts: []accounts.Account{
+			{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, User: "banban@example.com", InPool: true, LastQuota: freshQuota},
+		},
+	})
+	_ = os.WriteFile(freshVaultPath, freshVault, 0o600)
+	mgrFresh := accounts.NewManager(freshVaultPath)
+	defer mgrFresh.Close()
+	srvRec.accounts = mgrFresh
+	srvRec.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, Quota: freshQuota}})
+	if got := srvRec.EvaluateAgentsReadiness(ctx, []store.Agent{banbanDefault})[0]; got.QuotaExhausted {
+		t.Fatalf("fresh Gemini-healthy probe must clear default-model runtime cooldown even while Claude/GPT pool stays 100%%, got %+v", got)
+	}
 
 	// A successful turn clears the runtime quota exhaustion immediately.
 	srv.ClearAgentQuotaExhausted(feng)
-	afterClear := srv.EvaluateAgentsReadiness(ctx, []store.Agent{feng})
-	if afterClear[0].QuotaExhausted {
-		t.Fatalf("expected feng quota exhaustion cleared after ClearAgentQuotaExhausted")
+	afterClear := srv.EvaluateAgentsReadiness(ctx, []store.Agent{feng, fengDefault})
+	if afterClear[0].QuotaExhausted || afterClear[1].QuotaExhausted {
+		t.Fatalf("expected feng & default-model sibling quota exhaustion cleared after ClearAgentQuotaExhausted")
 	}
 
 	// Reason formatting includes reset time when provided.
