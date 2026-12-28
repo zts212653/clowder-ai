@@ -2267,5 +2267,19 @@
     "webSec": 61,
     "totalSec": null,
     "at": "2026-12-28T06:27:57Z"
+  },
+  "af4ed1ddacf3a2eaa039be112ba90aa164bf39eb": {
+    "runId": 52240360860,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "web-test (ubuntu-latest)"
+    ],
+    "goRunSkipped": true,
+    "durV": 2,
+    "goSec": null,
+    "webSec": 29,
+    "totalSec": null,
+    "at": "2026-12-28T06:34:49Z"
   }
 }
