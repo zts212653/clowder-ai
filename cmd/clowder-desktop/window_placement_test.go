@@ -67,3 +67,99 @@ func TestPlacementShutdownFlush(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTrayRescuePreservesReachableWindow(t *testing.T) {
+	t.Parallel()
+	screens := []*application.Screen{{WorkArea: application.Rect{Width: 1280, Height: 672}}}
+	r := application.Rect{X: -1200, Y: 40, Width: 900, Height: 630}
+	if !needsRescue(r, screens) {
+		t.Fatal("missing monitor")
+	}
+	r.X = -100
+	if needsRescue(r, screens) {
+		t.Fatal("manual placement must survive")
+	}
+	r.Y = -200
+	if !needsRescue(r, screens) {
+		t.Fatal("unreachable titlebar")
+	}
+}
+
+type placementStub struct {
+	application.Window
+	r                         application.Rect
+	visible, mini, maxi, full bool
+	sets, shows, mw, mh       int
+}
+
+func (w *placementStub) IsVisible() bool                        { return w.visible }
+func (w *placementStub) IsMinimised() bool                      { return w.mini }
+func (w *placementStub) IsMaximised() bool                      { return w.maxi }
+func (w *placementStub) IsFullscreen() bool                     { return w.full }
+func (w *placementStub) Bounds() application.Rect               { return w.r }
+func (w *placementStub) SetBounds(r application.Rect)           { w.r = r; w.sets++ }
+func (w *placementStub) SetPosition(x, y int)                   { w.r.X = x; w.r.Y = y }
+func (w *placementStub) SetMinSize(x, y int) application.Window { w.mw, w.mh = x, y; return w }
+func (w *placementStub) Show() application.Window               { w.visible = true; w.shows++; return w }
+func (w *placementStub) Focus()                                 {}
+func (w *placementStub) UnMinimise()                            { w.mini = false; w.visible = true }
+func (w *placementStub) Maximise() application.Window           { w.maxi = true; return w }
+
+func TestPlacementSession(t *testing.T) {
+	t.Parallel()
+	a := &application.Screen{Name: "same", WorkArea: application.Rect{Width: 1920, Height: 1040}}
+	b := &application.Screen{Name: "same", WorkArea: application.Rect{X: -960, Width: 960, Height: 492}}
+	screens := []*application.Screen{a, b}
+	w := &placementStub{}
+	current := a
+	p := windowPlacement{Display: b.Name, Area: b.WorkArea, Normal: application.Rect{Width: 820, Height: 420}, Maximised: true}
+	s := placementSession{win: w, opts: buildMainWindowOptions(""), state: p, nearest: func(application.Rect) *application.Screen { return current }}
+	if s.capture() {
+		t.Fatal("pre-show capture")
+	}
+	s.reveal(screens, false)
+	if !w.maxi || w.r.X != -960 || w.mh != 393 || w.mw != 760 {
+		t.Fatal(w)
+	}
+	w.r = b.WorkArea
+	if !s.capture() || s.state != p {
+		t.Fatal("lost normal bounds")
+	}
+	w.maxi = false
+	w.r = application.Rect{X: 50, Y: 60, Width: 1600, Height: 950}
+	if !s.capture() || s.state.Maximised || w.mh != 620 {
+		t.Fatal(s.state)
+	}
+	if got, _, _ := s.state.fit(a.WorkArea, s.opts); got != w.r {
+		t.Fatal(got)
+	}
+	w.visible = false
+	s.reveal(screens, false)
+	if w.visible || s.capture() {
+		t.Fatal("late automatic show")
+	}
+	s.reveal(screens, true)
+	if w.sets != 1 || w.shows != 2 {
+		t.Fatal("manual placement overwritten")
+	}
+	w.full = true
+	if s.capture() {
+		t.Fatal("fullscreen capture")
+	}
+	w.full = false
+	w.mini = true
+	if s.capture() {
+		t.Fatal("minimised capture")
+	}
+	w.visible = false
+	w.r = application.Rect{X: -910, Y: 40, Width: 820, Height: 430}
+	s.reveal(screens[:1], true)
+	if w.sets != 2 || w.r.X != 550 || w.r.Y != 210 || !w.visible {
+		t.Fatal(w)
+	}
+	p.Display = ""
+	a.Name, b.Name = "", ""
+	if p.target(screens, a) != b {
+		t.Fatal("unnamed display")
+	}
+}

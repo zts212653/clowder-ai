@@ -169,12 +169,8 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		br.SetUIReadyHandler(func() { s.markUIReady(backendURL, startedAt) })
 	}
 	newWin := app.Window.NewWithOptions(winOpts)
-	reveal := bindPlacement(app, newWin, s.dataPath+".window.json", winOpts, &s.quitting)
-	autoShow := func() {
-		if !s.startHidden {
-			reveal(false)
-		}
-	}
+	reveal := bindPlacement(app, newWin, s.dataPath+".window.json", winOpts, s.startHidden, &s.quitting)
+	autoShow := func() { reveal(false) }
 	if navEv, ok := webViewNavCompletedEvent(runtime.GOOS); ok {
 		newWin.OnWindowEvent(navEv, func(*application.WindowEvent) {
 			if s.navCompleted.CompareAndSwap(false, true) {
@@ -224,7 +220,8 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		s.writeDesktopState()
 		// A failed navigation must not strand the window.
-		time.AfterFunc(3*time.Second, autoShow)
+		fallback := time.AfterFunc(defaultStartupUIReadyTimeout, autoShow)
+		app.OnShutdown(func() { fallback.Stop() })
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
 		s.showMainWindow()

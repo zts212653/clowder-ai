@@ -283,16 +283,7 @@ func (u *desktopUpdater) OnMenuClick() {
 func (u *desktopUpdater) showWindow() {
 	if u.revealWindow != nil {
 		u.revealWindow()
-		return
 	}
-	if u.mainWin == nil {
-		return
-	}
-	if u.mainWin.IsMinimised() {
-		u.mainWin.UnMinimise()
-	}
-	u.mainWin.Show()
-	u.mainWin.Focus()
 }
 
 // CheckAuto honors the shared auto-check preference before contacting GitHub,
