@@ -47,6 +47,14 @@ export function pickRecentWorks(works: readonly Work[], limit = 3): Work[] {
     .slice(0, limit);
 }
 
+/** Pick the latest HTML board for an RSI topic, preferring `rsi-radar*` slugs. */
+export function pickRsiBoard(works: readonly Work[]): Work | null {
+  const html = works.filter((w) => w.kind === "html");
+  if (html.length === 0) return null;
+  const preferred = html.filter((w) => w.slug.startsWith("rsi-radar"));
+  return pickRecentWorks(preferred.length > 0 ? preferred : html, 1)[0] ?? null;
+}
+
 /**
  * Collect deduplicated work card refs attached to a message, preferring `workRefs`
  * while staying backward-compatible with legacy singular `workRef` system rows.

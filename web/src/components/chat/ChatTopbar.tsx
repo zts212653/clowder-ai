@@ -25,7 +25,7 @@ import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { LeadRoster } from "../../ui/LeadRoster";
+import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
 import { toast } from "../../lib/toast";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
@@ -73,6 +73,7 @@ interface ChatTopbarProps {
   onSetLeadAgent: (agentId: string) => Promise<void>;
   onToggleEndless?: (enabled: boolean) => Promise<void>;
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
+  rsiBoard?: RsiBoardShortcut | null;
   onDismissStatus: () => Promise<void>;
   attentionCount?: number;
   onJumpAttention?: () => void;
@@ -439,66 +440,22 @@ function NormalTopbarCrumb({
 }
 
 function NormalTopbarRight({
-  topic,
-  agents,
-  harnesses,
-  workingAgents,
-  endlessRetrying,
-  sceneOpen,
-  openWorkbenchTabCount,
-  onToggleScene,
-  finderOpen = false,
-  onToggleFinder,
-  onTogglePin,
-  onSetLeadAgent,
-  onToggleEndless,
-  onSaveEndlessGoal,
-  onDismissStatus,
-  attentionCount = 0,
-  onJumpAttention,
-  onSelectTopic,
-  worktreeRepos,
-  worktreesLoading,
-  onRefreshWorktrees,
-  onBrowseWorktree,
-  onQuoteFile,
-  onRemoveWorktrees,
-  onJumpStreaming,
-  friendTargets,
-  activeDirectTarget,
-  onToggleFriendTarget,
-  L,
-}: {
-  topic: Topic;
-  agents: Agent[];
-  harnesses: DetectedHarness[];
-  workingAgents: Agent[];
-  endlessRetrying: boolean;
-  sceneOpen: boolean;
-  openWorkbenchTabCount: number;
-  onToggleScene: () => void;
-  finderOpen?: boolean;
-  onToggleFinder?: () => void;
-  onTogglePin?: () => Promise<void>;
-  onSetLeadAgent: (agentId: string) => Promise<void>;
-  onToggleEndless?: (enabled: boolean) => Promise<void>;
-  onSaveEndlessGoal?: (goal: string) => Promise<void>;
-  onDismissStatus: () => Promise<void>;
-  attentionCount?: number;
-  onJumpAttention?: () => void;
-  onSelectTopic?: (topicId: string) => void;
-  worktreeRepos: ProjectWorktrees[];
-  worktreesLoading: boolean;
-  onRefreshWorktrees: () => void | Promise<void>;
-  onBrowseWorktree: (wt: BrowsingWorktree) => void;
-  onQuoteFile: (refText: string) => void;
-  onRemoveWorktrees: RemoveWorktrees;
-  onJumpStreaming?: () => void;
-  friendTargets?: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
-  onToggleFriendTarget?: (target: FriendDirectTarget) => void;
-  L: LocalizeFn;
-}) {
+  topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
+  openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder, onTogglePin,
+  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onDismissStatus, attentionCount = 0,
+  onJumpAttention, onSelectTopic, worktreeRepos, worktreesLoading, onRefreshWorktrees,
+  onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, friendTargets,
+  activeDirectTarget, onToggleFriendTarget, L,
+}: Pick<
+  ChatTopbarProps,
+  | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
+  | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
+  | "onTogglePin" | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal"
+  | "onDismissStatus" | "attentionCount" | "onJumpAttention" | "onSelectTopic"
+  | "worktreeRepos" | "worktreesLoading" | "onRefreshWorktrees" | "onBrowseWorktree"
+  | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming" | "friendTargets"
+  | "activeDirectTarget" | "onToggleFriendTarget"
+> & { L: LocalizeFn }) {
   const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
   const hasGitWorktrees = useMemo(
     () => worktreeRepos.some((r) => r.isGitRepo && r.worktrees.length > 0),
@@ -534,6 +491,7 @@ function NormalTopbarRight({
         endlessRetrying={endlessRetrying}
         endlessGoal={topic.endlessGoal ?? ""}
         endlessGoalSource={topic.endlessGoalSource ?? ""}
+        rsiBoard={rsiBoard}
         placement="topbar"
         onSelect={onSetLeadAgent}
         onToggleEndless={onToggleEndless}
@@ -646,6 +604,7 @@ export function ChatTopbar({
   onSetLeadAgent,
   onToggleEndless,
   onSaveEndlessGoal,
+  rsiBoard,
   onDismissStatus,
   attentionCount,
   onJumpAttention,
@@ -762,6 +721,7 @@ export function ChatTopbar({
             harnesses={harnesses}
             workingAgents={workingAgents}
             endlessRetrying={endlessRetrying}
+            rsiBoard={rsiBoard}
             sceneOpen={sceneOpen}
             openWorkbenchTabCount={openWorkbenchTabCount}
             onToggleScene={onToggleScene}

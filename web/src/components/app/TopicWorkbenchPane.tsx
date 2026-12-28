@@ -39,6 +39,7 @@ import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { writeLastNewTopicLeadAgentId } from "../../lib/newTopicPrefs";
 import { toast } from "../../lib/toast";
 import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
+import { pickRsiBoard } from "../../lib/works";
 
 const GroupCreateModal = lazy(() =>
   import("../groups/GroupCreateModal").then((m) => ({ default: m.GroupCreateModal })),
@@ -74,7 +75,7 @@ export interface TopicWorkbenchPaneProps {
 
 type TopicChatSlotProps = Omit<
   TopicWorkbenchPaneProps,
-  "activeTopicWorks" | "openWorkLibrary" | "onOpenTopic"
+  "openWorkLibrary" | "onOpenTopic"
 >;
 
 function buildTopicChatHandlers(props: TopicChatSlotProps) {
@@ -161,10 +162,14 @@ function TopicChatSlot(
   },
 ) {
   const {
-    activeTopic, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
+    activeTopic, activeTopicWorks, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
     actions, openTopicById, onMigrationStarted, activeGroup, onOpenGroupInvite,
     onOpenGroupSafetySettings, onTightenGroupWakePolicy, onTightenFriendPolicy,
   } = props;
+  const rsiBoardWork = activeTopic.endlessMode ? pickRsiBoard(activeTopicWorks) : null;
+  const rsiBoard = rsiBoardWork
+    ? { version: rsiBoardWork.latestVersion, title: rsiBoardWork.title, open: () => workbench.openWorkView(rsiBoardWork.id) }
+    : null;
   const h = buildTopicChatHandlers(props);
   const isCompanionActiveTopic = isCompanionDailyTopic(
     activeTopic,
@@ -234,6 +239,7 @@ function TopicChatSlot(
       onSetLeadAgent={h.onSetLeadAgent}
       onToggleEndless={h.onToggleEndless}
       onSaveEndlessGoal={h.onSaveEndlessGoal}
+      rsiBoard={rsiBoard}
       onSetAgentEfforts={h.onSetAgentEfforts}
       onSend={h.onSend}
       approvalsById={approvalsById}
