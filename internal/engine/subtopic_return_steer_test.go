@@ -14,9 +14,11 @@ import (
 )
 
 type controlledSteerRunner struct {
-	started chan struct{}
-	release chan struct{}
-	steerFn func(ctx context.Context, text string) error
+	started     chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+	initialText string
+	steerFn     func(ctx context.Context, text string) error
 
 	mu         sync.Mutex
 	steerCalls int
@@ -33,6 +35,10 @@ func newControlledSteerRunner(steerFn func(ctx context.Context, text string) err
 	}
 }
 
+func (r *controlledSteerRunner) Release() {
+	r.releaseOnce.Do(func() { close(r.release) })
+}
+
 func (r *controlledSteerRunner) Run(ctx context.Context, req runtime.RunRequest) (runtime.RunHandle, error) {
 	r.mu.Lock()
 	r.runCalls++
@@ -44,6 +50,9 @@ func (r *controlledSteerRunner) Run(ctx context.Context, req runtime.RunRequest)
 		select {
 		case r.started <- struct{}{}:
 		default:
+		}
+		if r.initialText != "" {
+			ch <- runtime.Event{Kind: runtime.EventTextDelta, Text: r.initialText}
 		}
 		select {
 		case <-r.release:
@@ -138,65 +147,117 @@ func countSenderMessages(msgs []store.Message, senderType store.SenderType) []st
 
 func TestSpawnReturnLiveSteerOnActivePublicTurn(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	runner := newControlledSteerRunner(nil)
-	eng, st := setupControlledReturnEngine(t, runner, "子任务最终结论：全绿")
+	cases := []struct {
+		name        string
+		initialText string
+		subTargets  []string
+	}{
+		{name: "empty_placeholder", subTargets: []string{"codex"}},
+		{name: "active_streaming_two_returns", initialText: "正在持续分析主任务…", subTargets: []string{"codex", "gemini"}},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			runner := newControlledSteerRunner(nil)
+			runner.initialText = tc.initialText
+			t.Cleanup(runner.Release)
+			eng, st := setupControlledReturnEngine(t, runner, "子任务最终结论：全绿")
 
-	src := mustTopic(t, st, store.Topic{Title: "实时直达源话题", LeadAgentID: "claude"})
-	mustPost(t, eng, src.ID, "@claude 先跑长任务")
-	waitSignal(t, runner.started, "timed out waiting for claude public turn")
+			src := mustTopic(t, st, store.Topic{Title: "实时直达源话题-" + tc.name, LeadAgentID: "claude"})
+			mustPost(t, eng, src.ID, "@claude 先跑长任务")
+			waitSignal(t, runner.started, "timed out waiting for claude public turn")
+			if tc.initialText != "" {
+				waitUntil(t, 5*time.Second, func() bool {
+					msgs := mustMessages(t, st, src.ID)
+					eng.HydrateStreamingMessages(src.ID, msgs)
+					for _, m := range msgs {
+						if m.SenderType == store.SenderAgent && m.AgentID == "claude" && m.Content != "" {
+							return true
+						}
+					}
+					return false
+				}, "initial streaming content buffered")
+			}
 
-	sub := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "子任务A", Targets: []string{"codex"},
-		ThenNotify: "claude", Prompt: "完成子任务A", FromAgent: true, FromAgentID: "claude",
-	}).Topic
+			subIDs := make([]string, 0, len(tc.subTargets))
+			for i, target := range tc.subTargets {
+				sub := mustSpawn(t, eng, SpawnSubtopicRequest{
+					SourceTopicID: src.ID, Title: "子任务" + target, Targets: []string{target},
+					ThenNotify: "claude", Prompt: "完成子任务", FromAgent: true, FromAgentID: "claude",
+				}).Topic
+				subIDs = append(subIDs, sub.ID)
+				wantCount := i + 1
+				waitUntil(t, 10*time.Second, func() bool {
+					return runner.SteerCalls() == wantCount && len(countSenderMessages(mustMessages(t, st, src.ID), store.SenderSystem)) == wantCount
+				}, "live steer call and persisted receipt")
+			}
 
-	waitUntil(t, 10*time.Second, func() bool {
-		return runner.SteerCalls() == 1 && len(countSenderMessages(mustMessages(t, st, src.ID), store.SenderSystem)) == 1
-	}, "live steer call and persisted receipt")
-	payload := runner.SteerTexts()[0]
-	if !strings.Contains(payload, "[子话题回传]") || strings.Contains(payload, "人类中途补充") {
-		t.Fatalf("expected dedicated subtopic-return template, got %q", payload)
-	}
-	if !strings.Contains(payload, sub.ID) || !strings.Contains(payload, "子任务最终结论：全绿") || !strings.Contains(payload, "[明确交接目标]") {
-		t.Fatalf("steer payload missing link/summary/goal: %q", payload)
-	}
-	close(runner.release)
-	eng.Wait()
+			payload := runner.SteerTexts()[0]
+			if !strings.Contains(payload, "[子话题回传]") || strings.Contains(payload, "人类中途补充") {
+				t.Fatalf("expected dedicated subtopic-return template, got %q", payload)
+			}
+			if !strings.Contains(payload, subIDs[0]) || !strings.Contains(payload, "子任务最终结论：全绿") || !strings.Contains(payload, "[明确交接目标]") {
+				t.Fatalf("steer payload missing link/summary/goal: %q", payload)
+			}
+			if tc.initialText != "" {
+				// Degraded direct receipt (unavailable return target) while claude is still streaming also anchors above claude.
+				if _, err := eng.deliverSpawnReturn(ctx, src.ID, "missing-agent", "子话题 [降级](clowder://topic/deg) 已完成收口：\n\n摘要", "", "降级回传"); err != nil {
+					t.Fatalf("degraded deliverSpawnReturn: %v", err)
+				}
+			}
+			beforeSys := countSenderMessages(mustMessages(t, st, src.ID), store.SenderSystem)
+			runner.Release()
+			eng.Wait()
 
-	srcMsgs := mustMessages(t, st, src.ID)
-	sysMsgs := countSenderMessages(srcMsgs, store.SenderSystem)
-	if len(sysMsgs) != 1 {
-		t.Fatalf("expected exactly 1 system return message, got %d: %+v", len(sysMsgs), srcMsgs)
-	}
-	receipt := sysMsgs[0]
-	if !strings.Contains(receipt.Content, "clowder://topic/"+sub.ID) || !strings.Contains(receipt.RoutingNote, "已实时注入给 Claude") {
-		t.Fatalf("unexpected live receipt: %+v", receipt)
-	}
-
-	var claudeMsgs []store.Message
-	for _, m := range srcMsgs {
-		if m.SenderType == store.SenderAgent && m.AgentID == "claude" {
-			claudeMsgs = append(claudeMsgs, m)
-		}
-	}
-	if len(claudeMsgs) != 1 {
-		t.Fatalf("expected unsplit single claude reply segment, got %d: %+v", len(claudeMsgs), srcMsgs)
-	}
-	if receipt.Seq > claudeMsgs[0].Seq {
-		t.Fatalf("expected receipt before promoted reply, receipt seq=%d reply seq=%d", receipt.Seq, claudeMsgs[0].Seq)
-	}
-	if seen, err := st.ListSeenMessageIDs(ctx, src.ID, "claude"); err != nil || !seen[receipt.ID] {
-		t.Fatalf("expected receipt marked seen by claude, seen=%v err=%v", seen, err)
-	}
-	if seen, err := st.ListSeenMessageIDs(ctx, src.ID, "codex"); err != nil || seen[receipt.ID] {
-		t.Fatalf("expected receipt not marked seen by codex, seen=%v err=%v", seen, err)
-	}
-	if qs, err := st.GetTopicQueueState(ctx, src.ID); err != nil || len(qs.Items) != 0 {
-		t.Fatalf("expected empty queue after live steer, got %+v err=%v", qs, err)
-	}
-	if runner.RunCalls() != 1 {
-		t.Fatalf("expected live steer to stay in the same turn (1 run), got %d", runner.RunCalls())
+			srcMsgs := mustMessages(t, st, src.ID)
+			sysMsgs := countSenderMessages(srcMsgs, store.SenderSystem)
+			wantSys := len(subIDs)
+			if tc.initialText != "" {
+				wantSys++
+			}
+			if len(sysMsgs) != wantSys {
+				t.Fatalf("expected %d system return messages, got %d: %+v", wantSys, len(sysMsgs), srcMsgs)
+			}
+			var claudeMsgs []store.Message
+			for _, m := range srcMsgs {
+				if m.SenderType == store.SenderAgent && m.AgentID == "claude" {
+					claudeMsgs = append(claudeMsgs, m)
+				}
+			}
+			if len(claudeMsgs) != 1 {
+				t.Fatalf("expected unsplit single claude reply segment, got %d: %+v", len(claudeMsgs), srcMsgs)
+			}
+			for i, receipt := range sysMsgs {
+				if i < len(subIDs) {
+					if !strings.Contains(receipt.Content, "clowder://topic/"+subIDs[i]) || !strings.Contains(receipt.RoutingNote, "已实时注入给 Claude") {
+						t.Fatalf("unexpected live receipt[%d]: %+v", i, receipt)
+					}
+					if seen, err := st.ListSeenMessageIDs(ctx, src.ID, "claude"); err != nil || !seen[receipt.ID] {
+						t.Fatalf("expected receipt[%d] marked seen by claude, seen=%v err=%v", i, seen, err)
+					}
+				}
+				if receipt.EventMeta == nil || receipt.EventMeta.EventType != SubtopicReturnEventType || receipt.EventMeta.ExternalID != claudeMsgs[0].ID {
+					t.Fatalf("expected receipt[%d] anchored to reply %s, got %+v", i, claudeMsgs[0].ID, receipt.EventMeta)
+				}
+				if !receipt.CreatedAt.Equal(beforeSys[i].CreatedAt) {
+					t.Fatalf("expected receipt[%d] timestamp preserved", i)
+				}
+			}
+			if tc.initialText == "" && sysMsgs[0].Seq > claudeMsgs[0].Seq {
+				t.Fatalf("expected receipt before promoted reply, receipt seq=%d reply seq=%d", sysMsgs[0].Seq, claudeMsgs[0].Seq)
+			}
+			if seen, err := st.ListSeenMessageIDs(ctx, src.ID, "codex"); err != nil || seen[sysMsgs[0].ID] {
+				t.Fatalf("expected receipt not marked seen by codex, seen=%v err=%v", seen, err)
+			}
+			if qs, err := st.GetTopicQueueState(ctx, src.ID); err != nil || len(qs.Items) != 0 {
+				t.Fatalf("expected empty queue after live steer, got %+v err=%v", qs, err)
+			}
+			if runner.RunCalls() != 1 {
+				t.Fatalf("expected live steer to stay in the same turn (1 run), got %d", runner.RunCalls())
+			}
+		})
 	}
 }
 

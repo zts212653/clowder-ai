@@ -16,7 +16,33 @@ import (
 const (
 	maxSpawnReturnSummaryRunes = 600
 	maxSpawnReturnErrorRunes   = 400
+	SubtopicReturnEventType    = "subtopic_return"
 )
+
+func subtopicReturnEventMeta(anchorMsgID string) *store.EventMeta {
+	anchorMsgID = strings.TrimSpace(anchorMsgID)
+	if anchorMsgID == "" {
+		return nil
+	}
+	return &store.EventMeta{
+		SourceID:   "subtopic",
+		EventType:  SubtopicReturnEventType,
+		ExternalID: anchorMsgID,
+		Local:      true,
+	}
+}
+
+func (e *Engine) activePublicStreamingMessageID(topicID string) string {
+	e.mu.Lock()
+	slots := e.activeSlotsLocked()
+	e.mu.Unlock()
+	for _, slot := range slots {
+		if slot.TopicID == topicID && slot.Channel == string(store.ChannelPublic) && slot.MessageID != "" {
+			return slot.MessageID
+		}
+	}
+	return ""
+}
 
 func (e *Engine) isShuttingDownOrPlannedRestart() bool {
 	e.mu.Lock()
@@ -284,6 +310,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 			SenderType:  store.SenderSystem,
 			SenderName:  senderName,
 			Content:     content,
+			EventMeta:   subtopicReturnEventMeta(e.activePublicStreamingMessageID(returnTopicID)),
 			RoutingNote: note,
 			Status:      store.StatusComplete,
 		})
@@ -352,7 +379,7 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 			}
 		}
 	}
-	_, ch, active := e.ActiveTurnInfo(returnTopicID, ag.ID)
+	activeMsgID, ch, active := e.ActiveTurnInfo(returnTopicID, ag.ID)
 	if !active || ch != store.ChannelPublic {
 		if active {
 			return false, "not_public_turn"
@@ -379,6 +406,9 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "guard_rejected"
 	}
 
+	if postMsgID := e.ActiveMessageID(returnTopicID, ag.ID); postMsgID != "" {
+		activeMsgID = postMsgID
+	}
 	injectedNote := i18n.Pick(loc, fmt.Sprintf("已实时注入给 %s", ag.DisplayName), fmt.Sprintf("Live-injected into %s's active turn", ag.DisplayName))
 	if strings.TrimSpace(routingNote) != "" {
 		injectedNote = routingNote + " · " + injectedNote
@@ -389,6 +419,7 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		SenderType:  store.SenderSystem,
 		SenderName:  senderName,
 		Content:     content,
+		EventMeta:   subtopicReturnEventMeta(activeMsgID),
 		RoutingNote: injectedNote,
 		Status:      store.StatusComplete,
 	})
