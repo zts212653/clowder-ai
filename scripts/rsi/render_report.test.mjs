@@ -199,3 +199,18 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.match(review(pr.replace("01:00:00Z", "00:00:00Z")), /请核对/);
   assert.deepEqual(fs.readdirSync(cwd), [path.basename(md)]);
 });
+
+test("missing rounds warn with sliding-window hint only when ratchet or verification records exist", () => {
+  const hint = "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测";
+  const cases = [
+    ["ratchet row", "## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n", true],
+    ["verification row", "## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n", true],
+    ["empty epoch only", "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n", false],
+  ];
+  for (const [name, md, expectHint] of cases) {
+    const { driftAlert } = parseEvolutionMarkdown(md);
+    assert.equal(driftAlert.tone, "warn", name);
+    assert.match(driftAlert.title, /未知/, name);
+    assert.equal(driftAlert.body.includes(hint), expectHint, name);
+  }
+});
