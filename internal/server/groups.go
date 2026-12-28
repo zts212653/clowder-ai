@@ -470,8 +470,13 @@ func (s *Server) handlePostGroupTopicMessage(
 		if strings.TrimSpace(att.Path) == "" {
 			continue
 		}
-		ref, uerr := mgr.UploadGroupFile(r.Context(), g.ID, att.Path, att.Name, att.MimeType)
+		ref, uerr := mgr.UploadGroupFile(r.Context(), g.ID, att.Path, att.Name, att.MimeType, allowedMembers...)
 		if uerr != nil {
+			if errors.Is(uerr, relay.ErrRoomMembersChanged) {
+				_ = mgr.SyncAll(r.Context())
+				writeErr(w, http.StatusConflict, errors.New("该对话已拉入新成员，不再是 1 对 1 好友私聊，本次发送已取消以防泄露"))
+				return
+			}
 			writeErr(w, groupSendHTTPStatus(uerr), uerr)
 			return
 		}

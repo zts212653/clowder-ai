@@ -38,16 +38,18 @@ func (m *GroupManager) groupSupportsV2Files(ctx context.Context, g store.CatGrou
 	return true
 }
 
-// UploadGroupFile streams a local file through AES-256-GCM encryption and uploads the opaque
-// ciphertext blob to the group's relay hub, returning the E2EE reference for message embedding.
-func (m *GroupManager) UploadGroupFile(ctx context.Context, groupID, localPath, displayName, mimeType string) (GroupFileRef, error) {
-	return m.UploadGroupFileWithSHA256(ctx, groupID, localPath, displayName, mimeType, "")
+// UploadGroupFile streams a local file through AES-256-GCM encryption and delivers it either
+// via unlimited direct LAN push (when all live members are authorized LAN friends) or the
+// group's relay hub, returning the E2EE reference for message embedding.
+func (m *GroupManager) UploadGroupFile(ctx context.Context, groupID, localPath, displayName, mimeType string, allowedMembers ...string) (GroupFileRef, error) {
+	return m.UploadGroupFileWithSHA256(ctx, groupID, localPath, displayName, mimeType, "", allowedMembers...)
 }
 
 // UploadGroupFileWithSHA256 streams a local file through AES-256-GCM encryption and, when
-// expectedPlainSHA256 is non-empty, verifies the plaintext digest computed during encryption
-// before sending any network request to the hub.
-func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, localPath, displayName, mimeType, expectedPlainSHA256 string) (GroupFileRef, error) {
+// expectedPlainSHA256 is non-empty, verifies the plaintext digest before sending. When
+// allowedMembers is non-empty, the live room roster must be a subset of allowedMembers before
+// any LAN direct push or hub upload proceeds.
+func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, localPath, displayName, mimeType, expectedPlainSHA256 string, allowedMembers ...string) (GroupFileRef, error) {
 	if !IsSafeGroupIdentifier(groupID) {
 		return GroupFileRef{}, ErrInvalidGroupIdentifier
 	}
@@ -97,13 +99,18 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 	}
 	exceedsRelay := maxPlain > 0 && srcInfo.Size() > maxPlain
 
-	if ref, ok, lanErr := m.tryUploadGroupFileOverLAN(ctx, g, realPath, safeName, mimeType, isImage, isText, expectedPlainSHA256); ok {
+	if ref, ok, lanErr := m.tryUploadGroupFileOverLAN(ctx, g, realPath, safeName, mimeType, isImage, isText, expectedPlainSHA256, allowedMembers); ok {
 		return ref, nil
+	} else if errors.Is(lanErr, relay.ErrRoomMembersChanged) {
+		return GroupFileRef{}, relay.ErrRoomMembersChanged
 	} else if lanErr != nil && strings.Contains(lanErr.Error(), "已变更") {
 		return GroupFileRef{}, lanErr
 	} else if exceedsRelay {
 		return GroupFileRef{}, fmt.Errorf("%w（%q 大小 %.1f MiB，超过中继 %d MiB 上限，需要对方在线且处于同一局域网直连）",
 			ErrDirectLANRequired, safeName, float64(srcInfo.Size())/(1024*1024), maxPlain>>20)
+	}
+	if len(allowedMembers) > 0 && !m.VerifyRoomMembersSubset(ctx, g.ID, allowedMembers) {
+		return GroupFileRef{}, relay.ErrRoomMembersChanged
 	}
 
 	// 2) Fallback to encrypted hub blob storage (supports offline delivery within relay cap).

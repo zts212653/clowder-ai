@@ -1,4 +1,5 @@
 import { relayClient } from "../relayClient.ts";
+import { responseToBlob } from "../relayLanStream.ts";
 import { tr } from "../i18n.ts";
 
 export class ApiError extends Error {
@@ -225,19 +226,9 @@ export async function fetchAttachment(
   if (!relayClient.isRemoteMode()) {
     return fetch(url);
   }
-  const res = await relayClient.request(url, { method: "GET" });
+  const res = await relayClient.request(url, { method: "GET", stream: true });
   return {
     ok: res.ok,
-    blob: async () => {
-      const mime =
-        res.headers["Content-Type"] ||
-        res.headers["content-type"] ||
-        "application/octet-stream";
-      const ab = res.bytes.buffer.slice(
-        res.bytes.byteOffset,
-        res.bytes.byteOffset + res.bytes.byteLength,
-      ) as ArrayBuffer;
-      return new Blob([ab], { type: mime });
-    },
+    blob: async () => responseToBlob(res),
   };
 }

@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -326,37 +325,49 @@ func (m *Manager) handleIncomingGroupFilePush(
 	return SealPacket(id, friend.DeviceID, expectedPub, KindReply, ackBytes)
 }
 
-func (m *GroupManager) remoteRoomMemberDeviceIDs(ctx context.Context, g store.CatGroup) []string {
+// authoritativeRemoteRoomMembers reuses fetchHubRoomMembers for the live hub roster.
+// Because a LAN group file push delivers plaintext decryption keys alongside ciphertext,
+// it MUST fail closed if the hub roster cannot be fetched or contains any member outside allowedMembers.
+func (m *GroupManager) authoritativeRemoteRoomMembers(ctx context.Context, groupID string, allowedMembers []string) ([]string, error) {
+	members, ok := m.fetchHubRoomMembers(ctx, groupID)
+	if !ok || len(members) == 0 {
+		if len(allowedMembers) > 0 {
+			return nil, relay.ErrRoomMembersChanged
+		}
+		return nil, ErrFriendOffline
+	}
+	var allowedSet map[string]struct{}
+	if len(allowedMembers) > 0 {
+		allowedSet = make(map[string]struct{}, len(allowedMembers))
+		for _, id := range allowedMembers {
+			if d := strings.TrimSpace(id); d != "" {
+				allowedSet[d] = struct{}{}
+			}
+		}
+	}
 	myID := m.myDeviceID()
-	seen := make(map[string]struct{})
+	seen := make(map[string]struct{}, len(members))
 	var peers []string
-	add := func(devID string) {
-		d := strings.TrimSpace(devID)
-		if d == "" || d == myID {
-			return
+	for _, mem := range members {
+		d := strings.TrimSpace(mem.DeviceID)
+		if d == "" {
+			continue
+		}
+		if allowedSet != nil {
+			if _, ok := allowedSet[d]; !ok {
+				return nil, relay.ErrRoomMembersChanged
+			}
+		}
+		if d == myID {
+			continue
 		}
 		if _, dup := seen[d]; dup {
-			return
+			continue
 		}
 		seen[d] = struct{}{}
 		peers = append(peers, d)
 	}
-	var resp struct {
-		Members []relay.RoomMemberRecord `json:"members"`
-	}
-	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp)
-	cancel()
-	if err == nil && len(resp.Members) > 0 {
-		for _, mem := range resp.Members {
-			add(mem.DeviceID)
-		}
-		return peers
-	}
-	for _, mem := range m.resolvedMembers(ctx, g) {
-		add(mem.DeviceID)
-	}
-	return peers
+	return peers, nil
 }
 
 func (m *GroupManager) tryUploadGroupFileOverLAN(
@@ -365,6 +376,7 @@ func (m *GroupManager) tryUploadGroupFileOverLAN(
 	realPath, safeName, mimeType string,
 	isImage, isText bool,
 	expectedPlainSHA256 string,
+	allowedMembers []string,
 ) (GroupFileRef, bool, error) {
 	m.mu.RLock()
 	lanMgr := m.lanMgr
@@ -372,7 +384,10 @@ func (m *GroupManager) tryUploadGroupFileOverLAN(
 	if lanMgr == nil {
 		return GroupFileRef{}, false, nil
 	}
-	peers := m.remoteRoomMemberDeviceIDs(ctx, g)
+	peers, err := m.authoritativeRemoteRoomMembers(ctx, g.ID, allowedMembers)
+	if err != nil {
+		return GroupFileRef{}, false, err
+	}
 	if len(peers) == 0 {
 		return GroupFileRef{}, false, nil
 	}
@@ -451,9 +466,11 @@ func (m *GroupManager) isSenderMemberOfGroup(ctx context.Context, g store.CatGro
 			}
 		}
 	}
-	for _, devID := range m.remoteRoomMemberDeviceIDs(ctx, g) {
-		if devID == senderDeviceID {
-			return true
+	if peers, err := m.authoritativeRemoteRoomMembers(ctx, g.ID, nil); err == nil {
+		for _, devID := range peers {
+			if devID == senderDeviceID {
+				return true
+			}
 		}
 	}
 	return false

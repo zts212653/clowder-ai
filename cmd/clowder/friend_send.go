@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -176,11 +177,18 @@ func postCrossHostSend(
 		payload[boundDeviceField] = parsed.boundFriendDeviceID
 	}
 	body, _ := json.Marshal(payload)
-	reqTimeout := 20 * time.Second
-	if totalFiles := len(absFiles) + len(workRefs); totalFiles > 0 {
-		reqTimeout = time.Duration(totalFiles)*2*time.Minute + 2*time.Minute
+	// Text-only sends use a tight 20s timeout. File/work sends may stream arbitrary multi-GB
+	// payloads over direct LAN, so leave total HTTP duration unbounded on this loopback call
+	// and rely on the daemon's own active-idle LAN deadlines (and dial timeout) for liveness.
+	client := &http.Client{Timeout: 20 * time.Second}
+	if len(absFiles)+len(workRefs) > 0 {
+		client = &http.Client{
+			Transport: &http.Transport{
+				DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			},
+		}
 	}
-	resp, err := (&http.Client{Timeout: reqTimeout}).Post(apiURL+endpointPath, "application/json", bytes.NewReader(body))
+	resp, err := client.Post(apiURL+endpointPath, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}

@@ -16,6 +16,7 @@ export const STREAM_FLAG_DATA = 0x00;
 export const STREAM_FLAG_EOF = 0x01;
 export const STREAM_FLAG_META = 0x02;
 export const DIRECT_STREAM_CHUNK_BYTES = 256 * 1024;
+export const STREAM_BLOB_FOLD_BYTES = 4 * 1024 * 1024;
 const WS_HIGH_WATER_BYTES = 2 * 1024 * 1024;
 const STREAM_IDLE_TIMEOUT_MS = 60_000;
 const sessionStreamSeq = new WeakMap<LiveSession, number>();
@@ -184,10 +185,82 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
   return out;
 }
 
+export class StreamBlobAccumulator {
+  private pending: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private blobs: Blob[] = [];
+  private folded = false;
+  private cachedBlob: Blob | null = null;
+  private cachedBytes: Uint8Array | null = null;
+  private readonly allowFold: boolean;
+  private readonly foldThreshold: number;
+
+  constructor(allowFold: boolean, foldThreshold = STREAM_BLOB_FOLD_BYTES) {
+    this.allowFold = allowFold;
+    this.foldThreshold = foldThreshold;
+  }
+
+  push(chunk: Uint8Array): void {
+    if (chunk.byteLength === 0) return;
+    this.pending.push(chunk);
+    this.pendingBytes += chunk.byteLength;
+    if (this.allowFold && this.pendingBytes >= this.foldThreshold) {
+      this.blobs.push(new Blob(this.pending as BlobPart[]));
+      this.pending.length = 0;
+      this.pendingBytes = 0;
+      this.folded = true;
+    }
+  }
+
+  get pendingChunkCount(): number {
+    return this.pending.length;
+  }
+
+  get pendingByteLength(): number {
+    return this.pendingBytes;
+  }
+
+  finalize(defaultMime = "application/octet-stream"): void {
+    if (!this.folded) return;
+    if (this.pending.length > 0) {
+      this.blobs.push(new Blob(this.pending as BlobPart[]));
+      this.pending.length = 0;
+      this.pendingBytes = 0;
+    }
+    this.cachedBlob = new Blob(this.blobs, { type: defaultMime });
+    this.blobs.length = 0;
+  }
+
+  toBlob(mimeType?: string): Blob {
+    const mime = mimeType || "application/octet-stream";
+    if (this.cachedBlob) {
+      return this.cachedBlob.type === mime
+        ? this.cachedBlob
+        : this.cachedBlob.slice(0, this.cachedBlob.size, mime);
+    }
+    const parts: BlobPart[] = [...this.blobs, ...(this.pending as BlobPart[])];
+    this.blobs.length = 0;
+    this.pending.length = 0;
+    this.pendingBytes = 0;
+    this.cachedBytes = null;
+    this.cachedBlob = new Blob(parts, { type: mime });
+    return this.cachedBlob;
+  }
+
+  toBytes(): Uint8Array {
+    if (this.cachedBytes) return this.cachedBytes;
+    if (this.folded || this.blobs.length > 0) return new Uint8Array(0);
+    this.cachedBytes = concatChunks(this.pending, this.pendingBytes);
+    this.pending.length = 0;
+    this.pendingBytes = 0;
+    return this.cachedBytes;
+  }
+}
+
 export async function sendDirectLanStreamRequest(
   sess: LiveSession,
   path: string,
-  init?: RequestInit,
+  init?: RequestInit & { stream?: boolean },
 ): Promise<TunneledResponse> {
   if (!sess.directAddr) {
     throw new DirectStreamUnsupportedError("missing direct LAN address");
@@ -258,8 +331,7 @@ export async function sendDirectLanStreamRequest(
     let resStatus = 200;
     let resHeaders: Record<string, string> = {};
     let gotHead = false;
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
+    let acc = new StreamBlobAccumulator(false);
     let recvChain: Promise<void> = Promise.resolve();
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -312,33 +384,30 @@ export async function sendDirectLanStreamRequest(
           };
           resStatus = parsed.status ?? 200;
           resHeaders = parsed.headers ?? {};
+          acc = new StreamBlobAccumulator(Boolean(init?.stream) && resStatus >= 200 && resStatus < 300);
           gotHead = true;
           return;
         }
         if (pt.byteLength > 0) {
-          chunks.push(pt);
-          totalBytes += pt.byteLength;
+          acc.push(pt);
         }
         if (flag === STREAM_FLAG_EOF) {
           if (settled) return;
           settled = true;
           cleanup();
-          let materialized: Uint8Array | null = null;
-          const getBytes = (): Uint8Array => {
-            if (!materialized) materialized = concatChunks(chunks, totalBytes);
-            return materialized;
-          };
+          const mime = getResponseContentType(resHeaders);
+          acc.finalize(mime);
           resolve({
             ok: resStatus >= 200 && resStatus < 300,
             status: resStatus,
             statusText: resStatus >= 200 && resStatus < 300 ? "OK" : "Error",
             headers: resHeaders,
             get bytes(): Uint8Array {
-              return getBytes();
+              return acc.toBytes();
             },
-            chunks,
-            text: () => td.decode(getBytes()),
-            json: <T = unknown>() => JSON.parse(td.decode(getBytes())) as T,
+            toBlob: (mimeType?: string) => acc.toBlob(mimeType || mime),
+            text: () => td.decode(acc.toBytes()),
+            json: <T = unknown>() => JSON.parse(td.decode(acc.toBytes())) as T,
           });
         }
       }).catch((err) => {
@@ -389,23 +458,41 @@ export async function tryDirectLanStreamRequest(
   }
 }
 
+function getResponseContentType(headers?: Record<string, string>, fallback = "application/octet-stream"): string {
+  if (headers) {
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === "content-type" && v) return v;
+    }
+  }
+  return fallback;
+}
+
+export function responseToBlob(
+  res: TunneledResponse,
+  fallbackMime = "application/octet-stream",
+): Blob {
+  const mime = getResponseContentType(res.headers, fallbackMime);
+  if (typeof res.toBlob === "function") {
+    return res.toBlob(mime);
+  }
+  return new Blob([res.bytes as BlobPart], { type: mime });
+}
+
 export function parseTunneledMediaResponse(
   res: TunneledResponse,
 ): { blob: Blob; mimeType: string; resized: boolean } {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  let contentType = "";
+  const mimeType = getResponseContentType(res.headers);
   let resized = false;
-  for (const [k, v] of Object.entries(res.headers)) {
-    const lk = k.toLowerCase();
-    if (lk === "content-type") contentType = v;
-    else if (lk === "x-clowder-resized") resized = v.trim() === "1";
+  if (res.headers) {
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (k.toLowerCase() === "x-clowder-resized") {
+        resized = v.trim() === "1";
+      }
+    }
   }
-  const mimeType = contentType || "application/octet-stream";
-  const parts: BlobPart[] = res.chunks
-    ? (res.chunks as BlobPart[])
-    : [res.bytes as BlobPart];
   return {
-    blob: new Blob(parts, { type: mimeType }),
+    blob: responseToBlob(res, mimeType),
     mimeType,
     resized,
   };
