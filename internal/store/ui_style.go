@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -434,10 +435,15 @@ func ResolveAgentForStyle(a Agent, style UIStyle) Agent {
 	return ResolveAgentForStyleAndLocale(a, style, i18n.LocaleZhCN)
 }
 
+var legacyFamilyAvatar = regexp.MustCompile(`^/avatars/family/[a-z0-9-]+\.png$`)
+
 // ResolveAgentForStyleAndLocale returns a copy of a with DisplayName and Name dynamically resolved
 // for (style, loc) whenever the member has not been given a custom name.
-// Avatar is kept as-is ("" means follow active style default in UI).
+// Resolve legacy family avatars for mobile hosts that only ship WebP assets.
 func ResolveAgentForStyleAndLocale(a Agent, style UIStyle, loc i18n.Locale) Agent {
+	if legacyFamilyAvatar.MatchString(a.Avatar) {
+		a.Avatar = strings.TrimSuffix(a.Avatar, ".png") + ".webp"
+	}
 	if a.CustomName {
 		return a
 	}
