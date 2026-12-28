@@ -64,6 +64,7 @@ interface SidebarProps {
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
   catGroups?: CatGroupView[];
+  catGroupsMyDeviceId?: string;
   catGroupsHubAvailable?: boolean;
   friends?: FriendView[];
   onOpenCreateGroup?: () => void;
@@ -689,6 +690,7 @@ export function Sidebar(props: SidebarProps) {
           props.onOpenCreateGroup ? (
             <SidebarCatGroupsSection
               groups={catGroups}
+              myDeviceId={props.catGroupsMyDeviceId}
               hubAvailable={props.catGroupsHubAvailable ?? true}
               friendTopics={friendTopics}
               friendsByDeviceId={friendsByDeviceId}

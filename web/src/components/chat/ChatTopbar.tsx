@@ -12,6 +12,7 @@ import {
   type CatGroupView,
   type CompanionSnapshot,
   type DetectedHarness,
+  type FriendView,
   type Project,
   type ProjectWorktrees,
   type Topic,
@@ -37,6 +38,7 @@ import { TopbarAttentionTag } from "./TopbarAttentionTag";
 export interface ChatGroupContext {
   group: CatGroupView;
   myDeviceId: string;
+  friends?: readonly FriendView[];
   onOpenInvite: () => void;
   onOpenSafetySettings?: () => void;
   onTightenWakePolicy?: (groupId: string) => Promise<void>;
@@ -691,6 +693,8 @@ export function ChatTopbar({
         ) : groupCtx ? (
           <GroupTopbarLeft
             group={groupCtx.group}
+            myDeviceId={groupCtx.myDeviceId}
+            friends={groupCtx.friends}
             pinned={Boolean(topic.pinned)}
             onRenameGroup={onRenameTopic}
             onTogglePin={onTogglePin}
