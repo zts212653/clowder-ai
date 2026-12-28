@@ -39,6 +39,7 @@ type PlannedRestartTurn struct {
 }
 
 type PlannedRestartParallelGroup struct {
+	TriggerID      string                         `json:"triggerId,omitempty"`
 	TopicID        string                         `json:"topicId"`
 	ThenNotify     string                         `json:"thenNotify"`
 	HopDepth       int                            `json:"hopDepth,omitempty"`
@@ -194,6 +195,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 				snapshot := PlannedRestartParallelGroup{
 					TopicID:        g.topicID,
 					ThenNotify:     g.thenNotify,
+					TriggerID:      g.triggerID,
 					HopDepth:       g.hopDepth,
 					Targets:        slices.Clone(g.targets),
 					Outcomes:       maps.Clone(g.outcomes),
@@ -417,6 +419,7 @@ func (e *Engine) initPlannedRestartGroupsLocked(manifest PlannedRestartManifest)
 			topicID:        p.TopicID,
 			targets:        p.Targets,
 			thenNotify:     p.ThenNotify,
+			triggerID:      p.TriggerID,
 			hopDepth:       p.HopDepth,
 			outcomes:       outcomes,
 			suppressReturn: p.SuppressReturn,
@@ -719,14 +722,15 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 
 	routingNote := plannedRestartRoutingNote(loc)
 	sysMsg, err := e.store.CreateMessage(ctx, store.Message{
-		TopicID:     turn.TopicID,
-		Channel:     store.ChannelPublic,
-		SenderType:  store.SenderSystem,
-		SenderName:  i18n.Pick(loc, "系统", "System"),
-		Content:     plannedRestartContinuationContent(loc, ag.DisplayName),
-		RoutingNote: routingNote,
-		Status:      store.StatusComplete,
-		HopDepth:    turn.HopDepth,
+		TopicID:          turn.TopicID,
+		Channel:          store.ChannelPublic,
+		SenderType:       store.SenderSystem,
+		SenderName:       i18n.Pick(loc, "系统", "System"),
+		Content:          plannedRestartContinuationContent(loc, ag.DisplayName),
+		TriggerMessageID: turn.InterruptedMessageID,
+		RoutingNote:      routingNote,
+		Status:           store.StatusComplete,
+		HopDepth:         turn.HopDepth,
 	})
 	if err != nil {
 		applog.Warn("engine", "planned_restart.create_msg_failed", "topic", applog.ShortID(turn.TopicID), "agent", turn.AgentID, "err", err)

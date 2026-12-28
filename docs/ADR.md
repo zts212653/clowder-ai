@@ -31,6 +31,8 @@
 
 ### 009：外部事件统一收件口（薄标准契约 + 同表统一流，协议适配外置）
 对外暴露单一标准 JSON 收件口 `POST /api/v1/ingest/{sourceId}`（独立路径前缀便于反代隔离，每源独立 Token 哈希 + 可选 HMAC-SHA256 验签）与本机直连 loopback 免配置 CLI `clowder emit`（`/api/v1/local/events`）；用 `topics.external_key` 归属话题、`event_receipts` 原子占坑同时实现幂等去重与每小时唤醒限流，消息统一写入 `messages`（`sender_type = 'event'`）并复用现有 `Steer` / 显式触发编排与 SSE 出站流。
+- **等待回信**：`clowder emit --source ci --targets codex --wait --timeout 5m "检查构建结果"` 等到协作结束后输出 JSON；未唤醒时直接返回投递回执。超时只结束等待，不取消任务。
+- **常驻桥接**：使用同一来源的 Bearer Token 订阅 `GET /api/v1/ingest/{sourceId}/events`，可用 `?requestMessageId=` 限定某次投递。`event: reply` 中 `final:false` 表示进展，`final:true` 的 `status` 为 `complete`、`needs_reply` 或 `error`。处理成功后原样保存 `id`，重连用 `Last-Event-ID` 或 `?after=` 续传；回放依赖原消息和未清理的投递回执（默认 30 天）。本机免配置投递与同名远端来源隔离，切勿把本机接口暴露给反代。
 - **曾考虑的方案**：在猫咖宿主内嵌飞书/企微/GitHub 等多厂商协议插件与规则路由树，或引入独立 `events_inbox` 队列表与后台分诊消费循环。因前者导致宿主被第三方 SDK 与复杂路由规则拖垮，后者违反 ADR 001/002 而否决。
 - **影响与约束**：不内置第三方 IM SDK；外部事件绝不推进人类已读水位线 `last_read_seq`，且进入 Agent 提示词必须经统一 `<external_event>` 不可信输入边界包裹。主人自建的周期定时任务由 ADR 015 内置轻量调度器承载，不走外部事件不可信沙箱。
 

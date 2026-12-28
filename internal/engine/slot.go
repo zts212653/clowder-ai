@@ -47,6 +47,7 @@ type queuedTask struct {
 }
 
 type parallelGroup struct {
+	triggerID                         string
 	topicID, thenNotify               string
 	hopDepth                          int
 	targets                           []string
@@ -350,6 +351,7 @@ func (e *Engine) dispatchParallelGroupTargets(
 ) {
 	e.mu.Lock()
 	g := &parallelGroup{
+		triggerID:  trigger.ID,
 		topicID:    topicID,
 		thenNotify: thenNotify,
 		hopDepth:   hopDepth,
@@ -405,6 +407,7 @@ func (e *Engine) releaseParallelFinalLocked(topicID string) bool {
 	return !e.handover.draining && !e.handover.shuttingDown && !e.topicHasBusyLocked(topicID, "")
 }
 func (e *Engine) releaseParallelTopic(topicID string) {
+	defer e.recordIngressReplies(topicID)
 	e.mu.Lock()
 	idle := e.releaseParallelFinalLocked(topicID)
 	e.mu.Unlock()
@@ -416,6 +419,7 @@ func (e *Engine) releaseParallelTopic(topicID string) {
 
 func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer e.finishTask()
+	defer e.recordIngressReplies(g.topicID)
 	topicID := g.topicID
 	ctx := context.Background()
 	var summaryMsg *store.Message
@@ -506,7 +510,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		"returnTo", target,
 		"outcome", returnOutcome,
 	)
-	msg, err := e.store.CreateMessage(ctx, store.Message{TopicID: topicID, SenderType: store.SenderSystem, Content: content, Status: store.StatusComplete, HopDepth: hop})
+	msg, err := e.store.CreateMessage(ctx, store.Message{TopicID: topicID, SenderType: store.SenderSystem, Content: content, Status: store.StatusComplete, HopDepth: hop, TriggerMessageID: g.triggerID})
 	if err != nil || msg.ID == "" {
 		return
 	}
@@ -686,6 +690,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		if !skipSettle {
 			e.tryDrainTopic(key.topicID)
 		}
+		e.recordIngressReplies(key.topicID)
 		return queuedTask{}, nil, nil, false
 	}
 

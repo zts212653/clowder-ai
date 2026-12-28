@@ -181,10 +181,22 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 	})
 }
 
+// A steer before the first token reuses the empty row. Keep its parent just
+// as precise as rotateLocked does for a split, including human interjections.
+func (seg *runSegment) retargetLocked(id string) {
+	if id == "" || id == seg.msg.TriggerMessageID {
+		return
+	}
+	if err := seg.eng.store.RetargetStreamingMessage(context.Background(), seg.msg.ID, id); err == nil {
+		seg.msg.TriggerMessageID = id
+	}
+}
+
 func (seg *runSegment) prepareForOutputLocked() {
 	if seg.channel == store.ChannelPublic {
 		if !seg.hasProgress {
 			if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
+				seg.retargetLocked(seg.pendingSteerMsgID)
 				seg.promoteIfEmptyLocked()
 				seg.pendingSteerMsgID = ""
 			}
@@ -267,6 +279,7 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 	seg.pendingSteerEventMeta = cloneEventMeta(meta)
 	seg.hasPendingSteerMeta = true
 	if !seg.hasProgress {
+		seg.retargetLocked(steerMsgID)
 		seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
 		if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
 			seg.promoteIfEmptyLocked()
