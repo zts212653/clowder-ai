@@ -85,6 +85,7 @@ type Instance struct {
 	resetLeaseTimer *time.Timer
 
 	idleRestartMu     sync.Mutex
+	restartRunning    bool
 	idleRestartCancel context.CancelFunc
 	idlePollInterval  time.Duration
 	idleStableTicks   int

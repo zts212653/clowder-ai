@@ -86,6 +86,7 @@ func TestStopRunningServerClearsPlannedRestartOnStopFailure(t *testing.T) {
 
 func TestManagedTurnRejectsForcedRestartStopUpdate(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "managed.db")
+	t.Setenv("CLOWDER_DATA_PATH", db)
 	for _, key := range []string{"CLOWDER_AGENT_ID", "CLOWDER_TOPIC_ID"} {
 		t.Setenv("CLOWDER_AGENT_ID", "")
 		t.Setenv("CLOWDER_TOPIC_ID", "")
@@ -99,10 +100,63 @@ func TestManagedTurnRejectsForcedRestartStopUpdate(t *testing.T) {
 	}
 }
 
+func TestManagedRestartScopesProtectionToHost(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "host.db")
+	t.Setenv("CLOWDER_DATA_PATH", db)
+	t.Setenv("CLOWDER_AGENT_ID", "managed")
+	t.Setenv("CLOWDER_TOPIC_ID", "managed")
+	if err := runStopCLI([]string{"--force", "--data", filepath.Join(t.TempDir(), "test.db")}, db, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := runStopCLI([]string{"--force", "--data", db + ".other"}, db, io.Discard); err == nil {
+		t.Fatal("shared server.json bypassed guard")
+	}
+	cmd := localserver.ColdRestartCommand(os.Args[0], db)
+	for _, kv := range cmd.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if (strings.EqualFold(k, "CLOWDER_AGENT_ID") || strings.EqualFold(k, "CLOWDER_TOPIC_ID")) && v != "" {
+			t.Fatal("helper inherited agent identity")
+		}
+	}
+}
+
+func TestColdRestartOfflineAndLegacyHost(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/topics":
+			_ = json.NewEncoder(w).Encode(map[string]any{"topics": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	st := &serverState{PID: os.Getpid(), Addr: srv.Listener.Addr().String()}
+	check := func(force, allowed bool) {
+		t.Helper()
+		if handled, err := delegateBusyRestart(st, "", "", "", force, &out); handled || (err == nil) != allowed {
+			t.Fatalf("delegate: %v %v", handled, err)
+		}
+		if err := prepareColdRestart(st.Addr, "test", force, &out); (err == nil) != allowed {
+			t.Fatalf("prepare: %v", err)
+		}
+	}
+	check(false, true)
+	srv.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "snapshot failed", 500) }))
+	defer live.Close()
+	if err := prepareColdRestart(live.URL, "test", true, &out); err == nil {
+		t.Fatal("ignored live snapshot failure")
+	}
+	check(false, false)
+	check(true, true)
+}
+
 func TestForcedColdRestartDelegatesBeforeStopping(t *testing.T) {
 	t.Setenv("CLOWDER_AGENT_ID", "")
 	t.Setenv("CLOWDER_TOPIC_ID", "")
 	db := filepath.Join(t.TempDir(), "busy.db")
+	t.Setenv("CLOWDER_DATA_PATH", db)
 	origStop := stopServerProcessFn
 	stopServerProcessFn = func(int, bool) error { t.Fatal("caller tried to stop backend"); return nil }
 	t.Cleanup(func() { stopServerProcessFn = origStop })

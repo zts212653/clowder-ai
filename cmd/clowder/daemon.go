@@ -62,11 +62,20 @@ func queryWorkingTopics(addr string) ([]string, error) {
 	return snap.WorkingTopics, err
 }
 
-func prepareColdRestart(addr, reason string, out io.Writer) error {
+func prepareColdRestart(addr, reason string, force bool, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	res, err := localserver.RequestPlannedRestart(ctx, addr, server.PlannedRestartRequest{Reason: reason})
 	if err != nil {
+		if errors.Is(err, handoff.ErrHandoverNotSupported) || forceOfflineRestart(force, err) {
+			if working, qerr := queryWorkingTopics(addr); qerr == nil && len(working) > 0 {
+				return fmt.Errorf("活跃回合无法保存快照: %w", err)
+			}
+			if out != nil {
+				fmt.Fprintf(out, "无法保存快照，本次冷重启可能无法续接：%v\n", err)
+			}
+			return nil
+		}
 		return fmt.Errorf("保存重启快照失败: %w", err)
 	}
 	if res.CapturedTurns > 0 && out != nil {
@@ -198,7 +207,7 @@ func stopRunningServerWithOptions(dataPath string, force bool, plannedRestartRea
 	plannedPreparedAddr := ""
 	if strings.TrimSpace(plannedRestartReason) != "" && strings.TrimSpace(st.Addr) != "" {
 		plannedPreparedAddr = st.Addr
-		if err := prepareColdRestart(st.Addr, plannedRestartReason, out); err != nil {
+		if err := prepareColdRestart(st.Addr, plannedRestartReason, force, out); err != nil {
 			return prevAddr, true, err
 		}
 	}
@@ -276,7 +285,7 @@ func runStopCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := guardAgentForce("stop", *force); err != nil {
+	if err := guardAgentForce("stop", *dataPath, *force); err != nil {
 		return err
 	}
 	absData, err := filepath.Abs(*dataPath)
@@ -316,7 +325,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := guardAgentForce("restart", *force); err != nil {
+	if err := guardAgentForce("restart", *dataPath, *force); err != nil {
 		return err
 	}
 	explicitData, verify := false, false
@@ -345,7 +354,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 
 	if svc, ok := detectInstalledOSService(); ok && sameCleanPath(svc.DataPath, absData) {
-		if err := restartManagedOSService(svc, absData, strings.TrimSpace(*addr), out); err != nil {
+		if err := restartManagedOSService(svc, absData, strings.TrimSpace(*addr), *force, out); err != nil {
 			return err
 		}
 		targetAddr := strings.TrimSpace(*addr)
@@ -355,19 +364,18 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 		return finalizeRestartPostChecks(targetAddr, absData, verify, strings.TrimSpace(*verifyBackup), strings.TrimSpace(*restartDesktopPath), out)
 	}
 
-	forceStop := *force || *waitIdle
 	prevManaged := false
 	if st, err := readServerState(absData); err == nil && st != nil {
 		prevManaged = st.ManagedByDesktop
 		if isProcessAlive(st.PID) {
-			if handled, err := delegateBusyRestart(st, *addr, *verifyBackup, *restartDesktopPath, forceStop, out); handled || err != nil {
+			if handled, err := delegateBusyRestart(st, *addr, *verifyBackup, *restartDesktopPath, *force, out); handled || err != nil {
 				return err
 			}
 		}
 	}
 
 	restartBackend := func() error {
-		prevAddr, _, err := stopRunningServerWithOptions(absData, forceStop, "clowder restart", out)
+		prevAddr, _, err := stopRunningServerWithOptions(absData, *force, "clowder restart", out)
 		if err != nil {
 			return err
 		}
@@ -501,14 +509,14 @@ func tryRestartHotHandover(absData, wantAddr string, explicitData bool, out io.W
 	return false
 }
 
-func restartManagedOSService(svc installedOSService, absData, wantAddr string, out io.Writer) error {
+func restartManagedOSService(svc installedOSService, absData, wantAddr string, force bool, out io.Writer) error {
 	targetAddr := svc.Addr
 	if targetAddr == "" {
 		targetAddr = defaultListenAddr
 	}
 	plannedPreparedAddr := ""
 	if st, err := readServerState(absData); err == nil && isProcessAlive(st.PID) {
-		if working, err := queryWorkingTopics(st.Addr); err != nil {
+		if working, err := queryWorkingTopics(st.Addr); err != nil && !forceOfflineRestart(force, err) {
 			return err
 		} else if len(working) > 0 {
 			return errors.New("系统服务仍有活跃回合，请等空闲后再重启")
@@ -516,7 +524,7 @@ func restartManagedOSService(svc installedOSService, absData, wantAddr string, o
 		targetAddr = st.Addr
 		if strings.TrimSpace(st.Addr) != "" {
 			plannedPreparedAddr = st.Addr
-			if err := prepareColdRestart(st.Addr, "clowder restart", out); err != nil {
+			if err := prepareColdRestart(st.Addr, "clowder restart", force, out); err != nil {
 				return err
 			}
 		}

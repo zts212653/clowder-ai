@@ -19,9 +19,12 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
+	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
 // resolveDefaultCLIDBPath prefers CLOWDER_DATA_PATH injected by a running
@@ -34,15 +37,77 @@ func resolveDefaultCLIDBPath() string {
 	return localserver.DefaultDBPath()
 }
 
-func inManagedAgentTurn() bool {
-	return os.Getenv("CLOWDER_AGENT_ID") != "" || os.Getenv("CLOWDER_TOPIC_ID") != ""
+func inManagedAgentTurn(data string) bool {
+	if os.Getenv("CLOWDER_AGENT_ID") == "" && os.Getenv("CLOWDER_TOPIC_ID") == "" {
+		return false
+	}
+	// server.json is shared by database paths in the same directory.
+	host := strings.TrimSpace(os.Getenv("CLOWDER_DATA_PATH"))
+	return host == "" || sameCleanPath(host, data) || sameCleanPath(serverStatePath(host), serverStatePath(data))
 }
 
-func guardAgentForce(action string, force bool) error {
-	if force && inManagedAgentTurn() {
+func guardAgentForce(action, data string, force bool) error {
+	if force && inManagedAgentTurn(data) {
 		return fmt.Errorf("Agent 回合内禁止 %s --force，会中断当前回合。请用 clowder update 挂载空闲重启（defer-restart），或等空闲后在外部终端操作", action)
 	}
 	return nil
+}
+
+func forceOfflineRestart(force bool, err error) bool {
+	var transport *url.Error
+	return force && errors.As(err, &transport)
+}
+
+// Only the host's direct helper can outlive cancellation of the requesting agent.
+func delegateBusyRestart(st *serverState, addr, backup, desktop string, force bool, out io.Writer) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	snap, err := handoff.QueryRuntime(ctx, st.Addr)
+	if errors.Is(err, handoff.ErrHandoverNotSupported) {
+		snap.PID = st.PID
+		snap.WorkingTopics, err = updater.QueryWorkingTopics(st.Addr)
+	}
+	if forceOfflineRestart(force && os.Getppid() != st.PID, err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("无法确认活跃回合，已取消冷重启: %w", err)
+	}
+	if snap.PID != st.PID {
+		return false, errors.New("服务进程已变化，请重新确认后重试")
+	}
+	if len(snap.WorkingTopics) == 0 {
+		return false, nil
+	}
+	if !force {
+		return false, fmt.Errorf("仍有 %d 个话题正在干活，请等空闲后重启", len(snap.WorkingTopics))
+	}
+	if os.Getppid() == st.PID {
+		// Give the host time to flush the acceptance response before shutdown.
+		time.Sleep(150 * time.Millisecond)
+		return false, nil
+	}
+	exe, err := resolveExecutablePath()
+	if err != nil {
+		return false, err
+	}
+	res, err := localserver.RequestDeferRestart(ctx, st.Addr, server.DeferRestartRequest{
+		Immediate: true, Addr: strings.TrimSpace(addr), Reason: "clowder restart",
+		CLIBinPath: exe, BackupBinPath: backup,
+		DesktopPath: desktop, RestartDesktop: desktop != "",
+	})
+	if err != nil {
+		return false, fmt.Errorf("宿主接管重启失败: %w", err)
+	}
+	if !res.Armed {
+		return false, errors.New("宿主未接管重启，请等空闲后重试")
+	}
+	if res.Mode == "immediate" {
+		fmt.Fprintln(out, "宿主已接管冷重启，正在后台执行。")
+	} else {
+		fmt.Fprintln(out, "旧版宿主已挂载空闲重启。")
+	}
+	return true, nil
 }
 
 func main() {

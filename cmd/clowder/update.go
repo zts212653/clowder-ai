@@ -65,7 +65,7 @@ func runUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := guardAgentForce("update", *force && !*noRestart && !*checkOnly); err != nil {
+	if err := guardAgentForce("update", *dataPath, *force && !*noRestart && !*checkOnly); err != nil {
 		return err
 	}
 	explicitData := false
@@ -406,8 +406,13 @@ func rollbackUpdatedBinary(targetBin, backupBin, addr, absData string, useHandov
 		}
 	}
 	if absData != "" {
-		cmd := exec.Command(targetBin, "restart", "--data", absData, "--force")
-		procutil.HideWindow(cmd)
+		if inManagedAgentTurn(absData) {
+			if !armDeferredRestartAfterUpdate(targetBin, absData, addr, "回滚版本", "", "", out) {
+				return errors.New("已恢复备份，未能挂载空闲重启")
+			}
+			return nil
+		}
+		cmd := localserver.ColdRestartCommand(targetBin, absData)
 		cmd.Stdout = out
 		cmd.Stderr = out
 		if err := cmd.Run(); err != nil {
@@ -438,7 +443,7 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 	if restartDesktop && desktopInst != nil {
 		desktopPath = desktopInst.Path
 	}
-	if running && inManagedAgentTurn() {
+	if running && inManagedAgentTurn(absData) {
 		if !armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin, out) {
 			return errors.New("更新已安装，但无法挂载空闲重启，请等空闲后在外部终端执行 clowder restart")
 		}
@@ -588,54 +593,10 @@ func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, desktopInst *up
 	return true, nil
 }
 
-// Only the host's direct helper can outlive cancellation of the requesting agent.
-func delegateBusyRestart(st *serverState, addr, backup, desktop string, force bool, out io.Writer) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	snap, err := handoff.QueryRuntime(ctx, st.Addr)
-	if err != nil {
-		return false, fmt.Errorf("无法确认活跃回合，已取消冷重启: %w", err)
-	}
-	if snap.PID != st.PID {
-		return false, errors.New("服务进程已变化，请重新确认后重试")
-	}
-	if len(snap.WorkingTopics) == 0 {
-		return false, nil
-	}
-	if !force {
-		return false, fmt.Errorf("仍有 %d 个话题正在干活，请等空闲后重启", len(snap.WorkingTopics))
-	}
-	if os.Getppid() == st.PID {
-		// Give the host time to flush the acceptance response before shutdown.
-		time.Sleep(150 * time.Millisecond)
-		return false, nil
-	}
-	exe, err := resolveExecutablePath()
-	if err != nil {
-		return false, err
-	}
-	res, err := localserver.RequestDeferRestart(ctx, st.Addr, server.DeferRestartRequest{
-		Immediate: true, Addr: strings.TrimSpace(addr), Reason: "clowder restart",
-		CLIBinPath: exe, BackupBinPath: backup,
-		DesktopPath: desktop, RestartDesktop: desktop != "",
-	})
-	if err != nil {
-		return false, fmt.Errorf("宿主接管重启失败: %w", err)
-	}
-	if !res.Armed {
-		return false, errors.New("宿主未接管重启，请等空闲后重试")
-	}
-	if res.Mode == "immediate" {
-		fmt.Fprintln(out, "宿主已接管冷重启，正在后台执行。")
-	} else {
-		fmt.Fprintln(out, "旧版宿主已挂载空闲重启。")
-	}
-	return true, nil
-}
-
 func restartUpdatedServerCold(newBinPath, absData, addr, backupBin, desktopPath string, out io.Writer) error {
 	// The new CLI may delegate asynchronously. It owns verification and desktop recovery.
-	cmd := procutil.Command(newBinPath, "restart", "--data", absData, "--force", "--cold", "--verify-backup", backupBin, "--restart-desktop", desktopPath)
+	cmd := localserver.ColdRestartCommand(newBinPath, absData)
+	cmd.Args = append(cmd.Args, "--verify-backup", backupBin, "--restart-desktop", desktopPath)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
