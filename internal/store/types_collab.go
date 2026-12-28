@@ -99,6 +99,9 @@ type IngressSource struct {
 	Truncated        bool       `json:"truncated,omitempty"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
+	// ReplyCommand is an optional argv (no shell) that receives each completed public agent
+	// reply in this source's topics as a JSON document on stdin. Empty disables reply forwarding.
+	ReplyCommand []string `json:"replyCommand,omitempty"`
 }
 
 // IngressSourceSecret holds server-only credentials alongside the public IngressSource view.

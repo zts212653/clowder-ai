@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,6 +30,11 @@ func runEmitCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printEmitUsage(out)
 		return nil
+	}
+	// A reply command runs as a child of the engine; letting it emit back into Clowder
+	// would wake another agent and forward again, so refuse with an actionable hint.
+	if os.Getenv(engine.IngressReplyEnv) != "" {
+		return fmt.Errorf("emit is disabled inside an ingress reply command (CLOWDER_INGRESS_REPLY is set); reply commands must call the external system directly")
 	}
 	parsed, err := parseEmitCLIArgs(args, defaultDB, stdin, out)
 	if err != nil {

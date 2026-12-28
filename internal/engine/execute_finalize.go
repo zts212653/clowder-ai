@@ -66,6 +66,9 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 
 	tr.persistSessionBinding(msg, initialSeq, didSplit, allSegMsgIDs)
 	tr.publishMessageDoneAndIdle(msg)
+	if tr.channel == store.ChannelPublic {
+		e.forwardIngressReply(context.Background(), tr.tp, msg)
+	}
 
 	if tr.handleNonCompleteFinalStatus(msg, sig, totalRetries) {
 		if tr.channel == store.ChannelPublic && !(msg.Status == store.StatusInterrupted && e.isPlannedRestartActive()) {

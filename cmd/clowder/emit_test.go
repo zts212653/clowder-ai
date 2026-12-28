@@ -211,3 +211,15 @@ func TestEmitCLIDashLeadingBodyAndDoubleDash(t *testing.T) {
 		}
 	})
 }
+
+func TestEmitCLIRefusesInsideIngressReplyCommand(t *testing.T) {
+	t.Setenv(engine.IngressReplyEnv, "1")
+	var out bytes.Buffer
+	err := runEmitCLI([]string{"--api", "http://127.0.0.1:1", "--title", "loop", "x"}, "", strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "ingress reply command") {
+		t.Fatalf("expected loop guard error, got %v (out=%q)", err, out.String())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("guard must fire before any output, got %q", out.String())
+	}
+}
