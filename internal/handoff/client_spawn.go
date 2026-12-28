@@ -54,6 +54,7 @@ func SpawnServe(ctx context.Context, opts SpawnOptions) (SpawnedServer, error) {
 		args = append(args, "--managed-by-desktop")
 	}
 	cmd := procutil.Command(cliBin, args...)
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

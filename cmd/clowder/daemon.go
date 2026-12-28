@@ -167,6 +167,7 @@ func startDetachedServerWithOptions(exePath, addr, dataPath string, managedByDes
 	defer logFile.Close()
 
 	cmd := exec.Command(exePath, detachedServeArgs(addr, absData, managedByDesktop)...)
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil

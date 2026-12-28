@@ -25,16 +25,27 @@ ORDER BY
 	created_at ASC,
 	id ASC`
 
+func (s *Store) queueSelectCols() string {
+	quoteExpr := "'' AS quote_json"
+	if s.hasQueueQuoteCol {
+		quoteExpr = "quote_json"
+	}
+	return `id, topic_id, source_type, source_message_id, sender_name,
+		       content, attachments_json, ` + quoteExpr + `, pending_targets_json, mode, critique,
+		       handoff_goal, routing_note, hop_depth, then_notify, priority,
+		       manual_position, created_at`
+}
+
 func scanQueueEntry(scan func(dest ...any) error) (QueueEntry, error) {
 	var e QueueEntry
 	var sourceType string
-	var attsJSON, targetsJSON, createdStr string
+	var attsJSON, quoteJSON, targetsJSON, createdStr string
 	var critiqueInt int
 	var manualPos sql.NullInt64
 
 	if err := scan(
 		&e.ID, &e.TopicID, &sourceType, &e.SourceMessageID, &e.SenderName,
-		&e.Content, &attsJSON, &targetsJSON, &e.Mode, &critiqueInt,
+		&e.Content, &attsJSON, &quoteJSON, &targetsJSON, &e.Mode, &critiqueInt,
 		&e.HandoffGoal, &e.RoutingNote, &e.HopDepth, &e.ThenNotify,
 		&e.Priority, &manualPos, &createdStr,
 	); err != nil {
@@ -50,6 +61,12 @@ func scanQueueEntry(scan func(dest ...any) error) (QueueEntry, error) {
 		e.ManualPosition = &v
 	}
 	_ = json.Unmarshal([]byte(attsJSON), &e.Attachments)
+	if strings.TrimSpace(quoteJSON) != "" {
+		var q MessageQuote
+		if json.Unmarshal([]byte(quoteJSON), &q) == nil {
+			e.Quote = SanitizeMessageQuote(&q)
+		}
+	}
 	_ = json.Unmarshal([]byte(targetsJSON), &e.PendingTargets)
 	if e.PendingTargets == nil {
 		e.PendingTargets = []string{}
@@ -118,15 +135,20 @@ func (s *Store) EnqueueTopicEntry(ctx context.Context, entry QueueEntry) (QueueE
 	if entry.ManualPosition != nil {
 		manualPos = *entry.ManualPosition
 	}
+	entry.Quote = SanitizeMessageQuote(entry.Quote)
+	quoteJSON := ""
+	if entry.Quote != nil {
+		quoteJSON = marshalJSON(entry.Quote, "")
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO queue_entries (
 			id, topic_id, source_type, source_message_id, sender_name,
-			content, attachments_json, pending_targets_json, mode, critique,
+			content, attachments_json, quote_json, pending_targets_json, mode, critique,
 			handoff_goal, routing_note, hop_depth, then_notify, priority,
 			manual_position, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.ID, entry.TopicID, string(entry.SourceType), entry.SourceMessageID, entry.SenderName,
-		entry.Content, string(attsJSON), string(targetsJSON), entry.Mode, boolToInt(entry.Critique),
+		entry.Content, string(attsJSON), quoteJSON, string(targetsJSON), entry.Mode, boolToInt(entry.Critique),
 		entry.HandoffGoal, entry.RoutingNote, entry.HopDepth, entry.ThenNotify, entry.Priority,
 		manualPos, formatSortableTimestamp(entry.CreatedAt),
 	)
@@ -194,10 +216,7 @@ func (s *Store) GetTopicQueueState(ctx context.Context, topicID string) (TopicQu
 	st.Paused = pausedInt != 0
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, topic_id, source_type, source_message_id, sender_name,
-		       content, attachments_json, pending_targets_json, mode, critique,
-		       handoff_goal, routing_note, hop_depth, then_notify, priority,
-		       manual_position, created_at
+		SELECT `+s.queueSelectCols()+`
 		FROM queue_entries
 		WHERE topic_id = ? `+queueOrderByClause, topicID)
 	if err != nil {
@@ -221,10 +240,7 @@ func (s *Store) GetTopicQueueState(ctx context.Context, topicID string) (TopicQu
 
 func (s *Store) GetQueueEntry(ctx context.Context, topicID, entryID string) (QueueEntry, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, topic_id, source_type, source_message_id, sender_name,
-		       content, attachments_json, pending_targets_json, mode, critique,
-		       handoff_goal, routing_note, hop_depth, then_notify, priority,
-		       manual_position, created_at
+		SELECT `+s.queueSelectCols()+`
 		FROM queue_entries
 		WHERE topic_id = ? AND id = ?`, topicID, entryID)
 	entry, err := scanQueueEntry(row.Scan)
@@ -302,10 +318,7 @@ func (s *Store) DeleteQueueEntry(ctx context.Context, topicID, entryID string) (
 	defer func() { _ = tx.Rollback() }()
 
 	row := tx.QueryRowContext(ctx, `
-		SELECT id, topic_id, source_type, source_message_id, sender_name,
-		       content, attachments_json, pending_targets_json, mode, critique,
-		       handoff_goal, routing_note, hop_depth, then_notify, priority,
-		       manual_position, created_at
+		SELECT `+s.queueSelectCols()+`
 		FROM queue_entries
 		WHERE topic_id = ? AND id = ?`, topicID, entryID)
 	entry, err := scanQueueEntry(row.Scan)
@@ -393,10 +406,7 @@ func (s *Store) ClaimQueueEntryTargets(
 	defer func() { _ = tx.Rollback() }()
 
 	row := tx.QueryRowContext(ctx, `
-		SELECT id, topic_id, source_type, source_message_id, sender_name,
-		       content, attachments_json, pending_targets_json, mode, critique,
-		       handoff_goal, routing_note, hop_depth, then_notify, priority,
-		       manual_position, created_at
+		SELECT `+s.queueSelectCols()+`
 		FROM queue_entries
 		WHERE topic_id = ? AND id = ?`, topicID, entryID)
 	entry, err := scanQueueEntry(row.Scan)

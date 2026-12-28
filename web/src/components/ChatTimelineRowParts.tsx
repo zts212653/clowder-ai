@@ -5,6 +5,7 @@ import {
   CornerDownRight,
   CornerUpLeft,
   GitBranch,
+  Reply,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -12,6 +13,7 @@ import {
   STATUS_META,
   type Agent,
   type Attachment,
+  type CatGroupMember,
   type Message,
   type Topic,
   type Work,
@@ -23,9 +25,11 @@ import {
 } from "../lib/friendDm";
 import { formatLocaleTag, tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
+import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { useUserProfile } from "../lib/uiStyle";
 import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
+import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner, WorkingIndicator } from "../ui/WorkingIndicator";
@@ -186,6 +190,44 @@ export function SpawnedTopicLinks({
   );
 }
 
+export function MessageQuoteAndSpawnButtons({
+  m,
+  onQuoteMessage,
+  onSpawnFromMessage,
+}: {
+  m: Message;
+  onQuoteMessage?: (message: Message) => void;
+  onSpawnFromMessage?: (message: Message) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      {onQuoteMessage && (
+        <button
+          type="button"
+          className="icon-btn is-sm msg-icon-btn"
+          title={L("引用这条消息", "Quote this message")}
+          aria-label={L("引用这条消息", "Quote this message")}
+          onClick={() => onQuoteMessage(m)}
+        >
+          <Reply size={13} />
+        </button>
+      )}
+      {onSpawnFromMessage && (
+        <button
+          type="button"
+          className="icon-btn is-sm msg-icon-btn"
+          title={L("从此消息开子话题", "Spawn subtopic from this message")}
+          aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
+          onClick={() => onSpawnFromMessage(m)}
+        >
+          <GitBranch size={13} />
+        </button>
+      )}
+    </>
+  );
+}
+
 function UserMessageEar({
   m,
   copyMode,
@@ -195,6 +237,7 @@ function UserMessageEar({
   onCopyContent,
   onCopyUserMessage,
   onReuseUserMessage,
+  onQuoteMessage,
   onSpawnFromMessage,
 }: {
   m: Message;
@@ -205,6 +248,7 @@ function UserMessageEar({
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage?: (message: Message) => void;
   onReuseUserMessage?: (message: Message) => void;
+  onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
 }) {
   const { L } = useI18n();
@@ -212,6 +256,7 @@ function UserMessageEar({
   const fullTime = timeText ? formatFullTime(m.createdAt) : "";
   const hasActions =
     copyMode !== "none" ||
+    Boolean(onQuoteMessage) ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
     Boolean(onSpawnFromMessage);
   if (!timeText && !hasActions) return null;
@@ -229,17 +274,11 @@ function UserMessageEar({
       )}
       {hasActions && (
         <div className="msg-user-actions">
-          {onSpawnFromMessage && (
-            <button
-              type="button"
-              className="icon-btn is-sm msg-icon-btn"
-              title={L("从此消息开子话题", "Spawn subtopic from this message")}
-              aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
-              onClick={() => onSpawnFromMessage(m)}
-            >
-              <GitBranch size={13} />
-            </button>
-          )}
+          <MessageQuoteAndSpawnButtons
+            m={m}
+            onQuoteMessage={onQuoteMessage}
+            onSpawnFromMessage={onSpawnFromMessage}
+          />
           {hasAttachments && onReuseUserMessage && (
             <button
               type="button"
@@ -380,6 +419,9 @@ export interface UserMessageRowProps {
   topicId: string;
   agents: Agent[];
   works?: readonly Work[];
+  groupMembers?: readonly CatGroupMember[];
+  messageById?: ReadonlyMap<string, Message>;
+  orderedMessages?: readonly Message[];
   humanDirectAlreadyResent?: boolean;
   isHighlighted: boolean;
   isCopied: boolean;
@@ -389,6 +431,8 @@ export interface UserMessageRowProps {
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage?: (message: Message) => void;
   onReuseUserMessage?: (message: Message) => void;
+  onQuoteMessage?: (message: Message) => void;
+  onJumpToMessage?: (targetId: string) => void;
   spawnedTopics?: Topic[];
   onSpawnFromMessage?: (message: Message) => void;
   onSelectTopic?: (topicId: string) => void;
@@ -417,6 +461,9 @@ export function UserMessageRow(props: UserMessageRowProps) {
     .join(" ");
 
   const selfName = userProfile.name.trim() || (m.senderName ?? "").trim() || L("我", "Me");
+  const quoteTargetId = m.quote
+    ? resolveQuoteJumpTargetId(m.quote, props.messageById, props.orderedMessages)
+    : null;
 
   return (
     <div
@@ -434,27 +481,43 @@ export function UserMessageRow(props: UserMessageRowProps) {
           onCopyContent={props.onCopyContent}
           onCopyUserMessage={props.onCopyUserMessage}
           onReuseUserMessage={props.onReuseUserMessage}
+          onQuoteMessage={props.onQuoteMessage}
           onSpawnFromMessage={props.onSpawnFromMessage}
         />
         <div className="msg-user-main">
-          <div className={bubbleClass}>
-            <MessageAttachmentsStrip
-              attachments={atts}
-              onOpenFile={props.onOpenFile}
-              onOpenLightbox={props.onOpenLightbox}
-            />
-            {m.content && (
-              <MarkdownContent
-                content={m.content}
-                topicId={topicId}
-                agents={agents}
-                works={works}
-                compact
-                onOpenFile={props.onOpenFile}
-                onOpenWork={props.onOpenWork}
-                onOpenLightbox={props.onOpenLightbox}
+          <div className="msg-user-col">
+            {m.quote && (
+              <MessageQuoteBar
+                variant="message"
+                align="right"
+                quote={m.quote}
+                groupMembers={props.groupMembers}
+                onJump={
+                  quoteTargetId && props.onJumpToMessage
+                    ? () => props.onJumpToMessage?.(quoteTargetId)
+                    : undefined
+                }
               />
             )}
+            <div className={bubbleClass}>
+              <MessageAttachmentsStrip
+                attachments={atts}
+                onOpenFile={props.onOpenFile}
+                onOpenLightbox={props.onOpenLightbox}
+              />
+              {m.content && (
+                <MarkdownContent
+                  content={m.content}
+                  topicId={topicId}
+                  agents={agents}
+                  works={works}
+                  compact
+                  onOpenFile={props.onOpenFile}
+                  onOpenWork={props.onOpenWork}
+                  onOpenLightbox={props.onOpenLightbox}
+                />
+              )}
+            </div>
           </div>
           <HumanAvatar
             name={selfName}

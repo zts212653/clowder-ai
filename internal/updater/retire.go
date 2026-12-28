@@ -269,9 +269,12 @@ func LaunchDesktopBeside(install *DesktopInstall, extraArgs ...string) error {
 			args = append(args, "--args")
 			args = append(args, extraArgs...)
 		}
-		return exec.Command("open", args...).Start()
+		cmd := exec.Command("open", args...)
+		cmd.Env = procutil.CleanDaemonEnv(os.Environ())
+		return cmd.Start()
 	case DesktopKindLinuxBin:
 		cmd := exec.Command(install.Path, extraArgs...)
+		cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 		cmd.Stdin = nil
 		cmd.Stdout = nil
 		cmd.Stderr = nil

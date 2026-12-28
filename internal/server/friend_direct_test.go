@@ -105,6 +105,38 @@ func TestFriendDirectChatNoWakeByDefaultAndExplicitMentionSync(t *testing.T) {
 		t.Fatalf("expected 1 quiet human direct message on B (no remote cat wake), got %+v", msgsB)
 	}
 
+	// 2b) B replies quoting A's message: local remark & local SQLite seq must NEVER cross the wire to A.
+	postJSON(t, srvB.Handler(), "/api/v1/topics/"+topicB.ID+"/messages", map[string]any{
+		"content": "吃火锅吧",
+		"quote": map[string]any{
+			"messageId":  msgsB[0].ID,
+			"seq":        msgsB[0].Seq,
+			"senderName": localRemark,
+		},
+	}, http.StatusCreated, nil)
+	waitForCondition(t, 3*time.Second, "A to receive B's quoted reply without remark/seq leak", func() bool {
+		msgs, _ := stA.ListMessages(ctx, topicA.ID, 0)
+		for _, m := range msgs {
+			if m.Content == "吃火锅吧" {
+				if m.Quote == nil {
+					t.Errorf("expected quote on A, got nil")
+				} else {
+					if m.Quote.SenderName == localRemark || strings.Contains(m.Quote.SenderName, localRemark) {
+						t.Errorf("local friend remark leaked into A's received quote: %+v", m.Quote)
+					}
+					if m.Quote.SenderName != "政东" {
+						t.Errorf("expected A's own self name on received quote, got %+v", m.Quote)
+					}
+					if m.Quote.Seq != 0 || m.Quote.MessageID != "" {
+						t.Errorf("direct chat quote must not carry local seq/messageId across hosts: %+v", m.Quote)
+					}
+				}
+				return true
+			}
+		}
+		return false
+	})
+
 	// 3) Mentioning @政东/斑斑 (A's own cat): wakes A's cat AND syncs its final reply to B!
 	var postOwnCat engine.PostResult
 	postJSON(t, srvA.Handler(), "/api/v1/topics/"+topicA.ID+"/messages", map[string]string{

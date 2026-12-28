@@ -110,6 +110,7 @@ var (
 		"no valid api key",
 		"not logged in",
 		"not signed in",
+		"please sign in to continue",
 		"not authenticated",
 		"you are not logged into",
 		"signed out",
@@ -160,6 +161,8 @@ var (
 		"spend limit",
 		"billing hard limit",
 		"payment required",
+		"upgrade your plan to continue",
+		"add a payment method to continue",
 		"http 402",
 		"code 402",
 	}

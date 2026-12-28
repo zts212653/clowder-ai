@@ -33,6 +33,7 @@ import type {
   LocalePref,
   LoginFlowSnapshot,
   Message,
+  MessageQuote,
   Project,
   QueueEntry,
   RoutingDecision,
@@ -308,10 +309,18 @@ export const topicsApi = {
   postMessage: (
     topicId: string,
     content: string,
-    opts?: string | { senderName?: string; attachmentIds?: string[]; delivery?: DeliveryMode },
+    opts?:
+      | string
+      | {
+          senderName?: string;
+          attachmentIds?: string[];
+          quote?: MessageQuote;
+          delivery?: DeliveryMode;
+        },
   ) => {
     const senderName = typeof opts === "string" ? opts : opts?.senderName ?? "";
     const attachmentIds = typeof opts === "string" ? undefined : opts?.attachmentIds;
+    const quote = typeof opts === "string" ? undefined : opts?.quote;
     const delivery = typeof opts === "string" ? undefined : opts?.delivery;
     return req<{
       message: Message;
@@ -327,6 +336,7 @@ export const topicsApi = {
           content,
           senderName,
           ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
+          ...(quote ? { quote } : {}),
           ...(delivery ? { delivery } : {}),
         }),
       },

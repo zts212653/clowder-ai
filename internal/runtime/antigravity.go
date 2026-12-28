@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
@@ -43,19 +44,7 @@ func WithAgyAutoUpdateDisabledIfAgy(binary string, env []string) []string {
 	return env
 }
 
-var antigravityParentEnvStrip = []string{
-	"ANTIGRAVITY_AGENT",
-	"ANTIGRAVITY_TRAJECTORY_ID",
-	"ANTIGRAVITY_CONVERSATION_ID",
-	"ANTIGRAVITY_ROOT_CONVERSATION_ID",
-	"ANTIGRAVITY_AGENTAPI_EXE",
-	"ANTIGRAVITY_CSRF_TOKEN",
-	"ANTIGRAVITY_LS_ADDRESS",
-	"ANTIGRAVITY_LS_VERSION",
-	"ANTIGRAVITY_PROJECT_ID",
-	"ANTIGRAVITY_SOURCE_METADATA",
-	"JETSKI_APP_DATA_DIR",
-}
+var antigravityParentEnvStrip = procutil.AntigravityParentEnvVars()
 
 // AntigravityRunner invokes `agy acp` over JSON-RPC stdio via ACPRunner,
 // passing system instructions via `_meta.antigravity.systemPrompt.append`,

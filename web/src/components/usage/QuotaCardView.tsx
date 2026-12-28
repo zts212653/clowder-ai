@@ -211,7 +211,9 @@ export function QuotaCardView({
       {card.error && (
         <div className="usage-quota-err quota-error-actions">
           <span title={card.error}>
-            {grouped.length && !card.lapsed ? L("网络异常，保留旧值", "Refresh failed, showing previous values") : card.error}
+            {grouped.length && !card.lapsed
+              ? L(`刷新失败（保留旧值）：${card.error}`, `Refresh failed (cached): ${card.error}`)
+              : card.error}
           </span>
           {card.accountId && onOpenAccountSettings && card.lapsed ? (
             <button type="button" onClick={() => onOpenAccountSettings({ kind: "account", id: card.accountId! })}>{L("去重登", "Sign in")}</button>

@@ -2106,3 +2106,130 @@ func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T)
 		t.Fatalf("intended friend D must still receive pre-join work offline, got %d attachments", gotForD)
 	}
 }
+
+func TestGroupHumanMentionAndCrossHostQuoteEndToEnd(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "xiaoju", "小橘")
+	nameA, nameB := "政东", "老王"
+	_, _ = stA.SetUserProfile(ctx, &nameA, nil)
+	_, _ = stB.SetUserProfile(ctx, &nameB, nil)
+
+	devA, devB := rmA.Identity().DeviceID(), rmB.Identity().DeviceID()
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: nameA, ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: nameB}},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: nameB, ExposedCatIDs: []string{"xiaoju"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: nameA}},
+	})
+
+	// 1. Normal work topic: POST with structured quote persists & resolves sender metadata.
+	workTp, err := stA.CreateTopic(ctx, store.Topic{Title: "普通话题引用测试", Status: store.TopicIdle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseMsg, err := stA.CreateMessage(ctx, store.Message{
+		TopicID: workTp.ID, SenderType: store.SenderAgent, AgentID: "banban", SenderName: "斑斑", Content: "第一版实现细节",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var normalRes engine.PostResult
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+workTp.ID+"/messages", map[string]any{
+		"content": "按这个继续优化",
+		"quote":   map[string]any{"messageId": baseMsg.ID},
+	}, http.StatusCreated, &normalRes)
+	if normalRes.Message.Quote == nil || normalRes.Message.Quote.MessageID != baseMsg.ID ||
+		normalRes.Message.Quote.SenderName != "斑斑" || normalRes.Message.Quote.Snippet != "第一版实现细节" {
+		t.Fatalf("unexpected normal topic quote: %+v", normalRes.Message.Quote)
+	}
+
+	// 2. Multi-person cat group: create group, B sends original message, A quotes it AND @mentions human B.
+	created, err := gmA.CreateGroup(ctx, "研发小群", []string{"banban"}, []friends.InviteTarget{{
+		DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: nameB,
+	}}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gB, err := stB.GetCatGroup(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var bPost engine.PostResult
+	postJSON(t, srvB.Handler(), "/api/v1/topics/"+gB.TopicID+"/messages", map[string]any{
+		"content": "先确认一下协议兼容边界",
+	}, http.StatusCreated, &bPost)
+	if bPost.Message.EventMeta == nil || bPost.Message.EventMeta.ExternalID == "" {
+		t.Fatalf("expected group human message to persist ExternalID, got %+v", bPost.Message.EventMeta)
+	}
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var aPeerOrig store.Message
+	for _, m := range mustServerTopicMsgs(t, stA, created.TopicID) {
+		if m.Content == "先确认一下协议兼容边界" {
+			aPeerOrig = m
+			break
+		}
+	}
+	if aPeerOrig.ID == "" {
+		t.Fatal("host A did not receive host B's group message")
+	}
+
+	// Host A quotes B's message and mentions human @老王 (must NOT wake any cat on A or B!).
+	var aReply engine.PostResult
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+created.TopicID+"/messages", map[string]any{
+		"content": "@老王 我这边测过完全兼容老端",
+		"quote":   map[string]any{"messageId": aPeerOrig.ID},
+	}, http.StatusCreated, &aReply)
+	if len(aReply.Routing.TargetAgentIDs) != 0 {
+		t.Fatalf("@human must never wake local cats, got %+v", aReply.Routing.TargetAgentIDs)
+	}
+	if aReply.Message.Quote == nil || aReply.Message.Quote.GroupMsgID != bPost.Message.EventMeta.ExternalID {
+		t.Fatalf("expected quote to carry global GroupMsgID %q, got %+v", bPost.Message.EventMeta.ExternalID, aReply.Message.Quote)
+	}
+
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srvB.engine.Wait()
+	// Host B receives the quoted message resolved to B's own local message ID, gets needs_reply badge,
+	// wakes ZERO cats, and stays excluded from Inbox (ADR 021).
+	var bSyncedReply store.Message
+	for _, m := range mustServerTopicMsgs(t, stB, gB.TopicID) {
+		if m.SenderType == store.SenderAgent {
+			t.Fatalf("@human must never wake peer's cats, got agent reply: %+v", m)
+		}
+		if strings.Contains(m.Content, "完全兼容老端") {
+			bSyncedReply = m
+		}
+	}
+	if bSyncedReply.Quote == nil || bSyncedReply.Quote.MessageID != bPost.Message.ID {
+		t.Fatalf("host B failed to resolve cross-host quote to local message %q, got %+v", bPost.Message.ID, bSyncedReply.Quote)
+	}
+	tpB, err := stB.GetTopic(ctx, gB.TopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpB.Status != store.TopicNeedsReply {
+		t.Fatalf("expected host B topic status needs_reply on @mention, got %q", tpB.Status)
+	}
+	inboxTopics, err := stB.ListAttentionTopics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range inboxTopics {
+		if it.ID == gB.TopicID {
+			t.Fatalf("group topic @mention must stay out of inbox (ADR 021), found in ListAttentionTopics")
+		}
+	}
+}

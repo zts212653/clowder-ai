@@ -74,8 +74,8 @@ func TestTopicVisualsAndFilePreviewEndpoints(t *testing.T) {
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/huge.html", nil, http.StatusRequestEntityTooLarge, nil)
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/bad.txt", nil, http.StatusUnsupportedMediaType, nil)
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/.hidden.html", nil, http.StatusBadRequest, nil)
-	if pngRec := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/thumb.png", nil, http.StatusOK, nil); pngRec.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("expected image/png, got %q", pngRec.Header().Get("Content-Type"))
+	if pngRec := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/thumb.png", nil, http.StatusOK, nil, withRemoteTunnel); pngRec.Header().Get("Content-Type") != "image/png" || strings.Contains(strings.ToLower(pngRec.Header().Get("Cache-Control")), "immutable") {
+		t.Fatalf("expected mutable image/png, got ct=%q cc=%q", pngRec.Header().Get("Content-Type"), pngRec.Header().Get("Cache-Control"))
 	}
 
 	// 2. Relative path + line range, outside absolute/relative/percent-encoded paths, project-less topic
@@ -119,6 +119,11 @@ func TestTopicVisualsAndFilePreviewEndpoints(t *testing.T) {
 	_ = os.WriteFile(outsideImg, test1x1PNG, 0o644)
 	if r := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path="+url.QueryEscape(outsideImg)+"&raw=1", nil, http.StatusOK, nil); r.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("expected image/png for outside raw image, got %q", r.Header().Get("Content-Type"))
+	}
+	repoImg := filepath.Join(repoDir, "shot.png")
+	_ = os.WriteFile(repoImg, test1x1PNG, 0o644)
+	if r := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path=shot.png&raw=1", nil, http.StatusOK, nil, withRemoteTunnel); r.Header().Get("Content-Type") != "image/png" || strings.Contains(strings.ToLower(r.Header().Get("Cache-Control")), "immutable") {
+		t.Fatalf("expected mutable image/png for remote raw workspace image, got ct=%q cc=%q", r.Header().Get("Content-Type"), r.Header().Get("Cache-Control"))
 	}
 
 	spacedDir := filepath.Join(outsideDir, "Obsidian笔记")

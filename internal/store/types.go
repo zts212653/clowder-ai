@@ -174,6 +174,7 @@ type QueueEntry struct {
 	SenderName      string          `json:"senderName,omitempty"`
 	Content         string          `json:"content"`
 	Attachments     []Attachment    `json:"attachments,omitempty"`
+	Quote           *MessageQuote   `json:"quote,omitempty"`
 	PendingTargets  []string        `json:"pendingTargets"`
 	Mode            string          `json:"mode,omitempty"`
 	Critique        bool            `json:"critique,omitempty"`
@@ -232,6 +233,88 @@ type Attachment struct {
 	URL       string `json:"url,omitempty"`
 }
 
+// MessageQuote captures a lightweight, cross-host-safe reference to a quoted message.
+type MessageQuote struct {
+	MessageID      string `json:"messageId,omitempty"`      // local message ID (normal topics / resolved local jump target)
+	GroupMsgID     string `json:"groupMsgId,omitempty"`     // global E2EE room msgId ("gm_...")
+	Seq            int64  `json:"seq,omitempty"`            // local topic seq or group hub seq
+	SenderKind     string `json:"senderKind,omitempty"`     // "human" | "cat" | "agent" | "system" | "event" | "schedule"
+	SenderDeviceID string `json:"senderDeviceId,omitempty"` // group peer deviceId for live name/avatar lookup
+	SenderName     string `json:"senderName,omitempty"`     // speaker or owner display name
+	CatName        string `json:"catName,omitempty"`        // cat name when senderKind == "cat"
+	Snippet        string `json:"snippet,omitempty"`        // compact preview (<= 240 runes)
+	AttKind        string `json:"attKind,omitempty"`        // "image" | "sticker" | "file"
+}
+
+func trimQuoteField(s string, maxRunes int) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s))
+	if s == "" || maxRunes <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
+}
+
+// SanitizeMessageQuote bounds and normalizes a MessageQuote so untrusted peers or malformed
+// clients cannot bloat SQLite rows or inject control characters. Returns nil if empty.
+func SanitizeMessageQuote(q *MessageQuote) *MessageQuote {
+	if q == nil {
+		return nil
+	}
+	out := &MessageQuote{
+		MessageID:      trimQuoteField(q.MessageID, 128),
+		GroupMsgID:     trimQuoteField(q.GroupMsgID, 64),
+		Seq:            q.Seq,
+		SenderKind:     strings.ToLower(trimQuoteField(q.SenderKind, 16)),
+		SenderDeviceID: trimQuoteField(q.SenderDeviceID, 64),
+		SenderName:     trimQuoteField(q.SenderName, 48),
+		CatName:        trimQuoteField(q.CatName, 48),
+		Snippet:        trimQuoteField(q.Snippet, 240),
+		AttKind:        strings.ToLower(trimQuoteField(q.AttKind, 16)),
+	}
+	if out.Seq < 0 {
+		out.Seq = 0
+	}
+	switch out.SenderKind {
+	case "", "human", "cat", "agent", "system", "event", "schedule":
+	default:
+		out.SenderKind = ""
+	}
+	switch out.AttKind {
+	case "", "image", "sticker", "file":
+	default:
+		out.AttKind = ""
+	}
+	if out.MessageID == "" && out.GroupMsgID == "" && out.Seq == 0 && out.Snippet == "" && out.AttKind == "" {
+		return nil
+	}
+	return out
+}
+
+// StripLocalQuoteID returns a sanitized copy safe for cross-host wire transmission (no local UUID).
+func StripLocalQuoteID(q *MessageQuote) *MessageQuote {
+	clean := SanitizeMessageQuote(q)
+	if clean == nil {
+		return nil
+	}
+	clean.MessageID = ""
+	if clean.GroupMsgID == "" && clean.Seq == 0 && clean.Snippet == "" && clean.AttKind == "" {
+		return nil
+	}
+	return clean
+}
+
 type Message struct {
 	ID                string          `json:"id"`
 	TopicID           string          `json:"topicId"`
@@ -246,6 +329,7 @@ type Message struct {
 	PeerDirection     PeerDirection   `json:"peerDirection,omitempty"`
 	Content           string          `json:"content"`
 	Attachments       []Attachment    `json:"attachments,omitempty"`
+	Quote             *MessageQuote   `json:"quote,omitempty"`
 	Thinking          string          `json:"thinking,omitempty"`
 	ToolEvents        []ToolEvent     `json:"toolEvents,omitempty"`
 	ToolEventsSlimmed bool            `json:"toolEventsSlimmed,omitempty"` // read-only HTTP hint when step payloads are omitted for lazy expansion

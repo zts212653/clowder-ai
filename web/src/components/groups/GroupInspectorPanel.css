@@ -99,6 +99,22 @@
   gap: 8px;
 }
 
+.grp-member-mention-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 6px 2px 2px;
+  margin: -2px 0 -2px -2px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.grp-member-mention-btn:hover {
+  background: var(--selected);
+}
+
 .grp-member-name {
   font-size: 0.92857rem;
   font-weight: 500;

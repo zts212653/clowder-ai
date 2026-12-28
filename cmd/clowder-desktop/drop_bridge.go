@@ -3,17 +3,21 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 const (
-	droppedFileGrantTTL = 3 * time.Minute
-	maxDroppedGrants    = 64
+	droppedFileGrantTTL  = 3 * time.Minute
+	maxDroppedGrants     = 64
+	maxDroppedPathsPerOp = 32
 )
 
 type droppedFileGrant struct {
@@ -23,7 +27,79 @@ type droppedFileGrant struct {
 }
 
 func (b *desktopBridge) registerDroppedFileRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/dropped-files", b.handleResolveDroppedFiles)
 	mux.HandleFunc("/dropped-file/", b.handleReadDroppedFile)
+}
+
+func buildDesktopFilesDroppedEvent(rawPaths []string, target, targetID string) desktopFilesDroppedEvent {
+	items := make([]desktopDroppedPathItem, 0, len(rawPaths))
+	seen := make(map[string]bool, len(rawPaths))
+	for _, raw := range rawPaths {
+		if len(items) >= maxDroppedPathsPerOp {
+			break
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.ContainsRune(trimmed, 0) || procutil.IsUNCOrDevicePath(trimmed) {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if procutil.IsUNCOrDevicePath(clean) {
+			continue
+		}
+		if abs, err := filepath.Abs(clean); err == nil {
+			clean = abs
+		}
+		if procutil.IsUNCOrDevicePath(clean) {
+			continue
+		}
+		key := procutil.PathKey(clean)
+		if seen[key] {
+			continue
+		}
+		info, err := os.Stat(clean)
+		if err != nil {
+			continue
+		}
+		seen[key] = true
+		item := desktopDroppedPathItem{
+			Path:  clean,
+			Name:  filepath.Base(clean),
+			IsDir: info.IsDir(),
+		}
+		if !info.IsDir() {
+			item.Size = info.Size()
+		}
+		items = append(items, item)
+	}
+	return desktopFilesDroppedEvent{
+		Items:    items,
+		TargetID: strings.TrimSpace(targetID),
+		Target:   strings.TrimSpace(target),
+	}
+}
+
+func (b *desktopBridge) handleResolveDroppedFiles(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !b.authorized(r, false) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		Paths    []string `json:"paths"`
+		Target   string   `json:"target"`
+		TargetID string   `json:"targetId"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid dropped files payload"})
+		return
+	}
+	ev := b.attachDroppedFileTokens(buildDesktopFilesDroppedEvent(req.Paths, req.Target, req.TargetID))
+	writeBridgeJSON(w, http.StatusOK, ev)
 }
 
 func (b *desktopBridge) attachDroppedFileTokens(ev desktopFilesDroppedEvent) desktopFilesDroppedEvent {

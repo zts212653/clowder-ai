@@ -82,7 +82,7 @@ jobs:
         run: |
           bash scripts/test-build.sh
           node scripts/gen-changelog.mjs --check
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/health_scripts.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/catscoop.mjs check --ci --format github --summary-file "$GITHUB_STEP_SUMMARY"
 

@@ -301,11 +301,22 @@ func TestQueueDispatchNowAutoSteerOrInterrupt(t *testing.T) {
 	eng := New(st, reg)
 	defer eng.CancelAll()
 
-	mustPost(t, eng, tp.ID, "@砚砚 @斑斑 先跑一个长任务")
+	firstPost := mustPost(t, eng, tp.ID, "@砚砚 @斑斑 先跑一个长任务")
 	<-steerStarted
 	<-noSteerStarted
 
-	qItem := mustPostInput(t, eng, PostInput{TopicID: tp.ID, Content: "@砚砚 @斑斑 立刻插入的新指令", Delivery: DeliveryQueue})
+	qItem := mustPostInput(t, eng, PostInput{
+		TopicID:  tp.ID,
+		Content:  "@砚砚 @斑斑 立刻插入的新指令",
+		Delivery: DeliveryQueue,
+		Quote: &store.MessageQuote{
+			MessageID:  firstPost.Message.ID,
+			Seq:        firstPost.Message.Seq,
+			SenderKind: "human",
+			SenderName: "用户",
+			Snippet:    "先跑一个长任务",
+		},
+	})
 	if !qItem.Queued {
 		t.Fatalf("queue message: %+v", qItem)
 	}
@@ -323,11 +334,11 @@ func TestQueueDispatchNowAutoSteerOrInterrupt(t *testing.T) {
 		len(disp.InterruptedIDs) != 1 || disp.InterruptedIDs[0] != "antigravity" || len(disp.Queue.Items) != 0 {
 		t.Fatalf("unexpected dispatch now result: %+v", disp)
 	}
-	if s := waitSignal(t, steeredCh, "timed out waiting for codex steer"); !strings.Contains(s, "立刻插入的新指令") {
-		t.Fatalf("unexpected steer payload: %q", s)
+	if s := waitSignal(t, steeredCh, "timed out waiting for codex steer"); !strings.Contains(s, "立刻插入的新指令") || !strings.Contains(s, "先跑一个长任务") {
+		t.Fatalf("unexpected steer payload (must preserve quoted message): %q", s)
 	}
-	if p := waitSignal(t, noSteerReplaced, "timed out waiting for antigravity replacement turn"); !strings.Contains(p, "立刻插入的新指令") {
-		t.Fatalf("unexpected replacement prompt: %q", p)
+	if p := waitSignal(t, noSteerReplaced, "timed out waiting for antigravity replacement turn"); !strings.Contains(p, "立刻插入的新指令") || !strings.Contains(p, "先跑一个长任务") {
+		t.Fatalf("unexpected replacement prompt (must preserve quoted message): %q", p)
 	}
 }
 

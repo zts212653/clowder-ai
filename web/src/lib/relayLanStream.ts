@@ -458,13 +458,25 @@ export async function tryDirectLanStreamRequest(
   }
 }
 
-function getResponseContentType(headers?: Record<string, string>, fallback = "application/octet-stream"): string {
-  if (headers) {
-    for (const [k, v] of Object.entries(headers)) {
-      if (k.toLowerCase() === "content-type" && v) return v;
-    }
+function getResponseHeader(headers: Record<string, string> | undefined, name: string): string {
+  if (!headers) return "";
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === name && v) return v;
   }
-  return fallback;
+  return "";
+}
+
+function getResponseContentType(headers?: Record<string, string>, fallback = "application/octet-stream"): string {
+  return getResponseHeader(headers, "content-type") || fallback;
+}
+
+function isImmutableCacheControl(value: string): boolean {
+  if (!value) return false;
+  const parts = value.toLowerCase().split(",").map((d) => d.trim());
+  const tokens = parts.map((d) => d.split("=")[0].trim());
+  if (!tokens.includes("immutable") || tokens.includes("no-store") || tokens.includes("no-cache")) return false;
+  const maxAge = parts.find((d) => d.startsWith("max-age="));
+  return !maxAge || Number(maxAge.slice(8).trim()) > 0;
 }
 
 export function responseToBlob(
@@ -480,20 +492,13 @@ export function responseToBlob(
 
 export function parseTunneledMediaResponse(
   res: TunneledResponse,
-): { blob: Blob; mimeType: string; resized: boolean } {
+): { blob: Blob; mimeType: string; resized: boolean; cacheable: boolean } {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const mimeType = getResponseContentType(res.headers);
-  let resized = false;
-  if (res.headers) {
-    for (const [k, v] of Object.entries(res.headers)) {
-      if (k.toLowerCase() === "x-clowder-resized") {
-        resized = v.trim() === "1";
-      }
-    }
-  }
   return {
     blob: responseToBlob(res, mimeType),
     mimeType,
-    resized,
+    resized: getResponseHeader(res.headers, "x-clowder-resized").trim() === "1",
+    cacheable: isImmutableCacheControl(getResponseHeader(res.headers, "cache-control")),
   };
 }

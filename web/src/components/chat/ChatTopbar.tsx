@@ -41,7 +41,22 @@ export interface ChatGroupContext {
   onTightenWakePolicy?: (groupId: string) => Promise<void>;
 }
 
-interface ChatTopbarProps {
+export interface ChatTopbarTopicActions {
+  onOpenFilesPanel: (openAttachPicker?: boolean) => void;
+  onAttachRefProject: (projectId: string) => Promise<void>;
+  onAttachRefPath: (dirPath: string) => Promise<void>;
+  onRemoveProject: (projectId: string) => Promise<void>;
+  onDeleteProject?: (project: Project) => Promise<void>;
+  onSetPrimaryProject: (projectId: string) => Promise<void>;
+  onRenameTopic: (title: string) => void;
+  onTogglePin?: () => Promise<void>;
+  onSetLeadAgent: (agentId: string) => Promise<void>;
+  onToggleEndless?: (enabled: boolean) => Promise<void>;
+  onSaveEndlessGoal?: (goal: string) => Promise<void>;
+  rsiBoard?: RsiBoardShortcut | null;
+}
+
+interface ChatTopbarProps extends ChatTopbarTopicActions {
   topic: Topic;
   projects: Project[];
   agents: Agent[];
@@ -59,18 +74,6 @@ interface ChatTopbarProps {
   onToggleScene: () => void;
   finderOpen?: boolean;
   onToggleFinder?: () => void;
-  onOpenFilesPanel: (openAttachPicker?: boolean) => void;
-  onAttachRefProject: (projectId: string) => Promise<void>;
-  onAttachRefPath: (dirPath: string) => Promise<void>;
-  onRemoveProject: (projectId: string) => Promise<void>;
-  onDeleteProject?: (project: Project) => Promise<void>;
-  onSetPrimaryProject: (projectId: string) => Promise<void>;
-  onRenameTopic: (title: string) => void;
-  onTogglePin?: () => Promise<void>;
-  onSetLeadAgent: (agentId: string) => Promise<void>;
-  onToggleEndless?: (enabled: boolean) => Promise<void>;
-  onSaveEndlessGoal?: (goal: string) => Promise<void>;
-  rsiBoard?: RsiBoardShortcut | null;
   onDismissStatus: () => Promise<void>;
   attentionCount?: number;
   onJumpAttention?: () => void;

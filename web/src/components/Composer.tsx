@@ -15,6 +15,7 @@ import {
   isAgentReady,
   stickersApi,
   type Agent,
+  type CatGroupMember,
   type DeliveryMode,
   type DetectedHarness,
   type LocalSticker,
@@ -57,6 +58,7 @@ import { useComposerCompletion } from "./composer/useComposerCompletion";
 import { useComposerRoutingPreview } from "./composer/useComposerRoutingPreview";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { QueueDockPanel } from "./QueueDockPanel";
+import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { ReturnKeyIcon } from "../ui/ReturnKeyIcon";
 import { RichComposerInput, type RichComposerHandle } from "./composer/RichComposerInput";
 import { useTopicLinkContext } from "../ui/TopicLinkContext";
@@ -83,6 +85,7 @@ interface ComposerProps {
   hasProjects?: boolean;
   isCatGroup?: boolean;
   isDirectFriendChat?: boolean;
+  groupMembers?: readonly CatGroupMember[];
   agents: Agent[];
   works?: readonly Work[];
   topicTitles?: ReadonlyMap<string, string>;
@@ -151,8 +154,8 @@ function resolveComposerPresentation({
                 "Chat directly without waking cats; type @ or click a cat avatar in topbar to wake…",
               )
             : L(
-                "群里自由聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
-                "Chat freely without waking cats; type @ or click a cat avatar in topbar to wake…",
+                "群里自由聊天，输入 @ 提醒群友或唤醒猫…",
+                "Chat freely; type @ to mention people or wake cats…",
               )
           : hasProjects
             ? styleCopy.composerProjectPlaceholder
@@ -201,12 +204,16 @@ function handleComposerEditorKeyDown(
     composing,
     justEnded,
     completion,
+    hasQuote,
+    onClearQuote,
     queueAwareBusy,
     onSubmit,
   }: {
     composing: boolean;
     justEnded: boolean;
     completion: ReturnType<typeof useComposerCompletion>;
+    hasQuote: boolean;
+    onClearQuote: () => void;
     queueAwareBusy: boolean;
     onSubmit: (explicitDelivery?: DeliveryMode) => Promise<void>;
   },
@@ -242,6 +249,10 @@ function handleComposerEditorKeyDown(
   } else if (completion.showUnmatchedMentionHint && e.key === "Escape") {
     e.preventDefault();
     if (completion.triggerKey) completion.setDismissedKey(completion.triggerKey);
+    return;
+  } else if (hasQuote && e.key === "Escape") {
+    e.preventDefault();
+    onClearQuote();
     return;
   }
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && queueAwareBusy) {
@@ -295,6 +306,7 @@ interface ComposerBoxContentProps {
   lightboxImg: LightboxOpenRequest | null;
   presentation: ReturnType<typeof resolveComposerPresentation>;
   onTextChange: (next: string) => void;
+  onClearQuote: () => void;
   onSelectionChange: (sel: { start: number; end: number }) => void;
   onFocusChange: (focused: boolean) => void;
   onSubmit: (explicitDelivery?: DeliveryMode) => Promise<void>;
@@ -372,6 +384,15 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         onSelectHash={completion.applyHashCandidate}
       />
 
+      {draft.quote && (
+        <MessageQuoteBar
+          variant="composer"
+          quote={draft.quote}
+          groupMembers={props.groupMembers}
+          onClear={c.onClearQuote}
+        />
+      )}
+
       <ComposerAttachmentsStrip
         attachments={draft.attachments}
         onOpenLightbox={c.onOpenLightbox}
@@ -405,6 +426,8 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
             composing: c.composingRef.current,
             justEnded: c.justEndedCompositionRef.current,
             completion,
+            hasQuote: Boolean(draft.quote),
+            onClearQuote: c.onClearQuote,
             queueAwareBusy: c.queueAwareBusy,
             onSubmit: c.onSubmit,
           })
@@ -416,6 +439,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         draftKey={props.draftKey}
         topicId={props.topicId}
         isCatGroup={props.isCatGroup ?? false}
+        isDirectFriendChat={props.isDirectFriendChat ?? false}
         leftSlot={props.leftSlot}
         availAgents={c.availAgents}
         harnesses={props.harnesses ?? []}
@@ -568,6 +592,14 @@ function useComposerEditorState(draftKey: string, topicId?: string) {
     },
     [onDraftChange],
   );
+  const clearQuote = useCallback(() => {
+    onDraftChange((prev) => {
+      if (!prev.quote) return prev;
+      const { quote: _drop, ...rest } = prev;
+      return rest;
+    });
+    editorRef.current?.focus();
+  }, [onDraftChange]);
   const handleSelectionChange = useCallback((nextSel: { start: number; end: number }) => {
     setSelection((prev) =>
       prev.start === nextSel.start && prev.end === nextSel.end ? prev : nextSel,
@@ -578,7 +610,7 @@ function useComposerEditorState(draftKey: string, topicId?: string) {
     draft, onDraftChange, sending, recovery, sendError, setSendError, clearSendError,
     selection, setSelection, isFocused, setIsFocused, lightboxImg, setLightboxImg,
     editorRef, fileInputRef, draftRef, isFocusedRef, composingRef, justEndedCompositionRef,
-    setText, handleSelectionChange,
+    setText, clearQuote, handleSelectionChange,
   };
 }
 
@@ -604,7 +636,8 @@ function useComposerController(props: ComposerProps) {
     onSetSendError: ed.setSendError, onClearNotice: props.onClearNotice,
   });
   const completion = useComposerCompletion({
-    variant, topicId, hasProjects: props.hasProjects ?? false, isCatGroup: props.isCatGroup ?? false, draftText: ed.draft.text,
+    variant, topicId, hasProjects: props.hasProjects ?? false, isCatGroup: props.isCatGroup ?? false,
+    isDirectFriendChat: props.isDirectFriendChat ?? false, draftText: ed.draft.text,
     draftRef: ed.draftRef, selection: ed.selection, setSelection: ed.setSelection,
     isFocused: ed.isFocused, setIsFocused: ed.setIsFocused, availAgents,
     harnesses,
@@ -626,7 +659,7 @@ function useComposerController(props: ComposerProps) {
     justEndedCompositionRef: ed.justEndedCompositionRef, attachments, completion,
     activeAgentItems, effectiveRoutingPreview, sending: ed.sending, recovery: ed.recovery, sendError: ed.sendError,
     setSendError: ed.setSendError, lightboxImg: ed.lightboxImg, setLightboxImg: ed.setLightboxImg,
-    setText: ed.setText, handleSelectionChange: ed.handleSelectionChange,
+    setText: ed.setText, clearQuote: ed.clearQuote, handleSelectionChange: ed.handleSelectionChange,
     setIsFocused: ed.setIsFocused, ...submitState,
   };
 }
@@ -688,6 +721,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       lightboxImg={ctrl.lightboxImg}
       presentation={ctrl.presentation}
       onTextChange={ctrl.setText}
+      onClearQuote={ctrl.clearQuote}
       onSelectionChange={ctrl.handleSelectionChange}
       onFocusChange={ctrl.setIsFocused}
       onSubmit={ctrl.handleSubmit}
@@ -700,7 +734,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       onCloseLightbox={() => ctrl.setLightboxImg(null)}
       onSendSticker={async (sticker) => {
         const att = await stickersApi.attachSticker(sticker.id, topicId);
-        await props.onSend("", [att.id], ctrl.queueAwareBusy ? "queue" : "auto", EMPTY_DRAFT);
+        const quote = ctrl.draft.quote;
+        await props.onSend(
+          "",
+          [att.id],
+          ctrl.queueAwareBusy ? "queue" : "auto",
+          quote ? { ...EMPTY_DRAFT, quote } : EMPTY_DRAFT,
+        );
+        if (quote) ctrl.clearQuote();
       }}
     />
   );

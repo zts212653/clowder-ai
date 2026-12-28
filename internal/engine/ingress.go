@@ -48,7 +48,7 @@ type EventResult struct {
 	Reason       string   `json:"reason,omitempty"`
 }
 
-var reExternalEventBoundaryTag = regexp.MustCompile(`(?i)<\s*(/?)\s*(external_event|friend_message|group_message|device_message)\b([^>]*)>`)
+var reExternalEventBoundaryTag = regexp.MustCompile(`(?i)<\s*(/?)\s*(external_event|friend_message|group_message|device_message|quoted_message)\b([^>]*)>`)
 
 func escapeExternalEventBody(body string) string {
 	return reExternalEventBoundaryTag.ReplaceAllString(body, "&lt;${1}${2}${3}&gt;")
@@ -316,15 +316,16 @@ func (e *Engine) persistIncomingEventMessage(
 	}
 
 	meta := &store.EventMeta{
-		SourceID:   sourceID,
-		SourceName: sourceName,
-		EventType:  strings.TrimSpace(in.EventType),
-		Title:      title,
-		URL:        strings.TrimSpace(in.URL),
-		ExternalID: idemKey,
-		TopicKey:   strings.TrimSpace(in.TopicKey),
-		Mode:       mode,
-		Local:      in.Local,
+		SourceID:     sourceID,
+		SourceName:   sourceName,
+		EventType:    strings.TrimSpace(in.EventType),
+		Title:        title,
+		URL:          strings.TrimSpace(in.URL),
+		ExternalID:   idemKey,
+		TopicKey:     strings.TrimSpace(in.TopicKey),
+		Mode:         mode,
+		Local:        in.Local,
+		ReplyTracked: mode == store.EventModeWake,
 	}
 	eventMsg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:    tp.ID,
@@ -437,6 +438,10 @@ func (e *Engine) dispatchWakeEvent(
 		return EventResult{}, err
 	}
 	finalizeReceipt(action, true)
+	e.ingressMu.Lock()
+	e.ingressTopics.Store(tp.ID, true)
+	e.ingressMu.Unlock()
+	e.recordIngressReplies(tp.ID)
 	return EventResult{
 		Accepted:  true,
 		TopicID:   tp.ID,

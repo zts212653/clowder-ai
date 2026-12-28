@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Agent, type Message, type RoutingDecision } from "../../lib/api";
+import { isGroupHumanAgent } from "../../lib/groupMentions";
 import { inspectDraftMentions } from "../../lib/mentionDraft";
 import {
   computeDraftRoutingPreview,
@@ -206,7 +207,7 @@ export function useComposerRoutingPreview({
     if (isCatGroup) {
       const { mentionedAgentIds } = inspectDraftMentions(draftText, availAgents, presets);
       const targetAgentIds = availAgents
-        .filter((a) => mentionedAgentIds.has(a.id))
+        .filter((a) => mentionedAgentIds.has(a.id) && !isGroupHumanAgent(a))
         .map((a) => a.id);
       return {
         targetAgentIds,

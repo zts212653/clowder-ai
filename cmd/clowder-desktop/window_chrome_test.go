@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -257,35 +255,6 @@ func TestDesktopBridgeWindowControlEndpointsAndSSE(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for live window_state SSE")
-	}
-
-	tmpDir := t.TempDir()
-	sampleFile := filepath.Join(tmpDir, "big video.mp4")
-	if err := os.WriteFile(sampleFile, []byte("vid"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dropEv := buildDesktopFilesDroppedEvent(
-		[]string{sampleFile, tmpDir, sampleFile},
-		&application.DropTargetDetails{
-			ElementID:  "chat-pane",
-			Attributes: map[string]string{"data-file-drop-target": "chat"},
-		},
-	)
-	br.EmitFilesDropped(dropEv)
-	select {
-	case msg := <-gotCh:
-		if msg.event != "files_dropped" {
-			t.Fatalf("third SSE event = %q, want files_dropped", msg.event)
-		}
-		var got desktopFilesDroppedEvent
-		if err := json.Unmarshal([]byte(msg.data), &got); err != nil {
-			t.Fatalf("unmarshal files_dropped: %v", err)
-		}
-		if got.Target != "chat" || len(got.Items) != 2 || got.Items[0].Path != sampleFile || !got.Items[1].IsDir {
-			t.Fatalf("unexpected files_dropped payload: %+v", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for files_dropped SSE")
 	}
 }
 

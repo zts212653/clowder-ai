@@ -1116,3 +1116,105 @@ func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
 		t.Fatalf("Charlie unexpectedly received LAN-pushed file despite ErrRoomMembersChanged: %v", matches)
 	}
 }
+
+func TestGroupHumanMentionsAndQuoteWireCompat(t *testing.T) {
+	t.Parallel()
+	members := []store.CatGroupMember{
+		{
+			DeviceID:    "dev_a",
+			DisplayName: "刘政东",
+			Cats: []store.CatGroupCat{
+				{ID: "banban", Name: "斑斑"},
+				{ID: "xiaohei", Name: "小黑"},
+			},
+		},
+		{
+			DeviceID:    "dev_b",
+			DisplayName: "小黑",
+			Cats:        []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
+		},
+		{
+			DeviceID:    "dev_c",
+			DisplayName: "Bob Jones",
+		},
+	}
+
+	// 1. Human mention, @所有人, spaced human, and collision: bare @小黑 resolves ONLY to human dev_b,
+	// while @刘政东/小黑 resolves ONLY to dev_a's cat without matching human @刘政东.
+	mentions := ParseGroupMentionsForRoom("@小黑 @刘政东/小黑 @Bob-Jones @所有人 看下", members, false)
+	if !IsHumanMentioned(mentions, "dev_b", false) {
+		t.Fatalf("expected human dev_b to be mentioned: %+v", mentions)
+	}
+	if !IsHumanMentioned(mentions, "dev_c", false) {
+		t.Fatalf("expected spaced human dev_c to be mentioned: %+v", mentions)
+	}
+	if IsHumanMentioned(mentions, "dev_a", false) {
+		t.Fatalf("@刘政东/小黑 must NOT falsely mention human dev_a: %+v", mentions)
+	}
+	if !IsHumanMentioned(mentions, "dev_a", true) {
+		t.Fatalf("expected @所有人 to match dev_a when includeAll=true: %+v", mentions)
+	}
+	var catHits []GroupMention
+	for _, mn := range mentions {
+		if mn.Kind == "" || mn.Kind == GroupMentionKindCat {
+			catHits = append(catHits, mn)
+		}
+	}
+	if len(catHits) != 1 || catHits[0].DeviceID != "dev_a" || catHits[0].CatID != "xiaohei" {
+		t.Fatalf("expected only dev_a/xiaohei cat mention, got %+v", catHits)
+	}
+
+	// 2. Direct 1:1 chat disables @所有人/@all AND reserves broadcast keywords so a cat named
+	//    "所有人" cannot be woken by bare @所有人 (only qualified @Owner/所有人 matches it).
+	directMembers := []store.CatGroupMember{
+		members[0],
+		{DeviceID: "dev_b", DisplayName: "Lee", Cats: []store.CatGroupCat{{ID: "kitty", Name: "所有人"}}},
+	}
+	directMentions := ParseGroupMentionsForRoom("@所有人 @all ping", directMembers, true)
+	if IsHumanMentioned(directMentions, "dev_a", true) || len(directMentions) != 0 {
+		t.Fatalf("expected 1:1 direct chat to ignore bare @all/@所有人 even for cat named 所有人, got %+v", directMentions)
+	}
+	qualifiedDirect := ParseGroupMentionsForRoom("@Lee/所有人 ping", directMembers, true)
+	if len(qualifiedDirect) != 1 || qualifiedDirect[0].CatID != "kitty" {
+		t.Fatalf("expected qualified @Lee/所有人 to match cat in 1:1 direct chat, got %+v", qualifiedDirect)
+	}
+
+	// 3. Wire quote strips local MessageID and preserves v2 E2EE signature verification.
+	id, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := WireMessage{
+		Version:    1,
+		Kind:       "chat",
+		SenderKind: "human",
+		SenderName: "刘政东",
+		Text:       "赞同这个方案",
+		Mentions:   mentions,
+		Quote: store.StripLocalQuoteID(&store.MessageQuote{
+			MessageID:      "local-secret-uuid",
+			GroupMsgID:     "gm_orig_1",
+			Seq:            7,
+			SenderKind:     "human",
+			SenderDeviceID: "dev_b",
+			SenderName:     "小黑",
+			Snippet:        "原消息摘要",
+		}),
+	}
+	signed, err := SignGroupWireMessage(id, "rg_q", 1, "gm_reply_2", wire)
+	if err != nil {
+		t.Fatalf("SignGroupWireMessage: %v", err)
+	}
+	_, _, opened, err := OpenGroupWirePayload("rg_q", 1, "gm_reply_2", signed, "", "", func(devID string) ([]byte, bool) {
+		if devID == id.DeviceID() {
+			return id.PublicBytes(), true
+		}
+		return nil, false
+	})
+	if err != nil {
+		t.Fatalf("OpenGroupWirePayload: %v", err)
+	}
+	if opened.Quote == nil || opened.Quote.MessageID != "" || opened.Quote.GroupMsgID != "gm_orig_1" || opened.Quote.Seq != 7 {
+		t.Fatalf("unexpected roundtripped wire quote: %+v", opened.Quote)
+	}
+}

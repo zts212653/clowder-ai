@@ -9,7 +9,10 @@ import {
   type CatGroupWakePolicy,
   type FriendView,
 } from "../../lib/api";
-import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
+import {
+  formatGroupHumanMentionHandle,
+  resolveGroupMemberOwnerTags,
+} from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import {
   isDirectFriendGroup,
@@ -66,19 +69,40 @@ function GroupMembersSection({
           const isMe = m.deviceId === myDeviceId;
           const displayName = m.displayName || m.deviceId.slice(0, 8);
           const ownerTag = ownerTags.get(m.deviceId.trim()) ?? displayName;
+          const humanHandle = formatGroupHumanMentionHandle(ownerTag);
+          const canMentionHuman = !isDirect && !isMe && Boolean(humanHandle);
           return (
             <div key={m.deviceId} className="grp-member-row">
               <div className="grp-member-top">
-                <HumanAvatar
-                  name={displayName}
-                  avatar={m.avatar}
-                  size={24}
-                  badge={<span className={`grp-h-dot${m.online || isMe ? " is-online" : ""}`} />}
-                />
-                <span className="grp-member-name">
-                  {ownerTag}
-                  {isMe ? L("（我）", " (You)") : ""}
-                </span>
+                {canMentionHuman ? (
+                  <button
+                    type="button"
+                    className="grp-member-mention-btn"
+                    title={L(`点击 @${humanHandle}`, `Click to @${humanHandle}`)}
+                    onClick={() => onMentionCat(`@${humanHandle} `)}
+                  >
+                    <HumanAvatar
+                      name={displayName}
+                      avatar={m.avatar}
+                      size={24}
+                      badge={<span className={`grp-h-dot${m.online ? " is-online" : ""}`} />}
+                    />
+                    <span className="grp-member-name">{ownerTag}</span>
+                  </button>
+                ) : (
+                  <>
+                    <HumanAvatar
+                      name={displayName}
+                      avatar={m.avatar}
+                      size={24}
+                      badge={<span className={`grp-h-dot${m.online || isMe ? " is-online" : ""}`} />}
+                    />
+                    <span className="grp-member-name">
+                      {ownerTag}
+                      {isMe ? L("（我）", " (You)") : ""}
+                    </span>
+                  </>
+                )}
                 <span className="grp-member-status">
                   {m.online || isMe ? L("在线", "Online") : L("离线", "Offline")}
                 </span>

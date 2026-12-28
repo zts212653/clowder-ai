@@ -18,7 +18,7 @@ LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
 	bash scripts/test-build.sh
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/health/health_scripts.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
 	node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
@@ -278,6 +278,7 @@ telemetry:
 # Run fast AST anti-rot ratchet guard via CatScoop (hard-fail on new bloat/regression).
 health-check:
 	node scripts/catscoop.mjs check
+	@node scripts/health/review_warn.mjs
 
 # Print Top N AST complexity hotspots, monoliths, and package hubs for refactoring discovery.
 # Usage: make health-hotspots [TOP=15] [FLAGS="--lang go --json"]

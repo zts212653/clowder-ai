@@ -35,7 +35,18 @@ var (
 		"stream ended before ",
 		"stream ended without ",
 	}
+	// acpStandaloneInterceptMessages lists fixed plain-text interception notices
+	// emitted as normal agent_message_chunk replies by ACP CLIs (e.g. Cursor ACP)
+	// instead of JSON-RPC errors. Matched only when the entire turn consists solely
+	// of one of these exact notices (no prior prose, thinking, tools, or images).
+	acpStandaloneInterceptMessages = []string{
+		"upgrade your plan to continue",
+		"add a payment method to continue",
+		"please sign in to continue",
+	}
 )
+
+const maxACPStandaloneInterceptBytes = 128
 
 func acpSupportsMidTurnPrompts(meta map[string]any) bool {
 	if len(meta) == 0 {
@@ -83,6 +94,7 @@ func acpIsAuthError(err error) bool {
 	return strings.Contains(low, "authentication required") ||
 		strings.Contains(low, "not logged in") ||
 		strings.Contains(low, "not signed in") ||
+		strings.Contains(low, "please sign in to continue") ||
 		strings.Contains(low, "api key is missing") ||
 		acpAuthWordRe.MatchString(raw)
 }
@@ -156,11 +168,46 @@ func isACPExecutorErrorLine(line string, hasWarnPrefix bool) bool {
 	if !hasWarnPrefix {
 		return false
 	}
-	if acpStatusCodeErrorRe.MatchString(line) || acpHTTPStatusErrorRe.MatchString(line) {
+	if acpStatusCodeErrorRe.MatchString(line) || acpHTTPStatusErrorRe.MatchString(line) || extractACPStandaloneIntercept(line) != "" {
 		return true
 	}
 	for _, prefix := range acpWarnErrorPrefixes {
 		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractACPStandaloneIntercept returns the trimmed notice text if the entire
+// turn consists solely of a known plain-text ACP interception notice.
+func extractACPStandaloneIntercept(wholeTurn string) string {
+	trimmed := strings.TrimSpace(wholeTurn)
+	if trimmed == "" || len(trimmed) > maxACPStandaloneInterceptBytes || strings.ContainsAny(trimmed, "\r\n") {
+		return ""
+	}
+	norm := strings.TrimSuffix(trimmed, ".")
+	for _, msg := range acpStandaloneInterceptMessages {
+		if strings.EqualFold(norm, msg) {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// canExtendToACPStandaloneIntercept reports whether s could still become a
+// standalone ACP interception notice as more chunks arrive.
+func canExtendToACPStandaloneIntercept(s string) bool {
+	if len(s) > maxACPStandaloneInterceptBytes {
+		return false
+	}
+	rest := strings.TrimLeft(s, " \t\r\n")
+	if rest == "" || extractACPStandaloneIntercept(rest) != "" {
+		return true
+	}
+	lower := strings.ToLower(rest)
+	for _, msg := range acpStandaloneInterceptMessages {
+		if strings.HasPrefix(msg, lower) {
 			return true
 		}
 	}

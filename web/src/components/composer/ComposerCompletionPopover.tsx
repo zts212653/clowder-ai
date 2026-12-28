@@ -12,6 +12,7 @@ import type { RefObject } from "react";
 import type { CompletionKind } from "../../lib/composerCompletion";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import type { HashCandidate, MentionCandidate } from "./useComposerCompletion";
 
 interface ComposerCompletionPopoverProps {
@@ -58,7 +59,15 @@ function MentionCandidateRow({
       {item.agent ? (
         <>
           <span className="mention-member-left">
-            <AgentAvatar agent={item.agent} size={AVATAR_SIZE.control} showHarnessCorner />
+            {item.isHuman ? (
+              <HumanAvatar
+                name={item.label}
+                avatar={item.agent.avatar}
+                size={AVATAR_SIZE.control}
+              />
+            ) : (
+              <AgentAvatar agent={item.agent} size={AVATAR_SIZE.control} showHarnessCorner />
+            )}
             <span className="mention-member-stack">
               <span className="mention-member-top">
                 <strong className="mention-item-handle">@{item.handle}</strong>

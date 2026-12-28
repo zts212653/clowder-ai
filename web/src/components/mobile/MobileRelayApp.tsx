@@ -255,7 +255,9 @@ interface MobileRelayMainBodyProps {
   derived: ReturnType<typeof useMobileRelayDerived>;
   mobileTimelineMentionAgents: import("../../lib/api").Agent[];
   mobileComposerAgents: import("../../lib/api").Agent[];
+  isCatGroup?: boolean;
   activeGroupMembers?: readonly import("../../lib/api").CatGroupMember[];
+  myDeviceId?: string;
   activeGroupWakePolicy?: string;
   activeGroupIsDirect?: boolean;
   activeTopicTitleOverride?: string;
@@ -306,7 +308,10 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         <MobileTimelineView
           activeHost={host.activeHost} activeTopic={session.activeTopic}
           agents={host.agents} mentionAgents={p.mobileTimelineMentionAgents}
-          composerAgents={p.mobileComposerAgents} groupMembers={p.activeGroupMembers}
+          composerAgents={p.mobileComposerAgents}
+          isCatGroup={p.isCatGroup}
+          groupMembers={p.activeGroupMembers}
+          myDeviceId={p.myDeviceId}
           groupWakePolicy={p.activeGroupWakePolicy}
           groupIsDirect={p.activeGroupIsDirect}
           onTightenGroupPolicy={p.onTightenGroupPolicy}
@@ -486,6 +491,7 @@ function useMobileActiveGroup(
 
   return {
     activeGroup,
+    myDeviceId,
     handleTightenGroupPolicy,
     activeGroupIsDirect,
     activeTopicTitleOverride,
@@ -583,6 +589,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const derived = useMobileRelayDerived(host, session, timelineItems, lightboxImg);
   const {
     activeGroup,
+    myDeviceId,
     handleTightenGroupPolicy,
     activeGroupIsDirect,
     activeTopicTitleOverride,
@@ -613,7 +620,10 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 inTopicView={inTopicView} activeTab={activeTab} workbenchSection={workbenchSection}
                 host={host} session={session} scroll={scroll} derived={derived}
                 mobileTimelineMentionAgents={mobileTimelineMentionAgents}
-                mobileComposerAgents={mobileComposerAgents} activeGroupMembers={activeGroup?.members}
+                mobileComposerAgents={mobileComposerAgents}
+                isCatGroup={Boolean(activeGroup)}
+                activeGroupMembers={activeGroup?.members}
+                myDeviceId={myDeviceId}
                 activeGroupWakePolicy={activeGroup?.wakePolicy}
                 activeGroupIsDirect={activeGroupIsDirect}
                 activeTopicTitleOverride={activeTopicTitleOverride}

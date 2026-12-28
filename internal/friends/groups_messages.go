@@ -207,6 +207,11 @@ func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolve
 // SendHumanMessage encrypts and appends a human message (with optional already-uploaded files) to the room.
 // Optional allowedMembers binds the hub append to that roster so concurrent room joins fail closed with relay.ErrRoomMembersChanged.
 func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text string, files []GroupFileRef, allowedMembers ...string) (relay.RoomMessageRecord, WireMessage, error) {
+	return m.SendHumanMessageWithQuote(ctx, groupID, text, files, nil, allowedMembers...)
+}
+
+// SendHumanMessageWithQuote encrypts and appends a human message with an optional structured quote.
+func (m *GroupManager) SendHumanMessageWithQuote(ctx context.Context, groupID, text string, files []GroupFileRef, quote *store.MessageQuote, allowedMembers ...string) (relay.RoomMessageRecord, WireMessage, error) {
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
 		return relay.RoomMessageRecord{}, WireMessage{}, err
@@ -217,13 +222,15 @@ func (m *GroupManager) SendHumanMessage(ctx context.Context, groupID, text strin
 	}
 	myName, _, _ := m.localProfile(ctx)
 	members := m.resolvedMembers(ctx, g)
+	isDirect := m.IsDirectChatWithMembers(g, members)
 	wire := WireMessage{
 		Version:    1,
 		Kind:       "chat",
 		SenderKind: "human",
 		SenderName: myName,
+		Quote:      store.StripLocalQuoteID(quote),
 		Text:       text,
-		Mentions:   ParseGroupMentions(text, members),
+		Mentions:   ParseGroupMentionsForRoom(text, members, isDirect),
 		Files:      files,
 	}
 	rec, err := m.sendWireMessage(ctx, g, wire, allowedMembers...)
@@ -249,6 +256,7 @@ func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catNa
 	}
 	myName, _, _ := m.localProfile(ctx)
 	members := m.resolvedMembers(ctx, g)
+	isDirect := m.IsDirectChatWithMembers(g, members)
 	wire := WireMessage{
 		Version:    1,
 		Kind:       "chat",
@@ -260,7 +268,7 @@ func (m *GroupManager) SendCatMessage(ctx context.Context, groupID, catID, catNa
 		CatAdapter: strings.TrimSpace(catAdapter),
 		ReplyTo:    strings.TrimSpace(replyTo),
 		Text:       text,
-		Mentions:   ParseGroupMentions(text, members),
+		Mentions:   ParseGroupMentionsForRoom(text, members, isDirect),
 		Files:      files,
 	}
 	rec, err := m.sendWireMessage(ctx, g, wire, allowedMembers...)

@@ -407,6 +407,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/artifacts/mcp":                     relayPolicyLocalOnly,
 	"PUT /api/v1/artifacts/mcp":                      relayPolicyOwnedNodeOnly,
 	"POST /api/v1/ingest/{sourceId}":                 relayPolicyLocalOnly,
+	"GET /api/v1/ingest/{sourceId}/events":           relayPolicyLocalOnly,
+	"GET /api/v1/local/events/{sourceId}/events":     relayPolicyLocalOnly,
 	"POST /api/v1/local/events":                      relayPolicyLocalOnly,
 	"POST /api/v1/local/handover":                    relayPolicyLocalOnly,
 	"POST /api/v1/local/planned-restart":             relayPolicyLocalOnly,

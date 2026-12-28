@@ -23,6 +23,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
@@ -361,6 +362,7 @@ func runServer(args []string, defaultDB string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	procutil.SanitizeProcessEnvForDaemon()
 	if storage.FactoryResetPending(*dataPath) {
 		return fmt.Errorf("factory reset in progress")
 	}

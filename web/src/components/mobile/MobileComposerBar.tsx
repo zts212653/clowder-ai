@@ -17,10 +17,12 @@ import type { ReactNode } from "react";
 import type { Agent, DeliveryMode } from "../../lib/api";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { classifyFileRefMediaKind } from "../../lib/fileRef";
+import { isGroupHumanAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { AVATAR_SIZE, AgentAvatar, type resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { RelayImage } from "../../ui/RelayImage";
 import { formatAttSize } from "./MobileMessageParts";
 import type { PrimaryEffortDisplay } from "./useMobileComposerRouting";
@@ -124,6 +126,7 @@ export interface InlineMentionCandidate {
   handle: string;
   label: string;
   aliases: string[];
+  isHuman?: boolean;
   spec: ReturnType<typeof resolveFormattedAgentRuntime> | null;
   agent: Agent | undefined;
 }
@@ -150,7 +153,15 @@ export function MobileComposerInlineMentions({
           onClick={() => onSelect(item)}
         >
           {item.agent ? (
-            <AgentAvatar agent={item.agent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            item.isHuman || isGroupHumanAgent(item.agent) ? (
+              <HumanAvatar
+                name={item.label}
+                avatar={item.agent.avatar}
+                size={AVATAR_SIZE.compact}
+              />
+            ) : (
+              <AgentAvatar agent={item.agent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            )
           ) : (
             <span className="m-inline-all-ico">
               <Users size={12} />
@@ -252,7 +263,11 @@ function MobileComposerLeftControls({
         <span className="m-av-stack">
           {stackAgents.map((a) => (
             <span key={a.id} className="m-av-stack-item">
-              <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+              {isGroupHumanAgent(a) ? (
+                <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.compact} />
+              ) : (
+                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+              )}
             </span>
           ))}
           {stackOverflow > 0 && <span className="m-av-stack-more">+{stackOverflow}</span>}

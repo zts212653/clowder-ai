@@ -444,3 +444,44 @@ func (s *Store) UpdateMessageEventMeta(ctx context.Context, messageID string, me
 	`, raw, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
 	return err
 }
+
+// FindGroupMessageByQuote resolves a cross-host group MessageQuote (matching EventMeta.ExternalID
+// first, then EventMeta.TopicKey == "group_seq:<seq>") to a local message inside topicID.
+// When GroupMsgID is set and not found by ExternalID, a group_seq fallback is only accepted for
+// legacy rows without an ExternalID so a mismatched global ID never binds to an unrelated message.
+func (s *Store) FindGroupMessageByQuote(ctx context.Context, topicID string, q MessageQuote) (Message, error) {
+	tid := strings.TrimSpace(topicID)
+	if tid == "" {
+		return Message{}, ErrNotFound
+	}
+	gid := strings.TrimSpace(q.GroupMsgID)
+	if gid != "" {
+		msg, err := s.querySingleMessage(ctx, s.db, func(cols string) string {
+			return `SELECT ` + cols + ` FROM messages WHERE topic_id = ? AND json_valid(event_meta_json) AND json_extract(event_meta_json, '$.externalId') = ? LIMIT 1`
+		}, tid, gid)
+		if err == nil {
+			return msg, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Message{}, err
+		}
+	}
+	if q.Seq > 0 {
+		key := fmt.Sprintf("group_seq:%d", q.Seq)
+		msg, err := s.querySingleMessage(ctx, s.db, func(cols string) string {
+			return `SELECT ` + cols + ` FROM messages WHERE topic_id = ? AND json_valid(event_meta_json) AND json_extract(event_meta_json, '$.topicKey') = ? LIMIT 1`
+		}, tid, key)
+		if err == nil {
+			if gid != "" && msg.EventMeta != nil {
+				if existing := strings.TrimSpace(msg.EventMeta.ExternalID); existing != "" && existing != gid {
+					return Message{}, ErrNotFound
+				}
+			}
+			return msg, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Message{}, err
+		}
+	}
+	return Message{}, ErrNotFound
+}

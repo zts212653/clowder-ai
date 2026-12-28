@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 func findExposedCatByID(exposed []FriendCat, agentID string) (FriendCat, bool) {
@@ -80,6 +81,33 @@ func (m *Manager) sealIncomingMessageAck(
 	return SealPacket(id, friend.DeviceID, expectedPub, KindReply, ackBytes)
 }
 
+// sanitizeDirectWireQuote prepares a structured quote for 1:1 P2P direct chat transmission:
+// strips local MessageID, clears Seq/GroupMsgID (direct chat has no shared room sequence), and
+// clears SenderName for peer-authored quotes so local friend remarks never cross the wire.
+func sanitizeDirectWireQuote(raw *store.MessageQuote, myDeviceID string) *store.MessageQuote {
+	q := store.StripLocalQuoteID(raw)
+	if q == nil {
+		return nil
+	}
+	q.Seq = 0
+	q.GroupMsgID = ""
+	myID := strings.TrimSpace(myDeviceID)
+	if myID == "" || strings.TrimSpace(q.SenderDeviceID) != myID {
+		q.SenderName = ""
+	}
+	return store.SanitizeMessageQuote(q)
+}
+
+func sanitizeIncomingDirectQuote(raw *store.MessageQuote) *store.MessageQuote {
+	q := store.StripLocalQuoteID(raw)
+	if q == nil {
+		return nil
+	}
+	q.Seq = 0
+	q.GroupMsgID = ""
+	return store.SanitizeMessageQuote(q)
+}
+
 func (m *Manager) processIncomingDirectChat(
 	ctx context.Context,
 	id *relay.IdentityKey,
@@ -112,6 +140,7 @@ func (m *Manager) processIncomingDirectChat(
 			CatColor:    sanitizeDisplayLabel(req.CatColor, 24),
 			CatAdapter:  sanitizeDisplayLabel(req.CatAdapter, 32),
 			ReplyTo:     sanitizeDisplayLabel(req.ReplyTo, 48),
+			Quote:       sanitizeIncomingDirectQuote(req.Quote),
 			Mentions:    req.Mentions,
 			Text:        req.Text,
 			Files:       req.Files,

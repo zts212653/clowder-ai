@@ -1,7 +1,7 @@
 import { AtSign, Check, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Agent, DetectedHarness, RoutingDecision } from "../../lib/api";
-import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
+import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import {
   clearMentionsInDraft,
@@ -12,11 +12,13 @@ import {
 import { summarizeRoutingPreview } from "../../lib/routingPreview";
 import { useUIStyle } from "../../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import "./MemberMentionPicker.css";
 
 interface MemberMentionPickerProps {
   agents: Agent[];
   isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   harnesses?: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   draft: string;
@@ -44,7 +46,11 @@ function AvatarStack({
     >
       {agents.map((a) => (
         <span key={a.id} className="mention-stack-item">
-          <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+          {isGroupHumanAgent(a) ? (
+            <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.compact} />
+          ) : (
+            <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+          )}
         </span>
       ))}
       {overflowCount > 0 && <span className="mention-stack-more">+{overflowCount}</span>}
@@ -141,16 +147,19 @@ function MentionPickerMemberRow({
   onToggle: () => void;
 }) {
   const { L } = useI18n();
+  const isHuman = isCatGroup && isGroupHumanAgent(agent);
   const isRemoteGroupCat = isCatGroup && isGroupRemoteCatAgent(agent);
   const spec = resolveFormattedAgentRuntime(agent, harnesses, effortOverride);
-  const quotaHint = !isRemoteGroupCat && agent.quotaExhausted
+  const quotaHint = !isHuman && !isRemoteGroupCat && agent.quotaExhausted
     ? agent.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
     : "";
-  const rowTitle = isRemoteGroupCat
-    ? `@${agent.name}`
-    : quotaHint
-      ? `${spec.fullText} · ${quotaHint}`
-      : spec.fullText;
+  const rowTitle = isHuman
+    ? `@${agent.name} · ${L("仅提醒群友，不唤醒猫", "Notify member only, won't wake cats")}`
+    : isRemoteGroupCat
+      ? `@${agent.name}`
+      : quotaHint
+        ? `${spec.fullText} · ${quotaHint}`
+        : spec.fullText;
   return (
     <button
       type="button"
@@ -161,7 +170,11 @@ function MentionPickerMemberRow({
       onClick={onToggle}
     >
       <span className="member-pop-left">
-        <AgentAvatar agent={agent} size={AVATAR_SIZE.control} showHarnessCorner={!isRemoteGroupCat} />
+        {isHuman ? (
+          <HumanAvatar name={agent.displayName || agent.name} avatar={agent.avatar} size={AVATAR_SIZE.control} />
+        ) : (
+          <AgentAvatar agent={agent} size={AVATAR_SIZE.control} showHarnessCorner={!isRemoteGroupCat} />
+        )}
         <span className="member-pop-stack">
           <span className="member-pop-top">
             <span className="member-pop-name">{agent.displayName}</span>
@@ -177,7 +190,13 @@ function MentionPickerMemberRow({
             )}
           </span>
           <span className="member-pop-sub">
-            {isRemoteGroupCat ? (
+            {isHuman ? (
+              <span className="member-pop-model">
+                {agent.model === "online"
+                  ? L(`@${agent.name} · 在线 · 仅提醒`, `@${agent.name} · Online · notify only`)
+                  : L(`@${agent.name} · 离线 · 仅提醒`, `@${agent.name} · Offline · notify only`)}
+              </span>
+            ) : isRemoteGroupCat ? (
               <span className="member-pop-model">
                 {L(`@${agent.name} · 对方的猫`, `@${agent.name} · Peer's cat`)}
               </span>
@@ -198,7 +217,7 @@ function MentionPickerMemberRow({
         </span>
       </span>
       <span className="member-pop-right">
-        {!isRemoteGroupCat && spec.effortPart && (
+        {!isHuman && !isRemoteGroupCat && spec.effortPart && (
           <span
             className={`runtime-effort-kbd${spec.effortSource === "topic" ? " is-overridden" : ""}`}
             data-effort-tier={spec.effortTier ?? undefined}
@@ -215,6 +234,7 @@ function MentionPickerMemberRow({
 interface MentionPickerMenuProps {
   agents: Agent[];
   isCatGroup: boolean;
+  isDirectFriendChat: boolean;
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   placement: "up" | "down";
@@ -232,6 +252,7 @@ interface MentionPickerMenuProps {
 function MentionPickerMenu({
   agents,
   isCatGroup,
+  isDirectFriendChat,
   harnesses,
   agentEfforts,
   placement,
@@ -246,6 +267,9 @@ function MentionPickerMenu({
   onToggleAll,
 }: MentionPickerMenuProps) {
   const { L } = useI18n();
+  const groupHumans = isCatGroup ? agents.filter((a) => isGroupHumanAgent(a)) : [];
+  const groupCats = isCatGroup ? agents.filter((a) => !isGroupHumanAgent(a)) : agents;
+  const showAllRow = !isCatGroup || !isDirectFriendChat;
   return (
     <div
       className={`member-pop${placement === "down" ? " is-down" : " is-up"}`}
@@ -255,7 +279,9 @@ function MentionPickerMenu({
       <div className="member-pop-head">
         <span>
           {isCatGroup
-            ? L("对话中可唤醒的猫", "Cats in this chat")
+            ? isDirectFriendChat
+              ? L("对话中可唤醒的猫", "Cats in this chat")
+              : L("提醒群友或唤醒猫", "Mention people or cats")
             : L("选择要呼叫的成员", "Mention members")}
         </span>
         {hasExplicitDraft || summaryKind === "explicit" ? (
@@ -268,7 +294,21 @@ function MentionPickerMenu({
       </div>
 
       <div className="member-pop-list">
-        {agents.map((a) => (
+        {groupHumans.map((a) => (
+          <MentionPickerMemberRow
+            key={a.id}
+            agent={a}
+            isCatGroup={isCatGroup}
+            harnesses={harnesses}
+            effortOverride={agentEfforts?.[a.id]}
+            selected={mentionedAgentIds.has(a.id)}
+            isImplicitHit={false}
+            summaryKind={summaryKind}
+            onToggle={() => onToggleAgent(a)}
+          />
+        ))}
+        {groupHumans.length > 0 && groupCats.length > 0 && <div className="member-pop-sep" />}
+        {groupCats.map((a) => (
           <MentionPickerMemberRow
             key={a.id}
             agent={a}
@@ -283,7 +323,7 @@ function MentionPickerMenu({
         ))}
       </div>
 
-      {!isCatGroup && (
+      {showAllRow && (
         <>
           <div className="member-pop-sep" />
 
@@ -298,8 +338,14 @@ function MentionPickerMenu({
               <span className="member-pop-all-ico">
                 <Users size={13.5} />
               </span>
-              <span className="member-pop-name">{L("全体成员", "All members")}</span>
-              <span className="member-pop-sub">{L("@all 并行", "@all parallel")}</span>
+              <span className="member-pop-name">
+                {isCatGroup ? L("所有人", "Everyone") : L("全体成员", "All members")}
+              </span>
+              <span className="member-pop-sub">
+                {isCatGroup
+                  ? L("仅提醒群友 · 不唤醒猫", "Notify people only")
+                  : L("@all 并行", "@all parallel")}
+              </span>
             </span>
             {mentionedAll && <Check size={13} className="member-pop-check" />}
           </button>
@@ -354,17 +400,27 @@ function computeMentionPickerDisplay(
   mentionedAll: boolean,
   summary: ReturnType<typeof summarizeRoutingPreview>,
   open: boolean,
+  isCatGroup: boolean,
 ) {
   const hasExplicitDraft = mentionedAll || selectedAgents.length > 0;
-  const isExplicit = summary.kind === "explicit" || (summary.kind === "empty" && hasExplicitDraft);
-  const explicitTargets =
-    summary.kind === "explicit" ? summary.targets : mentionedAll ? agents : selectedAgents;
+  const isExplicit = summary.kind === "explicit" || hasExplicitDraft;
+  const explicitTargets = isCatGroup && hasExplicitDraft
+    ? mentionedAll
+      ? agents.filter((a) => isGroupHumanAgent(a))
+      : selectedAgents
+    : summary.kind === "explicit"
+      ? summary.targets
+      : mentionedAll
+        ? agents
+        : selectedAgents;
   const displayTargets =
-    summary.kind === "fallback" || summary.kind === "steer" ? summary.targets : explicitTargets;
+    !hasExplicitDraft && (summary.kind === "fallback" || summary.kind === "steer")
+      ? summary.targets
+      : explicitTargets;
   const stackAgents = displayTargets.slice(0, 4);
   const overflowCount = Math.max(0, displayTargets.length - 4);
   const isAllExplicit =
-    isExplicit && (summary.kind === "explicit" ? summary.allSelected : mentionedAll);
+    isExplicit && (isCatGroup ? mentionedAll : summary.kind === "explicit" ? summary.allSelected : mentionedAll);
   const implicitTargetIds = new Set(
     summary.kind === "fallback" || summary.kind === "steer" ? summary.targets.map((a) => a.id) : [],
   );
@@ -386,6 +442,7 @@ function computeMentionPickerDisplay(
 export function MemberMentionPicker({
   agents,
   isCatGroup = false,
+  isDirectFriendChat = false,
   harnesses = [],
   agentEfforts,
   draft,
@@ -413,7 +470,7 @@ export function MemberMentionPicker({
     [routingPreview, agents],
   );
 
-  if (agents.length === 0) return null;
+  if (agents.length === 0 && (!isCatGroup || isDirectFriendChat)) return null;
 
   const view = computeMentionPickerDisplay(
     agents,
@@ -421,6 +478,7 @@ export function MemberMentionPicker({
     mentionedAll,
     summary,
     open,
+    isCatGroup,
   );
   const triggerTitle = resolveMentionTriggerTitle(summary, mentionedAll, selectedAgents, L);
 
@@ -449,6 +507,7 @@ export function MemberMentionPicker({
         <MentionPickerMenu
           agents={agents}
           isCatGroup={isCatGroup}
+          isDirectFriendChat={isDirectFriendChat}
           harnesses={harnesses}
           agentEfforts={agentEfforts}
           placement={placement}
@@ -467,7 +526,14 @@ export function MemberMentionPicker({
             onFocusInput?.();
           }}
           onToggleAll={() => {
-            onDraftChange(toggleAllMentionInDraft(draft, agents, presets));
+            onDraftChange(
+              toggleAllMentionInDraft(
+                draft,
+                agents,
+                presets,
+                isCatGroup ? L("所有人", "everyone") : "all",
+              ),
+            );
             onFocusInput?.();
           }}
         />

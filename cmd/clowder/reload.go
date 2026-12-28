@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
@@ -209,6 +210,7 @@ func spawnSuccessorServer(startExe, exeOverride, addr, dataPath string, managedB
 		args = append(args, "--managed-by-desktop")
 	}
 	cmd := exec.Command(exe, args...)
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil

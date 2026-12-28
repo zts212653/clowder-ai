@@ -21,7 +21,7 @@ interface SelectionQuoteState {
 export interface SelectionQuotePopoverProps {
   containerRef: RefObject<HTMLElement | null>;
   resolveSource: (range: Range, selectedText: string) => QuoteSource | null;
-  onQuote: (quoteBlock: string) => void;
+  onQuote: (quoteBlock: string, selectedText: string, source: QuoteSource) => void;
   disabled?: boolean;
 }
 
@@ -213,7 +213,7 @@ export function SelectionQuotePopover({
     window.getSelection()?.removeAllRanges();
     setState(null);
     if (quoteBlock) {
-      onQuoteRef.current(quoteBlock);
+      onQuoteRef.current(quoteBlock, active.text, active.source);
     }
   };
 

@@ -140,21 +140,37 @@ func TestEndlessModeLongBackoffRetriesUntilSuccess(t *testing.T) {
 
 func TestEndlessModeAuthFailureStillStops(t *testing.T) {
 	t.Parallel()
-	var attempts atomic.Int32
-	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		attempts.Add(1)
-		emit(runtime.Event{Kind: runtime.EventError, Err: "HTTP 401 Unauthorized: invalid api key"})
-	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
+	for _, tc := range []struct {
+		name, errText, wantSummary string
+	}{
+		{"http 401 auth", "HTTP 401 Unauthorized: invalid api key", "登录或鉴权失效"},
+		{"cursor sign in intercept", "Please sign in to continue", "登录或鉴权失效"},
+		{"cursor upgrade plan intercept", "Upgrade your plan to continue", "配额或额度已用尽"},
+		{"cursor payment method intercept", "Add a payment method to continue", "配额或额度已用尽"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				attempts.Add(1)
+				emit(runtime.Event{Kind: runtime.EventError, Err: tc.errText})
+			})
+			eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
 
-	tp := mustTopic(t, st, store.Topic{Title: "鉴权失败必停测试", LeadAgentID: "claude", EndlessMode: true})
-	mustPostWait(t, eng, tp.ID, "开始")
+			tp := mustTopic(t, st, store.Topic{Title: "致命失败必停-" + tc.name, LeadAgentID: "claude", EndlessMode: true})
+			mustPostWait(t, eng, tp.ID, "开始")
 
-	if attempts.Load() != 1 {
-		t.Fatalf("expected auth error to fail immediately without endless looping, got %d attempts", attempts.Load())
-	}
-	if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicError {
-		t.Fatalf("expected TopicError on auth failure, got %q", cur.Status)
+			if attempts.Load() != 1 {
+				t.Fatalf("expected fatal error to stop immediately without endless looping, got %d attempts", attempts.Load())
+			}
+			cur := mustGetTopic(t, st, tp.ID)
+			if cur.Status != store.TopicError || !isEndlessFatalStatusNote(cur.StatusNote) || !strings.Contains(cur.StatusNote, tc.wantSummary) {
+				t.Fatalf("unexpected topic state: status=%q note=%q", cur.Status, cur.StatusNote)
+			}
+			msgs := mustMessages(t, st, tp.ID)
+			if last := msgs[len(msgs)-1]; last.Status != store.StatusError || last.Content != "" || !strings.Contains(last.ErrorText, tc.errText) {
+				t.Fatalf("unexpected final message: status=%q content=%q err=%q", last.Status, last.Content, last.ErrorText)
+			}
+		})
 	}
 }
 

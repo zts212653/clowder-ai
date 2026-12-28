@@ -12,15 +12,19 @@ import (
 )
 
 // messageSelectSQL builds the message column projection dynamically so legacy DBs
-// missing stream_rev remain readable.
+// missing stream_rev or quote_json remain readable.
 func (s *Store) messageSelectSQL() string {
 	streamRevExpr := "0 AS stream_rev"
 	if s.hasStreamRevCol {
 		streamRevExpr = "stream_rev"
 	}
+	quoteExpr := "'' AS quote_json"
+	if s.hasQuoteCol {
+		quoteExpr = "quote_json"
+	}
 	return `
 	id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
-	peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
+	peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, ` + quoteExpr + `, thinking,
 	tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
 	trigger_message_id, hop_depth, usage_json, error_text, ` + streamRevExpr + `, created_at, updated_at`
 }
@@ -83,16 +87,17 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	}
 	m.Seq = nextSeq
 
-	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON := marshalMessageMetaColumns(m)
+	m.Quote = SanitizeMessageQuote(m.Quote)
+	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON, quoteJSON := marshalMessageMetaColumns(m)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO messages (
 			id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
-			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, thinking,
+			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, quote_json, thinking,
 			tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
 			trigger_message_id, hop_depth, usage_json, error_text, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.TopicID, m.Seq, string(m.Channel), string(m.SenderType), m.SenderName, m.AgentID, m.RecipientAgentID,
-		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking,
+		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), quoteJSON, m.Thinking,
 		marshalBoundedToolEvents(m.ToolEvents), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
 		m.TriggerMessageID, m.HopDepth, usageJSON, m.ErrorText, formatSortableTimestamp(now),
 	)
@@ -112,7 +117,7 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	return m, nil
 }
 
-func marshalMessageMetaColumns(m Message) (usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON string) {
+func marshalMessageMetaColumns(m Message) (usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON, quoteJSON string) {
 	if m.Usage != nil {
 		usageJSON = marshalJSON(m.Usage, "")
 	}
@@ -124,6 +129,9 @@ func marshalMessageMetaColumns(m Message) (usageJSON, actionJSON, eventMetaJSON,
 	}
 	if m.ScheduleMeta != nil {
 		scheduleMetaJSON = marshalJSON(m.ScheduleMeta, "")
+	}
+	if m.Quote != nil {
+		quoteJSON = marshalJSON(m.Quote, "")
 	}
 	return
 }
@@ -219,7 +227,7 @@ func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
 }
 
 func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
-	usageJSON, actionJSON, _, _ := marshalMessageMetaColumns(m)
+	usageJSON, actionJSON, _, _, _ := marshalMessageMetaColumns(m)
 	if m.ToolEvents == nil {
 		m.ToolEvents = []ToolEvent{}
 	}
@@ -408,7 +416,7 @@ func mergeStoredWorkRefs(workRefsRaw string, next []WorkCardRef) []WorkCardRef {
 // Messages that already produced output at their seq stay anchored at their original position.
 func (s *Store) FinalizeMessage(ctx context.Context, m Message) (Message, error) {
 	now := s.nowUTC()
-	usageJSON, actionJSON, _, _ := marshalMessageMetaColumns(m)
+	usageJSON, actionJSON, _, _, _ := marshalMessageMetaColumns(m)
 	if m.ToolEvents == nil {
 		m.ToolEvents = []ToolEvent{}
 	}
@@ -536,11 +544,11 @@ func scanMessage(r scanner) (Message, error) {
 
 func scanMessageWithOpts(r scanner, rawToolEvents bool) (Message, error) {
 	var m Message
-	var channelRaw, peerDirRaw, senderRaw, statusRaw, attachmentsRaw, toolsRaw, actionRaw, workRefsRaw, eventMetaRaw, scheduleMetaRaw, usageRaw, createdRaw, updatedRaw string
+	var channelRaw, peerDirRaw, senderRaw, statusRaw, attachmentsRaw, quoteRaw, toolsRaw, actionRaw, workRefsRaw, eventMetaRaw, scheduleMetaRaw, usageRaw, createdRaw, updatedRaw string
 	var streamRev int64
 	err := r.Scan(
 		&m.ID, &m.TopicID, &m.Seq, &channelRaw, &senderRaw, &m.SenderName, &m.AgentID, &m.RecipientAgentID,
-		&m.PeerTopicID, &m.PeerTopicTitle, &peerDirRaw, &m.Content, &attachmentsRaw, &m.Thinking,
+		&m.PeerTopicID, &m.PeerTopicTitle, &peerDirRaw, &m.Content, &attachmentsRaw, &quoteRaw, &m.Thinking,
 		&toolsRaw, &actionRaw, &m.ApprovalID, &workRefsRaw, &eventMetaRaw, &scheduleMetaRaw, &m.RoutingNote, &m.PingReason, &statusRaw,
 		&m.TriggerMessageID, &m.HopDepth, &usageRaw, &m.ErrorText, &streamRev, &createdRaw, &updatedRaw,
 	)
@@ -560,6 +568,11 @@ func scanMessageWithOpts(r scanner, rawToolEvents bool) (Message, error) {
 	}
 	if attachmentsRaw != "" && attachmentsRaw != "[]" {
 		unmarshalJSON(attachmentsRaw, &m.Attachments)
+	}
+	if quoteRaw != "" {
+		var q MessageQuote
+		unmarshalJSON(quoteRaw, &q)
+		m.Quote = SanitizeMessageQuote(&q)
 	}
 	m.ToolEvents = []ToolEvent{}
 	if trimmedTools := strings.TrimSpace(toolsRaw); trimmedTools != "" && trimmedTools != "[]" {

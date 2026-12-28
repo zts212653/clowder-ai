@@ -95,6 +95,10 @@ func resolveMentionedLocalCatIDs(
 	out := make([]string, 0)
 	seen := make(map[string]struct{})
 	for _, mn := range mentions {
+		kind := strings.ToLower(strings.TrimSpace(mn.Kind))
+		if kind == friends.GroupMentionKindHuman || kind == friends.GroupMentionKindAll {
+			continue
+		}
 		if strings.TrimSpace(mn.DeviceID) != myDeviceID {
 			continue
 		}
@@ -149,7 +153,7 @@ func (s *Server) previewFriendDirectRouting(ctx context.Context, tp store.Topic,
 		return dec
 	}
 	members, myAllowed, myCats := s.buildDirectFriendVirtualMembers(ctx, f)
-	mentions := friends.ParseGroupMentions(content, members)
+	mentions := friends.ParseGroupMentionsForRoom(content, members, true)
 	localTargets := resolveMentionedLocalCatIDs(mentions, s.groupMyDeviceID(), myAllowed, myCats, "")
 	if len(localTargets) > 0 {
 		dec.TargetAgentIDs = localTargets
@@ -165,6 +169,7 @@ func (s *Server) handlePostFriendDirectMessage(
 	tp store.Topic,
 	senderName, content string,
 	attachments []store.Attachment,
+	quote *store.MessageQuote,
 ) {
 	fm := s.friendsManager()
 	if fm == nil || s.engine == nil {
@@ -187,7 +192,7 @@ func (s *Server) handlePostFriendDirectMessage(
 	}
 
 	members, myAllowed, myCats := s.buildDirectFriendVirtualMembers(r.Context(), f)
-	mentions := friends.ParseGroupMentions(content, members)
+	mentions := friends.ParseGroupMentionsForRoom(content, members, true)
 	localTargets := resolveMentionedLocalCatIDs(mentions, s.groupMyDeviceID(), myAllowed, myCats, "")
 
 	filePaths := make([]string, 0, len(attachments))
@@ -204,6 +209,7 @@ func (s *Server) handlePostFriendDirectMessage(
 		Text:           strings.TrimSpace(content),
 		FilePaths:      filePaths,
 		FileNames:      fileNames,
+		Quote:          store.StripLocalQuoteID(quote),
 		Mentions:       mentions,
 		DirectChat:     true,
 		DirectHuman:    true,
@@ -233,6 +239,7 @@ func (s *Server) handlePostFriendDirectMessage(
 		SenderName:          senderName,
 		Content:             content,
 		Attachments:         attachments,
+		Quote:               quote,
 		FriendDeviceID:      f.DeviceID,
 		FriendName:          f.Name,
 		Via:                 string(sendRes.Via),
@@ -258,7 +265,7 @@ func (s *Server) handleIncomingFriendDirectMessage(ctx context.Context, mgr *fri
 	// Union verified wire mentions (tolerating peer's local remark for us) with local text mentions,
 	// strictly intersected with cats exposed to this friend AND verified against visible text.
 	verifiedWire := resolveMentionedLocalCatIDs(msg.Mentions, myID, myAllowed, myCats, msg.Text)
-	parsedLocal := resolveMentionedLocalCatIDs(friends.ParseGroupMentions(msg.Text, members), myID, myAllowed, myCats, "")
+	parsedLocal := resolveMentionedLocalCatIDs(friends.ParseGroupMentionsForRoom(msg.Text, members, true), myID, myAllowed, myCats, "")
 	wakeIDs := make([]string, 0, len(verifiedWire)+len(parsedLocal))
 	seen := make(map[string]struct{}, len(verifiedWire)+len(parsedLocal))
 	for _, id := range append(verifiedWire, parsedLocal...) {
@@ -289,11 +296,14 @@ func (s *Server) handleIncomingFriendDirectMessage(ctx context.Context, mgr *fri
 	out, err := s.engine.DeliverFriendDirectIncoming(ctx, engine.FriendDirectIncomingDelivery{
 		FriendDeviceID:     msg.Friend.DeviceID,
 		FriendName:         msg.Friend.Name,
+		SelfDeviceID:       myID,
+		SelfName:           strings.TrimSpace(s.resolveUserProfile(ctx).Name),
 		FromHuman:          msg.FromHuman,
 		FromCatName:        msg.FromCatName,
 		CatColor:           msg.CatColor,
 		CatAdapter:         msg.CatAdapter,
 		ReplyTo:            msg.ReplyTo,
+		Quote:              msg.Quote,
 		Via:                string(msg.Via),
 		Text:               msg.Text,
 		PrepareAttachments: prepareAtts,
@@ -370,7 +380,7 @@ func (s *Server) handleFriendDirectCatReply(ctx context.Context, topicID string,
 		s.engine.PublishFriendDirectNotice(topicID, fmt.Sprintf("%s 当前已不再向 %s 开放，本条回复未同步给对方", catName, f.Name))
 		return
 	}
-	mentions := friends.ParseGroupMentions(text, members)
+	mentions := friends.ParseGroupMentionsForRoom(text, members, true)
 
 	_, sendErr := fm.SendMessage(sendCtx, friends.SendRequest{
 		FriendDeviceID: f.DeviceID,

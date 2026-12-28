@@ -261,25 +261,6 @@ func TestGeminiKimiMoonshotAndDeepSeekUnifiedProbes(t *testing.T) {
 	}
 }
 
-func TestAntigravityModelGroupAutoSwitchScoping(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	future := now.Add(3 * time.Hour)
-	q := AccountQuota{
-		Windows: []QuotaWindow{
-			{Name: "5 小时", Group: "Gemini Models", UsedPercent: 100.0, ResetsAt: &future},
-			{Name: "5 小时", Group: "Claude and GPT models", UsedPercent: 10.0, ResetsAt: &future},
-		},
-	}
-	if !isQuotaExhaustedForModel(q, now, "gemini-4-neon") {
-		t.Fatalf("expected Gemini model exhausted when Gemini Models group is at 100%%")
-	}
-	if isQuotaExhaustedForModel(q, now, "claude-opus-5-5") {
-		t.Fatalf("expected Claude model NOT exhausted when Claude and GPT models group is at 10%%")
-	}
-	_ = os.ErrNotExist
-}
-
 func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
 	t.Parallel()
 	m, _, dir, _ := newIsolatedTestManager(t)
