@@ -703,7 +703,7 @@ func TestPublicSteerEntriesDoNotInjectIntoQuietDM(t *testing.T) {
 	}
 	schedMsg, err := f.st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderSchedule, SenderName: "sched", Content: "scheduled prompt", Status: store.StatusComplete})
 	mustNoErr(t, err)
-	gotSched, err := f.eng.deliverScheduleMessage(ctx, tp, schedMsg, "sched", "scheduled prompt", "", []string{"codex"}, agents, false, false, i18n.LocaleZhCN)
+	gotSched, err := f.eng.deliverScheduleMessage(ctx, tp, schedMsg, "sched", "scheduled prompt", "", []string{"codex"}, agents, false, false, "", i18n.LocaleZhCN)
 	if err != nil || strings.Contains(gotSched.RoutingNote, "实时注入") {
 		t.Fatalf("scheduled task must not claim live steer into DM: note=%q err=%v", gotSched.RoutingNote, err)
 	}

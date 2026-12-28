@@ -622,7 +622,7 @@ func (e *Engine) resolveSpawnTargets(ctx context.Context, rawTargets []string, t
 	}
 	if len(out) > 0 {
 		if fromAgent {
-			if exhausted := findExhaustedAgents(out, allAgents); len(exhausted) > 0 {
+			if _, exhausted := splitExhausted(out, allAgents); len(exhausted) > 0 {
 				return nil, quotaExhaustedDelegationError(exhausted, e.resolvedLocale(ctx))
 			}
 		}

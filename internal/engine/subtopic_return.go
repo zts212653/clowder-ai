@@ -289,20 +289,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		returnTopicID = retTP.ID
 		note := routingNote
 		if aErr == nil && ag.QuotaExhausted {
-			reason := strings.TrimSpace(ag.QuotaExhaustedReason)
-			if reason == "" {
-				reason = i18n.Pick(loc, "额度已耗尽", "Quota exhausted")
-			}
-			skipNote := i18n.Pick(
-				loc,
-				fmt.Sprintf("%s 当前%s，已跳过自动唤醒", ag.DisplayName, reason),
-				fmt.Sprintf("%s is currently out of quota (%s); auto-wake skipped", ag.DisplayName, reason),
-			)
-			if note != "" {
-				note += " · " + skipNote
-			} else {
-				note = skipNote
-			}
+			note = joinNotes(note, quotaSkipWakeNote([]store.Agent{ag}, loc))
 		}
 		msg, mErr := e.store.CreateMessage(ctx, store.Message{
 			TopicID:     returnTopicID,
