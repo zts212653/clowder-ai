@@ -222,6 +222,16 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), [stop]);
   assert.deepEqual(signals(verify + four), [repair, stop]);
+  const rows = ["晋级新基线", "通过，保留 baseline-3", "通过，保留 #3", "通过，保留 v1", "保留旧版本"];
+  const dated = rows.map((state, i) => "| " + state + " | 2026-01-01T10:0" + i + ":00Z |\n");
+  assert.deepEqual(signals(complete + dated.join("")), [stop]);
+  const byTime = complete.replace("detail", "time");
+  const descending = dated.toReversed().join("");
+  assert.deepEqual(signals(complete + descending), [stop]);
+  assert.deepEqual(signals(byTime + descending), [stop]);
+  assert.deepEqual(signals(byTime + descending.replaceAll("2026-01-01T", "").replaceAll(":00Z", "")), [stop]);
+  assert.deepEqual(signals(byTime + "| 刷新基线 | 2026-01-01T10:05:00Z |\n" + descending), []);
+  assert.deepEqual(signals(complete + rows.map((s) => "| " + s + " | |\n").join("")), [stop]);
   const rejected = "| 已复验·驳回 | |\n| 已复验 | 破底线 |\n| 回退 | |\n| 未通过 | |\n";
   assert.deepEqual(signals(complete + rejected), [stop]);
   for (const row of ["| 晋级 | 原方案未晋级 |", "| 待复验 | |", pending, "| 待独立盲评 | 上轮失败 |"]) {
