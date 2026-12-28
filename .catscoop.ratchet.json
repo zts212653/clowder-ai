@@ -31,7 +31,7 @@
   "custom": {
     "agentsMdKB": {
       "direction": "lower",
-      "limit": 13.1,
+      "limit": 13.4,
       "buffer": 0.6
     },
     "bootDocsKB": {

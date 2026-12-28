@@ -24,6 +24,11 @@ test("resolveHighlightLanguage normalizes aliases and skips plaintext", () => {
   assert.equal(resolveHighlightLanguage("plaintext"), null);
   assert.equal(resolveHighlightLanguage("unknown-lang-xyz"), null);
   assert.equal(resolveHighlightLanguage(""), null);
+  // Prototype property names must never resolve to inherited Object.prototype functions.
+  for (const protoKey of ["constructor", "__proto__", "toString", "valueOf", "hasOwnProperty"]) {
+    assert.equal(resolveHighlightLanguage(protoKey), null);
+    assert.equal(highlightCodeSync("<b>x</b>", protoKey), "&lt;b&gt;x&lt;/b&gt;");
+  }
 });
 
 test("highlightCodeSync escapes HTML before language grammar loads", () => {
@@ -54,10 +59,21 @@ test("ensureHighlightLanguage loads on demand and deduplicates concurrent loads"
 });
 
 test("ensureHighlightLanguage loads composite dependency languages safely", async () => {
-  const loaded = await ensureHighlightLanguage("md");
-  assert.equal(loaded, true);
-  assert.equal(isHighlightLanguageLoaded("markdown"), true);
+  const loadedHtml = await ensureHighlightLanguage("html");
+  assert.equal(loadedHtml, true);
   assert.equal(isHighlightLanguageLoaded("xml"), true);
-  const html = highlightCodeSync("# Title\n<div>hi</div>", "md");
-  assert.match(html, /hljs-section/);
+  assert.equal(isHighlightLanguageLoaded("css"), true);
+  assert.equal(isHighlightLanguageLoaded("javascript"), true);
+  const htmlWithEmbedded = highlightCodeSync(
+    "<style>.a { color: red; }</style><script>const x = 1;</script>",
+    "html",
+  );
+  assert.match(htmlWithEmbedded, /hljs-selector-class|hljs-attribute/);
+  assert.match(htmlWithEmbedded, /hljs-keyword/);
+
+  const loadedMd = await ensureHighlightLanguage("md");
+  assert.equal(loadedMd, true);
+  assert.equal(isHighlightLanguageLoaded("markdown"), true);
+  const mdHtml = highlightCodeSync("# Title\n<div>hi</div>", "md");
+  assert.match(mdHtml, /hljs-section/);
 });

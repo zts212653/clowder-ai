@@ -58,14 +58,14 @@
 |---|---|---|
 | `008` | 作品库（`works` / `clowder work`） | 仅显式交稿叠版，普通截图/改码不自动入库；HTML 快照强制严格 CSP 沙箱 |
 | `009` | 外部事件（`ingress` / `clowder emit`） | 仅 `/api/v1/ingest/{sourceId}` + 同表流，不内置 IM SDK；不推进 `last_read_seq` 且包裹 `<external_event>` |
-| `010` | 原生资源库（`internal/library`） | 仅标记块增量写回与 `applied` 所有权增删，改前备份；未托管同名技能默认跳过，仅显式授权后先备份再纳管；项目级写 `.git/info/exclude` 禁改 `.gitignore` |
-| `011` | 浏览器 MCP（`internal/browser`） | 内嵌 MV3 + loopback/Origin 校验；仅关自建页、外置用户页一律克隆、内置页轻协同（强提示/宿主暂停硬拦/永不误关），macOS 仅公开 WKWebView API |
+| `010` | 原生资源库（`internal/library`） | 仅标记块增量写回与 `applied` 所有权增删，改前备份；未托管同名技能默认跳过提示，仅在用户显式授权时先无损备份再覆盖纳入托管；项目级写入 `.git/info/exclude` 禁改 `.gitignore` |
+| `011` | 浏览器 MCP（`internal/browser`） | 内嵌 MV3 扩展 + loopback/固定 Origin 校验；仅关自建标签页，外置用户页一律克隆，内置页可轻协同（强状态提示、宿主暂停硬拦截、永不误关），macOS 仅用公开 WKWebView API，受限能力引导外置 Chrome |
 | `012` | 联网搜索 MCP（`internal/websearch`） | loopback 限定；`web_fetch` 强制逐跳校验公开 IP 防 SSRF |
 | `013` | 多账号 & API 池（`internal/accounts`） | `0600` 持久化 + 公开 View 剥离明文密钥；全内置 CLI 须过 `AccountParity` & `PrepareAccountRuntime` |
 | `014` | 零中断热交接（`internal/handoff`） | loopback 限定；Unix `SCM_RIGHTS` 排空交接、Windows 回退空闲重启；新增迁移须向后兼容 |
 | `015` | 定时调度（`internal/scheduler`） | 错过 >2 分钟跳过不补跑；热交接 `SetDraining` 即停表防双跑；不另建 `schedule_runs` 历史表 |
 | `016` | 外部插件（`internal/plugins`） | 插件 ID 禁覆盖内置 CLI/`mock`；静态资产校验扩展名与符号链接；坏插件仅隔离不阻塞启动 |
-| `017a` | 审批与收件箱（`approvals`） | 组合查询不建聚合表；高危副作用禁绕 `approvals` CAS；进化分流（6 跳证+10 版+`/undo`，开放静默，锁/定/删后台 `423`、当面弹卡顶旧，缺证 `403`/冲突 `409`）；E2EE 手机开放活记忆/画像/定时/进化审批，永久删除/`feedback`/凭证/终端仅限双向配对电脑与本机，本地系统弹窗/进程/MCP/UAC 严留本机；严拦 Agent/CLI |
+| `017a` | 审批与收件箱（`approvals`） | 收件箱组合查询不建聚合表；高危/持久副作用禁绕过 `approvals` CAS 门禁；活记忆/画像进化分流（6 跳证据链+10 版快照+`/undo`）：开放目标静默执行，锁/定/删在后台整理返 `423` 安静跳过、在人类当面公开对话原位弹授权卡（同目标旧 pending 卡自动作废顶替），缺证 `403`、冲突 `409`；已配对 E2EE 手机开放活记忆/画像直编与历史恢复、定时任务及 `evolution.apply` 详情(≤10 证据)/审批/撤回，永久删除/`feedback`/凭证/终端仅向加密双向配对的同主权电脑（`relay.json` `Nodes[]`）与本机开放，物理本地系统弹窗/进程控制/MCP/Windows UAC 严留本机；严拦 Agent/CLI（请求头非强鉴权），ADR 018/019 不变 |
 | `017b` | 持久化话题队列（`queue_entries`） | 投递即扣减零墓碑；`dm`/无穷续跑不入队面板；未传 `delivery` 保持 `auto` 向后兼容 |
 | `018` | 主猫日常与活记忆（`internal/companion`） | 零新表文件真源；锁定记忆硬拒 Agent 写回（`423`）；热交接 `SetDraining` 同步停表 |
 | `019` | 成员协作画像（`agents.profile_json`） | 零新表；常规 `PATCH /agents/{id}` 禁覆写 `profile_json`；锁定态硬拒写回（`423`） |

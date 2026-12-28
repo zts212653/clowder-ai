@@ -112,3 +112,48 @@ test("RelaySocketPool multiplexes hosts sharing a relay, sends watch, and handle
     globalThis.WebSocket = prevWS;
   }
 });
+
+test("RelaySocketPool isolates invalid relay URLs and ignores stale socket close events", async () => {
+  const prevWS = globalThis.WebSocket;
+  (globalThis as unknown as { WebSocket: typeof FakeWebSocket }).WebSocket = FakeWebSocket;
+  try {
+    const created: FakeWebSocket[] = [];
+    const closedKeys: string[] = [];
+    const hosts = [
+      makeHost("dev-bad", "https://[fe80::1%eth0]:8443"),
+      makeHost("dev-good", "https://good.example.com"),
+    ];
+    const pool = new RelaySocketPool({
+      isDisabled: () => false,
+      getHosts: () => hosts,
+      onEnvelope: () => {},
+      onSocketClosed: (k) => closedKeys.push(k),
+      onStateChange: () => {},
+      createSocket: (url) => {
+        const ws = new FakeWebSocket(url);
+        created.push(ws);
+        return ws as unknown as WebSocket;
+      },
+    });
+
+    // Invalid URL rejects asynchronously instead of aborting the host loop.
+    assert.doesNotThrow(() => pool.ensureForAllHosts());
+    await new Promise<void>((r) => setImmediate(r));
+    assert.equal(created.length, 1);
+    assert.equal(created[0].url, "wss://good.example.com/relay/client");
+
+    // Simulate a replacement socket taking over before the old socket emits close.
+    const oldWs = created[0];
+    oldWs.triggerOpen();
+    const newWs = new FakeWebSocket(oldWs.url);
+    newWs.readyState = FakeWebSocket.OPEN;
+    pool.sockets.set("https://good.example.com|", newWs as unknown as WebSocket);
+
+    oldWs.close();
+    assert.deepEqual(closedKeys, []);
+    assert.equal(pool.sockets.get("https://good.example.com|"), newWs as unknown as WebSocket);
+    pool.clearReconnectTimers();
+  } finally {
+    globalThis.WebSocket = prevWS;
+  }
+});
