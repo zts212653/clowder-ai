@@ -8,6 +8,7 @@ import {
 } from "./desktopBridge.ts";
 import { tr } from "./i18n.ts";
 import { relayClient } from "./relayClient.ts";
+import { responseToBlob } from "./relayLanStream.ts";
 import { toast } from "./toast.ts";
 
 function extractSameOriginApiPath(href: string, currentOrigin?: string): string | null {
@@ -125,7 +126,7 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
 
   if (relayClient.isRemoteMode() && trimmed.startsWith("/api/v1/")) {
     try {
-      const res = await relayClient.request(trimmed, { method: "GET" });
+      const res = await relayClient.request(trimmed, { method: "GET", stream: true });
       if (!res.ok) {
         let detail = tr(`下载失败（HTTP ${res.status}）`, `Download failed (HTTP ${res.status})`);
         try {
@@ -137,10 +138,7 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
         toast.error(tr("下载失败", "Download failed"), { detail });
         return false;
       }
-      const blob = new Blob([res.bytes.slice()], {
-        type: res.headers["Content-Type"] || "application/octet-stream",
-      });
-      return downloadBlobFile(blob, suggestedName ?? "");
+      return downloadBlobFile(responseToBlob(res), suggestedName ?? "");
     } catch (err) {
       const detail = err instanceof Error && err.message.trim()
         ? err.message.trim()

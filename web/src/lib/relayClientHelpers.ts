@@ -100,7 +100,7 @@ export interface TunneledResponse {
   statusText: string;
   headers: Record<string, string>;
   bytes: Uint8Array;
-  chunks?: Uint8Array[];
+  toBlob?: (mimeType?: string) => Blob;
   text: () => string;
   json: <T = unknown>() => T;
 }

@@ -375,6 +375,27 @@ func (s *Server) downgradeGroupSendToApproval(
 	s.requestGroupSendApprovalFromStaged(w, r, g, text, persisted, approvalTopicID, agentID, cleanupMoved)
 }
 
+func (s *Server) verifyGroupSendRecipients(ctx context.Context, groupID string, opts groupSendOpts) ([]string, error) {
+	var allowed []string
+	if len(opts.requiredMembers) > 0 {
+		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, groupID, opts.requiredMembers) {
+			_ = s.remoteState.groups.SyncAll(ctx)
+			return nil, relay.ErrRoomMembersChanged
+		}
+		allowed = opts.requiredMembers
+	}
+	if !opts.approved && !opts.isExplicitHuman {
+		needApproval, friendMembers := s.authorizeGroupAutoSend(ctx, groupID)
+		if needApproval {
+			return nil, errGroupSendApprovalRequired
+		}
+		if len(allowed) == 0 {
+			allowed = friendMembers
+		}
+	}
+	return allowed, nil
+}
+
 func (s *Server) sendStagedFilesToGroupWithOpts(
 	ctx context.Context,
 	g store.CatGroup,
@@ -396,17 +417,26 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 			opts.requiredMembers = []string{s.groupMyDeviceID(), peerID}
 		}
 	}
-	if len(opts.requiredMembers) > 0 && len(files) > 0 {
-		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, g.ID, opts.requiredMembers) {
-			_ = s.remoteState.groups.SyncAll(ctx)
-			return 0, g.TopicID, relay.ErrRoomMembersChanged
-		}
+	enforceAutoPolicy := !opts.approved && !opts.isExplicitHuman
+
+	// Authorize live policy and bind the exact allowed recipient roster BEFORE uploading or
+	// LAN-pushing any file bytes (a LAN push delivers decrypted files straight to recipients).
+	allowedMembers, authErr := s.verifyGroupSendRecipients(ctx, g.ID, opts)
+	if authErr != nil {
+		return 0, g.TopicID, authErr
 	}
+
 	refs := make([]friends.GroupFileRef, 0, len(files))
 	localAtts := make([]store.Attachment, 0, len(files))
 	for _, f := range files {
-		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256)
+		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256, allowedMembers...)
 		if uerr != nil {
+			if errors.Is(uerr, relay.ErrRoomMembersChanged) {
+				_ = s.remoteState.groups.SyncAll(ctx)
+				if len(opts.requiredMembers) == 0 && enforceAutoPolicy {
+					return 0, g.TopicID, errGroupSendApprovalRequired
+				}
+			}
 			return 0, g.TopicID, uerr
 		}
 		refs = append(refs, ref)
@@ -415,23 +445,9 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 
 	// Re-verify live policy and roster right before broadcasting references/keys so a room
 	// expansion or policy tightening during slow file upload can never widen the recipient set.
-	enforceAutoPolicy := !opts.approved && !opts.isExplicitHuman
-	var allowedMembers []string
-	if len(opts.requiredMembers) > 0 {
-		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, g.ID, opts.requiredMembers) {
-			_ = s.remoteState.groups.SyncAll(ctx)
-			return 0, g.TopicID, relay.ErrRoomMembersChanged
-		}
-		allowedMembers = opts.requiredMembers
-	}
-	if enforceAutoPolicy {
-		needApproval, friendMembers := s.authorizeGroupAutoSend(ctx, g.ID)
-		if needApproval {
-			return 0, g.TopicID, errGroupSendApprovalRequired
-		}
-		if len(allowedMembers) == 0 {
-			allowedMembers = friendMembers
-		}
+	allowedMembers, authErr = s.verifyGroupSendRecipients(ctx, g.ID, opts)
+	if authErr != nil {
+		return 0, g.TopicID, authErr
 	}
 
 	aid := strings.TrimSpace(agentID)

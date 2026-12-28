@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -242,5 +244,74 @@ func TestFriendLANAddressSources(t *testing.T) {
 	got := candidateLANAddrs(f)
 	if len(got) != 3 || got[0] != "127.0.0.1:2345" || got[1] != "192.168.1.10:1234" || got[2] != "100.65.1.2:443" {
 		t.Fatalf("unexpected LAN targets: %v", got)
+	}
+}
+
+func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			serverDone <- aerr
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 1024)
+		var total int
+		for total < 10*1024 {
+			n, rerr := conn.Read(buf)
+			total += n
+			if rerr != nil {
+				serverDone <- rerr
+				return
+			}
+		}
+		_, werr := conn.Write([]byte("OK"))
+		serverDone <- werr
+	}()
+
+	raw, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ic := &idleDeadlineConn{Conn: raw, idle: 180 * time.Millisecond}
+	defer ic.Close()
+
+	// Block a concurrent Read (like net/http Transport.readLoop) while streaming writes
+	// for ~400ms (> 2x idle). Active writes must keep extending the shared deadline.
+	readRes := make(chan error, 1)
+	go func() {
+		var ack [2]byte
+		_, rerr := io.ReadFull(ic, ack[:])
+		if rerr != nil {
+			readRes <- rerr
+			return
+		}
+		if string(ack[:]) != "OK" {
+			readRes <- fmt.Errorf("bad ack %q", string(ack[:]))
+			return
+		}
+		readRes <- nil
+	}()
+
+	chunk := bytes.Repeat([]byte("A"), 1024)
+	for i := 0; i < 10; i++ {
+		if _, werr := ic.Write(chunk); werr != nil {
+			t.Fatalf("write %d failed: %v", i, werr)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("server failed: %v", err)
+	}
+	if err := <-readRes; err != nil {
+		t.Fatalf("concurrent Read timed out despite active Writes: %v", err)
 	}
 }

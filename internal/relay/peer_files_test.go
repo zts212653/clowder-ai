@@ -165,8 +165,8 @@ func TestRelayPeerFilesLifecycleAccessControlAndQuotas(t *testing.T) {
 		t.Fatalf("invalid recipient status = %d, want 400", badRecip.StatusCode)
 	}
 
-	// 6. Oversized file (> MaxFileBytes = 1024) is rejected with 413.
-	tooBig := bytes.Repeat([]byte("X"), 1025)
+	// 6. Oversized file (> clamped MaxBlobQuota = 1500) is rejected with 413.
+	tooBig := bytes.Repeat([]byte("X"), 1501)
 	bigResp := doSignedPeerFileUpload(t, srv.URL, idA, idB.DeviceID(), tooBig, "")
 	bigResp.Body.Close()
 	if bigResp.StatusCode != http.StatusRequestEntityTooLarge {
@@ -365,5 +365,43 @@ func TestRelayCustomUnlimitedFileLimit(t *testing.T) {
 	up.Body.Close()
 	if up.StatusCode != http.StatusCreated {
 		t.Fatalf("unlimited relay >20 MiB upload status = %d, want 201", up.StatusCode)
+	}
+
+	// Sub-20 MiB custom plaintext limit (8 MiB) must allow CGF2 padded ciphertext buckets
+	// (e.g. 4 MiB plaintext pads to 8 MiB + 4B; 8 MiB plaintext pads to 16 MiB + 4B) and reject above it.
+	subHub := NewHub("", nil, "test-sub-limit")
+	if err := subHub.EnableRooms(t.TempDir(), RoomStoreOptions{
+		MaxFileBytes: 8 << 20,
+	}); err != nil {
+		t.Fatalf("enable sub-limit rooms: %v", err)
+	}
+	subHub.SetRoomRateLimits(RoomRateLimitOptions{UploadBytesPerIP: -1})
+	defer subHub.Close()
+	if err := subHub.mailbox.UpsertPeerKey(context.Background(), idB.DeviceID(), B64U(idB.PublicBytes()), ""); err != nil {
+		t.Fatal(err)
+	}
+	subSrv := httptest.NewServer(subHub.Handler())
+	defer subSrv.Close()
+
+	cipher4MiB := make([]byte, CGF2CipherSize(4<<20)) // 8 MiB + 4 bytes (bucket 128)
+	if r := doSignedPeerFileUpload(t, subSrv.URL, idA, idB.DeviceID(), cipher4MiB, ""); r.StatusCode != http.StatusCreated {
+		r.Body.Close()
+		t.Fatalf("4 MiB CGF2 (%d B) on 8 MiB relay status = %d, want 201", len(cipher4MiB), r.StatusCode)
+	} else {
+		r.Body.Close()
+	}
+	cipher8MiB := make([]byte, CGF2CipherSize(8<<20)) // 16 MiB + 4 bytes (bucket 256)
+	if r := doSignedPeerFileUpload(t, subSrv.URL, idA, idB.DeviceID(), cipher8MiB, ""); r.StatusCode != http.StatusCreated {
+		r.Body.Close()
+		t.Fatalf("8 MiB CGF2 (%d B) on 8 MiB relay status = %d, want 201", len(cipher8MiB), r.StatusCode)
+	} else {
+		r.Body.Close()
+	}
+	over8MiB := make([]byte, CGF2CipherSize(8<<20)+1)
+	if r := doSignedPeerFileUpload(t, subSrv.URL, idA, idB.DeviceID(), over8MiB, ""); r.StatusCode != http.StatusRequestEntityTooLarge {
+		r.Body.Close()
+		t.Fatalf("above 8 MiB CGF2 ceiling status = %d, want 413", r.StatusCode)
+	} else {
+		r.Body.Close()
 	}
 }

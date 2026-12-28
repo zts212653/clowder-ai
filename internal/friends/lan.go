@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,7 +46,11 @@ func (a *activityDeadlineReader) Read(p []byte) (int, error) {
 	n, err := a.r.Read(p)
 	if n > 0 && a.setDeadline != nil {
 		now := time.Now()
-		if now.Sub(a.lastRefresh) >= lanIdleRefreshStep {
+		step := lanIdleRefreshStep
+		if q := a.idle / 4; q > 0 && q < step {
+			step = q
+		}
+		if now.Sub(a.lastRefresh) >= step {
 			a.lastRefresh = now
 			_ = a.setDeadline(now.Add(a.idle))
 		}
@@ -53,45 +58,45 @@ func (a *activityDeadlineReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// idleDeadlineConn refreshes read/write deadlines on active TCP transfers so large direct LAN
-// file streams are bounded only by network liveness, not total wall-clock time.
+// idleDeadlineConn refreshes BOTH read and write deadlines (via SetDeadline) whenever
+// either direction makes forward progress. Go's http.Transport concurrently blocks readLoop
+// waiting for the response ACK while writeLoop streams a multi-GB request body; refreshing
+// only the write deadline would otherwise trigger a false read timeout after idle seconds.
 type idleDeadlineConn struct {
 	net.Conn
-	idle      time.Duration
-	lastRead  time.Time
-	lastWrite time.Time
+	idle         time.Duration
+	mu           sync.Mutex
+	lastActivity time.Time
+}
+
+func (c *idleDeadlineConn) bump(force bool) {
+	now := time.Now()
+	step := lanIdleRefreshStep
+	if q := c.idle / 4; q > 0 && q < step {
+		step = q
+	}
+	c.mu.Lock()
+	if force || c.lastActivity.IsZero() || now.Sub(c.lastActivity) >= step {
+		c.lastActivity = now
+		_ = c.Conn.SetDeadline(now.Add(c.idle))
+	}
+	c.mu.Unlock()
 }
 
 func (c *idleDeadlineConn) Read(p []byte) (int, error) {
-	now := time.Now()
-	if c.lastRead.IsZero() || now.Sub(c.lastRead) >= lanIdleRefreshStep {
-		c.lastRead = now
-		_ = c.Conn.SetReadDeadline(now.Add(c.idle))
-	}
+	c.bump(false)
 	n, err := c.Conn.Read(p)
 	if n > 0 {
-		now = time.Now()
-		if now.Sub(c.lastRead) >= lanIdleRefreshStep {
-			c.lastRead = now
-			_ = c.Conn.SetReadDeadline(now.Add(c.idle))
-		}
+		c.bump(false)
 	}
 	return n, err
 }
 
 func (c *idleDeadlineConn) Write(p []byte) (int, error) {
-	now := time.Now()
-	if c.lastWrite.IsZero() || now.Sub(c.lastWrite) >= lanIdleRefreshStep {
-		c.lastWrite = now
-		_ = c.Conn.SetWriteDeadline(now.Add(c.idle))
-	}
+	c.bump(false)
 	n, err := c.Conn.Write(p)
 	if n > 0 {
-		now = time.Now()
-		if now.Sub(c.lastWrite) >= lanIdleRefreshStep {
-			c.lastWrite = now
-			_ = c.Conn.SetWriteDeadline(now.Add(c.idle))
-		}
+		c.bump(false)
 	}
 	return n, err
 }

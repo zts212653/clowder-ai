@@ -1076,6 +1076,7 @@ func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
 	// 3) A friend who is NOT a member of this group must be rejected when pushing group files over LAN.
 	rmC, fmC := setupTestHost(t, hubSrv.URL, "Charlie", true, catsA)
 	connectFriendsPair(t, fmC, fmB, rmC, rmB)
+	connectFriendsPair(t, fmA, fmC, rmA, rmC)
 	if _, err := fmC.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1083,5 +1084,35 @@ func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
 	_ = os.WriteFile(smallPath, []byte("uninvited"), 0o600)
 	if _, err := fmC.PushGroupFileOverLAN(ctx, []string{rmB.Identity().DeviceID()}, viewA.ID, "gl_uninvited", smallPath, "evil.txt", ""); err == nil {
 		t.Fatal("expected non-member friend group LAN file push to be rejected")
+	}
+
+	// 4) Member roster change after approval must abort UploadGroupFile BEFORE pushing bytes over LAN.
+	cAddr := fmt.Sprintf("127.0.0.1:%d", fmC.Snapshot(ctx).EffectivePort)
+	manualLANC := []string{cAddr}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmA.UpdateFriendFields(ctx, rmC.Identity().DeviceID(), nil, &manualLANC, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	gmC, _ := makeGroupPeer(rmC, fmC, "Charlie")
+	if err := gmA.InviteMember(ctx, viewA.ID, InviteTarget{
+		DeviceID:    rmC.Identity().DeviceID(),
+		SignPub:     relay.B64U(rmC.Identity().PublicBytes()),
+		DisplayName: "Charlie",
+	}); err != nil {
+		t.Fatalf("InviteMember Charlie: %v", err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatalf("gmC SyncAll: %v", err)
+	}
+	secretPath := filepath.Join(t.TempDir(), "approved-only-bob.bin")
+	_ = os.WriteFile(secretPath, bytes.Repeat([]byte("S"), 4096), 0o600)
+	if _, err := gmA.UploadGroupFile(ctx, viewA.ID, secretPath, "approved-only-bob.bin", "application/octet-stream", rmA.Identity().DeviceID(), rmB.Identity().DeviceID()); !errors.Is(err, relay.ErrRoomMembersChanged) {
+		t.Fatalf("expected ErrRoomMembersChanged when Charlie joined outside allowedMembers, got %v", err)
+	}
+	// Verify Charlie received ZERO files into its group attachment cache.
+	if matches, _ := filepath.Glob(filepath.Join(gmC.attachmentsDir, "*", "gf_*")); len(matches) != 0 {
+		t.Fatalf("Charlie unexpectedly received LAN-pushed file despite ErrRoomMembersChanged: %v", matches)
 	}
 }

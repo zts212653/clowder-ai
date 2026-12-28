@@ -64,22 +64,51 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 	return finalPath, written, actualHash, nil
 }
 
+var cgf2BlockBuckets = [...]uint64{1, 2, 4, 8, 16, 32, 64, 128, 256, 321}
+
+// CGF2PaddedBlockCount returns the discrete fixed-block bucket (>= dataBlocks) used by CGF2
+// so relays observe only 10 coarse ciphertext sizes for files <= 20 MiB and exact block counts above.
+func CGF2PaddedBlockCount(dataBlocks uint64) uint64 {
+	if dataBlocks == 0 {
+		dataBlocks = 1
+	}
+	for _, b := range cgf2BlockBuckets {
+		if dataBlocks <= b {
+			return b
+		}
+	}
+	return dataBlocks
+}
+
+// CGF2CipherSize returns the exact CGF2 ciphertext byte length for a plaintext file of
+// plainSize bytes (4B magic + padded 64 KiB GCM blocks), or -1 if negative or overflowing.
+func CGF2CipherSize(plainSize int64) int64 {
+	if plainSize < 0 {
+		return -1
+	}
+	const (
+		cgf2BlockCipherBytes = 64 << 10
+		cgf2BlockDataCap     = cgf2BlockCipherBytes - 16 - 5
+		maxSafePlain         = (1<<62 - 4) / 2
+	)
+	if plainSize > maxSafePlain {
+		return -1
+	}
+	dataBlocks := uint64(plainSize)/cgf2BlockDataCap + 1
+	return 4 + int64(CGF2PaddedBlockCount(dataBlocks))*cgf2BlockCipherBytes
+}
+
 // effectiveMaxCipherBytes converts configured plaintext MaxFileBytes (<0 = unlimited,
-// 0 = DefaultMaxRoomFileBytes) into the ciphertext upload byte ceiling, respecting global disk cap.
+// 0 = DefaultMaxRoomFileBytes) into the CGF2 ciphertext byte ceiling, respecting global disk cap.
 func (rs *RoomStore) effectiveMaxCipherBytes() int64 {
 	var limit int64
 	switch {
 	case rs.opts.MaxFileBytes < 0:
 		limit = 0 // unlimited per-file
-	case rs.opts.MaxFileBytes == 0 || rs.opts.MaxFileBytes == DefaultMaxRoomFileBytes:
-		limit = MaxPeerCipherBytes
-	case rs.opts.MaxFileBytes < DefaultMaxRoomFileBytes:
-		limit = rs.opts.MaxFileBytes
+	case rs.opts.MaxFileBytes == 0:
+		limit = CGF2CipherSize(DefaultMaxRoomFileBytes)
 	default:
-		// Cover CGF2 fixed 64 KiB block framing overhead for custom caps larger than 20 MiB.
-		const cgf2BlockDataCap = (64 << 10) - 16 - 5
-		blocks := rs.opts.MaxFileBytes/cgf2BlockDataCap + 1
-		limit = 4 + blocks*(64<<10)
+		limit = CGF2CipherSize(rs.opts.MaxFileBytes)
 	}
 	// Preserve existing room blob-quota cap when MaxFileBytes is at or below the default 20 MiB;
 	// custom operators raising MaxFileBytes above MaxBlobQuota can still store single large files

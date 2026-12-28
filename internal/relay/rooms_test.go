@@ -165,7 +165,8 @@ func TestRelayRoomsOwnerlessLifecycleAndFiles(t *testing.T) {
 	}
 
 	// 6. Encrypted file upload / download + size cap + LRU eviction.
-	tooBig := bytes.Repeat([]byte("x"), 1025)
+	// CGF2CipherSize(1024) is clamped by MaxBlobQuota=1500, so 1501B must return 413.
+	tooBig := bytes.Repeat([]byte("x"), 1501)
 	resp = doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/files", tooBig)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {

@@ -42,20 +42,10 @@ const (
 	fileChunkFlagFinalPadding uint8 = 3
 )
 
-var cgf2BlockBuckets = [...]uint64{1, 2, 4, 8, 16, 32, 64, 128, 256, 321}
-
-// CGF2PaddedBlockCount returns the discrete fixed-block bucket (>= dataBlocks) used by CGF2
-// so relays observe only 10 coarse ciphertext sizes with zero plaintext framing headers.
+// CGF2PaddedBlockCount delegates to relay.CGF2PaddedBlockCount so client framing and relay
+// capacity checks share one single bucket formula.
 func CGF2PaddedBlockCount(dataBlocks uint64) uint64 {
-	if dataBlocks == 0 {
-		dataBlocks = 1
-	}
-	for _, b := range cgf2BlockBuckets {
-		if dataBlocks <= b {
-			return b
-		}
-	}
-	return dataBlocks
+	return relay.CGF2PaddedBlockCount(dataBlocks)
 }
 
 // CGF1CipherSize returns the exact ciphertext byte length produced by EncryptFileStreamV1
@@ -74,18 +64,9 @@ func CGF1CipherSize(plainSize int64) int64 {
 	return int64(len(fileMagicHeader)) + plainSize + blocks*overheadPerBlock
 }
 
-// CGF2CipherSize returns the exact ciphertext byte length produced by EncryptFileStream
-// for plainSize bytes, or -1 if plainSize is negative or would overflow int64.
+// CGF2CipherSize delegates to relay.CGF2CipherSize for the exact CGF2 ciphertext byte length.
 func CGF2CipherSize(plainSize int64) int64 {
-	if plainSize < 0 {
-		return -1
-	}
-	const maxSafePlain = (1<<62 - 4) / 2
-	if plainSize > maxSafePlain {
-		return -1
-	}
-	dataBlocks := uint64(plainSize)/cgf2BlockDataCap + 1
-	return CGF2BucketCipherSize(CGF2PaddedBlockCount(dataBlocks))
+	return relay.CGF2CipherSize(plainSize)
 }
 
 // CGF2BucketCipherSize returns the exact ciphertext byte length for a given CGF2 block count.
