@@ -185,7 +185,8 @@ func ProbeACPModels(ctx context.Context, binPath string, args []string, initTime
 // startProbeCmd launches a short-lived CLI probe in its own process group so
 // cancelling/cleaning up never leaks orphaned child processes.
 func startProbeCmd(ctx context.Context, binPath string, args ...string) (*exec.Cmd, func()) {
-	cmd := exec.CommandContext(ctx, binPath, args...)
+	execBin, execArgs := ResolveProbeCommand(binPath, args...)
+	cmd := exec.CommandContext(ctx, execBin, execArgs...)
 	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binPath, probeEnvForContext(ctx))
 	configureProcessGroup(cmd)
 	cleanup := func() {
