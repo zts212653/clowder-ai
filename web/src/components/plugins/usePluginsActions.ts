@@ -34,6 +34,7 @@ export interface UsePluginsActionsArgs {
 
 interface UseDiscoverInstallArgs {
   mountedRef: RefObject<boolean>;
+  installedIDsRef: RefObject<ReadonlySet<string>>;
   authSourcesByID: ReadonlyMap<string, DiscoverSourceStatus>;
   applyPlugins: (list: PluginInfo[], revision?: number) => void;
   clearInstalledUpdates: (installed: PluginInfo[]) => void;
@@ -44,6 +45,7 @@ interface UseDiscoverInstallArgs {
 
 function useDiscoverInstall({
   mountedRef,
+  installedIDsRef,
   authSourcesByID,
   applyPlugins,
   clearInstalledUpdates,
@@ -79,6 +81,7 @@ function useDiscoverInstall({
         batchRef.current = { succeeded: [], failed: [] };
         onNotice(null);
       }
+      const isUpdate = installedIDsRef.current.has(item.id) || Boolean(item.installed);
       setRowError(key, null);
       inFlight.set(key, item.id);
       setInstallingDiscover(new Map(inFlight));
@@ -111,7 +114,7 @@ function useDiscoverInstall({
           clearInstalledUpdates(res.installed);
           setRowError(key, null);
         }
-        batchRef.current.succeeded.push({ name: item.name, version: item.version });
+        batchRef.current.succeeded.push({ name: item.name, version: item.version, updated: isUpdate });
         onChanged?.();
       } catch (err) {
         const error = err instanceof Error ? err.message : L("安装失败", "Installation failed");
@@ -125,7 +128,7 @@ function useDiscoverInstall({
         }
       }
     },
-    [L, applyPlugins, authSourcesByID, clearInstalledUpdates, mountedRef, onAuthRecovered, onChanged, onNotice, setRowError],
+    [L, applyPlugins, authSourcesByID, clearInstalledUpdates, installedIDsRef, mountedRef, onAuthRecovered, onChanged, onNotice, setRowError],
   );
 
   return { installingDiscover, discoverInstallErrors, handleInstallDiscovered };
@@ -453,6 +456,7 @@ export function usePluginsActions({
   const [updates, setUpdates] = useState<Record<string, PluginUpdateCheckItem>>({});
   const [authenticatingSourceId, setAuthenticatingSourceId] = useState<string | null>(null);
   const pluginsRevRef = useRef(0);
+  const installedIDsRef = useRef<ReadonlySet<string>>(new Set());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -465,6 +469,7 @@ export function usePluginsActions({
   const applyPlugins = useCallback((list: PluginInfo[], revision?: number) => {
     if (!shouldApplyPluginRevision(pluginsRevRef.current, revision)) return;
     if (typeof revision === "number") pluginsRevRef.current = revision;
+    installedIDsRef.current = new Set(list.map((p) => p.id));
     syncActivePlugins(list);
     if (mountedRef.current) setPlugins(list);
   }, []);
@@ -489,7 +494,7 @@ export function usePluginsActions({
     return map;
   }, [catalog.discoverData?.sources]);
   const { installingDiscover, discoverInstallErrors, handleInstallDiscovered } = useDiscoverInstall({
-    mountedRef, authSourcesByID, applyPlugins, clearInstalledUpdates, onAuthRecovered, onNotice, onChanged,
+    mountedRef, installedIDsRef, authSourcesByID, applyPlugins, clearInstalledUpdates, onAuthRecovered, onNotice, onChanged,
   });
   const updatableIds = useMemo(() => availablePluginIds(updates), [updates]);
   const upd = usePluginUpdateActions({

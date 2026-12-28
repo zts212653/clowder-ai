@@ -18,14 +18,15 @@ import (
 
 // RegistryFile persists plugin installation provenance and enabled flags under <dataDir>/plugins/registry.json.
 type RegistryFile struct {
-	Version int                      `json:"version"`
-	Plugins map[string]RegistryEntry `json:"plugins"`
+	Version          int                      `json:"version"`
+	Plugins          map[string]RegistryEntry `json:"plugins"`
+	DismissedBundled map[string]bool          `json:"dismissedBundled,omitempty"`
 }
 
 type RegistryEntry struct {
 	ID               string `json:"id"`
 	Enabled          bool   `json:"enabled"`
-	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual" | "bundled"
+	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual"
 	Source           string `json:"source,omitempty"`
 	Subpath          string `json:"subpath,omitempty"`
 	Ref              string `json:"ref,omitempty"`
@@ -52,7 +53,6 @@ type PluginInfo struct {
 	SupersededByBuiltin bool                  `json:"supersededByBuiltin,omitempty"`
 	Error               string                `json:"error,omitempty"`
 	SourceType          string                `json:"sourceType"`
-	Bundled             bool                  `json:"bundled,omitempty"`
 	Source              string                `json:"source,omitempty"`
 	Subpath             string                `json:"subpath,omitempty"`
 	Ref                 string                `json:"ref,omitempty"`
@@ -77,7 +77,6 @@ type loadedPlugin struct {
 	Manifest   Manifest
 	Entry      RegistryEntry
 	Enabled    bool
-	Bundled    bool
 	Superseded bool
 	Err        string
 	Settings   storedSettingsFile
@@ -187,7 +186,8 @@ func (m *Manager) Reload() []PluginInfo {
 
 	m.mu.Lock()
 	reg := m.readRegistryLocked()
-	nextLoaded, order, bundle := scanInstalledPlugins(m.dir, m.bundledDirs, reg)
+	m.seedBundledPluginsLocked(&reg)
+	nextLoaded, order, bundle := scanInstalledPlugins(m.dir, reg)
 	m.loaded = nextLoaded
 	m.order = order
 	m.rev++
@@ -273,49 +273,21 @@ func (m *Manager) EffectiveHostRelayPolicy() HostRelayPolicy {
 	return policy
 }
 
-type scannedPluginCandidates struct {
-	bundledPaths []string
-	userPath     string
-}
-
-func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (map[string]*loadedPlugin, []string, pluginRegistryBundle) {
+func scanInstalledPlugins(dir string, reg RegistryFile) (map[string]*loadedPlugin, []string, pluginRegistryBundle) {
 	builtins := builtinIDSet()
-	discovered := map[string]*scannedPluginCandidates{}
-	ensureCand := func(id string) *scannedPluginCandidates {
-		c := discovered[id]
-		if c == nil {
-			c = &scannedPluginCandidates{}
-			discovered[id] = c
-		}
-		return c
-	}
-	scanDir := func(root string, bundled bool) {
-		if strings.TrimSpace(root) == "" {
-			return
-		}
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
-			if id := strings.ToLower(strings.TrimSpace(e.Name())); id != "" {
-				c := ensureCand(id)
-				p := filepath.Join(root, e.Name())
-				if bundled {
-					c.bundledPaths = append(c.bundledPaths, p)
-				} else {
-					c.userPath = p
+	discovered := map[string]string{}
+	if strings.TrimSpace(dir) != "" {
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				if id := strings.ToLower(strings.TrimSpace(e.Name())); id != "" {
+					discovered[id] = filepath.Join(dir, e.Name())
 				}
 			}
 		}
 	}
-	for _, bd := range bundledDirs {
-		scanDir(bd, true)
-	}
-	scanDir(dir, false)
 
 	ids := make([]string, 0, len(discovered))
 	for id := range discovered {
@@ -328,8 +300,7 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	bundle := pluginRegistryBundle{}
 
 	for _, dirID := range ids {
-		cand := discovered[dirID]
-		lp := selectBestInstalledPlugin(dirID, cand, reg, builtins)
+		lp := loadSingleInstalledPlugin(dirID, discovered[dirID], reg, builtins)
 		if lp.Err == "" && !lp.Superseded && len(lp.Manifest.Settings) > 0 {
 			lp.Settings = readStoredSettingsFromDir(dir, dirID)
 		}
@@ -353,20 +324,18 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	return nextLoaded, order, bundle
 }
 
-func loadSingleInstalledPlugin(dirID, dirPath string, bundled bool, reg RegistryFile, builtins map[string]bool) *loadedPlugin {
+func loadSingleInstalledPlugin(dirID, dirPath string, reg RegistryFile, builtins map[string]bool) *loadedPlugin {
 	entry, hasEntry := reg.Plugins[dirID]
 	enabled := true
 	if hasEntry {
 		enabled = entry.Enabled
-	}
-	if bundled {
-		// Keep only the persisted enabled toggle for bundled plugins so stale provenance
-		// (source/commit/sourceType) from a shadowed older user copy never leaks into updates/UI.
-		entry = RegistryEntry{ID: dirID, Enabled: enabled, SourceType: "bundled"}
-	} else if !hasEntry {
+		if entry.SourceType == "bundled" && entry.Source == "" {
+			entry.SourceType = "manual"
+		}
+	} else {
 		entry = RegistryEntry{ID: dirID, Enabled: true, SourceType: "manual"}
 	}
-	lp := &loadedPlugin{ID: dirID, Dir: dirPath, Entry: entry, Enabled: enabled, Bundled: bundled}
+	lp := &loadedPlugin{ID: dirID, Dir: dirPath, Entry: entry, Enabled: enabled}
 	mf, err := ParseManifest(dirPath)
 	switch {
 	case err != nil:
@@ -671,7 +640,6 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		SupersededByBuiltin: lp.Superseded,
 		Error:               lp.Err,
 		SourceType:          firstNonEmpty(lp.Entry.SourceType, "manual"),
-		Bundled:             lp.Bundled,
 		Source:              lp.Entry.Source,
 		Subpath:             lp.Entry.Subpath,
 		Ref:                 lp.Entry.Ref,
@@ -699,11 +667,18 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 }
 
 func (m *Manager) readRegistryLocked() RegistryFile {
+	return readRegistryFile(m.dir)
+}
+
+func readRegistryFile(dir string) RegistryFile {
 	reg := RegistryFile{
 		Version: 1,
 		Plugins: map[string]RegistryEntry{},
 	}
-	p := filepath.Join(m.dir, RegistryFileName)
+	if strings.TrimSpace(dir) == "" {
+		return reg
+	}
+	p := filepath.Join(dir, RegistryFileName)
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return reg

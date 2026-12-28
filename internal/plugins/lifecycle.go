@@ -496,9 +496,6 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	_, statErr := os.Stat(dirPath)
 	m.mu.RUnlock()
 
-	if loaded && lp != nil && lp.Bundled {
-		return fmt.Errorf("预装插件 %q 不支持直接卸载，可在插件列表中停用", id)
-	}
 	if !loaded && statErr != nil {
 		return fmt.Errorf("未找到插件 %q", id)
 	}
@@ -543,6 +540,12 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	_ = procutil.Remove(m.settingsFilePath(id))
 	reg := m.readRegistryLocked()
 	delete(reg.Plugins, id)
+	if m.hasBundledSeedLocked(id) {
+		if reg.DismissedBundled == nil {
+			reg.DismissedBundled = map[string]bool{}
+		}
+		reg.DismissedBundled[id] = true
+	}
 	if err := m.writeRegistryLocked(reg); err != nil {
 		m.mu.Unlock()
 		return err

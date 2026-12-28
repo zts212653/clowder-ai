@@ -146,7 +146,7 @@ export function InstalledPluginDetail({
           <span>{p.error}</span>
         </div>
       )}
-      {(!p.source || p.sourceType === "archive") && !p.bundled && !p.supersededByBuiltin && (
+      {(!p.source || p.sourceType === "archive") && !p.supersededByBuiltin && (
         <div className="plg-err-line">
           {p.source
             ? L("压缩包无法自动检查更新", "Archives cannot be checked automatically")
@@ -163,33 +163,25 @@ export function InstalledPluginDetail({
       <div className="plg-exp-foot">
         <span className="plg-dir-mono" title={p.dir}>{p.dir}</span>
         <div className="plg-exp-actions">
-          {p.bundled ? (
-            <span className="plg-dir-mono">
-              {L("随包预装，随安装包更新，可通过开关停用", "Bundled; updates with the app, toggle to disable")}
-            </span>
+          {!p.supersededByBuiltin && (p.source && (p.sourceType === "local" || p.sourceType === "git") ? (
+            <button type="button" className="btn ghost btn-sm" disabled={isBusy} onClick={() => onRefreshOne(p.id)}>
+              <RefreshSpinner active={checking} size={12} />
+              <span>{checking ? L("检查中…", "Checking…") : L("检查更新", "Check updates")}</span>
+            </button>
           ) : (
-            <>
-              {!p.supersededByBuiltin && (p.source && (p.sourceType === "local" || p.sourceType === "git") ? (
-                <button type="button" className="btn ghost btn-sm" disabled={isBusy} onClick={() => onRefreshOne(p.id)}>
-                  <RefreshSpinner active={checking} size={12} />
-                  <span>{checking ? L("检查中…", "Checking…") : L("检查更新", "Check updates")}</span>
-                </button>
-              ) : (
-                <button type="button" className="btn ghost btn-sm" disabled={isBusy} onClick={() => onReinstall(p)}>
-                  {p.source ? L("重新安装", "Reinstall") : L("添加来源", "Add source")}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="btn ghost btn-sm plg-danger-btn"
-                disabled={isBusy}
-                onClick={() => onRemove(p)}
-              >
-                <Trash2 size={12} />
-                <span>{removing ? L("卸载中…", "Removing…") : p.supersededByBuiltin ? L("卸载旧插件", "Remove legacy") : L("卸载", "Remove")}</span>
-              </button>
-            </>
-          )}
+            <button type="button" className="btn ghost btn-sm" disabled={isBusy} onClick={() => onReinstall(p)}>
+              {p.source ? L("重新安装", "Reinstall") : L("添加来源", "Add source")}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn ghost btn-sm plg-danger-btn"
+            disabled={isBusy}
+            onClick={() => onRemove(p)}
+          >
+            <Trash2 size={12} />
+            <span>{removing ? L("卸载中…", "Removing…") : p.supersededByBuiltin ? L("卸载旧插件", "Remove legacy") : L("卸载", "Remove")}</span>
+          </button>
         </div>
       </div>
     </div>
@@ -256,11 +248,10 @@ function InstalledPluginRow({
           <div className="plg-title-line">
             <span className="plg-name">{p.name}</span>
             <span className="plg-ver">v{p.version}</span>
-            {p.bundled && <span className="plg-tag">{L("预装", "Bundled")}</span>}
             {p.supersededByBuiltin && <span className="plg-tag is-accent">{L("已内置", "Built-in")}</span>}
             {needsConfig && <span className="plg-tag is-warn">{L("待配置", "Setup needed")}</span>}
             {!p.supersededByBuiltin && upd?.error && <span className="plg-tag is-err">{L("失败", "Failed")}</span>}
-            {!p.bundled && !p.supersededByBuiltin && needsPluginReinstall(upd) && <span className="plg-tag">{L("需重装", "Reinstall")}</span>}
+            {!p.supersededByBuiltin && needsPluginReinstall(upd) && <span className="plg-tag">{L("需重装", "Reinstall")}</span>}
             {p.status === "error" && <span className="plg-tag is-err">{L("加载异常", "Load error")}</span>}
             {!p.supersededByBuiltin && upd?.updateAvailable && (
               <span className="plg-tag is-accent">
@@ -282,7 +273,7 @@ function InstalledPluginRow({
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
         >
-          {p.supersededByBuiltin && !p.bundled ? (
+          {p.supersededByBuiltin ? (
             <button type="button" className="btn ghost btn-sm plg-danger-btn" disabled={isBusy} onClick={() => onRemove(p)}>
               <Trash2 size={12} />
               <span>{removing ? L("卸载中…", "Removing…") : L("卸载旧插件", "Remove legacy")}</span>

@@ -1,50 +1,161 @@
 package plugins
 
 import (
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
-func selectBestInstalledPlugin(dirID string, cand *scannedPluginCandidates, reg RegistryFile, builtins map[string]bool) *loadedPlugin {
-	var bestBundled *loadedPlugin
-	for _, p := range cand.bundledPaths {
-		cur := loadSingleInstalledPlugin(dirID, p, true, reg, builtins)
-		if bestBundled == nil {
-			bestBundled = cur
-			continue
-		}
-		if bestBundled.Err != "" && cur.Err == "" {
-			bestBundled = cur
-			continue
-		}
-		if bestBundled.Err == "" && cur.Err == "" {
-			if cmp, ok := comparePluginSemver(cur.Manifest.Version, bestBundled.Manifest.Version); ok && cmp > 0 {
-				bestBundled = cur
-			}
-		}
-	}
-	if cand.userPath == "" {
-		return bestBundled
-	}
-	userLP := loadSingleInstalledPlugin(dirID, cand.userPath, false, reg, builtins)
-	if bestBundled == nil {
-		return userLP
-	}
-	if preferBundledOverUser(bestBundled, userLP) {
-		return bestBundled
-	}
-	return userLP
+type bundledSeed struct {
+	id       string
+	dir      string
+	manifest Manifest
+	meta     RegistryEntry
 }
 
-// preferBundledOverUser ensures a newer pre-installed plugin shipped with an app upgrade
-// is not permanently shadowed by an older user-installed copy in `<dataDir>/plugins`.
-// Equal or newer user versions (as well as non-semver local dev overrides) still win.
-func preferBundledOverUser(bundled, user *loadedPlugin) bool {
-	if bundled == nil || user == nil || bundled.Err != "" || user.Err != "" {
-		return false
+func (m *Manager) seedBundledPluginsLocked(reg *RegistryFile) {
+	if strings.TrimSpace(m.dir) == "" || len(m.bundledDirs) == 0 {
+		return
 	}
-	cmp, ok := comparePluginSemver(bundled.Manifest.Version, user.Manifest.Version)
-	return ok && cmp > 0
+	builtins := builtinIDSet()
+	seeds := collectBestBundledSeeds(m.bundledDirs, builtins)
+	if len(seeds) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(seeds))
+	for id := range seeds {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	changed := false
+	for _, id := range ids {
+		if reg.DismissedBundled[id] {
+			continue
+		}
+		seed := seeds[id]
+		userDir := filepath.Join(m.dir, id)
+		prev, hasPrev := reg.Plugins[id]
+		if _, err := os.Stat(userDir); err != nil {
+			if err := installPluginDirAtomic(m.dir, id, seed.dir); err != nil {
+				log.Printf("warn: seed bundled plugin %q failed: %v", id, err)
+				continue
+			}
+			reg.Plugins[id] = buildSeededRegistryEntry(id, seed, prev, hasPrev, now)
+			changed = true
+			continue
+		}
+
+		userMF, err := ParseManifest(userDir)
+		if err != nil {
+			continue
+		}
+		cmp, ok := comparePluginSemver(seed.manifest.Version, userMF.Version)
+		if ok && cmp > 0 {
+			if err := installPluginDirAtomic(m.dir, id, seed.dir); err != nil {
+				log.Printf("warn: upgrade seeded plugin %q to v%s failed: %v", id, seed.manifest.Version, err)
+				continue
+			}
+			reg.Plugins[id] = buildSeededRegistryEntry(id, seed, prev, hasPrev, now)
+			changed = true
+			continue
+		}
+		// Backfill provenance for an already-seeded equal-version copy lacking a source.
+		if ok && cmp == 0 && prev.Source == "" && seed.meta.Source != "" {
+			reg.Plugins[id] = buildSeededRegistryEntry(id, seed, prev, hasPrev, now)
+			changed = true
+		}
+	}
+	if changed {
+		if err := m.writeRegistryLocked(*reg); err != nil {
+			log.Printf("warn: persist seeded plugin registry failed: %v", err)
+		}
+	}
+}
+
+func collectBestBundledSeeds(bundledDirs []string, builtins map[string]bool) map[string]bundledSeed {
+	best := map[string]bundledSeed{}
+	for _, root := range bundledDirs {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		seedReg := readRegistryFile(root)
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			id := strings.ToLower(strings.TrimSpace(e.Name()))
+			if id == "" || builtins[id] {
+				continue
+			}
+			dirPath := filepath.Join(root, e.Name())
+			mf, err := ParseManifest(dirPath)
+			if err != nil || mf.ID != id {
+				continue
+			}
+			cur := bundledSeed{id: id, dir: dirPath, manifest: mf, meta: seedReg.Plugins[id]}
+			if prev, exists := best[id]; exists {
+				if cmp, ok := comparePluginSemver(cur.manifest.Version, prev.manifest.Version); !ok || cmp <= 0 {
+					continue
+				}
+			}
+			best[id] = cur
+		}
+	}
+	return best
+}
+
+func buildSeededRegistryEntry(id string, seed bundledSeed, prev RegistryEntry, hasPrev bool, now string) RegistryEntry {
+	enabled := true
+	installedAt := now
+	if hasPrev {
+		enabled = prev.Enabled
+		if prev.InstalledAt != "" {
+			installedAt = prev.InstalledAt
+		}
+	}
+	entry := RegistryEntry{
+		ID:               id,
+		Enabled:          enabled,
+		SourceType:       "manual",
+		InstalledVersion: seed.manifest.Version,
+		InstalledAt:      installedAt,
+		UpdatedAt:        now,
+	}
+	if seed.meta.Source != "" {
+		entry.SourceType = firstNonEmpty(seed.meta.SourceType, "git")
+		entry.Source = seed.meta.Source
+		entry.Subpath = seed.meta.Subpath
+		entry.Ref = seed.meta.Ref
+		entry.Commit = seed.meta.Commit
+	} else if hasPrev && prev.Source != "" && prev.SourceType != "bundled" {
+		entry.SourceType = firstNonEmpty(prev.SourceType, "git")
+		entry.Source = prev.Source
+		entry.Subpath = prev.Subpath
+		entry.Ref = prev.Ref
+	}
+	return entry
+}
+
+func (m *Manager) hasBundledSeedLocked(id string) bool {
+	for _, root := range m.bundledDirs {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(root, id)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 type pluginSemver struct {
