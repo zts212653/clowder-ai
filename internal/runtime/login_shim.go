@@ -52,6 +52,48 @@ func (f *loginFlow) ingestChunk(chunk string) {
 	}
 }
 
+const browserShimURLFile = "captured-auth-url.txt"
+
+// syncCapturedShimURL reads URLs recorded by the browser-open shim into a file
+// beside the shim executable. This catches CLIs (such as Gemini CLI) that spawn
+// `open` / `xdg-open` with `stdio: "ignore"`, which discards the shim's stderr.
+func (f *loginFlow) syncCapturedShimURL() {
+	if f == nil || strings.TrimSpace(f.shimDir) == "" {
+		return
+	}
+	f.mu.Lock()
+	active := f.snap.Status == "starting" || f.snap.Status == "waiting"
+	shimDir := f.shimDir
+	f.mu.Unlock()
+	if !active {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(shimDir, browserShimURLFile))
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var latest string
+	for _, ln := range strings.Split(string(raw), "\n") {
+		u := strings.TrimSpace(ln)
+		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+			latest = u
+		}
+	}
+	if latest == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shimIntercepted = true
+	f.snap.BrowserLaunched = false
+	if f.snap.AuthURL == "" || len(latest) > len(f.snap.AuthURL) {
+		f.snap.AuthURL = latest
+	}
+	if f.snap.Status == "starting" {
+		f.snap.Status = "waiting"
+	}
+}
+
 // createBrowserInterceptShim creates a temporary directory with a browser-open shim
 // (`open` on macOS, `xdg-open` on Linux, and `clowder-browser-shim` for BROWSER).
 // When a login CLI tries to auto-open an http(s) URL on the server machine, the shim
@@ -84,6 +126,7 @@ func createBrowserInterceptShim() (string, string, error) {
 for arg in "$@"; do
   case "$arg" in
     http://*|https://*)
+      printf '%s\n' "$arg" >> "$(dirname "$0")/` + browserShimURLFile + `" 2>/dev/null || true
       printf '\n[clowder-auth-url] %s\n' "$arg" >&2
       exit 0
       ;;
@@ -168,10 +211,12 @@ func windowsBrowserInterceptCmdScript() string {
 		"set \"arg=%~1\"\r\n" +
 		"setlocal EnableDelayedExpansion\r\n" +
 		"if /i \"!arg:~0,7!\"==\"http://\" (\r\n" +
+		"  >>\"%~dp0captured-auth-url.txt\" echo !arg!\r\n" +
 		"  echo [clowder-auth-url] !arg! 1>&2\r\n" +
 		"  endlocal & endlocal & exit /b 0\r\n" +
 		")\r\n" +
 		"if /i \"!arg:~0,8!\"==\"https://\" (\r\n" +
+		"  >>\"%~dp0captured-auth-url.txt\" echo !arg!\r\n" +
 		"  echo [clowder-auth-url] !arg! 1>&2\r\n" +
 		"  endlocal & endlocal & exit /b 0\r\n" +
 		")\r\n" +

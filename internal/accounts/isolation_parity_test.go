@@ -57,8 +57,27 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(gemRoot, ".gemini", "GEMINI.md")); err != nil {
 		t.Fatalf("expected GEMINI.md under $GEMINI_CLI_HOME/.gemini/: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(gemRoot, ".gemini", "settings.json")); err != nil {
+	gemSettingsRaw, err := os.ReadFile(filepath.Join(gemRoot, ".gemini", "settings.json"))
+	if err != nil {
 		t.Fatalf("expected settings.json under $GEMINI_CLI_HOME/.gemini/: %v", err)
+	}
+	if !strings.Contains(string(gemSettingsRaw), `"mcpServers"`) || !strings.Contains(string(gemSettingsRaw), `"oauth-personal"`) {
+		t.Fatalf("expected isolated gemini settings.json to preserve mcpServers and set oauth-personal, got %s", string(gemSettingsRaw))
+	}
+	// Verify isolated OAuth login prepare + import round-trip for Gemini CLI.
+	gemIsoDir, gemIsoEnv, gemIsoStrip, err := (geminiDriver{}).PrepareIsolatedLogin(m)
+	if err != nil {
+		t.Fatalf("PrepareIsolatedLogin gemini: %v", err)
+	}
+	defer os.RemoveAll(gemIsoDir)
+	if gemIsoEnv["GEMINI_CLI_HOME"] != gemIsoDir || !strings.Contains(strings.Join(gemIsoStrip, ","), "GEMINI_FORCE_ENCRYPTED_FILE_STORAGE") {
+		t.Fatalf("unexpected gemini isolated login env=%v strip=%v", gemIsoEnv, gemIsoStrip)
+	}
+	_ = writeFileAtomic(filepath.Join(gemIsoDir, ".gemini", "oauth_creds.json"), []byte(`{"access_token":"iso-gem-a","refresh_token":"iso-gem-r"}`), 0o600)
+	_ = writeFileAtomic(filepath.Join(gemIsoDir, ".gemini", "google_accounts.json"), []byte(`{"active":"iso@example.com"}`), 0o600)
+	gemImported, err := m.ImportFromIsolatedDir(ctx, AdapterGemini, gemIsoDir, "GemOAuth")
+	if err != nil || gemImported.Email != "iso@example.com" || gemImported.Alias != "GemOAuth" {
+		t.Fatalf("ImportFromIsolatedDir gemini failed: acc=%+v err=%v", gemImported, err)
 	}
 
 	// 2. Grok: AGENTS.md and config.toml (MCP) must be preserved

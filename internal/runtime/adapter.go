@@ -322,10 +322,19 @@ func builtinAdditionalAdapterSpecs() []AdapterSpec {
 			Label:            "Gemini CLI",
 			Binary:           "gemini",
 			Color:            "#3186FF",
-			FallbackModels:   []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
+			FallbackModels:   []string{"auto", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
 			ProbeModels:      probeGeminiModels,
 			Auth: &AuthSpec{
-				ManualHint: "请在终端运行 gemini 完成 Google 账号登录，或配置 GEMINI_API_KEY",
+				Methods: []AuthMethodSpec{
+					{
+						ID:            "oauth",
+						Label:         "Google 浏览器登录",
+						Command:       "gemini",
+						Args:          []string{"--acp"},
+						ACPAuthMethod: "oauth-personal",
+					},
+				},
+				ManualHint: "也可在终端运行 gemini 完成 Google 账号登录，或配置 GEMINI_API_KEY",
 				CheckAuth:  checkGeminiAuth,
 			},
 			NewRunner: func() Runner { return &GeminiRunner{} },

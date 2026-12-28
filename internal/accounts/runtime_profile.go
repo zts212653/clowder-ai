@@ -781,7 +781,11 @@ func (geminiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, p
 	if err := os.MkdirAll(geminiDir, 0o700); err != nil {
 		return nil, nil, nil, err
 	}
-	symlinkHostItems(m.geminiHomeFn(), geminiDir, "settings.json", "GEMINI.md", "skills", "extensions", "mcp.json")
+	hostDir := m.geminiHomeFn()
+	symlinkHostItems(hostDir, geminiDir, "GEMINI.md", "skills", "extensions", "mcp.json")
+	if err := ensureGeminiOAuthSettings(filepath.Join(hostDir, "settings.json"), filepath.Join(geminiDir, "settings.json")); err != nil {
+		return nil, nil, nil, err
+	}
 
 	credPath := filepath.Join(geminiDir, "oauth_creds.json")
 	if err := writeProfileAuth(m, profileDir, credPath, append(rawAuth, '\n')); err != nil {
@@ -803,7 +807,7 @@ func (geminiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, p
 	}
 
 	return map[string]string{"GEMINI_CLI_HOME": profileDir},
-		[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+		[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FORCE_ENCRYPTED_FILE_STORAGE"},
 		syncBack,
 		nil
 }

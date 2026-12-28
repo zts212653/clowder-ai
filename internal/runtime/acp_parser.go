@@ -159,6 +159,11 @@ func extractACPPromptUsage(result json.RawMessage, fallbackModel string) (*acpPr
 			ModelID string          `json:"modelId"`
 			Model   string          `json:"model"`
 			Usage   *acpPromptUsage `json:"usage"`
+			Quota   *struct {
+				ModelUsage []struct {
+					Model string `json:"model"`
+				} `json:"model_usage"`
+			} `json:"quota"`
 			acpPromptUsage
 		} `json:"_meta"`
 	}
@@ -188,6 +193,14 @@ func extractACPPromptUsage(result json.RawMessage, fallbackModel string) (*acpPr
 		model = strings.TrimSpace(resp.Meta.ModelID)
 		if model == "" {
 			model = strings.TrimSpace(resp.Meta.Model)
+		}
+		if model == "" && resp.Meta.Quota != nil {
+			for i := len(resp.Meta.Quota.ModelUsage) - 1; i >= 0; i-- {
+				if m := strings.TrimSpace(resp.Meta.Quota.ModelUsage[i].Model); m != "" {
+					model = m
+					break
+				}
+			}
 		}
 	}
 	if model == "" {

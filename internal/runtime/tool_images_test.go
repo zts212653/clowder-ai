@@ -193,17 +193,4 @@ func TestRuntimeParsersExtractToolImages(t *testing.T) {
 			t.Fatalf("unexpected pi tool_execution_end: %+v", events)
 		}
 	})
-
-	t.Run("gemini tool_use parameters and tool_result image", func(t *testing.T) {
-		var events []Event
-		parseGeminiLine([]byte(`{"type":"tool_use","tool_id":"g1","tool_name":"read_file","parameters":{"path":"shot.png"}}`), func(e Event) {
-			events = append(events, e)
-		})
-		parseGeminiLine([]byte(`{"type":"tool_result","tool_id":"g1","tool_name":"read_file","status":"success","output":[{"type":"image","data":"CCCC","mimeType":"image/png"}]}`), func(e Event) {
-			events = append(events, e)
-		})
-		if len(events) != 2 || !strings.Contains(events[0].ToolInput, "shot.png") || len(events[1].ToolImages) != 1 || events[1].ToolImages[0].Data != "CCCC" {
-			t.Fatalf("unexpected gemini events: %+v", events)
-		}
-	})
 }

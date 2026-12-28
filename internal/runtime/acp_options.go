@@ -87,6 +87,7 @@ func acpIsAuthError(err error) bool {
 	return strings.Contains(low, "authentication required") ||
 		strings.Contains(low, "not logged in") ||
 		strings.Contains(low, "not signed in") ||
+		strings.Contains(low, "api key is missing") ||
 		acpAuthWordRe.MatchString(raw)
 }
 

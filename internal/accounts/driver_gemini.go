@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
@@ -21,35 +22,36 @@ type geminiDriver struct{}
 func (geminiDriver) ID() string { return AdapterGemini }
 
 func (geminiDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
+	methods := methodsOf(spec)
 	return AdapterCapability{
 		ID:                 spec.ID,
 		Label:              spec.Label,
 		Installed:          installed,
 		Supported:          true,
 		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        false,
+		CanOAuthAdd:        len(methods) > 0,
+		LoginMethods:       methods,
 		CanTokenAdd:        true,
 		TokenLabel:         "OAuth JSON",
 		TokenPlaceholder:   `{"access_token":"...","refresh_token":"..."}`,
-		TokenHint:          "在终端登录不同 Google 账号后猫咖会自动记住；也可直接粘贴 oauth_creds.json 内容或从 Magpie 导入。",
+		TokenHint:          "支持直接点击上方 Google 浏览器登录添加多账号，也可粘贴 oauth_creds.json 内容或从 Magpie 导入。",
 		SupportsQuota:      true,
 		SupportsAutoSwitch: true,
-		ManualAddHint:      "在终端运行 gemini 切换 Google 账号后，猫咖会自动记住每个账号快照，之后即可在此一键互切。",
+		ManualAddHint:      "也可在终端运行 gemini 切换 Google 账号，猫咖会自动记住每个账号快照。",
 	}
 }
 
-func (geminiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
-	dir := m.geminiHomeFn()
-	if dir == "" {
-		return nil, ""
+func readGeminiAccountFromDir(dir, source, alias string) (Account, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return Account{}, false
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "oauth_creds.json"))
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		return nil, ""
+		return Account{}, false
 	}
 	var mCred map[string]any
 	if json.Unmarshal(raw, &mCred) != nil || firstNonEmptyStr(strField(mCred, "access_token"), strField(mCred, "refresh_token")) == "" {
-		return nil, ""
+		return Account{}, false
 	}
 	var email string
 	if acctRaw, err := os.ReadFile(filepath.Join(dir, "google_accounts.json")); err == nil {
@@ -67,22 +69,50 @@ func (geminiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) 
 			}
 		}
 	}
-	user := firstNonEmptyStr(strings.TrimSpace(email), "gemini-"+shortHash(raw))
+	user := firstNonEmptyStr(strings.TrimSpace(email), strings.TrimSpace(alias), "gemini-"+shortHash(raw))
 	prof, _ := json.Marshal(map[string]string{"email": strings.TrimSpace(email)})
 	accID := stableAccountID(AdapterGemini, user)
-	return []Account{{
+	return Account{
 		ID:       accID,
 		Adapter:  AdapterGemini,
 		User:     user,
 		Email:    emailIfContainsAt(email),
+		Alias:    strings.TrimSpace(alias),
 		Plan:     "Google OAuth",
-		Source:   "live",
+		Source:   source,
 		AuthKind: AuthKindOAuth,
 		InPool:   true,
 		SeenAt:   time.Now().UTC(),
 		Auth:     bytes.TrimSpace(raw),
 		Profile:  prof,
-	}}, accID
+	}, true
+}
+
+// ensureGeminiOAuthSettings merges security.auth.selectedType="oauth-personal"
+// into dstPath (seeded from srcPath when present) so `gemini --acp` uses
+// oauth_creds.json instead of defaulting to API-key auth.
+func ensureGeminiOAuthSettings(srcPath, dstPath string) error {
+	doc := readJSONObjectFile(srcPath)
+	sec, _ := doc["security"].(map[string]any)
+	if sec == nil {
+		sec = map[string]any{}
+	}
+	auth, _ := sec["auth"].(map[string]any)
+	if auth == nil {
+		auth = map[string]any{}
+	}
+	auth["selectedType"] = "oauth-personal"
+	sec["auth"] = auth
+	doc["security"] = sec
+	return writeJSONObjectFile(dstPath, doc)
+}
+
+func (geminiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
+	acc, ok := readGeminiAccountFromDir(m.geminiHomeFn(), "live", "")
+	if !ok {
+		return nil, ""
+	}
+	return []Account{acc}, acc.ID
 }
 
 func (geminiDriver) WriteLive(_ context.Context, m *Manager, acc Account) error {
@@ -104,15 +134,38 @@ func (geminiDriver) WriteLive(_ context.Context, m *Manager, acc Account) error 
 			_ = writeFileAtomic(gaPath, append(out, '\n'), 0o600)
 		}
 	}
+	settingsPath := filepath.Join(dir, "settings.json")
+	_ = ensureGeminiOAuthSettings(settingsPath, settingsPath)
 	return nil
 }
 
 func (geminiDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]string, []string, error) {
-	return "", nil, nil, errors.New("Gemini CLI 暂不支持非交互式浏览器登录，请在终端运行 gemini 登录或粘贴 oauth_creds.json")
+	dir, err := os.MkdirTemp("", "clowder-gemini-login-*")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".gemini"), 0o700); err != nil {
+		_ = procutil.RemoveAll(dir)
+		return "", nil, nil, err
+	}
+	return dir,
+		map[string]string{"GEMINI_CLI_HOME": dir},
+		[]string{
+			"GEMINI_API_KEY",
+			"GOOGLE_API_KEY",
+			"GOOGLE_GENAI_USE_VERTEXAI",
+			"GOOGLE_CLOUD_PROJECT",
+			"GEMINI_FORCE_ENCRYPTED_FILE_STORAGE",
+		},
+		nil
 }
 
-func (geminiDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, _, _ string) (Account, error) {
-	return Account{}, errors.New("Gemini CLI 请通过终端自动发现或粘贴 oauth_creds.json 添加")
+func (geminiDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alias string) (Account, error) {
+	acc, ok := readGeminiAccountFromDir(filepath.Join(dir, ".gemini"), "oauth", alias)
+	if !ok {
+		return Account{}, errors.New("未在登录目录检测到 Gemini OAuth 凭证，请确认授权已完成")
+	}
+	return acc, nil
 }
 
 func (geminiDriver) AddToken(_ context.Context, _ *Manager, token, alias string) (Account, error) {
