@@ -48,7 +48,6 @@
   font-size: min(0.89286rem, 14px);
   font-weight: 600;
   color: var(--ink-2);
-  letter-spacing: -0.01em;
   transition: opacity 140ms ease;
 }
 
