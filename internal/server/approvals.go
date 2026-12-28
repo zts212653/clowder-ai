@@ -222,7 +222,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 			// A card that is already approved+failed (legacy, or it just raced during execution and
 			// was recorded as failed) must be reopened before re-confirming; a pending card only
 			// needs the latest diff shown.
-			reopenable := pre.Code == engine.ApprovalExecFailedNeedsReopenCode || store.IsReopenableEvolutionApproval(settled)
+			reopenable := s.canReviewEvolution(r.Context(), settled)
 			writeApprovalPreflightErrorWithReopenable(w, pre, true, reopenable)
 			return
 		}
@@ -308,8 +308,7 @@ func (s *Server) canReviewEvolution(ctx context.Context, a store.Approval) bool 
 	if !store.IsReopenableEvolutionApproval(a) {
 		return false
 	}
-	reason, err := (&evolutionApplyHandler{server: s}).ReopenBlockReason(ctx, a)
-	return err == nil && reason == ""
+	return s.engine.CheckApprovalReopen(ctx, a) == nil
 }
 
 // handleReopenApproval moves an approved-but-execution-failed action approval back to pending

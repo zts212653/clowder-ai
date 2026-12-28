@@ -49,7 +49,7 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		// during execution). The human must explicitly reopen it (ReopenFailedApproval) and
 		// re-confirm against the latest target; returning 200 with the stale card would look
 		// like success. Other action types keep the legacy behaviour below.
-		return store.Approval{}, &ApprovalPreflightError{
+		return cur, &ApprovalPreflightError{
 			Code:    ApprovalExecFailedNeedsReopenCode,
 			Message: "该审批上次未能写入（起草基线已过期），请先查看最新差异并重新确认",
 		}
@@ -170,36 +170,8 @@ func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (s
 	if err != nil {
 		return store.Approval{}, err
 	}
-	if !store.IsReopenableEvolutionApproval(cur) {
-		return store.Approval{}, fmt.Errorf("%w：仅执行失败的成员画像/活记忆提案可重新确认", ErrApprovalNotReopenable)
-	}
-	if tp, tErr := e.store.GetTopic(ctx, cur.TopicID); errors.Is(tErr, store.ErrNotFound) {
-		return store.Approval{}, store.ErrNotFound
-	} else if tErr != nil {
-		return store.Approval{}, tErr
-	} else if tp.Archived {
-		return store.Approval{}, ErrApprovalTopicArchived
-	}
-	if proposerID := strings.TrimSpace(cur.AgentID); proposerID != "" {
-		if _, gErr := e.store.GetAgent(ctx, proposerID); errors.Is(gErr, store.ErrNotFound) {
-			return store.Approval{}, fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
-		} else if gErr != nil {
-			return store.Approval{}, gErr
-		}
-	}
-	// Exclude records that can no longer be handled: a target that no longer exists, or a
-	// draft whose content is already applied. These are not version conflicts; reopening them
-	// would only produce another failure.
-	if handler, ok := e.lookupApprovalHandler(cur.ActionType); ok {
-		if elig, ok := handler.(ApprovalReopenEligibilityHandler); ok {
-			reason, rErr := elig.ReopenBlockReason(ctx, cur)
-			if rErr != nil {
-				return store.Approval{}, rErr
-			}
-			if reason != "" {
-				return store.Approval{}, fmt.Errorf("%w：%s", ErrApprovalNotReopenable, reason)
-			}
-		}
+	if err := e.CheckApprovalReopen(ctx, cur); err != nil {
+		return store.Approval{}, err
 	}
 	reopened, changed, err := e.store.ReopenFailedApprovalCAS(ctx, id)
 	if err != nil {
@@ -212,6 +184,42 @@ func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (s
 	e.reconcileTopicAfterApprovalChange(context.WithoutCancel(ctx), reopened.TopicID)
 	applog.Info("engine", "approval.reopened", "id", reopened.ID, "topic", applog.ShortID(reopened.TopicID), "action", reopened.ActionType)
 	return reopened, nil
+}
+
+// CheckApprovalReopen checks the original unredacted card before offering or executing a reopen.
+func (e *Engine) CheckApprovalReopen(ctx context.Context, cur store.Approval) error {
+	if !store.IsReopenableEvolutionApproval(cur) {
+		return fmt.Errorf("%w：仅执行失败的成员画像/活记忆提案可重新确认", ErrApprovalNotReopenable)
+	}
+	if tp, tErr := e.store.GetTopic(ctx, cur.TopicID); errors.Is(tErr, store.ErrNotFound) {
+		return store.ErrNotFound
+	} else if tErr != nil {
+		return tErr
+	} else if tp.Archived {
+		return ErrApprovalTopicArchived
+	}
+	if proposerID := strings.TrimSpace(cur.AgentID); proposerID != "" {
+		if _, gErr := e.store.GetAgent(ctx, proposerID); errors.Is(gErr, store.ErrNotFound) {
+			return fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
+		} else if gErr != nil {
+			return gErr
+		}
+	}
+	// Exclude records that can no longer be handled: a target that no longer exists, or a
+	// draft whose content is already applied. These are not version conflicts; reopening them
+	// would only produce another failure.
+	if handler, ok := e.lookupApprovalHandler(cur.ActionType); ok {
+		if elig, ok := handler.(ApprovalReopenEligibilityHandler); ok {
+			reason, rErr := elig.ReopenBlockReason(ctx, cur)
+			if rErr != nil {
+				return rErr
+			}
+			if reason != "" {
+				return fmt.Errorf("%w：%s", ErrApprovalNotReopenable, reason)
+			}
+		}
+	}
+	return nil
 }
 
 // ApprovalPreflightForReopen runs the action handler's preflight against the current target
@@ -407,7 +415,11 @@ func (e *Engine) CancelApproval(ctx context.Context, approvalID, reason string) 
 }
 
 func (e *Engine) publishApprovalUpdated(a store.Approval) {
-	ev := SSEEvent{Type: "approval_updated", Data: SanitizeApprovalForPublic(a)}
+	public := SanitizeApprovalForPublic(a)
+	if public.Reopenable {
+		public.Reopenable = e.CheckApprovalReopen(context.Background(), a) == nil
+	}
+	ev := SSEEvent{Type: "approval_updated", Data: public}
 	if a.TopicID != "" {
 		e.broker.Publish(a.TopicID, ev)
 	}

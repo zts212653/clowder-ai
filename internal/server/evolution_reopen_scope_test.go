@@ -616,6 +616,9 @@ func TestAppliedVersionConflictCardIsNotActionable(t *testing.T) {
 	}
 	mark(applied)
 	mark(gone)
+	if code, _, data := env.resolve(applied.ID, map[string]any{"decision": "approve"}, nil); code != http.StatusConflict || decodeConflict(t, data)["reopenable"] == true {
+		t.Fatalf("already applied card must not offer a dead-end action: %d %s", code, data)
+	}
 	if err := env.st.DeleteAgent(env.ctx, "agent-b"); err != nil {
 		t.Fatal(err)
 	}

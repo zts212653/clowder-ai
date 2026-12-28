@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { api, type Agent, type Approval, type ApprovalResolveBody } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
-import { relayClient, type RelayHostState } from "../../lib/relayClient";
+import type { RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
 import { type EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 import { InlineApprovalCard } from "../InlineApprovalCard";
@@ -57,35 +57,7 @@ function formatResolveToast(
   return L("已拒绝", "Rejected");
 }
 
-async function resolveRemoteApproval(
-  hostId: string,
-  approvalId: string,
-  payload: ApprovalResolveBody & { decidedBy: string },
-): Promise<Approval | undefined> {
-  const res = await relayClient.request(
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-    hostId,
-  );
-  if (res.ok) {
-    try {
-      return res.json<Approval>();
-    } catch {
-      return undefined;
-    }
-  }
-  let message: string | undefined;
-  try {
-    message = res.json<{ error?: string }>()?.error;
-  } catch {
-    // A relay failure may have a non-JSON response.
-  }
-  throw new Error(message || `HTTP ${res.status}`);
-}
+
 
 function MobileInboxPendingList({
   entries,
@@ -324,7 +296,7 @@ export function MobileInboxTab({
         settled = await api.resolveApproval(apr.id, payload);
         setTopicApprovals((prev) => ({ ...prev, [settled!.id]: settled! }));
       } else {
-        settled = await resolveRemoteApproval(entry.hostId, apr.id, payload);
+        settled = await api.resolveApproval(apr.id, payload, entry.hostId);
       }
       showToast(formatResolveToast(apr, body, L, settled));
       void refreshAllHostsInbox().catch(() => {});
