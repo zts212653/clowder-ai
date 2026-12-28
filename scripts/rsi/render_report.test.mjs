@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -135,4 +135,67 @@ test("only a real gain ends a stalled tail across layers and epochs", () => {
   const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R1 | 换架构 | 晋级 |\n${"\n".repeat(255)}`);
   assert.equal(bloated.driftAlert.tone, "warn");
   assert.match(bloated.driftAlert.title, /账本膨胀/);
+});
+
+test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
+  assert.equal(parseEvolutionMarkdown("---\nlast_progress: PR #42 reviewed\n---\n").lastProgress, "PR #42 reviewed");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-review-"));
+  const md = path.join(tmp, "evolution.md"), out = path.join(tmp, "report.html");
+  try {
+    const render = (src) => {
+      fs.writeFileSync(md, src);
+      const run = spawnSync(process.execPath, [RENDER, md, "-o", out], { encoding: "utf8" });
+      assert.equal(run.status, 0);
+      assert.match(run.stdout, /^rendered /);
+      return run.stderr;
+    };
+    const rounds = "## 轮次\n| id | result |\n| --- | --- |\n";
+    const ok = rounds + "| R1 | 晋级 |\n" + "x\n".repeat(196);
+    assert.equal(render(ok.replaceAll("\n", "\r\n")), "");
+    assert.equal(render(ok.trimEnd()), "");
+    assert.match(render(ok + "x"), /201/);
+    assert.match(render(rounds), /未知/);
+    const warnings = render("## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n" + "\n".repeat(197));
+    assert.match(warnings, /未知/);
+    assert.match(warnings, /201/);
+    assert.match(fs.readFileSync(out, "utf8"), /冷启动重测/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("review reads only the selected topic ledger, without rendering or renewing it", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-pr-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const md = path.join(cwd, "review notes.md");
+  const review = (header, topic = "A") => {
+    const src = `\uFEFF---  \n${header}\n---  \n`.replaceAll("\n", "\r\n");
+    if (header) fs.writeFileSync(md, src);
+    const run = spawnSync(process.execPath, [RENDER, "--review", md], {
+      cwd, encoding: "utf8", env: { ...process.env, CLOWDER_TOPIC_ID: topic },
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "");
+    if (header) assert.equal(fs.readFileSync(md, "utf8"), src);
+    return run.stdout.trim();
+  };
+  assert.equal(review(""), "");
+  const pr = `last_progress: PR #2659 待复验
+topic_id: "A" # owner
+evidence_at: 2025-01-01T08:00:00+08:00
+evidence_ref: #2659
+review_at: 2025-01-01T01:00:00Z`;
+  const empty = "topic_id: A\nevidence_at:\nreview_at: 2025-01-01T01:00:00Z";
+  assert.equal(review(pr, ""), "");
+  assert.equal(review(empty, "B"), "");
+  assert.equal(review(pr.replace("topic_id:", "other:")), "");
+  for (const owner of ["A", "B"]) assert.equal(review(pr + "\nTopic_ID: " + owner), "");
+  assert.match(review(pr), /^实证 .*\+08:00.*#2659.*PR #2659 待复验.*01:00:00Z.*到期.*核因.*反馈不代表达标$/);
+  assert.match(review(empty), /暂无有效实证.*到期.*核因/);
+  for (const at of ["", "2025-02-30T00:00:00Z", "2025-01-01T08:00:00", "2999-01-01T00:00:00Z"]) {
+    assert.match(review(pr.replace("2025-01-01T08:00:00+08:00", at)), /暂无有效实证.*到期/);
+  }
+  assert.match(review(pr.replace("2025-01-01T01", "2999-01-01T01")), /未到期/);
+  assert.match(review(pr.replace("01:00:00Z", "00:00:00Z")), /请核对/);
+  assert.deepEqual(fs.readdirSync(cwd), [path.basename(md)]);
 });
