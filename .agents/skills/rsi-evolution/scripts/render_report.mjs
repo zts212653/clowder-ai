@@ -94,20 +94,25 @@ function parseEpochs(lines) {
   });
 }
 
-export function parseEvolutionMarkdown(markdown) {
+function parseHeader(markdown) {
   const src = String(markdown ?? "").replace(/^\uFEFF/, "");
-  const fm = src.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  const meta = {};
+  const fm = src.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+  const meta = Object.create(null);
   if (fm) {
     for (const raw of fm[1].split(/\r?\n/)) {
       const m = raw.trim().match(/^([^:#]+):\s*(.*)$/);
       if (m) {
         const key = m[1].trim().toLowerCase();
-        const value = key === "last_progress" || key === "evidence_ref" ? m[2] : m[2].replace(/\s+#.*$/, "");
-        meta[key] = value.trim().replace(/^["']|["']$/g, "");
+        const value = key === "last_progress" || key === "evidence_ref" ? m[2] : m[2].replace(/(?:^|\s+)#.*$/, "");
+        meta[key] = key in meta ? null : value.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
       }
     }
   }
+  return { src, fm, meta };
+}
+
+export function parseEvolutionMarkdown(markdown) {
+  const { src, fm, meta } = parseHeader(markdown);
   const sections = [];
   let cur = null;
   for (const line of (fm ? src.slice(fm[0].length) : src).split(/\r?\n/)) {
@@ -195,12 +200,45 @@ export function writeFileAtomic(outputPath, content) {
   }
 }
 
+function timestamp(value) {
+  if (!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)) return NaN;
+  const day = value.slice(0, 10);
+  const date = new Date(day);
+  return Number.isFinite(+date) && date.toISOString().startsWith(day) ? Date.parse(value) : NaN;
+}
+
+function reviewLedger(input) {
+  const topic = process.env.CLOWDER_TOPIC_ID?.trim();
+  if (!topic) return;
+  let src;
+  try {
+    src = fs.readFileSync(input, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return;
+    throw err;
+  }
+  const { topic_id, evidence_at, evidence_ref, last_progress, review_at } = parseHeader(src).meta;
+  if (topic_id !== topic) return;
+
+  const now = Date.now(), at = timestamp(evidence_at), review = timestamp(review_at);
+  const short = (s) => s.length > 100 ? s.slice(0, 99) + "…" : s;
+  const valid = at <= now && evidence_ref && last_progress;
+  const evidence = valid
+    ? `实证 ${evidence_at} · ${short(evidence_ref)} · ${short(last_progress)}`
+    : "暂无有效实证";
+  const schedule = !Number.isFinite(review) ? "请核对复查时间"
+    : valid && review <= at ? "复查时间未晚于实证，请核对"
+    : review <= now ? "到期无新实证，请核因、换向或说明继续依据" : "未到期";
+  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule} | 反馈不代表达标`);
+}
+
 export function runCli(args = process.argv.slice(2)) {
   let input = "rsi/evolution.md", output = "rsi/index.html";
   for (let i = 0; i < args.length; i++) {
     if ((args[i] === "-o" || args[i] === "--output") && args[i + 1]) output = args[++i];
     else if (!args[i].startsWith("-")) input = args[i];
   }
+  if (args.includes("--review")) return reviewLedger(input);
   const report = parseEvolutionMarkdown(fs.readFileSync(input, "utf8"));
   const { tone, title, body } = report.driftAlert;
   if (tone !== "ok") console.error(title, body);

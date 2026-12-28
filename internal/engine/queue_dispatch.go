@@ -130,7 +130,6 @@ func (e *Engine) enqueuePriorityQueueTarget(topicID, agentID string, entry store
 		trigger:         msg,
 		critique:        entry.Critique,
 		handoffGoal:     entry.HandoffGoal,
-		spawnReturn:     isSpawnReturnEntry(entry),
 		effortOverride:  effortOv,
 		returnToAgentID: returnTo,
 		routingNote:     entry.RoutingNote,
@@ -151,11 +150,6 @@ func (e *Engine) dispatchSingleQueueTarget(
 	busy := e.isAgentActive(topicID, act.AgentID)
 
 	if busy && (act.Mode == DispatchModeNow || act.Mode == DispatchModeSteer) {
-		if isSpawnReturnEntry(entry) {
-			if tp, err := e.store.GetTopic(ctx, topicID); err == nil {
-				steerPayload += formatRSIEvidence(tp, act.AgentID, e.resolvedLocale(ctx))
-			}
-		}
 		// Probe live handle directly rather than short-circuiting on static adapter table,
 		// so mock runners and plugin adapters that implement Steer work seamlessly.
 		if ok, _ := e.trySteerPublicActive(topicID, act.AgentID, steerPayload, "", true, rtAttachments...); ok {

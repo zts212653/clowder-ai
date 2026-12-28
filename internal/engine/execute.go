@@ -394,9 +394,6 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 			tr.turnLocale,
 		)
 	}
-	if !isDMTurn && (task.endlessRound > 0 || task.spawnReturn) {
-		res.Prompt += formatRSIEvidence(latestTP, tr.agent.ID, tr.turnLocale)
-	}
 	if langHint := formatTurnLanguageDirective(tr.turnLocale, isDMTurn); langHint != "" {
 		if strings.TrimSpace(res.Prompt) != "" {
 			res.Prompt += "\n\n" + langHint

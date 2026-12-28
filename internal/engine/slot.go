@@ -33,7 +33,6 @@ type queuedTask struct {
 	replyToAgentID      string
 	replyToTopicID      string
 	replyToTopicTitle   string
-	spawnReturn         bool
 	endlessRound        int
 	endlessFreshSession bool
 	groupAutoWake       bool

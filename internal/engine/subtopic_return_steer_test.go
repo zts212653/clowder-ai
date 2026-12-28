@@ -505,22 +505,3 @@ func TestSpawnReturnHookPromptGuidanceOnlyForThenSubtopics(t *testing.T) {
 		t.Fatalf("standalone --then topic with empty source must still receive guidance:\n%s", got)
 	}
 }
-
-func TestRSILiveReturn(t *testing.T) {
-	t.Parallel()
-	runner := newControlledSteerRunner(nil)
-	eng, st := setupControlledReturnEngine(t, runner, "done")
-	src, path := evidenceTopic(t, st)
-	defer func() {
-		_, _ = st.SetTopicEndlessMode(context.Background(), src.ID, false)
-		close(runner.release)
-	}()
-	writeReview(t, path, src.ID, "PR #42 reviewed", "2020-01-03T00:00:00Z")
-	mustPost(t, eng, src.ID, "@claude review")
-	waitSignal(t, runner.started, "waiting for public turn")
-	mustSpawn(t, eng, SpawnSubtopicRequest{SourceTopicID: src.ID, Title: "review", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "check"})
-	waitUntil(t, 10*time.Second, func() bool { return runner.SteerCalls() == 1 }, "live return")
-	if got := runner.SteerTexts()[0]; !strings.Contains(got, "PR #42 reviewed") || !strings.Contains(got, "复查已到期") {
-		t.Fatalf("missing overdue review: %s", got)
-	}
-}
