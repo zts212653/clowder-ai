@@ -390,9 +390,15 @@ func TestDesktopNeverBindsDeadWindowRuntimeReady(t *testing.T) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "WindowRuntimeReady" {
-				pos := fset.Position(sel.Pos())
-				t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				switch sel.Sel.Name {
+				case "WindowRuntimeReady":
+					pos := fset.Position(sel.Pos())
+					t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
+				case "WindowFilesDropped":
+					pos := fset.Position(sel.Pos())
+					t.Errorf("%s:%d references dead Wails event WindowFilesDropped (external backend URL never serves /wails/runtime; handle drops via window._wails.handlePlatformFileDrop + desktopBridge POST /dropped-files instead)", pos.Filename, pos.Line)
+				}
 			}
 			return true
 		})

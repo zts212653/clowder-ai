@@ -213,13 +213,6 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		br.SetWindowController(winCtrl)
 		br.SetDownloadHandler(newWailsDownloadController(app, newWin, s.currentBackendURL))
 		onActivated = func() { go winCtrl.emitIfChanged() }
-		newWin.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
-			if e == nil {
-				return
-			}
-			ctx := e.Context()
-			br.EmitFilesDropped(buildDesktopFilesDroppedEvent(ctx.DroppedFiles(), ctx.DropTargetDetails()))
-		})
 	}
 	registerDeferredActivationFocus(newWin, winOpts.Frameless, onActivated, embeddedBrowserOwnsActivation)
 
