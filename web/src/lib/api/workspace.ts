@@ -101,6 +101,7 @@ export interface GitRepoStatus {
   isGitRepo: boolean;
   isWorktree?: boolean;
   isMain?: boolean;
+  isSubmodule?: boolean;
   branch?: string;
   upstream?: string;
   ahead?: number;
@@ -114,6 +115,7 @@ export interface GitRepoStatus {
   filesTruncated?: boolean;
   totalFiles?: number;
   error?: string;
+  errorCode?: string;
 }
 
 export interface GitDiffResult {
