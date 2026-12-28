@@ -1,12 +1,13 @@
 import { Inbox, LayoutGrid, MessageSquare, Users } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { Agent, Approval } from "../../lib/api";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
 import { GlobalToast } from "../../ui/GlobalToast";
-import {
-  EvolutionDetailModal,
-  type EvolutionDetailOpenOptions,
-} from "../EvolutionDetailModal";
+import type { EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
+
+const EvolutionDetailModal = lazy(() =>
+  import("../EvolutionDetailModal").then((m) => ({ default: m.EvolutionDetailModal })),
+);
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
 import { MobileFilePreviewSheet, type FilePreviewState } from "./MobileFilePreviewSheet";
@@ -158,25 +159,27 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         onOpenLightbox={setLightboxImg} showToast={showToast}
       />
       {evo.target && (
-        <EvolutionDetailModal
-          key={`${evo.target.hostId ?? ""}:${evo.target.approval.id}`}
-          approval={evo.target.approval}
-          agents={evo.target.hostId === host.activeHostId ? host.agents : []}
-          hostId={evo.target.hostId}
-          hostName={evo.target.hostName}
-          onClose={() => evo.setTarget(null)}
-          onUpdated={(updated) => {
-            if (evo.target?.hostId === host.activeHostId) {
-              session.setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
-            }
-            void host.refreshAllHostsInbox();
-          }}
-          onJumpToMessage={(tid, mid) => {
-            onSelectTopic(tid, evo.target?.hostId, mid);
-            evo.setTarget(null);
-            closeSheet();
-          }}
-        />
+        <Suspense fallback={null}>
+          <EvolutionDetailModal
+            key={`${evo.target.hostId ?? ""}:${evo.target.approval.id}`}
+            approval={evo.target.approval}
+            agents={evo.target.hostId === host.activeHostId ? host.agents : []}
+            hostId={evo.target.hostId}
+            hostName={evo.target.hostName}
+            onClose={() => evo.setTarget(null)}
+            onUpdated={(updated) => {
+              if (evo.target?.hostId === host.activeHostId) {
+                session.setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
+              }
+              void host.refreshAllHostsInbox();
+            }}
+            onJumpToMessage={(tid, mid) => {
+              onSelectTopic(tid, evo.target?.hostId, mid);
+              evo.setTarget(null);
+              closeSheet();
+            }}
+          />
+        </Suspense>
       )}
       <MobileDevicesSheet
         open={sheet === "devices"} initialPairError={initialPairError} hosts={host.snap.hosts}

@@ -32,7 +32,7 @@ import { ApprovalActionFooterShell, ApprovalPreview, ApprovalPreviewRows, Approv
 import { DecisionCardBody } from "./DecisionCardBody";
 import { FeedbackDraftFooter, localizeFeedbackDraftPreview } from "./FeedbackDraftApproval";
 import { ApiError } from "../lib/api";
-import { EvolutionApprovalFooter, EvolutionDetailOpenerContext, profileFieldLabel } from "./EvolutionDetailModal";
+import { EvolutionApprovalFooter, EvolutionDetailOpenerContext, profileFieldLabel } from "./EvolutionApprovalParts";
 import { ElevateApprovalFooter } from "./ElevateApprovalFooter";
 import { FEEDBACK_DRAFT_ACTION } from "../lib/feedback";
 import type { OpenWork } from "../ui/MessageWorkCard";

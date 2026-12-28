@@ -1,14 +1,18 @@
-import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, createContext, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { Agent, Approval, WorkCardRef } from "../lib/api";
 import { approvalWorks } from "../lib/approvalCard";
 import { relayClient } from "../lib/relayClient";
 import { useI18n } from "../lib/i18n";
+import { getWorkKindLabel } from "../lib/workFormat";
 import { workQuote } from "../lib/works";
 import { LightboxShell } from "./markdown/MediaLightbox";
 import { workFormat } from "../ui/MessageWorkCard";
-import { getWorkKindLabel, WorkPreviewSurface } from "./WorkPreviewSurface";
 import "./ApprovalWorks.css";
+
+const WorkPreviewSurface = lazy(() =>
+  import("./WorkPreviewSurface").then((m) => ({ default: m.WorkPreviewSurface })),
+);
 
 export const InboxFeedback = createContext<{
   approvalId: string;
@@ -83,13 +87,15 @@ export function ApprovalPreview({ item, agents, hostId, hostName, onClose, onFee
   const remote = hostId && hostId !== relayClient.getActiveHostId();
   return <LightboxShell title={item.title + " · v" + item.version} onClose={onClose}>
     {remote && <div className="approval-source">{hostName || hostId} · {L("只读", "Read only")}</div>}
-    <WorkPreviewSurface key={[hostId, item.workId, item.version].join(":")} embedded agents={agents} hostId={hostId} workId={item.workId}
-      initialVersion={item.version} fallbackRef={item} allowWindowFullscreen={false}
-      onReturn={onClose} onFeedback={onFeedback}
-      onQuoteWork={remote || !onFillComposer ? undefined : (work, version) => {
-        onFillComposer(workQuote(work, version.version) + " ");
-        onClose();
-      }} />
+    <Suspense fallback={null}>
+      <WorkPreviewSurface key={[hostId, item.workId, item.version].join(":")} embedded agents={agents} hostId={hostId} workId={item.workId}
+        initialVersion={item.version} fallbackRef={item} allowWindowFullscreen={false}
+        onReturn={onClose} onFeedback={onFeedback}
+        onQuoteWork={remote || !onFillComposer ? undefined : (work, version) => {
+          onFillComposer(workQuote(work, version.version) + " ");
+          onClose();
+        }} />
+    </Suspense>
   </LightboxShell>;
 }
 

@@ -1,17 +1,25 @@
 import type React from "react";
 import { Suspense, lazy } from "react";
-import { BrowserTabView } from "../BrowserTabView";
-import { CenterTabViewer, makeFileCenterTab, makeWorkCenterTab } from "../CenterTabViewer";
 import type { OpenWork } from "../../ui/MessageWorkCard";
-import { WorkPreviewSurface } from "../WorkPreviewSurface";
 import type { WorkShareContextProps } from "../../lib/workShare";
 import { HtmlVisualFrame } from "../markdown/HtmlVisualFrame";
 import type { Agent, Approval, ProjectWorktrees, Topic, Work } from "../../lib/api";
 
+const BrowserTabView = lazy(() =>
+  import("../BrowserTabView").then((m) => ({ default: m.BrowserTabView })),
+);
+const CenterTabViewer = lazy(() =>
+  import("../CenterTabViewer").then((m) => ({ default: m.CenterTabViewer })),
+);
+const WorkPreviewSurface = lazy(() =>
+  import("../WorkPreviewSurface").then((m) => ({ default: m.WorkPreviewSurface })),
+);
 const TerminalTabView = lazy(() => import("../terminal/TerminalTabView"));
 import { formatQuickBrowserQuote } from "../../lib/externalLink";
 import {
   closeTab,
+  makeFileCenterTab,
+  makeWorkCenterTab,
   toggleTabPinned,
   upsertTab,
   type TopicWorkbench,
@@ -107,33 +115,35 @@ function BrowserTabContent({
   quoteInlineInChatRef: WorkbenchTabContentProps["quoteInlineInChatRef"];
 }) {
   return (
-    <BrowserTabView
-      key={tab.id}
-      tab={tab}
-      topicId={topicId}
-      agents={agents}
-      onPendingUrl={(url) =>
-        applyTopicWorkbench(
-          topicId,
-          (curr) => ({ ...curr, tabs: curr.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: url } : t)) }),
-          false,
-        )
-      }
-      onReleased={(id) => {
-        for (const [topic, state] of Object.entries(workbenchByTopicRef.current)) {
-          const matched = state.tabs.find((t) => t.id === id);
-          if (matched?.kind === "browser") {
-            applyTopicWorkbench(topic, (curr) =>
-              closeTab(matched.pinned ? toggleTabPinned(curr, id) : curr, id),
-            );
-            break;
-          }
+    <Suspense fallback={null}>
+      <BrowserTabView
+        key={tab.id}
+        tab={tab}
+        topicId={topicId}
+        agents={agents}
+        onPendingUrl={(url) =>
+          applyTopicWorkbench(
+            topicId,
+            (curr) => ({ ...curr, tabs: curr.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: url } : t)) }),
+            false,
+          )
         }
-      }}
-      onQuote={(url, title) =>
-        quoteInlineInChatRef.current(formatQuickBrowserQuote(url, title))
-      }
-    />
+        onReleased={(id) => {
+          for (const [topic, state] of Object.entries(workbenchByTopicRef.current)) {
+            const matched = state.tabs.find((t) => t.id === id);
+            if (matched?.kind === "browser") {
+              applyTopicWorkbench(topic, (curr) =>
+                closeTab(matched.pinned ? toggleTabPinned(curr, id) : curr, id),
+              );
+              break;
+            }
+          }
+        }}
+        onQuote={(url, title) =>
+          quoteInlineInChatRef.current(formatQuickBrowserQuote(url, title))
+        }
+      />
+    </Suspense>
   );
 }
 
@@ -169,40 +179,42 @@ function WorkTabContent({
   shareContext?: WorkShareContextProps;
 }) {
   return (
-    <WorkPreviewSurface
-      embedded
-      key={tab.id}
-      workId={tab.workId}
-      initialVersion={tab.version}
-      initialWork={approvalPin ? undefined : works.find((w) => w.id === tab.workId)}
-      fallbackRef={approvalPin?.ref}
-      onReturn={sourceApproval ? () => focusApproval(false) : undefined}
-      onFeedback={
-        sourceApproval?.status === "pending" && sourceApproval.allowNote
-          ? () => focusApproval(true)
-          : undefined
-      }
-      agents={agents}
-      onVersionChange={(version) =>
-        applyTopicWorkbench(activeTopic.id, (curr) => upsertTab(curr, { ...tab, version }))
-      }
-      onOpenPreviewPlugins={openPreviewPlugins}
-      onWorkResolved={
-        tab.slug !== undefined
-          ? undefined
-          : (work, version) =>
-              applyTopicWorkbench(activeTopic.id, (curr) =>
-                curr.activeTabId === tab.id
-                  ? upsertTab(curr, makeWorkCenterTab(work, version, tab.approvalPin))
-                  : curr,
-              )
-      }
-      onOpenLibrary={openWorkLibrary}
-      onOpenWork={openWorkView}
-      onQuoteWork={(work, ver) => quoteInlineInChat(workQuote(work, ver.version))}
-      onQuoteSelection={quoteBlockInChat}
-      shareContext={shareContext}
-    />
+    <Suspense fallback={null}>
+      <WorkPreviewSurface
+        embedded
+        key={tab.id}
+        workId={tab.workId}
+        initialVersion={tab.version}
+        initialWork={approvalPin ? undefined : works.find((w) => w.id === tab.workId)}
+        fallbackRef={approvalPin?.ref}
+        onReturn={sourceApproval ? () => focusApproval(false) : undefined}
+        onFeedback={
+          sourceApproval?.status === "pending" && sourceApproval.allowNote
+            ? () => focusApproval(true)
+            : undefined
+        }
+        agents={agents}
+        onVersionChange={(version) =>
+          applyTopicWorkbench(activeTopic.id, (curr) => upsertTab(curr, { ...tab, version }))
+        }
+        onOpenPreviewPlugins={openPreviewPlugins}
+        onWorkResolved={
+          tab.slug !== undefined
+            ? undefined
+            : (work, version) =>
+                applyTopicWorkbench(activeTopic.id, (curr) =>
+                  curr.activeTabId === tab.id
+                    ? upsertTab(curr, makeWorkCenterTab(work, version, tab.approvalPin))
+                    : curr,
+                )
+        }
+        onOpenLibrary={openWorkLibrary}
+        onOpenWork={openWorkView}
+        onQuoteWork={(work, ver) => quoteInlineInChat(workQuote(work, ver.version))}
+        onQuoteSelection={quoteBlockInChat}
+        shareContext={shareContext}
+      />
+    </Suspense>
   );
 }
 
@@ -275,17 +287,19 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
   }
 
   return (
-    <CenterTabViewer
-      key={activeWorkbenchTab.id}
-      topicId={activeTopic.id}
-      tab={activeWorkbenchTab}
-      agents={agents}
-      onOpenFile={(fileRef) =>
-        openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
-      }
-      onQuoteFile={quoteInlineInChat}
-      onQuoteSelection={quoteBlockInChat}
-      onOpenWork={openWorkView}
-    />
+    <Suspense fallback={null}>
+      <CenterTabViewer
+        key={activeWorkbenchTab.id}
+        topicId={activeTopic.id}
+        tab={activeWorkbenchTab}
+        agents={agents}
+        onOpenFile={(fileRef) =>
+          openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
+        }
+        onQuoteFile={quoteInlineInChat}
+        onQuoteSelection={quoteBlockInChat}
+        onOpenWork={openWorkView}
+      />
+    </Suspense>
   );
 }

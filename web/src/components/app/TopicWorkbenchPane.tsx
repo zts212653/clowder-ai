@@ -2,10 +2,8 @@ import { SceneRunning } from "../scene/SceneRunning";
 import { Suspense, lazy, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
-import { EvolutionDetailOpenerContext } from "../EvolutionDetailModal";
-import { makeFileCenterTab } from "../CenterTabViewer";
+import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
 import { ChatPane } from "../chat/ChatPane";
-import { CompanionPanel } from "../CompanionPanel";
 import { FileActionProvider } from "../../ui/FileContextMenu";
 import { PaneResizer } from "../../ui/PaneResizer";
 import { SaveWorkProvider } from "../../ui/SaveWork";
@@ -47,6 +45,9 @@ import { toast } from "../../lib/toast";
 import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
 import { pickRsiBoard } from "../../lib/works";
 
+const CompanionPanel = lazy(() =>
+  import("../CompanionPanel").then((m) => ({ default: m.CompanionPanel })),
+);
 const GroupCreateModal = lazy(() =>
   import("../groups/GroupCreateModal").then((m) => ({ default: m.GroupCreateModal })),
 );
@@ -54,6 +55,7 @@ const GroupInspectorPanel = lazy(() =>
   import("../groups/GroupInspectorPanel").then((m) => ({ default: m.GroupInspectorPanel })),
 );
 import {
+  makeFileCenterTab,
   sceneWidthRatioFromWidth,
   selectTab,
   setBrowseWidthRatio,
@@ -566,48 +568,50 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
         </OpenVisualContext.Provider>
         {workbench.showCompanion && extras.companion ? (
           extras.companionPanelOpen && (
-            <CompanionPanel
-              snapshot={extras.companion}
-              agents={workspace.agents}
-              width={workbench.effectiveSceneWidth}
-              resizer={
-                <PaneResizer
-                  side="right"
-                  variant="edge"
-                  width={workbench.effectiveSceneWidth}
-                  defaultWidth={SCENE_WIDTH_SPEC.defaultWidth}
-                  minWidth={SCENE_WIDTH_SPEC.minWidth}
-                  maxWidth={prefs.sceneMaxWidth}
-                  label={L("调整右侧记忆与挂念面板宽度", "Resize memory & follow-ups panel")}
-                  onChange={(next) => {
-                    const ratio = sceneWidthRatioFromWidth(next, prefs.viewportWidth);
-                    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio), false);
-                  }}
-                  onCommit={(finalWidth) => {
-                    const ratio = sceneWidthRatioFromWidth(finalWidth, prefs.viewportWidth);
-                    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-                  }}
-                  onReset={() => {
-                    const ratio = sceneWidthRatioFromWidth(SCENE_WIDTH_SPEC.defaultWidth, prefs.viewportWidth);
-                    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-                  }}
-                />
-              }
-              focusMemoryId={extras.focusCompanionMemoryId}
-              onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
-              focusLoopId={extras.focusCompanionLoopId}
-              onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
-              focusRhythm={extras.focusCompanionRhythm}
-              onFocusRhythmHandled={() => extras.setFocusCompanionRhythm(false)}
-              onOpenMemberSettings={modals.openMemberSettings}
-              onOrganizeNow={extras.handleOrganizeCompanion}
-              onSnapshotChange={(next) => extras.setCompanion(next)}
-              onQuoteLoop={(lp) => {
-                workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
-                if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);
-              }}
-              onOpenTopic={onOpenTopic}
-            />
+            <Suspense fallback={null}>
+              <CompanionPanel
+                snapshot={extras.companion}
+                agents={workspace.agents}
+                width={workbench.effectiveSceneWidth}
+                resizer={
+                  <PaneResizer
+                    side="right"
+                    variant="edge"
+                    width={workbench.effectiveSceneWidth}
+                    defaultWidth={SCENE_WIDTH_SPEC.defaultWidth}
+                    minWidth={SCENE_WIDTH_SPEC.minWidth}
+                    maxWidth={prefs.sceneMaxWidth}
+                    label={L("调整右侧记忆与挂念面板宽度", "Resize memory & follow-ups panel")}
+                    onChange={(next) => {
+                      const ratio = sceneWidthRatioFromWidth(next, prefs.viewportWidth);
+                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio), false);
+                    }}
+                    onCommit={(finalWidth) => {
+                      const ratio = sceneWidthRatioFromWidth(finalWidth, prefs.viewportWidth);
+                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
+                    }}
+                    onReset={() => {
+                      const ratio = sceneWidthRatioFromWidth(SCENE_WIDTH_SPEC.defaultWidth, prefs.viewportWidth);
+                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
+                    }}
+                  />
+                }
+                focusMemoryId={extras.focusCompanionMemoryId}
+                onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
+                focusLoopId={extras.focusCompanionLoopId}
+                onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
+                focusRhythm={extras.focusCompanionRhythm}
+                onFocusRhythmHandled={() => extras.setFocusCompanionRhythm(false)}
+                onOpenMemberSettings={modals.openMemberSettings}
+                onOrganizeNow={extras.handleOrganizeCompanion}
+                onSnapshotChange={(next) => extras.setCompanion(next)}
+                onQuoteLoop={(lp) => {
+                  workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
+                  if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);
+                }}
+                onOpenTopic={onOpenTopic}
+              />
+            </Suspense>
           )
         ) : activeGroup && !workbench.activeWorkbenchTab ? (
           workbench.sceneOpen && (

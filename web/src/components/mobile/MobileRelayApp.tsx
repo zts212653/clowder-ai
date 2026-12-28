@@ -22,7 +22,7 @@ import { TopicLinkProvider } from "../../ui/TopicLinkContext";
 import {
   EvolutionDetailOpenerContext,
   type EvolutionDetailOpenOptions,
-} from "../EvolutionDetailModal";
+} from "../EvolutionApprovalParts";
 import { MobileChatsTab } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
