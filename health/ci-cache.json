@@ -2038,5 +2038,22 @@
     "webSec": null,
     "totalSec": null,
     "at": "2026-12-28T03:25:11Z"
+  },
+  "5eff5893f3fc1ddc6ce61318e686332c6de384e4": {
+    "runId": 52217679786,
+    "runAttempt": 1,
+    "conclusion": "failure",
+    "failedJobs": [
+      "go-linux-shard (server)",
+      "go-test (ubuntu-latest)",
+      "go-test (windows-latest)",
+      "go-windows-shard (server-b)",
+      "web-test (ubuntu-latest)"
+    ],
+    "durV": 2,
+    "goSec": 172,
+    "webSec": 28,
+    "totalSec": 200,
+    "at": "2026-12-28T03:37:25Z"
   }
 }
