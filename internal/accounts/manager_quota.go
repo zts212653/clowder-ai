@@ -227,6 +227,8 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 	}
 	if markLapsed {
 		v.Accounts[i].Lapsed = q.Error
+	} else if q.Renewable {
+		v.Accounts[i].Lapsed = ""
 	} else if q.Error == "" {
 		v.Accounts[i].Lapsed = ""
 		if q.Plan != "" {

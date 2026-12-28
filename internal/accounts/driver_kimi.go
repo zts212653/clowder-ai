@@ -254,6 +254,9 @@ func (kimiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ boo
 				return q, false
 			}
 		}
+		if kimiAccessTokenRenewable(stored.Raw, now) {
+			return AccountQuota{Error: "暂时读不到额度，Kimi 下次运行后自动恢复，无需重新登录", ReadAt: &now, Renewable: true}, false
+		}
 		return AccountQuota{Error: "登录态已过期，请重新登录", ReadAt: &now}, true
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -267,6 +270,21 @@ func (kimiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ boo
 		q.Windows = []QuotaWindow{{Name: "状态", Display: "凭证有效"}}
 	}
 	return q, false
+}
+
+// kimiAccessTokenRenewable reports whether a rejected Kimi credential merely has an expired
+// short-lived (15 min) access token that the CLI renews on its next run. Clowder must not redeem
+// the refresh token itself: Kimi serializes renewal with its own file lock and records the
+// credential as revoked when it loses that race.
+func kimiAccessTokenRenewable(raw string, now time.Time) bool {
+	access, refresh, _, _, ok := clowderruntime.ParseKimiCredentialJSON([]byte(raw))
+	if !ok || refresh == "" {
+		return false
+	}
+	accessExp := anyFloatVal(decodeJWTClaims(access)["exp"])
+	refreshExp := anyFloatVal(decodeJWTClaims(refresh)["exp"])
+	unix := float64(now.Unix())
+	return accessExp > 0 && accessExp <= unix && refreshExp > unix
 }
 
 // probeMoonshotBalanceFallback falls back to Moonshot API balance endpoint when a Moonshot API key was added via AddToken.
