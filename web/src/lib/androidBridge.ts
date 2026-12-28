@@ -55,6 +55,8 @@ export interface AndroidDownloadResult {
 
 export interface ClowderAndroidNative {
   getInfo(): string;
+  videoAccepted?(draftKey: string, name: string): void;
+  prepareVideoCapture?(draftKey: string, direct: boolean): void;
   setSystemBars(bgColorHex: string, isDark: boolean): void;
   openQrScanner(): void;
   showNotification(payloadJson: string): void;
@@ -111,6 +113,16 @@ function parseJsonSafe<T>(raw: string): T | null {
   } catch {
     return null;
   }
+}
+
+export function prepareAndroidVideoCapture(draftKey: string, direct: boolean) {
+  try { getNativeBridge()?.prepareVideoCapture?.(draftKey, direct); }
+  catch { /* Older Android shells still support the regular file input. */ }
+}
+
+export function acceptAndroidVideo(draftKey: string, name: string) {
+  try { getNativeBridge()?.videoAccepted?.(draftKey, name); }
+  catch { /* Optional on older shells. */ }
 }
 
 export function isAndroidApp(): boolean {

@@ -13,4 +13,10 @@
     <string name="scanner_torch">照明</string>
     <string name="press_back_again">再滑一次退出猫咖</string>
     <string name="camera_unavailable">无法使用相机，请检查相机权限或从相册中选择。</string>
+    <string name="capture_missing">相机没有交回可用文件。请先查看相册，如果已保存，可以从相册选择上传。</string>
+    <string name="capture_available">录像已暂存，请在一小时内回到原话题，点“录视频”找回。</string>
+    <string name="capture_recover">要把上次未交回的录像添加到这个话题吗？</string>
+    <string name="capture_use">使用录像</string>
+    <string name="capture_new">重新录制</string>
+    <string name="capture_needs_direct">录像超过中继的 8 MB 限制，已保留。请切回直连后再试。</string>
 </resources>

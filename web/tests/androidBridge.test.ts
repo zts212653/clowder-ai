@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
+  acceptAndroidVideo,
+  prepareAndroidVideoCapture,
   drainPendingAndroidEvents,
   fetchAndroidSharedFiles,
   getAndroidHostInfo,
@@ -76,6 +78,20 @@ afterEach(() => {
 });
 
 describe("androidBridge", () => {
+  it("scopes camera launch and acceptance to the draft and remains optional on older shells", () => {
+    const key = "mobile:one:topic";
+    const { native, calls } = installMockAndroidWindow();
+    prepareAndroidVideoCapture(key, true);
+    acceptAndroidVideo(key, "old.mp4");
+    assert.deepEqual(calls, []);
+    const captures: unknown[] = [];
+    native.prepareVideoCapture = (...args) => captures.push(args);
+    native.videoAccepted = (...args) => captures.push(args);
+    prepareAndroidVideoCapture(key, false);
+    acceptAndroidVideo(key, "capture_1.mp4");
+    assert.deepEqual(captures, [[key, false], [key, "capture_1.mp4"]]);
+  });
+
   it("stays inert when native bridge is absent", async () => {
     Object.defineProperty(globalThis, "window", { value: undefined, configurable: true, writable: true });
     assert.equal(isAndroidApp(), false);
