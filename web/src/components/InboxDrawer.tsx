@@ -13,7 +13,7 @@ import {
   type InboxPopoverPosition,
 } from "../lib/inbox";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
-import { EVOLUTION_APPLY_ACTION, classifyApprovalState, isReopenableApproval } from "../lib/approvalCard";
+import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../lib/approvalCard";
 import { tr, useI18n } from "../lib/i18n";
 import type { Locale } from "../lib/api";
 import "./InboxDrawer.css";
@@ -368,36 +368,31 @@ function InboxHandledRow({
   const key = `apr:${a.id}`;
   const settledState = classifyApprovalState(a);
   const isEvolution = a.actionType === EVOLUTION_APPLY_ACTION;
-  // Approved+failed evolution cards are surfaced by the server in the pending list as
-  // "needs re-confirm"; render them as actionable instead of a terminal failure.
-  const needsReconfirm = isReopenableApproval(a);
-  const isExecFailed = !needsReconfirm && settledState === "approved" && a.execStatus === "failed";
+  const isExecFailed = settledState === "approved" && a.execStatus === "failed";
   const isPositive =
-    (settledState === "approved" && !isExecFailed && !needsReconfirm) ||
+    (settledState === "approved" && !isExecFailed) ||
     settledState === "auto_updated" ||
     settledState === "custom_reply";
   const isSkipped = settledState === "skipped";
   const isUndone = settledState === "undone";
-  const chipClass = needsReconfirm ? "is-action" : isExecFailed ? "is-error" : isPositive ? "is-approved" : "is-rejected";
-  const chipText = needsReconfirm
-    ? L("待重新确认", "Needs re-confirm")
-    : isExecFailed
-      ? L("执行失败", "Failed")
-      : settledState === "auto_updated"
-        ? L("自动更新", "Auto-updated")
-        : isUndone
-          ? L("已撤回", "Undone")
-          : settledState === "approved"
-            ? a.kind === "decision"
-              ? L("已拍板", "Decided")
-              : L("已批准", "Approved")
-            : settledState === "custom_reply"
-              ? L("已回复", "Responded")
-              : isSkipped
-                ? L("已跳过", "Skipped")
-                : settledState === "rejected"
-                  ? L("已拒绝", "Rejected")
-                  : L("已撤回", "Canceled");
+  const chipClass = isExecFailed ? "is-error" : isPositive ? "is-approved" : "is-rejected";
+  const chipText = isExecFailed
+    ? L("执行失败", "Failed")
+    : settledState === "auto_updated"
+      ? L("自动更新", "Auto-updated")
+      : isUndone
+        ? L("已撤回", "Undone")
+        : settledState === "approved"
+          ? a.kind === "decision"
+            ? L("已拍板", "Decided")
+            : L("已批准", "Approved")
+          : settledState === "custom_reply"
+            ? L("已回复", "Responded")
+            : isSkipped
+              ? L("已跳过", "Skipped")
+              : settledState === "rejected"
+                ? L("已拒绝", "Rejected")
+                : L("已撤回", "Canceled");
 
   return (
     <div className={`inbox-item${isSelected ? " is-selected" : ""}`}>

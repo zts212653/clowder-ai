@@ -197,22 +197,6 @@ export function classifyApprovalState(
   return "rejected";
 }
 
-/**
- * Whether an approved-but-failed card may be reopened for "review latest & re-confirm".
- *
- * The server decides this (only evolution.apply cards that failed on a version conflict and
- * are still actionable) and ships it as `reopenable`. That flag is the only source of truth:
- * when it is absent the card is treated as NOT reopenable, so ordinary failures (storage
- * errors, already-applied drafts, missing targets) can never be misclassified by shape.
- * Tests and optimistic updates that build cards locally must set `reopenable` explicitly.
- */
-export function isReopenableApproval(
-  approval: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus" | "reopenable">>,
-): boolean {
-  return approval.reopenable === true && approval.kind === "action" && approval.status === "approved" &&
-    approval.actionType === EVOLUTION_APPLY_ACTION && approval.execStatus === "failed";
-}
-
 export interface DecisionFormState {
   options: ApprovalOption[];
   allowNote: boolean;

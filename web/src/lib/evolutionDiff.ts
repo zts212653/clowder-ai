@@ -1,4 +1,4 @@
-import type { EvolutionDetailResponse } from "./api/evolutionTypes.ts";
+import type { EvolutionDetailResponse } from "./api/topicsTypes.ts";
 
 // Only confirm a version whose contents were returned together in the same detail snapshot.
 export function evolutionReviewVersion(detail: Pick<EvolutionDetailResponse, "payload" | "currentVersion" | "currentText" | "profileConflict" | "targetMissing">): number | undefined {

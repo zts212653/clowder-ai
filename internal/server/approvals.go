@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -72,7 +71,7 @@ type cancelApprovalRequest struct {
 
 func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	candidates, err := s.store.ListInboxCandidates(ctx)
+	pending, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "pending", Limit: 200})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -82,30 +81,6 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	pending := candidates[:0]
-	var moved map[string]bool
-	for _, a := range candidates {
-		if a.Status != store.ApprovalPending {
-			if !s.canReviewEvolution(ctx, a) {
-				continue
-			}
-			if moved == nil {
-				moved = make(map[string]bool)
-			}
-			moved[a.ID] = true
-		}
-		pending = append(pending, engine.SanitizeApprovalForPublic(a))
-	}
-	history := handled[:0]
-	for _, a := range handled {
-		if moved[a.ID] {
-			continue
-		}
-		item := engine.SanitizeApprovalForPublic(a)
-		item.Reopenable = false
-		history = append(history, item)
-	}
-	handled = history
 	attention, err := s.store.ListAttentionTopics(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -113,7 +88,8 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	clipApprovalsForRead(pending)
 	clipApprovalsForRead(handled)
-
+	sanitizeApprovalsForRead(pending)
+	sanitizeApprovalsForRead(handled)
 	clipTopicsForRead(attention)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pendingApprovals": pending,
@@ -140,10 +116,8 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	for i := range list {
-		list[i] = s.publicApproval(r.Context(), list[i])
-	}
 	clipApprovalsForRead(list)
+	sanitizeApprovalsForRead(list)
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": list})
 }
 
@@ -219,11 +193,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var pre *engine.ApprovalPreflightError
 		if errors.As(err, &pre) {
-			// A card that is already approved+failed (legacy, or it just raced during execution and
-			// was recorded as failed) must be reopened before re-confirming; a pending card only
-			// needs the latest diff shown.
-			reopenable := s.canReviewEvolution(r.Context(), settled)
-			writeApprovalPreflightErrorWithReopenable(w, pre, true, reopenable)
+			writeApprovalPreflightError(w, pre, true)
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {
@@ -295,62 +265,10 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 	}
 }
 
-// Eligibility needs the original payload and failure code, before clip/redaction.
-func (s *Server) publicApproval(ctx context.Context, a store.Approval) store.Approval {
-	out := engine.SanitizeApprovalForPublic(a)
-	if out.Reopenable {
-		out.Reopenable = s.canReviewEvolution(ctx, a)
+func sanitizeApprovalsForRead(list []store.Approval) {
+	for i := range list {
+		list[i] = engine.SanitizeApprovalForPublic(list[i])
 	}
-	return out
-}
-
-func (s *Server) canReviewEvolution(ctx context.Context, a store.Approval) bool {
-	if !store.IsReopenableEvolutionApproval(a) {
-		return false
-	}
-	return s.engine.CheckApprovalReopen(ctx, a) == nil
-}
-
-// handleReopenApproval moves an approved-but-execution-failed action approval back to pending
-// so the human can review the latest target state and re-confirm. Human-only (local or paired
-// remote); agents and CLI clients must not reopen approvals. When the target has moved on, the
-// current conflict is reported in the response body as `conflict` so the UI can show the
-// latest diff immediately.
-func (s *Server) handleReopenApproval(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	// Human-only (local desktop or paired remote); mirrors the evolution.apply resolve guard.
-	// Reopening never applies anything: the card goes back to pending and re-approval still
-	// goes through preflight + expectedVersion, including the local-only delete restriction.
-	if s.rejectAgentOrCLIRequest(w, r, "重新确认执行失败的审批仅限人类操作，Agent/CLI 不能自行处理") {
-		return
-	}
-	reopened, err := s.engine.ReopenFailedApproval(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
-			return
-		}
-		if errors.Is(err, engine.ErrApprovalProposerDeleted) || errors.Is(err, engine.ErrApprovalTopicArchived) ||
-			errors.Is(err, engine.ErrApprovalNotReopenable) {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		writeErrOrNotFound(w, http.StatusBadRequest, err)
-		return
-	}
-	resp := map[string]any{"approval": engine.SanitizeApprovalForPublic(reopened), "conflict": nil}
-	if reopened.Status == store.ApprovalPending {
-		if pErr := s.engine.ApprovalPreflightForReopen(r.Context(), reopened.ID, nil); pErr != nil {
-			var pre *engine.ApprovalPreflightError
-			if errors.As(pErr, &pre) {
-				resp["conflict"] = map[string]any{
-					"code": pre.Code, "message": pre.Message, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
-					"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion, "currentContent": pre.CurrentContent,
-				}
-			}
-		}
-	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleCancelApproval(w http.ResponseWriter, r *http.Request) {

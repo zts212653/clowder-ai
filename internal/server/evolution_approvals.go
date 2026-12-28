@@ -138,34 +138,6 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 	}
 	return nil
 }
-
-// ReopenBlockReason reports why an approved-but-failed evolution card cannot be re-confirmed:
-// the target is gone, or the draft content is already in place regardless of version. Only a
-// genuine version conflict (target moved on, draft not applied) is reopenable.
-func (h *evolutionApplyHandler) ReopenBlockReason(ctx context.Context, approval store.Approval) (string, error) {
-	payload, err := parseEvolutionPayload(approval.PayloadJSON)
-	if err != nil {
-		return "", err
-	}
-	state, err := h.server.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return "提案目标已不存在，无需重新确认", nil
-		}
-		return "", err
-	}
-	if payload.Delete {
-		return "", nil
-	}
-	alreadyApplied := payload.TargetType == "memory" && state.Text == payload.AfterText
-	if payload.TargetType == "profile" {
-		alreadyApplied = payload.matchesProfile(state.Profile)
-	}
-	if alreadyApplied {
-		return "当前内容已符合提案建议，无需重新确认", nil
-	}
-	return "", nil
-}
 func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Approval) (any, string, error) {
 	payload, err := parseEvolutionPayload(approval.PayloadJSON)
 	if err != nil {
@@ -239,11 +211,6 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		}
 	}
 	if err != nil {
-		// A version conflict here means the target changed between preflight and write. Report
-		// it as a structured preflight error: ResolveApproval records the card as approved+failed
-		// (reopenable) but answers 409 and skips the receipt/wake, so the UI can offer
-		// re-confirmation. When the latest state cannot be read back, do not present the stale
-		// preflight state as "latest" — flag the conflict as refresh-required instead.
 		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
 			return nil, "", h.executionConflict(ctx, payload, expected)
 		}
@@ -538,10 +505,6 @@ func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, m
 	return false
 }
 func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent bool) {
-	writeApprovalPreflightErrorWithReopenable(w, pre, includeContent, false)
-}
-
-func writeApprovalPreflightErrorWithReopenable(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent, reopenable bool) {
 	fields := map[string]any{
 		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
 		"expectedVersion": pre.ExpectedVersion,
@@ -554,11 +517,6 @@ func writeApprovalPreflightErrorWithReopenable(w http.ResponseWriter, pre *engin
 		if includeContent {
 			fields["currentContent"] = pre.CurrentContent
 		}
-	}
-	if reopenable {
-		// The card is approved+failed; the UI must offer an explicit "review latest & re-confirm"
-		// (reopen) entry instead of treating the card as a terminal state.
-		fields["reopenable"] = true
 	}
 	writeErrWithFields(w, http.StatusConflict, pre, fields)
 }
@@ -580,7 +538,6 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	approval.Reopenable = s.canReviewEvolution(r.Context(), approval)
 	resp := map[string]any{"approval": approval, "payload": payload, "undoable": false}
 	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
 		resp["currentVersion"], resp["targetLabel"] = state.Version, state.Label

@@ -8,7 +8,6 @@ import {
   supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
 import {
-  approvalBelongsToPending,
   buildInboxPendingEntries,
   countUnreadBadgeTopics,
   formatDocumentTitleWithBadge,
@@ -201,7 +200,7 @@ export function useDesktopWindowAndBadges({
   const topicPendingCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const a of pendingApprovals) {
-      if (approvalBelongsToPending(a)) map.set(a.topicId, (map.get(a.topicId) ?? 0) + 1);
+      if (a.status === "pending") map.set(a.topicId, (map.get(a.topicId) ?? 0) + 1);
     }
     return map;
   }, [pendingApprovals]);

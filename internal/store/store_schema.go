@@ -302,7 +302,6 @@ CREATE TABLE IF NOT EXISTS approvals (
 	exec_result_json TEXT NOT NULL DEFAULT '',
 	exec_summary TEXT NOT NULL DEFAULT '',
 	exec_error TEXT NOT NULL DEFAULT '',
-	exec_error_code TEXT NOT NULL DEFAULT '',
 	wake_policy TEXT NOT NULL DEFAULT 'always',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL

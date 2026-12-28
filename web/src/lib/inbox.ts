@@ -2,7 +2,6 @@ import { isHiddenSubtopic } from "./topicFilter.ts";
 import type { Approval, Message, Topic } from "./api";
 import { isGroupTopic } from "./api/groups.ts";
 import { isFriendTopic } from "./api/topicsTypes.ts";
-import { isReopenableApproval } from "./approvalCard.ts";
 import { tr } from "./i18n.ts";
 import { getTopicDisplayTitle } from "./topicTitle.ts";
 
@@ -36,11 +35,8 @@ export function buildInboxPendingEntries(
   const topicsWithPendingApprovals = new Set<string>();
 
   for (const a of pendingApprovals) {
-    // Pending cards, plus approved+failed evolution cards the server surfaces here as
-    // "needs re-confirm" (they are actionable: reopen → review latest → re-confirm).
-    if (!approvalBelongsToPending(a)) continue;
+    if (a.status !== "pending") continue;
     topicsWithPendingApprovals.add(a.topicId);
-    const reconfirm = isReopenableApproval(a);
     entries.push({
       key: `apr:${a.id}`,
       kind: a.kind === "decision" ? "decision" : "action",
@@ -48,11 +44,10 @@ export function buildInboxPendingEntries(
       topicTitle: a.topicTitle || tr("未命名话题", "Untitled topic"),
       focusMessageId: a.cardMessageId || a.sourceMessageId || undefined,
       agentId: a.agentId || undefined,
-      title: reconfirm ? tr(`${a.title}（待重新确认）`, `${a.title} (needs re-confirm)`) : a.title,
-      badgeLabel: reconfirm
-        ? tr("待重新确认", "Needs re-confirm")
-        : a.actionLabel ||
-          (a.kind === "decision" ? tr("方案拍板", "Decision") : tr("系统审批", "Approval")),
+      title: a.title,
+      badgeLabel:
+        a.actionLabel ||
+        (a.kind === "decision" ? tr("方案拍板", "Decision") : tr("系统审批", "Approval")),
       timestamp: a.createdAt,
       approval: a,
     });
@@ -129,7 +124,8 @@ export function resolveTopicAttentionTargets(
   }
 
   const topicPending = pendingApprovals
-    .filter((a) => a.topicId === topic.id && approvalBelongsToPending(a))
+    .filter((a) => a.status === "pending" && a.topicId === topic.id)
+    .slice()
     .sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""));
   for (const a of topicPending) {
     push(a.cardMessageId || a.sourceMessageId);
@@ -183,19 +179,6 @@ export function topicNeedsReadSync(tp: Topic | null | undefined): boolean {
     (isGroupTopic(tp) || isFriendTopic(tp)) &&
     (tp.status === "needs_reply" || tp.status === "error" || Boolean((tp.needsReplyNote ?? "").trim()))
   );
-}
-
-/**
- * Inbox placement for a single approval, shared by the live `approval_updated` SSE merge and
- * the pending-entry builder so both agree with the server's inbox: pending cards and
- * approved-but-failed evolution cards ("needs re-confirm", reopenable) belong to the pending
- * list; everything else belongs to history. Without this a live SSE for a reopenable card would
- * move it to history while the next refresh puts it back in pending.
- */
-export function approvalBelongsToPending(
-  a: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus">>,
-): boolean {
-  return a.status === "pending" || isReopenableApproval(a);
 }
 
 /**

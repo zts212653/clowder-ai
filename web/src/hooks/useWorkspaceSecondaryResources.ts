@@ -6,7 +6,6 @@ import {
   type Schedule,
   type Work,
 } from "../lib/api";
-import { approvalBelongsToPending } from "../lib/inbox";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 
 export function useWorkspaceSecondaryResources(
@@ -46,7 +45,7 @@ export function useWorkspaceSecondaryResources(
   }, []);
 
   const upsertApproval = useCallback((a: Approval) => {
-    if (approvalBelongsToPending(a)) {
+    if (a.status === "pending") {
       setPendingApprovals((prev) => [a, ...prev.filter((item) => item.id !== a.id)]);
       setHandledApprovals((prev) => prev.filter((item) => item.id !== a.id));
     } else {

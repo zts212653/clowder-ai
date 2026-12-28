@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Check, RotateCcw, ShieldAlert, X } from "lucide-react";
-import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse } from "../lib/api";
-import { classifyApprovalState, isReopenableApproval, parseEvolutionExecResult } from "../lib/approvalCard";
+import { AlertCircle, ArrowUpRight, Check, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
+import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
+import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
   classifyEvolutionLoadError,
   classifyEvolutionUndoError,
@@ -16,7 +16,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
-import { EvolutionEvidenceList } from "./EvolutionEvidenceList";
+import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { profileFieldLabel } from "./EvolutionApprovalParts";
 import "./EvolutionDetailModal.css";
 
@@ -45,7 +45,12 @@ function getStatusDisplay(approval: Approval, L: LFn) {
   return { text: L("待审批", "Pending"), className: "is-action", kind: "other" as const };
 }
 
-
+function formatEvidenceTime(iso?: string): string {
+  const ts = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(ts)) return "";
+  const d = new Date(ts), p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 function EvolutionDiffView({
   beforeText, afterText, isDelete, heading, failed,
@@ -86,7 +91,42 @@ function EvolutionCurrentTextBox({
   );
 }
 
-
+function EvolutionEvidenceList({ details, agents, onJump }: { details: EvolutionEvidenceDetail[]; agents: Agent[]; onJump?: (tid: string, mid?: string) => void }) {
+  const { L } = useI18n();
+  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  if (details.length === 0) return null;
+  return (
+    <div className="evo-section">
+      <div className="evo-section-head"><span>{L("更新依据", "Evidence")} · {details.length}</span></div>
+      <div className="evo-ev-list">
+        {details.map((ev) => {
+          const agent = ev.agentId ? agentMap.get(ev.agentId) : undefined;
+          return (
+            <div key={ev.messageId} className="evo-ev-item">
+              <div className="evo-ev-top">
+                {agent ? <AgentAvatar agent={agent} size={AVATAR_SIZE.inline} />
+                  : <span className="evo-ev-avatar-fallback" aria-hidden="true">{ev.senderType === "user" ? <User size={11} /> : <MessageSquare size={11} />}</span>}
+                <span className="evo-ev-sender">{ev.missing ? L("未知消息", "Unavailable message") : ev.senderName || (ev.senderType === "user" ? L("你", "You") : L("系统", "System"))}</span>
+                {ev.topicTitle && <span className="evo-ev-topic">{ev.topicTitle}</span>}
+                {ev.createdAt && <span className="evo-ev-time">{formatEvidenceTime(ev.createdAt)}</span>}
+              </div>
+              {ev.missing ? <div className="evo-ev-missing">{L("原消息不可见或已删除", "Original message is unavailable or deleted")}</div> : (
+                <>
+                  {ev.snippet && <div className="evo-ev-snippet">{ev.snippet}</div>}
+                  {ev.topicId && onJump && (
+                    <div className="evo-ev-actions">
+                      <button type="button" className="evo-link-btn" onClick={() => onJump(ev.topicId!, ev.messageId)}>{L("跳转原消息", "Jump to message")} <ArrowUpRight size={12} /></button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function LegacyHost403Banner({ rawMessage, retryCount }: { rawMessage: string; retryCount: number }) {
   const { L } = useI18n();
@@ -105,7 +145,7 @@ function LegacyHost403Banner({ rawMessage, retryCount }: { rawMessage: string; r
 
 function EvolutionFooter({
   approval, detail, isRemoteContext, isPending, isDelete, isUndone, legacyBlock403, hasActionError, canManage,
-  retryCount, busy, reopenable, reviewBlocked, onRetry, onResolve, onUndo, onReopen, onManage, onJumpTopic, onClose, L,
+  retryCount, busy, reviewBlocked, onRetry, onResolve, onUndo, onManage, onJumpTopic, onClose, L,
 }: {
   approval: Approval;
   detail: EvolutionDetailResponse | null;
@@ -117,14 +157,11 @@ function EvolutionFooter({
   hasActionError: boolean;
   canManage: boolean;
   retryCount: number;
-  busy: "undo" | "approve" | "reject" | "reopen" | null;
-  /** Approved+failed card: show the explicit reopen entry instead of a terminal "failed" state. */
-  reopenable: boolean;
   reviewBlocked: boolean;
+  busy: "undo" | "approve" | "reject" | null;
   onRetry: () => void;
   onResolve: (decision: "approve" | "reject") => void;
   onUndo: () => void;
-  onReopen: () => void;
   onManage?: () => void;
   onJumpTopic?: () => void;
   onClose: () => void;
@@ -163,13 +200,8 @@ function EvolutionFooter({
           <>
             {onManage && <button type="button" className="btn" onClick={onManage}>{detail?.payload.targetType === "profile" ? L("管理成员画像", "Open profile") : L("管理活记忆", "Open memory")}</button>}
             {onJumpTopic && !isRemoteContext && <button type="button" className="btn" onClick={onJumpTopic}>{L("查看原话题", "Open topic")}</button>}
-            {reopenable && (
-              <button type="button" className="btn primary" disabled={busy !== null} onClick={onReopen}>
-                <RotateCcw size={13} />{busy === "reopen" ? L("正在重新打开…", "Reopening…") : L("查看最新差异并重新确认", "Review latest and re-confirm")}
-              </button>
-            )}
             {showUndo && (
-              <button type="button" className={`btn${reopenable ? "" : " primary"}`} disabled={busy !== null} onClick={onUndo}>
+              <button type="button" className="btn primary" disabled={busy !== null} onClick={onUndo}>
                 <RotateCcw size={13} />{busy === "undo" ? L("撤回中…", "Undoing…") : L("撤回这次更新", "Undo update")}
               </button>
             )}
@@ -214,12 +246,9 @@ function useEvolutionDetailController({
   const [fetchError, setFetchError] = useState("");
   const [legacy403, setLegacy403] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [busy, setBusy] = useState<"undo" | "approve" | "reject" | "reopen" | null>(null);
+  const [busy, setBusy] = useState<"undo" | "approve" | "reject" | null>(null);
   const [actionError, setActionError] = useState("");
   const [conflict, setConflict] = useState<ConflictInfo | null>(null);
-
-  // Set when the server refused to reopen this card (not reopenable after all); hides the entry.
-  const [reopenBlocked, setReopenBlocked] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -237,10 +266,7 @@ function useEvolutionDetailController({
       const resp = await api.getApprovalEvolution(initialApproval.id, hostId);
       if (!mountedRef.current || reqSeqRef.current !== seq) return;
       setDetail(resp);
-      // Profile cards render per-field "at draft time / current" boxes from detail.profileConflict,
-      // so the single-content conflict box is redundant there — but only drop it on a fresh open;
-      // a refresh after a 409/reopen must keep the conflict banner (and its warn styling).
-      if (mode === "init" && resp.payload.targetType === "profile") setConflict(null);
+      if (mode === "init") setConflict(null);
       setLegacy403(null);
       setFetchError("");
     } catch (e) {
@@ -265,7 +291,6 @@ function useEvolutionDetailController({
     setDetail(null);
     setLegacy403(null);
     setRetryCount(0);
-    setReopenBlocked(false);
     setConflict(null);
     setActionError("");
     void loadDetail("init");
@@ -294,43 +319,9 @@ function useEvolutionDetailController({
           currentContent: typeof e.data?.currentContent === "string" ? e.data.currentContent : undefined,
         });
         setActionError(e.message);
-
-        // Refresh for every target type so the latest content (and conflict marker) is shown.
         await loadDetail("refresh");
       } else {
         setActionError(e instanceof Error ? e.message : String(e));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(null);
-    }
-  };
-
-  // Reopen an approved-but-failed card: it goes back to pending (the server re-checks the
-  // target and returns the current conflict, if any). Re-approval then goes through the normal
-  // "review latest diff → confirm with expectedVersion" path, so version protection is kept.
-  const handleReopen = async () => {
-    if (busy || legacy403) return;
-    setBusy("reopen"); setActionError(""); setFetchError("");
-    try {
-      const res = await api.reopenApproval(approval.id, hostId);
-      if (!mountedRef.current) return;
-
-      setConflict(res.conflict ? {
-        currentVersion: res.conflict.currentVersion,
-        currentContent: res.conflict.currentContent,
-      } : null);
-      onUpdated?.(res.approval);
-      setDetail((prev) => prev ? { ...prev, approval: res.approval } : prev);
-      if (res.conflict) setActionError(res.conflict.message ?? "");
-      await loadDetail("refresh");
-    } catch (e) {
-      if (!mountedRef.current) return;
-      setActionError(e instanceof Error ? e.message : String(e));
-      // The server refused to reopen (target gone, draft already applied, not a version
-      // conflict): stop offering the entry so the user is not sent into a guaranteed 409 again.
-      if (e instanceof ApiError && e.status === 409) {
-        setReopenBlocked(true);
-        await loadDetail("refresh");
       }
     } finally {
       if (mountedRef.current) setBusy(null);
@@ -364,7 +355,7 @@ function useEvolutionDetailController({
 
   return {
     detail, approval, isDelete, loading, fetchError, legacy403, retryCount,
-    busy, actionError, conflict, reopenBlocked, loadDetail, handleResolve, handleUndo, handleReopen,
+    busy, actionError, conflict, loadDetail, handleResolve, handleUndo,
   };
 }
 
@@ -377,17 +368,14 @@ export function EvolutionDetailModal({
 
   const isRemoteContext = Boolean(hostId) || relayClient.isRestrictedRemoteMode();
   const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, onUpdated, L });
-  const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict, reopenBlocked } = ctrl;
+  const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict } = ctrl;
 
   const approvalState = classifyApprovalState(approval);
   const isPending = approvalState === "pending";
   const isUndone = approvalState === "undone";
   const isFailed = approval.execStatus === "failed";
-  const showReopen = !reopenBlocked && isReopenableApproval(approval);
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);
-  const statusDisplay = showReopen
-    ? { text: L("待重新确认", "Needs re-confirm"), className: "is-action", kind: "failed" as const }
-    : getStatusDisplay(approval, L);
+  const statusDisplay = getStatusDisplay(approval, L);
   const notApplied = approval.status !== "approved" || isFailed;
   const showNotApplied = notApplied && !isPending && !isUndone;
 
@@ -459,19 +447,10 @@ export function EvolutionDetailModal({
                       {detail.undoBlockedReason === "auto_rollback_manual_override" && <div>{L("手动修改的内容已保留。", "Your manual edits have been kept.")}</div>}
                     </div>
                   )}
-                  {isFailed && !showReopen && (
+                  {isFailed && (
                     <div className="evo-banner is-danger">
                       <div className="evo-banner-title"><AlertCircle size={13} />{L("执行失败", "Execution failed")}</div>
                       <div>{approval.execError || approval.execSummary || L("未能完成写入", "Write failed")}</div>
-                    </div>
-                  )}
-                  {isFailed && showReopen && (
-                    <div className="evo-banner is-warn" role="status" data-testid="evo-reopen-banner">
-                      <div className="evo-banner-title"><AlertCircle size={13} />{L("上次未能写入，需要重新确认", "Not applied — needs re-confirmation")}</div>
-                      <div>{approval.execError || L("起草后目标内容有改动，请核对最新内容后再批准。", "The target changed after drafting. Review the latest content before approving.")}</div>
-                      {currentState.show && currentContent !== undefined && (
-                        <EvolutionCurrentTextBox label={L(`当前内容 · v${currentVersion ?? ""}`, `Current content · v${currentVersion ?? ""}`)} content={currentContent} open />
-                      )}
                     </div>
                   )}
                   {isDelete && isPending && isRemoteContext && (
@@ -518,12 +497,10 @@ export function EvolutionDetailModal({
           canManage={canManage}
           retryCount={retryCount}
           busy={busy}
+          reviewBlocked={loading || Boolean(fetchError)}
           onRetry={() => void ctrl.loadDetail("retry")}
           onResolve={(d) => void ctrl.handleResolve(d)}
           onUndo={() => void ctrl.handleUndo(canManage)}
-          reopenable={showReopen}
-          reviewBlocked={loading || Boolean(fetchError)}
-          onReopen={() => void ctrl.handleReopen()}
           onManage={showNotLatestJump ? () => { onManageTarget!(detail!.payload.targetType, detail!.payload.targetId); onClose(); } : undefined}
           onJumpTopic={approval.topicId && onJumpToMessage ? () => { onJumpToMessage(approval.topicId, approval.cardMessageId || approval.sourceMessageId || undefined); onClose(); } : undefined}
           onClose={onClose}

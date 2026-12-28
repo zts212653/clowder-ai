@@ -17,29 +17,11 @@ type ApprovalPreflightRequest struct {
 type ApprovalPreflightHandler interface {
 	Preflight(ctx context.Context, approval store.Approval, req ApprovalPreflightRequest) error
 }
-
-// ApprovalReopenEligibilityHandler lets a handler veto reopening an approved-but-failed card
-// when the failure is not a recoverable version conflict (target missing, draft already
-// applied). ResolveApproval/ReopenFailedApproval consult it before moving a card back to pending.
-type ApprovalReopenEligibilityHandler interface {
-	// ReopenBlockReason returns a human-readable reason the card cannot be re-confirmed, or ""
-	// when it can.
-	ReopenBlockReason(ctx context.Context, approval store.Approval) (string, error)
-}
 type ApprovalPreflightError struct {
 	Code, Message, TargetType, TargetID, Field, CurrentContent string
 	ExpectedVersion, CurrentVersion                            int64
-	// RefreshRequired marks a conflict whose latest target state could not be read (the target
-	// vanished or its store read failed while reporting the conflict). CurrentVersion and
-	// CurrentContent are then unknown and must not be presented as "latest"; the UI should ask
-	// the user to refresh and only offer re-confirmation after a successful refresh.
-	RefreshRequired bool
+	RefreshRequired                                            bool // The conflict is known but the latest target could not be read.
 }
-
-// ApprovalExecFailedNeedsReopenCode is returned by ResolveApproval when the human tries to
-// re-approve an approved-but-execution-failed card directly. The card must be reopened
-// (POST /approvals/{id}/reopen) so the latest target diff is reviewed before re-confirmation.
-const ApprovalExecFailedNeedsReopenCode = "approval_exec_failed_needs_reopen"
 
 func (e *ApprovalPreflightError) Error() string {
 	if e == nil {
@@ -59,21 +41,16 @@ func withApprovalResolveOptions(ctx context.Context, in ResolveApprovalInput) co
 		Option:          strings.TrimSpace(in.Option),
 	})
 }
-
 func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
 	opts, _ := ctx.Value(approvalResolveOptionsKey{}).(ApprovalPreflightRequest)
 	return opts
 }
 
-// SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE and
-// derives the client-facing Reopenable flag, so every outbound approval (inbox, detail, list,
-// SSE, resolve/reopen responses) carries the same server-decided actionability.
+// SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE.
 func SanitizeApprovalForPublic(a store.Approval) store.Approval {
-	a.Reopenable = a.IsReopenable()
 	switch a.ActionType {
 	case ActionEvolutionApply:
 		a.ExecError = ""
-		a.ExecErrorCode = ""
 		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "fields", "baseVersion")
 		if strings.TrimSpace(a.ExecResultJSON) != "" {
 			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",

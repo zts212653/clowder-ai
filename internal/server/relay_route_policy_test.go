@@ -260,7 +260,6 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/approvals/{id}/evolution":              relayPolicyAllowed,
 	"GET /api/v1/approvals/{id}/feedback-draft":         relayPolicyOwnedNodeOnly,
 	"POST /api/v1/approvals/{id}/resolve":               relayPolicyAllowed,
-	"POST /api/v1/approvals/{id}/reopen":                relayPolicyAllowed,
 	"POST /api/v1/approvals/{id}/undo":                  relayPolicyAllowed,
 	"POST /api/v1/approvals/{id}/cancel":                relayPolicyAllowed,
 	"POST /api/v1/elevate/run":                          relayPolicyLocalOnly,

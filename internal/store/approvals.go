@@ -17,7 +17,7 @@ const approvalSelectCols = `
 	a.title, a.summary, a.payload_json, a.preview_json, a.options_json,
 	a.allow_note, a.status, a.chosen_option, a.decision_reason,
 	a.decided_by, a.decided_at, a.exec_status, a.exec_result_json,
-	a.exec_summary, a.exec_error, a.exec_error_code, a.wake_policy, a.created_at, a.updated_at`
+	a.exec_summary, a.exec_error, a.wake_policy, a.created_at, a.updated_at`
 
 func validateApprovalFields(a Approval) error {
 	if err := CheckMaxRunes("title", a.Title, MaxTitleRunes); err != nil {
@@ -247,10 +247,6 @@ func (s *Store) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval
 	q += " LIMIT ?"
 	args = append(args, limit)
 
-	return s.queryApprovals(ctx, q, args...)
-}
-
-func (s *Store) queryApprovals(ctx context.Context, q string, args ...any) ([]Approval, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -303,6 +299,26 @@ func (s *Store) ResolveApprovalCAS(
 	return a, n > 0, nil
 }
 
+// RevertApprovalToPendingCAS releases only an in-flight evolution decision whose
+// version-checked write did not happen. Never revive a recorded failure or success.
+func (s *Store) RevertApprovalToPendingCAS(ctx context.Context, id string) (Approval, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET status = 'pending',
+		chosen_option = '', decision_reason = '', decided_by = '', decided_at = '',
+		attention_json = '', updated_at = ?
+		WHERE id = ? AND kind = 'action' AND action_type = 'evolution.apply'
+		AND status = 'approved' AND exec_status = 'none'`, now, id)
+	if err != nil {
+		return Approval{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Approval{}, err
+	} else if n == 0 {
+		return Approval{}, errors.New("审批状态已改变，请刷新后重试")
+	}
+	return s.GetApproval(ctx, id)
+}
+
 // CancelApprovalCAS atomically cancels a still-pending or deferred approval.
 func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
@@ -332,27 +348,12 @@ func (s *Store) UpdateApprovalExecution(
 	execSummary string,
 	execErr string,
 ) (Approval, error) {
-	return s.UpdateApprovalExecutionWithCode(ctx, id, execStatus, resultJSON, execSummary, execErr, "")
-}
-
-// UpdateApprovalExecutionWithCode is UpdateApprovalExecution plus a machine-readable failure
-// class (ExecErrorCode) so reopenability can be decided without parsing ExecError.
-func (s *Store) UpdateApprovalExecutionWithCode(
-	ctx context.Context,
-	id string,
-	execStatus ApprovalExecStatus,
-	resultJSON string,
-	execSummary string,
-	execErr string,
-	execErrCode string,
-) (Approval, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
-		SET exec_status = ?, exec_result_json = ?, exec_summary = ?, exec_error = ?, exec_error_code = ?, updated_at = ?
+		SET exec_status = ?, exec_result_json = ?, exec_summary = ?, exec_error = ?, updated_at = ?
 		WHERE id = ?`,
-		string(execStatus), resultJSON, strings.TrimSpace(execSummary), strings.TrimSpace(execErr),
-		strings.TrimSpace(execErrCode), now, id,
+		string(execStatus), resultJSON, strings.TrimSpace(execSummary), strings.TrimSpace(execErr), now, id,
 	)
 	if err != nil {
 		return Approval{}, err
@@ -566,7 +567,7 @@ func scanApproval(r scanner) (Approval, error) {
 		&a.Title, &a.Summary, &a.PayloadJSON, &previewRaw, &optionsRaw,
 		&allowNote, &statusRaw, &a.ChosenOption, &a.DecisionReason,
 		&a.DecidedBy, &decidedRaw, &execRaw, &a.ExecResultJSON,
-		&a.ExecSummary, &a.ExecError, &a.ExecErrorCode, &wakeRaw, &createdRaw, &updatedRaw,
+		&a.ExecSummary, &a.ExecError, &wakeRaw, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
 		return Approval{}, err

@@ -283,7 +283,7 @@ func matchRemoteApprovalRoute(method string, rest []string) bool {
 		switch rest[2] {
 		case "evolution":
 			return method == http.MethodGet
-		case "resolve", "cancel", "undo", "reopen":
+		case "resolve", "cancel", "undo":
 			return method == http.MethodPost
 		default:
 			return false

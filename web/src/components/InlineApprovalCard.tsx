@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, ShieldCheck, X } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -16,7 +16,6 @@ import {
   appendReplacementRequest,
   classifyApprovalState,
   classifyApprovalRisk,
-  isReopenableApproval,
   partitionApprovalPreview,
   useApprovalAttention,
   resolveApprovalDraftKey,
@@ -139,13 +138,6 @@ function ApprovalStatusChip({
   const { L } = useI18n();
   if (approvalState === "approved") {
     if (approval.execStatus === "failed") {
-      if (isReopenableApproval(approval)) {
-        return (
-          <span className="inline-apr-chip is-action" data-testid="apr-chip-reconfirm">
-            <RotateCcw size={11} /> {L("待重新确认", "Needs re-confirm")}
-          </span>
-        );
-      }
       return (
         <span className="inline-apr-chip is-failed">
           <X size={11} /> {L("已批准 · 执行失败", "Approved · Failed")}
@@ -234,33 +226,25 @@ function ApprovalSettledSummary({
   approvalState: ApprovalState;
 }) {
   const { L } = useI18n();
-  const reopenable = isReopenableApproval(approval);
   return (
     <div className="inline-apr-settled">
       <div className="inline-apr-settled-main">
-        {reopenable
-          ? L("已批准 · 待重新确认", "Approved · Needs re-confirm")
-          : approvalState === "approved"
-            ? approval.execStatus === "failed"
-              ? L("已批准 · 执行失败", "Approved · Execution failed")
-              : L("已批准", "Approved")
-            : approvalState === "auto_updated"
-              ? L("已自动更新", "Auto-updated")
-              : approvalState === "undone"
-                ? L("已撤回", "Undone")
-                : approvalState === "rejected"
-                  ? L("已拒绝", "Rejected")
-                  : L("已撤回", "Canceled")}
+        {approvalState === "approved"
+          ? approval.execStatus === "failed"
+            ? L("已批准 · 执行失败", "Approved · Execution failed")
+            : L("已批准", "Approved")
+          : approvalState === "auto_updated"
+            ? L("已自动更新", "Auto-updated")
+            : approvalState === "undone"
+              ? L("已撤回", "Undone")
+              : approvalState === "rejected"
+                ? L("已拒绝", "Rejected")
+                : L("已撤回", "Canceled")}
       </div>
       {approval.execStatus === "succeeded" && approval.execSummary && (
         <div className="inline-apr-settled-sub">{approval.execSummary}</div>
       )}
-      {reopenable && (
-        <div className="inline-apr-settled-sub" data-testid="apr-reconfirm-hint">
-          {L("上次未能写入（起草基线已过期）。打开详情查看最新差异并重新确认。", "Not applied (draft baseline expired). Open details to review the latest diff and re-confirm.")}
-        </div>
-      )}
-      {approval.execStatus === "failed" && !reopenable && (
+      {approval.execStatus === "failed" && (
         <div className="inline-apr-settled-err">
           {approval.execError
             ? L(`执行失败：${approval.execError}`, `Execution failed: ${approval.execError}`)
@@ -354,7 +338,7 @@ function useApprovalCardController({
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
       if (openEvolution && body.decision === "approve" && approval.actionType === EVOLUTION_APPLY_ACTION &&
-          e instanceof ApiError && e.status === 409 && (e.data?.reopenable === true || e.code?.endsWith("_version_conflict"))) {
+          e instanceof ApiError && e.status === 409 && e.code?.endsWith("_version_conflict")) {
         openEvolution(approval, hostId ? { hostId } : undefined);
       } else {
         setErrMsg(e instanceof Error ? e.message : String(e));
