@@ -1,9 +1,47 @@
-.lib-conflict-toolbar {
-  width: 100%;
+/* SkillConflictCard — white floating card with subtle amber header and aligned CLI grid */
+
+.lib-card.lib-conflict-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lib-conflict-head,
+.lib-conflict-toolbar,
+.lib-conflict-entry-head {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.lib-conflict-head {
+  padding: 9px 10px 9px 14px;
+  background: var(--amber-tint);
+  border-bottom: 1px solid color-mix(in srgb, var(--amber) 16%, var(--hairline));
+}
+
+.lib-conflict-head b {
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  white-space: nowrap;
+}
+
+.lib-conflict-meta-count {
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lib-conflict-toolbar {
   flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.lib-conflict-toolbar .lib-conflict-check {
+  color: var(--ink-2);
 }
 
 .lib-conflict-push {
@@ -12,45 +50,55 @@
 
 .lib-conflict-list {
   width: 100%;
-  background: var(--paper);
-  border-radius: 7px;
-  box-shadow: 0 0 0 1px var(--hairline);
-  max-height: clamp(145px, 27vh, 238px);
-  overflow: auto;
+  max-height: clamp(220px, 44vh, 380px);
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .lib-conflict-entry {
-  padding: 6px 10px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lib-conflict-entry.is-single {
+  padding: 8px 14px;
+  gap: 6px;
 }
 
 .lib-conflict-entry + .lib-conflict-entry {
   border-top: 1px solid var(--hairline);
 }
 
-.lib-conflict-entry:hover {
+.lib-conflict-entry.is-single:hover {
   background: var(--hover);
 }
 
-.lib-conflict-entry.is-selected {
-  background: var(--blue-tint);
+.lib-conflict-entry.is-single.is-selected {
+  background: var(--selected);
+}
+
+.lib-conflict-entry-head {
+  min-width: 0;
 }
 
 .lib-conflict-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto;
+  grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .lib-conflict-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  min-width: 0;
   min-height: 24px;
   cursor: pointer;
-  overflow-wrap: anywhere;
-  font-size: 0.85714rem;
+  font-size: 0.89286rem;
   color: var(--ink);
 }
 
@@ -58,64 +106,130 @@
   accent-color: var(--blue);
   margin: 0;
   flex-shrink: 0;
+  width: 14px;
+  height: 14px;
 }
 
-.lib-conflict-skill-name {
+.lib-conflict-skill {
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.lib-conflict-ellipsis {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lib-conflict-targets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  align-items: center;
-}
-
-.lib-conflict-target,
-.lib-conflict-brand {
-  white-space: nowrap;
-  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
+  gap: 2px 10px;
+  padding-left: 21px;
 }
 
 .lib-conflict-target {
-  min-width: 11.5rem;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 0.85714rem;
+  transition: background 110ms ease;
+}
+
+.lib-conflict-target:hover {
+  background: var(--hover);
+}
+
+.lib-conflict-target.is-checked {
+  background: var(--selected);
 }
 
 .lib-conflict-brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   min-height: 24px;
-  padding-left: 20px;
   font-size: 0.85714rem;
   color: var(--ink);
 }
 
 .lib-conflict-path-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
   white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
 }
 
-.lib-conflict-meta {
-  padding: 4px 0 2px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.lib-conflict-path-toggle:hover,
+.lib-conflict-path-toggle.is-open {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .lib-conflict-row-err {
+  padding-left: 21px;
   font-size: 0.82143rem;
-  color: color-mix(in srgb, var(--danger), var(--ink) 35%);
+  color: color-mix(in srgb, var(--danger), var(--ink) 25%);
   overflow-wrap: anywhere;
 }
 
-.lib-conflict-row-path {
+.lib-conflict-paths {
+  margin-left: 21px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--subtle);
   display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lib-conflict-path-item {
+  display: grid;
+  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
   align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 0.82143rem;
+}
+
+.lib-conflict-paths.is-single .lib-conflict-path-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lib-conflict-path-agent {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.lib-conflict-code {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.lib-conflict-foot {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lib-conflict-foot .lib-conflict-code {
+  padding: 1px 5px;
+  margin: 0 3px;
+  border-radius: 4px;
+  background: var(--subtle);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .lib-conflict-retry {
@@ -128,6 +242,9 @@
 .lib-import-list {
   margin-top: 6px;
   max-height: 180px;
+  background: var(--paper);
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--hairline);
 }
 
 .lib-import-list-row {
@@ -144,23 +261,29 @@
 }
 
 @media (max-width: 690px) {
+  .lib-conflict-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
   .lib-conflict-line {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px 8px;
   }
 
-  .lib-conflict-targets {
+  .lib-conflict-line .lib-conflict-brand {
     grid-row: 2;
     grid-column: 1 / -1;
-    margin-left: 20px;
+    padding-left: 21px;
   }
 
-  .lib-conflict-target {
-    min-width: 0;
+  .lib-conflict-targets {
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
   }
 
-  .lib-conflict-brand {
-    padding-left: 0;
+  .lib-conflict-path-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 
   .lib-conflict-actions .lib-conflict-push {

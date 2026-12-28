@@ -145,7 +145,7 @@
 
 .lib-banner-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: nowrap;
   gap: 6px;
   font-weight: 600;
@@ -925,33 +925,14 @@
 }
 
 .lib-warn-icon {
-  color: color-mix(in srgb, var(--amber), var(--ink) 35%);
+  color: color-mix(in srgb, var(--amber), var(--ink) 28%);
   flex-shrink: 0;
-  margin-top: 3px;
 }
 
 .lib-conflict-desc {
   font-size: 0.85714rem;
   line-height: 1.5;
   color: var(--ink);
-}
-
-.lib-conflict-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 0.85714rem;
-  color: var(--ink);
-}
-
-.lib-conflict-link:hover:not(:disabled) {
-  color: var(--blue);
-}
-
-.lib-conflict-path-agent {
-  color: var(--ink-2);
-  font-weight: 500;
-  min-width: 72px;
 }
 
 .lib-conflict-card code,
