@@ -161,6 +161,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, status, err)
 		return
 	}
+	if nonce := r.Header.Get("X-Clowder-Draft-Upload"); nonce != "" && !wantSticker {
+		defer cleanupStaged()
+		commitDraftUpload(w, r, targetDir, topicID, nonce, origName, stagedPath)
+		return
+	}
 	if wantSticker && headIsStkr && !strings.HasPrefix(attID, stickerAttachmentIDPrefix) {
 		attID = stickerAttachmentIDPrefix + attID
 	}
@@ -413,6 +418,10 @@ func (s *Server) handleGetTopicAttachment(w http.ResponseWriter, r *http.Request
 	dir, err := s.engine.TopicAttachmentsDir(topicID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, errors.New("attachments unavailable"))
+		return
+	}
+	if r.URL.Query().Get("draftReceipt") == "1" {
+		getDraftReceipt(w, r, dir, topicID, attID)
 		return
 	}
 	fullPath, origName, err := findAttachmentInDir(dir, attID)

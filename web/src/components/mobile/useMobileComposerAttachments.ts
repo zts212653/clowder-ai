@@ -1,11 +1,14 @@
 import { useCallback, type ChangeEvent, type ClipboardEvent, type MutableRefObject } from "react";
-import { api, type Agent, type DetectedHarness } from "../../lib/api";
+import { api, ApiError, type Agent, type DetectedHarness } from "../../lib/api";
 import type { DraftAttachment, TopicDraft } from "../../lib/draftStore";
 import {
+  classifyFileRefMediaKind,
   formatAttachmentOversizeMessage,
   getAttachmentUploadLimitBytes,
   MAX_ATTACHMENTS_PER_MSG,
 } from "../../lib/fileRef";
+import { forgetVideoDraft, recoverVideoDraft, saveVideoDraft } from "../../lib/videoDraftCache";
+import { flushPersistedDrafts } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import { fetchAttachmentsAsFiles, resolvePastedUserMessage } from "../../lib/messageCopy";
 import { relayClient } from "../../lib/relayClient";
@@ -58,22 +61,93 @@ function createUploadPlaceholder(file: File, localId: string): DraftAttachment {
 
 // Draft placeholders keep their identity while uploading, even across composer remounts.
 const removedWhileUploading = new WeakSet<DraftAttachment>();
+const retryFiles = new WeakMap<DraftAttachment, File>();
+
+async function checkVideoReceipt(draft: DraftAttachment, L: (zh: string, en: string) => string) {
+  if (!draft.relayVideo) return;
+  const { hostId, topicId } = draft.relayVideo;
+  const receipt = await api.getDraftUploadReceipt(topicId, draft.localId, hostId).catch(() => {
+    throw new Error(L(
+      "未能确认主机是否收到视频。请检查连接和主机版本后重试。",
+      "Could not confirm the upload. Check the connection and host version before retrying.",
+    ));
+  });
+  if (receipt === undefined) return;
+  const att = receipt?.attachment;
+  if (receipt?.draftUploadId !== draft.localId || !att?.id || att.size !== draft.size ||
+      att.url !== `/api/v1/topics/${encodeURIComponent(topicId)}/attachments/${encodeURIComponent(att.id)}`) {
+    throw new Error(L("无法核对视频回执", "Could not verify the upload receipt"));
+  }
+  return att;
+}
 
 function uploadSingleAttachment(
-  file: File,
+  file: File | undefined,
   topicId: string,
   onDraftChange: (next: TopicDraft | ((prev: TopicDraft) => TopicDraft)) => void,
   onToast: (msg: string) => void,
   L: (zh: string, en: string) => string,
+  retry?: DraftAttachment,
+  recorded = false,
 ) {
-  const localId = makeLocalAttachmentId();
-  const placeholder = createUploadPlaceholder(file, localId);
   const hostId = relayClient.getActiveHostId();
-  onDraftChange((prev) => ({ ...prev, attachments: [...prev.attachments, placeholder] }));
+  let placeholder: DraftAttachment;
+  if (retry) {
+    if (!hostId || retry.status !== "error" || retry.relayVideo?.hostId !== hostId ||
+        retry.relayVideo.topicId !== topicId) return;
+    placeholder = { ...retry, status: "uploading", error: undefined };
+    // The draft store applies updates synchronously. Consume this error exactly once.
+    let claimed = false;
+    onDraftChange((prev) => {
+      if (!prev.attachments.includes(retry)) return prev;
+      claimed = true;
+      return { ...prev, attachments: prev.attachments.map((a) => a === retry ? placeholder : a) };
+    });
+    if (!claimed) return;
+  } else {
+    if (!file) return;
+    placeholder = createUploadPlaceholder(file, makeLocalAttachmentId());
+    if (hostId &&
+        (file.type.startsWith("video/") || classifyFileRefMediaKind(file.name) === "video")) {
+      placeholder.relayVideo = { hostId, topicId };
+    }
+    onDraftChange((prev) => ({ ...prev, attachments: [...prev.attachments, placeholder] }));
+    if (placeholder.relayVideo) {
+      flushPersistedDrafts();
+      if (recorded && file.size <= getAttachmentUploadLimitBytes(true)) void saveVideoDraft(placeholder, file);
+    }
+  }
 
-  void api
-    .uploadAttachment(file, topicId, hostId)
+  async function upload() {
+    if (retry) {
+      const att = await checkVideoReceipt(retry, L);
+      if (att) return att;
+      if (removedWhileUploading.has(placeholder)) return;
+    }
+    if (!file && retry) {
+      file = await recoverVideoDraft(retry);
+      if (removedWhileUploading.has(placeholder)) return;
+    }
+    if (!file) throw new Error(L(
+      "主机未收到视频，页面已重载。请移除此项并从相册重新选择。",
+      "Video not received. The page reloaded. Remove this item and select the video again.",
+    ));
+    try {
+      return await api.uploadAttachment(file, topicId, hostId, placeholder.relayVideo ? placeholder.localId : undefined);
+    } catch (err) {
+      // A delayed first upload can finish between the receipt check and our retry.
+      if (retry && err instanceof ApiError && err.status === 409) {
+        const att = await checkVideoReceipt(retry, L);
+        if (att) return att;
+      }
+      throw err;
+    }
+  }
+
+  void upload()
     .then((serverAtt) => {
+      if (!serverAtt) return;
+      if (placeholder.relayVideo) forgetVideoDraft(placeholder);
       if (removedWhileUploading.has(placeholder)) {
         void api.deleteAttachment(serverAtt.id, topicId, hostId).catch(() => {});
         return;
@@ -81,7 +155,7 @@ function uploadSingleAttachment(
       onDraftChange((prev) => ({
         ...prev,
         attachments: prev.attachments.map((a) =>
-          a.localId === localId
+          a === placeholder
             ? {
                 ...a,
                 name: serverAtt.name,
@@ -91,6 +165,7 @@ function uploadSingleAttachment(
                 isText: Boolean(serverAtt.isText),
                 lines: serverAtt.lines,
                 status: "ready",
+                relayVideo: undefined,
                 previewUrl: placeholder.previewUrl ?? (serverAtt.isImage ? serverAtt.url : undefined),
                 server: serverAtt,
               }
@@ -101,12 +176,12 @@ function uploadSingleAttachment(
     .catch((err) => {
       if (removedWhileUploading.has(placeholder)) return;
       const msg = err instanceof Error ? err.message : L("上传失败", "Upload failed");
+      const failed: DraftAttachment = { ...placeholder, status: "error", error: msg };
+      if (failed.relayVideo && file) retryFiles.set(failed, file);
       onToast(msg);
       onDraftChange((prev) => ({
         ...prev,
-        attachments: prev.attachments.map((a) =>
-          a.localId === localId ? { ...a, status: "error", error: msg } : a,
-        ),
+        attachments: prev.attachments.map((a) => a === placeholder ? failed : a),
       }));
     });
 }
@@ -193,7 +268,7 @@ export function useMobileComposerAttachments({
   }, [draftRef, onToast, L]);
 
   const uploadFiles = useCallback(
-    (files: File[]) => {
+    (files: File[], recorded = false) => {
       if (files.length === 0) return;
       const room = getUploadRoom();
       if (!room) return;
@@ -204,7 +279,7 @@ export function useMobileComposerAttachments({
           onToast(formatAttachmentOversizeMessage(file.name, isRelayOnly));
           continue;
         }
-        uploadSingleAttachment(file, topicId, onDraftChange, onToast, L);
+        uploadSingleAttachment(file, topicId, onDraftChange, onToast, L, undefined, recorded);
       }
     },
     [topicId, getUploadRoom, onDraftChange, onToast, L],
@@ -212,7 +287,7 @@ export function useMobileComposerAttachments({
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files ? Array.from(e.target.files) : [];
-    if (picked.length > 0) uploadFiles(picked);
+    if (picked.length > 0) uploadFiles(picked, e.target.accept === "video/*" && e.target.hasAttribute("capture"));
     e.target.value = "";
   };
 
@@ -242,8 +317,21 @@ export function useMobileComposerAttachments({
     });
   };
 
+  const retryDraftAttachment = (att: DraftAttachment) => {
+    uploadSingleAttachment(retryFiles.get(att), topicId, onDraftChange, onToast, L, att);
+  };
+
   const removeDraftAttachment = (att: DraftAttachment) => {
     if (att.status === "uploading") removedWhileUploading.add(att);
+    if (att.relayVideo) {
+      forgetVideoDraft(att);
+      const { hostId, topicId: originalTopic } = att.relayVideo;
+      if (att.status === "error" && originalTopic === topicId && hostId === relayClient.getActiveHostId()) {
+        void checkVideoReceipt(att, L).then(saved =>
+          saved && api.deleteAttachment(saved.id, topicId, hostId),
+        ).catch(() => {});
+      }
+    }
     if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
     if (att.server?.id) void api.deleteAttachment(att.server.id, topicId).catch(() => {});
     onDraftChange((prev) => ({
@@ -252,7 +340,7 @@ export function useMobileComposerAttachments({
     }));
   };
 
-  return { getUploadRoom, uploadFiles, handleFileInputChange, handlePaste, removeDraftAttachment };
+  return { getUploadRoom, uploadFiles, handleFileInputChange, handlePaste, removeDraftAttachment, retryDraftAttachment };
 }
 
 export function buildEffortMetaMap(

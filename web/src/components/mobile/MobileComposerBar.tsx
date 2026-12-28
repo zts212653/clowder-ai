@@ -61,11 +61,13 @@ export function MobileComposerAttachmentStrip({
   uploadingSpinner,
   onOpenLightbox,
   onRemove,
+  onRetry,
 }: {
   attachments: DraftAttachment[];
   uploadingSpinner: ReactNode;
   onOpenLightbox: (img: LightboxOpenRequest) => void;
   onRemove: (att: DraftAttachment) => void;
+  onRetry: (att: DraftAttachment) => void;
 }) {
   const { L } = useI18n();
   if (attachments.length === 0) return null;
@@ -105,6 +107,13 @@ export function MobileComposerAttachmentStrip({
               <span className="m-att-file-name">{att.name}</span>
               <span className="m-att-file-meta">{formatAttSize(att.size)}</span>
             </span>
+          )}
+          {att.status === "error" && att.relayVideo && (
+            <button type="button" className="m-att-retry" onClick={() => onRetry(att)}
+              aria-label={L(`重试上传 ${att.name}`, `Retry upload of ${att.name}`)}>
+              <RotateCcw size={13} />
+              {L("重试", "Retry")}
+            </button>
           )}
           {att.status === "uploading" && <span className="m-att-state">{uploadingSpinner}</span>}
           <button

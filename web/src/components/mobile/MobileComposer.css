@@ -216,9 +216,20 @@
 }
 
 .m-att-item.is-err {
-  opacity: 0.7;
+  display: inline-flex;
+  align-items: center;
   outline: 1.5px solid var(--danger);
   border-radius: 9px;
+}
+
+.m-att-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 18px 0 8px;
+  min-height: 40px;
+  color: var(--ink-strong);
+  font-size: 0.85714rem;
 }
 
 .m-att-thumb-btn {

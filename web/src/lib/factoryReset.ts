@@ -1,3 +1,4 @@
+import { VIDEO_DRAFT_CACHE } from "./videoDraftCache.ts";
 import type { Locale } from "./api";
 
 export const bridgeStorageKey = "clowder-desktop-bridge-v1";
@@ -8,6 +9,7 @@ export function canConfirmReset(value: string) {
 
 export function clearResetStorage(local: Storage, session: Storage, db: IDBFactory) {
   local.clear();
+  try { void caches.delete(VIDEO_DRAFT_CACHE).catch(() => {}); } catch { /* Cache API unavailable. */ }
   for (let i = session.length - 1; i >= 0; i--) {
     const key = session.key(i);
     if (key !== null && key !== bridgeStorageKey) session.removeItem(key);

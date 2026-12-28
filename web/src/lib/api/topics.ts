@@ -4,7 +4,7 @@ import {
   formatRemoteUploadTooLargeMessage,
 } from "../relayClientHelpers.ts";
 import { tr } from "../i18n.ts";
-import { req } from "./client.ts";
+import { ApiError, req } from "./client.ts";
 import type {
   ActiveAgentState,
   Agent,
@@ -341,18 +341,25 @@ export const topicsApi = {
       },
     );
   },
-  uploadAttachment: async (file: File, topicId?: string, hostId?: string): Promise<Attachment> => {
+  getDraftUploadReceipt: (topicId: string, localId: string, hostId: string) =>
+    req<{ draftUploadId: string; attachment: Attachment } | undefined>(
+      `/api/v1/topics/${encodeURIComponent(topicId)}/attachments/${encodeURIComponent(localId)}?draftReceipt=1`,
+      { method: "GET" }, hostId,
+    ),
+  uploadAttachment: async (file: File, topicId?: string, hostId?: string, draftUploadId?: string): Promise<Attachment> => {
     const isRemote = hostId !== undefined ? hostId !== "" : relayClient.isRemoteMode();
     const targetHostId = hostId !== undefined && hostId !== "" ? hostId : undefined;
     if (isRemote && relayClient.isRelayOnlyMode(targetHostId) && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
       throw new Error(formatRemoteUploadTooLargeMessage(file.name));
     }
     const form = new FormData();
+    if (draftUploadId && topicId) form.append("topicId", topicId);
     form.append("file", file, file.name);
-    if (topicId) form.append("topicId", topicId);
+    if (!draftUploadId && topicId) form.append("topicId", topicId);
     const res = isRemote
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
+          headers: draftUploadId ? { "X-Clowder-Draft-Upload": draftUploadId } : undefined,
           body: form,
         }, targetHostId)
       : await fetch("/api/v1/attachments", {
@@ -367,6 +374,7 @@ export const topicsApi = {
       } catch {
         // ignore non-JSON
       }
+      if (draftUploadId) throw new ApiError(res.status, msg);
       throw new Error(msg);
     }
     return (await res.json()) as Attachment;
