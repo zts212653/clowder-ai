@@ -60,40 +60,15 @@ func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
 	return opts
 }
 
-// recoverableConflictKey lets an action handler surface a structured, recoverable conflict
-// (ApprovalPreflightError) from Execute back to ResolveApproval. Execute keeps its contract of
-// returning (approval, nil) after recording the failure; ResolveApproval reads the conflict
-// afterwards so the HTTP layer can answer 409 and skip receipt/wake side effects.
-type recoverableConflictKey struct{}
-
-func withRecoverableConflictSink(ctx context.Context, sink *error) context.Context {
-	return context.WithValue(ctx, recoverableConflictKey{}, sink)
-}
-
-// ReportRecoverableConflict records a structured conflict observed during handler execution.
-// No-op when ResolveApproval did not install a sink (e.g. handler unit tests).
-func ReportRecoverableConflict(ctx context.Context, err error) {
-	if err == nil {
-		return
-	}
-	if sink, ok := ctx.Value(recoverableConflictKey{}).(*error); ok && sink != nil && *sink == nil {
-		*sink = err
-	}
-}
-
-func recoverableConflictFromContext(ctx context.Context) error {
-	sink, _ := ctx.Value(recoverableConflictKey{}).(*error)
-	if sink == nil {
-		return nil
-	}
-	return *sink
-}
-
-// SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE.
+// SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE and
+// derives the client-facing Reopenable flag, so every outbound approval (inbox, detail, list,
+// SSE, resolve/reopen responses) carries the same server-decided actionability.
 func SanitizeApprovalForPublic(a store.Approval) store.Approval {
+	a.Reopenable = a.IsReopenable()
 	switch a.ActionType {
 	case ActionEvolutionApply:
 		a.ExecError = ""
+		a.ExecErrorCode = ""
 		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "fields", "baseVersion")
 		if strings.TrimSpace(a.ExecResultJSON) != "" {
 			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",

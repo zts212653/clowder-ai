@@ -266,6 +266,8 @@ function useEvolutionDetailController({
   // Set when a resolve attempt hit an approved+failed card: the card must be reopened before
   // re-confirmation. Reset whenever the card becomes pending again.
   const [reopenable, setReopenable] = useState(false);
+  // Set when the server refused to reopen this card (not reopenable after all); hides the entry.
+  const [reopenBlocked, setReopenBlocked] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -371,6 +373,9 @@ function useEvolutionDetailController({
     } catch (e) {
       if (!mountedRef.current) return;
       setActionError(e instanceof Error ? e.message : String(e));
+      // The server refused to reopen (target gone, draft already applied, not a version
+      // conflict): stop offering the entry so the user is not sent into a guaranteed 409 again.
+      if (e instanceof ApiError && e.status === 409) setReopenBlocked(true);
     } finally {
       if (mountedRef.current) setBusy(null);
     }
@@ -403,7 +408,7 @@ function useEvolutionDetailController({
 
   return {
     detail, approval, isDelete, loading, fetchError, legacy403, retryCount,
-    busy, actionError, conflict, reopenable, loadDetail, handleResolve, handleUndo, handleReopen,
+    busy, actionError, conflict, reopenable, reopenBlocked, loadDetail, handleResolve, handleUndo, handleReopen,
   };
 }
 
@@ -416,16 +421,17 @@ export function EvolutionDetailModal({
 
   const isRemoteContext = Boolean(hostId) || relayClient.isRestrictedRemoteMode();
   const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, onUpdated, L });
-  const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict, reopenable } = ctrl;
+  const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict, reopenable, reopenBlocked } = ctrl;
 
   const approvalState = classifyApprovalState(approval);
   const isPending = approvalState === "pending";
   const isUndone = approvalState === "undone";
   const isFailed = approval.execStatus === "failed";
-  // Approved+failed evolution card (legacy or raced): it is not terminal — the user can reopen
-  // it, review the latest target diff and re-confirm. Keep the flag sticky while the card is
-  // still approved+failed so the entry does not vanish after a detail refresh.
-  const showReopen = reopenable || isReopenableApproval(approval);
+  // Approved+failed evolution card that the server marks reopenable: it is not terminal — the
+  // user can reopen it, review the latest target diff and re-confirm. `reopenable` (set on a
+  // reopenable 409 from resolve) keeps the entry sticky across detail refreshes; `reopenBlocked`
+  // hides it once the server has refused to reopen this card.
+  const showReopen = !reopenBlocked && (reopenable || isReopenableApproval(approval));
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);
   const statusDisplay = showReopen
     ? { text: L("待重新确认", "Needs re-confirm"), className: "is-action", kind: "failed" as const }

@@ -94,6 +94,9 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE cat_groups ADD COLUMN direct_peer_id TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,
+	// Machine-readable failure class for approved-but-failed approvals (e.g. "version_conflict").
+	// Lets the server decide reopenability without parsing the human-readable exec_error.
+	`ALTER TABLE approvals ADD COLUMN exec_error_code TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -121,21 +121,20 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	}
 
 	// Execute registered server-side side effect ONLY after CAS approval succeeds.
-	var recoverable error
-	settled, execErr := e.executeApprovedAction(withRecoverableConflictSink(withApprovalResolveOptions(ctx, in), &recoverable), settled)
+	settled, execErr := e.executeApprovedAction(withApprovalResolveOptions(ctx, in), settled)
 	if execErr != nil {
+		var pre *ApprovalPreflightError
+		if errors.As(execErr, &pre) && store.IsReopenableEvolutionApproval(settled) {
+			// Version conflict raced the write: the card is recorded as approved+failed (reopenable)
+			// but must NOT produce a receipt or wake the proposer. Answer a structured 409 and let
+			// live clients refresh the failed state.
+			e.publishApprovalUpdated(settled)
+			e.reconcileTopicAfterApprovalChange(context.WithoutCancel(ctx), settled.TopicID)
+			applog.Warn("engine", "approval.exec_conflict", "id", settled.ID, "topic", applog.ShortID(settled.TopicID), "code", pre.Code)
+			return settled, pre
+		}
 		e.publishApprovalUpdated(settled)
 		return store.Approval{}, execErr
-	}
-	// A version conflict during execution (target changed between preflight and write) is
-	// recoverable: the card is recorded as approved+failed and is reopenable, but it must NOT
-	// produce a receipt or wake the proposer. Surface it as a structured 409 instead.
-	var pre *ApprovalPreflightError
-	if recoverable != nil && errors.As(recoverable, &pre) {
-		e.publishApprovalUpdated(settled)
-		e.reconcileTopicAfterApprovalChange(context.WithoutCancel(ctx), settled.TopicID)
-		applog.Warn("engine", "approval.exec_conflict", "id", settled.ID, "topic", applog.ShortID(settled.TopicID), "code", pre.Code)
-		return settled, pre
 	}
 
 	persistCtx := context.WithoutCancel(ctx)
@@ -325,7 +324,16 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		}
 	}
 	if execErr != nil {
-		updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error())
+		// A structured preflight error from Execute means a recoverable target/version conflict
+		// raced the write. Record it with its machine-readable code and surface it to the caller
+		// (instead of the usual (updated, nil)) so ResolveApproval can answer 409 and skip the
+		// receipt/wake. Ordinary failures keep the legacy contract: recorded, not surfaced.
+		errCode := ""
+		var pre *ApprovalPreflightError
+		if errors.As(execErr, &pre) && strings.HasSuffix(pre.Code, "_version_conflict") {
+			errCode = store.ExecErrorCodeVersionConflict
+		}
+		updated, uErr := e.store.UpdateApprovalExecutionWithCode(persistCtx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error(), errCode)
 		if uErr != nil {
 			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
@@ -334,7 +342,10 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 			settled.ExecError = execErr.Error()
 			return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
 		}
-		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
+		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr, "code", errCode)
+		if errCode != "" {
+			return updated, pre
+		}
 		return updated, nil
 	}
 	updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")

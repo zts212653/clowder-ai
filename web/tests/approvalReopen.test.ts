@@ -99,3 +99,18 @@ test("approvalBelongsToPending keeps the live SSE merge in sync with the server 
   assert.equal(approvalBelongsToPending(makeApproval({ actionType: EVOLUTION_APPLY_ACTION, status: "canceled" })), false);
   assert.equal(approvalBelongsToPending(makeApproval({ kind: "decision", status: "approved" })), false);
 });
+
+test("the server reopenable flag is authoritative over the shape heuristic", () => {
+  // Server says a card is not reopenable (ordinary failure / already applied / target gone):
+  // the client must not offer re-confirmation even though the shape looks like a stale card.
+  const notActionable = { ...legacyFailedEvolution(), reopenable: false };
+  assert.equal(isReopenableApproval(notActionable), false);
+  assert.equal(approvalBelongsToPending(notActionable), false);
+  assert.deepEqual(buildInboxPendingEntries([notActionable], [makeTopic({ id: notActionable.topicId })]), []);
+  // Server says it is reopenable: trust it regardless of the heuristic.
+  const actionable = makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "failed", reopenable: true });
+  assert.equal(isReopenableApproval(actionable), true);
+  assert.equal(approvalBelongsToPending(actionable), true);
+  // No flag (optimistic / local objects): fall back to the shape heuristic.
+  assert.equal(isReopenableApproval(legacyFailedEvolution()), true);
+});

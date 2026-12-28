@@ -198,14 +198,18 @@ export function classifyApprovalState(
 }
 
 /**
- * An evolution card that was approved but failed to apply (e.g. the draft baseline went stale
- * before the write, or a legacy v2.1.2 card that had no preflight). It is not terminal for the
- * human: it must be reopened (POST /approvals/{id}/reopen) so the latest target diff can be
- * reviewed and re-confirmed. Mirrors server.IsReopenableApproval.
+ * Whether an approved-but-failed card may be reopened for "review latest & re-confirm".
+ *
+ * The server decides this (only evolution.apply cards that failed on a version conflict) and
+ * ships it as `reopenable`; that flag is authoritative whenever present so the client never
+ * reclassifies ordinary failures (storage errors, already-applied drafts, missing targets) as
+ * actionable. Locally constructed objects without the flag (optimistic updates, tests) fall back
+ * to the shape-based heuristic, which mirrors the server's rule for the common case.
  */
 export function isReopenableApproval(
-  approval: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus">>,
+  approval: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus" | "reopenable">>,
 ): boolean {
+  if (typeof approval.reopenable === "boolean") return approval.reopenable;
   return approval.kind === "action" && approval.status === "approved" &&
     approval.execStatus === "failed" && approval.actionType === EVOLUTION_APPLY_ACTION;
 }

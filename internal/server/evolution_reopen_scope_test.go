@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -225,7 +226,7 @@ func TestInboxSurfacesOldReopenableCardsBeyondHistoryLimit(t *testing.T) {
 	if _, _, err := env.st.ResolveApprovalCAS(env.ctx, old.ID, store.ApprovalApproved, "", "", "用户", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.st.UpdateApprovalExecution(env.ctx, old.ID, store.ApprovalExecFailed, "", "", "stale"); err != nil {
+	if _, err := env.st.UpdateApprovalExecution(env.ctx, old.ID, store.ApprovalExecFailed, "", "", "起草基线已过期（期望 v1，当前 v2），请基于最新正文重新确认"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -249,7 +250,7 @@ func TestInboxSurfacesOldReopenableCardsBeyondHistoryLimit(t *testing.T) {
 	if _, _, err := env.st.ResolveApprovalCAS(env.ctx, archivedCard.ID, store.ApprovalApproved, "", "", "用户", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.st.UpdateApprovalExecution(env.ctx, archivedCard.ID, store.ApprovalExecFailed, "", "", "stale"); err != nil {
+	if _, err := env.st.UpdateApprovalExecution(env.ctx, archivedCard.ID, store.ApprovalExecFailed, "", "", "起草基线已过期（期望 v1，当前 v2），请基于最新正文重新确认"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.st.ArchiveTopicTx(env.ctx, archived.ID, time.Now().UTC(), ""); err != nil {
@@ -281,5 +282,226 @@ func TestInboxSurfacesOldReopenableCardsBeyondHistoryLimit(t *testing.T) {
 	}
 	if hasApproval(inbox.Pending, archivedCard.ID) {
 		t.Fatal("archived-topic card surfaced as pending")
+	}
+}
+
+// Only version-conflict failures are reopenable. An evolution card that failed for an ordinary
+// reason (e.g. a storage error) is not surfaced as pending, cannot be reopened, and keeps the
+// legacy resolve behaviour. The structured exec_error_code decides for new rows; legacy rows
+// without a code are classified by the known conflict error text.
+func TestOnlyVersionConflictFailuresAreReopenable(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
+	const id = "member-pe"
+	base := env.setProfileField(id, "summary", "v1", nil)
+
+	mark := func(after string, code, errText string) store.Approval {
+		_, card, body := env.propose(autoApprovalPayload(base.Profile.Version, "profile", id, "summary", after, msg))
+		if card.ID == "" {
+			t.Fatalf("propose: %s", body)
+		}
+		if _, _, err := env.st.ResolveApprovalCAS(env.ctx, card.ID, store.ApprovalApproved, "", "", "用户", ""); err != nil {
+			t.Fatal(err)
+		}
+		a, err := env.st.UpdateApprovalExecutionWithCode(env.ctx, card.ID, store.ApprovalExecFailed, "", "", errText, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	legacy := mark("旧版提案", "", "起草基线已过期（期望 v1，当前 v2），请基于最新正文重新确认")
+	coded := mark("新代码提案", store.ExecErrorCodeVersionConflict, "起草基线已过期（期望 v1，当前 v2）")
+	generic := mark("普通失败提案", "", "sql: database is locked")
+	mislabelled := mark("错误码不符提案", "storage_error", "起草基线已过期（期望 v1，当前 v2）")
+
+	for _, a := range []store.Approval{legacy, coded} {
+		if !store.IsReopenableEvolutionApproval(a) {
+			t.Fatalf("version-conflict card %s should be reopenable: code=%q err=%q", a.ID, a.ExecErrorCode, a.ExecError)
+		}
+	}
+	for _, a := range []store.Approval{generic, mislabelled} {
+		if store.IsReopenableEvolutionApproval(a) {
+			t.Fatalf("non-version failure %s must not be reopenable: code=%q err=%q", a.ID, a.ExecErrorCode, a.ExecError)
+		}
+	}
+	// The structured code wins over the error text when both are present.
+	if store.IsReopenableEvolutionApproval(mislabelled) {
+		t.Fatal("exec_error_code must take precedence over legacy text markers")
+	}
+
+	_, inboxBody := env.do(http.MethodGet, "/api/v1/inbox", nil, nil)
+	var inbox struct {
+		Pending []store.Approval `json:"pendingApprovals"`
+		Handled []store.Approval `json:"handledApprovals"`
+	}
+	_ = json.Unmarshal(inboxBody, &inbox)
+	for _, a := range []store.Approval{legacy, coded} {
+		if !hasApproval(inbox.Pending, a.ID) {
+			t.Fatalf("version-conflict card %s missing from pending", a.ID)
+		}
+	}
+	for _, a := range []store.Approval{generic, mislabelled} {
+		if hasApproval(inbox.Pending, a.ID) {
+			t.Fatalf("non-version failure %s must not occupy pending", a.ID)
+		}
+		if !hasApproval(inbox.Handled, a.ID) {
+			t.Fatalf("non-version failure %s should stay in history", a.ID)
+		}
+	}
+	// Outbound cards carry the server-derived flag and never the raw error text/code.
+	for _, a := range inbox.Handled {
+		if a.ActionType == engine.ActionEvolutionApply && (a.ExecError != "" || a.ExecErrorCode != "" || a.Reopenable) {
+			t.Fatalf("leaked internal failure fields or wrong flag: %+v", a)
+		}
+	}
+	for _, a := range inbox.Pending {
+		if a.ActionType == engine.ActionEvolutionApply && (a.ExecError != "" || a.ExecErrorCode != "") {
+			t.Fatalf("leaked internal failure fields: %+v", a)
+		}
+	}
+
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+generic.ID+"/reopen", nil, nil); code != http.StatusConflict {
+		t.Fatalf("generic failure must not be reopenable: %d %s", code, body)
+	}
+	if _, changed, _ := env.st.ReopenFailedApprovalCAS(env.ctx, generic.ID); changed {
+		t.Fatal("store CAS reopened a generic failure")
+	}
+	if code, _, body := env.resolve(generic.ID, map[string]any{"decision": "approve"}, nil); code != http.StatusOK {
+		t.Fatalf("legacy resolve for generic failure: %d %s", code, body)
+	}
+	if code, _, body := env.resolve(legacy.ID, map[string]any{"decision": "approve"}, nil); code != http.StatusConflict {
+		t.Fatalf("version-conflict card resolve should answer reopenable 409: %d %s", code, body)
+	}
+}
+
+// A memory-delete approval whose target was edited between preflight and the delete must take
+// the structured 409 path (never an opaque failure or a success receipt), keep the memory, and
+// remain reopenable so the human can review the latest content and re-confirm.
+func TestEvolutionDeleteRaceIsStructured409(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "删除记忆", store.ChannelPublic, store.SenderUser, nil)
+	autoOn := true
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "待删记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "待删内容 v1",
+	})
+	if err != nil {
+		t.Fatalf("CreateMemory: %v", err)
+	}
+	payload := map[string]any{
+		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "baseText": mem.Content,
+		"delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
+	}
+	_, card, body := env.propose(payload)
+	if card.ID == "" {
+		t.Fatalf("propose delete: %s", body)
+	}
+	events, cancel := env.eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer cancel()
+
+	// Race: the memory is edited right before the delete executes.
+	var edited companion.Memory
+	env.eng.RegisterApprovalHandler(&racingEvolutionHandler{
+		inner: &evolutionApplyHandler{server: env.srv},
+		edit: func() {
+			content := "别处改成了 v2"
+			exp := findEvolutionMemory(t, env, mem.ID).Version
+			updated, uErr := env.mgr.UpdateMemory(env.ctx, mem.ID, companion.UpdateMemoryInput{Content: &content, ExpectedVersion: &exp})
+			if uErr != nil {
+				t.Errorf("edit memory: %v", uErr)
+				return
+			}
+			edited = updated
+		},
+	})
+
+	code, _, body := env.resolve(card.ID, map[string]any{"decision": "approve"}, nil)
+	if code != http.StatusConflict {
+		t.Fatalf("delete race must be 409, got %d %s", code, body)
+	}
+	fields := decodeConflict(t, body)
+	if fields["code"] != "memory_version_conflict" || fields["currentVersion"] != float64(edited.Version) ||
+		fields["currentContent"] != "别处改成了 v2" || fields["reopenable"] != true {
+		t.Fatalf("unexpected 409 body: %s", body)
+	}
+	if got := findEvolutionMemory(t, env, mem.ID); got.Content != "别处改成了 v2" {
+		t.Fatalf("conflicting delete must not remove the edited memory: %+v", got)
+	}
+	cur, _ := env.st.GetApproval(env.ctx, card.ID)
+	if cur.ExecErrorCode != store.ExecErrorCodeVersionConflict {
+		t.Fatalf("failure should carry the structured code: %+v", cur)
+	}
+	msgs, _ := env.st.ListMessages(env.ctx, env.topic.ID, 50)
+	for _, m := range msgs {
+		if m.SenderType == store.SenderSystem && m.TriggerMessageID == card.CardMessageID {
+			t.Fatalf("delete race published a receipt: %+v", m)
+		}
+	}
+	seen := false
+	deadline := time.After(3 * time.Second)
+	for !seen {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("SSE channel closed")
+			}
+			if a, ok := ev.Data.(store.Approval); ok && ev.Type == "approval_updated" && a.ID == card.ID && a.ExecStatus == store.ApprovalExecFailed {
+				seen = true
+			}
+		case <-deadline:
+			t.Fatal("no approval_updated(exec=failed) SSE observed")
+		}
+	}
+	// Reopen → re-confirm with the latest version deletes the (edited) memory.
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+card.ID+"/reopen", nil, nil); code != http.StatusOK {
+		t.Fatalf("reopen: %d %s", code, body)
+	}
+	if code, _, body := env.resolve(card.ID, map[string]any{"decision": "approve", "expectedVersion": edited.Version}, nil); code != http.StatusOK {
+		t.Fatalf("re-confirm delete with latest version: %d %s", code, body)
+	}
+	snap, err := env.mgr.Snapshot(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range snap.Memories {
+		if m.ID == mem.ID {
+			t.Fatalf("memory should be deleted after re-confirmation: %+v", m)
+		}
+	}
+}
+
+// Permission regression: deleting a memory stays local-human-only. A paired remote may view and
+// reject but not approve; agents/CLI cannot resolve it at all.
+func TestEvolutionDeletePermissionsUnchanged(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "删除记忆", store.ChannelPublic, store.SenderUser, nil)
+	autoOn := true
+	mem, err := env.mgr.CreateMemory(env.ctx, companion.CreateMemoryInput{
+		Title: "权限记忆", Prompt: "p", MaxChars: 200, VisibleAgents: []string{"*"}, AutoUpdate: &autoOn, Content: "内容",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{
+		"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "baseText": mem.Content,
+		"delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}},
+	}
+	_, card, body := env.propose(payload)
+	if card.ID == "" {
+		t.Fatalf("propose: %s", body)
+	}
+	if code, _ := env.doRemote("POST", "/api/v1/approvals/"+card.ID+"/resolve", map[string]any{"decision": "approve"}); code != http.StatusForbidden {
+		t.Fatalf("remote approve delete must 403: %d", code)
+	}
+	if code, _ := env.do("POST", "/api/v1/approvals/"+card.ID+"/resolve", map[string]any{"decision": "approve"}, map[string]string{"X-Clowder-CLI": "1"}); code != http.StatusForbidden {
+		t.Fatalf("CLI approve delete must 403: %d", code)
+	}
+	if got, _ := env.st.GetApproval(env.ctx, card.ID); got.Status != store.ApprovalPending {
+		t.Fatalf("delete approval must stay pending: %+v", got)
+	}
+	if code, _ := env.doRemote("POST", "/api/v1/approvals/"+card.ID+"/resolve", map[string]any{"decision": "reject", "reason": "no"}); code != http.StatusOK {
+		t.Fatalf("remote reject delete should be allowed: %d", code)
 	}
 }

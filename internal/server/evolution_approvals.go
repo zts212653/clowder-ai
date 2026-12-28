@@ -187,6 +187,15 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 			return nil, "", err
 		}
 		if err := mgr.DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
+			// A version conflict here (memory edited between preflight and delete) must take the
+			// same structured 409 path as updates, never an opaque failure or a success receipt.
+			if errors.Is(err, companion.ErrMemoryVersionConflict) {
+				fresh, fErr := h.server.readEvolutionTarget(context.WithoutCancel(ctx), payload.TargetType, payload.TargetID, payload.Field)
+				if fErr == nil {
+					return nil, "", evolutionPreflightError("memory_version_conflict",
+						fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, fresh.Version), payload, expected, fresh)
+				}
+			}
 			return nil, "", err
 		}
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil
@@ -240,10 +249,8 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		// receipt/wake, so the UI can show the latest diff and offer re-confirmation.
 		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
 			if fresh, fErr := h.server.readEvolutionTarget(context.WithoutCancel(ctx), payload.TargetType, payload.TargetID, payload.Field); fErr == nil {
-				conflict := evolutionPreflightError(payload.TargetType+"_version_conflict",
+				return nil, "", evolutionPreflightError(payload.TargetType+"_version_conflict",
 					fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, fresh.Version), payload, expected, fresh)
-				engine.ReportRecoverableConflict(ctx, conflict)
-				return nil, "", conflict
 			}
 		}
 		return nil, "", err

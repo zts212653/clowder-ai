@@ -441,6 +441,12 @@ export interface Approval {
   execResultJson?: string;
   execSummary?: string;
   execError?: string;
+  /**
+   * Server-derived: true when this approved-but-failed card may be reopened for
+   * "review latest & re-confirm" (evolution.apply version conflicts only). Clients must use
+   * this flag rather than inferring reopenability from execStatus/execError.
+   */
+  reopenable?: boolean;
   wakePolicy: "always" | "on_reject" | "never";
   createdAt: string;
   updatedAt: string;

@@ -206,10 +206,19 @@ type Approval struct {
 	ExecResultJSON  string               `json:"execResultJson,omitempty"`
 	ExecSummary     string               `json:"execSummary,omitempty"`
 	ExecError       string               `json:"execError,omitempty"`
-	WakePolicy      ApprovalWakePolicy   `json:"wakePolicy"`
-	Truncated       bool                 `json:"truncated,omitempty"`
-	CreatedAt       time.Time            `json:"createdAt"`
-	UpdatedAt       time.Time            `json:"updatedAt"`
+	// ExecErrorCode is a machine-readable failure class (e.g. "version_conflict") written next
+	// to ExecError when an approved action fails. It lets the server decide whether the card is
+	// reopenable without parsing the human-readable ExecError. Internal: never serialized; clients
+	// read the derived Reopenable flag instead.
+	ExecErrorCode string `json:"-"`
+	// Reopenable is derived by the server (see Approval.Reopenable) and tells clients whether
+	// they may offer "review latest & re-confirm" for this approved-but-failed card. Clients must
+	// not recompute it from execStatus/execError.
+	Reopenable bool               `json:"reopenable,omitempty"`
+	WakePolicy ApprovalWakePolicy `json:"wakePolicy"`
+	Truncated  bool               `json:"truncated,omitempty"`
+	CreatedAt  time.Time          `json:"createdAt"`
+	UpdatedAt  time.Time          `json:"updatedAt"`
 }
 
 // ApprovalFilter constrains ListApprovals queries.
