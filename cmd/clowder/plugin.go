@@ -557,11 +557,18 @@ func runPluginDiscoverCLI(args []string, defaultDB string, out io.Writer) error 
 		if p.Official {
 			badge = "官方"
 		}
+		installedVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(p.InstalledVersion), "v"), "V")
+		catalogVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(p.Version), "v"), "V")
 		state := ""
-		if p.Installed {
+		switch {
+		case p.UpdateAvailable():
+			state = fmt.Sprintf(" [可更新 v%s → v%s]", installedVer, catalogVer)
+		case p.Installed && installedVer != "":
+			state = fmt.Sprintf(" [已安装 v%s]", installedVer)
+		case p.Installed:
 			state = " [已安装]"
 		}
-		fmt.Fprintf(out, "%-14s v%-8s [%-2s ★%-4d] %-16s %s%s\n", p.ID, p.Version, badge, p.Stars, p.Name, p.Repo, state)
+		fmt.Fprintf(out, "%-14s v%-8s [%-2s ★%-4d] %-16s %s%s\n", p.ID, catalogVer, badge, p.Stars, p.Name, p.Repo, state)
 	}
 	return nil
 }
