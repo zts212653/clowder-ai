@@ -716,10 +716,10 @@ function useTopicResolutionActions({
         ...body,
         decidedBy: L("手机端", "Mobile"),
       }, activeHostId);
+      void refreshAllHostsInbox();
       if (activeSessionKeyRef.current !== `${activeHostId}:${updated.topicId}`) return;
       setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
       showToast(L("已回执", "Submitted"));
-      void refreshAllHostsInbox();
     },
     [activeHostId, activeSessionKeyRef, refreshAllHostsInbox, showToast, L, setTopicApprovals],
   );

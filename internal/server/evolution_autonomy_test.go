@@ -168,7 +168,10 @@ func TestEvolutionZeroApprovalSilentApplyAndSwapScenarios(t *testing.T) {
 
 	// Profile: short "继续" reply is valid evidence and applies silently.
 	ag := env.setProfileField("member-pe", "cautions", "人工旧值", nil)
-	code, first, body := env.propose(autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "cautions", "自动安全优先", msg))
+	payload := autoApprovalPayload(ag.Profile.Version, "profile", "member-pe", "", "", msg)
+	delete(payload, "afterText")
+	payload["changes"] = map[string]string{"cautions": "自动安全优先", "strengths": "核查"}
+	code, first, body := env.propose(payload)
 	if code != http.StatusCreated {
 		t.Fatalf("silent profile propose failed: %d %s", code, body)
 	}
@@ -193,7 +196,7 @@ func TestEvolutionZeroApprovalSilentApplyAndSwapScenarios(t *testing.T) {
 	if after2.Profile.Cautions != "同日再次静默更新" {
 		t.Fatalf("same-day same-field update not applied: %+v", after2.Profile)
 	}
-	// Only the newest successful auto write for a target/field is undoable.
+	// Only the newest successful auto write for a target is undoable.
 	code, firstDetail, firstDetailBody := env.evolutionDetail(first.ID, nil)
 	if code != http.StatusOK || firstDetail["undoable"] != false || firstDetail["undoBlockedReason"] != "auto_rollback_not_latest" {
 		t.Fatalf("older auto update must report not latest: %d %s", code, firstDetailBody)

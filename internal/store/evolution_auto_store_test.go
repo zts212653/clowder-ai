@@ -44,7 +44,7 @@ func TestAutoEvolutionApprovalAllowsSameDayAndTracksLatest(t *testing.T) {
 	if _, err := st.UpdateApprovalExecution(ctx, secondRec.ID, ApprovalExecSucceeded, `{"afterVersion":2}`, "done", ""); err != nil {
 		t.Fatalf("mark second succeeded: %v", err)
 	}
-	latest, found, err := st.LatestAutoEvolutionApproval(ctx, "system:evolution-auto", "profile", "a", "cautions")
+	latest, found, err := st.LatestAutoEvolutionApproval(ctx, "system:evolution-auto", "profile", "a")
 	if err != nil || !found || latest.ID != secondRec.ID {
 		t.Fatalf("latest auto record mismatch: found=%v latest=%+v err=%v", found, latest, err)
 	}

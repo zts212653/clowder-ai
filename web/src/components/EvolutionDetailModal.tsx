@@ -382,6 +382,7 @@ export function EvolutionDetailModal({
   const parsedExec = useMemo(() => detail?.execResult ?? parseEvolutionExecResult(approval.execResultJson), [detail?.execResult, approval.execResultJson]);
   const statusDisplay = getStatusDisplay(approval, L);
   const notApplied = approval.status !== "approved" || isFailed;
+  const showNotApplied = notApplied && !isPending && !isUndone;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
@@ -471,12 +472,12 @@ export function EvolutionDetailModal({
                     const changed = isPending && current !== undefined && base !== current;
                     return <div key={field}>
                       <EvolutionDiffView heading={profileFieldLabel(field, L)} beforeText={changed ? current : base}
-                        afterText={detail.payload.changes?.[field] ?? ""} failed={isFailed} />
+                        afterText={detail.payload.changes?.[field] ?? ""} failed={showNotApplied} />
                       {changed && <EvolutionCurrentTextBox label={L("起草时", "At draft time")} content={base} open />}
                       {current !== undefined && (changed || !isPending) &&
                         <EvolutionCurrentTextBox label={L("当前内容", "Current content")} content={current} open={changed} />}
                     </div>;
-                  }) ?? <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={notApplied && !isPending && !isUndone} />}
+                  }) ?? <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={showNotApplied} />}
                   {!detail.payload.changes && currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}
                   <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
                 </>
