@@ -1,6 +1,9 @@
 package accounts
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -219,4 +222,34 @@ func codexProfileEnv(home, dir string) map[string]string {
 		}
 	}
 	return env
+}
+
+func (codexDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Codex 凭证")
+	}
+	authPath, err := prepareCodexProfileDir(m.codexHomeFn(), profileDir, rawAuth, m.isProfileTurnConcurrent(profileDir))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(authPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		if _, _, valid := parseCodexAuth(latest); !valid {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"CODEX_HOME": profileDir},
+		[]string{"OPENAI_API_KEY", "CODEX_API_KEY"},
+		syncBack,
+		nil
 }

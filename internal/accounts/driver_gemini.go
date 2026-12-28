@@ -22,23 +22,13 @@ type geminiDriver struct{}
 func (geminiDriver) ID() string { return AdapterGemini }
 
 func (geminiDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        true,
-		TokenLabel:         "OAuth JSON",
-		TokenPlaceholder:   `{"access_token":"...","refresh_token":"..."}`,
-		TokenHint:          "支持直接点击上方 Google 浏览器登录添加多账号，也可粘贴 oauth_creds.json 内容或从 Magpie 导入。",
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-		ManualAddHint:      "也可在终端运行 gemini 切换 Google 账号，猫咖会自动记住每个账号快照。",
-	}
+	cap := platformAccountCapability(spec, installed)
+	cap.CanTokenAdd = true
+	cap.TokenLabel = "OAuth JSON"
+	cap.TokenPlaceholder = `{"access_token":"...","refresh_token":"..."}`
+	cap.TokenHint = "支持直接点击上方 Google 浏览器登录添加多账号，也可粘贴 oauth_creds.json 内容或从 Magpie 导入。"
+	cap.ManualAddHint = "也可在终端运行 gemini 切换 Google 账号，猫咖会自动记住每个账号快照。"
+	return cap
 }
 
 func readGeminiAccountFromDir(dir, source, alias string) (Account, bool) {
@@ -248,4 +238,47 @@ func (geminiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ b
 		Windows: convertUsageWindows(wins),
 		ReadAt:  &now,
 	}, false
+}
+
+func (geminiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Gemini CLI 凭证")
+	}
+	// Official @google/gemini-cli looks for config & auth under $GEMINI_CLI_HOME/.gemini/.
+	geminiDir := filepath.Join(profileDir, ".gemini")
+	if err := os.MkdirAll(geminiDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	hostDir := m.geminiHomeFn()
+	symlinkHostItems(hostDir, geminiDir, "GEMINI.md", "skills", "extensions", "mcp.json")
+	if err := ensureGeminiOAuthSettings(filepath.Join(hostDir, "settings.json"), filepath.Join(geminiDir, "settings.json")); err != nil {
+		return nil, nil, nil, err
+	}
+
+	credPath := filepath.Join(geminiDir, "oauth_creds.json")
+	if err := writeProfileAuth(m, profileDir, credPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+	if acc.Email != "" {
+		if out, err := json.MarshalIndent(map[string]any{"active": acc.Email, "old": []string{}}, "", "  "); err == nil {
+			_ = writeFileAtomic(filepath.Join(geminiDir, "google_accounts.json"), append(out, '\n'), 0o600)
+		}
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(credPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"GEMINI_CLI_HOME": profileDir},
+		[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FORCE_ENCRYPTED_FILE_STORAGE"},
+		syncBack,
+		nil
 }

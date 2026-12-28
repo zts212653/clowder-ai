@@ -151,34 +151,8 @@ func ProbeACPModels(ctx context.Context, binPath string, args []string, initTime
 	if json.Unmarshal(raw, &meta) != nil || meta.Models == nil || len(meta.Models.AvailableModels) == 0 {
 		return ProbedModelsResult{}, false
 	}
-	cur := strings.TrimSpace(meta.Models.CurrentModelID)
 	var res ProbedModelsResult
-	seen := map[string]bool{}
-	for _, m := range meta.Models.AvailableModels {
-		id := strings.TrimSpace(m.ModelID)
-		if id == "" {
-			id = strings.TrimSpace(m.ID)
-		}
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		label := strings.TrimSpace(m.Name)
-		if label == "" {
-			label = id
-		}
-		isDef := cur != "" && id == cur
-		res.Options = append(res.Options, ModelOption{
-			ID:          id,
-			Label:       label,
-			Description: strings.TrimSpace(m.Description),
-			IsDefault:   isDef,
-		})
-		if isDef {
-			res.DefaultModel = id
-			res.DefaultModelLabel = label
-		}
-	}
+	appendACPFlatModelOptions(&res, meta.Models, nil, "")
 	return res, len(res.Options) > 0
 }
 

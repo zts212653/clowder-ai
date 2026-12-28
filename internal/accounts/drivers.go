@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -123,6 +125,49 @@ func platformAccountCapability(spec clowderruntime.AdapterSpec, installed bool) 
 		SupportsQuota:      true,
 		SupportsAutoSwitch: true,
 	}
+}
+
+func byokAccountCapability(spec clowderruntime.AdapterSpec, installed bool, tokenLabel, tokenPlaceholder, tokenHint, manualAddHint string) AdapterCapability {
+	return AdapterCapability{
+		ID:                  spec.ID,
+		Label:               spec.Label,
+		Installed:           installed,
+		Supported:           true,
+		AccountKind:         AccountKindBYOK,
+		AcceptsAPIProviders: true,
+		CanOAuthAdd:         false,
+		CanTokenAdd:         true,
+		TokenLabel:          tokenLabel,
+		TokenPlaceholder:    tokenPlaceholder,
+		TokenHint:           tokenHint,
+		SupportsQuota:       true,
+		SupportsAutoSwitch:  false,
+		ManualAddHint:       manualAddHint,
+	}
+}
+
+func (m *Manager) postOAuthTokenRefresh(ctx context.Context, tokenURL string, payload []byte) (body []byte, permanentErr bool, err error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, tokenURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	body, _ = io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, true, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, false, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return body, false, nil
 }
 
 func shortHash(b []byte) string {

@@ -551,3 +551,155 @@ func (claudeDriver) ImportMagpieEntry(e magpieSavedLogin) (Account, bool) {
 func (claudeDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool, now time.Time) (AccountQuota, bool) {
 	return m.probeClaudeAccountQuota(ctx, acc, now)
 }
+
+func (claudeDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	// Setup-token accounts inject CLAUDE_CODE_OAUTH_TOKEN directly without touching CLAUDE_CONFIG_DIR.
+	if acc.AuthKind == AuthKindSetupToken {
+		_, _, _, _, tok, ok := parseClaudeAuthAndProfile(acc.Auth, nil)
+		if !ok || tok == "" {
+			return nil, nil, nil, errors.New("无效的 Claude setup-token")
+		}
+		return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": tok},
+			[]string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
+			nil,
+			nil
+	}
+
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Claude OAuth 凭证")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+
+	hostDir := m.claudeDirFn()
+	symlinkHostItems(hostDir, profileDir, "CLAUDE.md", "skills", "commands", "agents", "plugins", "hooks")
+
+	// Copy host settings.json with any overriding CLAUDE_CODE_OAUTH_TOKEN removed.
+	copyClaudeSettingsWithoutToken(hostDir, profileDir)
+
+	// Write account's .credentials.json inside profileDir (and sync macOS Keychain for custom CLAUDE_CONFIG_DIR).
+	credPath := filepath.Join(profileDir, ".credentials.json")
+	if err := writeProfileAuth(m, profileDir, credPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+	if runtime.GOOS == "darwin" && m.allowKeychain && !m.isProfileTurnConcurrent(profileDir) {
+		_ = m.writeClaudeKeychainRaw(context.Background(), profileDir, true, rawAuth)
+	}
+
+	// Build profileDir/.claude.json preserving host MCP servers & preferences with this account's oauthAccount.
+	dstProfPath := filepath.Join(profileDir, ".claude.json")
+	if err := mergeClaudeProfileJSON(m.claudeProfilePathFn(), dstProfPath, acc.Profile); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	origProf := cloneRaw(acc.Profile)
+	syncBack := func(syncCtx context.Context) (json.RawMessage, json.RawMessage, bool) {
+		var latestAuth []byte
+		if kcRaw, ok := m.readClaudeKeychainRaw(syncCtx, profileDir, true); ok && !rawEqual(kcRaw, origAuth) {
+			latestAuth = kcRaw
+		}
+		if len(latestAuth) == 0 {
+			if fileRaw, ok := readFileTrimmed(credPath); ok {
+				latestAuth = fileRaw
+			}
+		}
+		if len(latestAuth) == 0 {
+			return nil, nil, false
+		}
+		var latestProf []byte
+		if b, ok := readFileTrimmed(dstProfPath); ok {
+			var wrapper struct {
+				OAuthAccount json.RawMessage `json:"oauthAccount"`
+			}
+			if json.Unmarshal(b, &wrapper) == nil && len(bytes.TrimSpace(wrapper.OAuthAccount)) > 0 {
+				latestProf = bytes.TrimSpace(wrapper.OAuthAccount)
+			}
+		}
+		if rawEqual(latestAuth, origAuth) && rawEqual(latestProf, origProf) {
+			return nil, nil, false
+		}
+		return latestAuth, latestProf, true
+	}
+
+	return map[string]string{"CLAUDE_CONFIG_DIR": profileDir},
+		[]string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+		syncBack,
+		nil
+}
+
+func copyClaudeSettingsWithoutToken(hostDir, profileDir string) {
+	if hostDir == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json"))
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return
+	}
+	doc := map[string]any{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return
+	}
+	if envMap, ok := doc["env"].(map[string]any); ok {
+		delete(envMap, "CLAUDE_CODE_OAUTH_TOKEN")
+		if len(envMap) == 0 {
+			delete(doc, "env")
+		} else {
+			doc["env"] = envMap
+		}
+	}
+	if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
+		_ = writeFileAtomic(filepath.Join(profileDir, "settings.json"), append(out, '\n'), 0o600)
+	}
+}
+
+func mergeClaudeProfileJSON(hostProfilePath, dstProfilePath string, accProfile []byte) error {
+	doc := map[string]any{}
+	hostDoc := map[string]any{}
+	if hostProfilePath != "" {
+		if raw, err := os.ReadFile(hostProfilePath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.UseNumber()
+			_ = dec.Decode(&hostDoc)
+		}
+	}
+	// Prefer existing dstProfilePath so per-account project trust/history stays intact;
+	// seed from hostProfilePath on first run, and always refresh host mcpServers so
+	// Library MCP additions/updates/removals propagate to bound Claude members.
+	if raw, err := os.ReadFile(dstProfilePath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		_ = dec.Decode(&doc)
+		if hostMCP, ok := hostDoc["mcpServers"]; ok {
+			doc["mcpServers"] = hostMCP
+		} else if len(hostDoc) > 0 {
+			delete(doc, "mcpServers")
+		}
+	} else {
+		doc = hostDoc
+	}
+	if len(bytes.TrimSpace(accProfile)) > 0 {
+		var acctObj any
+		dec := json.NewDecoder(bytes.NewReader(accProfile))
+		dec.UseNumber()
+		if err := dec.Decode(&acctObj); err == nil {
+			doc["oauthAccount"] = acctObj
+		}
+	} else {
+		delete(doc, "oauthAccount")
+	}
+	if len(doc) == 0 {
+		return nil
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(dstProfilePath, append(out, '\n'), 0o600)
+}

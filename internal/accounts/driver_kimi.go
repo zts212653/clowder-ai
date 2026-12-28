@@ -80,22 +80,12 @@ func writeKimiManagedConfigAndRegion(hostDir, targetDir string, stored kimiStore
 func (kimiDriver) ID() string { return AdapterKimi }
 
 func (kimiDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        true,
-		TokenLabel:         "API Key",
-		TokenPlaceholder:   "sk-kimi-...",
-		TokenHint:          "粘贴 Kimi Code / Moonshot API Key，或使用上方官方 OAuth 登录。",
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	cap := platformAccountCapability(spec, installed)
+	cap.CanTokenAdd = true
+	cap.TokenLabel = "API Key"
+	cap.TokenPlaceholder = "sk-kimi-..."
+	cap.TokenHint = "粘贴 Kimi Code / Moonshot API Key，或使用上方官方 OAuth 登录。"
+	return cap
 }
 
 func readKimiFromDir(dir string) (Account, bool) {
@@ -325,4 +315,71 @@ func probeMoonshotBalanceFallback(reqCtx context.Context, m *Manager, apiKey str
 		q.Windows = []QuotaWindow{{Name: "状态", Display: "凭证有效"}}
 	}
 	return q, true
+}
+
+func (kimiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	var stored kimiStoredAuth
+	if err := json.Unmarshal(acc.Auth, &stored); err != nil || strings.TrimSpace(stored.Raw) == "" {
+		return nil, nil, nil, errors.New("无效的 Kimi 凭证")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	rel := kimiSafeRelPath(stored.File)
+	if strings.HasPrefix(rel, "credentials/") || stored.ConfigTOML != "" {
+		symlinkHostItems(m.kimiHomeFn(), profileDir, "AGENTS.md", "KIMI.md", "mcp.json", "skills")
+		if err := writeKimiManagedConfigAndRegion(m.kimiHomeFn(), profileDir, stored, rel); err != nil {
+			return nil, nil, nil, err
+		}
+	} else {
+		symlinkHostItems(m.kimiHomeFn(), profileDir, "AGENTS.md", "KIMI.md", "config.toml", "mcp.json", "skills")
+		if stored.Region != "" {
+			if err := writeFileAtomic(filepath.Join(profileDir, "region"), []byte(stored.Region+"\n"), 0o600); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
+
+	credPath := filepath.Join(profileDir, filepath.FromSlash(rel))
+	if err := writeProfileAuth(m, profileDir, credPath, append([]byte(stored.Raw), '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origRaw := strings.TrimSpace(stored.Raw)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		raw, ok := readFileTrimmed(credPath)
+		if !ok || string(raw) == origRaw {
+			return nil, nil, false
+		}
+		tok, _, email, revoked, valid := clowderruntime.ParseKimiCredentialJSON(raw)
+		if !valid && !revoked {
+			return nil, nil, false
+		}
+		next := stored
+		next.File = rel
+		next.Raw = string(raw)
+		if revoked {
+			next.APIKey = ""
+		} else {
+			next.APIKey = tok
+			if email != "" {
+				next.Email = email
+			}
+		}
+		updated, err := json.Marshal(next)
+		if err != nil {
+			return nil, nil, false
+		}
+		return updated, nil, true
+	}
+
+	return map[string]string{
+			"KIMI_SHARE_DIR": profileDir,
+			"KIMI_CODE_HOME": profileDir,
+		},
+		kimiStripEnvVars,
+		syncBack,
+		nil
 }

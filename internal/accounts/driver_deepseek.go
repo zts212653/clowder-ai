@@ -27,21 +27,12 @@ type dshStoredAuth struct {
 func (deepseekDriver) ID() string { return AdapterDeepSeek }
 
 func (deepseekDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	return AdapterCapability{
-		ID:                  spec.ID,
-		Label:               spec.Label,
-		Installed:           installed,
-		Supported:           true,
-		AccountKind:         AccountKindBYOK,
-		AcceptsAPIProviders: true,
-		CanOAuthAdd:         false,
-		CanTokenAdd:         true,
-		TokenLabel:          "API Key",
-		TokenPlaceholder:    "sk-...",
-		TokenHint:           "此处可保存官方 API Key。本机模型和自定义服务商也可直接使用。",
-		SupportsQuota:       true,
-		SupportsAutoSwitch:  false,
-	}
+	return byokAccountCapability(
+		spec, installed,
+		"API Key", "sk-...",
+		"此处可保存官方 API Key。本机模型和自定义服务商也可直接使用。",
+		"",
+	)
 }
 
 func (deepseekDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
@@ -191,4 +182,47 @@ func (deepseekDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _
 		Windows: convertUsageWindows(wins),
 		ReadAt:  &now,
 	}, false
+}
+
+func (deepseekDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	var stored dshStoredAuth
+	if err := json.Unmarshal(acc.Auth, &stored); err != nil {
+		return nil, nil, nil, errors.New("无效的 DeepSeek 凭证")
+	}
+	// API Key accounts inject DEEPSEEK_API_KEY directly with zero filesystem overhead.
+	if strings.TrimSpace(stored.APIKey) != "" && strings.TrimSpace(stored.YAML) == "" {
+		return map[string]string{"DEEPSEEK_API_KEY": strings.TrimSpace(stored.APIKey)}, nil, nil, nil
+	}
+	if strings.TrimSpace(stored.YAML) == "" {
+		return nil, nil, nil, errors.New("缺少 DeepSeek 凭证内容")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	symlinkHostItems(m.dshHomeFn(), profileDir, "profiles", "cordis.patch.yml", "settings.yaml", ".env", "config.yaml", "skills", "prompts", "AGENTS.md")
+
+	credPath := filepath.Join(profileDir, ".credentials.yaml")
+	if err := writeProfileAuth(m, profileDir, credPath, []byte(stored.YAML)); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origYAML := strings.TrimSpace(stored.YAML)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		raw, ok := readFileTrimmed(credPath)
+		if !ok || string(raw) == origYAML {
+			return nil, nil, false
+		}
+		updated, err := json.Marshal(dshStoredAuth{YAML: string(raw) + "\n"})
+		if err != nil {
+			return nil, nil, false
+		}
+		return updated, nil, true
+	}
+
+	return map[string]string{"DSH_HOME": profileDir},
+		[]string{"DEEPSEEK_API_KEY"},
+		syncBack,
+		nil
 }
