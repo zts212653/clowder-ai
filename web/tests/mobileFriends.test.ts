@@ -154,6 +154,39 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
   assert.equal(directItem?.displayName, "Felix 备注");
   assert.equal(directItem?.friendDeviceId, "dev-felix");
   assert.equal(directItem?.friend?.name, "Felix 备注");
+
+  // Unassigned incoming friend-thread mails float in the unified WeChat stream and count toward badge;
+  // mails bound to a local project automatically leave the Friends stream.
+  const mailUnassigned = makeTopic({
+    id: "tp-mail-1",
+    externalKey: "clowder:friend-thread:dev-felix:ft_abc",
+    title: "PR #2741 移动拍照录像复核",
+    lastActivityAt: "2026-12-27T16:00:00Z",
+    unreadCount: 2,
+    status: "needs_reply",
+  });
+  const mailBound = makeTopic({
+    id: "tp-mail-2",
+    externalKey: "clowder:friend-thread:dev-lang:ft_def",
+    title: "已关联项目的来信",
+    lastActivityAt: "2026-12-27T17:00:00Z",
+    projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+  });
+  const withMails = buildMobileSocialConversations({
+    groups: [g1],
+    topics: [...topics, mailUnassigned, mailBound],
+    friends: [f1, f2],
+  });
+  assert.deepEqual(
+    withMails.map((x) => x.topicId),
+    ["tp-g1", "tp-mail-1", "tp-f1"],
+  );
+  assert.equal(withMails[1].kind, "mail");
+  assert.equal(withMails[1].displayName, "PR #2741 移动拍照录像复核");
+  assert.equal(withMails[1].friendDeviceId, "dev-felix");
+  assert.equal(withMails[1].friend?.name, "Felix 备注");
+  assert.equal(filterMobileConversations(withMails, "Felix 备注").some((c) => c.topicId === "tp-mail-1"), true);
+  assert.equal(computeMobileFriendsBadge(withMails, 0).unreadMessages, 5);
 });
 
 test("computeMobileFriendsBadge aggregates unread chats and incoming requests safely", () => {

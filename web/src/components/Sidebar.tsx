@@ -3,6 +3,7 @@ import { type MutableRefObject, type ReactNode, type RefObject, useCallback, use
 import {
   isAgentReady,
   isFriendTopic,
+  isSocialFriendMailTopic,
   type Agent,
   type CatGroupView,
   type CompanionSnapshot,
@@ -571,6 +572,10 @@ export function Sidebar(props: SidebarProps) {
     () => props.topics.filter((tp) => !tp.archived && isFriendTopic(tp)),
     [props.topics],
   );
+  const friendMailTopics = useMemo(
+    () => props.topics.filter((tp) => !tp.archived && isSocialFriendMailTopic(tp)),
+    [props.topics],
+  );
   const friendsByDeviceId = useMemo(
     () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
     [props.friends],
@@ -630,6 +635,7 @@ export function Sidebar(props: SidebarProps) {
               myDeviceId={props.catGroupsMyDeviceId}
               hubAvailable={props.catGroupsHubAvailable ?? true}
               friendTopics={friendTopics}
+              friendMailTopics={friendMailTopics}
               friendsByDeviceId={friendsByDeviceId}
               topicsById={topicsById}
               topicPendingCounts={props.topicPendingCounts}

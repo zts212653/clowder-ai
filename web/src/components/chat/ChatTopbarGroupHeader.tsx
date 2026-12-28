@@ -37,8 +37,8 @@ export function GroupTopbarLeft({
   const isDirect = isDirectFriendGroup(group, myDeviceId);
   const directPeer = isDirect ? resolveDirectFriendPeer(group, myDeviceId, friends) : null;
   const displayName = isDirect
-    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends, ""))
-    : resolveCatGroupDisplayName(group, myDeviceId, friends, L("好友 · ", "Friend · "));
+    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends))
+    : resolveCatGroupDisplayName(group, myDeviceId, friends);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
   const inputRef = useRef<HTMLInputElement>(null);

@@ -16,15 +16,43 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  width: 20px;
+  min-width: 20px;
 }
 
 .sb-group-avas > span {
   display: inline-flex;
 }
 
-.sb-group-avas > span:last-child:not(:first-child) {
+.sb-group-avas.is-multi > span:last-child:not(:first-child) {
   margin-left: -6px;
+}
+
+.sb-mail-ava-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 3.5px;
+  background: var(--paper);
+  color: var(--blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1.2px var(--shell);
+}
+
+.sb-group-mail-tag {
+  font-size: 0.71429rem;
+  font-weight: 500;
+  line-height: 16px;
+  height: 16px;
+  padding: 0 4.5px;
+  border-radius: 4px;
+  background: var(--blue-tint);
+  color: var(--blue);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sb-group-fallback-ico {

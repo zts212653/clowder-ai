@@ -293,8 +293,8 @@ export function GroupInspectorPanel({
   const isDirect = isDirectFriendGroup(group, myDeviceId);
   const directPeer = isDirect ? resolveDirectFriendPeer(group, myDeviceId, friends) : null;
   const displayName = isDirect
-    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends, ""))
-    : resolveCatGroupDisplayName(group, myDeviceId, friends, L("好友 · ", "Friend · "));
+    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends))
+    : resolveCatGroupDisplayName(group, myDeviceId, friends);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);

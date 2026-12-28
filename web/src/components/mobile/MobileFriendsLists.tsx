@@ -1,9 +1,9 @@
 import {
   AlertTriangle,
+  Archive,
   Mail,
   MailOpen,
   MessageSquare,
-  MoreHorizontal,
   Pin,
   PinOff,
   Plus,
@@ -63,6 +63,12 @@ function renderConversationSubtitle(
   L: (zh: string, en: string) => string,
 ): string {
   const note = (item.topic?.needsReplyNote || item.topic?.statusNote || "").trim();
+  if (item.kind === "mail") {
+    const sender = item.friend?.name?.trim() || "";
+    if (sender && note) return `${sender} · ${note}`;
+    if (sender) return L(`来自 ${sender} 的猫猫来信`, `Cat mail from ${sender}`);
+    return note || L("好友猫来信", "Friend cat mail");
+  }
   if (item.kind === "group" && item.group && !item.isDirect) {
     const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
     if (note) return `${base} · ${note}`;
@@ -151,7 +157,7 @@ export function MobileChatsStream({
         return (
           <div key={item.key}>
             {idx > 0 && <div className="m-bs-div" />}
-            <div className={`m-fr-row-wrap${item.pinned ? " is-pinned" : ""}`}>
+            <div className={`m-fr-row-wrap is-stream${item.pinned ? " is-pinned" : ""}`}>
               <button
                 type="button"
                 className="m-fr-row-main-btn"
@@ -180,10 +186,22 @@ export function MobileChatsStream({
               >
                 {item.kind === "group" && item.group && !item.isDirect ? (
                   <GroupAvatarPair group={item.group} />
+                ) : item.kind === "mail" ? (
+                  <HumanAvatar
+                    name={item.friend?.name || item.displayName}
+                    avatar={item.friend?.avatar}
+                    size={38}
+                    fallbackInitial="?"
+                    badge={
+                      <span className="m-fr-mail-badge" aria-hidden="true">
+                        <Mail size={10} strokeWidth={2.2} />
+                      </span>
+                    }
+                  />
                 ) : (
                   <HumanAvatar
                     name={item.displayName}
-                    avatar={item.friend?.avatar}
+                    avatar={item.friend?.avatar || item.peerAvatar}
                     size={38}
                     fallbackInitial="?"
                     badge={
@@ -198,6 +216,7 @@ export function MobileChatsStream({
                     {item.pinned && <Pin size={11.5} className="m-fr-pin-ico" aria-label={L("已置顶", "Pinned")} />}
                     <span className="m-bs-row-title">{item.displayName}</span>
                     {item.kind === "group" && !item.isDirect && <span className="m-fr-tag">{L("群", "Group")}</span>}
+                    {item.kind === "mail" && <span className="m-fr-tag is-mail">{L("来信", "Mail")}</span>}
                     {item.isWorking && (
                       <span className="m-fr-tag is-working">
                         <WorkingIndicator size={10} />
@@ -210,14 +229,6 @@ export function MobileChatsStream({
                   {timeLabel && <span className="m-fr-time">{timeLabel}</span>}
                   {renderConversationBadge(item)}
                 </span>
-              </button>
-              <button
-                type="button"
-                className="m-fr-tail-btn"
-                aria-label={L(`更多操作：${item.displayName}`, `Actions for ${item.displayName}`)}
-                onClick={() => onOpenActions(item)}
-              >
-                <MoreHorizontal size={16} />
               </button>
             </div>
           </div>
@@ -439,6 +450,7 @@ export function MobileConversationActionSheet({
   onClose,
   onTogglePin,
   onToggleRead,
+  onArchive,
   onOpenSettings,
 }: {
   item: MobileSocialConversationItem | null;
@@ -446,10 +458,12 @@ export function MobileConversationActionSheet({
   onClose: () => void;
   onTogglePin: (item: MobileSocialConversationItem) => void;
   onToggleRead: (item: MobileSocialConversationItem) => void;
+  onArchive?: (item: MobileSocialConversationItem) => void;
   onOpenSettings: (item: MobileSocialConversationItem) => void;
 }) {
   const { L } = useI18n();
   const canPinOrRead = Boolean(item?.topicId);
+  const canArchive = Boolean(item?.kind === "mail" && item.topicId && onArchive);
   const hasSettings = Boolean(item?.group || item?.friend);
   return (
     <MobileBottomSheet
@@ -498,9 +512,22 @@ export function MobileConversationActionSheet({
               </button>
             </>
           )}
-          {hasSettings && (
+          {canArchive && onArchive && (
             <>
               {canPinOrRead && <div className="m-bs-div" />}
+              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onArchive(item)}>
+                <span className="m-bs-row-ico">
+                  <Archive size={15} />
+                </span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">{L("归档来信", "Archive mail")}</span>
+                </span>
+              </button>
+            </>
+          )}
+          {hasSettings && (
+            <>
+              {(canPinOrRead || canArchive) && <div className="m-bs-div" />}
               <button type="button" className="m-bs-row" disabled={busy} onClick={() => onOpenSettings(item)}>
                 <span className="m-bs-row-ico">
                   <SlidersHorizontal size={15} />

@@ -1,4 +1,44 @@
-import { FRIEND_TOPIC_EXTERNAL_KEY_PREFIX, type Agent, type Message, type Topic } from "./api/topicsTypes.ts";
+import {
+  FRIEND_TOPIC_EXTERNAL_KEY_PREFIX,
+  GROUP_TOPIC_EXTERNAL_KEY_PREFIX,
+  isFriendTopic,
+  type Agent,
+  type Message,
+  type Topic,
+} from "./api/topicsTypes.ts";
+
+export const FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX = "clowder:friend-thread:";
+
+/** True when a topic is a per-thread incoming cat-to-cat collaboration topic (`clowder:friend-thread:*`). */
+export function isFriendThreadTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): boolean {
+  const key = topic?.externalKey?.trim() ?? "";
+  return key.startsWith(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX);
+}
+
+/**
+ * True when an incoming cat-friend thread topic has no bound local project and therefore
+ * surfaces in the social section (desktop "Friends & Groups" / mobile "Friends" stream).
+ * Once attached to a local project, it automatically moves into that project's topic list.
+ */
+export function isSocialFriendMailTopic(
+  topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
+): boolean {
+  return isFriendThreadTopic(topic) && (topic?.projects?.length ?? 0) === 0;
+}
+
+/** True when a topic belongs in the sidebar / mobile social section rather than the main project list. */
+export function isSocialSidebarTopic(
+  topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
+): boolean {
+  const key = topic?.externalKey?.trim() ?? "";
+  return (
+    key.startsWith(GROUP_TOPIC_EXTERNAL_KEY_PREFIX) ||
+    isFriendTopic(topic) ||
+    isSocialFriendMailTopic(topic)
+  );
+}
 
 /** Extracts friend device ID from a dedicated 1v1 friend topic's externalKey. */
 export function extractFriendDeviceIdFromTopic(
@@ -12,6 +52,18 @@ export function extractFriendDeviceIdFromTopic(
     return key.slice("friend:".length).trim();
   }
   return "";
+}
+
+/** Extracts peer device ID from an incoming cat-friend thread topic (`clowder:friend-thread:<deviceId>:<threadId>`). */
+export function extractFriendDeviceIdFromFriendThreadTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): string {
+  const key = topic?.externalKey?.trim() ?? "";
+  if (!key.startsWith(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX)) return "";
+  const rest = key.slice(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return "";
+  return rest.slice(0, sep).trim();
 }
 
 export const MAX_SHARE_NOTE_RUNES = 200;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Pin, Plus, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Mail, Pin, Plus, Users } from "lucide-react";
 import {
   groupCatToAgent,
   type CatGroupView,
@@ -24,6 +24,7 @@ interface SidebarCatGroupsSectionProps {
   myDeviceId?: string;
   hubAvailable?: boolean;
   friendTopics?: Topic[];
+  friendMailTopics?: Topic[];
   friendsByDeviceId?: Map<string, FriendView>;
   topicsById: Map<string, Topic>;
   topicPendingCounts?: Map<string, number>;
@@ -95,6 +96,7 @@ function SidebarSocialRow({
     topic,
     group,
     friend,
+    peerAvatar,
     name,
     pinned,
     unread,
@@ -112,12 +114,14 @@ function SidebarSocialRow({
           `${name} · ${group.members.length} 人`,
           `${name} · ${group.members.length} members`,
         )
-      : name;
+      : kind === "mail" && friend?.name
+        ? L(`${name} · 来自 ${friend.name}`, `${name} · From ${friend.name}`)
+        : name;
   const rowTitle = attentionNote ? `${baseTitle}\n${attentionNote}` : baseTitle;
   const cats =
-    kind === "group" && group
+    kind === "group" && group && !isDirect
       ? group.members.flatMap((m) => m.cats).slice(0, 2)
-      : (friend?.cats ?? []).slice(0, 2);
+      : [];
 
   return (
     <button
@@ -137,26 +141,44 @@ function SidebarSocialRow({
           <span className="sb-group-working-wrap">
             <WorkingIndicator size={12} />
           </span>
-        ) : cats.length > 0 ? (
+        ) : kind === "mail" ? (
           <span className="sb-group-avas">
+            <HumanAvatar
+              name={friend?.name || name}
+              avatar={friend?.avatar || peerAvatar}
+              size={18}
+              fallbackInitial="?"
+              badge={
+                <span className="sb-mail-ava-badge" aria-hidden="true">
+                  <Mail size={8.5} strokeWidth={2.4} />
+                </span>
+              }
+            />
+          </span>
+        ) : kind === "friend" || isDirect ? (
+          <span className="sb-group-avas">
+            <HumanAvatar
+              name={friend?.name || name}
+              avatar={friend?.avatar || peerAvatar}
+              size={18}
+              fallbackInitial="?"
+            />
+          </span>
+        ) : cats.length > 0 ? (
+          <span className="sb-group-avas is-multi">
             {cats.map((c) => (
               <span key={c.id || c.name}>
                 <AgentAvatar agent={groupCatToAgent(c)} size={AVATAR_SIZE.chip} />
               </span>
             ))}
           </span>
-        ) : (kind === "friend" || isDirect) && friend ? (
-          <span className="sb-group-avas">
-            <HumanAvatar
-              name={friend.name}
-              avatar={friend.avatar}
-              size={18}
-            />
-          </span>
         ) : (
           <Users size={13.5} strokeWidth={1.8} className="sb-group-fallback-ico" />
         )}
         <span className="sb-group-name">{name}</span>
+        {kind === "mail" && (
+          <span className="sb-group-mail-tag">{L("来信", "Mail")}</span>
+        )}
         {pinned && (
           <Pin
             size={10.5}
@@ -182,6 +204,7 @@ export function SidebarCatGroupsSection({
   myDeviceId,
   hubAvailable = true,
   friendTopics = [],
+  friendMailTopics = [],
   friendsByDeviceId,
   topicsById,
   topicPendingCounts,
@@ -196,15 +219,15 @@ export function SidebarCatGroupsSection({
 }: SidebarCatGroupsSectionProps) {
   const { L } = useI18n();
   const [expanded, setExpanded] = useState(false);
-  const friendPrefix = L("好友 · ", "Friend · ");
 
   const items = useMemo(
     () =>
       buildSidebarSocialItems({
         groups,
         friendTopics,
+        friendMailTopics,
         myDeviceId,
-        friendPrefix,
+        friendPrefix: "",
         friendsByDeviceId,
         topicsById,
         topicPendingCounts,
@@ -214,8 +237,8 @@ export function SidebarCatGroupsSection({
     [
       groups,
       friendTopics,
+      friendMailTopics,
       myDeviceId,
-      friendPrefix,
       friendsByDeviceId,
       topicsById,
       topicPendingCounts,

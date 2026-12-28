@@ -75,6 +75,10 @@
   text-align: left;
 }
 
+.m-fr-row-wrap.is-stream .m-fr-row-main-btn {
+  padding: 9px 13px;
+}
+
 .m-fr-row-main-btn:active {
   background: var(--hover);
 }
@@ -196,9 +200,25 @@
   flex-shrink: 0;
 }
 
-.m-fr-tag.is-working {
+.m-fr-tag.is-working,
+.m-fr-tag.is-mail {
   background: var(--blue-tint);
   color: var(--blue);
+}
+
+.m-fr-mail-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 2px rgba(32, 24, 16, 0.14), 0 0 0 1.5px var(--card);
 }
 
 .m-fr-pin-ico {

@@ -161,6 +161,24 @@ function useMobileFriendsActions({
     [actionBusy, onTopicsChange, setDrawer, showToast, L],
   );
 
+  const archiveConversation = useCallback(
+    async (item: MobileSocialConversationItem) => {
+      if (!item.topicId || actionBusy) return;
+      setActionBusy(true);
+      try {
+        await api.updateTopic(item.topicId, { archived: true });
+        onTopicsChange((prev) => prev.filter((t) => t.id !== item.topicId));
+        setDrawer(null);
+        showToast(L("已归档来信", "Mail archived"));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : L("操作失败", "Action failed"));
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [actionBusy, onTopicsChange, setDrawer, showToast, L],
+  );
+
   const saveProfile = useCallback(
     async (patch: Parameters<typeof api.updateFriendsProfile>[0], okText?: string): Promise<boolean> => {
       try {
@@ -217,6 +235,7 @@ function useMobileFriendsActions({
     openConversation,
     togglePin,
     toggleRead,
+    archiveConversation,
     saveProfile,
     acceptRequest,
     rejectRequest,
@@ -403,6 +422,7 @@ function MobileFriendsDrawerHost({
         onClose={onClose}
         onTogglePin={(item) => void actions.togglePin(item)}
         onToggleRead={(item) => void actions.toggleRead(item)}
+        onArchive={(item) => void actions.archiveConversation(item)}
         onOpenSettings={(item) => {
           if (item.group) onSetDrawer({ kind: "group", groupId: item.group.id });
           else if (item.friend) onSetDrawer({ kind: "friend", deviceId: item.friend.deviceId });
