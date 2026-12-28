@@ -104,7 +104,7 @@ func (w *placementWriter) flush() {
 	w.disk.Lock()
 	defer w.disk.Unlock()
 	w.Lock()
-	if w.timer == nil {
+	if w.timer == nil || w.path == "" {
 		w.Unlock()
 		return
 	}
@@ -156,6 +156,7 @@ func (s *placementSession) capture() bool {
 		return false
 	}
 	if w.IsMaximised() {
+		s.mw, s.mh = 0, 0 // Wails disables constraints while maximised.
 		s.state.Maximised = true
 		return s.state.Normal.Width > 0
 	}
@@ -169,9 +170,9 @@ func (s *placementSession) capture() bool {
 	return true
 }
 
-func (s *placementSession) reveal(screens []*application.Screen, explicit bool) {
+func (s *placementSession) reveal(screens []*application.Screen, explicit bool) bool {
 	if s.shown && !explicit {
-		return
+		return false
 	}
 	w := s.win
 	// Cocoa visibility also reports occlusion. Track tray hiding separately.
@@ -179,25 +180,33 @@ func (s *placementSession) reveal(screens []*application.Screen, explicit bool) 
 	if w.IsMinimised() {
 		w.UnMinimise()
 	}
-	s.place(screens)
-	if !s.shown && s.state.Maximised {
+	placed := s.place(screens)
+	maximise := !s.shown && s.state.Maximised
+	if maximise {
+		s.mw, s.mh = 0, 0
+	}
+	if maximise && runtime.GOOS != "darwin" {
 		w.Maximise()
 	}
 	s.shown = true
 	w.Show()
+	if maximise && runtime.GOOS == "darwin" {
+		w.Maximise()
+	}
 	if explicit {
 		w.Focus()
 	}
+	return placed
 }
 
-func (s *placementSession) place(screens []*application.Screen) {
+func (s *placementSession) place(screens []*application.Screen) bool {
 	w := s.win
 	if w.IsMinimised() {
-		return
+		return false
 	}
 	bounds := w.Bounds()
 	if s.shown && (bounds.Width <= 0 || bounds.Height <= 0) {
-		return
+		return false
 	}
 	current := s.nearest(bounds)
 	rescue := s.shown && !w.IsMaximised() && !w.IsFullscreen() && needsRescue(bounds, screens)
@@ -225,8 +234,10 @@ func (s *placementSession) place(screens []*application.Screen) {
 			maximised := s.state.Maximised
 			s.state = placementFor(screen, r)
 			s.state.Maximised = maximised
+			return true
 		}
 	}
+	return false
 }
 
 func bindPlacement(app *application.App, win *application.WebviewWindow, path string, opts application.WebviewWindowOptions, startHidden bool, quitting *atomic.Bool) (reveal func(bool), hide func(), trayHidden func() bool) {
@@ -259,8 +270,11 @@ func bindPlacement(app *application.App, win *application.WebviewWindow, path st
 	win.OnWindowEvent(events.Common.WindowUnMinimise, func(*application.WindowEvent) {
 		dispatch(func() {
 			if s.shown && !s.hidden.Load() {
-				s.place(app.Screen.GetAll())
-				persist()
+				if s.place(app.Screen.GetAll()) {
+					writer.save(s.state)
+				} else {
+					persist()
+				}
 			}
 		})
 	})
@@ -272,8 +286,17 @@ func bindPlacement(app *application.App, win *application.WebviewWindow, path st
 			if s.shown && !explicit {
 				return
 			}
-			s.reveal(app.Screen.GetAll(), explicit)
-			persist()
+			// A tray click can precede native creation. Keep the request alive
+			// without marking the hidden window as shown.
+			if win.NativeWindow() == nil {
+				time.AfterFunc(100*time.Millisecond, func() { reveal(explicit) })
+				return
+			}
+			// GTK maximisation and Cocoa frame animations settle asynchronously.
+			// Persist the requested placement, not an intermediate native frame.
+			if s.reveal(app.Screen.GetAll(), explicit) {
+				writer.save(s.state)
+			}
 		})
 	}
 	hide = func() { dispatch(func() { persist(); s.hidden.Store(true); win.Hide() }) }

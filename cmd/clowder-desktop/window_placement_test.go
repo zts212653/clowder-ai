@@ -247,3 +247,29 @@ func TestQuietRestartUsesTrayIntent(t *testing.T) {
 	w.visible = false
 	check(false)
 }
+
+type delayedZoomWindow struct{ placementStub }
+
+func (w *delayedZoomWindow) Maximise() application.Window { w.mw, w.mh = 0, 0; return w }
+
+func TestPlacementDelayedMaximise(t *testing.T) {
+	t.Parallel()
+	screen := &application.Screen{Name: "display", WorkArea: application.Rect{Width: 1920, Height: 1040}}
+	screens := []*application.Screen{screen}
+	w := &delayedZoomWindow{}
+	s := placementSession{win: w, opts: buildMainWindowOptions(""), nearest: func(application.Rect) *application.Screen { return screen }, state: windowPlacement{Maximised: true}}
+	if !s.reveal(screens, false) || !s.state.Maximised || w.maxi || s.state.Normal != w.r {
+		t.Fatal("initial snapshot must precede native zoom acknowledgement")
+	}
+	w.maxi = true
+	if !s.capture() {
+		t.Fatal("missing maximised snapshot")
+	}
+	w.maxi = false
+	if !s.capture() || s.state.Maximised || w.mh != 620 || w.mw != 760 {
+		t.Fatal("restore must reapply size constraints on the same display")
+	}
+	if s.reveal(screens, true) {
+		t.Fatal("ordinary re-show should not write a new placement")
+	}
+}
