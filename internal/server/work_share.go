@@ -22,7 +22,8 @@ func groupSendHTTPStatus(err error) int {
 	switch {
 	case err == nil:
 		return http.StatusOK
-	case errors.Is(err, relay.ErrRoomFileTooLarge):
+	case errors.Is(err, relay.ErrRoomFileTooLarge),
+		errors.Is(err, friends.ErrDirectLANRequired):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, relay.ErrRoomMembersChanged):
 		return http.StatusConflict

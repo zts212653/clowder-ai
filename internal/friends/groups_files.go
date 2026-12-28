@@ -70,7 +70,43 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 	if err != nil {
 		return GroupFileRef{}, err
 	}
+	safeName := SanitizeFileName(displayName)
+	if strings.TrimSpace(displayName) == "" {
+		safeName = SanitizeFileName(filepath.Base(realPath))
+	}
+	if strings.TrimSpace(mimeType) == "" {
+		mimeType = mime.TypeByExtension(strings.ToLower(filepath.Ext(safeName)))
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+	}
+	isImage := IsSafeGroupImageMIME(mimeType)
+	isText := strings.HasPrefix(strings.ToLower(mimeType), "text/") ||
+		strings.Contains(strings.ToLower(mimeType), "json") ||
+		strings.Contains(strings.ToLower(mimeType), "xml")
 
+	// 1) Try unlimited direct LAN streaming push first when every remote room member is a
+	// reachable LAN friend (especially 1v1 friend chats on the same LAN / Tailscale).
+	maxPlain := probeRelayMaxFileBytes(ctx, m.hubHTTPClient(base, 2*time.Second), base)
+	srcInfo, statErr := os.Stat(realPath)
+	if statErr != nil {
+		return GroupFileRef{}, statErr
+	}
+	if !srcInfo.Mode().IsRegular() {
+		return GroupFileRef{}, errors.New("仅支持发送普通文件")
+	}
+	exceedsRelay := maxPlain > 0 && srcInfo.Size() > maxPlain
+
+	if ref, ok, lanErr := m.tryUploadGroupFileOverLAN(ctx, g, realPath, safeName, mimeType, isImage, isText, expectedPlainSHA256); ok {
+		return ref, nil
+	} else if lanErr != nil && strings.Contains(lanErr.Error(), "已变更") {
+		return GroupFileRef{}, lanErr
+	} else if exceedsRelay {
+		return GroupFileRef{}, fmt.Errorf("%w（%q 大小 %.1f MiB，超过中继 %d MiB 上限，需要对方在线且处于同一局域网直连）",
+			ErrDirectLANRequired, safeName, float64(srcInfo.Size())/(1024*1024), maxPlain>>20)
+	}
+
+	// 2) Fallback to encrypted hub blob storage (supports offline delivery within relay cap).
 	src, err := os.Open(realPath)
 	if err != nil {
 		return GroupFileRef{}, err
@@ -88,12 +124,6 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 		_ = procutil.Remove(tmpPath)
 	}()
 
-	maxPlain := probeRelayMaxFileBytes(ctx, m.hubHTTPClient(base, 2*time.Second), base)
-	if maxPlain > 0 {
-		if info, serr := src.Stat(); serr == nil && info.Size() > maxPlain {
-			return GroupFileRef{}, relay.ErrRoomFileTooLarge
-		}
-	}
 	useV2 := m.groupSupportsV2Files(ctx, g)
 	var srcReader io.Reader = src
 	if maxPlain > 0 {
@@ -152,23 +182,9 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 		return GroupFileRef{}, ErrInvalidGroupIdentifier
 	}
 
-	safeName := SanitizeFileName(displayName)
-	if displayName == "" {
-		safeName = SanitizeFileName(filepath.Base(realPath))
-	}
-	if strings.TrimSpace(mimeType) == "" {
-		mimeType = mime.TypeByExtension(strings.ToLower(filepath.Ext(safeName)))
-		if mimeType == "" {
-			mimeType = "application/octet-stream"
-		}
-	}
-	isImage := IsSafeGroupImageMIME(mimeType)
-	isText := strings.HasPrefix(strings.ToLower(mimeType), "text/") ||
-		strings.Contains(strings.ToLower(mimeType), "json") ||
-		strings.Contains(strings.ToLower(mimeType), "xml")
-
 	ref := GroupFileRef{
 		FileID:     strings.TrimSpace(meta.FileID),
+		Transport:  PeerFileTransportRelay,
 		Name:       safeName,
 		MimeType:   mimeType,
 		Size:       encRes.PlainSize,
@@ -183,6 +199,197 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 		m.saveFileRefs(g.TopicID, []GroupFileRef{ref})
 	}
 	return ref, nil
+}
+
+func (m *GroupManager) remoteRoomMemberDeviceIDs(ctx context.Context, g store.CatGroup) []string {
+	myID := m.myDeviceID()
+	seen := make(map[string]struct{})
+	var peers []string
+	add := func(devID string) {
+		d := strings.TrimSpace(devID)
+		if d == "" || d == myID {
+			return
+		}
+		if _, dup := seen[d]; dup {
+			return
+		}
+		seen[d] = struct{}{}
+		peers = append(peers, d)
+	}
+	var resp struct {
+		Members []relay.RoomMemberRecord `json:"members"`
+	}
+	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp)
+	cancel()
+	if err == nil && len(resp.Members) > 0 {
+		for _, mem := range resp.Members {
+			add(mem.DeviceID)
+		}
+		return peers
+	}
+	for _, mem := range m.resolvedMembers(ctx, g) {
+		add(mem.DeviceID)
+	}
+	return peers
+}
+
+func (m *GroupManager) tryUploadGroupFileOverLAN(
+	ctx context.Context,
+	g store.CatGroup,
+	realPath, safeName, mimeType string,
+	isImage, isText bool,
+	expectedPlainSHA256 string,
+) (GroupFileRef, bool, error) {
+	m.mu.RLock()
+	lanMgr := m.lanMgr
+	m.mu.RUnlock()
+	if lanMgr == nil {
+		return GroupFileRef{}, false, nil
+	}
+	peers := m.remoteRoomMemberDeviceIDs(ctx, g)
+	if len(peers) == 0 {
+		return GroupFileRef{}, false, nil
+	}
+	rawID, err := relay.RandomBytes(12)
+	if err != nil {
+		return GroupFileRef{}, false, err
+	}
+	fileID := "gl_" + relay.B64U(rawID)
+	pushed, err := lanMgr.PushGroupFileOverLAN(ctx, peers, g.ID, fileID, realPath, safeName, expectedPlainSHA256)
+	if err != nil {
+		return GroupFileRef{}, false, err
+	}
+	ref := GroupFileRef{
+		FileID:     fileID,
+		Transport:  PeerFileTransportLAN,
+		Name:       safeName,
+		MimeType:   mimeType,
+		Size:       pushed.Size,
+		SHA256:     pushed.SHA256,
+		FileKeyB64: pushed.FileKeyB64,
+		NonceB64:   pushed.NonceB64,
+		IsImage:    isImage,
+		IsText:     isText,
+		LocalPath:  realPath,
+	}
+	if g.TopicID != "" {
+		// Mirror locally (hard-link first for zero extra disk usage) so the sender's own
+		// preview hits the local group cache without ever touching the relay.
+		if destPath, perr := m.localFilePath(g.TopicID, fileID, safeName); perr == nil {
+			_ = cacheGroupFileLocally(realPath, destPath)
+		}
+		m.saveFileRefs(g.TopicID, []GroupFileRef{ref})
+	}
+	return ref, true, nil
+}
+
+func cacheGroupFileLocally(srcPath, destPath string) error {
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
+		return err
+	}
+	if _, err := os.Stat(destPath); err == nil {
+		return nil
+	}
+	if err := os.Link(srcPath, destPath); err == nil {
+		return nil
+	}
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmpPath := destPath + ".cp.tmp"
+	dst, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = procutil.Remove(tmpPath)
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	}
+	if err := procutil.RenameWithRetry(tmpPath, destPath); err != nil {
+		_ = procutil.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (m *GroupManager) isSenderMemberOfGroup(ctx context.Context, g store.CatGroup, senderDeviceID string) bool {
+	if members, err := m.store.ListCatGroupMembers(ctx, g.ID); err == nil {
+		for _, mem := range members {
+			if strings.TrimSpace(mem.DeviceID) == senderDeviceID {
+				return true
+			}
+		}
+	}
+	for _, devID := range m.remoteRoomMemberDeviceIDs(ctx, g) {
+		if devID == senderDeviceID {
+			return true
+		}
+	}
+	return false
+}
+
+// receiveLANGroupFile decrypts and saves an incoming direct-LAN group file straight into the
+// group's sandboxed attachment cache directory so subsequent room message rendering hits disk locally.
+func (m *GroupManager) receiveLANGroupFile(
+	ctx context.Context,
+	senderDeviceID, groupID string,
+	ref PeerFileRef,
+	stream *lanBundleStream,
+) error {
+	if !IsSafeGroupIdentifier(groupID) || !IsSafeGroupIdentifier(ref.FileID) {
+		return ErrInvalidGroupIdentifier
+	}
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if !m.isSenderMemberOfGroup(ctx, g, senderDeviceID) {
+		return ErrFriendFileForbidden
+	}
+	topicID := strings.TrimSpace(g.TopicID)
+	if topicID == "" {
+		m.mu.RLock()
+		ensureFn := m.ensureTopicFn
+		m.mu.RUnlock()
+		if ensureFn == nil {
+			return errors.New("group topic missing")
+		}
+		tp, terr := ensureFn(ctx, g.ID, g.Name)
+		if terr != nil || strings.TrimSpace(tp.ID) == "" {
+			if terr != nil {
+				return terr
+			}
+			return errors.New("group topic missing")
+		}
+		topicID = tp.ID
+		_, _ = m.store.UpdateCatGroupTopicID(ctx, g.ID, topicID)
+	}
+	destPath, err := m.localFilePath(topicID, ref.FileID, ref.Name)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(destPath); err == nil {
+		return errors.New("group file already exists")
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
+		return err
+	}
+	if _, err := stream.materializeNext(ref, destPath); err != nil {
+		return err
+	}
+	if err := stream.verifyComplete(); err != nil {
+		_ = procutil.Remove(destPath)
+		return err
+	}
+	return nil
 }
 
 // DownloadGroupFile lazily downloads and decrypts a group file into the group's sandboxed
@@ -228,6 +435,9 @@ func (m *GroupManager) DownloadGroupFile(ctx context.Context, groupID, fileID st
 		}, nil
 	}
 
+	if strings.EqualFold(strings.TrimSpace(ref.Transport), PeerFileTransportLAN) {
+		return store.Attachment{}, errors.New("该文件经局域网直传，本地缓存文件已清理")
+	}
 	if m.relayMgr == nil || m.relayMgr.Identity() == nil {
 		return store.Attachment{}, errors.New("relay identity unavailable")
 	}

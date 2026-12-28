@@ -128,6 +128,7 @@ func (m *Manager) resolvePeerWaiter(reqID string, rep peerReply) {
 // Only the outer packet kind is visible here. Text and handshake deadlines stay short.
 const PeerFileMessageKind = "file_message"
 const DeviceFileMessageKind = "device_file_message"
+const GroupFileMessageKind = "group_file_push"
 const PeerFileDeliveryTimeout = 90 * time.Second
 
 func IsPeerFileMessage(raw []byte) bool {
@@ -137,7 +138,7 @@ func IsPeerFileMessage(raw []byte) bool {
 	if json.Unmarshal(raw, &envelope) != nil {
 		return false
 	}
-	return envelope.Kind == PeerFileMessageKind || envelope.Kind == DeviceFileMessageKind
+	return envelope.Kind == PeerFileMessageKind || envelope.Kind == DeviceFileMessageKind || envelope.Kind == GroupFileMessageKind
 }
 
 func (m *Manager) handlePeerRecv(ctx context.Context, conn *websocket.Conn, env Envelope) {

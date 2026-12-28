@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -958,5 +959,125 @@ func TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage(t *testing.
 	muB.Unlock()
 	if gotBig != burstCount {
 		t.Fatalf("received %d burst messages, want %d", gotBig, burstCount)
+	}
+}
+
+func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	hub := relay.NewHub("", nil, "test-group-lan-file")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	catsA := []store.Agent{{ID: "c1", Name: "斑斑", DisplayName: "斑斑", Available: true}}
+	catsB := []store.Agent{{ID: "c2", Name: "砚砚", DisplayName: "砚砚", Available: true}}
+	rmA, fmA := setupTestHost(t, hubSrv.URL, "Alice", true, catsA)
+	rmB, fmB := setupTestHost(t, hubSrv.URL, "Bob", true, catsB)
+	connectFriendsPair(t, fmA, fmB, rmA, rmB)
+
+	bAddr := fmt.Sprintf("127.0.0.1:%d", fmB.Snapshot(ctx).EffectivePort)
+	manualLAN := []string{bAddr}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	makeGroupPeer := func(rm *relay.Manager, fm *Manager, name string) (*GroupManager, *store.Store) {
+		st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		gm := NewGroupManager(st, rm, filepath.Join(t.TempDir(), "att"))
+		gm.SetProviders(
+			func(context.Context) (string, string, []store.CatGroupCat, error) { return name, "", nil, nil },
+			func(devID string) bool { _, ok := fm.GetFriend(devID); return ok },
+			func(ctx context.Context, groupID, title string) (store.Topic, error) {
+				key := store.GroupTopicExternalKey(groupID)
+				if existing, err := st.GetTopicByExternalKey(ctx, key); err == nil && existing.ID != "" {
+					return existing, nil
+				}
+				return st.CreateTopic(ctx, store.Topic{Title: title, ExternalKey: key, Status: store.TopicIdle}, nil)
+			},
+			nil, nil,
+			func(context.Context, IncomingMessageEvent) error { return nil },
+		)
+		gm.SetFriendSignPubProvider(func(devID string) (string, bool) {
+			f, ok := fm.GetFriend(devID)
+			return f.SignPub, ok
+		})
+		gm.AttachLANManager(fm)
+		t.Cleanup(gm.Close)
+		return gm, st
+	}
+
+	gmA, _ := makeGroupPeer(rmA, fmA, "Alice")
+	gmB, _ := makeGroupPeer(rmB, fmB, "Bob")
+
+	viewA, err := gmA.CreateGroup(ctx, "1v1 好友对话", nil, []InviteTarget{{
+		DeviceID:    rmB.Identity().DeviceID(),
+		SignPub:     relay.B64U(rmB.Identity().PublicBytes()),
+		DisplayName: "Bob",
+	}}, "")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("gmB SyncAll: %v", err)
+	}
+
+	// 1) 25 MiB (> 20 MiB relay cap) streams directly over LAN into Bob's local group cache.
+	const overRelaySize = relay.DefaultMaxRoomFileBytes + 5<<20
+	bigPath := filepath.Join(t.TempDir(), "video25m.bin")
+	if err := os.WriteFile(bigPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(bigPath, overRelaySize); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := gmA.UploadGroupFile(ctx, viewA.ID, bigPath, "video25m.bin", "application/octet-stream")
+	if err != nil {
+		t.Fatalf("25 MiB group LAN upload failed: %v", err)
+	}
+	if ref.Transport != PeerFileTransportLAN || ref.Size != overRelaySize {
+		t.Fatalf("unexpected ref: %+v", ref)
+	}
+	if _, _, err := gmA.SendHumanMessage(ctx, viewA.ID, "大文件直传", []GroupFileRef{ref}); err != nil {
+		t.Fatalf("SendHumanMessage: %v", err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("gmB SyncAll after send: %v", err)
+	}
+	attB, err := gmB.DownloadGroupFile(ctx, viewA.ID, ref.FileID)
+	if err != nil {
+		t.Fatalf("Bob DownloadGroupFile (expected instant local cache hit): %v", err)
+	}
+	if attB.Size != overRelaySize {
+		t.Fatalf("Bob file size = %d, want %d", attB.Size, overRelaySize)
+	}
+
+	// 2) When LAN is unreachable, >20 MiB must fail cleanly with ErrDirectLANRequired (never hit relay).
+	noLAN := []string{}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &noLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gmA.UploadGroupFile(ctx, viewA.ID, bigPath, "video25m.bin", "application/octet-stream"); !errors.Is(err, ErrDirectLANRequired) {
+		t.Fatalf("expected ErrDirectLANRequired without LAN, got %v", err)
+	}
+
+	// 3) A friend who is NOT a member of this group must be rejected when pushing group files over LAN.
+	rmC, fmC := setupTestHost(t, hubSrv.URL, "Charlie", true, catsA)
+	connectFriendsPair(t, fmC, fmB, rmC, rmB)
+	if _, err := fmC.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	smallPath := filepath.Join(t.TempDir(), "evil.txt")
+	_ = os.WriteFile(smallPath, []byte("uninvited"), 0o600)
+	if _, err := fmC.PushGroupFileOverLAN(ctx, []string{rmB.Identity().DeviceID()}, viewA.ID, "gl_uninvited", smallPath, "evil.txt", ""); err == nil {
+		t.Fatal("expected non-member friend group LAN file push to be rejected")
 	}
 }
