@@ -37,48 +37,50 @@ type RegistryEntry struct {
 
 // PluginInfo is the public status view returned by HTTP APIs and `clowder plugin list`.
 type PluginInfo struct {
-	ID                 string                `json:"id"`
-	Name               string                `json:"name"`
-	Version            string                `json:"version"`
-	Description        string                `json:"description,omitempty"`
-	Author             string                `json:"author,omitempty"`
-	Homepage           string                `json:"homepage,omitempty"`
-	Kind               string                `json:"kind"`
-	Color              string                `json:"color,omitempty"`
-	IconURL            string                `json:"iconUrl,omitempty"`
-	AvatarURL          string                `json:"avatarUrl,omitempty"`
-	Enabled            bool                  `json:"enabled"`
-	Status             string                `json:"status"` // "active" | "disabled" | "error"
-	Error              string                `json:"error,omitempty"`
-	SourceType         string                `json:"sourceType"`
-	Bundled            bool                  `json:"bundled,omitempty"`
-	Source             string                `json:"source,omitempty"`
-	Subpath            string                `json:"subpath,omitempty"`
-	Ref                string                `json:"ref,omitempty"`
-	Commit             string                `json:"commit,omitempty"`
-	InstalledAt        string                `json:"installedAt,omitempty"`
-	UpdatedAt          string                `json:"updatedAt,omitempty"`
-	Dir                string                `json:"dir"`
-	HasHook            bool                  `json:"hasHook"`
-	HookActions        []string              `json:"hookActions,omitempty"`
-	Capabilities       []string              `json:"capabilities,omitempty"`
-	Settings           []SettingFieldSpec    `json:"settings,omitempty"`
-	SettingsConfigured *bool                 `json:"settingsConfigured,omitempty"`
-	SettingsMissing    []string              `json:"settingsMissing,omitempty"`
-	CanTestSettings    bool                  `json:"canTestSettings,omitempty"`
-	UiSlots            []UISlotSpec          `json:"uiSlots,omitempty"`
-	ContentProviders   []ContentProviderSpec `json:"contentProviders,omitempty"`
+	ID                  string                `json:"id"`
+	Name                string                `json:"name"`
+	Version             string                `json:"version"`
+	Description         string                `json:"description,omitempty"`
+	Author              string                `json:"author,omitempty"`
+	Homepage            string                `json:"homepage,omitempty"`
+	Kind                string                `json:"kind"`
+	Color               string                `json:"color,omitempty"`
+	IconURL             string                `json:"iconUrl,omitempty"`
+	AvatarURL           string                `json:"avatarUrl,omitempty"`
+	Enabled             bool                  `json:"enabled"`
+	Status              string                `json:"status"` // "active" | "disabled" | "builtin" | "error"
+	SupersededByBuiltin bool                  `json:"supersededByBuiltin,omitempty"`
+	Error               string                `json:"error,omitempty"`
+	SourceType          string                `json:"sourceType"`
+	Bundled             bool                  `json:"bundled,omitempty"`
+	Source              string                `json:"source,omitempty"`
+	Subpath             string                `json:"subpath,omitempty"`
+	Ref                 string                `json:"ref,omitempty"`
+	Commit              string                `json:"commit,omitempty"`
+	InstalledAt         string                `json:"installedAt,omitempty"`
+	UpdatedAt           string                `json:"updatedAt,omitempty"`
+	Dir                 string                `json:"dir"`
+	HasHook             bool                  `json:"hasHook"`
+	HookActions         []string              `json:"hookActions,omitempty"`
+	Capabilities        []string              `json:"capabilities,omitempty"`
+	Settings            []SettingFieldSpec    `json:"settings,omitempty"`
+	SettingsConfigured  *bool                 `json:"settingsConfigured,omitempty"`
+	SettingsMissing     []string              `json:"settingsMissing,omitempty"`
+	CanTestSettings     bool                  `json:"canTestSettings,omitempty"`
+	UiSlots             []UISlotSpec          `json:"uiSlots,omitempty"`
+	ContentProviders    []ContentProviderSpec `json:"contentProviders,omitempty"`
 }
 
 type loadedPlugin struct {
-	ID       string
-	Dir      string
-	Manifest Manifest
-	Entry    RegistryEntry
-	Enabled  bool
-	Bundled  bool
-	Err      string
-	Settings storedSettingsFile
+	ID         string
+	Dir        string
+	Manifest   Manifest
+	Entry      RegistryEntry
+	Enabled    bool
+	Bundled    bool
+	Superseded bool
+	Err        string
+	Settings   storedSettingsFile
 }
 
 // Manager owns external plugin discovery, lifecycle, asset serving, and synchronization
@@ -328,12 +330,12 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	for _, dirID := range ids {
 		cand := discovered[dirID]
 		lp := selectBestInstalledPlugin(dirID, cand, reg, builtins)
-		if lp.Err == "" && len(lp.Manifest.Settings) > 0 {
+		if lp.Err == "" && !lp.Superseded && len(lp.Manifest.Settings) > 0 {
 			lp.Settings = readStoredSettingsFromDir(dir, dirID)
 		}
 		nextLoaded[dirID] = lp
 		order = append(order, dirID)
-		if lp.Err != "" || !lp.Enabled {
+		if lp.Err != "" || lp.Superseded || !lp.Enabled {
 			continue
 		}
 		if len(lp.Manifest.Skills) > 0 {
@@ -374,7 +376,8 @@ func loadSingleInstalledPlugin(dirID, dirPath string, bundled bool, reg Registry
 		lp.Err = fmt.Sprintf("目录名 %q 与清单 id %q 不一致", dirID, mf.ID)
 	case builtins[mf.ID]:
 		lp.Manifest = mf
-		lp.Err = fmt.Sprintf("插件 id %q 与内置 CLI 冲突，已禁用加载", mf.ID)
+		lp.Superseded = true
+		lp.Enabled = false
 	default:
 		lp.Manifest = mf
 	}
@@ -427,6 +430,9 @@ func (m *Manager) SetEnabledContext(ctx context.Context, id string, enabled bool
 	m.mu.RUnlock()
 	if !exists || lp == nil {
 		return PluginInfo{}, fmt.Errorf("未找到插件 %q", id)
+	}
+	if lp.Superseded {
+		return PluginInfo{}, fmt.Errorf("插件 %q 对应的 CLI 已升级为原生内置支持，可直接卸载旧插件", id)
 	}
 	if err := m.invokeToggleHook(ctx, lp, enabled); err != nil {
 		return PluginInfo{}, err
@@ -632,6 +638,8 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 	status := "active"
 	if lp.Err != "" {
 		status = "error"
+	} else if lp.Superseded {
+		status = "builtin"
 	} else if !lp.Enabled {
 		status = "disabled"
 	}
@@ -648,31 +656,32 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		hookActions = append([]string(nil), mf.Hook.Actions...)
 	}
 	info := PluginInfo{
-		ID:           lp.ID,
-		Name:         name,
-		Version:      ver,
-		Description:  mf.Description,
-		Author:       mf.Author,
-		Homepage:     mf.Homepage,
-		Kind:         firstNonEmpty(mf.Kind, "cli-harness"),
-		Color:        mf.Color,
-		IconURL:      lp.iconURL(),
-		AvatarURL:    lp.avatarURL(),
-		Enabled:      lp.Enabled,
-		Status:       status,
-		Error:        lp.Err,
-		SourceType:   firstNonEmpty(lp.Entry.SourceType, "manual"),
-		Bundled:      lp.Bundled,
-		Source:       lp.Entry.Source,
-		Subpath:      lp.Entry.Subpath,
-		Ref:          lp.Entry.Ref,
-		Commit:       shortCommit(lp.Entry.Commit),
-		InstalledAt:  lp.Entry.InstalledAt,
-		UpdatedAt:    lp.Entry.UpdatedAt,
-		Dir:          lp.Dir,
-		HasHook:      hasHook,
-		HookActions:  hookActions,
-		Capabilities: caps,
+		ID:                  lp.ID,
+		Name:                name,
+		Version:             ver,
+		Description:         mf.Description,
+		Author:              mf.Author,
+		Homepage:            mf.Homepage,
+		Kind:                firstNonEmpty(mf.Kind, "cli-harness"),
+		Color:               mf.Color,
+		IconURL:             lp.iconURL(),
+		AvatarURL:           lp.avatarURL(),
+		Enabled:             lp.Enabled,
+		Status:              status,
+		SupersededByBuiltin: lp.Superseded,
+		Error:               lp.Err,
+		SourceType:          firstNonEmpty(lp.Entry.SourceType, "manual"),
+		Bundled:             lp.Bundled,
+		Source:              lp.Entry.Source,
+		Subpath:             lp.Entry.Subpath,
+		Ref:                 lp.Entry.Ref,
+		Commit:              shortCommit(lp.Entry.Commit),
+		InstalledAt:         lp.Entry.InstalledAt,
+		UpdatedAt:           lp.Entry.UpdatedAt,
+		Dir:                 lp.Dir,
+		HasHook:             hasHook,
+		HookActions:         hookActions,
+		Capabilities:        caps,
 	}
 	if len(mf.Settings) > 0 && lp.Err == "" {
 		eff := effectiveSettingsValues(mf.Settings, stored.Values)

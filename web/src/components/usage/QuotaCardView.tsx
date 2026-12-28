@@ -32,6 +32,7 @@ export function QuotaProviderIcon({ provider, size = 18 }: { provider: string; s
     case "qwen":
     case "codebuddy":
     case "trae":
+    case "codearts":
       return <HarnessGlyph adapter={key} size={size} />;
     case "google-ai-ultra":
       return <HarnessGlyph adapter="gemini" size={size} />;

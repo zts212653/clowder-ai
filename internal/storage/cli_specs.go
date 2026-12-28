@@ -42,6 +42,7 @@ func builtinDirs() map[string][]string {
 		"qwen":        {runtime.QwenHomeDir()},
 		"codebuddy":   {runtime.CodeBuddyConfigDir()},
 		"trae":        {runtime.TraeHomeDir()},
+		"codearts":    {runtime.CodeArtsConfigDir()},
 	}
 	home := procutil.HostHomeDir()
 	dirs["kimi"] = append(dirs["kimi"], filepath.Join(home, ".kimi-code"), filepath.Join(home, ".kimi"))

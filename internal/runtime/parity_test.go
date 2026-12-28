@@ -72,7 +72,7 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 			steer = true
 		case *DeepSeekRunner, *DevinRunner, *OpenCodeRunner, *CopilotRunner, *TraeRunner:
 			steer = true
-		case *GeminiRunner, *KimiRunner, *GrokRunner, *CursorRunner, *QwenRunner, *CodeBuddyRunner:
+		case *GeminiRunner, *KimiRunner, *GrokRunner, *CursorRunner, *QwenRunner, *CodeBuddyRunner, *CodeArtsRunner:
 		default:
 			t.Fatal(s.ID)
 		}

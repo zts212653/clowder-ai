@@ -160,6 +160,22 @@ func ResolveCLIBinary(name string, extraDirs ...string) (string, bool) {
 				preferred = append(preferred, filepath.Join(localAppData, "devin", "cli", "bin"))
 			}
 		}
+	case "codearts":
+		if cfg := strings.TrimSpace(os.Getenv("KERNEL_CONFIG_DIR")); cfg != "" {
+			preferred = append(preferred,
+				filepath.Join(cfg, "installers", "bin"),
+				filepath.Join(cfg, "installers"),
+			)
+		}
+		if home != "" {
+			preferred = append(preferred,
+				filepath.Join(home, ".codeartsdoer", "installers", "bin"),
+				filepath.Join(home, ".codeartsdoer", "installers"),
+			)
+			if goruntime.GOOS != "windows" {
+				preferred = append(preferred, filepath.Join(home, ".local", "bin"))
+			}
+		}
 	}
 
 	checked := make(map[string]bool, len(preferred)+16)

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ var (
 	antigravityManifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 	acpRegistryURL          = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
 	traeLatestURL           = "https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/public/stable/latest.json"
+	codeartsVersionInfoURLs = []string{
+		"https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/codearts_cli_versioninfo_v1.0.json",
+		"https://apsoutheast1-cloudide-marketplace.obs.ap-southeast-1.myhuaweicloud.com/codearts/cli_tui/install_script/codearts_cli_versioninfo_v1.0.json",
+	}
 )
 
 func fetchNPMLatest(ctx context.Context, client *http.Client, pkg string) (string, error) {
@@ -585,4 +590,89 @@ func lastNonEmptyLines(out string, n int) string {
 		}
 	}
 	return strings.Join(keep, "\n")
+}
+
+func fetchCodeArtsLatest(ctx context.Context, client *http.Client) (string, error) {
+	osName := goruntime.GOOS
+	if osName == "windows" {
+		osName = "win32"
+	}
+	archCandidates := []string{"x64", "x64-baseline"}
+	if goruntime.GOARCH == "arm64" {
+		archCandidates = []string{"arm64"}
+	}
+	var lastErr error
+	for _, endpoint := range codeartsVersionInfoURLs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "clowder-ai")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("codearts manifest returned %s", resp.Status)
+			continue
+		}
+		if v, ok := parseCodeArtsManifestVersion(body, osName, archCandidates); ok {
+			return v, nil
+		}
+		lastErr = fmt.Errorf("codearts manifest missing entry for %s/%s", osName, archCandidates[0])
+	}
+	if lastErr == nil {
+		lastErr = errors.New("codearts version manifest unavailable")
+	}
+	return "", lastErr
+}
+
+var codeartsURLVersionRe = regexp.MustCompile(`(?i)codearts-install-([0-9]+(?:\.[0-9]+)+)`)
+var codeartsFallbackVerRe = regexp.MustCompile(`(\d+\.\d+\.\d+(?:\.\d+)?)`)
+
+func parseCodeArtsManifestVersion(body []byte, osName string, archCandidates []string) (string, bool) {
+	var entries []struct {
+		OS   string `json:"os"`
+		Arch string `json:"arch"`
+		URL  string `json:"url"`
+	}
+	if json.Unmarshal(body, &entries) != nil {
+		return "", false
+	}
+	for _, targetArch := range archCandidates {
+		for _, item := range entries {
+			if !strings.EqualFold(strings.TrimSpace(item.OS), osName) {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(item.Arch), targetArch) {
+				continue
+			}
+			if m := codeartsURLVersionRe.FindStringSubmatch(item.URL); len(m) >= 2 {
+				return normalizeCodeArtsVersion(m[1]), true
+			}
+			if m := codeartsFallbackVerRe.FindStringSubmatch(item.URL); len(m) >= 2 {
+				return normalizeCodeArtsVersion(m[1]), true
+			}
+		}
+	}
+	return "", false
+}
+
+// normalizeCodeArtsVersion mirrors CodeArts CLI's own formatVersion():
+// `codearts --version` strips the 4th build segment (`26.12.8.5` -> `26.12.8`).
+func normalizeCodeArtsVersion(v string) string {
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return strings.TrimSpace(v)
 }

@@ -131,6 +131,7 @@ func TestBuiltinInstallPaths(t *testing.T) {
 		"copilot":     {".local/bin/copilot", ".copilot/bin/copilot.exe"},
 		"cursor":      {".local/bin/cursor-agent", "AppData/Local/cursor-agent/cursor-agent.exe"},
 		"trae":        {".local/bin/traecli", "AppData/Local/Programs/TraeCLI/bin/traex.exe"},
+		"codearts":    {".codeartsdoer/installers/bin/codearts", ".codeartsdoer/installers/bin/codearts.exe"},
 	}
 	mustWriteFile(t, home+"/bin/npm", "")
 	mustWriteFile(t, home+"/lib/npm.cmd", "")

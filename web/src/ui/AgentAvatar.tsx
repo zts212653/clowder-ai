@@ -114,6 +114,13 @@ export const HARNESS_LIST: HarnessInfo[] = [
     models: ["glm-5.4", "gpt-5.4", "claude-sonnet-4-6"],
   },
   {
+    id: "codearts",
+    label: "CodeArts",
+    color: "#1677FF",
+    models: ["huaweicloud-maas/GLM-5.2", "huaweicloud-maas/deepseek-v4.1-flash", "huaweicloud-maas/kimi-k3"],
+    iconUrl: "/avatars/brands/codearts.png",
+  },
+  {
     id: "mock",
     label: "Mock",
     color: "#6b6962",

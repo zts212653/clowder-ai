@@ -222,6 +222,17 @@ var builtinCatCafePresets = []builtinCatCafeMeta{
 		Avatar:      "/avatars/cats/trae.jpg",
 		AccentColor: "#16A34A",
 	},
+	{
+		Adapter:     "codearts",
+		MinimalName: "CodeArts",
+		BrandColor:  "#1677FF",
+		Nickname:    "道道",
+		NicknameEn:  "Dao",
+		Breed:       "蓝双布偶猫",
+		BreedEn:     "Blue Bicolor Ragdoll",
+		Avatar:      "/avatars/cats/codearts.jpg",
+		AccentColor: "#1677FF",
+	},
 }
 
 var catCafePresetRegistry = func() map[string]builtinCatCafeMeta {

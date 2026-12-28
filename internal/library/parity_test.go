@@ -270,6 +270,7 @@ func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
 		filepath.Join(home, ".workbuddy", "app"),
 		filepath.Join(home, ".cursor"),
 		filepath.Join(home, ".config", "opencode"),
+		filepath.Join(home, ".codeartsdoer"),
 	}
 	for _, d := range staleDirs {
 		if err := os.MkdirAll(d, 0o755); err != nil {

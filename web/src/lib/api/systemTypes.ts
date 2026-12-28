@@ -287,7 +287,8 @@ export interface PluginInfo {
   iconUrl?: string;
   avatarUrl?: string;
   enabled: boolean;
-  status: "active" | "disabled" | "error" | string;
+  status: "active" | "disabled" | "builtin" | "error" | string;
+  supersededByBuiltin?: boolean;
   error?: string;
   sourceType: "git" | "archive" | "local" | "manual" | "bundled" | string;
   bundled?: boolean;

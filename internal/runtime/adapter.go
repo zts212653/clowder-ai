@@ -431,5 +431,25 @@ func builtinAdditionalAdapterSpecs() []AdapterSpec {
 			},
 			NewRunner: func() Runner { return &TraeRunner{} },
 		},
+		{
+			ID:                  "codearts",
+			SystemPromptMode:    SystemPromptUserPrepend,
+			Label:               "CodeArts",
+			Binary:              "codearts",
+			Color:               "#1677FF",
+			IconURL:             "/avatars/brands/codearts.png",
+			FallbackModels:      []string{"huaweicloud-maas/GLM-5.2", "huaweicloud-maas/deepseek-v4.1-flash", "huaweicloud-maas/kimi-k3"},
+			DefaultEffortLevels: []string{"low", "medium", "high", "max"},
+			ResolveBinary:       resolveCodeArtsBinaryPath,
+			ProbeModels:         probeCodeArtsModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "华为云浏览器登录", Args: []string{"auth", "login"}},
+				},
+				ManualHint: "运行 codearts auth login 登录华为云，或在「API 服务商」勾选同步外部模型到 CodeArts。",
+				CheckAuth:  checkCodeArtsAuth,
+			},
+			NewRunner: func() Runner { return &CodeArtsRunner{} },
+		},
 	}
 }
