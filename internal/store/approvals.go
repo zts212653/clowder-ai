@@ -299,11 +299,25 @@ func (s *Store) ResolveApprovalCAS(
 	return a, n > 0, nil
 }
 
-// ReopenFailedApprovalCAS moves an approved-but-execution-failed action approval back to
-// pending so a human can review the latest target state and re-confirm it.
-// It only applies to action approvals whose status is approved and exec_status is failed,
-// clears the previous decision/execution fields for a fresh decision, and is guarded by CAS so
-// concurrent reopen/resolve attempts cannot both win.
+// ActionEvolutionApply is the approval action type for protected memory/profile drafts.
+// Mirrors engine.ActionEvolutionApply; defined here so store-level predicates do not import engine.
+const ActionEvolutionApply = "evolution.apply"
+
+// IsReopenableEvolutionApproval reports whether an approval is an evolution.apply card that was
+// approved but failed to apply. Only these cards are reopenable: their failure is always a
+// target/version conflict (the draft baseline went stale), re-applying is idempotent, and the
+// human must re-confirm against the latest target. Other action types may have side effects
+// that must not be re-run, so they keep the terminal "execution failed" state.
+func IsReopenableEvolutionApproval(a Approval) bool {
+	return a.Kind == ApprovalKindAction &&
+		a.ActionType == ActionEvolutionApply &&
+		a.Status == ApprovalApproved && a.ExecStatus == ApprovalExecFailed
+}
+
+// ReopenFailedApprovalCAS moves an approved-but-execution-failed evolution approval back to
+// pending so a human can review the latest target state and re-confirm it. Only
+// IsReopenableEvolutionApproval cards match; the previous decision/execution fields are cleared
+// for a fresh decision, and the CAS guard ensures concurrent reopen/resolve cannot both win.
 func (s *Store) ReopenFailedApprovalCAS(ctx context.Context, id string) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
@@ -319,8 +333,9 @@ func (s *Store) ReopenFailedApprovalCAS(ctx context.Context, id string) (Approva
 		    exec_error = '',
 		    attention_json = '',
 		    updated_at = ?
-		WHERE id = ? AND status = 'approved' AND exec_status = 'failed' AND kind = 'action'`,
-		now, id,
+		WHERE id = ? AND status = 'approved' AND exec_status = 'failed' AND kind = 'action'
+		  AND action_type = ?`,
+		now, id, ActionEvolutionApply,
 	)
 	if err != nil {
 		return Approval{}, false, err
@@ -331,6 +346,33 @@ func (s *Store) ReopenFailedApprovalCAS(ctx context.Context, id string) (Approva
 		return Approval{}, false, err
 	}
 	return a, n > 0, nil
+}
+
+// ListReopenableEvolutionApprovals returns every approved-but-failed evolution card regardless
+// of age, so old cards are never lost behind a recent-history LIMIT. Archived or deleted topics
+// are excluded because their cards cannot be acted on.
+func (s *Store) ListReopenableEvolutionApprovals(ctx context.Context) ([]Approval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+approvalSelectCols+`
+		FROM approvals a
+		LEFT JOIN topics t ON t.id = a.topic_id
+		WHERE a.status = 'approved' AND a.exec_status = 'failed' AND a.kind = 'action'
+		  AND a.action_type = ?
+		  AND COALESCE(t.archived_at, '') = ''
+		ORDER BY a.created_at DESC`,
+		ActionEvolutionApply)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // CancelApprovalCAS atomically cancels a still-pending or deferred approval.

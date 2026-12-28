@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -159,7 +158,7 @@ func TestReopenApprovalGuards(t *testing.T) {
 	if pending.ID == "" {
 		t.Fatalf("propose: %s", body)
 	}
-	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+pending.ID+"/reopen", nil, nil); code != http.StatusBadRequest {
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+pending.ID+"/reopen", nil, nil); code != http.StatusConflict {
 		t.Fatalf("pending card should not be reopenable: %d %s", code, body)
 	}
 	if code, body := env.do(http.MethodPost, "/api/v1/approvals/apr_missing/reopen", nil, nil); code != http.StatusNotFound {
@@ -213,46 +212,5 @@ func TestReopenApprovalConcurrentCAS(t *testing.T) {
 	wg.Wait()
 	if wins.Load() != 1 {
 		t.Fatalf("expected exactly one CAS winner, got %d", wins.Load())
-	}
-}
-
-// A version conflict that happens during execution (target changed after preflight passed) is
-// reported as a structured preflight conflict carrying the latest version, so the UI can show
-// the latest diff and offer re-confirmation instead of an opaque "execution failed" card.
-func TestEvolutionExecutionConflictIsStructured(t *testing.T) {
-	t.Parallel()
-	env := newEvolutionEnv(t)
-	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
-	const id = "member-pe"
-	base := env.setProfileField(id, "summary", "v1", nil)
-	_, card, body := env.propose(autoApprovalPayload(base.Profile.Version, "profile", id, "summary", "v2", msg))
-	if card.ID == "" {
-		t.Fatalf("propose: %s", body)
-	}
-	// The human edits the profile after the draft: the draft baseline is now stale.
-	manual := env.setProfileField(id, "summary", "人工 v2", nil)
-
-	h := &evolutionApplyHandler{server: env.srv}
-	approved := card
-	approved.Status, approved.ExecStatus = store.ApprovalApproved, store.ApprovalExecNone
-	stale := base.Profile.Version
-	ctx := engine.WithApprovalResolveOptions(env.ctx, engine.ApprovalPreflightRequest{ExpectedVersion: &stale})
-	_, _, err := h.Execute(ctx, approved)
-	if err == nil {
-		t.Fatal("expected version conflict during execution")
-	}
-	var pre *engine.ApprovalPreflightError
-	if !errors.As(err, &pre) {
-		t.Fatalf("expected *ApprovalPreflightError, got %T: %v", err, err)
-	}
-	if pre.Code != "profile_version_conflict" || pre.CurrentVersion != manual.Profile.Version || pre.ExpectedVersion != stale {
-		t.Fatalf("unexpected conflict: %+v", pre)
-	}
-	if pre.CurrentContent != "人工 v2" {
-		t.Fatalf("conflict should carry latest content, got %q", pre.CurrentContent)
-	}
-	after, _ := env.st.GetAgent(env.ctx, id)
-	if after.Profile.Summary != "人工 v2" {
-		t.Fatalf("conflicting write must not be applied: %+v", after.Profile)
 	}
 }

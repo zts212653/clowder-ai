@@ -17,6 +17,15 @@ type ApprovalPreflightRequest struct {
 type ApprovalPreflightHandler interface {
 	Preflight(ctx context.Context, approval store.Approval, req ApprovalPreflightRequest) error
 }
+
+// ApprovalReopenEligibilityHandler lets a handler veto reopening an approved-but-failed card
+// when the failure is not a recoverable version conflict (target missing, draft already
+// applied). ResolveApproval/ReopenFailedApproval consult it before moving a card back to pending.
+type ApprovalReopenEligibilityHandler interface {
+	// ReopenBlockReason returns a human-readable reason the card cannot be re-confirmed, or ""
+	// when it can.
+	ReopenBlockReason(ctx context.Context, approval store.Approval) (string, error)
+}
 type ApprovalPreflightError struct {
 	Code, Message, TargetType, TargetID, Field, CurrentContent string
 	ExpectedVersion, CurrentVersion                            int64
@@ -46,15 +55,38 @@ func withApprovalResolveOptions(ctx context.Context, in ResolveApprovalInput) co
 	})
 }
 
-// WithApprovalResolveOptions returns a context carrying resolve-time confirmation options so
-// server-side action handlers observe the same ExpectedVersion/Option the caller submitted.
-// Exported for handler tests and for callers that execute handlers outside ResolveApproval.
-func WithApprovalResolveOptions(ctx context.Context, req ApprovalPreflightRequest) context.Context {
-	return context.WithValue(ctx, approvalResolveOptionsKey{}, req)
-}
 func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
 	opts, _ := ctx.Value(approvalResolveOptionsKey{}).(ApprovalPreflightRequest)
 	return opts
+}
+
+// recoverableConflictKey lets an action handler surface a structured, recoverable conflict
+// (ApprovalPreflightError) from Execute back to ResolveApproval. Execute keeps its contract of
+// returning (approval, nil) after recording the failure; ResolveApproval reads the conflict
+// afterwards so the HTTP layer can answer 409 and skip receipt/wake side effects.
+type recoverableConflictKey struct{}
+
+func withRecoverableConflictSink(ctx context.Context, sink *error) context.Context {
+	return context.WithValue(ctx, recoverableConflictKey{}, sink)
+}
+
+// ReportRecoverableConflict records a structured conflict observed during handler execution.
+// No-op when ResolveApproval did not install a sink (e.g. handler unit tests).
+func ReportRecoverableConflict(ctx context.Context, err error) {
+	if err == nil {
+		return
+	}
+	if sink, ok := ctx.Value(recoverableConflictKey{}).(*error); ok && sink != nil && *sink == nil {
+		*sink = err
+	}
+}
+
+func recoverableConflictFromContext(ctx context.Context) error {
+	sink, _ := ctx.Value(recoverableConflictKey{}).(*error)
+	if sink == nil {
+		return nil
+	}
+	return *sink
 }
 
 // SanitizeApprovalForPublic strips private evolution/feedback payload fields for list/SSE.

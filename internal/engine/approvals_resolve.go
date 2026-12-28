@@ -44,13 +44,14 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	if cur.Status == store.ApprovalDeferred {
 		return store.Approval{}, errors.New("拍板卡将在本轮回复完成后发布，请稍候")
 	}
-	if cur.Status == store.ApprovalApproved && cur.ExecStatus == store.ApprovalExecFailed && cur.Kind == store.ApprovalKindAction {
-		// Approved-but-failed card (e.g. legacy v2.1.2 cards, or a version conflict during
-		// execution). The human must explicitly reopen it (ReopenFailedApproval) and re-confirm
-		// against the latest target; returning 200 with the stale card would look like success.
+	if store.IsReopenableEvolutionApproval(cur) {
+		// Approved-but-failed evolution card (e.g. legacy v2.1.2 cards, or a version conflict
+		// during execution). The human must explicitly reopen it (ReopenFailedApproval) and
+		// re-confirm against the latest target; returning 200 with the stale card would look
+		// like success. Other action types keep the legacy behaviour below.
 		return store.Approval{}, &ApprovalPreflightError{
 			Code:    ApprovalExecFailedNeedsReopenCode,
-			Message: "该审批上次执行失败（起草基线已过期），请先查看最新差异并重新确认",
+			Message: "该审批上次未能写入（起草基线已过期），请先查看最新差异并重新确认",
 		}
 	}
 	if cur.Status != store.ApprovalPending {
@@ -120,10 +121,21 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	}
 
 	// Execute registered server-side side effect ONLY after CAS approval succeeds.
-	settled, execErr := e.executeApprovedAction(withApprovalResolveOptions(ctx, in), settled)
+	var recoverable error
+	settled, execErr := e.executeApprovedAction(withRecoverableConflictSink(withApprovalResolveOptions(ctx, in), &recoverable), settled)
 	if execErr != nil {
 		e.publishApprovalUpdated(settled)
 		return store.Approval{}, execErr
+	}
+	// A version conflict during execution (target changed between preflight and write) is
+	// recoverable: the card is recorded as approved+failed and is reopenable, but it must NOT
+	// produce a receipt or wake the proposer. Surface it as a structured 409 instead.
+	var pre *ApprovalPreflightError
+	if recoverable != nil && errors.As(recoverable, &pre) {
+		e.publishApprovalUpdated(settled)
+		e.reconcileTopicAfterApprovalChange(context.WithoutCancel(ctx), settled.TopicID)
+		applog.Warn("engine", "approval.exec_conflict", "id", settled.ID, "topic", applog.ShortID(settled.TopicID), "code", pre.Code)
+		return settled, pre
 	}
 
 	persistCtx := context.WithoutCancel(ctx)
@@ -140,9 +152,16 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	return settled, nil
 }
 
-// ReopenFailedApproval moves an approved-but-failed action approval back to pending so the
-// human can review the latest target state and re-confirm. The target's version protection is
-// not relaxed: re-approval goes through the normal Preflight + expectedVersion path.
+// ErrApprovalNotReopenable is returned when the approval is not an approved-but-failed
+// evolution card, or when its target can no longer be re-confirmed (missing / already matches).
+var ErrApprovalNotReopenable = errors.New("该审批不可重新确认")
+
+// ReopenFailedApproval moves an approved-but-failed evolution approval back to pending so the
+// human can review the latest target state and re-confirm. Only evolution.apply cards qualify
+// (see store.IsReopenableEvolutionApproval); their failure is always a recoverable version
+// conflict and re-applying is idempotent. Other action types may have side effects that must
+// not be re-run. The target's version protection is not relaxed: re-approval goes through the
+// normal Preflight + expectedVersion path.
 func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (store.Approval, error) {
 	id := strings.TrimSpace(approvalID)
 	if id == "" {
@@ -152,8 +171,8 @@ func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (s
 	if err != nil {
 		return store.Approval{}, err
 	}
-	if cur.Status != store.ApprovalApproved || cur.ExecStatus != store.ApprovalExecFailed || cur.Kind != store.ApprovalKindAction {
-		return store.Approval{}, errors.New("仅执行失败的已批准审批可以重新确认")
+	if !store.IsReopenableEvolutionApproval(cur) {
+		return store.Approval{}, fmt.Errorf("%w：仅执行失败的成员画像/活记忆提案可重新确认", ErrApprovalNotReopenable)
 	}
 	if tp, tErr := e.store.GetTopic(ctx, cur.TopicID); errors.Is(tErr, store.ErrNotFound) {
 		return store.Approval{}, store.ErrNotFound
@@ -167,6 +186,20 @@ func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (s
 			return store.Approval{}, fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
 		} else if gErr != nil {
 			return store.Approval{}, gErr
+		}
+	}
+	// Exclude records that can no longer be handled: a target that no longer exists, or a
+	// draft whose content is already applied. These are not version conflicts; reopening them
+	// would only produce another failure.
+	if handler, ok := e.lookupApprovalHandler(cur.ActionType); ok {
+		if elig, ok := handler.(ApprovalReopenEligibilityHandler); ok {
+			reason, rErr := elig.ReopenBlockReason(ctx, cur)
+			if rErr != nil {
+				return store.Approval{}, rErr
+			}
+			if reason != "" {
+				return store.Approval{}, fmt.Errorf("%w：%s", ErrApprovalNotReopenable, reason)
+			}
 		}
 	}
 	reopened, changed, err := e.store.ReopenFailedApprovalCAS(ctx, id)
@@ -190,6 +223,10 @@ func (e *Engine) ApprovalPreflightForReopen(ctx context.Context, approvalID stri
 	if err != nil {
 		return err
 	}
+	return e.preflightApproval(ctx, cur, expectedVersion)
+}
+
+func (e *Engine) preflightApproval(ctx context.Context, cur store.Approval, expectedVersion *int64) error {
 	if cur.Kind != store.ApprovalKindAction {
 		return nil
 	}

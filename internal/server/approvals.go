@@ -83,8 +83,14 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	// Approved-but-failed evolution cards are not terminal for the human: surface them in the
 	// pending list so the inbox badge counts them and the user has an entry point to review
-	// the latest diff and re-confirm (see handleReopenApproval).
-	pending, handled = splitReopenableApprovals(pending, handled)
+	// the latest diff and re-confirm (see handleReopenApproval). They are queried independently
+	// of the recent-history LIMIT so older cards are never lost.
+	reopenable, err := s.store.ListReopenableEvolutionApprovals(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	pending, handled = splitReopenableApprovals(pending, handled, reopenable)
 	attention, err := s.store.ListAttentionTopics(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -197,7 +203,11 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var pre *engine.ApprovalPreflightError
 		if errors.As(err, &pre) {
-			writeApprovalPreflightError(w, pre, true)
+			// A card that is already approved+failed (legacy, or it just raced during execution and
+			// was recorded as failed) must be reopened before re-confirming; a pending card only
+			// needs the latest diff shown.
+			reopenable := pre.Code == engine.ApprovalExecFailedNeedsReopenCode || store.IsReopenableEvolutionApproval(settled)
+			writeApprovalPreflightErrorWithReopenable(w, pre, true, reopenable)
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {
@@ -275,38 +285,37 @@ func sanitizeApprovalsForRead(list []store.Approval) {
 	}
 }
 
-// splitReopenableApprovals moves approved+failed evolution cards from the handled list into
-// the pending list, preserving order. The store is unchanged (cards still carry
+// splitReopenableApprovals surfaces approved+failed evolution cards in the pending list and
+// removes them from the handled list, preserving order. `reopenable` is the authoritative,
+// LIMIT-free set from the store; `handled` may also contain such cards (recent history) and is
+// filtered so a card never appears twice. The store is unchanged (cards still carry
 // status=approved, execStatus=failed); the UI renders them as "needs re-confirm" and uses the
-// reopen endpoint before re-approving. This keeps the inbox list and badge consistent with
-// what the user can actually act on.
-func splitReopenableApprovals(pending, handled []store.Approval) (outPending, outHandled []store.Approval) {
-	var reopenable []store.Approval
+// reopen endpoint before re-approving.
+func splitReopenableApprovals(pending, handled, reopenable []store.Approval) (outPending, outHandled []store.Approval) {
 	outHandled = make([]store.Approval, 0, len(handled))
 	for _, a := range handled {
-		if isReopenableApproval(a) {
-			reopenable = append(reopenable, a)
+		if store.IsReopenableEvolutionApproval(a) {
 			continue
 		}
 		outHandled = append(outHandled, a)
 	}
-	outPending = pending
-	if len(reopenable) > 0 {
-		outPending = append(append(make([]store.Approval, 0, len(pending)+len(reopenable)), pending...), reopenable...)
+	if len(reopenable) == 0 {
+		return pending, outHandled
+	}
+	seen := make(map[string]struct{}, len(pending)+len(reopenable))
+	for _, a := range pending {
+		seen[a.ID] = struct{}{}
+	}
+	outPending = make([]store.Approval, 0, len(pending)+len(reopenable))
+	outPending = append(outPending, pending...)
+	for _, a := range reopenable {
+		if _, dup := seen[a.ID]; dup {
+			continue
+		}
+		seen[a.ID] = struct{}{}
+		outPending = append(outPending, a)
 	}
 	return outPending, outHandled
-}
-
-// IsReopenableApproval reports whether an approval is an approved-but-execution-failed
-// evolution card that the human may reopen and re-confirm against the latest target.
-func IsReopenableApproval(a store.Approval) bool {
-	return isReopenableApproval(a)
-}
-
-func isReopenableApproval(a store.Approval) bool {
-	return a.Kind == store.ApprovalKindAction &&
-		a.Status == store.ApprovalApproved && a.ExecStatus == store.ApprovalExecFailed &&
-		a.ActionType == engine.ActionEvolutionApply
 }
 
 // handleReopenApproval moves an approved-but-execution-failed action approval back to pending
@@ -328,7 +337,8 @@ func (s *Server) handleReopenApproval(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
 			return
 		}
-		if errors.Is(err, engine.ErrApprovalProposerDeleted) || errors.Is(err, engine.ErrApprovalTopicArchived) {
+		if errors.Is(err, engine.ErrApprovalProposerDeleted) || errors.Is(err, engine.ErrApprovalTopicArchived) ||
+			errors.Is(err, engine.ErrApprovalNotReopenable) {
 			writeErr(w, http.StatusConflict, err)
 			return
 		}
