@@ -428,6 +428,35 @@ func modelIDsFromOptions(opts []ModelOption) []string {
 	return out
 }
 
+// ResolveCanonicalModel maps a configured model ID / alias (such as a profile hash or
+// shortcut) to its underlying ResolvedModel when declared by a probed ModelOption.
+func ResolveCanonicalModel(options []ModelOption, modelID string) string {
+	clean := strings.TrimSpace(modelID)
+	if clean == "" || len(options) == 0 {
+		return clean
+	}
+	resolve := func(opt ModelOption) string {
+		if rm := strings.TrimSpace(opt.ResolvedModel); rm != "" {
+			return rm
+		}
+		return clean
+	}
+	for i := range options {
+		if strings.TrimSpace(options[i].ID) == clean {
+			return resolve(options[i])
+		}
+	}
+	lower := strings.ToLower(clean)
+	base := stripModelContextSuffix(lower)
+	for i := range options {
+		optID := strings.ToLower(strings.TrimSpace(options[i].ID))
+		if optID == lower || (base != lower && stripModelContextSuffix(optID) == base) {
+			return resolve(options[i])
+		}
+	}
+	return clean
+}
+
 // ResolveModelOption finds the best matching ModelOption for modelID, preferring exact
 // and case-insensitive ID matches before falling back to context-suffix-stripped,
 // ResolvedModel, and provider-agnostic slug matches (e.g. "provider/model" vs "model").

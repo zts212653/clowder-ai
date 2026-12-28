@@ -295,6 +295,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	s.initTelemetryReporter()
 	if eng != nil {
 		eng.SetDefaultEffortLookup(s.lookupDefaultEffort)
+		eng.SetModelCanonicalizer(s.resolveCanonicalModel)
 		eng.SetEffortLevelsResolver(s.supportedAgentEffortLevels)
 		eng.SetAgentReadinessResolver(s.EvaluateAgentsReadiness)
 		eng.SetAuthFailureObserver(s.ReportAgentAuthFailure)

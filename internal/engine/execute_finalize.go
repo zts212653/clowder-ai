@@ -410,6 +410,7 @@ func (tr *turnRunner) buildFinalUsage() (wallMS int64, ttftMS int64, resolvedMod
 	if resolvedModel == "" {
 		resolvedModel = strings.TrimSpace(tr.agent.Model)
 	}
+	resolvedModel = tr.e.canonicalizeModel(tr.agent.Adapter, resolvedModel)
 	reqModel := strings.TrimSpace(tr.reroutedFromModel)
 	if reqModel == "" {
 		reqModel = tr.requestedModel
@@ -430,6 +431,9 @@ func (tr *turnRunner) buildFinalUsage() (wallMS int64, ttftMS int64, resolvedMod
 	}
 	if resolvedModel != "" {
 		usage.Model = resolvedModel
+	} else if usage.Model != "" {
+		usage.Model = tr.e.canonicalizeModel(tr.agent.Adapter, usage.Model)
+		resolvedModel = usage.Model
 	}
 	if reqModel != "" {
 		usage.RequestedModel = reqModel

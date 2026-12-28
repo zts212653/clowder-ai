@@ -635,6 +635,7 @@ func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	if liveModel == "" {
 		liveModel = tr.requestedModel
 	}
+	liveModel = tr.e.canonicalizeModel(tr.agent.Adapter, liveModel)
 	liveRequested := strings.TrimSpace(tr.reroutedFromModel)
 	if liveRequested == "" {
 		liveRequested = tr.requestedModel
