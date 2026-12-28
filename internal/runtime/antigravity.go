@@ -32,7 +32,7 @@ func WithAgyAutoUpdateDisabled(env []string) []string {
 	if env == nil {
 		env = os.Environ()
 	}
-	return applyExtraEnv(env, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue})
+	return ApplyExtraEnv(env, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue})
 }
 
 func WithAgyAutoUpdateDisabledIfAgy(binary string, env []string) []string {

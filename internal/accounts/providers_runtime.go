@@ -8,7 +8,24 @@ import (
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
+
+// Remove ambient credentials before the runner applies the member's explicit
+// key. DSH also accepts per-provider environment references from its config.
+func providerKeyStripEnv() []string {
+	keys := append(clowderruntime.ProviderKeyEnvVars(),
+		"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "GOOGLE_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY", "ZAI_API_KEY", "ZHIPU_API_KEY",
+		"OPENCODE_API_KEY", "OPENCODE_GO_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG_CONTENT")
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "CLOWDER_PROV_") && strings.HasSuffix(upper, "_KEY") {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
 
 // prepareProviderKeyRuntime materializes an isolated runtime environment when a member
 // is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
@@ -50,6 +67,7 @@ func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (
 		return PreparedRuntime{
 			AccountID:    bindingID,
 			AccountAlias: alias,
+			StripEnv:     providerKeyStripEnv(),
 			ExtraEnv:     map[string]string{dshEnvKeyForProvider(prov): key.APIKey},
 		}, nil
 	case AdapterPi:
@@ -130,6 +148,7 @@ func (m *Manager) preparePiProviderKeyRuntime(prov APIProvider, key APIProviderK
 		AccountID:    bindingID,
 		AccountAlias: alias,
 		ProfileDir:   profileDir,
+		StripEnv:     providerKeyStripEnv(),
 		ExtraEnv:     map[string]string{"PI_CODING_AGENT_DIR": profileDir},
 	}, nil
 }
@@ -158,6 +177,7 @@ func (m *Manager) prepareOpenCodeProviderKeyRuntime(prov APIProvider, key APIPro
 		AccountID:    bindingID,
 		AccountAlias: alias,
 		ProfileDir:   profileDir,
+		StripEnv:     providerKeyStripEnv(),
 		ExtraEnv:     map[string]string{"XDG_DATA_HOME": profileDir},
 	}, nil
 }

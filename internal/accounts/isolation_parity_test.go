@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -300,6 +301,17 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 		t.Fatalf("expected opencode custom provkey auth.json to preserve baseURL, got %q (err=%v)", string(ocAuthRaw), err)
 	}
 
+	dsh, err := m.PrepareAccountRuntime(ctx, AdapterDeepSeek, bindID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []PreparedRuntime{piPrep, ocPrep, dsh} {
+		for _, k := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"} {
+			if !slices.Contains(p.StripEnv, k) {
+				t.Errorf("profile %s inherits %s", p.ProfileDir, k)
+			}
+		}
+	}
 	if _, _, err := m.DeleteProviderKey(ctx, provView.ID, key2ID); err != nil {
 		t.Fatalf("DeleteProviderKey: %v", err)
 	}

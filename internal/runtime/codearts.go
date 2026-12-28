@@ -16,8 +16,8 @@ import (
 	"os"
 	"regexp"
 	goruntime "runtime"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -28,7 +28,31 @@ const (
 	codeartsConfigFileName = "codearts_cli.json"
 )
 
-var codeartsLoopbackRe = regexp.MustCompile(`http://127\.0\.0\.1:\d+`)
+var codeartsLoopbackRe = regexp.MustCompile(`(http://127\.0\.0\.1:([0-9]{1,5}))[\s/\x1b]`)
+
+// Each pipe has independent read boundaries. Keep only enough of its tail
+// for one address and wait for a delimiter before accepting the port.
+func codeArtsURLInspector(urlCh chan<- string) func(string) {
+	var tail string
+	var found bool
+	return func(chunk string) {
+		if found {
+			return
+		}
+		text := tail + chunk
+		tail = strings.Clone(text[max(0, len(text)-len("http://127.0.0.1:65535")):])
+		for _, m := range codeartsLoopbackRe.FindAllStringSubmatch(text, -1) {
+			if port, err := strconv.ParseUint(m[2], 10, 16); err == nil && port > 0 {
+				found = true
+				select {
+				case urlCh <- m[1]:
+				default:
+				}
+				return
+			}
+		}
+	}
+}
 
 // CodeArtsRunner executes turns against Huawei Cloud CodeArts CLI's local headless
 // server (`codearts serve`, OpenCode HTTP + SSE protocol) directly in pure Go,
@@ -77,14 +101,7 @@ func (r *CodeArtsRunner) Run(ctx context.Context, req RunRequest) (RunHandle, er
 	procCtx, procCancel := context.WithCancel(context.Background())
 
 	urlCh := make(chan string, 1)
-	var urlOnce sync.Once
-	inspectURL := func(chunk string) {
-		if m := codeartsLoopbackRe.FindString(chunk); m != "" {
-			urlOnce.Do(func() { urlCh <- m })
-		}
-	}
-
-	proc, err := startManagedProcessWithStderr(procCtx, spawnBin, spawnArgs, req.Cwd, env, cleanupTemp, inspectURL)
+	proc, err := startManagedProcessWithStderr(procCtx, spawnBin, spawnArgs, req.Cwd, env, cleanupTemp, codeArtsURLInspector(urlCh))
 	if err != nil {
 		procCancel()
 		cleanupTemp()
@@ -97,6 +114,7 @@ func (r *CodeArtsRunner) Run(ctx context.Context, req RunRequest) (RunHandle, er
 	stdoutDone := make(chan struct{})
 	go func() {
 		defer close(stdoutDone)
+		inspectURL := codeArtsURLInspector(urlCh)
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := proc.stdout.Read(buf)
@@ -118,7 +136,9 @@ func (r *CodeArtsRunner) Run(ctx context.Context, req RunRequest) (RunHandle, er
 		close(procExited)
 	}()
 
+	client := newCodeArtsLoopbackClient()
 	stopProc := func() {
+		client.CloseIdleConnections()
 		procCancel()
 		proc.killNow()
 		<-procExited
@@ -129,8 +149,6 @@ func (r *CodeArtsRunner) Run(ctx context.Context, req RunRequest) (RunHandle, er
 		stopProc()
 		return nil, startErr
 	}
-
-	client := newCodeArtsLoopbackClient()
 
 	sessionID, sessErr := openOrResumeCodeArtsSession(ctx, client, baseURL, authHeader, cwd, req.SessionID)
 	if sessErr != nil {
@@ -302,18 +320,18 @@ func openOrResumeCodeArtsSession(
 		err := codeartsAPIJSON(reqCtx, client, http.MethodGet, baseURL, authHeader, "/session/"+url.PathEscape(sid), cwd, nil, &sess)
 		if err != nil {
 			var httpErr *codeartsHTTPError
-			if errors.As(err, &httpErr) && (httpErr.Status == http.StatusUnauthorized || httpErr.Status == http.StatusForbidden) {
+			if !errors.As(err, &httpErr) {
 				return "", err
 			}
-			return "", fmt.Errorf("%w: %v", ErrSessionExpired, err)
+			// Recovery also recognizes legacy CLI phrases in error text. A 503
+			// body such as "failed to read session" must not erase the binding.
+			httpErr.Body = http.StatusText(httpErr.Status)
+			if httpErr.Status == http.StatusNotFound || httpErr.Status == http.StatusGone {
+				return "", fmt.Errorf("%w: %w", ErrSessionExpired, err)
+			}
+			return "", err
 		}
-		if strings.TrimSpace(sess.ID) == "" {
-			return "", fmt.Errorf("%w: codearts session %q not found", ErrSessionExpired, sid)
-		}
-		return strings.TrimSpace(sess.ID), nil
-	}
-
-	if err := codeartsAPIJSON(reqCtx, client, http.MethodPost, baseURL, authHeader, "/session", cwd, map[string]string{"title": "Clowder session"}, &sess); err != nil {
+	} else if err := codeartsAPIJSON(reqCtx, client, http.MethodPost, baseURL, authHeader, "/session", cwd, map[string]string{"title": "Clowder session"}, &sess); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(sess.ID) == "" {
@@ -511,12 +529,13 @@ func buildCodeArtsPromptBody(req RunRequest) map[string]any {
 	if textPrompt != "" {
 		parts = append(parts, map[string]any{"type": "text", "text": textPrompt})
 	}
+	budget := int64(inlineImageBudget)
 	for _, att := range req.Attachments {
 		if !att.IsImage || strings.TrimSpace(att.Path) == "" {
 			continue
 		}
-		raw, err := os.ReadFile(att.Path)
-		if err != nil || len(raw) == 0 {
+		raw := readInlineImage(att.Path, &budget)
+		if len(raw) == 0 {
 			continue
 		}
 		mime := strings.TrimSpace(att.MimeType)

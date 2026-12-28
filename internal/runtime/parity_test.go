@@ -45,6 +45,9 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			req := RunRequest{Cwd: dir, Prompt: "PRIVATE_TEXT", SystemPrompt: "PRIVATE_SYS", Env: map[string]string{"GO_PARITY_HELPER": "argv", "PARITY_FILE": path}}
+			if s.ID == "codearts" {
+				req.Env["KERNEL_CONFIG_DIR"] = dir
+			}
 			if s.ID == "pi" {
 				req.SessionID = "resume"
 			}
@@ -82,6 +85,15 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 	}
 }
 func runParityHelper(mode string) {
+	if mode == "split-url" {
+		url := os.Getenv("TEST_URL")
+		cut := strings.LastIndexByte(url, ':') + 2
+		fmt.Fprint(os.Stderr, url[:cut])
+		time.Sleep(50 * time.Millisecond)
+		fmt.Fprintln(os.Stderr, url[cut:])
+		time.Sleep(10 * time.Second)
+		return
+	}
 	if mode == "dsh-env" {
 		if err := os.WriteFile(os.Getenv("PARITY_FILE"), []byte(os.Getenv("DSH_PERMISSION_MODE")), 0600); err != nil {
 			panic(err)

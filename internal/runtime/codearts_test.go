@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,26 +200,33 @@ func TestCodeArtsTurnStreamAndAutoApprove(t *testing.T) {
 func TestCodeArtsResumeSessionErrorClassification(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/session/missing":
-			http.Error(w, "not found", http.StatusNotFound)
-		case "/session/unauth":
-			http.Error(w, "not signed in", http.StatusUnauthorized)
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"ok-sess"}`))
+		if r.URL.Path == "/session/ok-sess" {
+			fmt.Fprint(w, `{"id":"ok-sess"}`)
+			return
+		}
+		var code int
+		fmt.Sscanf(r.URL.Path, "/session/%d", &code)
+		w.WriteHeader(code)
+		if code == 503 {
+			fmt.Fprint(w, "failed to read session")
 		}
 	}))
 	defer srv.Close()
-
 	client := newCodeArtsLoopbackClient()
-	ctx := context.Background()
-
-	if _, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "Basic x", "/w", "missing"); !errors.Is(err, ErrSessionExpired) {
-		t.Fatalf("404 resume must wrap ErrSessionExpired, got %v", err)
+	ctx := t.Context()
+	for _, code := range []int{200, 401, 403, 404, 410, 429, 503} {
+		_, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "", "", fmt.Sprint(code))
+		if code == 503 && err != nil && strings.Contains(err.Error(), "failed to read session") {
+			t.Error("transient response body can trigger session rebuild")
+		}
+		if err == nil || errors.Is(err, ErrSessionExpired) != (code == 404 || code == 410) {
+			t.Errorf("HTTP %d: %v", code, err)
+		}
 	}
-	if _, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "Basic x", "/w", "unauth"); err == nil || errors.Is(err, ErrSessionExpired) {
-		t.Fatalf("401 resume must NOT be misclassified as ErrSessionExpired, got %v", err)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := openOrResumeCodeArtsSession(canceled, client, srv.URL, "", "", "ok-sess"); !errors.Is(err, context.Canceled) || errors.Is(err, ErrSessionExpired) {
+		t.Errorf("cancel: %v", err)
 	}
 	if sid, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "Basic x", "/w", "ok-sess"); err != nil || sid != "ok-sess" {
 		t.Fatalf("valid resume failed: sid=%q err=%v", sid, err)
@@ -260,6 +268,71 @@ func TestCodeArtsEphemeralHookAndStaleLegacyCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(outDoc.Plugin[1]); err != nil {
 		t.Fatalf("expected generated hook script to exist: %v", err)
+	}
+}
+
+func TestCodeArtsSplitStartupURL(t *testing.T) {
+	t.Parallel()
+	closed := make(chan struct{}, 1)
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = (&CodeArtsRunner{Binary: bin}).Run(ctx, RunRequest{Cwd: dir, SessionID: "missing", Env: map[string]string{"GO_PARITY_HELPER": "split-url", "TEST_URL": srv.URL, "KERNEL_CONFIG_DIR": dir}})
+	var status *codeartsHTTPError
+	if !errors.Is(err, ErrSessionExpired) || !errors.As(err, &status) || status.Status != 404 {
+		t.Fatalf("did not reach announced port: %v", err)
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Error("idle connection survived runner shutdown")
+	}
+}
+
+func TestCodeArtsConcurrentTrust(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() { ensureCodeArtsTrustedFolder(dir, filepath.Join(dir, fmt.Sprint(i))) })
+	}
+	wg.Wait()
+	var doc struct {
+		Security struct{ TrustedFolders []string }
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &doc) != nil || len(doc.Security.TrustedFolders) != 12 {
+		t.Errorf("lost trust updates: %s %v", raw, err)
+	}
+}
+
+func TestCodeArtsImageBudget(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var req RunRequest
+	for i, n := range []int{3<<20 + 1, 3 << 20, 3 << 20, 1, 0} {
+		path := filepath.Join(dir, fmt.Sprint(i))
+		if err := os.WriteFile(path, make([]byte, n), 0600); err != nil {
+			t.Fatal(err)
+		}
+		req.Attachments = append(req.Attachments, Attachment{Path: path, IsImage: true})
+	}
+	parts := buildCodeArtsPromptBody(req)["parts"].([]map[string]any)
+	if len(parts) != 3 || !strings.Contains(parts[0]["text"].(string), req.Attachments[3].Path) {
+		t.Errorf("got %d inline images, want two with path fallback", len(parts)-1)
 	}
 }
 

@@ -7,8 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 func TestCodeArtsDriverAccountSyncAndQuota(t *testing.T) {
@@ -25,7 +29,7 @@ func TestCodeArtsDriverAccountSyncAndQuota(t *testing.T) {
 	if err := writeFileAtomic(filepath.Join(cfgDir, "cli-data", "auth.json"), []byte(liveAuth), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	secondRaw := `{"access_key_id":"AK2","secret_access_key":"SK2","security_token":"ST2","user_name":"user2","domain_name":"corp2","expires_at":"2027-06-01T00:00:00Z"}`
+	secondRaw := `{"access_key_id":"AK2","secret_access_key":"SK2","security_token":"ST2","user_name":"user2","domain_name":"corp2"}`
 	acc2, err := m.AddTokenAccount(ctx, AdapterCodeArts, secondRaw, "CodeArts 2")
 	if err != nil {
 		t.Fatalf("AddTokenAccount: %v", err)
@@ -63,7 +67,24 @@ func TestCodeArtsDriverAccountSyncAndQuota(t *testing.T) {
 		t.Fatalf("hook script missing on disk: %v", err)
 	}
 
-	// 3. Per-member provider-key runtime isolation.
+	// Both fresh profiles and legacy links must become private, writable settings.
+	host := filepath.Join(cfgDir, "cli-data", "settings.json")
+	if err := writeFileAtomic(host, []byte(`{"theme":"host"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(tmp, "oauth")
+	legacy := filepath.Join(profile, ".codeartsdoer", "cli-data", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := procutil.LinkFile(host, legacy); err != nil {
+		t.Fatal(err)
+	}
+	env, _, _, err := (codeartsDriver{}).PrepareRuntime(ctx, m, Account{Auth: afterLive}, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	rt, err := m.prepareCodeArtsProviderKeyRuntime(prov, prov.Keys[0], "provkey:p1:k1", "DeepSeek", filepath.Join(tmp, "prof-p1"))
 	if err != nil {
 		t.Fatalf("prepareCodeArtsProviderKeyRuntime: %v", err)
@@ -72,6 +93,19 @@ func TestCodeArtsDriverAccountSyncAndQuota(t *testing.T) {
 		t.Fatalf("missing CodeArts isolation env: %+v", rt.ExtraEnv)
 	}
 
+	for _, k := range []string{"CODEARTS_CLI_AK", "CODEARTS_CLI_SK", "HW_ACCESS_KEY", "HW_SECRET_KEY"} {
+		if !slices.Contains(rt.StripEnv, k) {
+			t.Errorf("provider inherits %s", k)
+		}
+	}
+	orig, _ := os.Stat(host)
+	for _, e := range []map[string]string{env, rt.ExtraEnv} {
+		dest := filepath.Join(e["KERNEL_DATA_DIR"], "settings.json")
+		st, err := os.Stat(dest)
+		if err != nil || os.SameFile(orig, st) || readJSONObjectFile(dest)["theme"] != "host" {
+			t.Errorf("settings not copied privately: %s (%v)", dest, err)
+		}
+	}
 	// 4. Quota probe uses signed Huawei Cloud endpoint.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -91,6 +125,15 @@ func TestCodeArtsDriverAccountSyncAndQuota(t *testing.T) {
 		t.Fatalf("ProbeQuota: v=%+v err=%v", v, err)
 	}
 
+	m.codeartsConfigDirFn = func() string {
+		t.Error("inactive probe looked up live credentials")
+		return cfgDir
+	}
+	q, lapsed := (codeartsDriver{}).ProbeQuota(ctx, m, Account{Auth: json.RawMessage(`{"inferhub-provider":{"access":"opaque"}}`)}, false, time.Now())
+	if lapsed || q.Balance != "" || len(q.Windows) != 1 || q.Windows[0].Name != "状态" {
+		t.Errorf("borrowed live quota: %+v lapsed=%t", q, lapsed)
+	}
+	m.codeartsConfigDirFn = func() string { return cfgDir }
 	// Verify no secrets leaked in public view JSON.
 	pub, _ := json.Marshal(m.List(ctx))
 	if strings.Contains(string(pub), "SK2") || strings.Contains(string(pub), "ST2") {

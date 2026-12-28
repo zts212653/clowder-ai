@@ -147,24 +147,35 @@ func (codeartsDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]strin
 	if err != nil {
 		return "", nil, nil, err
 	}
-	cfgDir := filepath.Join(dir, ".codeartsdoer")
+	env, err := codeArtsProfileEnv(dir, "")
+	if err != nil {
+		_ = procutil.RemoveAll(dir)
+		return "", nil, nil, err
+	}
+	return dir, env, append([]string(nil), codeartsStripEnvVars...), nil
+}
+
+func codeArtsProfileEnv(profileDir, hostDir string) (map[string]string, error) {
+	cfgDir := filepath.Join(profileDir, ".codeartsdoer")
 	dataDir := filepath.Join(cfgDir, "cli-data")
 	stateDir := filepath.Join(cfgDir, "state")
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		_ = procutil.RemoveAll(dir)
-		return "", nil, nil, err
+	for _, dir := range []string{dataDir, stateDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
 	}
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		_ = procutil.RemoveAll(dir)
-		return "", nil, nil, err
+	if hostDir != "" {
+		symlinkHostItems(hostDir, cfgDir, "AGENTS.md", "skills", "agents", "rule")
+		if err := clowderruntime.InitCodeArtsSettings(dataDir, hostDir); err != nil {
+			return nil, err
+		}
 	}
-	env := map[string]string{
+	return map[string]string{
 		"KERNEL_CONFIG_DIR": cfgDir,
 		"KERNEL_DATA_DIR":   dataDir,
 		"KERNEL_STATE_DIR":  stateDir,
 		"OPENCODE_CONFIG":   filepath.Join(cfgDir, "codearts_cli.json"),
-	}
-	return dir, env, append([]string(nil), codeartsStripEnvVars...), nil
+	}, nil
 }
 
 func (codeartsDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alias string) (Account, error) {
@@ -235,20 +246,14 @@ func (codeartsDriver) ImportMagpieEntry(_ magpieSavedLogin) (Account, bool) {
 }
 
 func (codeartsDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool, now time.Time) (AccountQuota, bool) {
-	readAt := now
+	// The manager already merged the live snapshot by account ID. The host
+	// can switch accounts between that snapshot and this background job.
 	cred, ok := usage.ExtractCodeArtsCredential(acc.Auth)
-	if !ok {
-		if dir := strings.TrimSpace(m.codeartsConfigDirFn()); dir != "" {
-			if raw, err := os.ReadFile(filepath.Join(dir, "cli-data", "auth.json")); err == nil {
-				cred, ok = usage.ExtractCodeArtsCredential(raw)
-			}
-		}
-	}
 	if !ok {
 		return AccountQuota{
 			Plan:    acc.Plan,
 			Windows: []QuotaWindow{{Name: "状态", UsedPercent: 0, Display: "已登录（本机加密凭据，暂无法直查积分）"}},
-			ReadAt:  &readAt,
+			ReadAt:  &now,
 		}, false
 	}
 
@@ -257,7 +262,7 @@ func (codeartsDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _
 		return AccountQuota{
 			Plan:    acc.Plan,
 			Windows: []QuotaWindow{{Name: "状态", UsedPercent: 0, Display: "已登录（临时凭据待 CLI 自动续期，暂无法查积分）"}},
-			ReadAt:  &readAt,
+			ReadAt:  &now,
 		}, false
 	}
 	return AccountQuota{
@@ -265,7 +270,7 @@ func (codeartsDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _
 		Balance: card.Balance,
 		Until:   card.Until,
 		Windows: convertUsageWindows(card.Windows),
-		ReadAt:  &readAt,
+		ReadAt:  &now,
 		Error:   card.Error,
 	}, markLapsed
 }
@@ -277,19 +282,12 @@ func (codeartsDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 	if err := json.Unmarshal(bytes.TrimSpace(acc.Auth), &authObj); err != nil || len(authObj) == 0 {
 		return nil, nil, nil, errors.New("缺少 CodeArts 隔离账号凭据")
 	}
-	isoCfgDir := filepath.Join(profileDir, ".codeartsdoer")
-	isoDataDir := filepath.Join(isoCfgDir, "cli-data")
-	isoStateDir := filepath.Join(isoCfgDir, "state")
-	if err := os.MkdirAll(isoDataDir, 0o700); err != nil {
+	hostDir := strings.TrimSpace(m.codeartsConfigDirFn())
+	env, err := codeArtsProfileEnv(profileDir, hostDir)
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := os.MkdirAll(isoStateDir, 0o700); err != nil {
-		return nil, nil, nil, err
-	}
-	if hostDir := strings.TrimSpace(m.codeartsConfigDirFn()); hostDir != "" {
-		symlinkHostItems(hostDir, isoCfgDir, "codearts_cli.json", "AGENTS.md", "skills", "agents", "rule")
-		symlinkHostItems(filepath.Join(hostDir, "cli-data"), isoDataDir, "settings.json")
-	}
+	symlinkHostItems(hostDir, env["KERNEL_CONFIG_DIR"], "codearts_cli.json")
 	authPayload := authObj
 	if _, wrapped := authObj["inferhub-provider"]; !wrapped {
 		authPayload = map[string]any{"inferhub-provider": authObj}
@@ -298,7 +296,7 @@ func (codeartsDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	authPath := filepath.Join(isoDataDir, "auth.json")
+	authPath := filepath.Join(env["KERNEL_DATA_DIR"], "auth.json")
 	if err := writeProfileAuth(m, profileDir, authPath, append(authBytes, '\n')); err != nil {
 		return nil, nil, nil, err
 	}
@@ -313,12 +311,6 @@ func (codeartsDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 			return nil, nil, false
 		}
 		return json.RawMessage(trimmed), nil, true
-	}
-	env := map[string]string{
-		"KERNEL_CONFIG_DIR": isoCfgDir,
-		"KERNEL_DATA_DIR":   isoDataDir,
-		"KERNEL_STATE_DIR":  isoStateDir,
-		"OPENCODE_CONFIG":   filepath.Join(isoCfgDir, "codearts_cli.json"),
 	}
 	return env, append([]string(nil), codeartsStripEnvVars...), syncBack, nil
 }
@@ -392,47 +384,6 @@ func ensureCodeArtsProviderHookFile(m *Manager) (string, error) {
 	return hookPath, nil
 }
 
-// attachCodeArtsProviderHook registers hookPath in cfg["plugin"] while automatically
-// pruning any dangling legacy plugin hook entries (e.g. removed old plugins/codearts).
-func attachCodeArtsProviderHook(cfg map[string]any, hookPath string) {
-	var cleaned []string
-	seen := false
-	if rawList, ok := cfg["plugin"].([]any); ok {
-		for _, item := range rawList {
-			p, _ := item.(string)
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			if hookPath != "" && procutil.SamePath(p, hookPath) {
-				if !seen {
-					cleaned = append(cleaned, hookPath)
-					seen = true
-				}
-				continue
-			}
-			if strings.EqualFold(filepath.Base(p), "codearts-provider-hook.mjs") {
-				if _, err := os.Stat(p); err != nil {
-					continue // prune dangling legacy plugin hook path
-				}
-			}
-			cleaned = append(cleaned, p)
-		}
-	}
-	if hookPath != "" && !seen {
-		cleaned = append(cleaned, hookPath)
-	}
-	if len(cleaned) == 0 {
-		delete(cfg, "plugin")
-		return
-	}
-	out := make([]any, len(cleaned))
-	for i, s := range cleaned {
-		out[i] = s
-	}
-	cfg["plugin"] = out
-}
-
 func syncCodeArtsProviders(m *Manager, providers []APIProvider, prevOwned []string) ([]string, error) {
 	dir := strings.TrimSpace(m.codeartsConfigDirFn())
 	if dir == "" {
@@ -479,9 +430,9 @@ func syncCodeArtsProviders(m *Manager, providers []APIProvider, prevOwned []stri
 		if err != nil {
 			return prevOwned, err
 		}
-		attachCodeArtsProviderHook(cfg, hookPath)
+		clowderruntime.AttachCodeArtsProviderHook(cfg, hookPath)
 	} else {
-		attachCodeArtsProviderHook(cfg, "")
+		clowderruntime.AttachCodeArtsProviderHook(cfg, "")
 	}
 	if err := writeJSONObjectFile(cfgPath, cfg); err != nil {
 		return prevOwned, err
@@ -490,28 +441,19 @@ func syncCodeArtsProviders(m *Manager, providers []APIProvider, prevOwned []stri
 }
 
 func (m *Manager) prepareCodeArtsProviderKeyRuntime(prov APIProvider, key APIProviderKey, bindingID, alias, profileDir string) (PreparedRuntime, error) {
-	isoCfgDir := filepath.Join(profileDir, ".codeartsdoer")
-	isoDataDir := filepath.Join(isoCfgDir, "cli-data")
-	isoStateDir := filepath.Join(isoCfgDir, "state")
-	if err := os.MkdirAll(isoDataDir, 0o700); err != nil {
-		return PreparedRuntime{}, err
-	}
-	if err := os.MkdirAll(isoStateDir, 0o700); err != nil {
-		return PreparedRuntime{}, err
-	}
 	hostDir := strings.TrimSpace(m.codeartsConfigDirFn())
-	if hostDir != "" {
-		symlinkHostItems(hostDir, isoCfgDir, "AGENTS.md", "skills", "agents", "rule")
-		symlinkHostItems(filepath.Join(hostDir, "cli-data"), isoDataDir, "settings.json")
+	env, err := codeArtsProfileEnv(profileDir, hostDir)
+	if err != nil {
+		return PreparedRuntime{}, err
 	}
 	baseCfg := map[string]any{}
 	if hostDir != "" {
 		baseCfg = readJSONObjectFile(filepath.Join(hostDir, "codearts_cli.json"))
 	}
-	provMap := cloneProviderEntry(func() map[string]any {
-		p, _ := baseCfg["provider"].(map[string]any)
-		return p
-	}())
+	provMap, _ := baseCfg["provider"].(map[string]any)
+	if provMap == nil {
+		provMap = map[string]any{}
+	}
 	provMap[codeartsProviderSlug(prov)] = renderCodeArtsProviderBlock(prov, key.APIKey)
 	baseCfg["provider"] = provMap
 
@@ -519,20 +461,15 @@ func (m *Manager) prepareCodeArtsProviderKeyRuntime(prov APIProvider, key APIPro
 	if err != nil {
 		return PreparedRuntime{}, fmt.Errorf("写入 CodeArts provider hook 失败: %w", err)
 	}
-	attachCodeArtsProviderHook(baseCfg, hookPath)
-	isoCfgPath := filepath.Join(isoCfgDir, "codearts_cli.json")
-	if err := writeJSONObjectFile(isoCfgPath, baseCfg); err != nil {
+	clowderruntime.AttachCodeArtsProviderHook(baseCfg, hookPath)
+	if err := writeJSONObjectFile(env["OPENCODE_CONFIG"], baseCfg); err != nil {
 		return PreparedRuntime{}, err
 	}
 	return PreparedRuntime{
 		AccountID:    bindingID,
 		AccountAlias: alias,
 		ProfileDir:   profileDir,
-		ExtraEnv: map[string]string{
-			"KERNEL_CONFIG_DIR": isoCfgDir,
-			"KERNEL_DATA_DIR":   isoDataDir,
-			"KERNEL_STATE_DIR":  isoStateDir,
-			"OPENCODE_CONFIG":   isoCfgPath,
-		},
+		ExtraEnv:     env,
+		StripEnv:     append(providerKeyStripEnv(), codeartsStripEnvVars...),
 	}, nil
 }
