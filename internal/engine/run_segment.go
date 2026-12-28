@@ -26,6 +26,7 @@ type runSegment struct {
 	routingNote            string
 	msg                    store.Message
 	initialSeq             int64
+	anchorSeq              int64
 	sb                     *streamBuffer
 	hasProgress            bool
 	didSplit               bool
@@ -66,6 +67,7 @@ func newRunSegment(eng *Engine, slot *agentSlot, task queuedTask, msg store.Mess
 		routingNote:       task.routingNote,
 		msg:               msg,
 		initialSeq:        msg.Seq,
+		anchorSeq:         msg.Seq,
 		activeEventMeta:   cloneEventMeta(msg.EventMeta),
 		sb:                sb,
 		allMsgIDs:         []string{msg.ID},
@@ -81,13 +83,16 @@ func (seg *runSegment) currentMsgID() string {
 	return id
 }
 
-func (seg *runSegment) promoteIfEmptyLocked() {
+func (seg *runSegment) promoteIfEmptyLocked(advanceAnchor bool) {
 	promoted, err := seg.eng.store.PromoteMessageToTail(context.Background(), seg.msg.ID)
 	if err != nil {
 		return
 	}
 	seg.msg = promoted
 	seg.initialSeq = promoted.Seq
+	if advanceAnchor {
+		seg.anchorSeq = promoted.Seq
+	}
 	seg.eng.broker.Publish(seg.topicID, SSEEvent{Type: "message_created", Data: promoted})
 }
 
@@ -146,6 +151,7 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 	newSB.flushCh = seg.flushCh
 	newSB.setUsage(newMsg.Usage)
 	seg.msg = newMsg
+	seg.anchorSeq = newMsg.Seq
 	seg.activeEventMeta = cloneEventMeta(newMsg.EventMeta)
 	seg.sb = newSB
 	seg.hasProgress = false
@@ -196,8 +202,9 @@ func (seg *runSegment) prepareForOutputLocked() {
 	if seg.channel == store.ChannelPublic {
 		if !seg.hasProgress {
 			if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
+				retargeted := seg.pendingSteerMsgID != ""
 				seg.retargetLocked(seg.pendingSteerMsgID)
-				seg.promoteIfEmptyLocked()
+				seg.promoteIfEmptyLocked(retargeted)
 				seg.pendingSteerMsgID = ""
 			}
 			if seg.hasPendingSteerMeta {
@@ -208,13 +215,16 @@ func (seg *runSegment) prepareForOutputLocked() {
 					seg.applyEventMetaToCurrentLocked(meta)
 				}
 			}
-		} else if seg.eng.store.LatestPublicInterjectionSeq(seg.topicID) > seg.msg.Seq {
-			trigID := seg.msg.ID
-			if seg.pendingSteerMsgID != "" {
-				trigID = seg.pendingSteerMsgID
-				seg.pendingSteerMsgID = ""
+		} else {
+			interjectionSeq := seg.eng.store.LatestPublicInterjectionSeq(seg.topicID)
+			if interjectionSeq > seg.msg.Seq || (seg.pendingSteerMsgID != "" && interjectionSeq > seg.anchorSeq) {
+				trigID := seg.msg.ID
+				if seg.pendingSteerMsgID != "" {
+					trigID = seg.pendingSteerMsgID
+					seg.pendingSteerMsgID = ""
+				}
+				seg.rotateLocked(trigID)
 			}
-			seg.rotateLocked(trigID)
 		}
 	}
 	seg.hasProgress = true
@@ -282,7 +292,7 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 		seg.retargetLocked(steerMsgID)
 		seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
 		if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
-			seg.promoteIfEmptyLocked()
+			seg.promoteIfEmptyLocked(true)
 		}
 		if seg.hasPendingSteerMeta {
 			m := seg.pendingSteerEventMeta
@@ -297,16 +307,21 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 	// If the active segment was already promoted after steerMsg (e.g. runtime emitted
 	// post-steer output before remote/async commitSteer ran), it already belongs after
 	// the interjection — do not split it into a spurious empty trailing segment.
-	if steerMsg, err := seg.eng.store.GetMessage(context.Background(), steerMsgID); err == nil && seg.msg.Seq > steerMsg.Seq {
-		if seg.hasPendingSteerMeta {
-			m := seg.pendingSteerEventMeta
-			seg.pendingSteerEventMeta = nil
-			seg.hasPendingSteerMeta = false
-			if m != nil {
-				seg.applyEventMetaToCurrentLocked(m)
+	// For local steers (tok != 0), reaching here means prepareForOutputLocked did not
+	// consume pendingSteerMsgID yet; only skip rotation if this segment already belongs
+	// to steerMsgID rather than pre-steer output promoted past steerMsg before beginSteer.
+	if tok == 0 || seg.msg.TriggerMessageID == steerMsgID {
+		if steerMsg, err := seg.eng.store.GetMessage(context.Background(), steerMsgID); err == nil && seg.msg.Seq > steerMsg.Seq {
+			if seg.hasPendingSteerMeta {
+				m := seg.pendingSteerEventMeta
+				seg.pendingSteerEventMeta = nil
+				seg.hasPendingSteerMeta = false
+				if m != nil {
+					seg.applyEventMetaToCurrentLocked(m)
+				}
 			}
+			return true
 		}
-		return true
 	}
 	seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
 	seg.rotateLocked(steerMsgID)
@@ -362,7 +377,7 @@ func (seg *runSegment) appendToolResult(ev store.ToolEvent) (msgID string, rev i
 	defer seg.mu.Unlock()
 	if ev.ID == "" || !seg.toolUseIDs[ev.ID] {
 		if !seg.hasProgress && seg.channel == store.ChannelPublic && seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
-			seg.promoteIfEmptyLocked()
+			seg.promoteIfEmptyLocked(false)
 		}
 	}
 	seg.hasProgress = true
