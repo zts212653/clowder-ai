@@ -77,12 +77,14 @@ jobs:
 
       - name: Anti-rot complexity ratchet gate
         if: matrix.shard == 'engine'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/test-build.sh
           node scripts/gen-changelog.mjs --check
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
           # Semantic review runs with full history in arch-guard.
-          node scripts/health/check.mjs --base none --github-summary
+          node scripts/catscoop.mjs check --ci --format github --summary-file "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Go
         if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
@@ -439,7 +441,7 @@ jobs:
 
           WEB_RUN=true
           if [[ "$COMPLETE" -eq 1 && -n "$FILES" ]]; then
-            if ! printf '%s\n' "$FILES" | grep -Eq '(^web/|^site/health/|^Makefile$|^\.github/workflows/ci\.yml$|^scripts/health/bundle_budget\.mjs$|^scripts/test-budget\.)'; then
+            if ! printf '%s\n' "$FILES" | grep -Eq '(^web/|^Makefile$|^\.github/workflows/ci\.yml$|^\.catscoop\.ratchet\.json$|^scripts/health/bundle_budget\.mjs$|^scripts/test-budget\.)'; then
               WEB_RUN=false
             fi
           fi
@@ -539,7 +541,7 @@ jobs:
           git diff --no-renames --numstat -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/numstat"
           NET_BIZ_LOC="$(node --input-type=module <<'JS'
           import { readFileSync, appendFileSync } from 'node:fs'
-          import { isNonTestSource } from './scripts/health/analyzer.mjs'
+          import { isNonTestSource } from './scripts/health/review_warn.mjs'
 
           const records = readFileSync(process.env.RUNNER_TEMP + '/numstat', 'utf8')
           let net = 0, darwin = false
@@ -575,7 +577,7 @@ jobs:
             SCHEMA_FLAG=1
           fi
 
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/test-budget\.(mjs|json)|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs|review_warn\.mjs|rsi_probe\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|\.catscoop\.json|\.catscoop\.ratchet\.json|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/catscoop\.mjs|scripts/test-budget\.(mjs|json)|scripts/health/(bundle_budget|review_warn)\.mjs|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
           ENGINE_ADDED="$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- 'internal/engine/*.go' ':(exclude)*_test.go' | awk '{sum += $1} END {print sum + 0}')"
 
           {

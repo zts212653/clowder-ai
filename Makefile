@@ -18,7 +18,7 @@ LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
 	bash scripts/test-build.sh
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
 	node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
@@ -275,22 +275,22 @@ telemetry:
 	@test -n "$(RELAY_HOST)" || (echo "Set RELAY_HOST to the relay SSH host" >&2; exit 1)
 	ssh "$(RELAY_HOST)" 'sudo env CLOWDER_LOCALE=$(or $(CLOWDER_LOCALE),zh) TZ=$(or $(TZ),Asia/Shanghai) /usr/local/bin/clowder relay telemetry --dir /var/lib/clowder-relay/telemetry --health-url http://127.0.0.1:8787/relay/health $(FLAGS)'
 
-# Run fast (~60ms) anti-rot ratchet guard against current workspace (hard-fail on new bloat/regression).
+# Run fast AST anti-rot ratchet guard via CatScoop (hard-fail on new bloat/regression).
 health-check:
-	node scripts/health/check.mjs
+	node scripts/catscoop.mjs check
 
-# Print Top N AI complexity hotspots, monoliths, and package hubs for refactoring discovery.
-# Usage: make health-hotspots [TOP=15] [DIR=internal/engine] [FLAGS="--json"]
+# Print Top N AST complexity hotspots, monoliths, and package hubs for refactoring discovery.
+# Usage: make health-hotspots [TOP=15] [FLAGS="--lang go --json"]
 health-hotspots:
-	node scripts/health/check.mjs --hotspots $(if $(TOP),$(TOP),15) $(if $(DIR),--dir "$(DIR)") $(FLAGS)
+	node scripts/catscoop.mjs hotspots --top $(if $(TOP),$(TOP),15) $(FLAGS)
 
-# Strictly one-way tighten scripts/health/ratchet.json downward after refactoring slim-downs.
+# Strictly one-way tighten .catscoop.ratchet.json downward after refactoring slim-downs.
 health-ratchet:
-	node scripts/health/check.mjs --ratchet
+	node scripts/catscoop.mjs ratchet
 
-# Generate local anti-rot health monitor page (with real Git history, CI timings & bench history) into dist/health/.
+# Export sliced static anti-rot dashboard (Git history, CI timings & bench history) into dist/health/.
 health-report:
-	node scripts/health/collect.mjs --inline --out dist/health --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json" --bench-history "$(HOME)/.cache/clowder-health/bench-history.json"
+	node scripts/catscoop.mjs export . --out dist/health --name clowder-ai --limit 240 --bench-file "$(HOME)/.cache/clowder-health/bench-history.json" --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json"
 
 # Run Go hot-path benchmarks (CPU/op, B/op, allocs/op) across core packages.
 # Usage: make bench [COUNT=5] [BENCH=.] [BENCHTIME=500ms] [SAVE=before.txt]

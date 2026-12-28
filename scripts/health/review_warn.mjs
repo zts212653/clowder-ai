@@ -1,11 +1,192 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  batchReadGitBlobs, countLines, extractHttpRoutes, extractSqliteTableNames, isAdrOrRulesDoc,
-  isInternalBizGo, isNonTestSource, isServerBizGo, isTestSource, readFileIfFile, subsystemOf, topModule, tryExecGit,
-} from "./analyzer.mjs";
-import { parseChurnLog } from "./churn.mjs";
+
+const ADR_RULE_DOCS = new Set(["AGENTS.md", "docs/ADR.md"]);
+const NON_SOURCE_EXT_RE = /\.(?:md|mdx|txt|json|jsonc|jsonl|lock|yaml|yml|toml|ini|cfg|env|svg|png|jpe?g|gif|webp|ico|icns|bmp|woff2?|ttf|eot|otf|wasm|map|pdf|zip|tar|gz|tgz|dmg|exe|bin|db|sqlite|sqlite3|patch|diff)$/i;
+const TEST_PATH_RE = /(?:_test\.go$|(?:^|\/)(?:tests?|__tests__|testdata|fixtures)\/|\.(?:test|spec)\.[^/]+$)/i;
+const GENERATED_PATH_RE = /(?:^|\/)(?:dist|webdist|node_modules|vendor|build|out|\.git)\//;
+const HTTP_ROUTE_RE = /"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/[^"\r\n]*)"/g;
+
+const isInternalBizGo = (p) => p.startsWith("internal/") && p.endsWith(".go") && !p.endsWith("_test.go");
+const isServerBizGo = (p) => p.startsWith("internal/server/") && p.endsWith(".go") && !p.endsWith("_test.go");
+const isAdrOrRulesDoc = (filePath) => ADR_RULE_DOCS.has(filePath);
+const isTestSource = (p) => !!p && !GENERATED_PATH_RE.test(p) && !NON_SOURCE_EXT_RE.test(p) && TEST_PATH_RE.test(p);
+
+export function isNonTestSource(filePath) {
+  if (!filePath || GENERATED_PATH_RE.test(filePath) || TEST_PATH_RE.test(filePath) || NON_SOURCE_EXT_RE.test(filePath)) return false;
+  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|res\/xml))\//.test(filePath)
+    || filePath === "android/app/src/main/AndroidManifest.xml"
+    || (!filePath.includes("/") && filePath.endsWith(".go"));
+}
+
+function topModule(filePath) {
+  const parts = filePath.split("/");
+  return parts.length >= 2 && (parts[0] === "internal" || parts[0] === "cmd" || parts[0] === "web")
+    ? `${parts[0]}/${parts[1]}`
+    : parts[0];
+}
+
+function subsystemOf(filePath) {
+  const parts = filePath.split("/");
+  if (parts[0] === "web" && parts[1] === "src") {
+    if (parts[2] === "components" && parts.length > 4) return `web/src/components/${parts[3]}`;
+    return parts.length > 3 ? `web/src/${parts[2]}` : "web/src";
+  }
+  if ((parts[0] === "internal" || parts[0] === "cmd" || parts[0] === "scripts") && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return parts[0] || "root";
+}
+
+function countLines(text) {
+  if (!text) return 0;
+  let n = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  return text.charCodeAt(text.length - 1) === 10 ? n - 1 : n;
+}
+
+function tryExecGit(cwd, args) {
+  try {
+    return execFileSync("git", args, {
+      cwd, encoding: "utf8", windowsHide: true, maxBuffer: 128 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function batchReadGitBlobs(cwd, specs) {
+  const result = new Map();
+  if (!specs || specs.length === 0) return result;
+  const unique = [...new Set(specs)];
+  const proc = spawnSync("git", ["cat-file", "--batch", "-Z"], {
+    cwd, input: unique.join("\0") + "\0", windowsHide: true, maxBuffer: 512 * 1024 * 1024,
+  });
+  if (proc.error || proc.status !== 0) return result;
+  const buf = proc.stdout;
+  let offset = 0, idx = 0;
+  while (offset < buf.length && idx < unique.length) {
+    const nl = buf.indexOf(0, offset);
+    if (nl === -1) break;
+    const header = buf.subarray(offset, nl).toString("utf8");
+    offset = nl + 1;
+    const spec = unique[idx++];
+    if (header.endsWith(" missing")) { result.set(spec, null); continue; }
+    const size = parseInt(header.split(" ")[2], 10);
+    if (!Number.isFinite(size) || size < 0 || offset + size > buf.length) { result.set(spec, null); continue; }
+    result.set(spec, buf.subarray(offset, offset + size));
+    offset += size + 1;
+  }
+  return result;
+}
+
+function readFileIfFile(abs) {
+  try {
+    const stat = fs.statSync(abs);
+    return stat.isFile() ? fs.readFileSync(abs, "utf8") : null;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function extractHttpRoutes(text) {
+  if (!text) return [];
+  const routes = new Set();
+  for (const rawLine of text.split("\n")) {
+    const trimmed = rawLine.trimStart();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) continue;
+    const code = rawLine.replace(/\/\/.*$/, "");
+    HTTP_ROUTE_RE.lastIndex = 0;
+    let m;
+    while ((m = HTTP_ROUTE_RE.exec(code)) !== null) routes.add(`${m[1]} ${m[2]}`);
+  }
+  return [...routes].sort();
+}
+
+function extractGoStringLiterals(src) {
+  const literals = [];
+  for (let i = 0, n = src.length; i < n;) {
+    const ch = src[i], next = src[i + 1];
+    if (ch === "/" && next === "/") { i += 2; while (i < n && src[i] !== "\n") i++; }
+    else if (ch === "/" && next === "*") { i += 2; while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++; i += 2; }
+    else if (ch === "`") { const start = ++i; while (i < n && src[i] !== "`") i++; literals.push(src.slice(start, i++)); }
+    else if (ch === '"') {
+      let out = "";
+      i++;
+      while (i < n && src[i] !== '"') {
+        if (src[i] === "\\" && i + 1 < n) { out += src[i + 1]; i += 2; }
+        else out += src[i++];
+      }
+      literals.push(out);
+      i++;
+    } else i++;
+  }
+  return literals;
+}
+
+function stripSqlComments(sql) {
+  let out = "";
+  for (let i = 0, n = sql.length; i < n;) {
+    const ch = sql[i], next = sql[i + 1];
+    if (ch === "'") {
+      out += sql[i++];
+      while (i < n) {
+        out += sql[i];
+        if (sql[i++] === "'") { if (sql[i] === "'") { out += sql[i++]; continue; } break; }
+      }
+    } else if (ch === "-" && next === "-") { i += 2; while (i < n && sql[i] !== "\n") i++; }
+    else if (ch === "/" && next === "*") { i += 2; while (i < n && !(sql[i] === "*" && sql[i + 1] === "/")) i++; i += 2; out += " "; }
+    else out += sql[i++];
+  }
+  return out;
+}
+
+function extractSqliteTableNames(goSrc) {
+  const tables = new Set();
+  if (!goSrc) return [];
+  const re = /(?:^|[\n;])[ \t]*CREATE\s+(?:(?:TEMP|TEMPORARY|VIRTUAL)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"\[]?[A-Za-z_][A-Za-z0-9_]*[`"\]]?)\s*(?:USING\s+[A-Za-z_][A-Za-z0-9_]*\s*)?(?:\(|;|$)/gi;
+  for (const lit of extractGoStringLiterals(goSrc)) {
+    const clean = stripSqlComments(lit);
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(clean)) !== null) {
+      const s = m[1].trim();
+      const wrapped = (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("`") && s.endsWith("`")) || (s.startsWith("[") && s.endsWith("]"));
+      tables.add((wrapped ? s.slice(1, -1) : s).toLowerCase());
+    }
+  }
+  return [...tables].sort();
+}
+
+function parseChurnLog(log) {
+  return log.split("\0\x01").slice(1).map((commit) => {
+    const [header, ...fields] = commit.split("\0");
+    const sha = header.match(/^([a-f0-9]{40}) /)?.[1];
+    const subject = sha ? header.slice(41) : header;
+    const deletedPaths = new Set(), files = [];
+    for (let i = 0; i < fields.length;) {
+      const f = fields[i++];
+      if (!f) continue;
+      const trimmed = f.trimStart();
+      if (trimmed.startsWith(":")) {
+        const status = trimmed.split(" ").pop() || "", oldPath = fields[i++];
+        if (status.startsWith("R") || status.startsWith("C")) i++;
+        else if (status === "D" && oldPath) deletedPaths.add(oldPath);
+        continue;
+      }
+      const num = f.match(/^\n?([\d-]+)\t([\d-]+)\t([\s\S]*)$/);
+      if (!num) continue;
+      const added = num[1] === "-" ? 0 : (parseInt(num[1], 10) || 0);
+      const deleted = num[2] === "-" ? 0 : (parseInt(num[2], 10) || 0);
+      const oldPath = num[3] || fields[i++], rawNew = num[3] || fields[i++];
+      files.push([oldPath, deletedPaths.has(rawNew) ? null : rawNew, added, deleted]);
+    }
+    return sha ? { subject, files, sha } : { subject, files };
+  });
+}
 
 export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   netBizLoc: 800, newHttpRoutes: 2, newStoreTables: 1, adrDocsChanged: 1,
@@ -72,7 +253,7 @@ function collectItems(rootDir, { commit, subdir, filter, workspaceFiles, extract
     if (!listed) return out;
     const rels = listed.split("\0").filter((p) => p && filter(p));
     const specs = rels.map((p) => `${commit}:${p}`);
-    const blobs = batchReadGitBlobs(rootDir, specs, { strict: false });
+    const blobs = batchReadGitBlobs(rootDir, specs);
     for (let i = 0; i < rels.length; i++) {
       const buf = blobs.get(specs[i]);
       if (buf) extract(rels[i], buf.toString("utf8"), out);

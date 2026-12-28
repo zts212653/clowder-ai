@@ -106,18 +106,22 @@ jobs:
             --history /tmp/gh-pages/health/bench-history.json \
             --run-go --count 3 --benchtime 250ms "${flags[@]}"
 
-      - name: Collect anti-rot & AI complexity metrics into /health/
+      - name: Export sliced anti-rot dashboard into /health/ via CatScoop
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          node scripts/health/collect.mjs \
+          # Preserve historical bench/CI caches while pruning legacy monolithic dashboard assets.
+          find /tmp/gh-pages/health -mindepth 1 -maxdepth 1 \
+            ! -name 'bench-history.json' ! -name 'ci-cache.json' ! -name '.fingerprint' \
+            -exec rm -rf {} +
+          node scripts/catscoop.mjs export . \
             --out /tmp/gh-pages/health \
-            --repo "${{ github.repository }}" \
-            --since-commit a12426a0aa0813901237684474093d84a63abe31 \
+            --name clowder-ai \
+            --limit 240 \
+            --bench-file /tmp/gh-pages/health/bench-history.json \
             --ci-cache /tmp/gh-pages/health/ci-cache.json \
-            --bench-history /tmp/gh-pages/health/bench-history.json \
-            --ci-limit 100
+            --ci-sync
 
       - name: Validate health output before publishing
         run: |
@@ -125,18 +129,19 @@ jobs:
           node --input-type=module <<'JS'
           import fs from "node:fs";
           const dir = "/tmp/gh-pages/health";
-          const metricsPath = `${dir}/metrics.json`;
+          const metaPath = `${dir}/data/meta.json`;
           const htmlPath = `${dir}/index.html`;
-          if (!fs.existsSync(metricsPath) || !fs.existsSync(htmlPath)) {
-            throw new Error("missing metrics.json or index.html in collected health output");
+          if (!fs.existsSync(metaPath) || !fs.existsSync(htmlPath)) {
+            throw new Error("missing data/meta.json or index.html in exported health output");
           }
-          const metrics = JSON.parse(fs.readFileSync(metricsPath, "utf8"));
-          if (!Array.isArray(metrics.commits) || metrics.commits.length === 0) {
-            throw new Error("metrics.json has no commits; refusing to overwrite last good dashboard");
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          const repo = meta?.repos?.[0];
+          if (!repo || !repo.commitCount) {
+            throw new Error("data/meta.json has no commits; refusing to overwrite last good dashboard");
           }
           const html = fs.readFileSync(htmlPath, "utf8");
           if (!html.trim()) throw new Error("index.html is empty; refusing to overwrite last good dashboard");
-          console.log(`[health] validated ${metrics.commits.length} commits (head ${metrics.commits.at(-1).hash?.slice(0, 8)})`);
+          console.log(`[health] validated ${repo.commitCount} commits (head ${(repo.headSha || "").slice(0, 8)}, overview-180 ${Number(repo.overview180KB || 0).toFixed(1)} KB, CI ${repo.ciMeasured}, bench ${repo.benchCount})`);
           JS
 
       - name: Commit & push only /health/ to gh-pages if content changed
@@ -146,12 +151,12 @@ jobs:
           set -euo pipefail
           cd /tmp/gh-pages
 
-          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+(d.benchCount||0)+":"+d.commits.length)')"
+          NEW_FP="$(node -e 'const m=JSON.parse(require("fs").readFileSync("health/data/meta.json","utf8")); console.log(m.repos?.[0]?.fingerprint || "")')"
           printf '%s\n' "$NEW_FP" > health/.fingerprint
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .nojekyll health/
+          git add -A .nojekyll health/
           if git diff --cached --quiet; then
             echo "No changes to publish."
             exit 0
@@ -159,20 +164,16 @@ jobs:
           git commit -m "chore(health): update dashboard (${NEW_FP})"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
 
-      - name: Verify CI telemetry collection health
+      - name: Verify exported dashboard summary
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
           import fs from "node:fs";
-          const metrics = JSON.parse(fs.readFileSync("/tmp/gh-pages/health/metrics.json", "utf8"));
-          const ci = metrics.ciCounts || {};
-          const line = `CI counts status=${ci.status || "unknown"} | Go=${ci.goPassed ?? "null"} (skip ${ci.goSkipped ?? "null"}, @${(ci.goMeasuredSha || ci.measuredSha || "none").slice(0, 7)}) | Web=${ci.webPassed ?? "null"} (skip ${ci.webSkipped ?? "null"}, @${(ci.webMeasuredSha || ci.measuredSha || "none").slice(0, 7)})`;
+          const meta = JSON.parse(fs.readFileSync("/tmp/gh-pages/health/data/meta.json", "utf8"));
+          const repo = meta?.repos?.[0] || {};
+          const line = `CatScoop ${meta.version || "?"} | commits=${repo.commitCount ?? 0} | CI=${repo.ciMeasured ?? 0} | bench=${repo.benchCount ?? 0} | overview-180=${Number(repo.overview180KB || 0).toFixed(1)} KB | files=${meta.filesCount ?? 0}`;
           console.log(`[health] ${line}`);
           if (process.env.GITHUB_STEP_SUMMARY) {
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Health Dashboard Telemetry\n- ${line}\n${ci.errorReason ? `- Error: \`${ci.errorReason}\`\n` : ""}`);
-          }
-          if (ci.status === "error") {
-            console.error(`::error::Health Dashboard CI telemetry collection failed: ${ci.errorReason || "unknown error"}`);
-            process.exit(1);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Health Dashboard Export (CatScoop)\n- ${line}\n`);
           }
           JS

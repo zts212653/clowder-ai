@@ -15,7 +15,7 @@ import zlib from "node:zlib";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(__dirname, "../..");
 const DEFAULT_DIST_DIR = path.join(DEFAULT_ROOT, "web", "dist");
-const DEFAULT_RATCHET_PATH = path.join(__dirname, "ratchet.json");
+const DEFAULT_RATCHET_PATH = path.join(DEFAULT_ROOT, ".catscoop.ratchet.json");
 
 export function measureEntryBundle(distDir = DEFAULT_DIST_DIR) {
   const htmlPath = path.join(distDir, "index.html");
@@ -69,11 +69,21 @@ export function evaluateBundleBudget(metrics, limits = {}) {
   return { passed: violations.length === 0, violations };
 }
 
+function resolveBundleLimits(ratchet) {
+  const custom = ratchet?.custom || {};
+  const legacy = ratchet?.limits || {};
+  const fromCap = (cap) => (typeof cap?.limit === "number" ? cap.limit + (typeof cap.buffer === "number" ? cap.buffer : 0) : undefined);
+  return {
+    maxEntryJsGzipKB: fromCap(custom.entryJsGzipKB) ?? legacy.maxEntryJsGzipKB ?? 960,
+    maxEntryCssGzipKB: fromCap(custom.entryCssGzipKB) ?? legacy.maxEntryCssGzipKB ?? 145,
+  };
+}
+
 function runCli() {
   const distDir = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_DIST_DIR;
   const ratchetPath = process.argv[3] ? path.resolve(process.argv[3]) : DEFAULT_RATCHET_PATH;
   const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
-  const limits = ratchet.limits || {};
+  const limits = resolveBundleLimits(ratchet);
   const metrics = measureEntryBundle(distDir);
   const res = evaluateBundleBudget(metrics, limits);
   if (res.passed) {
