@@ -142,17 +142,27 @@ func TestWorkShareToFriendLANApprovalAndLargeHTMLPreview(t *testing.T) {
 	}
 	postJSON(t, hA, "/api/v1/approvals/"+apResp.ApprovalID+"/resolve", map[string]any{"decision": "approve"}, http.StatusOK, nil)
 
-	msgsBAfter, _ := stB.ListMessages(ctx, friendTopicB.ID, 0)
-	htmlCount := 0
-	for _, m := range msgsBAfter {
-		for _, a := range m.Attachments {
-			if a.Name == "q4-deck.html" {
-				htmlCount++
+	// Agent-sent cat-to-cat work share lands in an isolated per-thread topic on B (never polluting B's 1v1 human chat).
+	topicsB, err := stB.ListTopics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadHTMLCount := 0
+	for _, tp := range topicsB {
+		if !store.IsFriendThreadTopicExternalKey(tp.ExternalKey) {
+			continue
+		}
+		msgs, _ := stB.ListMessages(ctx, tp.ID, 0)
+		for _, m := range msgs {
+			for _, a := range m.Attachments {
+				if a.Name == "q4-deck.html" {
+					threadHTMLCount++
+				}
 			}
 		}
 	}
-	if htmlCount < 2 {
-		t.Fatalf("expected B to receive second q4-deck.html after approval, got %d", htmlCount)
+	if threadHTMLCount < 1 {
+		t.Fatalf("expected B to receive approved agent-sent q4-deck.html in a friend-thread topic, got %d", threadHTMLCount)
 	}
 
 	// 3) Gallery > 8 images auto-zips when shared.

@@ -14,7 +14,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import type { Agent, Work } from "../../lib/api";
-import { buildMentionAliasTable, type FriendChipTarget } from "../../lib/composerHighlight";
+import { buildMentionAliasTable } from "../../lib/composerHighlight";
 import { markdownUrlTransform, rehypeNormalizeLocalFileHrefs } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import type { LightboxImageItem } from "../../lib/topicImages";
@@ -51,7 +51,6 @@ export interface MarkdownContentProps {
   topicId?: string;
   basePath?: string;
   agents?: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   works?: readonly Work[];
   streaming?: boolean;
   compact?: boolean;
@@ -320,7 +319,6 @@ function useMarkdownRenderContext({
   topicId,
   basePath,
   agents,
-  friendTargets,
   works,
   streaming,
   disableMentions,
@@ -374,7 +372,6 @@ function useMarkdownRenderContext({
     isEn,
     L,
     mentionAliasTable,
-    friendTargets,
     worksBySlug,
     topicTitles: topicLinkCtx.topicTitles,
     onSelectTopic: untrusted ? undefined : topicLinkCtx.onSelectTopic,
@@ -404,7 +401,6 @@ function useMarkdownRenderContext({
       untrusted,
       resolvedLocale,
       mentionAliasTable,
-      friendTargets,
       worksBySlug,
       topicLinkCtx.topicTitles,
       topicLinkCtx.loopTitles,

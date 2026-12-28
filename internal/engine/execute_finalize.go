@@ -515,6 +515,9 @@ func (tr *turnRunner) applyFinalStatus(
 			if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
 				replyTo := strings.TrimSpace(tr.task.trigger.SenderName)
 				tr.e.notifyGroupReply(context.Background(), tr.task.topicID, tr.agent, replyTo, *msg)
+			} else if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) {
+				replyTo := friendDirectOutboundReplyTo(tr.task.trigger)
+				tr.e.notifyFriendDirectReply(context.Background(), tr.task.topicID, tr.agent, replyTo, *msg)
 			}
 			// Long-term memory extraction is triggered when a local user public message is
 			// persisted (engine/post.go + engine/queue.go), never on reply completion.

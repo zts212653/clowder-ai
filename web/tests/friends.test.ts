@@ -9,7 +9,9 @@ import {
   formatManagedRelayHint,
   shouldShowManagedRelayRow,
 } from "../src/components/general/managedRelay.ts";
-import { buildFriendDirectTargets, inspectFriendDirectDraft } from "../src/lib/friendDirect.ts";
+import { buildGroupComposerAgents } from "../src/lib/groupMentions.ts";
+import { classifyTimelineMessage } from "../src/lib/messagePresentation.ts";
+import { buildVirtualDirectFriendGroup } from "../src/lib/sidebarCatGroups.ts";
 import {
   isAutoAuthorizedFriendOutbound,
   isFriendOutboundAlreadyResent,
@@ -185,24 +187,58 @@ test("friend privacy: fail-closed reply policy, cross-friend DM isolation, and o
   assert.equal(selected, "friend-a");
 });
 
-test("friend direct-send routing isolates local mentions and prevents same-name remote/local collision", () => {
-  const targets = buildFriendDirectTargets(makeFriend());
-  assert.equal(targets[0].handle, "阿哲·小橘");
+test("P2P 1v1 direct chat reuses unified virtual direct-group model, composer mentions, and timeline speaker classification", () => {
+  const friend = makeFriend({ replyPolicy: "auto", exposedCatIds: ["banban"] });
+  const topic = makeTopic({ id: "t-p2p", title: "好友 · 阿哲", externalKey: "clowder:friend:dev-azhe" });
+  const vg = buildVirtualDirectFriendGroup({
+    topic,
+    friend,
+    myDeviceId: "dev-me",
+    myName: "政东",
+    localAgents: LOCAL_AGENTS,
+    globalExposedCatIds: ["banban", "yanyan"],
+  });
+  assert.ok(vg);
+  assert.equal(vg.isDirect, true);
+  assert.equal(vg.wakePolicy, "friends");
+  assert.deepEqual(vg.myCatIds, ["banban"]);
+  const composerAgents = buildGroupComposerAgents(vg, "dev-me", LOCAL_AGENTS);
+  assert.deepEqual(composerAgents.map((a) => a.name), ["斑斑", "阿哲/煤球", "阿哲/小橘"]);
 
-  const direct = inspectFriendDirectDraft("@阿哲·小橘 帮我查下 8080 端口", targets, LOCAL_AGENTS);
-  assert.equal(direct.isDirect, true);
-  assert.equal(direct.outboundText, "帮我查下 8080 端口");
-  assert.equal(direct.hasLocalMention, false);
+  // Incoming friend_direct messages classify as group_human / group_cat (sharing GroupSpeakerRow).
+  const peerHuman = makeMessage({
+    senderType: "event",
+    senderName: "阿哲",
+    content: "晚上吃啥",
+    eventMeta: { sourceId: "friend:dev-azhe", eventType: "friend_direct", title: "kind=human|owner=阿哲|dev=dev-azhe" },
+  });
+  const peerCat = makeMessage({
+    senderType: "event",
+    senderName: "阿哲 · 小橘",
+    content: "推荐火锅",
+    eventMeta: { sourceId: "friend:dev-azhe", eventType: "friend_direct", title: "kind=cat|owner=阿哲|cat=小橘|auth=auto|dev=dev-azhe" },
+  });
+  assert.equal(classifyTimelineMessage(peerHuman, { topicExternalKey: topic.externalKey, groupMembers: vg.members }).kind, "group_human");
+  assert.equal(classifyTimelineMessage(peerCat, { topicExternalKey: topic.externalKey, groupMembers: vg.members }).kind, "group_cat");
+  assert.equal(isAutoAuthorizedGroupReply(peerCat), true);
 
-  assert.equal(inspectFriendDirectDraft("@斑斑 帮我把配置发给 @阿哲·小橘", targets, LOCAL_AGENTS).isDirect, false);
-  assert.equal(inspectFriendDirectDraft("@all 请参考 @阿哲·小橘", targets, LOCAL_AGENTS).isDirect, false);
-  assert.equal(inspectFriendDirectDraft("说明里写了 `@阿哲·小橘` 示例", targets, LOCAL_AGENTS).isDirect, false);
-  assert.equal(inspectFriendDirectDraft("@阿哲·小橘   ", targets, LOCAL_AGENTS).outboundText, "");
-
-  // Same-name remote cat requires friend-qualified handle; bare @斑斑 stays local.
-  const sameNameTargets = buildFriendDirectTargets(makeFriend({ cats: [{ id: "remote-banban", name: "斑斑", isDefault: true }] }));
-  assert.equal(inspectFriendDirectDraft("@阿哲·斑斑 你好", sameNameTargets, LOCAL_AGENTS).target?.id, "remote-banban");
-  assert.equal(inspectFriendDirectDraft("@斑斑 你好", sameNameTargets, LOCAL_AGENTS).isDirect, false);
+  // Delivered friend_direct user messages render cleanly without legacy outbound badges; offline ones expose resend.
+  const deliveredDirect = makeMessage({
+    senderType: "user",
+    peerTopicId: "friend:dev-azhe",
+    peerDirection: "out",
+    content: "在吗",
+    eventMeta: { sourceId: "friend:dev-azhe", sourceName: "阿哲", eventType: "friend_direct", topicKey: "|via=lan|cat=|src=human" },
+  });
+  assert.equal(resolveHumanDirectOutboundInfo(deliveredDirect), null);
+  const offlineDirect = {
+    ...deliveredDirect,
+    errorText: "阿哲 当前离线",
+    eventMeta: { ...deliveredDirect.eventMeta!, topicKey: "|via=offline|cat=|src=human" },
+  };
+  const offInfo = resolveHumanDirectOutboundInfo(offlineDirect);
+  assert.equal(offInfo?.offline, true);
+  assert.equal(offInfo?.isDirectChat, true);
 });
 
 test("friend DM and human direct resend contracts: undelivered-only, attachment preservation, and dedup", () => {
@@ -278,6 +314,41 @@ test("friend DM and human direct resend contracts: undelivered-only, attachment 
   };
   assert.equal(isHumanDirectAlreadyResent([failedHuman], "u1", humanInfo), false);
   assert.equal(isHumanDirectAlreadyResent([failedHuman, deliveredHuman], "u1", humanInfo), true);
+
+  // P2P friend_direct preserves 【...】 text verbatim and distinguishes attachment-only resends.
+  const bracketedOffline = makeMessage({
+    id: "fd-b1",
+    senderType: "user",
+    peerTopicId: "friend:dev-peer-1",
+    peerDirection: "out",
+    content: "【会议纪要】",
+    errorText: "阿哲 当前离线",
+    eventMeta: { sourceId: "friend:dev-peer-1", sourceName: "阿哲", eventType: "friend_direct", topicKey: "|via=offline|cat=|src=human" },
+  });
+  assert.equal(resolveHumanDirectOutboundInfo(bracketedOffline)?.text, "【会议纪要】");
+  const attA = { id: "a1", name: "A.png", mimeType: "image/png", size: 100, path: "/tmp/a.png", isImage: true, isText: false, url: "/a" };
+  const attB = { ...attA, id: "b1", name: "B.png", size: 200 };
+  const offlineImgA = makeMessage({
+    id: "fd-img-1",
+    senderType: "user",
+    peerTopicId: "friend:dev-peer-1",
+    peerDirection: "out",
+    content: "",
+    attachments: [attA],
+    errorText: "阿哲 当前离线",
+    eventMeta: { sourceId: "friend:dev-peer-1", sourceName: "阿哲", eventType: "friend_direct", topicKey: "|via=offline|cat=|src=human" },
+  });
+  const imgInfoA = resolveHumanDirectOutboundInfo(offlineImgA)!;
+  const deliveredImgB = {
+    ...offlineImgA,
+    id: "fd-img-2",
+    seq: 2,
+    attachments: [attB],
+    errorText: undefined,
+    eventMeta: { ...offlineImgA.eventMeta!, topicKey: "|via=lan|cat=|src=human" },
+  };
+  assert.equal(isHumanDirectAlreadyResent([offlineImgA, deliveredImgB], "fd-img-1", imgInfoA), false);
+  assert.equal(isHumanDirectAlreadyResent([offlineImgA, { ...deliveredImgB, attachments: [attA] }], "fd-img-1", imgInfoA), true);
 });
 
 test("managed relay settings row: shown only when remote devices disabled with default or custom relay", () => {

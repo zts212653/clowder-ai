@@ -1,5 +1,4 @@
 import {
-  ArrowUpRight,
   FileCode2,
   FileText,
   Film,
@@ -11,7 +10,6 @@ import {
 } from "lucide-react";
 import type { RefObject } from "react";
 import type { CompletionKind } from "../../lib/composerCompletion";
-import { friendDirectTargetToAgent } from "../../lib/friendDirect";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import type { HashCandidate, MentionCandidate } from "./useComposerCompletion";
@@ -40,38 +38,6 @@ function MentionCandidateRow({
   onSelect: () => void;
 }) {
   const { L } = useI18n();
-  if (item.friendTarget) {
-    const ft = item.friendTarget;
-    return (
-      <button
-        type="button"
-        className={`mention-item is-member is-friend-target${selected ? " is-selected" : ""}`}
-        title={item.sub || undefined}
-        onMouseEnter={onHover}
-        onMouseDown={(e) => {
-          e.preventDefault();
-          onSelect();
-        }}
-      >
-        <span className="mention-member-left">
-          <AgentAvatar agent={friendDirectTargetToAgent(ft)} size={AVATAR_SIZE.control} />
-          <span className="mention-member-stack">
-            <span className="mention-member-top">
-              <strong className="mention-item-handle">@{item.handle}</strong>
-              {ft.isDefault && (
-                <span className="mention-friend-tag">{L("直传 · 默认", "Direct · Default")}</span>
-              )}
-              {!ft.isDefault && (
-                <span className="mention-friend-tag">{L("直传", "Direct")}</span>
-              )}
-            </span>
-            {item.subModel && <span className="mention-member-model">{item.subModel}</span>}
-          </span>
-        </span>
-        <ArrowUpRight size={13} className="mention-friend-ico" />
-      </button>
-    );
-  }
   const quotaHint = item.agent?.quotaExhausted
     ? item.agent.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
     : "";

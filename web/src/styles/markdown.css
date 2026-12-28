@@ -699,21 +699,11 @@ button.md-loop-ref:hover {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 32%, transparent);
 }
 
-.md-mention-chip.is-group,
-.md-mention-chip.is-friend {
+.md-mention-chip.is-group {
   padding-left: 5.5px;
   color: var(--blue);
   background-color: var(--blue-tint);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 24%, transparent);
-}
-
-.md-mention-chip.is-friend {
-  padding-left: 4.5px;
-}
-
-:root[data-theme="dark"] .md-mention-chip.is-friend {
-  background-color: color-mix(in srgb, var(--blue) 22%, rgba(255, 255, 255, 0.06));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 36%, transparent);
 }
 
 .md-mention-chip > .agent-avatar-wrap,

@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowUpRight,
   Bell,
   CornerUpLeft,
   FileText,
@@ -36,7 +35,6 @@ import {
   findInlineTokensInText,
   GROUP_DISPLAY_LABELS,
   MODE_DISPLAY_LABELS,
-  type FriendChipTarget,
   type MentionAliasEntry,
 } from "../../lib/composerHighlight";
 import {
@@ -81,7 +79,6 @@ export interface MarkdownRenderContext {
   isEn: boolean;
   L: <T = string>(zh: T, en: T) => T;
   mentionAliasTable: readonly MentionAliasEntry[];
-  friendTargets?: readonly FriendChipTarget[];
   worksBySlug: Map<string, Work>;
   topicTitles: ReadonlyMap<string, string>;
   onSelectTopic?: (topicId: string, messageId?: string) => void;
@@ -309,7 +306,7 @@ export function decorateMentions(
       !ctx.disableMentions &&
       (child.includes("@") || child.includes("#") || child.toLowerCase().includes("clowder://topic/") || child.toLowerCase().includes("clowder://loop/"));
     if (!hasMention) return decorateCatEmotesInText(child, `em-${idx}`);
-    const matches = findInlineTokensInText(child, ctx.mentionAliasTable, { friendTargets: ctx.friendTargets });
+    const matches = findInlineTokensInText(child, ctx.mentionAliasTable);
     if (matches.length === 0) return decorateCatEmotesInText(child, `em-${idx}`);
 
     const parts: ReactNode[] = [];
@@ -334,26 +331,6 @@ export function decorateMentions(
           insideLink || ctx.untrusted
             ? rawToken
             : renderLoopRefChip(m.loopRef.loopId, m.loopRef.label, ctx, `lp-${idx}-${m.start}`),
-        );
-      } else if (m.kind === "friend" && m.friendTarget) {
-        const ft = m.friendTarget;
-        const avatarAgent = {
-          displayName: ft.catName || ft.friendName,
-          name: ft.catName || ft.friendName,
-          avatar: ft.avatar,
-          color: ft.color,
-          adapter: ft.adapter,
-        };
-        parts.push(
-          <span
-            key={`f-${idx}-${m.start}`}
-            className="md-mention-chip is-friend"
-            title={rawToken}
-          >
-            <ArrowUpRight size={11.5} className="md-mention-ico" />
-            <AgentAvatar agent={avatarAgent} size={AVATAR_SIZE.text} />
-            <span>{ft.displayLabel}</span>
-          </span>,
         );
       } else if (m.kind === "mention" && m.agent) {
         parts.push(

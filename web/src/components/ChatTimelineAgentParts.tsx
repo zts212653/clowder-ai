@@ -18,7 +18,6 @@ import type {
   Work,
   WorkCardRef,
 } from "../lib/api";
-import type { FriendChipTarget } from "../lib/composerHighlight";
 import { isProactiveRoutingNote, parseProactiveRoutingNote } from "../lib/companionDisplay";
 import { useI18n } from "../lib/i18n";
 import { parseFriendEventTopicKey } from "../lib/friendDm";
@@ -154,7 +153,6 @@ interface AgentTimelineBlocksProps {
   timelineBlocks: MessageTimelineBlock[];
   topicId: string;
   agents: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   works?: readonly Work[];
   drawerModelLine: string;
   silentHint?: string;
@@ -211,7 +209,6 @@ function AgentTimelineBlockItem({
         content={block.text}
         topicId={props.topicId}
         agents={props.agents}
-        friendTargets={props.friendTargets}
         works={props.works}
         streaming={showCaret}
         onOpenFile={props.onOpenFile}
@@ -539,7 +536,6 @@ export function EventMessageRow({
   m,
   topicId,
   agents,
-  friendTargets,
   works,
   isHighlighted,
   onOpenFile,
@@ -549,7 +545,6 @@ export function EventMessageRow({
   m: Message;
   topicId: string;
   agents: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   works?: readonly Work[];
   isHighlighted: boolean;
   onOpenFile: (fileRef: string) => void;
@@ -614,7 +609,6 @@ export function EventMessageRow({
             content={m.content}
             topicId={topicId}
             agents={agents}
-            friendTargets={friendTargets}
             works={works}
             compact
             untrusted={!m.eventMeta?.local}

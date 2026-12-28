@@ -368,6 +368,10 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		s.handlePostGroupTopicMessage(w, r, tp, body.SenderName, body.Content, attachments)
 		return
 	}
+	if tpErr == nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		s.handlePostFriendDirectMessage(w, r, tp, body.SenderName, body.Content, attachments)
+		return
+	}
 	senderName := strings.TrimSpace(body.SenderName)
 	if senderName == "" {
 		senderName = s.resolveUserProfile(r.Context()).Name
@@ -652,9 +656,15 @@ func (s *Server) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if tp, err := s.store.GetTopic(r.Context(), topicID); err == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		writeJSON(w, http.StatusOK, s.previewGroupRouting(r.Context(), tp, body.Content))
-		return
+	if tp, err := s.store.GetTopic(r.Context(), topicID); err == nil {
+		if store.IsGroupTopicExternalKey(tp.ExternalKey) {
+			writeJSON(w, http.StatusOK, s.previewGroupRouting(r.Context(), tp, body.Content))
+			return
+		}
+		if store.IsFriendTopicExternalKey(tp.ExternalKey) {
+			writeJSON(w, http.StatusOK, s.previewFriendDirectRouting(r.Context(), tp, body.Content))
+			return
+		}
 	}
 	dec, err := s.engine.PreviewRouting(r.Context(), topicID, body.Content)
 	if err != nil {

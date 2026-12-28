@@ -459,11 +459,6 @@
   color: var(--danger);
 }
 
-.msg-icon-btn.is-direct-continue:hover {
-  color: var(--blue);
-  background: var(--blue-tint);
-}
-
 /* Dedicated friend topic glass-box row (flat, quiet, zero fold/usage/retry chrome) */
 .friend-glass-row {
   display: flex;

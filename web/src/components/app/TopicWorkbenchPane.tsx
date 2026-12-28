@@ -26,6 +26,7 @@ import {
   api,
   groupIdFromTopic,
   isCompanionDailyTopic,
+  isFriendTopic,
   isGroupTopic,
   type Approval,
   type CatGroupView,
@@ -34,7 +35,12 @@ import {
   type Work,
 } from "../../lib/api";
 import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
-import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
+import { extractFriendDeviceIdFromTopic } from "../../lib/friendPrivacy";
+import {
+  buildVirtualDirectFriendGroup,
+  isDirectFriendGroup,
+  isVirtualFriendDirectGroup,
+} from "../../lib/sidebarCatGroups";
 import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { writeLastNewTopicLeadAgentId } from "../../lib/newTopicPrefs";
 import { toast } from "../../lib/toast";
@@ -176,14 +182,29 @@ function TopicChatSlot(
     extras.companion?.config.topicId,
   );
   const activeGroupMyId = extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "";
-  const isActiveDirectGroup = Boolean(activeGroup && isDirectFriendGroup(activeGroup, activeGroupMyId));
-  const handleRename = activeGroup
+  const virtualDirectGroup =
+    !activeGroup && isFriendTopic(activeTopic)
+      ? buildVirtualDirectFriendGroup({
+          topic: activeTopic,
+          friend: extras.friendsSnapshot?.friends.find(
+            (f) => f.deviceId === extractFriendDeviceIdFromTopic(activeTopic),
+          ),
+          myDeviceId: activeGroupMyId,
+          myName: extras.friendsSnapshot?.profile.displayName,
+          myAvatar: extras.friendsSnapshot?.profile.avatar,
+          localAgents: workspace.agents,
+          globalExposedCatIds: extras.friendsSnapshot?.profile.exposedCatIds,
+        })
+      : null;
+  const effectiveGroup = activeGroup ?? virtualDirectGroup;
+  const isActiveDirectGroup = Boolean(effectiveGroup && isDirectFriendGroup(effectiveGroup, activeGroupMyId));
+  const handleRename = effectiveGroup
     ? isActiveDirectGroup
       ? async () => {}
       : async (nextTitle: string) => {
           const clean = nextTitle.trim();
-          if (!clean || clean === activeGroup.name) return;
-          const updated = await api.updateGroup(activeGroup.id, { name: clean });
+          if (!clean || clean === effectiveGroup.name) return;
+          const updated = await api.updateGroup(effectiveGroup.id, { name: clean });
           extras.setGroupsSnapshot((prev) =>
             prev
               ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) }
@@ -284,14 +305,24 @@ function TopicChatSlot(
       friendsSnapshot={extras.friendsSnapshot}
       onTightenFriendPolicy={onTightenFriendPolicy}
       groupCtx={
-        activeGroup
+        effectiveGroup
           ? {
-              group: activeGroup,
-              myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
+              group: effectiveGroup,
+              myDeviceId: activeGroupMyId,
               friends: extras.friendsSnapshot?.friends,
               onOpenInvite: onOpenGroupInvite,
-              onOpenSafetySettings: onOpenGroupSafetySettings,
-              onTightenWakePolicy: onTightenGroupWakePolicy,
+              onOpenSafetySettings: isVirtualFriendDirectGroup(effectiveGroup)
+                ? () => {
+                    const peerId = extractFriendDeviceIdFromTopic(activeTopic);
+                    if (peerId) void onTightenFriendPolicy(peerId);
+                  }
+                : onOpenGroupSafetySettings,
+              onTightenWakePolicy: isVirtualFriendDirectGroup(effectiveGroup)
+                ? async () => {
+                    const peerId = extractFriendDeviceIdFromTopic(activeTopic);
+                    if (peerId) await onTightenFriendPolicy(peerId);
+                  }
+                : onTightenGroupWakePolicy,
             }
           : null
       }

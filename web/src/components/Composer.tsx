@@ -39,10 +39,6 @@ import {
   type DraftAttachment,
   type TopicDraft,
 } from "../lib/draftStore";
-import {
-  inspectFriendDirectDraft,
-  type FriendDirectTarget,
-} from "../lib/friendDirect";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import type { LightboxOpenRequest } from "../lib/topicImages";
@@ -88,7 +84,6 @@ interface ComposerProps {
   isCatGroup?: boolean;
   isDirectFriendChat?: boolean;
   agents: Agent[];
-  friendTargets?: readonly FriendDirectTarget[];
   works?: readonly Work[];
   topicTitles?: ReadonlyMap<string, string>;
   onEnsureTopicTitles?: (topicIds: readonly string[]) => void;
@@ -100,7 +95,6 @@ interface ComposerProps {
   queue?: TopicQueueSnapshot | null;
   onQueueChange?: (next: TopicQueueSnapshot) => void;
   onSend: (content: string, attachmentIds: string[], delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
-  onDirectSend?: (target: FriendDirectTarget, text: string, snapshot: TopicDraft) => Promise<void>;
   onCancel?: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   leftSlot?: ReactNode;
   autoFocus?: boolean;
@@ -115,8 +109,6 @@ function resolveComposerPresentation({
   hasProjects,
   isCatGroup,
   isDirectFriendChat,
-  hasFriendTargets,
-  activeDirectTarget,
   styleCopy,
   highlightSegments,
   effectiveRoutingPreview,
@@ -129,8 +121,6 @@ function resolveComposerPresentation({
   hasProjects: boolean;
   isCatGroup: boolean;
   isDirectFriendChat: boolean;
-  hasFriendTargets: boolean;
-  activeDirectTarget: FriendDirectTarget | null;
   styleCopy: StyleCopy;
   highlightSegments: HighlightSegment[];
   effectiveRoutingPreview: RoutingDecision | null;
@@ -142,46 +132,34 @@ function resolveComposerPresentation({
       ? sending
         ? L("创建中…", "Creating…")
         : L("发送", "Send")
-      : activeDirectTarget
-        ? L(`直传给 ${activeDirectTarget.displayLabel}`, `Direct-send to ${activeDirectTarget.displayLabel}`)
-        : queueAwareBusy
-          ? L("立刻插入", "Steer now")
-          : L("发送", "Send");
+      : queueAwareBusy
+        ? L("立刻插入", "Steer now")
+        : L("发送", "Send");
 
   const placeholder =
     variant === "draft"
       ? styleCopy.composerDraftPlaceholder
-      : activeDirectTarget
+      : queueAwareBusy
         ? L(
-            `直传给 ${activeDirectTarget.displayLabel}（发完自动回到本机对话）…`,
-            `Direct message to ${activeDirectTarget.displayLabel} (returns to local cat after send)…`,
+            `回车立刻插入，${queueShortcutLabel} 排入队列…`,
+            `Enter to steer now, ${queueShortcutLabel} to queue…`,
           )
-        : queueAwareBusy
-          ? L(
-              `回车立刻插入，${queueShortcutLabel} 排入队列…`,
-              `Enter to steer now, ${queueShortcutLabel} to queue…`,
-            )
-          : isCatGroup
-            ? isDirectFriendChat
-              ? L(
-                  "直接聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
-                  "Chat directly without waking cats; type @ or click a cat avatar in topbar to wake…",
-                )
-              : L(
-                  "群里自由聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
-                  "Chat freely without waking cats; type @ or click a cat avatar in topbar to wake…",
-                )
-            : hasFriendTargets
+        : isCatGroup
+          ? isDirectFriendChat
             ? L(
-                "输入消息由本机猫代转，或输入 @ / 点顶栏对方猫头像本条直传…",
-                "Message your local cat to relay, or @ / click friend's cat in topbar to send directly…",
+                "直接聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
+                "Chat directly without waking cats; type @ or click a cat avatar in topbar to wake…",
               )
-            : hasProjects
-              ? styleCopy.composerProjectPlaceholder
-              : styleCopy.composerDefaultPlaceholder;
+            : L(
+                "群里自由聊天（不唤醒猫），输入 @ 或点顶栏猫头像点名唤醒…",
+                "Chat freely without waking cats; type @ or click a cat avatar in topbar to wake…",
+              )
+          : hasProjects
+            ? styleCopy.composerProjectPlaceholder
+            : styleCopy.composerDefaultPlaceholder;
 
   const placeholderContent =
-    variant !== "draft" && queueAwareBusy && !activeDirectTarget ? (
+    variant !== "draft" && queueAwareBusy ? (
       <>
         <kbd className="composer-placeholder-kbd">
           <ReturnKeyIcon size={11.5} />
@@ -196,25 +174,18 @@ function resolveComposerPresentation({
     ) : undefined;
 
   const hasExplicitMentionToken = highlightSegments.some(
-    (seg) => seg.kind === "mention" || seg.kind === "group" || seg.kind === "friend",
+    (seg) => seg.kind === "mention" || seg.kind === "group",
   );
   const isSteerable =
-    !activeDirectTarget &&
     variant === "chat" &&
     (Boolean(effectiveRoutingPreview?.steeredAgentIds?.length) ||
       (activeAgents.length > 0 && !hasExplicitMentionToken && !effectiveRoutingPreview?.explicit));
   const isMultiTarget = Boolean(
-    !activeDirectTarget &&
-      effectiveRoutingPreview?.explicit &&
+    effectiveRoutingPreview?.explicit &&
       (effectiveRoutingPreview?.targetAgentIds?.length ?? 0) >= 2,
   );
   const boxClassName = [
     "composer-box",
-    activeDirectTarget
-      ? activeDirectTarget.status === "offline"
-        ? "is-friend-direct-offline"
-        : "is-friend-direct"
-      : "",
     isSteerable ? "is-steerable" : "",
     !isSteerable && isMultiTarget ? "is-multi-target" : "",
   ]
@@ -314,7 +285,6 @@ interface ComposerBoxContentProps {
   attachments: ReturnType<typeof useComposerAttachments>;
   completion: ReturnType<typeof useComposerCompletion>;
   activeAgentItems: Agent[];
-  activeDirectTarget: FriendDirectTarget | null;
   effectiveRoutingPreview: RoutingDecision | null;
   queueAwareBusy: boolean;
   canSend: boolean;
@@ -418,7 +388,6 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         placeholder={presentation.placeholder}
         placeholderContent={presentation.placeholderContent}
         agents={c.availAgents}
-        friendTargets={props.friendTargets}
         presets={c.presets}
         works={props.works ?? []}
         topicTitles={c.effectiveTopicTitles}
@@ -449,8 +418,6 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         isCatGroup={props.isCatGroup ?? false}
         leftSlot={props.leftSlot}
         availAgents={c.availAgents}
-        friendTargets={props.friendTargets}
-        activeDirectTarget={c.activeDirectTarget}
         harnesses={props.harnesses ?? []}
         agentEfforts={props.agentEfforts}
         onChangeAgentEfforts={props.onChangeAgentEfforts}
@@ -513,19 +480,11 @@ function useComposerSubmitState({
   const {
     variant = "chat",
     hasProjects = false,
-    friendTargets = [],
     works = [],
     activeAgents = [],
     queue = null,
     onSend,
-    onDirectSend,
   } = props;
-
-  const directInspection = useMemo(
-    () => inspectFriendDirectDraft(draft.text, friendTargets, availAgents, presets),
-    [draft.text, friendTargets, availAgents, presets],
-  );
-  const activeDirectTarget = directInspection.isDirect ? directInspection.target : null;
 
   const highlightSegments = useMemo(
     () =>
@@ -537,9 +496,8 @@ function useComposerSubmitState({
         works,
         effectiveTopicTitles,
         loopTitles,
-        friendTargets,
       ),
-    [draft.text, availAgents, presets, works, effectiveTopicTitles, loopTitles, friendTargets],
+    [draft.text, availAgents, presets, works, effectiveTopicTitles, loopTitles],
   );
   const readyAttachments = useMemo(
     () => draft.attachments.filter((a) => a.status === "ready" && a.server?.id),
@@ -547,28 +505,17 @@ function useComposerSubmitState({
   );
   const hasUploading = draft.attachments.some((a) => a.status === "uploading");
   const hasErrorAttachment = draft.attachments.some((a) => a.status === "error");
-  const canSend = activeDirectTarget
-    ? !sending && Boolean(onDirectSend) && directInspection.outboundText.length > 0
-    : !sending &&
-      !hasUploading &&
-      !hasErrorAttachment &&
-      (draft.text.trim().length > 0 || readyAttachments.length > 0);
+  const canSend =
+    !sending &&
+    !hasUploading &&
+    !hasErrorAttachment &&
+    (draft.text.trim().length > 0 || readyAttachments.length > 0);
   const queueAwareBusy = variant === "chat" && (activeAgents.length > 0 || Boolean(queue?.paused));
 
   const handleSubmit = async (explicitDelivery?: DeliveryMode) => {
     if (!canSend) return;
     setSelection({ start: 0, end: 0 });
     editorRef.current?.clearHistory();
-    if (activeDirectTarget && onDirectSend) {
-      const target = activeDirectTarget;
-      const outboundText = directInspection.outboundText;
-      await sendDraft(
-        props.draftKey,
-        draft,
-        () => onDirectSend(target, outboundText, draft),
-      );
-      return;
-    }
     const delivery = explicitDelivery ?? "auto";
     await sendDraft(
       props.draftKey,
@@ -584,8 +531,6 @@ function useComposerSubmitState({
     hasProjects,
     isCatGroup: props.isCatGroup ?? false,
     isDirectFriendChat: props.isDirectFriendChat ?? false,
-    hasFriendTargets: friendTargets.length > 0,
-    activeDirectTarget,
     styleCopy: getStyleCopy(uiStyle, resolvedLocale),
     highlightSegments,
     effectiveRoutingPreview,
@@ -593,7 +538,7 @@ function useComposerSubmitState({
     L,
   });
 
-  return { hasUploading, canSend, queueAwareBusy, activeDirectTarget, handleSubmit, presentation };
+  return { hasUploading, canSend, queueAwareBusy, handleSubmit, presentation };
 }
 
 function useComposerEditorState(draftKey: string, topicId?: string) {
@@ -662,7 +607,7 @@ function useComposerController(props: ComposerProps) {
     variant, topicId, hasProjects: props.hasProjects ?? false, isCatGroup: props.isCatGroup ?? false, draftText: ed.draft.text,
     draftRef: ed.draftRef, selection: ed.selection, setSelection: ed.setSelection,
     isFocused: ed.isFocused, setIsFocused: ed.setIsFocused, availAgents,
-    friendTargets: props.friendTargets, harnesses,
+    harnesses,
     agentEfforts: props.agentEfforts, works, editorRef: ed.editorRef,
     composingRef: ed.composingRef, onDraftChange: ed.onDraftChange,
     onClearSendError: ed.clearSendError,
@@ -729,7 +674,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       attachments={ctrl.attachments}
       completion={ctrl.completion}
       activeAgentItems={ctrl.activeAgentItems}
-      activeDirectTarget={ctrl.activeDirectTarget}
       effectiveRoutingPreview={ctrl.effectiveRoutingPreview}
       queueAwareBusy={ctrl.queueAwareBusy}
       canSend={ctrl.canSend}

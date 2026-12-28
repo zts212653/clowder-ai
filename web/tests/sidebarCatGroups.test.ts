@@ -145,4 +145,34 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
   assert.equal(byKey.get("group:g2")?.name, "好友 · LocalRemark");
   assert.equal(byKey.get("group:g2")?.friend?.name, "LocalRemark");
   assert.equal(byKey.get("group:g4")?.isDirect, false);
+
+  // 6. Legacy P2P friend topic deduplicates out when an active 2-person direct group exists for the same peer,
+  //    unless the legacy topic itself has unread messages or is currently selected.
+  const legacyBob = makeTopic({ id: "leg-bob", title: "好友 · Bob", externalKey: "clowder:friend:dev-bob", unreadCount: 0 });
+  const legacyOther = makeTopic({ id: "leg-other", title: "好友 · Other", externalKey: "clowder:friend:dev-other", unreadCount: 0 });
+  const deduped = buildSidebarSocialItems({
+    groups: [g1],
+    friendTopics: [legacyBob, legacyOther],
+    myDeviceId: "dev-me",
+    friendPrefix: "好友 · ",
+    friendsByDeviceId: friends,
+    topicsById: new Map([["leg-bob", legacyBob], ["leg-other", legacyOther]]),
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(deduped.some((x) => x.key === "friend:leg-bob"), false);
+  assert.equal(deduped.some((x) => x.key === "friend:leg-other"), true);
+
+  const unreadLegacyBob = { ...legacyBob, unreadCount: 1 };
+  const withUnread = buildSidebarSocialItems({
+    groups: [g1],
+    friendTopics: [unreadLegacyBob],
+    myDeviceId: "dev-me",
+    friendPrefix: "好友 · ",
+    friendsByDeviceId: friends,
+    topicsById: new Map([["leg-bob", unreadLegacyBob]]),
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(withUnread.some((x) => x.key === "friend:leg-bob"), true);
 });

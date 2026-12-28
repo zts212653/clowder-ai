@@ -384,13 +384,6 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 }
 
 func resolveLocalGroupWakeTargets(ev friends.IncomingMessageEvent, myDeviceID string) []string {
-	if myDeviceID == "" || len(ev.Group.MyCatIDs) == 0 || len(ev.Wire.Mentions) == 0 {
-		return nil
-	}
-	myAllowed := make(map[string]struct{}, len(ev.Group.MyCatIDs))
-	for _, id := range ev.Group.MyCatIDs {
-		myAllowed[strings.TrimSpace(id)] = struct{}{}
-	}
 	var myMemberCats []store.CatGroupCat
 	for _, m := range ev.Members {
 		if m.DeviceID == myDeviceID {
@@ -398,34 +391,7 @@ func resolveLocalGroupWakeTargets(ev friends.IncomingMessageEvent, myDeviceID st
 			break
 		}
 	}
-	out := make([]string, 0)
-	seen := make(map[string]struct{})
-	for _, mn := range ev.Wire.Mentions {
-		if mn.DeviceID != myDeviceID {
-			continue
-		}
-		cid := strings.TrimSpace(mn.CatID)
-		if cid == "" {
-			for _, c := range myMemberCats {
-				if strings.EqualFold(strings.TrimSpace(c.Name), strings.TrimSpace(mn.CatName)) {
-					cid = c.ID
-					break
-				}
-			}
-		}
-		if cid == "" {
-			continue
-		}
-		if _, ok := myAllowed[cid]; !ok {
-			continue
-		}
-		if _, dup := seen[cid]; dup {
-			continue
-		}
-		seen[cid] = struct{}{}
-		out = append(out, cid)
-	}
-	return out
+	return resolveMentionedLocalCatIDs(ev.Wire.Mentions, myDeviceID, ev.Group.MyCatIDs, myMemberCats, "")
 }
 
 func (s *Server) handlePostGroupTopicMessage(

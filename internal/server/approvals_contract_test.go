@@ -123,6 +123,21 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	contractFriendTopic, err := eng.EnsureFriendTopic(ctx, "peer-contract-1", "Alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contractFriendMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: contractFriendTopic.ID, SenderType: store.SenderEvent, SenderName: "Alice",
+		Content: "@政东/斑斑 好友直聊契约测试", Status: store.StatusComplete,
+		EventMeta: &store.EventMeta{
+			SourceID: "friend:peer-contract-1", EventType: engine.FriendDirectEventType, TopicKey: "via=relay",
+			Title: "kind=human|owner=Alice|cat=|color=|adapter=|replyTo=|dev=peer-contract-1",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	type actionContractFixture struct {
 		payload              map[string]any
@@ -139,6 +154,11 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 			payload:              map[string]any{"friendDeviceId": "peer-contract-1", "targetCat": "banban", "text": "契约测试消息"},
 			expectLockedMetadata: true,
 			wantPreviewContains:  "收件人",
+		},
+		"friend.wake": {
+			payload:              map[string]any{"friendDeviceId": "peer-contract-1", "messageId": contractFriendMsg.ID, "wakeAgentIds": []string{"mock-cat"}, "senderName": "Alice"},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "待唤醒本机猫",
 		},
 		"group.wake": {
 			payload:              map[string]any{"groupId": contractGroup.ID, "messageId": contractGroupMsg.ID, "wakeAgentIds": []string{"mock-cat"}, "senderName": "Alice"},
@@ -255,11 +275,17 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		} {
 			t.Run(actionType+"/"+mode.name, func(t *testing.T) {
 				var created store.Approval
-				if actionType == groupWakeAction {
-					// External HTTP submission of group.wake must be blocked (403);
+				if actionType == groupWakeAction || actionType == friendWakeAction {
+					// External HTTP submission of group.wake/friend.wake must be blocked (403);
 					// verify metadata lock directly via internal engine.CreateApproval.
+					wakeTopicID := contractGroupTopic.ID
+					wakeMsgID := contractGroupMsg.ID
+					if actionType == friendWakeAction {
+						wakeTopicID = contractFriendTopic.ID
+						wakeMsgID = contractFriendMsg.ID
+					}
 					postJSON(t, h, "/api/v1/approvals", map[string]any{
-						"topicId":     contractGroupTopic.ID,
+						"topicId":     wakeTopicID,
 						"fromAgentId": "mock-cat",
 						"kind":        mode.kind,
 						"actionType":  actionType,
@@ -268,8 +294,8 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 					rawPayload, _ := json.Marshal(fx.payload)
 					var cerr error
 					created, cerr = eng.CreateApproval(ctx, engine.CreateApprovalInput{
-						TopicID:         contractGroupTopic.ID,
-						SourceMessageID: contractGroupMsg.ID,
+						TopicID:         wakeTopicID,
+						SourceMessageID: wakeMsgID,
 						Kind:            store.ApprovalKind(mode.kind),
 						ActionType:      actionType,
 						ActionLabel:     "伪造标签-FORGED-LABEL",

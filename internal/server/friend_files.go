@@ -185,10 +185,11 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 	isFriendTopic := false
 	if strings.TrimSpace(topicID) != "" && s.store != nil {
 		if tp, terr := s.store.GetTopic(ctx, topicID); terr == nil {
-			isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey)
+			isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tp.ExternalKey)
 		}
 	}
 
+	directChat := directHuman && strings.TrimSpace(p.TargetCat) == ""
 	req := friends.SendRequest{
 		ApprovedSHA256: p.FileSHA256,
 		FriendDeviceID: p.FriendDeviceID,
@@ -201,6 +202,7 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 		LocalCatName:   fromCatName,
 		IsFriendTopic:  isFriendTopic,
 		DirectHuman:    directHuman,
+		DirectChat:     directChat,
 	}
 	var outboundAtts []store.Attachment
 	record := s.engine != nil && strings.TrimSpace(topicID) != ""

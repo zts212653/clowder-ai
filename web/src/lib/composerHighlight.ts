@@ -30,7 +30,6 @@ export interface MentionAliasEntry {
 export type HighlightKind =
   | "plain"
   | "mention"
-  | "friend"
   | "group"
   | "mode"
   | "file"
@@ -39,18 +38,6 @@ export type HighlightKind =
   | "loop"
   | "emote";
 
-export interface FriendChipTarget {
-  id: string;
-  friendDeviceId: string;
-  friendName: string;
-  catName: string;
-  handle: string;
-  displayLabel: string;
-  color: string;
-  avatar: string;
-  adapter: string;
-}
-
 export interface HighlightSegment {
   text: string;
   kind: HighlightKind;
@@ -58,7 +45,6 @@ export interface HighlightSegment {
   end: number;
   isChip: boolean;
   agent?: Agent;
-  friendTarget?: FriendChipTarget;
   color?: string;
   fileRef?: CodePathRef;
   fileLabel?: string;
@@ -75,9 +61,8 @@ export interface HighlightSegment {
 export interface InlineTokenMatch {
   start: number;
   end: number;
-  kind: "mention" | "friend" | "group" | "mode" | "topic" | "loop";
+  kind: "mention" | "group" | "mode" | "topic" | "loop";
   agent?: Agent;
-  friendTarget?: FriendChipTarget;
   topicRef?: TopicLinkRef;
   loopRef?: LoopLinkRef;
   emote?: CatEmote;
@@ -273,20 +258,8 @@ function maskRange(chars: string[], start: number, end: number): void {
 function scanMaskedTokens(
   maskedLower: string,
   aliasTable: readonly MentionAliasEntry[],
-  friendTargets: readonly FriendChipTarget[] = [],
 ): InlineTokenMatch[] {
   const matches: InlineTokenMatch[] = [];
-  const friendEntries =
-    friendTargets.length > 0
-      ? [...friendTargets]
-          .map((t) => ({
-            target: t,
-            lower: t.handle.toLowerCase(),
-            codePointLen: Array.from(t.handle).length,
-          }))
-          .filter((e) => e.lower.length > 0)
-          .sort((a, b) => b.codePointLen - a.codePointLen || a.lower.localeCompare(b.lower))
-      : [];
 
   for (let i = 0; i < maskedLower.length; i++) {
     const ch = maskedLower[i];
@@ -308,33 +281,16 @@ function scanMaskedTokens(
       }
       if (matched) continue;
 
-      let bestFriend: { len: number; target: FriendChipTarget } | null = null;
-      for (const fe of friendEntries) {
-        if (rest.startsWith(fe.lower) && isMentionBoundaryAfter(rest, fe.lower.length)) {
-          bestFriend = { len: fe.lower.length, target: fe.target };
-          break;
-        }
-      }
-
-      let bestLocal: { len: number; agent: Agent } | null = null;
       for (const entry of aliasTable) {
         if (
           rest.startsWith(entry.aliasLower) &&
           isMentionBoundaryAfter(rest, entry.aliasLower.length)
         ) {
-          bestLocal = { len: entry.aliasLower.length, agent: entry.agent };
+          const end = i + 1 + entry.aliasLower.length;
+          matches.push({ start: i, end, kind: "mention", agent: entry.agent });
+          i = end - 1;
           break;
         }
-      }
-
-      if (bestFriend && (!bestLocal || bestFriend.len >= bestLocal.len)) {
-        const end = i + 1 + bestFriend.len;
-        matches.push({ start: i, end, kind: "friend", friendTarget: bestFriend.target });
-        i = end - 1;
-      } else if (bestLocal) {
-        const end = i + 1 + bestLocal.len;
-        matches.push({ start: i, end, kind: "mention", agent: bestLocal.agent });
-        i = end - 1;
       }
       continue;
     }
@@ -431,7 +387,6 @@ interface HighlightSpan {
   end: number;
   kind: Exclude<HighlightKind, "plain">;
   agent?: Agent;
-  friendTarget?: FriendChipTarget;
   fileRef?: CodePathRef;
   workRef?: WorkTokenRef;
   work?: Work;
@@ -519,8 +474,7 @@ function buildHighlightSegments(
       end: sp.end,
       isChip: true,
       agent: sp.agent,
-      friendTarget: sp.friendTarget,
-      color: sp.agent?.color ?? sp.friendTarget?.color,
+      color: sp.agent?.color,
       fileRef: sp.fileRef,
       fileLabel: sp.fileRef ? formatFileChipLabel(sp.fileRef) : undefined,
       workRef: sp.workRef,
@@ -554,7 +508,6 @@ export function tokenizeComposerHighlights(
   works: readonly Work[] = [],
   topicTitles?: ReadonlyMap<string, string>,
   loopTitles?: ReadonlyMap<string, string>,
-  friendTargets: readonly FriendChipTarget[] = [],
 ): HighlightSegment[] {
   if (!text) return [];
 
@@ -583,13 +536,12 @@ export function tokenizeComposerHighlights(
   maskHighlightPattern(utf16Chars, RE_EMAIL);
 
   const maskedLower = utf16Chars.join("").toLowerCase();
-  for (const tok of scanMaskedTokens(maskedLower, aliasTable, friendTargets)) {
+  for (const tok of scanMaskedTokens(maskedLower, aliasTable)) {
     spans.push({
       start: tok.start,
       end: tok.end,
       kind: tok.kind,
       agent: tok.agent,
-      friendTarget: tok.friendTarget,
     });
     maskRange(utf16Chars, tok.start, tok.end);
   }
@@ -627,7 +579,7 @@ export function tokenizeComposerHighlights(
 export function findInlineTokensInText(
   text: string,
   aliasTable: readonly MentionAliasEntry[],
-  options: { maskCode?: boolean; friendTargets?: readonly FriendChipTarget[] } = {},
+  options: { maskCode?: boolean } = {},
 ): InlineTokenMatch[] {
   const lower = text.toLowerCase();
   const hasTopicLink = lower.includes("clowder://topic/");
@@ -693,7 +645,6 @@ export function findInlineTokensInText(
   const tokenMatches = scanMaskedTokens(
     utf16Chars.join("").toLowerCase(),
     aliasTable,
-    options.friendTargets,
   );
   if (extraMatches.length === 0) return tokenMatches;
   return [...extraMatches, ...tokenMatches].sort((a, b) => a.start - b.start);

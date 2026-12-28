@@ -127,6 +127,7 @@ func (m *Manager) resolvePeerWaiter(reqID string, rep peerReply) {
 // Peer file delivery waits for the recipient to fetch and persist the batch.
 // Only the outer packet kind is visible here. Text and handshake deadlines stay short.
 const PeerFileMessageKind = "file_message"
+const DirectFileChatMessageKind = "direct_file_chat"
 const DeviceFileMessageKind = "device_file_message"
 const GroupFileMessageKind = "group_file_push"
 const PeerFileDeliveryTimeout = 90 * time.Second
@@ -138,7 +139,10 @@ func IsPeerFileMessage(raw []byte) bool {
 	if json.Unmarshal(raw, &envelope) != nil {
 		return false
 	}
-	return envelope.Kind == PeerFileMessageKind || envelope.Kind == DeviceFileMessageKind || envelope.Kind == GroupFileMessageKind
+	return envelope.Kind == PeerFileMessageKind ||
+		envelope.Kind == DirectFileChatMessageKind ||
+		envelope.Kind == DeviceFileMessageKind ||
+		envelope.Kind == GroupFileMessageKind
 }
 
 func (m *Manager) handlePeerRecv(ctx context.Context, conn *websocket.Conn, env Envelope) {

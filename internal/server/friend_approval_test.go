@@ -259,9 +259,9 @@ func TestFriendSendApprovalFreezesThreadAtSubmission(t *testing.T) {
 		t.Fatalf("send workA: %+v err=%v", resA, err)
 	}
 
-	friendTopicB, err := stB.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(rmA.Identity().DeviceID()))
+	friendTopicB, err := stB.GetTopicByExternalKey(ctx, store.FriendThreadTopicExternalKey(rmA.Identity().DeviceID(), resA.ThreadID))
 	if err != nil {
-		t.Fatalf("missing B friend topic: %v", err)
+		t.Fatalf("missing B friend thread topic: %v", err)
 	}
 
 	// 2) B proposes reply WITHOUT explicit threadId (and without boundThreadId) while ft_AAA is current.

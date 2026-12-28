@@ -1,4 +1,18 @@
-import type { Agent, Message, Topic } from "./api/topicsTypes.ts";
+import { FRIEND_TOPIC_EXTERNAL_KEY_PREFIX, type Agent, type Message, type Topic } from "./api/topicsTypes.ts";
+
+/** Extracts friend device ID from a dedicated 1v1 friend topic's externalKey. */
+export function extractFriendDeviceIdFromTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): string {
+  const key = topic?.externalKey?.trim() ?? "";
+  if (key.startsWith(FRIEND_TOPIC_EXTERNAL_KEY_PREFIX)) {
+    return key.slice(FRIEND_TOPIC_EXTERNAL_KEY_PREFIX.length).trim();
+  }
+  if (key.startsWith("friend:")) {
+    return key.slice("friend:".length).trim();
+  }
+  return "";
+}
 
 export const MAX_SHARE_NOTE_RUNES = 200;
 export function countUnicodeRunes(text: string): number {

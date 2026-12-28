@@ -424,7 +424,6 @@ function AgentMessageRow({
           timelineBlocks={view.timelineBlocks}
           topicId={env.topicId}
           agents={env.mentionAgents}
-          friendTargets={env.friendTargets}
           works={env.works}
           drawerModelLine={view.drawerModelLine}
           silentHint={silentHint}
@@ -508,7 +507,6 @@ function GroupSpeakerRow({
       content={speakerContent(group, m.content)}
       topicId={env.topicId}
       agents={env.mentionAgents}
-      friendTargets={env.friendTargets}
       works={env.works}
       compact={!isCat}
       untrusted={group.kind !== "dispatch"}
@@ -652,7 +650,6 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         m={m}
         topicId={env.topicId}
         agents={env.mentionAgents}
-        friendTargets={env.friendTargets}
         agentMap={env.agentMap}
         isHighlighted={props.isHighlighted}
         friendReplyPolicy={friendReplyPolicy}
@@ -685,11 +682,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         spawnedTopics={props.spawnedTopics}
         onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
         onSelectTopic={env.canSelectTopic ? actions.onSelectTopic : undefined}
-        friendTargets={env.friendTargets}
-        friendHostCatName={env.friendHostCatName}
         humanDirectAlreadyResent={props.humanDirectAlreadyResent}
-        onContinueDirect={env.canContinueDirect ? actions.onContinueDirect : undefined}
-        onRelayViaLocalCat={env.canRelayViaLocalCat ? actions.onRelayViaLocalCat : undefined}
       />
     );
   }
@@ -702,7 +695,6 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         m={m}
         topicId={env.topicId}
         agents={env.mentionAgents}
-        friendTargets={env.friendTargets}
         works={env.works}
         isHighlighted={props.isHighlighted}
         onOpenFile={actions.onOpenFile}
