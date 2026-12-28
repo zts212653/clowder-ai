@@ -388,6 +388,15 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	pm := plugins.NewManager(filepath.Join(tmpDir, "plugins"), nil)
 	pm.SetBundledDirs(bundledDir)
 	pm.Reload()
+
+	// Seed a stale custom relayUrl + token in relay.json before managed policy is applied,
+	// simulating an intranet user who previously manually configured an older relay port (e.g. 8787).
+	staleURL := "http://127.0.0.1:8787"
+	staleTok := "stale-intranet-tok"
+	if _, err := mgr.UpdateConfig(nil, &staleURL, &staleTok, nil); err != nil {
+		t.Fatalf("seed stale custom relay: %v", err)
+	}
+
 	srv.SetPluginsManager(pm)
 	srv.SetRelayManager(mgr)
 
@@ -402,11 +411,30 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	publicHits.Store(0)
 	h := srv.Handler()
 
-	// 1. Relay status exposes plugin defaultRelayUrl as active default without marking UsingCustom.
+	// 1. Managed mode auto-migrates stale custom relayUrl/token back to plugin defaultRelayUrl.
 	var rStatus relay.StatusView
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/relay/status", nil), http.StatusOK, &rStatus)
-	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.UsingCustom || rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL {
-		t.Fatalf("unexpected relay status with plugin defaultRelayUrl: %+v", rStatus)
+	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.UsingCustom || rStatus.HasToken ||
+		rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL || mgr.RelayAuthToken() != "" {
+		t.Fatalf("unexpected relay status after managed auto-migration: %+v tok=%q", rStatus, mgr.RelayAuthToken())
+	}
+
+	// 1b. Reset-to-default via PUT /api/v1/relay/config remains reachable even when DisableRemoteDevices=true,
+	//     while all other mutations (enabling remote access, setting custom URL or token) remain 403 Forbidden.
+	var resetStatus relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodPut, "/api/v1/relay/config", map[string]any{"relayUrl": "", "clearToken": true}), http.StatusOK, &resetStatus)
+	if resetStatus.UsingCustom || resetStatus.HasToken || resetStatus.RelayURL != intranetSrv.URL {
+		t.Fatalf("unexpected status after reset-to-default: %+v", resetStatus)
+	}
+	for _, blocked := range []map[string]any{
+		{"enabled": true},
+		{"relayUrl": "http://127.0.0.1:19999"},
+		{"relayUrl": "", "token": "injected"},
+		{"deviceName": "renamed"},
+	} {
+		if rec := doReq(t, h, http.MethodPut, "/api/v1/relay/config", blocked); rec.Code != http.StatusForbidden {
+			t.Fatalf("PUT /api/v1/relay/config (%v) expected 403 under DisableRemoteDevices, got %d %s", blocked, rec.Code, rec.Body.String())
+		}
 	}
 
 	// 2. Friends snapshot & card carry the intranet default relay URL, never hitting official relay.
@@ -457,6 +485,28 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: officialURL})
 	if eff := mgr.EffectiveRelayURL(); eff != "" {
 		t.Fatalf("expected empty effective relay when plugin defaultRelayUrl points to blocked official relay, got %q", eff)
+	}
+
+	// 5. Re-entering managed mode from a custom relay auto-migrates persisted custom URL/token back to plugin default;
+	//    and in LAN-only mode (no defaultRelayUrl) with historical enabled=true + custom URL, reset-to-default clears it cleanly.
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: intranetSrv.URL})
+	if _, err := mgr.UpdateConfig(nil, &customURL, &tok, nil); err != nil {
+		t.Fatalf("re-seed custom relay: %v", err)
+	}
+	mgr.SetPolicy(relay.Policy{DisableRemoteDevices: true, DisablePublicRelay: true, DefaultRelayURL: intranetSrv.URL})
+	if st := mgr.Status(); st.UsingCustom || st.HasToken || st.RelayURL != intranetSrv.URL || mgr.RelayAuthToken() != "" {
+		t.Fatalf("expected live managed policy reload to clear custom relay, got %+v tok=%q", st, mgr.RelayAuthToken())
+	}
+	enTrue := true
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true})
+	if _, err := mgr.UpdateConfig(&enTrue, &customURL, &tok, nil); err != nil {
+		t.Fatalf("seed custom+enabled before LAN-only policy: %v", err)
+	}
+	mgr.SetPolicy(relay.Policy{DisableRemoteDevices: true, DisablePublicRelay: true})
+	var lanReset relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodPut, "/api/v1/relay/config", map[string]any{"relayUrl": "", "clearToken": true}), http.StatusOK, &lanReset)
+	if lanReset.UsingCustom || lanReset.HasToken || lanReset.RelayURL != "" {
+		t.Fatalf("expected LAN-only reset-to-default to clear custom relay, got %+v", lanReset)
 	}
 }
 

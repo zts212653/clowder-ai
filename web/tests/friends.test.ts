@@ -3,7 +3,12 @@ import test from "node:test";
 import {
   isAutoAuthorizedGroupReply,
   type FriendView,
+  type RelayStatusView,
 } from "../src/lib/api.ts";
+import {
+  formatManagedRelayHint,
+  shouldShowManagedRelayRow,
+} from "../src/components/general/managedRelay.ts";
 import { buildFriendDirectTargets, inspectFriendDirectDraft } from "../src/lib/friendDirect.ts";
 import {
   isAutoAuthorizedFriendOutbound,
@@ -273,4 +278,37 @@ test("friend DM and human direct resend contracts: undelivered-only, attachment 
   };
   assert.equal(isHumanDirectAlreadyResent([failedHuman], "u1", humanInfo), false);
   assert.equal(isHumanDirectAlreadyResent([failedHuman, deliveredHuman], "u1", humanInfo), true);
+});
+
+test("managed relay settings row: shown only when remote devices disabled with default or custom relay", () => {
+  const base: RelayStatusView = {
+    enabled: false,
+    remoteDisabled: true,
+    publicRelayDisabled: true,
+    connected: true,
+    relayUrl: "http://10.0.0.2:9000",
+    defaultRelayUrl: "http://10.0.0.2:9000",
+    customRelayUrl: "",
+    usingCustom: false,
+    hasToken: false,
+    deviceId: "dev-1",
+    fingerprint: "fp-1",
+    deviceName: "pc",
+    activeSessions: 0,
+    clients: [],
+  };
+  const L = (zh: string, _en: string) => zh;
+
+  assert.equal(shouldShowManagedRelayRow(null), false);
+  assert.equal(shouldShowManagedRelayRow({ ...base, remoteDisabled: false }), false);
+  assert.equal(shouldShowManagedRelayRow({ ...base, defaultRelayUrl: "", relayUrl: "" }), false);
+  assert.equal(shouldShowManagedRelayRow(base), true);
+  assert.equal(shouldShowManagedRelayRow({ ...base, defaultRelayUrl: "", usingCustom: true, customRelayUrl: "http://10.0.0.2:9001" }), true);
+
+  assert.equal(formatManagedRelayHint(base, "", L), "插件默认 · 10.0.0.2:9000（已连接）");
+  assert.equal(
+    formatManagedRelayHint({ ...base, connected: false, usingCustom: true, customRelayUrl: "http://10.0.0.2:9001", relayUrl: "http://10.0.0.2:9001" }, "", L),
+    "当前自定义 10.0.0.2:9001 · 默认 10.0.0.2:9000",
+  );
+  assert.equal(formatManagedRelayHint(base, "网络失败", L), "网络失败");
 });
