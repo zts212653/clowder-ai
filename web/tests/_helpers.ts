@@ -178,9 +178,22 @@ export function installGlobals(patch: Record<string, unknown>): () => void {
 export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): Promise<T> {
   const vite = await createServer({
     configFile: false,
+    appType: "custom",
+    publicDir: false,
+    logLevel: "silent",
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
-    esbuild: { jsx: "automatic" },
+    esbuild: { jsx: "automatic", sourcemap: false },
+    plugins: [{
+      name: "ssr-test-skip-css",
+      enforce: "pre",
+      resolveId(source) {
+        if (/\.(?:css|less|scss|sass|styl)(?:\?.*)?$/.test(source)) return "\0empty-style";
+      },
+      load(id) {
+        if (id === "\0empty-style") return "export default '';";
+      },
+    }],
   });
   try {
     return await fn(vite);
