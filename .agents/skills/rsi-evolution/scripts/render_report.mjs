@@ -30,7 +30,7 @@ export const countLockedSteers = (steers) =>
 
 export const MAX_HOT_LEDGER_LINES = 200;
 
-export function detectDriftAlert(rounds, lineCount = 0) {
+export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
   let stalled = 0;
   const ids = [], epochs = new Set();
   for (let i = rounds.length - 1; i >= 0; i--) {
@@ -52,7 +52,10 @@ export function detectDriftAlert(rounds, lineCount = 0) {
     return { tone: "warn", title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
   }
   if (!rounds.length) {
-    return { tone: "warn", title: "停滞情况未知：缺少轮次记录", body: ["请核对轮次与独立复验。", bloatNote].filter(Boolean).join(" ") };
+    const missingNote = hasRecords
+      ? "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测"
+      : "请核对轮次与独立复验。";
+    return { tone: "warn", title: "停滞情况未知：缺少轮次记录", body: [missingNote, bloatNote].filter(Boolean).join(" ") };
   }
   if (bloatNote) {
     return { tone: "warn", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
@@ -126,6 +129,7 @@ export function parseEvolutionMarkdown(markdown) {
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
+  const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
   return {
     title: meta.title || "RSI 机制偏航透视报告",
@@ -137,11 +141,11 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds,
-    driftAlert: detectDriftAlert(rounds, lineCount),
+    driftAlert: detectDriftAlert(rounds, lineCount, epochs.some((e) => e.rows.length > 0) || verifications.length > 0),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
-    verifications: tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" })),
+    verifications,
   };
 }
 
