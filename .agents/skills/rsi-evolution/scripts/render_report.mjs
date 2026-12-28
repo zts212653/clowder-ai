@@ -220,12 +220,12 @@ export function renderEvolutionHtml(d) {
   const verifies = d.verifications.map((v) => `<div class="item"><div class="row"><span>${esc(v.mutator)} → ${esc(v.judge)}</span><span class="chip is-${v.tone}">${esc(v.state)}</span></div><div class="note">${esc(v.detail)}</div></div>`).join("") || `<div class="note">暂无复验记录。</div>`;
   const clues = d.priors.filter((p) => p.state !== "常驻事实").length;
   const settled = d.priors.filter((p) => p.state === "已吸收" || p.state === "已证伪").length;
-  const wrap = (text) => (text ?? "").split(/(\S{24})/u).filter(Boolean).map(esc).join("<wbr>");
+  const wrap = (text) => (text ?? "").split(/(\S{12})/u).filter(Boolean).map(esc).join("<wbr>");
   const priors = d.priors.length || d.meta.prior_refs ? `<section class="card">
 <div class="row"><h2>6. 先验与外部线索消化追踪</h2>${clues ? `<span class="meta num">线索已结案 ${settled}/${clues}</span>` : ""}</div>
 ${d.meta.prior_refs ? `<div class="meta mono">${wrap(d.meta.prior_refs)}</div>` : ""}
 ${d.priors.map((p) => `<div class="item"><div class="row"><span class="mono">${wrap(p.id)} · ${wrap(p.source)}</span><span class="chip is-${p.tone}">${esc(p.state)}</span></div>
-<div>${wrap(p.summary)}</div><div class="note">${wrap(p.ref)}</div></div>`).join("")}</section>` : "";
+<div>${wrap(p.summary)}</div>${p.ref ? `<div class="note">${wrap(p.ref)}</div>` : ""}</div>`).join("")}</section>` : "";
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="generator" content="clowder-rsi-v4"><title>${esc(d.title)}</title><style>${CSS}</style></head><body><main class="wrap" id="v4-report-body">
 <div class="card row meta"><span>RSI V4 离线纯透视报告 · 0 按钮 · 0 脚本 · 0 网络请求</span><span>会话即唯一控制面</span></div>
 <section class="card"><div class="row"><h1>${esc(d.title)}</h1><span class="chip is-${d.statusTone}">${esc(d.status)}</span></div><p class="sub">${esc(d.subtitle)}</p><div class="kpis"><div><div class="meta">冻结基线</div><div class="kpi-v mono">${esc(d.championRef)}</div></div><div><div class="meta">尺子代际</div><div class="kpi-v num">${esc(d.epoch)}</div></div><div><div class="meta">只读约束</div><div class="kpi-v num">${locked} 条已锁尺</div></div><div><div class="meta">最近推进</div><div class="kpi-v num">${esc(d.lastProgress)}</div></div></div></section>
@@ -269,7 +269,7 @@ function reviewLedger(input) {
   if (topic_id !== topic) return;
 
   const now = Date.now(), at = timestamp(evidence_at), review = timestamp(review_at);
-  const short = (s) => s.length > 100 ? s.slice(0, 99) + "…" : s;
+  const short = (s, n = 100) => s.length > n ? s.slice(0, n - 1) + "…" : s;
   const valid = at <= now && evidence_ref && last_progress;
   const evidence = valid
     ? `实证 ${evidence_at} · ${short(evidence_ref)} · ${short(last_progress)}`
@@ -279,9 +279,9 @@ function reviewLedger(input) {
     : review <= now ? "到期无新实证，请核因、换向或说明继续依据" : "未到期";
   let active = "";
   for (const state of ["常驻事实", "待实测", "验证中"]) {
-    const ids = report.priors.filter((p) => p.state === state).map((p) =>
-      state === "常驻事实" && p.ref ? `${p.id} (${p.ref})` : p.id);
-    if (ids.length) active += ` | ${state} ${short(ids.join("、"))}`;
+    const group = report.priors.filter((p) => p.state === state);
+    const anchors = group.map((p) => state === "常驻事实" && p.ref ? `${p.id} (${short(p.ref, 28)})` : p.id).join("、");
+    if (anchors) active += ` | ${state} ${anchors.length <= 100 ? anchors : short(group.map((p) => p.id).join("、"))}`;
   }
   console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
