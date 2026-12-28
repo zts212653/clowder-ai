@@ -52,6 +52,17 @@ func TestLinkDirAndFileRoundTrip(t *testing.T) {
 	if !IsLink(dirLink) {
 		t.Fatalf("IsLink(dirLink) = false, want true")
 	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatalf("ReadDir(root): %v", err)
+	}
+	gotDirs := map[string]bool{}
+	for _, e := range entries {
+		gotDirs[e.Name()] = DirEntryIsDir(root, e)
+	}
+	if !gotDirs["src dir"] || gotDirs["dir-link"] {
+		t.Fatalf("DirEntryIsDir = %+v, want src dir=true and ordinary dir-link=false", gotDirs)
+	}
 	if got, err := os.ReadFile(filepath.Join(dirLink, "hello.txt")); err != nil || string(got) != "v1" {
 		t.Fatalf("read via dirLink: err=%v body=%q", err, string(got))
 	}
@@ -84,5 +95,32 @@ func TestIsWindowsSymlinkPrivilegeErrNonPrivilege(t *testing.T) {
 	}
 	if IsWindowsSymlinkPrivilegeErr(errors.New("unrelated")) {
 		t.Fatalf("expected false for unrelated error")
+	}
+}
+
+func TestIsWindowsVolumeMountTarget(t *testing.T) {
+	t.Parallel()
+	const guid = "{11111111-2222-3333-4444-555555555555}"
+	for _, tc := range []struct {
+		target string
+		want   bool
+	}{
+		{`\Device\Volume` + guid + `\`, true},
+		{`\Device\Volume` + guid, true},
+		{`\\?\Volume` + guid + `\`, true},
+		{`\??\Volume` + guid + `\`, true},
+		{`\\?\Global\Volume` + guid + `\`, true},
+		{`\Device\Volume` + guid + `\sub`, false},
+		{`\\?\Volume` + guid + `\sub`, false},
+		{`\Device\Volume{not-a-guid}\`, false},
+		{`\Device\UnknownDevice\`, false},
+		{`\Device\Mup\attacker\share`, false},
+		{`\\attacker\share\dir`, false},
+		{`C:\Users\Alice\proj`, false},
+		{``, false},
+	} {
+		if got := isWindowsVolumeMountTarget(tc.target); got != tc.want {
+			t.Errorf("isWindowsVolumeMountTarget(%q) = %v, want %v", tc.target, got, tc.want)
+		}
 	}
 }

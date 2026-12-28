@@ -30,6 +30,10 @@ func isLinkFileInfo(fi fs.FileInfo) bool {
 	return fi.Mode()&os.ModeSymlink != 0
 }
 
+func dirEntryIsDirOS(string, fs.DirEntry) bool {
+	return false
+}
+
 func isWindowsSymlinkPrivilegeErr(error) bool {
 	return false
 }

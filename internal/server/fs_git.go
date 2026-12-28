@@ -428,7 +428,7 @@ func searchRepoFS(proj store.Project, qLower string, includeHidden bool) ([]fsSe
 		if score := scoreFSSearchMatch(name, relSlash, qLower); score >= 0 {
 			hits = append(hits, fsSearchHit{
 				RepoID: proj.ID, RepoName: proj.Name, Name: name,
-				Path: p, RelPath: relSlash, IsDir: d.IsDir(), Hidden: hidden, score: score,
+				Path: p, RelPath: relSlash, IsDir: procutil.DirEntryIsDir(filepath.Dir(p), d), Hidden: hidden, score: score,
 			})
 		}
 		// Never recurse into gigantic VCS/dependency internals during filename search.
