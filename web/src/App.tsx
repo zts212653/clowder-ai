@@ -551,7 +551,7 @@ function buildDesktopHostSwitchers(params: {
     titlebarHostSwitcher: customDesktopTitlebar ? <HostSwitcher {...shared} /> : undefined,
     sidebarHostSwitcher:
       !customDesktopTitlebar && (multiHost.hosts.length > 0 || multiHost.isRemoteHost)
-        ? <HostSwitcher compact {...shared} />
+        ? <HostSwitcher variant="sidebar" {...shared} />
         : undefined,
   };
 }

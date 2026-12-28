@@ -202,8 +202,8 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
-.desktop-titlebar.is-win .dt-tool-btn {
-  margin-right: 4px;
+.desktop-titlebar.is-win .dt-win-controls {
+  margin-left: 4px;
 }
 
 .dt-tool-btn:hover {
