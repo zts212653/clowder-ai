@@ -1,20 +1,43 @@
-/* Quiet Host Switcher Pill (Desktop Titlebar & Browser Fallback) */
+/* Quiet Host Switcher (Desktop Titlebar Icon & Browser Sidebar Fallback) */
 
 .host-switcher-btn {
-  height: 25px;
-  max-width: 210px;
-  padding: 0 7px;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 0;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.host-switcher-btn.is-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.host-switcher-btn.is-sidebar {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
   color: var(--ink-2);
   font-size: min(0.85714rem, 13px);
   font-weight: 550;
-  display: inline-flex;
-  align-items: center;
+  justify-content: flex-start;
   gap: 5.5px;
-  min-width: 0;
-  flex-shrink: 1;
-  transition: background 110ms ease, color 110ms ease;
+  background: rgba(55, 53, 47, 0.042);
+}
+
+:root[data-theme="dark"] .host-switcher-btn.is-sidebar:not(.is-remote):not(:hover):not(.is-open) {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.host-switcher-btn.is-sidebar .host-switcher-chev {
+  margin-left: auto;
 }
 
 .host-switcher-btn:hover,
@@ -34,21 +57,16 @@
   color: var(--blue-hover);
 }
 
-.host-switcher-btn.is-compact {
-  width: 100%;
-  max-width: none;
-  height: 30px;
-  padding: 0 8px;
-  justify-content: flex-start;
-  background: rgba(55, 53, 47, 0.042);
-}
-
-:root[data-theme="dark"] .host-switcher-btn.is-compact {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.host-switcher-btn.is-compact .host-switcher-chev {
-  margin-left: auto;
+.host-switcher-corner-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue-solid);
+  box-shadow: 0 0 0 1.5px var(--shell);
+  pointer-events: none;
 }
 
 .host-switcher-dot {

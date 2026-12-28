@@ -202,7 +202,7 @@ function useDesktopWindowState() {
   return winState;
 }
 
-function DesktopTitlebarLeft({ isMac, hostSwitcher }: { isMac: boolean; hostSwitcher?: ReactNode }) {
+function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
   const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
   return (
     <div className="dt-left">
@@ -221,7 +221,6 @@ function DesktopTitlebarLeft({ isMac, hostSwitcher }: { isMac: boolean; hostSwit
           <span className="dt-brand-name">Clowder AI</span>
         </div>
       )}
-      {hostSwitcher}
     </div>
   );
 }
@@ -232,6 +231,7 @@ function DesktopTitlebarRightActions({
   notificationsMuted,
   isWindows,
   maximised,
+  hostSwitcher,
   onHandleUpdate,
   onOpenQuickBrowser,
   onToggleMute,
@@ -241,6 +241,7 @@ function DesktopTitlebarRightActions({
   notificationsMuted: boolean;
   isWindows: boolean;
   maximised: boolean;
+  hostSwitcher?: ReactNode;
   onHandleUpdate: () => void;
   onOpenQuickBrowser?: () => void;
   onToggleMute: () => void;
@@ -262,6 +263,8 @@ function DesktopTitlebarRightActions({
           <Globe size={14} />
         </button>
       )}
+
+      {hostSwitcher}
 
       <button
         type="button"
@@ -378,7 +381,7 @@ export function DesktopTitlebar({
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
       >
-        <DesktopTitlebarLeft isMac={isMac} hostSwitcher={hostSwitcher} />
+        <DesktopTitlebarLeft isMac={isMac} />
 
         <button
           type="button"
@@ -401,6 +404,7 @@ export function DesktopTitlebar({
           notificationsMuted={notificationsMuted}
           isWindows={isWindows}
           maximised={winState.maximised}
+          hostSwitcher={hostSwitcher}
           onHandleUpdate={handleUpdate}
           onOpenQuickBrowser={onOpenQuickBrowser}
           onToggleMute={onToggleMute}

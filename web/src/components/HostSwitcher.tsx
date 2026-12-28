@@ -6,6 +6,9 @@ import { useI18n } from "../lib/i18n";
 import type { RelayHostState } from "../lib/relayClient";
 import "./HostSwitcher.css";
 
+const POPOVER_WIDTH_PX = 288;
+const POPOVER_MARGIN_PX = 8;
+
 interface HostSwitcherProps {
   activeHostId: string;
   activeHostName: string;
@@ -15,7 +18,7 @@ interface HostSwitcherProps {
   countByHost: Record<string, number>;
   otherHostsCount: number;
   shortcutLabel: string;
-  compact?: boolean;
+  variant?: "icon" | "sidebar";
   onSelectHost: (hostId: string) => void;
   onManageDevices: () => void;
 }
@@ -156,10 +159,11 @@ function HostSwitcherPopover({
 export function HostSwitcher(props: HostSwitcherProps) {
   const {
     activeHostId, activeHostName, isRemoteHost, localHost, hosts,
-    countByHost, otherHostsCount, shortcutLabel, compact = false,
+    countByHost, otherHostsCount, shortcutLabel, variant = "icon",
     onSelectHost, onManageDevices,
   } = props;
   const { L } = useI18n();
+  const isIcon = variant === "icon";
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -170,13 +174,17 @@ export function HostSwitcher(props: HostSwitcherProps) {
     const update = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const maxLeft = Math.max(8, window.innerWidth - 296);
-      setPos({ top: Math.round(rect.bottom + 6), left: Math.min(Math.round(rect.left), maxLeft) });
+      const rawLeft = isIcon ? rect.right - POPOVER_WIDTH_PX : rect.left;
+      const maxLeft = Math.max(POPOVER_MARGIN_PX, window.innerWidth - POPOVER_WIDTH_PX - POPOVER_MARGIN_PX);
+      setPos({
+        top: Math.round(rect.bottom + 6),
+        left: Math.max(POPOVER_MARGIN_PX, Math.min(Math.round(rawLeft), maxLeft)),
+      });
     };
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [open]);
+  }, [open, isIcon]);
 
   useEffect(() => {
     if (!open) return;
@@ -196,17 +204,22 @@ export function HostSwitcher(props: HostSwitcherProps) {
     };
   }, [open]);
 
-  const triggerTitle =
-    hosts.length > 0
-      ? L(`切换我的设备（${shortcutLabel}）`, `Switch my devices (${shortcutLabel})`)
-      : L("我的设备与远程互联", "My devices & remote access");
+  const pendingNote =
+    otherHostsCount > 0
+      ? L(` · 其他设备 ${otherHostsCount} 条待办`, ` · ${otherHostsCount} pending elsewhere`)
+      : "";
+  const triggerTitle = isRemoteHost
+    ? L(`远端设备：${activeHostName}${pendingNote}（${shortcutLabel}）`, `Remote: ${activeHostName}${pendingNote} (${shortcutLabel})`)
+    : hosts.length > 0
+      ? L(`我的设备：${activeHostName}${pendingNote}（${shortcutLabel}）`, `My devices: ${activeHostName}${pendingNote} (${shortcutLabel})`)
+      : L(`我的设备 · ${activeHostName}`, `My devices · ${activeHostName}`);
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        className={`host-switcher-btn${isRemoteHost ? " is-remote" : ""}${compact ? " is-compact" : ""}${open ? " is-open" : ""}`}
+        className={`host-switcher-btn${isIcon ? " is-icon" : " is-sidebar"}${isRemoteHost ? " is-remote" : ""}${open ? " is-open" : ""}`}
         data-no-drag="true"
         title={triggerTitle}
         aria-label={triggerTitle}
@@ -214,18 +227,29 @@ export function HostSwitcher(props: HostSwitcherProps) {
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
       >
-        <span className={`host-switcher-dot ${isRemoteHost ? "is-remote" : "is-online"}`} aria-hidden="true" />
-        <span className="host-switcher-name">{activeHostName}</span>
-        {isRemoteHost && <span className="host-switcher-tag">{L("远端", "Remote")}</span>}
-        {otherHostsCount > 0 && (
-          <span
-            className="host-switcher-badge"
-            title={L(`其他设备有 ${otherHostsCount} 条待办`, `${otherHostsCount} pending on other devices`)}
-          >
-            {otherHostsCount > 99 ? "99+" : otherHostsCount}
-          </span>
+        {isIcon ? (
+          <>
+            {isRemoteHost
+              ? <Monitor size={14.5} strokeWidth={1.9} aria-hidden="true" />
+              : <Laptop size={15} strokeWidth={1.85} aria-hidden="true" />}
+            {otherHostsCount > 0 && <span className="host-switcher-corner-dot" aria-hidden="true" />}
+          </>
+        ) : (
+          <>
+            <span className={`host-switcher-dot ${isRemoteHost ? "is-remote" : "is-online"}`} aria-hidden="true" />
+            <span className="host-switcher-name">{activeHostName}</span>
+            {isRemoteHost && <span className="host-switcher-tag">{L("远端", "Remote")}</span>}
+            {otherHostsCount > 0 && (
+              <span
+                className="host-switcher-badge"
+                title={L(`其他设备有 ${otherHostsCount} 条待办`, `${otherHostsCount} pending on other devices`)}
+              >
+                {otherHostsCount > 99 ? "99+" : otherHostsCount}
+              </span>
+            )}
+            <ChevronDown size={12.5} strokeWidth={1.9} className="host-switcher-chev" aria-hidden="true" />
+          </>
         )}
-        <ChevronDown size={12.5} strokeWidth={1.9} className="host-switcher-chev" aria-hidden="true" />
       </button>
 
       {open && (
