@@ -10,6 +10,7 @@
 | PR `#139` | [Windows 工位清理 Junction 安全解除与 Git 移除结果核验](pr139-windows-worktree-junction-removal.md) | `b1f0c04e` | 2026-12-21 |
 | Issue `#126` | [SSE Broker 满队静默丢完成事件与 FTS5 流式写放大](issue126-sse-broker-overflow-and-fts5-write-amp.md) | `3645c8a8` | 2026-12-21 |
 | `v2.0.42–47` | [公开自动更新解析 GitHub Release 数字 ID 失败逃逸](updater-github-release-id-unmarshal.md) | `79870ff7` | 2026-12-21 |
+| PR `#2757` | [Windows 冷重启中断发起重启的 Agent 与回合续接失败](../../docs/postmortem/pr2757-cold-restart-agent-self-kill.md) | `b735dd16` | 2026-12-28 |
 
 ## 准入门槛（反流水账）
 
