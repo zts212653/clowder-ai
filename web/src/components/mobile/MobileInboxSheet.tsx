@@ -3,7 +3,7 @@ import { api, type Agent, type Approval, type ApprovalResolveBody } from "../../
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
-import { type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
+import { type EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 import { InlineApprovalCard } from "../InlineApprovalCard";
 import type { MultiHostInboxEntry } from "./mobileTypes";
 

@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, ArrowUpRight, Check, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
-import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
+import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
 import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
   classifyEvolutionLoadError,
@@ -16,13 +16,11 @@ import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { profileFieldLabel } from "./EvolutionApprovalParts";
 import "./EvolutionDetailModal.css";
 
 type LFn = (zh: string, en: string) => string;
 interface ConflictInfo { currentVersion?: number; currentContent?: string; }
-export interface EvolutionDetailOpenOptions { hostId?: string; hostName?: string; }
-
-export const EvolutionDetailOpenerContext = createContext<((approval: Approval, opts?: EvolutionDetailOpenOptions) => void) | null>(null);
 
 export interface EvolutionDetailModalProps {
   approval: Approval;
@@ -51,14 +49,6 @@ function formatEvidenceTime(iso?: string): string {
   if (!Number.isFinite(ts)) return "";
   const d = new Date(ts), p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-export function profileFieldLabel(field: string, L: LFn) {
-  const labels: Record<string, string> = {
-    summary: L("分工摘要", "Role"), strengths: L("擅长", "Strengths"), cautions: L("注意", "Cautions"),
-    personality: L("性格", "Personality"), moments: L("相处片段", "Shared moments"),
-  };
-  return labels[field] ?? field;
 }
 
 function EvolutionDiffView({
@@ -513,66 +503,4 @@ export function EvolutionDetailModal({
     </div>
   );
   return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
-}
-
-export function EvolutionApprovalFooter({
-  approval,
-  isPending,
-  hostId,
-  hostName,
-  submitting,
-  submittingAction,
-  settledSummary,
-  onRunResolve,
-}: {
-  approval: Approval;
-  isPending: boolean;
-  isRemoteHost?: boolean;
-  hostId?: string;
-  hostName?: string;
-  submitting: boolean;
-  submittingAction: ApprovalResolveDecision | null;
-  settledSummary: ReactNode;
-  onRunResolve: (body: { decision: "approve" | "reject" }) => Promise<unknown>;
-}) {
-  const { L } = useI18n();
-  const openEvolutionDetail = useContext(EvolutionDetailOpenerContext);
-  const openDetail = () => openEvolutionDetail?.(approval, hostId ? { hostId, hostName } : undefined);
-  if (!isPending) {
-    return (
-      <>
-        {settledSummary}
-        <div className="inline-apr-foot">
-          <span className="inline-apr-gate-hint" />
-          {openEvolutionDetail && (
-            <div className="inline-apr-btns">
-              <button type="button" className="btn" onClick={openDetail}>
-                {L("查看改动详情", "View details")}
-              </button>
-            </div>
-          )}
-        </div>
-      </>
-    );
-  }
-  return (
-    <div className="inline-apr-foot">
-      <span className="inline-apr-gate-hint">
-        {L("目标受保护（锁定 / 固定 / 删除），请先查看详情再批准或拒绝", "Protected target (locked / pinned / delete) — review details before approving or rejecting")}
-      </span>
-      <div className="inline-apr-btns">
-        {openEvolutionDetail && (
-          <button type="button" className="btn" onClick={openDetail}>
-            {L("查看改动详情", "View details")}
-          </button>
-        )}
-        <button type="button" className="btn" disabled={submitting} onClick={() => void onRunResolve({ decision: "reject" })}>
-          {submitting && submittingAction === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
-        </button>
-        <button type="button" className="btn primary" disabled={submitting} onClick={() => void onRunResolve({ decision: "approve" })}>
-          {submitting && submittingAction === "approve" ? L("批准中…", "Approving…") : L("批准", "Approve")}
-        </button>
-      </div>
-    </div>
-  );
 }

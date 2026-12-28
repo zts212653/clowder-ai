@@ -24,7 +24,7 @@ import {
 import { computeHtmlThumbLayout, observeHtmlThumbVisibility } from "../lib/workThumbScale";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
-import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "./WorkPreviewSurface";
+import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "../lib/workFormat";
 
 const AUDIO_WAVE_HEIGHTS = [16, 30, 42, 22, 38, 28, 18, 36, 44, 26, 20, 34, 24, 14];
 

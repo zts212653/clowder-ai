@@ -1,7 +1,12 @@
-import hljs from "highlight.js/lib/common";
 import { Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import {
+  ensureHighlightLanguage,
+  highlightLineSync,
+  isHighlightLanguageLoaded,
+  resolveHighlightLanguage,
+} from "../lib/codeHighlight";
 import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
 import { ApiError, api, groupsApi, parseGroupFileAttachmentUrl, type Agent, type TopicFilePreview } from "../lib/api";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
@@ -39,18 +44,6 @@ export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab
 function isMarkdownFileName(name: string): boolean {
   const lower = name.toLowerCase();
   return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx");
-}
-
-function highlightLine(line: string, lang: string): string {
-  if (!line) return " ";
-  try {
-    if (lang && lang !== "text" && hljs.getLanguage(lang)) {
-      return hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
-    }
-  } catch {
-    // ignore highlight errors
-  }
-  return line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function readInitialWrap(): boolean {
@@ -531,11 +524,24 @@ function FileTabContent(props: FileTabContentProps) {
     }
   }, [data, modes.isCodeView]);
 
+  const canonicalLang = modes.isCodeView ? resolveHighlightLanguage(data?.language ?? "text") : null;
+  const [highlightTick, setHighlightTick] = useState(0);
+  useEffect(() => {
+    if (!canonicalLang || isHighlightLanguageLoaded(canonicalLang)) return;
+    let active = true;
+    void ensureHighlightLanguage(canonicalLang).then((loaded) => {
+      if (active && loaded) setHighlightTick((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [canonicalLang]);
+
   const lines = useMemo(() => {
     if (!data?.content || !modes.isCodeView) return [];
-    const lang = data.language ?? "text";
-    return data.content.split("\n").map((raw) => highlightLine(raw, lang));
-  }, [data, modes.isCodeView]);
+    const lang = canonicalLang ?? undefined;
+    return data.content.split("\n").map((raw) => highlightLineSync(raw, lang));
+  }, [data, modes.isCodeView, canonicalLang, highlightTick]);
 
   const actionPath = data?.path || errorInfo?.path || tab.fileRef;
   const ix = useFileTabInteractions({

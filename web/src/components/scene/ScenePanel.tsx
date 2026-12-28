@@ -13,7 +13,7 @@ import {
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { CloseScope, WorkbenchTab } from "../../lib/workbenchTabs";
-import type { CenterTab } from "../CenterTabViewer";
+import type { CenterTab } from "../../lib/workbenchTabs";
 import { shortenHomePath } from "../../ui/FolderPickerPopover";
 import { SceneFilesSubbar } from "./SceneFilesSubbar";
 import { SceneFilesBody } from "./SceneFilesTab";
