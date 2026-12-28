@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -74,12 +75,12 @@ func (m *Manager) probeProviderKey(ctx context.Context, providerID, keyID string
 		probe = m.probeProviderKeyHTTP(ctx, prov, key.APIKey)
 	}
 
+	v = m.readVault()
 	m.mu.Lock()
 	if !boundGo {
 		m.providerProbes[providerKeyProbeCacheKey(providerID, keyID)] = probe
 	}
-	v = m.readVaultLocked()
-	probes := m.copyProviderProbesLocked()
+	probes := maps.Clone(m.providerProbes)
 	var latest APIProvider
 	for _, p := range v.Providers {
 		if p.ID == providerID {
@@ -140,9 +141,7 @@ func goKeyCard(probe APIProviderKeyProbe) usage.QuotaCard {
 
 // ProbeBoundOpenCodeGo leaves host-only credentials to the usage service.
 func (m *Manager) ProbeBoundOpenCodeGo(ctx context.Context) (usage.QuotaCard, bool) {
-	m.mu.Lock()
-	providers := m.readVaultLocked().Providers
-	m.mu.Unlock()
+	providers := m.readVault().Providers
 	for _, p := range providers {
 		if p.Preset != "opencode-go" {
 			continue
@@ -340,10 +339,14 @@ func (m *Manager) probeGenericModelsHTTP(reqCtx context.Context, prov APIProvide
 	return APIProviderKeyProbe{Status: fmt.Sprintf("连通 · %dms", lat), LatencyMs: lat, ReadAt: &now}
 }
 
-func (m *Manager) copyProviderProbesLocked() map[string]APIProviderKeyProbe {
-	out := make(map[string]APIProviderKeyProbe, len(m.providerProbes))
-	for k, v := range m.providerProbes {
-		out[k] = v
-	}
-	return out
+func (m *Manager) forgetProviderProbe(providerID, keyID string) {
+	m.mu.Lock()
+	delete(m.providerProbes, providerKeyProbeCacheKey(providerID, keyID))
+	m.mu.Unlock()
+}
+
+func (m *Manager) providerProbesSnapshot() map[string]APIProviderKeyProbe {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.providerProbes)
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -51,7 +52,7 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 		}, true
 	}
 	results := m.probeAllDriversLive(ctx)
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
@@ -59,13 +60,13 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 	}
 	idx := findAccountIndex(v.Accounts, accountID, "")
 	if idx < 0 {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, false
 	}
 	acc := v.Accounts[idx]
 	view := toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotas[acc.ID])
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return view, true
 }
@@ -123,21 +124,18 @@ func (m *Manager) PrepareAccountRuntime(ctx context.Context, adapter, accountID 
 var errAccountUnavailable = errors.New("account removed or lapsed")
 
 func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv AccountDriver, adp string, acc Account, profileDir string) (PreparedRuntime, error) {
-	// Lock order shared with Remove: profileLock(profileDir) -> m.mu.
+	// Lock order shared with Remove: profileLock(profileDir) before vault access.
 	// Re-verify the account still exists and is non-lapsed inside the profile lock
 	// so a concurrent Remove cannot have its deleted token files resurrected.
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
-	m.mu.Lock()
-	v := m.readVaultLocked()
+	v := m.readVault()
 	idx := findAccountIndex(v.Accounts, acc.ID, adp)
 	if idx < 0 || strings.TrimSpace(v.Accounts[idx].Lapsed) != "" {
-		m.mu.Unlock()
 		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("%w: %s", errAccountUnavailable, acc.DisplayAlias())
 	}
 	acc = v.Accounts[idx]
-	m.mu.Unlock()
 
 	m.acquireProfileTurn(profileDir)
 	extraEnv, stripEnv, syncBack, err := drv.PrepareRuntime(ctx, m, acc, profileDir)
@@ -161,7 +159,7 @@ func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv Accou
 
 func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID string) (Account, string, error) {
 	results := m.probeAllDriversLive(ctx)
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	_, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
@@ -169,18 +167,18 @@ func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID stri
 	}
 	idx := findAccountIndex(v.Accounts, accountID, adp)
 	if idx < 0 {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return Account{}, "", fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
 	}
 	acc := v.Accounts[idx]
 	if acc.Lapsed != "" {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return Account{}, "", fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
 	}
 	profileDir := m.accountProfileDir(adp, acc.ID)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return acc, profileDir, nil
 }
@@ -195,11 +193,11 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v2 := m.readVaultLocked()
 	j := findAccountIndex(v2.Accounts, accID, adp)
 	if j < 0 {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return
 	}
 	v2.Accounts[j].Auth = cloneRaw(newAuth)
@@ -211,7 +209,7 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 	// Re-verify whether this account is STILL the host's currently active account
 	// right now (avoid reverting a manual host switch performed while this turn ran).
 	latest := v2.Accounts[j]
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	_, curLiveID := drv.ReadLive(syncCtx, m)
 	if curLiveID == accID {
 		_ = drv.WriteLive(syncCtx, m, latest)
@@ -372,4 +370,12 @@ func readFileTrimmed(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return raw, true
+}
+
+// Called under the same per-directory lock as runtime preparation. The vault
+// commit already succeeded, so a busy file must not prevent agent unbinding.
+func (m *Manager) removeProfile(dir string) {
+	if err := m.removeProfileFn(dir); err != nil {
+		applog.Warn("accounts", "profile.cleanup_failed", "err", err)
+	}
 }

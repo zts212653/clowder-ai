@@ -277,9 +277,9 @@ func (m *Manager) ReconcileDSHProviders() error {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	v := m.readVaultLocked()
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	v := m.readVault()
 	hasDesiredYAML := false
 	for _, p := range v.Providers {
 		if !p.Targets[AdapterDeepSeek] {
@@ -313,7 +313,7 @@ func (m *Manager) ReconcileDSHProviders() error {
 		} else {
 			v.ProviderApplied[AdapterDeepSeek] = nextOwned
 		}
-		return m.writeVaultLocked(v)
+		return m.commitProviders(v, false)
 	}
 	return nil
 }

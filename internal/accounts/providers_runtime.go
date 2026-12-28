@@ -28,10 +28,7 @@ func providerKeyStripEnv() []string {
 }
 
 func (m *Manager) lookupProviderKey(providerID, keyID string) (VaultFile, APIProvider, APIProviderKey, bool) {
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
-	m.mu.Unlock()
+	v := m.readProviders()
 	for _, p := range v.Providers {
 		if p.ID != providerID {
 			continue
@@ -48,6 +45,10 @@ func (m *Manager) lookupProviderKey(providerID, keyID string) (VaultFile, APIPro
 // prepareProviderKeyRuntime materializes an isolated runtime environment when a member
 // is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
 func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (PreparedRuntime, error) {
+	profileDir := m.accountProfileDir(adapter, "provkey-"+providerID+"-"+keyID)
+	pmu := m.profileLock(profileDir)
+	pmu.Lock()
+	defer pmu.Unlock()
 	_, prov, key, found := m.lookupProviderKey(providerID, keyID)
 
 	if !found || strings.TrimSpace(key.APIKey) == "" {
@@ -59,7 +60,6 @@ func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (
 		alias = prov.Name + " · " + key.Alias
 	}
 	bindingID := providerBindingID(providerID, keyID)
-	profileDir := m.accountProfileDir(adapter, "provkey-"+providerID+"-"+keyID)
 
 	switch adapter {
 	case AdapterDeepSeek:
@@ -185,11 +185,16 @@ func (m *Manager) removeProviderKeyProfileDirs(providerID, keyID string) {
 	if m == nil || m.vaultPath == "" || providerID == "" || keyID == "" {
 		return
 	}
-	sub := "provkey-" + providerID + "-" + keyID
-	for _, adp := range []string{AdapterPi, AdapterOpenCode, AdapterDeepSeek, AdapterCodeArts} {
-		_ = procutil.RemoveAll(m.accountProfileDir(adp, sub))
-	}
-	for adp := range snapshotPluginProviderSyncers() {
-		_ = procutil.RemoveAll(m.accountProfileDir(adp, sub))
+	m.forgetProviderProbe(providerID, keyID)
+	for adp := range allProviderTargetSyncers() {
+		dir := m.accountProfileDir(adp, "provkey-"+providerID+"-"+keyID)
+		pmu := m.profileLock(dir)
+		pmu.Lock()
+		// A preparation that started before the commit has now finished.
+		// Never purge a binding recreated since that commit.
+		if _, _, _, exists := m.lookupProviderKey(providerID, keyID); !exists {
+			m.removeProfile(dir)
+		}
+		pmu.Unlock()
 	}
 }

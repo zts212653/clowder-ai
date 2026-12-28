@@ -50,11 +50,11 @@ func TestKimiExpiredAccessTokenLapsesOnlyWhenNotRenewable(t *testing.T) {
 			id := m.ListFresh(ctx).Accounts[0].ID
 
 			// Accounts mislabelled by earlier versions must heal on the next probe.
-			m.mu.Lock()
+			m.vaultMu.Lock()
 			v := m.readVaultLocked()
 			v.Accounts[0].Lapsed = "登录态已过期，请重新登录"
 			err := m.writeVaultLocked(v)
-			m.mu.Unlock()
+			m.vaultMu.Unlock()
 			if err != nil {
 				t.Fatal(err)
 			}

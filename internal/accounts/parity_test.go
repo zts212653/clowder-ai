@@ -346,7 +346,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
 	}
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	_ = m.writeVaultLocked(VaultFile{
 		Version: 1,
 		Accounts: []Account{
@@ -355,7 +355,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, codeartsAcc, lapsedAcc,
 		},
 	})
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	// Verify EVERY built-in CLI in runtime.BuiltinSpecs() can materialize an isolated runtime.
 	byAdapter := map[string]Account{
@@ -426,9 +426,9 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	prepA.Cleanup()
 	prepB.Cleanup()
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	vAfter := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	idxA := findAccountIndex(vAfter.Accounts, codexA.ID, AdapterCodex)
 	if !strings.Contains(string(vAfter.Accounts[idxA].Auth), "codex-tok-a-ROTATED") {
 		t.Fatalf("Cleanup() did not sync rotated token back to vault: %s", string(vAfter.Accounts[idxA].Auth))

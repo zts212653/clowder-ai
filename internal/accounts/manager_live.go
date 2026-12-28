@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -51,9 +52,10 @@ func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
 }
 
 // applyLiveProbeLocked merges already-probed host CLI credentials into v.
-// Callers MUST run probeAllDriversLive(ctx) outside m.mu before acquiring m.mu,
-// and MUST release m.mu before invoking m.notifySwitchEvents on switchEvents.
+// Hold vaultMu across the merge and commit. Probe and notify outside both locks.
 func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) (liveIDs map[string]string, switchEvents []SwitchEvent, changed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	liveIDs = map[string]string{}
 	if len(v.Accounts) > 0 {
 		filtered := v.Accounts[:0]
@@ -131,7 +133,7 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 	}
 	m.lastDismissedLive = dismissedCounts
 	m.lastLiveFoundIDs = foundByAdapter
-	m.cachedLiveIDs = cloneStringMap(liveIDs)
+	m.cachedLiveIDs = maps.Clone(liveIDs)
 	return liveIDs, switchEvents, changed
 }
 
@@ -149,10 +151,8 @@ func (m *Manager) CheckAgentAccountReadiness(adapter, accountID string) AgentAcc
 		return AgentAccountReadiness{}
 	}
 
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	probes := m.copyProviderProbesLocked()
-	m.mu.Unlock()
+	v := m.readVault()
+	probes := m.providerProbesSnapshot()
 
 	if accountID != "" {
 		return checkBoundAccountReadiness(v, probes, accountID)
@@ -259,89 +259,53 @@ func (m *Manager) tryCachedLiveForListLocked(sig string, forceRefresh, snapshot 
 	if !((snapshot && m.cachedLiveIDs != nil) || useCached) {
 		return nil, nil, false
 	}
-	liveIDs = make(map[string]string, len(m.cachedLiveIDs))
-	for k, val := range m.cachedLiveIDs {
-		liveIDs[k] = val
-	}
-	if len(m.cachedDismissedLive) > 0 {
-		dismissedLive = make(map[string]int, len(m.cachedDismissedLive))
-		for k, val := range m.cachedDismissedLive {
-			dismissedLive[k] = val
-		}
-	}
-	return liveIDs, dismissedLive, true
+	return maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
 }
 
 func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []liveProbeResult) (liveIDs map[string]string, dismissedLive map[string]int, switchEvents []SwitchEvent) {
 	var changed bool
 	liveIDs, switchEvents, changed = m.applyLiveProbeLocked(v, results)
 	if len(m.lastDismissedLive) > 0 {
-		dismissedLive = make(map[string]int, len(m.lastDismissedLive))
-		for k, val := range m.lastDismissedLive {
-			dismissedLive[k] = val
-		}
-	}
-	if m.seedProvidersFromHostLocked(v) {
-		changed = true
+		dismissedLive = maps.Clone(m.lastDismissedLive)
 	}
 	if changed {
 		_ = m.writeVaultLocked(*v)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.liveSyncTTL > 0 {
-		cached := make(map[string]string, len(liveIDs))
-		for k, val := range liveIDs {
-			cached[k] = val
-		}
-		m.cachedLiveIDs = cached
-		if len(dismissedLive) > 0 {
-			dCached := make(map[string]int, len(dismissedLive))
-			for k, val := range dismissedLive {
-				dCached[k] = val
-			}
-			m.cachedDismissedLive = dCached
-		} else {
-			m.cachedDismissedLive = nil
-		}
+		m.cachedDismissedLive = maps.Clone(dismissedLive)
 		m.liveSyncSpecSig = sig
 		m.liveSyncedAt = time.Now()
 	}
 	return liveIDs, dismissedLive, switchEvents
 }
 
-func (m *Manager) copyQuotasLocked() map[string]AccountQuota {
-	quotasCopy := make(map[string]AccountQuota, len(m.quotas))
-	for k, q := range m.quotas {
-		quotasCopy[k] = q
-	}
-	return quotasCopy
-}
-
 func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSnapshot {
 	specs := clowderruntime.AllSpecs()
 	sig := specSignature(specs)
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
+	m.mu.Lock()
 	liveIDs, dismissedLive, cacheHit := m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+	m.mu.Unlock()
 	var switchEvents []SwitchEvent
-	var quotasCopy map[string]AccountQuota
-	var probesCopy map[string]APIProviderKeyProbe
-	if cacheHit {
-		quotasCopy = m.copyQuotasLocked()
-		probesCopy = m.copyProviderProbesLocked()
-		m.mu.Unlock()
-	} else {
-		m.mu.Unlock()
-		// Probe host CLIs and plugin hooks outside m.mu so concurrent readiness checks
-		// and message/routing endpoints are never blocked behind slow drivers.
+	if !cacheHit {
+		m.vaultMu.Unlock()
 		results := m.probeAllDriversLive(ctx)
-		m.mu.Lock()
+		if !v.ProvidersSeeded {
+			m.discoverProviders()
+		}
+		m.vaultMu.Lock()
 		v = m.readVaultLocked()
 		liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
-		quotasCopy = m.copyQuotasLocked()
-		probesCopy = m.copyProviderProbesLocked()
-		m.mu.Unlock()
 	}
+	m.mu.Lock()
+	quotasCopy := maps.Clone(m.quotas)
+	probesCopy := maps.Clone(m.providerProbes)
+	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
 	if !snapshot {
 		m.notifySwitchEvents(switchEvents)
@@ -446,8 +410,8 @@ func (m *Manager) ActiveAccount(ctx context.Context, adapter string) (AccountVie
 // BestCodexAuth returns an accessToken and accountID for built-in websearch,
 // preferring the active live Codex account and falling back to another non-lapsed vault account.
 func (m *Manager) BestCodexAuth(ctx context.Context) (accessToken, accountID, email string, ok bool) {
+	v := m.readVault()
 	m.mu.Lock()
-	v := m.readVaultLocked()
 	var liveID string
 	cacheHit := m.liveSyncTTL > 0 && !m.liveSyncedAt.IsZero() && time.Since(m.liveSyncedAt) < m.liveSyncTTL && m.cachedLiveIDs != nil
 	if cacheHit {
@@ -517,9 +481,10 @@ func (m *Manager) PrepareProbeRuntime(ctx context.Context, adapter string) (Prep
 		return PreparedRuntime{}, false, nil
 	}
 
+	v := m.readVault()
 	m.mu.Lock()
-	v := m.readVaultLocked()
 	activeID := m.cachedLiveIDs[adp]
+	m.mu.Unlock()
 	var selected *Account
 	for i := range v.Accounts {
 		a := &v.Accounts[i]
@@ -538,12 +503,10 @@ func (m *Manager) PrepareProbeRuntime(ctx context.Context, adapter string) (Prep
 		}
 	}
 	if selected == nil {
-		m.mu.Unlock()
 		return PreparedRuntime{}, false, nil
 	}
 	acc := *selected
 	profileDir := m.accountProfileDir(adp, acc.ID)
-	m.mu.Unlock()
 
 	prep, err := m.prepareAccountRuntimeForAccount(ctx, drv, adp, acc, profileDir)
 	if err != nil {

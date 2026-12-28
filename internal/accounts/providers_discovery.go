@@ -10,10 +10,16 @@ import (
 	"time"
 )
 
-// seedProvidersFromHostLocked performs a one-time non-destructive discovery of existing
+func (m *Manager) readProviders() VaultFile {
+	v := m.readVault()
+	m.seedProvidersFromHost(&v)
+	return v
+}
+
+// seedProvidersFromHost performs a one-time non-destructive discovery of existing
 // host API keys (Pi auth.json api_key entries, DSH .env DEEPSEEK_API_KEY, OpenCode auth.json api entries)
 // so users upgrading to the dual-section vault immediately see their configured keys without losing anything.
-func (m *Manager) seedProvidersFromHostLocked(v *VaultFile) bool {
+func (m *Manager) seedProvidersFromHost(v *VaultFile) bool {
 	if v.ProvidersSeeded {
 		return false
 	}
@@ -190,5 +196,14 @@ func inferPresetFromHostKey(hostKey string) (preset, id, name, baseURL, protocol
 	default:
 		slug := sanitizeProviderSlug(hostKey)
 		return "custom", slug, hostKey, "", ProviderProtocolOpenAI
+	}
+}
+
+func (m *Manager) discoverProviders() {
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	v := m.readVault()
+	if m.seedProvidersFromHost(&v) {
+		_ = m.commitProviders(v, false)
 	}
 }
