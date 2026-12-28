@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,18 +43,28 @@ type streamResponseMeta struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
-func isValidStreamID(id string) bool {
-	if len(id) < 8 || len(id) > 64 {
-		return false
+// parseDirectStreamID validates "<positive-seq>-<nonce>" and returns its monotonic sequence
+// number for sliding-window replay protection (preventing eviction-based replays).
+func parseDirectStreamID(id string) (uint64, bool) {
+	if len(id) < 6 || len(id) > 64 {
+		return 0, false
 	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
-		if !ok {
-			return false
+	seqPart, noncePart, ok := strings.Cut(id, "-")
+	if !ok || len(seqPart) == 0 || len(noncePart) < 4 {
+		return 0, false
+	}
+	seq, err := strconv.ParseUint(seqPart, 10, 64)
+	if err != nil || seq == 0 {
+		return 0, false
+	}
+	for i := 0; i < len(noncePart); i++ {
+		c := noncePart[i]
+		valid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		if !valid {
+			return 0, false
 		}
 	}
-	return true
+	return seq, true
 }
 
 // ServeDirectStream accepts a dedicated per-request E2EE binary WebSocket stream on the
@@ -196,7 +207,8 @@ func (m *Manager) authenticateDirectStream(
 	}
 	sid := strings.TrimSpace(openEnv.SessionID)
 	streamID := strings.TrimSpace(openEnv.StreamID)
-	if sid == "" || !isValidStreamID(streamID) || openEnv.Ct == "" {
+	streamSeq, validID := parseDirectStreamID(streamID)
+	if sid == "" || !validID || openEnv.Ct == "" {
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
 
@@ -209,24 +221,57 @@ func (m *Manager) authenticateDirectStream(
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
 
+	// Authenticate the open envelope BEFORE mutating any session replay state so
+	// unauthenticated LAN packets can never poison or evict the replay window.
+	sc, err := sess.cipher.DeriveStreamCipher(streamID)
+	if err != nil {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	openCt, err := base64.StdEncoding.DecodeString(openEnv.Ct)
+	if err != nil {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	metaPlain, err := sc.OpenCiphertext(streamFlagMeta, 1, openCt)
+	if err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "decrypt_failed")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	var meta streamRequestMeta
+	if err := json.Unmarshal(metaPlain, &meta); err != nil {
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()
 		_ = conn.Close(websocket.StatusPolicyViolation, "session_closed")
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
-	if sess.usedStreams == nil {
-		sess.usedStreams = make(map[string]struct{})
-	}
-	if _, dup := sess.usedStreams[streamID]; dup {
+	if sess.maxStreamSeq > maxUsedStreamsPerSess && streamSeq <= sess.maxStreamSeq-maxUsedStreamsPerSess {
 		sess.mu.Unlock()
 		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
-	if len(sess.usedStreams) >= maxUsedStreamsPerSess {
-		clear(sess.usedStreams)
+	if sess.seenStreamSeq == nil {
+		sess.seenStreamSeq = make(map[uint64]struct{})
 	}
-	sess.usedStreams[streamID] = struct{}{}
+	if _, dup := sess.seenStreamSeq[streamSeq]; dup {
+		sess.mu.Unlock()
+		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
+		return nil, nil, streamRequestMeta{}, nil, nil, false
+	}
+	sess.seenStreamSeq[streamSeq] = struct{}{}
+	if streamSeq > sess.maxStreamSeq {
+		sess.maxStreamSeq = streamSeq
+		if sess.maxStreamSeq > maxUsedStreamsPerSess && len(sess.seenStreamSeq) > maxUsedStreamsPerSess {
+			cutoff := sess.maxStreamSeq - maxUsedStreamsPerSess
+			for oldSeq := range sess.seenStreamSeq {
+				if oldSeq <= cutoff {
+					delete(sess.seenStreamSeq, oldSeq)
+				}
+			}
+		}
+	}
 	if sess.streamCancels == nil {
 		sess.streamCancels = make(map[string]context.CancelFunc)
 	}
@@ -236,28 +281,6 @@ func (m *Manager) authenticateDirectStream(
 		sess.mu.Lock()
 		delete(sess.streamCancels, streamID)
 		sess.mu.Unlock()
-	}
-
-	sc, err := sess.cipher.DeriveStreamCipher(streamID)
-	if err != nil {
-		cleanup()
-		return nil, nil, streamRequestMeta{}, nil, nil, false
-	}
-	openCt, err := base64.StdEncoding.DecodeString(openEnv.Ct)
-	if err != nil {
-		cleanup()
-		return nil, nil, streamRequestMeta{}, nil, nil, false
-	}
-	metaPlain, err := sc.OpenCiphertext(streamFlagMeta, 1, openCt)
-	if err != nil {
-		cleanup()
-		_ = conn.Close(websocket.StatusPolicyViolation, "decrypt_failed")
-		return nil, nil, streamRequestMeta{}, nil, nil, false
-	}
-	var meta streamRequestMeta
-	if err := json.Unmarshal(metaPlain, &meta); err != nil {
-		cleanup()
-		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
 	return sess, sc, meta, localHandler, cleanup, true
 }
@@ -330,7 +353,7 @@ func (w *streamHTTPResponseWriter) writeFrame(flag byte, pt []byte) error {
 		return w.writeError
 	}
 	frame := w.cipher.SealBinaryFrame(flag, pt)
-	wctx, cancel := context.WithTimeout(w.ctx, wsWriteTimeout)
+	wctx, cancel := context.WithTimeout(w.ctx, directStreamIdleTimeout)
 	err := w.conn.Write(wctx, websocket.MessageBinary, frame)
 	cancel()
 	if err != nil {

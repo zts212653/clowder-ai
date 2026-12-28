@@ -130,7 +130,8 @@ type daemonSession struct {
 	mu            sync.Mutex
 	sseCancel     map[string]context.CancelFunc
 	streamCancels map[string]context.CancelFunc
-	usedStreams   map[string]struct{}
+	maxStreamSeq  uint64
+	seenStreamSeq map[uint64]struct{}
 	closed        bool
 }
 
@@ -141,7 +142,7 @@ func (s *daemonSession) closeAllSSE() {
 	s.sseCancel = nil
 	streamCancels := s.streamCancels
 	s.streamCancels = nil
-	s.usedStreams = nil
+	s.seenStreamSeq = nil
 	s.mu.Unlock()
 	for _, fn := range cancels {
 		fn()

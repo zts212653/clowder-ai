@@ -498,19 +498,20 @@ func moveFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
+		_ = in.Close()
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+	_, copyErr := io.Copy(out, in)
+	_ = in.Close()
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
 		_ = procutil.Remove(dst)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = procutil.Remove(dst)
-		return err
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
 	}
 	_ = procutil.Remove(src)
 	return nil
