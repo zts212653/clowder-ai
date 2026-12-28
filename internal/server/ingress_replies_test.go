@@ -13,6 +13,7 @@ import (
 )
 
 func TestIngressReplyStream(t *testing.T) {
+	t.Parallel()
 	s, eng := setupIngressTestServer(t)
 	h := s.Handler()
 	var created struct {

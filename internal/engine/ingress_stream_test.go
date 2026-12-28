@@ -10,6 +10,7 @@ import (
 )
 
 func TestIngressReplyDelegation(t *testing.T) {
+	t.Parallel()
 	for _, parallel := range []bool{false, true} {
 		t.Run(map[bool]string{false: "handoff", true: "parallel"}[parallel], func(t *testing.T) {
 			ctx := context.Background()
@@ -64,6 +65,7 @@ func TestIngressReplyDelegation(t *testing.T) {
 }
 
 func TestIngressReplySteer(t *testing.T) {
+	t.Parallel()
 	for _, split := range []bool{false, true} {
 		ready := make(chan struct{})
 		ctx := context.Background()
