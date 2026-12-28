@@ -1,3 +1,4 @@
+import { isHiddenSubtopic, selectionAfterDelete } from "../lib/topicFilter";
 import { useCallback, useEffect, useRef } from "react";
 import type { useAppPreferences } from "./useAppPreferences";
 import type { useCompanionAndExtras } from "./useCompanionAndExtras";
@@ -236,19 +237,21 @@ function buildGlobalEventHandlers(params: {
       workspace.setTopics((prev) => mergeTopicsReorder(prev, reordered));
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
+      const topics = workspace.topicsRef.current;
       workspace.removeKnownTopic(topicId);
       deleteTopicScrollSnapshot(topicId);
       deleteTopicDraft(topicId);
       workspace.removeTopicApprovals(topicId);
       setActiveTopicId((curr) =>
-        curr === topicId ? (workspace.topicsRef.current.find((t) => t.id !== topicId)?.id ?? null) : curr,
+        curr === topicId ? selectionAfterDelete(topics, topicId) : curr,
       );
     },
     onWorkPublished: (work: Parameters<typeof workspace.upsertWork>[0]) => {
       workspace.upsertWork(work);
       if (workspace.initialTopicsSeededRef.current) {
-        const topicTitle = work.topicId ? workspace.knownTopicsRef.current.get(work.topicId)?.title : undefined;
-        const alert = detectWorkAlert(work, topicTitle);
+        const topic = work.topicId ? workspace.knownTopicsRef.current.get(work.topicId) : undefined;
+        if (topic && isHiddenSubtopic(topic)) return;
+        const alert = detectWorkAlert(work, topic?.title);
         dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
       }
     },

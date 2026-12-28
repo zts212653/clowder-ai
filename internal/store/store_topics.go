@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const subtopicPredicateSQL = `EXISTS (SELECT 1 FROM topics p WHERE p.id = t.source_topic_id AND p.external_key = '' AND p.archived_at = '')`
+
 const topicSelectCols = `
 	t.group_name, t.id, t.title, t.title_source, t.external_key, t.schedule_id, t.status, t.status_note, t.needs_reply_note, t.last_read_seq,
 	MAX(
@@ -21,7 +23,7 @@ const topicSelectCols = `
 		   AND m.seq > t.last_read_seq),
 		CASE WHEN t.manual_unread != 0 THEN 1 ELSE 0 END
 	) AS unread_count,
-	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
+	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
 
 // topicActiveOrderClause keeps pinned topics anchored at the top in user-defined sort_order,
 // while unpinned topics automatically float by most recent real public interaction (last_activity_at).
@@ -54,7 +56,7 @@ func (s *Store) ListTopics(ctx context.Context) ([]Topic, error) {
 func (s *Store) ListAttentionTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(
 		ctx,
-		`WHERE t.archived_at = '' AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
+		`WHERE t.archived_at = '' AND (t.pinned = 1 OR NOT `+subtopicPredicateSQL+`) AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
 		topicActiveOrderClause,
 		TopicListOptions{},
 		topicAttentionPrefetchCap,
@@ -616,7 +618,7 @@ func scanTopicPtr(r scanner) (*Topic, error) {
 	var endlessMode, pinned int
 	err := r.Scan(
 		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
-		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
+		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
 	)
 	if err != nil {
 		return nil, err

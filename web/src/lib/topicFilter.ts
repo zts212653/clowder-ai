@@ -64,15 +64,27 @@ export function matchesTopicQuery(topic: Topic, rawQuery: string): boolean {
   return topic.projects.some((p) => p.name.toLowerCase().includes(q));
 }
 
+export function isHiddenSubtopic(t: Topic, pending?: ReadonlyMap<string, number>): boolean {
+  return Boolean(t.isSubtopic && !t.pinned && !pending?.has(t.id));
+}
+
+export function selectionAfterDelete(topics: Topic[], id: string): string | null {
+  const deleted = topics.find((t) => t.id === id);
+  if (deleted && isHiddenSubtopic(deleted) && deleted.sourceTopicId) return deleted.sourceTopicId;
+  return topics.find((t) => t.id !== id && !isHiddenSubtopic(t))?.id ?? null;
+}
+
 export function filterTopics(
   activeTopics: Topic[],
   archivedTopics: Topic[],
   query: string,
   filter: TopicFilterState,
   companionTopicId = "",
+  pending?: ReadonlyMap<string, number>,
 ): { pool: Topic[]; items: Topic[] } {
   const scope = filter.status === "archived" ? archivedTopics : activeTopics;
-  const pool = scope.filter((t) => !isCompanionDailyTopic(t, companionTopicId));
+  const showAll = filter.status === "archived" || !!query.trim();
+  const pool = scope.filter((t) => !isCompanionDailyTopic(t, companionTopicId) && (showAll || !isHiddenSubtopic(t, pending)));
   const items = pool.filter((t) => {
     if (!matchesTopicQuery(t, query)) return false;
 
@@ -154,6 +166,7 @@ export function computeTopicStatusCounts(
   let pinned = 0;
 
   for (const t of activeTopics) {
+    if (isHiddenSubtopic(t)) continue;
     if (t.status === "working") working++;
     if ((t.unreadCount ?? 0) > 0) unread++;
     if (t.status === "needs_reply" || t.status === "error") needsReply++;

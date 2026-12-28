@@ -191,7 +191,7 @@ func TestSpawnThenWaitsPastAskApproveAndPingUntilSettled(t *testing.T) {
 
 	src := mustTopic(t, st, store.Topic{Title: "源话题", LeadAgentID: "claude"})
 	subID := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "带拍板的子话题", Targets: []string{"codex"},
+		SourceTopicID: src.ID, Standalone: true, Title: "带拍板的子话题", Targets: []string{"codex"},
 		ThenNotify: "claude", Prompt: "请推进并按需请示", FromAgent: true, FromAgentID: "claude",
 	}).Topic.ID
 	eng.Wait()
@@ -226,6 +226,66 @@ func TestSpawnThenWaitsPastAskApproveAndPingUntilSettled(t *testing.T) {
 	}
 	if srcMsgs := mustMessages(t, st, src.ID); len(srcMsgs) < 2 || !strings.Contains(srcMsgs[0].Content, "全部确认并实施完毕") {
 		t.Fatalf("expected final return receipt + claude reply, got %+v", srcMsgs)
+	}
+}
+
+func TestQuietSubtopicHumanRequests(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng, st := setupReturnTestEngine(t, func(_ *Engine, _ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已接收"})
+	})
+	eng.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "custom.deploy"})
+	root := mustTopic(t, st, store.Topic{Title: "统筹"})
+	for _, kind := range []string{"ask", "ping", "action"} {
+		sub := mustTopic(t, st, store.Topic{Title: kind, SourceTopicID: root.ID, ReturnTopicID: root.ID, ReturnAgentID: "claude"})
+		before := len(mustMessages(t, st, root.ID))
+		var err error
+		switch kind {
+		case "ping":
+			_, err = eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, FromAgentID: "codex", Reason: "环境信息"})
+		case "ask":
+			_, err = eng.CreateApproval(ctx, CreateApprovalInput{TopicID: sub.ID, FromAgentID: "codex", Kind: store.ApprovalKindDecision, Title: "环境信息"})
+		case "action":
+			_, err = eng.CreateApproval(ctx, CreateApprovalInput{TopicID: sub.ID, FromAgentID: "codex", Kind: store.ApprovalKindAction, ActionType: "custom.deploy", Title: "执行变更"})
+		}
+		if err == nil || !strings.Contains(err.Error(), root.ID) {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		eng.Wait()
+		after := mustGetTopic(t, st, sub.ID)
+		if n, err := st.CountPendingApprovalsByTopic(ctx, sub.ID); err != nil || n != 0 || after.NeedsReplyNote != "" {
+			t.Fatal(kind, n, err, after)
+		}
+		msgs := mustMessages(t, st, root.ID)[before:]
+		if kind == "action" {
+			if len(msgs) != 0 || after.ReturnTopicID == "" {
+				t.Fatal(msgs, after)
+			}
+		} else if len(msgs) != 2 || !strings.Contains(msgs[0].Content, "环境信息") || after.ReturnTopicID != "" {
+			t.Fatal(kind, msgs, after)
+		}
+	}
+}
+
+func TestQuietSubtopicWithoutAvailableAgent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng, st := setupReturnTestEngine(t, func(_ *Engine, _ context.Context, _ runtime.RunRequest, _ func(runtime.Event)) {
+		t.Error("unexpected wake")
+	})
+	eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+		for i := range agents {
+			agents[i].QuotaExhausted = true
+		}
+		return agents
+	})
+	root := mustTopic(t, st, store.Topic{Title: "主话题"})
+	sub := mustTopic(t, st, store.Topic{Title: "子话题", SourceTopicID: root.ID})
+	_, err := eng.PingHuman(ctx, PingHumanInput{TopicID: sub.ID, Reason: "缺少配置"})
+	msgs := mustMessages(t, st, root.ID)
+	if err == nil || len(msgs) != 1 || msgs[0].SenderType != store.SenderSystem || !strings.Contains(msgs[0].Content, "缺少配置") || mustGetTopic(t, st, root.ID).Status != store.TopicNeedsReply {
+		t.Fatal(err, msgs)
 	}
 }
 
@@ -332,6 +392,13 @@ func TestSpawnThenErrorReturnAndManualCancelDoesNotReturn(t *testing.T) {
 	errSrcMsgs := mustMessages(t, st, srcErr.ID)
 	if len(errSrcMsgs) < 2 || !strings.Contains(errSrcMsgs[0].Content, "异常") || !strings.Contains(errSrcMsgs[0].Content, resErr.Topic.ID) || !strings.Contains(errSrcMsgs[0].Content, "模拟构建脚本退出码 1") {
 		t.Fatalf("unexpected error return messages: %+v", errSrcMsgs)
+	}
+
+	parent := mustTopic(t, st, store.Topic{Title: "嵌套派发", SourceTopicID: srcErr.ID})
+	failed := mustSpawn(t, eng, SpawnSubtopicRequest{SourceTopicID: parent.ID, Title: "无钩子失败", Targets: []string{"codex"}, Prompt: "触发失败"})
+	eng.Wait()
+	if msgs := mustMessages(t, st, srcErr.ID); len(msgs) != len(errSrcMsgs)+2 || !strings.Contains(msgs[len(errSrcMsgs)].Content, failed.Topic.ID) {
+		t.Fatalf("missing root error: %+v", msgs)
 	}
 
 	// Case 2: User manually stops/cancels subtopic -> must NOT fire error/success return.
@@ -480,7 +547,7 @@ func TestSpawnThenWaitsPastParallelGroupAndActionApproval(t *testing.T) {
 	eng.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "custom.deploy"})
 	src := mustTopic(t, st, store.Topic{Title: "并行主话题", LeadAgentID: "claude"})
 	subID := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "并行与审批子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "先并行再审批再收口",
+		SourceTopicID: src.ID, Standalone: true, Title: "并行与审批子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "先并行再审批再收口",
 	}).Topic.ID
 	eng.Wait()
 

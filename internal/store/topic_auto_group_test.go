@@ -53,8 +53,9 @@ func TestAutoGroupSettingsAndStaleBatch(t *testing.T) {
 	}
 	parent, err := s.CreateTopic(ctx, Topic{Title: "parent"}, []string{p.ID})
 	must(err)
-	valid := add(p.ID, Topic{Title: "valid", SourceTopicID: parent.ID})
-	candidates, err := s.AutoGroupCandidates(ctx, p.ID, []string{valid})
+	child := add(p.ID, Topic{Title: "child", SourceTopicID: parent.ID})
+	valid := add(p.ID, Topic{Title: "valid"})
+	candidates, err := s.AutoGroupCandidates(ctx, p.ID, []string{valid, child})
 	must(err)
 	if len(candidates) != 1 || candidates[0].ID != valid {
 		t.Fatal(candidates)

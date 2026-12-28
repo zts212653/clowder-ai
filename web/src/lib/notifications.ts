@@ -1,3 +1,4 @@
+import { isHiddenSubtopic } from "./topicFilter.ts";
 import type { Topic, Work } from "./api";
 import {
   getBrandIconSrc,
@@ -261,7 +262,7 @@ export function detectTopicAlert(
   next: Topic,
   opts: DetectTopicOptions = {},
 ): DetectedAlert | null {
-  if (next.archived) return null;
+  if (next.archived || isHiddenSubtopic(next)) return null;
 
   const topicTitle = getTopicDisplayTitle(next.title);
   const prevNote = (prev?.needsReplyNote || "").trim();
@@ -660,7 +661,7 @@ export function summarizeBrowserAttention(topics: Topic[]): {
   let urgentCount = 0;
   let hasError = false;
   for (const t of topics) {
-    if (t.archived) continue;
+    if (t.archived || isHiddenSubtopic(t)) continue;
     if (t.status === "needs_reply" || t.status === "error") {
       urgentCount++;
       if (t.status === "error") hasError = true;

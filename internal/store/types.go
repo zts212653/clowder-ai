@@ -132,6 +132,7 @@ type Topic struct {
 	EndlessGoal         string            `json:"endlessGoal,omitempty"`
 	EndlessGoalSource   string            `json:"endlessGoalSource,omitempty"`
 	Projects            []Project         `json:"projects"`
+	IsSubtopic          bool              `json:"isSubtopic,omitempty"`
 	SourceTopicID       string            `json:"sourceTopicId,omitempty"`
 	SourceMessageID     string            `json:"sourceMessageId,omitempty"`
 	SpawnDepth          int               `json:"spawnDepth,omitempty"`

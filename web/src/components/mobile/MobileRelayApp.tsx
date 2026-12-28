@@ -346,6 +346,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   if (p.activeTab === "chats") {
     return (
       <MobileChatsTab
+        topicPendingCounts={p.topicPendingCounts}
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}
         hostConnecting={derived.status.hostConnecting} hostDataLoading={host.hostDataLoading}

@@ -13,6 +13,7 @@
   align-items: center;
   gap: 4px;
   font-size: 0.82143rem;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   background: var(--subtle);
   transition: background 120ms ease, color 120ms ease;
@@ -163,6 +164,16 @@
 @container chat-topbar (max-width: 720px) {
   .crumb-parent-btn {
     max-width: 104px;
+  }
+
+  .lineage-pop-wrap {
+    position: static;
+  }
+
+  .lineage-popover {
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 16px);
   }
 
   .lineage-trigger-full {

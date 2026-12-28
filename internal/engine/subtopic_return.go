@@ -124,14 +124,73 @@ func (e *Engine) maybeNotifySpawnReturnOnIdle(ctx context.Context, tp store.Topi
 	)
 	routingNote := i18n.Pick(loc, fmt.Sprintf("子话题「%s」收口回传", subTitle), fmt.Sprintf("Return from subtopic %q", subTitle))
 	applog.Info("engine", "subtopic.return", "subtopic", applog.ShortID(tp.ID), "returnTopic", applog.ShortID(returnTopicID), "returnAgent", returnAgentID)
-	e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote)
+	if err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote); err != nil {
+		applog.Warn("engine", "subtopic.return_failed", "subtopic", applog.ShortID(tp.ID), "err", err)
+	}
+}
+
+func (e *Engine) resolveSubtopicEscalationTarget(ctx context.Context, tp store.Topic) (store.Topic, string, error) {
+	if tp.ReturnTopicID != "" && tp.ReturnAgentID != "" && tp.ReturnTopicID != tp.ID {
+		target, err := e.store.GetTopic(ctx, tp.ReturnTopicID)
+		if err == nil && !target.Archived {
+			return target, tp.ReturnAgentID, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return target, "", err
+		}
+	}
+	for depth := 0; tp.IsSubtopic; depth++ {
+		if depth >= MaxAgentSpawnDepth+2 {
+			return tp, "", errors.New("子话题来源层级异常")
+		}
+		parent, err := e.store.GetTopic(ctx, tp.SourceTopicID)
+		if err != nil {
+			return tp, "", err
+		}
+		tp = parent
+	}
+	agents, err := e.listResolvedAgents(ctx)
+	if err != nil {
+		return tp, "", err
+	}
+	history, err := e.store.ListRoutingHistory(ctx, tp.ID)
+	if err != nil {
+		return tp, "", err
+	}
+	targets := ResolveExplicitOrFallbackRouting("", tp, agents, history, true).TargetAgentIDs
+	if len(targets) > 0 {
+		return tp, targets[0], nil
+	}
+	return tp, "", nil
+}
+
+func (e *Engine) escalateSubtopic(ctx context.Context, tp store.Topic, detail string, action bool) error {
+	target, agent, err := e.resolveSubtopicEscalationTarget(ctx, tp)
+	if err != nil {
+		return err
+	}
+	if action {
+		return fmt.Errorf("子话题不能代理审批，请向主话题「%s」(%s) 回报，由主话题重新发起审批", target.Title, target.ID)
+	}
+	note := fmt.Sprintf("子话题「%s」需要协助", tp.Title)
+	content := fmt.Sprintf("[%s](clowder://topic/%s)\n\n%s", escapeMarkdownLinkLabel(note), tp.ID, detail)
+	if err := e.deliverSpawnReturn(ctx, target.ID, agent, content, "请处理子话题的问题，需要人类介入时在本话题提问或发起审批", note); err != nil {
+		return err
+	}
+	if tp.ReturnTopicID != "" {
+		if _, _, _, err := e.store.ConsumeTopicReturnHook(ctx, tp.ID); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("问题已回报主话题「%s」(%s)，请勿重复提问", target.Title, target.ID)
 }
 
 // maybeNotifySpawnReturnOnError consumes a subtopic's one-shot `--then` hook once
 // when execution stops due to an unexpected error (not manual stop or planned restart).
 func (e *Engine) maybeNotifySpawnReturnOnError(ctx context.Context, topicID, finishingAgentID string, errMsg store.Message, errNote string) {
 	tp, err := e.store.GetTopic(ctx, topicID)
-	if err != nil || tp.Archived || strings.TrimSpace(tp.ReturnTopicID) == "" || strings.TrimSpace(tp.ReturnAgentID) == "" || tp.ReturnTopicID == tp.ID {
+	hasHook := tp.ReturnTopicID != "" && tp.ReturnAgentID != "" && tp.ReturnTopicID != tp.ID
+	if err != nil || tp.Archived || (!hasHook && (!tp.IsSubtopic || tp.Pinned)) {
 		return
 	}
 	if e.isShuttingDownOrPlannedRestart() {
@@ -143,14 +202,23 @@ func (e *Engine) maybeNotifySpawnReturnOnError(ctx context.Context, topicID, fin
 		}
 		return
 	}
-	if !e.canConsumeSpawnReturn(ctx, tp, finishingAgentID) {
+	target, returnAgentID, err := e.resolveSubtopicEscalationTarget(ctx, tp)
+	if err != nil {
+		applog.Warn("engine", "subtopic.return_target_failed", "subtopic", applog.ShortID(tp.ID), "err", err)
 		return
 	}
-	returnTopicID, returnAgentID, consumed, err := e.store.ConsumeTopicReturnHook(ctx, tp.ID)
-	if err != nil || !consumed {
+	if target.ID == tp.ID {
 		return
 	}
-
+	returnTopicID := target.ID
+	if hasHook {
+		if !e.canConsumeSpawnReturn(ctx, tp, finishingAgentID) {
+			return
+		}
+		if _, _, consumed, err := e.store.ConsumeTopicReturnHook(ctx, tp.ID); err != nil || !consumed {
+			return
+		}
+	}
 	loc := e.resolvedLocale(ctx)
 	subTitle := strings.TrimSpace(tp.Title)
 	if subTitle == "" {
@@ -164,13 +232,18 @@ func (e *Engine) maybeNotifySpawnReturnOnError(ctx context.Context, topicID, fin
 	)
 	routingNote := i18n.Pick(loc, fmt.Sprintf("子话题「%s」异常回传", subTitle), fmt.Sprintf("Error return from subtopic %q", subTitle))
 	applog.Info("engine", "subtopic.return_error", "subtopic", applog.ShortID(tp.ID), "returnTopic", applog.ShortID(returnTopicID), "returnAgent", returnAgentID)
-	e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote)
+	if err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote); err != nil {
+		applog.Warn("engine", "subtopic.return_failed", "subtopic", applog.ShortID(tp.ID), "err", err)
+	}
 }
 
-func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAgentID, content, goal, routingNote string) {
+func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAgentID, content, goal, routingNote string) error {
 	retTP, err := e.store.GetTopic(ctx, returnTopicID)
-	if err != nil || retTP.Archived {
-		return
+	if err != nil {
+		return err
+	}
+	if retTP.Archived {
+		return store.ErrNotFound
 	}
 	loc := e.resolvedLocale(ctx)
 	senderName := i18n.Pick(loc, "子话题回传", "Subtopic Return")
@@ -202,14 +275,23 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 			RoutingNote: note,
 			Status:      store.StatusComplete,
 		})
-		if mErr == nil {
-			e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
+		if mErr != nil {
+			return mErr
 		}
-		return
+		e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
+		status := store.TopicNeedsReply
+		if len(e.ActiveAgents(returnTopicID)) > 0 {
+			status = store.TopicWorking
+		}
+		updated, err := e.store.UpdateTopicStatus(ctx, returnTopicID, status, note, note)
+		if err == nil {
+			e.publishTopicUpdated(updated)
+		}
+		return err
 	}
 
 	if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc); ok {
-		return
+		return nil
 	} else if reason != "" {
 		applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
 	}
@@ -224,11 +306,11 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		HandoffGoal:    goal,
 		RoutingNote:    routingNote,
 	}); err != nil {
-		applog.Warn("engine", "subtopic.return_enqueue_failed", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "err", err)
-		return
+		return err
 	}
 	e.publishQueueUpdated(returnTopicID)
 	e.tryDrainTopic(returnTopicID)
+	return nil
 }
 
 // tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is

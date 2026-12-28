@@ -39,6 +39,7 @@ import {
   type TopicStatusFilter,
 } from "../../lib/topicFilter";
 import {
+  sidebarAnchorId,
   ancestorTopicIdsForTopic,
   buildSidebarTreeRows,
   type SidebarTopUnit,
@@ -373,6 +374,7 @@ function useSidebarLookupMeta(
 }
 
 function useSidebarDerivedViews({
+  topicPendingCounts,
   projects,
   topics,
   archivedTopics,
@@ -402,6 +404,7 @@ function useSidebarDerivedViews({
   archivedOnly: boolean;
   pinnedOnly: boolean;
   dragGuard: { filterActive: boolean; query: string; archivedOnly: boolean };
+  topicPendingCounts?: ReadonlyMap<string, number>;
   viewPrefs: SidebarViewPrefs;
   projectOrder: string[];
   collapsedProjectIds: Record<string, boolean>;
@@ -412,8 +415,8 @@ function useSidebarDerivedViews({
     [topics],
   );
   const { pool, items: filteredItems } = useMemo(
-    () => filterTopics(nonGroupTopics, archivedTopics, query, filter, companionTopicId),
-    [nonGroupTopics, archivedTopics, query, filter, companionTopicId],
+    () => filterTopics(nonGroupTopics, archivedTopics, query, filter, companionTopicId, topicPendingCounts),
+    [nonGroupTopics, archivedTopics, query, filter, companionTopicId, topicPendingCounts],
   );
 
   const mainList = useMemo(
@@ -508,7 +511,8 @@ export function useSidebarState({
   archivedTopics,
   archivedTopicsCount,
   agents,
-  activeTopicId,
+  topicPendingCounts,
+  activeTopicId: selectedId,
   isTopicSelectionAllowed = true,
   manuallyUnreadTopicId = null,
   companionTopicId,
@@ -518,6 +522,7 @@ export function useSidebarState({
   archivedTopics: Topic[];
   archivedTopicsCount?: number;
   agents: Agent[];
+  topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId: string | null;
   isTopicSelectionAllowed?: boolean;
   manuallyUnreadTopicId?: string | null;
@@ -525,11 +530,16 @@ export function useSidebarState({
 }) {
   const prefs = useSidebarPrefs();
   const filterState = useSidebarFilter();
+  const activeTopicId = useMemo(
+    () => filterState.query.trim() ? selectedId : sidebarAnchorId(selectedId, topics, topicPendingCounts),
+    [filterState.query, selectedId, topics, topicPendingCounts],
+  );
   const unreadExcludeTopicId =
-    isTopicSelectionAllowed && activeTopicId && activeTopicId !== manuallyUnreadTopicId
-      ? activeTopicId
+    isTopicSelectionAllowed && selectedId && selectedId !== manuallyUnreadTopicId
+      ? selectedId
       : null;
   const derived = useSidebarDerivedViews({
+    topicPendingCounts,
     projects,
     topics,
     archivedTopics,
@@ -562,6 +572,7 @@ export function useSidebarState({
   const lookup = useSidebarLookupMeta(topics, archivedTopics, archivedTopicsCount, agents, derived.pool);
 
   return {
+    activeTopicId,
     query: filterState.query,
     setQuery: filterState.setQuery,
     filter: filterState.filter,

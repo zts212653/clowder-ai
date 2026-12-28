@@ -18,7 +18,7 @@ import {
   settleReorderSuccess,
 } from "../lib/sidebarView";
 import { toast } from "../lib/toast";
-import { applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
+import { selectionAfterDelete, applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
 import { setPrimaryProject } from "../lib/topicProjects";
 import { VIEW_CACHE_KEYS, deleteCached } from "../lib/viewCache";
 import { workQuote } from "../lib/works";
@@ -223,7 +223,7 @@ function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
     }
     removeKnownTopic(topicId);
     setActiveTopicId((curr) =>
-      curr === topicId ? (topics.find((t) => t.id !== topicId)?.id ?? null) : curr,
+      curr === topicId ? selectionAfterDelete(topics, topicId) : curr,
     );
     await refreshTopics();
   };

@@ -20,7 +20,7 @@ func (g groupList) Scan(src any) error {
 	return json.Unmarshal([]byte(raw), g.dest)
 }
 
-const primaryProject = "(SELECT tp.project_id FROM topic_projects tp JOIN projects p ON p.id=tp.project_id WHERE tp.topic_id=topics.id ORDER BY tp.position,tp.added_at,p.name LIMIT 1)"
+const primaryProject = "(SELECT tp.project_id FROM topic_projects tp JOIN projects p ON p.id=tp.project_id WHERE tp.topic_id=t.id ORDER BY tp.position,tp.added_at,p.name LIMIT 1)"
 
 var ErrInvalidGroupName = errors.New("Invalid group name")
 var ErrGroupConflict = errors.New("Group changed or name already exists")
@@ -148,7 +148,7 @@ func applyGroupListOperation(p *Project, op *GroupOperation, prev *GroupChanges,
 }
 
 func loadProjectTopicGroupsTx(ctx context.Context, tx *sql.Tx, projectID string, op *GroupOperation) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,group_name,external_key FROM topics WHERE "+primaryProject+"=?", projectID)
+	rows, err := tx.QueryContext(ctx, "SELECT id,group_name,external_key FROM topics t WHERE "+primaryProject+"=?", projectID)
 	if err != nil {
 		return nil, err
 	}
