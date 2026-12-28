@@ -185,6 +185,7 @@ func TestPlacementSession(t *testing.T) {
 }
 
 func TestFirstShowFallback(t *testing.T) {
+	t.Parallel()
 	ctx, stop := context.WithCancel(context.Background())
 	stop()
 	calls := 0
@@ -202,6 +203,7 @@ func TestFirstShowFallback(t *testing.T) {
 }
 
 func TestTaskbarRestorePlacement(t *testing.T) {
+	t.Parallel()
 	a := &application.Screen{WorkArea: application.Rect{Width: 1280, Height: 720}}
 	screens := []*application.Screen{a}
 	w := &placementStub{mini: true, r: application.Rect{X: -32000, Y: -32000, Width: 160, Height: 28}}
@@ -226,6 +228,7 @@ func TestTaskbarRestorePlacement(t *testing.T) {
 }
 
 func TestQuietRestartUsesTrayIntent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := &placementStub{}
 	s := placementSession{shown: true, win: w, nearest: func(application.Rect) *application.Screen { return nil }}
