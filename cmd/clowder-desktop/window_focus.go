@@ -37,10 +37,9 @@ type winFocusOps struct {
 	isMaximised       func(hwnd uintptr) bool
 	isVisible         func(hwnd uintptr) bool
 	workArea          func(hwnd uintptr, rect *winRect) (winRect, bool)
-
-	clientScreenRect func(hwnd uintptr) (winRect, bool)
-	nccalcRect       func(lp uintptr) *winRect
-	setWindowRect    func(hwnd uintptr, rect winRect)
+	clientScreenRect  func(hwnd uintptr) (winRect, bool)
+	nccalcRect        func(lp uintptr) *winRect
+	setWindowRect     func(hwnd uintptr, rect winRect)
 }
 
 type trackedWin struct {
@@ -54,7 +53,6 @@ type trackedWin struct {
 	shouldSkipFocus func() bool
 
 	// UI-thread-only fields (mutated solely inside WndProc on the Win32 UI thread).
-
 	activatingDepth        int
 	pending                bool
 	pendingGen             uintptr

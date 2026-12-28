@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -87,7 +90,7 @@ func TestTrayRescuePreservesReachableWindow(t *testing.T) {
 
 type placementStub struct {
 	application.Window
-	r                         application.Rect
+	r, restored               application.Rect
 	visible, mini, maxi, full bool
 	sets, shows, mw, mh       int
 }
@@ -102,8 +105,14 @@ func (w *placementStub) SetPosition(x, y int)                   { w.r.X = x; w.r
 func (w *placementStub) SetMinSize(x, y int) application.Window { w.mw, w.mh = x, y; return w }
 func (w *placementStub) Show() application.Window               { w.visible = true; w.shows++; return w }
 func (w *placementStub) Focus()                                 {}
-func (w *placementStub) UnMinimise()                            { w.mini = false; w.visible = true }
-func (w *placementStub) Maximise() application.Window           { w.maxi = true; return w }
+func (w *placementStub) UnMinimise() {
+	w.mini = false
+	w.visible = true
+	if w.restored.Width > 0 {
+		w.r = w.restored
+	}
+}
+func (w *placementStub) Maximise() application.Window { w.maxi = true; return w }
 
 func TestPlacementSession(t *testing.T) {
 	t.Parallel()
@@ -125,6 +134,15 @@ func TestPlacementSession(t *testing.T) {
 	if !s.capture() || s.state != p {
 		t.Fatal("lost normal bounds")
 	}
+	writer := placementWriter{path: filepath.Join(t.TempDir(), "restart.window.json")}
+	writer.save(s.state)
+	writer.flush()
+	restarted := &placementStub{}
+	next := placementSession{win: restarted, opts: s.opts, state: readPlacement(writer.path), nearest: s.nearest}
+	next.reveal(screens, false)
+	if !restarted.maxi || restarted.r != (application.Rect{X: -960, Width: 820, Height: 420}) {
+		t.Fatal(restarted)
+	}
 	w.maxi = false
 	w.r = application.Rect{X: 50, Y: 60, Width: 1600, Height: 950}
 	if !s.capture() || s.state.Maximised || w.mh != 620 {
@@ -134,6 +152,7 @@ func TestPlacementSession(t *testing.T) {
 		t.Fatal(got)
 	}
 	w.visible = false
+	s.hidden.Store(true)
 	s.reveal(screens, false)
 	if w.visible || s.capture() {
 		t.Fatal("late automatic show")
@@ -151,8 +170,9 @@ func TestPlacementSession(t *testing.T) {
 	if s.capture() {
 		t.Fatal("minimised capture")
 	}
-	w.visible = false
-	w.r = application.Rect{X: -910, Y: 40, Width: 820, Height: 430}
+	w.visible = true
+	w.r = application.Rect{X: -32000, Y: -32000, Width: 160, Height: 28}
+	w.restored = application.Rect{X: -910, Y: 40, Width: 820, Height: 430}
 	s.reveal(screens[:1], true)
 	if w.sets != 2 || w.r.X != 550 || w.r.Y != 210 || !w.visible {
 		t.Fatal(w)
@@ -162,4 +182,65 @@ func TestPlacementSession(t *testing.T) {
 	if p.target(screens, a) != b {
 		t.Fatal("unnamed display")
 	}
+}
+
+func TestFirstShowFallback(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	calls := 0
+	show := func() { calls++ }
+	waitForFirstShow(ctx, time.Hour, show)
+	waitForFirstShow(context.Background(), 0, show)
+	if calls != 1 || firstShowTimeout != 3*time.Second || defaultStartupUIReadyTimeout != 15*time.Second {
+		t.Fatal(calls)
+	}
+	u := desktopUpdater{revealWindow: show}
+	u.showWindow()
+	if calls != 2 {
+		t.Fatal("updater missed reveal")
+	}
+}
+
+func TestTaskbarRestorePlacement(t *testing.T) {
+	a := &application.Screen{WorkArea: application.Rect{Width: 1280, Height: 720}}
+	screens := []*application.Screen{a}
+	w := &placementStub{mini: true, r: application.Rect{X: -32000, Y: -32000, Width: 160, Height: 28}}
+	s := placementSession{shown: true, win: w, opts: buildMainWindowOptions(""), nearest: func(application.Rect) *application.Screen { return a }}
+	s.place(screens)
+	if w.sets != 0 || s.capture() {
+		t.Fatal("captured parked bounds")
+	}
+	// Native restore has finished. An occluded window can still report invisible.
+	w.mini = false
+	w.r = application.Rect{X: -1400, Y: 100, Width: 900, Height: 640}
+	s.place(screens)
+	if !s.capture() || w.shows != 0 || w.r != (application.Rect{X: 190, Y: 40, Width: 900, Height: 640}) {
+		t.Fatal(w)
+	}
+	writer := placementWriter{path: filepath.Join(t.TempDir(), "custom.db.window.json")}
+	writer.save(s.state)
+	writer.flush()
+	if readPlacement(writer.path) != placementFor(a, w.r) {
+		t.Fatal("restored bounds not persisted")
+	}
+}
+
+func TestQuietRestartUsesTrayIntent(t *testing.T) {
+	dir := t.TempDir()
+	w := &placementStub{}
+	s := placementSession{shown: true, win: w, nearest: func(application.Rect) *application.Screen { return nil }}
+	u := desktopUpdater{dataPath: filepath.Join(dir, "custom.db"), trayHidden: s.hidden.Load}
+	check := func(want bool) {
+		t.Helper()
+		u.markQuietRestartForIdle()
+		if quiet, hidden := updater.TakeQuietRestart(dir); !quiet || hidden != want {
+			t.Fatalf("quiet=%v hidden=%v want=%v", quiet, hidden, want)
+		}
+	}
+	check(false)
+	s.hidden.Store(true)
+	check(true)
+	s.reveal(nil, true)
+	w.visible = false
+	check(false)
 }

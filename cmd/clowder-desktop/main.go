@@ -72,6 +72,7 @@ type desktopShell struct {
 	app           *application.App
 	mainWin       *application.WebviewWindow
 	revealWindow  func()
+	trayHidden    func() bool
 	tray          *application.SystemTray
 	bridge        *desktopBridge
 	badgeCtrl     *wailsBadgeController

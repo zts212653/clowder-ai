@@ -81,6 +81,7 @@ func readPlacement(path string) windowPlacement {
 // native window methods after the event loop has stopped.
 type placementWriter struct {
 	sync.Mutex
+	disk  sync.Mutex
 	path  string
 	last  windowPlacement
 	timer *time.Timer
@@ -99,14 +100,19 @@ func (w *placementWriter) save(p windowPlacement) {
 	w.timer = time.AfterFunc(200*time.Millisecond, w.flush)
 }
 func (w *placementWriter) flush() {
+	// Serialize disk writes without making UI snapshots wait for I/O.
+	w.disk.Lock()
+	defer w.disk.Unlock()
 	w.Lock()
-	defer w.Unlock()
 	if w.timer == nil {
+		w.Unlock()
 		return
 	}
 	w.timer.Stop()
 	w.timer = nil
-	b, _ := json.Marshal(w.last)
+	p := w.last
+	w.Unlock()
+	b, _ := json.Marshal(p)
 	if err := procutil.WriteFileAtomic(w.path, b, 0600); err != nil {
 		log.Printf("warn: save window placement: %v", err)
 	}
@@ -131,6 +137,7 @@ type placementSession struct {
 	opts    application.WebviewWindowOptions
 	state   windowPlacement
 	shown   bool
+	hidden  atomic.Bool // Also read by the idle updater.
 	mw, mh  int
 	nearest func(application.Rect) *application.Screen
 }
@@ -145,7 +152,7 @@ func (s *placementSession) constrain(area application.Rect) {
 
 func (s *placementSession) capture() bool {
 	w := s.win
-	if !s.shown || !w.IsVisible() || w.IsMinimised() || w.IsFullscreen() {
+	if !s.shown || s.hidden.Load() || w.IsMinimised() || w.IsFullscreen() {
 		return false
 	}
 	if w.IsMaximised() {
@@ -167,14 +174,33 @@ func (s *placementSession) reveal(screens []*application.Screen, explicit bool) 
 		return
 	}
 	w := s.win
-	// SW_RESTORE makes even a hidden window visible.
-	hidden := !w.IsVisible()
+	// Cocoa visibility also reports occlusion. Track tray hiding separately.
+	s.hidden.Store(false)
 	if w.IsMinimised() {
 		w.UnMinimise()
 	}
+	s.place(screens)
+	if !s.shown && s.state.Maximised {
+		w.Maximise()
+	}
+	s.shown = true
+	w.Show()
+	if explicit {
+		w.Focus()
+	}
+}
+
+func (s *placementSession) place(screens []*application.Screen) {
+	w := s.win
+	if w.IsMinimised() {
+		return
+	}
 	bounds := w.Bounds()
+	if s.shown && (bounds.Width <= 0 || bounds.Height <= 0) {
+		return
+	}
 	current := s.nearest(bounds)
-	rescue := s.shown && hidden && !w.IsMaximised() && !w.IsFullscreen() && needsRescue(bounds, screens)
+	rescue := s.shown && !w.IsMaximised() && !w.IsFullscreen() && needsRescue(bounds, screens)
 	screen := current
 	if !s.shown {
 		screen = s.state.target(screens, current)
@@ -201,41 +227,55 @@ func (s *placementSession) reveal(screens []*application.Screen, explicit bool) 
 			s.state.Maximised = maximised
 		}
 	}
-	if !s.shown && s.state.Maximised {
-		w.Maximise()
-	}
-	s.shown = true
-	w.Show()
-	if explicit {
-		w.Focus()
-	}
 }
 
-func bindPlacement(app *application.App, win *application.WebviewWindow, path string, opts application.WebviewWindowOptions, startHidden bool, quitting *atomic.Bool) func(bool) {
+func bindPlacement(app *application.App, win *application.WebviewWindow, path string, opts application.WebviewWindowOptions, startHidden bool, quitting *atomic.Bool) (reveal func(bool), hide func(), trayHidden func() bool) {
 	s := placementSession{win: win, state: readPlacement(path), opts: opts, nearest: app.Screen.ScreenNearestDipRect}
+	s.hidden.Store(startHidden)
+	trayHidden = s.hidden.Load
 	writer := &placementWriter{path: path}
-	app.OnShutdown(writer.flush)
-	capture := func(*application.WindowEvent) {
-		if quitting.Load() {
-			return
+	var stopped atomic.Bool
+	done := func() bool { return stopped.Load() || quitting.Load() }
+	persist := func() {
+		if s.capture() {
+			writer.save(s.state)
 		}
-		application.InvokeSync(func() {
-			if !quitting.Load() && s.capture() {
-				writer.save(s.state)
-			}
-		})
 	}
+	dispatch := func(fn func()) {
+		if !done() {
+			application.InvokeAsync(func() {
+				if !done() {
+					fn()
+				}
+			})
+		}
+	}
+	app.OnShutdown(func() { stopped.Store(true); writer.flush() })
+	capture := func(*application.WindowEvent) { dispatch(persist) }
 	for _, ev := range []events.WindowEventType{events.Common.WindowDidMove, events.Common.WindowDidResize, events.Common.WindowMaximise, events.Common.WindowUnMaximise, events.Common.WindowDPIChanged} {
 		win.OnWindowEvent(ev, capture)
 	}
-	return func(explicit bool) {
-		if quitting.Load() || startHidden && !explicit {
-			return
-		}
-		application.InvokeSync(func() {
-			if !quitting.Load() {
-				s.reveal(app.Screen.GetAll(), explicit)
+	// WindowRestore also fires on ordinary Windows drag-resizes.
+	win.OnWindowEvent(events.Common.WindowUnMinimise, func(*application.WindowEvent) {
+		dispatch(func() {
+			if s.shown && !s.hidden.Load() {
+				s.place(app.Screen.GetAll())
+				persist()
 			}
 		})
+	})
+	reveal = func(explicit bool) {
+		if startHidden && !explicit {
+			return
+		}
+		dispatch(func() {
+			if s.shown && !explicit {
+				return
+			}
+			s.reveal(app.Screen.GetAll(), explicit)
+			persist()
+		})
 	}
+	hide = func() { dispatch(func() { persist(); s.hidden.Store(true); win.Hide() }) }
+	return
 }
