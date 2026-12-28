@@ -379,6 +379,7 @@ func (antigravityDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account
 	if !ok {
 		return AccountQuota{Error: "本机未安装 agy CLI", ReadAt: &now}, false
 	}
+	strip := append([]string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}, procutil.AntigravityParentEnvVars()...)
 	var env []string
 	var probeCLIDir string
 	if !isActive {
@@ -392,7 +393,16 @@ func (antigravityDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account
 		if err := writeAgyTokenFilesInDir(probeCLIDir, acc.Auth, false); err != nil {
 			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
 		}
-		env = clowderruntime.ApplyExtraEnv(os.Environ(), agyIsolatedHomeEnv(tmpDir), "GEMINI_API_KEY", "GOOGLE_API_KEY")
+		env = clowderruntime.ApplyExtraEnv(os.Environ(), agyIsolatedHomeEnv(tmpDir), strip...)
+	} else {
+		// When the active host token lives in OS Keyring (no plaintext token file on disk),
+		// prevent an inherited AGY_CLI_FORCE_FILE_TOKEN_STORAGE from skipping Keychain.
+		p := strings.TrimSpace(m.agyTokenPathFn())
+		hasPlaintext := p != "" && func() bool { _, ok := readAgyTokenFileInDir(filepath.Dir(p)); return ok }()
+		if m.allowKeychain && !hasPlaintext {
+			strip = append(strip, agyForceFileTokenStorageEnv)
+		}
+		env = clowderruntime.ApplyExtraEnv(os.Environ(), nil, strip...)
 	}
 	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -433,7 +443,7 @@ func parseAntigravityUsageJSON(stdout, stderr []byte, runErr error, fallbackPlan
 		}
 		lower := strings.ToLower(msg)
 		markLapsed := false
-		for _, bad := range []string{"not logged in", "unauthenticated", "invalid_grant", "token expired", "login required", "authentication required"} {
+		for _, bad := range []string{"not logged in", "please sign in", "unauthenticated", "invalid_grant", "token expired", "login required", "authentication required"} {
 			if strings.Contains(lower, bad) {
 				markLapsed = true
 				break

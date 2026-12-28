@@ -132,6 +132,12 @@ func TestAntigravityProbeQuotaPopulatesPlanActiveAndInactive(t *testing.T) {
 				tokPath := filepath.Join(isoHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 				_ = writeFileAtomic(tokPath, []byte(`{"id_token_email":"inactive@example.com","token":{"access_token":"inactive-refreshed-tok"}}`), 0o600)
 			} else {
+				if forceFile != "" {
+					t.Errorf("expected %s stripped for active keyring probe, got %q", agyForceFileTokenStorageEnv, forceFile)
+				}
+				if strings.Contains(strings.Join(env, "\n"), "ANTIGRAVITY_GEMINI_DIR=") {
+					t.Error("leaked parent ANTIGRAVITY_GEMINI_DIR into active probe")
+				}
 				store["gemini:antigravity-unified"] = []byte(`{"id_token_email":"active@example.com","token":{"access_token":"active-refreshed-tok"}}`)
 			}
 			return []byte(usageJSON), nil, nil
@@ -142,7 +148,9 @@ func TestAntigravityProbeQuotaPopulatesPlanActiveAndInactive(t *testing.T) {
 	d := antigravityDriver{}
 	now := time.Now().UTC()
 
-	// 1. Active account gets Google AI Ultra using the refreshed keyring token.
+	// 1. Active account gets Google AI Ultra using the refreshed keyring token even if parent env leaked file-storage flags.
+	t.Setenv(agyForceFileTokenStorageEnv, "1")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", filepath.Join(tmp, "leaked-gemini"))
 	activeAcc := Account{
 		ID:      stableAccountID(AdapterAntigravity, "active@example.com"),
 		Adapter: AdapterAntigravity,
@@ -179,5 +187,11 @@ func TestAntigravityProbeQuotaPopulatesPlanActiveAndInactive(t *testing.T) {
 	qFallback, _ := d.ProbeQuota(ctx, m, activeAcc, true, now)
 	if qFallback.Error != "" || qFallback.Plan != "Google AI Ultra" || len(qFallback.Windows) != 2 {
 		t.Fatalf("expected existing plan preserved on loadCodeAssist error, got: %+v", qFallback)
+	}
+
+	// 4. Real agy CLI "Please sign in" stderr marks the account lapsed.
+	qOut, lapsed, parsed := parseAntigravityUsageJSON(nil, []byte("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."), nil, "", now)
+	if parsed || !lapsed || !strings.Contains(qOut.Error, "Please sign in") {
+		t.Fatalf("expected Please sign in to mark lapsed, got parsed=%v lapsed=%v q=%+v", parsed, lapsed, qOut)
 	}
 }
