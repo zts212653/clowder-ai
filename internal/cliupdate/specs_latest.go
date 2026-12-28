@@ -30,6 +30,7 @@ var (
 	kimiLatestURL           = "https://code.kimi.com/kimi-code/latest"
 	antigravityManifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 	acpRegistryURL          = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
+	traeLatestURL           = "https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/public/stable/latest.json"
 )
 
 func fetchNPMLatest(ctx context.Context, client *http.Client, pkg string) (string, error) {
@@ -363,6 +364,38 @@ func fetchCursorLatest(ctx context.Context, client *http.Client) (string, error)
 		}
 	}
 	return "", errors.New("cursor entry missing from acp registry")
+}
+
+func fetchTraeLatest(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, traeLatestURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "clowder-ai")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("trae manifest returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	v := ParseVersion(" " + strings.TrimSpace(payload.Version))
+	if v == "" {
+		return "", errors.New("trae manifest missing version")
+	}
+	return v, nil
 }
 
 func readGrokChannel() string {

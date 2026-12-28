@@ -94,6 +94,8 @@ type Manager struct {
 	cursorConfigDirFn    func() string
 	qwenHomeFn           func() string
 	codebuddyConfigDirFn func() string
+	traeHomeFn           func() string
+	traeCLIHomeFn        func() string
 	magpieLoginsPathFn   func() string
 	allowKeychain        bool
 	devinLiveSwapForTest bool
@@ -181,6 +183,8 @@ func NewManager(vaultPath string) *Manager {
 		cursorConfigDirFn:    defaultCursorConfigDir,
 		qwenHomeFn:           defaultQwenHome,
 		codebuddyConfigDirFn: defaultCodeBuddyConfigDir,
+		traeHomeFn:           defaultTraeHome,
+		traeCLIHomeFn:        defaultTraeCLIHome,
 		magpieLoginsPathFn:   defaultMagpieLoginsPath,
 		allowKeychain:        flag.Lookup("test.v") == nil,
 		runCmdFn:             runCmdDefault,

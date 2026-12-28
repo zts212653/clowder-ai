@@ -182,6 +182,7 @@ func builtinSpecDefs() map[string]Spec {
 			InstallHint: "npm install -g @tencent-ai/codebuddy-code",
 			InstallURL:  "https://www.codebuddy.ai/cli",
 		},
+		"trae": traeSpecDef(),
 	}
 	return defs
 }
@@ -433,6 +434,34 @@ func cursorSpecDef() Spec {
 			return nil
 		},
 		LatestFunc: fetchCursorLatest,
+	}
+}
+
+func traeSpecDef() Spec {
+	return Spec{
+		InstallHint: `sh -c "$(curl -fsSL https://trae.cn/trae-cli/install.sh)"`,
+		InstallURL:  "https://trae.cn",
+		InstallScript: &InstallScript{
+			Unix:    `sh -c "$(curl -fsSL https://trae.cn/trae-cli/install.sh)"`,
+			Windows: "irm https://trae.cn/trae-cli/install.ps1 | iex",
+			Source:  "trae.cn",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			for _, p := range []string{strings.ToLower(realSlash), strings.ToLower(filepath.ToSlash(bin))} {
+				if strings.Contains(p, "/traecli/") ||
+					strings.Contains(p, "/.local/share/traex/") ||
+					strings.HasSuffix(p, "/.local/bin/traecli") ||
+					strings.HasSuffix(p, "/.local/bin/trae-cli") ||
+					strings.HasSuffix(p, "/.local/bin/traex") ||
+					strings.Contains(p, "/programs/traecli/") ||
+					strings.Contains(p, "/programs/traex/") ||
+					strings.Contains(p, "/.trae/cli/packages/") {
+					return []string{bin, "update"}
+				}
+			}
+			return nil
+		},
+		LatestFunc: fetchTraeLatest,
 	}
 }
 

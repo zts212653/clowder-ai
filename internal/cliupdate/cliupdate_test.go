@@ -227,6 +227,20 @@ func TestDetectInstallPlan(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
+		path    string
+		wantCmd string
+	}{
+		{filepath.Join(tmp, ".local", "bin", "traecli"), "traecli update"},
+		{filepath.Join(tmp, ".local", "share", "traecli", "releases", "0.226.0", "traex"), "traex update"},
+		{filepath.Join(tmp, "AppData", "Local", "Programs", "TraeCLI", "bin", "traex.exe"), "traex.exe update"},
+	} {
+		mustWriteFile(t, tc.path, "bin")
+		_, plan := DetectInstallPlan(context.Background(), defs["trae"], tc.path, "0.226.0")
+		if plan == nil || plan.Via != "self" || plan.LatestFn == nil || plan.CommandString() != tc.wantCmd {
+			t.Fatalf("trae plan for %s = %#v, want self %q with LatestFn", tc.path, plan, tc.wantCmd)
+		}
+	}
+	for _, tc := range []struct {
 		id, pkg, entry string
 	}{
 		{"qwen", "@qwen-code/qwen-code", filepath.Join(nodePrefix, "lib", "node_modules", "@qwen-code", "qwen-code", "dist", "cli.js")},
@@ -758,6 +772,36 @@ func TestFetchCursorLatest(t *testing.T) {
 		}
 		if !tc.ok && err == nil {
 			t.Fatalf("fetchCursorLatest(%q) = %q, want error", tc.body, got)
+		}
+	}
+}
+
+// serial: overrides package-level traeLatestURL.
+func TestFetchTraeLatest(t *testing.T) {
+	orig := traeLatestURL
+	t.Cleanup(func() { traeLatestURL = orig })
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+		ok     bool
+	}{
+		{http.StatusOK, `{"product":"traecli","version":"0.226.0"}`, "0.226.0", true},
+		{http.StatusOK, `{"version":""}`, "", false},
+		{http.StatusServiceUnavailable, `down`, "", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		traeLatestURL = srv.URL
+		got, err := fetchTraeLatest(context.Background(), srv.Client())
+		srv.Close()
+		if tc.ok && (err != nil || got != tc.want) {
+			t.Fatalf("fetchTraeLatest(%q) = %q, %v; want %q", tc.body, got, err, tc.want)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("fetchTraeLatest(%q) = %q, want error", tc.body, got)
 		}
 	}
 }

@@ -108,6 +108,8 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
 	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
+	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// 1. Antigravity: live token + isolated import + switch
@@ -253,11 +255,14 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
 	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
+	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// Seed host configs to verify they are preserved in isolated profiles.
 	_ = writeFileAtomic(filepath.Join(m.codexHomeFn(), "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\nmodel = \"gpt-5.3-codex\"\n"), 0o600)
 	_ = os.MkdirAll(filepath.Join(m.codexHomeFn(), "skills"), 0o755)
+	_ = writeFileAtomic(filepath.Join(m.traeHomeFn(), "traecli.toml"), []byte("cli_auth_credentials_store = \"keyring\"\nmodel = \"glm-5.4\"\n"), 0o600)
 	_ = writeFileAtomic(m.claudeProfilePathFn(), []byte(`{"mcpServers":{"demo":{"command":"echo"}},"oauthAccount":{"emailAddress":"host@example.com"}}`), 0o600)
 
 	// Seed 10 vault accounts (one per built-in CLI) + a 2nd Codex account to verify concurrent isolation.
@@ -326,6 +331,10 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		ID: "codebuddy-a", Adapter: AdapterCodeBuddy, User: "cb@test", Alias: "CodeBuddy A", InPool: true,
 		Auth: json.RawMessage(`{"apiKey":"cb_test_a","internetEnvironment":"internal"}`),
 	}
+	traeAcc := Account{
+		ID: "trae-a", Adapter: AdapterTrae, User: "trae@test", Email: "trae@test", Alias: "TRAE A", InPool: true,
+		Auth: json.RawMessage(`{"auth_mode":"trae","trae":{"access_token":"trae-tok-a","user_email":"trae@test","user_id":"u1"}}`),
+	}
 	lapsedAcc := Account{
 		ID: "codex-lapsed", Adapter: AdapterCodex, User: "old@codex.test", Alias: "Expired", Lapsed: "401 expired",
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
@@ -337,7 +346,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		Accounts: []Account{
 			codexA, codexB, claudeOAuth, claudeSetup, dshKey, agyAcc, grokAcc,
 			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc,
-			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, lapsedAcc,
+			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, lapsedAcc,
 		},
 	})
 	m.mu.Unlock()
@@ -358,6 +367,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		AdapterCursor:      cursorAcc,
 		AdapterQwen:        qwenAcc,
 		AdapterCodeBuddy:   codebuddyAcc,
+		AdapterTrae:        traeAcc,
 	}
 	for _, sp := range clowderruntime.BuiltinSpecs() {
 		acc, ok := byAdapter[sp.ID]
@@ -436,6 +446,23 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	if prepTok.ExtraEnv["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-abcdefghijkl" {
 		t.Fatalf("unexpected CLAUDE_CODE_OAUTH_TOKEN: %+v", prepTok.ExtraEnv)
 	}
+
+	// Verify TRAE profile forces file-backed credentials and overrides both TRAE_HOME and TRAECLI_HOME.
+	prepTrae, err := m.PrepareAccountRuntime(ctx, AdapterTrae, traeAcc.ID)
+	if err != nil {
+		t.Fatalf("trae prepare: %v", err)
+	}
+	if prepTrae.ExtraEnv["TRAE_HOME"] == "" || prepTrae.ExtraEnv["TRAECLI_HOME"] != filepath.Join(prepTrae.ExtraEnv["TRAE_HOME"], "cli") {
+		t.Fatalf("unexpected TRAE env isolation: %+v", prepTrae.ExtraEnv)
+	}
+	traeCfg, _ := os.ReadFile(filepath.Join(prepTrae.ExtraEnv["TRAE_HOME"], "traecli.toml"))
+	if !strings.Contains(string(traeCfg), `cli_auth_credentials_store = "file"`) || !strings.Contains(string(traeCfg), `model = "glm-5.4"`) {
+		t.Fatalf("trae profile traecli.toml did not preserve settings or force file store: %s", string(traeCfg))
+	}
+	if traeAuth, _ := os.ReadFile(filepath.Join(prepTrae.ExtraEnv["TRAECLI_HOME"], "auth.json")); !strings.Contains(string(traeAuth), "trae-tok-a") {
+		t.Fatalf("trae profile cli/auth.json missing token: %s", string(traeAuth))
+	}
+	prepTrae.Cleanup()
 
 	// Verify lapsed or missing account fails loudly instead of silently falling back to host.
 	if _, err := m.PrepareAccountRuntime(ctx, AdapterCodex, lapsedAcc.ID); err == nil {

@@ -196,6 +196,37 @@ func codebuddyConfigDir(getenv func(string) string) string {
 	return envOrHomeSubdir(getenv, "CODEBUDDY_CONFIG_DIR", ".codebuddy")
 }
 
+// TraeHomeDir resolves the active TRAE shared configuration directory (TRAE_HOME, TRAEX_HOME, or ~/.trae).
+func TraeHomeDir() string { return traeHomeDir(os.Getenv) }
+
+func traeHomeDir(getenv func(string) string) string {
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("TRAE_HOME")); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(getenv("TRAEX_HOME")); v != "" {
+			return v
+		}
+	}
+	return envOrHomeSubdir(nil, "", ".trae")
+}
+
+// TraeCLIHomeDir resolves the active TRAE CLI private runtime directory (TRAECLI_HOME or $TRAE_HOME/cli).
+func TraeCLIHomeDir() string { return traeCLIHomeDir(os.Getenv) }
+
+func traeCLIHomeDir(getenv func(string) string) string {
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("TRAECLI_HOME")); v != "" {
+			return v
+		}
+	}
+	base := traeHomeDir(getenv)
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "cli")
+}
+
 func envOrHomeSubdir(getenv func(string) string, envKey string, elems ...string) string {
 	if envKey != "" && getenv != nil {
 		if v := strings.TrimSpace(getenv(envKey)); v != "" {

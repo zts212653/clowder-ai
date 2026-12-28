@@ -244,6 +244,8 @@ func adapterToUsageProvider(adapter string) string {
 		return "qwen"
 	case accounts.AdapterCodeBuddy:
 		return "codebuddy"
+	case accounts.AdapterTrae:
+		return "trae"
 	case accounts.AdapterPi:
 		return "google-ai-ultra"
 	default:
@@ -279,6 +281,8 @@ func usageProviderDisplayName(provider, fallback string) string {
 		return "Qwen Code"
 	case "codebuddy":
 		return "CodeBuddy"
+	case "trae":
+		return "TRAE CLI"
 	case "google-ai-ultra":
 		return "Google AI Ultra"
 	default:

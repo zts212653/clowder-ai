@@ -61,6 +61,34 @@ func (r *CodeBuddyRunner) Run(ctx context.Context, req RunRequest) (RunHandle, e
 	return (&ACPRunner{Binary: bin, Args: []string{"--acp", "--permission-mode", "bypassPermissions"}}).Run(ctx, req)
 }
 
+// TraeRunner runs ByteDance TRAE CLI via native ACP (`traecli acp serve --yolo`).
+// TRAE CLI advertises `_meta.steering.supported=true` and handles mid-turn steering via `_session/steering`.
+type TraeRunner struct{ Binary string }
+
+func (r *TraeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) {
+	bin := r.Binary
+	if bin == "" {
+		if resolved, ok := resolveTraeBinaryPath(); ok {
+			bin = resolved
+		} else {
+			bin = "traecli"
+		}
+	}
+	return (&ACPRunner{Binary: bin, Args: []string{"acp", "serve", "--yolo"}}).Run(ctx, req)
+}
+
+// resolveTraeBinaryPath resolves the official native TRAE CLI binary (`traecli` / `traex` / `trae-cli`).
+// Checking `traecli` and `traex` ahead of `trae-cli` avoids false matches against the legacy
+// Python `bytedance/trae-agent` package when the official native TRAE CLI is installed.
+func resolveTraeBinaryPath() (string, bool) {
+	for _, name := range []string{"traecli", "traex", "trae-cli"} {
+		if p, ok := ResolveCLIBinary(name); ok && p != "" {
+			return p, true
+		}
+	}
+	return "", false
+}
+
 // resolveCursorBinaryPath resolves `cursor-agent` first and only accepts an `agent`
 // executable if its resolved path explicitly belongs to Cursor (avoiding collisions
 // with unrelated binaries such as Grok's `~/.local/bin/agent` alias).
@@ -95,6 +123,10 @@ func probeQwenModels(ctx context.Context, binPath string) (probedModelsResult, b
 
 func probeCodeBuddyModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
 	return ProbeACPModels(ctx, binPath, []string{"--acp", "--permission-mode", "bypassPermissions"}, 15*time.Second)
+}
+
+func probeTraeModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
+	return ProbeACPModels(ctx, binPath, []string{"acp", "serve", "--yolo"}, 15*time.Second)
 }
 
 func firstEnvPresent(getenv func(string) string, keys ...string) string {
@@ -224,6 +256,61 @@ func checkCodeBuddyAuth(ctx context.Context, _ string) AuthStatus {
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "local_storage")); err == nil && len(entries) > 0 {
 		return AuthStatus{State: AuthStateLoggedIn}
+	}
+	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
+}
+
+func checkTraeAuth(ctx context.Context, _ string) AuthStatus {
+	getenv := probeGetenv(ctx)
+	if envKey := firstEnvPresent(getenv, "TRAECLI_PERSONAL_ACCESS_TOKEN", "TRAE_ACCESS_TOKEN"); envKey != "" {
+		return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
+	}
+	cliDir := traeCLIHomeDir(getenv)
+	traeDir := traeHomeDir(getenv)
+	var candidates []string
+	if cliDir != "" {
+		candidates = append(candidates, filepath.Join(cliDir, "auth.json"))
+	}
+	if traeDir != "" {
+		fallback := filepath.Join(traeDir, "auth.json")
+		if len(candidates) == 0 || !procutil.SamePath(fallback, candidates[0]) {
+			candidates = append(candidates, fallback)
+		}
+	}
+	if len(candidates) == 0 {
+		return AuthStatus{State: AuthStateUnknown}
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		if nested, ok := doc["trae"].(map[string]any); ok {
+			if extractStringField(nested, "access_token", "token", "refresh_token") != "" {
+				return AuthStatus{
+					State:   AuthStateLoggedIn,
+					Account: extractStringField(nested, "user_email", "email", "user_name", "username", "user_id"),
+				}
+			}
+		}
+		if tokens, ok := doc["tokens"].(map[string]any); ok {
+			if extractStringField(tokens, "access_token", "refresh_token", "id_token") != "" {
+				return AuthStatus{
+					State:   AuthStateLoggedIn,
+					Account: extractStringField(doc, "user_email", "email", "user_name", "username"),
+				}
+			}
+		}
+		if extractStringField(doc, "OPENAI_API_KEY", "access_token", "token", "api_key", "apiKey") != "" {
+			return AuthStatus{
+				State:   AuthStateLoggedIn,
+				Account: extractStringField(doc, "user_email", "email", "user_name", "username", "user_id"),
+			}
+		}
 	}
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 }

@@ -228,6 +228,7 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 	grokDir := p.envDir("GROK_HOME", filepath.Join(p.homeDir, ".grok"))
 	copilotDir := p.envDir("COPILOT_HOME", filepath.Join(p.homeDir, ".copilot"))
 	qwenDir := p.envDir("QWEN_HOME", filepath.Join(p.homeDir, ".qwen"))
+	traeDir := p.envDir("TRAE_HOME", p.envDir("TRAEX_HOME", filepath.Join(p.homeDir, ".trae")))
 
 	return []*Target{
 		{
@@ -297,6 +298,15 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 			MCPPath:          filepath.Join(qwenDir, "settings.json"),
 			MCPFormat:        fmtQwen,
 			SkillsDir:        filepath.Join(qwenDir, "skills"),
+		},
+		{
+			ID:               "trae",
+			Name:             "TRAE CLI",
+			Installed:        p.installed(p.hasRuntimeAdapter("trae"), p.hasDir(traeDir)),
+			InstructionsPath: filepath.Join(traeDir, "AGENTS.md"),
+			MCPPath:          filepath.Join(traeDir, "traecli.toml"),
+			MCPFormat:        fmtCodex,
+			SkillsDir:        filepath.Join(traeDir, "skills"),
 		},
 	}
 }

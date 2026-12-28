@@ -130,6 +130,7 @@ func TestBuiltinInstallPaths(t *testing.T) {
 		"devin":       {".local/share/devin/cli/_versions/3000.17.20/bin/devin", "AppData/Local/devin/cli/bin/devin.exe"},
 		"copilot":     {".local/bin/copilot", ".copilot/bin/copilot.exe"},
 		"cursor":      {".local/bin/cursor-agent", "AppData/Local/cursor-agent/cursor-agent.exe"},
+		"trae":        {".local/bin/traecli", "AppData/Local/Programs/TraeCLI/bin/traex.exe"},
 	}
 	mustWriteFile(t, home+"/bin/npm", "")
 	mustWriteFile(t, home+"/lib/npm.cmd", "")
