@@ -24,6 +24,7 @@ import {
   resolveWorkOpenExternalUrl,
 } from "../src/lib/workPreviewFit.ts";
 import { resolveWorkLiveSyncState } from "../src/lib/workPreviewSync.ts";
+import { makeWorkCenterTab } from "../src/lib/workbenchTabs.ts";
 import { buildWorkShareTargets } from "../src/lib/workShare.ts";
 
 const OFFICE = "application/vnd.openxmlformats-officedocument.";
@@ -181,9 +182,15 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
     nextWork,
     curSelectedVersion: 1,
     curTitleDraft: "用户正在编辑的标题",
+    initialVersion: makeWorkCenterTab(prevWork).version,
   });
   assert.equal(live.nextTitleDraft, "用户正在编辑的标题");
   assert.equal(live.nextSelectedVersion, 2);
+  const pinnedTab = resolveWorkLiveSyncState({
+    isScopeChange: false, prevWork, nextWork, curSelectedVersion: 1,
+    curTitleDraft: prevWork.title, initialVersion: makeWorkCenterTab(prevWork, 1).version,
+  });
+  assert.equal(pinnedTab.nextSelectedVersion, 1);
 
   const hist = resolveWorkLiveSyncState({
     isScopeChange: false,

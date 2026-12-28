@@ -142,6 +142,10 @@
   max-width: 260px;
 }
 
+.lead-pill.is-endless {
+  max-width: 340px;
+}
+
 .lead-pill-av {
   position: relative;
   display: inline-flex;
@@ -553,6 +557,10 @@
   }
 
   .lead-pill-name {
+    display: none;
+  }
+
+  .lead-board-prefix {
     display: none;
   }
 

@@ -58,6 +58,7 @@ import {
 import { ChatTimelineView } from "./ChatTimelineView";
 import { ChatMessageFinder } from "./ChatMessageFinder";
 import { ChatTopbar, type ChatGroupContext } from "./ChatTopbar";
+import type { RsiBoardShortcut } from "../../ui/LeadRoster";
 import { useChatDragAndCopy } from "./useChatDragAndCopy";
 import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
 import { Composer, type ComposerHandle } from "../Composer";
@@ -104,6 +105,7 @@ interface ChatPaneProps {
   onSetLeadAgent: (agentId: string) => Promise<void>;
   onToggleEndless?: (enabled: boolean) => Promise<void>;
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
+  rsiBoard?: RsiBoardShortcut | null;
   onSetAgentEfforts?: (agentEfforts: Record<string, string>) => Promise<void>;
   onSend: (content: string, attachmentIds: string[], delivery?: DeliveryMode) => Promise<void>;
   approvalsById?: Map<string, Approval>;
@@ -463,6 +465,7 @@ function ChatPaneTopbarSlot({
         onSetLeadAgent={props.onSetLeadAgent}
         onToggleEndless={props.onToggleEndless}
         onSaveEndlessGoal={props.onSaveEndlessGoal}
+        rsiBoard={props.rsiBoard}
         onDismissStatus={props.onDismissStatus}
         attentionCount={attentionCount}
         onJumpAttention={onJumpAttention}
