@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CatGroupView, FriendView, Topic } from "../src/lib/api.ts";
+import type { CatGroupView, FriendView } from "../src/lib/api.ts";
 import {
-  buildSidebarSocialItems,
+  buildSidebarSocialBuckets,
   computeSocialVisibleWindow,
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
   resolveDirectFriendPeer,
+  SOCIAL_EXPAND_STEP,
+  SOCIAL_INITIAL_LIMIT,
+  SOCIAL_TAIL_GRACE,
   stripFriendTitlePrefix,
   summarizePinnedSection,
   summarizeSocialSection,
 } from "../src/lib/sidebarCatGroups.ts";
+import { computeFolderVisibleWindow } from "../src/lib/sidebarView.ts";
 import {
   extractFriendDeviceIdFromFriendThreadTopic,
   isSocialFriendMailTopic,
@@ -33,44 +37,11 @@ function makeGroup(overrides: Partial<CatGroupView> & { id: string; topicId: str
   };
 }
 
-test("buildSidebarSocialItems merges groups and legacy friends sorted by pinned then recent activity", () => {
+test("buildSidebarSocialBuckets cleanly partitions mixed groups, 1v1 friends, and friend-thread matters", () => {
   const g1Topic = makeTopic({ id: "t-g1", externalKey: "clowder:group:g1", lastActivityAt: "2026-12-24T10:00:00Z" });
   const g2Topic = makeTopic({ id: "t-g2", externalKey: "clowder:group:g2", lastActivityAt: "2026-12-24T08:00:00Z", pinned: true });
   const f1Topic = makeTopic({ id: "t-f1", title: "好友 · Landy", externalKey: "clowder:friend:dev-landy", lastActivityAt: "2026-12-24T12:00:00Z" });
   const dupFriendTopic = makeTopic({ id: "t-g1", title: "好友 · Dup", externalKey: "clowder:friend:dev-dup", lastActivityAt: "2026-12-24T15:00:00Z" });
-
-  const groups = [
-    makeGroup({ id: "g1", topicId: "t-g1", name: "猫猫观察局" }),
-    makeGroup({ id: "g2", topicId: "t-g2", name: "猫猫临时群" }),
-  ];
-  const friendsByDeviceId = new Map<string, FriendView>([
-    ["dev-landy", { friendId: "f-landy", deviceId: "dev-landy", name: "Landy", status: "relay" } as FriendView],
-  ]);
-  const topicsById = new Map<string, Topic>([
-    [g1Topic.id, g1Topic],
-    [g2Topic.id, g2Topic],
-    [f1Topic.id, f1Topic],
-  ]);
-
-  const items = buildSidebarSocialItems({
-    groups,
-    friendTopics: [f1Topic, dupFriendTopic],
-    friendsByDeviceId,
-    topicsById,
-    activeTopicId: "t-f1",
-    isTopicSelectionAllowed: true,
-  });
-
-  assert.deepEqual(items.map((x) => x.key), ["group:g2", "friend:t-f1", "group:g1"]);
-  assert.equal(items[0].pinned, true);
-  assert.equal(items[1].isSelected, true);
-  assert.equal(items[1].friend?.name, "Landy");
-  assert.equal(items[1].name, "Landy");
-});
-
-test("buildSidebarSocialItems flattens unassigned friend-thread mails with sender metadata and drops project-bound mails", () => {
-  const g1 = makeGroup({ id: "g1", topicId: "t-g1", name: "猫猫观察局" });
-  const g1Topic = makeTopic({ id: "t-g1", externalKey: "clowder:group:g1", lastActivityAt: "2026-12-28T10:00:00Z" });
   const mailUnread = makeTopic({
     id: "t-m1",
     title: "Felix来信：beta.6发版与云端解绑",
@@ -79,6 +50,13 @@ test("buildSidebarSocialItems flattens unassigned friend-thread mails with sende
     unreadCount: 2,
     status: "needs_reply",
   });
+  const mailPinned = makeTopic({
+    id: "t-m-pin",
+    title: "已置顶事项",
+    externalKey: "clowder:friend-thread:dev-felix:ft_pin",
+    lastActivityAt: "2026-12-28T09:00:00Z",
+    pinned: true,
+  });
   const mailBound = makeTopic({
     id: "t-m2",
     title: "PR #2741 移动拍照录像复核",
@@ -86,9 +64,13 @@ test("buildSidebarSocialItems flattens unassigned friend-thread mails with sende
     lastActivityAt: "2026-12-28T13:00:00Z",
     projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
   });
-  const friendsByDeviceId = new Map<string, FriendView>([
-    ["dev-felix", { friendId: "f-felix", deviceId: "dev-felix", name: "Felix", avatar: "emoji:🦊", status: "lan" } as FriendView],
-  ]);
+  const mailArchived = makeTopic({
+    id: "t-m3",
+    title: "已归档事项",
+    externalKey: "clowder:friend-thread:dev-felix:ft_3",
+    archived: true,
+  });
+  const regularTopic = makeTopic({ id: "t-reg", title: "常规话题", lastActivityAt: "2026-12-28T14:00:00Z" });
 
   assert.equal(isSocialFriendMailTopic(mailUnread), true);
   assert.equal(isSocialSidebarTopic(mailUnread), true);
@@ -99,68 +81,120 @@ test("buildSidebarSocialItems flattens unassigned friend-thread mails with sende
   assert.equal(stripFriendTitlePrefix("好友 · Felix"), "Felix");
   assert.equal(stripFriendTitlePrefix("Friend · Bob"), "Bob");
 
-  const items = buildSidebarSocialItems({
-    groups: [g1],
-    friendTopics: [],
-    friendMailTopics: [mailUnread, mailBound],
+  const groups = [
+    makeGroup({ id: "g1", topicId: "t-g1", name: "猫猫观察局" }),
+    makeGroup({ id: "g2", topicId: "t-g2", name: "猫猫临时群" }),
+  ];
+  const friendsByDeviceId = new Map<string, FriendView>([
+    ["dev-landy", { friendId: "f-landy", deviceId: "dev-landy", name: "Landy", status: "relay" } as FriendView],
+    ["dev-felix", { friendId: "f-felix", deviceId: "dev-felix", name: "Felix", avatar: "emoji:🦊", status: "lan" } as FriendView],
+  ]);
+
+  const { socialItems, matterItems } = buildSidebarSocialBuckets({
+    groups,
+    topics: [g1Topic, g2Topic, f1Topic, dupFriendTopic, mailUnread, mailPinned, mailBound, mailArchived, regularTopic],
     friendsByDeviceId,
-    topicsById: new Map([[g1Topic.id, g1Topic]]),
-    activeTopicId: null,
+    activeTopicId: "t-f1",
     isTopicSelectionAllowed: true,
   });
 
-  assert.deepEqual(items.map((x) => x.key), ["mail:t-m1", "group:g1"]);
-  assert.equal(items[0].kind, "mail");
-  assert.equal(items[0].friend?.name, "Felix");
-  assert.equal(items[0].friendDeviceId, "dev-felix");
-  assert.equal(items[0].unread, 2);
-  assert.equal(items[0].isNeedsReply, true);
+  // Mutual exclusion from the same mixed input: socialItems has only groups + 1v1 friends; matterItems has only unarchived unassigned friend-threads.
+  assert.deepEqual(socialItems.map((x) => x.key), ["group:g2", "friend:t-f1", "group:g1"]);
+  assert.equal(socialItems[0].pinned, true);
+  assert.equal(socialItems[1].isSelected, true);
+  assert.equal(socialItems[1].friend?.name, "Landy");
+  assert.equal(socialItems[1].name, "Landy");
+
+  assert.deepEqual(matterItems.map((x) => x.key), ["mail:t-m-pin", "mail:t-m1"]);
+  assert.equal(matterItems[1].kind, "mail");
+  assert.equal(matterItems[1].friend?.name, "Felix");
+  assert.equal(matterItems[1].friendDeviceId, "dev-felix");
+  assert.equal(matterItems[1].unread, 2);
+  assert.equal(matterItems[1].isNeedsReply, true);
 });
 
-test("computeSocialVisibleWindow paginates incrementally with show-more, tail grace, priority pinning, and collapse", () => {
+test("computeSocialVisibleWindow paginates cleanly and caps unread bursts when pinUnread is false", () => {
   const topics = Array.from({ length: 16 }, (_, i) =>
     makeTopic({
       id: `tm-${i}`,
-      title: `来信 ${i}`,
+      title: `事项 ${i}`,
       externalKey: `clowder:friend-thread:dev-1:ft_${i}`,
       lastActivityAt: `2026-12-${String(28 - i).padStart(2, "0")}T10:00:00Z`,
-      unreadCount: i === 12 ? 1 : 0,
+      unreadCount: 1,
+      status: i === 12 ? "needs_reply" : "idle",
     }),
   );
-  const items = buildSidebarSocialItems({
+  const { matterItems } = buildSidebarSocialBuckets({
     groups: [],
-    friendTopics: [],
-    friendMailTopics: topics,
-    topicsById: new Map(),
-    activeTopicId: null,
+    topics,
+    activeTopicId: "tm-14",
     isTopicSelectionAllowed: true,
   });
 
-  // Initial window shows top 3 + priority unread item at index 12 (4 visible, 12 hidden).
-  const w0 = computeSocialVisibleWindow(items);
-  assert.equal(w0.visibleItems.length, 4);
+  // With pinUnread=false (Friend Threads), 16 unread items stay bounded to top 3 + selected item (tm-14),
+  // while hiddenSummary aggregates all 12 hidden unreads + needs_reply.
+  const w0 = computeSocialVisibleWindow(matterItems, { pinUnread: false });
+  assert.equal(w0.visibleItems.map((x) => x.topicId).join(","), "tm-0,tm-1,tm-2,tm-14");
   assert.equal(w0.hiddenCount, 12);
   assert.equal(w0.canCollapse, false);
-  assert.equal(w0.nextStepCount, 9);
+  assert.equal(w0.nextStepCount, 10);
+  assert.equal(w0.hiddenSummary.totalUnread, 12);
+  assert.equal(w0.hiddenSummary.hasNeedsReply, true);
 
-  // One step (+10 -> visibleLimit 13) shows 13 items, leaving 3 hidden and enabling collapse.
-  const w1 = computeSocialVisibleWindow(items, { visibleLimit: 13 });
-  assert.equal(w1.visibleItems.length, 13);
-  assert.equal(w1.hiddenCount, 3);
+  // One step (+10 -> visibleLimit 13) shows 14 items, leaving 2 hidden and enabling collapse.
+  const w1 = computeSocialVisibleWindow(matterItems, { visibleLimit: 13, pinUnread: false });
+  assert.equal(w1.visibleItems.length, 14);
+  assert.equal(w1.hiddenCount, 2);
   assert.equal(w1.canCollapse, true);
-  assert.equal(w1.nextStepCount, 3);
+  assert.equal(w1.nextStepCount, 2);
+  assert.equal(w1.hiddenSummary.totalUnread, 2);
 
-  // Next step reveals all remaining items and keeps collapse available.
-  const w2 = computeSocialVisibleWindow(items, { visibleLimit: 23 });
+  // Next step reveals all remaining items; tail grace absorbs a single leftover (15/16 -> all 16).
+  const w2 = computeSocialVisibleWindow(matterItems, { visibleLimit: 23, pinUnread: false });
   assert.equal(w2.visibleItems.length, 16);
   assert.equal(w2.hiddenCount, 0);
   assert.equal(w2.canCollapse, true);
+  assert.equal(computeSocialVisibleWindow(matterItems, { visibleLimit: 14, pinUnread: false }).hiddenCount, 0);
 
-  // Tail grace absorbs a single leftover item (15/16 -> all 16).
-  const wTail = computeSocialVisibleWindow(items, { visibleLimit: 15 });
-  assert.equal(wTail.visibleItems.length, 16);
-  assert.equal(wTail.hiddenCount, 0);
-  assert.equal(wTail.canCollapse, true);
+  // Default pinUnread=true (Friends & Groups) keeps unread items visible above the fold.
+  const socialTopics = Array.from({ length: 6 }, (_, i) =>
+    makeTopic({
+      id: `f-${i}`,
+      title: `好友 ${i}`,
+      externalKey: `clowder:friend:dev-${i}`,
+      lastActivityAt: `2026-12-${String(28 - i).padStart(2, "0")}T10:00:00Z`,
+      unreadCount: i === 5 ? 1 : 0,
+    }),
+  );
+  const { socialItems } = buildSidebarSocialBuckets({
+    groups: [],
+    topics: socialTopics,
+    activeTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+  const ws = computeSocialVisibleWindow(socialItems);
+  assert.deepEqual(ws.visibleItems.map((x) => x.topicId), ["f-0", "f-1", "f-2", "f-5"]);
+  assert.equal(ws.hiddenCount, 2);
+
+  // Bounded mobile mixed-tab preview folds 200 unread matters to 3 -> 13 -> collapse cleanly.
+  const burst200 = Array.from({ length: 200 }, (_, i) => makeTopic({ id: `m-${i}`, unreadCount: 1 }));
+  const m0 = computeFolderVisibleWindow(burst200, {
+    initialLimit: SOCIAL_INITIAL_LIMIT,
+    expandStep: SOCIAL_EXPAND_STEP,
+    tailGrace: SOCIAL_TAIL_GRACE,
+  });
+  assert.equal(m0.items.length, 3);
+  assert.equal(m0.hiddenItemCount, 197);
+  assert.equal(m0.canCollapse, false);
+  const m1 = computeFolderVisibleWindow(burst200, {
+    expandedLimit: 13,
+    initialLimit: SOCIAL_INITIAL_LIMIT,
+    expandStep: SOCIAL_EXPAND_STEP,
+    tailGrace: SOCIAL_TAIL_GRACE,
+  });
+  assert.equal(m1.items.length, 13);
+  assert.equal(m1.hiddenItemCount, 187);
+  assert.equal(m1.canCollapse, true);
 });
 
 test("summarizeSocialSection and summarizePinnedSection aggregate badges for collapsed headers", () => {
@@ -181,10 +215,9 @@ test("summarizeSocialSection and summarizePinnedSection aggregate badges for col
   assert.equal(pinnedSummary.hasActive, true);
   assert.equal(pinnedSummary.pendingApprovals, 1);
 
-  const socialItems = buildSidebarSocialItems({
+  const { socialItems } = buildSidebarSocialBuckets({
     groups: [makeGroup({ id: "g1", topicId: "p1", name: "群" })],
-    friendTopics: [t2],
-    topicsById: new Map([["p1", t1]]),
+    topics: [t1, { ...t2, externalKey: "clowder:friend:dev-2" }],
     activeTopicId: "p2",
     isTopicSelectionAllowed: true,
   });
@@ -206,26 +239,21 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
     ["dev-anon-12345678", { friendId: "f-anon", deviceId: "dev-anon-12345678", name: "LocalRemark", status: "relay" } as FriendView],
   ]);
 
-  // 1. Default creator-named 2-person direct group shows peer public displayName (no redundant prefix by default).
   const g1 = makeGroup({ id: "g1", topicId: "t1", name: "Alice 的好友对话", members: [me, peerNamed] });
   assert.equal(resolveCatGroupDisplayName(g1, "dev-me", friends), "Bob");
   assert.equal(resolveCatGroupDisplayName(g1, "dev-me", friends, "好友 · "), "好友 · Bob");
 
-  // 2. Peer with blank displayName falls back to local friend remark (never leaks remotely).
   const g2 = makeGroup({ id: "g2", topicId: "t2", name: "好友对话", members: [me, peerBlank] });
   assert.equal(resolveCatGroupDisplayName(g2, "dev-me", friends), "LocalRemark");
 
-  // 3. Peer with generic default name ("我的猫咖") and no local remark falls back to short deviceId.
   const g3 = makeGroup({ id: "g3", topicId: "t3", name: "Alice 的好友对话", members: [me, peerGeneric] });
   assert.equal(resolveCatGroupDisplayName(g3, "dev-me", friends), "dev-gen-");
 
-  // 4. Custom-named 2-person group and 3-person group stay untouched.
   const gCustom = makeGroup({ id: "g4", topicId: "t4", name: "周会碰头", members: [me, peerNamed] });
   assert.equal(resolveCatGroupDisplayName(gCustom, "dev-me", friends), "周会碰头");
   const gThree = makeGroup({ id: "g5", topicId: "t5", name: "Alice 的好友对话", members: [me, peerNamed, third] });
   assert.equal(resolveCatGroupDisplayName(gThree, "dev-me", friends), "Alice 的好友对话");
 
-  // 5. buildSidebarSocialItems applies per-viewer display name and marks direct chats automatically.
   const gMarkedDirect = makeGroup({ id: "g6", topicId: "t6", name: "自定义同步名", isDirect: true, members: [me, peerNamed] });
   const gMarkedDirectThree = makeGroup({ id: "g7", topicId: "t7", name: "好友对话", isDirect: true, members: [me, peerNamed, third] });
   assert.equal(isDirectFriendGroup(gMarkedDirect, "dev-me"), true);
@@ -233,12 +261,11 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
   assert.equal(isDirectFriendGroup(gCustom, "dev-me"), false);
   assert.equal(isDirectFriendGroup(gMarkedDirectThree, "dev-me"), false);
 
-  const items = buildSidebarSocialItems({
+  const { socialItems: items } = buildSidebarSocialBuckets({
     groups: [g1, g2, gCustom],
-    friendTopics: [],
+    topics: [],
     myDeviceId: "dev-me",
     friendsByDeviceId: friends,
-    topicsById: new Map(),
     activeTopicId: null,
     isTopicSelectionAllowed: true,
   });
@@ -249,17 +276,16 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
   assert.equal(byKey.get("group:g2")?.friend?.name, "LocalRemark");
   assert.equal(byKey.get("group:g4")?.isDirect, false);
 
-  // 6. Legacy P2P friend topic deduplicates out when an active 2-person direct group exists for the same peer,
-  //    unless the legacy topic itself has unread messages or is currently selected.
+  // Legacy P2P friend topic deduplicates out when an active 2-person direct group exists for the same peer,
+  // unless the legacy topic itself has unread messages or is currently selected.
   const legacyBob = makeTopic({ id: "leg-bob", title: "好友 · Bob", externalKey: "clowder:friend:dev-bob", unreadCount: 0 });
   const legacyOther = makeTopic({ id: "leg-other", title: "好友 · Other", externalKey: "clowder:friend:dev-other", unreadCount: 0 });
-  const deduped = buildSidebarSocialItems({
+  const { socialItems: deduped } = buildSidebarSocialBuckets({
     groups: [g1],
-    friendTopics: [legacyBob, legacyOther],
+    topics: [legacyBob, legacyOther],
     myDeviceId: "dev-me",
     friendPrefix: "好友 · ",
     friendsByDeviceId: friends,
-    topicsById: new Map([["leg-bob", legacyBob], ["leg-other", legacyOther]]),
     activeTopicId: null,
     isTopicSelectionAllowed: true,
   });
@@ -267,13 +293,12 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
   assert.equal(deduped.some((x) => x.key === "friend:leg-other"), true);
 
   const unreadLegacyBob = { ...legacyBob, unreadCount: 1 };
-  const withUnread = buildSidebarSocialItems({
+  const { socialItems: withUnread } = buildSidebarSocialBuckets({
     groups: [g1],
-    friendTopics: [unreadLegacyBob],
+    topics: [unreadLegacyBob],
     myDeviceId: "dev-me",
     friendPrefix: "好友 · ",
     friendsByDeviceId: friends,
-    topicsById: new Map([["leg-bob", unreadLegacyBob]]),
     activeTopicId: null,
     isTopicSelectionAllowed: true,
   });

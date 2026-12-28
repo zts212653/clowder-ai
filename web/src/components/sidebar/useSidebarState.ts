@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { isSocialSidebarTopic, type Agent, type Project, type Topic } from "../../lib/api";
+import { isSocialFriendMailTopic, isSocialSidebarTopic, type Agent, type Project, type Topic } from "../../lib/api";
 import {
   readSidebarSectionCollapsed,
   writeSidebarSectionCollapsed,
@@ -53,6 +53,10 @@ function revealTopic(
   prefs: ReturnType<typeof useSidebarPrefs>,
   projectGroups: SidebarProjectGroup[],
 ) {
+  if (isSocialFriendMailTopic(target)) {
+    prefs.expandSection("matters");
+    return "matters";
+  }
   if (isSocialSidebarTopic(target)) {
     prefs.expandSection("groups");
     return "groups";

@@ -66,8 +66,8 @@ function renderConversationSubtitle(
   if (item.kind === "mail") {
     const sender = item.friend?.name?.trim() || "";
     if (sender && note) return `${sender} · ${note}`;
-    if (sender) return L(`来自 ${sender} 的猫猫来信`, `Cat mail from ${sender}`);
-    return note || L("好友猫来信", "Friend cat mail");
+    if (sender) return L(`来自 ${sender}`, `From ${sender}`);
+    return note || L("好友事项", "Friend thread");
   }
   if (item.kind === "group" && item.group && !item.isDirect) {
     const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
@@ -188,7 +188,7 @@ export function MobileChatsStream({
                   <GroupAvatarPair group={item.group} />
                 ) : (
                   <HumanAvatar
-                    name={item.kind === "mail" ? (item.friend?.name || item.displayName) : item.displayName}
+                    name={item.kind === "mail" ? (item.friend?.name || item.name) : item.name}
                     avatar={item.friend?.avatar || item.peerAvatar}
                     size={38}
                     fallbackInitial="?"
@@ -202,9 +202,8 @@ export function MobileChatsStream({
                 <span className="m-bs-row-main">
                   <span className="m-bs-row-title-line">
                     {item.pinned && <Pin size={11.5} className="m-fr-pin-ico" aria-label={L("已置顶", "Pinned")} />}
-                    <span className="m-bs-row-title">{item.displayName}</span>
+                    <span className="m-bs-row-title">{item.name}</span>
                     {item.kind === "group" && !item.isDirect && <span className="m-fr-tag">{L("群", "Group")}</span>}
-                    {item.kind === "mail" && <span className="m-fr-tag is-mail">{L("来信", "Mail")}</span>}
                     {item.isWorking && (
                       <span className="m-fr-tag is-working">
                         <WorkingIndicator size={10} />
@@ -461,7 +460,7 @@ export function MobileConversationActionSheet({
       ariaLabel={L("会话操作", "Conversation actions")}
       header={
         <>
-          <h3>{item?.displayName ?? ""}</h3>
+          <h3>{item?.name ?? ""}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={16} />
           </button>
@@ -483,7 +482,9 @@ export function MobileConversationActionSheet({
                   <span className="m-bs-row-sub">
                     {item.pinned
                       ? L("恢复按最近消息活跃度自动排序", "Return to sorting by recent activity")
-                      : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
+                      : item.kind === "mail"
+                        ? L("固定在好友事项列表最上方", "Keep anchored at the top of Friend Threads")
+                        : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
                   </span>
                 </span>
               </button>
@@ -508,7 +509,7 @@ export function MobileConversationActionSheet({
                   <Archive size={15} />
                 </span>
                 <span className="m-bs-row-main">
-                  <span className="m-bs-row-title">{L("归档来信", "Archive mail")}</span>
+                  <span className="m-bs-row-title">{L("归档事项", "Archive thread")}</span>
                 </span>
               </button>
             </>

@@ -2,8 +2,6 @@ import { Cat, Inbox, Plus } from "lucide-react";
 import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
-  isFriendTopic,
-  isSocialFriendMailTopic,
   type Agent,
   type CatGroupView,
   type CompanionSnapshot,
@@ -572,14 +570,6 @@ export function Sidebar(props: SidebarProps) {
     if (projectTarget && (!projectTopic || projectTopic.archived)) setProjectTarget(null);
   }, [projectTarget, projectTopic]);
   const catGroups = props.catGroups ?? [];
-  const friendTopics = useMemo(
-    () => props.topics.filter((tp) => !tp.archived && isFriendTopic(tp)),
-    [props.topics],
-  );
-  const friendMailTopics = useMemo(
-    () => props.topics.filter((tp) => !tp.archived && isSocialFriendMailTopic(tp)),
-    [props.topics],
-  );
   const friendsByDeviceId = useMemo(
     () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
     [props.friends],
@@ -633,26 +623,24 @@ export function Sidebar(props: SidebarProps) {
       />
       <SidebarTopicListArea
         catGroupsSection={
-          props.onOpenCreateGroup ? (
-            <SidebarCatGroupsSection
-              groups={catGroups}
-              myDeviceId={props.catGroupsMyDeviceId}
-              hubAvailable={props.catGroupsHubAvailable ?? true}
-              friendTopics={friendTopics}
-              friendMailTopics={friendMailTopics}
-              friendsByDeviceId={friendsByDeviceId}
-              topicsById={topicsById}
-              topicPendingCounts={props.topicPendingCounts}
-              activeTopicId={props.activeTopicId}
-              isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
-              collapsed={ctrl.state.sectionCollapsed.groups}
-              onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
-              onSelectTopic={props.onSelectTopic}
-              onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
-              onOpenCreateGroup={props.onOpenCreateGroup}
-              revealTopicId={ctrl.state.locateTargetId}
-            />
-          ) : null
+          <SidebarCatGroupsSection
+            groups={catGroups}
+            myDeviceId={props.catGroupsMyDeviceId}
+            hubAvailable={props.catGroupsHubAvailable ?? true}
+            topics={props.topics}
+            friendsByDeviceId={friendsByDeviceId}
+            topicPendingCounts={props.topicPendingCounts}
+            activeTopicId={props.activeTopicId}
+            isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
+            collapsed={ctrl.state.sectionCollapsed.groups}
+            onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
+            mattersCollapsed={ctrl.state.sectionCollapsed.matters}
+            onToggleMattersCollapsed={() => ctrl.state.toggleSectionCollapsed("matters")}
+            onSelectTopic={props.onSelectTopic}
+            onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
+            onOpenCreateGroup={props.onOpenCreateGroup}
+            revealTopicId={ctrl.state.locateTargetId}
+          />
         }
         state={ctrl.state}
         topicsCount={props.topics.length}

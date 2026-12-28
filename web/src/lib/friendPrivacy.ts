@@ -19,7 +19,7 @@ export function isFriendThreadTopic(
 
 /**
  * True when an incoming cat-friend thread topic has no bound local project and therefore
- * surfaces in the social section (desktop "Friends & Groups" / mobile "Friends" stream).
+ * surfaces in the dedicated "Friend Threads" ("好友事项") section rather than a project list.
  * Once attached to a local project, it automatically moves into that project's topic list.
  */
 export function isSocialFriendMailTopic(
@@ -28,7 +28,7 @@ export function isSocialFriendMailTopic(
   return isFriendThreadTopic(topic) && (topic?.projects?.length ?? 0) === 0;
 }
 
-/** True when a topic belongs in the sidebar / mobile social section rather than the main project list. */
+/** True when a topic belongs in the friend/social sidebar sections rather than the main project list. */
 export function isSocialSidebarTopic(
   topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
 ): boolean {
