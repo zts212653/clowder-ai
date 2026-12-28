@@ -347,7 +347,7 @@ func TestPlannedRestartPreservesThenReturnChain(t *testing.T) {
 	trigMsg, _ := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "claude", Content: "请 codex 完成修改", Status: store.StatusComplete,
 	})
-	if err := eng1.dispatchTargetsWithOptions(tp.ID, []string{"codex"}, ModeExecute, trigMsg, false, "完成修改", "", "", 1, "claude", nil); err != nil {
+	if err := eng1.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trigMsg, handoffGoal: "完成修改", hopDepth: 1, thenNotify: "claude"}); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	waitSignal(t, codexRunning, "timed out waiting for codex to start")
@@ -429,7 +429,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 			if scenario == "human" {
 				then = "human"
 			}
-			if err := old.dispatchTargets(tp.ID, targets, ModeIdeate, trigger, false, "review", "", 2, then); err != nil {
+			if err := old.dispatch(dispatchRequest{topicID: tp.ID, targets: targets, mode: ModeIdeate, trigger: trigger, handoffGoal: "review", hopDepth: 2, thenNotify: then}); err != nil {
 				t.Fatal(err)
 			}
 			for range targets {

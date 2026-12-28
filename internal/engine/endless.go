@@ -348,6 +348,11 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 		// net runs after a drain attempt and must settle if nothing launched.
 		return reply != nil
 	}
+	if reply == nil {
+		if latest, ok := e.latestPublicTrigger(ctx, topicID); ok && latest.SenderType == store.SenderAgent && latest.Status == store.StatusComplete {
+			reply = &latest
+		}
+	}
 	e.mu.Lock()
 	if e.endless.cancelEpoch[topicID] != startEpoch {
 		e.mu.Unlock()

@@ -251,20 +251,28 @@ func (e *Engine) resolvedLocale(ctx context.Context) i18n.Locale {
 // invoking local CLI subcommands on behalf of (topicID, agentID).
 func (e *Engine) BuildCLISubprocessEnv(topicID, agentID string) map[string]string {
 	apiURL, binPath, dataPath := e.getCLIEnv()
+	return buildCLISubprocessEnvWith(apiURL, binPath, dataPath, topicID, agentID, "", e.resolvedLocale(context.Background()))
+}
+
+func buildCLISubprocessEnvWith(apiURL, binPath, dataPath, topicID, agentID, messageID string, loc i18n.Locale) map[string]string {
 	if apiURL == "" {
 		return nil
 	}
 	if binPath == "" {
 		binPath = "clowder"
 	}
-	return map[string]string{
+	env := map[string]string{
 		"CLOWDER_API_URL":   apiURL,
 		"CLOWDER_TOPIC_ID":  topicID,
 		"CLOWDER_AGENT_ID":  agentID,
 		"CLOWDER_BIN":       binPath,
 		"CLOWDER_DATA_PATH": dataPath,
-		"CLOWDER_LOCALE":    string(e.resolvedLocale(context.Background())),
+		"CLOWDER_LOCALE":    string(loc),
 	}
+	if messageID != "" {
+		env["CLOWDER_MESSAGE_ID"] = messageID
+	}
+	return env
 }
 
 func (e *Engine) listResolvedAgents(ctx context.Context) ([]store.Agent, error) {
@@ -561,10 +569,7 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 		}
 	}
 	for _, s := range e.slots {
-		for _, pending := range s.queue {
-			e.finishLocked(pending, store.StatusInterrupted, false)
-		}
-		s.queue = nil
+		e.interruptQueueLocked(s)
 		if isPlanned && s.cancelReason == "" {
 			s.cancelReason = msgReason
 		}
@@ -598,7 +603,7 @@ func (e *Engine) activeAgents(topicID string, publicOnly bool) []string {
 	defer e.mu.Unlock()
 	seen := map[string]struct{}{}
 	for k, s := range e.slots {
-		if k.topicID == topicID && s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
+		if k.topicID == topicID && s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
 			seen[k.agentID] = struct{}{}
 		}
 	}
@@ -642,7 +647,7 @@ func (e *Engine) activeAgentsByTopic(publicOnly bool) map[string][]string {
 		set[agentID] = struct{}{}
 	}
 	for k, s := range e.slots {
-		if s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
+		if s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
 			add(k.topicID, k.agentID)
 		}
 	}

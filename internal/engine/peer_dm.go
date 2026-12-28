@@ -194,7 +194,12 @@ func (e *Engine) persistPeerDMMessages(
 
 func (e *Engine) dispatchPeerDMTask(task queuedTask, steerText, dmMsgID string) (string, error) {
 	if e.isAgentActive(task.topicID, task.agentID) {
-		if ok, _ := e.trySteerActive(task.topicID, task.agentID, steerText, dmMsgID, false); ok {
+		if ok, _ := e.steerActive(steerRequest{
+			topicID:   task.topicID,
+			agentID:   task.agentID,
+			text:      steerText,
+			seenMsgID: dmMsgID,
+		}); ok {
 			return "steered", nil
 		}
 		// Adapter does not support Steer or turn just closed -> enqueue quiet DM follow-up.
@@ -242,5 +247,5 @@ func (e *Engine) isAgentInActiveDMTurn(topicID, agentID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.slots[slotKey{topicID: topicID, agentID: strings.TrimSpace(agentID)}]
-	return s != nil && s.busy && s.activeChannel == store.ChannelDM
+	return s != nil && s.busy && s.effectiveChannel() == store.ChannelDM
 }

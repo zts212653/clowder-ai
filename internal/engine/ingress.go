@@ -481,7 +481,7 @@ func (e *Engine) deliverEventToTargets(
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerPublicActive(tp.ID, id, steerPayload, eventMsg.ID, true); ok {
+			if ok, _ := e.steerPublic(tp.ID, id, steerPayload, eventMsg.ID); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}
@@ -542,47 +542,20 @@ func (e *Engine) dispatchOrQueueEventTargets(
 	routingMode RoutingMode,
 	routingNote string,
 ) error {
-	var idleIDs, busyIDs []string
-	paused, qErr := e.store.IsTopicQueuePaused(ctx, topicID)
-	if qErr != nil {
-		return fmt.Errorf("read topic queue state: %w", qErr)
+	summary := strings.TrimSpace(eventMsg.Content)
+	if eventMsg.EventMeta != nil && strings.TrimSpace(eventMsg.EventMeta.Title) != "" {
+		summary = fmt.Sprintf("[%s] %s", strings.TrimSpace(eventMsg.EventMeta.EventType), strings.TrimSpace(eventMsg.EventMeta.Title))
+		summary = strings.TrimPrefix(summary, "[] ")
 	}
-	for _, id := range queuedIDs {
-		if paused || e.isAgentActive(topicID, id) {
-			busyIDs = append(busyIDs, id)
-		} else {
-			idleIDs = append(idleIDs, id)
-		}
-	}
-	// Persist busy targets first; a partial failure returns the raw error without
-	// retrying the whole batch, so delivery order and already-received work stay intact.
-	var enqErr error
-	if len(busyIDs) > 0 {
-		summary := strings.TrimSpace(eventMsg.Content)
-		if eventMsg.EventMeta != nil && strings.TrimSpace(eventMsg.EventMeta.Title) != "" {
-			summary = fmt.Sprintf("[%s] %s", strings.TrimSpace(eventMsg.EventMeta.EventType), strings.TrimSpace(eventMsg.EventMeta.Title))
-			summary = strings.TrimPrefix(summary, "[] ")
-		}
-		if _, err := e.enqueuePersistentEntry(ctx, store.QueueEntry{
-			TopicID:         topicID,
-			SourceType:      store.QueueSourceEvent,
-			SourceMessageID: eventMsg.ID,
-			SenderName:      eventMsg.SenderName,
-			Content:         summary,
-			PendingTargets:  busyIDs,
-			Mode:            string(routingMode),
-			RoutingNote:     routingNote,
-			Priority:        1,
-		}); err != nil {
-			enqErr = fmt.Errorf("enqueue event targets: %w", err)
-		}
-	}
-	if len(idleIDs) > 0 {
-		if err := e.dispatchTargets(topicID, idleIDs, routingMode, eventMsg, false, "", routingNote, 0, ""); err != nil && enqErr == nil {
-			enqErr = err
-		}
-	}
-	return enqErr
+	return e.deliverOrQueueTargets(
+		ctx,
+		topicID,
+		queuedIDs,
+		store.QueueEntry{SourceType: store.QueueSourceEvent, SenderName: eventMsg.SenderName, Content: summary, Priority: 1},
+		dispatchRequest{mode: routingMode, trigger: eventMsg, routingNote: routingNote},
+		"enqueue event targets",
+		"",
+	)
 }
 
 func (e *Engine) resolveEventTopic(

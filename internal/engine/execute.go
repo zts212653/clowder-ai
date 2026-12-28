@@ -509,21 +509,8 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 	tr.publishAgentStatus(workingData)
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_created", Data: msg})
 
-	apiURL, binPath, dataPath := tr.apiURL, tr.binPath, tr.dataPath
-	if apiURL != "" {
-		if binPath == "" {
-			binPath = "clowder"
-		}
-		tr.runEnv = map[string]string{
-			"CLOWDER_API_URL":    apiURL,
-			"CLOWDER_TOPIC_ID":   task.topicID,
-			"CLOWDER_MESSAGE_ID": msg.ID,
-			"CLOWDER_AGENT_ID":   tr.agent.ID,
-			"CLOWDER_BIN":        binPath,
-			"CLOWDER_DATA_PATH":  dataPath,
-			"CLOWDER_LOCALE":     string(tr.turnLocale),
-		}
-	}
+	tr.runEnv = buildCLISubprocessEnvWith(tr.apiURL, tr.binPath, tr.dataPath, task.topicID, tr.agent.ID, msg.ID, tr.turnLocale)
+	dataPath := tr.dataPath
 	if friendDeviceID, friendThreadID := extractFriendTriggerContext(task.trigger); friendDeviceID != "" && friendThreadID != "" {
 		if tr.runEnv == nil {
 			tr.runEnv = map[string]string{}
@@ -781,13 +768,7 @@ func (tr *turnRunner) runAttempts() {
 func (tr *turnRunner) bindActiveHandle(handle runtime.RunHandle) {
 	tr.e.mu.Lock()
 	tr.slot.handle = handle
-	if tr.slot.handleReady != nil {
-		select {
-		case <-tr.slot.handleReady:
-		default:
-			close(tr.slot.handleReady)
-		}
-	}
+	tr.slot.closeHandleReadyLocked()
 	tr.e.mu.Unlock()
 }
 

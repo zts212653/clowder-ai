@@ -92,7 +92,7 @@ func (e *Engine) clearGroupAttentionOnRead(ctx context.Context, tp store.Topic) 
 		return tp
 	}
 	nextStatus := store.TopicIdle
-	if len(e.ActiveAgents(tp.ID)) > 0 {
+	if len(e.ActivePublicAgents(tp.ID)) > 0 {
 		nextStatus = store.TopicWorking
 	}
 	cleared, err := e.store.ClearTopicAttentionQuiet(ctx, tp.ID, nextStatus)
@@ -354,7 +354,7 @@ func (e *Engine) markGroupMentionedMe(ctx context.Context, topicID, senderName s
 		note = i18n.Pick(loc, fmt.Sprintf("%s @ 了你", who), fmt.Sprintf("%s mentioned you", who))
 	}
 	tp.NeedsReplyNote = note
-	if len(e.ActiveAgents(topicID)) == 0 && tp.Status != store.TopicError {
+	if len(e.ActivePublicAgents(topicID)) == 0 && tp.Status != store.TopicError {
 		tp.Status = store.TopicNeedsReply
 	}
 	_, _ = e.store.UpdateTopic(ctx, tp)
@@ -582,7 +582,15 @@ func (e *Engine) wakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 		if !ok {
 			continue
 		}
-		if ok, _ := e.trySteerPublicActiveWithEventMeta(topicID, ag.ID, steerPrompt, trigger.ID, true, autoEventMeta); ok {
+		if ok, _ := e.steerActive(steerRequest{
+			topicID:      topicID,
+			agentID:      ag.ID,
+			text:         steerPrompt,
+			seenMsgID:    trigger.ID,
+			publicOnly:   true,
+			splitSegment: true,
+			eventMeta:    autoEventMeta,
+		}); ok {
 			continue
 		}
 		_ = e.enqueue(queuedTask{
