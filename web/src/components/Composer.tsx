@@ -639,7 +639,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useImperativeHandle(
     ref,
     () => ({
-      addFiles: (files: File[]) => ctrl.attachments.enqueueFiles(files),
+      addFiles: (files: File[], hostId?: string) => ctrl.attachments.enqueueFiles(files, undefined, hostId),
       insertLocalPaths: (items: readonly (string | LocalPathInsertInput)[]) =>
         ctrl.attachments.insertLocalPathsAtRange(items),
       insertInlineTokens: (tokens: readonly string[]) =>

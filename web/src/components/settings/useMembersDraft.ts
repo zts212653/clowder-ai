@@ -18,6 +18,7 @@ import {
   type MemberDeleteErrorState,
 } from "../../lib/memberDraft";
 import { resizeImageToAvatarDataURL } from "../../lib/humanAvatar";
+import { relayClient } from "../../lib/relayClient";
 import { findCatCafePreset } from "../../lib/uiStyle";
 import { getHarnessInfo } from "../../ui/AgentAvatar";
 import type { AgentProfileSaveFeedback } from "./AgentProfilePane";
@@ -42,6 +43,7 @@ export interface UseMembersDraftOptions {
 
 interface MemberPersistenceRefs {
   mountedRef: React.RefObject<boolean>;
+  boundHostIdRef: React.RefObject<string>;
   draftRef: React.RefObject<{ draft: Agent | null; aliasesText: string }>;
   activeAgentIdRef: React.RefObject<string>;
   syncedAgentSigRef: React.RefObject<string>;
@@ -51,7 +53,7 @@ interface MemberPersistenceRefs {
   noticeTimerRef: React.RefObject<number | null>;
   savingAgentIdsRef: React.RefObject<Set<string>>;
   deletingAgentIdRef: React.RefObject<string | null>;
-  queuedSaveRef: React.RefObject<Map<string, { draft: Agent; aliasesText: string }>>;
+  queuedSaveRef: React.RefObject<Map<string, { draft: Agent; aliasesText: string; hostId: string }>>;
   deletedAgentIdsRef: React.RefObject<Set<string>>;
   isComposingRef: React.RefObject<boolean>;
   onAgentsChangedRef: React.RefObject<(nextAgents?: Agent[]) => Promise<void> | void>;
@@ -114,8 +116,9 @@ function usePersistMember(
   L: (zh: string, en: string) => string,
 ) {
   const persistMember = useCallback(
-    async (targetDraft: Agent, targetAliasesText: string) => {
+    async (targetDraft: Agent, targetAliasesText: string, explicitHostId?: string) => {
       const agentId = targetDraft.id;
+      const targetHostId = explicitHostId ?? refs.boundHostIdRef.current;
       if (refs.deletedAgentIdsRef.current.has(agentId)) return;
 
       const saved = refs.savedAgentByIdRef.current.get(agentId);
@@ -133,7 +136,7 @@ function usePersistMember(
         return;
       }
       if (refs.savingAgentIdsRef.current.has(agentId)) {
-        refs.queuedSaveRef.current.set(agentId, { draft: targetDraft, aliasesText: targetAliasesText });
+        refs.queuedSaveRef.current.set(agentId, { draft: targetDraft, aliasesText: targetAliasesText, hostId: targetHostId });
         return;
       }
 
@@ -142,7 +145,7 @@ function usePersistMember(
         clearMemberNoticeTimer(); setSavingMember(true); setMemberErr(""); setMemberNotice("");
       }
       try {
-        const updated = await api.updateAgent(agentId, parsed.payload);
+        const updated = await api.updateAgent(agentId, parsed.payload, targetHostId);
         refs.savedAgentByIdRef.current.set(updated.id, updated);
         if (
           refs.mountedRef.current &&
@@ -158,7 +161,9 @@ function usePersistMember(
           setDraft(syncedDraft);
           setAliasesText(syncedAliases);
         }
-        await refs.onAgentsChangedRef.current();
+        if (relayClient.getActiveHostId() === targetHostId) {
+          await refs.onAgentsChangedRef.current();
+        }
         if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId && !refs.queuedSaveRef.current.has(agentId)) {
           showTransientNotice(L("已自动保存", "Auto-saved"));
         }
@@ -187,7 +192,7 @@ function usePersistMember(
         const queued = refs.queuedSaveRef.current.get(agentId);
         if (queued && !refs.deletedAgentIdsRef.current.has(agentId)) {
           refs.queuedSaveRef.current.delete(agentId);
-          void persistMember(queued.draft, queued.aliasesText);
+          void persistMember(queued.draft, queued.aliasesText, queued.hostId);
         } else if (refs.mountedRef.current && refs.activeAgentIdRef.current === agentId) {
           setSavingMember(false);
         }
@@ -324,9 +329,10 @@ function useMemberCrudActions({
 
   const handleResetDefaultName = async () => {
     if (!draft) return;
+    const targetHostId = refs.boundHostIdRef.current;
     setMemberErr(""); clearMemberSaveTimer();
     try {
-      const updated = await api.updateAgent(draft.id, { resetDefaultName: true });
+      const updated = await api.updateAgent(draft.id, { resetDefaultName: true }, targetHostId);
       refs.savedAgentByIdRef.current.set(updated.id, updated);
       const nextDraft: Agent = { ...updated, reasoningEffort: updated.reasoningEffort ?? "" };
       const nextAliases = updated.aliases.join(", ");
@@ -334,7 +340,9 @@ function useMemberCrudActions({
       refs.syncedAgentSigRef.current = buildMemberSyncSignature(updated, refs.uiStyleRef.current);
       setDraft(nextDraft);
       setAliasesText(nextAliases);
-      await refs.onAgentsChangedRef.current();
+      if (relayClient.getActiveHostId() === targetHostId) {
+        await refs.onAgentsChangedRef.current();
+      }
       showTransientNotice(L("已恢复风格默认名", "Restored default style name"));
     } catch (e) { setMemberErr(e instanceof Error ? e.message : String(e)); }
   };
@@ -513,6 +521,7 @@ export function useMembersDraft({
   const [deleteMemberErr, setDeleteMemberErr] = useState<MemberDeleteErrorState | null>(null);
 
   const mountedRef = useRef(true);
+  const boundHostIdRef = useRef(relayClient.getActiveHostId());
   const draftRef = useRef<{ draft: Agent | null; aliasesText: string }>({ draft: null, aliasesText: "" });
   const activeAgentIdRef = useRef<string>("");
   const syncedAgentSigRef = useRef<string>("");
@@ -523,7 +532,7 @@ export function useMembersDraft({
   const noticeTimerRef = useRef<number | null>(null);
   const savingAgentIdsRef = useRef<Set<string>>(new Set());
   const deletingAgentIdRef = useRef<string | null>(null);
-  const queuedSaveRef = useRef<Map<string, { draft: Agent; aliasesText: string }>>(new Map());
+  const queuedSaveRef = useRef<Map<string, { draft: Agent; aliasesText: string; hostId: string }>>(new Map());
   const deletedAgentIdsRef = useRef<Set<string>>(new Set());
   const isComposingRef = useRef(false);
   const onAgentsChangedRef = useRef(onAgentsChanged);
@@ -531,7 +540,7 @@ export function useMembersDraft({
 
   const refs = useMemo<MemberPersistenceRefs>(
     () => ({
-      mountedRef, draftRef, activeAgentIdRef, syncedAgentSigRef, uiStyleRef, savedAgentByIdRef, saveTimerRef, noticeTimerRef,
+      mountedRef, boundHostIdRef, draftRef, activeAgentIdRef, syncedAgentSigRef, uiStyleRef, savedAgentByIdRef, saveTimerRef, noticeTimerRef,
       savingAgentIdsRef, deletingAgentIdRef, queuedSaveRef, deletedAgentIdsRef, isComposingRef, onAgentsChangedRef,
     }),
     [],

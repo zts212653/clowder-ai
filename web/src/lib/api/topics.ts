@@ -129,20 +129,20 @@ export const topicsApi = {
         body: JSON.stringify(adapters && adapters.length > 0 ? { adapters } : {}),
       },
     ),
-  updateAgent: (id: string, a: Partial<Agent> & { resetDefaultName?: boolean }) =>
-    req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(a) }),
-  updateAgentProfile: (id: string, patch: AgentProfilePatch) =>
+  updateAgent: (id: string, a: Partial<Agent> & { resetDefaultName?: boolean }, hostId?: string) =>
+    req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(a) }, hostId),
+  updateAgentProfile: (id: string, patch: AgentProfilePatch, hostId?: string) =>
     req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile`, {
       method: "PATCH",
       body: JSON.stringify(patch),
-    }),
+    }, hostId),
   getAgentProfileHistory: (id: string) =>
     req<AgentProfileHistoryView>(`/api/v1/agents/${encodeURIComponent(id)}/profile/history`),
-  restoreAgentProfile: (id: string, body: AgentProfileRestoreInput) =>
+  restoreAgentProfile: (id: string, body: AgentProfileRestoreInput, hostId?: string) =>
     req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile/restore`, {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    }, hostId),
   reorderAgents: (ids: string[]) =>
     req<{ agents: Agent[] }>("/api/v1/agents/order", {
       method: "PUT",
@@ -332,8 +332,9 @@ export const topicsApi = {
     );
   },
   uploadAttachment: async (file: File, topicId?: string, hostId?: string): Promise<Attachment> => {
-    const isRemote = relayClient.isRemoteMode();
-    if (relayClient.isRelayOnlyMode() && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
+    const isRemote = hostId !== undefined ? hostId !== "" : relayClient.isRemoteMode();
+    const targetHostId = hostId !== undefined && hostId !== "" ? hostId : undefined;
+    if (isRemote && relayClient.isRelayOnlyMode(targetHostId) && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
       throw new Error(formatRemoteUploadTooLargeMessage(file.name));
     }
     const form = new FormData();
@@ -343,7 +344,7 @@ export const topicsApi = {
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
           body: form,
-        }, hostId)
+        }, targetHostId)
       : await fetch("/api/v1/attachments", {
           method: "POST",
           body: form,

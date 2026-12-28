@@ -34,6 +34,10 @@ export interface DraftInserters {
 
 export const EMPTY_DRAFT: TopicDraft = { text: "", attachments: [] };
 export const NEW_TOPIC_DRAFT_KEY = "__new__";
+export function newTopicDraftKey(hostId = ""): string {
+  const h = hostId.trim();
+  return h ? `${NEW_TOPIC_DRAFT_KEY}:${h}` : NEW_TOPIC_DRAFT_KEY;
+}
 export const DRAFTS_STORAGE_KEY = "clowder-drafts-v1";
 const DRAFT_KEY_PREFIX = "clowder-draft:v1:";
 const PERSIST_DEBOUNCE_MS = 120;

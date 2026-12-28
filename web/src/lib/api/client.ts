@@ -134,7 +134,9 @@ function toRequestTransportError(err: unknown, isRemote: boolean, timedOut: bool
 
 export async function req<T>(path: string, init?: ReqOptions, hostId?: string): Promise<T> {
   const { timeoutMs, signal: callerSignal, ...fetchInit } = init ?? {};
-  const isRemote = relayClient.isRemoteMode();
+  // hostId semantics: undefined -> current active host; "" -> explicitly bound to localhost; non-empty -> bound remote host.
+  const isRemote = hostId !== undefined ? hostId !== "" : relayClient.isRemoteMode();
+  const targetHostId = hostId !== undefined && hostId !== "" ? hostId : undefined;
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
@@ -171,7 +173,7 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
           "Content-Type": "application/json",
           ...fetchInit.headers,
         },
-      }, hostId);
+      }, targetHostId);
     } else {
       res = await fetch(path, {
         ...fetchInit,
