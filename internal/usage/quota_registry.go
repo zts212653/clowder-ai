@@ -156,6 +156,11 @@ var (
 			Mode:          QuotaModeDelegated,
 			DelegatedNote: "CodeBuddy Code 暂未开放公开配额接口，请在 CodeBuddy 控制台或 CLI 内查看额度",
 		},
+		{
+			SpecID:        "trae",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "TRAE CLI 暂未开放公开实时配额接口，请在 TRAE 控制台或 CLI 内查看额度",
+		},
 	}
 )
 

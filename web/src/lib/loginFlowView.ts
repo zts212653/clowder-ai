@@ -82,6 +82,8 @@ export function terminalLoginCommandForAdapter(
       return "qwen";
     case "codebuddy":
       return "codebuddy";
+    case "trae":
+      return "traecli login --personal";
     default: {
       const bin = binary?.trim() || id || "cli";
       return `${bin} login`;

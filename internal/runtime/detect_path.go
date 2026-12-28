@@ -136,6 +136,21 @@ func ResolveCLIBinary(name string, extraDirs ...string) (string, bool) {
 		} else if home != "" {
 			preferred = append(preferred, filepath.Join(home, ".local", "bin"))
 		}
+	case "traecli", "traex", "trae-cli":
+		if goruntime.GOOS == "windows" {
+			if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+				preferred = append(preferred,
+					filepath.Join(localAppData, "Programs", "TraeCLI", "bin"),
+					filepath.Join(localAppData, "TraeCLI", "current"),
+				)
+			}
+		}
+		if home != "" {
+			preferred = append(preferred,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".local", "share", "traecli", "current"),
+			)
+		}
 	case "devin":
 		if home != "" {
 			preferred = append(preferred, filepath.Join(home, ".local", "share", "devin", "cli", "bin"))

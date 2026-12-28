@@ -79,6 +79,7 @@ func BuiltinDrivers() []AccountDriver {
 		cursorDriver(),
 		qwenDriver(),
 		codebuddyDriver(),
+		traeDriver(),
 	}
 }
 
@@ -101,6 +102,8 @@ func defaultCopilotHome() string        { return clowderruntime.CopilotHomeDir()
 func defaultCursorConfigDir() string    { return clowderruntime.CursorConfigDir() }
 func defaultQwenHome() string           { return clowderruntime.QwenHomeDir() }
 func defaultCodeBuddyConfigDir() string { return clowderruntime.CodeBuddyConfigDir() }
+func defaultTraeHome() string           { return clowderruntime.TraeHomeDir() }
+func defaultTraeCLIHome() string        { return clowderruntime.TraeCLIHomeDir() }
 
 func methodsOf(spec clowderruntime.AdapterSpec) []clowderruntime.AuthMethodSpec {
 	return clowderruntime.ResolvedAuthMethods(spec)

@@ -410,5 +410,26 @@ func builtinAdditionalAdapterSpecs() []AdapterSpec {
 			},
 			NewRunner: func() Runner { return &CodeBuddyRunner{} },
 		},
+		{
+			ID:                  "trae",
+			SystemPromptMode:    SystemPromptUserPrepend,
+			SupportsSteer:       true,
+			Label:               "TRAE CLI",
+			Binary:              "traecli",
+			Color:               "#16A34A",
+			FallbackModels:      []string{"glm-5.4", "gpt-5.4", "claude-sonnet-4-6"},
+			DefaultEffortLevels: []string{"low", "medium", "high", "xhigh"},
+			ResolveBinary:       resolveTraeBinaryPath,
+			ProbeModels:         probeTraeModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "personal", Label: "个人账号登录", Args: []string{"login", "--personal"}},
+					{ID: "enterprise", Label: "企业 SSO 登录", Args: []string{"login", "--enterprise"}},
+					{ID: "from-app", Label: "复用 TRAE 客户端登录", Args: []string{"login", "--from-app"}},
+				},
+				CheckAuth: checkTraeAuth,
+			},
+			NewRunner: func() Runner { return &TraeRunner{} },
+		},
 	}
 }
