@@ -5,7 +5,10 @@ import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../..
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
-import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
+import {
+  buildMobileFriendSections,
+  computeMobileFriendsBadge,
+} from "../../lib/mobileFriends";
 import {
   buildVirtualDirectFriendGroup,
   isDirectFriendGroup,
@@ -229,19 +232,28 @@ function useMobileRelayDerived(
     }
     return counts;
   }, [host.pendingByHost, host.activeHostId]);
-  const friendsBadge = useMemo(() => {
-    const convs = buildMobileSocialConversations({
-      groups: host.groupsSnapshot?.groups ?? [],
-      topics: host.topics,
-      friends: host.friendsSnapshot?.friends ?? [],
-      myDeviceId: host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "",
-      topicPendingCounts,
-    });
-    return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
-  }, [host.groupsSnapshot, host.topics, host.friendsSnapshot, topicPendingCounts]);
+  const friendSections = useMemo(
+    () =>
+      buildMobileFriendSections({
+        groups: host.groupsSnapshot?.groups ?? [],
+        topics: host.topics,
+        friends: host.friendsSnapshot?.friends ?? [],
+        myDeviceId: host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "",
+        topicPendingCounts,
+      }),
+    [host.groupsSnapshot, host.topics, host.friendsSnapshot, topicPendingCounts],
+  );
+  const friendsBadge = useMemo(
+    () =>
+      computeMobileFriendsBadge(
+        [...friendSections.conversations, ...friendSections.matters],
+        host.friendsSnapshot?.incomingRequests.length ?? 0,
+      ),
+    [friendSections, host.friendsSnapshot?.incomingRequests.length],
+  );
   return {
     resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status,
-    topicPendingCounts, friendsBadge,
+    topicPendingCounts, friendSections, friendsBadge,
   };
 }
 
@@ -397,6 +409,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           topics={host.topics}
           friendsSnapshot={host.friendsSnapshot}
           groupsSnapshot={host.groupsSnapshot}
+          friendSections={derived.friendSections}
           topicPendingCounts={p.topicPendingCounts}
           onFriendsSnapshotChange={host.setFriendsSnapshot}
           onGroupsSnapshotChange={host.setGroupsSnapshot}

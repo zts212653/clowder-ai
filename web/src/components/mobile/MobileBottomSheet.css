@@ -130,6 +130,16 @@
   justify-content: space-between;
 }
 
+.m-bs-sec-toggle { width: 100%; min-height: 26px; text-align: left; }
+.m-bs-sec-left { display: inline-flex; align-items: center; gap: 5px; }
+.m-bs-more-row { display: flex; align-items: center; min-height: 40px; }
+.m-bs-more-btn {
+  flex: 1; min-width: 0; min-height: 40px; padding: 0 13px;
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.85714rem; color: var(--ink-2);
+}
+.m-bs-more-btn .m-topic-unread { margin-left: auto; }
+.m-bs-more-collapse { flex-shrink: 0; min-height: 40px; padding: 0 13px; font-size: 0.82143rem; color: var(--ink-3); }
+
 .m-bs-group {
   background: var(--card);
   border-radius: 12px;

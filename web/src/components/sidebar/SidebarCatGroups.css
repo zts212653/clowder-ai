@@ -1,9 +1,5 @@
 /* SidebarCatGroups — Option B native 30px single-line sidebar section */
 
-.sb-groups-section {
-  padding: 0;
-}
-
 .sb-group-row-inner {
   width: 100%;
   display: flex;
@@ -25,19 +21,6 @@
 
 .sb-group-avas.is-multi > span:last-child:not(:first-child) {
   margin-left: -6px;
-}
-
-.sb-group-mail-tag {
-  font-size: 0.71429rem;
-  font-weight: 500;
-  line-height: 16px;
-  height: 16px;
-  padding: 0 4.5px;
-  border-radius: 4px;
-  background: var(--blue-tint);
-  color: var(--blue);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .sb-group-fallback-ico {

@@ -1,5 +1,8 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
 import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Folder,
   Infinity as InfinityIcon,
   Pin,
@@ -10,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isFriendTopic,
+  isSocialFriendMailTopic,
   isSocialSidebarTopic,
   type Agent,
   type MessageSearchHit,
@@ -17,8 +21,13 @@ import {
   type Topic,
 } from "../../lib/api";
 import type { RelayHostState } from "../../lib/relayClient";
-import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
-import { splitPinnedTopics } from "../../lib/sidebarView";
+import {
+  SOCIAL_EXPAND_STEP,
+  SOCIAL_INITIAL_LIMIT,
+  SOCIAL_TAIL_GRACE,
+  stripFriendTitlePrefix,
+} from "../../lib/sidebarCatGroups";
+import { computeFolderVisibleWindow, splitPinnedTopics } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { SearchField } from "../../ui/SearchField";
@@ -100,9 +109,11 @@ function ChatTopicRow({
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
       t.statusNote ||
-      (isSocialSidebarTopic(t)
-        ? L("好友与群聊", "Friends & Groups")
-        : L("纯讨论", "General"));
+      (isSocialFriendMailTopic(t)
+        ? L("好友事项", "Friend Threads")
+        : isSocialSidebarTopic(t)
+          ? L("好友与群聊", "Friends & Groups")
+          : L("纯讨论", "General"));
 
   return (
     <div>
@@ -145,6 +156,17 @@ function ChatTopicRow({
   );
 }
 
+function summarizeTopicBadge(topics: readonly Topic[]): string {
+  let unread = 0;
+  let hasAttention = false;
+  for (const t of topics) {
+    unread += t.unreadCount ?? 0;
+    if (t.status === "error" || t.status === "needs_reply") hasAttention = true;
+  }
+  if (unread > 0) return unread > 99 ? "99+" : String(unread);
+  return hasAttention ? "@" : "";
+}
+
 function ChatTopicSection({
   title,
   topics,
@@ -152,6 +174,7 @@ function ChatTopicSection({
   agentById,
   L,
   onSelectTopic,
+  bounded = false,
 }: {
   title?: string;
   topics: Topic[];
@@ -159,29 +182,106 @@ function ChatTopicSection({
   agentById: Map<string, Agent>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
+  bounded?: boolean;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(SOCIAL_INITIAL_LIMIT);
+  const win = useMemo(
+    () =>
+      bounded
+        ? computeFolderVisibleWindow(topics, {
+            expandedLimit: visibleLimit,
+            initialLimit: SOCIAL_INITIAL_LIMIT,
+            expandStep: SOCIAL_EXPAND_STEP,
+            tailGrace: SOCIAL_TAIL_GRACE,
+          })
+        : null,
+    [bounded, topics, visibleLimit],
+  );
   if (topics.length === 0) return null;
+  const shown = win ? win.items : topics;
+  const hiddenCount = win ? win.hiddenItemCount : 0;
+  const canCollapse = Boolean(win?.canCollapse);
+  const badgeText = bounded
+    ? summarizeTopicBadge(collapsed ? topics : hiddenCount > 0 ? topics.slice(shown.length) : [])
+    : "";
+
   return (
     <>
-      {title && (
-        <div className="m-bs-sec">
-          <span>{title}</span>
-          <span>{topics.length}</span>
+      {title &&
+        (bounded ? (
+          <button
+            type="button"
+            className="m-bs-sec m-bs-sec-toggle"
+            aria-expanded={!collapsed}
+            onClick={() =>
+              setCollapsed((c) => {
+                if (!c) setVisibleLimit(SOCIAL_INITIAL_LIMIT);
+                return !c;
+              })
+            }
+          >
+            <span className="m-bs-sec-left">
+              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              <span>{title}</span>
+              <span>{topics.length}</span>
+            </span>
+            {collapsed && badgeText && <span className="m-topic-unread">{badgeText}</span>}
+          </button>
+        ) : (
+          <div className="m-bs-sec">
+            <span>{title}</span>
+            <span>{topics.length}</span>
+          </div>
+        ))}
+      {(!bounded || !collapsed) && (
+        <div className="m-bs-group">
+          {shown.map((t, idx) => (
+            <ChatTopicRow
+              key={t.id}
+              topic={t}
+              index={idx}
+              isSelected={t.id === activeTopicId}
+              agentById={agentById}
+              L={L}
+              onSelectTopic={onSelectTopic}
+            />
+          ))}
+          {(hiddenCount > 0 || canCollapse) && (
+            <>
+              <div className="m-bs-div" />
+              <div className="m-bs-more-row">
+                <button
+                  type="button"
+                  className="m-bs-more-btn"
+                  onClick={() =>
+                    setVisibleLimit((cur) =>
+                      hiddenCount > 0 ? cur + SOCIAL_EXPAND_STEP : SOCIAL_INITIAL_LIMIT,
+                    )
+                  }
+                >
+                  {hiddenCount > 0 ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  <span>
+                    {hiddenCount > 0
+                      ? L(`显示更多（还有 ${hiddenCount} 项）`, `Show more (${hiddenCount} left)`)
+                      : L("收起", "Show less")}
+                  </span>
+                  {hiddenCount > 0 && badgeText && <span className="m-topic-unread">{badgeText}</span>}
+                </button>
+                {hiddenCount > 0 && canCollapse && (
+                  <button
+                    type="button"
+                    className="m-bs-more-collapse"
+                    onClick={() => setVisibleLimit(SOCIAL_INITIAL_LIMIT)}
+                  >
+                    {L("收起", "Less")}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
-      <div className="m-bs-group">
-        {topics.map((t, idx) => (
-          <ChatTopicRow
-            key={t.id}
-            topic={t}
-            index={idx}
-            isSelected={t.id === activeTopicId}
-            agentById={agentById}
-            L={L}
-            onSelectTopic={onSelectTopic}
-          />
-        ))}
-      </div>
     </>
   );
 }
@@ -310,6 +410,7 @@ function MobileChatsListBody({
   pinnedTopics,
   regularWorkspaceTopics,
   friendAndGroupTopics,
+  friendMatterTopics,
   msgHits,
   searching,
   hostConnecting,
@@ -324,6 +425,7 @@ function MobileChatsListBody({
   pinnedTopics: Topic[];
   regularWorkspaceTopics: Topic[];
   friendAndGroupTopics: Topic[];
+  friendMatterTopics: Topic[];
   msgHits: MessageSearchHit[];
   searching: boolean;
   hostConnecting: boolean;
@@ -380,7 +482,7 @@ function MobileChatsListBody({
       />
       <ChatTopicSection
         title={
-          pinnedTopics.length > 0 || friendAndGroupTopics.length > 0
+          pinnedTopics.length > 0 || friendAndGroupTopics.length > 0 || friendMatterTopics.length > 0
             ? L("话题", "Topics")
             : undefined
         }
@@ -397,6 +499,15 @@ function MobileChatsListBody({
         agentById={agentById}
         L={L}
         onSelectTopic={(tid) => onSelectTopic(tid)}
+      />
+      <ChatTopicSection
+        title={L("好友事项", "Friend Threads")}
+        topics={friendMatterTopics}
+        activeTopicId={activeTopicId}
+        agentById={agentById}
+        L={L}
+        onSelectTopic={(tid) => onSelectTopic(tid)}
+        bounded
       />
     </>
   );
@@ -462,8 +573,12 @@ export function MobileChatsTab({
     () => splitPinnedTopics(filteredTopics, "activity"),
     [filteredTopics],
   );
+  const friendMatterTopics = useMemo(
+    () => regularTopics.filter((t) => isSocialFriendMailTopic(t)),
+    [regularTopics],
+  );
   const friendAndGroupTopics = useMemo(
-    () => regularTopics.filter((t) => isSocialSidebarTopic(t)),
+    () => regularTopics.filter((t) => isSocialSidebarTopic(t) && !isSocialFriendMailTopic(t)),
     [regularTopics],
   );
   const regularWorkspaceTopics = useMemo(
@@ -573,6 +688,7 @@ export function MobileChatsTab({
               pinnedTopics={pinnedTopics}
               regularWorkspaceTopics={regularWorkspaceTopics}
               friendAndGroupTopics={friendAndGroupTopics}
+              friendMatterTopics={friendMatterTopics}
               msgHits={msgHits}
               searching={searching}
               hostConnecting={hostConnecting}

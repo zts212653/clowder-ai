@@ -200,10 +200,13 @@
   flex-shrink: 0;
 }
 
-.m-fr-tag.is-working,
-.m-fr-tag.is-mail {
+.m-fr-tag.is-working {
   background: var(--blue-tint);
   color: var(--blue);
+}
+
+.m-dot.is-unread {
+  background: var(--blue-solid);
 }
 
 .m-fr-pin-ico {

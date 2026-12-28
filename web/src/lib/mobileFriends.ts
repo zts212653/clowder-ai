@@ -1,31 +1,22 @@
-import {
-  isFriendTopic,
-  isSocialFriendMailTopic,
-  type CatGroupSnapshot,
-  type CatGroupView,
-  type FriendView,
-  type GroupWorkingEvent,
-  type Locale,
-  type Topic,
+import type {
+  CatGroupSnapshot,
+  CatGroupView,
+  FriendView,
+  GroupWorkingEvent,
+  Locale,
+  Topic,
 } from "./api.ts";
-import {
-  effectiveReplyPolicy,
-  extractFriendDeviceIdFromFriendThreadTopic,
-  extractFriendDeviceIdFromTopic,
-} from "./friendPrivacy.ts";
+import { effectiveReplyPolicy } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
-import {
-  buildSidebarSocialItems,
-  resolveDirectFriendPeer,
-  stripFriendTitlePrefix,
-  type SidebarSocialItem,
-} from "./sidebarCatGroups.ts";
+import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatGroups.ts";
 
-export type MobileFriendsSubTab = "chats" | "groups" | "friends" | "requests";
+export type MobileFriendsSubTab = "chats" | "matters" | "groups" | "friends" | "requests";
 
-export interface MobileSocialConversationItem extends SidebarSocialItem {
-  displayName: string;
-  friendDeviceId: string;
+export type MobileSocialConversationItem = SidebarSocialItem;
+
+export interface MobileFriendSections {
+  conversations: MobileSocialConversationItem[];
+  matters: MobileSocialConversationItem[];
 }
 
 export interface MobileFriendsBadgeSummary {
@@ -36,64 +27,46 @@ export interface MobileFriendsBadgeSummary {
 }
 
 /**
- * Builds the WeChat-style unified mobile conversation list for cat groups, 1:1 friend
- * chats, and unassigned incoming cat-friend mail threads, reusing `buildSidebarSocialItems`
- * so pinned items stay on top and active conversations float immediately to the top.
+ * Single-pass builder for mobile Friends lists:
+ * - `conversations`: cat groups + 1:1 friend chats
+ * - `matters`: unarchived, unassigned incoming cat-to-cat thread topics
  */
-export function buildMobileSocialConversations(args: {
+export function buildMobileFriendSections(args: {
   groups: readonly CatGroupView[];
   topics: readonly Topic[];
   friends: readonly FriendView[];
   myDeviceId?: string;
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId?: string | null;
-}): MobileSocialConversationItem[] {
-  const activeTopics = args.topics.filter((t) => !t.archived);
-  const topicsById = new Map<string, Topic>(activeTopics.map((t) => [t.id, t]));
-  const friendTopics = activeTopics.filter((t) => isFriendTopic(t));
-  const friendMailTopics = activeTopics.filter((t) => isSocialFriendMailTopic(t));
+}): MobileFriendSections {
   const friendsByDeviceId = new Map<string, FriendView>(
     args.friends.map((f) => [f.deviceId, f]),
   );
-
-  const items = buildSidebarSocialItems({
+  const { socialItems, matterItems } = buildSidebarSocialBuckets({
     groups: args.groups,
-    friendTopics,
-    friendMailTopics,
+    topics: args.topics,
     myDeviceId: args.myDeviceId,
-    friendPrefix: "",
     friendsByDeviceId,
-    topicsById,
     topicPendingCounts: args.topicPendingCounts,
     activeTopicId: args.activeTopicId ?? null,
     isTopicSelectionAllowed: Boolean(args.activeTopicId),
   });
+  return { conversations: socialItems, matters: matterItems };
+}
 
-  return items.map((item) => {
-    const directPeer =
-      item.kind === "group" && item.group && item.isDirect
-        ? resolveDirectFriendPeer(item.group, args.myDeviceId, friendsByDeviceId)
-        : null;
-    const friendDeviceId =
-      item.friendDeviceId ||
-      (item.kind === "friend"
-        ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromTopic(item.topic) : ""))
-        : item.kind === "mail"
-          ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromFriendThreadTopic(item.topic) : ""))
-          : (directPeer?.deviceId ?? ""));
-    const displayName =
-      item.kind === "friend"
-        ? item.friend?.name?.trim() || stripFriendTitlePrefix(item.name)
-        : item.kind === "mail"
-          ? item.name
-          : directPeer?.label || item.name;
-    return {
-      ...item,
-      friend: item.friend ?? directPeer?.friend,
-      displayName,
-      friendDeviceId,
-    };
-  });
+/**
+ * Reconciles mobile Friends sub-tab + query state when the dynamic Friend Threads tab empties
+ * or when switching sub-tabs so stale filters and auto-hijack back to "matters" never occur.
+ */
+export function reconcileMobileFriendsSubTab(
+  subTab: MobileFriendsSubTab,
+  query: string,
+  mattersCount: number,
+): { subTab: MobileFriendsSubTab; query: string } {
+  if (subTab === "matters" && mattersCount === 0) {
+    return { subTab: "chats", query: "" };
+  }
+  return { subTab, query };
 }
 
 export function computeMobileFriendsBadge(
@@ -154,7 +127,7 @@ export function filterMobileConversations(
   const q = query.trim().toLowerCase();
   if (!q) return [...items];
   return items.filter((item) => {
-    if (item.displayName.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) {
+    if (item.name.toLowerCase().includes(q)) {
       return true;
     }
     if ((item.topic?.statusNote ?? "").toLowerCase().includes(q)) return true;
