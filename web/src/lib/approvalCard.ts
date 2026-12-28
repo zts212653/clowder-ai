@@ -13,6 +13,41 @@ export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
 export const WINDOWS_ELEVATE_ACTION = "windows.elevate";
 export const ELEVATE_SESSION_AUTO_DECIDER = "system:elevate-session";
 
+export type ProfileRow = { approval: Approval; target: string; fields: string[]; version: number };
+
+// Work backwards so earlier receipts for the same member never split a new round.
+export function profileRounds(items: readonly import("./messagePresentation").TimelineItem[], lookup: (id: string) => Approval | undefined) {
+  const rounds = new Map<string, ProfileRow[]>();
+  let source = "";
+  let rows: ProfileRow[] = [];
+  const seen = new Set<string>();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    const msg = item.kind === "message" ? item.message : undefined;
+    const a = msg?.approvalId && lookup(msg.approvalId);
+    if (!a || !msg || msg.senderType !== "system" || msg.content || a.actionType !== EVOLUTION_APPLY_ACTION || a.kind !== "action" || a.status === "canceled" ||
+        !a.sourceMessageId || !a.agentId || a.cardMessageId !== msg.id || a.topicId !== msg.topicId) continue;
+    let p;
+    try { p = JSON.parse(a.payloadJson || "{}"); } catch { continue; }
+    const fields = p?.field ? [p.field] : p?.fields;
+    if (p?.targetType !== "profile" || !p.targetId || !Array.isArray(fields) || !fields.length) continue;
+    const key = JSON.stringify([a.topicId, a.sourceMessageId, a.agentId]);
+    if (source !== key || seen.has(p.targetId)) {
+      seen.clear();
+      source = key;
+      rows = [];
+      rounds.set(msg.id, rows);
+    } else rounds.set(msg.id, []);
+    seen.add(p.targetId);
+    rows.push({ approval: a, target: p.targetId, fields, version: p.baseVersion });
+  }
+  for (const [id, group] of rounds) {
+    if (group.length === 1 && group[0].fields.length === 1) rounds.delete(id);
+    else group.reverse();
+  }
+  return rounds;
+}
+
 export function stripLegacyRecSuffix(label: string) {
   return label.replace(/\s*[（(](推荐|recommended)[）)]$/i, "") || label;
 }

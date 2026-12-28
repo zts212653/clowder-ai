@@ -666,6 +666,7 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
   );
 
   const actions = useMobileTopicActions({
+    activeHostId, activeSessionKeyRef,
     activeTopic, setTopics, setTopicQueue, setTopicApprovals,
     refreshAllHostsInbox, showToast, L, onPinToBottomNext,
   });
@@ -687,6 +688,8 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
 }
 
 interface UseMobileTopicActionsOptions {
+  activeHostId: string;
+  activeSessionKeyRef: React.MutableRefObject<string>;
   activeTopic: Topic | undefined;
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
@@ -698,14 +701,12 @@ interface UseMobileTopicActionsOptions {
 }
 
 function useTopicResolutionActions({
+  activeHostId, activeSessionKeyRef,
   setTopicApprovals,
   refreshAllHostsInbox,
   showToast,
   L,
-}: Pick<
-  UseMobileTopicActionsOptions,
-  "setTopicApprovals" | "refreshAllHostsInbox" | "showToast" | "L"
->) {
+}: UseMobileTopicActionsOptions) {
   const handleResolveApproval = useCallback(
     async (
       approvalId: string,
@@ -714,12 +715,13 @@ function useTopicResolutionActions({
       const updated = await api.resolveApproval(approvalId, {
         ...body,
         decidedBy: L("手机端", "Mobile"),
-      });
+      }, activeHostId);
+      if (activeSessionKeyRef.current !== `${activeHostId}:${updated.topicId}`) return;
       setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
       showToast(L("已回执", "Submitted"));
       void refreshAllHostsInbox();
     },
-    [refreshAllHostsInbox, showToast, L, setTopicApprovals],
+    [activeHostId, activeSessionKeyRef, refreshAllHostsInbox, showToast, L, setTopicApprovals],
   );
 
   return { handleResolveApproval };

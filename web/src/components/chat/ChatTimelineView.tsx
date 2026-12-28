@@ -41,6 +41,8 @@ import {
   type TimelineActionsInput,
   type TimelineEnv,
 } from "../ChatTimelineContext";
+import { ProfileApprovalGroup } from "../InlineApprovalCard";
+import { profileRounds } from "../../lib/approvalCard";
 import { ChatTurnRail } from "./ChatTurnRail";
 import "./ChatTimelineTransition.css";
 import {
@@ -186,6 +188,20 @@ function TimelineEmptyState({
       )}
     </div>
   );
+}
+
+function VisibleTimelineEntries({ viewProps }: { viewProps: ChatTimelineViewProps }) {
+  const { visibleItems, approvalsById, timelineActions, visibleRange } = viewProps;
+  const rounds = useMemo(() => profileRounds(visibleItems, id => approvalsById?.get(id)), [visibleItems, approvalsById]);
+  return visibleItems.map((item, index) => {
+    const key = item.kind === "dm_group" ? item.id : item.message.id;
+    const rows = rounds.get(key);
+    if (rows && timelineActions.onResolveApproval) return rows.length ? (
+      <ProfileApprovalGroup key={key} rows={rows} agents={viewProps.agentMap}
+        highlighted={viewProps.highlightedMsgId} onResolve={timelineActions.onResolveApproval} />
+    ) : null;
+    return <TimelineItemEntry key={key} item={item} absIdx={visibleRange.startIndex + index} viewProps={viewProps} />;
+  });
 }
 
 function TimelineItemEntry({
@@ -457,14 +473,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
           )}
 
           <ChatTimelineProvider actions={props.timelineActions} env={timelineEnv}>
-            {viewProps.visibleItems.map((item, itemIdx) => (
-              <TimelineItemEntry
-                key={item.kind === "dm_group" ? item.id : item.message.id}
-                item={item}
-                absIdx={viewProps.visibleRange.startIndex + itemIdx}
-                viewProps={viewProps}
-              />
-            ))}
+            <VisibleTimelineEntries viewProps={viewProps} />
           </ChatTimelineProvider>
 
           {hiddenTailCount > 0 && (

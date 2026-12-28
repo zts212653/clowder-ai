@@ -183,9 +183,6 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 				"id", created.ID, "topic", applog.ShortID(topicID), "action", created.ActionType, "exec", string(created.ExecStatus))
 			return created, nil
 		}
-		if !tp.EndlessMode {
-			e.supersedePendingEvolutionApprovals(ctx, record.PayloadJSON)
-		}
 	}
 	if tp.EndlessMode {
 		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止请求人类审批或拍板，请自行决策继续推进")
@@ -195,6 +192,13 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		record.Status = store.ApprovalDeferred
 	}
 
+	var covered []string
+	if record.ActionType == ActionEvolutionApply {
+		covered, err = e.store.CoveredEvolutionApprovals(ctx, record.PayloadJSON)
+		if err != nil {
+			return store.Approval{}, err
+		}
+	}
 	created, err := e.store.CreateApproval(ctx, record)
 	if err != nil {
 		return store.Approval{}, err
@@ -215,6 +219,13 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	}
 
 	created = e.finalizeCreatedApproval(ctx, tp, created, sourceMsgID, fromID, fromName)
+	if created.CardMessageID != "" {
+		for _, id := range covered {
+			if _, err := e.CancelApproval(ctx, id, "已被更新的提案取代"); err != nil {
+				applog.Warn("engine", "approval.supersede_failed", "id", id, "err", err)
+			}
+		}
+	}
 	applog.Info("engine", "approval.created",
 		"id", created.ID,
 		"topic", applog.ShortID(topicID),
@@ -223,30 +234,6 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		"action", created.ActionType,
 	)
 	return created, nil
-}
-
-func (e *Engine) supersedePendingEvolutionApprovals(ctx context.Context, payloadJSON string) {
-	var target struct {
-		TargetType string `json:"targetType"`
-		TargetID   string `json:"targetId"`
-		Field      string `json:"field"`
-	}
-	if json.Unmarshal([]byte(payloadJSON), &target) != nil || target.TargetType == "" || target.TargetID == "" {
-		return
-	}
-	canceled, err := e.store.CancelPendingEvolutionApprovals(ctx, target.TargetType, target.TargetID, target.Field, "已被更新的提案取代")
-	if err != nil {
-		applog.Warn("engine", "approval.supersede_failed", "target", target.TargetType+":"+target.TargetID, "err", err)
-		return
-	}
-	topics := map[string]bool{}
-	for _, apr := range canceled {
-		e.publishApprovalUpdated(apr)
-		topics[apr.TopicID] = true
-	}
-	for tid := range topics {
-		e.reconcileTopicAfterApprovalChange(ctx, tid)
-	}
 }
 
 // PrepareSilentApprovedAction validates topic, sender, and action payload BEFORE

@@ -202,6 +202,10 @@
   margin-left: auto;
 }
 
+.profile-round { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.profile-round .inline-apr-btns { flex-shrink: 1; }
+.profile-round .is-jump-highlight { animation: msg-jump-flash 1.6s ease-out; }
+
 .inline-apr-conflict {
   background: var(--amber-tint);
   border-radius: 8px;

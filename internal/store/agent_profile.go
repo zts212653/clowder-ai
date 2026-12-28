@@ -76,7 +76,7 @@ func NormalizePinnedFields(in []string) ([]string, error) {
 // IsProfileFieldKey reports whether key is one of the five profile text fields.
 func IsProfileFieldKey(key string) bool { return slices.Contains(ProfileFieldKeys, key) }
 
-func profileFieldValue(p AgentProfile, key string) string {
+func ProfileFieldValue(p AgentProfile, key string) string {
 	switch key {
 	case "summary":
 		return p.Summary
@@ -445,6 +445,10 @@ func marshalAgentProfile(p AgentProfile) string {
 	return string(b)
 }
 
+func (p AgentProfile) ProtectedField(field string) bool {
+	return !p.AutoUpdate || slices.Contains(p.PinnedFields, field) || field == "summary" && p.Summary != ""
+}
+
 // pinnedProfileError reports whether any touched field is pinned.
 func pinnedProfileError(curr AgentProfile, touched []string) error {
 	var blocked []string
@@ -465,7 +469,7 @@ func applyAgentProfilePatch(cur AgentProfile, patch AgentProfilePatch) (next Age
 		var touched []string
 		for _, k := range ProfileFieldKeys {
 			// Agents clearing a profile must preserve a human-defined summary.
-			if profileFieldValue(cur, k) != "" && !(patch.ByAgent && k == "summary") {
+			if ProfileFieldValue(cur, k) != "" && !(patch.ByAgent && k == "summary") {
 				touched = append(touched, k)
 			}
 		}
@@ -515,7 +519,7 @@ func applyAgentProfilePatch(cur AgentProfile, patch AgentProfilePatch) (next Age
 		if err := CheckMaxRunes(spec.key, val, spec.max); err != nil {
 			return next, false, err
 		}
-		if val != profileFieldValue(next, spec.key) {
+		if val != ProfileFieldValue(next, spec.key) {
 			setProfileField(&next, spec.key, val)
 			changed = true
 		}
@@ -648,7 +652,7 @@ func (s *Store) RestoreAgentProfile(ctx context.Context, id string, req ProfileR
 		next.Moments = snap.Moments
 		next.Sources = append([]string{}, snap.Sources...)
 	} else {
-		setProfileField(&next, field, profileFieldValue(snapProfile, field))
+		setProfileField(&next, field, ProfileFieldValue(snapProfile, field))
 	}
 	next.AutoSourced = snap.Source == agentProfileSourceAuto
 	next.UpdatedAt = ""

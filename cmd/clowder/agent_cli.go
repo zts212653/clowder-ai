@@ -192,32 +192,36 @@ func runAgentProfileCLI(args []string, defaultDB string, out io.Writer) error {
 }
 
 func resolveAgentIDByRef(base, ref string) (string, error) {
+	a, err := resolveAgentByRef(base, ref)
+	return a.ID, err
+}
+func resolveAgentByRef(base, ref string) (store.Agent, error) {
 	ref = strings.TrimSpace(strings.TrimPrefix(ref, "@"))
 	if ref == "" {
-		return "", fmt.Errorf("missing agent id")
+		return store.Agent{}, fmt.Errorf("missing agent id")
 	}
 	var resp struct {
 		Agents []store.Agent `json:"agents"`
 	}
 	if err := companionDoJSON(http.MethodGet, base+"/api/v1/agents", nil, nil, &resp); err != nil {
-		return "", err
+		return store.Agent{}, err
 	}
 	for _, a := range resp.Agents {
 		if strings.EqualFold(a.ID, ref) {
-			return a.ID, nil
+			return a, nil
 		}
 	}
 	for _, a := range resp.Agents {
 		if strings.EqualFold(a.DisplayName, ref) || strings.EqualFold(a.Name, ref) {
-			return a.ID, nil
+			return a, nil
 		}
 		for _, al := range a.Aliases {
 			if strings.EqualFold(al, ref) {
-				return a.ID, nil
+				return a, nil
 			}
 		}
 	}
-	return ref, nil
+	return store.Agent{ID: ref}, nil
 }
 
 func runAgentRemoveCLI(args []string, defaultDB string, out io.Writer) error {
@@ -513,11 +517,11 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	}
 
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
+	current, err := resolveAgentByRef(base, fs.Arg(0))
 	if err != nil {
 		return err
 	}
-
+	agentID := current.ID
 	patch := store.AgentProfilePatch{ByAgent: byAgent}
 	if visited["expected-version"] {
 		if *expectedVersion < 0 {
@@ -559,7 +563,7 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	}
 
 	if byAgent {
-		return submitAgentProfileProposals(base, agentID, store.Agent{}, patch, evidenceFlags, *asJSON, out)
+		return submitAgentProfileProposals(base, agentID, current, patch, evidenceFlags, *asJSON, out)
 	}
 
 	headers := map[string]string{}
@@ -612,16 +616,13 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 		}
 	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	agentID, err := resolveAgentIDByRef(base, fs.Arg(0))
+	current, err := resolveAgentByRef(base, fs.Arg(0))
 	if err != nil {
 		return err
 	}
+	agentID := current.ID
 	if byAgent {
-		current, err := fetchAgentByID(base, agentID)
-		if err != nil {
-			return err
-		}
-		return submitAgentProfileClearProposals(base, agentID, current, expectedVersion, evidenceFlags, *asJSON, out)
+		return submitAgentProfileProposals(base, agentID, current, store.AgentProfilePatch{Clear: true, ExpectedVersion: expectedVersion}, evidenceFlags, *asJSON, out)
 	}
 
 	headers := map[string]string{}
