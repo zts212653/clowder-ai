@@ -329,10 +329,11 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	if settled.IsSkippedDecision() {
 		return
 	}
-	// Never wake or steer a cat inside a cat-group topic for outbound/wake approval receipts:
-	// any resulting public reply in a group topic is automatically broadcast to remote peers.
-	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" {
-		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+	// Never wake or steer a cat inside a cat-group or P2P 1v1 friend topic for outbound/wake approval receipts:
+	// any resulting public reply in a peer-synced topic is automatically broadcast to remote peers.
+	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" || settled.ActionType == "friend.wake" {
+		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil &&
+			(store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)) {
 			return
 		}
 	}

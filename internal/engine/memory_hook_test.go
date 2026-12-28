@@ -527,7 +527,12 @@ func TestTurnRecordSkipsFriendGroupDMTopics(t *testing.T) {
 	eng.Wait()
 	expectNoRecord(t, records, "companion daily topic")
 	// 4. Friend/group topics reject even a mislabeled local-user message at the gate.
-	for _, key := range []string{store.FriendTopicExternalKey("peer_dev_A"), store.GroupTopicExternalKey("grp-1"), store.CompanionTopicExternalKey} {
+	for _, key := range []string{
+		store.FriendTopicExternalKey("peer_dev_A"),
+		store.FriendThreadTopicExternalKey("peer_dev_A", "ft_1"),
+		store.GroupTopicExternalKey("grp-1"),
+		store.CompanionTopicExternalKey,
+	} {
 		if isLocalPublicUserMessage(store.Topic{ExternalKey: key}, store.Message{ID: "x", SenderType: store.SenderUser, Content: "c", Status: store.StatusComplete}) {
 			t.Fatalf("topic %q must reject local user ingest", key)
 		}

@@ -302,36 +302,6 @@ test("formatInlineTokensInsertText and appendInlineTokensToDraftText maintain cl
   );
 });
 
-test("findInlineTokensInText: resolves friend direct-send tokens alongside local mentions", () => {
-  const table = buildMentionAliasTable(AGENTS, PRESETS, { includeUnavailable: true });
-  const friendTargets = [
-    {
-      id: "xiaoju",
-      friendDeviceId: "dev-azhe",
-      friendName: "阿哲",
-      catName: "小橘",
-      handle: "阿哲·小橘",
-      displayLabel: "阿哲 · 小橘",
-      color: "#d97724",
-      avatar: "",
-      adapter: "claude",
-    },
-  ];
-  const text = "@阿哲·小橘 帮我看下日志，同时同步 @宪宪（忽略 a@阿哲·小橘.com）";
-  const hits = findInlineTokensInText(text, table, { friendTargets });
-  assert.deepEqual(
-    hits.map((h) => ({
-      raw: text.slice(h.start, h.end),
-      kind: h.kind,
-      label: h.friendTarget?.displayLabel ?? h.agent?.displayName,
-    })),
-    [
-      { raw: "@阿哲·小橘", kind: "friend", label: "阿哲 · 小橘" },
-      { raw: "@宪宪", kind: "mention", label: "宪宪" },
-    ],
-  );
-});
-
 test("tokenizeComposerHighlights: folds known cat emotes immediately while ignoring code, URLs, and unknown brackets", () => {
   const text = "表情包也[撒花] `[捂脸]` https://a.test/[猫笑] [不存在] @宪宪[比心]";
   // Caret immediately after [撒花] (index 8) still folds [撒花] right away.

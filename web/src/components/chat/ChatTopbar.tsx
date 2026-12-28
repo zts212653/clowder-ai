@@ -19,7 +19,6 @@ import {
   type TopicRelation,
 } from "../../lib/api";
 import { buildCompanionTopbarTooltip } from "../../lib/companionDisplay";
-import type { FriendDirectTarget } from "../../lib/friendDirect";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
@@ -31,7 +30,6 @@ import { toast } from "../../lib/toast";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu } from "./ChatTopbarRepoMenu";
-import { TopbarFriendDirectGroup } from "./ChatTopbarFriendDirect";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag } from "./TopbarAttentionTag";
 
@@ -89,9 +87,6 @@ interface ChatTopbarProps {
   onQuoteFile: (refText: string) => void;
   onRemoveWorktrees: RemoveWorktrees;
   onJumpStreaming?: () => void;
-  friendTargets?: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
-  onToggleFriendTarget?: (target: FriendDirectTarget) => void;
   groupCtx?: ChatGroupContext | null;
   onMentionGroupCat?: (mentionText: string) => void;
 }
@@ -444,8 +439,7 @@ function NormalTopbarRight({
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder, onTogglePin,
   onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onDismissStatus, attentionCount = 0,
   onJumpAttention, onSelectTopic, worktreeRepos, worktreesLoading, onRefreshWorktrees,
-  onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, friendTargets,
-  activeDirectTarget, onToggleFriendTarget, L,
+  onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
   | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
@@ -453,8 +447,7 @@ function NormalTopbarRight({
   | "onTogglePin" | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal"
   | "onDismissStatus" | "attentionCount" | "onJumpAttention" | "onSelectTopic"
   | "worktreeRepos" | "worktreesLoading" | "onRefreshWorktrees" | "onBrowseWorktree"
-  | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming" | "friendTargets"
-  | "activeDirectTarget" | "onToggleFriendTarget"
+  | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
   const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
   const hasGitWorktrees = useMemo(
@@ -472,14 +465,6 @@ function NormalTopbarRight({
 
   return (
     <>
-      {friendTargets && friendTargets.length > 0 && (
-        <TopbarFriendDirectGroup
-          friendTargets={friendTargets}
-          activeDirectTarget={activeDirectTarget}
-          onToggleFriendTarget={onToggleFriendTarget}
-          L={L}
-        />
-      )}
       <LeadRoster
         topicId={topic.id}
         agents={agents}
@@ -620,9 +605,6 @@ export function ChatTopbar({
   onQuoteFile,
   onRemoveWorktrees,
   onJumpStreaming,
-  friendTargets,
-  activeDirectTarget,
-  onToggleFriendTarget,
   groupCtx,
   onMentionGroupCat,
 }: ChatTopbarProps) {
@@ -742,9 +724,6 @@ export function ChatTopbar({
             onQuoteFile={onQuoteFile}
             onRemoveWorktrees={onRemoveWorktrees}
             onJumpStreaming={onJumpStreaming}
-            friendTargets={friendTargets}
-            activeDirectTarget={activeDirectTarget}
-            onToggleFriendTarget={onToggleFriendTarget}
             L={L}
           />
         )}

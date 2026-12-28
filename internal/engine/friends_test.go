@@ -207,23 +207,25 @@ func TestFriendTurnEnvBindingAndDifferentThreadQueuesWithoutSteer(t *testing.T) 
 		t.Fatalf("ActiveFriendTurnBinding = (%q, %q), want (peer_dev_A, ft_AAA)", gotDev, gotThread)
 	}
 
-	deliver("ft_BBB", "来自工作会话B的问题_UNIQUE_B")
-	deliver("ft_CCC", "来自工作会话C的问题_UNIQUE_C")
-	time.Sleep(80 * time.Millisecond)
-
-	mu.Lock()
-	steerCountBeforeRelease, turnCountBeforeRelease := len(steered), len(turns)
-	mu.Unlock()
-	if steerCountBeforeRelease != 0 || turnCountBeforeRelease != 1 {
-		t.Fatalf("different threadIds must queue instead of steering, steers=%d turns=%d", steerCountBeforeRelease, turnCountBeforeRelease)
+	outB := deliver("ft_BBB", "来自工作会话B的问题_UNIQUE_B")
+	outC := deliver("ft_CCC", "来自工作会话C的问题_UNIQUE_C")
+	if outA.TopicID == outB.TopicID || outA.TopicID == outC.TopicID || outB.TopicID == outC.TopicID {
+		t.Fatalf("distinct incoming cat-to-cat threads must isolate into separate topics: A=%s B=%s C=%s", outA.TopicID, outB.TopicID, outC.TopicID)
+	}
+	for _, tc := range []struct {
+		tid, topicID string
+	}{{"ft_AAA", outA.TopicID}, {"ft_BBB", outB.TopicID}, {"ft_CCC", outC.TopicID}} {
+		tp, err := st.GetTopic(ctx, tc.topicID)
+		if err != nil {
+			t.Fatalf("get thread topic %s: %v", tc.tid, err)
+		}
+		if want := store.FriendThreadTopicExternalKey("peer_dev_A", tc.tid); tp.ExternalKey != want {
+			t.Fatalf("thread topic key = %q, want %q", tp.ExternalKey, want)
+		}
 	}
 
+	waitSignal(t, turn2Started, "timed out waiting for turn 2 to start on isolated thread topic")
 	close(releaseTurn1)
-	waitSignal(t, turn2Started, "timed out waiting for turn 2 to start")
-	if gotDev, gotThread := eng.ActiveFriendTurnBinding(outA.TopicID, "claude"); gotDev != "peer_dev_A" || gotThread != "ft_BBB" {
-		t.Fatalf("ActiveFriendTurnBinding on turn 2 = (%q, %q), want (peer_dev_A, ft_BBB)", gotDev, gotThread)
-	}
-
 	close(releaseTurn2)
 	waitSignal(t, turn3Done, "timed out waiting for turn 3 to finish")
 
@@ -237,16 +239,23 @@ func TestFriendTurnEnvBindingAndDifferentThreadQueuesWithoutSteer(t *testing.T) 
 	if len(steered) != 0 || len(turns) != 4 {
 		t.Fatalf("expected 0 steers and 4 turns, got steers=%d turns=%d", len(steered), len(turns))
 	}
-	for i, want := range []string{"ft_AAA", "ft_BBB", "ft_CCC"} {
-		if turns[i].threadEnv != want || turns[i].deviceEnv != "peer_dev_A" {
-			t.Fatalf("turn %d env = (%q, %q), want (%q, peer_dev_A)", i+1, turns[i].threadEnv, turns[i].deviceEnv, want)
+	seenThreads := map[string]observedTurn{}
+	for _, tr := range turns[:3] {
+		if tr.deviceEnv != "peer_dev_A" {
+			t.Fatalf("expected deviceEnv=peer_dev_A, got %q", tr.deviceEnv)
+		}
+		seenThreads[tr.threadEnv] = tr
+	}
+	for _, want := range []string{"ft_AAA", "ft_BBB", "ft_CCC"} {
+		if _, ok := seenThreads[want]; !ok {
+			t.Fatalf("missing observed turn for thread %q: %+v", want, turns[:3])
 		}
 	}
-	if strings.Contains(turns[1].prompt, "来自工作会话C的问题_UNIQUE_C") {
-		t.Fatalf("turn 2 (ft_BBB) must not include queued future ft_CCC message:\n%s", turns[1].prompt)
+	if strings.Contains(seenThreads["ft_BBB"].prompt, "来自工作会话C的问题_UNIQUE_C") {
+		t.Fatalf("ft_BBB must not include ft_CCC message:\n%s", seenThreads["ft_BBB"].prompt)
 	}
-	if !strings.Contains(turns[2].prompt, "来自工作会话C的问题_UNIQUE_C") {
-		t.Fatalf("turn 3 (ft_CCC) missing its own trigger content:\n%s", turns[2].prompt)
+	if !strings.Contains(seenThreads["ft_CCC"].prompt, "来自工作会话C的问题_UNIQUE_C") {
+		t.Fatalf("ft_CCC missing its own trigger content:\n%s", seenThreads["ft_CCC"].prompt)
 	}
 	if turns[3].threadEnv != "" || turns[3].deviceEnv != "" || !slices.Contains(turns[3].stripEnv, FriendThreadIDEnv) || !slices.Contains(turns[3].stripEnv, FriendDeviceIDEnv) {
 		t.Fatalf("normal work turn env/stripEnv invalid: env=(%q,%q) strip=%v", turns[3].threadEnv, turns[3].deviceEnv, turns[3].stripEnv)

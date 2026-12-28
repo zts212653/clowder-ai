@@ -80,7 +80,7 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 		FriendDeviceID: f.DeviceID,
 		ThreadID:       p.ThreadID,
 		LocalTopicID:   tp.ID,
-		IsFriendTopic:  store.IsFriendTopicExternalKey(tp.ExternalKey),
+		IsFriendTopic:  store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tp.ExternalKey),
 	})
 	if err != nil {
 		return result, err

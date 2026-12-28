@@ -7,8 +7,7 @@ import {
   type Locale,
   type Topic,
 } from "./api.ts";
-import { extractFriendDeviceIdFromTopic } from "./friendDirect.ts";
-import { effectiveReplyPolicy } from "./friendPrivacy.ts";
+import { effectiveReplyPolicy, extractFriendDeviceIdFromTopic } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import {
   buildSidebarSocialItems,

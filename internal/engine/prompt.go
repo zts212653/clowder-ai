@@ -311,7 +311,7 @@ func writeSystemLeadSection(b *strings.Builder, self store.Agent, topic store.To
 }
 
 func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, hasTeammates bool, cliEnabled bool, sv systemPromptShellVars, c *systemPromptCopy) {
-	isGroup := store.IsGroupTopicExternalKey(topic.ExternalKey)
+	isGroup := store.IsGroupTopicExternalKey(topic.ExternalKey) || store.IsFriendTopicExternalKey(topic.ExternalKey)
 	if !isGroup || cliEnabled || hasTeammates {
 		b.WriteString(c.protocolHeading)
 		if !isGroup {

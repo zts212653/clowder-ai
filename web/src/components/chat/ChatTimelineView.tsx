@@ -13,7 +13,6 @@ import {
   type Topic,
   type Work,
 } from "../../lib/api";
-import type { FriendDirectTarget } from "../../lib/friendDirect";
 import {
   isHumanDirectAlreadyResent,
   resolveHumanDirectOutboundInfo,
@@ -73,8 +72,6 @@ interface ChatTimelineViewProps {
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
   friendsById?: ReadonlyMap<string, FriendView>;
-  friendHostCatName?: string;
-  friendTargets?: readonly FriendDirectTarget[];
   orderedMessages?: readonly Message[];
   replyFoldMode: ReplyFoldMode;
   searchId: string | null;
@@ -109,8 +106,6 @@ function TimelineEmptyState({
   harnesses,
   isCompanionTopic,
   isFriendTopic,
-  friendHostCatName,
-  friendTargets,
   onMigrationStarted,
   onOpenMemberSettings,
 }: {
@@ -118,8 +113,6 @@ function TimelineEmptyState({
   harnesses: DetectedHarness[];
   isCompanionTopic: boolean;
   isFriendTopic: boolean;
-  friendHostCatName?: string;
-  friendTargets?: readonly FriendDirectTarget[];
   onMigrationStarted?: (topic: Topic) => void;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
 }) {
@@ -129,26 +122,18 @@ function TimelineEmptyState({
   const hasInstalledCLI = harnesses.some((h) => h.installed) || agents.length > 0;
 
   if (isFriendTopic) {
-    const cleanHost = friendHostCatName?.trim();
-    const defaultRemote = friendTargets?.[0];
-    const remoteToken = defaultRemote ? `@${defaultRemote.handle}` : "";
     return (
       <div className="empty-state">
-        <h2>{L("好友独立话题", "Friend conversation")}</h2>
+        <h2>{L("好友对话", "Friend chat")}</h2>
         <p>
-          {cleanHost
-            ? L(
-                `直接说话会由本机接待猫「${cleanHost}」思考并转达；想跳过本机推理直接发给对方猫，点顶栏对方猫头像或输入 `,
-                `Messages go to your local host cat "${cleanHost}" to relay; to send directly to your friend's cat without local inference, click their cat in the topbar or type `,
-              )
-            : L(
-                "直接说话会由本机接待猫思考并转达；想跳过本机推理直接发给对方猫，点顶栏对方猫头像或输入 ",
-                "Messages go to your local host cat to relay; to send directly to your friend's cat without local inference, click their cat in the topbar or type ",
-              )}
-          {remoteToken ? <code>{remoteToken}</code> : <code>@</code>}
           {L(
-            "（发完自动回到本机对话，直传回信安静落屏不打扰本机猫）。",
-            " (returns to your local cat after send; direct replies land quietly with unread highlight).",
+            "直接发消息给好友本人（双方猫都不会被唤醒）；需要猫帮忙时，输入 ",
+            "Send messages directly to your friend without waking cats; type ",
+          )}
+          <code>@</code>
+          {L(
+            " 或点顶栏猫头像点名唤醒，你的猫回复后对面好友也能看到。",
+            " or click a cat avatar in the topbar to wake a specific cat.",
           )}
         </p>
       </div>
@@ -359,8 +344,6 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
   const canRequestLogin = Boolean(viewProps.timelineActions.onRequestHarnessLogin);
   const canSpawnFromMessage = Boolean(viewProps.timelineActions.onSpawnFromMessage);
   const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
-  const canContinueDirect = Boolean(viewProps.timelineActions.onContinueDirect);
-  const canRelayViaLocalCat = Boolean(viewProps.timelineActions.onRelayViaLocalCat);
   const canTightenFriendPolicy = Boolean(viewProps.timelineActions.onTightenFriendPolicy);
   const canTightenGroupWakePolicy = Boolean(viewProps.timelineActions.onTightenGroupWakePolicy);
   const canOpenGroupSafetySettings = Boolean(viewProps.timelineActions.onOpenGroupSafetySettings);
@@ -390,14 +373,10 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
       groupMembers: viewProps.groupMembers,
       activeGroup: viewProps.activeGroup,
       friendsById: viewProps.friendsById,
-      friendTargets: viewProps.friendTargets,
-      friendHostCatName: viewProps.friendHostCatName,
       canResolveApproval,
       canRequestLogin,
       canSpawnFromMessage,
       canSelectTopic,
-      canContinueDirect,
-      canRelayViaLocalCat,
       canTightenFriendPolicy,
       canTightenGroupWakePolicy,
       canOpenGroupSafetySettings,
@@ -406,10 +385,9 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
       viewProps.topic.id, viewProps.topic.externalKey, viewProps.replyFoldMode,
       viewProps.agents, viewProps.mentionAgents, viewProps.agentMap,
       viewProps.works, viewProps.worksById, viewProps.groupMembers, viewProps.activeGroup,
-      viewProps.friendsById, viewProps.friendTargets, viewProps.friendHostCatName,
+      viewProps.friendsById,
       canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic,
-      canContinueDirect, canRelayViaLocalCat, canTightenFriendPolicy,
-      canTightenGroupWakePolicy, canOpenGroupSafetySettings,
+      canTightenFriendPolicy, canTightenGroupWakePolicy, canOpenGroupSafetySettings,
     ],
   );
 
@@ -444,8 +422,6 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
               harnesses={viewProps.harnesses}
               isCompanionTopic={viewProps.isCompanionTopic}
               isFriendTopic={viewProps.isFriendTopic}
-              friendHostCatName={viewProps.friendHostCatName}
-              friendTargets={viewProps.friendTargets}
               onMigrationStarted={viewProps.onMigrationStarted}
               onOpenMemberSettings={viewProps.onOpenMemberSettings}
             />

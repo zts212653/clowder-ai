@@ -89,8 +89,10 @@ const (
 	// CompanionTopicExternalKey uniquely identifies the singleton main-cat daily companion topic.
 	CompanionTopicExternalKey = "clowder:companion:daily"
 
-	// FriendTopicExternalKeyPrefix namespaces per-friend dedicated conversation topics.
+	// FriendTopicExternalKeyPrefix namespaces per-friend dedicated 1v1 direct chat topics.
 	FriendTopicExternalKeyPrefix = "clowder:friend:"
+	// FriendThreadTopicExternalKeyPrefix namespaces per-thread incoming cat-to-cat collaboration topics.
+	FriendThreadTopicExternalKeyPrefix = "clowder:friend-thread:"
 	// GroupTopicExternalKeyPrefix namespaces per-group conversation topics.
 	GroupTopicExternalKeyPrefix = "clowder:group:"
 	// DeviceTopicExternalKeyPrefix namespaces same-sovereignty owned-device dispatch topics.
@@ -276,14 +278,49 @@ type AgentSession struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
-// FriendTopicExternalKey returns the canonical external key for a friend's dedicated topic.
+// FriendTopicExternalKey returns the canonical external key for a friend's dedicated 1v1 direct chat topic.
 func FriendTopicExternalKey(deviceID string) string {
 	return FriendTopicExternalKeyPrefix + strings.TrimSpace(deviceID)
 }
 
-// IsFriendTopicExternalKey reports whether externalKey belongs to a cat-friend dedicated topic.
+// IsFriendTopicExternalKey reports whether externalKey belongs to a friend's 1v1 direct chat topic.
 func IsFriendTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), FriendTopicExternalKeyPrefix)
+}
+
+// FriendDeviceIDFromExternalKey extracts the peer device ID from a friend 1v1 direct chat externalKey.
+func FriendDeviceIDFromExternalKey(externalKey string) string {
+	k := strings.TrimSpace(externalKey)
+	if !strings.HasPrefix(k, FriendTopicExternalKeyPrefix) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(k, FriendTopicExternalKeyPrefix))
+}
+
+// FriendThreadTopicExternalKey returns the canonical external key for an incoming cat-to-cat thread topic.
+func FriendThreadTopicExternalKey(deviceID, threadID string) string {
+	return FriendThreadTopicExternalKeyPrefix + strings.TrimSpace(deviceID) + ":" + strings.TrimSpace(threadID)
+}
+
+// IsFriendThreadTopicExternalKey reports whether externalKey belongs to an incoming cat-to-cat thread topic.
+func IsFriendThreadTopicExternalKey(externalKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(externalKey), FriendThreadTopicExternalKeyPrefix)
+}
+
+// ParseFriendThreadExternalKey extracts (deviceID, threadID) from a friend-thread topic externalKey.
+func ParseFriendThreadExternalKey(externalKey string) (deviceID, threadID string, ok bool) {
+	k := strings.TrimSpace(externalKey)
+	if !strings.HasPrefix(k, FriendThreadTopicExternalKeyPrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(k, FriendThreadTopicExternalKeyPrefix)
+	dev, tid, found := strings.Cut(rest, ":")
+	dev = strings.TrimSpace(dev)
+	tid = strings.TrimSpace(tid)
+	if !found || dev == "" || tid == "" {
+		return "", "", false
+	}
+	return dev, tid, true
 }
 
 // GroupTopicExternalKey returns the canonical external key for a cat group's conversation topic.
@@ -307,9 +344,9 @@ func IsDeviceTopicExternalKey(externalKey string) bool {
 }
 
 // IsExternalPeerTopicKey reports whether externalKey belongs to a cross-machine
-// cat-friend or cat-group topic that receives external peer input.
+// cat-friend, cat-friend thread, or cat-group topic that receives external peer input.
 func IsExternalPeerTopicKey(externalKey string) bool {
-	return IsFriendTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
+	return IsFriendTopicExternalKey(externalKey) || IsFriendThreadTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
 }
 
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.

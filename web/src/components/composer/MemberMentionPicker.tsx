@@ -1,12 +1,6 @@
-import { ArrowUpRight, AtSign, Check, Users } from "lucide-react";
+import { AtSign, Check, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Agent, DetectedHarness, RoutingDecision } from "../../lib/api";
-import {
-  clearFriendTargetsInDraft,
-  friendDirectTargetToAgent,
-  toggleFriendTargetInDraft,
-  type FriendDirectTarget,
-} from "../../lib/friendDirect";
 import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -23,8 +17,6 @@ import "./MemberMentionPicker.css";
 interface MemberMentionPickerProps {
   agents: Agent[];
   isCatGroup?: boolean;
-  friendTargets?: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
   harnesses?: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   draft: string;
@@ -63,7 +55,6 @@ function AvatarStack({
 function MentionTriggerContent({
   agents,
   summary,
-  activeDirectTarget,
   isExplicit,
   isAllExplicit,
   explicitTargets,
@@ -72,7 +63,6 @@ function MentionTriggerContent({
 }: {
   agents: Agent[];
   summary: ReturnType<typeof summarizeRoutingPreview>;
-  activeDirectTarget?: FriendDirectTarget | null;
   isExplicit: boolean;
   isAllExplicit: boolean;
   explicitTargets: Agent[];
@@ -80,20 +70,6 @@ function MentionTriggerContent({
   overflowCount: number;
 }) {
   const { L } = useI18n();
-  if (activeDirectTarget) {
-    const label = activeDirectTarget.catName || activeDirectTarget.friendName;
-    return (
-      <>
-        <ArrowUpRight size={13} className="mention-picker-ico is-friend-ico" />
-        <span className="mention-picker-prefix is-friend">{L("本条直传", "Direct")}</span>
-        <AgentAvatar agent={friendDirectTargetToAgent(activeDirectTarget)} size={AVATAR_SIZE.compact} />
-        <span className="mention-picker-name">{label}</span>
-        {activeDirectTarget.status === "offline" && (
-          <span className="mention-picker-meta is-friend-offline">· {L("离线", "Offline")}</span>
-        )}
-      </>
-    );
-  }
   const targetNameLabel = (targets: Agent[], isAll: boolean) => {
     if (isAll) return L("全员", "All");
     if (targets.length === 1) return targets[0].displayName;
@@ -236,87 +212,9 @@ function MentionPickerMemberRow({
   );
 }
 
-function formatFriendLinkShort(
-  target: FriendDirectTarget,
-  L: (zh: string, en: string) => string,
-): string {
-  if (target.status === "lan") {
-    return target.latencyMs ? L(`内网 ${target.latencyMs}ms`, `LAN ${target.latencyMs}ms`) : L("内网直连", "LAN");
-  }
-  if (target.status === "relay") {
-    return target.latencyMs ? L(`中继 ${target.latencyMs}ms`, `Relay ${target.latencyMs}ms`) : L("中继在线", "Relay");
-  }
-  return L("离线", "Offline");
-}
-
-function FriendDirectMenuSection({
-  friendTargets,
-  activeDirectTarget,
-  onSelectFriendTarget,
-}: {
-  friendTargets: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
-  onSelectFriendTarget: (target: FriendDirectTarget) => void;
-}) {
-  const { L } = useI18n();
-  if (friendTargets.length === 0) return null;
-  const first = friendTargets[0];
-  return (
-    <>
-      <div className="member-pop-head">
-        <span>{L("直传对方猫（本条生效）", "Direct to friend's cat (this message)")}</span>
-        <span className={`member-pop-friend-status is-${first.status}`}>
-          <span className="member-pop-friend-dot" aria-hidden="true" />
-          <span>{formatFriendLinkShort(first, L)}</span>
-        </span>
-      </div>
-      <div className="member-pop-friend-list">
-        {friendTargets.map((ft) => {
-          const picked = activeDirectTarget?.id === ft.id && activeDirectTarget.handle === ft.handle;
-          return (
-            <button
-              key={`${ft.friendDeviceId}:${ft.id}`}
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={picked}
-              className={`member-pop-row is-member${picked ? " is-selected" : ""}`}
-              onClick={() => onSelectFriendTarget(ft)}
-            >
-              <span className="member-pop-left">
-                <AgentAvatar agent={friendDirectTargetToAgent(ft)} size={AVATAR_SIZE.control} />
-                <span className="member-pop-stack">
-                  <span className="member-pop-top">
-                    <span className="member-pop-name">{ft.catName || ft.friendName}</span>
-                    {ft.isDefault && (
-                      <span className="member-pop-default">{L("默认接待", "Default")}</span>
-                    )}
-                  </span>
-                  <span className="member-pop-sub">
-                    <span className="member-pop-model">
-                      {ft.role
-                        ? `${ft.role} · ${ft.friendName}`
-                        : L(`@${ft.handle} · 跨机纯文本直传`, `@${ft.handle} · Direct text`)}
-                    </span>
-                  </span>
-                </span>
-              </span>
-              <span className="member-pop-right">
-                {picked ? <Check size={13} className="member-pop-check" /> : <ArrowUpRight size={13} className="mention-picker-ico" />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="member-pop-sep" />
-    </>
-  );
-}
-
 interface MentionPickerMenuProps {
   agents: Agent[];
   isCatGroup: boolean;
-  friendTargets: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   placement: "up" | "down";
@@ -329,14 +227,11 @@ interface MentionPickerMenuProps {
   onClearAll: () => void;
   onToggleAgent: (agent: Agent) => void;
   onToggleAll: () => void;
-  onSelectFriendTarget: (target: FriendDirectTarget) => void;
 }
 
 function MentionPickerMenu({
   agents,
   isCatGroup,
-  friendTargets,
-  activeDirectTarget,
   harnesses,
   agentEfforts,
   placement,
@@ -349,7 +244,6 @@ function MentionPickerMenu({
   onClearAll,
   onToggleAgent,
   onToggleAll,
-  onSelectFriendTarget,
 }: MentionPickerMenuProps) {
   const { L } = useI18n();
   return (
@@ -358,21 +252,13 @@ function MentionPickerMenu({
       role="menu"
       aria-label={L("选择要呼叫的成员", "Select members to mention")}
     >
-      <FriendDirectMenuSection
-        friendTargets={friendTargets}
-        activeDirectTarget={activeDirectTarget}
-        onSelectFriendTarget={onSelectFriendTarget}
-      />
-
       <div className="member-pop-head">
         <span>
           {isCatGroup
             ? L("对话中可唤醒的猫", "Cats in this chat")
-            : friendTargets.length > 0
-              ? L("本机成员（代转或协作）", "Local members (relay / discuss)")
-              : L("选择要呼叫的成员", "Mention members")}
+            : L("选择要呼叫的成员", "Mention members")}
         </span>
-        {hasExplicitDraft || summaryKind === "explicit" || Boolean(activeDirectTarget) ? (
+        {hasExplicitDraft || summaryKind === "explicit" ? (
           <button type="button" className="member-pop-clear" onClick={onClearAll}>
             {L("清空", "Clear")}
           </button>
@@ -468,7 +354,6 @@ function computeMentionPickerDisplay(
   mentionedAll: boolean,
   summary: ReturnType<typeof summarizeRoutingPreview>,
   open: boolean,
-  activeDirectTarget?: FriendDirectTarget | null,
 ) {
   const hasExplicitDraft = mentionedAll || selectedAgents.length > 0;
   const isExplicit = summary.kind === "explicit" || (summary.kind === "empty" && hasExplicitDraft);
@@ -486,14 +371,9 @@ function computeMentionPickerDisplay(
   const triggerClass = [
     "mention-picker-trigger",
     open ? "is-open" : "",
-    activeDirectTarget
-      ? activeDirectTarget.status === "offline"
-        ? "is-friend-offline"
-        : "is-friend-direct"
-      : "",
-    !activeDirectTarget && isExplicit ? "is-active" : "",
-    !activeDirectTarget && !isExplicit && summary.kind === "steer" ? "is-steer" : "",
-    !activeDirectTarget && !isExplicit && summary.kind === "fallback" ? "is-preview" : "",
+    isExplicit ? "is-active" : "",
+    !isExplicit && summary.kind === "steer" ? "is-steer" : "",
+    !isExplicit && summary.kind === "fallback" ? "is-preview" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -506,8 +386,6 @@ function computeMentionPickerDisplay(
 export function MemberMentionPicker({
   agents,
   isCatGroup = false,
-  friendTargets = [],
-  activeDirectTarget = null,
   harnesses = [],
   agentEfforts,
   draft,
@@ -535,7 +413,7 @@ export function MemberMentionPicker({
     [routingPreview, agents],
   );
 
-  if (agents.length === 0 && friendTargets.length === 0) return null;
+  if (agents.length === 0) return null;
 
   const view = computeMentionPickerDisplay(
     agents,
@@ -543,14 +421,8 @@ export function MemberMentionPicker({
     mentionedAll,
     summary,
     open,
-    activeDirectTarget,
   );
-  const triggerTitle = activeDirectTarget
-    ? L(
-        `本条将直接发给 ${activeDirectTarget.displayLabel}（不经本机猫推理，点击切换）`,
-        `This message will be sent directly to ${activeDirectTarget.displayLabel} (click to change)`,
-      )
-    : resolveMentionTriggerTitle(summary, mentionedAll, selectedAgents, L);
+  const triggerTitle = resolveMentionTriggerTitle(summary, mentionedAll, selectedAgents, L);
 
   return (
     <div className="mention-picker-wrap" ref={wrapRef}>
@@ -565,7 +437,6 @@ export function MemberMentionPicker({
         <MentionTriggerContent
           agents={agents}
           summary={summary}
-          activeDirectTarget={activeDirectTarget}
           isExplicit={view.isExplicit}
           isAllExplicit={view.isAllExplicit}
           explicitTargets={view.explicitTargets}
@@ -578,8 +449,6 @@ export function MemberMentionPicker({
         <MentionPickerMenu
           agents={agents}
           isCatGroup={isCatGroup}
-          friendTargets={friendTargets}
-          activeDirectTarget={activeDirectTarget}
           harnesses={harnesses}
           agentEfforts={agentEfforts}
           placement={placement}
@@ -590,24 +459,15 @@ export function MemberMentionPicker({
           summaryKind={summary.kind}
           implicitTargetIds={view.implicitTargetIds}
           onClearAll={() => {
-            const withoutFriends = clearFriendTargetsInDraft(draft, friendTargets);
-            onDraftChange(clearMentionsInDraft(withoutFriends, agents, presets));
+            onDraftChange(clearMentionsInDraft(draft, agents, presets));
             onFocusInput?.();
           }}
           onToggleAgent={(agent) => {
-            const withoutFriends = clearFriendTargetsInDraft(draft, friendTargets);
-            onDraftChange(toggleAgentMentionInDraft(withoutFriends, agent, agents, presets));
+            onDraftChange(toggleAgentMentionInDraft(draft, agent, agents, presets));
             onFocusInput?.();
           }}
           onToggleAll={() => {
-            const withoutFriends = clearFriendTargetsInDraft(draft, friendTargets);
-            onDraftChange(toggleAllMentionInDraft(withoutFriends, agents, presets));
-            onFocusInput?.();
-          }}
-          onSelectFriendTarget={(target) => {
-            const withoutLocal = clearMentionsInDraft(draft, agents, presets);
-            onDraftChange(toggleFriendTargetInDraft(withoutLocal, target, friendTargets));
-            setOpen(false);
+            onDraftChange(toggleAllMentionInDraft(draft, agents, presets));
             onFocusInput?.();
           }}
         />

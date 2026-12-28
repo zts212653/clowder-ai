@@ -18,17 +18,13 @@ import {
 } from "../lib/api";
 import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
-  friendDirectTargetToAgent,
-  type FriendDirectTarget,
-} from "../lib/friendDirect";
-import {
   resolveHumanDirectOutboundInfo,
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
 import { formatLocaleTag, tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { useUserProfile } from "../lib/uiStyle";
-import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import type { OpenWork } from "../ui/MessageWorkCard";
@@ -200,7 +196,6 @@ function UserMessageEar({
   onCopyUserMessage,
   onReuseUserMessage,
   onSpawnFromMessage,
-  onContinueDirect,
 }: {
   m: Message;
   copyMode: ReturnType<typeof getUserPrimaryCopyMode>;
@@ -211,7 +206,6 @@ function UserMessageEar({
   onCopyUserMessage?: (message: Message) => void;
   onReuseUserMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
-  onContinueDirect?: () => void;
 }) {
   const { L } = useI18n();
   const timeText = formatTime(m.createdAt);
@@ -219,8 +213,7 @@ function UserMessageEar({
   const hasActions =
     copyMode !== "none" ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
-    Boolean(onSpawnFromMessage) ||
-    Boolean(onContinueDirect);
+    Boolean(onSpawnFromMessage);
   if (!timeText && !hasActions) return null;
 
   return (
@@ -236,17 +229,6 @@ function UserMessageEar({
       )}
       {hasActions && (
         <div className="msg-user-actions">
-          {onContinueDirect && (
-            <button
-              type="button"
-              className="icon-btn is-sm msg-icon-btn is-direct-continue"
-              title={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
-              aria-label={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
-              onClick={onContinueDirect}
-            >
-              <ArrowUpRight size={13} />
-            </button>
-          )}
           {onSpawnFromMessage && (
             <button
               type="button"
@@ -296,29 +278,42 @@ function HumanDirectOutboundNote({
   m,
   topicId,
   info,
-  matchedTarget,
   alreadyResent,
-  friendHostCatName,
-  onRelayViaLocalCat,
 }: {
   m: Message;
   topicId: string;
   info: HumanDirectOutboundInfo;
-  matchedTarget?: FriendDirectTarget;
   alreadyResent: boolean;
-  friendHostCatName?: string;
-  onRelayViaLocalCat?: (text: string) => void;
 }) {
   const { L } = useI18n();
   const [resendState, setResendState] = useState<"idle" | "sending" | "sent">("idle");
   const [resendError, setResendError] = useState("");
   const isResent = alreadyResent || resendState === "sent";
 
+  const attachmentIds = (m.attachments ?? [])
+    .map((a) => a.id?.trim() ?? "")
+    .filter((id) => id.length > 0);
+  const canResend = Boolean(info.text || (info.isDirectChat && attachmentIds.length > 0));
+
   const handleResend = async () => {
-    if (resendState === "sending" || isResent || !info.text) return;
+    if (resendState === "sending" || isResent || !canResend) return;
     setResendState("sending");
     setResendError("");
     try {
+      if (info.isDirectChat) {
+        const res = await api.postMessage(
+          topicId,
+          info.text,
+          attachmentIds.length > 0 ? { attachmentIds } : undefined,
+        );
+        if (!res.message?.errorText) {
+          setResendState("sent");
+        } else {
+          setResendState("idle");
+          setResendError(res.message.errorText || L("对方当前仍离线，消息未送达", "Friend is still offline"));
+        }
+        return;
+      }
       const res = await api.sendFriendMessage({
         friend: info.friendDeviceId,
         cat: info.targetCat || undefined,
@@ -345,15 +340,12 @@ function HumanDirectOutboundNote({
   };
 
   if (info.offline) {
-    const hostLabel = friendHostCatName?.trim()
-      ? L(`改由${friendHostCatName.trim()}代转`, `Relay via ${friendHostCatName.trim()}`)
-      : L("改由本机猫代转", "Relay via local cat");
     return (
       <div className="msg-user-note is-friend-failed">
         <span>{m.errorText || L("未送达 · 对方当前离线", "Not delivered · Friend offline")}</span>
         {isResent ? (
           <span className="msg-direct-resent">{L("已重发", "Resent")}</span>
-        ) : (
+        ) : canResend ? (
           <button
             type="button"
             className="msg-direct-act is-primary"
@@ -363,16 +355,7 @@ function HumanDirectOutboundNote({
             <RefreshSpinner active={resendState === "sending"} size={11} />
             <span>{resendState === "sending" ? L("重发中…", "Resending…") : L("重发", "Resend")}</span>
           </button>
-        )}
-        {onRelayViaLocalCat && info.text && (
-          <button
-            type="button"
-            className="msg-direct-act"
-            onClick={() => onRelayViaLocalCat(info.text)}
-          >
-            {hostLabel}
-          </button>
-        )}
+        ) : null}
         {resendError && <span className="msg-direct-err">{resendError}</span>}
       </div>
     );
@@ -385,9 +368,6 @@ function HumanDirectOutboundNote({
   return (
     <div className="msg-user-note is-friend-direct">
       <ArrowUpRight size={11.5} className="msg-direct-ico" />
-      {matchedTarget && (
-        <AgentAvatar agent={friendDirectTargetToAgent(matchedTarget)} size={AVATAR_SIZE.inline} />
-      )}
       <span>
         {L("直传给", "Direct to")} {targetSummary}
       </span>
@@ -400,11 +380,7 @@ export interface UserMessageRowProps {
   topicId: string;
   agents: Agent[];
   works?: readonly Work[];
-  friendTargets?: readonly FriendDirectTarget[];
-  friendHostCatName?: string;
   humanDirectAlreadyResent?: boolean;
-  onContinueDirect?: (target: FriendDirectTarget) => void;
-  onRelayViaLocalCat?: (text: string) => void;
   isHighlighted: boolean;
   isCopied: boolean;
   onOpenFile: (fileRef: string) => void;
@@ -431,16 +407,6 @@ export function UserMessageRow(props: UserMessageRowProps) {
         ? L("复制消息（含附件）", "Copy message & attachments")
         : L("复制消息", "Copy message");
   const directInfo = resolveHumanDirectOutboundInfo(m);
-  const matchedDirectTarget = directInfo
-    ? props.friendTargets?.find(
-        (t) =>
-          t.friendDeviceId === directInfo.friendDeviceId &&
-          (directInfo.targetCat
-            ? t.catName.toLowerCase() === directInfo.targetCat.toLowerCase() ||
-              t.id.toLowerCase() === directInfo.targetCat.toLowerCase()
-            : t.isDefault),
-      ) ?? props.friendTargets?.[0]
-    : undefined;
   const stickerOnly = isStickerOnlyMessage(m.content, atts);
   const bubbleClass = [
     "msg-user",
@@ -469,11 +435,6 @@ export function UserMessageRow(props: UserMessageRowProps) {
           onCopyUserMessage={props.onCopyUserMessage}
           onReuseUserMessage={props.onReuseUserMessage}
           onSpawnFromMessage={props.onSpawnFromMessage}
-          onContinueDirect={
-            matchedDirectTarget && props.onContinueDirect
-              ? () => props.onContinueDirect?.(matchedDirectTarget)
-              : undefined
-          }
         />
         <div className="msg-user-main">
           <div className={bubbleClass}>
@@ -487,7 +448,6 @@ export function UserMessageRow(props: UserMessageRowProps) {
                 content={m.content}
                 topicId={topicId}
                 agents={agents}
-                friendTargets={props.friendTargets}
                 works={works}
                 compact
                 onOpenFile={props.onOpenFile}
@@ -510,10 +470,7 @@ export function UserMessageRow(props: UserMessageRowProps) {
           m={m}
           topicId={topicId}
           info={directInfo}
-          matchedTarget={matchedDirectTarget}
           alreadyResent={Boolean(props.humanDirectAlreadyResent)}
-          friendHostCatName={props.friendHostCatName}
-          onRelayViaLocalCat={props.onRelayViaLocalCat}
         />
       ) : (
         m.routingNote && <div className="msg-user-note">{m.routingNote}</div>

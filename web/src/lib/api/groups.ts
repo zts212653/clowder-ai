@@ -151,12 +151,13 @@ export function parseGroupEventMeta(rawTitle?: string): ParsedGroupEventMeta {
 export function isAutoAuthorizedGroupReply(
   m: Pick<Message, "senderType" | "eventMeta">,
 ): boolean {
-  if (m.eventMeta?.eventType !== "group_message") return false;
+  const evType = m.eventMeta?.eventType;
+  if (evType !== "group_message" && evType !== "friend_direct") return false;
   if (m.senderType === "agent") {
-    return (m.eventMeta.topicKey ?? "").trim().toLowerCase() === "auth=auto";
+    return (m.eventMeta?.topicKey ?? "").trim().toLowerCase() === "auth=auto";
   }
   if (m.senderType === "event") {
-    return parseGroupEventMeta(m.eventMeta.title).auth === "auto";
+    return parseGroupEventMeta(m.eventMeta?.title).auth === "auto";
   }
   return false;
 }

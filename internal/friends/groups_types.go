@@ -314,3 +314,66 @@ func ParseGroupMentions(text string, members []store.CatGroupMember) []GroupMent
 	}
 	return out
 }
+
+// TextHasExplicitCatMention verifies (defense-in-depth) that text actually contains an explicit
+// @<cat> or @<owner>/<cat> / @<owner>·<cat> mention for catName outside code/URL/email spans,
+// tolerating arbitrary remote-side friend remarks in the owner prefix while respecting token
+// boundaries (so "@Alice/斑斑·丰" never matches "斑斑").
+func TextHasExplicitCatMention(text, catName string) bool {
+	cname := strings.ToLower(strings.TrimSpace(catName))
+	if cname == "" || !strings.Contains(text, "@") {
+		return false
+	}
+	variants := []string{cname}
+	if strings.Contains(cname, " ") {
+		variants = append(variants, strings.ReplaceAll(cname, " ", "-"))
+	}
+	low := strings.ToLower(stripGroupNonMentionText(text))
+	for i := 0; i < len(low); i++ {
+		if low[i] != '@' || !isGroupMentionBoundaryBefore(low, i) {
+			continue
+		}
+		rest := low[i+1:]
+		// Check bare @<catName>
+		for _, v := range variants {
+			if strings.HasPrefix(rest, v) && isGroupMentionBoundaryAfter(rest, len(v)) {
+				return true
+			}
+		}
+		// Check @<owner>/<catName> or @<owner>·<catName>. Owner display names may contain
+		// internal spaces (e.g. "@Bob Jones/斑斑" or "@Landy 的猫咖/斑斑"), so allow up to 3
+		// spaces and 48 runes while breaking on line breaks, another '@', or clause punctuation.
+		ownerRunes := 0
+		ownerSpaces := 0
+		for j, r := range rest {
+			if r == '/' || r == '·' {
+				afterSep := rest[j+utf8.RuneLen(r):]
+				for _, v := range variants {
+					if strings.HasPrefix(afterSep, v) && isGroupMentionBoundaryAfter(afterSep, len(v)) {
+						return true
+					}
+				}
+				ownerRunes++
+				if ownerRunes > 48 {
+					break
+				}
+				continue
+			}
+			if r == '\n' || r == '\r' || r == '\t' || r == '@' ||
+				strings.ContainsRune(",，。！？!?;；:：()（）[]【】", r) {
+				break
+			}
+			if unicode.IsSpace(r) {
+				ownerSpaces++
+				if ownerSpaces > 3 {
+					break
+				}
+			}
+			ownerRunes++
+			if ownerRunes > 48 {
+				break
+			}
+		}
+	}
+	return false
+}

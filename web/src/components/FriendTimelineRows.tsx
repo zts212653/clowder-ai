@@ -2,7 +2,6 @@ import "./ChatTimelineRow.css";
 import { ArrowUpRight, Monitor } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, type Agent, type Message, type Topic } from "../lib/api";
-import type { FriendChipTarget } from "../lib/composerHighlight";
 import {
   extractFriendDeviceId,
   isAutoAuthorizedFriendOutbound,
@@ -131,7 +130,6 @@ export function FriendGlassBoxRow({
   m,
   topicId,
   agents,
-  friendTargets,
   agentMap,
   isHighlighted,
   friendReplyPolicy,
@@ -144,7 +142,6 @@ export function FriendGlassBoxRow({
   m: Message;
   topicId: string;
   agents: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   agentMap: Map<string, Agent>;
   isHighlighted?: boolean;
   friendReplyPolicy?: string;
@@ -209,7 +206,6 @@ export function FriendGlassBoxRow({
             content={m.content}
             topicId={topicId}
             agents={agents}
-            friendTargets={friendTargets}
             streaming={m.status === "streaming"}
             compact
             untrusted={isIncoming}

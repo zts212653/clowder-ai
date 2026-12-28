@@ -24,7 +24,6 @@ import {
   type CompletionTrigger,
 } from "../../lib/composerCompletion";
 import type { TopicDraft } from "../../lib/draftStore";
-import type { FriendDirectTarget } from "../../lib/friendDirect";
 import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
@@ -44,7 +43,6 @@ export interface MentionCandidate {
   subEffortTier: ReturnType<typeof resolveFormattedAgentRuntime>["effortTier"];
   subEffortOverridden: boolean;
   agent: Agent | undefined;
-  friendTarget?: FriendDirectTarget;
 }
 
 export type HashCandidate =
@@ -64,7 +62,6 @@ interface UseComposerCompletionArgs {
   isFocused: boolean;
   setIsFocused: (focused: boolean) => void;
   availAgents: Agent[];
-  friendTargets?: readonly FriendDirectTarget[];
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   works: readonly Work[];
@@ -77,7 +74,6 @@ interface UseComposerCompletionArgs {
 function buildMentionCandidates({
   mentionQuery,
   availAgents,
-  friendTargets,
   variant,
   isCatGroup,
   presets,
@@ -87,7 +83,6 @@ function buildMentionCandidates({
 }: {
   mentionQuery: string | null;
   availAgents: Agent[];
-  friendTargets: readonly FriendDirectTarget[];
   variant: "chat" | "draft";
   isCatGroup: boolean;
   presets: CatCafePreset[];
@@ -96,34 +91,6 @@ function buildMentionCandidates({
   L: (zh: string, en: string) => string;
 }): MentionCandidate[] {
   if (mentionQuery === null) return [];
-  const friendItems: MentionCandidate[] = friendTargets.map((ft) => {
-    const statusText =
-      ft.status === "lan"
-        ? ft.latencyMs
-          ? L(`内网 ${ft.latencyMs}ms`, `LAN ${ft.latencyMs}ms`)
-          : L("内网直连", "LAN")
-        : ft.status === "relay"
-          ? ft.latencyMs
-            ? L(`中继 ${ft.latencyMs}ms`, `Relay ${ft.latencyMs}ms`)
-            : L("中继在线", "Relay")
-          : L("当前离线", "Offline");
-    const subModel = ft.role
-      ? `${ft.role} · ${statusText}`
-      : L(`跨机直传 · ${statusText}`, `Direct send · ${statusText}`);
-    return {
-      id: `friend:${ft.friendDeviceId}:${ft.id}`,
-      handle: ft.handle,
-      label: ft.displayLabel,
-      aliases: [ft.friendName, ft.catName, ft.displayLabel, ft.id].filter(Boolean),
-      sub: subModel,
-      subModel,
-      subEffort: "",
-      subEffortTier: null,
-      subEffortOverridden: false,
-      agent: undefined,
-      friendTarget: ft,
-    };
-  });
   const specials = isCatGroup
     ? []
     : [
@@ -200,9 +167,7 @@ function buildMentionCandidates({
       subEffortOverridden: false,
     })),
   ];
-  const rankedFriends = filterAndRankMentions(friendItems, mentionQuery);
-  const rankedLocals = filterAndRankMentions(localItems, mentionQuery);
-  return [...rankedFriends, ...rankedLocals];
+  return filterAndRankMentions(localItems, mentionQuery);
 }
 
 function buildHashCandidates({
@@ -469,7 +434,7 @@ function useCompletionTriggerState(
 export function useComposerCompletion(args: UseComposerCompletionArgs) {
   const {
     variant, topicId, hasProjects, isCatGroup = false, draftText, selection, isFocused,
-    availAgents, friendTargets = [], harnesses, agentEfforts, works,
+    availAgents, harnesses, agentEfforts, works,
   } = args;
   const { presets } = useUIStyle();
   const { L } = useI18n();
@@ -489,7 +454,6 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
       buildMentionCandidates({
         mentionQuery,
         availAgents,
-        friendTargets,
         variant,
         isCatGroup,
         presets,
@@ -497,7 +461,7 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
         agentEfforts,
         L,
       }),
-    [mentionQuery, availAgents, friendTargets, variant, isCatGroup, presets, harnesses, agentEfforts, L],
+    [mentionQuery, availAgents, variant, isCatGroup, presets, harnesses, agentEfforts, L],
   );
   const fileHits = useTopicFileSearch(hashQuery, topicId, hasProjects);
   const hashCandidates = useMemo(

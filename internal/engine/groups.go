@@ -82,7 +82,7 @@ func (e *Engine) reconcileGroupTopicBinding(ctx context.Context, groupID, topicI
 // read a Friends & Groups topic (cat group or legacy friend topic) up to its latest message,
 // matching group-chat "read to clear @me" semantics without reordering the sidebar.
 func (e *Engine) clearGroupAttentionOnRead(ctx context.Context, tp store.Topic) store.Topic {
-	if !store.IsExternalPeerTopicKey(tp.ExternalKey) || tp.UnreadCount > 0 {
+	if (!store.IsGroupTopicExternalKey(tp.ExternalKey) && !store.IsFriendTopicExternalKey(tp.ExternalKey)) || tp.UnreadCount > 0 {
 		return tp
 	}
 	if tp.Status != store.TopicNeedsReply && tp.Status != store.TopicError && strings.TrimSpace(tp.NeedsReplyNote) == "" {
@@ -143,7 +143,9 @@ func (e *Engine) PostGroupHumanMessage(
 		Reason:         "猫猫群显式点名",
 	}
 	if len(localTargetAgentIDs) == 0 {
-		e.updateTopicStatus(topicID, store.TopicIdle, "")
+		if len(e.ActivePublicAgents(topicID)) == 0 {
+			e.updateTopicStatus(topicID, store.TopicIdle, "")
+		}
 		return PostResult{Message: userMsg, Routing: routing}, nil
 	}
 	agents, err := e.listResolvedAgents(ctx)
@@ -292,8 +294,14 @@ func (e *Engine) groupContextForMessage(m store.Message) (string, bool) {
 		if g, err := e.store.GetCatGroupByTopicID(ctx, topicID); err == nil {
 			return resolve(g)
 		}
-		if tp, err := e.store.GetTopic(ctx, topicID); err == nil && strings.TrimSpace(tp.Title) != "" {
-			return tp.Title, false
+		if tp, err := e.store.GetTopic(ctx, topicID); err == nil {
+			if store.IsFriendTopicExternalKey(tp.ExternalKey) {
+				name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tp.Title), "好友 · "))
+				return name, true
+			}
+			if strings.TrimSpace(tp.Title) != "" {
+				return tp.Title, false
+			}
 		}
 	}
 	return "", false
@@ -414,37 +422,69 @@ func (e *Engine) wakeGroupLocalCats(ctx context.Context, topicID, groupName stri
 	if trigger.TopicID == "" {
 		trigger.TopicID = topicID
 	}
+	isFriendDirectTopic := false
+	friendDirectDevID := ""
+	if trigger.EventMeta != nil && trigger.EventMeta.EventType == FriendDirectEventType {
+		isFriendDirectTopic = true
+		friendDirectDevID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(trigger.EventMeta.SourceID), "friend:"))
+	} else if tp, terr := e.store.GetTopic(ctx, topicID); terr == nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		isFriendDirectTopic = true
+		friendDirectDevID = store.FriendDeviceIDFromExternalKey(tp.ExternalKey)
+	}
+
+	targetEventType := GroupEventType
+	if isFriendDirectTopic {
+		targetEventType = FriendDirectEventType
+	}
 	trigger.SenderType = store.SenderEvent
-	if trigger.EventMeta == nil || trigger.EventMeta.EventType != GroupEventType {
+	if trigger.EventMeta == nil || trigger.EventMeta.EventType != targetEventType {
 		metaCopy := store.EventMeta{
 			SourceName: fromLabel,
-			EventType:  GroupEventType,
+			EventType:  targetEventType,
 		}
 		if trigger.EventMeta != nil {
 			metaCopy = *trigger.EventMeta
-			metaCopy.EventType = GroupEventType
+			metaCopy.EventType = targetEventType
 			if strings.TrimSpace(metaCopy.SourceName) == "" {
 				metaCopy.SourceName = fromLabel
 			}
+		}
+		if isFriendDirectTopic && friendDirectDevID != "" && strings.TrimSpace(metaCopy.SourceID) == "" {
+			metaCopy.SourceID = "friend:" + friendDirectDevID
 		}
 		trigger.EventMeta = &metaCopy
 	}
 
 	_, isDirect := e.groupContextForMessage(trigger)
+	if isFriendDirectTopic {
+		isDirect = true
+	}
 	steerPrompt := formatGroupMessagePromptWithMode(trigger, groupName, isDirect, loc)
 	routingNote := formatGroupRoutingNote(fromLabel, isDirect, loc)
 	var autoEventMeta *store.EventMeta
 	if autoWake {
-		sourceID := ""
-		if trigger.EventMeta != nil && strings.HasPrefix(strings.TrimSpace(trigger.EventMeta.SourceID), "group:") {
-			sourceID = strings.TrimSpace(trigger.EventMeta.SourceID)
-		} else if tp, terr := e.store.GetTopic(ctx, topicID); terr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
-			sourceID = "group:" + store.GroupIDFromExternalKey(tp.ExternalKey)
-		}
-		autoEventMeta = &store.EventMeta{
-			SourceID:  sourceID,
-			EventType: GroupEventType,
-			TopicKey:  "auth=auto",
+		if isFriendDirectTopic {
+			sourceID := ""
+			if friendDirectDevID != "" {
+				sourceID = "friend:" + friendDirectDevID
+			}
+			autoEventMeta = &store.EventMeta{
+				SourceID:  sourceID,
+				EventType: FriendDirectEventType,
+				TopicKey:  "auth=auto",
+			}
+		} else {
+			sourceID := ""
+			if trigger.EventMeta != nil && strings.HasPrefix(strings.TrimSpace(trigger.EventMeta.SourceID), "group:") {
+				sourceID = strings.TrimSpace(trigger.EventMeta.SourceID)
+			} else if tp, terr := e.store.GetTopic(ctx, topicID); terr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+				sourceID = "group:" + store.GroupIDFromExternalKey(tp.ExternalKey)
+			}
+			autoEventMeta = &store.EventMeta{
+				SourceID:  sourceID,
+				EventType: GroupEventType,
+				TopicKey:  "auth=auto",
+			}
 		}
 	}
 	for _, aid := range wakeAgentIDs {

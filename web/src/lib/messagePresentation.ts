@@ -222,7 +222,10 @@ export function classifyTimelineMessage(
     return { kind: "user" };
   }
   if (message.senderType === "event") {
-    if (message.eventMeta?.eventType === "group_message") {
+    if (
+      message.eventMeta?.eventType === "group_message" ||
+      message.eventMeta?.eventType === "friend_direct"
+    ) {
       const group = normalizeGroupMessage(message, ctx.groupMembers, ctx.locale);
       return group.kind === "cat"
         ? { kind: "group_cat", group }

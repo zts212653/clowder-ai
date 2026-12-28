@@ -16,6 +16,7 @@ export interface HumanDirectOutboundInfo {
   via: string;
   threadId?: string;
   offline: boolean;
+  isDirectChat: boolean;
   text: string;
   peerTitle: string;
 }
@@ -128,28 +129,49 @@ export function resolveFriendOutboundResendInfo(dm: Message): FriendOutboundRese
 /** Returns human direct-send metadata when m is an outgoing user-direct friend message, else null. */
 export function resolveHumanDirectOutboundInfo(m: Message): HumanDirectOutboundInfo | null {
   if (m.senderType !== "user" || m.peerDirection !== "out") return null;
+  const evType = m.eventMeta?.eventType ?? "";
+  const isDirectChat = evType === "friend_direct";
   const isFriend =
+    isDirectChat ||
     Boolean(m.peerTopicId?.startsWith("friend:")) ||
-    m.eventMeta?.eventType === "friend_message";
+    evType === "friend_message";
   if (!isFriend) return null;
 
   const friendDeviceId = extractFriendDeviceId(m);
   if (!friendDeviceId) return null;
 
   const { threadId, via, catName } = parseFriendEventTopicKey(m.eventMeta?.topicKey);
+  const offline = via === "offline" || Boolean(m.errorText?.trim());
+  // Delivered P2P 1v1 direct chat messages render as clean regular user bubbles (matching 2-person rooms);
+  // only show the outbound note when offline (for one-click retry) or for legacy friend_message rows.
+  if (isDirectChat && !offline) return null;
+
   const friendName = (m.eventMeta?.sourceName ?? "").trim();
-  const text = extractFriendOutboundBody(m.content);
+  const text = isDirectChat ? m.content.trim() : extractFriendOutboundBody(m.content);
 
   return {
     friendDeviceId,
     friendName,
     targetCat: catName,
-    via,
+    via: offline ? "offline" : via,
     threadId: threadId || undefined,
-    offline: via === "offline",
+    offline,
+    isDirectChat,
     text,
     peerTitle: (m.peerTopicTitle ?? "").trim(),
   };
+}
+
+function attachmentsMatch(
+  a: readonly { name: string; size: number }[] | undefined,
+  b: readonly { name: string; size: number }[] | undefined,
+): boolean {
+  const originals = a ?? [];
+  const delivered = b ?? [];
+  return (
+    originals.length === delivered.length &&
+    originals.every((att, idx) => att.name === delivered[idx].name && att.size === delivered[idx].size)
+  );
 }
 
 /** True when a later user-direct message in the topic already delivered the same payload. */
@@ -160,13 +182,22 @@ export function isHumanDirectAlreadyResent(
 ): boolean {
   const idx = messages.findIndex((m) => m.id === messageId);
   if (idx < 0) return false;
+  const origAtts = messages[idx]?.attachments ?? [];
+  if (!info.text.trim() && origAtts.length === 0) return false;
   for (let i = idx + 1; i < messages.length; i += 1) {
     const later = messages[i];
-    const laterInfo = resolveHumanDirectOutboundInfo(later);
-    if (!laterInfo || laterInfo.offline) continue;
-    if (laterInfo.friendDeviceId !== info.friendDeviceId) continue;
-    if (info.threadId && laterInfo.threadId && laterInfo.threadId !== info.threadId) continue;
-    if (laterInfo.text.trim() === info.text.trim()) return true;
+    if (later.senderType !== "user" || later.peerDirection !== "out") continue;
+    if (extractFriendDeviceId(later) !== info.friendDeviceId) continue;
+    const laterMeta = parseFriendEventTopicKey(later.eventMeta?.topicKey);
+    if (laterMeta.via === "offline" || Boolean(later.errorText?.trim())) continue;
+    if (info.threadId && laterMeta.threadId && laterMeta.threadId !== info.threadId) continue;
+    const laterText =
+      later.eventMeta?.eventType === "friend_direct"
+        ? later.content.trim()
+        : extractFriendOutboundBody(later.content).trim();
+    if (laterText !== info.text.trim()) continue;
+    if (!attachmentsMatch(origAtts, later.attachments)) continue;
+    return true;
   }
   return false;
 }
@@ -185,12 +216,7 @@ export function isFriendOutboundAlreadyResent(
     if (meta.via === "offline") continue;
     if (info.threadId && meta.threadId && meta.threadId !== info.threadId) continue;
     if (later.content.trim() !== info.text) continue;
-    const originals = messages[index]?.attachments ?? [];
-    const delivered = later.attachments ?? [];
-    if (
-      originals.length === delivered.length &&
-      originals.every((a, i) => a.name === delivered[i].name && a.size === delivered[i].size)
-    ) return true;
+    if (attachmentsMatch(messages[index]?.attachments, later.attachments)) return true;
   }
   return false;
 }

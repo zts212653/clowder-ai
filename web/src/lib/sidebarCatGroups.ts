@@ -1,11 +1,106 @@
-import type { CatGroupView, FriendView, Topic } from "./api.ts";
-import { extractFriendDeviceIdFromTopic } from "./friendDirect.ts";
+import { isAgentReady, type Agent, type CatGroupView, type FriendView, type Topic } from "./api.ts";
+import { effectiveReplyPolicy, extractFriendDeviceIdFromTopic } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
 
 const DEFAULT_DIRECT_GROUP_NAME = "好友对话";
 const DEFAULT_DIRECT_GROUP_SUFFIX = " 的好友对话";
 const GENERIC_OWNER_NAMES = new Set(["我的猫咖", "My Clowder"]);
+export const VIRTUAL_FRIEND_DIRECT_GROUP_PREFIX = "friend:";
+
+export function isVirtualFriendDirectGroup(group: Pick<CatGroupView, "id"> | null | undefined): boolean {
+  return Boolean(group?.id?.startsWith(VIRTUAL_FRIEND_DIRECT_GROUP_PREFIX));
+}
+
+/**
+ * Synthesizes a 2-member direct-chat `CatGroupView` for a P2P 1v1 friend topic (`clowder:friend:*`)
+ * so both desktop and mobile share the exact same human-first 1v1 UX (no wake by default,
+ * explicit `@cat` mentions, topbar cat avatars, and safety warnings) as 2-person relay rooms.
+ */
+export function buildVirtualDirectFriendGroup(args: {
+  topic: Pick<Topic, "id" | "externalKey" | "title" | "createdAt" | "updatedAt">;
+  friend: FriendView | null | undefined;
+  myDeviceId: string;
+  myName?: string;
+  myAvatar?: string;
+  localAgents: readonly Agent[];
+  globalExposedCatIds?: readonly string[];
+}): CatGroupView | null {
+  const friendDeviceId = args.friend?.deviceId?.trim() || extractFriendDeviceIdFromTopic(args.topic);
+  if (!friendDeviceId) return null;
+  const f = args.friend ?? null;
+  const myId = args.myDeviceId.trim() || "local";
+  const myName = (args.myName ?? "").trim() || tr("我", "Me");
+
+  const hasExplicitGlobal = args.globalExposedCatIds !== undefined;
+  const globalSet = new Set(
+    (args.globalExposedCatIds ?? []).map((id) => id.trim()).filter(Boolean),
+  );
+  const friendOverride = (f?.exposedCatIds ?? []).map((id) => id.trim()).filter(Boolean);
+  const exposedLocal = args.localAgents.filter((a) => {
+    if (!isAgentReady(a)) return false;
+    if (hasExplicitGlobal && !globalSet.has(a.id)) return false;
+    if (friendOverride.length > 0 && !friendOverride.includes(a.id)) return false;
+    return true;
+  });
+
+  const myCats = exposedLocal.map((a) => ({
+    id: a.id,
+    name: (a.displayName || a.name).trim() || a.id,
+    color: a.color,
+    avatar: a.avatar,
+    adapter: a.adapter,
+    model: a.model,
+  }));
+  const peerCats = (f?.cats ?? []).map((c, idx) => ({
+    id: c.id.trim() || c.name.trim() || `cat-${idx + 1}`,
+    name: c.name.trim() || c.id.trim() || `Cat${idx + 1}`,
+    color: c.color || "#d97724",
+    avatar: c.avatar || "",
+    adapter: c.adapter || "claude",
+  }));
+  const peerLabel =
+    f?.name?.trim() ||
+    args.topic.title.replace(/^(好友 · |Friend · )/, "").trim() ||
+    friendDeviceId.slice(0, 8);
+
+  const virtualGroupId = `${VIRTUAL_FRIEND_DIRECT_GROUP_PREFIX}${friendDeviceId}`;
+  const joinedAt = args.topic.createdAt || args.topic.updatedAt || "";
+
+  return {
+    id: virtualGroupId,
+    topicId: args.topic.id,
+    hubUrl: "",
+    name: peerLabel,
+    epoch: 1,
+    lastSyncedSeq: 0,
+    myCatIds: exposedLocal.map((a) => a.id),
+    wakePolicy: f && effectiveReplyPolicy(f.replyPolicy) === "auto" ? "friends" : "confirm",
+    isDirect: true,
+    members: [
+      {
+        groupId: virtualGroupId,
+        deviceId: myId,
+        displayName: myName,
+        avatar: args.myAvatar,
+        cats: myCats,
+        online: true,
+        joinedAt,
+      },
+      {
+        groupId: virtualGroupId,
+        deviceId: friendDeviceId,
+        displayName: peerLabel,
+        avatar: f?.avatar,
+        cats: peerCats,
+        online: Boolean(f && f.status !== "offline"),
+        joinedAt,
+      },
+    ],
+    createdAt: args.topic.createdAt,
+    updatedAt: args.topic.updatedAt,
+  };
+}
 
 function findLocalFriend(
   peerDeviceId: string,
@@ -213,6 +308,7 @@ export function buildSidebarSocialItems(args: {
   } = args;
 
   const groupTopicIds = new Set<string>();
+  const directGroupPeerIds = new Set<string>();
   const items: SidebarSocialItem[] = [];
 
   for (const g of groups) {
@@ -230,6 +326,9 @@ export function buildSidebarSocialItems(args: {
 
     const isDirect = isDirectFriendGroup(g, myDeviceId);
     const directPeer = isDirect ? resolveDirectFriendPeer(g, myDeviceId, friendsByDeviceId) : null;
+    if (isDirect && directPeer?.deviceId) {
+      directGroupPeerIds.add(directPeer.deviceId);
+    }
     items.push({
       key: `group:${g.id}`,
       kind: "group",
@@ -262,6 +361,18 @@ export function buildSidebarSocialItems(args: {
     const isSelected = Boolean(isTopicSelectionAllowed && activeTopicId === tp.id);
     const pinned = Boolean(tp.pinned && !tp.archived);
     const friendDeviceId = extractFriendDeviceIdFromTopic(tp);
+    // Avoid duplicating a peer in the sidebar when a 2-person direct room already exists,
+    // unless this legacy P2P topic is actively selected or has unread/attention signals.
+    if (
+      friendDeviceId &&
+      directGroupPeerIds.has(friendDeviceId) &&
+      !isSelected &&
+      unread === 0 &&
+      !hasAttention &&
+      !isWorking
+    ) {
+      continue;
+    }
     const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
     const activityAt = getTopicActivityTimestamp(tp);
 

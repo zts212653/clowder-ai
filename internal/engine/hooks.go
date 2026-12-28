@@ -20,6 +20,7 @@ type promptHooks struct {
 	friendsPrompt        func(loc i18n.Locale) string
 	devicesPrompt        func(loc i18n.Locale) string
 	groupPrompt          func(topicID string, loc i18n.Locale) string
+	friendDirectPrompt   func(topicID string, loc i18n.Locale) string
 	friendShareNote      func(deviceID string) string
 }
 
@@ -41,6 +42,7 @@ type turnHooks struct {
 	groupTurnState        func(ctx context.Context, topicID string, agent store.Agent, working bool)
 	groupWorkingHeartbeat time.Duration
 	groupReply            func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message)
+	friendDirectReply     func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message)
 	groupTopicRebound     func(ctx context.Context, groupID, topicID string)
 }
 
@@ -210,6 +212,26 @@ func (e *Engine) startGroupTurnWorking(topicID string, agent store.Agent) func()
 func (e *Engine) notifyGroupReply(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message) {
 	e.hooks.mu.RLock()
 	fn := e.hooks.turns.groupReply
+	e.hooks.mu.RUnlock()
+	if fn != nil {
+		go fn(ctx, topicID, agent, replyTo, msg)
+	}
+}
+
+// SetFriendDirectHooks registers L0 prompt and final-reply sync callbacks for P2P 1v1 friend topics.
+func (e *Engine) SetFriendDirectHooks(
+	onPrompt func(topicID string, loc i18n.Locale) string,
+	onReply func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message),
+) {
+	e.hooks.mu.Lock()
+	e.hooks.prompts.friendDirectPrompt = onPrompt
+	e.hooks.turns.friendDirectReply = onReply
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) notifyFriendDirectReply(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message) {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.friendDirectReply
 	e.hooks.mu.RUnlock()
 	if fn != nil {
 		go fn(ctx, topicID, agent, replyTo, msg)

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -118,12 +119,12 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 		t.Fatalf("sender attachment HTTP fetch failed: %d", recAttA.Code)
 	}
 
-	// Receiver B immediately decrypted all 3 attachments; SVG is never marked IsImage=true.
-	friendTopicB, err := stB.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(rmA.Identity().DeviceID()))
+	// Receiver B immediately decrypted all 3 attachments in its per-thread topic; SVG is never marked IsImage=true.
+	threadTopicB, err := stB.GetTopicByExternalKey(ctx, store.FriendThreadTopicExternalKey(rmA.Identity().DeviceID(), sendRes.ThreadID))
 	if err != nil {
-		t.Fatalf("get B friend topic: %v", err)
+		t.Fatalf("get B thread topic: %v", err)
 	}
-	msgsB, err := stB.ListMessages(ctx, friendTopicB.ID, 0)
+	msgsB, err := stB.ListMessages(ctx, threadTopicB.ID, 0)
 	if err != nil || len(msgsB) == 0 {
 		t.Fatalf("list B messages: %v len=%d", err, len(msgsB))
 	}
@@ -193,11 +194,17 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 	}
 
 	countIncomingB := func() int {
-		msgs, _ := stB.ListMessages(ctx, friendTopicB.ID, 0)
+		topics, _ := stB.ListTopics(ctx)
 		n := 0
-		for _, m := range msgs {
-			if m.SenderType == store.SenderEvent {
-				n++
+		for _, tp := range topics {
+			if !store.IsFriendThreadTopicExternalKey(tp.ExternalKey) {
+				continue
+			}
+			msgs, _ := stB.ListMessages(ctx, tp.ID, 0)
+			for _, m := range msgs {
+				if m.SenderType == store.SenderEvent {
+					n++
+				}
 			}
 		}
 		return n
@@ -211,7 +218,13 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 	if afterCount := countIncomingB(); afterCount != beforeCount+1 {
 		t.Fatalf("expected B incoming message count %d -> %d, got %d", beforeCount, beforeCount+1, afterCount)
 	}
-	msgsB2, _ := stB.ListMessages(ctx, friendTopicB.ID, 0)
+	var approvedPayload friendSendPayload
+	_ = json.Unmarshal([]byte(apr.PayloadJSON), &approvedPayload)
+	approvedTopicB, err := stB.GetTopicByExternalKey(ctx, store.FriendThreadTopicExternalKey(rmA.Identity().DeviceID(), approvedPayload.ThreadID))
+	if err != nil {
+		t.Fatalf("get B approved thread topic: %v", err)
+	}
+	msgsB2, _ := stB.ListMessages(ctx, approvedTopicB.ID, 0)
 	var latestIn store.Message
 	for i := len(msgsB2) - 1; i >= 0; i-- {
 		if msgsB2[i].SenderType == store.SenderEvent {

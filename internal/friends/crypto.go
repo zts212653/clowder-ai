@@ -35,6 +35,8 @@ const (
 	KindFriendCancel      = "friend_cancel"
 	KindMessage           = "message"
 	KindFileMessage       = relay.PeerFileMessageKind
+	KindDirectChat        = "direct_chat"
+	KindDirectFileChat    = relay.DirectFileChatMessageKind
 	KindPing              = "ping"
 	KindReply             = "reply"
 	KindGroupInvite       = "group_invite"

@@ -328,6 +328,11 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 			sysPrompt += "\n\n" + grpCtx
 		}
 	}
+	if ph.friendDirectPrompt != nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		if fdCtx := strings.TrimSpace(ph.friendDirectPrompt(tp.ID, turnLocale)); fdCtx != "" {
+			sysPrompt += "\n\n" + fdCtx
+		}
+	}
 	return sysPrompt, commonsSchema, compCtx, fallbackInstr, lineage
 }
 
@@ -337,7 +342,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	task := tr.task
 
 	allMsgs, _ := e.store.ListMessages(ctx, task.topicID, 0)
-	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) {
+	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tr.tp.ExternalKey) {
 		if trigFriendID, trigThreadID := extractFriendTriggerContext(task.trigger); trigThreadID != "" {
 			filteredMsgs := make([]store.Message, 0, len(allMsgs))
 			for _, m := range allMsgs {
@@ -460,11 +465,19 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		createRec.PeerTopicTitle = task.replyToTopicTitle
 		createRec.PeerDirection = store.PeerDirOut
 	}
-	if task.groupAutoWake && tr.channel != store.ChannelDM && store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
-		createRec.EventMeta = &store.EventMeta{
-			SourceID:  "group:" + store.GroupIDFromExternalKey(tr.tp.ExternalKey),
-			EventType: GroupEventType,
-			TopicKey:  "auth=auto",
+	if task.groupAutoWake && tr.channel != store.ChannelDM {
+		if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
+			createRec.EventMeta = &store.EventMeta{
+				SourceID:  "group:" + store.GroupIDFromExternalKey(tr.tp.ExternalKey),
+				EventType: GroupEventType,
+				TopicKey:  "auth=auto",
+			}
+		} else if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) {
+			createRec.EventMeta = &store.EventMeta{
+				SourceID:  "friend:" + store.FriendDeviceIDFromExternalKey(tr.tp.ExternalKey),
+				EventType: FriendDirectEventType,
+				TopicKey:  "auth=auto",
+			}
 		}
 	}
 	msg, err := e.store.CreateMessage(context.Background(), createRec)

@@ -30,15 +30,16 @@ const publicMessageEffectiveTSExpr = `COALESCE(NULLIF(m.updated_at, ''), m.creat
 // excluding unrelated system noise and unsolicited proactive companion relays.
 const publicCollaborationSenderFilter = `((m.sender_type = 'user' OR (m.sender_type = 'agent' AND NOT (LOWER(TRIM(COALESCE(m.routing_note, ''))) = 'proactive' OR LOWER(TRIM(COALESCE(m.routing_note, ''))) LIKE 'proactive:%'))) OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
 
-// nonDMTopicScopeFilter rejects friend and cat-group conversation topics from
+// nonDMTopicScopeFilter rejects friend, friend-thread, and cat-group conversation topics from
 // cross-topic reads (long-term memory ingestion / companion organizer) whose
-// contents belong to DM-like scopes. Shared by all such queries so the scope
+// contents belong to external peer scopes. Shared by all such queries so the scope
 // rule has one source of truth.
-const nonDMTopicScopeFilter = ` AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ?`
+const nonDMTopicScopeFilter = ` AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ?`
 
 func topicScopeFilterArgs() []any {
 	return []any{
 		FriendTopicExternalKeyPrefix + "%",
+		FriendThreadTopicExternalKeyPrefix + "%",
 		GroupTopicExternalKeyPrefix + "%",
 	}
 }

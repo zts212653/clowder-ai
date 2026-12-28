@@ -1,12 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, groupIdFromTopic, type Approval, type Topic } from "../../lib/api";
-import { openFriendTopicIfHostActive } from "../../lib/friendPrivacy";
+import { api, groupIdFromTopic, isFriendTopic, type Approval, type Topic } from "../../lib/api";
+import { extractFriendDeviceIdFromTopic, openFriendTopicIfHostActive } from "../../lib/friendPrivacy";
 import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
 import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
-import { isDirectFriendGroup, resolveDirectFriendPeer } from "../../lib/sidebarCatGroups";
+import {
+  buildVirtualDirectFriendGroup,
+  isDirectFriendGroup,
+  isVirtualFriendDirectGroup,
+  resolveDirectFriendPeer,
+} from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
@@ -418,6 +423,77 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   );
 }
 
+function useMobileActiveGroup(
+  activeTopic: Topic | undefined,
+  host: ReturnType<typeof useMobileHostSync>,
+  showToast: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+) {
+  const myDeviceId = host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "";
+  const activeGroup = useMemo(() => {
+    const gid = groupIdFromTopic(activeTopic);
+    if (gid) return host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null;
+    if (activeTopic && isFriendTopic(activeTopic)) {
+      const peerId = extractFriendDeviceIdFromTopic(activeTopic);
+      return buildVirtualDirectFriendGroup({
+        topic: activeTopic,
+        friend: host.friendsSnapshot?.friends.find((f) => f.deviceId === peerId),
+        myDeviceId,
+        myName: host.friendsSnapshot?.profile.displayName,
+        myAvatar: host.friendsSnapshot?.profile.avatar,
+        localAgents: host.agents,
+        globalExposedCatIds: host.friendsSnapshot?.profile.exposedCatIds,
+      });
+    }
+    return null;
+  }, [activeTopic, host.groupsSnapshot, host.friendsSnapshot, host.agents, myDeviceId]);
+
+  const handleTightenGroupPolicy = useMemo(() => {
+    if (!activeGroup) return undefined;
+    if (isVirtualFriendDirectGroup(activeGroup)) {
+      const peerId = activeTopic ? extractFriendDeviceIdFromTopic(activeTopic) : "";
+      if (!peerId) return undefined;
+      return async () => {
+        const nextSnap = await api.updateFriend(peerId, { replyPolicy: "ask_before_send" });
+        host.setFriendsSnapshot(nextSnap);
+        showToast(L("已切回「发送前问我」", 'Switched to "Ask before sending"'));
+      };
+    }
+    const gid = activeGroup.id;
+    return async () => {
+      const updated = await api.updateGroup(gid, { wakePolicy: "confirm" });
+      host.setGroupsSnapshot((prev) =>
+        prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
+      );
+      showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
+    };
+  }, [activeGroup, activeTopic, host.setGroupsSnapshot, host.setFriendsSnapshot, showToast, L]);
+
+  const activeGroupIsDirect = Boolean(activeGroup && isDirectFriendGroup(activeGroup, myDeviceId));
+  const activeTopicTitleOverride = useMemo(() => {
+    if (!activeGroup) return undefined;
+    const peer = resolveDirectFriendPeer(activeGroup, myDeviceId, host.friendsSnapshot?.friends);
+    return peer?.label || undefined;
+  }, [activeGroup, myDeviceId, host.friendsSnapshot?.friends]);
+  const mobileTimelineMentionAgents = useMemo(
+    () => (activeGroup ? buildGroupTimelineMentionAgents(activeGroup, myDeviceId, host.agents) : host.agents),
+    [activeGroup, myDeviceId, host.agents],
+  );
+  const mobileComposerAgents = useMemo(
+    () => (activeGroup ? buildGroupComposerAgents(activeGroup, myDeviceId, host.agents) : host.agents),
+    [activeGroup, myDeviceId, host.agents],
+  );
+
+  return {
+    activeGroup,
+    handleTightenGroupPolicy,
+    activeGroupIsDirect,
+    activeTopicTitleOverride,
+    mobileTimelineMentionAgents,
+    mobileComposerAgents,
+  };
+}
+
 export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("chats");
   const [inTopicView, setInTopicView] = useState(false);
@@ -505,36 +581,14 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   }, [host.loadActiveHostData]);
 
   const derived = useMobileRelayDerived(host, session, timelineItems, lightboxImg);
-  const activeGroup = useMemo(() => {
-    const gid = groupIdFromTopic(session.activeTopic);
-    return gid ? (host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null) : null;
-  }, [session.activeTopic, host.groupsSnapshot]);
-  const handleTightenGroupPolicy = useMemo(() => {
-    if (!activeGroup) return undefined;
-    const gid = activeGroup.id;
-    return async () => {
-      const updated = await api.updateGroup(gid, { wakePolicy: "confirm" });
-      host.setGroupsSnapshot((prev) =>
-        prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
-      );
-      showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
-    };
-  }, [activeGroup, host.setGroupsSnapshot, showToast, L]);
-  const mobileGroupDeviceId = host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "";
-  const activeGroupIsDirect = Boolean(activeGroup && isDirectFriendGroup(activeGroup, mobileGroupDeviceId));
-  const activeTopicTitleOverride = useMemo(() => {
-    if (!activeGroup) return undefined;
-    const peer = resolveDirectFriendPeer(activeGroup, mobileGroupDeviceId, host.friendsSnapshot?.friends);
-    return peer?.label || undefined;
-  }, [activeGroup, mobileGroupDeviceId, host.friendsSnapshot?.friends]);
-  const mobileTimelineMentionAgents = useMemo(
-    () => activeGroup ? buildGroupTimelineMentionAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
-    [activeGroup, mobileGroupDeviceId, host.agents],
-  );
-  const mobileComposerAgents = useMemo(
-    () => activeGroup ? buildGroupComposerAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
-    [activeGroup, mobileGroupDeviceId, host.agents],
-  );
+  const {
+    activeGroup,
+    handleTightenGroupPolicy,
+    activeGroupIsDirect,
+    activeTopicTitleOverride,
+    mobileTimelineMentionAgents,
+    mobileComposerAgents,
+  } = useMobileActiveGroup(session.activeTopic, host, showToast, L);
   const mobileTopicTitles = useMemo(() => new Map(host.topics.map((t) => [t.id, t.title])), [host.topics]);
   const mobileTopicLinkCtxValue = useMemo(
     () => ({
