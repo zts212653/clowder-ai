@@ -47,6 +47,7 @@ export interface TopicSSEHandlers {
     messageId: string;
     agentId: string;
     toolUseId: string;
+    input?: string;
     output: string;
     rev?: number;
     timestamp?: string;

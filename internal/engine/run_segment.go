@@ -334,14 +334,14 @@ func (seg *runSegment) appendToolUse(ev store.ToolEvent) (msgID string, rev int6
 	return seg.msg.ID, rev, stamped
 }
 
-func (seg *runSegment) updateToolProgress(toolID, chunk string, replace bool) (msgID string, rev int64, preview string, updated bool) {
+func (seg *runSegment) updateToolProgress(toolID, input, chunk string, replace bool) (msgID string, rev int64, nextInput, preview string, updated bool) {
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
 	if seg.closed || seg.sb == nil {
-		return "", 0, "", false
+		return "", 0, "", "", false
 	}
-	rev, preview, updated = seg.sb.updateToolProgress(toolID, chunk, replace)
-	return seg.msg.ID, rev, preview, updated
+	rev, nextInput, preview, updated = seg.sb.updateToolProgress(toolID, input, chunk, replace)
+	return seg.msg.ID, rev, nextInput, preview, updated
 }
 
 func (seg *runSegment) appendToolResult(ev store.ToolEvent) (msgID string, rev int64, stamped store.ToolEvent) {

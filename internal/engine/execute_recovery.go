@@ -375,7 +375,7 @@ func (tr *turnRunner) waitRecoveryDelayWithCountdown(stepID, toolName, input str
 		tr.slot.lastActivity = text
 		tr.slot.lastEventAt = nowUTC
 		tr.e.mu.Unlock()
-		if msgID, rev, preview, updated := tr.seg.updateToolProgress(stepID, text, true); updated {
+		if msgID, rev, _, preview, updated := tr.seg.updateToolProgress(stepID, "", text, true); updated {
 			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 				Type: "tool_progress",
 				Data: map[string]any{
