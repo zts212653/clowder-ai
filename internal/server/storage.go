@@ -230,12 +230,22 @@ func (s *Server) registerStorage() {
 	s.mux.HandleFunc("POST /api/v1/storage/clean", s.storageAction)
 }
 
+// isOwnerControlRequest reports whether the caller is either the local host loopback UI
+// or a mutually-paired same-sovereignty computer (OwnedNode) over an E2EE tunnel.
+func isOwnerControlRequest(r *http.Request) bool {
+	return isLoopbackRequest(r) || relay.IsOwnedNodeTunnel(r.Context())
+}
+
 func localStorageRequest(r *http.Request) bool {
-	return !relay.IsRemoteTunnel(r.Context()) && isLoopbackRequest(r)
+	return isOwnerControlRequest(r)
 }
 
 func (s *Server) storageAction(w http.ResponseWriter, r *http.Request) {
 	if !localStorageRequest(r) {
+		writeErr(w, 403, storage.ErrUnsafe)
+		return
+	}
+	if r.URL.Path == "/api/v1/storage/reveal" && !isLoopbackRequest(r) {
 		writeErr(w, 403, storage.ErrUnsafe)
 		return
 	}

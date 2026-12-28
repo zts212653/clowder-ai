@@ -77,12 +77,13 @@ type HandshakeResp struct {
 	DaemonEphPub  string `json:"daemonEphPub"`
 	DaemonNonce   string `json:"daemonNonce"`
 	Paired        bool   `json:"paired,omitempty"`
+	FullControl   bool   `json:"fullControl,omitempty"`
 	Sig           string `json:"sig"`
 }
 
 // TunnelFrame is the decrypted inner message exchanged exclusively between client and daemon.
 type TunnelFrame struct {
-	Type    string            `json:"t"` // http_req | http_res | sse_open | sse_chunk | sse_close | ping | pong
+	Type    string            `json:"t"` // http_req | http_res | sse_open | sse_chunk | sse_close | ws_open | ws_msg | ws_close | ping | pong
 	ID      string            `json:"id,omitempty"`
 	Method  string            `json:"method,omitempty"`
 	Path    string            `json:"path,omitempty"`
@@ -90,6 +91,7 @@ type TunnelFrame struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	BodyB64 string            `json:"bodyB64,omitempty"`
 	BodyEnc string            `json:"bodyEnc,omitempty"` // "" | "gzip"
+	Binary  bool              `json:"bin,omitempty"`
 	Chunk   string            `json:"chunk,omitempty"`
 	Error   string            `json:"error,omitempty"`
 }

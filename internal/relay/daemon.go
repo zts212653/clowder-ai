@@ -118,6 +118,7 @@ type Manager struct {
 	prepareLANFn       func()
 	lanAddrsFn         func() []string
 	onNodesChangedFn   func()
+	wsHandler          TunnelWSHandler
 }
 
 type daemonSession struct {
@@ -127,8 +128,10 @@ type daemonSession struct {
 	conn          *websocket.Conn
 	writeMu       *sync.Mutex
 	isDirect      bool
+	isOwnedNode   bool
 	mu            sync.Mutex
 	sseCancel     map[string]context.CancelFunc
+	wsConns       map[string]*tunnelWSConn
 	streamCancels map[string]context.CancelFunc
 	maxStreamSeq  uint64
 	seenStreamSeq map[uint64]struct{}
@@ -140,12 +143,17 @@ func (s *daemonSession) closeAllSSE() {
 	s.closed = true
 	cancels := s.sseCancel
 	s.sseCancel = nil
+	wsConns := s.wsConns
+	s.wsConns = nil
 	streamCancels := s.streamCancels
 	s.streamCancels = nil
 	s.seenStreamSeq = nil
 	s.mu.Unlock()
 	for _, fn := range cancels {
 		fn()
+	}
+	for _, wc := range wsConns {
+		wc.closeLocal()
 	}
 	for _, fn := range streamCancels {
 		fn()

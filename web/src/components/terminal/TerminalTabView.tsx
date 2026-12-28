@@ -1,7 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, type ProjectWorktrees, type Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
@@ -13,7 +13,7 @@ import {
   writeTerminalDarkSurface,
 } from "./terminalThemes";
 import { TerminalToolbar, type TerminalDirOption } from "./TerminalToolbar";
-import { useTerminalSession } from "./useTerminalSession";
+import { useTerminalSession, type TerminalSocket } from "./useTerminalSession";
 import "./TerminalTabView.css";
 
 interface TerminalTabViewProps {
@@ -64,16 +64,16 @@ function applyViewportBackground(container: HTMLElement | null, bg: string | und
 
 function useXtermMount(
   mountRef: React.RefObject<HTMLDivElement | null>,
-  wsRef: React.RefObject<WebSocket | null>,
+  wsRef: React.RefObject<TerminalSocket | null>,
   preferDark: boolean,
-  isRemote: boolean,
+  disabled: boolean,
 ) {
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
 
   useEffect(() => {
     const container = mountRef.current;
-    if (!container || isRemote) return;
+    if (!container || disabled) return;
     const initialTheme = resolveTerminalSurfaceTheme(preferDark).theme;
     const term = new Terminal({
       cursorBlink: true,
@@ -94,7 +94,7 @@ function useXtermMount(
     const encoder = new TextEncoder();
     const inputDisp = term.onData((data) => {
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+      if (ws && ws.isOpen()) ws.send(encoder.encode(data));
     });
 
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -107,7 +107,7 @@ function useXtermMount(
           return;
         }
         const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        if (ws && ws.isOpen()) {
           ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
         }
       }, 40);
@@ -122,7 +122,7 @@ function useXtermMount(
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [isRemote]);
+  }, [disabled]);
 
   return { termRef, fitRef };
 }
@@ -135,9 +135,12 @@ export function TerminalTabView({
   onQuoteToChat,
 }: TerminalTabViewProps) {
   const { L } = useI18n();
-  const isRemote = relayClient.isRemoteMode();
+  const disabled = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.isRestrictedRemoteMode(),
+  );
   const mountRef = useRef<HTMLDivElement>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const wsRef = useRef<TerminalSocket | null>(null);
   const sessionIdRef = useRef<string | undefined>(tab.sessionId);
 
   const [preferDark, setPreferDark] = useState<boolean>(readTerminalDarkSurface);
@@ -149,7 +152,7 @@ export function TerminalTabView({
   const [cwdOverride, setCwdOverride] = useState<string>(tab.cwd);
 
   const dirOptions = useMemo(() => buildDirOptions(topic, worktreeRepos, L), [topic, worktreeRepos, L]);
-  const { termRef, fitRef } = useXtermMount(mountRef, wsRef, preferDark, isRemote);
+  const { termRef, fitRef } = useXtermMount(mountRef, wsRef, preferDark, disabled);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -165,7 +168,7 @@ export function TerminalTabView({
   }, [preferDark, termRef]);
 
   useTerminalSession({
-    isRemote,
+    disabled,
     cwd: cwdOverride,
     restartSeq,
     termRef,
@@ -214,10 +217,10 @@ export function TerminalTabView({
     });
   }, []);
 
-  if (isRemote) {
+  if (disabled) {
     return (
       <div className="term-view term-view-empty">
-        <p>{L("远程访问模式下暂不支持交互式终端，请在本机打开使用。", "Interactive terminal is only available on the local host.")}</p>
+        <p>{L("远程访问模式下暂不支持交互式终端，请升级目标电脑猫咖或在同主权电脑端使用。", "Interactive terminal requires a paired same-owner computer running an updated Clowder host.")}</p>
       </div>
     );
   }

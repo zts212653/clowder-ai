@@ -467,7 +467,7 @@ func (s *Server) handleLocalClearPlannedRestart(w http.ResponseWriter, r *http.R
 // --- Filesystem directory browser ---
 
 func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writeErr(w, http.StatusForbidden, errors.New("filesystem browsing is blocked over remote tunnel"))
 		return
 	}
@@ -520,7 +520,7 @@ func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTree(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writeErr(w, http.StatusForbidden, errors.New("filesystem browsing is blocked over remote tunnel"))
 		return
 	}

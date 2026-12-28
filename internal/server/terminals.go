@@ -11,8 +11,61 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/term"
 )
+
+type termStreamConn interface {
+	Read(ctx context.Context) (websocket.MessageType, []byte, error)
+	Write(ctx context.Context, typ websocket.MessageType, data []byte) error
+}
+
+type tunnelTermConn struct {
+	conn relay.TunnelWSConn
+}
+
+func (c tunnelTermConn) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
+	bin, data, err := c.conn.Read(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if bin {
+		return websocket.MessageBinary, data, nil
+	}
+	return websocket.MessageText, data, nil
+}
+
+func (c tunnelTermConn) Write(ctx context.Context, typ websocket.MessageType, data []byte) error {
+	return c.conn.Write(ctx, typ == websocket.MessageBinary, data)
+}
+
+func (s *Server) handleTunnelWS(ctx context.Context, rawPath string, conn relay.TunnelWSConn) {
+	if !relay.IsOwnedNodeTunnel(ctx) {
+		conn.Close("forbidden")
+		return
+	}
+	p := rawPath
+	if idx := strings.IndexAny(p, "?#"); idx >= 0 {
+		p = p[:idx]
+	}
+	const prefix = "/api/v1/terminals/"
+	const suffix = "/ws"
+	if !strings.HasPrefix(p, prefix) || !strings.HasSuffix(p, suffix) {
+		conn.Close("not_found")
+		return
+	}
+	id := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(p, prefix), suffix))
+	if id == "" || strings.Contains(id, "/") {
+		conn.Close("not_found")
+		return
+	}
+	sess, ok := s.terms.Get(id)
+	if !ok {
+		conn.Close("terminal_not_found")
+		return
+	}
+	s.streamTerminalSession(ctx, tunnelTermConn{conn: conn}, sess)
+}
 
 type termClientMsg struct {
 	Type string `json:"type"`
@@ -90,7 +143,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	s.streamTerminalSession(r.Context(), conn, sess)
 }
 
-func (s *Server) streamTerminalSession(parentCtx context.Context, conn *websocket.Conn, sess *term.Session) {
+func (s *Server) streamTerminalSession(parentCtx context.Context, conn termStreamConn, sess *term.Session) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
@@ -125,7 +178,7 @@ func (s *Server) streamTerminalSession(parentCtx context.Context, conn *websocke
 
 func pumpTerminalOutput(
 	ctx context.Context,
-	conn *websocket.Conn,
+	conn termStreamConn,
 	sess *term.Session,
 	sub *term.Subscriber,
 	stopCh <-chan struct{},
@@ -148,7 +201,7 @@ func pumpTerminalOutput(
 	}
 }
 
-func drainTerminalSub(ctx context.Context, conn *websocket.Conn, sub *term.Subscriber) {
+func drainTerminalSub(ctx context.Context, conn termStreamConn, sub *term.Subscriber) {
 	for {
 		select {
 		case chunk := <-sub.Data:
@@ -161,7 +214,7 @@ func drainTerminalSub(ctx context.Context, conn *websocket.Conn, sub *term.Subsc
 	}
 }
 
-func pumpTerminalInput(ctx context.Context, conn *websocket.Conn, sess *term.Session) {
+func pumpTerminalInput(ctx context.Context, conn termStreamConn, sess *term.Session) {
 	for {
 		msgType, data, err := conn.Read(ctx)
 		if err != nil {
@@ -188,7 +241,7 @@ func pumpTerminalInput(ctx context.Context, conn *websocket.Conn, sess *term.Ses
 	}
 }
 
-func writeTermJSON(ctx context.Context, conn *websocket.Conn, payload any) error {
+func writeTermJSON(ctx context.Context, conn termStreamConn, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -198,7 +251,7 @@ func writeTermJSON(ctx context.Context, conn *websocket.Conn, payload any) error
 	return conn.Write(wctx, websocket.MessageText, raw)
 }
 
-func writeTermExit(ctx context.Context, conn *websocket.Conn, code *int) error {
+func writeTermExit(ctx context.Context, conn termStreamConn, code *int) error {
 	exitCode := 0
 	if code != nil {
 		exitCode = *code

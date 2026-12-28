@@ -15,6 +15,7 @@ import {
   subscribeAppUpdateState,
 } from "../../lib/appUpdate";
 import { getDesktopPlatform, isDesktopApp, supportsDesktopSystemControls } from "../../lib/desktopBridge";
+import { relayClient } from "../../lib/relayClient";
 import { formatUpdateProgressHeadline } from "../../lib/updateProgress";
 import { useI18n } from "../../lib/i18n";
 const LegacyMigration = lazy(() =>
@@ -402,7 +403,8 @@ export function SystemSection({
   onConfigureMembers,
 }: SystemSectionProps) {
   const { L } = useI18n();
-  const desktopApp = isDesktopApp();
+  const isRemote = relayClient.isRemoteMode();
+  const desktopApp = isDesktopApp() && !isRemote;
   const [manualRequested, setManualRequested] = useState(false);
   const [detected, setDetected] = useState(() => getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect));
   useEffect(() => {
@@ -418,7 +420,7 @@ export function SystemSection({
     return () => { active = false; };
   }, [detected]);
   const showMigration = shouldShowSettingsLegacyMigration(detected, manualRequested);
-  const ctrl = useSystemRuntimeState(supportsDesktopSystemControls());
+  const ctrl = useSystemRuntimeState(supportsDesktopSystemControls() && !isRemote);
   const updateState = useSyncExternalStore(
     subscribeAppUpdateState,
     getAppUpdateState,

@@ -379,6 +379,21 @@ func (cfg Config) isAuthorizedClient(clientID, signPub string) bool {
 	})
 }
 
+// isAuthorizedOwnedNode reports whether (clientID, signPub) cryptographically matches a
+// mutually-paired same-sovereignty computer (Nodes[] or a desktop client explicitly bound
+// to a live NodeID during AuthenticateNodePair). Phone/browser clients never satisfy this.
+func (cfg Config) isAuthorizedOwnedNode(clientID, signPub string) bool {
+	if slices.ContainsFunc(cfg.Nodes, func(n OwnedNode) bool {
+		return n.DeviceID == clientID && n.SignPub == signPub
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(cfg.Clients, func(c PairedClient) bool {
+		return c.ClientID == clientID && c.SignPub == signPub && c.NodeID != "" &&
+			slices.ContainsFunc(cfg.Nodes, func(n OwnedNode) bool { return n.DeviceID == c.NodeID })
+	})
+}
+
 // AuthenticateClient checks whether a client is already paired or holds a valid one-time pairProof.
 // Returns (newlyPaired, error).
 func (cs *configStore) AuthenticateClient(clientID, signPubB64, clientName, clientKind string, transcript, pairProof []byte) (bool, error) {

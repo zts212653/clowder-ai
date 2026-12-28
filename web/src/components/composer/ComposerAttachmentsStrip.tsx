@@ -2,6 +2,7 @@ import { FileText, Maximize2, X } from "lucide-react";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
+import { RelayImage } from "../../ui/RelayImage";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatSizeShort } from "./composerUtils";
 
@@ -39,7 +40,7 @@ function ImageAttachmentThumb({
             });
           }}
         >
-          <img src={att.previewUrl} alt={att.name} />
+          <RelayImage src={att.previewUrl} alt={att.name} />
         </button>
       ) : (
         <div className="att-thumb-fallback">IMG</div>

@@ -10,6 +10,7 @@ import {
   type WorkVersion,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import { openExternalLink } from "../lib/openRouter";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
@@ -157,7 +158,14 @@ function WorkPreviewUnsupportedDoc({
           {L("打开预览插件设置", "Preview plugin settings")}
         </button>
       )}
-      <a className="work-act-btn" href={downloadUrl} download={activeVer.fileName}>
+      <a
+        className="work-act-btn"
+        href={downloadUrl}
+        download={activeVer.fileName}
+        onClick={(e) => {
+          interceptRemoteDownloadClick(e, downloadUrl, activeVer.fileName);
+        }}
+      >
         {L("下载文件", "Download")}
       </a>
     </div>

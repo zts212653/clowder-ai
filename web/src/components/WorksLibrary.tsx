@@ -320,7 +320,7 @@ export function WorksLibrary({
 
   const canShare = Boolean(
     shareContext &&
-      !relayClient.isRemoteMode() &&
+      !relayClient.isRestrictedRemoteMode() &&
       ((shareContext.friends?.length ?? 0) > 0 || (shareContext.catGroups?.length ?? 0) > 0),
   );
   const toggleCardShare = (work: Work, anchor: HTMLElement) => {

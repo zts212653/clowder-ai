@@ -4,6 +4,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "r
 import { GitBranch, ChevronRight, FolderOpen, HardDrive, RefreshCw, X } from "lucide-react";
 import { ApiError, api, subscribeGlobalEvents, type Agent, type StorageEntry, type StorageScanScope, type WorktreeCleanupResult, type StorageSnapshot } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import { StorageCleanupDialog, WorktreePaths } from "./StorageCleanupDialog";
 import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize as size } from "../lib/storage";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
@@ -381,8 +382,10 @@ function StorageEntryRow({
           </span>
           <b>{e.sizeState === "unmeasured" ? scanning ? "…" : L("未统计", "Unknown") : (e.sizeState === "partial" ? "≥ " : "") + size(e.bytes)}</b>
         </button>
-        <button className="icon-btn" title={revealTitle} aria-label={revealTitle} disabled={revealDisabled}
-          onClick={onReveal}><FolderOpen size={15} /></button>
+        {!relayClient.isRemoteMode() && (
+          <button className="icon-btn" title={revealTitle} aria-label={revealTitle} disabled={revealDisabled}
+            onClick={onReveal}><FolderOpen size={15} /></button>
+        )}
         {label ? <small role="status">{label}</small> : failure ? null : showLockedClean ? (
           <button className="storage-clean" disabled title={L("需完成扫描核验", "Scan to verify")}>{scanning ? L("核验中", "Checking") : L("待核验", "Pending")}</button>
         ) : scanning ? null : canPrioritize(e) ? <button className="storage-link" disabled={busy} onClick={onPrioritize}>{L("优先统计", "Prioritize")}</button> : canClean && <button className="storage-clean" disabled={busy} onClick={onClean}>{cleanLabel}</button>}

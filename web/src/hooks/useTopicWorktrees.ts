@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BrowsingWorktree } from "../ui/WorktreePopover";
 import { api, type ProjectWorktrees, type Topic } from "../lib/api";
 import { tr } from "../lib/i18n";
@@ -27,11 +27,15 @@ export function useTopicWorktrees({
   const inFlightRef = useRef<{ topicId: string; controller: AbortController } | null>(null);
   const pendingRefreshTopicRef = useRef<string | null>(null);
 
+  const canLoadWorktrees = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.isFullControlMode(),
+  );
   const topicId = !creatingNewTopic && activeTopic?.projects.length ? activeTopic.id : null;
   const allowedTopicIdRef = useRef<string | null>(null);
 
   const loadWorktrees = useCallback(async (topicId: string | null, silent = false) => {
-    if (!topicId || allowedTopicIdRef.current !== topicId || relayClient.isRemoteMode()) return;
+    if (!topicId || allowedTopicIdRef.current !== topicId || !relayClient.isFullControlMode()) return;
     const currentInFlight = inFlightRef.current;
     if (currentInFlight) {
       if (currentInFlight.topicId === topicId) {
@@ -99,7 +103,7 @@ export function useTopicWorktrees({
     worktreeTopicRef.current = topicId;
     if (!sameTopic) setWorktreeRepos([]);
     setWorktreesLoading(false);
-    if (viewingActiveChat && topicId) void loadWorktrees(topicId, sameTopic);
+    if (viewingActiveChat && topicId && canLoadWorktrees) void loadWorktrees(topicId, sameTopic);
     return () => {
       allowedTopicIdRef.current = null;
       if (worktreeRefreshTimerRef.current !== null) {
@@ -110,7 +114,7 @@ export function useTopicWorktrees({
       inFlightRef.current = null;
       pendingRefreshTopicRef.current = null;
     };
-  }, [topicId, viewingActiveChat, activeProjectPathsKey, fsReconnectTick, loadWorktrees]);
+  }, [topicId, viewingActiveChat, activeProjectPathsKey, fsReconnectTick, canLoadWorktrees, loadWorktrees]);
 
   useEffect(() => {
     setBrowseWorktree(null);

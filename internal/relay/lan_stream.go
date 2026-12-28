@@ -138,7 +138,7 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 		sw.writeJSONError(http.StatusBadRequest, "invalid request path")
 		return
 	}
-	if !isAllowedRemotePath(method, meta.Path) {
+	if !isAllowedTunnelRequest(sess.isOwnedNode, method, meta.Path) {
 		sw.writeJSONError(http.StatusForbidden, "endpoint blocked over remote tunnel")
 		return
 	}
@@ -152,6 +152,9 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqCtx := WithDirectTunnel(WithRemoteClientID(WithRemoteTunnel(ctx), sess.clientID))
+	if sess.isOwnedNode {
+		reqCtx = WithOwnedNodeTunnel(reqCtx)
+	}
 	req, err := http.NewRequestWithContext(reqCtx, method, "http://127.0.0.1"+meta.Path, bodyReader)
 	if err != nil {
 		if pr != nil {

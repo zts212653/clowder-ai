@@ -12,6 +12,8 @@ import {
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { topicFileRawUrl, topicVisualUrl } from "../../lib/api";
 import { tr, useI18n } from "../../lib/i18n";
+import { openHtmlBlobInNewTab } from "../../lib/openRouter";
+import { relayClient } from "../../lib/relayClient";
 import type { PreviewTab } from "../../lib/workbenchTabs";
 import { SaveWorkButton } from "../../ui/SaveWork";
 import { parseVisualResourceNotice, type VisualResourceNotice } from "./htmlVisualFallback";
@@ -155,11 +157,14 @@ function useHtmlVisualSource({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(topicVisualUrl(topicId, file));
+      const url = topicVisualUrl(topicId, file);
+      const res = relayClient.isRemoteMode()
+        ? await relayClient.request(url, { method: "GET" })
+        : await fetch(url);
       if (!res.ok) {
         let msg = `${res.status}`;
         try {
-          const data = (await res.json()) as { error?: string };
+          const data = JSON.parse(await res.text()) as { error?: string };
           if (data.error) msg = data.error;
         } catch {
           // ignore
@@ -298,6 +303,11 @@ function HtmlVisualToolbar(props: HtmlVisualToolbarProps) {
             target="_blank"
             rel="noopener noreferrer"
             title={L("在新标签页打开", "Open in new tab")}
+            onClick={(e) => {
+              if (!relayClient.isRemoteMode() || !loadedHtml.trim()) return;
+              e.preventDefault();
+              openHtmlBlobInNewTab(loadedHtml);
+            }}
           >
             <ExternalLink size={12} />
           </a>
@@ -381,6 +391,11 @@ function HtmlVisualFullscreenModal(props: HtmlVisualFullscreenModalProps) {
               href={topicVisualUrl(topicId, file)}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                if (!relayClient.isRemoteMode() || !loadedHtml.trim()) return;
+                e.preventDefault();
+                openHtmlBlobInNewTab(loadedHtml);
+              }}
             >
               <ExternalLink size={12} />
               <span>{L("新标签页", "New tab")}</span>

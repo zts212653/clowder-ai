@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DirListing, type Project } from "../lib/api";
 import { isImeComposing } from "../lib/ime";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import "./FolderPickerPopover.css";
 
 export function shortenHomePath(p: string): string {
@@ -446,6 +447,10 @@ function useFolderPickerActions({
     setPicking(true);
     setErrMsg("");
     try {
+      if (relayClient.isRemoteMode()) {
+        await openFallbackBrowser();
+        return;
+      }
       const res = await api.pickFolder();
       if (res.unsupported) {
         await openFallbackBrowser();
@@ -559,16 +564,23 @@ function FolderPickerFooter({
   onPick: () => void;
 }) {
   const { L } = useI18n();
+  const isRemote = relayClient.isRemoteMode();
   return (
     <div className="fp-foot">
       <button type="button" className="fp-finder-action" disabled={picking} onClick={onPick}>
         <FolderOpen size={13} />
         <span>
           {picking
-            ? L("正在打开目录选择器…", "Opening folder picker…")
-            : showNoneRow
-              ? L("添加其他本地目录…", "Add another local folder…")
-              : L("选择本地目录…", "Choose local folder…")}
+            ? isRemote
+              ? L("正在读取远端目录…", "Loading remote folders…")
+              : L("正在打开目录选择器…", "Opening folder picker…")
+            : isRemote
+              ? showNoneRow
+                ? L("浏览其他远端目录…", "Browse another remote folder…")
+                : L("浏览远端目录…", "Browse remote folder…")
+              : showNoneRow
+                ? L("添加其他本地目录…", "Add another local folder…")
+                : L("选择本地目录…", "Choose local folder…")}
         </span>
       </button>
     </div>

@@ -147,7 +147,7 @@ func defaultFeedbackStatusMeta() feedbackStatusResponse {
 }
 
 func (s *Server) handleFeedbackStatus(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackRequest(r) {
+	if !isOwnerControlRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 		return
 	}
@@ -218,7 +218,7 @@ func (s *Server) handleFeedbackStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFeedbackLogSummary(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackRequest(r) {
+	if !isOwnerControlRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 		return
 	}
@@ -229,7 +229,7 @@ func (s *Server) handleFeedbackLogSummary(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleFeedbackSubmit(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackRequest(r) {
+	if !isOwnerControlRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 		return
 	}

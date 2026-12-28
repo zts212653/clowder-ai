@@ -5,6 +5,7 @@ import type {
   FeedbackSubmitResponse,
 } from "../feedback.ts";
 import { tr } from "../i18n.ts";
+import { relayClient } from "../relayClient.ts";
 import { req } from "./client.ts";
 import type {
   CLIUpdateSnapshot,
@@ -172,11 +173,15 @@ export const systemApi = {
       method: "POST",
     }),
   upgradeCLI: async (id: string, force = false): Promise<CLIUpgradeResult> => {
-    const res = await fetch(`/api/v1/cli-updates/${encodeURIComponent(id)}/upgrade`, {
+    const path = `/api/v1/cli-updates/${encodeURIComponent(id)}/upgrade`;
+    const init = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force }),
-    });
+    };
+    const res = relayClient.isRemoteMode()
+      ? await relayClient.request(path, init)
+      : await fetch(path, init);
     const text = await res.text();
     let parsed: Record<string, unknown> = {};
     if (text) {

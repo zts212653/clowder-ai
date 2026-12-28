@@ -469,10 +469,10 @@ function AppNavRailSlot({
       friendsPendingCount={extras.friendsSnapshot?.incomingRequests?.length ?? 0}
       activePluginKey={nav.activeSidebarSlot?.key ?? null}
       settingsOpen={modals.settingsOpen}
-      cliUpdatableCount={multiHost.isRemoteHost ? 0 : nav.cliUpdatableCount}
+      cliUpdatableCount={multiHost.isRestrictedRemote ? 0 : nav.cliUpdatableCount}
       onOpenWorks={() => toggleView(nav.worksOpen, () => nav.openWorkLibrary(null, null))}
       onOpenLibrary={
-        multiHost.isRemoteHost ? undefined : () => toggleView(nav.libraryOpen, nav.openLibraryView)
+        multiHost.isRestrictedRemote ? undefined : () => toggleView(nav.libraryOpen, nav.openLibraryView)
       }
       onOpenUsage={() => toggleView(nav.usageOpen, nav.openUsageView)}
       onOpenData={() => toggleView(nav.dataOpen, nav.openDataView)}
@@ -482,7 +482,7 @@ function AppNavRailSlot({
         toggleView(nav.activeSidebarSlot?.key === slot.key, () => nav.openPluginSlot(slot.key))
       }
       onOpenSettings={() => {
-        if (multiHost.isRemoteHost) {
+        if (multiHost.isRestrictedRemote) {
           multiHost.openLocalDevicesSettings(() => modals.openSettingsTab("devices"));
           return;
         }

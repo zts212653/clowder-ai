@@ -13,8 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { useRef, type TouchEvent as ReactTouchEvent } from "react";
+import { interceptRemoteDownloadClick } from "../../lib/desktopDownload";
 import { useI18n } from "../../lib/i18n";
 import { openExternalLink } from "../../lib/openRouter";
+import { relayClient } from "../../lib/relayClient";
 import type { LightboxImageItem } from "../../lib/topicImages";
 import type { useFileActions } from "../../ui/FileContextMenu";
 import { SaveWorkButton } from "../../ui/SaveWork";
@@ -135,7 +137,7 @@ function ImageLightboxFileButtons({
   const { L } = useI18n();
   return (
     <>
-      {activeFileRef && fileActions && (
+      {activeFileRef && fileActions && !relayClient.isRemoteMode() && (
         <>
           <button
             type="button"
@@ -285,6 +287,9 @@ export function ImageLightboxTopBar({
             href={downloadHref}
             download={downloadName || activeItem.alt || "image"}
             className="img-lb-btn"
+            onClick={(e) => {
+              interceptRemoteDownloadClick(e, downloadHref, downloadName || activeItem.alt || "image", false);
+            }}
             title={
               isResizedPreview
                 ? L("保存预览图 (JPG)（原图超 8 MB 请在电脑端下载）", "Save preview (JPG) — original exceeds 8 MB, download on desktop")

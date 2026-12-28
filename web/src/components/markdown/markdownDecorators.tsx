@@ -61,7 +61,7 @@ import { parseWorkTokenRef } from "../../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import type { FileActionsContextValue } from "../../ui/FileContextMenu";
 import type { OpenWork } from "../../ui/MessageWorkCard";
-import { RelayImage } from "../../ui/RelayImage";
+import { RelayImage, RelayVideo } from "../../ui/RelayImage";
 import {
   findAnchorTargetInRoot,
   isMediaOnlyHastElement,
@@ -697,12 +697,12 @@ export function renderVideoNode(
     ? resolveMarkdownImageSrc(poster, ctx.topicId, ctx.basePath, mediaOpts)?.url
     : undefined;
   return (
-    <video
+    <RelayVideo
       {...rest}
       src={resolvedSrc.url}
       poster={resolvedPoster}
-      controls={controls ?? true}
-      playsInline={playsInline ?? true}
+      controls={controls}
+      playsInline={playsInline}
       preload="metadata"
       className={className ? `md-video ${className}` : "md-video"}
     />

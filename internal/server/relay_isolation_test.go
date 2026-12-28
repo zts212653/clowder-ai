@@ -504,3 +504,90 @@ func TestRemoteTunnelRejectsProjectPathsRegistration(t *testing.T) {
 		t.Fatalf("expected remote POST /api/v1/works to strip sourcePath, got %q", pub.Version.SourcePath)
 	}
 }
+
+func TestOwnedNodeTunnelFullControlAndLocalGuards(t *testing.T) {
+	t.Parallel()
+	f := setupRelayIsolationServer(t)
+
+	withOwnedNode := func(r *http.Request) {
+		ctx := relay.WithOwnedNodeTunnel(relay.WithRemoteTunnel(r.Context()))
+		*r = *r.WithContext(ctx)
+	}
+	doReq := func(method, target, body string, opt func(*http.Request)) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		opt(req)
+		rec := httptest.NewRecorder()
+		f.srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. OwnedNode unlocks full desktop management & workbench APIs.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/fs/dirs?path=" + url.QueryEscape(f.repoDir)},
+		{http.MethodGet, "/api/v1/fs/tree?path=" + url.QueryEscape(f.repoDir)},
+		{http.MethodGet, "/api/v1/topics/" + f.tp.ID + "/worktrees"},
+		{http.MethodGet, "/api/v1/running"},
+		{http.MethodGet, "/api/v1/storage/snapshot"},
+		{http.MethodGet, "/api/v1/accounts"},
+		{http.MethodGet, "/api/v1/library"},
+		{http.MethodGet, "/api/v1/plugins"},
+		{http.MethodGet, "/api/v1/cli-updates"},
+		{http.MethodGet, "/api/v1/feedback/status"},
+		{http.MethodGet, "/api/v1/system/runtime"},
+	} {
+		rec := doReq(tc.method, tc.path, "", withOwnedNode)
+		if rec.Code == http.StatusForbidden {
+			t.Fatalf("owned node must be allowed on %s %s, got 403: %s", tc.method, tc.path, rec.Body.String())
+		}
+		if tc.path == "/api/v1/system/runtime" {
+			var rt struct {
+				CanOpenLocalPaths bool `json:"canOpenLocalPaths"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &rt)
+			if rt.CanOpenLocalPaths {
+				t.Fatal("owned node system/runtime must report canOpenLocalPaths=false")
+			}
+		}
+	}
+
+	// 2. Physical-local OS dialogs, local lifecycle, MCP, signing, and UAC remain strictly 403 for OwnedNode.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/local/shutdown", `{}`},
+		{http.MethodPost, "/api/v1/fs/pick-folder", `{}`},
+		{http.MethodPost, "/api/v1/fs/pick-files", `{}`},
+		{http.MethodGet, "/api/v1/fs/clipboard-paths", ""},
+		{http.MethodPost, "/api/v1/storage/reveal", `{"path":"` + f.repoDir + `"}`},
+		{http.MethodPost, "/api/v1/system/open", `{"target":"data_dir"}`},
+		{http.MethodPost, "/api/v1/devices/handshake-sign", `{}`},
+		{http.MethodPost, "/api/v1/memory/mcp", `{}`},
+		{http.MethodGet, "/api/v1/elevate/status", ""},
+		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/file/reveal", `{"path":"README.md"}`},
+		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/file/open", `{"path":"README.md"}`},
+		{http.MethodPost, "/api/v1/works/" + f.workID + "/open", `{}`},
+		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/ping", `{"message":"hi"}`},
+	} {
+		rec := doReq(tc.method, tc.path, tc.body, withOwnedNode)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("owned node must stay 403 on local-only %s %s, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Restricted remote client (phone) remains 403 on all owned-node-only endpoints.
+	for _, path := range []string{
+		"/api/v1/fs/dirs?path=" + url.QueryEscape(f.repoDir),
+		"/api/v1/running",
+		"/api/v1/storage/snapshot",
+		"/api/v1/accounts",
+		"/api/v1/library",
+		"/api/v1/plugins",
+		"/api/v1/feedback/status",
+	} {
+		rec := doReq(http.MethodGet, path, "", withRemoteTunnel)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("restricted remote must stay 403 on %s, got %d", path, rec.Code)
+		}
+	}
+}

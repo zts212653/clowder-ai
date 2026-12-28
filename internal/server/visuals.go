@@ -383,7 +383,7 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 		ownRoots = append(ownRoots, adir)
 	}
 
-	if relay.IsRemoteTunnel(ctx) {
+	if relay.IsRestrictedRemoteTunnel(ctx) {
 		return resolveTopicFileRemote(ownRoots, topicRoots, cleanPath)
 	}
 

@@ -358,3 +358,95 @@ test("desktop relay handshake signs via local daemon endpoint without WebCrypto 
     mgr.identity = origId;
   }
 });
+
+test("relayClient fullControl tiering separates owned desktop hosts from legacy hosts and mobile shell", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const mgr = relayClient as unknown as {
+    relayShell: boolean;
+    activeHostId: string;
+    hosts: Map<string, Record<string, unknown>>;
+    sessions: Map<string, Record<string, unknown>>;
+  };
+  const origShell = mgr.relayShell;
+  const origActive = mgr.activeHostId;
+  try {
+    // Local mode -> full control, not restricted.
+    mgr.relayShell = false;
+    mgr.activeHostId = "";
+    assert.equal(relayClient.isFullControlMode(), true);
+    assert.equal(relayClient.isRestrictedRemoteMode(), false);
+
+    // Owned desktop host with server-confirmed fullControl=true -> full control.
+    mgr.hosts.set("owned-mac", { deviceId: "owned-mac", fullControl: true });
+    mgr.activeHostId = "owned-mac";
+    assert.equal(relayClient.isFullControlMode(), true);
+    assert.equal(relayClient.isRestrictedRemoteMode(), false);
+
+    // Legacy / unconfirmed host -> restricted remote.
+    mgr.hosts.set("legacy-mac", { deviceId: "legacy-mac", fullControl: false });
+    mgr.activeHostId = "legacy-mac";
+    assert.equal(relayClient.isFullControlMode(), false);
+    assert.equal(relayClient.isRestrictedRemoteMode(), true);
+
+    // Mobile relay shell -> always restricted even if host has fullControl flag.
+    mgr.relayShell = true;
+    mgr.activeHostId = "owned-mac";
+    assert.equal(relayClient.isFullControlMode(), false);
+    assert.equal(relayClient.isRestrictedRemoteMode(), true);
+  } finally {
+    mgr.hosts.delete("owned-mac");
+    mgr.hosts.delete("legacy-mac");
+    mgr.sessions.delete("owned-mac");
+    mgr.sessions.delete("legacy-mac");
+    mgr.relayShell = origShell;
+    mgr.activeHostId = origActive;
+  }
+});
+
+test("routeDecryptedTunnelFrame delivers binary and text ws_msg frames and cleans up on ws_close", async () => {
+  const { routeDecryptedTunnelFrame } = await import("../src/lib/relayClientHelpers.ts");
+  const { b64StdEncode } = await import("../src/lib/relayCrypto.ts");
+  const received: Array<string | Uint8Array> = [];
+  let closedReason: string | undefined;
+  const wsStreams = new Map([
+    [
+      "ws-1",
+      {
+        id: "ws-1",
+        path: "/api/v1/terminals/t1/ws",
+        onMessage: (data: string | Uint8Array) => received.push(data),
+        onClose: (reason?: string) => { closedReason = reason ?? ""; },
+      },
+    ],
+  ]);
+  const sess = {
+    pendingHttp: new Map(),
+    sseStreams: new Map(),
+    wsStreams,
+  } as unknown as Parameters<typeof routeDecryptedTunnelFrame>[0];
+
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_msg",
+    id: "ws-1",
+    bin: true,
+    bodyB64: b64StdEncode(new Uint8Array([1, 2, 3])),
+  });
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_msg",
+    id: "ws-1",
+    bin: false,
+    bodyB64: b64StdEncode(new TextEncoder().encode("hello")),
+  });
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_close",
+    id: "ws-1",
+    error: "eof",
+  });
+
+  assert.equal(received.length, 2);
+  assert.ok(received[0] instanceof Uint8Array);
+  assert.deepEqual(Array.from(received[0] as Uint8Array), [1, 2, 3]);
+  assert.equal(received[1], "hello");
+  assert.equal(closedReason, "eof");
+  assert.equal(wsStreams.size, 0);
+});

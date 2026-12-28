@@ -87,7 +87,7 @@ func (*feedbackDraftApprovalHandler) Execute(_ context.Context, _ store.Approval
 }
 
 func (s *Server) handleGetApprovalFeedbackDraft(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackRequest(r) {
+	if !isOwnerControlRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 		return
 	}

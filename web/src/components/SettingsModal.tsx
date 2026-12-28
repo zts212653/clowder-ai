@@ -31,6 +31,7 @@ import {
   subscribeCLIUpdateState,
 } from "../lib/cliUpdate";
 import { useI18n, type StaticMessageKey } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import type { ReplyFoldMode } from "../lib/messageFold";
 import type { FeedbackDraft } from "../lib/feedback";
 import type { NewTopicButtonPosition } from "../lib/newTopicPrefs";
@@ -321,6 +322,14 @@ function SettingsNav({
   onSelectTab: (nextTab: SettingsTab) => void;
 }) {
   const { t } = useI18n();
+  const relaySnap = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.getSnapshot(),
+  );
+  const remoteHostName =
+    !relaySnap.relayShell && relaySnap.activeHostId
+      ? relaySnap.hosts.find((h) => h.deviceId === relaySnap.activeHostId)?.deviceName || relaySnap.activeHostId
+      : "";
   const allItems = [
     ["general", Settings, t("settings.tab.general")],
     ["members", uiStyle === "catcafe" ? Cat : Users, membersNavLabel],
@@ -336,7 +345,9 @@ function SettingsNav({
 
   return (
     <nav className="settings-nav" aria-label={t("settings.title")}>
-      <div className="settings-nav-title">{t("settings.title")}</div>
+      <div className="settings-nav-title">
+        {remoteHostName ? `${t("settings.title")} · ${remoteHostName}` : t("settings.title")}
+      </div>
       {items.map(([id, Icon, label]) => (
         <button
           key={id}

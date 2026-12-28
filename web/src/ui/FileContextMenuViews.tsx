@@ -12,8 +12,9 @@ import {
   MessageSquareQuote,
 } from "lucide-react";
 import type { RefObject } from "react";
-import { topicFileRawUrl, type Project } from "../lib/api";
+import { api, topicFileRawUrl, type Project } from "../lib/api";
 import { supportsEmbeddedBrowser } from "../lib/desktopBridge";
+import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import { formatLinkHeaderLabel } from "../lib/externalLink";
 import {
   classifyFileRefMediaKind,
@@ -22,6 +23,7 @@ import {
 } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import { copyImageUrlToClipboard } from "../lib/messageCopy";
+import { relayClient } from "../lib/relayClient";
 import {
   canOpenInEmbeddedBrowser,
   downloadHrefFor,
@@ -123,7 +125,7 @@ function CopyImageMenuItem({
       className="file-ctx-item"
       onClick={() => {
         closeMenu();
-        void copyImageUrlToClipboard(imageSrc)
+        void copyImageUrlToClipboard(imageSrc, api.fetchAttachment)
           .then((ok) => {
             showToast(
               ok ? L("已复制图片", "Image copied") : L("复制图片失败", "Failed to copy image"),
@@ -213,7 +215,10 @@ function LinkContextCopyGroup({
           rel="noopener noreferrer"
           role="menuitem"
           className="file-ctx-item"
-          onClick={() => closeMenu()}
+          onClick={(e) => {
+            closeMenu();
+            interceptRemoteDownloadClick(e, imageDownload, target.label || "image");
+          }}
         >
           <Download size={14} className="file-ctx-ico" />
           <span>{L("下载图片", "Download image")}</span>
@@ -356,31 +361,35 @@ function FileContextOpenGroup({
         </button>
       )}
 
-      <button
-        type="button"
-        role="menuitem"
-        className="file-ctx-item"
-        onClick={() => {
-          closeMenu();
-          void revealInFileManager(target.fileRef);
-        }}
-      >
-        <FolderOpen size={14} className="file-ctx-ico" />
-        <span>{revealLabel}</span>
-      </button>
+      {!relayClient.isRemoteMode() && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="file-ctx-item"
+            onClick={() => {
+              closeMenu();
+              void revealInFileManager(target.fileRef);
+            }}
+          >
+            <FolderOpen size={14} className="file-ctx-ico" />
+            <span>{revealLabel}</span>
+          </button>
 
-      <button
-        type="button"
-        role="menuitem"
-        className="file-ctx-item"
-        onClick={() => {
-          closeMenu();
-          void openInDefaultApp(target.fileRef);
-        }}
-      >
-        <ExternalLink size={14} className="file-ctx-ico" />
-        <span>{L("用默认应用打开", "Open in default app")}</span>
-      </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="file-ctx-item"
+            onClick={() => {
+              closeMenu();
+              void openInDefaultApp(target.fileRef);
+            }}
+          >
+            <ExternalLink size={14} className="file-ctx-ico" />
+            <span>{L("用默认应用打开", "Open in default app")}</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -471,7 +480,10 @@ function FileContextSecondaryGroup({
           download={target.label || basename}
           role="menuitem"
           className="file-ctx-item"
-          onClick={() => closeMenu()}
+          onClick={(e) => {
+            closeMenu();
+            interceptRemoteDownloadClick(e, downloadHref, target.label || basename);
+          }}
         >
           <Download size={14} className="file-ctx-ico" />
           <span>{isImage ? L("下载图片", "Download image") : L("下载文件", "Download")}</span>

@@ -562,7 +562,7 @@ func (s *Server) handleSetTopicTitle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetTopicEndlessGoal(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writePermissionDenied(w, "remote tunnel is not allowed to change the RSI goal")
 		return
 	}

@@ -4,6 +4,7 @@ import { api, ApiError, isAgentReady, type Agent } from "../lib/api";
 import { captureDesktopFeedbackAuth, supportsDesktopPluginAuth } from "../lib/desktopBridge";
 import { useI18n } from "../lib/i18n";
 import { openExternalLink } from "../lib/openRouter";
+import { relayClient } from "../lib/relayClient";
 import { useUIStyle } from "../lib/uiStyle";
 import {
   appendAdoptedAnalysis,
@@ -279,7 +280,7 @@ function useFeedbackSubmitActions({
     try {
       await sendDirectRequest();
     } catch (e) {
-      if (isFeedbackAuthRequiredError(e) && (e.data.canBrowserAuth || canDesktopBrowserAuth) && supportsDesktopPluginAuth()) {
+      if (isFeedbackAuthRequiredError(e) && (e.data.canBrowserAuth || canDesktopBrowserAuth) && supportsDesktopPluginAuth() && !relayClient.isRemoteMode()) {
         setBusy("auth");
         try {
           const authRes = await captureDesktopFeedbackAuth(e.data.pluginId || channel.pluginId);
@@ -513,7 +514,7 @@ function useFeedbackController({
 
   const channel = useMemo(() => resolveFeedbackChannel(status), [status]);
   const directReady = Boolean(channel.directReady && !statusError);
-  const canDesktopBrowserAuth = Boolean(channel.canBrowserAuth && !statusError && supportsDesktopPluginAuth());
+  const canDesktopBrowserAuth = Boolean(channel.canBrowserAuth && !statusError && supportsDesktopPluginAuth() && !relayClient.isRemoteMode());
   const draftComplete = Boolean(draft.title.trim() && draft.description.trim());
   const version = status?.version?.trim() || "";
   const osName = status?.os?.trim() || "";

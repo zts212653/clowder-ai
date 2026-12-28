@@ -18,10 +18,23 @@ const MAX_STICKER_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 let cachedStickers: LocalSticker[] = [];
 let loadedOnce = false;
+let loadedHostId = "";
 let inFlightList: Promise<LocalSticker[]> | null = null;
 const listeners = new Set<(next: LocalSticker[]) => void>();
 
-function setStickersCache(next: LocalSticker[]): LocalSticker[] {
+function ensureStickersHostScope(): void {
+  const curHost = relayClient.getActiveHostId();
+  if (curHost !== loadedHostId) {
+    loadedHostId = curHost;
+    cachedStickers = [];
+    loadedOnce = false;
+    inFlightList = null;
+  }
+}
+
+function setStickersCache(next: LocalSticker[], scopeHostId = relayClient.getActiveHostId()): LocalSticker[] {
+  if (scopeHostId !== relayClient.getActiveHostId()) return next;
+  loadedHostId = scopeHostId;
   cachedStickers = next;
   loadedOnce = true;
   for (const fn of Array.from(listeners)) {
@@ -35,10 +48,12 @@ function setStickersCache(next: LocalSticker[]): LocalSticker[] {
 }
 
 export function getCachedStickers(): LocalSticker[] {
+  ensureStickersHostScope();
   return cachedStickers;
 }
 
 export function hasLoadedStickers(): boolean {
+  ensureStickersHostScope();
   return loadedOnce;
 }
 
@@ -66,10 +81,12 @@ async function parseErrorMessage(res: {
 
 export const stickersApi = {
   listStickers: async (force = false): Promise<LocalSticker[]> => {
+    ensureStickersHostScope();
+    const scopeHost = relayClient.getActiveHostId();
     if (!force && loadedOnce) return cachedStickers;
     if (inFlightList) return inFlightList;
     inFlightList = req<{ stickers?: LocalSticker[] }>("/api/v1/stickers")
-      .then((res) => setStickersCache(res.stickers ?? []))
+      .then((res) => setStickersCache(res.stickers ?? [], scopeHost))
       .finally(() => {
         inFlightList = null;
       });

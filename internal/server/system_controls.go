@@ -87,7 +87,8 @@ func (s *Server) activeWorkingTopicTitles(ctx context.Context) []string {
 }
 
 func (s *Server) handleGetSystemRuntime(w http.ResponseWriter, r *http.Request) {
-	local := localStorageRequest(r)
+	local := isOwnerControlRequest(r)
+	physicalLocal := isLoopbackRequest(r)
 	s.lifecycle.handoverMu.RLock()
 	hoFn := s.lifecycle.handoverFn
 	deferFn := s.lifecycle.deferRestartFn
@@ -104,7 +105,7 @@ func (s *Server) handleGetSystemRuntime(w http.ResponseWriter, r *http.Request) 
 		ListenURL:           strings.TrimSpace(s.browserState.url),
 		SupportsHotHandover: supportsHot,
 		CanRestart:          local && (hoFn != nil || coldFn != nil || deferFn != nil),
-		CanOpenLocalPaths:   local && dataDir != "",
+		CanOpenLocalPaths:   physicalLocal && dataDir != "",
 		PendingIdleRestart:  s.lifecycle.idleRestartPending.Load(),
 		WorkingTopics:       s.activeWorkingTopicTitles(r.Context()),
 	}
@@ -256,7 +257,7 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSystemOpen(w http.ResponseWriter, r *http.Request) {
-	if !localStorageRequest(r) {
+	if !isLoopbackRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("opening local system paths is only available on localhost"))
 		return
 	}

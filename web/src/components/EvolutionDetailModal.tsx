@@ -371,7 +371,7 @@ export function EvolutionDetailModal({
   const modalRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(modalRef);
 
-  const isRemoteContext = Boolean(hostId) || relayClient.isRemoteMode();
+  const isRemoteContext = Boolean(hostId) || relayClient.isRestrictedRemoteMode();
   const ctrl = useEvolutionDetailController({ initialApproval, hostId, isRemoteContext, onUpdated, L });
   const { detail, approval, isDelete, loading, fetchError, legacy403, retryCount, busy, actionError, conflict } = ctrl;
 
