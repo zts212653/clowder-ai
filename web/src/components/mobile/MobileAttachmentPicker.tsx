@@ -20,7 +20,13 @@ export function MobileAttachmentPicker({
   const video = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const title = L("添加附件", "Add attachment");
-  const limit = getAttachmentUploadLimitBytes(relayClient.isRelayOnlyMode()) / (1024 * 1024);
+  const limitBytes = getAttachmentUploadLimitBytes(relayClient.isRelayOnlyMode());
+  const limitHint = Number.isFinite(limitBytes)
+    ? L(
+        `公网中继每个文件最多 ${limitBytes / (1024 * 1024)} MB`,
+        `Up to ${limitBytes / (1024 * 1024)} MB per file via public relay`,
+      )
+    : L("直连模式不限制单个文件大小", "No file size limit over direct connection");
   const options = [
     { ref: photo, Icon: Camera, label: L("拍照", "Take photo") },
     { ref: video, Icon: Video, label: L("录视频", "Record video") },
@@ -71,9 +77,7 @@ export function MobileAttachmentPicker({
             </div>
           ))}
         </div>
-        <div className="m-bs-sec">
-          {L(`每个文件最多 ${limit} MB`, `Up to ${limit} MB per file`)}
-        </div>
+        <div className="m-bs-sec">{limitHint}</div>
       </MobileBottomSheet>
     </>
   );

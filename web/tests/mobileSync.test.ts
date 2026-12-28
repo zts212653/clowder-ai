@@ -403,6 +403,7 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
   const restore = dom.install();
   try {
     await withViteSSR(async (vite) => {
+      const { MobileAttachmentPicker } = (await vite.ssrLoadModule("/src/components/mobile/MobileAttachmentPicker.tsx")) as typeof import("../src/components/mobile/MobileAttachmentPicker.tsx");
       const { MobileComposer } = (await vite.ssrLoadModule("/src/components/mobile/MobileComposer.tsx")) as typeof import("../src/components/mobile/MobileComposer.tsx");
       const { useMobileComposerAttachments } = (await vite.ssrLoadModule("/src/components/mobile/useMobileComposerAttachments.ts")) as typeof import("../src/components/mobile/useMobileComposerAttachments.ts");
       const { relayClient } = (await vite.ssrLoadModule("/src/lib/relayClient.ts")) as typeof import("../src/lib/relayClient.ts");
@@ -456,6 +457,17 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
           assert.match(capture, /\bcapture="environment"/);
           assert.doesNotMatch(capture, /\bmultiple\b/);
         }
+        const directPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.doesNotMatch(directPickerHtml, /Infinity/i, "direct mode picker must not render Infinity MB");
+        assert.match(directPickerHtml, /不限制单个文件大小/);
+        relayOnlyMode = true;
+        const relayPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.match(relayPickerHtml, /8 MB/);
+        relayOnlyMode = false;
 
         await act(async () => { root.render(React.createElement(Harness)); });
 
