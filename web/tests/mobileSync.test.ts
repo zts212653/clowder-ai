@@ -391,8 +391,10 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
       const origDelete = api.deleteAttachment;
       const origHost = relayClient.getActiveHostId;
       const origIsRemote = relayClient.isRemoteMode;
-      let remoteMode = false;
-      relayClient.isRemoteMode = () => remoteMode;
+      const origIsRelayOnly = relayClient.isRelayOnlyMode;
+      let relayOnlyMode = false;
+      relayClient.isRemoteMode = () => relayOnlyMode;
+      relayClient.isRelayOnlyMode = () => relayOnlyMode;
       api.uploadAttachment = async (file: File) => {
         uploaded.push(file.name);
         return { id: "att-1", name: file.name, mimeType: file.type || "video/mp4", size: file.size, isImage: false, isText: false, url: "/api/v1/attachments/att-1" };
@@ -447,23 +449,22 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
         }
         assert.deepEqual(uploaded.splice(0), ["camera.jpg", "camera.jpg"]);
 
-        // Remote mode: 9 MB video rejected with 8 MB / 32 MB hint; 4 MB video accepted.
-        remoteMode = true;
+        // Public relay mode: 9 MB video rejected with 8 MB hint; 4 MB video accepted.
+        relayOnlyMode = true;
         await act(async () => {
           handler.handleFileInputChange({ target: { files: [makeSizedFile("big.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
           handler.handleFileInputChange({ target: { files: [makeSizedFile("short.mp4", "video/mp4", 4 * 1024 * 1024)], value: "" } } as never);
         });
         assert.deepEqual(uploaded, ["short.mp4"]);
-        assert.match(toasts[0] ?? "", /8 MB.*32 MB/);
+        assert.match(toasts[0] ?? "", /8 MB.*无限制/);
 
-        // Direct mode: 9 MB video accepted; 33 MB video rejected with 32 MB hint.
-        remoteMode = false;
+        // Direct LAN / localhost mode: no artificial 8 MB or 32 MB upload ceiling.
+        relayOnlyMode = false;
         await act(async () => {
           handler.handleFileInputChange({ target: { files: [makeSizedFile("lan.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
-          handler.handleFileInputChange({ target: { files: [makeSizedFile("huge.mp4", "video/mp4", 33 * 1024 * 1024)], value: "" } } as never);
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("huge.mp4", "video/mp4", 512 * 1024 * 1024)], value: "" } } as never);
         });
-        assert.deepEqual(uploaded, ["short.mp4", "lan.mov"]);
-        assert.match(toasts[1] ?? "", /32 MB/);
+        assert.deepEqual(uploaded, ["short.mp4", "lan.mov", "huge.mp4"]);
 
         const late = Promise.withResolvers<Awaited<ReturnType<typeof api.uploadAttachment>>>();
         const removed: unknown[] = [];
@@ -473,7 +474,7 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
           return late.promise;
         };
         api.deleteAttachment = async (...args) => { removed.push(args); };
-        remoteMode = true;
+        relayOnlyMode = true;
         relayClient.getActiveHostId = () => "original-host";
         pick();
         handler.removeDraftAttachment(draftRef.current.attachments.at(-1)!);
@@ -489,6 +490,7 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
         api.deleteAttachment = origDelete;
         relayClient.getActiveHostId = origHost;
         relayClient.isRemoteMode = origIsRemote;
+        relayClient.isRelayOnlyMode = origIsRelayOnly;
         await act(async () => { root.unmount(); });
       }
     });

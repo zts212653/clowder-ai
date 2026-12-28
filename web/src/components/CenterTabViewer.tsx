@@ -30,7 +30,7 @@ import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { relayClient } from "../lib/relayClient";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
-import { RelayImage } from "../ui/RelayImage";
+import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import "./CenterTabViewer.css";
 
@@ -227,6 +227,16 @@ function FileTabMediaBody({
 }) {
   const { L } = useI18n();
   const fileActions = useFileActions();
+  const [videoRetry, setVideoRetry] = useState(0);
+  const isVideo = previewKind === "video" && Boolean(data.rawUrl);
+  const remoteBlocked = Boolean(
+    isVideo && relayClient.isRelayOnlyMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+  );
+  const { resolvedUrl: resolvedVideoUrl } = useRelayMediaUrl(
+    isVideo && !remoteBlocked ? data.rawUrl : null,
+    undefined,
+    videoRetry,
+  );
   if (previewKind === "image" && data.rawUrl) {
     return (
       <div className="center-viewer-img-wrap">
@@ -254,16 +264,16 @@ function FileTabMediaBody({
     return <iframe src={data.rawUrl} title={data.name} className="center-viewer-embed" />;
   }
   if (previewKind === "video" && data.rawUrl) {
-    const remoteBlocked = relayClient.isRemoteMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES;
     return (
       <div className="center-viewer-media-wrap">
         <VideoPreviewPlayer
-          src={data.rawUrl}
+          src={resolvedVideoUrl || ""}
           title={data.name}
           sizeBytes={data.size}
           downloadHref={remoteBlocked ? undefined : downloadHref}
           remoteBlocked={remoteBlocked}
           variant="viewer"
+          onRetry={() => setVideoRetry((n) => n + 1)}
           onOpenInDefaultApp={
             fileActions && !relayClient.isRemoteMode()
               ? () => void fileActions.openInDefaultApp(actionPath)

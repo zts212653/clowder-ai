@@ -157,7 +157,7 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
   const { L } = useI18n();
   const { topicId, tab, data, previewKind, actionPath, displayRef, downloadHref, isMd, isHtmlPreviewable, isCodeView, richMode, softWrap, selStart, quoteLabel, copied } = props;
   const videoLimitKind = data
-    ? getVideoSaveWorkLimitKind(previewKind, data.size, relayClient.isRemoteMode(), data.canPublishLocal)
+    ? getVideoSaveWorkLimitKind(previewKind, data.size, relayClient.isRelayOnlyMode(), data.canPublishLocal)
     : null;
   const isRemoteOversizedVideo = videoLimitKind === "remote_oversized";
   const showDownloadBtn = Boolean(
@@ -183,20 +183,10 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
   const saveWorkDisabledReason =
     videoLimitKind === "remote_oversized"
       ? L(
-          "当前远程连接暂不支持处理大视频，请在本机打开。",
-          "This remote connection cannot handle large videos right now. Open it on the host machine.",
+          "当前公网中继连接暂不支持处理大视频，请在局域网直连或本机打开。",
+          "Public relay connections cannot handle large videos. Open it over direct LAN or on the host machine.",
         )
-      : videoLimitKind === "lan_oversized"
-        ? L(
-            "当前非本机连接暂不支持保存超过 64 MiB 的视频，请在本机打开。",
-            "Non-local connections cannot save videos larger than 64 MiB. Open it on the host machine.",
-          )
-        : videoLimitKind === "work_oversized"
-          ? L(
-              "视频超过 1 GiB 作品上限，仍可本机播放和下载。",
-              "Videos larger than 1 GiB cannot be saved as works. Local playback and download remain available.",
-            )
-          : undefined;
+      : undefined;
 
   return (
     <div className="center-viewer-actions">

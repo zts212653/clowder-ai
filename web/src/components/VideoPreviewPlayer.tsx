@@ -97,7 +97,7 @@ export function VideoPreviewPlayer({
 
   const isRemoteBlocked = Boolean(
     remoteBlocked ||
-      (relayClient.isRemoteMode() &&
+      (relayClient.isRelayOnlyMode() &&
         typeof sizeBytes === "number" &&
         sizeBytes > REMOTE_TUNNEL_MAX_VIDEO_BYTES),
   );

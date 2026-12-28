@@ -23,6 +23,7 @@ const (
 	lanPacketPath        = "/friends/v1/packet"
 	lanBundlePath        = "/friends/v1/bundle"
 	lanTunnelPath        = "/friends/v1/tunnel"
+	lanTunnelStreamPath  = "/friends/v1/tunnel/stream"
 	lanHeaderMarker      = "X-Clowder-Friends"
 	lanDialTimeout       = 400 * time.Millisecond
 	lanRequestTimeout    = 3 * time.Second
@@ -260,6 +261,10 @@ func startLANServerWithTunnel(
 	mux := http.NewServeMux()
 	if onTunnel != nil {
 		mux.HandleFunc("GET "+lanTunnelPath, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(lanHeaderMarker, "1")
+			onTunnel(w, r)
+		})
+		mux.HandleFunc("GET "+lanTunnelStreamPath, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(lanHeaderMarker, "1")
 			onTunnel(w, r)
 		})

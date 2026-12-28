@@ -4,8 +4,6 @@ import type { CatGroupView, FriendView, Work } from "../src/lib/api.ts";
 import { workVersionRawUrl } from "../src/lib/api/works.ts";
 import {
   getVideoSaveWorkLimitKind,
-  LAN_MAX_VIDEO_DOWNLOAD_BYTES,
-  MAX_WORK_VIDEO_BYTES,
   REMOTE_TUNNEL_MAX_VIDEO_BYTES,
 } from "../src/lib/fileRef.ts";
 import { canSaveSource } from "../src/lib/saveWork.ts";
@@ -152,11 +150,11 @@ test("canSaveSource excludes remote/re-save URLs and video save limits enforce L
     assert.equal(canSaveSource(src, origin), false, src);
   }
 
-  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES, false, false), null);
-  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES + 1, false, false), "lan_oversized");
-  assert.equal(getVideoSaveWorkLimitKind("video", MAX_WORK_VIDEO_BYTES + 1, false, true), "work_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", 2 * 1024 * 1024 * 1024, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", 2 * 1024 * 1024 * 1024, false, true), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES, true, false), null);
   assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES + 1, true, false), "remote_oversized");
-  assert.equal(getVideoSaveWorkLimitKind("image", MAX_WORK_VIDEO_BYTES + 1, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("image", 2 * 1024 * 1024 * 1024, true, false), null);
 });
 
 test("work live sync preserves dirty title draft, offline share respects hub, and gallery download keeps selector", () => {

@@ -26,6 +26,11 @@ import {
   type OwnedNodeView,
 } from "./relayLanTunnel.ts";
 import {
+  DirectStreamUnsupportedError,
+  sendDirectLanStreamRequest,
+  shouldUseDirectLanStream,
+} from "./relayLanStream.ts";
+import {
   buildHandshakeInitBundle,
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
@@ -103,6 +108,17 @@ class RelayClientManager {
 
   isRelayShell(): boolean { return this.relayShell; }
   isRemoteMode(): boolean { return this.relayShell || this.activeHostId !== ""; }
+  isDirectLan(deviceId?: string): boolean {
+    const targetId = deviceId || this.activeHostId;
+    if (!targetId) return false;
+    const sess = this.sessions.get(targetId);
+    if (sess) return sess.via === "lan";
+    return this.hosts.get(targetId)?.via === "lan";
+  }
+  /** True only when traffic traverses the public/blind relay (false on localhost or direct LAN). */
+  isRelayOnlyMode(deviceId?: string): boolean {
+    return this.isRemoteMode() && !this.isDirectLan(deviceId);
+  }
   getActiveHostId(): string { return this.activeHostId; }
   getSnapshot(): RelayClientSnapshot { return this.snapshot; }
 
@@ -721,10 +737,32 @@ class RelayClientManager {
     return next;
   }
 
-  async request(path: string, init?: RequestInit & { timeoutMs?: number }, deviceId?: string): Promise<TunneledResponse> {
-    const payload = await encodeTunnelRequestPayload(init);
+  async request(
+    path: string,
+    init?: RequestInit & { timeoutMs?: number; stream?: boolean },
+    deviceId?: string,
+  ): Promise<TunneledResponse> {
     const timeoutMs = init?.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 25000;
-    const isIdempotent = payload.method === "GET" || payload.method === "HEAD";
+    const method = (init?.method ?? "GET").toUpperCase();
+    const isIdempotent = method === "GET" || method === "HEAD";
+
+    // Prefer the dedicated binary E2EE stream when connected over direct LAN for binary/large
+    // uploads and media downloads so payloads bypass the 15 MiB JSON WS envelope and never OOM.
+    if (shouldUseDirectLanStream(init)) {
+      const sess = await this.ensureSession(deviceId);
+      if (sess.via === "lan" && sess.directAddr) {
+        try {
+          return await sendDirectLanStreamRequest(sess, path, init);
+        } catch (err) {
+          if (!(err instanceof DirectStreamUnsupportedError)) {
+            throw err;
+          }
+          // Older daemon without /friends/v1/tunnel/stream: seamlessly fall back to control WS.
+        }
+      }
+    }
+
+    const payload = await encodeTunnelRequestPayload(init);
     try {
       return await this.sendTunneledRequest(path, payload, timeoutMs, deviceId);
     } catch (err) {
@@ -788,7 +826,7 @@ class RelayClientManager {
   }
 
   async fetchMedia(path: string, deviceId?: string) {
-    return parseTunneledMediaResponse(await this.request(path, { method: "GET" }, deviceId));
+    return parseTunneledMediaResponse(await this.request(path, { method: "GET", stream: true }, deviceId));
   }
 
   async fetchBlob(path: string, deviceId?: string): Promise<Blob> {

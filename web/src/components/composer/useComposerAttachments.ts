@@ -64,8 +64,8 @@ function enqueueSingleAttachment({
   const isText = Boolean(pastedText) || file.type.startsWith("text/");
   const lines = pastedText ? pastedText.split(/\r?\n/).length : undefined;
 
-  const isRemote = relayClient.isRemoteMode();
-  if (file.size > getAttachmentUploadLimitBytes(isRemote)) {
+  const isRelayOnly = relayClient.isRelayOnlyMode();
+  if (file.size > getAttachmentUploadLimitBytes(isRelayOnly)) {
     onDraftChange((prev) => ({
       ...prev,
       attachments: [
@@ -79,12 +79,7 @@ function enqueueSingleAttachment({
           isText,
           lines,
           status: "error",
-          error: isRemote
-            ? formatAttachmentOversizeMessage(file.name, true)
-            : L(
-                "超过 32 MB（本地文件请复制后粘贴或点回形针选取路径，无需上传）",
-                "Exceeds 32 MB (for local files, paste their path or use the paperclip button instead of uploading)",
-              ),
+          error: formatAttachmentOversizeMessage(file.name, isRelayOnly),
           pastedText,
         },
       ],

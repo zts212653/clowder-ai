@@ -325,7 +325,7 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
   const remoteVideoBlocked = Boolean(
     activeVer &&
       isVideoVersion &&
-      relayClient.isRemoteMode() &&
+      relayClient.isRelayOnlyMode() &&
       activeVer.sizeBytes > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
   );
   const mediaUrl =
