@@ -8,17 +8,17 @@ import (
 // interceptor (deferred activation focus + live maximized work-area clamping).
 // Kept OS-independent so the state machine is unit-tested on all platforms.
 const (
-	winMsgDestroy               uint32 = 0x0002 // WM_DESTROY
-	winMsgActivate              uint32 = 0x0006 // WM_ACTIVATE
-	winMsgSetFocus              uint32 = 0x0007 // WM_SETFOCUS
-	winMsgShowWindow            uint32 = 0x0018 // WM_SHOWWINDOW
-	winMsgSettingChange         uint32 = 0x001A // WM_SETTINGCHANGE
-	winMsgDisplayChange         uint32 = 0x007E // WM_DISPLAYCHANGE
-	winMsgNCCalcSize            uint32 = 0x0083 // WM_NCCALCSIZE
-	winMsgDPIChanged            uint32 = 0x02E0 // WM_DPICHANGED
-	winSPISetWorkArea                  = 0x002F // SPI_SETWORKAREA
-	winActivateInactive                = 0      // WA_INACTIVE
-	winFitFirstShow             uint32 = 0x8000 + 670
+	winMsgDestroy       uint32 = 0x0002 // WM_DESTROY
+	winMsgActivate      uint32 = 0x0006 // WM_ACTIVATE
+	winMsgSetFocus      uint32 = 0x0007 // WM_SETFOCUS
+	winMsgShowWindow    uint32 = 0x0018 // WM_SHOWWINDOW
+	winMsgSettingChange uint32 = 0x001A // WM_SETTINGCHANGE
+	winMsgDisplayChange uint32 = 0x007E // WM_DISPLAYCHANGE
+	winMsgNCCalcSize    uint32 = 0x0083 // WM_NCCALCSIZE
+	winMsgDPIChanged    uint32 = 0x02E0 // WM_DPICHANGED
+	winSPISetWorkArea          = 0x002F // SPI_SETWORKAREA
+	winActivateInactive        = 0      // WA_INACTIVE
+
 	winDeferredWebviewFocus     uint32 = 0x8000 + 668
 	winRefreshMaximisedWorkArea uint32 = 0x8000 + 669
 )
@@ -37,7 +37,6 @@ type winFocusOps struct {
 	isMaximised       func(hwnd uintptr) bool
 	isVisible         func(hwnd uintptr) bool
 	workArea          func(hwnd uintptr, rect *winRect) (winRect, bool)
-	windowRect        func(hwnd uintptr) (winRect, bool)
 	clientScreenRect  func(hwnd uintptr) (winRect, bool)
 	nccalcRect        func(lp uintptr) *winRect
 	setWindowRect     func(hwnd uintptr, rect winRect)
@@ -54,7 +53,6 @@ type trackedWin struct {
 	shouldSkipFocus func() bool
 
 	// UI-thread-only fields (mutated solely inside WndProc on the Win32 UI thread).
-	shown                  bool
 	activatingDepth        int
 	pending                bool
 	pendingGen             uintptr
@@ -147,7 +145,7 @@ func (d *winFocusDeferrer) isMaximisedFrameless(hwnd uintptr, entry *trackedWin)
 func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) {
 	switch msg {
 	case winMsgActivate, winMsgSetFocus, winDeferredWebviewFocus, winMsgDestroy,
-		winMsgNCCalcSize, winRefreshMaximisedWorkArea, winFitFirstShow:
+		winMsgNCCalcSize, winRefreshMaximisedWorkArea:
 	default:
 		if !d.isWorkAreaRefreshTrigger(msg, wp) {
 			return 0, false
@@ -165,34 +163,6 @@ func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintpt
 		entry.pendingGen++
 		d.remove(entry)
 		return 0, false
-
-	case winFitFirstShow:
-		if !entry.frameless || d.ops.isMaximised == nil || d.ops.isMaximised(hwnd) ||
-			(entry.isMinimised != nil && entry.isMinimised()) || (entry.isFullscreen != nil && entry.isFullscreen()) ||
-			d.ops.isVisible == nil || !d.ops.isVisible(hwnd) || d.ops.windowRect == nil || d.ops.workArea == nil || d.ops.setWindowRect == nil {
-			return 0, true
-		}
-		// Wails centres without resizing. Use outer bounds in physical pixels,
-		// matching SetWindowPos even on secondary monitors with negative origins.
-		r, ok := d.ops.windowRect(hwnd)
-		if !ok || r.empty() {
-			return 0, true
-		}
-		work, ok := d.ops.workArea(hwnd, &r)
-		if !ok || work.empty() {
-			return 0, true
-		}
-		fit := r
-		if r.Right-r.Left > work.Right-work.Left {
-			fit.Left, fit.Right = work.Left, work.Right
-		}
-		if r.Bottom-r.Top > work.Bottom-work.Top {
-			fit.Top, fit.Bottom = work.Top, work.Bottom
-		}
-		if fit != r {
-			d.ops.setWindowRect(hwnd, fit)
-		}
-		return 0, true
 
 	case winMsgNCCalcSize:
 		// Clamp maximized frameless client rect to the monitor's live rcWork rather
@@ -300,12 +270,6 @@ func (d *winFocusDeferrer) handleMessage(hwnd uintptr, msg uint32, wp, lp uintpt
 		return 0, true
 
 	default:
-		if msg == winMsgShowWindow && wp != 0 && entry.frameless && !entry.shown {
-			entry.shown = true
-			if d.ops.postMessage != nil && d.ops.isMaximised != nil && !d.ops.isMaximised(hwnd) {
-				d.ops.postMessage(hwnd, winFitFirstShow, 0, 0)
-			}
-		}
 		if d.isWorkAreaRefreshTrigger(msg, wp) && d.isMaximisedFrameless(hwnd, entry) && !entry.workAreaRefreshPending && d.ops.postMessage != nil {
 			entry.workAreaRefreshPending = true
 			d.ops.postMessage(hwnd, winRefreshMaximisedWorkArea, 0, 0)

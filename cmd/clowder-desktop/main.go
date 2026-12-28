@@ -71,6 +71,8 @@ type desktopShell struct {
 	uiMu          sync.Mutex
 	app           *application.App
 	mainWin       *application.WebviewWindow
+	revealWindow  func()
+	trayHidden    func() bool
 	tray          *application.SystemTray
 	bridge        *desktopBridge
 	badgeCtrl     *wailsBadgeController

@@ -172,7 +172,7 @@ func RunFactoryResetAfter(db, nonce string, recoveryPID int) error {
 var rotatedLog = regexp.MustCompile(`^server\.log\.[0-9]+$`)
 
 func removeResetItems(root *os.Root, base string) error {
-	files := []string{base, base + "-wal", base + "-shm", "memory.db", "memory.db-wal", "memory.db-shm", "accounts.json", "friends.json", "relay.json", "feedback.json", "server.json", "storage-cache.json", "server.log", "quiet-restart.json", "handover.json"}
+	files := []string{base, base + "-wal", base + "-shm", base + ".window.json", "memory.db", "memory.db-wal", "memory.db-shm", "accounts.json", "friends.json", "relay.json", "feedback.json", "server.json", "storage-cache.json", "server.log", "quiet-restart.json", "handover.json"}
 	dirs := []string{base + ".commons", base + ".attachments", base + ".works", base + ".visuals", "account-profiles", "library", "companion", "plugins"}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {

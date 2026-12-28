@@ -46,8 +46,8 @@ func TestFactoryResetScope(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "custom.db")
-	keep := []string{"server.log.bak", "other.db", "EBWebView/token", "QuickBrowser/site", "project/.git/config"}
-	remove := []string{"custom.db", "custom.db-wal", "custom.db-shm", "memory.db", "memory.db-shm", "memory.db-wal", "custom.db.commons/a", "custom.db.attachments/a", "custom.db.works/a", "custom.db.visuals/a", "account-profiles/a", "library/backups/a", "companion/a", "plugins/a", "accounts.json", "friends.json", "relay.json", "feedback.json", "server.json", "storage-cache.json", "server.log", "server.log.12", "quiet-restart.json", "handover.json"}
+	keep := []string{"server.log.bak", "other.db", "other.db.window.json", "EBWebView/token", "QuickBrowser/site", "project/.git/config"}
+	remove := []string{"custom.db", "custom.db-wal", "custom.db-shm", "custom.db.window.json", "memory.db", "memory.db-shm", "memory.db-wal", "custom.db.commons/a", "custom.db.attachments/a", "custom.db.works/a", "custom.db.visuals/a", "account-profiles/a", "library/backups/a", "companion/a", "plugins/a", "accounts.json", "friends.json", "relay.json", "feedback.json", "server.json", "storage-cache.json", "server.log", "server.log.12", "quiet-restart.json", "handover.json"}
 	for _, name := range append(keep, remove...) {
 		file(t, filepath.Join(dir, name))
 	}
