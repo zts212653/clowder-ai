@@ -430,6 +430,10 @@ func (s *Server) handleCreateIngressSource(w http.ResponseWriter, r *http.Reques
 		writeErr(w, status, err)
 		return
 	}
+	if len(body.ReplyCommand) > 0 && !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("replyCommand requires a direct loopback request"))
+		return
+	}
 	if err := validateReplyCommand(body.ReplyCommand); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -525,6 +529,10 @@ func (s *Server) handleUpdateIngressSource(w http.ResponseWriter, r *http.Reques
 		next.Enabled = *body.Enabled
 	}
 	if body.ReplyCommand != nil {
+		if !isLoopbackRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("replyCommand requires a direct loopback request"))
+			return
+		}
 		next.ReplyCommand = *body.ReplyCommand
 	}
 

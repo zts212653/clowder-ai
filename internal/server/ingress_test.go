@@ -191,10 +191,14 @@ func TestIngressSourceReplyCommandValidationAndPatch(t *testing.T) {
 	srv, _ := setupIngressTestServer(t)
 	h := srv.Handler()
 
-	// A lone executable is rejected: the reply JSON only reaches the command through argv.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "pilot", "replyCommand": []string{"node", "bridge.mjs"},
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("remote command configuration: %d", rec.Code)
+	}
 	if rec := doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
 		"id": "pilot", "replyCommand": []string{"node"},
-	}); rec.Code != http.StatusBadRequest {
+	}, withLocal); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for single-token replyCommand, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -204,7 +208,7 @@ func TestIngressSourceReplyCommandValidationAndPatch(t *testing.T) {
 	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
 		"id": "pilot", "name": "Pilot",
 		"replyCommand": []string{"node", "pilot.mjs", "send", "--peer", "alice"},
-	}), http.StatusCreated, &created)
+	}, withLocal), http.StatusCreated, &created)
 	if len(created.Source.ReplyCommand) != 5 || created.Source.ReplyCommand[1] != "pilot.mjs" {
 		t.Fatalf("replyCommand not persisted on create: %+v", created.Source.ReplyCommand)
 	}
@@ -227,7 +231,7 @@ func TestIngressSourceReplyCommandValidationAndPatch(t *testing.T) {
 	}
 	mustJSON(t, doReq(t, h, http.MethodPatch, "/api/v1/ingress/sources/pilot", map[string]any{
 		"replyCommand": []string{},
-	}), http.StatusOK, &cleared)
+	}, withLocal), http.StatusOK, &cleared)
 	if len(cleared.Source.ReplyCommand) != 0 {
 		t.Fatalf("expected replyCommand cleared, got %+v", cleared.Source.ReplyCommand)
 	}
@@ -239,7 +243,7 @@ func TestIngressSourceReplyCommandValidationAndPatch(t *testing.T) {
 	}
 	if rec := doReq(t, h, http.MethodPatch, "/api/v1/ingress/sources/pilot", map[string]any{
 		"replyCommand": many,
-	}); rec.Code != http.StatusBadRequest {
+	}, withLocal); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for oversized replyCommand, got %d", rec.Code)
 	}
 }

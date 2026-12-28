@@ -66,8 +66,10 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 
 	tr.persistSessionBinding(msg, initialSeq, didSplit, allSegMsgIDs)
 	tr.publishMessageDoneAndIdle(msg)
-	if tr.channel == store.ChannelPublic {
-		e.forwardIngressReply(context.Background(), tr.tp, msg)
+	if tr.channel == store.ChannelPublic && !didSplit && tr.ctx.Err() == nil {
+		if cmd, payload := e.ingressReply(context.Background(), tr.tp, task.trigger, msg); len(cmd) != 0 {
+			go e.runIngressReplyCommand(cmd, payload)
+		}
 	}
 
 	if tr.handleNonCompleteFinalStatus(msg, sig, totalRetries) {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-// IngressReplyEnv marks a process spawned by forwardIngressReply so nested Clowder
+// IngressReplyEnv marks a reply command so nested Clowder
 // invocations (for example an `emit` inside a reply command) can refuse to loop.
 const IngressReplyEnv = "CLOWDER_INGRESS_REPLY"
 
@@ -39,31 +38,19 @@ type IngressReply struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
-// forwardIngressReply hands a completed public agent reply back to the external
-// system that woke the topic, when that ingress source configures a replyCommand.
-// Fire-and-forget: the turn is already finalized, so failures only log.
-func (e *Engine) forwardIngressReply(ctx context.Context, tp store.Topic, msg store.Message) {
-	if e == nil || msg.ID == "" || tp.ID == "" || tp.ID != msg.TopicID {
-		return
-	}
-	if (msg.Channel != "" && msg.Channel != store.ChannelPublic) || msg.Status != store.StatusComplete || msg.EventMeta != nil {
-		return
-	}
-	if strings.TrimSpace(msg.Content) == "" {
-		return
-	}
-	req, err := e.store.LatestEventMessage(ctx, tp.ID, msg.Seq)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			applog.Warn("engine", "ingress_reply.lookup", "error", err, "topic", tp.ID)
-		}
-		return
+// Only the direct wake owns the reply. Topic history can include later events
+// and unrelated human requests, even before this turn finishes.
+func (e *Engine) ingressReply(ctx context.Context, tp store.Topic, req, msg store.Message) ([]string, IngressReply) {
+	if req.SenderType != store.SenderEvent || req.EventMeta == nil || req.EventMeta.Mode != store.EventModeWake ||
+		req.ID == "" || req.ID != msg.TriggerMessageID || req.TopicID != tp.ID || msg.TopicID != tp.ID ||
+		msg.Channel != store.ChannelPublic || msg.Status != store.StatusComplete || strings.TrimSpace(msg.Content) == "" {
+		return nil, IngressReply{}
 	}
 	src, err := e.store.GetIngressSource(ctx, req.EventMeta.SourceID)
-	if err != nil || len(src.ReplyCommand) == 0 {
-		return
+	if err != nil || !src.Enabled || len(src.ReplyCommand) == 0 {
+		return nil, IngressReply{}
 	}
-	payload := IngressReply{
+	return src.ReplyCommand, IngressReply{
 		SourceID:     src.ID,
 		SourceName:   src.Name,
 		EventType:    req.EventMeta.EventType,
@@ -80,7 +67,6 @@ func (e *Engine) forwardIngressReply(ctx context.Context, tp store.Topic, msg st
 		Content:      msg.Content,
 		CreatedAt:    msg.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
-	go e.runIngressReplyCommand(src.ReplyCommand, payload)
 }
 
 // requestEventBody recovers the bare event body from the stored message, which
@@ -110,12 +96,9 @@ func (e *Engine) runIngressReplyCommand(argv []string, payload IngressReply) {
 	defer cancel()
 	cmd := procutil.CommandContextTree(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(append(raw, '\n'))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.Env = procutil.SetEnv(procutil.WithNonInteractiveGitEnv(os.Environ()), IngressReplyEnv, "1")
 	if err := cmd.Run(); err != nil {
-		applog.Warn("engine", "ingress_reply.fail", "source", payload.SourceID, "message", payload.MessageID,
-			"error", err, "detail", applog.Clip(firstNonEmpty(stderr.String(), stdout.String()), 400))
+		applog.Warn("engine", "ingress_reply.fail", "source", payload.SourceID, "message", payload.MessageID, "error", err)
 		return
 	}
 	applog.Info("engine", "ingress_reply.sent", "source", payload.SourceID, "message", payload.MessageID, "argv0", argv[0])

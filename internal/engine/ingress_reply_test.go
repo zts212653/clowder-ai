@@ -85,7 +85,7 @@ func TestIngressReplyForwardedToSourceCommand(t *testing.T) {
 	if payload.RequestTitle != "查 R42 的登录超时" || payload.RequestBody != "请只读检查 run.log，告诉我第一处报错。" {
 		t.Fatalf("request title/body not recovered: %+v", payload)
 	}
-	if payload.RequestID == "" || payload.RequestID == payload.MessageID {
+	if payload.RequestID != res.MessageID {
 		t.Fatalf("request id must reference the event message, got %+v", payload)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, payload.CreatedAt); err != nil {
@@ -118,51 +118,39 @@ func TestIngressReplyCommandHelper(t *testing.T) {
 	}
 }
 
-// TestIngressReplySkippedWithoutCommandOrEvent guards the two silent paths: a reply
-// in a topic that no external event woke, and an event whose source has no replyCommand.
-// Both must complete the turn normally without spawning anything.
-func TestIngressReplySkippedWithoutCommandOrEvent(t *testing.T) {
+func TestIngressReplyRequiresDirectEnabledWake(t *testing.T) {
 	t.Parallel()
-	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "plain reply"})
-	})
+	eng, st := setupTestEngine(t, func(context.Context, runtime.RunRequest, func(runtime.Event)) {})
 	ctx := context.Background()
-	if _, err := st.CreateIngressSource(ctx, store.IngressSourceSecret{IngressSource: store.IngressSource{
-		ID: "quiet", Name: "Quiet", Enabled: true,
-	}}); err != nil {
-		t.Fatalf("create ingress source: %v", err)
-	}
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "human"}, nil)
+	src, err := st.CreateIngressSource(ctx, store.IngressSourceSecret{IngressSource: store.IngressSource{
+		ID: "pilot", Enabled: true, ReplyCommand: []string{"node", "bridge.mjs"},
+	}})
 	if err != nil {
-		t.Fatalf("create topic: %v", err)
+		t.Fatal(err)
 	}
-	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude hi"}); err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	eng.Wait()
-	msgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil || len(msgs) < 2 {
-		t.Fatalf("expected agent reply stored, got %d (%v)", len(msgs), err)
-	}
-
-	res, err := eng.IngestEvent(ctx, EventInput{
-		SourceID: "quiet", Title: "no cmd", Body: "x", TopicKey: "k", Targets: []string{"claude"}, Mode: store.EventModeWake,
-	})
-	if err != nil || res.Action != "woken" {
-		t.Fatalf("ingest without command: %+v %v", res, err)
-	}
-	eng.Wait()
-	woke, err := st.ListMessages(ctx, res.TopicID, 0)
-	if err != nil {
-		t.Fatalf("list woke topic: %v", err)
-	}
-	var replies int
-	for _, m := range woke {
-		if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
-			replies++
+	tp := store.Topic{ID: "same-topic"}
+	wake := store.Message{ID: "first", TopicID: tp.ID, SenderType: store.SenderEvent,
+		EventMeta: &store.EventMeta{SourceID: src.ID, Mode: store.EventModeWake}}
+	reply := store.Message{TopicID: tp.ID, TriggerMessageID: wake.ID, Channel: store.ChannelPublic,
+		Status: store.StatusComplete, Content: "answer"}
+	check := func(req store.Message, want bool) {
+		t.Helper()
+		cmd, payload := eng.ingressReply(ctx, tp, req, reply)
+		if (len(cmd) != 0) != want || (want && payload.RequestID != wake.ID) {
+			t.Fatalf("trigger %s: command %q payload %+v", req.ID, cmd, payload)
 		}
 	}
-	if replies != 1 {
-		t.Fatalf("expected exactly one completed agent reply, got %d", replies)
+	check(wake, true)
+	later := wake
+	later.ID = "second"
+	check(later, false)
+	human := store.Message{TopicID: tp.ID, ID: "human", SenderType: store.SenderUser}
+	reply.TriggerMessageID = human.ID
+	check(human, false)
+	reply.TriggerMessageID = wake.ID
+	src.Enabled = false
+	if _, err := st.UpdateIngressSource(ctx, store.IngressSourceSecret{IngressSource: src}, false, false); err != nil {
+		t.Fatal(err)
 	}
+	check(wake, false)
 }

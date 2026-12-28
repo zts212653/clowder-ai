@@ -44,6 +44,7 @@ func TestIngressSourceReplyCommandRoundTrip(t *testing.T) {
 
 	// Update with nil ReplyCommand preserves the saved command (PATCH semantics).
 	next := got.IngressSource
+	next.ReplyCommand = nil
 	next.Name = "Pilot Renamed"
 	updated, err := st.UpdateIngressSource(ctx, IngressSourceSecret{IngressSource: next}, false, false)
 	if err != nil {
@@ -81,60 +82,5 @@ func TestIngressSourceReplyCommandRoundTrip(t *testing.T) {
 	}
 	if len(listed) != 2 {
 		t.Fatalf("expected 2 sources, got %d", len(listed))
-	}
-}
-
-func TestLatestEventMessagePicksMostRecentBeforeSeq(t *testing.T) {
-	t.Parallel()
-	st, err := Open(":memory:")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, Topic{Title: "replies"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-	mk := func(sender SenderType, meta *EventMeta, content string) Message {
-		m, err := st.CreateMessage(ctx, Message{
-			TopicID: tp.ID, Channel: ChannelPublic, SenderType: sender, SenderName: "x",
-			Content: content, EventMeta: meta, Status: StatusComplete,
-		})
-		if err != nil {
-			t.Fatalf("create message: %v", err)
-		}
-		return m
-	}
-	first := mk(SenderEvent, &EventMeta{SourceID: "pilot", Title: "R42", ExternalID: "req-1"}, "**R42**\n\nfirst body")
-	mk(SenderAgent, nil, "agent answer to first")
-	second := mk(SenderEvent, &EventMeta{SourceID: "pilot", Title: "R43", ExternalID: "req-2"}, "**R43**\n\nsecond body")
-	after := mk(SenderAgent, nil, "agent answer to second")
-
-	got, err := st.LatestEventMessage(ctx, tp.ID, after.Seq)
-	if err != nil {
-		t.Fatalf("latest: %v", err)
-	}
-	if got.ID != second.ID {
-		t.Fatalf("latest before seq %d = %s, want %s", after.Seq, got.ID, second.ID)
-	}
-	older, err := st.LatestEventMessage(ctx, tp.ID, second.Seq)
-	if err != nil {
-		t.Fatalf("older: %v", err)
-	}
-	if older.ID != first.ID {
-		t.Fatalf("latest before seq %d = %s, want %s", second.Seq, older.ID, first.ID)
-	}
-	anyLatest, err := st.LatestEventMessage(ctx, tp.ID, 0)
-	if err != nil || anyLatest.ID != second.ID {
-		t.Fatalf("latest unbounded = %+v, %v; want %s", anyLatest, err, second.ID)
-	}
-
-	other, err := st.CreateTopic(ctx, Topic{Title: "no events"}, nil)
-	if err != nil {
-		t.Fatalf("create other topic: %v", err)
-	}
-	if _, err := st.LatestEventMessage(ctx, other.ID, 0); err != ErrNotFound {
-		t.Fatalf("expected ErrNotFound for topic without events, got %v", err)
 	}
 }

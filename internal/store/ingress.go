@@ -288,19 +288,6 @@ func (s *Store) TouchIngressSourceLastEvent(ctx context.Context, id string, at t
 	return err
 }
 
-// LatestEventMessage returns the most recent external event message in the topic
-// with seq below beforeSeq (0 = no bound). ErrNotFound when the topic has none.
-func (s *Store) LatestEventMessage(ctx context.Context, topicID string, beforeSeq int64) (Message, error) {
-	if beforeSeq <= 0 {
-		beforeSeq = 1 << 62
-	}
-	return s.querySingleMessage(ctx, s.db, func(cols string) string {
-		return `SELECT ` + cols + ` FROM messages
-			WHERE topic_id = ? AND sender_type = 'event' AND event_meta_json != '' AND seq < ?
-			ORDER BY seq DESC LIMIT 1`
-	}, topicID, beforeSeq)
-}
-
 const (
 	// DefaultEventReceiptRetention bounds webhook idempotency/rate-limit receipts to 30 days.
 	DefaultEventReceiptRetention = 30 * 24 * time.Hour
