@@ -10,6 +10,7 @@ import (
 // ChatSandboxDir keeps projectless turns outside the service cwd. It is shared
 // by the instance and does not restrict filesystem access.
 func ChatSandboxDir(dataPath string) (string, error) {
+	dataPath = strings.TrimSpace(dataPath)
 	if dataPath == "" {
 		return filepath.Join(os.TempDir(), "clowder-scratch"), nil
 	}

@@ -331,8 +331,10 @@ function useAppTopicCoordination(params: {
   }, [setSettingsOpen, setInboxOpen]);
 
   function startNewTopic(projectId?: string | null) {
-    const free = activeTopic && !activeTopic.projects.length && !isCompanionDailyTopic(activeTopic) && !isSocialSidebarTopic(activeTopic);
-    nav.startNewTopic(projectId === undefined && free ? null : projectId);
+    if (projectId === undefined && activeTopic && !isCompanionDailyTopic(activeTopic) && !isSocialSidebarTopic(activeTopic)) {
+      projectId = activeTopic.projects[0]?.id ?? null;
+    }
+    nav.startNewTopic(projectId);
   }
 
   const actions = useTopicActions({
