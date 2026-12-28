@@ -18,6 +18,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -92,6 +93,7 @@ func main() {
 	netproxy.InstallDefaultTransport()
 
 	addr, dataPath := parseDesktopFlags(os.Args[1:])
+	procutil.SanitizeProcessEnvForDaemon()
 	fresh := false
 	if nonce := os.Getenv(resetEnv); nonce != "" {
 		os.Unsetenv(resetEnv)

@@ -200,7 +200,7 @@ function AccountCardQuotaSection({
               <>
                 {canFold && (
                   <span title={acc.quota.error}>
-                    {L("网络异常，保留旧值", "Refresh failed, showing previous values")}
+                    {L("刷新失败，保留旧值", "Refresh failed, showing previous values")}
                   </span>
                 )}
                 <button type="button" onClick={() => onRefreshOne(acc.id)}>

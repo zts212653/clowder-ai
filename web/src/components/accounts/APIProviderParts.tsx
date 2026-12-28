@@ -240,7 +240,7 @@ function APIProviderKeyProbeSection({
           {k.probe?.readAt && <span>{L("更新于 ", "Updated ")}{quotaTime(k.probe.readAt)}</span>}
           {isProbing ? L("更新中…", "Updating…") : k.probe?.error && (
             <>
-              <span title={k.probe.error}>{k.probe.invalid ? k.probe.error : L("网络异常，保留旧值", "Refresh failed, showing previous values")}</span>
+              <span title={k.probe.error}>{k.probe.invalid ? k.probe.error : L("刷新失败，保留旧值", "Refresh failed, showing previous values")}</span>
               <button type="button" onClick={onProbeKey}>{L("重试", "Retry")}</button>
             </>
           )}

@@ -128,6 +128,7 @@ func ScheduleDesktopRelaunch(install *DesktopInstall, delay time.Duration) error
 		script := fmt.Sprintf("sleep %d; i=0; while kill -0 %d >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; \"$@\" >/dev/null 2>&1 &", sec, selfPID)
 		cmd = exec.Command("/bin/sh", append([]string{"-c", script, "relaunch", install.Path}, os.Args[1:]...)...)
 	}
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -197,7 +198,9 @@ func launchDesktopAppOS(install *DesktopInstall, args ...string) error {
 			cmdArgs = append(cmdArgs, "--args")
 			cmdArgs = append(cmdArgs, args...)
 		}
-		out, err := exec.Command("open", cmdArgs...).CombinedOutput()
+		cmd := exec.Command("open", cmdArgs...)
+		cmd.Env = procutil.CleanDaemonEnv(os.Environ())
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))
 			if msg != "" {
@@ -210,12 +213,15 @@ func launchDesktopAppOS(install *DesktopInstall, args ...string) error {
 		_ = EnsureWindowsInstallIntegrity(install.Path, install.CLIBinPath)
 		cmd := exec.Command(install.Path, args...)
 		cmd.Dir = filepath.Dir(install.Path)
+		cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 		if err := cmd.Start(); err != nil {
 			return err
 		}
 		_ = cmd.Process.Release()
 		return nil
 	default:
-		return exec.Command(install.Path, args...).Start()
+		cmd := exec.Command(install.Path, args...)
+		cmd.Env = procutil.CleanDaemonEnv(os.Environ())
+		return cmd.Start()
 	}
 }

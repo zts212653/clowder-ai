@@ -149,10 +149,10 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 	}, nil
 }
 
-// ColdRestartCommand prevents a host-launched helper from inheriting agent identity.
+// ColdRestartCommand prevents a host-launched helper from inheriting agent identity or turn overrides.
 func ColdRestartCommand(exe, data string) *exec.Cmd {
 	cmd := procutil.Command(exe, "restart", "--data", data, "--force", "--cold")
-	cmd.Env = procutil.SetEnv(procutil.SetEnv(os.Environ(), "CLOWDER_AGENT_ID", ""), "CLOWDER_TOPIC_ID", "")
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	return cmd
 }
 

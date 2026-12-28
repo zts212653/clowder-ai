@@ -524,6 +524,7 @@ func spawnWaitIdleRestartHelper(newBinPath, absData, addr, backupBin, desktopPat
 	logPath := serverLogPath(absData)
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	cmd := exec.Command(newBinPath, args...)
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
 	cmd.Stdin = nil
 	if logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		cmd.Stdout = logFile
