@@ -64,6 +64,7 @@ func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLin
 	var out TopicLineageContext
 	rels, err := e.store.ListRelatedTopics(ctx, tp)
 	if err == nil && len(rels) > 0 {
+		rels = filterRSISiblingRelations(tp, rels)
 		if len(rels) > maxLineageRelations {
 			rels = rels[:maxLineageRelations]
 		}
@@ -96,7 +97,37 @@ func (e *Engine) ListSubtopicRelations(ctx context.Context, topicID string) ([]s
 	if err != nil {
 		return nil, err
 	}
-	return e.store.ListRelatedTopics(ctx, tp)
+	rels, err := e.store.ListRelatedTopics(ctx, tp)
+	if err != nil {
+		return nil, err
+	}
+	return filterRSISiblingRelations(tp, rels), nil
+}
+
+// filterRSISiblingRelations hides parallel sibling subtopics from a subtopic whose direct
+// parent is in RSI (Endless) mode, preventing cross-branch copying. Root/parent views and
+// non-RSI families remain untouched.
+func filterRSISiblingRelations(tp store.Topic, rels []store.TopicRelation) []store.TopicRelation {
+	if strings.TrimSpace(tp.SourceTopicID) == "" {
+		return rels
+	}
+	parentEndless := false
+	for _, rel := range rels {
+		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode {
+			parentEndless = true
+			break
+		}
+	}
+	if !parentEndless {
+		return rels
+	}
+	out := make([]store.TopicRelation, 0, len(rels))
+	for _, rel := range rels {
+		if rel.Role != store.TopicRelSibling {
+			out = append(out, rel)
+		}
+	}
+	return out
 }
 
 // SetTopicParent updates a topic's parent link (empty parentTopicID detaches it into a standalone topic)

@@ -154,30 +154,6 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 	if spec := formatAgentRuntimeSpec(self, topic.AgentEfforts); spec != "" {
 		fmt.Fprintf(b, c.runtimeFmt, spec)
 	}
-	if p := strings.TrimSpace(self.Profile.Personality); p != "" {
-		fmt.Fprintf(b, c.personalityFmt, strings.ReplaceAll(p, "\n", " "))
-	}
-	if m := strings.TrimSpace(self.Profile.Moments); m != "" {
-		b.WriteString(c.momentsHeading)
-		for _, line := range strings.Split(m, "\n") {
-			if t := strings.TrimSpace(line); t != "" {
-				fmt.Fprintf(b, "  - %s\n", t)
-			}
-		}
-	}
-	if strings.TrimSpace(self.Profile.Summary) != "" || strings.TrimSpace(self.Profile.Strengths) != "" || strings.TrimSpace(self.Profile.Cautions) != "" {
-		if s := strings.TrimSpace(self.Profile.Summary); s != "" {
-			fmt.Fprintf(b, c.profileWithSumFmt, s)
-		} else {
-			b.WriteString(c.profileEmpty)
-		}
-		if st := strings.TrimSpace(self.Profile.Strengths); st != "" {
-			fmt.Fprintf(b, c.strengthsFmt, strings.ReplaceAll(st, "\n", " "))
-		}
-		if ca := strings.TrimSpace(self.Profile.Cautions); ca != "" {
-			fmt.Fprintf(b, c.cautionsFmt, strings.ReplaceAll(ca, "\n", " "))
-		}
-	}
 	if strings.TrimSpace(topic.ID) != "" {
 		fmt.Fprintf(b, c.topicIDFmt, topic.ID)
 	}
@@ -203,6 +179,38 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 	if c.languageLine != "" {
 		b.WriteString(c.languageLine)
 	}
+}
+
+// formatAgentProfileSections renders the agent's own profile with localized labels.
+// It lives in the dynamic <environment> self item rather than the static SystemPrompt
+// so profile hot-updates never mutate the CLI prompt-cache prefix.
+func formatAgentProfileSections(profile store.AgentProfile, c *systemPromptCopy) string {
+	var b strings.Builder
+	if p := strings.TrimSpace(profile.Personality); p != "" {
+		fmt.Fprintf(&b, c.personalityFmt, strings.ReplaceAll(p, "\n", " "))
+	}
+	if m := strings.TrimSpace(profile.Moments); m != "" {
+		b.WriteString(c.momentsHeading)
+		for _, line := range strings.Split(m, "\n") {
+			if t := strings.TrimSpace(line); t != "" {
+				fmt.Fprintf(&b, "  - %s\n", t)
+			}
+		}
+	}
+	if strings.TrimSpace(profile.Summary) != "" || strings.TrimSpace(profile.Strengths) != "" || strings.TrimSpace(profile.Cautions) != "" {
+		if s := strings.TrimSpace(profile.Summary); s != "" {
+			fmt.Fprintf(&b, c.profileWithSumFmt, s)
+		} else {
+			b.WriteString(c.profileEmpty)
+		}
+		if st := strings.TrimSpace(profile.Strengths); st != "" {
+			fmt.Fprintf(&b, c.strengthsFmt, strings.ReplaceAll(st, "\n", " "))
+		}
+		if ca := strings.TrimSpace(profile.Cautions); ca != "" {
+			fmt.Fprintf(&b, c.cautionsFmt, strings.ReplaceAll(ca, "\n", " "))
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliEnabled bool) {

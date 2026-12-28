@@ -55,7 +55,7 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	h := sha256.New()
 	parts := make([]envPart, 0, 10+len(teammates)+len(in.commonsSchema))
 	parts = append(parts,
-		envPart{key: "self", group: "self", zh: "我的画像", en: "My profile", inSystem: true, body: formatEnvSelfBody(in.self, in.topic.AgentEfforts)},
+		envPart{key: "self", group: "self", zh: "我的画像", en: "My profile", body: formatEnvSelfBody(in.self, c)},
 		envPart{key: "lead", group: "lead", zh: "话题统筹 ID", en: "Topic lead ID", inSystem: true, body: in.topic.LeadAgentID},
 		envPart{key: "title", group: "title", zh: "当前话题", en: "Current Topic", body: formatEnvTopicTitle(in.topic.Title, in.loc)},
 		envPart{key: "rel", group: "rel", zh: "同族活跃话题", en: "Related Active Topics", body: formatEnvRelationsTable(in.lineage.Relations, in.loc)},
@@ -95,21 +95,8 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	return environmentSnapshot{hash: hashBuf.String(), parts: parts}
 }
 
-func formatEnvSelfBody(self store.Agent, topicEfforts map[string]string) string {
-	p := self.Profile
-	fields := [7]string{self.DisplayName, self.Name, p.Personality, p.Moments, p.Summary, p.Strengths, p.Cautions}
-	var b strings.Builder
-	b.Grow(len(self.DisplayName) + len(self.Name) + len(p.Personality) + len(p.Moments) + len(p.Summary) + len(p.Strengths) + len(p.Cautions) + 40)
-	b.WriteString(fields[0])
-	b.WriteByte('\n')
-	b.WriteString(fields[1])
-	b.WriteByte('\n')
-	writeAgentRuntimeSpec(&b, self, topicEfforts)
-	for _, f := range fields[2:] {
-		b.WriteByte('\n')
-		b.WriteString(f)
-	}
-	return b.String()
+func formatEnvSelfBody(self store.Agent, c *systemPromptCopy) string {
+	return formatAgentProfileSections(self.Profile, c)
 }
 
 func formatEnvTopicTitle(rawTitle string, loc i18n.Locale) string {
@@ -540,6 +527,8 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 
 func clearedEnvNotice(key string, loc i18n.Locale) string {
 	switch key {
+	case "self":
+		return i18n.Pick(loc, "（画像已清空）", "(profile cleared)")
 	case "lead":
 		return i18n.Pick(loc, "无（已取消统筹）", "None")
 	case "quota":

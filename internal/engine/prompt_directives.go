@@ -257,7 +257,7 @@ func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale
 }
 
 func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bool, loc i18n.Locale) string {
-	if !topic.EndlessMode || isDM {
+	if !topic.EndlessMode {
 		return ""
 	}
 	c := turnCopyForLocale(loc)
@@ -268,6 +268,9 @@ func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bo
 			lockNote = c.goalLockManual
 		}
 		return fmt.Sprintf(c.goalSetFmt, lockNote, goal)
+	}
+	if isDM {
+		return ""
 	}
 	if strings.TrimSpace(topic.LeadAgentID) != "" && self.ID == topic.LeadAgentID {
 		cliCmd := cliCommandForOS(goruntime.GOOS)

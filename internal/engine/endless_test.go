@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -355,5 +356,55 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	}
 	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") || captured[3].agent != "claude" || strings.Contains(captured[3].prompt, "[RSI 模式 · 初始任务基线") {
 		t.Fatalf("expected round 2 coordinator prompt with goal + drift self-check, got:\n%s", captured[2].prompt)
+	}
+}
+
+func TestEndlessGoalInjectedReadOnlyInSameTopicDM(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var mu sync.Mutex
+	prompts := map[string][]string{}
+	var lockedTopicID string
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		prompts[req.AgentID] = append(prompts[req.AgentID], req.Prompt)
+		mu.Unlock()
+		if strings.Contains(req.Prompt, "同话题第一问") {
+			if _, applied, err := eng.SetTopicEndlessGoal(ctx, lockedTopicID, req.AgentID, "试图篡改目标"); err == nil || applied || !strings.Contains(err.Error(), "私聊") {
+				t.Errorf("expected active DM goal write rejection, got applied=%v err=%v", applied, err)
+			}
+		}
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.AgentID})
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	},
+		store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	)
+	tp := mustTopic(t, st, store.Topic{Title: "DM目标锁死", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "LOCKED_DM_GOAL", EndlessGoalSource: store.EndlessGoalSourceManual})
+	lockedTopicID = tp.ID
+	origin := mustTopic(t, st, store.Topic{Title: "跨话题来源", LeadAgentID: "claude"})
+	dm := func(in PeerDMInput) {
+		if _, err := eng.SendPeerDM(ctx, in); err != nil {
+			t.Fatalf("SendPeerDM: %v", err)
+		}
+		eng.Wait()
+	}
+	dm(PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "同话题第一问"})
+	if sess, _ := st.GetAgentSession(ctx, tp.ID, "codex"); sess.CLISessionID != "sess-codex" {
+		t.Fatalf("expected persisted codex session, got %q", sess.CLISessionID)
+	}
+	dm(PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "同话题续聊"})
+	dm(PeerDMInput{TopicID: tp.ID, FromTopicID: origin.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "跨话题问"})
+	mu.Lock()
+	codex := append([]string(nil), prompts["codex"]...)
+	mu.Unlock()
+	if len(codex) != 3 ||
+		!strings.HasPrefix(codex[0], "[RSI 模式 · 人类锁定目标") || !strings.Contains(codex[0], "LOCKED_DM_GOAL") ||
+		!strings.HasPrefix(codex[1], "[RSI 模式 · 人类锁定目标") || !strings.Contains(codex[1], "LOCKED_DM_GOAL") ||
+		strings.Contains(codex[2], "[RSI 模式 ·") || strings.Contains(codex[2], "LOCKED_DM_GOAL") {
+		t.Fatalf("unexpected DM prompts: %+v", codex)
+	}
+	if got := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, true, i18n.LocaleZhCN); got != "" {
+		t.Fatalf("DM must not prompt goal drafting, got %q", got)
 	}
 }
