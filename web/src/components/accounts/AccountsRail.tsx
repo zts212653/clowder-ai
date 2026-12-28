@@ -162,7 +162,7 @@ export function AccountsRail({
               type="button" className="acct-unlogged-toggle" aria-expanded={isUnloggedExpanded}
               onClick={() => setShowUnlogged((v) => !v)}
             >
-              <span>{L(`未登录（${unloggedAdapters.length}）`, `Not signed in (${unloggedAdapters.length})`)}</span>
+              <span>{L(`未添加账号（${unloggedAdapters.length}）`, `No accounts (${unloggedAdapters.length})`)}</span>
               <ChevronDown size={12} className={`acct-unlogged-chev${isUnloggedExpanded ? " is-open" : ""}`} />
             </button>
             {isUnloggedExpanded && unloggedAdapters.map((adp) => (

@@ -10,6 +10,7 @@ import { AccountsRail } from "./accounts/AccountsRail";
 import { AddAccountModal } from "./accounts/AddAccountModal";
 import { PlatformAccountsWorkspace } from "./accounts/PlatformAccountsWorkspace";
 import {
+  canAddAccount,
   platformAdapters,
   type AddEntityKind,
   type AddModalRequest,
@@ -43,7 +44,11 @@ function useAccountsViewModel(state: ReturnType<typeof useAccountsSnapshot>) {
     return m;
   }, [accounts]);
 
-  const nativeAdapters = useMemo(() => platformAdapters(adapters, accounts), [adapters, accounts]);
+  const dismissedLive = state.snap?.dismissedLive;
+  const nativeAdapters = useMemo(
+    () => platformAdapters(adapters, accounts, dismissedLive),
+    [adapters, accounts, dismissedLive],
+  );
 
   const loggedAdapters = useMemo(
     () => nativeAdapters.filter((a) => (accountsByAdapter.get(a.id)?.length ?? 0) > 0),
@@ -61,7 +66,7 @@ function useAccountsViewModel(state: ReturnType<typeof useAccountsSnapshot>) {
   }, [nativeAdapters, accountsByAdapter, loggedAdapters.length]);
 
   const addableAdapters = useMemo(
-    () => [...nativeAdapters].sort((a, b) => Number(b.installed) - Number(a.installed)),
+    () => nativeAdapters.filter(canAddAccount).sort((a, b) => Number(b.installed) - Number(a.installed)),
     [nativeAdapters],
   );
 
@@ -266,12 +271,10 @@ function useAccountsRailHandlers(
       keyTargetProvider?: APIProviderView | null,
       lockAdapter = false,
     ) => {
-      const target =
-        adapterId ||
-        vm.currentAdapterId ||
-        vm.loggedAdapters[0]?.id ||
-        vm.addableAdapters[0]?.id ||
-        "codex";
+      const preferred = adapterId || vm.currentAdapterId;
+      const target = vm.addableAdapters.some((a) => a.id === preferred)
+        ? preferred
+        : vm.addableAdapters[0]?.id ?? "codex";
       setAddModal({
         adapterId: target,
         mode,
@@ -281,7 +284,7 @@ function useAccountsRailHandlers(
         lockAdapter: lockAdapter && !keyTargetProvider,
       });
     },
-    [vm.currentAdapterId, vm.loggedAdapters, vm.addableAdapters, selection.kind, setAddModal],
+    [vm.currentAdapterId, vm.addableAdapters, selection.kind, setAddModal],
   );
 
   const handleSelectAdapter = useCallback(
