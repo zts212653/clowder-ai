@@ -167,6 +167,42 @@ func TestExecuteRejectsLegacyInvalidProjectPathsWithoutRunningAgent(t *testing.T
 	}
 }
 
+func TestFreeTopicWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	data := filepath.Join(t.TempDir(), "test.db")
+	var calls int
+	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		calls++
+		if req.Cwd != data+".scratch" || strings.Contains(req.SystemPrompt, req.Cwd) {
+			t.Errorf("unexpected free topic cwd or prompt: %q", req.Cwd)
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	})
+	eng.SetCLIEnv("", "", data)
+	post := func() {
+		tp, err := st.CreateTopic(ctx, store.Topic{Title: "Free"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude run"}); err != nil {
+			t.Fatal(err)
+		}
+		eng.Wait()
+	}
+	post()
+	if err := os.Remove(data + ".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(data+".scratch", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	post()
+	if calls != 1 {
+		t.Fatalf("ran %d times", calls)
+	}
+}
+
 func TestValidateScheduleProjectPathsRejectsRelativeAndRoot(t *testing.T) {
 	t.Parallel()
 	rootPath := "/"

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { hasTemplateTargetFields } from "../../lib/agentTemplates";
 import { api, type AgentProfile, type RoleTemplate } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { Checkbox } from "../../ui/Checkbox";
 import "./AgentTemplates.css";
 
 interface RoleTemplatePickerProps {
@@ -139,14 +140,13 @@ export function RoleTemplatePicker({
               <div className="tpl-compare-line">{selected.cautions}</div>
             </div>
           </div>
-          <label className="tpl-confirm-check">
-            <input
-              type="checkbox"
-              checked={confirmReplace}
-              onChange={(e) => setConfirmReplace(e.target.checked)}
-            />
-            <span>{L("确认替换上述三项内容", "Confirm replacing these three fields")}</span>
-          </label>
+          <Checkbox
+            className="tpl-confirm-check"
+            checked={confirmReplace}
+            onChange={setConfirmReplace}
+          >
+            {L("确认替换上述三项内容", "Confirm replacing these three fields")}
+          </Checkbox>
         </div>
       )}
 

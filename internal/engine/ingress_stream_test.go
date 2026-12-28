@@ -91,6 +91,31 @@ func TestIngressReplySteer(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("no turn")
 		}
+		if split {
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				eng.mu.Lock()
+				slot := eng.slots[slotKey{topicID: first.TopicID, agentID: "claude"}]
+				var seg *runSegment
+				if slot != nil {
+					seg = slot.activeSeg
+				}
+				eng.mu.Unlock()
+				progressed := false
+				if seg != nil {
+					seg.mu.Lock()
+					progressed = seg.hasProgress
+					seg.mu.Unlock()
+				}
+				if progressed {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("engine did not ingest pre-steer delta in time")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
 		in.TopicID = first.TopicID
 		in.Body = "two"
 		in.SourceID = "other"
@@ -115,6 +140,72 @@ func TestIngressReplySteer(t *testing.T) {
 				t.Fatalf("misrouted %+v", r)
 			}
 		}
+	}
+}
+
+func TestRunSegmentSteerAfterPreSteerPromotionSplitsCleanly(t *testing.T) {
+	t.Parallel()
+	for _, commitFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "output_before_commit", true: "commit_before_output"}[commitFirst], func(t *testing.T) {
+			ctx := context.Background()
+			eng, st := setupTestEngine(t, nil)
+			tp := mustTopicTitle(t, st, "steer-promote-race")
+			first, err := st.CreateMessage(ctx, store.Message{
+				TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderEvent, SenderName: "ci", Content: "one", Status: store.StatusComplete,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial, err := st.CreateMessage(ctx, store.Message{
+				TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude", SenderName: "Claude",
+				Status: store.StatusStreaming, TriggerMessageID: first.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seg := newRunSegment(eng, nil, queuedTask{topicID: tp.ID, agentID: "claude"}, initial, store.ChannelPublic, newStreamBuffer(tp.ID, initial.ID))
+
+			// Steer event is persisted in SQLite before beginSteer runs, raising LatestVisiblePublicSeq above initial.Seq.
+			second, err := st.CreateMessage(ctx, store.Message{
+				TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderEvent, SenderName: "other", Content: "two", Status: store.StatusComplete,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Pre-steer first token arrives between DB insert and beginSteer, promoting seg.msg past second.Seq while keeping first.ID.
+			seg.appendTextDelta("first", 0)
+			if seg.msg.Seq <= second.Seq || seg.msg.TriggerMessageID != first.ID {
+				t.Fatalf("expected pre-steer promotion past steer seq(%d), got seq=%d trigger=%s", second.Seq, seg.msg.Seq, seg.msg.TriggerMessageID)
+			}
+
+			tok := seg.beginSteerWithMeta(second.ID, nil)
+			if commitFirst {
+				if !seg.commitSteerWithMeta(tok, second.ID, nil) {
+					t.Fatal("commitSteerWithMeta returned false")
+				}
+				seg.appendTextDelta("second", 0)
+			} else {
+				seg.appendTextDelta("second", 0)
+				if !seg.commitSteerWithMeta(tok, second.ID, nil) {
+					t.Fatal("commitSteerWithMeta returned false")
+				}
+			}
+
+			if seg.msg.TriggerMessageID != second.ID || len(seg.allMsgIDs) != 2 {
+				t.Fatalf("expected rotated segment trigger=%s (2 msgs), got trigger=%s msgIDs=%v", second.ID, seg.msg.TriggerMessageID, seg.allMsgIDs)
+			}
+			firstReply, err := st.GetMessage(ctx, seg.allMsgIDs[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if firstReply.TriggerMessageID != first.ID || firstReply.Content != "first" {
+				t.Fatalf("unexpected first segment: trigger=%s content=%q", firstReply.TriggerMessageID, firstReply.Content)
+			}
+			if got, _, _, _ := seg.sb.snapshot(); got != "second" {
+				t.Fatalf("unexpected second segment content: %q", got)
+			}
+		})
 	}
 }
 

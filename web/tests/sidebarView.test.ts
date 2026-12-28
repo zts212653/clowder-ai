@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyProjectGroupToTopics,
+  freeTopicProject,
   beginReorderAttempt,
   buildSidebarProjectGroups,
   canDragCrossGroupInProject,
@@ -27,7 +29,7 @@ import { makeTopic } from "./_helpers.ts";
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
 const P_B = { id: "p-heinote", name: "heinote", path: "/repos/heinote", createdAt: "" };
 
-test("primary project grouping places M:N topics once under projects[0] and unassigned last", () => {
+test("primary project grouping places M:N topics once under projects[0] and ranks free topics by activity", () => {
   const multi = makeTopic({
     id: "t-multi",
     projects: [P_A, P_B],
@@ -54,18 +56,17 @@ test("primary project grouping places M:N topics once under projects[0] and unas
     collapsedParentIds: {},
   });
 
-  // Even though solo has the newest timestamp, unassigned bucket always stays last.
   assert.deepEqual(
     groups.map((g) => g.id),
-    ["p-clowder", "p-heinote", NO_PROJECT_GROUP_ID],
+    [NO_PROJECT_GROUP_ID, "p-clowder", "p-heinote"],
   );
   // Multi-project topic appears only once (in p-clowder, NOT duplicated in p-heinote).
   assert.deepEqual(
-    groups[0].tree.units.map((u) => u.topic?.id),
+    groups[1].tree.units.map((u) => u.topic?.id),
     ["t-multi"],
   );
   assert.deepEqual(
-    groups[1].tree.units.map((u) => u.topic?.id),
+    groups[2].tree.units.map((u) => u.topic?.id),
     ["t-b"],
   );
 });
@@ -248,6 +249,20 @@ test("collectReorderedTopicIdsForZone collects branch families cleanly and merge
     ["p-c", "p-a"],
   );
   assert.deepEqual(merged, ["p-hidden", "p-c", "p-b", "p-a"]);
+});
+
+test("free groups survive reorder and group updates without attaching a project", () => {
+  const free = freeTopicProject(["Notes"]);
+  const projectOrder = mergeReorderedProjectOrder([P_A.id, free.id], [free.id, P_A.id]);
+  const opts = { projects: [P_A, free], projectOrder, collapsedProjectIds: {}, collapsedParentIds: {}, sortBy: "activity" as const };
+  const rows = [makeTopic({ id: "free", projects: [] }), makeTopic({ id: "repo", projects: [P_A] })];
+  const updated = applyProjectGroupToTopics(rows, free, new Map([["free", "Notes"]]));
+  assert.deepEqual(updated[0].projects, []);
+  assert.deepEqual(selectedGroupTopics(updated, free.id, ["free", "repo"]), [updated[0]]);
+  const groups = buildSidebarProjectGroups(updated, opts);
+  assert.deepEqual(groups.map((g) => g.id), [free.id, P_A.id]);
+  assert.deepEqual(groups[0].sections[0].topics, [updated[0]]);
+  assert.equal(buildSidebarProjectGroups([], opts)[0].sections[0].name, "Notes");
 });
 
 test("manual groups keep empty and single-topic sections without duplicating rows", () => {

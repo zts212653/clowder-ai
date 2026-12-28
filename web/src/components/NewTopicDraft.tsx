@@ -146,7 +146,7 @@ function DraftDirectoryPicker({
         title={
           selectedProject
             ? L(`主工作目录：${selectedProject.path}`, `Primary folder: ${selectedProject.path}`)
-            : L("纯对话（不关联本地目录）", "Chat only (no local folder)")
+            : L("自由话题（不关联目录）", "Free Topics (no folder)")
         }
         onClick={() => setPickerOpen((v) => !v)}
       >
@@ -160,7 +160,7 @@ function DraftDirectoryPicker({
             {selectedProject ? L("工作目录", "Folder") : L("模式", "Mode")}
           </span>
           <span className="draft-dir-name">
-            {selectedProject ? selectedProject.name : L("纯对话（不关联目录）", "Chat only (no folder)")}
+            {selectedProject ? selectedProject.name : L("自由话题（不关联目录）", "Free Topics (no folder)")}
           </span>
           {selectedProject && (
             <span className="draft-dir-path">{shortenHomePath(selectedProject.path)}</span>
@@ -356,15 +356,15 @@ function useNewTopicDraftSelection({
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!presetProject || presetProject.tick <= 0) return;
-    userPickedProjectRef.current = true;
-    setSelectedProjectId(presetProject.projectId);
+    userPickedProjectRef.current = Boolean(presetProject);
+    if (presetProject) setSelectedProjectId(presetProject.projectId);
   }, [presetProject]);
   useEffect(() => {
     if (!userPickedProjectRef.current) {
       setSelectedProjectId(resolveInitialNewTopicProjectId({ projects, topics }));
     }
-  }, [projects, topics]);
+  }, [projects, topics, presetProject]);
+
   useEffect(() => {
     if (!userPickedLeadRef.current) {
       setLeadAgentId(resolveInitialNewTopicLeadAgentId({ agents, topics }));

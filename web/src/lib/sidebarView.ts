@@ -1,4 +1,4 @@
-import type { Topic } from "./api";
+import type { Project, Topic } from "./api";
 import { formatLocaleTag, tr } from "./i18n.ts";
 import {
   compareActivityTimestampsDesc,
@@ -183,6 +183,22 @@ export function getPrimaryProjectId(topic: Topic): string {
   return topic.projects.length > 0 && topic.projects[0]?.id
     ? topic.projects[0].id
     : NO_PROJECT_GROUP_ID;
+}
+
+export function freeTopicProject(topicGroups: string[] = []): Project {
+  return { id: NO_PROJECT_GROUP_ID, name: tr("自由话题", "Free Topics"), path: "", createdAt: "", topicGroups };
+}
+
+export function applyProjectGroupToTopics(
+  list: Topic[],
+  project: Project,
+  changes: Map<string, string | undefined>,
+): Topic[] {
+  return list.map((t) =>
+    getPrimaryProjectId(t) === project.id
+      ? { ...t, projects: project.id === NO_PROJECT_GROUP_ID ? t.projects : [project, ...t.projects.slice(1)], groupName: changes.get(t.id) ?? t.groupName }
+      : t,
+  );
 }
 
 export interface FolderTopicIndicators {
@@ -412,13 +428,13 @@ export function formatPinnedOriginInfo(topic: Topic): {
   const hasProject = topic.projects.length > 0 && Boolean(topic.projects[0]?.id);
   const baseName = hasProject
     ? topic.projects[0].name || topic.projects[0].id
-    : tr("未关联项目", "No Project");
+    : tr("自由话题", "Free Topics");
   const extraCount = hasProject ? Math.max(0, topic.projects.length - 1) : 0;
   const groupName = topic.groupName?.trim() || "";
   const label = groupName ? `${baseName} · ${groupName}` : baseName;
   const fullProjects = hasProject
     ? topic.projects.map((p) => p.name || p.id).join(" + ")
-    : tr("未关联项目", "No Project");
+    : tr("自由话题", "Free Topics");
   const tooltip = groupName ? `${fullProjects} · ${groupName}` : fullProjects;
   return { shortLabel: baseName, label, extraCount, tooltip };
 }
@@ -429,7 +445,6 @@ export function formatPinnedOriginInfo(topic: Topic): {
  * - Pinned topics are passed separately via `opts.pinnedTopics` so counts reflect
  *   only remaining unpinned topics while keeping all-pinned projects/groups reachable.
  * - Within each project group, tag/subtopic trees remain enabled with visual depth capped at 1.
- * - Unassigned topics gather in a quiet trailing "未关联项目" bucket.
  */
 export function buildSidebarProjectGroups(
   topics: Topic[],
@@ -462,7 +477,7 @@ export function buildSidebarProjectGroups(
     } else {
       const name =
         pid === NO_PROJECT_GROUP_ID
-          ? tr("未关联项目", "No Project")
+          ? tr("自由话题", "Free Topics")
           : (t.projects[0]?.name || pid);
       buckets.set(pid, { name, topics: [t] });
     }
@@ -553,9 +568,6 @@ export function buildSidebarProjectGroups(
   }
 
   groups.sort((a, b) => {
-    if (a.id === NO_PROJECT_GROUP_ID && b.id !== NO_PROJECT_GROUP_ID) return 1;
-    if (b.id === NO_PROJECT_GROUP_ID && a.id !== NO_PROJECT_GROUP_ID) return -1;
-
     const ra = orderRank.get(a.id);
     const rb = orderRank.get(b.id);
     if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
@@ -626,21 +638,20 @@ export function mergeReorderedProjectOrder(
   prevOrder: string[],
   visibleReorderedIds: string[],
 ): string[] {
-  const cleaned = visibleReorderedIds.filter((id) => id !== NO_PROJECT_GROUP_ID);
-  const cleanedSet = new Set(cleaned);
+  const visibleSet = new Set(visibleReorderedIds);
   const out: string[] = [];
   let cursor = 0;
   for (const id of prevOrder) {
-    if (cleanedSet.has(id)) {
-      if (cursor < cleaned.length) {
-        out.push(cleaned[cursor++]);
+    if (visibleSet.has(id)) {
+      if (cursor < visibleReorderedIds.length) {
+        out.push(visibleReorderedIds[cursor++]);
       }
-    } else if (id !== NO_PROJECT_GROUP_ID) {
+    } else {
       out.push(id);
     }
   }
-  while (cursor < cleaned.length) {
-    out.push(cleaned[cursor++]);
+  while (cursor < visibleReorderedIds.length) {
+    out.push(visibleReorderedIds[cursor++]);
   }
   return out;
 }
@@ -654,7 +665,7 @@ export function selectedGroupTopics(
   const idSet = ids instanceof Set ? ids : new Set(ids);
   return pool.filter(
     (t) =>
-      t.projects[0]?.id === projectId &&
+      getPrimaryProjectId(t) === projectId &&
       idSet.has(t.id) &&
       (targetGroup === undefined || t.groupName !== targetGroup),
   );

@@ -6,6 +6,7 @@ import { useI18n } from "../lib/i18n";
 import { openExternalLink } from "../lib/openRouter";
 import { relayClient } from "../lib/relayClient";
 import { useUIStyle } from "../lib/uiStyle";
+import { Checkbox } from "../ui/Checkbox";
 import {
   appendAdoptedAnalysis,
   buildAnalysisInstruction,
@@ -161,42 +162,38 @@ function FeedbackFormFields({
       </div>
 
       <div className="feedback-env-opts" aria-label={L("环境信息", "Environment")}>
-        <label className="feedback-check">
-          <input
-            type="checkbox"
-            checked={hasVersion && draft.includeVersion}
-            disabled={!hasVersion || inputLocked}
-            onChange={(e) => patchDraft({ includeVersion: e.target.checked })}
-          />
-          <span>
-            {L("猫咖版本", "Clowder version")}{" "}
-            <strong>
-              {hasVersion
-                ? feedbackVersionLabel(version)
-                : statusLoading
-                  ? L("检测中…", "Detecting…")
-                  : L("暂不可用", "Unavailable")}
-            </strong>
-          </span>
-        </label>
-        <label className="feedback-check">
-          <input
-            type="checkbox"
-            checked={hasOS && draft.includeOS}
-            disabled={!hasOS || inputLocked}
-            onChange={(e) => patchDraft({ includeOS: e.target.checked })}
-          />
-          <span>
-            {L("操作系统", "OS")}{" "}
-            <strong>
-              {hasOS
-                ? feedbackOSLabel(osName)
-                : statusLoading
-                  ? L("检测中…", "Detecting…")
-                  : L("暂不可用", "Unavailable")}
-            </strong>
-          </span>
-        </label>
+        <Checkbox
+          className="feedback-check"
+          size="sm"
+          checked={hasVersion && draft.includeVersion}
+          disabled={!hasVersion || inputLocked}
+          onChange={(checked) => patchDraft({ includeVersion: checked })}
+        >
+          {L("猫咖版本", "Clowder version")}{" "}
+          <strong>
+            {hasVersion
+              ? feedbackVersionLabel(version)
+              : statusLoading
+                ? L("检测中…", "Detecting…")
+                : L("暂不可用", "Unavailable")}
+          </strong>
+        </Checkbox>
+        <Checkbox
+          className="feedback-check"
+          size="sm"
+          checked={hasOS && draft.includeOS}
+          disabled={!hasOS || inputLocked}
+          onChange={(checked) => patchDraft({ includeOS: checked })}
+        >
+          {L("操作系统", "OS")}{" "}
+          <strong>
+            {hasOS
+              ? feedbackOSLabel(osName)
+              : statusLoading
+                ? L("检测中…", "Detecting…")
+                : L("暂不可用", "Unavailable")}
+          </strong>
+        </Checkbox>
       </div>
     </>
   );

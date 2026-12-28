@@ -290,7 +290,7 @@ function FolderPickerNoneRow({
       >
         <MessageSquare size={14} className={noneSelected ? "fp-ico-accent" : "fp-ico"} />
         <span className="fp-item-text">
-          <span className="fp-item-name">{L("纯对话（不关联目录）", "Chat only (no folder)")}</span>
+          <span className="fp-item-name">{L("自由话题（不关联目录）", "Free Topics (no folder)")}</span>
           <span className="fp-item-sub">{L("自由问答", "General Q&A")}</span>
         </span>
         {noneSelected && (
@@ -622,7 +622,7 @@ function createFolderSearchKeyHandler(
 /**
  * Layered folder picker popover:
  * - Top: quiet filter input with ↑↓ ↵ keyboard navigation
- * - Middle: optional "纯对话（不关联目录）" row + "最近常用" / "全部已挂目录" grouping + right-aligned paths
+ * - Middle: optional "自由话题（不关联目录）" row + "最近常用" / "全部已挂目录" grouping + right-aligned paths
  * - Bottom: full-width native OS folder picker (gracefully falls back to 2-view dir browser if unsupported)
  */
 export function FolderPickerPopover(props: FolderPickerPopoverProps) {

@@ -8,6 +8,7 @@ import {
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AgentHandChips } from "./LibraryAgentIcons";
+import { Checkbox } from "../../ui/Checkbox";
 import { SelectField } from "../../ui/SelectField";
 import {
   getMcpTransportOptions,
@@ -316,15 +317,13 @@ export function McpFormModal({
           </div>
         )}
         <div className="modal-foot lib-modal-foot is-split">
-          <label className="lib-check-label">
-            <input
-              type="checkbox"
-              checked={form.local}
-              disabled={busy || loadingDetail || detailLoadFailed}
-              onChange={(e) => patchForm({ local: e.target.checked }, "local")}
-            />
-            <span>{L("仅本机有效（local）", "Local only")}</span>
-          </label>
+          <Checkbox
+            checked={form.local}
+            disabled={busy || loadingDetail || detailLoadFailed}
+            onChange={(checked) => patchForm({ local: checked }, "local")}
+          >
+            {L("仅本机有效（local）", "Local only")}
+          </Checkbox>
           <div className="lib-modal-foot-acts">
             <button type="button" className="btn ghost btn-sm" onClick={onClose}>
               {L("取消", "Cancel")}

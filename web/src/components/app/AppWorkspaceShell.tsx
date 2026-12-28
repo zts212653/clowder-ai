@@ -24,7 +24,9 @@ const SchedulesView = lazy(() =>
   import("../SchedulesView").then((m) => ({ default: m.SchedulesView })),
 );
 import { AppModals } from "./AppModals";
-import { GroupCreateModal } from "../groups/GroupCreateModal";
+const GroupCreateModal = lazy(() =>
+  import("../groups/GroupCreateModal").then((m) => ({ default: m.GroupCreateModal })),
+);
 import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
@@ -188,6 +190,7 @@ function AppSidebarSlot({
         onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
         onRegisterProjectPath={actions.handleRegisterProjectPath}
         projects={workspace.projects}
+        unassignedTopicGroups={workspace.unassignedTopicGroups}
         width={prefs.effectiveSidebarWidth}
         topics={workspace.topics}
         archivedTopics={workspace.archivedTopics}
@@ -257,17 +260,19 @@ function AppSidebarSlot({
         onReset={() => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, SIDEBAR_WIDTH_SPEC.defaultWidth))}
       />
       {createGroupOpen && (
-        <GroupCreateModal
-          mode="create"
-          friends={extras.friendsSnapshot?.friends ?? []}
-          agents={workspace.agents}
-          onClose={() => setCreateGroupOpen(false)}
-          onCreated={(created) => {
-            void extras.refreshGroups();
-            void workspace.refreshTopics();
-            if (created.topicId) nav.openTopicById(created.topicId);
-          }}
-        />
+        <Suspense fallback={null}>
+          <GroupCreateModal
+            mode="create"
+            friends={extras.friendsSnapshot?.friends ?? []}
+            agents={workspace.agents}
+            onClose={() => setCreateGroupOpen(false)}
+            onCreated={(created) => {
+              void extras.refreshGroups();
+              void workspace.refreshTopics();
+              if (created.topicId) nav.openTopicById(created.topicId);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

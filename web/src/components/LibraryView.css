@@ -869,15 +869,6 @@
   color: var(--ink-3);
 }
 
-.lib-check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.89286rem;
-  color: var(--ink);
-  cursor: pointer;
-}
-
 .lib-summary-box {
   padding: 10px 12px;
   border-radius: 9px;

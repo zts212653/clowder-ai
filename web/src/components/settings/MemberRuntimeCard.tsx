@@ -7,6 +7,7 @@ import { useI18n } from "../../lib/i18n";
 import { supportsFast } from "../../lib/memberDraft";
 import { dshRoute, formatEffortDefaultTag, formatEffortShort, formatEffortTooltip, resolveEffortTier, resolveModelOption, shortenModelLabel } from "../../lib/topicEffort";
 import { HarnessGlyph, getHarnessInfo } from "../../ui/AgentAvatar";
+import { Checkbox } from "../../ui/Checkbox";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import {
   ModelPickerPopover,
@@ -238,13 +239,12 @@ function MemberAdvancedDetails({
             />
           </div>
         </div>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.89286rem", cursor: "pointer" }}>
-          <input
-            type="checkbox" checked={draft.available}
-            onChange={(e) => updateMemberDraft({ ...draft, available: e.target.checked }, aliasesText, true)}
-          />
-          <span>{L("启用此成员", "Enable this member")}</span>
-        </label>
+        <Checkbox
+          checked={draft.available}
+          onChange={(checked) => updateMemberDraft({ ...draft, available: checked }, aliasesText, true)}
+        >
+          {L("启用此成员", "Enable this member")}
+        </Checkbox>
       </div>
     </details>
   );

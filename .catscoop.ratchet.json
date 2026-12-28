@@ -11,29 +11,23 @@
     "stateBuffer": 3,
     "maxCouplingEdges": 14,
     "maxCycleNodes": 0,
-    "maxDupLines": 700,
+    "maxDupLines": 418,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 192
   },
   "files": {
-    "cmd/clowder-desktop/notify_bridge.go": 1159,
+    "cmd/clowder-desktop/notify_bridge.go": 1115,
     "cmd/clowder/library.go": 871,
-    "internal/accounts/runtime_profile.go": 919,
     "internal/cliupdate/manager.go": 827,
     "internal/plugins/installer.go": 803,
-    "internal/updater/release.go": 934,
     "internal/usage/quotas.go": 993
   },
   "fileBytesKB": {
     "web/src/components/StorageSettingsTab.tsx": 37.6
   },
   "funcs": {},
-  "webStates": {
-    "web/src/components/settings/useMembersDraft.ts": 27,
-    "web/src/hooks/useWorkspaceData.ts": 31
-  },
   "custom": {
     "agentsMdKB": {
       "direction": "lower",
@@ -47,12 +41,12 @@
     },
     "entryCssGzipKB": {
       "direction": "lower",
-      "limit": 112.3,
+      "limit": 103.3,
       "buffer": 32.7
     },
     "entryJsGzipKB": {
       "direction": "lower",
-      "limit": 779.9,
+      "limit": 641.2,
       "buffer": 180.1
     }
   }

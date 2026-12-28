@@ -383,3 +383,42 @@ func classifyDownloadErr(destPath string, err error, dlCtx context.Context, stal
 	}
 	return fmt.Errorf("download %s: %w", base, err)
 }
+
+// FormatUpdateError renders a localized, user-facing update failure message for a phase.
+func FormatUpdateError(phase UpdateProgressPhase, err error, pick func(zh, en string) string) string {
+	switch {
+	case errors.Is(err, ErrDownloadStalled):
+		return pick(
+			"下载中断：超过 60 秒未收到新数据，可点击重试",
+			"Download stalled: no new data received for over 60 seconds. Click retry to try again.",
+		)
+	case errors.Is(err, ErrDownloadTimeout):
+		if phase == UpdatePhaseChecksum {
+			return pick(
+				"下载校验文件超时（超过 30 秒），请检查网络后重试",
+				"Checksum download timed out after 30 seconds. Check your network and retry.",
+			)
+		}
+		return pick(
+			"下载超时：已超过 15 分钟总时长上限，请检查网络后重试",
+			"Download timed out after 15 minutes. Check your network and retry.",
+		)
+	}
+	stageZH, stageEN := "更新", "Update"
+	switch phase {
+	case UpdatePhaseRelease:
+		stageZH, stageEN = "获取发布信息", "Fetching release info"
+	case UpdatePhaseChecksum:
+		stageZH, stageEN = "下载校验文件", "Downloading checksum"
+	case UpdatePhaseConnecting, UpdatePhaseDownloading:
+		stageZH, stageEN = "下载安装包", "Downloading package"
+	case UpdatePhaseVerifying:
+		stageZH, stageEN = "校验安装包", "Verifying package"
+	case UpdatePhaseInstalling:
+		stageZH, stageEN = "安装更新", "Installing update"
+	}
+	return pick(
+		fmt.Sprintf("%s失败：%v", stageZH, err),
+		fmt.Sprintf("%s failed: %v", stageEN, err),
+	)
+}

@@ -57,22 +57,7 @@
 
 .safety-modal-ack {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
   font-size: 0.85714rem;
-  line-height: 1.48;
-  color: var(--ink);
-  cursor: pointer;
-  user-select: none;
-}
-
-.safety-modal-ack input {
-  width: 15px;
-  height: 15px;
-  margin-top: 2px;
-  flex-shrink: 0;
-  accent-color: var(--danger-solid);
-  cursor: pointer;
 }
 
 .safety-modal-foot {

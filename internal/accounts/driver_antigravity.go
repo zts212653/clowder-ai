@@ -519,3 +519,55 @@ func enrichAntigravityQuotaPlan(ctx context.Context, m *Manager, acc Account, is
 		}
 	}
 }
+
+func (antigravityDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Antigravity 凭证")
+	}
+	geminiDir := filepath.Join(profileDir, ".gemini")
+	cliDir := filepath.Join(geminiDir, "antigravity-cli")
+	if err := os.MkdirAll(cliDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+
+	// Share host Antigravity config/settings/skills/rules via symlink while keeping
+	// auth token, conversations, and brain isolated under profileDir/.gemini.
+	// HOME is intentionally untouched because `agy acp` honors `--gemini-dir` directly.
+	if realHome := procutil.HostHomeDir(); realHome != "" {
+		symlinkHostItems(filepath.Join(realHome, ".gemini"), geminiDir, "config")
+		symlinkHostItems(
+			filepath.Join(realHome, ".gemini", "antigravity-cli"),
+			cliDir,
+			"settings.json", "mcp_config.json", "skills", "rules",
+		)
+	}
+
+	// Under AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, agy CLI uses
+	// antigravity-oauth-token-unified-session as a selector: when present it reads
+	// antigravity-oauth-token-unified, and when absent it reads antigravity-oauth-token.
+	// Materialize the matching layout atomically so orphaned markers never break sign-in.
+	if err := writeAgyTokenFilesInDir(cliDir, rawAuth, m.isProfileTurnConcurrent(profileDir)); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readAgyTokenFileInDir(cliDir)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	env := map[string]string{
+		clowderruntime.AntigravityGeminiDirEnv: geminiDir,
+		agyForceFileTokenStorageEnv:            "1",
+	}
+	return env,
+		[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+		syncBack,
+		nil
+}

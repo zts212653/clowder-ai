@@ -32,44 +32,15 @@ func (b *desktopBridge) registerDroppedFileRoutes(mux *http.ServeMux) {
 }
 
 func buildDesktopFilesDroppedEvent(rawPaths []string, target, targetID string) desktopFilesDroppedEvent {
-	items := make([]desktopDroppedPathItem, 0, len(rawPaths))
-	seen := make(map[string]bool, len(rawPaths))
-	for _, raw := range rawPaths {
-		if len(items) >= maxDroppedPathsPerOp {
-			break
-		}
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.ContainsRune(trimmed, 0) || procutil.IsUNCOrDevicePath(trimmed) {
-			continue
-		}
-		clean := filepath.Clean(trimmed)
-		if procutil.IsUNCOrDevicePath(clean) {
-			continue
-		}
-		if abs, err := filepath.Abs(clean); err == nil {
-			clean = abs
-		}
-		if procutil.IsUNCOrDevicePath(clean) {
-			continue
-		}
-		key := procutil.PathKey(clean)
-		if seen[key] {
-			continue
-		}
-		info, err := os.Stat(clean)
-		if err != nil {
-			continue
-		}
-		seen[key] = true
-		item := desktopDroppedPathItem{
-			Path:  clean,
-			Name:  filepath.Base(clean),
-			IsDir: info.IsDir(),
-		}
-		if !info.IsDir() {
-			item.Size = info.Size()
-		}
-		items = append(items, item)
+	inspected := procutil.InspectLocalPaths(rawPaths, maxDroppedPathsPerOp)
+	items := make([]desktopDroppedPathItem, 0, len(inspected))
+	for _, info := range inspected {
+		items = append(items, desktopDroppedPathItem{
+			Path:  info.Path,
+			Name:  info.Name,
+			IsDir: info.IsDir,
+			Size:  info.Size,
+		})
 	}
 	return desktopFilesDroppedEvent{
 		Items:    items,

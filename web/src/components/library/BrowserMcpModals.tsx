@@ -2,6 +2,7 @@ import { Check, Copy, ExternalLink, FolderOpen, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { api, type BrowserOpenResult, type BrowserStatus } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { Checkbox } from "../../ui/Checkbox";
 import {
   detectClientBrowserHint,
   isMacPlatform,
@@ -463,31 +464,27 @@ function BrowserUninstallModal({
             <div>{L("• 关闭所有由 Agent 打开的托管标签页", "• Close all managed tabs opened by agents")}</div>
             <div>{L("• 从资源库及所有本机 Agent 配置中安全撤回 clowder-browser", "• Safely remove clowder-browser from Library and all local agent configs")}</div>
           </div>
-          <label className="lib-check-label">
-            <input
-              type="checkbox"
-              checked={modal.removeFolder}
-              onChange={(e) =>
-                setModal((prev) => (prev ? { ...prev, removeFolder: e.target.checked } : null))
-              }
-            />
-            <span>
-              {L(
-                <>同时删除本地扩展目录（<span className="lib-mono">{tildePath(extensionDir)}</span>）</>,
-                <>Also delete local extension folder (<span className="lib-mono">{tildePath(extensionDir)}</span>)</>,
-              )}
-            </span>
-          </label>
-          <label className="lib-check-label">
-            <input
-              type="checkbox"
-              checked={modal.openChrome}
-              onChange={(e) =>
-                setModal((prev) => (prev ? { ...prev, openChrome: e.target.checked } : null))
-              }
-            />
-            <span>{L("在 Chrome 中定位该扩展详情页，方便点「移除」彻底清理", "Open the extension page in Chrome so you can click Remove")}</span>
-          </label>
+          <Checkbox
+            align="top"
+            checked={modal.removeFolder}
+            onChange={(checked) =>
+              setModal((prev) => (prev ? { ...prev, removeFolder: checked } : null))
+            }
+          >
+            {L(
+              <>同时删除本地扩展目录（<span className="lib-mono">{tildePath(extensionDir)}</span>）</>,
+              <>Also delete local extension folder (<span className="lib-mono">{tildePath(extensionDir)}</span>)</>,
+            )}
+          </Checkbox>
+          <Checkbox
+            align="top"
+            checked={modal.openChrome}
+            onChange={(checked) =>
+              setModal((prev) => (prev ? { ...prev, openChrome: checked } : null))
+            }
+          >
+            {L("在 Chrome 中定位该扩展详情页，方便点「移除」彻底清理", "Open the extension page in Chrome so you can click Remove")}
+          </Checkbox>
         </div>
         <div className="modal-foot lib-modal-foot">
           <button type="button" className="btn ghost btn-sm" onClick={() => setModal(null)}>

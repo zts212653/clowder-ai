@@ -142,7 +142,7 @@ export function SidebarFilterChips({
       {filter.projectIds.map((pid) => {
         const label =
           pid === NO_PROJECT_FILTER
-            ? L("未关联项目", "No project")
+            ? L("自由话题", "Free Topics")
             : projectNameById.get(pid) ?? pid;
         return (
           <button

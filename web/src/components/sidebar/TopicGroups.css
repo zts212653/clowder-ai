@@ -27,14 +27,14 @@
 .tg-bar {
   padding: 8px;
 }
-:is(.tg-panel, .tg-inline) input,
+:is(.tg-panel, .tg-inline) input:not(.cb-input),
 .tg-head button:first-child,
 .tg-bar strong,
 .tg-bar div:last-child button:first-child {
   flex: 1;
   min-width: 0;
 }
-:is(.tg-panel, .tg-inline) input {
+:is(.tg-panel, .tg-inline) input:not(.cb-input) {
   background: var(--paper);
   color: var(--ink);
   border: 1px solid var(--hairline);
@@ -62,7 +62,6 @@
 }
 .tg-head .tg-name,
 .tg-tip span,
-.tg-rows span,
 .tg-panel .topic-ctx-label {
   flex: 1;
   min-width: 0;
@@ -145,29 +144,6 @@
 .tg-rows label {
   margin-bottom: 2px;
   cursor: pointer;
-}
-.tg-rows input {
-  appearance: none;
-  flex: none;
-  width: 15px;
-  height: 15px;
-  border: 1px solid var(--ink-3);
-  border-radius: 4px;
-  margin: 0;
-  display: grid;
-  place-items: center;
-}
-.tg-rows input:checked {
-  background: var(--blue-solid);
-  border-color: var(--blue-solid);
-}
-.tg-rows input:checked:after {
-  content: "";
-  width: 4px;
-  height: 8px;
-  border: solid white;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg) translate(-1px, -1px);
 }
 .tg-rows label:has(:checked) {
   background: color-mix(in srgb, var(--blue) 10%, transparent);

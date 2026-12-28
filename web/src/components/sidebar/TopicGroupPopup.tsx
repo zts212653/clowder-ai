@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import type { FolderUnreadSummary } from "../../lib/sidebarView";
+import { NO_PROJECT_GROUP_ID, type FolderUnreadSummary } from "../../lib/sidebarView";
 import { TopicGroupNameForm, type TopicGroupPanel } from "./TopicGroupsViews";
 
 type LocalizeFn = (zh: string, en: string) => string;
@@ -150,7 +150,7 @@ function PopupActionsContent({
               onClick={() => onOrganize(project)}
             />
           )}
-          {!name && (
+          {!name && project.id !== NO_PROJECT_GROUP_ID && (
             <PopupItem
               label={
                 project.autoGroupEnabled
@@ -164,7 +164,7 @@ function PopupActionsContent({
               }}
             />
           )}
-          {!name && canDeleteProject && (
+          {!name && project.id !== NO_PROJECT_GROUP_ID && canDeleteProject && (
             <>
               <div className="topic-ctx-sep" />
               <PopupItem

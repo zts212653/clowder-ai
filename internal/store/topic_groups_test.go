@@ -100,6 +100,53 @@ func TestManualGroups(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+	free, err := s.CreateTopic(ctx, Topic{Title: "Free", Archived: true}, nil)
+	must(err)
+	change := func(op GroupOperation) GroupResult {
+		t.Helper()
+		r, err := s.ChangeGroups(ctx, NoProjectGroupID, op)
+		must(err)
+		return r
+	}
+	change(GroupOperation{GroupChanges: GroupChanges{Add: []string{"A", "B"}, Assignments: []Assignment{{TopicID: free.ID, GroupName: "A"}}}})
+	change(GroupOperation{GroupChanges: GroupChanges{Order: []string{"B", "A"}}})
+	change(GroupOperation{ReplaceGroup: "A", Replacement: "C"})
+	names, err := s.ListUnassignedTopicGroups(ctx)
+	must(err)
+	if !reflect.DeepEqual(names, []string{"B", "C"}) || get(free.ID).GroupName != "C" {
+		t.Fatal(names)
+	}
+	for _, key := range []string{CompanionTopicExternalKey, "clowder:friend:peer", "clowder:friend-thread:thread", "clowder:group:group", ""} {
+		id := b.ID
+		if key == CompanionTopicExternalKey {
+			_, err = s.SetTopicProjects(ctx, daily.ID, nil)
+			must(err)
+			id = daily.ID
+		} else if key != "" {
+			v, err := s.CreateTopic(ctx, Topic{Title: key, ExternalKey: key}, nil)
+			must(err)
+			id = v.ID
+		}
+		_, err = s.ChangeGroups(ctx, NoProjectGroupID, GroupOperation{GroupChanges: GroupChanges{Assignments: []Assignment{{TopicID: id, GroupName: "C"}}}})
+		if !errors.Is(err, ErrGroupConflict) {
+			t.Fatal(key, err)
+		}
+	}
+	undo := change(GroupOperation{ReplaceGroup: "C"})
+	if get(free.ID).GroupName != "" {
+		t.Fatal("archived free topic retained group")
+	}
+	change(GroupOperation{GroupChanges: undo.Previous})
+	v, err := s.SetTopicProjects(ctx, free.ID, []string{p.ID})
+	must(err)
+	if v.GroupName != "" {
+		t.Fatal(v)
+	}
+	v, err = s.SetTopicProjects(ctx, a.ID, nil)
+	must(err)
+	if v.GroupName != "" {
+		t.Fatal(v)
+	}
 	must(s.DeleteProject(ctx, p.ID))
 	if get(b.ID).GroupName != "" {
 		t.Fatal("deleted project retained")
