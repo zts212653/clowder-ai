@@ -30,8 +30,27 @@ export const countLockedSteers = (steers) =>
 
 export const MAX_HOT_LEDGER_LINES = 200;
 const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
-const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留旧基线/;
-const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "g");
+const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
+const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
+
+function isValidDay(day) { const d = new Date(day); return Number.isFinite(+d) && d.toISOString().startsWith(day); }
+
+function verificationTime(row) {
+  const cells = "time" in row || "date" in row || "at" in row ? [row.time, row.date, row.at] : Object.values(row);
+  for (const cell of cells) {
+    const stamp = cell?.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
+    if (stamp) {
+      const iso = stamp.replaceAll("/", "-").replace(" ", "T").replace(/([-T])(\d)(?!\d)/gi, (_, sep, digit) => sep + "0" + digit);
+      if (!isValidDay(iso.slice(0, 10))) continue;
+      const value = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(iso) || !/T/i.test(iso) ? iso : iso + "Z");
+      if (Number.isFinite(value)) return { scale: "date", value };
+      continue;
+    }
+    const clock = cell?.match(/\b([01]?\d|2[0-3])(:[0-5]\d(?::[0-5]\d)?)\b/);
+    if (clock) return { scale: "clock", value: Date.parse("1970-01-01T" + clock[1].padStart(2, "0") + clock[2] + "Z") };
+  }
+  return null;
+}
 
 function isVerifyFailure(v) {
   const verdict = `${v.state} ${v.detail}`;
@@ -54,7 +73,7 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
   const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
     ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/，剥离历史偶发约束防路径锁死。`
     : "";
-  const body = ["先否决收益上限不足目标缺口 1/5 或落在噪声底内的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
+  const body = ["先否决收益上限落在测量噪声底内或低于最小有效推进阈值的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
   if (ids.length >= 3) {
     return { tone: "warn", stagnant: true, title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
   }
@@ -140,7 +159,7 @@ export function parseEvolutionMarkdown(markdown) {
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
-  const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
+  const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ time: verificationTime(o), mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
   const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0;
   const hasDeadEndsSection = sections.some((s) => /死路|dead/i.test(s.title));
@@ -222,9 +241,7 @@ export function writeFileAtomic(outputPath, content) {
 
 function timestamp(value) {
   if (!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)) return NaN;
-  const day = value.slice(0, 10);
-  const date = new Date(day);
-  return Number.isFinite(+date) && date.toISOString().startsWith(day) ? Date.parse(value) : NaN;
+  return isValidDay(value.slice(0, 10)) ? Date.parse(value) : NaN;
 }
 
 function reviewLedger(input) {
@@ -255,12 +272,12 @@ function reviewLedger(input) {
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
     console.log("[账本自修信号] 先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
   }
-  let streak = 0;
-  for (let i = report.verifications.length - 1; i >= 0 && streak < 4; i--) {
-    if (!isVerifyFailure(report.verifications[i])) break;
-    streak++;
-  }
-  if (report.driftAlert.stagnant || streak >= 4) {
+  const rows = report.verifications;
+  const dated = rows.map((row) => row.time).filter(Boolean);
+  const first = dated[0], last = dated.at(-1);
+  const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
+  const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
+  if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
     console.log("[外环熔断信号] 立即停止同套路增量分支，排查系统性公共开销或代理尺子偏差，或切换到零历史包袱的架构轨。");
   }
 }

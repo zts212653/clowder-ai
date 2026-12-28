@@ -391,11 +391,11 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	if hint := formatTopicTitleHintForTurn(latestTP, isDMTurn, tr.turnLocale); hint != "" {
 		res.Prompt += "\n\n" + hint
 	}
-	if task.endlessRound > 0 {
+	review := latestTP.EndlessMode && !isDMTurn && latestTP.LeadAgentID != "" && tr.agent.ID == latestTP.LeadAgentID
+	if task.endlessRound > 0 || review {
 		res.Prompt += "\n\n" + formatEndlessContinuationHint(
 			task.endlessRound,
-			task.endlessFreshSession,
-			strings.TrimSpace(latestTP.EndlessGoal) != "",
+			task.endlessFreshSession, strings.TrimSpace(latestTP.EndlessGoal) != "", review,
 			tr.turnLocale,
 		)
 	}
@@ -433,6 +433,9 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	}
 	isCrossTopicDM := isDMTurn && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
 	if !isCrossTopicDM {
+		if !latestTP.EndlessMode && cliSessID == "" {
+			res.Prompt = formatParentGoalPrefix(tr.lineage.Relations, tr.turnLocale) + res.Prompt
+		}
 		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn) {
 			if strings.TrimSpace(res.Prompt) != "" {
 				res.Prompt = goalPrefix + "\n\n" + res.Prompt
