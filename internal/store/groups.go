@@ -18,6 +18,77 @@ func normalizeWakePolicy(p CatGroupWakePolicy) CatGroupWakePolicy {
 	}
 }
 
+// EffectiveGroupWakePolicy enforces the runtime wake policy ceiling: 1:1 direct friend chats
+// never allow GroupWakeAll ("anyone including non-friends"), tightening any legacy "all" to "confirm".
+func EffectiveGroupWakePolicy(g CatGroup, isDirect bool) CatGroupWakePolicy {
+	p := normalizeWakePolicy(g.WakePolicy)
+	if isDirect && p == GroupWakeAll {
+		return GroupWakeConfirm
+	}
+	return p
+}
+
+// IsDefaultDirectRoomName reports whether a room title matches the legacy default 1:1 friend chat title.
+func IsDefaultDirectRoomName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	return trimmed == "好友对话" || strings.HasSuffix(trimmed, " 的好友对话")
+}
+
+// ResolveDirectChatPeer is the single backend source of truth deciding whether g is a 1:1 direct
+// friend conversation and returning its pinned remote peer device ID.
+//   - DirectPeerID == CatGroupModeMulti ("-"): explicitly multi-person cat group (never 1:1).
+//   - DirectPeerID == "<peerID>": pinned 1:1 chat; fails closed if ANY device outside {myID, peerID} appears.
+//   - DirectPeerID == "": legacy pre-migration row; recognized as 1:1 only when title matches default
+//     direct title and live roster is strictly {myID, otherID}.
+func ResolveDirectChatPeer(g CatGroup, members []CatGroupMember, myDeviceID string) (string, bool) {
+	mode := strings.TrimSpace(g.DirectPeerID)
+	if mode == CatGroupModeMulti {
+		return "", false
+	}
+	myID := strings.TrimSpace(myDeviceID)
+	unique := make(map[string]struct{}, len(members))
+	for _, mem := range members {
+		if id := strings.TrimSpace(mem.DeviceID); id != "" {
+			unique[id] = struct{}{}
+		}
+	}
+	if mode != "" {
+		if len(unique) > 2 {
+			return "", false
+		}
+		if myID != "" {
+			for id := range unique {
+				if id != myID && id != mode {
+					return "", false
+				}
+			}
+		} else if len(unique) > 0 {
+			if _, hasPeer := unique[mode]; !hasPeer && len(unique) >= 2 {
+				return "", false
+			}
+		}
+		return mode, true
+	}
+	if !IsDefaultDirectRoomName(g.Name) || len(unique) > 2 {
+		return "", false
+	}
+	if myID == "" {
+		return "", len(unique) == 2
+	}
+	if len(unique) != 2 {
+		return "", false
+	}
+	if _, hasMe := unique[myID]; !hasMe {
+		return "", false
+	}
+	for id := range unique {
+		if id != myID {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 func parseStoreTime(raw string) time.Time {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -36,17 +107,19 @@ func scanCatGroup(scan func(dest ...any) error) (CatGroup, error) {
 	var (
 		g                      CatGroup
 		myCatsRaw, wakeRaw     string
+		directPeerRaw          string
 		createdRaw, updatedRaw string
 	)
 	if err := scan(
 		&g.ID, &g.TopicID, &g.HubURL, &g.Name, &g.RoomKeyB64, &g.Epoch,
-		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &createdRaw, &updatedRaw,
+		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &directPeerRaw, &createdRaw, &updatedRaw,
 	); err != nil {
 		return CatGroup{}, err
 	}
 	g.MyCatIDs = []string{}
 	unmarshalJSON(myCatsRaw, &g.MyCatIDs)
 	g.WakePolicy = normalizeWakePolicy(CatGroupWakePolicy(wakeRaw))
+	g.DirectPeerID = strings.TrimSpace(directPeerRaw)
 	g.CreatedAt = parseStoreTime(createdRaw)
 	g.UpdatedAt = parseStoreTime(updatedRaw)
 	return g, nil
@@ -74,8 +147,8 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO cat_groups (
 			id, topic_id, hub_url, name, room_key_b64, epoch,
-			last_synced_seq, my_cat_ids_json, wake_policy, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			topic_id = CASE WHEN excluded.topic_id != '' THEN excluded.topic_id ELSE cat_groups.topic_id END,
 			hub_url = CASE WHEN excluded.hub_url != '' THEN excluded.hub_url ELSE cat_groups.hub_url END,
@@ -85,11 +158,12 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 			last_synced_seq = CASE WHEN excluded.last_synced_seq > cat_groups.last_synced_seq THEN excluded.last_synced_seq ELSE cat_groups.last_synced_seq END,
 			my_cat_ids_json = excluded.my_cat_ids_json,
 			wake_policy = excluded.wake_policy,
+			direct_peer_id = CASE WHEN excluded.direct_peer_id != '' THEN excluded.direct_peer_id ELSE cat_groups.direct_peer_id END,
 			updated_at = excluded.updated_at
 	`,
 		g.ID, strings.TrimSpace(g.TopicID), strings.TrimSpace(g.HubURL), strings.TrimSpace(g.Name),
 		strings.TrimSpace(g.RoomKeyB64), g.Epoch, g.LastSyncedSeq,
-		marshalJSON(g.MyCatIDs, "[]"), string(g.WakePolicy),
+		marshalJSON(g.MyCatIDs, "[]"), string(g.WakePolicy), strings.TrimSpace(g.DirectPeerID),
 		formatSortableTimestamp(g.CreatedAt), formatSortableTimestamp(g.UpdatedAt),
 	)
 	if err != nil {
@@ -102,7 +176,7 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
 		FROM cat_groups WHERE id = ?
 	`, strings.TrimSpace(id))
 	return scanCatGroup(row.Scan)
@@ -112,7 +186,7 @@ func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
 		FROM cat_groups WHERE topic_id = ?
 	`, strings.TrimSpace(topicID))
 	return scanCatGroup(row.Scan)
@@ -122,7 +196,7 @@ func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGr
 func (s *Store) ListCatGroups(ctx context.Context) ([]CatGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
 		FROM cat_groups ORDER BY updated_at DESC
 	`)
 	if err != nil {

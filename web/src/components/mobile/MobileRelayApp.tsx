@@ -7,6 +7,7 @@ import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
 import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
+import { isDirectFriendGroup, resolveDirectFriendPeer } from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
@@ -415,10 +416,11 @@ function useMobileRelayDerived(
       groups: host.groupsSnapshot?.groups ?? [],
       topics: host.topics,
       friends: host.friendsSnapshot?.friends ?? [],
+      myDeviceId: host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "",
       topicPendingCounts,
     });
     return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
-  }, [host.groupsSnapshot?.groups, host.topics, host.friendsSnapshot, topicPendingCounts]);
+  }, [host.groupsSnapshot, host.topics, host.friendsSnapshot, topicPendingCounts]);
   return {
     resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status,
     topicPendingCounts, friendsBadge,
@@ -437,6 +439,8 @@ interface MobileRelayMainBodyProps {
   mobileComposerAgents: import("../../lib/api").Agent[];
   activeGroupMembers?: readonly import("../../lib/api").CatGroupMember[];
   activeGroupWakePolicy?: string;
+  activeGroupIsDirect?: boolean;
+  activeTopicTitleOverride?: string;
   onTightenGroupPolicy?: () => Promise<void>;
   composerFocused: boolean;
   externalFillRequest: { id: number; text: string; files?: File[] } | null;
@@ -467,7 +471,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     return (
       <>
         <MobileHeader
-          activeHost={host.activeHost} hostCount={host.snap.hosts.length} activeTopic={session.activeTopic} leadAgent={derived.leadAgent}
+          activeHost={host.activeHost} hostCount={host.snap.hosts.length} activeTopic={session.activeTopic}
+          topicTitleOverride={p.activeTopicTitleOverride} leadAgent={derived.leadAgent}
           agentById={host.agentById} hostLoadError={host.hostLoadError}
           hostConnecting={derived.status.hostConnecting} hostConfirmedOffline={derived.status.hostConfirmedOffline}
           hasLoadedContent={derived.status.hasLoadedContent} statusDismissible={derived.status.statusDismissible}
@@ -485,6 +490,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           agents={host.agents} mentionAgents={p.mobileTimelineMentionAgents}
           composerAgents={p.mobileComposerAgents} groupMembers={p.activeGroupMembers}
           groupWakePolicy={p.activeGroupWakePolicy}
+          groupIsDirect={p.activeGroupIsDirect}
           onTightenGroupPolicy={p.onTightenGroupPolicy}
           harnesses={host.harnesses} agentById={host.agentById}
           worksById={session.worksById} agentRuntimeMetaById={derived.agentRuntimeMetaById}
@@ -694,7 +700,13 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
       showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
     };
   }, [activeGroup, host.setGroupsSnapshot, showToast, L]);
-  const mobileGroupDeviceId = host.groupsSnapshot?.myDeviceId ?? "";
+  const mobileGroupDeviceId = host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "";
+  const activeGroupIsDirect = Boolean(activeGroup && isDirectFriendGroup(activeGroup, mobileGroupDeviceId));
+  const activeTopicTitleOverride = useMemo(() => {
+    if (!activeGroup) return undefined;
+    const peer = resolveDirectFriendPeer(activeGroup, mobileGroupDeviceId, host.friendsSnapshot?.friends);
+    return peer?.label || undefined;
+  }, [activeGroup, mobileGroupDeviceId, host.friendsSnapshot?.friends]);
   const mobileTimelineMentionAgents = useMemo(
     () => activeGroup ? buildGroupTimelineMentionAgents(activeGroup, mobileGroupDeviceId, host.agents) : host.agents,
     [activeGroup, mobileGroupDeviceId, host.agents],
@@ -729,6 +741,8 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 mobileTimelineMentionAgents={mobileTimelineMentionAgents}
                 mobileComposerAgents={mobileComposerAgents} activeGroupMembers={activeGroup?.members}
                 activeGroupWakePolicy={activeGroup?.wakePolicy}
+                activeGroupIsDirect={activeGroupIsDirect}
+                activeTopicTitleOverride={activeTopicTitleOverride}
                 onTightenGroupPolicy={handleTightenGroupPolicy}
                 composerFocused={composerFocused} externalFillRequest={externalFillRequest}
                 pendingShare={androidShell.pendingShare}

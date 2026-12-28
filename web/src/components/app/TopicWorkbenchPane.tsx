@@ -34,6 +34,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
+import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { writeLastNewTopicLeadAgentId } from "../../lib/newTopicPrefs";
 import { toast } from "../../lib/toast";
@@ -169,18 +170,22 @@ function TopicChatSlot(
     activeTopic,
     extras.companion?.config.topicId,
   );
+  const activeGroupMyId = extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "";
+  const isActiveDirectGroup = Boolean(activeGroup && isDirectFriendGroup(activeGroup, activeGroupMyId));
   const handleRename = activeGroup
-    ? async (nextTitle: string) => {
-        const clean = nextTitle.trim();
-        if (!clean || clean === activeGroup.name) return;
-        const updated = await api.updateGroup(activeGroup.id, { name: clean });
-        extras.setGroupsSnapshot((prev) =>
-          prev
-            ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) }
-            : prev,
-        );
-        void workspace.refreshTopics();
-      }
+    ? isActiveDirectGroup
+      ? async () => {}
+      : async (nextTitle: string) => {
+          const clean = nextTitle.trim();
+          if (!clean || clean === activeGroup.name) return;
+          const updated = await api.updateGroup(activeGroup.id, { name: clean });
+          extras.setGroupsSnapshot((prev) =>
+            prev
+              ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) }
+              : prev,
+          );
+          void workspace.refreshTopics();
+        }
     : h.onRenameTopic;
 
   return (
@@ -604,7 +609,7 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
         ) : (
           workbench.sceneOpen && <TopicSceneSlot {...props} />
         )}
-        {groupInviteOpen && activeGroup && (
+        {groupInviteOpen && activeGroup && !isDirectFriendGroup(activeGroup, extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "") && (
           <Suspense fallback={null}>
             <GroupCreateModal
               mode="invite"

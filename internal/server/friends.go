@@ -556,6 +556,21 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	}
 
 	if g, ok := s.findExistingDirectFriendGroup(ctx, myID, peerID, activeRoomMembers); ok {
+		needSave := false
+		if strings.TrimSpace(g.DirectPeerID) == "" {
+			g.DirectPeerID = peerID
+			needSave = true
+		}
+		if g.WakePolicy == store.GroupWakeAll {
+			g.WakePolicy = store.GroupWakeConfirm
+			needSave = true
+		}
+		if needSave && s.store != nil {
+			if upgraded, uerr := s.store.UpsertCatGroup(ctx, g); uerr == nil {
+				g = upgraded
+				s.remoteState.groups.NotifyUpdated(ctx)
+			}
+		}
 		tp, err := s.engine.EnsureGroupTopic(ctx, g.ID, g.Name)
 		if err != nil {
 			return store.Topic{}, http.StatusInternalServerError, err
@@ -573,7 +588,7 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	}
 
 	groupName := s.defaultDirectFriendGroupName(ctx)
-	created, err := s.remoteState.groups.CreateGroup(ctx, groupName, myCatIDs, []friends.InviteTarget{friendToInviteTarget(confirmedFriend)}, "")
+	created, err := s.remoteState.groups.CreateDirectChat(ctx, groupName, myCatIDs, friendToInviteTarget(confirmedFriend), "")
 	if err != nil {
 		return store.Topic{}, http.StatusBadGateway, err
 	}
@@ -593,6 +608,16 @@ func (s *Server) findExistingDirectFriendGroup(ctx context.Context, myID, peerID
 		return store.CatGroup{}, false
 	}
 	for _, g := range groups {
+		mode := strings.TrimSpace(g.DirectPeerID)
+		if mode == store.CatGroupModeMulti {
+			continue
+		}
+		if mode != "" && mode != peerID {
+			continue
+		}
+		if mode == "" && !store.IsDefaultDirectRoomName(g.Name) {
+			continue
+		}
 		memberIDs, alive := activeRoomMembers[g.ID]
 		if !alive {
 			continue

@@ -398,7 +398,7 @@ function AgentMessageRow({
           autoAllowBadge={
             isAutoAuthorizedGroupReply(m) ? (
               <AutoAllowWarningBadge
-                kind="group"
+                kind={env.activeGroup?.isDirect ? "direct" : "group"}
                 alreadyTightened={env.activeGroup?.wakePolicy === "confirm"}
                 onTighten={
                   env.activeGroup && env.canTightenGroupWakePolicy
@@ -556,7 +556,7 @@ function GroupSpeakerRow({
             {group.kind === "dispatch" && <span className="runtime-model-kbd">{group.label}</span>}
             {showGroupAutoBadge && (
               <AutoAllowWarningBadge
-                kind="group"
+                kind={env.activeGroup?.isDirect ? "direct" : "group"}
                 alreadyTightened={groupAlreadyTightened}
                 onTighten={
                   env.activeGroup && env.canTightenGroupWakePolicy

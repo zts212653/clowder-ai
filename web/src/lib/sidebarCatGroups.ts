@@ -7,22 +7,87 @@ const DEFAULT_DIRECT_GROUP_NAME = "好友对话";
 const DEFAULT_DIRECT_GROUP_SUFFIX = " 的好友对话";
 const GENERIC_OWNER_NAMES = new Set(["我的猫咖", "My Clowder"]);
 
-function findLocalFriendName(
+function findLocalFriend(
   peerDeviceId: string,
   friends?: ReadonlyMap<string, FriendView> | readonly FriendView[],
-): string {
-  if (!friends) return "";
+): FriendView | undefined {
+  if (!friends) return undefined;
   if (friends instanceof Map) {
-    return friends.get(peerDeviceId)?.name.trim() ?? "";
+    return friends.get(peerDeviceId);
   }
-  return (friends as readonly FriendView[]).find((f) => f.deviceId.trim() === peerDeviceId)?.name.trim() ?? "";
+  return (friends as readonly FriendView[]).find((f) => f.deviceId.trim() === peerDeviceId);
+}
+
+/**
+ * Single frontend source of truth determining whether a CatGroup room is a 1:1 direct friend chat
+ * rather than a multi-person cat group. Fail-closed if 3+ unique members exist.
+ */
+export function isDirectFriendGroup(
+  group: Pick<CatGroupView, "isDirect" | "name" | "members">,
+  myDeviceId?: string,
+): boolean {
+  const uniqueIds = new Set<string>();
+  for (const m of group.members) {
+    const id = m.deviceId.trim();
+    if (id) uniqueIds.add(id);
+  }
+  if (uniqueIds.size > 2) return false;
+  if (group.isDirect !== undefined) {
+    return Boolean(group.isDirect);
+  }
+  const raw = group.name.trim();
+  const isDefaultDirect =
+    raw === "" ||
+    raw === DEFAULT_DIRECT_GROUP_NAME ||
+    raw.endsWith(DEFAULT_DIRECT_GROUP_SUFFIX);
+  if (!isDefaultDirect || !myDeviceId) return false;
+  const myId = myDeviceId.trim();
+  return uniqueIds.size === 2 && Boolean(myId) && uniqueIds.has(myId);
+}
+
+export interface ResolvedDirectPeer {
+  deviceId: string;
+  label: string;
+  friend?: FriendView;
+  member?: CatGroupView["members"][number];
+}
+
+/**
+ * Extracts the remote peer info for a 1:1 direct friend chat, preferring local friend remark,
+ * then peer public displayName, then short device ID.
+ */
+export function resolveDirectFriendPeer(
+  group: Pick<CatGroupView, "isDirect" | "name" | "members">,
+  myDeviceId?: string,
+  friends?: ReadonlyMap<string, FriendView> | readonly FriendView[],
+): ResolvedDirectPeer | null {
+  if (!isDirectFriendGroup(group, myDeviceId)) return null;
+  const myId = myDeviceId?.trim() ?? "";
+  let peer: CatGroupView["members"][number] | undefined;
+  for (const m of group.members) {
+    const id = m.deviceId.trim();
+    if (id && id !== myId) {
+      peer = m;
+      break;
+    }
+  }
+  if (!peer) return null;
+  const peerId = peer.deviceId.trim();
+  const friend = findLocalFriend(peerId, friends);
+  const localRemark = friend?.name.trim() ?? "";
+  const publicName = peer.displayName.trim();
+  const label =
+    localRemark ||
+    (publicName && !GENERIC_OWNER_NAMES.has(publicName) ? publicName : "") ||
+    peerId.slice(0, 8);
+  return { deviceId: peerId, label, friend, member: peer };
 }
 
 /**
  * Resolves the local display name for a Cat Group.
- * For 2-person direct friend groups still using the backend default name ("好友对话" or "<creator> 的好友对话"),
- * derives the peer-facing label ("好友 · <peer>") using local friend remark -> peer public displayName -> short ID,
- * leaving custom/renamed groups and multi-person groups untouched.
+ * For 1:1 direct friend conversations, derives the peer-facing label ("好友 · <peer>")
+ * using local friend remark -> peer public displayName -> short ID,
+ * leaving named multi-person groups untouched.
  */
 export function resolveCatGroupDisplayName(
   group: CatGroupView,
@@ -30,39 +95,9 @@ export function resolveCatGroupDisplayName(
   friends?: ReadonlyMap<string, FriendView> | readonly FriendView[],
   friendPrefix = tr("好友 · ", "Friend · "),
 ): string {
-  const raw = group.name.trim();
-  const isDefaultDirect =
-    raw === "" ||
-    raw === DEFAULT_DIRECT_GROUP_NAME ||
-    raw.endsWith(DEFAULT_DIRECT_GROUP_SUFFIX);
-  if (!isDefaultDirect || !myDeviceId) return group.name;
-
-  const myId = myDeviceId.trim();
-  const uniqueMembers = new Map<string, CatGroupView["members"][number]>();
-  for (const m of group.members) {
-    const id = m.deviceId.trim();
-    if (id) uniqueMembers.set(id, m);
-  }
-  if (uniqueMembers.size !== 2 || !uniqueMembers.has(myId)) {
-    return group.name;
-  }
-  let peer: CatGroupView["members"][number] | undefined;
-  for (const [id, m] of uniqueMembers) {
-    if (id !== myId) {
-      peer = m;
-      break;
-    }
-  }
-  if (!peer) return group.name;
-
-  const peerId = peer.deviceId.trim();
-  const localRemark = findLocalFriendName(peerId, friends);
-  const publicName = peer.displayName.trim();
-  const peerLabel =
-    localRemark ||
-    (publicName && !GENERIC_OWNER_NAMES.has(publicName) ? publicName : "") ||
-    peerId.slice(0, 8);
-  return peerLabel ? `${friendPrefix}${peerLabel}` : group.name;
+  const peer = resolveDirectFriendPeer(group, myDeviceId, friends);
+  if (!peer || !peer.label) return group.name;
+  return `${friendPrefix}${peer.label}`;
 }
 
 export const SOCIAL_INITIAL_LIMIT = 3;
@@ -107,6 +142,7 @@ export function writeSidebarSectionCollapsed(state: SidebarSectionCollapsedState
 export interface SidebarSocialItem {
   key: string;
   kind: "group" | "friend";
+  isDirect?: boolean;
   topicId: string;
   topic?: Topic;
   group?: CatGroupView;
@@ -192,12 +228,16 @@ export function buildSidebarSocialItems(args: {
     const pinned = Boolean(tp?.pinned && !tp.archived);
     const activityAt = tp ? getTopicActivityTimestamp(tp) : g.updatedAt || g.createdAt || "";
 
+    const isDirect = isDirectFriendGroup(g, myDeviceId);
+    const directPeer = isDirect ? resolveDirectFriendPeer(g, myDeviceId, friendsByDeviceId) : null;
     items.push({
       key: `group:${g.id}`,
       kind: "group",
+      isDirect,
       topicId: g.topicId || "",
       topic: tp,
       group: g,
+      friend: directPeer?.friend,
       name: resolveCatGroupDisplayName(g, myDeviceId, friendsByDeviceId, friendPrefix),
       pinned,
       unread,
@@ -228,6 +268,7 @@ export function buildSidebarSocialItems(args: {
     items.push({
       key: `friend:${tp.id}`,
       kind: "friend",
+      isDirect: true,
       topicId: tp.id,
       topic: tp,
       friend,

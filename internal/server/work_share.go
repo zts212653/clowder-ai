@@ -307,7 +307,11 @@ func (s *Server) authorizeGroupAutoSend(ctx context.Context, groupID string) (ne
 	if err != nil {
 		return true, nil
 	}
-	switch g.WakePolicy {
+	isDirect := false
+	if s.remoteState.groups != nil {
+		isDirect = s.remoteState.groups.IsDirectChat(ctx, g)
+	}
+	switch store.EffectiveGroupWakePolicy(g, isDirect) {
 	case store.GroupWakeAll:
 		return false, nil
 	case store.GroupWakeFriends:
@@ -403,6 +407,17 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 			g.TopicID = tp.ID
 		}
 	}
+	if len(opts.requiredMembers) == 0 {
+		if peerID, isDirect := s.remoteState.groups.DirectChatPeer(ctx, g); isDirect && peerID != "" {
+			opts.requiredMembers = []string{s.groupMyDeviceID(), peerID}
+		}
+	}
+	if len(opts.requiredMembers) > 0 && len(files) > 0 {
+		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, g.ID, opts.requiredMembers) {
+			_ = s.remoteState.groups.SyncAll(ctx)
+			return 0, g.TopicID, relay.ErrRoomMembersChanged
+		}
+	}
 	refs := make([]friends.GroupFileRef, 0, len(files))
 	localAtts := make([]store.Attachment, 0, len(files))
 	for _, f := range files {
@@ -420,6 +435,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	var allowedMembers []string
 	if len(opts.requiredMembers) > 0 {
 		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, g.ID, opts.requiredMembers) {
+			_ = s.remoteState.groups.SyncAll(ctx)
 			return 0, g.TopicID, relay.ErrRoomMembersChanged
 		}
 		allowedMembers = opts.requiredMembers
@@ -446,8 +462,14 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		}
 		rec, wire, serr := s.remoteState.groups.SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs, allowedMembers...)
 		if serr != nil {
-			if enforceAutoPolicy && errors.Is(serr, relay.ErrRoomMembersChanged) {
-				return 0, g.TopicID, errGroupSendApprovalRequired
+			if errors.Is(serr, relay.ErrRoomMembersChanged) {
+				_ = s.remoteState.groups.SyncAll(ctx)
+				if len(opts.requiredMembers) > 0 {
+					return 0, g.TopicID, serr
+				}
+				if enforceAutoPolicy {
+					return 0, g.TopicID, errGroupSendApprovalRequired
+				}
 			}
 			return 0, g.TopicID, serr
 		}
@@ -461,8 +483,14 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 
 	rec, wire, serr := s.remoteState.groups.SendHumanMessage(ctx, g.ID, text, refs, allowedMembers...)
 	if serr != nil {
-		if enforceAutoPolicy && errors.Is(serr, relay.ErrRoomMembersChanged) {
-			return 0, g.TopicID, errGroupSendApprovalRequired
+		if errors.Is(serr, relay.ErrRoomMembersChanged) {
+			_ = s.remoteState.groups.SyncAll(ctx)
+			if len(opts.requiredMembers) > 0 {
+				return 0, g.TopicID, serr
+			}
+			if enforceAutoPolicy {
+				return 0, g.TopicID, errGroupSendApprovalRequired
+			}
 		}
 		return 0, g.TopicID, serr
 	}

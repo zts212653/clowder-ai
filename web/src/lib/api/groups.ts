@@ -47,6 +47,7 @@ export interface CatGroupView {
   lastSyncedSeq: number;
   myCatIds: string[];
   wakePolicy: CatGroupWakePolicy;
+  isDirect?: boolean;
   members: CatGroupMember[];
   working?: CatGroupWorking[];
   failedInviteDeviceIds?: string[];

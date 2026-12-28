@@ -128,6 +128,32 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
     afterActivity.map((x) => x.topicId),
     ["tp-g1", "tp-g2", "tp-f1"],
   );
+
+  // Direct 1:1 E2EE rooms resolve to pure peer displayName and attach friend metadata.
+  const gDirect = makeGroup({
+    id: "g-direct",
+    topicId: "tp-direct",
+    name: "政东 的好友对话",
+    isDirect: true,
+    members: [
+      { groupId: "g-direct", deviceId: "dev-me", displayName: "政东", cats: [], online: true, joinedAt: "" },
+      { groupId: "g-direct", deviceId: "dev-felix", displayName: "Felix", cats: [], online: true, joinedAt: "" },
+    ],
+  });
+  const directConvs = buildMobileSocialConversations({
+    groups: [gDirect, g1],
+    topics: [
+      ...topics,
+      makeTopic({ id: "tp-direct", externalKey: "clowder:group:g-direct", title: "政东 的好友对话", lastActivityAt: "2026-12-27T15:00:00Z" }),
+    ],
+    friends: [f1],
+    myDeviceId: "dev-me",
+  });
+  const directItem = directConvs.find((c) => c.topicId === "tp-direct");
+  assert.equal(directItem?.isDirect, true);
+  assert.equal(directItem?.displayName, "Felix 备注");
+  assert.equal(directItem?.friendDeviceId, "dev-felix");
+  assert.equal(directItem?.friend?.name, "Felix 备注");
 });
 
 test("computeMobileFriendsBadge aggregates unread chats and incoming requests safely", () => {

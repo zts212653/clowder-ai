@@ -89,6 +89,7 @@ function SidebarSocialRow({
 }) {
   const {
     kind,
+    isDirect,
     topicId,
     topic,
     group,
@@ -105,7 +106,7 @@ function SidebarSocialRow({
   } = item;
   const attentionNote = (topic?.needsReplyNote || topic?.statusNote || "").trim();
   const baseTitle =
-    kind === "group" && group
+    kind === "group" && group && !isDirect
       ? L(
           `${name} · ${group.members.length} 人`,
           `${name} · ${group.members.length} members`,
@@ -143,7 +144,7 @@ function SidebarSocialRow({
               </span>
             ))}
           </span>
-        ) : kind === "friend" && friend ? (
+        ) : (kind === "friend" || isDirect) && friend ? (
           <span className="sb-group-avas">
             <HumanAvatar
               name={friend.name}
@@ -168,7 +169,7 @@ function SidebarSocialRow({
           pendingApprovals,
           isError,
           isNeedsReply,
-          fallbackCount: kind === "group" && group ? group.members.length : undefined,
+          fallbackCount: kind === "group" && group && !isDirect ? group.members.length : undefined,
         })}
       </span>
     </button>

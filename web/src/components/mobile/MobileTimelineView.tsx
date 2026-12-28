@@ -40,6 +40,7 @@ export interface MobileTimelineViewProps {
   composerAgents?: Agent[];
   groupMembers?: readonly CatGroupMember[];
   groupWakePolicy?: string;
+  groupIsDirect?: boolean;
   onTightenGroupPolicy?: () => Promise<void>;
   harnesses: DetectedHarness[];
   agentById: Map<string, Agent>;
@@ -206,6 +207,7 @@ interface MobileTimelineMessagesProps {
   mentionAgents?: Agent[];
   groupMembers?: readonly CatGroupMember[];
   groupWakePolicy?: string;
+  groupIsDirect?: boolean;
   onTightenGroupPolicy?: () => Promise<void>;
   agentById: Map<string, Agent>;
   worksById: Map<string, Work>;
@@ -237,6 +239,7 @@ function MobileTimelineMessages({
   mentionAgents,
   groupMembers,
   groupWakePolicy,
+  groupIsDirect,
   onTightenGroupPolicy,
   agentById,
   worksById,
@@ -334,6 +337,7 @@ function MobileTimelineMessages({
                     topicExternalKey={activeTopic.externalKey}
                     groupMembers={groupMembers}
                     groupWakePolicy={groupWakePolicy}
+                    groupIsDirect={groupIsDirect}
                     onTightenGroupPolicy={onTightenGroupPolicy}
                     groupPosition={groupPosition}
                     showSenderHeader={showSenderHeader}
@@ -508,6 +512,7 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
               activeTopic={props.activeTopic!} agents={props.agents}
               mentionAgents={props.mentionAgents} groupMembers={props.groupMembers}
               groupWakePolicy={props.groupWakePolicy}
+              groupIsDirect={props.groupIsDirect}
               onTightenGroupPolicy={props.onTightenGroupPolicy}
               agentById={props.agentById}
               worksById={props.worksById} agentRuntimeMetaById={props.agentRuntimeMetaById}
