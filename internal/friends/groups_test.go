@@ -1059,6 +1059,10 @@ func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
 	if attB.Size != overRelaySize {
 		t.Fatalf("Bob file size = %d, want %d", attB.Size, overRelaySize)
 	}
+	attA, err := gmA.DownloadGroupFile(ctx, viewA.ID, ref.FileID)
+	if err != nil || attA.Size != overRelaySize {
+		t.Fatalf("Alice DownloadGroupFile (expected local sender cache hit): att=%+v err=%v", attA, err)
+	}
 
 	// 2) When LAN is unreachable, >20 MiB must fail cleanly with ErrDirectLANRequired (never hit relay).
 	noLAN := []string{}

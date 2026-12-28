@@ -18,6 +18,13 @@ export const STREAM_FLAG_META = 0x02;
 export const DIRECT_STREAM_CHUNK_BYTES = 256 * 1024;
 const WS_HIGH_WATER_BYTES = 2 * 1024 * 1024;
 const STREAM_IDLE_TIMEOUT_MS = 60_000;
+const sessionStreamSeq = new WeakMap<LiveSession, number>();
+
+function nextDirectStreamId(sess: LiveSession): string {
+  const next = (sessionStreamSeq.get(sess) ?? 0) + 1;
+  sessionStreamSeq.set(sess, next);
+  return `${next}-${randomId("st")}`;
+}
 
 export class DirectStreamUnsupportedError extends Error {
   readonly fallbackAllowed = true;
@@ -57,13 +64,18 @@ function escapeMultipartQuoted(raw: string): string {
   return raw.replace(/[\r\n]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-function waitForSendDrain(ws: WebSocket): Promise<void> {
+function waitForSendDrain(ws: WebSocket, onProgress?: () => void): Promise<void> {
   if (ws.bufferedAmount <= WS_HIGH_WATER_BYTES) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
+    let prevBuffered = ws.bufferedAmount;
     const check = () => {
       if (ws.readyState !== WebSocket.OPEN) {
         reject(new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted")));
         return;
+      }
+      if (ws.bufferedAmount < prevBuffered) {
+        prevBuffered = ws.bufferedAmount;
+        onProgress?.();
       }
       if (ws.bufferedAmount <= WS_HIGH_WATER_BYTES) {
         resolve();
@@ -79,15 +91,17 @@ async function sendChunk(
   ws: WebSocket,
   sc: BrowserStreamCipher,
   data: Uint8Array,
+  onProgress?: () => void,
 ): Promise<void> {
   for (let off = 0; off < data.byteLength; off += DIRECT_STREAM_CHUNK_BYTES) {
     if (ws.readyState !== WebSocket.OPEN) {
       throw new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted"));
     }
-    await waitForSendDrain(ws);
+    await waitForSendDrain(ws, onProgress);
     const slice = data.subarray(off, Math.min(off + DIRECT_STREAM_CHUNK_BYTES, data.byteLength));
     const frame = await sc.sealBinaryFrame(STREAM_FLAG_DATA, slice);
     ws.send(frame);
+    onProgress?.();
   }
 }
 
@@ -95,16 +109,18 @@ async function streamBlobChunks(
   ws: WebSocket,
   sc: BrowserStreamCipher,
   blob: Blob,
+  onProgress?: () => void,
 ): Promise<void> {
   for (let off = 0; off < blob.size; off += DIRECT_STREAM_CHUNK_BYTES) {
     if (ws.readyState !== WebSocket.OPEN) {
       throw new Error(tr("局域网直连传输中断", "Direct LAN stream interrupted"));
     }
-    await waitForSendDrain(ws);
+    await waitForSendDrain(ws, onProgress);
     const end = Math.min(off + DIRECT_STREAM_CHUNK_BYTES, blob.size);
     const buf = new Uint8Array(await blob.slice(off, end).arrayBuffer());
     const frame = await sc.sealBinaryFrame(STREAM_FLAG_DATA, buf);
     ws.send(frame);
+    onProgress?.();
   }
 }
 
@@ -113,6 +129,7 @@ async function streamBodyPayload(
   sc: BrowserStreamCipher,
   body: BodyInit,
   multipartBoundary?: string,
+  onProgress?: () => void,
 ): Promise<void> {
   if (typeof FormData !== "undefined" && body instanceof FormData && multipartBoundary) {
     const crlf = te.encode("\r\n");
@@ -122,7 +139,7 @@ async function streamBodyPayload(
         const part = te.encode(
           `--${multipartBoundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n${value}\r\n`,
         );
-        await sendChunk(ws, sc, part);
+        await sendChunk(ws, sc, part, onProgress);
       } else {
         const filename = escapeMultipartQuoted(
           "name" in value && typeof value.name === "string" && value.name ? value.name : "file",
@@ -131,26 +148,27 @@ async function streamBodyPayload(
         const header = te.encode(
           `--${multipartBoundary}\r\nContent-Disposition: form-data; name="${safeName}"; filename="${filename}"\r\nContent-Type: ${ct}\r\n\r\n`,
         );
-        await sendChunk(ws, sc, header);
-        await streamBlobChunks(ws, sc, value);
-        await sendChunk(ws, sc, crlf);
+        await sendChunk(ws, sc, header, onProgress);
+        await streamBlobChunks(ws, sc, value, onProgress);
+        await sendChunk(ws, sc, crlf, onProgress);
       }
     }
-    await sendChunk(ws, sc, te.encode(`--${multipartBoundary}--\r\n`));
+    await sendChunk(ws, sc, te.encode(`--${multipartBoundary}--\r\n`), onProgress);
   } else if (typeof Blob !== "undefined" && body instanceof Blob) {
-    await streamBlobChunks(ws, sc, body);
+    await streamBlobChunks(ws, sc, body, onProgress);
   } else if (typeof body === "string") {
-    await sendChunk(ws, sc, te.encode(body));
+    await sendChunk(ws, sc, te.encode(body), onProgress);
   } else if (body instanceof Uint8Array) {
-    await sendChunk(ws, sc, body);
+    await sendChunk(ws, sc, body, onProgress);
   } else if (body instanceof ArrayBuffer) {
-    await sendChunk(ws, sc, new Uint8Array(body));
+    await sendChunk(ws, sc, new Uint8Array(body), onProgress);
   } else if (ArrayBuffer.isView(body)) {
-    await sendChunk(ws, sc, new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+    await sendChunk(ws, sc, new Uint8Array(body.buffer, body.byteOffset, body.byteLength), onProgress);
   }
   const eofFrame = await sc.sealBinaryFrame(STREAM_FLAG_EOF, new Uint8Array(0));
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(eofFrame);
+    onProgress?.();
   }
 }
 
@@ -199,7 +217,7 @@ export async function sendDirectLanStreamRequest(
     headers["Content-Type"] = `multipart/form-data; boundary=${multipartBoundary}`;
   }
 
-  const streamId = randomId("st");
+  const streamId = nextDirectStreamId(sess);
   const sc = await sess.cipher.deriveStreamCipher(streamId);
 
   const ws = await new Promise<WebSocket>((resolve, reject) => {
@@ -347,8 +365,7 @@ export async function sendDirectLanStreamRequest(
     }
 
     if (hasBody && init?.body != null) {
-      void streamBodyPayload(ws, sc, init.body, multipartBoundary)
-        .then(() => bumpIdle())
+      void streamBodyPayload(ws, sc, init.body, multipartBoundary, bumpIdle)
         .catch((err) => {
           finishErr(err instanceof Error ? err : new Error(String(err)));
         });
@@ -385,8 +402,8 @@ export function parseTunneledMediaResponse(
   }
   const mimeType = contentType || "application/octet-stream";
   const parts: BlobPart[] = res.chunks
-    ? res.chunks.map((c) => c.slice())
-    : [res.bytes.slice()];
+    ? (res.chunks as BlobPart[])
+    : [res.bytes as BlobPart];
   return {
     blob: new Blob(parts, { type: mimeType }),
     mimeType,

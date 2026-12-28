@@ -452,6 +452,10 @@ func TestServeDirectStreamLargeUploadDownloadAndReplayGuard(t *testing.T) {
 	const payloadSize = 12 << 20
 	var gotDirect, gotRelayOnly, gotRemote bool
 	localMux := http.NewServeMux()
+	localMux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
 	localMux.HandleFunc("POST /api/v1/attachments", func(w http.ResponseWriter, r *http.Request) {
 		gotRemote = IsRemoteTunnel(r.Context())
 		gotDirect = IsDirectTunnel(r.Context())
@@ -617,7 +621,7 @@ func TestServeDirectStreamLargeUploadDownloadAndReplayGuard(t *testing.T) {
 
 	// 1) 12 MiB full-duplex streaming upload + download over direct LAN stream.
 	big := bytes.Repeat([]byte("0123456789abcdef"), payloadSize/16)
-	st, echoed, err := runStream("st_big_12m", http.MethodPost, "/api/v1/attachments", big)
+	st, echoed, err := runStream("1-big_12m", http.MethodPost, "/api/v1/attachments", big)
 	if err != nil || st != http.StatusCreated || !bytes.Equal(echoed, big) {
 		t.Fatalf("12 MiB direct stream failed: status=%d len=%d err=%v", st, len(echoed), err)
 	}
@@ -625,13 +629,42 @@ func TestServeDirectStreamLargeUploadDownloadAndReplayGuard(t *testing.T) {
 		t.Fatalf("unexpected tunnel ctx flags: remote=%v direct=%v relayOnly=%v", gotRemote, gotDirect, gotRelayOnly)
 	}
 
-	// 2) Replaying the same streamId must fail closed.
-	if _, _, err := runStream("st_big_12m", http.MethodGet, "/api/v1/health", nil); err == nil {
+	// 2) Unauthenticated garbage open envelopes must NOT advance or poison the replay window.
+	badConn, _, err := websocket.Dial(ctx, wsBase+"/friends/v1/tunnel/stream", nil)
+	if err != nil {
+		t.Fatalf("dial bad stream: %v", err)
+	}
+	badOpen, _ := json.Marshal(streamOpenEnvelope{
+		SessionID: sessID, StreamID: "999999-poison",
+		Ct: base64.StdEncoding.EncodeToString([]byte("forged-ciphertext-payload-bytes!")),
+	})
+	_ = badConn.Write(ctx, websocket.MessageText, badOpen)
+	_, _, _ = badConn.Read(ctx)
+	_ = badConn.CloseNow()
+
+	// 3) Replaying the same streamId must fail closed.
+	if _, _, err := runStream("1-big_12m", http.MethodGet, "/api/v1/health", nil); err == nil {
 		t.Fatal("expected replayed streamId to be rejected")
 	}
 
-	// 3) Blocked local-only route still returns 403 over direct stream.
-	stForbidden, _, err := runStream("st_blocked_route", http.MethodPost, "/api/v1/devices/pair", nil)
+	// 4) Out-of-order concurrent streams within the sliding window succeed (also proves #2 didn't poison maxSeq).
+	if st5, _, err := runStream("5-ooo_five", http.MethodGet, "/api/v1/health", nil); err != nil || st5 != http.StatusOK {
+		t.Fatalf("expected seq 5 to succeed, got status=%d err=%v", st5, err)
+	}
+	if st4, _, err := runStream("4-ooo_four", http.MethodGet, "/api/v1/health", nil); err != nil || st4 != http.StatusOK {
+		t.Fatalf("expected out-of-order seq 4 to succeed, got status=%d err=%v", st4, err)
+	}
+
+	// 5) Advancing past the sliding window permanently rejects older sequences (no eviction-based replay).
+	if stHi, _, err := runStream("5000-jump_hi", http.MethodGet, "/api/v1/health", nil); err != nil || stHi != http.StatusOK {
+		t.Fatalf("expected seq 5000 to succeed, got status=%d err=%v", stHi, err)
+	}
+	if _, _, err := runStream("3-below_window", http.MethodGet, "/api/v1/health", nil); err == nil {
+		t.Fatal("expected seq below sliding window to be permanently rejected")
+	}
+
+	// 6) Blocked local-only route still returns 403 over direct stream.
+	stForbidden, _, err := runStream("5001-blocked_route", http.MethodPost, "/api/v1/devices/pair", nil)
 	if err != nil || stForbidden != http.StatusForbidden {
 		t.Fatalf("expected 403 for blocked route over direct stream, got status=%d err=%v", stForbidden, err)
 	}

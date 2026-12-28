@@ -238,7 +238,21 @@ func TestDeviceAccessGates(t *testing.T) {
 	defer hub.Close()
 	rm := newDormantTestRelay(t, dir, hub.URL, "host")
 	defer rm.Close()
-	fm, err := NewManager(filepath.Join(dir, "friends.json"), rm, nil)
+	friendsPath := filepath.Join(dir, "friends.json")
+	if raw, err := json.Marshal(FileState{
+		Activated: boolPtr(false),
+		Profile: ProfileConfig{
+			AcceptRequests: boolPtr(true),
+			LANEnabled:     true,
+			LANPort:        0, // ephemeral port avoids contending with fixed 18991 in parallel tests
+		},
+		Friends: []Friend{},
+	}); err != nil {
+		t.Fatal(err)
+	} else if err := os.WriteFile(friendsPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fm, err := NewManager(friendsPath, rm, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
