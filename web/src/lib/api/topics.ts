@@ -166,7 +166,7 @@ export const topicsApi = {
     req<GroupResult | Project>("/api/v1/projects/"+encodeURIComponent(id)+"/topic-groups"+(method==="apply"?"/apply":""), {
       method: method==="apply"?"POST":method, body: JSON.stringify(body)
     }),
-  listProjects: () => req<{ projects: Project[] }>("/api/v1/projects").then((r) => r.projects),
+  listProjects: () => req<{ projects: Project[]; unassignedTopicGroups?: string[] }>("/api/v1/projects"),
   createProject: (p: { name?: string; path: string }) =>
     req<Project>("/api/v1/projects", { method: "POST", body: JSON.stringify(p) }),
   deleteProject: (id: string) =>

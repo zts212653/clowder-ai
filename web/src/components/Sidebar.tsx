@@ -21,6 +21,7 @@ import {
   DEFAULT_NEW_TOPIC_BUTTON_POSITION,
   type NewTopicButtonPosition,
 } from "../lib/newTopicPrefs";
+import { freeTopicProject, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
@@ -49,6 +50,7 @@ interface SidebarProps {
   onSetPrimaryProject: (topic: Topic, projectId: string) => Promise<Project | undefined>;
   onRegisterProjectPath: (path: string) => Promise<Project>;
   projects?: Project[];
+  unassignedTopicGroups?: string[];
   topics: Topic[];
   archivedTopics?: Topic[];
   archivedTopicsCount?: number;
@@ -377,14 +379,16 @@ function buildSidebarRowContext(
 }
 
 function useSidebarController(props: SidebarProps) {
-  const projects = props.projects ?? [];
+  const { resolvedLocale, L } = useI18n();
+  const projects = useMemo(
+    () => [...(props.projects ?? []), freeTopicProject(props.unassignedTopicGroups)],
+    [props.projects, props.unassignedTopicGroups, resolvedLocale],
+  );
   const archivedTopics = props.archivedTopics ?? [];
   const agents = props.agents ?? [];
   const chatViewActive = props.chatViewActive ?? true;
   const newTopicActive = props.newTopicActive ?? false;
   const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
-  const { resolvedLocale, L } = useI18n();
-
   const [ctxMenu, setCtxMenu] = useState<TopicContextMenuState | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -465,7 +469,7 @@ function useSidebarController(props: SidebarProps) {
       onOpenMemberSettings: props.onOpenMemberSettings,
     },
     props.onGroupsChanged,
-    (id) => (props.onNewTopicWithProject ? props.onNewTopicWithProject(id) : props.onNewTopic()),
+    (id) => (props.onNewTopicWithProject ? props.onNewTopicWithProject(id === NO_PROJECT_GROUP_ID ? null : id) : props.onNewTopic()),
     state.expandProjectSection,
     props.onDeleteProject,
     props.onMarkTopicsRead,

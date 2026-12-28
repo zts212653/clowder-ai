@@ -27,7 +27,7 @@ import { useTopicStream } from "./hooks/useTopicStream";
 import { useTopicWorkbench } from "./hooks/useTopicWorkbench";
 import { useTopicWorktrees } from "./hooks/useTopicWorktrees";
 import { useWorkspaceData } from "./hooks/useWorkspaceData";
-import type { Approval, Topic } from "./lib/api";
+import { isCompanionDailyTopic, isSocialSidebarTopic, type Approval, type Topic } from "./lib/api";
 import {
   getCLIUpdateBadgeCount,
   getCLIUpdateState,
@@ -164,9 +164,9 @@ function useAppNavigationActions(params: AppNavigationActionsParams) {
       setInboxOpen(false);
       resetSecondaryViews();
       setCreatingNewTopic(true);
-      if (projectId !== undefined) {
-        setNewTopicPresetProject((prev) => ({ projectId, tick: (prev?.tick ?? 0) + 1 }));
-      }
+      setNewTopicPresetProject((prev) =>
+        projectId === undefined ? null : { projectId, tick: (prev?.tick ?? 0) + 1 },
+      );
       setNewTopicFocusTick((t) => t + 1);
     },
     [resetSecondaryViews, setCreatingNewTopic, setInboxOpen, setNewTopicFocusTick, setNewTopicPresetProject],
@@ -330,6 +330,11 @@ function useAppTopicCoordination(params: {
     setSettingsOpen(false);
   }, [setSettingsOpen, setInboxOpen]);
 
+  function startNewTopic(projectId?: string | null) {
+    const free = activeTopic && !activeTopic.projects.length && !isCompanionDailyTopic(activeTopic) && !isSocialSidebarTopic(activeTopic);
+    nav.startNewTopic(projectId === undefined && free ? null : projectId);
+  }
+
   const actions = useTopicActions({
     activeTopic, activeTopicId: nav.activeTopicId, topics: workspace.topics,
     topicsRef: workspace.topicsRef, knownTopicsRef: workspace.knownTopicsRef,
@@ -339,7 +344,7 @@ function useAppTopicCoordination(params: {
     refreshTopics: workspace.refreshTopics, refreshProjects: workspace.refreshProjects,
     removeTopicApprovals: workspace.removeTopicApprovals,
     openTopicById, removeTopicWorkbenchState: workbench.removeTopicWorkbenchState,
-    onFocusComposer: handleFocusComposer, onStartNewTopicDraft: () => nav.startNewTopic(),
+    onFocusComposer: handleFocusComposer, onStartNewTopicDraft: () => startNewTopic(),
     onCloseInboxAndSettings: handleCloseInboxAndSettings,
   });
 
@@ -365,7 +370,7 @@ function useAppTopicCoordination(params: {
   });
   streamCallbacksRef.current.onTopicUpdated = globalStream.onTopicUpdated;
 
-  return { stream, worktrees, approvalsById, workbench, actions };
+  return { stream, worktrees, approvalsById, workbench, actions, startNewTopic };
 }
 
 function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
@@ -515,7 +520,7 @@ function buildAppShellNavProp(params: {
     openLibraryMemory: rt.openLibraryMemory, openSchedulesView: rt.openSchedulesView,
     openFriendsView: rt.openFriendsView, openPluginSlot: nav.openPluginSlot,
     returnToChatView: nav.returnToChatView, toggleInboxDrawer: rt.toggleInboxDrawer,
-    startNewTopic: nav.startNewTopic,
+    startNewTopic: rt.startNewTopic,
   };
 }
 

@@ -240,7 +240,7 @@ function SidebarFilterProjectSection({
             onClick={() => onToggleProject(NO_PROJECT_FILTER)}
           >
             <Inbox size={13} className="sb-filter-row-ico" />
-            <span className="sb-filter-row-label">{L("未关联项目", "No project")}</span>
+            <span className="sb-filter-row-label">{L("自由话题", "Free Topics")}</span>
             <span className="sb-filter-cnt">{unassignedCount}</span>
             <span className="sb-filter-check">
               {projectIds.includes(NO_PROJECT_FILTER) && <Check size={12} />}

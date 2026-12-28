@@ -2,9 +2,27 @@ package engine
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// ChatSandboxDir keeps projectless turns outside the service cwd. It is shared
+// by the instance and does not restrict filesystem access.
+func ChatSandboxDir(dataPath string) (string, error) {
+	if dataPath == "" {
+		return filepath.Join(os.TempDir(), "clowder-scratch"), nil
+	}
+	return filepath.Abs(dataPath + ".scratch")
+}
+
+func ensureChatSandboxDir(dataPath string) (string, error) {
+	dir, err := ChatSandboxDir(dataPath)
+	if err != nil {
+		return "", err
+	}
+	return dir, os.MkdirAll(dir, 0700)
+}
 
 // TopicVisualDir returns the per-topic scratch directory used for inline HTML visuals
 // and local chat media (stored alongside the instance DB as <data>.visuals/<topicID>).

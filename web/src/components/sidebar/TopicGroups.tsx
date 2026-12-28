@@ -12,6 +12,7 @@ import { useI18n } from "../../lib/i18n";
 import { toast as globalToast } from "../../lib/toast";
 import {
   findFolderUnreadSummary,
+  getPrimaryProjectId,
   type FolderTopicIndicators,
   type SidebarProjectGroup,
 } from "../../lib/sidebarView";
@@ -449,7 +450,7 @@ export function useTopicGroups(
   const { smart, setSmart, tasks, update, openSmart } = useSuggestTasks(ui.setToast);
 
   const latest = (project: Project) => projects.find((p) => p.id === project.id) ?? project;
-  const hasTopics = (project: Project) => pool.some((t) => t.projects[0]?.id === project.id);
+  const hasTopics = (project: Project) => pool.some((t) => getPrimaryProjectId(t) === project.id);
 
   function organize(project: Project, target?: string, ids: string[] = []) {
     ui.open();
@@ -535,7 +536,7 @@ export function useTopicGroups(
 
   const activeBatchProject = ui.batch ? latest(ui.batch.project) : undefined;
   const rows = activeBatchProject
-    ? items.filter((t) => t.projects[0]?.id === activeBatchProject.id)
+    ? items.filter((t) => getPrimaryProjectId(t) === activeBatchProject.id)
     : [];
 
   return {
@@ -567,7 +568,7 @@ export function useTopicGroups(
     saveGroupOrder,
     moveTopicToGroup,
     context: (t: Topic, organizeAll: boolean) => {
-      const project = latest(t.projects[0]);
+      const project = projects.find((p) => p.id === getPrimaryProjectId(t)) ?? t.projects[0];
       if (organizeAll) organize(project, undefined, [t.id]);
       else ui.open({ project, topics: [t], mode: "move", x: 16, y: innerHeight / 3 });
     },

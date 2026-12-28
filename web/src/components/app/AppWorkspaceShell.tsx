@@ -188,6 +188,7 @@ function AppSidebarSlot({
         onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
         onRegisterProjectPath={actions.handleRegisterProjectPath}
         projects={workspace.projects}
+        unassignedTopicGroups={workspace.unassignedTopicGroups}
         width={prefs.effectiveSidebarWidth}
         topics={workspace.topics}
         archivedTopics={workspace.archivedTopics}

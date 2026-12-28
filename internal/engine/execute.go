@@ -268,7 +268,9 @@ func (tr *turnRunner) prepare() bool {
 
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
 
-	if len(tp.Projects) > 0 {
+	if len(tp.Projects) == 0 {
+		tr.cwd, tr.cwdErr = ensureChatSandboxDir(dataPath)
+	} else {
 		validCwd, cwdErr := store.ValidateProjectPath(tp.Projects[0].Path)
 		if cwdErr != nil {
 			tr.cwdErr = fmt.Errorf("项目工作目录无效（%s）：%w", tp.Projects[0].Path, cwdErr)

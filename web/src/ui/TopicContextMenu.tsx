@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
+import { isSocialSidebarTopic, isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
 import { recoverFocusAfterDisable } from "../lib/dialogFocus";
 import { relayClient } from "../lib/relayClient";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
@@ -338,7 +338,7 @@ export function TopicContextPrimaryActions({
           {busy && <span className="topic-ctx-count">{L("运行中", "Busy")}</span>}
         </button>
       )}
-      {topic.projects.length > 0 && [
+      {!isSocialSidebarTopic(topic) && !isCompanionDailyTopic(topic) && [
         { organize: false, label: L("移动到分组", "Move to group"), Icon: FolderInput },
         { organize: true, label: L("整理会话", "Organize topics"), Icon: ListTree },
       ].map(({ organize, label, Icon }) => (

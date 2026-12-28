@@ -16,7 +16,6 @@ import {
   sidebarLocateTarget,
   FOLDER_TOPIC_INITIAL_LIMIT,
   getPrimaryProjectId,
-  NO_PROJECT_GROUP_ID,
   readCollapsedProjectIds,
   readSidebarProjectOrder,
   readSidebarViewPrefs,
@@ -416,7 +415,7 @@ function useSidebarDerivedViews({
   const draggableProjectIds = useMemo(
     () =>
       canDragProjectGroups(viewPrefs, dragGuard)
-        ? projectGroups.filter((g) => g.id !== NO_PROJECT_GROUP_ID).map((g) => g.id)
+        ? projectGroups.map((g) => g.id)
         : [],
     [viewPrefs, dragGuard, projectGroups],
   );

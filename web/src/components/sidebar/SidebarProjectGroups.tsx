@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Folder, MessageSquare, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -455,7 +455,7 @@ function ProjectGroupHeaderRow({
         <ChevronRight size={11} />
       </button>
       {isUnassigned ? (
-        <Inbox size={13} className="sb-proj-group-ico" />
+        <MessageSquare size={13} className="sb-proj-group-ico" />
       ) : (
         <Folder size={13} className="sb-proj-group-ico" />
       )}
@@ -487,7 +487,7 @@ function ProjectGroupHeaderRow({
             className="icon-btn is-sm"
             title={
               isUnassigned
-                ? L("新建无项目话题", "New topic without project")
+                ? L("新建自由话题", "New free topic")
                 : L(`在「${group.name}」下新建话题`, `New topic under "${group.name}"`)
             }
             aria-label={L("在此项目下新建话题", "New topic in this project")}
@@ -638,7 +638,7 @@ export function SidebarProjectGroups({
       {projectGroups.map((group) => {
         const isUnassigned = group.id === NO_PROJECT_GROUP_ID;
         const projDragIdx =
-          canDragProjectsNow && !isUnassigned ? (projDragIdxMap.get(group.id) ?? -1) : -1;
+          canDragProjectsNow ? (projDragIdxMap.get(group.id) ?? -1) : -1;
         return (
           <SidebarProjectGroupItem
             key={group.id}

@@ -191,7 +191,7 @@ function TopicsListSection({
                   <div className="usage-row-text">
                     <span className="usage-row-name">{t.title}<ArrowUpRight size={12} style={{ marginLeft: 4, verticalAlign: "-1px", color: "var(--ink-3)" }} /></span>
                     <span className="usage-row-sub">
-                      {t.projectName || L("未关联项目", "No project")}
+                      {t.projectName || L("自由话题", "Free Topics")}
                       {t.lastActiveAt ? L(` · 最近活跃 ${fmtTimeShort(t.lastActiveAt)}`, ` · Active ${fmtTimeShort(t.lastActiveAt)}`) : ""}
                       {t.totals.cacheHitRate > 0 ? L(` · 缓存命中 ${Math.round(t.totals.cacheHitRate * 100)}%`, ` · Cache hit ${Math.round(t.totals.cacheHitRate * 100)}%`) : ""}
                       {t.totals.toolCalls > 0 ? L(` · ${t.totals.toolCalls} 次工具调用`, ` · ${t.totals.toolCalls} tool calls`) : ""}
