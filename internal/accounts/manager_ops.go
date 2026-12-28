@@ -422,7 +422,23 @@ func (m *Manager) ImportFromIsolatedDir(ctx context.Context, adapter, dir, alias
 	if err != nil {
 		return AccountView{}, err
 	}
-	return m.saveImportedAccount(ctx, inc, alias)
+	view, err := m.saveImportedAccount(ctx, inc, alias)
+	if err != nil || !view.Active {
+		return view, err
+	}
+	// The host credential store is authoritative for the active account: without this write-back
+	// the next live sync would roll the vault back to the stale credential just replaced.
+	found, liveID := drv.ReadLive(ctx, m)
+	for _, live := range found {
+		if liveID == view.ID && live.ID == liveID && !jsonRawEqual(live.Auth, inc.Auth) {
+			if err := drv.WriteLive(ctx, m, inc); err != nil {
+				applog.Error("accounts", "relogin.write_live_fail", "adapter", view.Adapter, "account", view.Alias, "err", err)
+				return AccountView{}, fmt.Errorf("登录成功，但更新本机凭证失败: %w", err)
+			}
+			break
+		}
+	}
+	return view, nil
 }
 
 // AddTokenAccount validates and stores a pasted token / API key / profile JSON for any supporting adapter.
