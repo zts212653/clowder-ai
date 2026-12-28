@@ -10,7 +10,11 @@ import { parseChurnLog } from "./churn.mjs";
 export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   netBizLoc: 800, newHttpRoutes: 2, newStoreTables: 1, adrDocsChanged: 1,
   testNetLoc: 250, testToBizRatio: 3, nearCapBizLoc: 600, nearCapWindow: 10, nearCapMinRecent: 2,
+  sensitiveBoundaryNetLoc: 150,
 });
+export const SENSITIVE_BOUNDARY_SUBSYSTEMS = new Set([
+  "internal/relay", "internal/friends", "internal/accounts", "internal/handoff", "internal/plugins", "android",
+]);
 
 const topByNet = (map, key, limit = 3) =>
   [...map.entries()]
@@ -49,16 +53,10 @@ export function resolveReviewBase(rootDir, { baseRef = "", headRef, env = proces
   if (baseRef === false || baseRef === "none") return null;
   const head = tryExecGit(rootDir, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${headRef ?? "HEAD"}^{commit}`])?.trim();
   if (!head) return null;
-
-  const candidates = [];
-  if (typeof baseRef === "string" && baseRef.trim()) {
-    candidates.push(baseRef.trim());
-  } else {
-    const ghBase = (env?.GITHUB_BASE_REF || "").trim();
-    if (ghBase) candidates.push(`origin/${ghBase}`, ghBase);
-    candidates.push("main", "origin/main", "master", "origin/master");
-  }
-
+  const ghBase = (env?.GITHUB_BASE_REF || "").trim();
+  const candidates = typeof baseRef === "string" && baseRef.trim()
+    ? [baseRef.trim()]
+    : [...(ghBase ? [`origin/${ghBase}`, ghBase] : []), "main", "origin/main", "master", "origin/master"];
   for (const cand of new Set(candidates.filter(Boolean))) {
     const resolved = tryExecGit(rootDir, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${cand}^{commit}`])?.trim();
     const mb = resolved && tryExecGit(rootDir, ["merge-base", resolved, head])?.trim();
@@ -169,28 +167,20 @@ export function scanSemanticReviewDelta(
 
   let addedTables = [];
   if ([...changedFiles].some(isInternalBizGo) && typeof parseStoreTables === "function") {
-    const extract = (rel, txt, out) => {
-      const pkg = topModule(rel);
-      for (const t of parseStoreTables(txt)) out.add(`${pkg}::${t}`);
-    };
+    const extract = (rel, txt, out) => { for (const t of parseStoreTables(txt)) out.add(`${topModule(rel)}::${t}`); };
     const baseTables = collectItems(rootDir, { commit: base.commit, subdir: "internal", filter: isInternalBizGo, extract });
     const curTables = collectItems(rootDir, { commit: base.headCommit, subdir: "internal", filter: isInternalBizGo, workspaceFiles, extract });
     const baseBare = new Set([...baseTables].map((k) => k.split("::")[1]));
     const addedEntries = [...curTables].filter((k) => !baseTables.has(k));
     const bareCounts = new Map();
-    for (const k of addedEntries) {
-      const bare = k.split("::")[1];
-      bareCounts.set(bare, (bareCounts.get(bare) || 0) + 1);
-    }
+    for (const k of addedEntries) { const b = k.split("::")[1]; bareCounts.set(b, (bareCounts.get(b) || 0) + 1); }
     addedTables = addedEntries
-      .map((k) => {
-        const [pkg, bare] = k.split("::");
-        return baseBare.has(bare) || (bareCounts.get(bare) || 0) > 1 ? `${pkg}/${bare}` : bare;
-      })
+      .map((k) => { const [pkg, bare] = k.split("::"); return baseBare.has(bare) || bareCounts.get(bare) > 1 ? `${pkg}/${bare}` : bare; })
       .sort();
   }
 
   const netBizLoc = addedBizLoc - deletedBizLoc, topSubsystems = topByNet(subsystems, "name");
+  const sensitiveSubsystems = topByNet(new Map([...subsystems].filter(([k]) => SENSITIVE_BOUNDARY_SUBSYSTEMS.has(k))), "name");
   let recentNearCap = [];
   if (netBizLoc >= SEMANTIC_REVIEW_THRESHOLDS.nearCapBizLoc && netBizLoc <= SEMANTIC_REVIEW_THRESHOLDS.netBizLoc) {
     recentNearCap = scanRecentNearCapCommits(rootDir, base.targetCommit || base.commit);
@@ -199,7 +189,7 @@ export function scanSemanticReviewDelta(
   return {
     baseRef: base.ref, baseCommit: base.commit, ...(base.headCommit && { headCommit: base.headCommit }),
     changedFileCount: changedFiles.size, addedBizLoc, deletedBizLoc, netBizLoc, testAdd, testNetLoc,
-    addedRoutes, addedTables, adrDocs, topSubsystems, topTestFiles: topByNet(testFiles, "file"), recentNearCap,
+    addedRoutes, addedTables, adrDocs, topSubsystems, sensitiveSubsystems, topTestFiles: topByNet(testFiles, "file"), recentNearCap,
   };
 }
 
@@ -213,6 +203,10 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
   }
   if (delta.addedTables.length >= t.newStoreTables) reasons.push(`新增 SQLite 表 ${delta.addedTables.length} 张（${delta.addedTables.join(", ")}）`);
   if (delta.adrDocs.length >= t.adrDocsChanged) reasons.push(`改动红线/ADR 文档（${delta.adrDocs.join(", ")}）`);
+  const sensitiveHits = (delta.sensitiveSubsystems || []).filter((s) => s.net >= t.sensitiveBoundaryNetLoc);
+  if (sensitiveHits.length) {
+    reasons.push(`触碰认证/隔离/热交接/原生壳边界（${sensitiveHits.map((s) => `${s.name} +${s.net}`).join(", ")}，≥${t.sensitiveBoundaryNetLoc}；建议异猫做安全与生命周期背靠背审校）`);
+  }
   const bizFloor = t.testToBizRatio * Math.max(1, delta.netBizLoc || 0);
   if ((delta.testNetLoc || 0) >= t.testNetLoc && (delta.testAdd || 0) > bizFloor) {
     const top = (delta.topTestFiles || []).map((f) => `${f.file} +${f.net}`).join(", ");
@@ -236,7 +230,7 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
     details: {
       baseRef: delta.baseRef, baseCommit: delta.baseCommit, netBizLoc: delta.netBizLoc, addedBizLoc: delta.addedBizLoc, deletedBizLoc: delta.deletedBizLoc,
       testAdd: delta.testAdd || 0, testNetLoc: delta.testNetLoc || 0, addedRoutes: delta.addedRoutes, addedTables: delta.addedTables, adrDocs: delta.adrDocs,
-      topSubsystems: delta.topSubsystems, topTestFiles: delta.topTestFiles || [], recentNearCap, hardBlocks,
+      topSubsystems: delta.topSubsystems, sensitiveSubsystems: sensitiveHits, topTestFiles: delta.topTestFiles || [], recentNearCap, hardBlocks,
     },
     message: `相对 ${delta.baseRef} 触达语义审校阈值（${reasons.join("；")}${subNote}），建议做独立语义审校（核查补丁链、常驻复杂度与 ADR/安全边界）`,
   };

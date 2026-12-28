@@ -640,10 +640,13 @@ test("conserved metrics primitives cover all languages, routes, and squash inner
     ["cmd/clowder-desktop/embedded_browser_darwin.m", true], ["cmd/clowder-desktop/embedded_wk_darwin.h", true],
     ["cmd/clowder-desktop/embedded_wk.js", true], ["internal/library/mcp_parse.go", true],
     ["internal/library/mcp_parse_test.go", false], ["web/tests/foo.test.ts", false],
+    ["android/app/src/main/java/ai/clowder/app/MainActivity.kt", true], ["android/app/src/main/AndroidManifest.xml", true],
+    ["android/app/src/test/java/ai/clowder/app/ShellBoundaryTest.kt", false], ["android/app/src/main/res/values/strings.xml", false],
     ["internal/server/webdist/app.js", false], ["docs/ADR.md", false], ["web/package.json", false],
   ]) assert.equal(isNonTestSource(p), expected, p);
   for (const [p, sub] of [
     ["internal/library/mcp_parse.go", "internal/library"], ["cmd/clowder-desktop/embedded_wk.js", "cmd/clowder-desktop"],
+    ["android/app/src/main/java/ai/clowder/app/MainActivity.kt", "android"],
     ["web/src/components/library/McpTab.tsx", "web/src/components/library"], ["web/src/hooks/useTopicWorkbench.ts", "web/src/hooks"],
   ]) assert.equal(subsystemOf(p), sub, p);
 
@@ -725,6 +728,11 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
   });
   assert.deepEqual(denseHit?.details.hardBlocks, ["near-cap-split"]);
   assert.match(denseHit.reasons[0], /aaa\(\+720\).*bbb\(\+640\)/);
+
+  // Sensitive boundary soft warning (non-blocking): warns at >=150 net LOC in relay/friends/accounts/handoff/plugins/android, quiet below.
+  assert.equal(evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 120, sensitiveSubsystems: [{ name: "internal/relay", net: 120 }] }), null);
+  const sensWarn = evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 180, sensitiveSubsystems: [{ name: "android", net: 180 }] });
+  assert.ok(sensWarn && sensWarn.details.hardBlocks.length === 0 && sensWarn.reasons[0].includes("android +180"));
 
   repo.write("cmd/clowder-desktop/bridge.m", Array.from({ length: 500 }, (_, i) => `int m${i}(void) { return ${i}; }`).join("\n") + "\n");
   repo.write("cmd/clowder-desktop/新 桥接.h", Array.from({ length: 350 }, (_, i) => `static inline int h${i}(void) { return ${i}; }`).join("\n") + "\n");
@@ -871,22 +879,21 @@ test("go-serial-tests ratchet blocks new unparallelized isolated tests and respe
       "func TestLegacySerial(t *testing.T) { _ = t }", "",
     ].join("\n"),
   });
-  const baseScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  const scan = () => scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  const baseScan = scan();
   assert.deepEqual([baseScan.summary.goSerialTests, baseScan.goSerialTests.map((x) => x.name)], [1, ["TestLegacySerial"]]);
   const ratchet = buildInitialRatchet(baseScan, DEFAULT_LIMITS);
   assert.equal(ratchet.limits.maxGoSerialTests, 1);
   assert.equal(evaluateRatchet(baseScan, ratchet).passed, true);
 
   fs.appendFileSync(path.join(repo.dir, "internal/a/a_test.go"), "func TestNewUnparallelized(t *testing.T) { _ = t }\n");
-  const grown = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" }), ratchet);
-  assert.equal(grown.passed, false);
-  assert.ok(grown.violations.some((v) => v.rule === "go-serial-tests"));
+  const grown = evaluateRatchet(scan(), ratchet);
+  assert.ok(!grown.passed && grown.violations.some((v) => v.rule === "go-serial-tests"));
 
   repo.write("internal/a/a_test.go", 'package a\nimport "testing"\nfunc TestLegacySerial(t *testing.T) { t.Parallel() }\n');
-  const slimScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
-  assert.equal(slimScan.summary.goSerialTests, 0);
+  const slimScan = scan();
   const { next, tightened } = computeRatcheted(slimScan, ratchet);
-  assert.ok(tightened >= 1 && next.limits.maxGoSerialTests === 0);
+  assert.ok(slimScan.summary.goSerialTests === 0 && tightened >= 1 && next.limits.maxGoSerialTests === 0);
 });
 
 test("scripts/health self-guard ratchet blocks watchdog bloat (incl. .cjs), sets default file cap on init, and tightens downward", (t) => {
@@ -894,41 +901,36 @@ test("scripts/health self-guard ratchet blocks watchdog bloat (incl. .cjs), sets
     "scripts/health/a.mjs": "export const a = 1;\n".repeat(40),
     "scripts/health/b.js": "const b = 2;\n".repeat(30),
   });
-  const baseScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  const scan = () => scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  const baseScan = scan();
   assert.equal(baseScan.summary.healthSelfLoc, 70);
   // Default buildInitialRatchet (--init-ratchet) must populate both total and single-file caps.
   const defaultRatchet = buildInitialRatchet(baseScan, DEFAULT_LIMITS);
-  assert.equal(defaultRatchet.limits.maxHealthSelfLoc, 70);
-  assert.equal(defaultRatchet.limits.healthSelfMaxFileLoc, 1250);
+  assert.deepEqual([defaultRatchet.limits.maxHealthSelfLoc, defaultRatchet.limits.healthSelfMaxFileLoc], [70, 1250]);
 
   const ratchet = buildInitialRatchet(baseScan, { ...DEFAULT_LIMITS, healthSelfMaxFileLoc: 50 });
   assert.equal(evaluateRatchet(baseScan, ratchet).passed, true);
 
   // Growing a file past both single-file and total self-ratchet limits must fail both rules.
   repo.write("scripts/health/a.mjs", "export const a = 1;\n".repeat(60));
-  const bloated = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" }), ratchet);
+  const bloated = evaluateRatchet(scan(), ratchet);
   const rules = new Set(bloated.violations.map((v) => v.rule));
-  assert.equal(bloated.passed, false);
-  assert.ok(rules.has("health-self-bloat") && rules.has("health-self-file-size"));
+  assert.ok(!bloated.passed && rules.has("health-self-bloat") && rules.has("health-self-file-size"));
 
   // Adding a .cjs file must also be tracked and blocked (no extension bypass).
   repo.write("scripts/health/a.mjs", "export const a = 1;\n".repeat(10));
   repo.write("scripts/health/extra.cjs", "module.exports = 1;\n".repeat(60));
-  const cjsScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
-  assert.equal(cjsScan.summary.healthSelfLoc, 100);
-  const cjsRes = evaluateRatchet(cjsScan, ratchet);
-  assert.equal(cjsRes.passed, false);
-  assert.ok(cjsRes.violations.some((v) => v.rule === "health-self-file-size" && v.file === "scripts/health/extra.cjs"));
+  const cjsScan = scan(), cjsRes = evaluateRatchet(cjsScan, ratchet);
+  assert.ok(cjsScan.summary.healthSelfLoc === 100 && !cjsRes.passed && cjsRes.violations.some((v) => v.rule === "health-self-file-size" && v.file === "scripts/health/extra.cjs"));
 
   // Slimming down strictly tightens maxHealthSelfLoc downward and never raises it on later growth.
   repo.write("scripts/health/extra.cjs", "");
   repo.write("scripts/health/a.mjs", "export const a = 1;\n".repeat(20));
-  const slimScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
-  const { next, tightened } = computeRatcheted(slimScan, ratchet);
+  const { next, tightened } = computeRatcheted(scan(), ratchet);
   assert.ok(tightened >= 1 && next.limits.maxHealthSelfLoc === 50);
 
   repo.write("scripts/health/a.mjs", "export const a = 1;\n".repeat(35));
-  const { next: afterGrow, tightened: t2 } = computeRatcheted(scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" }), next);
+  const { next: afterGrow, tightened: t2 } = computeRatcheted(scan(), next);
   assert.equal(t2, 0);
   assert.equal(afterGrow.limits.maxHealthSelfLoc, 50);
 });
