@@ -179,3 +179,64 @@ func TestPluginCLIFlagsAfterPositional(t *testing.T) {
 		t.Fatalf("commands touched the default data path: %q", got)
 	}
 }
+
+func TestPluginDiscoverCLIInstalledAndUpdateStatus(t *testing.T) {
+	t.Parallel()
+	db := filepath.Join(t.TempDir(), "test.db")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			return
+		case "/api/v1/plugins/discover":
+			json.NewEncoder(w).Encode(plugins.DiscoverResponse{
+				Topic:  plugins.DiscoverTopic,
+				Source: "catalog",
+				Plugins: []plugins.DiscoveredPlugin{
+					{ID: "demo-outdated", Name: "Demo Outdated", Version: "1.6.10", Repo: "acme/demo-outdated", Installed: true, InstalledVersion: "1.6.8"},
+					{ID: "demo-current", Name: "Demo Current", Version: "1.6.10", Repo: "acme/demo-current", Installed: true, InstalledVersion: "1.6.10"},
+					{ID: "demo-nover", Name: "Demo NoVer", Version: "1.0.0", Repo: "acme/demo-nover", Installed: true},
+					{ID: "demo-fresh", Name: "Demo Fresh", Version: "2.0.0", Repo: "acme/demo-fresh"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if err := localserver.WriteState(db, localserver.State{Addr: srv.Listener.Addr().String(), PID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := runPluginDiscoverCLI(nil, db, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	wantByID := map[string]string{
+		"demo-outdated": "[可更新 v1.6.8 → v1.6.10]",
+		"demo-current":  "[已安装 v1.6.10]",
+		"demo-nover":    "[已安装]",
+	}
+	seen := map[string]bool{}
+	for _, line := range lines {
+		for id, want := range wantByID {
+			if strings.HasPrefix(line, id) {
+				seen[id] = true
+				if !strings.Contains(line, want) {
+					t.Fatalf("line for %s = %q, want substring %q", id, line, want)
+				}
+			}
+		}
+		if strings.HasPrefix(line, "demo-fresh") {
+			seen["demo-fresh"] = true
+			if strings.Contains(line, "[已安装") || strings.Contains(line, "[可更新") {
+				t.Fatalf("uninstalled plugin must not show installed/update badge: %q", line)
+			}
+		}
+	}
+	for _, id := range []string{"demo-outdated", "demo-current", "demo-nover", "demo-fresh"} {
+		if !seen[id] {
+			t.Fatalf("missing output line for %s in:\n%s", id, out.String())
+		}
+	}
+}

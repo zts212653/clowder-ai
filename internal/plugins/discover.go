@@ -70,6 +70,16 @@ type DiscoveredPlugin struct {
 	InstalledVersion string   `json:"installedVersion,omitempty"`
 }
 
+// UpdateAvailable reports whether the catalog version is strictly newer than the locally
+// installed version. Missing or non-semver versions stay conservative and return false.
+func (p DiscoveredPlugin) UpdateAvailable() bool {
+	if !p.Installed {
+		return false
+	}
+	cmp, ok := comparePluginSemver(p.Version, p.InstalledVersion)
+	return ok && cmp > 0
+}
+
 // DiscoverSourceStatus reports per-source discovery counts and non-fatal errors.
 type DiscoverSourceStatus struct {
 	ID             string `json:"id"`

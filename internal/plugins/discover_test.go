@@ -772,3 +772,31 @@ func TestFormatDiscoverFetchErrorSanitizesProxy407AndRawURL(t *testing.T) {
 		t.Fatalf("expected friendly timeout message without URL, got %q", got)
 	}
 }
+
+func TestDiscoveredPluginUpdateAvailable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		item DiscoveredPlugin
+		want bool
+	}{
+		{"not installed", DiscoveredPlugin{Version: "1.6.10"}, false},
+		{"installed older", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8", Version: "1.6.10"}, true},
+		{"installed equal", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10", Version: "1.6.10"}, false},
+		{"installed newer", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.11", Version: "1.6.10"}, false},
+		{"v prefix", DiscoveredPlugin{Installed: true, InstalledVersion: "v1.6.8", Version: "v1.6.10"}, true},
+		{"prerelease older than release", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10-rc.1", Version: "1.6.10"}, true},
+		{"release newer than prerelease", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10", Version: "1.6.10-rc.1"}, false},
+		{"missing installed version", DiscoveredPlugin{Installed: true, Version: "1.6.10"}, false},
+		{"missing catalog version", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8"}, false},
+		{"non semver installed", DiscoveredPlugin{Installed: true, InstalledVersion: "dev", Version: "1.6.10"}, false},
+		{"non semver catalog", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8", Version: "nightly"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.item.UpdateAvailable(); got != tc.want {
+				t.Fatalf("UpdateAvailable() = %v, want %v (item %+v)", got, tc.want, tc.item)
+			}
+		})
+	}
+}
