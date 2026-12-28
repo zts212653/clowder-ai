@@ -94,6 +94,7 @@ type GroupManager struct {
 	onUpdatedFn         func(GroupSnapshotView)
 	onWorkingFn         func(groupID string, working []WorkingPayload)
 	onActivatedFn       func()
+	lanMgr              *Manager
 	workingTTL          time.Duration
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
 	workingTimers       map[string]*time.Timer             // groupID -> next expiry sweep timer
@@ -132,6 +133,17 @@ func (m *GroupManager) SetFriendSignPubProvider(fn FriendSignPubProvider) {
 	m.mu.Lock()
 	m.friendSignPubFn = fn
 	m.mu.Unlock()
+}
+
+// AttachLANManager binds the local friends.Manager so 1v1 friend conversations and same-LAN
+// groups can stream files of arbitrary size directly over LAN without hitting public relay limits.
+func (m *GroupManager) AttachLANManager(fm *Manager) {
+	m.mu.Lock()
+	m.lanMgr = fm
+	m.mu.Unlock()
+	if fm != nil {
+		fm.SetGroupLANFileHandler(m.receiveLANGroupFile)
+	}
 }
 
 // SetFriendExposedCatsProvider registers the per-friend exposed-cat privacy policy lookup used

@@ -39,6 +39,7 @@ type Manager struct {
 	onUpdatedFn        func(SnapshotView)
 	onDevicesUpdatedFn func(OwnedNodesSnapshot)
 	hasGroupsFn        func() bool
+	onGroupLANFileFn   func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error
 
 	mailboxMu      sync.Mutex
 	mailboxSyncing bool
@@ -90,6 +91,13 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 func (m *Manager) SetIncomingHandler(fn IncomingHandler) {
 	m.mu.Lock()
 	m.onMessage = fn
+	m.mu.Unlock()
+}
+
+// SetGroupLANFileHandler registers the Cat Groups receiver for direct LAN group file pushes.
+func (m *Manager) SetGroupLANFileHandler(fn func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error) {
+	m.mu.Lock()
+	m.onGroupLANFileFn = fn
 	m.mu.Unlock()
 }
 

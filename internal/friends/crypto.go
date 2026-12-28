@@ -38,6 +38,7 @@ const (
 	KindPing              = "ping"
 	KindReply             = "reply"
 	KindGroupInvite       = "group_invite"
+	KindGroupFilePush     = relay.GroupFileMessageKind
 	KindNodePair          = "node_pair"
 	KindDevicePing        = "device_ping"
 	KindDeviceMessage     = "device_message"

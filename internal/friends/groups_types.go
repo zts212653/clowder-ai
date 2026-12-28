@@ -29,6 +29,7 @@ type GroupMention struct {
 // GroupFileRef carries end-to-end encrypted file metadata inside a group message payload.
 type GroupFileRef struct {
 	FileID     string `json:"fileId"`
+	Transport  string `json:"transport,omitempty"` // "" / "relay" (default) or "lan"
 	Name       string `json:"name"`
 	MimeType   string `json:"mime"`
 	Size       int64  `json:"size"`

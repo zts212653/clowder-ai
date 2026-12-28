@@ -225,6 +225,9 @@ func (s *Server) wireFriendsGroupHooks() {
 		})
 	}
 	if gm != nil {
+		if fm != nil {
+			gm.AttachLANManager(fm)
+		}
 		gm.SetActivatedHook(func() {
 			if cur := s.friendsManager(); cur != nil {
 				_ = cur.Activate()
@@ -469,7 +472,7 @@ func (s *Server) handlePostGroupTopicMessage(
 		}
 		ref, uerr := mgr.UploadGroupFile(r.Context(), g.ID, att.Path, att.Name, att.MimeType)
 		if uerr != nil {
-			writeErr(w, http.StatusBadRequest, uerr)
+			writeErr(w, groupSendHTTPStatus(uerr), uerr)
 			return
 		}
 		ref.IsSticker = att.IsSticker && ref.IsImage

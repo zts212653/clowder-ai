@@ -651,6 +651,9 @@ func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via Tran
 			return m.processIncomingMessage(ctx, id, friend, expectedPub, req, via)
 		})
 
+	case KindGroupFilePush:
+		return m.handleIncomingGroupFilePush(ctx, id, friend, expectedPub, opened, via)
+
 	default:
 		return nil, fmt.Errorf("unsupported packet kind %q", opened.Kind)
 	}
