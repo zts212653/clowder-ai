@@ -106,12 +106,12 @@ test("global toast guard: no legacy fractured toast overlays or top in-flow noti
   }
 });
 
-test("dismiss by key replaces a bottom toast without counting earlier actions", () => {
+test("dismiss by key replaces a below-topbar toast without counting earlier actions", () => {
   resetToastsForTest();
   const id = "pin-toggle";
-  toast.success("Pinned", { id, placement: "bottom" });
+  toast.success("Pinned", { id, placement: "below-topbar" });
   toast.dismiss(id);
-  toast.success("Unpinned", { id, placement: "bottom" });
-  assert.deepEqual(getToasts().map(t => [t.placement, t.count]), [["bottom", 1]]);
+  toast.success("Unpinned", { id, placement: "below-topbar" });
+  assert.deepEqual(getToasts().map(t => [t.placement, t.count]), [["below-topbar", 1]]);
   resetToastsForTest();
 });

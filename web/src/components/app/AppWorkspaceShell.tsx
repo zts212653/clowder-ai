@@ -589,7 +589,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       toast.dismiss("sidebar:pin-toggle");
       toast.success(title, {
         id: "sidebar:pin-toggle",
-        placement: "bottom",
+        placement: "below-topbar",
         durationMs: 5200,
         action: { label, onClick: () => sidebarLocateRef.current?.(updated) },
       });
@@ -597,7 +597,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       toast.dismiss("sidebar:pin-toggle");
       toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), {
         id: "sidebar:pin-toggle",
-        placement: "bottom",
+        placement: "below-topbar",
       });
     }
   };
