@@ -37,6 +37,29 @@ export interface AndroidSharePayload {
 
 export type AndroidNetworkTransport = "wifi" | "cellular" | "ethernet" | "none";
 
+export type AndroidUpdateChannel = "stable" | "beta";
+
+export type AndroidUpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up_to_date"
+  | "downloading"
+  | "ready"
+  | "awaiting_permission"
+  | "error";
+
+export interface AndroidUpdateState {
+  status: AndroidUpdateStatus;
+  channel: AndroidUpdateChannel;
+  currentVersion: string;
+  latestVersion?: string;
+  highlights?: string[];
+  downloadedBytes?: number;
+  totalBytes?: number;
+  error?: string;
+}
+
 export type AndroidNativeEvent =
   | { type: "qr_result"; value?: string; error?: string; cancelled?: boolean }
   | { type: "pair_link"; url: string }
@@ -45,7 +68,8 @@ export type AndroidNativeEvent =
   | { type: "share"; text?: string; subject?: string; files?: AndroidSharedFileMeta[] }
   | { type: "file_save_result"; requestId: string; saved?: boolean; path?: string; error?: string }
   | { type: "state_changed"; keepAliveEnabled: boolean; notificationsGranted: boolean }
-  | { type: "insets_changed"; top: number; bottom: number };
+  | { type: "insets_changed"; top: number; bottom: number }
+  | { type: "update_state"; state: AndroidUpdateState };
 
 export interface AndroidDownloadResult {
   saved?: boolean;
@@ -70,6 +94,10 @@ export interface ClowderAndroidNative {
   finishFileSave(requestId: string): void;
   drainPendingEvents(): string;
   releaseSharedFile(token: string): void;
+  getUpdateState?(): string;
+  checkForUpdate?(manual: boolean): void;
+  setUpdateChannel?(channel: string): void;
+  startUpdateInstall?(): void;
 }
 
 type AndroidWindow = Window & {
@@ -339,6 +367,72 @@ export function openAndroidBatterySettings(): void {
   if (!bridge) return;
   try {
     bridge.openBatteryOptimizationSettings();
+  } catch {
+    // ignore
+  }
+}
+
+export function supportsAndroidSelfUpdate(): boolean {
+  const bridge = getNativeBridge();
+  return Boolean(
+    bridge &&
+      typeof bridge.getUpdateState === "function" &&
+      typeof bridge.checkForUpdate === "function" &&
+      typeof bridge.setUpdateChannel === "function" &&
+      typeof bridge.startUpdateInstall === "function",
+  );
+}
+
+export function getAndroidUpdateState(): AndroidUpdateState | null {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.getUpdateState !== "function") return null;
+  try {
+    const parsed = parseJsonSafe<AndroidUpdateState>(bridge.getUpdateState());
+    if (parsed && typeof parsed.status === "string") return parsed;
+  } catch {
+    // ignore bridge errors
+  }
+  return null;
+}
+
+export function hasAndroidUpdateReady(state: AndroidUpdateState | null): boolean {
+  if (!state?.latestVersion) return false;
+  return (
+    state.status === "available" ||
+    state.status === "downloading" ||
+    state.status === "ready" ||
+    state.status === "awaiting_permission"
+  );
+}
+
+export function checkAndroidUpdate(manual = false): void {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.checkForUpdate !== "function") return;
+  installAndroidBridgeHooks();
+  try {
+    bridge.checkForUpdate(Boolean(manual));
+  } catch {
+    // ignore
+  }
+}
+
+export function setAndroidUpdateChannel(channel: AndroidUpdateChannel): void {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.setUpdateChannel !== "function") return;
+  installAndroidBridgeHooks();
+  try {
+    bridge.setUpdateChannel(channel);
+  } catch {
+    // ignore
+  }
+}
+
+export function startAndroidUpdateInstall(): void {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.startUpdateInstall !== "function") return;
+  installAndroidBridgeHooks();
+  try {
+    bridge.startUpdateInstall();
   } catch {
     // ignore
   }

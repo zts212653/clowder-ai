@@ -34,6 +34,7 @@
 }
 
 .m-host-pill {
+  position: relative;
   height: 30px;
   padding: 0 10px;
   border-radius: 999px;
@@ -46,6 +47,17 @@
   align-items: center;
   gap: 6px;
   max-width: 170px;
+}
+
+.m-host-pill-update-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue-solid);
+  box-shadow: 0 0 0 1.5px var(--canvas);
 }
 
 .m-host-pill-name {

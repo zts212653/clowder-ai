@@ -911,6 +911,49 @@
   color: var(--ink-3);
 }
 
+.m-dev-fp.is-err {
+  color: var(--danger);
+}
+
+.m-dev-update-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--blue);
+  background: var(--blue-tint);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-dev-update-progress {
+  margin: 0 13px 10px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+
+.m-dev-update-progress-bar {
+  height: 100%;
+  background: var(--blue-solid);
+  border-radius: 999px;
+  transition: width 160ms ease-out;
+}
+
+.m-dev-update-notes {
+  margin: 0 13px 10px;
+  padding: 8px 10px 8px 22px;
+  border-radius: 9px;
+  background: var(--scene-bg);
+  color: var(--ink-2);
+  font-size: 0.82143rem;
+  line-height: 1.48;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .m-dev-rm-btn:active {
   color: var(--danger);
   background: var(--danger-tint);

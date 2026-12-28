@@ -2,18 +2,24 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
   acceptAndroidVideo,
-  prepareAndroidVideoCapture,
+  checkAndroidUpdate,
   drainPendingAndroidEvents,
   fetchAndroidSharedFiles,
   getAndroidHostInfo,
+  getAndroidUpdateState,
+  hasAndroidUpdateReady,
   isAndroidApp,
   isAndroidKeepAliveActive,
+  prepareAndroidVideoCapture,
   registerAndroidBackHandler,
   requestAndroidQrScan,
   resetAndroidBridgeForTest,
   saveAndroidDownloadBlob,
   setAndroidKeepAlive,
+  setAndroidUpdateChannel,
+  startAndroidUpdateInstall,
   subscribeAndroidEvents,
+  supportsAndroidSelfUpdate,
   type AndroidNativeEvent,
   type ClowderAndroidNative,
 } from "../src/lib/androidBridge.ts";
@@ -207,6 +213,55 @@ describe("androidBridge", () => {
     );
     assert.equal(isAndroidKeepAliveActive(), false);
     assert.equal(seen.length, 1);
+    unsub();
+  });
+
+  it("handles self-update bridge calls gracefully on both legacy and updated shells", () => {
+    installMockAndroidWindow();
+    assert.equal(supportsAndroidSelfUpdate(), false);
+    assert.equal(getAndroidUpdateState(), null);
+    assert.equal(hasAndroidUpdateReady(null), false);
+
+    resetAndroidBridgeForTest();
+    const { win, calls } = installMockAndroidWindow({
+      getUpdateState: () =>
+        JSON.stringify({
+          status: "available",
+          channel: "beta",
+          currentVersion: "2.1.3-beta.8",
+          latestVersion: "2.1.3-beta.9",
+        }),
+      checkForUpdate: (manual) => calls.push({ method: "checkForUpdate", args: [manual] }),
+      setUpdateChannel: (ch) => calls.push({ method: "setUpdateChannel", args: [ch] }),
+      startUpdateInstall: () => calls.push({ method: "startUpdateInstall", args: [] }),
+    });
+    assert.equal(supportsAndroidSelfUpdate(), true);
+    const initial = getAndroidUpdateState();
+    assert.equal(initial?.latestVersion, "2.1.3-beta.9");
+    assert.equal(hasAndroidUpdateReady(initial), true);
+
+    const events: AndroidNativeEvent[] = [];
+    const unsub = subscribeAndroidEvents((ev) => events.push(ev));
+    checkAndroidUpdate(true);
+    setAndroidUpdateChannel("stable");
+    startAndroidUpdateInstall();
+    win.__clowderAndroidEvent?.(
+      JSON.stringify({
+        type: "update_state",
+        state: { status: "up_to_date", channel: "stable", currentVersion: "2.1.3" },
+      }),
+    );
+    assert.deepEqual(
+      calls.map((c) => [c.method, c.args]),
+      [
+        ["checkForUpdate", [true]],
+        ["setUpdateChannel", ["stable"]],
+        ["startUpdateInstall", []],
+      ],
+    );
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, "update_state");
+    assert.equal(hasAndroidUpdateReady(events[0].state), false);
     unsub();
   });
 });

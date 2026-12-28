@@ -24,6 +24,8 @@ interface AndroidBridgeHost {
     fun onSetKeepAliveEnabled(enabled: Boolean)
     fun onRequestNotificationPermission()
     fun onOpenBatterySettings()
+    fun onInstallUpdateApk(apkFile: File)
+    fun onClearPendingUpdateInstall()
 }
 
 internal class PendingEvents {
@@ -62,6 +64,13 @@ class AndroidBridge(
     }
 
     private val downloads = DownloadStaging(context.cacheDir)
+    private val updater = AppUpdater(
+        context = context,
+        currentVersion = BuildConfig.VERSION_NAME,
+        onStateChanged = { ev -> emitEvent(ev) },
+        onInstallReady = { apkFile -> mainHandler.post { host.onInstallUpdateApk(apkFile) } },
+        onResetPendingInstall = { mainHandler.post { host.onClearPendingUpdateInstall() } },
+    )
 
     @Volatile
     private var webView: WebView? = null
@@ -154,7 +163,14 @@ class AndroidBridge(
         webView = null
         mainHandler.removeCallbacksAndMessages(null)
         downloads.close()
+        updater.shutdown()
     }
+
+    fun markUpdateAwaitingPermission() = updater.markAwaitingInstallPermission()
+
+    fun markUpdateInstallLaunched() = updater.markInstallLaunched()
+
+    fun markUpdateInstallFailed(message: String) = updater.markInstallFailed(message)
 
     @JavascriptInterface
     fun getInfo(): String = JSONObject()
@@ -213,6 +229,24 @@ class AndroidBridge(
     @JavascriptInterface
     fun openBatteryOptimizationSettings() {
         mainHandler.post { host.onOpenBatterySettings() }
+    }
+
+    @JavascriptInterface
+    fun getUpdateState(): String = updater.getStateJson()
+
+    @JavascriptInterface
+    fun checkForUpdate(manual: Boolean) {
+        updater.checkForUpdate(manual)
+    }
+
+    @JavascriptInterface
+    fun setUpdateChannel(channel: String?) {
+        updater.setChannel(channel)
+    }
+
+    @JavascriptInterface
+    fun startUpdateInstall() {
+        updater.startUpdateInstall()
     }
 
     @JavascriptInterface
