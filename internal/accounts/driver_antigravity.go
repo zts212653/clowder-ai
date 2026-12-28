@@ -392,7 +392,7 @@ func (antigravityDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account
 		if err := writeAgyTokenFilesInDir(probeCLIDir, acc.Auth, false); err != nil {
 			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
 		}
-		env = envWithOverrides(agyIsolatedHomeEnv(tmpDir))
+		env = clowderruntime.ApplyExtraEnv(os.Environ(), agyIsolatedHomeEnv(tmpDir), "GEMINI_API_KEY", "GOOGLE_API_KEY")
 	}
 	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

@@ -107,7 +107,7 @@ func probeEnvForContext(ctx context.Context) []string {
 	env := append(procutil.WithNonInteractiveProbeEnv(nil), "NO_COLOR=1", "TERM=dumb")
 	ov := probeEnvOverrides(ctx)
 	if len(ov.ExtraEnv) > 0 || len(ov.StripEnv) > 0 {
-		env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(env, ov.ExtraEnv, ov.StripEnv...))
+		env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(env, ov.ExtraEnv, ov.StripEnv...))
 	}
 	return env
 }

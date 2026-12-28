@@ -455,6 +455,36 @@ func TestGrokQuota401Refresh(t *testing.T) {
 	}
 }
 
+func TestInactiveCLIQuotaRequiresIsolation(t *testing.T) {
+	m, _, _, _ := newIsolatedTestManager(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("XAI_API_KEY", "host")
+	for _, name := range []string{"devin", "devin.exe", "grok", "grok.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("stub"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.runCmdFn = func(_ context.Context, _ string, env []string, name string, _ ...string) ([]byte, []byte, error) {
+		if strings.Contains(name, "devin") || strings.Contains(strings.Join(env, "\n"), "XAI_API_KEY=host") {
+			t.Errorf("host fallback %s", name)
+		}
+		return []byte(`{"windows":[{"used_percent":1}]}`), nil, nil
+	}
+	m.devinLiveSwapForTest = true
+	probeDevinStatusCLI(t.Context(), m, devinStoredAuth{CredentialsTOML: "token='fake'"}, false, time.Now())
+	acc := Account{Auth: json.RawMessage(`{}`)}
+	if _, ok := probeGrokUsageCLI(t.Context(), m, acc, false, time.Now()); !ok {
+		t.Fatal("isolated grok failed")
+	}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, filepath.Join(dir, "missing"))
+	}
+	if _, ok := probeGrokUsageCLI(t.Context(), m, acc, false, time.Now()); ok {
+		t.Error("probe ran without temp directory")
+	}
+}
+
 func TestBatchRetainsRawHistoryAndResetsElapsedViews(t *testing.T) {
 	t.Parallel()
 	m, _, _, _ := newIsolatedTestManager(t)

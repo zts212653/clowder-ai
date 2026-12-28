@@ -265,7 +265,9 @@ func (devinDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAc
 
 func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth, isActive bool, now time.Time) (AccountQuota, bool) {
 	bin, ok := clowderruntime.ResolveCLIBinary("devin")
-	if !ok {
+	// Windows Devin ignores XDG_DATA_HOME and APPDATA. Only the per-account
+	// API above is safe there for inactive accounts.
+	if !ok || (!isActive && m.usesDevinLiveSwap()) {
 		return AccountQuota{Windows: []QuotaWindow{{Name: "状态", Display: "凭证已保存"}}, ReadAt: &now}, false
 	}
 	var env []string
@@ -278,8 +280,10 @@ func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth
 			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
 		}
 		defer procutil.RemoveAll(tmp)
-		_ = writeFileAtomic(filepath.Join(tmp, "devin", "credentials.toml"), []byte(stored.CredentialsTOML), 0o600)
-		env = envWithOverrides(map[string]string{"XDG_DATA_HOME": tmp, "APPDATA": tmp})
+		if err := writeFileAtomic(filepath.Join(tmp, "devin", "credentials.toml"), []byte(stored.CredentialsTOML), 0600); err != nil {
+			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
+		}
+		env = clowderruntime.ApplyExtraEnv(os.Environ(), map[string]string{"XDG_DATA_HOME": tmp, "APPDATA": tmp})
 	}
 	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

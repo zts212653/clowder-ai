@@ -199,6 +199,18 @@ func (grokDriver) ImportMagpieEntry(e magpieSavedLogin) (Account, bool) {
 	}, true
 }
 
+func isolatedGrokProbe(acc Account) (string, []string) {
+	dir, extra, strip, err := (grokDriver{}).PrepareIsolatedLogin(nil)
+	if err != nil {
+		return "", nil
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "auth.json"), acc.Auth, 0600); err != nil {
+		_ = procutil.RemoveAll(dir)
+		return "", nil
+	}
+	return dir, clowderruntime.ApplyExtraEnv(os.Environ(), extra, strip...)
+}
+
 func refreshGrokAccountAuth(ctx context.Context, m *Manager, acc Account, isActive bool) (clowderruntime.GrokCredential, []byte, bool) {
 	bin, ok := clowderruntime.ResolveCLIBinary("grok")
 	if !ok {
@@ -209,19 +221,13 @@ func refreshGrokAccountAuth(ctx context.Context, m *Manager, acc Account, isActi
 	if isActive {
 		targetDir = m.grokHomeFn()
 		if targetDir != "" {
-			env = envWithOverrides(map[string]string{"GROK_HOME": targetDir})
+			env = clowderruntime.ApplyExtraEnv(os.Environ(), map[string]string{"GROK_HOME": targetDir})
 		}
 	} else {
-		tmp, err := os.MkdirTemp("", "clowder-grok-probe-*")
-		if err != nil {
-			return clowderruntime.GrokCredential{}, nil, false
+		targetDir, env = isolatedGrokProbe(acc)
+		if targetDir != "" {
+			defer procutil.RemoveAll(targetDir)
 		}
-		defer procutil.RemoveAll(tmp)
-		if err := writeFileAtomic(filepath.Join(tmp, "auth.json"), acc.Auth, 0o600); err != nil {
-			return clowderruntime.GrokCredential{}, nil, false
-		}
-		targetDir = tmp
-		env = envWithOverrides(map[string]string{"GROK_HOME": tmp})
 	}
 	if targetDir == "" {
 		return clowderruntime.GrokCredential{}, nil, false
@@ -309,11 +315,12 @@ func probeGrokUsageCLI(ctx context.Context, m *Manager, acc Account, isActive bo
 	}
 	var env []string
 	if !isActive {
-		if tmp, err := os.MkdirTemp("", "clowder-grok-probe-*"); err == nil {
-			defer procutil.RemoveAll(tmp)
-			_ = writeFileAtomic(filepath.Join(tmp, "auth.json"), acc.Auth, 0o600)
-			env = envWithOverrides(map[string]string{"GROK_HOME": tmp})
+		var tmp string
+		tmp, env = isolatedGrokProbe(acc)
+		if tmp == "" {
+			return AccountQuota{}, false
 		}
+		defer procutil.RemoveAll(tmp)
 	}
 	tctx, tcancel := context.WithTimeout(ctx, 8*time.Second)
 	defer tcancel()

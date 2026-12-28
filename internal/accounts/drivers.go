@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -187,23 +186,4 @@ func emailIfContainsAt(s string) string {
 		return s
 	}
 	return ""
-}
-
-func envWithOverrides(extra map[string]string) []string {
-	override := map[string]bool{}
-	for k := range extra {
-		override[strings.ToUpper(k)] = true
-	}
-	out := make([]string, 0, len(os.Environ())+len(extra))
-	for _, kv := range os.Environ() {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || override[strings.ToUpper(k)] {
-			continue
-		}
-		out = append(out, kv)
-	}
-	for k, v := range extra {
-		out = append(out, k+"="+v)
-	}
-	return out
 }
