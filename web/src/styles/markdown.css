@@ -9,10 +9,16 @@
   color: var(--ink);
   font-size: var(--font-size-content);
   line-height: 1.68;
+  text-autospace: normal;
   min-width: 0;
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
+}
+
+.md-root :is(pre, code, kbd, .md-inline-code, .md-code-pre, .md-diff-body, .md-file-ref, .md-block-lang, .katex),
+.md-file-lines {
+  text-autospace: no-autospace;
 }
 
 .md-root.is-compact {
@@ -62,17 +68,19 @@
   font-weight: 600;
   line-height: 1.38;
   margin: 1.15em 0 0.45em;
-  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
 .md-root h1 {
   font-size: 1.3em;
+  letter-spacing: -0.01em;
   padding-bottom: 0.28em;
   border-bottom: 1px solid var(--hairline);
 }
 
 .md-root h2 {
   font-size: 1.16em;
+  letter-spacing: -0.01em;
   padding-bottom: 0.22em;
   border-bottom: 1px solid var(--hairline);
 }
@@ -91,6 +99,15 @@
 /* Paragraphs & emphasis */
 .md-root p {
   margin: 0.55em 0;
+}
+
+.md-root :is(p, li, blockquote) {
+  text-wrap: pretty;
+}
+
+/* Keep streaming prose on default greedy wrap to avoid mid-sentence reflow jitter and WebKit re-layout cost. */
+.is-streaming .md-root :is(h1, h2, h3, h4, h5, h6, p, li, blockquote) {
+  text-wrap: wrap;
 }
 
 .md-root.is-compact p {

@@ -155,6 +155,7 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.55;
+    text-autospace: normal;
     -webkit-font-smoothing: antialiased;
     overflow-x: auto;
   }
@@ -164,14 +165,14 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
     margin: 0 0 0.45em;
     color: var(--ink-strong);
     font-weight: 600;
-    letter-spacing: -0.012em;
     line-height: 1.3;
+    text-wrap: balance;
   }
-  h1 { font-size: 1.25rem; }
-  h2 { font-size: 1.075rem; }
+  h1 { font-size: 1.25rem; letter-spacing: -0.012em; }
+  h2 { font-size: 1.075rem; letter-spacing: -0.012em; }
   h3 { font-size: 0.95rem; }
   h4 { font-size: 0.875rem; color: var(--ink-2); }
-  p { margin: 0 0 0.6em; }
+  p { margin: 0 0 0.6em; text-wrap: pretty; }
   p:last-child, h1:last-child, h2:last-child, h3:last-child { margin-bottom: 0; }
   small { font-size: 0.82rem; color: var(--ink-2); }
   a { color: var(--blue); text-decoration: none; }
@@ -184,6 +185,7 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
     border-radius: 5px;
     background: var(--subtle);
     color: var(--ink-strong);
+    text-autospace: no-autospace;
   }
   pre {
     margin: 0;
@@ -195,6 +197,7 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
     font-family: var(--font-mono);
     font-size: 0.85rem;
     line-height: 1.5;
+    text-autospace: no-autospace;
   }
   pre code { padding: 0; background: transparent; font-size: inherit; }
   blockquote {
