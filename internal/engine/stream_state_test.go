@@ -200,6 +200,52 @@ func TestEngineStreamsAndPersistsReroutedModelAndEffortSnapshot(t *testing.T) {
 	}
 }
 
+func TestEngineCanonicalizesRecordedModel(t *testing.T) {
+	t.Parallel()
+	streamedCh, releaseTurn := make(chan struct{}), make(chan struct{})
+
+	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-canon-1", Model: "a1b2c3d4e5f6"})
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+		close(streamedCh)
+		<-releaseTurn
+		emit(runtime.Event{Kind: runtime.EventUsage, Model: "a1b2c3d4e5f6", InputTokens: 100, OutputTokens: 25})
+	})
+	eng.SetModelCanonicalizer(func(adapter, model string) string {
+		if adapter == "mock" && model == "a1b2c3d4e5f6" {
+			return "vendor-model-alpha"
+		}
+		return model
+	})
+	ag, err := st.GetAgent(context.Background(), "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag.Model = "a1b2c3d4e5f6"
+	if _, err := st.UpdateAgent(context.Background(), ag); err != nil {
+		t.Fatal(err)
+	}
+
+	tp := mustTopic(t, st, store.Topic{Title: "模型别名归并记录测试"})
+	mustPost(t, eng, tp.ID, "@codex hi")
+	<-streamedCh
+
+	waitForHydratedSecondMessage(t, eng, st, tp.ID, func(m store.Message) bool {
+		return m.Usage != nil && m.Usage.Model == "vendor-model-alpha" && m.Usage.RequestedModel == "a1b2c3d4e5f6"
+	})
+
+	close(releaseTurn)
+	eng.Wait()
+
+	msgs := mustMessages(t, st, tp.ID)
+	if len(msgs) != 2 || msgs[1].Usage == nil {
+		t.Fatalf("unexpected final messages: %+v", msgs)
+	}
+	if msgs[1].Usage.Model != "vendor-model-alpha" || msgs[1].Usage.RequestedModel != "a1b2c3d4e5f6" {
+		t.Fatalf("unexpected usage: %+v", msgs[1].Usage)
+	}
+}
+
 func TestEngineStreamsAndPersistsEffortFallbackSnapshot(t *testing.T) {
 	t.Parallel()
 

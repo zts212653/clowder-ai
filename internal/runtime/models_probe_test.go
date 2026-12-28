@@ -73,3 +73,30 @@ func TestResolveACPFlatModelID(t *testing.T) {
 		t.Fatalf("exact match among ambiguous slugs: want vendor-b/alpha-pro-v1, got %q", got)
 	}
 }
+
+func TestResolveCanonicalModel(t *testing.T) {
+	t.Parallel()
+
+	opts := []ModelOption{
+		{ID: "a1b2c3d4e5f6", Label: "Profile A", ResolvedModel: "vendor-model-alpha"},
+		{ID: "opus", Label: "Opus", ResolvedModel: "claude-opus-4-6"},
+		{ID: "plain-model", Label: "Plain"},
+	}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"a1b2c3d4e5f6", "vendor-model-alpha"},
+		{"A1B2C3D4E5F6", "vendor-model-alpha"},
+		{"opus[1m]", "claude-opus-4-6"},
+		{"plain-model", "plain-model"},
+		{"vendor-model-alpha", "vendor-model-alpha"},
+		{"unknown-id", "unknown-id"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := ResolveCanonicalModel(opts, tc.in); got != tc.want {
+			t.Fatalf("ResolveCanonicalModel(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -52,7 +52,7 @@ func buildLedger(ctx context.Context, st *store.Store, periodRaw, fromRaw, toRaw
 	if err != nil {
 		return LedgerResponse{}, err
 	}
-	allEnriched := enrichRows(rawRows, pricer)
+	allEnriched := enrichRows(ctx, rawRows, pricer)
 	agentOpts, modelOpts, projectOpts := collectLedgerFacets(allEnriched)
 
 	filtered := make([]enrichedRow, 0, len(allEnriched))
@@ -251,7 +251,7 @@ func BuildHeatmap(ctx context.Context, st *store.Store, f Filter, now time.Time)
 	if err != nil {
 		return HeatmapResponse{}, err
 	}
-	rows := enrichRows(rawRows, pricer)
+	rows := enrichRows(ctx, rawRows, pricer)
 
 	dayMap := map[string]*HeatmapDay{}
 	var days []HeatmapDay

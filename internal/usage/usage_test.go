@@ -444,7 +444,7 @@ func TestTupleUsagePricingDisplayAndFilters(t *testing.T) {
 	const tuple = `["deepseek-official","deepseek-v4-flash"]`
 	custom := map[string]ModelPrice{"deepseek-official/deepseek-v4-flash": {Input: 1, Output: 2, CacheRead: 0.5, CacheWrite: 0.25}}
 	usage := &store.Usage{Model: tuple, Adapter: "deepseek", InputTokens: 1_000_000, OutputTokens: 500_000, CacheReadTokens: 1_000_000, CacheWriteTokens: 1_000_000}
-	enriched := enrichRows([]store.UsageCallRow{{AgentModel: tuple, Usage: usage}}, NewPricer(custom))
+	enriched := enrichRows(context.Background(), []store.UsageCallRow{{AgentModel: tuple, Usage: usage}}, NewPricer(custom))
 	if len(enriched) != 1 || enriched[0].model != "deepseek-v4-flash" || enriched[0].priceSource != "custom" || enriched[0].costUSD != 2.75 {
 		t.Fatalf("enrichRows tuple = %+v", enriched)
 	}
@@ -874,5 +874,81 @@ func TestWriteCSVNeutralizesFormulaInjection(t *testing.T) {
 	}
 	if rNormal[1] != "正常话题, \"引号\"\n换行" || rNormal[4] != "claude" || rNormal[5] != "claude-sonnet-4-6" || rNormal[19] != "ok: x=1" {
 		t.Fatalf("normal row unexpectedly altered: %#v", rNormal)
+	}
+}
+
+func TestBuildSummaryAndLedgerMergeAliasedHistoricalModels(t *testing.T) {
+	t.Parallel()
+	st := openTestStore(t)
+	ctx := context.Background()
+
+	agProfile, err := st.CreateAgent(ctx, store.Agent{Name: "p1", DisplayName: "ProfileCLI", Adapter: "profile-cli", Model: "a1b2c3d4e5f6", Available: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agDirect, err := st.CreateAgent(ctx, store.Agent{Name: "d1", DisplayName: "DirectCLI", Adapter: "direct-cli", Model: "vendor-model-alpha", Available: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := st.CreateTopic(ctx, store.Topic{Title: "模型归并", PreferredAgentIDs: []string{agProfile.ID, agDirect.ID}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveSettings(ctx, st, Settings{
+		Currency:     "USD",
+		USDToCNY:     7.25,
+		CustomPrices: map[string]ModelPrice{"vendor-model-alpha": {Input: 2, Output: 4}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m1, err := st.CreateMessage(ctx, store.Message{
+		TopicID: topic.ID, SenderType: store.SenderAgent, SenderName: agProfile.DisplayName,
+		AgentID: agProfile.ID, Content: "legacy hash", Status: store.StatusComplete,
+		Usage: &store.Usage{InputTokens: 1000, OutputTokens: 500, Model: "a1b2c3d4e5f6", Adapter: "profile-cli", DurationMS: 2000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{
+		TopicID: topic.ID, SenderType: store.SenderAgent, SenderName: agDirect.DisplayName,
+		AgentID: agDirect.ID, Content: "direct canonical", Status: store.StatusComplete,
+		Usage: &store.Usage{InputTokens: 2000, OutputTokens: 1000, Model: "vendor-model-alpha", Adapter: "direct-cli", DurationMS: 2000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedCtx := WithModelResolver(ctx, func(adapter, model string) string {
+		if adapter == "profile-cli" && model == "a1b2c3d4e5f6" {
+			return "vendor-model-alpha"
+		}
+		return model
+	})
+	now := m1.CreatedAt.Add(time.Minute)
+
+	sum, err := BuildSummary(resolvedCtx, st, "7d", "", "", time.UTC, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.ByModel) != 1 || sum.ByModel[0].Model != "vendor-model-alpha" || sum.ByModel[0].Totals.Calls != 2 || sum.ByModel[0].Totals.TotalTokens != 4500 || sum.ByModel[0].PriceSource != "custom" {
+		t.Fatalf("expected merged priced model row, got %+v", sum.ByModel)
+	}
+	if len(sum.UnpricedModels) != 0 {
+		t.Fatalf("expected zero unpriced models, got %+v", sum.UnpricedModels)
+	}
+
+	led, err := BuildLedger(resolvedCtx, st, "7d", "", "", Filter{Model: "vendor-model-alpha", SplitBy: "model", Loc: time.UTC}, 0, 20, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if led.TotalRows != 2 || len(led.Series) != 1 || led.Series[0].Key != "vendor-model-alpha" || led.Series[0].Tokens != 4500 {
+		t.Fatalf("expected merged ledger/series, got total=%d series=%+v", led.TotalRows, led.Series)
+	}
+	hm, err := BuildHeatmap(resolvedCtx, st, Filter{Model: "vendor-model-alpha", Loc: time.UTC}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hm.MaxTokens != 4500 || hm.MaxCalls != 2 {
+		t.Fatalf("expected heatmap filter to include aliased history, got %+v", hm)
 	}
 }

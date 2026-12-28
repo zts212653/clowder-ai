@@ -11,13 +11,61 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
+
+func (s *Server) resolveCanonicalModel(adapter, model string) string {
+	adapter = strings.TrimSpace(adapter)
+	model = strings.TrimSpace(model)
+	if adapter == "" || model == "" {
+		return model
+	}
+	s.harnessState.mu.Lock()
+	cached := s.harnessState.cache
+	s.harnessState.mu.Unlock()
+	for _, h := range cached {
+		if strings.EqualFold(strings.TrimSpace(h.ID), adapter) {
+			return runtime.ResolveCanonicalModel(h.ModelOptions, model)
+		}
+	}
+	return model
+}
+
+func (s *Server) usageContext(ctx context.Context) context.Context {
+	s.harnessState.mu.Lock()
+	cached, ch := s.harnessState.cache, s.harnessState.inFlight
+	s.harnessState.mu.Unlock()
+	if len(cached) == 0 && ch != nil {
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ch:
+			s.harnessState.mu.Lock()
+			cached = s.harnessState.cache
+			s.harnessState.mu.Unlock()
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	byAdapter := make(map[string][]runtime.ModelOption, len(cached))
+	for _, h := range cached {
+		if id := strings.ToLower(strings.TrimSpace(h.ID)); id != "" && len(h.ModelOptions) > 0 {
+			byAdapter[id] = h.ModelOptions
+		}
+	}
+	if len(byAdapter) == 0 {
+		return ctx
+	}
+	return usage.WithModelResolver(ctx, func(adapter, model string) string {
+		return runtime.ResolveCanonicalModel(byAdapter[strings.ToLower(strings.TrimSpace(adapter))], model)
+	})
+}
 
 func (s *Server) handleUsageSummary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	loc := usage.ParseLocation(q.Get("tz"))
-	res, err := usage.BuildSummary(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), loc, time.Now())
+	res, err := usage.BuildSummary(s.usageContext(r.Context()), s.store, q.Get("period"), q.Get("from"), q.Get("to"), loc, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -34,7 +82,7 @@ func (s *Server) handleUsageRequests(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	f := usageFilterFromQuery(r, loc)
-	res, err := usage.BuildLedger(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), f, offset, limit, time.Now())
+	res, err := usage.BuildLedger(s.usageContext(r.Context()), s.store, q.Get("period"), q.Get("from"), q.Get("to"), f, offset, limit, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -76,7 +124,7 @@ func (s *Server) handleUsageRequestsCSV(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="clowder-usage-%s-%s.csv"`, stamp, now.In(loc).Format("2006-01-02")))
-	if err := usage.WriteCSV(r.Context(), s.store, w, q.Get("period"), q.Get("from"), q.Get("to"), f, now); err != nil {
+	if err := usage.WriteCSV(s.usageContext(r.Context()), s.store, w, q.Get("period"), q.Get("from"), q.Get("to"), f, now); err != nil {
 		// Headers may already be sent; log silently if partial.
 		return
 	}
@@ -85,7 +133,7 @@ func (s *Server) handleUsageRequestsCSV(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleUsageHeatmap(w http.ResponseWriter, r *http.Request) {
 	loc := usage.ParseLocation(r.URL.Query().Get("tz"))
 	f := usageFilterFromQuery(r, loc)
-	res, err := usage.BuildHeatmap(r.Context(), s.store, f, time.Now())
+	res, err := usage.BuildHeatmap(s.usageContext(r.Context()), s.store, f, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

@@ -29,6 +29,7 @@ type turnHooks struct {
 	beforeRun             func(ctx context.Context, agent store.Agent) (TurnAccountBinding, error)
 	onQuotaExhausted      func(ctx context.Context, agent store.Agent) (TurnAccountBinding, bool)
 	defaultEffort         func(ctx context.Context, adapter, model string) string
+	modelCanonicalizer    func(adapter, model string) string
 	effortLevels          func(agent store.Agent) []string
 	agentReadiness        func(ctx context.Context, agents []store.Agent) []store.Agent
 	onAuthFailure         func(agent store.Agent, reason string)
@@ -66,6 +67,31 @@ func (e *Engine) SetDefaultEffortLookup(fn func(ctx context.Context, adapter, mo
 	e.hooks.mu.Lock()
 	e.hooks.turns.defaultEffort = fn
 	e.hooks.mu.Unlock()
+}
+
+// SetModelCanonicalizer registers an optional callback that resolves a harness model
+// alias or profile ID to its underlying canonical model ID for usage recording and logs.
+func (e *Engine) SetModelCanonicalizer(fn func(adapter, model string) string) {
+	e.hooks.mu.Lock()
+	e.hooks.turns.modelCanonicalizer = fn
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) canonicalizeModel(adapter, model string) string {
+	model = strings.TrimSpace(model)
+	if e == nil || model == "" {
+		return model
+	}
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.modelCanonicalizer
+	e.hooks.mu.RUnlock()
+	if fn == nil {
+		return model
+	}
+	if resolved := strings.TrimSpace(fn(adapter, model)); resolved != "" {
+		return resolved
+	}
+	return model
 }
 
 // SetEffortLevelsResolver registers an optional callback that resolves the
