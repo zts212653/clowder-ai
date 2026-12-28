@@ -165,7 +165,6 @@ export function LibrarySyncBanner({
   );
   const rowGroups = useMemo(() => groupConflictRows(visibleEntries), [visibleEntries]);
   const totalSkills = useMemo(() => new Set(conflicts.map((e) => e.skillName)).size, [conflicts]);
-  const hasSharedDir = useMemo(() => visibleEntries.some((e) => e.agents.length > 1), [visibleEntries]);
   const allAgentsSelectedCount = useMemo(() => {
     const names = new Set<string>();
     for (const entry of visibleEntries) {
@@ -245,7 +244,6 @@ export function LibrarySyncBanner({
           failedByKey={retryState?.failedByKey ?? {}}
           lastAction={retryState?.action ?? null}
           allAgentsSelectedCount={allAgentsSelectedCount}
-          hasSharedDir={hasSharedDir}
           backupPath={backupPath}
           busy={busy}
           pendingCount={pendingCount}
