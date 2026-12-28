@@ -42,9 +42,10 @@ func (s *Server) currentHostRelayPolicy() relay.Policy {
 	}
 	hp := s.plugins.EffectiveHostRelayPolicy()
 	return relay.Policy{
-		DisableRemoteDevices: hp.DisableRemoteDevices,
-		DisablePublicRelay:   hp.DisablePublicRelay,
-		DefaultRelayURL:      hp.DefaultRelayURL,
+		DisableRemoteDevices:    hp.DisableRemoteDevices,
+		DisablePublicRelay:      hp.DisablePublicRelay,
+		DefaultRelayURL:         hp.DefaultRelayURL,
+		PreferDirectFriendTopic: hp.PreferDirectFriendTopic,
 	}
 }
 

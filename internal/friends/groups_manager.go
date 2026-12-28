@@ -390,13 +390,15 @@ func (m *GroupManager) ResolvedMembers(ctx context.Context, g store.CatGroup) []
 func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 	hubAvail := m.HasHub()
 	pubDisabled := m.PublicRelayDisabled()
+	preferDirect := m.PreferDirectFriendTopic()
 	groups, err := m.store.ListCatGroups(ctx)
 	if err != nil {
 		return GroupSnapshotView{
-			MyDeviceID:          m.myDeviceID(),
-			HubAvailable:        hubAvail,
-			PublicRelayDisabled: pubDisabled,
-			Groups:              []GroupView{},
+			MyDeviceID:              m.myDeviceID(),
+			HubAvailable:            hubAvail,
+			PublicRelayDisabled:     pubDisabled,
+			PreferDirectFriendTopic: preferDirect,
+			Groups:                  []GroupView{},
 		}
 	}
 	myID := m.myDeviceID()
@@ -419,10 +421,11 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 		})
 	}
 	return GroupSnapshotView{
-		MyDeviceID:          myID,
-		HubAvailable:        hubAvail,
-		PublicRelayDisabled: pubDisabled,
-		Groups:              views,
+		MyDeviceID:              myID,
+		HubAvailable:            hubAvail,
+		PublicRelayDisabled:     pubDisabled,
+		PreferDirectFriendTopic: preferDirect,
+		Groups:                  views,
 	}
 }
 

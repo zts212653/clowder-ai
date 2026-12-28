@@ -218,9 +218,14 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
     },
   ];
   const lanOnly = buildWorkShareTargets(friends, groups, "dev_me", false);
+  assert.equal(lanOnly.friends[0].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].subtitle, "offline");
-  assert.equal(buildWorkShareTargets(friends, groups, "dev_me", true).friends[1].offlineTolerant, true);
+  assert.equal(lanOnly.groups.length, 1);
+  assert.equal(lanOnly.groups[0].id, "grp_direct");
+  const withDirectGroups = buildWorkShareTargets(friends, groups, "dev_me", true);
+  assert.equal(withDirectGroups.friends[1].offlineTolerant, true);
+  assert.equal(withDirectGroups.groups.length, 0);
 
   // Gallery raw/download URL preserves item/archive selector alongside download=1.
   assert.equal(workVersionRawUrl("wk/1", 2, true, { item: 3 }), "/api/v1/works/wk%2F1/versions/2/raw?download=1&item=3");

@@ -8,9 +8,10 @@ import (
 // Policy enforces host-level restrictions on remote device access, built-in public relay usage,
 // and an optional plugin-provided default relay URL.
 type Policy struct {
-	DisableRemoteDevices bool   `json:"disableRemoteDevices"`
-	DisablePublicRelay   bool   `json:"disablePublicRelay"`
-	DefaultRelayURL      string `json:"defaultRelayUrl,omitempty"`
+	DisableRemoteDevices    bool   `json:"disableRemoteDevices"`
+	DisablePublicRelay      bool   `json:"disablePublicRelay"`
+	DefaultRelayURL         string `json:"defaultRelayUrl,omitempty"`
+	PreferDirectFriendTopic bool   `json:"preferDirectFriendTopic,omitempty"`
 }
 
 // DefaultOfficialRelayURL is the built-in official Clowder E2EE blind relay.

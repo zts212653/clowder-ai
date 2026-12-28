@@ -118,10 +118,11 @@ type GroupView struct {
 
 // GroupSnapshotView is returned by GET /api/v1/groups and pushed via SSE "groups_updated".
 type GroupSnapshotView struct {
-	MyDeviceID          string      `json:"myDeviceId"`
-	HubAvailable        bool        `json:"hubAvailable"`
-	PublicRelayDisabled bool        `json:"publicRelayDisabled,omitempty"`
-	Groups              []GroupView `json:"groups"`
+	MyDeviceID              string      `json:"myDeviceId"`
+	HubAvailable            bool        `json:"hubAvailable"`
+	PublicRelayDisabled     bool        `json:"publicRelayDisabled,omitempty"`
+	PreferDirectFriendTopic bool        `json:"preferDirectFriendTopic,omitempty"`
+	Groups                  []GroupView `json:"groups"`
 }
 
 // IncomingMessageEvent is passed from groups.Manager to engine for local persistence & @-wake dispatch.

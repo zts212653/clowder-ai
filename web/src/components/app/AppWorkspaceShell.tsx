@@ -341,6 +341,7 @@ function AppKnowledgeSecondaryView({
   const catGroupsHubAvailable = extras.groupsSnapshot
     ? extras.groupsSnapshot.hubAvailable !== false
     : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
+  const directFriendUsesGroup = catGroupsHubAvailable && !extras.groupsSnapshot?.preferDirectFriendTopic;
   return (
     <WorksLibrary
       works={workspace.works}
@@ -357,7 +358,7 @@ function AppKnowledgeSecondaryView({
         friends: extras.friendsSnapshot?.friends ?? [],
         catGroups: extras.groupsSnapshot?.groups ?? [],
         myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
-        catGroupsHubAvailable,
+        catGroupsHubAvailable: directFriendUsesGroup,
         onJumpToTopic: jumpToTopic,
       }}
     />

@@ -376,9 +376,10 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	mfBytes, _ := json.Marshal(plugins.Manifest{
 		SchemaVersion: plugins.ExtensionSchemaVer, ID: "intranet-relay", Name: "Intranet Relay", Version: "1.0.0", Kind: "extension",
 		Host: &plugins.HostSpec{Relay: &plugins.HostRelaySpec{
-			DisableRemoteDevices: true,
-			DisablePublicRelay:   true,
-			DefaultRelayURL:      intranetSrv.URL + "/",
+			DisableRemoteDevices:    true,
+			DisablePublicRelay:      true,
+			DefaultRelayURL:         intranetSrv.URL + "/",
+			PreferDirectFriendTopic: true,
 		}},
 	})
 	if err := os.WriteFile(filepath.Join(extDir, plugins.ManifestFileName), mfBytes, 0o644); err != nil {
@@ -452,8 +453,8 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	// 3. Cat Groups work out of the box against the plugin's intranet relay, while cross-origin hubUrl stays blocked.
 	var gSnap friends.GroupSnapshotView
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
-	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled {
-		t.Fatalf("expected groups enabled via plugin default relay, got %+v", gSnap)
+	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled || !gSnap.PreferDirectFriendTopic {
+		t.Fatalf("expected groups enabled with preferDirectFriendTopic via plugin default relay, got %+v", gSnap)
 	}
 	if rec := doReq(t, h, http.MethodPost, "/api/v1/groups", map[string]any{"name": "内网群"}); rec.Code != http.StatusCreated {
 		t.Fatalf("POST /api/v1/groups expected 201 via plugin default relay, got %d %s", rec.Code, rec.Body.String())

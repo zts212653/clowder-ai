@@ -58,6 +58,7 @@ export interface CatGroupSnapshot {
   myDeviceId: string;
   hubAvailable?: boolean;
   publicRelayDisabled?: boolean;
+  preferDirectFriendTopic?: boolean;
   groups: CatGroupView[];
 }
 
