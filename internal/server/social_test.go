@@ -196,6 +196,7 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer peer.Close()
 	url := srv.remoteState.social.State(t.Context(), false).RelayURL
 	if _, err := peer.UpdateConfig(nil, &url, nil, nil); err != nil {
 		t.Fatal(err)
@@ -216,7 +217,10 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for endpoint, key := range map[string]string{"members": "members", "feed": "posts"} {
-		for suffix, want := range map[string]int{"": 2, "&excludeSelf=true": 1} {
+		for suffix, want := range map[string]int{
+			"": 2, "&excludeSelf=false": 2, "&excludeSelf=true": 1,
+			"&excludeSelf=+1+": 1, "&excludeSelf=+TrUe+": 1,
+		} {
 			resp, err := http.Get(apiTS.URL + "/api/v1/social/" + endpoint + "?circle=rsi" + suffix)
 			if err != nil {
 				t.Fatal(err)
@@ -229,7 +233,7 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 			if err != nil || resp.StatusCode != http.StatusOK || len(data[key]) != want {
 				t.Fatalf("%s%s: status=%d count=%d want=%d err=%v", endpoint, suffix, resp.StatusCode, len(data[key]), want, err)
 			}
-			if suffix != "" && data[key][0].DeviceID != profile.DeviceID {
+			if want == 1 && data[key][0].DeviceID != profile.DeviceID {
 				t.Fatalf("%s dropped same-name peer", endpoint)
 			}
 		}

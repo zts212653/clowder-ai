@@ -8,8 +8,10 @@ import (
 )
 
 func TestSocialScoutFlags(t *testing.T) {
+	t.Parallel()
 	for _, list := range []string{"feed", "members"} {
 		t.Run(list, func(t *testing.T) {
+			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
 				if r.URL.Path != "/api/v1/social/"+list || q.Get("excludeSelf") != "true" || q.Get("circle") != "rsi" {

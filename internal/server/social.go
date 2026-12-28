@@ -49,13 +49,24 @@ func (s *Server) requireSocialManager(w http.ResponseWriter) (*friends.SocialMan
 	return s.remoteState.social, true
 }
 
+func socialQueryEnabled(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "1" || strings.EqualFold(value, "true")
+}
+
+func socialSelfToExclude(r *http.Request, mgr *friends.SocialManager) string {
+	if socialQueryEnabled(r.URL.Query().Get("excludeSelf")) {
+		return mgr.State(r.Context(), false).DeviceID
+	}
+	return ""
+}
+
 func (s *Server) handleGetSocialState(w http.ResponseWriter, r *http.Request) {
 	mgr, ok := s.requireSocialManager(w)
 	if !ok {
 		return
 	}
-	fetchRemote := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("remote")), "1") ||
-		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("remote")), "true")
+	fetchRemote := socialQueryEnabled(r.URL.Query().Get("remote"))
 	writeJSON(w, http.StatusOK, mgr.State(r.Context(), fetchRemote))
 }
 
@@ -275,8 +286,7 @@ func (s *Server) handleListSocialFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	if r.URL.Query().Get("excludeSelf") == "true" {
-		self := mgr.State(r.Context(), false).DeviceID
+	if self := socialSelfToExclude(r, mgr); self != "" {
 		posts = slices.DeleteFunc(posts, func(item relay.CommunityPost) bool {
 			return item.DeviceID == self
 		})
@@ -295,8 +305,7 @@ func (s *Server) handleListSocialMembers(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	if r.URL.Query().Get("excludeSelf") == "true" {
-		self := mgr.State(r.Context(), false).DeviceID
+	if self := socialSelfToExclude(r, mgr); self != "" {
 		members = slices.DeleteFunc(members, func(item relay.CommunityProfile) bool {
 			return item.DeviceID == self
 		})
