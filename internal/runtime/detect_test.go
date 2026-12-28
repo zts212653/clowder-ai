@@ -379,6 +379,21 @@ func TestRunProbeOutputCancelRaceFree(t *testing.T) {
 	}
 }
 
+func TestProbeBinaryVersionNodeScript(t *testing.T) {
+	t.Parallel()
+	if _, ok := ResolveCLIBinary("node"); !ok {
+		return
+	}
+	script := filepath.Join(t.TempDir(), "zcode.cjs")
+	src := "#!/usr/bin/env node\nconsole.log('0.16.9');\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := probeBinaryVersion(context.Background(), script); got != "v0.16.9" {
+		t.Fatalf("probeBinaryVersion(%q) = %q, want v0.16.9", script, got)
+	}
+}
+
 func TestDetectReadyAdaptersExcludesLoggedOut(t *testing.T) {
 	home := t.TempDir()
 	binDir := t.TempDir()

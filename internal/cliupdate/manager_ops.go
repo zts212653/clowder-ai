@@ -14,6 +14,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 // InstallOne downloads and installs a missing CLI using the host-OS-appropriate official installer
@@ -746,7 +747,8 @@ func defaultRunCommand(ctx context.Context, cmdArgs []string, env []string) ([]b
 }
 
 func defaultProbeVersion(ctx context.Context, bin string, env []string) (string, int, error) {
-	cmd := procutil.CommandContextTree(ctx, bin, "--version")
+	execBin, execArgs := runtime.ResolveProbeCommand(bin, "--version")
+	cmd := procutil.CommandContextTree(ctx, execBin, execArgs...)
 	cmd.Stdin = nil
 	cmd.Env = procutil.WithNonInteractiveProbeEnv(env)
 	out, err := cmd.CombinedOutput()
