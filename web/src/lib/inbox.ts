@@ -2,6 +2,7 @@ import { isHiddenSubtopic } from "./topicFilter.ts";
 import type { Approval, Message, Topic } from "./api";
 import { isGroupTopic } from "./api/groups.ts";
 import { isFriendTopic } from "./api/topicsTypes.ts";
+import { isReopenableApproval } from "./approvalCard.ts";
 import { tr } from "./i18n.ts";
 import { getTopicDisplayTitle } from "./topicTitle.ts";
 
@@ -35,8 +36,11 @@ export function buildInboxPendingEntries(
   const topicsWithPendingApprovals = new Set<string>();
 
   for (const a of pendingApprovals) {
-    if (a.status !== "pending") continue;
+    // Pending cards, plus approved+failed evolution cards the server surfaces here as
+    // "needs re-confirm" (they are actionable: reopen → review latest → re-confirm).
+    if (a.status !== "pending" && !isReopenableApproval(a)) continue;
     topicsWithPendingApprovals.add(a.topicId);
+    const reconfirm = isReopenableApproval(a);
     entries.push({
       key: `apr:${a.id}`,
       kind: a.kind === "decision" ? "decision" : "action",
@@ -44,10 +48,11 @@ export function buildInboxPendingEntries(
       topicTitle: a.topicTitle || tr("未命名话题", "Untitled topic"),
       focusMessageId: a.cardMessageId || a.sourceMessageId || undefined,
       agentId: a.agentId || undefined,
-      title: a.title,
-      badgeLabel:
-        a.actionLabel ||
-        (a.kind === "decision" ? tr("方案拍板", "Decision") : tr("系统审批", "Approval")),
+      title: reconfirm ? tr(`${a.title}（待重新确认）`, `${a.title} (needs re-confirm)`) : a.title,
+      badgeLabel: reconfirm
+        ? tr("待重新确认", "Needs re-confirm")
+        : a.actionLabel ||
+          (a.kind === "decision" ? tr("方案拍板", "Decision") : tr("系统审批", "Approval")),
       timestamp: a.createdAt,
       approval: a,
     });

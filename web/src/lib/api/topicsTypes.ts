@@ -540,6 +540,23 @@ export interface EvolutionUndoResult {
   approval: Approval;
   undoVersion: number;
 }
+/** Structured conflict returned by 409 responses (resolve/create/reopen) for evolution cards. */
+export interface ApprovalPreflightConflict {
+  code: string;
+  message?: string;
+  targetType?: string;
+  targetId?: string;
+  field?: string;
+  expectedVersion?: number;
+  currentVersion?: number;
+  currentContent?: string;
+  /** True when the card is approved+failed and must be reopened before re-confirming. */
+  reopenable?: boolean;
+}
+export interface EvolutionReopenResult {
+  approval: Approval;
+  conflict: ApprovalPreflightConflict | null;
+}
 
 export interface TopicAutoPinConfig {
   enabled: boolean;

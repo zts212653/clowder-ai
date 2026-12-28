@@ -24,6 +24,7 @@ import type {
   ElevateSessionResponse,
   EventMode,
   EvolutionDetailResponse,
+  EvolutionReopenResult,
   EvolutionUndoResult,
   GroupResult,
   InboxSnapshot,
@@ -558,6 +559,13 @@ export const topicsApi = {
       {
         method: "POST",
       },
+      hostId,
+    ),
+
+  reopenApproval: (approvalId: string, hostId?: string) =>
+    req<EvolutionReopenResult>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/reopen`,
+      { method: "POST" },
       hostId,
     ),
 

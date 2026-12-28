@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  EVOLUTION_APPLY_ACTION,
+  classifyApprovalState,
+  isReopenableApproval,
+} from "../src/lib/approvalCard.ts";
+import { buildInboxPendingEntries, countUnreadBadgeTopics } from "../src/lib/inbox.ts";
+import { makeApproval, makeTopic } from "./_helpers.ts";
+
+const legacyFailedEvolution = () =>
+  makeApproval({
+    id: "apr-legacy",
+    topicId: "t-legacy",
+    kind: "action",
+    actionType: EVOLUTION_APPLY_ACTION,
+    status: "approved",
+    execStatus: "failed",
+    execError: "起草基线已过期（期望 v3，当前 v5），请基于最新正文重新确认",
+    title: "更新成员画像：宪宪 · 分工摘要",
+  });
+
+test("isReopenableApproval only matches approved+failed evolution.apply action cards", () => {
+  assert.equal(isReopenableApproval(legacyFailedEvolution()), true);
+
+  // Not approved, or not failed.
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "pending" })), false);
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "succeeded" })), false);
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "none" })), false);
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "rejected" })), false);
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "canceled" })), false);
+
+  // Other action types keep the terminal "execution failed" presentation.
+  assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: "schedule.create", status: "approved", execStatus: "failed" })), false);
+  // Decision cards are never reopenable.
+  assert.equal(isReopenableApproval(makeApproval({ kind: "decision", actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "failed" })), false);
+
+  // The state classifier must still report "approved" (the card is approved; reopen is a UI affordance).
+  assert.equal(classifyApprovalState(legacyFailedEvolution()), "approved");
+});
+
+test("buildInboxPendingEntries surfaces approved+failed evolution cards as needs re-confirm", () => {
+  const legacy = legacyFailedEvolution();
+  const topics = [makeTopic({ id: "t-legacy", status: "idle" })];
+
+  const entries = buildInboxPendingEntries([legacy], topics);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].approval, legacy);
+  assert.equal(entries[0].kind, "action");
+  assert.match(entries[0].title, /待重新确认/);
+  assert.equal(entries[0].badgeLabel, "待重新确认");
+  assert.equal(entries[0].focusMessageId, legacy.cardMessageId || legacy.sourceMessageId || undefined);
+  // Inbox badge counts it as attention-worthy.
+  assert.equal(countUnreadBadgeTopics([legacy], topics), 1);
+
+  // Other approved+failed action cards stay out of the pending list (history only).
+  const other = makeApproval({ id: "apr-other", topicId: "t-other", actionType: "schedule.create", status: "approved", execStatus: "failed" });
+  assert.deepEqual(buildInboxPendingEntries([other], [makeTopic({ id: "t-other" })]), []);
+  assert.equal(countUnreadBadgeTopics([other], [makeTopic({ id: "t-other" })]), 0);
+
+  // Once reopened (pending), it is a normal pending card again with its original title.
+  const reopened = { ...legacy, status: "pending" as const, execStatus: "none" as const, execError: "" };
+  const pendingEntries = buildInboxPendingEntries([reopened], topics);
+  assert.equal(pendingEntries.length, 1);
+  assert.equal(pendingEntries[0].title, legacy.title);
+  assert.equal(pendingEntries[0].badgeLabel, reopened.actionLabel);
+});
+
+test("a topic with a needs-re-confirm card is not duplicated as a generic ping row", () => {
+  const legacy = legacyFailedEvolution();
+  const topics = [makeTopic({ id: "t-legacy", status: "needs_reply", needsReplyNote: "@了你" })];
+  const entries = buildInboxPendingEntries([legacy], topics);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].kind, "action");
+});

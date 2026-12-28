@@ -22,6 +22,11 @@ type ApprovalPreflightError struct {
 	ExpectedVersion, CurrentVersion                            int64
 }
 
+// ApprovalExecFailedNeedsReopenCode is returned by ResolveApproval when the human tries to
+// re-approve an approved-but-execution-failed card directly. The card must be reopened
+// (POST /approvals/{id}/reopen) so the latest target diff is reviewed before re-confirmation.
+const ApprovalExecFailedNeedsReopenCode = "approval_exec_failed_needs_reopen"
+
 func (e *ApprovalPreflightError) Error() string {
 	if e == nil {
 		return ""
@@ -39,6 +44,13 @@ func withApprovalResolveOptions(ctx context.Context, in ResolveApprovalInput) co
 		ExpectedVersion: in.ExpectedVersion,
 		Option:          strings.TrimSpace(in.Option),
 	})
+}
+
+// WithApprovalResolveOptions returns a context carrying resolve-time confirmation options so
+// server-side action handlers observe the same ExpectedVersion/Option the caller submitted.
+// Exported for handler tests and for callers that execute handlers outside ResolveApproval.
+func WithApprovalResolveOptions(ctx context.Context, req ApprovalPreflightRequest) context.Context {
+	return context.WithValue(ctx, approvalResolveOptionsKey{}, req)
 }
 func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
 	opts, _ := ctx.Value(approvalResolveOptionsKey{}).(ApprovalPreflightRequest)

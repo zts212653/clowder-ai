@@ -44,6 +44,15 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	if cur.Status == store.ApprovalDeferred {
 		return store.Approval{}, errors.New("拍板卡将在本轮回复完成后发布，请稍候")
 	}
+	if cur.Status == store.ApprovalApproved && cur.ExecStatus == store.ApprovalExecFailed && cur.Kind == store.ApprovalKindAction {
+		// Approved-but-failed card (e.g. legacy v2.1.2 cards, or a version conflict during
+		// execution). The human must explicitly reopen it (ReopenFailedApproval) and re-confirm
+		// against the latest target; returning 200 with the stale card would look like success.
+		return store.Approval{}, &ApprovalPreflightError{
+			Code:    ApprovalExecFailedNeedsReopenCode,
+			Message: "该审批上次执行失败（起草基线已过期），请先查看最新差异并重新确认",
+		}
+	}
 	if cur.Status != store.ApprovalPending {
 		return cur, nil
 	}
@@ -129,6 +138,70 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		"exec", string(settled.ExecStatus),
 	)
 	return settled, nil
+}
+
+// ReopenFailedApproval moves an approved-but-failed action approval back to pending so the
+// human can review the latest target state and re-confirm. The target's version protection is
+// not relaxed: re-approval goes through the normal Preflight + expectedVersion path.
+func (e *Engine) ReopenFailedApproval(ctx context.Context, approvalID string) (store.Approval, error) {
+	id := strings.TrimSpace(approvalID)
+	if id == "" {
+		return store.Approval{}, errors.New("approvalId 不能为空")
+	}
+	cur, err := e.store.GetApproval(ctx, id)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if cur.Status != store.ApprovalApproved || cur.ExecStatus != store.ApprovalExecFailed || cur.Kind != store.ApprovalKindAction {
+		return store.Approval{}, errors.New("仅执行失败的已批准审批可以重新确认")
+	}
+	if tp, tErr := e.store.GetTopic(ctx, cur.TopicID); errors.Is(tErr, store.ErrNotFound) {
+		return store.Approval{}, store.ErrNotFound
+	} else if tErr != nil {
+		return store.Approval{}, tErr
+	} else if tp.Archived {
+		return store.Approval{}, ErrApprovalTopicArchived
+	}
+	if proposerID := strings.TrimSpace(cur.AgentID); proposerID != "" {
+		if _, gErr := e.store.GetAgent(ctx, proposerID); errors.Is(gErr, store.ErrNotFound) {
+			return store.Approval{}, fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
+		} else if gErr != nil {
+			return store.Approval{}, gErr
+		}
+	}
+	reopened, changed, err := e.store.ReopenFailedApprovalCAS(ctx, id)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if !changed {
+		return reopened, nil
+	}
+	e.publishApprovalUpdated(reopened)
+	e.reconcileTopicAfterApprovalChange(context.WithoutCancel(ctx), reopened.TopicID)
+	applog.Info("engine", "approval.reopened", "id", reopened.ID, "topic", applog.ShortID(reopened.TopicID), "action", reopened.ActionType)
+	return reopened, nil
+}
+
+// ApprovalPreflightForReopen runs the action handler's preflight against the current target
+// state and reports the conflict (if any) without changing the approval. Used by the reopen
+// endpoint so the UI can immediately show the latest diff.
+func (e *Engine) ApprovalPreflightForReopen(ctx context.Context, approvalID string, expectedVersion *int64) error {
+	cur, err := e.store.GetApproval(ctx, strings.TrimSpace(approvalID))
+	if err != nil {
+		return err
+	}
+	if cur.Kind != store.ApprovalKindAction {
+		return nil
+	}
+	handler, ok := e.lookupApprovalHandler(cur.ActionType)
+	if !ok {
+		return nil
+	}
+	preflight, ok := handler.(ApprovalPreflightHandler)
+	if !ok {
+		return nil
+	}
+	return preflight.Preflight(ctx, cur, ApprovalPreflightRequest{ExpectedVersion: expectedVersion})
 }
 
 func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store.ApprovalStatus, string, string, string, error) {

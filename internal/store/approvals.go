@@ -299,6 +299,40 @@ func (s *Store) ResolveApprovalCAS(
 	return a, n > 0, nil
 }
 
+// ReopenFailedApprovalCAS moves an approved-but-execution-failed action approval back to
+// pending so a human can review the latest target state and re-confirm it.
+// It only applies to action approvals whose status is approved and exec_status is failed,
+// clears the previous decision/execution fields for a fresh decision, and is guarded by CAS so
+// concurrent reopen/resolve attempts cannot both win.
+func (s *Store) ReopenFailedApprovalCAS(ctx context.Context, id string) (Approval, bool, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = 'pending',
+		    chosen_option = '',
+		    decision_reason = '',
+		    decided_by = '',
+		    decided_at = '',
+		    exec_status = 'none',
+		    exec_result_json = '',
+		    exec_summary = '',
+		    exec_error = '',
+		    attention_json = '',
+		    updated_at = ?
+		WHERE id = ? AND status = 'approved' AND exec_status = 'failed' AND kind = 'action'`,
+		now, id,
+	)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	n, _ := res.RowsAffected()
+	a, err := s.GetApproval(ctx, id)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	return a, n > 0, nil
+}
+
 // CancelApprovalCAS atomically cancels a still-pending or deferred approval.
 func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
 	now := formatSortableTimestamp(s.nowUTC())

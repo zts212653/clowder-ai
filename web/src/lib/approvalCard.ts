@@ -197,6 +197,19 @@ export function classifyApprovalState(
   return "rejected";
 }
 
+/**
+ * An evolution card that was approved but failed to apply (e.g. the draft baseline went stale
+ * before the write, or a legacy v2.1.2 card that had no preflight). It is not terminal for the
+ * human: it must be reopened (POST /approvals/{id}/reopen) so the latest target diff can be
+ * reviewed and re-confirmed. Mirrors server.IsReopenableApproval.
+ */
+export function isReopenableApproval(
+  approval: Pick<Approval, "kind" | "status"> & Partial<Pick<Approval, "actionType" | "execStatus">>,
+): boolean {
+  return approval.kind === "action" && approval.status === "approved" &&
+    approval.execStatus === "failed" && approval.actionType === EVOLUTION_APPLY_ACTION;
+}
+
 export interface DecisionFormState {
   options: ApprovalOption[];
   allowNote: boolean;
