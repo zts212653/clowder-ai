@@ -507,7 +507,7 @@ func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	dirs := []dirItem{}
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if strings.HasPrefix(entry.Name(), ".") || !procutil.DirEntryIsDir(clean, entry) {
 			continue
 		}
 		dirs = append(dirs, dirItem{

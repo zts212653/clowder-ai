@@ -69,6 +69,20 @@ func IsLinkInfo(fi fs.FileInfo) bool {
 	return isLinkFileInfo(fi)
 }
 
+// DirEntryIsDir reports whether entry inside parentDir represents a directory
+// or (on Windows) an active directory volume mount point (such as a WinFsp/SSHFS
+// or mountvol volume root). Regular symlinks and NTFS directory junctions retain
+// Go's non-following DirEntry.IsDir semantics and never trigger network probes.
+func DirEntryIsDir(parentDir string, entry fs.DirEntry) bool {
+	if entry == nil {
+		return false
+	}
+	if entry.IsDir() {
+		return true
+	}
+	return dirEntryIsDirOS(parentDir, entry)
+}
+
 // IsWindowsSymlinkPrivilegeErr reports whether err is Windows
 // ERROR_PRIVILEGE_NOT_HELD returned when creating a symlink without
 // SeCreateSymbolicLinkPrivilege (for example, a standard Windows account

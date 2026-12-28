@@ -195,6 +195,30 @@ func isWindowsReparsePoint(fi fs.FileInfo) bool {
 	return ok && d != nil && d.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+func dirEntryIsDirOS(parentDir string, entry fs.DirEntry) bool {
+	if entry.Type()&os.ModeIrregular == 0 {
+		return false
+	}
+	fi, err := entry.Info()
+	if err != nil {
+		return false
+	}
+	d, ok := fi.Sys().(*syscall.Win32FileAttributeData)
+	if !ok || d == nil || d.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return false
+	}
+	fullPath := filepath.Join(parentDir, entry.Name())
+	if IsUNCOrDevicePath(fullPath) {
+		return false
+	}
+	target, isLink := windowsVolumeReadLink(fullPath)
+	if !isLink || !isWindowsVolumeMountTarget(target) {
+		return false
+	}
+	info, err := os.Stat(fullPath)
+	return err == nil && info.IsDir()
+}
+
 func isWindowsSymlinkPrivilegeErr(err error) bool {
 	return errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)
 }

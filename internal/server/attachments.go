@@ -710,7 +710,7 @@ func searchTopicProjectFiles(projects []store.Project, q string, limit int) []to
 			if visited > maxFileSearchVisited {
 				return fs.SkipAll
 			}
-			if d.IsDir() || (strings.HasPrefix(name, ".") && q == "") {
+			if d.IsDir() || (strings.HasPrefix(name, ".") && q == "") || procutil.DirEntryIsDir(filepath.Dir(p), d) {
 				return nil
 			}
 			rel, rErr := filepath.Rel(root, p)
