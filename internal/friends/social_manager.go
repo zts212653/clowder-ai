@@ -108,7 +108,7 @@ func (m *SocialManager) State(ctx context.Context, fetchRemote bool) SocialState
 				v.LocalSyncWarning = warn
 			}
 			v.Config = m.Config()
-		case status == http.StatusNotFound:
+		case status == http.StatusNotFound && !errors.Is(err, relay.ErrRelayInvalidResponse):
 			if warn := m.reconcileUnpublishedFromRemote(); warn != "" {
 				v.LocalSyncWarning = warn
 			}

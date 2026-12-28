@@ -2,7 +2,6 @@ package friends
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -133,12 +132,8 @@ func (m *GroupManager) UploadGroupFileWithSHA256(ctx context.Context, groupID, l
 		return GroupFileRef{}, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return GroupFileRef{}, fmt.Errorf("上传群文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
 	var meta relay.RoomFileMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
+	if _, err := relay.ReadRelayJSONResponse(http.MethodPost, reqPath, resp, 1<<20, &meta); err != nil {
 		return GroupFileRef{}, err
 	}
 	if !IsSafeGroupIdentifier(meta.FileID) {
@@ -247,12 +242,15 @@ func (m *GroupManager) DownloadGroupFile(ctx context.Context, groupID, fileID st
 		return store.Attachment{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return store.Attachment{}, errors.New("该群文件已过期或已清理")
+	body, errRaw, err := relay.InspectRelayStream(http.MethodGet, reqPath, resp)
+	if err != nil {
+		return store.Attachment{}, err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return store.Attachment{}, fmt.Errorf("下载群文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	if body == nil {
+		if resp.StatusCode == http.StatusNotFound {
+			return store.Attachment{}, errors.New("该群文件已过期或已清理")
+		}
+		return store.Attachment{}, fmt.Errorf("下载群文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(errRaw)))
 	}
 
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
@@ -263,7 +261,7 @@ func (m *GroupManager) DownloadGroupFile(ctx context.Context, groupID, fileID st
 	if err != nil {
 		return store.Attachment{}, err
 	}
-	plainBytes, decErr := DecryptFileStream(resp.Body, outFile, ref.FileKeyB64, ref.NonceB64, ref.SHA256)
+	plainBytes, decErr := DecryptFileStream(body, outFile, ref.FileKeyB64, ref.NonceB64, ref.SHA256)
 	closeErr := outFile.Close()
 	if decErr != nil || closeErr != nil {
 		_ = procutil.Remove(tmpPath)

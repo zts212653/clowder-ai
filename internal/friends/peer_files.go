@@ -3,7 +3,6 @@ package friends
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -548,12 +547,8 @@ func (m *Manager) uploadPeerFileToRelay(
 	}
 	defer resp.Body.Close()
 
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return relay.PeerFileMeta{}, fmt.Errorf("上传好友中继文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
 	var meta relay.PeerFileMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
+	if _, err := relay.ReadRelayJSONResponse(http.MethodPost, "/relay/peer-files", resp, 1<<20, &meta); err != nil {
 		return relay.PeerFileMeta{}, err
 	}
 	if meta.RecipientDeviceID != recipientDeviceID || meta.UploaderDeviceID != id.DeviceID() || meta.SHA256 != cipherSHA256 || meta.SizeBytes != cipherSize {
@@ -620,21 +615,24 @@ func (m *Manager) materializeRelayPeerFile(ctx context.Context, senderDeviceID, 
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNotFound {
-		return 0, ErrFriendFileNotFound
+	body, errRaw, err := relay.InspectRelayStream(http.MethodGet, reqPath, resp)
+	if err != nil {
+		return 0, err
 	}
-	if resp.StatusCode == http.StatusForbidden {
-		return 0, ErrFriendFileForbidden
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return 0, fmt.Errorf("下载好友中继文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	if body == nil {
+		if resp.StatusCode == http.StatusNotFound {
+			return 0, ErrFriendFileNotFound
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			return 0, ErrFriendFileForbidden
+		}
+		return 0, fmt.Errorf("下载好友中继文件失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(errRaw)))
 	}
 
 	if resp.Header.Get(relay.HeaderPeerFileSender) != senderDeviceID || resp.Header.Get(relay.HeaderPeerFileRecipient) != id.DeviceID() {
 		return 0, ErrFriendFileForbidden
 	}
-	written, err := decryptPeerFile(io.LimitReader(resp.Body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	written, err := decryptPeerFile(io.LimitReader(body, relay.MaxPeerCipherBytes+1), ref, destPath)
 	if err != nil {
 		return 0, err
 	}

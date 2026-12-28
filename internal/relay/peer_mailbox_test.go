@@ -1,13 +1,16 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -194,5 +197,109 @@ func TestPeerMailboxSecurityKindWhitelistOppositeReplacementAndQuota(t *testing.
 	}
 	if _, err := rmLegacy.EnqueuePeerMailbox(ctx, devB, "friend_request", reqPkt); !errors.Is(err, ErrMailboxUnsupported) {
 		t.Fatalf("expected ErrMailboxUnsupported on legacy relay enqueue, got %v", err)
+	}
+}
+
+type errReadCloser struct{ err error }
+
+func (e errReadCloser) Read([]byte) (int, error) { return 0, e.err }
+func (e errReadCloser) Close() error             { return nil }
+
+func TestRelayHTTPResponseValidation(t *testing.T) {
+	t.Parallel()
+	bom := []byte{0xEF, 0xBB, 0xBF}
+	cases := []struct {
+		name    string
+		status  int
+		ct      string
+		body    []byte
+		withOut bool
+		wantErr error
+		wantSub string
+		forbid  string
+	}{
+		{"200_html_out", 200, "text/html; charset=utf-8", []byte("<html>risk</html>"), true, ErrRelayInvalidResponse, "HTML 页面", "invalid character"},
+		{"200_html_nil", 200, "text/html", []byte("<html>risk</html>"), false, ErrRelayInvalidResponse, "HTML 页面", ""},
+		{"200_xhtml", 200, "application/xhtml+xml", []byte("<html/>"), true, ErrRelayInvalidResponse, "HTML 页面", ""},
+		{"200_bom_html_plain", 200, "text/plain", append(append([]byte{}, bom...), []byte(" <!DOCTYPE html>")...), false, ErrRelayInvalidResponse, "HTML 页面", ""},
+		{"200_non_json_out", 200, "text/plain; charset=utf-8", []byte("Access Denied"), true, ErrRelayInvalidResponse, "非 JSON 响应", "invalid character"},
+		{"200_non_json_nil", 200, "text/plain", []byte("Access Denied"), false, ErrRelayInvalidResponse, "非 JSON 响应", ""},
+		{"200_bad_json_out", 200, "application/json", []byte(`{"posts":[`), true, ErrRelayInvalidResponse, "无法解析 JSON", "invalid character"},
+		{"200_bad_json_nil", 200, "application/json", []byte(`{"posts":[`), false, ErrRelayInvalidResponse, "无法解析 JSON", ""},
+		{"200_empty_out", 200, "application/json", nil, true, ErrRelayInvalidResponse, "空响应体", ""},
+		{"204_empty_out", 204, "", nil, true, ErrRelayInvalidResponse, "空响应体", ""},
+		{"204_empty_nil", 204, "", nil, false, nil, "", ""},
+		{"200_bom_plus_json", 200, "application/problem+json; charset=utf-8", append(append([]byte{}, bom...), []byte(`{"ok":true}`)...), true, nil, "", ""},
+	}
+	for _, tc := range cases {
+		resp := &http.Response{StatusCode: tc.status, Header: http.Header{}}
+		if tc.ct != "" {
+			resp.Header.Set("Content-Type", tc.ct)
+		}
+		var out map[string]any
+		var dst any
+		if tc.withOut {
+			dst = &out
+		}
+		err := DecodeRelayJSONResponse(http.MethodGet, "/relay/community/feed", resp, tc.body, dst)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) || !strings.Contains(err.Error(), tc.wantSub) || (tc.forbid != "" && strings.Contains(err.Error(), tc.forbid)) {
+				t.Fatalf("%s: unexpected err %v", tc.name, err)
+			}
+		} else if err != nil || (tc.withOut && out["ok"] != true) {
+			t.Fatalf("%s: err=%v out=%+v", tc.name, err, out)
+		}
+	}
+
+	// Transport read error must fail ReadRelayJSONResponse even when out == nil.
+	truncResp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: errReadCloser{io.ErrUnexpectedEOF}}
+	if raw, err := ReadRelayJSONResponse(http.MethodDelete, "/relay/community/profile", truncResp, 1024, nil); raw != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated stream want nil raw + ErrUnexpectedEOF, got raw=%v err=%v", raw, err)
+	}
+
+	// Binary stream inspection rejects 200 text/plain BOM+HTML while preserving valid CGF2 bytes intact.
+	htmlStream := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(bytes.NewReader(append(append([]byte{}, bom...), []byte("<html>blocked</html>")...)))}
+	if _, _, err := InspectRelayStream(http.MethodGet, "/relay/peer-files/f1", htmlStream); !errors.Is(err, ErrRelayInvalidResponse) {
+		t.Fatalf("InspectRelayStream 200 text/plain BOM+HTML want ErrRelayInvalidResponse, got %v", err)
+	}
+	validBlob := []byte("CGF2ciphertext-payload")
+	okStream := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/octet-stream"}}, Body: io.NopCloser(bytes.NewReader(validBlob))}
+	r, _, err := InspectRelayStream(http.MethodGet, "/relay/peer-files/f1", okStream)
+	if err != nil {
+		t.Fatalf("InspectRelayStream valid CGF2: %v", err)
+	}
+	if got, _ := io.ReadAll(r); !bytes.Equal(got, validBlob) {
+		t.Fatalf("InspectRelayStream altered stream: got %q want %q", got, validBlob)
+	}
+
+	// Integration: 302 redirect never followed, and 404 HTML is not misclassified as ErrMailboxUnsupported.
+	var portalHits atomic.Int32
+	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { portalHits.Add(1) }))
+	defer portal.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/relay/community/feed" {
+			http.Redirect(w, r, portal.URL+"/block", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("<html>404 firewall</html>"))
+	}))
+	defer proxy.Close()
+	rm, err := NewManager(filepath.Join(t.TempDir(), "relay.json"), http.NotFoundHandler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rm.Close()
+	off, u := false, proxy.URL
+	if _, err := rm.UpdateConfig(&off, &u, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err := rm.DoSignedRelayJSON(ctx, http.MethodGet, "/relay/community/feed", nil, new(map[string]any)); !errors.Is(err, ErrRelayInvalidResponse) || portalHits.Load() != 0 {
+		t.Fatalf("302 want ErrRelayInvalidResponse and 0 portal hits, got err=%v hits=%d", err, portalHits.Load())
+	}
+	if _, err := rm.FetchPeerMailbox(ctx); !errors.Is(err, ErrRelayInvalidResponse) {
+		t.Fatalf("404 HTML FetchPeerMailbox want ErrRelayInvalidResponse, got %v", err)
 	}
 }

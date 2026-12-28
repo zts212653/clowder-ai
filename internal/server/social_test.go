@@ -483,3 +483,31 @@ func TestSocialProfileCarriesAndSyncsLocalUserAvatar(t *testing.T) {
 	live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
 	t.Fatalf("expected published plaza profile avatar to sync to mono:sage, got %+v", live)
 }
+
+func TestSocialFeedHTMLInterceptionReturnsReadable502(t *testing.T) {
+	t.Parallel()
+	srv, apiTS, _, _, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	htmlRelay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><body>proxy risk page</body></html>"))
+	}))
+	defer htmlRelay.Close()
+	htmlURL := htmlRelay.URL
+	if _, err := srv.remoteState.relay.UpdateConfig(nil, &htmlURL, nil, nil); err != nil {
+		t.Fatalf("switch relay to html mock: %v", err)
+	}
+	resp, err := http.Get(apiTS.URL + "/api/v1/social/feed")
+	if err != nil {
+		t.Fatalf("get social feed: %v", err)
+	}
+	defer resp.Body.Close()
+	var errBody struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&errBody)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(errBody.Error, "HTML 页面") || strings.Contains(errBody.Error, "invalid character") {
+		t.Fatalf("expected 502 with readable HTML interception error, got status=%d body=%+v", resp.StatusCode, errBody)
+	}
+}

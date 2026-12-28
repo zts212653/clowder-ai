@@ -332,13 +332,10 @@ func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout t
 	}
 	defaultHub := defaultRelayHubURL(relayMgr)
 	trustedSameOrigin := defaultHub != "" && sameOriginURL(targetBase, defaultHub)
-	noRedirect := func(req *http.Request, via []*http.Request) error {
-		return errors.New("redirects are not allowed for hub requests")
-	}
 	if trustedSameOrigin {
 		return &http.Client{
 			Timeout:       timeout,
-			CheckRedirect: noRedirect,
+			CheckRedirect: relay.NoRelayRedirect,
 		}
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
@@ -394,7 +391,7 @@ func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout t
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     transport,
-		CheckRedirect: noRedirect,
+		CheckRedirect: relay.NoRelayRedirect,
 	}
 }
 
