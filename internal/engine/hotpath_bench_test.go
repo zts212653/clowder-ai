@@ -37,7 +37,7 @@ func BenchmarkStreamBufferLongTurn(b *testing.B) {
 				Status:    "pending",
 				Timestamp: now,
 			})
-			sb.updateToolProgress(id, "running tests...\n", false)
+			sb.updateToolProgress(id, "", "running tests...\n", false)
 			sb.appendToolEvent(store.ToolEvent{
 				ID:        id,
 				Type:      "tool_result",

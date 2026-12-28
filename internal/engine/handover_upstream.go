@@ -477,6 +477,7 @@ func (e *Engine) applyBridgedSSEEvent(topicID, eventType string, raw json.RawMes
 		var ev struct {
 			MessageID string `json:"messageId"`
 			ToolUseID string `json:"toolUseId"`
+			Input     string `json:"input"`
 			Output    string `json:"output"`
 			Rev       int64  `json:"rev"`
 		}
@@ -484,7 +485,7 @@ func (e *Engine) applyBridgedSSEEvent(topicID, eventType string, raw json.RawMes
 			return
 		}
 		if sb := e.getStreamBuffer(ev.MessageID); sb != nil {
-			sb.applyRemoteToolProgress(ev.ToolUseID, ev.Output, ev.Rev)
+			sb.applyRemoteToolProgress(ev.ToolUseID, ev.Input, ev.Output, ev.Rev)
 		}
 	case "message_usage_updated":
 		var ev struct {

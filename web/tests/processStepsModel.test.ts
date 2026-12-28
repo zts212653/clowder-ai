@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildProcessTimeline, summarizeToolTarget } from "../src/lib/processStepsModel.ts";
+import { buildProcessTimeline, formatInputPayload, summarizeToolTarget } from "../src/lib/processStepsModel.ts";
+import { applyTopicStreamEvent } from "../src/lib/topicStream.ts";
 
 test("skipTargetSummary omits JSON input parsing while preserving summary categories and images", () => {
   const items = buildProcessTimeline(
@@ -38,4 +39,64 @@ test("summarizeToolTarget extracts primary payload fields independent of key ord
   for (const [tool, input, want] of cases) {
     assert.equal(summarizeToolTarget(tool, input), want, tool);
   }
+});
+
+test("buildProcessTimeline backfills late input from tool_result and refined title for ACP placeholder tool_use", () => {
+  const items = buildProcessTimeline(
+    {
+      status: "complete",
+      toolEvents: [
+        // Live SSE / new message: tool_result carries explicit late input
+        { id: "c1", type: "tool_use", toolName: "Terminal", input: "", status: "pending", timestamp: "" },
+        { id: "c1", type: "tool_result", toolName: "echo hello", input: "echo hello", output: "hello", status: "ok", timestamp: "" },
+        // Historical message persisted before backend backfill: refined title lives on tool_result.toolName
+        { id: "c2", type: "tool_use", toolName: "Terminal", input: "", status: "pending", timestamp: "" },
+        { id: "c2", type: "tool_result", toolName: "ls -la", output: "README.md", status: "ok", timestamp: "" },
+        // Tool with existing structured input must keep it even if tool_result.toolName differs
+        { id: "c3", type: "tool_use", toolName: "Terminal", input: JSON.stringify({ command: "git status" }), status: "pending", timestamp: "" },
+        { id: "c3", type: "tool_result", toolName: "git status (done)", output: "clean", status: "ok", timestamp: "" },
+      ],
+    },
+    "zh",
+  );
+  assert.equal(items.length, 3);
+  if (items[0].kind === "tool" && items[1].kind === "tool" && items[2].kind === "tool") {
+    assert.equal(items[0].category, "shell");
+    assert.equal(items[0].rawInput, "echo hello");
+    assert.equal(items[0].target, "echo hello");
+    assert.equal(formatInputPayload(items[0].category, items[0].rawInput, "zh").text, "echo hello");
+
+    assert.equal(items[1].category, "shell");
+    assert.equal(items[1].rawInput, "ls -la");
+    assert.equal(items[1].target, "ls -la");
+
+    assert.equal(items[2].rawInput, JSON.stringify({ command: "git status" }));
+    assert.equal(items[2].target, "git status");
+  }
+});
+
+test("applyTopicStreamEvent updates paired tool_use input on tool_progress", () => {
+  const next = applyTopicStreamEvent(
+    [
+      {
+        id: "m1",
+        topicId: "t1",
+        seq: 1,
+        channel: "public",
+        senderType: "agent",
+        senderName: "Agent",
+        content: "",
+        status: "streaming",
+        streamRev: 1,
+        createdAt: "",
+        toolEvents: [{ id: "tc-1", type: "tool_use", toolName: "Terminal", input: "", status: "pending", timestamp: "" }],
+      },
+    ],
+    {
+      type: "tool_progress",
+      data: { messageId: "m1", agentId: "a1", toolUseId: "tc-1", input: '{"command":"go test"}', output: "running...", rev: 2 },
+    },
+  );
+  assert.equal(next[0].toolEvents?.[0].input, '{"command":"go test"}');
+  assert.equal(next[0].toolEvents?.[0].output, "running...");
 });

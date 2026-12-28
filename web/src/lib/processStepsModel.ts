@@ -376,6 +376,7 @@ function mergeToolResultIntoTimeline(
   ev: ToolEvent,
   index: number,
   locale?: Locale,
+  skipTargetSummary = false,
 ): void {
   let matchIdx: number | undefined = ev.id ? toolIndexById.get(ev.id) : undefined;
   if (matchIdx === undefined) {
@@ -403,15 +404,29 @@ function mergeToolResultIntoTimeline(
         target.category = cls.category;
         target.verb = cls.verb;
       }
+      const explicitInput = ev.input?.trim() ?? "";
+      const titleInput =
+        !target.rawInput && ev.toolName && ev.toolName.trim() !== target.toolName.trim()
+          ? ev.toolName.trim()
+          : "";
+      const lateInput = explicitInput || titleInput;
+      if (lateInput && (!target.rawInput || Boolean(explicitInput))) {
+        target.rawInput = lateInput;
+        if (!skipTargetSummary) {
+          target.target = summarizeToolTarget(target.toolName, target.rawInput, locale);
+        }
+      }
     }
     return;
   }
   const fallbackTool = tr("工具", "Tool", locale);
   const { category, verb } = classifyTool(ev.toolName || fallbackTool, locale);
+  const rawInput = ev.input ?? "";
   items.push({
     id: ev.id || `result-${index}`, kind: "tool", toolName: ev.toolName || fallbackTool,
-    category, verb, target: ev.toolName || tr("工具返回", "Tool result", locale),
-    rawInput: "", rawOutput: ev.output ?? "",
+    category, verb,
+    target: skipTargetSummary ? "" : summarizeToolTarget(ev.toolName || tr("工具返回", "Tool result", locale), rawInput, locale),
+    rawInput, rawOutput: ev.output ?? "",
     images: ev.images && ev.images.length > 0 ? [...ev.images] : undefined,
     status: nextStatus, exitCode: ev.exitCode, durationMs: ev.durationMs,
   });
@@ -454,7 +469,7 @@ export function buildProcessTimeline(
       });
       if (ev.id) toolIndexById.set(ev.id, idx);
     } else if (ev.type === "tool_result") {
-      mergeToolResultIntoTimeline(items, toolIndexById, ev, i, locale);
+      mergeToolResultIntoTimeline(items, toolIndexById, ev, i, locale, skipTargetSummary);
     }
   }
 

@@ -434,16 +434,16 @@ func (p *acpEventParser) handleToolCall(u *acpSessionUpdate, emit func(Event)) {
 	if name == "" {
 		name = "tool"
 	}
+	toolInput := compactJSONOrEmpty(u.RawInput)
 	if u.ToolCallID != "" {
 		p.emittedTools[u.ToolCallID] = name
 		if k := strings.ToLower(strings.TrimSpace(u.Kind)); k != "" {
 			p.emittedKinds[u.ToolCallID] = k
 		}
-		if len(bytes.TrimSpace(u.RawInput)) > 0 {
+		if toolInput != "" {
 			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
 		}
 	}
-	toolInput := compactJSONOrEmpty(u.RawInput)
 	if p.toolObserver != nil {
 		p.toolObserver.OnToolUse(u.ToolCallID, name, toolInput)
 	}
@@ -453,6 +453,21 @@ func (p *acpEventParser) handleToolCall(u *acpSessionUpdate, emit func(Event)) {
 		ToolName:  name,
 		ToolInput: toolInput,
 	})
+}
+
+func (p *acpEventParser) resolveUpdateToolInput(u *acpSessionUpdate) string {
+	if in := compactJSONOrEmpty(u.RawInput); in != "" {
+		if u.ToolCallID != "" {
+			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
+		}
+		return in
+	}
+	if u.ToolCallID != "" && len(p.emittedInputs[u.ToolCallID]) == 0 {
+		if title := strings.TrimSpace(u.Title); title != "" && p.emittedTools[u.ToolCallID] != "" && title != p.emittedTools[u.ToolCallID] {
+			return title
+		}
+	}
+	return ""
 }
 
 func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Event)) {
@@ -465,11 +480,9 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 		if k := strings.ToLower(strings.TrimSpace(u.Kind)); k != "" {
 			p.emittedKinds[u.ToolCallID] = k
 		}
-		if len(bytes.TrimSpace(u.RawInput)) > 0 {
-			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
-		}
 	}
 	emittedNewUse := false
+	lateInput := ""
 	if u.ToolCallID != "" && p.emittedTools[u.ToolCallID] == "" {
 		if name == "" {
 			name = "tool"
@@ -477,6 +490,9 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 		p.emittedTools[u.ToolCallID] = name
 		emittedNewUse = true
 		toolInput := compactJSONOrEmpty(u.RawInput)
+		if toolInput != "" {
+			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
+		}
 		if p.toolObserver != nil {
 			p.toolObserver.OnToolUse(u.ToolCallID, name, toolInput)
 		}
@@ -486,10 +502,12 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 			ToolName:  name,
 			ToolInput: toolInput,
 		})
+	} else {
+		lateInput = p.resolveUpdateToolInput(u)
 	}
 	st := strings.ToLower(strings.TrimSpace(u.Status))
 	if st == "completed" || st == "failed" || st == "error" {
-		p.emitToolCallResult(u, name, st, emit)
+		p.emitToolCallResult(u, name, st, lateInput, emit)
 		return
 	}
 	out, _ := u.Content.extractTextAndImages()
@@ -499,18 +517,19 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 			out = compactJSONOrEmpty(u.RawOutput)
 		}
 	}
-	if out != "" || !emittedNewUse {
+	if out != "" || lateInput != "" || !emittedNewUse {
 		emit(Event{
 			Kind:              EventToolProgress,
 			ToolUseID:         u.ToolCallID,
 			ToolName:          name,
+			ToolInput:         lateInput,
 			ToolOutput:        out,
 			ToolOutputReplace: true,
 		})
 	}
 }
 
-func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st string, emit func(Event)) {
+func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st, lateInput string, emit func(Event)) {
 	toolStatus := "ok"
 	if st == "failed" || st == "error" {
 		toolStatus = "error"
@@ -540,6 +559,7 @@ func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st string
 		Kind:       EventToolResult,
 		ToolUseID:  u.ToolCallID,
 		ToolName:   name,
+		ToolInput:  lateInput,
 		ToolOutput: out,
 		ToolStatus: toolStatus,
 		ToolImages: imgs,

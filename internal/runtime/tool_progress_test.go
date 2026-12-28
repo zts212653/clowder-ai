@@ -91,6 +91,51 @@ func TestACPEventParserToolCallUpdateProgress(t *testing.T) {
 	}
 }
 
+func TestACPEventParserLateToolInputAndTitleBackfill(t *testing.T) {
+	t.Parallel()
+	p := &acpEventParser{}
+	var events []Event
+	emit := func(ev Event) { events = append(events, ev) }
+
+	updates := []string{
+		// 1. Placeholder title + empty rawInput -> refined title on completed update.
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-title","title":"Terminal","kind":"execute","status":"pending","rawInput":{}}}`,
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-title","title":"echo hello-acp","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hello-acp"}}]}}`,
+		// 2. Placeholder title + empty rawInput -> failed command with refined title.
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-fail","title":"Terminal","kind":"execute","status":"pending","rawInput":{}}}`,
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-fail","title":"exit 1","status":"failed"}}`,
+		// 3. Empty rawInput -> late structured rawInput on in_progress update.
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-late","title":"Terminal","kind":"execute","status":"pending","rawInput":{}}}`,
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-late","status":"in_progress","rawInput":{"command":"go test ./..."}}}`,
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-late","title":"Run done","status":"completed","content":[{"type":"text","text":"ok"}]}}`,
+		// 4. Initial real rawInput must not be overwritten by title-only update.
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-keep","title":"Terminal","kind":"execute","rawInput":{"command":"git status"}}}`,
+		`{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-keep","title":"git status (done)","status":"completed","content":[{"type":"text","text":"clean"}]}}`,
+	}
+	for _, u := range updates {
+		p.HandleUpdate(json.RawMessage(u), "s1", emit)
+	}
+
+	if len(events) != 9 {
+		t.Fatalf("expected 9 events, got %d: %+v", len(events), events)
+	}
+	if events[1].Kind != EventToolResult || events[1].ToolInput != "echo hello-acp" || events[1].ToolStatus != "ok" {
+		t.Fatalf("expected refined title as late ToolInput on completed result: %+v", events[1])
+	}
+	if events[3].Kind != EventToolResult || events[3].ToolInput != "exit 1" || events[3].ToolStatus != "error" {
+		t.Fatalf("expected refined title as late ToolInput on failed result: %+v", events[3])
+	}
+	if events[5].Kind != EventToolProgress || events[5].ToolInput != `{"command":"go test ./..."}` {
+		t.Fatalf("expected late rawInput on tool_progress: %+v", events[5])
+	}
+	if events[6].Kind != EventToolResult || events[6].ToolInput != "" {
+		t.Fatalf("expected title-only completed update not to overwrite earlier rawInput: %+v", events[6])
+	}
+	if events[8].Kind != EventToolResult || events[8].ToolInput != "" {
+		t.Fatalf("expected title-only update not to overwrite initial rawInput: %+v", events[8])
+	}
+}
+
 func TestCodexParserToolOutputDeltasAndMCPProgress(t *testing.T) {
 	t.Parallel()
 	p := &codexAppServerParser{streamedItems: map[string]bool{}}

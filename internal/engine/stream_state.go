@@ -117,6 +117,26 @@ func (sb *streamBuffer) applyRemoteDelta(kind, text, stepID string, rev int64, t
 	})
 }
 
+func reconcilePairedToolUseLocked(events []store.ToolEvent, ev *store.ToolEvent) {
+	if ev.Type != "tool_result" {
+		return
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		cand := &events[i]
+		if cand.Type != "tool_use" {
+			continue
+		}
+		if (ev.ID != "" && cand.ID == ev.ID) || (ev.ID == "" && (ev.ToolName == "" || cand.ToolName == ev.ToolName)) {
+			cand.Output = ""
+			if ev.Input != "" {
+				cand.Input = ev.Input
+				ev.Input = ""
+			}
+			return
+		}
+	}
+}
+
 func (sb *streamBuffer) applyRemoteToolEvent(ev store.ToolEvent, rev int64) {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
@@ -126,22 +146,11 @@ func (sb *streamBuffer) applyRemoteToolEvent(ev store.ToolEvent, rev int64) {
 	if rev > 0 {
 		sb.rev = rev
 	}
-	if ev.Type == "tool_result" {
-		for i := len(sb.toolEvents) - 1; i >= 0; i-- {
-			cand := &sb.toolEvents[i]
-			if cand.Type != "tool_use" {
-				continue
-			}
-			if (ev.ID != "" && cand.ID == ev.ID) || (ev.ID == "" && (ev.ToolName == "" || cand.ToolName == ev.ToolName)) {
-				cand.Output = ""
-				break
-			}
-		}
-	}
+	reconcilePairedToolUseLocked(sb.toolEvents, &ev)
 	sb.toolEvents = append(sb.toolEvents, ev)
 }
 
-func (sb *streamBuffer) applyRemoteToolProgress(toolUseID, output string, rev int64) {
+func (sb *streamBuffer) applyRemoteToolProgress(toolUseID, input, output string, rev int64) {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
 	if rev > 0 && rev <= sb.rev {
@@ -168,6 +177,9 @@ func (sb *streamBuffer) applyRemoteToolProgress(toolUseID, output string, rev in
 	}
 	if targetIdx >= 0 {
 		sb.toolEvents[targetIdx].Output = output
+		if input != "" {
+			sb.toolEvents[targetIdx].Input = input
+		}
 	}
 }
 
@@ -361,22 +373,13 @@ func (sb *streamBuffer) appendThinking(text string, now time.Time) (stepID strin
 
 func (sb *streamBuffer) appendToolEvent(ev store.ToolEvent) (int64, store.ToolEvent) {
 	ev = clipToolEventForStorage(ev)
+	stamped := ev
 	sb.mu.Lock()
-	if ev.Type == "tool_result" {
-		// Clear transient live preview from the paired tool_use so persisted
-		// tool_use/tool_result pairs never duplicate output bytes.
-		for i := len(sb.toolEvents) - 1; i >= 0; i-- {
-			cand := &sb.toolEvents[i]
-			if cand.Type != "tool_use" {
-				continue
-			}
-			if (ev.ID != "" && cand.ID == ev.ID) || (ev.ID == "" && (ev.ToolName == "" || cand.ToolName == ev.ToolName)) {
-				cand.Output = ""
-				break
-			}
-		}
-	}
+	// Clear transient live preview from the paired tool_use and backfill any
+	// late-arriving input so persisted tool_use/tool_result pairs never duplicate bytes.
+	reconcilePairedToolUseLocked(sb.toolEvents, &ev)
 	ev.TextOffset = sb.utf16Len
+	stamped.TextOffset = sb.utf16Len
 	sb.toolEvents = append(sb.toolEvents, ev)
 	if sb.content.Len() > 0 {
 		sb.needSegSep = true
@@ -385,10 +388,13 @@ func (sb *streamBuffer) appendToolEvent(ev store.ToolEvent) (int64, store.ToolEv
 	rev := sb.rev
 	sb.toolsRev++
 	sb.mu.Unlock()
-	return rev, ev
+	return rev, stamped
 }
 
-func (sb *streamBuffer) updateToolProgress(toolID, chunk string, replace bool) (rev int64, preview string, updated bool) {
+func (sb *streamBuffer) updateToolProgress(toolID, input, chunk string, replace bool) (rev int64, nextInput, preview string, updated bool) {
+	if len(input) > maxPersistedToolInputBytes {
+		input = clipToolInputForStorage(input)
+	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
 	targetIdx := -1
@@ -400,7 +406,7 @@ func (sb *streamBuffer) updateToolProgress(toolID, chunk string, replace bool) (
 				continue
 			}
 			if ev.Type == "tool_result" {
-				return sb.rev, "", false
+				return sb.rev, "", "", false
 			}
 			if ev.Type == "tool_use" {
 				targetIdx = i
@@ -430,28 +436,40 @@ func (sb *streamBuffer) updateToolProgress(toolID, chunk string, replace bool) (
 		}
 	}
 	if targetIdx < 0 {
-		return sb.rev, "", false
+		return sb.rev, "", "", false
 	}
 
-	var next string
+	inputChanged := false
+	if input != "" && input != sb.toolEvents[targetIdx].Input {
+		sb.toolEvents[targetIdx].Input = input
+		inputChanged = true
+	}
+
+	outputChanged := false
+	next := sb.toolEvents[targetIdx].Output
 	if replace {
-		next = clipToolProgressTail(chunk, maxToolProgressPreviewBytes, maxToolProgressPreviewLines)
+		clipped := clipToolProgressTail(chunk, maxToolProgressPreviewBytes, maxToolProgressPreviewLines)
 		// Empty replace frames (e.g. ACP parser emitting ToolOutput="" with
 		// ToolOutputReplace=true) must not wipe an existing real preview nor
 		// count as progress that refreshes lastEventAt.
-		if next == "" {
-			return sb.rev, sb.toolEvents[targetIdx].Output, false
+		if clipped != "" && clipped != next {
+			next = clipped
+			outputChanged = true
 		}
-	} else {
-		next = clipToolProgressTail(sb.toolEvents[targetIdx].Output+chunk, maxToolProgressPreviewBytes, maxToolProgressPreviewLines)
+	} else if chunk != "" {
+		clipped := clipToolProgressTail(next+chunk, maxToolProgressPreviewBytes, maxToolProgressPreviewLines)
+		if clipped != next {
+			next = clipped
+			outputChanged = true
+		}
 	}
-	if next == sb.toolEvents[targetIdx].Output {
-		return sb.rev, next, false
+	if !inputChanged && !outputChanged {
+		return sb.rev, sb.toolEvents[targetIdx].Input, sb.toolEvents[targetIdx].Output, false
 	}
 	sb.toolEvents[targetIdx].Output = next
 	sb.rev++
 	sb.toolsRev++
-	return sb.rev, next, true
+	return sb.rev, sb.toolEvents[targetIdx].Input, next, true
 }
 
 func (sb *streamBuffer) snapshot() (content, thinking string, toolEvents []store.ToolEvent, rev int64) {

@@ -279,6 +279,42 @@ func TestEngineToolProgressPreviewLastEventAtAndCleanResult(t *testing.T) {
 	}
 }
 
+func TestStreamBufferBackfillsLateToolInputWithoutDuplication(t *testing.T) {
+	t.Parallel()
+	sb := newStreamBuffer("m1", "t1")
+	now := time.Now().UTC()
+
+	// Case 1: late input arrives on tool_result -> persisted onto tool_use, stripped from persisted tool_result, preserved on SSE stamped result.
+	sb.appendToolEvent(store.ToolEvent{ID: "tc-1", Type: "tool_use", ToolName: "Terminal", Status: "pending", Timestamp: now})
+	_, stamped := sb.appendToolEvent(store.ToolEvent{
+		ID: "tc-1", Type: "tool_result", ToolName: "echo hi", Input: "echo hi", Output: "hi", Status: "ok", Timestamp: now,
+	})
+	if stamped.Input != "echo hi" {
+		t.Fatalf("expected SSE stamped tool_result to retain late Input, got %+v", stamped)
+	}
+
+	// Case 2: late input arrives on tool_progress with empty output -> marks updated and updates tool_use.Input.
+	sb.appendToolEvent(store.ToolEvent{ID: "tc-2", Type: "tool_use", ToolName: "Terminal", Status: "pending", Timestamp: now})
+	_, nextIn, _, updated := sb.updateToolProgress("tc-2", `{"command":"go test"}`, "", true)
+	if !updated || nextIn != `{"command":"go test"}` {
+		t.Fatalf("expected progress with late input to update tool_use, updated=%v nextIn=%q", updated, nextIn)
+	}
+
+	_, _, evs, _ := sb.snapshot()
+	if len(evs) != 3 {
+		t.Fatalf("expected 3 events, got %d: %+v", len(evs), evs)
+	}
+	if evs[0].Type != "tool_use" || evs[0].Input != "echo hi" {
+		t.Fatalf("expected persisted tool_use[0] to be backfilled with late input, got %+v", evs[0])
+	}
+	if evs[1].Type != "tool_result" || evs[1].Input != "" {
+		t.Fatalf("expected persisted tool_result[1] not to duplicate input, got %+v", evs[1])
+	}
+	if evs[2].Type != "tool_use" || evs[2].Input != `{"command":"go test"}` {
+		t.Fatalf("expected persisted tool_use[2] to carry late progress input, got %+v", evs[2])
+	}
+}
+
 func TestEngineToolEvents300LargeCallsBoundedInSQLite(t *testing.T) {
 	t.Parallel()
 	const totalCalls = 300
