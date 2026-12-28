@@ -356,11 +356,21 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 			t.Errorf("zh goal draft missing %q", w)
 		}
 	}
-	if en := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, false, i18n.LocaleEn); !strings.Contains(en, "immutable external end goal") || !strings.Contains(en, "hard acceptance tolerances") || !strings.Contains(en, "safety boundaries") || !strings.Contains(en, "member assignments") || !strings.Contains(en, "temporary staffing") || !strings.Contains(en, "local experiment recipes") || !strings.Contains(en, "<environment>") {
+	if strings.Count(captured[0].prompt, "## 先验与线索") != 1 || !strings.Contains(captured[0].prompt, "## 约束锁尺") {
+		t.Errorf("expected one ledger instruction at draft: %s", captured[0].prompt)
+	}
+	if en := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, false, i18n.LocaleEn); !strings.Contains(en, "immutable external end goal") || !strings.Contains(en, "hard acceptance tolerances") || !strings.Contains(en, "safety boundaries") || !strings.Contains(en, "member assignments") || !strings.Contains(en, "temporary staffing") || !strings.Contains(en, "local experiment recipes") || !strings.Contains(en, "<environment>") || !strings.Contains(en, "## 先验与线索") || !strings.Contains(en, "## 约束锁尺") {
 		t.Errorf("en goal draft missing constraints:\n%s", en)
 	}
 	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
+	}
+	for _, prompt := range []string{captured[2].prompt, formatEndlessContinuationHint(15, true, true, true, i18n.LocaleEn)} {
+		for _, anchor := range []string{"rsi/evolution.md", "## 约束锁尺", "## 先验与线索", "## 死路"} {
+			if !strings.Contains(prompt, anchor) {
+				t.Errorf("fresh session missing %s: %s", anchor, prompt)
+			}
+		}
 	}
 	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") || captured[3].agent != "claude" || strings.Contains(captured[3].prompt, "[RSI 模式 · 初始任务基线") {
 		t.Fatalf("expected round 2 coordinator prompt with goal + drift self-check, got:\n%s", captured[2].prompt)
@@ -447,6 +457,13 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 			tr.channel = store.ChannelDM
 		}
 		got, _ := tr.preparePrompt(tc.session)
+		if strings.Count(got.Prompt, "## 先验与线索") != tc.reviews || strings.Count(got.Prompt, "## 约束锁尺") != tc.reviews {
+			t.Errorf("unexpected ledger instructions: %s", got.Prompt)
+		}
+		if want := tc.tp.ID == child.ID && tc.goals == 1; strings.Contains(got.Prompt, "Clean-Sheet") != want ||
+			want && !(strings.Contains(got.Prompt, "常驻事实") && strings.Contains(got.Prompt, "死路") || strings.Contains(got.Prompt, "environment facts") && strings.Contains(got.Prompt, "dead ends")) {
+			t.Errorf("unexpected prior boundary: %s", got.Prompt)
+		}
 		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
 			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)
 		}

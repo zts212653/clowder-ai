@@ -294,9 +294,9 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string {
 	for _, rel := range rels {
 		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode && strings.TrimSpace(rel.Topic.EndlessGoal) != "" {
-			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准。"
+			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准。Clean-Sheet 仅隔离前序实现草稿，避免结构锁死。动手前先读任务指定资料中的环境常驻事实与生效死路边界，禁止盲目重推已证伪方向。"
 			if i18n.IsEnglish(loc) {
-				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments."
+				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments. Clean-Sheet isolates only prior implementation drafts to avoid structural lock-in. First read the enduring environment facts and active dead ends in the assigned references. Do not blindly retry disproven approaches."
 			}
 			return label + "\n" + rel.Topic.EndlessGoal + "\n\n"
 		}
@@ -307,9 +307,14 @@ func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string 
 func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool, loc i18n.Locale) string {
 	var check string
 	if review {
+		persist := zhPersistPriors
 		check = "实际派活前按 `rsi-evolution` 只读运行 --review，对照实时 <environment> 核对临时顶班与旧分工是否过期。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。"
 		if i18n.IsEnglish(loc) {
+			persist = enPersistPriors
 			check = "Before dispatch, run read-only --review per `rsi-evolution` and check temporary cover and old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds."
+		}
+		if hasGoal {
+			check += persist
 		}
 		if round == 0 {
 			return check
@@ -320,7 +325,7 @@ func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool
 	if i18n.IsEnglish(loc) {
 		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per the `rsi-evolution` skill (no decision/help cards, no empty rounds).", round)
 		if freshSession {
-			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
+			eb.WriteString("\n[Auto Fresh Session] Chat history has been truncated. Resume from the visible history, rsi/evolution.md (## 约束锁尺, ## 先验与线索, ## 死路) and shared DB. Restore any missing leads.")
 			if hasGoal {
 				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the latest human public corrections, the initial task baseline, and red lines; if drifting into side tangents, pivot back to the main goal immediately.")
 			}
@@ -329,7 +334,7 @@ func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool
 	}
 	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `rsi-evolution` 技能推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
 	if freshSession {
-		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
+		eb.WriteString("\n[系统自动换气] 旧会话历史已滑窗截断。请从上方历史、磁盘 rsi/evolution.md（## 约束锁尺、## 先验与线索、## 死路）与共享库恢复，补齐漏录线索。")
 		if hasGoal {
 			eb.WriteString("\n[周期偏航自检] 请先对照最新人类公屏纠偏、初始任务基线与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
 		}

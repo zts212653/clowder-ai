@@ -160,6 +160,8 @@ export function parseEvolutionMarkdown(markdown) {
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
   const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ time: verificationTime(o), mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
+  const priorTones = new Map([["常驻事实", "purple"], ["待实测", "amber"], ["验证中", "amber"], ["已吸收", "green"], ["已证伪", "danger"]]);
+  const priors = tableObjs(sec(/^先验与线索$/)).map((p) => ({ ...p, tone: tone(p.tone, priorTones.get(p.state)) }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
   const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0;
   const hasDeadEndsSection = sections.some((s) => /死路|dead/i.test(s.title));
@@ -180,7 +182,7 @@ export function parseEvolutionMarkdown(markdown) {
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
-    verifications,
+    verifications, priors,
   };
 }
 
@@ -216,6 +218,14 @@ export function renderEvolutionHtml(d) {
   const lineage = d.lineage.map((n) => `<div class="item"><div class="row"><span><span class="dot is-${n.tone}"></span><strong>${esc(n.label)}</strong></span>${n.state ? `<span class="chip is-${n.tone}">${esc(n.state)}</span>` : ""}</div><div class="meta">${n.parent ? `分叉自 ${esc(n.parent)}` : "主干起点"}</div></div>`).join("") || `<div class="note">暂无谱系节点。</div>`;
   const deads = d.deadEnds.map((x) => `<div class="item"><div class="row"><strong>${esc(x.title)}</strong><span class="chip is-${x.tone}">${esc(x.badge)}</span></div><div class="note">${esc(x.reason)}</div><div class="note">${esc(x.reopen)}</div></div>`).join("") || `<div class="note">暂无死路记录。</div>`;
   const verifies = d.verifications.map((v) => `<div class="item"><div class="row"><span>${esc(v.mutator)} → ${esc(v.judge)}</span><span class="chip is-${v.tone}">${esc(v.state)}</span></div><div class="note">${esc(v.detail)}</div></div>`).join("") || `<div class="note">暂无复验记录。</div>`;
+  const clues = d.priors.filter((p) => p.state !== "常驻事实").length;
+  const settled = d.priors.filter((p) => p.state === "已吸收" || p.state === "已证伪").length;
+  const wrap = (text) => (text ?? "").split(/(\S{24})/u).filter(Boolean).map(esc).join("<wbr>");
+  const priors = d.priors.length || d.meta.prior_refs ? `<section class="card">
+<div class="row"><h2>6. 先验与外部线索消化追踪</h2>${clues ? `<span class="meta num">线索已结案 ${settled}/${clues}</span>` : ""}</div>
+${d.meta.prior_refs ? `<div class="meta mono">${wrap(d.meta.prior_refs)}</div>` : ""}
+${d.priors.map((p) => `<div class="item"><div class="row"><span class="mono">${wrap(p.id)} · ${wrap(p.source)}</span><span class="chip is-${p.tone}">${esc(p.state)}</span></div>
+<div>${wrap(p.summary)}</div><div class="note">${wrap(p.ref)}</div></div>`).join("")}</section>` : "";
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="generator" content="clowder-rsi-v4"><title>${esc(d.title)}</title><style>${CSS}</style></head><body><main class="wrap" id="v4-report-body">
 <div class="card row meta"><span>RSI V4 离线纯透视报告 · 0 按钮 · 0 脚本 · 0 网络请求</span><span>会话即唯一控制面</span></div>
 <section class="card"><div class="row"><h1>${esc(d.title)}</h1><span class="chip is-${d.statusTone}">${esc(d.status)}</span></div><p class="sub">${esc(d.subtitle)}</p><div class="kpis"><div><div class="meta">冻结基线</div><div class="kpi-v mono">${esc(d.championRef)}</div></div><div><div class="meta">尺子代际</div><div class="kpi-v num">${esc(d.epoch)}</div></div><div><div class="meta">只读约束</div><div class="kpi-v num">${locked} 条已锁尺</div></div><div><div class="meta">最近推进</div><div class="kpi-v num">${esc(d.lastProgress)}</div></div></div></section>
@@ -223,7 +233,7 @@ export function renderEvolutionHtml(d) {
 <section class="card"><h2>2. 改动层级光谱与同层内卷预警</h2><div class="alert is-${d.driftAlert.tone}"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div><div class="grid">${rounds}</div></section>
 <section class="card"><h2>3. 分代多维棘轮（严禁跨代混比）</h2>${epochs}</section>
 <section class="card"><h2>4. 分支谱系与死路地图</h2><div class="tree">${lineage}</div>${deads}</section>
-<section class="card"><h2>5. 独立复验与剩余争议</h2>${verifies}</section>
+<section class="card"><h2>5. 独立复验与剩余争议</h2>${verifies}</section>${priors}
 </main></body></html>\n`;
 }
 
@@ -267,7 +277,13 @@ function reviewLedger(input) {
   const schedule = !Number.isFinite(review) ? "请核对复查时间"
     : valid && review <= at ? "复查时间未晚于实证，请核对"
     : review <= now ? "到期无新实证，请核因、换向或说明继续依据" : "未到期";
-  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
+  let active = "";
+  for (const state of ["常驻事实", "待实测", "验证中"]) {
+    const ids = report.priors.filter((p) => p.state === state).map((p) =>
+      state === "常驻事实" && p.ref ? `${p.id} (${p.ref})` : p.id);
+    if (ids.length) active += ` | ${state} ${short(ids.join("、"))}`;
+  }
+  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
     console.log("[账本自修信号] 先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
@@ -278,7 +294,7 @@ function reviewLedger(input) {
   const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
   const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
   if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
-    console.log("[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，先对照 prior_refs 或领域先验库排查已知系统性副作用、代理偏差与未测高杠杆机制，再切换主干机制或分桶探测真实权重。");
+    console.log("[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，对照 prior_refs 回查未测主干先验，排查代理尺子权重失配与全局隐性退化，再切换主干机制或分桶探测真实权重。");
   }
 }
 
