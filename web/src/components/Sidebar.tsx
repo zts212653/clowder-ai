@@ -444,6 +444,7 @@ function useSidebarController(props: SidebarProps) {
   const companionTopicId = props.companion?.config.topicId || props.companionTopic?.id || "";
 
   const state = useSidebarState({
+    topicPendingCounts: props.topicPendingCounts,
     projects,
     topics: props.topics,
     archivedTopics,
@@ -483,7 +484,7 @@ function useSidebarController(props: SidebarProps) {
 
   useScrollActiveTopicIntoView({
     listRef,
-    activeTopicId: props.activeTopicId,
+    activeTopicId: state.activeTopicId,
     isTopicSelectionAllowed,
     useProjectGroups: state.useProjectGroups,
     activePinned: state.activePinned,
@@ -536,7 +537,7 @@ function useSidebarController(props: SidebarProps) {
   }, [state.viewPrefs.sortBy, state.handleChangeSortBy, resolvedLocale, feedback.showCtxToast, L]);
 
   const rowCtx = buildSidebarRowContext({
-    activeTopicId: props.activeTopicId,
+    activeTopicId: state.activeTopicId,
     isTopicSelectionAllowed,
     manuallyUnreadTopicId,
     ctxMenuTopicId: ctxMenu?.topic.id ?? null,

@@ -244,7 +244,11 @@ export function TopicLineagePopover({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <ListTree size={12} strokeWidth={1.9} />
+        {childRels.some(({ topic }) => topic.status === "error" || topic.status === "needs_reply") ? (
+          <span className="dot" style={{ background: "var(--danger)", width: 6, height: 6 }} />
+        ) : childRels.some(({ topic }) => topic.status === "working") ? (
+          <WorkingIndicator size={12} />
+        ) : <ListTree size={12} strokeWidth={1.9} />}
         <span className="lineage-trigger-full">{triggerFullText}</span>
         <span className="lineage-trigger-compact">{triggerCompactText}</span>
         <ChevronDown size={11} strokeWidth={2} />

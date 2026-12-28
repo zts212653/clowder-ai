@@ -331,6 +331,7 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 		return tp
 	}
 	topic := create(store.Topic{Title: "Release"}, p.ID)
+	create(store.Topic{Title: "Background", SourceTopicID: topic.ID}, p.ID)
 	create(store.Topic{Title: "Archived", Archived: true}, p.ID)
 	create(store.Topic{Title: "Daily", ExternalKey: store.CompanionTopicExternalKey}, p.ID)
 	create(store.Topic{Title: "Reference"}, q.ID, p.ID)
@@ -611,6 +612,13 @@ func TestAutoGroupSpawn(t *testing.T) {
 			postJSON(t, h, "/api/v1/topics/"+res.Topic.ID+"/messages", map[string]any{"content": title, "targets": req.Targets}, http.StatusCreated, nil)
 		}
 		eng.Wait()
+		if !tc.standalone {
+			child, err := st.GetTopic(ctx, res.Topic.ID)
+			if err != nil || !child.IsSubtopic || child.GroupName != "" || child.Projects[0].ID != project || child.Title != title {
+				t.Fatal(tc.title, child, err)
+			}
+			continue
+		}
 		select {
 		case prompt := <-prompts:
 			if !strings.Contains(prompt, title) {

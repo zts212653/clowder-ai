@@ -193,6 +193,10 @@
     gap: 4px;
   }
 
+  .chat-topbar:has(.lineage-trigger) .chat-topbar-right > .icon-btn { width: 22px; }
+  .chat-topbar:has(.lineage-trigger) .crumb-sep,
+  .chat-topbar:has(.lineage-trigger) .status-tag-dismiss-btn span,
+  .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot),
   .chat-topbar .topbar-divider {
     display: none;
   }

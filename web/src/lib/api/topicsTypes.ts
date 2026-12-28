@@ -179,6 +179,7 @@ export interface Topic {
   endlessGoal?: string;
   endlessGoalSource?: "agent" | "manual" | "";
   projects: Project[];
+  isSubtopic?: boolean;
   sourceTopicId?: string;
   sourceMessageId?: string;
   spawnDepth?: number;

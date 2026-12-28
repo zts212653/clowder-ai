@@ -1,3 +1,4 @@
+import { isHiddenSubtopic } from "../../lib/topicFilter";
 import {
   Folder,
   Infinity as InfinityIcon,
@@ -26,6 +27,7 @@ import { topicStatusClass, type TopicQuickFilter } from "./mobileTypes";
 
 export interface MobileChatsTabProps {
   activeHost: RelayHostState | undefined;
+  topicPendingCounts: ReadonlyMap<string, number>;
   activeTopic: Topic | undefined;
   topics: Topic[];
   projects: Project[];
@@ -50,9 +52,10 @@ function filterTopicsBySelection(
   query: string,
   quickFilter: TopicQuickFilter,
   projectFilter: string,
+  pending: ReadonlyMap<string, number>,
 ): Topic[] {
   const q = query.trim().toLowerCase();
-  let list = topics.filter((t) => !t.archived);
+  let list = topics.filter((t) => !t.archived && (q || !isHiddenSubtopic(t, pending)));
   if (q) {
     return list.filter(
       (t) =>
@@ -397,6 +400,7 @@ function MobileChatsListBody({
 }
 
 export function MobileChatsTab({
+  topicPendingCounts,
   activeHost,
   activeTopic,
   topics,
@@ -448,8 +452,8 @@ export function MobileChatsTab({
   }, [trimmedQuery, activeHost?.deviceId, activeHost?.online]);
 
   const filteredTopics = useMemo(
-    () => filterTopicsBySelection(topics, trimmedQuery, quickFilter, projectFilter),
-    [topics, trimmedQuery, quickFilter, projectFilter],
+    () => filterTopicsBySelection(topics, trimmedQuery, quickFilter, projectFilter, topicPendingCounts),
+    [topics, trimmedQuery, quickFilter, projectFilter, topicPendingCounts],
   );
   const { pinnedItems: pinnedTopics, regularItems: regularTopics } = useMemo(
     () => splitPinnedTopics(filteredTopics, "activity"),

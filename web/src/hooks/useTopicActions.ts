@@ -18,7 +18,7 @@ import {
   settleReorderSuccess,
 } from "../lib/sidebarView";
 import { toast } from "../lib/toast";
-import { applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
+import { selectionAfterDelete, applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
 import { setPrimaryProject } from "../lib/topicProjects";
 import { VIEW_CACHE_KEYS, deleteCached } from "../lib/viewCache";
 import { workQuote } from "../lib/works";
@@ -167,7 +167,7 @@ function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
     const remaining = topics.filter((t) => !archivedSet.has(t.id));
     if (activeTopicId && archivedSet.has(activeTopicId)) {
       setExternalTopic(null);
-      setActiveTopicId(remaining[0]?.id ?? null);
+      setActiveTopicId(selectionAfterDelete(remaining, topic.id));
     }
     archivedToastIdsRef.current = archivedIds;
     toast.info(formatArchiveToastLabel(topic.title, Math.max(0, archivedSet.size - 1)), {
@@ -223,7 +223,7 @@ function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
     }
     removeKnownTopic(topicId);
     setActiveTopicId((curr) =>
-      curr === topicId ? (topics.find((t) => t.id !== topicId)?.id ?? null) : curr,
+      curr === topicId ? selectionAfterDelete(topics, topicId) : curr,
     );
     await refreshTopics();
   };

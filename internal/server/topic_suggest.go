@@ -216,7 +216,7 @@ func (s *Server) loadSuggestCandidates(ctx context.Context, projectID string, op
 	}
 	var items []groupCandidate
 	for _, t := range topics {
-		if t.ExternalKey == store.CompanionTopicExternalKey || t.Archived || len(t.Projects) == 0 || t.Projects[0].ID != projectID || opts.Scope == "ungrouped" && t.GroupName != "" {
+		if t.IsSubtopic || t.ExternalKey == store.CompanionTopicExternalKey || t.Archived || len(t.Projects) == 0 || t.Projects[0].ID != projectID || opts.Scope == "ungrouped" && t.GroupName != "" {
 			continue
 		}
 		items = append(items, groupCandidate{t.ID, t.Title, t.GroupName})

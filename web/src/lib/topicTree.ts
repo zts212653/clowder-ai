@@ -1,5 +1,6 @@
 import { isCompanionDailyTopic, type Topic, type TopicRelation } from "./api/topicsTypes.ts";
 import {
+  isHiddenSubtopic,
   compareActivityTimestampsDesc,
   compareTopicsBySort,
   getTopicActivityTimestamp,
@@ -289,7 +290,13 @@ export function resolveLineageSpawnTarget(
  * Returns all ancestor topic IDs that need to be expanded in the sidebar tree so `topic`
  * becomes visible.
  */
-export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[]): string[] {
+export function sidebarAnchorId(id: string | null, topics: Topic[], pending?: ReadonlyMap<string, number>) {
+  const active = topics.find((t) => t.id === id);
+  if (!active || !isHiddenSubtopic(active, pending)) return id;
+  return ancestorTopicIdsForTopic(active, topics, true).at(-1) ?? id;
+}
+
+export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[], stopAtMain = false): string[] {
   const byId = new Map<string, Topic>();
   for (const t of allTopics) {
     byId.set(t.id, t);
@@ -300,7 +307,9 @@ export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[]): stri
   while (parentId && !seen.has(parentId)) {
     seen.add(parentId);
     out.push(parentId);
-    parentId = byId.get(parentId)?.sourceTopicId?.trim() || "";
+    const parent = byId.get(parentId);
+    if (stopAtMain && !parent?.isSubtopic) break;
+    parentId = parent?.sourceTopicId?.trim() || "";
   }
   return out;
 }

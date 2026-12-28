@@ -187,6 +187,27 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 	if tp.EndlessMode {
 		return store.Approval{}, errors.New("当前话题处于 RSI 模式，禁止请求人类审批或拍板，请自行决策继续推进")
 	}
+	if tp.IsSubtopic && !tp.Pinned {
+		if record.Kind == store.ApprovalKindAction {
+			target, err := e.visibleTopic(ctx, tp)
+			if err != nil {
+				return store.Approval{}, err
+			}
+			return store.Approval{}, fmt.Errorf("子话题不能代理审批，请向主话题「%s」(%s) 回报，由主话题重新发起审批", target.Title, target.ID)
+		}
+		if record.Kind == store.ApprovalKindDecision {
+			var detail strings.Builder
+			fmt.Fprintf(&detail, "%s\n%s", record.Title, record.Summary)
+			for _, o := range record.Options {
+				fmt.Fprintf(&detail, "\n- %s %s", o.Label, o.Description)
+			}
+			res, err := e.escalateSubtopic(ctx, tp, detail.String())
+			if err == nil {
+				err = errors.New(res.Reason)
+			}
+			return store.Approval{}, err
+		}
+	}
 	stageDeferred := record.Kind == store.ApprovalKindDecision && fromID != "" && deferDecision && sourceMsgID != ""
 	if stageDeferred {
 		record.Status = store.ApprovalDeferred

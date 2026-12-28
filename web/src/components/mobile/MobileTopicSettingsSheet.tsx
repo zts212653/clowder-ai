@@ -3,8 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
-import { compareTopics, mergeTopicSnapshot } from "../../lib/topicFilter";
+import { compareTopics, mergeTopicSnapshot, selectionAfterDelete } from "../../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { getTopicDisplayTitle } from "../../lib/topicTitle";
+import { computeTopicRelations } from "../../lib/topicTree";
+import { topicStatusClass } from "./mobileTypes";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
 export interface MobileNewTopicSheetProps {
@@ -154,6 +157,7 @@ export function MobileNewTopicSheet({
 }
 
 export interface MobileTopicSettingsSheetProps {
+  onSelectTopic: (id: string) => void;
   open: boolean;
   activeTopic: Topic | undefined;
   topics: Topic[];
@@ -547,9 +551,8 @@ function useTopicSettingsActions({
         () => L("已归档话题", "Topic archived"),
         L("归档失败", "Failed to archive"),
         () => {
-          const nextVisible = topics.find((t) => t.id !== activeTopic.id && !t.archived);
           onClose();
-          onArchivedFallback(nextVisible?.id ?? "");
+          onArchivedFallback(selectionAfterDelete(topics, activeTopic.id) ?? "");
         },
       );
     },
@@ -557,6 +560,7 @@ function useTopicSettingsActions({
 }
 
 export function MobileTopicSettingsSheet({
+  onSelectTopic,
   open,
   activeTopic,
   topics,
@@ -569,6 +573,7 @@ export function MobileTopicSettingsSheet({
   onArchivedFallback,
   showToast,
 }: MobileTopicSettingsSheetProps) {
+  const relations = open && activeTopic ? computeTopicRelations(activeTopic, topics) : [];
   const { titleDraft, setTitleDraft, endlessGoalDraft, setEndlessGoalDraft } =
     useTopicSettingsDrafts(open, activeTopic);
   const actions = useTopicSettingsActions({
@@ -608,6 +613,18 @@ export function MobileTopicSettingsSheet({
               <TopicProjectsSection projects={activeTopic.projects} L={L} />
             </>
           )}
+          {relations.length > 0 && <>
+            <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
+            <div className="m-bs-group m-related-topics">
+              {relations.map(({ topic, role }) => (
+                <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id); }}>
+                  <span className={`m-dot ${topicStatusClass(topic.status)}`} />
+                  <span className="m-bs-row-main"><span className="m-bs-row-title">{getTopicDisplayTitle(topic.title, L)}</span></span>
+                  <span className="m-bs-row-sub">{role === "parent" ? L("返回上级", "Back to parent") : role === "child" ? L("子话题", "Subtopic") : L("同级", "Sibling")}</span>
+                </button>
+              ))}
+            </div>
+          </>}
           <TopicManageSection
             activeTopic={activeTopic} titleDraft={titleDraft}
             busy={actions.busy} L={L} onChangeTitle={setTitleDraft}

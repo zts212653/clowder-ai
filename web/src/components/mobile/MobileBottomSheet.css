@@ -138,6 +138,8 @@
   flex-shrink: 0;
 }
 
+.m-bs-group.m-related-topics { max-height: 30dvh; overflow-x: hidden; overflow-y: auto; }
+
 .m-bs-div {
   height: 1px;
   background: var(--hairline);

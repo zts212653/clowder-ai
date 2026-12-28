@@ -15,7 +15,32 @@ import {
   resolveTopicPrimaryAttentionMessageId,
   topicNeedsReadSync,
 } from "../src/lib/inbox.ts";
+import { computeTopicStatusCounts, filterTopics, EMPTY_TOPIC_FILTER, selectionAfterDelete } from "../src/lib/topicFilter.ts";
+import { sidebarAnchorId } from "../src/lib/topicTree.ts";
+import { detectTopicAlert, summarizeBrowserAttention } from "../src/lib/notifications.ts";
 import { makeApproval, makeMessage, makeTopic } from "./_helpers.ts";
+
+test("quiet descendants are searchable, keep approval cards and anchor to the main topic", () => {
+  const root = makeTopic({ id: "root", sourceTopicId: "daily" });
+  const sub = makeTopic({ id: "sub", sourceTopicId: root.id, isSubtopic: true, title: "build", status: "error", unreadCount: 1 });
+  const list = [sub, root];
+  assert.deepEqual(filterTopics(list, [], "", EMPTY_TOPIC_FILTER).pool, [root]);
+  assert.deepEqual(filterTopics(list, [], "build", EMPTY_TOPIC_FILTER).items, [sub]);
+  assert.equal(computeTopicStatusCounts(list, []).unread, 0);
+  assert.equal(sidebarAnchorId(sub.id, list), root.id);
+  assert.equal(selectionAfterDelete(list, sub.id), root.id);
+  assert.equal(countUnreadBadgeTopics([], list), 0);
+  assert.equal(detectTopicAlert(undefined, sub), null);
+  assert.equal(summarizeBrowserAttention(list).urgentCount, 0);
+  const pending = makeApproval({ topicId: sub.id, status: "pending" });
+  assert.deepEqual(buildInboxPendingEntries([pending], list).map((e) => e.approval), [pending]);
+  assert.equal(countUnreadBadgeTopics([pending], list), 1);
+  assert.equal(computeTopicStatusCounts(list, [], 0, new Map([[sub.id, 1]])).needsReply, 1);
+  assert.deepEqual(filterTopics(list, [], "", EMPTY_TOPIC_FILTER, "", new Map([[sub.id, 1]])).pool, list);
+  const pinned = { ...sub, pinned: true };
+  assert.equal(countUnreadBadgeTopics([], [pinned]), 1);
+  assert.equal(summarizeBrowserAttention([pinned]).urgentCount, 1);
+});
 
 test("buildInboxPendingEntries deduplicates approvals, propagates attention IDs, and isolates cat-group ping/error", () => {
   const pending = [
