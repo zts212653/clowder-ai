@@ -12,4 +12,5 @@
     <string name="scanner_close">关闭</string>
     <string name="scanner_torch">照明</string>
     <string name="press_back_again">再滑一次退出猫咖</string>
+    <string name="camera_unavailable">无法使用相机，请检查相机权限或从相册中选择。</string>
 </resources>

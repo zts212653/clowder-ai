@@ -18,7 +18,6 @@ import type { Agent, DeliveryMode } from "../../lib/api";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
-import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { AVATAR_SIZE, AgentAvatar, type resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { RelayImage } from "../../ui/RelayImage";
@@ -225,9 +224,7 @@ function MobileComposerLeftControls({
   | "onToggleEmoji"
 >) {
   const { L } = useI18n();
-  const uploadHint = relayClient.isRemoteMode()
-    ? L("上传图片、视频或文件（远程限 8 MB）", "Upload image, video, or file (8 MB max remotely)")
-    : L("上传图片、视频或文件（单文件限 32 MB）", "Upload image, video, or file (32 MB max)");
+  const uploadHint = L("添加附件：拍照、录视频或选择文件", "Add attachment: take a photo, record video or choose files");
   return (
     <div className="m-composer-left">
       <button
@@ -287,6 +284,7 @@ function MobileComposerLeftControls({
         type="button"
         className="m-tool-btn"
         onClick={onPickFiles}
+        aria-haspopup="dialog"
         title={uploadHint}
         aria-label={uploadHint}
       >

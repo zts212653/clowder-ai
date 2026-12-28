@@ -375,7 +375,7 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
   }
 });
 
-test("mobile composer requests a newline key, omits restrictive accept filter and enforces direct vs remote upload size limits", async () => {
+test("mobile composer supports newline, separate camera modes, unrestricted file selection and upload limits", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   try {
@@ -388,6 +388,8 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
       const toasts: string[] = [];
       const uploaded: string[] = [];
       const origUpload = api.uploadAttachment;
+      const origDelete = api.deleteAttachment;
+      const origHost = relayClient.getActiveHostId;
       const origIsRemote = relayClient.isRemoteMode;
       let remoteMode = false;
       relayClient.isRemoteMode = () => remoteMode;
@@ -419,11 +421,31 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
           onFocusChange: () => {}, onToast: () => {}, onOpenLightbox: () => {},
         }));
         assert.match(html, /<textarea[^>]*enterkeyhint="enter"/i, "mobile keyboards should offer a newline");
-        const fileInputTag = html.match(/<input[^>]*type="file"[^>]*>/i)?.[0] ?? "";
-        assert.ok(fileInputTag, "expected hidden file input in MobileComposer");
-        assert.equal(/\baccept=/i.test(fileInputTag), false, "mobile file input must not block video via accept whitelist");
+        const inputs = html.match(/<input[^>]*type="file"[^>]*>/gi) ?? [];
+        const multi = inputs.find((tag) => /\bmultiple\b/i.test(tag));
+        assert.ok(multi, "keep multi-file uploads");
+        assert.doesNotMatch(multi, /\b(?:capture|accept)=/i, "the general picker must stay unrestricted");
+        for (const media of ["image", "video"]) {
+          const capture = inputs.find((tag) => tag.includes(`accept="${media}/*"`));
+          assert.ok(capture, `missing ${media} capture input`);
+          assert.match(capture, /\bcapture="environment"/);
+          assert.doesNotMatch(capture, /\bmultiple\b/);
+        }
 
         await act(async () => { root.render(React.createElement(Harness)); });
+
+        const input = { files: [] as File[], value: "" };
+        const pick = () => handler.handleFileInputChange({ target: input } as never);
+        await act(async () => { pick(); });
+        assert.deepEqual(uploaded, [], "cancelling capture leaves the draft unchanged");
+        assert.equal(draftRef.current.attachments.length, 0);
+        input.files = [makeSizedFile("camera.jpg", "image/jpeg", 4096)];
+        for (let i = 0; i < 2; i++) {
+          input.value = "camera.jpg";
+          await act(async () => { pick(); });
+          assert.equal(input.value, "", "allow repeat captures with the same name");
+        }
+        assert.deepEqual(uploaded.splice(0), ["camera.jpg", "camera.jpg"]);
 
         // Remote mode: 9 MB video rejected with 8 MB / 32 MB hint; 4 MB video accepted.
         remoteMode = true;
@@ -442,8 +464,30 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
         });
         assert.deepEqual(uploaded, ["short.mp4", "lan.mov"]);
         assert.match(toasts[1] ?? "", /32 MB/);
+
+        const late = Promise.withResolvers<Awaited<ReturnType<typeof api.uploadAttachment>>>();
+        const removed: unknown[] = [];
+        api.uploadAttachment = (_file, topicId, hostId) => {
+          assert.equal(topicId, "tp-1");
+          assert.equal(hostId, "original-host");
+          return late.promise;
+        };
+        api.deleteAttachment = async (...args) => { removed.push(args); };
+        remoteMode = true;
+        relayClient.getActiveHostId = () => "original-host";
+        pick();
+        handler.removeDraftAttachment(draftRef.current.attachments.at(-1)!);
+        const remaining = draftRef.current.attachments.length;
+        relayClient.getActiveHostId = () => "other-host";
+        await act(async () => {
+          late.resolve({ id: "late", name: "camera.jpg", size: 4096, mimeType: "image/jpeg", isImage: true, isText: false, url: "/late" });
+        });
+        assert.equal(draftRef.current.attachments.length, remaining);
+        assert.deepEqual(removed, [["late", "tp-1", "original-host"]]);
       } finally {
         api.uploadAttachment = origUpload;
+        api.deleteAttachment = origDelete;
+        relayClient.getActiveHostId = origHost;
         relayClient.isRemoteMode = origIsRemote;
         await act(async () => { root.unmount(); });
       }
