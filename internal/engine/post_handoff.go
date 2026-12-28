@@ -60,7 +60,7 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		)
 		return QueueHandoffResult{}, err
 	}
-	if exhausted := findExhaustedAgents(targets, agents); len(exhausted) > 0 {
+	if _, exhausted := splitExhausted(targets, agents); len(exhausted) > 0 {
 		return QueueHandoffResult{}, quotaExhaustedDelegationError(exhausted, loc)
 	}
 

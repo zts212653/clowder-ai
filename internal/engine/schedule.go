@@ -134,6 +134,19 @@ func (e *Engine) triggerScheduleInternal(
 	}
 
 	targetIDs := resolveNamedTargets(sched.AgentIDs, agents)
+	// Automatic runs skip members already known to be out of quota (same policy as other auto-routing
+	// entry points); a manual "run now" keeps explicit-@ semantics so humans can probe early recovery.
+	var quotaNote string
+	if !manual {
+		healthy, exhausted := splitExhausted(targetIDs, agents)
+		if len(exhausted) > 0 && len(healthy) == 0 {
+			return store.Topic{}, store.Message{}, errors.New(i18n.Pick(loc,
+				"定时任务的目标成员当前额度均已耗尽，本次未唤醒："+strings.Join(exhaustedAgentLabels(exhausted, loc), "；"),
+				"all scheduled target members are out of quota; skipped this run: "+strings.Join(exhaustedAgentLabels(exhausted, loc), "; "),
+			))
+		}
+		targetIDs, quotaNote = healthy, quotaSkipWakeNote(exhausted, loc)
+	}
 	tp, err := e.resolveScheduleTopic(ctx, sched, name, triggerAt, targetIDs)
 	if err != nil {
 		return store.Topic{}, store.Message{}, err
@@ -175,7 +188,7 @@ func (e *Engine) triggerScheduleInternal(
 	e.publishTopicUpdated(tp)
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: schedMsg})
 
-	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, isRepair, loc)
+	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, isRepair, quotaNote, loc)
 	if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil {
 		tp = fresh
 	}
@@ -313,6 +326,7 @@ func (e *Engine) deliverScheduleMessage(
 	agents []store.Agent,
 	manual bool,
 	isRepair bool,
+	quotaNote string,
 	loc i18n.Locale,
 ) (store.Message, error) {
 	agentNames := make(map[string]string, len(agents))
@@ -363,6 +377,7 @@ func (e *Engine) deliverScheduleMessage(
 	default:
 		routingNote = fmt.Sprintf("定时唤醒 %s", strings.Join(names, "、"))
 	}
+	routingNote = joinNotes(routingNote, quotaNote)
 	schedMsg.RoutingNote = routingNote
 	_ = e.store.UpdateMessage(context.Background(), schedMsg)
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_done", Data: schedMsg})

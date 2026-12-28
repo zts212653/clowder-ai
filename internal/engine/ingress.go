@@ -422,6 +422,16 @@ func (e *Engine) dispatchWakeEvent(
 	}
 
 	targetIDs, routingMode, routingNote, reason := e.resolveEventTargets(tp, agents, history, eventMsg, in)
+	// External events are automatic wakes: skip members already known to be out of quota.
+	targetIDs, exhausted := splitExhausted(targetIDs, agents)
+	if len(exhausted) > 0 {
+		skip := quotaSkipWakeNote(exhausted, e.resolvedLocale(ctx))
+		if len(targetIDs) == 0 {
+			reason = skip
+		} else {
+			routingNote = joinNotes(routingNote, skip)
+		}
+	}
 	if len(targetIDs) == 0 {
 		if reason != "" {
 			eventMsg.RoutingNote = reason
