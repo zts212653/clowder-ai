@@ -112,9 +112,6 @@ export function GlobalToast({
 }: GlobalToastProps) {
   const { L } = useI18n();
   const items = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
-  const layerRef = useRef<HTMLDivElement>(null);
-  const latestSeq = items.length > 0 ? items[items.length - 1].seq : 0;
-
   useEffect(() => {
     if (!bridgeExternalLinks) return;
     return onExternalLinkFailure((failure) => {
@@ -126,18 +123,6 @@ export function GlobalToast({
       });
     });
   }, [bridgeExternalLinks, L]);
-
-  // Promote toast layer into browser top-layer so it stays above native <dialog showModal()>.
-  useEffect(() => {
-    const el = layerRef.current;
-    if (!el || items.length === 0 || typeof el.showPopover !== "function") return;
-    try {
-      if (el.matches(":popover-open")) el.hidePopover();
-      el.showPopover();
-    } catch {
-      // Fallback gracefully to fixed z-index positioning when Popover API is unavailable.
-    }
-  }, [items.length, latestSeq]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -153,11 +138,40 @@ export function GlobalToast({
 
   if (items.length === 0 || typeof document === "undefined") return null;
 
+  return (
+    <>
+      <ToastLayer items={items.filter((item) => item.placement !== "bottom")} hasDesktopTitlebar={hasDesktopTitlebar} />
+      <ToastLayer items={items.filter((item) => item.placement === "bottom")} bottom />
+    </>
+  );
+}
+
+function ToastLayer({ items, bottom, hasDesktopTitlebar }: {
+  items: ToastItem[];
+  bottom?: boolean;
+  hasDesktopTitlebar?: boolean;
+}) {
+  const { L } = useI18n();
+  const layerRef = useRef<HTMLDivElement>(null);
+  const latestSeq = items.at(-1)?.seq;
+  // Promote toast layer into browser top-layer so it stays above native <dialog showModal()>.
+  useEffect(() => {
+    const el = layerRef.current;
+    if (!el || items.length === 0 || typeof el.showPopover !== "function") return;
+    try {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    } catch {
+      // Fallback gracefully to fixed z-index positioning when Popover API is unavailable.
+    }
+  }, [items.length, latestSeq]);
+
+  if (!items.length) return null;
   return createPortal(
     <div
       ref={layerRef}
       popover="manual"
-      className={`global-toast-layer${hasDesktopTitlebar ? " has-titlebar" : ""}`}
+      className={`global-toast-layer${bottom ? " is-bottom" : hasDesktopTitlebar ? " has-titlebar" : ""}`}
       role="region"
       aria-label={L("系统提示", "Notifications")}
     >

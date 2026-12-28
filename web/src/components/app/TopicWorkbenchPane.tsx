@@ -77,6 +77,7 @@ export interface TopicWorkbenchPaneProps {
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onMigrationStarted: (topic: Topic) => void;
   onOpenTopic: (topicId: string) => void;
+  onTogglePin: (topic: Topic) => Promise<void>;
 }
 
 type TopicChatSlotProps = Omit<
@@ -106,10 +107,7 @@ function buildTopicChatHandlers(props: TopicChatSlotProps) {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { title: trimmed }));
       await workspace.refreshTopics();
     },
-    onTogglePin: async () => {
-      workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { pinned: !activeTopic.pinned }));
-      await workspace.refreshTopics();
-    },
+    onTogglePin: () => props.onTogglePin(activeTopic),
     onSetLeadAgent: async (leadAgentId: string) => {
       writeLastNewTopicLeadAgentId(leadAgentId);
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { leadAgentId }));

@@ -1,5 +1,5 @@
 import { Cat, Inbox, Plus } from "lucide-react";
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
   isFriendTopic,
@@ -28,7 +28,7 @@ import { SidebarCatGroupsSection } from "./sidebar/SidebarCatGroups";
 import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
-import { useSidebarFeedback } from "./sidebar/useSidebarFeedback";
+import { useSidebarFeedback, useSidebarNavigation } from "./sidebar/useSidebarFeedback";
 import { useSidebarState } from "./sidebar/useSidebarState";
 import { useSidebarScrollGutter, useSidebarViewMenu } from "./sidebar/useSidebarViewMenu";
 import {
@@ -76,6 +76,7 @@ interface SidebarProps {
   onToggleInbox: () => void;
   onNewTopic: () => void;
   onTogglePin: (t: Topic) => void | Promise<void>;
+  locateTopicRef?: MutableRefObject<((topic: Topic) => void) | null>;
   onRenameTopic?: (t: Topic, nextTitle: string) => void | Promise<void>;
   onInsertTopicRef?: (t: Topic) => void;
   onMarkTopicUnread?: (t: Topic) => void;
@@ -324,55 +325,6 @@ function useSidebarRename(onRenameTopic?: (t: Topic, nextTitle: string) => void 
   };
 }
 
-function useScrollActiveTopicIntoView({
-  listRef,
-  activeTopicId,
-  isTopicSelectionAllowed,
-  useProjectGroups,
-  activePinned,
-  collapsedProjectIds,
-  collapsedParentIds,
-  folderDisplayLimits,
-}: {
-  listRef: RefObject<HTMLDivElement | null>;
-  activeTopicId: string | null;
-  isTopicSelectionAllowed: boolean;
-  useProjectGroups: boolean;
-  activePinned: boolean;
-  collapsedProjectIds: Record<string, boolean>;
-  collapsedParentIds: Record<string, boolean>;
-  folderDisplayLimits: Record<string, number>;
-}) {
-  const pendingScrollRef = useRef(false);
-
-  useEffect(() => {
-    pendingScrollRef.current = Boolean(isTopicSelectionAllowed && activeTopicId);
-  }, [activeTopicId, isTopicSelectionAllowed, useProjectGroups, activePinned]);
-
-  useEffect(() => {
-    if (!pendingScrollRef.current || !isTopicSelectionAllowed || !activeTopicId) return;
-    const raf = window.requestAnimationFrame(() => {
-      const container = listRef.current;
-      if (!container) return;
-      const selected = container.querySelector<HTMLElement>(".topic-row.is-selected");
-      if (selected && typeof selected.scrollIntoView === "function") {
-        selected.scrollIntoView({ block: "nearest", behavior: "auto" });
-        pendingScrollRef.current = false;
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [
-    listRef,
-    activeTopicId,
-    isTopicSelectionAllowed,
-    useProjectGroups,
-    activePinned,
-    collapsedProjectIds,
-    collapsedParentIds,
-    folderDisplayLimits,
-  ]);
-}
-
 type SidebarRowContextCallbacks = Pick<
   SidebarRowContext,
   | "activeTopicId"
@@ -475,6 +427,7 @@ function useSidebarController(props: SidebarProps) {
   });
   const feedback = useSidebarFeedback({
     onTogglePin: props.onTogglePin,
+    expandSection: state.expandSection,
     onReorderTopics: props.onReorderTopics,
     listRef,
     pinnedSectionRef,
@@ -482,16 +435,7 @@ function useSidebarController(props: SidebarProps) {
   });
   onReorderTopicsRef.current = props.onReorderTopics ? feedback.handleReorderSafe : undefined;
 
-  useScrollActiveTopicIntoView({
-    listRef,
-    activeTopicId: state.activeTopicId,
-    isTopicSelectionAllowed,
-    useProjectGroups: state.useProjectGroups,
-    activePinned: state.activePinned,
-    collapsedProjectIds: state.collapsedProjectIds,
-    collapsedParentIds: state.collapsedParentIds,
-    folderDisplayLimits: state.folderDisplayLimits,
-  });
+  useSidebarNavigation(state, listRef, props.locateTopicRef, isTopicSelectionAllowed);
 
   const openTopicContextMenuAt = useCallback(
     (topic: Topic, x: number, y: number, returnFocusEl?: HTMLElement | null) => {
@@ -637,14 +581,6 @@ export function Sidebar(props: SidebarProps) {
     onSearchQueryChange?.(ctrl.state.query);
   }, [ctrl.state.query, onSearchQueryChange]);
 
-  const handleJumpToPinned = useCallback(
-    (targetTopicId?: string) => {
-      ctrl.state.expandSection("pinned");
-      window.requestAnimationFrame(() => ctrl.feedback.scrollToPinnedTopic(targetTopicId));
-    },
-    [ctrl.state.expandSection, ctrl.feedback.scrollToPinnedTopic],
-  );
-
   return (
     <aside
       className="sidebar"
@@ -704,6 +640,7 @@ export function Sidebar(props: SidebarProps) {
               onSelectTopic={props.onSelectTopic}
               onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
               onOpenCreateGroup={props.onOpenCreateGroup}
+              revealTopicId={ctrl.state.locateTargetId}
             />
           ) : null
         }
@@ -720,7 +657,7 @@ export function Sidebar(props: SidebarProps) {
         setFilterOpen={ctrl.setFilterOpen}
         onNewTopicWithProject={props.onNewTopicWithProject}
         onOpenSearch={props.onOpenSearch}
-        onJumpToPinned={handleJumpToPinned}
+        onJumpToPinned={ctrl.feedback.scrollToPinnedTopic}
         manual={ctrl.manual}
         rowCtx={ctrl.rowCtx}
       />

@@ -695,6 +695,11 @@ body.is-dragging-topic * {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 68%, transparent);
 }
 
+.topic-row.is-located {
+  background: var(--blue-tint);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 52%, transparent);
+}
+
 .topic-row-rename-input {
   flex: 1;
   min-width: 0;
@@ -777,7 +782,7 @@ body.is-dragging-topic * {
   flex-shrink: 0;
 }
 
-.topic-row:not(.is-renaming):is(:hover, :focus-visible, :has(:focus-visible), .is-ctx-open) :is(
+.topic-row:not(.is-renaming):is(:hover, :focus-within, .is-ctx-open) :is(
   .topic-row-unread,
   .topic-row-archived-ico,
   .topic-row-pin,
@@ -799,7 +804,7 @@ body.is-dragging-topic * {
   flex-shrink: 0;
 }
 
-.topic-row:not(.is-renaming):is(:hover, :focus-visible, :has(:focus-visible), .is-ctx-open) .topic-row-actions {
+.topic-row:not(.is-renaming):is(:hover, :focus-within, .is-ctx-open) .topic-row-actions {
   display: flex;
 }
 

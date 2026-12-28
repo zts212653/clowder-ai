@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Pin, Plus, Users } from "lucide-react";
 import {
   groupCatToAgent,
@@ -34,6 +34,7 @@ interface SidebarCatGroupsSectionProps {
   onSelectTopic: (topicId: string) => void;
   onOpenTopicContextMenu?: (e: MouseEvent, topic: Topic) => void;
   onOpenCreateGroup: () => void;
+  revealTopicId?: string | null;
 }
 
 function renderStatusBadge({
@@ -191,6 +192,7 @@ export function SidebarCatGroupsSection({
   onSelectTopic,
   onOpenTopicContextMenu,
   onOpenCreateGroup,
+  revealTopicId = null,
 }: SidebarCatGroupsSectionProps) {
   const { L } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -224,10 +226,23 @@ export function SidebarCatGroupsSection({
   const totalCount = items.length;
 
   const summary = useMemo(() => summarizeSocialSection(items), [items]);
-  const visibleWindow = useMemo(
+  const baseWindow = useMemo(
     () => computeSocialVisibleWindow(items, { expanded }),
     [items, expanded],
   );
+  const needsReveal = Boolean(
+    revealTopicId &&
+      !expanded &&
+      items.some((it) => it.topicId === revealTopicId) &&
+      !baseWindow.visibleItems.some((it) => it.topicId === revealTopicId),
+  );
+  const visibleWindow = useMemo(
+    () => (needsReveal ? computeSocialVisibleWindow(items, { expanded: true }) : baseWindow),
+    [needsReveal, items, baseWindow],
+  );
+  useEffect(() => {
+    if (needsReveal) setExpanded(true);
+  }, [needsReveal]);
 
   // In LAN-only / public-relay-disabled mode with no self-hosted relay hub, hide the empty
   // group section entirely; if LAN friend chats exist, keep them visible without a dead "+".

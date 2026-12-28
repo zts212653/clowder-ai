@@ -105,3 +105,13 @@ test("global toast guard: no legacy fractured toast overlays or top in-flow noti
     assert.equal(re.test(content), false, `${rel} still contains legacy toast/banner pattern ${re}`);
   }
 });
+
+test("dismiss by key replaces a bottom toast without counting earlier actions", () => {
+  resetToastsForTest();
+  const id = "pin-toggle";
+  toast.success("Pinned", { id, placement: "bottom" });
+  toast.dismiss(id);
+  toast.success("Unpinned", { id, placement: "bottom" });
+  assert.deepEqual(getToasts().map(t => [t.placement, t.count]), [["bottom", 1]]);
+  resetToastsForTest();
+});

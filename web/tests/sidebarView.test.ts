@@ -12,13 +12,16 @@ import {
   mergeReorderedProjectOrder,
   NO_PROJECT_GROUP_ID,
   restoreTopicSortOrders,
+  revealSelection,
+  sidebarLocateTarget,
   selectedGroupTopics,
   settleReorderFailure,
   settleReorderSuccess,
+  shouldAutoRevealSelection,
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
-import { buildSidebarTreeRows } from "../src/lib/topicTree.ts";
+import { buildSidebarTreeRows, sidebarAnchorId } from "../src/lib/topicTree.ts";
 import { makeTopic } from "./_helpers.ts";
 
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
@@ -530,4 +533,48 @@ test("batch moves stay within target project and drag guards lock during search,
   assert.equal(canDragCrossGroupInProject(activity, { filterActive: false, query: "kw", archivedOnly: false }), false);
   assert.equal(canDragCrossGroupInProject(activity, { filterActive: true, query: "", archivedOnly: false }), false);
   assert.equal(canDragCrossGroupInProject(activity, { filterActive: false, query: "", archivedOnly: true }), false);
+});
+
+test("shouldAutoRevealSelection skips pin/anchor churn on same topic and triggers on navigation or groupBy change", () => {
+  assert.equal(shouldAutoRevealSelection(null, { selectedId: null, useProjectGroups: true }), false);
+  assert.equal(shouldAutoRevealSelection(null, { selectedId: "t1", useProjectGroups: true }), true);
+  assert.equal(
+    shouldAutoRevealSelection({ selectedId: "t1", useProjectGroups: true }, { selectedId: "t1", useProjectGroups: true }),
+    false,
+  );
+  assert.equal(
+    shouldAutoRevealSelection({ selectedId: "t1", useProjectGroups: true }, { selectedId: "t2", useProjectGroups: true }),
+    true,
+  );
+  assert.equal(
+    shouldAutoRevealSelection({ selectedId: "t1", useProjectGroups: true }, { selectedId: "t1", useProjectGroups: false }),
+    true,
+  );
+
+  // Unpinning a hidden subtopic switches the sidebar anchor to its main topic while selectedId stays unchanged.
+  const main = makeTopic({ id: "main-1", isSubtopic: false, pinned: false });
+  const subPinned = makeTopic({ id: "sub-1", isSubtopic: true, sourceTopicId: "main-1", pinned: true });
+  const subUnpinned = makeTopic({ id: "sub-1", isSubtopic: true, sourceTopicId: "main-1", pinned: false });
+  assert.equal(sidebarAnchorId("sub-1", [main, subPinned]), "sub-1");
+  assert.equal(sidebarAnchorId("sub-1", [main, subUnpinned]), "main-1");
+  assert.equal(
+    shouldAutoRevealSelection({ selectedId: "sub-1", useProjectGroups: true }, { selectedId: "sub-1", useProjectGroups: true }),
+    false,
+  );
+
+  // Switching groupBy from flat to project on the same topic must expand its collapsed project.
+  const prev = { selectedId: "t1", useProjectGroups: false };
+  const next = { selectedId: "t1", useProjectGroups: true };
+  assert.equal(shouldAutoRevealSelection(prev, next), true);
+  assert.deepEqual(
+    revealSelection({ "p-clowder": true }, "p-clowder", ""),
+    { "p-clowder": false },
+  );
+});
+
+test("locating an unpinned hidden child uses its pinned parent's section", () => {
+  const parent = makeTopic({ id: "root", pinned: true });
+  const child = makeTopic({ id: "child", sourceTopicId: parent.id, isSubtopic: true, pinned: false });
+  assert.equal(sidebarLocateTarget(child.id, [parent, child]), parent);
+  assert.equal(sidebarLocateTarget(child.id, [child]), undefined);
 });
