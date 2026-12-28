@@ -140,15 +140,15 @@ export function GlobalToast({
 
   return (
     <>
-      <ToastLayer items={items.filter((item) => item.placement !== "bottom")} hasDesktopTitlebar={hasDesktopTitlebar} />
-      <ToastLayer items={items.filter((item) => item.placement === "bottom")} bottom />
+      <ToastLayer items={items.filter((item) => item.placement !== "below-topbar")} hasDesktopTitlebar={hasDesktopTitlebar} />
+      <ToastLayer items={items.filter((item) => item.placement === "below-topbar")} belowTopbar hasDesktopTitlebar={hasDesktopTitlebar} />
     </>
   );
 }
 
-function ToastLayer({ items, bottom, hasDesktopTitlebar }: {
+function ToastLayer({ items, belowTopbar, hasDesktopTitlebar }: {
   items: ToastItem[];
-  bottom?: boolean;
+  belowTopbar?: boolean;
   hasDesktopTitlebar?: boolean;
 }) {
   const { L } = useI18n();
@@ -171,7 +171,7 @@ function ToastLayer({ items, bottom, hasDesktopTitlebar }: {
     <div
       ref={layerRef}
       popover="manual"
-      className={`global-toast-layer${bottom ? " is-bottom" : hasDesktopTitlebar ? " has-titlebar" : ""}`}
+      className={`global-toast-layer${hasDesktopTitlebar ? " has-titlebar" : ""}${belowTopbar ? " is-below-topbar" : ""}`}
       role="region"
       aria-label={L("系统提示", "Notifications")}
     >
