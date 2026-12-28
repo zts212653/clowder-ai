@@ -183,6 +183,7 @@ func (m *Manager) sealOutgoingMessagePacket(
 		CatColor:       sanitizeDisplayLabel(req.CatColor, 24),
 		CatAdapter:     sanitizeDisplayLabel(req.CatAdapter, 32),
 		ReplyTo:        sanitizeDisplayLabel(req.ReplyTo, 48),
+		Quote:          sanitizeDirectWireQuote(req.Quote, id.DeviceID()),
 		Mentions:       req.Mentions,
 		FromHuman:      req.DirectHuman,
 		ToCatName:      sanitizeDisplayLabel(req.TargetCat, 48),

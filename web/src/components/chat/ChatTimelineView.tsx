@@ -71,6 +71,7 @@ interface ChatTimelineViewProps {
   isFriendTopic: boolean;
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
+  myDeviceId?: string;
   friendsById?: ReadonlyMap<string, FriendView>;
   orderedMessages?: readonly Message[];
   replyFoldMode: ReplyFoldMode;
@@ -262,7 +263,7 @@ function TimelineItemEntry({
 }
 
 const CHAT_QUOTE_CHROME_SELECTOR =
-  ".msg-footer, .msg-user-ear, .msg-peer-ear, .msg-agent-head, .msg-reply-ref, .msg-spawned-links, .timeline-history-gate, .empty-state, .md-code-head, .msg-user-note, .dm-fold-summary";
+  ".msg-footer, .msg-user-ear, .msg-peer-ear, .msg-agent-head, .msg-reply-ref, .msg-quote-ref, .msg-spawned-links, .timeline-history-gate, .empty-state, .md-code-head, .msg-user-note, .dm-fold-summary";
 
 function closestAnchorEl(node: Node): HTMLElement | null {
   const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
@@ -324,6 +325,56 @@ function TimelineWindowGate({
   );
 }
 
+function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
+  const canQuoteMessage = Boolean(viewProps.timelineActions.onQuoteMessage);
+  const canMentionGroupMember = Boolean(viewProps.timelineActions.onMentionGroupMember);
+  const canResolveApproval = Boolean(viewProps.timelineActions.onResolveApproval);
+  const canRequestLogin = Boolean(viewProps.timelineActions.onRequestHarnessLogin);
+  const canSpawnFromMessage = Boolean(viewProps.timelineActions.onSpawnFromMessage);
+  const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
+  const canTightenFriendPolicy = Boolean(viewProps.timelineActions.onTightenFriendPolicy);
+  const canTightenGroupWakePolicy = Boolean(viewProps.timelineActions.onTightenGroupWakePolicy);
+  const canOpenGroupSafetySettings = Boolean(viewProps.timelineActions.onOpenGroupSafetySettings);
+
+  return useMemo<TimelineEnv>(
+    () => ({
+      topicId: viewProps.topic.id,
+      topicExternalKey: viewProps.topic.externalKey,
+      replyFoldMode: viewProps.replyFoldMode,
+      agents: viewProps.agents,
+      mentionAgents: viewProps.mentionAgents ?? viewProps.agents,
+      agentMap: viewProps.agentMap,
+      works: viewProps.works,
+      worksById: viewProps.worksById,
+      groupMembers: viewProps.groupMembers,
+      activeGroup: viewProps.activeGroup,
+      myDeviceId: viewProps.myDeviceId,
+      messageById: viewProps.messageById,
+      orderedMessages: viewProps.orderedMessages,
+      friendsById: viewProps.friendsById,
+      canQuoteMessage,
+      canMentionGroupMember,
+      canResolveApproval,
+      canRequestLogin,
+      canSpawnFromMessage,
+      canSelectTopic,
+      canTightenFriendPolicy,
+      canTightenGroupWakePolicy,
+      canOpenGroupSafetySettings,
+    }),
+    [
+      viewProps.topic.id, viewProps.topic.externalKey, viewProps.replyFoldMode,
+      viewProps.agents, viewProps.mentionAgents, viewProps.agentMap,
+      viewProps.works, viewProps.worksById, viewProps.groupMembers, viewProps.activeGroup,
+      viewProps.myDeviceId, viewProps.messageById, viewProps.orderedMessages,
+      viewProps.friendsById,
+      canQuoteMessage, canMentionGroupMember,
+      canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic,
+      canTightenFriendPolicy, canTightenGroupWakePolicy, canOpenGroupSafetySettings,
+    ],
+  );
+}
+
 export function ChatTimelineView(props: ChatTimelineViewProps) {
   const { L } = useI18n();
   const { userProfile } = useUserProfile();
@@ -340,13 +391,20 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
     transition.enterSeq,
   );
 
-  const canResolveApproval = Boolean(viewProps.timelineActions.onResolveApproval);
-  const canRequestLogin = Boolean(viewProps.timelineActions.onRequestHarnessLogin);
-  const canSpawnFromMessage = Boolean(viewProps.timelineActions.onSpawnFromMessage);
-  const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
-  const canTightenFriendPolicy = Boolean(viewProps.timelineActions.onTightenFriendPolicy);
-  const canTightenGroupWakePolicy = Boolean(viewProps.timelineActions.onTightenGroupWakePolicy);
-  const canOpenGroupSafetySettings = Boolean(viewProps.timelineActions.onOpenGroupSafetySettings);
+  const isPeerRoom = Boolean(viewProps.activeGroup || viewProps.isFriendTopic);
+  const handleSelectionQuote = useCallback(
+    (quoteBlock: string, selectedText: string, source: QuoteSource) => {
+      if (isPeerRoom && source.kind === "message" && viewProps.timelineActions.onQuoteMessage) {
+        const msg = viewProps.messageById.get(source.messageId);
+        if (msg) {
+          viewProps.timelineActions.onQuoteMessage(msg, selectedText);
+          return;
+        }
+      }
+      props.onQuoteSelection?.(quoteBlock);
+    },
+    [isPeerRoom, viewProps.messageById, viewProps.timelineActions, props.onQuoteSelection],
+  );
 
   const resolveChatQuoteSource = useCallback(
     (range: Range) =>
@@ -360,36 +418,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
     [viewProps.topic.id, viewProps.messageById, viewProps.agentMap, userProfile.name],
   );
 
-  const timelineEnv = useMemo<TimelineEnv>(
-    () => ({
-      topicId: viewProps.topic.id,
-      topicExternalKey: viewProps.topic.externalKey,
-      replyFoldMode: viewProps.replyFoldMode,
-      agents: viewProps.agents,
-      mentionAgents: viewProps.mentionAgents ?? viewProps.agents,
-      agentMap: viewProps.agentMap,
-      works: viewProps.works,
-      worksById: viewProps.worksById,
-      groupMembers: viewProps.groupMembers,
-      activeGroup: viewProps.activeGroup,
-      friendsById: viewProps.friendsById,
-      canResolveApproval,
-      canRequestLogin,
-      canSpawnFromMessage,
-      canSelectTopic,
-      canTightenFriendPolicy,
-      canTightenGroupWakePolicy,
-      canOpenGroupSafetySettings,
-    }),
-    [
-      viewProps.topic.id, viewProps.topic.externalKey, viewProps.replyFoldMode,
-      viewProps.agents, viewProps.mentionAgents, viewProps.agentMap,
-      viewProps.works, viewProps.worksById, viewProps.groupMembers, viewProps.activeGroup,
-      viewProps.friendsById,
-      canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic,
-      canTightenFriendPolicy, canTightenGroupWakePolicy, canOpenGroupSafetySettings,
-    ],
-  );
+  const timelineEnv = useChatTimelineEnv(viewProps);
 
   const hiddenCount = viewProps.visibleRange.startIndex;
   const hiddenTailCount = viewProps.timelineItems.length - viewProps.visibleRange.endIndex;
@@ -469,7 +498,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
         <SelectionQuotePopover
           containerRef={props.timelineInnerRef}
           resolveSource={resolveChatQuoteSource}
-          onQuote={props.onQuoteSelection}
+          onQuote={handleSelectionQuote}
         />
       )}
 

@@ -30,22 +30,6 @@ type groupWakePayload struct {
 	SenderDeviceID string   `json:"senderDeviceId,omitempty"`
 }
 
-func parseGroupEventTitleFields(rawTitle string) (owner, dev string) {
-	for _, part := range strings.Split(rawTitle, "|") {
-		k, v, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		switch strings.TrimSpace(k) {
-		case "owner":
-			owner = strings.TrimSpace(v)
-		case "dev":
-			dev = strings.TrimSpace(v)
-		}
-	}
-	return owner, dev
-}
-
 func truncateApprovalPreviewRunes(raw string, maxRunes int) string {
 	s := strings.TrimSpace(raw)
 	if s == "" || maxRunes <= 0 {
@@ -144,7 +128,7 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 		strings.TrimSpace(srcMsg.EventMeta.SourceID) != "group:"+g.ID {
 		return result, errors.New("触发消息不是该猫猫群的外部来信")
 	}
-	authorOwner, authorDev := parseGroupEventTitleFields(srcMsg.EventMeta.Title)
+	_, authorOwner, _, authorDev := parseGroupTitleMeta(srcMsg.EventMeta.Title)
 	myID := h.s.groupMyDeviceID()
 	if authorDev == "" || (myID != "" && authorDev == myID) {
 		return result, errors.New("触发消息缺少合法的外部发送者身份")
@@ -158,7 +142,8 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	} else {
 		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
 	}
-	mentions := friends.ParseGroupMentions(srcMsg.Content, members)
+	_, isDirect := store.ResolveDirectChatPeer(g, members, myID)
+	mentions := friends.ParseGroupMentionsForRoom(srcMsg.Content, members, isDirect)
 	actualMentioned := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 		Group:   g,
 		Members: members,

@@ -21,8 +21,10 @@ import {
   type HighlightKind,
   type HighlightSegment,
 } from "../../lib/composerHighlight";
+import { isGroupHumanAgent } from "../../lib/groupMentions";
 import { tr } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 
 export interface PillHost {
   id: string;
@@ -57,10 +59,19 @@ function renderWorkPillIcon(work?: Work) {
 
 export function renderPillInner(seg: HighlightSegment) {
   if (seg.kind === "mention" && seg.agent) {
+    const label = seg.agent.displayName || seg.agent.name;
+    if (isGroupHumanAgent(seg.agent)) {
+      return (
+        <>
+          <HumanAvatar name={label} avatar={seg.agent.avatar} size={AVATAR_SIZE.inline} />
+          <span className="composer-pill-label">{label}</span>
+        </>
+      );
+    }
     return (
       <>
         <AgentAvatar agent={seg.agent} size={AVATAR_SIZE.inline} />
-        <span className="composer-pill-label">{seg.agent.displayName || seg.agent.name}</span>
+        <span className="composer-pill-label">{label}</span>
       </>
     );
   }

@@ -1,7 +1,7 @@
 import { ArrowUp, ListPlus, Paperclip, Puzzle, Smile, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent, DeliveryMode, DetectedHarness, LocalSticker, RoutingDecision } from "../../lib/api";
-import { isGroupRemoteCatAgent } from "../../lib/groupMentions";
+import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
@@ -16,6 +16,7 @@ interface ComposerActionBarProps {
   draftKey: string;
   topicId?: string;
   isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
   leftSlot?: ReactNode;
   availAgents: Agent[];
   harnesses: DetectedHarness[];
@@ -429,7 +430,7 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
     pluginSlots.length > 0 && (hasRunning || (props.queueAwareBusy && props.canSend));
   const showOnlyStop = hasRunning && !props.canSend && !props.sending && !props.hasUploading;
   const effortAgents = props.isCatGroup
-    ? props.availAgents.filter((a) => !isGroupRemoteCatAgent(a))
+    ? props.availAgents.filter((a) => !isGroupRemoteCatAgent(a) && !isGroupHumanAgent(a))
     : props.availAgents;
 
   return (
@@ -449,6 +450,7 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
         <MemberMentionPicker
           agents={props.availAgents}
           isCatGroup={props.isCatGroup}
+          isDirectFriendChat={props.isDirectFriendChat}
           harnesses={props.harnesses}
           agentEfforts={props.agentEfforts}
           draft={props.draftText}

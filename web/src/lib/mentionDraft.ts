@@ -129,6 +129,7 @@ export function toggleAllMentionInDraft(
   draft: string,
   agents: readonly Agent[],
   presets: readonly CatCafePreset[] = [],
+  allHandle = "all",
 ): string {
   const state = inspectDraftMentions(draft, agents, presets);
   if (state.mentionedAll) {
@@ -143,7 +144,7 @@ export function toggleAllMentionInDraft(
     draft,
     state.tokens.filter((tok) => tok.kind === "mention"),
   );
-  return insertMentionHandle(base, "all", agents, presets);
+  return insertMentionHandle(base, allHandle, agents, presets);
 }
 
 export function clearMentionsInDraft(

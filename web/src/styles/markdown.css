@@ -699,6 +699,18 @@ button.md-loop-ref:hover {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 32%, transparent);
 }
 
+.md-mention-chip.is-human {
+  color: var(--ink-strong);
+  background-color: var(--subtle);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.md-mention-chip.is-mention-me {
+  color: var(--blue);
+  background-color: var(--blue-tint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent);
+}
+
 .md-mention-chip.is-group {
   padding-left: 5.5px;
   color: var(--blue);
@@ -707,6 +719,7 @@ button.md-loop-ref:hover {
 }
 
 .md-mention-chip > .agent-avatar-wrap,
+.md-mention-chip > .human-avatar,
 .md-mention-ico {
   align-self: center;
   flex-shrink: 0;

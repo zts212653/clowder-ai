@@ -129,9 +129,12 @@ function useMobileQueueActions({
       onQueueChange(res.queue);
       if (recall && res.recalled) {
         const recalledAtts = buildRecalledDraftAttachments(res.recalled.attachments);
+        const recalledQuote = res.recalled.quote;
         onDraftChange((prev) => ({
+          ...prev,
           text: prev.text ? `${prev.text}\n${res.recalled!.content}` : res.recalled!.content,
           attachments: [...prev.attachments, ...recalledAtts],
+          ...(recalledQuote ? { quote: recalledQuote } : {}),
         }));
         onToast(L("已撤回到输入框", "Recalled to composer"));
       }

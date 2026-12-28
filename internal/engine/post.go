@@ -120,6 +120,7 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 		AgentID:     agentID,
 		Content:     content,
 		Attachments: in.Attachments,
+		Quote:       store.SanitizeMessageQuote(in.Quote),
 		Status:      store.StatusComplete,
 	})
 	if err != nil {
@@ -268,6 +269,7 @@ func (e *Engine) tryDeferQueuedUserMessage(
 		SenderName:     strings.TrimSpace(in.SenderName),
 		Content:        content,
 		Attachments:    in.Attachments,
+		Quote:          store.SanitizeMessageQuote(in.Quote),
 		PendingTargets: routing.TargetAgentIDs,
 		Mode:           string(routing.Mode),
 		Critique:       routing.Critique,
@@ -309,7 +311,7 @@ func (e *Engine) deliverUserMessageToTargets(
 		senderLabel = i18n.Pick(loc, "用户", "User")
 	}
 	refTopics := e.resolveReferencedTopicHints(ctx, in.TopicID, content)
-	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, content, in.Attachments, loc, refTopics...)
+	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, in.TopicID, senderLabel, content, in.Attachments, userMsg.Quote, loc, refTopics...)
 
 	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
 	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, loc)
@@ -324,6 +326,7 @@ func (e *Engine) deliverUserMessageToTargets(
 			SenderName:      strings.TrimSpace(in.SenderName),
 			Content:         content,
 			Attachments:     in.Attachments,
+			Quote:           userMsg.Quote,
 			PendingTargets:  plan.persistentQueueTargets,
 			Mode:            string(routing.Mode),
 			Critique:        routing.Critique,

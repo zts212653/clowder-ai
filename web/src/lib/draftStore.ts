@@ -2,8 +2,9 @@ import { useCallback, useSyncExternalStore } from "react";
 import { tr } from "./i18n.ts";
 import { ApiError, isBackendReachabilityError } from "./api/client.ts";
 import { isUncertainSendError } from "./mobileSheet.ts";
-import type { Attachment } from "./api.ts";
+import type { Attachment, MessageQuote } from "./api.ts";
 import { appendInlineTokensToDraftText } from "./composerHighlight.ts";
+import { sanitizeDraftQuote } from "./messageQuote.ts";
 import { appendQuoteBlockToDraftText } from "./selectionQuote.ts";
 
 export interface DraftAttachment {
@@ -25,11 +26,13 @@ export interface DraftAttachment {
 export interface TopicDraft {
   text: string;
   attachments: DraftAttachment[];
+  quote?: MessageQuote;
 }
 
 export interface DraftInserters {
   inlineTokens?: (tokens: readonly string[]) => void;
   quoteBlock?: (quoteBlock: string) => void;
+  focus?: () => void;
 }
 
 export const EMPTY_DRAFT: TopicDraft = { text: "", attachments: [] };
@@ -74,15 +77,16 @@ function persistedAttachment({ pastedText: _omit, preserveOnRemove: _memory, ...
 
 function sanitizeDraft(raw: unknown): TopicDraft | null {
   if (!raw || typeof raw !== "object") return null;
-  const val = raw as { text?: unknown; attachments?: unknown };
+  const val = raw as { text?: unknown; attachments?: unknown; quote?: unknown };
   const text = typeof val.text === "string" ? val.text : "";
   const attachments: DraftAttachment[] = Array.isArray(val.attachments)
     ? (val.attachments as DraftAttachment[])
         .filter((a) => a && a.status === "ready" && a.server?.id)
         .map(persistedAttachment)
     : [];
-  if (!text && attachments.length === 0) return null;
-  return { text, attachments };
+  const quote = sanitizeDraftQuote(val.quote);
+  if (!text && attachments.length === 0 && !quote) return null;
+  return quote ? { text, attachments, quote } : { text, attachments };
 }
 
 function serializeDraft(draft: TopicDraft | undefined): TopicDraft | null {
@@ -90,8 +94,9 @@ function serializeDraft(draft: TopicDraft | undefined): TopicDraft | null {
   const attachments = draft.attachments
     .filter((a) => a.status === "ready" && a.server?.id)
     .map(persistedAttachment);
-  if (!draft.text && attachments.length === 0) return null;
-  return { text: draft.text, attachments };
+  const quote = sanitizeDraftQuote(draft.quote);
+  if (!draft.text && attachments.length === 0 && !quote) return null;
+  return quote ? { text: draft.text, attachments, quote } : { text: draft.text, attachments };
 }
 
 function removePersistedDraft(key: string): void {
@@ -234,7 +239,7 @@ export function updateTopicDraft(
   ensureLegacyMigrated();
   const current = getTopicDraft(key);
   const next = typeof updater === "function" ? updater(current) : updater;
-  if (!next.text && next.attachments.length === 0) {
+  if (!next.text && next.attachments.length === 0 && !next.quote) {
     const wasPending = pendingWrites.delete(key);
     const hadContent = current !== EMPTY_DRAFT;
     draftCache.set(key, EMPTY_DRAFT);
@@ -290,6 +295,22 @@ export function insertDraftQuoteBlock(key: string, quoteBlock: string): boolean 
     text: appendQuoteBlockToDraftText(prev.text, quoteBlock),
   }));
   return false;
+}
+
+export function setTopicDraftQuote(key: string, quote: MessageQuote | null): void {
+  if (!key) return;
+  const clean = quote ? sanitizeDraftQuote(quote) : undefined;
+  updateTopicDraft(key, (prev) => {
+    if (!clean) {
+      if (!prev.quote) return prev;
+      const { quote: _drop, ...rest } = prev;
+      return rest;
+    }
+    return { ...prev, quote: clean };
+  });
+  if (clean) {
+    insertersByKey.get(key)?.focus?.();
+  }
 }
 
 export function deleteTopicDraft(key: string): void {
@@ -427,7 +448,12 @@ export function mergeRestoredDraft(current: TopicDraft, restored: TopicDraft): T
     if (i < 0) attachments.push(a);
     else if (a.preserveOnRemove) attachments[i] = { ...attachments[i], preserveOnRemove: true };
   }
-  return { text: [current.text, restored.text].filter(Boolean).join("\n"), attachments };
+  const quote = current.quote ?? restored.quote;
+  return {
+    text: [current.text, restored.text].filter(Boolean).join("\n"),
+    attachments,
+    ...(quote ? { quote } : {}),
+  };
 }
 
 export function recoverFailedSend(key: string, draft: TopicDraft, error: unknown): void {

@@ -150,24 +150,25 @@ type PeerFileRef struct {
 
 // SendRequest describes a local request to send a text and/or file message to a friend.
 type SendRequest struct {
-	FileNames      []string       `json:"-"`
-	ApprovedSHA256 []string       `json:"-"`
-	FriendDeviceID string         `json:"-"`
-	FriendQuery    string         `json:"friend"`
-	TargetCat      string         `json:"cat,omitempty"`
-	Text           string         `json:"text"`
-	FilePaths      []string       `json:"filePaths,omitempty"`
-	ThreadID       string         `json:"threadId,omitempty"`
-	LocalTopicID   string         `json:"topicId,omitempty"`
-	LocalAgentID   string         `json:"agentId,omitempty"`
-	LocalCatName   string         `json:"catName,omitempty"`
-	CatColor       string         `json:"catColor,omitempty"`
-	CatAdapter     string         `json:"catAdapter,omitempty"`
-	ReplyTo        string         `json:"replyTo,omitempty"`
-	Mentions       []GroupMention `json:"mentions,omitempty"`
-	IsFriendTopic  bool           `json:"isFriendTopic,omitempty"`
-	DirectHuman    bool           `json:"directHuman,omitempty"`
-	DirectChat     bool           `json:"directChat,omitempty"`
+	FileNames      []string            `json:"-"`
+	ApprovedSHA256 []string            `json:"-"`
+	FriendDeviceID string              `json:"-"`
+	FriendQuery    string              `json:"friend"`
+	TargetCat      string              `json:"cat,omitempty"`
+	Text           string              `json:"text"`
+	FilePaths      []string            `json:"filePaths,omitempty"`
+	ThreadID       string              `json:"threadId,omitempty"`
+	LocalTopicID   string              `json:"topicId,omitempty"`
+	LocalAgentID   string              `json:"agentId,omitempty"`
+	LocalCatName   string              `json:"catName,omitempty"`
+	CatColor       string              `json:"catColor,omitempty"`
+	CatAdapter     string              `json:"catAdapter,omitempty"`
+	ReplyTo        string              `json:"replyTo,omitempty"`
+	Quote          *store.MessageQuote `json:"quote,omitempty"`
+	Mentions       []GroupMention      `json:"mentions,omitempty"`
+	IsFriendTopic  bool                `json:"isFriendTopic,omitempty"`
+	DirectHuman    bool                `json:"directHuman,omitempty"`
+	DirectChat     bool                `json:"directChat,omitempty"`
 }
 
 // SentFile deliberately omits private decryption material from CLI and approval receipts.
@@ -201,6 +202,7 @@ type IncomingMessage struct {
 	CatColor           string
 	CatAdapter         string
 	ReplyTo            string
+	Quote              *store.MessageQuote
 	Mentions           []GroupMention
 	FromHuman          bool
 	TargetCatID        string
@@ -284,23 +286,24 @@ type pingPayload struct {
 }
 
 type messagePayload struct {
-	ReqID          string         `json:"reqId"`
-	ThreadID       string         `json:"threadId"`
-	Hop            int            `json:"hop"`
-	FromCatID      string         `json:"fromCatId,omitempty"`
-	FromCatName    string         `json:"fromCatName,omitempty"`
-	CatColor       string         `json:"catColor,omitempty"`
-	CatAdapter     string         `json:"catAdapter,omitempty"`
-	ReplyTo        string         `json:"replyTo,omitempty"`
-	Mentions       []GroupMention `json:"mentions,omitempty"`
-	FromHuman      bool           `json:"fromHuman,omitempty"`
-	ToCatName      string         `json:"toCatName,omitempty"`
-	Text           string         `json:"text"`
-	Files          []PeerFileRef  `json:"files,omitempty"`
-	SenderName     string         `json:"senderName,omitempty"`
-	SenderAvatar   string         `json:"senderAvatar,omitempty"`
-	SenderLANAddrs []string       `json:"senderLanAddrs,omitempty"`
-	SenderCats     []FriendCat    `json:"senderCats"`
+	ReqID          string              `json:"reqId"`
+	ThreadID       string              `json:"threadId"`
+	Hop            int                 `json:"hop"`
+	FromCatID      string              `json:"fromCatId,omitempty"`
+	FromCatName    string              `json:"fromCatName,omitempty"`
+	CatColor       string              `json:"catColor,omitempty"`
+	CatAdapter     string              `json:"catAdapter,omitempty"`
+	ReplyTo        string              `json:"replyTo,omitempty"`
+	Quote          *store.MessageQuote `json:"quote,omitempty"`
+	Mentions       []GroupMention      `json:"mentions,omitempty"`
+	FromHuman      bool                `json:"fromHuman,omitempty"`
+	ToCatName      string              `json:"toCatName,omitempty"`
+	Text           string              `json:"text"`
+	Files          []PeerFileRef       `json:"files,omitempty"`
+	SenderName     string              `json:"senderName,omitempty"`
+	SenderAvatar   string              `json:"senderAvatar,omitempty"`
+	SenderLANAddrs []string            `json:"senderLanAddrs,omitempty"`
+	SenderCats     []FriendCat         `json:"senderCats"`
 }
 
 type messageAckPayload struct {

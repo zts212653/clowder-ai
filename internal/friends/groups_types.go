@@ -18,12 +18,40 @@ const (
 	GroupAttachmentURLPrefix = "clowder-group-file://"
 )
 
-// GroupMention identifies a specific cat targeted by @owner/cat in a group message.
+const (
+	GroupMentionKindCat   = "cat"
+	GroupMentionKindHuman = "human"
+	GroupMentionKindAll   = "all"
+)
+
+// GroupMention identifies a cat (@owner/cat or unique @cat), human (@owner), or @all/@所有人
+// targeted in a group message. Legacy clients only inspect DeviceID + CatID/CatName, so
+// human/all entries (with empty CatID/CatName) are safely ignored by older peers without waking cats.
 type GroupMention struct {
-	DeviceID  string `json:"deviceId"`
+	Kind      string `json:"kind,omitempty"` // "" / "cat" (default) | "human" | "all"
+	DeviceID  string `json:"deviceId,omitempty"`
 	OwnerName string `json:"ownerName,omitempty"`
 	CatID     string `json:"catId,omitempty"`
-	CatName   string `json:"catName"`
+	CatName   string `json:"catName,omitempty"`
+}
+
+// IsHumanMentioned reports whether mentions explicitly target myDeviceID as a human
+// (or target everyone when includeAll is true).
+func IsHumanMentioned(mentions []GroupMention, myDeviceID string, includeAll bool) bool {
+	myID := strings.TrimSpace(myDeviceID)
+	for _, mn := range mentions {
+		kind := strings.ToLower(strings.TrimSpace(mn.Kind))
+		if kind == GroupMentionKindAll {
+			if includeAll {
+				return true
+			}
+			continue
+		}
+		if kind == GroupMentionKindHuman && myID != "" && strings.TrimSpace(mn.DeviceID) == myID {
+			return true
+		}
+	}
+	return false
 }
 
 // GroupFileRef carries end-to-end encrypted file metadata inside a group message payload.
@@ -58,6 +86,7 @@ type WireMessage struct {
 	CatColor     string              `json:"catColor,omitempty"`
 	CatAdapter   string              `json:"catAdapter,omitempty"`
 	ReplyTo      string              `json:"replyTo,omitempty"`
+	Quote        *store.MessageQuote `json:"quote,omitempty"`
 	Text         string              `json:"text,omitempty"`
 	Mentions     []GroupMention      `json:"mentions,omitempty"`
 	Files        []GroupFileRef      `json:"files,omitempty"`
@@ -213,7 +242,9 @@ func isGroupMentionBoundaryAfter(s string, idx int) bool {
 	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '·' || r == '/')
 }
 
-func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionCandidate {
+var groupAllMentionTokens = []string{"所有人", "全体", "everyone", "all"}
+
+func buildGroupMentionCandidates(members []store.CatGroupMember, allowAll bool) []groupMentionCandidate {
 	catFreq := make(map[string]int)
 	for _, mem := range members {
 		for _, c := range mem.Cats {
@@ -224,6 +255,28 @@ func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionC
 		}
 	}
 
+	ownerTags := store.ResolveCatGroupMemberOwnerTags(members)
+	humanNames := make(map[string]bool, len(members)*2)
+	for _, mem := range members {
+		owner := ownerTags[strings.TrimSpace(mem.DeviceID)]
+		if owner == "" {
+			owner = strings.TrimSpace(mem.DisplayName)
+		}
+		if owner == "" {
+			continue
+		}
+		humanNames[strings.ToLower(owner)] = true
+		if strings.Contains(owner, " ") {
+			humanNames[strings.ToLower(strings.ReplaceAll(owner, " ", "-"))] = true
+		}
+	}
+	// Always reserve broadcast keywords across ALL room types (including 1:1 direct chats) so
+	// a cat named "所有人"/"all"/"全体"/"everyone" never matches a bare @所有人; 1:1 chats still
+	// suppress emitting GroupMentionKindAll via allowAll below.
+	for _, tok := range groupAllMentionTokens {
+		humanNames[tok] = true
+	}
+
 	var candidates []groupMentionCandidate
 	seen := make(map[string]struct{})
 	addCand := func(tok string, m GroupMention) {
@@ -231,7 +284,7 @@ func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionC
 		if low == "" {
 			return
 		}
-		key := low + "\x00" + m.DeviceID + "\x00" + m.CatID + "\x00" + strings.ToLower(m.CatName)
+		key := low + "\x00" + m.Kind + "\x00" + m.DeviceID + "\x00" + m.CatID + "\x00" + strings.ToLower(m.CatName)
 		if _, dup := seen[key]; dup {
 			return
 		}
@@ -243,18 +296,30 @@ func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionC
 		})
 	}
 
-	ownerTags := store.ResolveCatGroupMemberOwnerTags(members)
+	if allowAll {
+		for _, tok := range groupAllMentionTokens {
+			addCand(tok, GroupMention{Kind: GroupMentionKindAll})
+		}
+	}
+
 	for _, mem := range members {
 		owner := ownerTags[strings.TrimSpace(mem.DeviceID)]
 		if owner == "" {
 			owner = strings.TrimSpace(mem.DisplayName)
+		}
+		if owner != "" {
+			hm := GroupMention{Kind: GroupMentionKindHuman, DeviceID: mem.DeviceID, OwnerName: owner}
+			addCand(owner, hm)
+			if strings.Contains(owner, " ") {
+				addCand(strings.ReplaceAll(owner, " ", "-"), hm)
+			}
 		}
 		for _, c := range mem.Cats {
 			cname := strings.TrimSpace(c.Name)
 			if cname == "" {
 				continue
 			}
-			m := GroupMention{DeviceID: mem.DeviceID, OwnerName: owner, CatID: c.ID, CatName: cname}
+			m := GroupMention{Kind: GroupMentionKindCat, DeviceID: mem.DeviceID, OwnerName: owner, CatID: c.ID, CatName: cname}
 			variants := []string{cname}
 			if strings.Contains(cname, " ") {
 				variants = append(variants, strings.ReplaceAll(cname, " ", "-"))
@@ -264,7 +329,8 @@ func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionC
 					addCand(owner+"/"+v, m)
 					addCand(owner+"·"+v, m)
 				}
-				if catFreq[strings.ToLower(cname)] == 1 {
+				// Bare @cat is allowed only when unique across cats AND not colliding with any human member or @all.
+				if catFreq[strings.ToLower(cname)] == 1 && !humanNames[strings.ToLower(v)] {
 					addCand(v, m)
 				}
 			}
@@ -275,19 +341,28 @@ func buildGroupMentionCandidates(members []store.CatGroupMember) []groupMentionC
 		if candidates[i].runeLen != candidates[j].runeLen {
 			return candidates[i].runeLen > candidates[j].runeLen
 		}
-		return candidates[i].tokenLower < candidates[j].tokenLower
+		if candidates[i].tokenLower != candidates[j].tokenLower {
+			return candidates[i].tokenLower < candidates[j].tokenLower
+		}
+		// Prefer human over cat if an edge-case tie ever remained.
+		return candidates[i].mention.Kind == GroupMentionKindHuman && candidates[j].mention.Kind != GroupMentionKindHuman
 	})
 	return candidates
 }
 
-// ParseGroupMentions extracts matching @owner/cat or unique @cat targets from message text.
-// Uses longest-match-first with token boundaries and masks code/URL/email spans so prefix names
-// (e.g. "斑斑" vs "斑斑·丰") never falsely collide.
+// ParseGroupMentions extracts matching @owner/cat, unique @cat, @human, and @all/@所有人 targets
+// from group message text. Uses longest-match-first with token boundaries and masks code/URL/email
+// spans so prefix names (e.g. "斑斑" vs "斑斑·丰", or "@Alice" vs "@Alice/斑斑") never collide.
 func ParseGroupMentions(text string, members []store.CatGroupMember) []GroupMention {
+	return ParseGroupMentionsForRoom(text, members, false)
+}
+
+// ParseGroupMentionsForRoom parses mentions with 1:1 direct-chat awareness (disabling @all/@所有人 in 1:1 chats).
+func ParseGroupMentionsForRoom(text string, members []store.CatGroupMember, isDirect bool) []GroupMention {
 	if !strings.Contains(text, "@") || len(members) == 0 {
 		return nil
 	}
-	candidates := buildGroupMentionCandidates(members)
+	candidates := buildGroupMentionCandidates(members, !isDirect)
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -302,7 +377,15 @@ func ParseGroupMentions(text string, members []store.CatGroupMember) []GroupMent
 		rest := low[i+1:]
 		for _, cand := range candidates {
 			if strings.HasPrefix(rest, cand.tokenLower) && isGroupMentionBoundaryAfter(rest, len(cand.tokenLower)) {
-				key := cand.mention.DeviceID + "|" + strings.ToLower(cand.mention.CatName)
+				var key string
+				switch cand.mention.Kind {
+				case GroupMentionKindAll:
+					key = "all"
+				case GroupMentionKindHuman:
+					key = "human|" + cand.mention.DeviceID
+				default:
+					key = "cat|" + cand.mention.DeviceID + "|" + strings.ToLower(cand.mention.CatName)
+				}
 				if _, dup := seen[key]; !dup {
 					seen[key] = struct{}{}
 					out = append(out, cand.mention)

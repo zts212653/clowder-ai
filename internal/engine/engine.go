@@ -25,11 +25,12 @@ var (
 )
 
 type PostInput struct {
-	TopicID     string             `json:"topicId"`
-	SenderName  string             `json:"senderName,omitempty"`
-	Content     string             `json:"content"`
-	Attachments []store.Attachment `json:"attachments,omitempty"`
-	Delivery    DeliveryMode       `json:"delivery,omitempty"` // auto (default) | queue | steer | interrupt
+	TopicID     string              `json:"topicId"`
+	SenderName  string              `json:"senderName,omitempty"`
+	Content     string              `json:"content"`
+	Attachments []store.Attachment  `json:"attachments,omitempty"`
+	Quote       *store.MessageQuote `json:"quote,omitempty"`
+	Delivery    DeliveryMode        `json:"delivery,omitempty"` // auto (default) | queue | steer | interrupt
 	// SystemGenerated marks a submission whose content was produced by the host itself
 	// (e.g. the migration wizard prompt) rather than typed by the local user. It only
 	// feeds the memory ingestion gate; dispatch and queueing treat it as a normal post.

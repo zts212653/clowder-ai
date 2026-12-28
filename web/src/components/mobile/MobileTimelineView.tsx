@@ -15,15 +15,20 @@ import type {
   CatGroupMember,
   DeliveryMode,
   DetectedHarness,
+  Message,
+  MessageQuote,
   Topic,
   TopicQueueSnapshot,
   Work,
 } from "../../lib/api";
+import { setTopicDraftQuote } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import { ProfileApprovalGroup } from "../InlineApprovalCard";
 import { profileRounds } from "../../lib/approvalCard";
 import type { TimelineItem } from "../../lib/messagePresentation";
+import { buildQuoteFromMessage } from "../../lib/messageQuote";
 import { annotateMobileTimelineItems } from "../../lib/mobileTimeline";
+import { useUserProfile } from "../../lib/uiStyle";
 import type { RelayHostState } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { MobileComposer } from "./MobileComposer";
@@ -40,7 +45,9 @@ export interface MobileTimelineViewProps {
   agents: Agent[];
   mentionAgents?: Agent[];
   composerAgents?: Agent[];
+  isCatGroup?: boolean;
   groupMembers?: readonly CatGroupMember[];
+  myDeviceId?: string;
   groupWakePolicy?: string;
   groupIsDirect?: boolean;
   onTightenGroupPolicy?: () => Promise<void>;
@@ -94,6 +101,7 @@ export interface MobileTimelineViewProps {
     content: string,
     attachmentIds: string[],
     delivery?: DeliveryMode,
+    quote?: MessageQuote,
   ) => Promise<{ queued: boolean }>;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onComposerFocusChange: (focused: boolean) => void;
@@ -218,6 +226,7 @@ interface MobileTimelineMessagesProps {
   activeAgentStates: Record<string, ActiveAgentState>;
   topicApprovals: Record<string, Approval>;
   timelineItems: TimelineItem[];
+  orderedMessages: readonly Message[];
   activeActionMsgId: string | null;
   hasMoreMessages: boolean;
   loadingOlder: boolean;
@@ -232,6 +241,7 @@ interface MobileTimelineMessagesProps {
   onResolveApproval: MobileTimelineViewProps["onResolveApproval"];
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;
+  onQuoteMessage?: (msg: Message) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
   onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
@@ -251,6 +261,7 @@ function MobileTimelineMessages({
   activeAgentStates,
   topicApprovals,
   timelineItems,
+  orderedMessages,
   activeActionMsgId,
   hasMoreMessages,
   loadingOlder,
@@ -265,6 +276,7 @@ function MobileTimelineMessages({
   onResolveApproval,
   onOpenFile,
   onFillComposer,
+  onQuoteMessage,
   onOpenLightbox,
   onJumpToMessage,
   onToast,
@@ -357,12 +369,14 @@ function MobileTimelineMessages({
                     onCloseAction={onCloseAction}
                     agents={agents}
                     mentionAgents={mentionAgents}
+                    orderedMessages={orderedMessages}
                     agentById={agentById}
                     worksById={worksById}
                     approval={msg.approvalId ? topicApprovals[msg.approvalId] : undefined}
                     onResolveApproval={onResolveApproval}
                     onOpenFile={onOpenFile}
                     onFillComposer={onFillComposer}
+                    onQuoteMessage={onQuoteMessage}
                     onOpenLightbox={onOpenLightbox}
                     onJumpToMessage={onJumpToMessage}
                     onToast={onToast}
@@ -383,6 +397,9 @@ type MobileTimelineFooterProps = Pick<
   | "activeTopic"
   | "agents"
   | "composerAgents"
+  | "isCatGroup"
+  | "groupIsDirect"
+  | "groupMembers"
   | "harnesses"
   | "effectiveActiveAgents"
   | "recentResponderId"
@@ -410,6 +427,9 @@ function MobileTimelineFooter(props: MobileTimelineFooterProps) {
         leadAgentId={activeTopic.leadAgentId}
         fallbackAgentId={props.recentResponderId}
         agents={props.composerAgents ?? props.agents}
+        isCatGroup={props.isCatGroup}
+        isDirectFriendChat={props.groupIsDirect}
+        groupMembers={props.groupMembers}
         harnesses={props.harnesses}
         agentEfforts={activeTopic.agentEfforts ?? {}}
         onChangeAgentEfforts={props.onChangeAgentEfforts}
@@ -459,12 +479,48 @@ function MobileJumpToBottomButton({
 }
 
 export function MobileTimelineView(props: MobileTimelineViewProps) {
+  const { resolvedLocale } = useI18n();
+  const { userProfile } = useUserProfile();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const closeAction = useCallback(() => setActiveActionMsgId(null), []);
   const toggleAction = useCallback(
     (msgId: string) => setActiveActionMsgId((prev) => (prev === msgId ? null : msgId)),
     [],
+  );
+  const orderedMessages = useMemo(
+    () =>
+      props.timelineItems.flatMap((it) =>
+        it.kind === "dm_group" ? it.messages : [it.message],
+      ),
+    [props.timelineItems],
+  );
+  const draftKey =
+    props.activeHost?.deviceId && props.activeTopic?.id
+      ? `mobile:${props.activeHost.deviceId}:${props.activeTopic.id}`
+      : "";
+  const handleQuoteMessage = useCallback(
+    (msg: Message) => {
+      if (!draftKey || !props.activeTopic) return;
+      const quote = buildQuoteFromMessage(msg, {
+        agentMap: props.agentById,
+        groupMembers: props.groupMembers,
+        myDeviceId: props.myDeviceId,
+        selfName: userProfile.name,
+        topicExternalKey: props.activeTopic.externalKey,
+        locale: resolvedLocale,
+      });
+      setTopicDraftQuote(draftKey, quote);
+    },
+    [
+      draftKey,
+      props.activeTopic,
+      props.agentById,
+      props.groupMembers,
+      props.myDeviceId,
+      userProfile.name,
+      resolvedLocale,
+    ],
   );
 
   useEffect(() => {
@@ -528,7 +584,9 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
               agentById={props.agentById}
               worksById={props.worksById} agentRuntimeMetaById={props.agentRuntimeMetaById}
               activeAgentStates={props.activeAgentStates} topicApprovals={props.topicApprovals}
-              timelineItems={props.timelineItems} activeActionMsgId={activeActionMsgId}
+              timelineItems={props.timelineItems}
+              orderedMessages={orderedMessages}
+              activeActionMsgId={activeActionMsgId}
               hasMoreMessages={props.hasMoreMessages}
               loadingOlder={props.loadingOlder} timelineInnerRef={props.timelineInnerRef}
               topSentinelRef={props.topSentinelRef} L={props.L}
@@ -538,7 +596,9 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
               onSelectFriendTopic={props.onSelectFriendTopic}
               onResolveApproval={props.onResolveApproval}
               onOpenFile={props.onOpenFile}
-              onFillComposer={props.onFillComposer} onOpenLightbox={props.onOpenLightbox}
+              onFillComposer={props.onFillComposer}
+              onQuoteMessage={draftKey ? handleQuoteMessage : undefined}
+              onOpenLightbox={props.onOpenLightbox}
               onJumpToMessage={props.onJumpToMessage}
               onToast={props.onToast}
             />
@@ -552,6 +612,9 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
         jumpBottomSlot={docked && jump}
         activeHost={props.activeHost} activeTopic={props.activeTopic}
         agents={props.agents} composerAgents={props.composerAgents}
+        isCatGroup={props.isCatGroup}
+        groupIsDirect={props.groupIsDirect}
+        groupMembers={props.groupMembers}
         harnesses={props.harnesses}
         effectiveActiveAgents={props.effectiveActiveAgents}
         recentResponderId={props.recentResponderId} isWorking={props.isWorking}

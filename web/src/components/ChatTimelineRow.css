@@ -44,9 +44,42 @@
   max-width: min(calc(76% + 47px), 667px);
 }
 
-.msg-user-main > .msg-user {
+.msg-user-main > .msg-user,
+.msg-user-col > .msg-user {
   align-self: auto;
   max-width: none;
+}
+
+.msg-user-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.msg-peer-mention-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.msg-peer-mention-btn:hover {
+  opacity: 0.82;
+}
+
+.msg-sender-btn {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.msg-sender-btn:hover {
+  color: var(--blue);
 }
 
 .msg-user-avatar,
