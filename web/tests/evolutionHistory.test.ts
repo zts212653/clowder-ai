@@ -12,6 +12,7 @@ import {
   classifyEvolutionLoadError,
   classifyEvolutionUndoError,
   diffEvolutionText,
+  evolutionReviewVersion,
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
   formatEvolutionVersionLabel,
@@ -19,6 +20,19 @@ import {
 } from "../src/lib/evolutionDiff.ts";
 
 const L = (zh: string, _en: string) => zh;
+
+test("memory review submits the displayed version, never a stale draft or an unread target", () => {
+  const payload = { targetType: "memory", targetId: "sample", baseVersion: 3, afterText: "proposal" };
+  const snapshot = { payload, currentText: "manual", currentVersion: 5 };
+  assert.equal(evolutionReviewVersion(snapshot), 5);
+  assert.equal(evolutionReviewVersion({ ...snapshot, currentVersion: 6, currentText: "" }), 6);
+  assert.equal(evolutionReviewVersion({ ...snapshot, payload: { ...payload, delete: true } }), 5);
+  assert.equal(evolutionReviewVersion({ ...snapshot, currentText: undefined }), undefined);
+  assert.equal(evolutionReviewVersion({ ...snapshot, targetMissing: true }), undefined);
+  const profile = { ...snapshot, payload: { ...payload, targetType: "profile" } };
+  assert.equal(evolutionReviewVersion(profile), 3);
+  assert.equal(evolutionReviewVersion({ ...profile, profileConflict: true }), 5);
+});
 
 test("diffEvolutionText handles Chinese char-level edits, clear, initial, and emoji", () => {
   const same = diffEvolutionText("你好世界", "你好世界");

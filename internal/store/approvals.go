@@ -247,6 +247,10 @@ func (s *Store) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval
 	q += " LIMIT ?"
 	args = append(args, limit)
 
+	return s.queryApprovals(ctx, q, args...)
+}
+
+func (s *Store) queryApprovals(ctx context.Context, q string, args ...any) ([]Approval, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -297,130 +301,6 @@ func (s *Store) ResolveApprovalCAS(
 		return Approval{}, false, err
 	}
 	return a, n > 0, nil
-}
-
-// ActionEvolutionApply is the approval action type for protected memory/profile drafts.
-// Mirrors engine.ActionEvolutionApply; defined here so store-level predicates do not import engine.
-const ActionEvolutionApply = "evolution.apply"
-
-// ExecErrorCodeVersionConflict marks an approved-but-failed card whose failure was a target
-// version conflict (draft baseline went stale). Only these cards are reopenable.
-const ExecErrorCodeVersionConflict = "version_conflict"
-
-// legacyVersionConflictErrorMarkers are the human-readable error fragments the evolution
-// handler and the profile/memory stores have always produced for version conflicts. They are
-// used only when exec_error_code is empty (failures recorded before the column existed), so
-// old cards are classified without relying on the code having been back-filled.
-var legacyVersionConflictErrorMarkers = []string{
-	"起草基线已过期",
-	"成员画像已被更新",
-	"记忆已被更新",
-}
-
-// IsVersionConflictFailure reports whether an approved-but-failed card failed because of a
-// target version conflict. It prefers the structured ExecErrorCode and falls back to the known
-// legacy error markers for rows written before the code column existed. Non-version failures
-// (generic errors, missing targets, already-applied drafts) are never version conflicts.
-func IsVersionConflictFailure(a Approval) bool {
-	if a.Status != ApprovalApproved || a.ExecStatus != ApprovalExecFailed {
-		return false
-	}
-	if code := strings.TrimSpace(a.ExecErrorCode); code != "" {
-		return code == ExecErrorCodeVersionConflict
-	}
-	err := strings.TrimSpace(a.ExecError)
-	for _, marker := range legacyVersionConflictErrorMarkers {
-		if strings.Contains(err, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-// IsReopenableEvolutionApproval reports whether an approval is an evolution.apply card that was
-// approved but failed because of a version conflict. Only these cards are reopenable: the draft
-// was never applied, re-applying it is idempotent, and the human must re-confirm against the
-// latest target. Other failures (generic errors, already-applied drafts) and other action types
-// (which may have side effects) keep the terminal "execution failed" state. The caller still
-// needs the handler's eligibility check (target present, draft not applied) before reopening.
-func IsReopenableEvolutionApproval(a Approval) bool {
-	return a.Kind == ApprovalKindAction &&
-		a.ActionType == ActionEvolutionApply &&
-		IsVersionConflictFailure(a)
-}
-
-// IsReopenable reports whether a client may offer "review latest & re-confirm" for this card.
-// It is derived on the server (never trusted from the client) and feeds the Reopenable JSON flag
-// the UI uses for inbox placement, chips, counters and the reopen entry, so the client never has
-// to parse exec_error (which is stripped for evolution cards anyway).
-func (a Approval) IsReopenable() bool { return IsReopenableEvolutionApproval(a) }
-
-// ReopenFailedApprovalCAS moves an approved-but-version-conflict evolution approval back to
-// pending so a human can review the latest target state and re-confirm it. The CAS guard only
-// matches evolution cards whose failure is a version conflict, so concurrent reopen/resolve
-// attempts cannot both win and non-reopenable rows are never touched.
-func (s *Store) ReopenFailedApprovalCAS(ctx context.Context, id string) (Approval, bool, error) {
-	now := formatSortableTimestamp(s.nowUTC())
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE approvals
-		SET status = 'pending',
-		    chosen_option = '',
-		    decision_reason = '',
-		    decided_by = '',
-		    decided_at = '',
-		    exec_status = 'none',
-		    exec_result_json = '',
-		    exec_summary = '',
-		    exec_error = '',
-		    exec_error_code = '',
-		    attention_json = '',
-		    updated_at = ?
-		WHERE id = ? AND status = 'approved' AND exec_status = 'failed' AND kind = 'action'
-		  AND action_type = ?
-		  AND (exec_error_code = ? OR (exec_error_code = '' AND (
-		        exec_error LIKE '%起草基线已过期%' OR exec_error LIKE '%成员画像已被更新%' OR exec_error LIKE '%记忆已被更新%')))`,
-		now, id, ActionEvolutionApply, ExecErrorCodeVersionConflict,
-	)
-	if err != nil {
-		return Approval{}, false, err
-	}
-	n, _ := res.RowsAffected()
-	a, err := s.GetApproval(ctx, id)
-	if err != nil {
-		return Approval{}, false, err
-	}
-	return a, n > 0, nil
-}
-
-// ListReopenableEvolutionApprovals returns every approved-but-version-conflict evolution card
-// regardless of age, so old cards are never lost behind a recent-history LIMIT. Archived or
-// deleted topics are excluded because their cards cannot be acted on. The predicate is the
-// same one IsReopenableEvolutionApproval uses (structured code, or legacy error markers), so
-// non-version failures never occupy the pending list.
-func (s *Store) ListReopenableEvolutionApprovals(ctx context.Context) ([]Approval, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+approvalSelectCols+`
-		FROM approvals a
-		LEFT JOIN topics t ON t.id = a.topic_id
-		WHERE a.status = 'approved' AND a.exec_status = 'failed' AND a.kind = 'action'
-		  AND a.action_type = ?
-		  AND COALESCE(t.archived_at, '') = ''
-		  AND (a.exec_error_code = ? OR (a.exec_error_code = '' AND (
-		        a.exec_error LIKE '%起草基线已过期%' OR a.exec_error LIKE '%成员画像已被更新%' OR a.exec_error LIKE '%记忆已被更新%')))
-		ORDER BY a.created_at DESC`,
-		ActionEvolutionApply, ExecErrorCodeVersionConflict)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Approval
-	for rows.Next() {
-		a, err := scanApproval(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
 }
 
 // CancelApprovalCAS atomically cancels a still-pending or deferred approval.

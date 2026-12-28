@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -71,7 +72,7 @@ type cancelApprovalRequest struct {
 
 func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pending, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "pending", Limit: 200})
+	candidates, err := s.store.ListInboxCandidates(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -81,16 +82,30 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	// Approved-but-failed evolution cards are not terminal for the human: surface them in the
-	// pending list so the inbox badge counts them and the user has an entry point to review
-	// the latest diff and re-confirm (see handleReopenApproval). They are queried independently
-	// of the recent-history LIMIT so older cards are never lost.
-	reopenable, err := s.store.ListReopenableEvolutionApprovals(ctx)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+	pending := candidates[:0]
+	var moved map[string]bool
+	for _, a := range candidates {
+		if a.Status != store.ApprovalPending {
+			if !s.canReviewEvolution(ctx, a) {
+				continue
+			}
+			if moved == nil {
+				moved = make(map[string]bool)
+			}
+			moved[a.ID] = true
+		}
+		pending = append(pending, engine.SanitizeApprovalForPublic(a))
 	}
-	pending, handled = splitReopenableApprovals(pending, handled, reopenable)
+	history := handled[:0]
+	for _, a := range handled {
+		if moved[a.ID] {
+			continue
+		}
+		item := engine.SanitizeApprovalForPublic(a)
+		item.Reopenable = false
+		history = append(history, item)
+	}
+	handled = history
 	attention, err := s.store.ListAttentionTopics(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -98,8 +113,7 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	clipApprovalsForRead(pending)
 	clipApprovalsForRead(handled)
-	sanitizeApprovalsForRead(pending)
-	sanitizeApprovalsForRead(handled)
+
 	clipTopicsForRead(attention)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pendingApprovals": pending,
@@ -126,8 +140,10 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	for i := range list {
+		list[i] = s.publicApproval(r.Context(), list[i])
+	}
 	clipApprovalsForRead(list)
-	sanitizeApprovalsForRead(list)
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": list})
 }
 
@@ -279,43 +295,21 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 	}
 }
 
-func sanitizeApprovalsForRead(list []store.Approval) {
-	for i := range list {
-		list[i] = engine.SanitizeApprovalForPublic(list[i])
+// Eligibility needs the original payload and failure code, before clip/redaction.
+func (s *Server) publicApproval(ctx context.Context, a store.Approval) store.Approval {
+	out := engine.SanitizeApprovalForPublic(a)
+	if out.Reopenable {
+		out.Reopenable = s.canReviewEvolution(ctx, a)
 	}
+	return out
 }
 
-// splitReopenableApprovals surfaces approved+failed evolution cards in the pending list and
-// removes them from the handled list, preserving order. `reopenable` is the authoritative,
-// LIMIT-free set from the store; `handled` may also contain such cards (recent history) and is
-// filtered so a card never appears twice. The store is unchanged (cards still carry
-// status=approved, execStatus=failed); the UI renders them as "needs re-confirm" and uses the
-// reopen endpoint before re-approving.
-func splitReopenableApprovals(pending, handled, reopenable []store.Approval) (outPending, outHandled []store.Approval) {
-	outHandled = make([]store.Approval, 0, len(handled))
-	for _, a := range handled {
-		if store.IsReopenableEvolutionApproval(a) {
-			continue
-		}
-		outHandled = append(outHandled, a)
+func (s *Server) canReviewEvolution(ctx context.Context, a store.Approval) bool {
+	if !store.IsReopenableEvolutionApproval(a) {
+		return false
 	}
-	if len(reopenable) == 0 {
-		return pending, outHandled
-	}
-	seen := make(map[string]struct{}, len(pending)+len(reopenable))
-	for _, a := range pending {
-		seen[a.ID] = struct{}{}
-	}
-	outPending = make([]store.Approval, 0, len(pending)+len(reopenable))
-	outPending = append(outPending, pending...)
-	for _, a := range reopenable {
-		if _, dup := seen[a.ID]; dup {
-			continue
-		}
-		seen[a.ID] = struct{}{}
-		outPending = append(outPending, a)
-	}
-	return outPending, outHandled
+	reason, err := (&evolutionApplyHandler{server: s}).ReopenBlockReason(ctx, a)
+	return err == nil && reason == ""
 }
 
 // handleReopenApproval moves an approved-but-execution-failed action approval back to pending

@@ -29,6 +29,11 @@ type ApprovalReopenEligibilityHandler interface {
 type ApprovalPreflightError struct {
 	Code, Message, TargetType, TargetID, Field, CurrentContent string
 	ExpectedVersion, CurrentVersion                            int64
+	// RefreshRequired marks a conflict whose latest target state could not be read (the target
+	// vanished or its store read failed while reporting the conflict). CurrentVersion and
+	// CurrentContent are then unknown and must not be presented as "latest"; the UI should ask
+	// the user to refresh and only offer re-confirmation after a successful refresh.
+	RefreshRequired bool
 }
 
 // ApprovalExecFailedNeedsReopenCode is returned by ResolveApproval when the human tries to

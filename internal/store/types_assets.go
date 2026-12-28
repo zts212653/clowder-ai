@@ -211,10 +211,10 @@ type Approval struct {
 	// reopenable without parsing the human-readable ExecError. Internal: never serialized; clients
 	// read the derived Reopenable flag instead.
 	ExecErrorCode string `json:"-"`
-	// Reopenable is derived by the server (see Approval.Reopenable) and tells clients whether
-	// they may offer "review latest & re-confirm" for this approved-but-failed card. Clients must
-	// not recompute it from execStatus/execError.
-	Reopenable bool               `json:"reopenable,omitempty"`
+	// Reopenable is derived by the server (see Approval.IsReopenable) and tells clients whether
+	// they may offer "review latest & re-confirm" for this approved-but-failed card. Always
+	// serialized (including false) so clients never have to infer it from execStatus/execError.
+	Reopenable bool               `json:"reopenable"`
 	WakePolicy ApprovalWakePolicy `json:"wakePolicy"`
 	Truncated  bool               `json:"truncated,omitempty"`
 	CreatedAt  time.Time          `json:"createdAt"`

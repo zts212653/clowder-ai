@@ -19,12 +19,15 @@ const legacyFailedEvolution = () =>
     actionType: EVOLUTION_APPLY_ACTION,
     status: "approved",
     execStatus: "failed",
+    reopenable: true,
     execError: "起草基线已过期（期望 v3，当前 v5），请基于最新正文重新确认",
     title: "更新成员画像：宪宪 · 分工摘要",
   });
 
-test("isReopenableApproval only matches approved+failed evolution.apply action cards", () => {
+test("isReopenableApproval requires the server reopenable flag on an approved action card", () => {
   assert.equal(isReopenableApproval(legacyFailedEvolution()), true);
+  // Same shape without the server flag is not actionable.
+  assert.equal(isReopenableApproval({ ...legacyFailedEvolution(), reopenable: undefined }), false);
 
   // Not approved, or not failed.
   assert.equal(isReopenableApproval(makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "pending" })), false);
@@ -84,7 +87,8 @@ test("notification clicks focus the recoverable card until it settles, then fall
   assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [unrelated, card]), "review");
   assert.deepEqual(resolveTopicAttentionTargets(topic, [card]), ["review", "ping"]);
   assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, cardMessageId: "" }]), "draft");
-  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, execStatus: "succeeded" }]), "ping");
+  assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, execStatus: "succeeded", reopenable: false }]), "ping");
+  // The server never marks a non-evolution card reopenable; a stale flag is not trusted either.
   assert.equal(resolveTopicPrimaryAttentionMessageId(topic, [{ ...card, actionType: "schedule.create" }]), "ping");
 });
 test("approvalBelongsToPending keeps the live SSE merge in sync with the server inbox", () => {
@@ -111,6 +115,8 @@ test("the server reopenable flag is authoritative over the shape heuristic", () 
   const actionable = makeApproval({ kind: "action", actionType: EVOLUTION_APPLY_ACTION, status: "approved", execStatus: "failed", reopenable: true });
   assert.equal(isReopenableApproval(actionable), true);
   assert.equal(approvalBelongsToPending(actionable), true);
-  // No flag (optimistic / local objects): fall back to the shape heuristic.
-  assert.equal(isReopenableApproval(legacyFailedEvolution()), true);
+  // No flag at all: the client must NOT infer reopenability from the shape alone.
+  const { reopenable: _omit, ...noFlag } = legacyFailedEvolution();
+  assert.equal(isReopenableApproval(noFlag), false);
+  assert.equal(approvalBelongsToPending(noFlag), false);
 });

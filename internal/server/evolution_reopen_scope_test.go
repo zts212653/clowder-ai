@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -503,5 +505,151 @@ func TestEvolutionDeletePermissionsUnchanged(t *testing.T) {
 	}
 	if code, _ := env.doRemote("POST", "/api/v1/approvals/"+card.ID+"/resolve", map[string]any{"decision": "reject", "reason": "no"}); code != http.StatusOK {
 		t.Fatalf("remote reject delete should be allowed: %d", code)
+	}
+}
+
+// Legacy rows without exec_error_code are classified by the known conflict error text in both
+// languages the stores produce, including the companion package's English sentinel.
+func TestLegacyVersionConflictTextClassification(t *testing.T) {
+	t.Parallel()
+	base := store.Approval{Kind: store.ApprovalKindAction, ActionType: engine.ActionEvolutionApply, Status: store.ApprovalApproved, ExecStatus: store.ApprovalExecFailed}
+	cases := map[string]bool{
+		"起草基线已过期（期望 v3，当前 v5），请基于最新正文重新确认":            true,
+		"成员画像已被更新，请重新加载后再保存: expected v3, current v5": true,
+		"记忆已被更新（期望版本 v3，当前版本 v5），请刷新后再试":              true,
+		"memory version conflict":                     true,
+		"sql: database is locked":                     false,
+		"unregistered actionType \"x\"; not executed": false,
+		"": false,
+	}
+	for text, want := range cases {
+		a := base
+		a.ExecError = text
+		if got := store.IsVersionConflictFailure(a); got != want {
+			t.Fatalf("IsVersionConflictFailure(%q) = %v, want %v", text, got, want)
+		}
+	}
+	// A structured code always wins over the text.
+	coded := base
+	coded.ExecErrorCode, coded.ExecError = "storage_error", "起草基线已过期"
+	if store.IsVersionConflictFailure(coded) {
+		t.Fatal("code must take precedence over text")
+	}
+}
+
+// When the latest target state cannot be read back after a write conflict, the conflict report
+// must not present the stale preflight state as "latest": it carries refreshRequired and no
+// version/content, so the client refreshes before re-confirming. Verified on the handler's
+// conflict builder directly, because the race window (write conflict, then target vanishing
+// before the re-read) cannot be reproduced deterministically through the HTTP path.
+func TestExecutionConflictWithoutFreshReadRequiresRefresh(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
+	const id = "member-pe"
+	base := env.setProfileField(id, "summary", "v1", nil)
+	payload := evolutionPayload{TargetType: "profile", TargetID: id, Field: "summary", BaseVersion: base.Profile.Version, AfterText: "v2 提案",
+		Evidence: []evolutionEvidence{{TopicID: msg.TopicID, MessageID: msg.ID}}}
+	h := &evolutionApplyHandler{server: env.srv}
+
+	// Target readable: full conflict with the latest version and content.
+	env.setProfileField(id, "summary", "人工抢先改", nil)
+	full := h.executionConflict(env.ctx, payload, payload.BaseVersion)
+	var pre *engine.ApprovalPreflightError
+	if !errors.As(full, &pre) || pre.RefreshRequired || pre.CurrentVersion != base.Profile.Version+1 || pre.CurrentContent != "人工抢先改" {
+		t.Fatalf("expected full conflict, got %+v", pre)
+	}
+
+	// Target gone: refresh-required conflict without stale version/content.
+	if err := env.st.DeleteAgent(env.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	stale := h.executionConflict(env.ctx, payload, payload.BaseVersion)
+	if !errors.As(stale, &pre) || !pre.RefreshRequired || pre.CurrentVersion != 0 || pre.CurrentContent != "" {
+		t.Fatalf("expected refresh-required conflict without stale state, got %+v", pre)
+	}
+	if pre.Code != "profile_version_conflict" || pre.ExpectedVersion != payload.BaseVersion {
+		t.Fatalf("unexpected conflict fields: %+v", pre)
+	}
+
+	// The HTTP writer omits currentVersion/currentContent and flags refreshRequired.
+	rec := httptest.NewRecorder()
+	writeApprovalPreflightErrorWithReopenable(rec, pre, true, true)
+	fields := decodeConflict(t, rec.Body.Bytes())
+	if fields["refreshRequired"] != true {
+		t.Fatalf("expected refreshRequired in response: %s", rec.Body.Bytes())
+	}
+	if _, has := fields["currentVersion"]; has {
+		t.Fatalf("must not ship a stale currentVersion: %s", rec.Body.Bytes())
+	}
+	if _, has := fields["currentContent"]; has {
+		t.Fatalf("must not ship a stale currentContent: %s", rec.Body.Bytes())
+	}
+}
+
+// A version-conflict card whose draft is already applied (or whose target is gone) is not
+// actionable: it stays in history, does not count as pending, and is not advertised as
+// reopenable to clients even though its failure class is a version conflict.
+func TestAppliedVersionConflictCardIsNotActionable(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
+	const id = "member-pe"
+	base := env.setProfileField(id, "summary", "v1", nil)
+	_, applied, body := env.propose(autoApprovalPayload(base.Profile.Version, "profile", id, "summary", "已是最终", msg))
+	if applied.ID == "" {
+		t.Fatalf("propose: %s", body)
+	}
+	other := env.setProfileField("agent-b", "cautions", "初始", nil)
+	_, gone, body := env.propose(autoApprovalPayload(other.Profile.Version, "profile", "agent-b", "cautions", "目标将消失", msg))
+	if gone.ID == "" {
+		t.Fatalf("propose gone: %s", body)
+	}
+	env.setProfileField(id, "summary", "已是最终", nil)
+	mark := func(a store.Approval) {
+		if _, _, err := env.st.ResolveApprovalCAS(env.ctx, a.ID, store.ApprovalApproved, "", "", "用户", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.st.UpdateApprovalExecutionWithCode(env.ctx, a.ID, store.ApprovalExecFailed, "", "", "起草基线已过期（期望 v1，当前 v2）", store.ExecErrorCodeVersionConflict); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark(applied)
+	mark(gone)
+	if err := env.st.DeleteAgent(env.ctx, "agent-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, inboxBody := env.do(http.MethodGet, "/api/v1/inbox", nil, nil)
+	var inbox struct {
+		Pending []store.Approval `json:"pendingApprovals"`
+		Handled []store.Approval `json:"handledApprovals"`
+	}
+	_ = json.Unmarshal(inboxBody, &inbox)
+	for _, a := range []store.Approval{applied, gone} {
+		if hasApproval(inbox.Pending, a.ID) {
+			t.Fatalf("non-actionable card %s must not occupy pending", a.ID)
+		}
+		if !hasApproval(inbox.Handled, a.ID) {
+			t.Fatalf("non-actionable card %s should stay in history", a.ID)
+		}
+	}
+	for _, a := range inbox.Handled {
+		if (a.ID == applied.ID || a.ID == gone.ID) && a.Reopenable {
+			t.Fatalf("non-actionable card must not advertise reopenable: %+v", a)
+		}
+	}
+	_, listBody := env.do(http.MethodGet, "/api/v1/approvals?topicId="+env.topic.ID, nil, nil)
+	var list struct {
+		Approvals []store.Approval `json:"approvals"`
+	}
+	_ = json.Unmarshal(listBody, &list)
+	for _, a := range list.Approvals {
+		if (a.ID == applied.ID || a.ID == gone.ID) && a.Reopenable {
+			t.Fatalf("topic list must not advertise reopenable for non-actionable card: %+v", a)
+		}
+	}
+	if code, body := env.do(http.MethodPost, "/api/v1/approvals/"+applied.ID+"/reopen", nil, nil); code != http.StatusConflict {
+		t.Fatalf("applied card must not be reopenable: %d %s", code, body)
 	}
 }

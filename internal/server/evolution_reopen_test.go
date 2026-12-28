@@ -99,6 +99,22 @@ func TestLegacyFailedEvolutionCardReopenThenReconfirm(t *testing.T) {
 			hasApproval(inbox.Pending, card.ID), hasApproval(inbox.Handled, card.ID))
 	}
 
+	_, listBody := env.do(http.MethodGet, "/api/v1/approvals?topicId="+env.topic.ID, nil, nil)
+	var list struct {
+		Approvals []store.Approval `json:"approvals"`
+	}
+	if err := json.Unmarshal(listBody, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, rows := range [][]store.Approval{inbox.Pending, list.Approvals} {
+		if len(rows) != 1 || rows[0].ID != card.ID || !rows[0].Reopenable || rows[0].ExecError != "" {
+			t.Fatalf("actionable conflict must survive public redaction: %+v", rows)
+		}
+	}
+	_, detail, _ := env.evolutionDetail(card.ID, nil)
+	if detail["approval"].(map[string]any)["reopenable"] != true {
+		t.Fatal("detail must allow the same action as the inbox")
+	}
 	code, body := env.do(http.MethodPost, "/api/v1/approvals/"+card.ID+"/reopen", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen: %d %s", code, body)

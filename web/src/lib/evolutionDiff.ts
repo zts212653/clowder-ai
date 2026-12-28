@@ -1,3 +1,14 @@
+import type { EvolutionDetailResponse } from "./api/evolutionTypes.ts";
+
+// Only confirm a version whose contents were returned together in the same detail snapshot.
+export function evolutionReviewVersion(detail: Pick<EvolutionDetailResponse, "payload" | "currentVersion" | "currentText" | "profileConflict" | "targetMissing">): number | undefined {
+  if (detail.targetMissing || detail.currentVersion == null) return undefined;
+  if (detail.payload.targetType === "memory") {
+    return detail.currentText == null ? undefined : detail.currentVersion;
+  }
+  return detail.profileConflict ? detail.currentVersion : detail.payload.baseVersion;
+}
+
 export interface EvolutionDiffSegment {
   kind: "same" | "add" | "del";
   text: string;

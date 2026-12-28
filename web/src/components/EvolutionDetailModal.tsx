@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowUpRight, Check, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
-import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
+import { AlertCircle, Check, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { ApiError, api, type Agent, type Approval, type ApprovalResolveDecision, type EvolutionDetailResponse } from "../lib/api";
 import { classifyApprovalState, isReopenableApproval, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
   classifyEvolutionLoadError,
   classifyEvolutionUndoError,
   diffEvolutionText,
+  evolutionReviewVersion,
   formatEvolutionTargetFallback,
   formatEvolutionUndoBlockedReason,
   formatEvolutionVersionLabel,
@@ -15,7 +16,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
-import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { EvolutionEvidenceList } from "./EvolutionEvidenceList";
 import "./EvolutionDetailModal.css";
 
 type LFn = (zh: string, en: string) => string;
@@ -46,12 +47,7 @@ function getStatusDisplay(approval: Approval, L: LFn) {
   return { text: L("待审批", "Pending"), className: "is-action", kind: "other" as const };
 }
 
-function formatEvidenceTime(iso?: string): string {
-  const ts = iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(ts)) return "";
-  const d = new Date(ts), p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+
 
 export function profileFieldLabel(field: string, L: LFn) {
   const labels: Record<string, string> = {
@@ -100,42 +96,7 @@ function EvolutionCurrentTextBox({
   );
 }
 
-function EvolutionEvidenceList({ details, agents, onJump }: { details: EvolutionEvidenceDetail[]; agents: Agent[]; onJump?: (tid: string, mid?: string) => void }) {
-  const { L } = useI18n();
-  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
-  if (details.length === 0) return null;
-  return (
-    <div className="evo-section">
-      <div className="evo-section-head"><span>{L("更新依据", "Evidence")} · {details.length}</span></div>
-      <div className="evo-ev-list">
-        {details.map((ev) => {
-          const agent = ev.agentId ? agentMap.get(ev.agentId) : undefined;
-          return (
-            <div key={ev.messageId} className="evo-ev-item">
-              <div className="evo-ev-top">
-                {agent ? <AgentAvatar agent={agent} size={AVATAR_SIZE.inline} />
-                  : <span className="evo-ev-avatar-fallback" aria-hidden="true">{ev.senderType === "user" ? <User size={11} /> : <MessageSquare size={11} />}</span>}
-                <span className="evo-ev-sender">{ev.missing ? L("未知消息", "Unavailable message") : ev.senderName || (ev.senderType === "user" ? L("你", "You") : L("系统", "System"))}</span>
-                {ev.topicTitle && <span className="evo-ev-topic">{ev.topicTitle}</span>}
-                {ev.createdAt && <span className="evo-ev-time">{formatEvidenceTime(ev.createdAt)}</span>}
-              </div>
-              {ev.missing ? <div className="evo-ev-missing">{L("原消息不可见或已删除", "Original message is unavailable or deleted")}</div> : (
-                <>
-                  {ev.snippet && <div className="evo-ev-snippet">{ev.snippet}</div>}
-                  {ev.topicId && onJump && (
-                    <div className="evo-ev-actions">
-                      <button type="button" className="evo-link-btn" onClick={() => onJump(ev.topicId!, ev.messageId)}>{L("跳转原消息", "Jump to message")} <ArrowUpRight size={12} /></button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+
 
 function LegacyHost403Banner({ rawMessage, retryCount }: { rawMessage: string; retryCount: number }) {
   const { L } = useI18n();
@@ -154,7 +115,7 @@ function LegacyHost403Banner({ rawMessage, retryCount }: { rawMessage: string; r
 
 function EvolutionFooter({
   approval, detail, isRemoteContext, isPending, isDelete, isUndone, legacyBlock403, hasActionError, canManage,
-  retryCount, busy, reopenable, onRetry, onResolve, onUndo, onReopen, onManage, onJumpTopic, onClose, L,
+  retryCount, busy, reopenable, reviewBlocked, onRetry, onResolve, onUndo, onReopen, onManage, onJumpTopic, onClose, L,
 }: {
   approval: Approval;
   detail: EvolutionDetailResponse | null;
@@ -169,6 +130,7 @@ function EvolutionFooter({
   busy: "undo" | "approve" | "reject" | "reopen" | null;
   /** Approved+failed card: show the explicit reopen entry instead of a terminal "failed" state. */
   reopenable: boolean;
+  reviewBlocked: boolean;
   onRetry: () => void;
   onResolve: (decision: "approve" | "reject") => void;
   onUndo: () => void;
@@ -179,7 +141,8 @@ function EvolutionFooter({
   L: LFn;
 }) {
   const showUndo = !legacyBlock403 && Boolean(detail?.undoable);
-  const canApprove = !legacyBlock403 && Boolean(detail) && isPending && !(isDelete && isRemoteContext);
+  const reviewVersion = detail && evolutionReviewVersion(detail);
+  const canApprove = !legacyBlock403 && reviewVersion != null && isPending && !(isDelete && isRemoteContext);
   const hint = legacyBlock403 || hasActionError || isUndone ? ""
     : detail && !detail.undoable && detail.undoBlockedReason && !isPending ? formatEvolutionUndoBlockedReason(detail.undoBlockedReason, L, { canManage })
       : showUndo ? L("撤回后将恢复到改前版本", "Restores the previous version") : "";
@@ -198,8 +161,9 @@ function EvolutionFooter({
               {busy === "reject" ? L("拒绝中…", "Rejecting…") : L("拒绝", "Reject")}
             </button>
             {canApprove && (
-              <button type="button" className="btn primary" disabled={busy !== null} onClick={() => onResolve("approve")}>
-                {busy === "approve" ? L("执行中…", "Applying…") : detail.profileConflict
+              <button type="button" className="btn primary" disabled={busy !== null || reviewBlocked} onClick={() => onResolve("approve")}>
+                {busy === "approve" ? L("执行中…", "Applying…") : isDelete
+                  ? L("确认永久删除当前内容", "Permanently delete current content") : reviewVersion !== detail.payload.baseVersion
                   ? L("用建议替换当前内容并批准", "Replace current content and approve")
                   : L("批准并执行", "Approve & apply")}
               </button>
@@ -320,12 +284,13 @@ function useEvolutionDetailController({
 
   const handleResolve = async (decision: "approve" | "reject") => {
     if (!detail || busy || legacy403) return;
-    if (decision === "approve" && isDelete && isRemoteContext) return;
+    const expectedVersion = decision === "approve" ? evolutionReviewVersion(detail) : undefined;
+    if (decision === "approve" && (expectedVersion == null || loading || fetchError || (isDelete && isRemoteContext))) return;
     setBusy(decision); setActionError(""); setConflict(null); setFetchError("");
     try {
       const updated = await api.resolveApproval(approval.id, {
         decision,
-        expectedVersion: decision === "approve" ? (detail.profileConflict ? detail.currentVersion : detail.payload.baseVersion) : undefined,
+        expectedVersion,
         decidedBy: isRemoteContext ? L("手机端", "Mobile") : undefined,
       }, hostId);
       if (!mountedRef.current) return;
@@ -455,13 +420,14 @@ export function EvolutionDetailModal({
   }, L);
   const canManage = !isRemoteContext && Boolean(onManageTarget && detail?.payload.targetType && detail.payload.targetId && !detail.targetMissing);
   const showNotLatestJump = detail?.undoBlockedReason === "auto_rollback_not_latest" && canManage;
-  const currentVersion = conflict?.currentVersion ?? detail?.currentVersion;
-  const currentContent = conflict?.currentContent ?? detail?.currentText;
+  const currentVersion = detail?.currentVersion ?? conflict?.currentVersion;
+  const currentContent = detail?.currentText ?? conflict?.currentContent;
+  const reviewMemory = isPending && detail?.payload.targetType === "memory" && currentVersion !== detail.payload.baseVersion;
   const currentState = resolveEvolutionCurrentContentState({
     isUndone, targetMissing: detail?.targetMissing, currentVersion, currentContent,
     undoVersion: parsedExec?.undoVersion, hasConflict: Boolean(conflict),
   }, L);
-  const pinCurrentTop = (isPending && detail?.profileConflict) || currentState.isRestored || Boolean(conflict) || Boolean(actionError && !isPending);
+  const pinCurrentTop = reviewMemory || (isPending && detail?.profileConflict) || currentState.isRestored || Boolean(conflict) || Boolean(actionError && !isPending);
   const diffHeading = isDelete
     ? (isPending ? L("将删除的内容", "Content to delete") : L("提议删除的内容", "Proposed deletion"))
     : isPending || approvalState === "rejected" ? L("拟修改内容", "Proposed changes")
@@ -541,7 +507,7 @@ export function EvolutionDetailModal({
                       {current !== undefined && (changed || !isPending) &&
                         <EvolutionCurrentTextBox label={L("当前内容", "Current content")} content={current} open={changed} />}
                     </div>;
-                  }) ?? <EvolutionDiffView beforeText={detail.payload.baseText ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={showNotApplied} />}
+                  }) ?? <EvolutionDiffView beforeText={(reviewMemory ? detail.currentText : detail.payload.baseText) ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={showNotApplied} />}
                   {!detail.payload.changes && currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}
                   <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
                 </>
@@ -569,6 +535,7 @@ export function EvolutionDetailModal({
           onResolve={(d) => void ctrl.handleResolve(d)}
           onUndo={() => void ctrl.handleUndo(canManage)}
           reopenable={showReopen}
+          reviewBlocked={loading || Boolean(fetchError)}
           onReopen={() => void ctrl.handleReopen()}
           onManage={showNotLatestJump ? () => { onManageTarget!(detail!.payload.targetType, detail!.payload.targetId); onClose(); } : undefined}
           onJumpTopic={approval.topicId && onJumpToMessage ? () => { onJumpToMessage(approval.topicId, approval.cardMessageId || approval.sourceMessageId || undefined); onClose(); } : undefined}
