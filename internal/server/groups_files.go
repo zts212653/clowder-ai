@@ -52,8 +52,8 @@ func (s *Server) validateFriendUploadPath(rawPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.Size() > relay.DefaultMaxRoomFileBytes {
-		return "", relay.ErrRoomFileTooLarge
+	if !info.Mode().IsRegular() {
+		return "", errors.New("仅支持发送普通文件")
 	}
 	return realPath, nil
 }

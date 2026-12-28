@@ -13,7 +13,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -153,12 +152,9 @@ func copyFriendAttachment(fp, dest string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(dst, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
+	_, err = io.Copy(dst, src)
 	if closeErr := dst.Close(); err == nil {
 		err = closeErr
-	}
-	if n > relay.DefaultMaxRoomFileBytes {
-		err = relay.ErrRoomFileTooLarge
 	}
 	if err != nil {
 		_ = procutil.Remove(dest)

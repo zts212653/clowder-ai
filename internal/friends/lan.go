@@ -20,14 +20,80 @@ import (
 )
 
 const (
-	lanPacketPath     = "/friends/v1/packet"
-	lanBundlePath     = "/friends/v1/bundle"
-	lanTunnelPath     = "/friends/v1/tunnel"
-	lanHeaderMarker   = "X-Clowder-Friends"
-	lanDialTimeout    = 400 * time.Millisecond
-	lanRequestTimeout = 3 * time.Second
-	lanBundleTimeout  = 2 * time.Minute
+	lanPacketPath        = "/friends/v1/packet"
+	lanBundlePath        = "/friends/v1/bundle"
+	lanTunnelPath        = "/friends/v1/tunnel"
+	lanHeaderMarker      = "X-Clowder-Friends"
+	lanDialTimeout       = 400 * time.Millisecond
+	lanRequestTimeout    = 3 * time.Second
+	lanBundleIdleTimeout = 60 * time.Second
+	lanIdleRefreshStep   = 2 * time.Second
 )
+
+// activityDeadlineReader extends the HTTP connection's read deadline whenever bytes make
+// forward progress so multi-GB direct LAN streams never hit a fixed total-duration ceiling
+// while stalled peers still time out within lanBundleIdleTimeout.
+type activityDeadlineReader struct {
+	r           io.Reader
+	setDeadline func(time.Time) error
+	idle        time.Duration
+	lastRefresh time.Time
+}
+
+func (a *activityDeadlineReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 && a.setDeadline != nil {
+		now := time.Now()
+		if now.Sub(a.lastRefresh) >= lanIdleRefreshStep {
+			a.lastRefresh = now
+			_ = a.setDeadline(now.Add(a.idle))
+		}
+	}
+	return n, err
+}
+
+// idleDeadlineConn refreshes read/write deadlines on active TCP transfers so large direct LAN
+// file streams are bounded only by network liveness, not total wall-clock time.
+type idleDeadlineConn struct {
+	net.Conn
+	idle      time.Duration
+	lastRead  time.Time
+	lastWrite time.Time
+}
+
+func (c *idleDeadlineConn) Read(p []byte) (int, error) {
+	now := time.Now()
+	if c.lastRead.IsZero() || now.Sub(c.lastRead) >= lanIdleRefreshStep {
+		c.lastRead = now
+		_ = c.Conn.SetReadDeadline(now.Add(c.idle))
+	}
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		now = time.Now()
+		if now.Sub(c.lastRead) >= lanIdleRefreshStep {
+			c.lastRead = now
+			_ = c.Conn.SetReadDeadline(now.Add(c.idle))
+		}
+	}
+	return n, err
+}
+
+func (c *idleDeadlineConn) Write(p []byte) (int, error) {
+	now := time.Now()
+	if c.lastWrite.IsZero() || now.Sub(c.lastWrite) >= lanIdleRefreshStep {
+		c.lastWrite = now
+		_ = c.Conn.SetWriteDeadline(now.Add(c.idle))
+	}
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		now = time.Now()
+		if now.Sub(c.lastWrite) >= lanIdleRefreshStep {
+			c.lastWrite = now
+			_ = c.Conn.SetWriteDeadline(now.Add(c.idle))
+		}
+	}
+	return n, err
+}
 
 // Automatic discovery is limited to private IPv4 and CGNAT (including Tailscale).
 func isUsableLANIPv4(ip net.IP) bool {
@@ -220,12 +286,18 @@ func startLANServerWithTunnel(
 	mux.HandleFunc("POST "+lanBundlePath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(lanHeaderMarker, "1")
 		rc := http.NewResponseController(w)
-		deadline := time.Now().Add(lanBundleTimeout)
-		_ = rc.SetReadDeadline(deadline)
-		_ = rc.SetWriteDeadline(deadline)
+		_ = rc.SetReadDeadline(time.Now().Add(lanBundleIdleTimeout))
+		_ = rc.SetWriteDeadline(time.Time{})
+
+		bodyReader := &activityDeadlineReader{
+			r:           r.Body,
+			setDeadline: rc.SetReadDeadline,
+			idle:        lanBundleIdleTimeout,
+			lastRefresh: time.Now(),
+		}
 
 		var lenBuf [4]byte
-		if _, err := io.ReadFull(r.Body, lenBuf[:]); err != nil {
+		if _, err := io.ReadFull(bodyReader, lenBuf[:]); err != nil {
 			http.Error(w, "invalid bundle header", http.StatusBadRequest)
 			return
 		}
@@ -235,7 +307,7 @@ func startLANServerWithTunnel(
 			return
 		}
 		rawPacket := make([]byte, packetLen)
-		if _, err := io.ReadFull(r.Body, rawPacket); err != nil {
+		if _, err := io.ReadFull(bodyReader, rawPacket); err != nil {
 			http.Error(w, "invalid bundle packet", http.StatusBadRequest)
 			return
 		}
@@ -244,10 +316,9 @@ func startLANServerWithTunnel(
 			return
 		}
 
-		ctx, cancel := context.WithDeadline(r.Context(), deadline)
-		defer cancel()
-		ctx = withLANBundleStream(ctx, &lanBundleStream{r: r.Body})
+		ctx := withLANBundleStream(r.Context(), &lanBundleStream{r: bodyReader})
 		respBytes, statusCode, err := onPacket(ctx, rawPacket)
+		_ = rc.SetWriteDeadline(time.Now().Add(lanBundleIdleTimeout))
 		if err != nil {
 			if statusCode == 0 {
 				statusCode = http.StatusForbidden
@@ -339,12 +410,15 @@ var lanHTTPClient = &http.Client{
 
 var lanFileHTTPClient = &http.Client{
 	Transport: &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   lanDialTimeout,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ResponseHeaderTimeout: lanBundleTimeout + 5*time.Second,
-		DisableKeepAlives:     true,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Timeout: lanDialTimeout, KeepAlive: 30 * time.Second}
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &idleDeadlineConn{Conn: c, idle: lanBundleIdleTimeout}, nil
+		},
+		DisableKeepAlives: true,
 	},
 	CheckRedirect: rejectLANRedirect,
 }
@@ -359,36 +433,77 @@ func sendLANBundle(
 	if hp == "" {
 		return nil, 0, errors.New("invalid lan address")
 	}
-	opened := make([]*os.File, 0, len(files))
-	defer func() {
-		for _, f := range opened {
-			_ = f.Close()
-		}
-	}()
 
-	var pktHdr [4]byte
-	binary.BigEndian.PutUint32(pktHdr[:], uint32(len(rawPacket)))
-	readers := make([]io.Reader, 0, 2+len(files)*2)
-	readers = append(readers, bytes.NewReader(pktHdr[:]), bytes.NewReader(rawPacket))
 	totalLen := int64(4 + len(rawPacket))
-
 	for _, pf := range files {
-		f, err := os.Open(pf.tmpPath)
-		if err != nil {
-			return nil, 0, err
-		}
-		opened = append(opened, f)
-		var segHdr [8]byte
-		binary.BigEndian.PutUint64(segHdr[:], uint64(pf.cipherSize))
-		readers = append(readers, bytes.NewReader(segHdr[:]), io.LimitReader(f, pf.cipherSize))
 		totalLen += 8 + pf.cipherSize
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, lanBundleTimeout+5*time.Second)
-	defer cancel()
+	pr, pw := io.Pipe()
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		var pktHdr [4]byte
+		binary.BigEndian.PutUint32(pktHdr[:], uint32(len(rawPacket)))
+		if _, err := pw.Write(pktHdr[:]); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if _, err := pw.Write(rawPacket); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		for _, pf := range files {
+			var segHdr [8]byte
+			binary.BigEndian.PutUint64(segHdr[:], uint64(pf.cipherSize))
+			if _, err := pw.Write(segHdr[:]); err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+			if pf.tmpPath != "" {
+				f, err := os.Open(pf.tmpPath)
+				if err != nil {
+					_ = pw.CloseWithError(err)
+					return
+				}
+				n, copyErr := io.Copy(pw, io.LimitReader(f, pf.cipherSize))
+				_ = f.Close()
+				if copyErr != nil {
+					_ = pw.CloseWithError(copyErr)
+					return
+				}
+				if n != pf.cipherSize {
+					_ = pw.CloseWithError(errors.New("encrypted file length mismatch"))
+					return
+				}
+				continue
+			}
+			// Zero-temp-file direct LAN streaming encryption: encrypt source directly into the wire pipe.
+			src, err := os.Open(pf.srcPath)
+			if err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+			encRes, encErr := EncryptFileStreamV1WithKey(io.LimitReader(src, pf.ref.Size+1), pw, pf.keyRaw, pf.nonceRaw)
+			_ = src.Close()
+			if encErr != nil {
+				_ = pw.CloseWithError(encErr)
+				return
+			}
+			if encRes.PlainSize != pf.ref.Size || encRes.PlainSHA256 != pf.ref.SHA256 || encRes.CipherSize != pf.cipherSize {
+				_ = pw.CloseWithError(errors.New("待发附件已变更，请重新发送"))
+				return
+			}
+		}
+		_ = pw.Close()
+	}()
+	defer func() {
+		_ = pr.Close()
+		<-streamDone
+	}()
 
 	start := time.Now()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://"+hp+lanBundlePath, io.MultiReader(readers...))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+hp+lanBundlePath, pr)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -58,6 +58,36 @@ func CGF2PaddedBlockCount(dataBlocks uint64) uint64 {
 	return dataBlocks
 }
 
+// CGF1CipherSize returns the exact ciphertext byte length produced by EncryptFileStreamV1
+// for plainSize bytes, or -1 if plainSize is negative or would overflow int64.
+func CGF1CipherSize(plainSize int64) int64 {
+	if plainSize < 0 {
+		return -1
+	}
+	const overheadPerBlock = 5 + gcmTagBytes
+	blocks := plainSize/fileChunkPlainBytes + 1
+	// Guard against int64 overflow before multiplying/adding.
+	const maxSafePlain = (1<<62 - 4) / 2
+	if plainSize > maxSafePlain {
+		return -1
+	}
+	return int64(len(fileMagicHeader)) + plainSize + blocks*overheadPerBlock
+}
+
+// CGF2CipherSize returns the exact ciphertext byte length produced by EncryptFileStream
+// for plainSize bytes, or -1 if plainSize is negative or would overflow int64.
+func CGF2CipherSize(plainSize int64) int64 {
+	if plainSize < 0 {
+		return -1
+	}
+	const maxSafePlain = (1<<62 - 4) / 2
+	if plainSize > maxSafePlain {
+		return -1
+	}
+	dataBlocks := uint64(plainSize)/cgf2BlockDataCap + 1
+	return CGF2BucketCipherSize(CGF2PaddedBlockCount(dataBlocks))
+}
+
 // CGF2BucketCipherSize returns the exact ciphertext byte length for a given CGF2 block count.
 func CGF2BucketCipherSize(blocks uint64) int64 {
 	return int64(len(fileMagicHeaderV2)) + int64(blocks)*cgf2BlockCipherBytes
@@ -352,6 +382,14 @@ func EncryptFileStream(src io.Reader, dst io.Writer) (EncryptedFileResult, error
 	if err != nil {
 		return EncryptedFileResult{}, err
 	}
+	return EncryptFileStreamWithKey(src, dst, keyRaw, baseNonce)
+}
+
+// EncryptFileStreamWithKey encrypts src into dst using caller-supplied CGF2 key and base nonce.
+func EncryptFileStreamWithKey(src io.Reader, dst io.Writer, keyRaw, baseNonce []byte) (EncryptedFileResult, error) {
+	if len(keyRaw) != roomKeyBytes || len(baseNonce) != gcmNonceBytes {
+		return EncryptedFileResult{}, errors.New("invalid file key or nonce length")
+	}
 	block, err := aes.NewCipher(keyRaw)
 	if err != nil {
 		return EncryptedFileResult{}, err
@@ -451,6 +489,14 @@ func EncryptFileStreamV1(src io.Reader, dst io.Writer) (EncryptedFileResult, err
 	baseNonce, err := relay.RandomBytes(gcmNonceBytes)
 	if err != nil {
 		return EncryptedFileResult{}, err
+	}
+	return EncryptFileStreamV1WithKey(src, dst, keyRaw, baseNonce)
+}
+
+// EncryptFileStreamV1WithKey encrypts src into dst using caller-supplied CGF1 key and base nonce.
+func EncryptFileStreamV1WithKey(src io.Reader, dst io.Writer, keyRaw, baseNonce []byte) (EncryptedFileResult, error) {
+	if len(keyRaw) != roomKeyBytes || len(baseNonce) != gcmNonceBytes {
+		return EncryptedFileResult{}, errors.New("invalid file key or nonce length")
 	}
 	block, err := aes.NewCipher(keyRaw)
 	if err != nil {

@@ -2,10 +2,13 @@ package friends
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +20,10 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 )
+
+// ErrDirectLANRequired indicates a file exceeds the relay's single-file cap and requires
+// direct LAN delivery, which is currently unreachable.
+var ErrDirectLANRequired = errors.New("文件超过公网中继单文件上限，仅支持局域网直连")
 
 // SetStorageDirs configures the protected data directory and exempt attachments/visuals directories
 // used by ValidateUploadPath when sending files to friends.
@@ -68,6 +75,9 @@ type preparedPeerFile struct {
 	cipherSize int64
 	cipherHash string
 	tmpPath    string
+	srcPath    string
+	keyRaw     []byte
+	nonceRaw   []byte
 }
 
 func cleanFilePaths(in []string) []string {
@@ -142,14 +152,18 @@ func (s *lanBundleStream) materializeNext(ref PeerFileRef, destPath string) (int
 		return 0, fmt.Errorf("read lan file header: %w", err)
 	}
 	cipherLen := binary.BigEndian.Uint64(lenBuf[:])
-	if cipherLen == 0 {
-		return 0, errors.New("empty lan file segment")
+	if cipherLen == 0 || cipherLen > math.MaxInt64 {
+		return 0, errors.New("invalid lan file segment length")
 	}
-	if cipherLen > uint64(relay.MaxPeerCipherBytes) {
-		return 0, relay.ErrRoomFileTooLarge
+	// Exact deterministic framing validation against the signed plaintext size: allows arbitrary
+	// multi-GB direct LAN files while still rejecting mismatched or malformed frame lengths.
+	wantV1 := CGF1CipherSize(ref.Size)
+	wantV2 := CGF2CipherSize(ref.Size)
+	if (wantV1 <= 0 || cipherLen != uint64(wantV1)) && (wantV2 <= 0 || cipherLen != uint64(wantV2)) {
+		return 0, errors.New("lan file segment length mismatch")
 	}
 	lr := &io.LimitedReader{R: s.r, N: int64(cipherLen)}
-	plainBytes, err := decryptPeerFile(lr, ref, destPath)
+	plainBytes, err := decryptPeerFile(lr, ref, destPath, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -209,7 +223,12 @@ func sanitizeIncomingPeerFiles(in []PeerFileRef) ([]PeerFileRef, error) {
 		if transport != PeerFileTransportLAN && transport != PeerFileTransportRelay {
 			return nil, fmt.Errorf("unsupported peer file transport %q", ref.Transport)
 		}
-		if ref.Size < 0 || ref.Size > relay.DefaultMaxRoomFileBytes {
+		if ref.Size < 0 {
+			return nil, relay.ErrRoomFileTooLarge
+		}
+		// Relay-transported peer files are still bounded by the relay's blob policy; direct LAN
+		// peer files have no artificial size ceiling.
+		if transport == PeerFileTransportRelay && CGF2CipherSize(ref.Size) < 0 {
 			return nil, relay.ErrRoomFileTooLarge
 		}
 		if !isValidPeerSHA256Hex(ref.SHA256) {
@@ -233,17 +252,94 @@ func sanitizeIncomingPeerFiles(in []PeerFileRef) ([]PeerFileRef, error) {
 	return out, nil
 }
 
-func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerFile, func(), error) {
-	return m.prepareEncryptedPeerFilesWithFormat(filePaths, true)
+func peerFileDisplayMeta(realPath string) (safeName string, isSticker bool) {
+	rawBase := filepath.Base(realPath)
+	safeName = SanitizeFileName(rawBase)
+	if prefix, _, ok := strings.Cut(rawBase, "__"); ok && strings.HasPrefix(prefix, "stk_") && len(prefix) == 40 {
+		isSticker = true
+	}
+	return safeName, isSticker
 }
 
-func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 bool) ([]preparedPeerFile, func(), error) {
+// scanPeerFilesForLAN validates and streams-hashes each source file without size limits or
+// temporary ciphertext copies; encryption happens on the fly into the LAN bundle HTTP body.
+func (m *Manager) scanPeerFilesForLAN(filePaths []string) ([]preparedPeerFile, error) {
+	out := make([]preparedPeerFile, 0, len(filePaths))
+	for _, rawPath := range filePaths {
+		realPath, err := m.ValidateUploadPath(rawPath)
+		if err != nil {
+			return nil, err
+		}
+		src, err := os.Open(realPath)
+		if err != nil {
+			return nil, err
+		}
+		info, err := src.Stat()
+		if err != nil {
+			_ = src.Close()
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			_ = src.Close()
+			return nil, errors.New("仅支持发送普通文件")
+		}
+		hasher := sha256.New()
+		plainSize, err := io.Copy(hasher, src)
+		_ = src.Close()
+		if err != nil {
+			return nil, err
+		}
+		cipherSize := CGF1CipherSize(plainSize)
+		if cipherSize <= 0 {
+			return nil, relay.ErrRoomFileTooLarge
+		}
+		keyRaw, err := relay.RandomBytes(roomKeyBytes)
+		if err != nil {
+			return nil, err
+		}
+		nonceRaw, err := relay.RandomBytes(gcmNonceBytes)
+		if err != nil {
+			return nil, err
+		}
+		safeName, isSticker := peerFileDisplayMeta(realPath)
+		out = append(out, preparedPeerFile{
+			ref: PeerFileRef{
+				Name:       safeName,
+				Size:       plainSize,
+				SHA256:     hex.EncodeToString(hasher.Sum(nil)),
+				FileKeyB64: relay.B64U(keyRaw),
+				NonceB64:   relay.B64U(nonceRaw),
+				IsSticker:  isSticker,
+			},
+			cipherSize: cipherSize,
+			srcPath:    realPath,
+			keyRaw:     keyRaw,
+			nonceRaw:   nonceRaw,
+		})
+	}
+	return out, nil
+}
+
+func (m *Manager) prepareEncryptedPeerFiles(filePaths []string) ([]preparedPeerFile, func(), error) {
+	return m.prepareEncryptedPeerFilesWithLimit(filePaths, true, relay.DefaultMaxRoomFileBytes)
+}
+
+func (m *Manager) prepareEncryptedPeerFilesWithLimit(filePaths []string, useV2 bool, maxPlainBytes int64) ([]preparedPeerFile, func(), error) {
 	prepared := make([]preparedPeerFile, 0, len(filePaths))
 	cleanup := func() {
 		for _, pf := range prepared {
 			if pf.tmpPath != "" {
 				_ = procutil.Remove(pf.tmpPath)
 			}
+		}
+	}
+
+	var maxCipher int64
+	if maxPlainBytes > 0 {
+		if useV2 {
+			maxCipher = CGF2CipherSize(maxPlainBytes)
+		} else {
+			maxCipher = CGF1CipherSize(maxPlainBytes)
 		}
 	}
 
@@ -258,7 +354,7 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 			cleanup()
 			return nil, nil, err
 		}
-		if info.Size() > relay.DefaultMaxRoomFileBytes {
+		if maxPlainBytes > 0 && info.Size() > maxPlainBytes {
 			cleanup()
 			return nil, nil, relay.ErrRoomFileTooLarge
 		}
@@ -275,12 +371,16 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 			return nil, nil, err
 		}
 		tmpPath := tmpEnc.Name()
+		var reader io.Reader = src
+		if maxPlainBytes > 0 {
+			reader = io.LimitReader(src, maxPlainBytes+1)
+		}
 		var encRes EncryptedFileResult
 		var encErr error
 		if useV2 {
-			encRes, encErr = EncryptFileStream(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+			encRes, encErr = EncryptFileStream(reader, tmpEnc)
 		} else {
-			encRes, encErr = EncryptFileStreamV1(io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1), tmpEnc)
+			encRes, encErr = EncryptFileStreamV1(reader, tmpEnc)
 		}
 		_ = src.Close()
 		closeErr := tmpEnc.Close()
@@ -292,18 +392,13 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 			}
 			return nil, nil, closeErr
 		}
-		if encRes.PlainSize > relay.DefaultMaxRoomFileBytes || encRes.CipherSize > relay.MaxPeerCipherBytes {
+		if maxPlainBytes > 0 && (encRes.PlainSize > maxPlainBytes || (maxCipher > 0 && encRes.CipherSize > maxCipher)) {
 			_ = procutil.Remove(tmpPath)
 			cleanup()
 			return nil, nil, relay.ErrRoomFileTooLarge
 		}
 
-		rawBase := filepath.Base(realPath)
-		safeName := SanitizeFileName(rawBase)
-		isSticker := false
-		if prefix, _, ok := strings.Cut(rawBase, "__"); ok && strings.HasPrefix(prefix, "stk_") && len(prefix) == 40 {
-			isSticker = true
-		}
+		safeName, isSticker := peerFileDisplayMeta(realPath)
 		prepared = append(prepared, preparedPeerFile{
 			ref: PeerFileRef{
 				Name:       safeName,
@@ -316,6 +411,7 @@ func (m *Manager) prepareEncryptedPeerFilesWithFormat(filePaths []string, useV2 
 			cipherSize: encRes.CipherSize,
 			cipherHash: encRes.CipherHash,
 			tmpPath:    tmpPath,
+			srcPath:    realPath,
 		})
 	}
 	return prepared, cleanup, nil
@@ -355,30 +451,28 @@ func (m *Manager) deliverEncryptedPeerFiles(
 	if m.store.snapshot().Profile.LANEnabled {
 		lanCandidates = filterLANAddrsExcluding(candidateLAN, m.localLANAddrs())
 	}
-	// A successful LAN transfer should not disclose the recipient to the relay.
-	useV2 := len(lanCandidates) == 0 && m.peerSupportsV2Files(ctx, targetDeviceID)
-	prepared, cleanup, err := m.prepareEncryptedPeerFilesWithFormat(filePaths, useV2)
+
+	// Scan & hash once without enforcing relay caps so direct LAN delivery is unlimited and
+	// requires zero temporary ciphertext files on disk.
+	scanned, err := m.scanPeerFilesForLAN(filePaths)
 	if err != nil {
 		return peerFileDeliveryResult{}, err
 	}
-	defer cleanup()
-
-	// Check the bytes actually encrypted, before the first network write.
-	for i := range prepared {
-		if approvedSHA256 != nil && (len(approvedSHA256) != len(prepared) || approvedSHA256[i] != prepared[i].ref.SHA256) {
+	for i := range scanned {
+		if approvedSHA256 != nil && (len(approvedSHA256) != len(scanned) || approvedSHA256[i] != scanned[i].ref.SHA256) {
 			return peerFileDeliveryResult{}, errors.New("待发附件已变更，请重新提交审批")
 		}
-		if len(fileNames) == len(prepared) {
-			prepared[i].ref.Name = SanitizeFileName(fileNames[i])
+		if len(fileNames) == len(scanned) {
+			scanned[i].ref.Name = SanitizeFileName(fileNames[i])
 		}
 	}
 
-	// 1) Prefer single-request LAN streaming bundle (packet + encrypted file segments + Ack).
+	// 1) Prefer single-request LAN streaming bundle (packet + on-the-fly encrypted streams + Ack).
 	var lanProtocolErr error
 	lanAttempted := len(lanCandidates) > 0
 	if lanAttempted {
-		lanRefs := make([]PeerFileRef, len(prepared))
-		for i, pf := range prepared {
+		lanRefs := make([]PeerFileRef, len(scanned))
+		for i, pf := range scanned {
 			ref := pf.ref
 			ref.FileID = fmt.Sprintf("lan_%d", i)
 			ref.Transport = PeerFileTransportLAN
@@ -388,7 +482,7 @@ func (m *Manager) deliverEncryptedPeerFiles(
 		if serr != nil {
 			return peerFileDeliveryResult{}, serr
 		}
-		_, dur, activeAddr, lerr := tryLANBundleAddrs(ctx, lanCandidates, lanPacket, prepared, verifyResp)
+		_, dur, activeAddr, lerr := tryLANBundleAddrs(ctx, lanCandidates, lanPacket, scanned, verifyResp)
 		if lerr == nil {
 			out := peerFileDeliveryResult{via: ViaLAN, latency: dur, activeAddr: activeAddr}
 			for _, file := range lanRefs {
@@ -402,7 +496,7 @@ func (m *Manager) deliverEncryptedPeerFiles(
 				return peerFileDeliveryResult{}, ErrRateLimited
 			}
 			if httpErr.status == http.StatusRequestEntityTooLarge {
-				return peerFileDeliveryResult{}, relay.ErrRoomFileTooLarge
+				return peerFileDeliveryResult{}, fmt.Errorf("对方猫咖版本较旧，局域网直连仍限制单文件 20 MiB，升级后可无限制传输: %w", relay.ErrRoomFileTooLarge)
 			}
 			if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
 				lanProtocolErr = lerr
@@ -410,7 +504,7 @@ func (m *Manager) deliverEncryptedPeerFiles(
 		}
 	}
 
-	// 2) Fallback to the relay after LAN delivery failed.
+	// 2) Fallback to the relay after LAN delivery failed (only for files within relay policy).
 	if m.relayMgr == nil || strings.TrimSpace(m.relayMgr.EffectiveRelayURL()) == "" {
 		if lanProtocolErr != nil {
 			return peerFileDeliveryResult{}, lanProtocolErr
@@ -428,20 +522,29 @@ func (m *Manager) deliverEncryptedPeerFiles(
 		return peerFileDeliveryResult{}, err
 	}
 
-	if lanAttempted && m.peerSupportsV2Files(ctx, targetDeviceID) {
-		padded, removePadded, perr := m.prepareEncryptedPeerFilesWithFormat(filePaths, true)
-		if perr != nil {
-			return peerFileDeliveryResult{}, perr
-		}
-		defer removePadded()
-		for i := range padded {
-			if padded[i].ref.SHA256 != prepared[i].ref.SHA256 {
-				return peerFileDeliveryResult{}, errors.New("待发附件已变更，请重新提交审批")
+	relayMaxPlain := m.relayMaxFileBytes(ctx, base)
+	if relayMaxPlain > 0 {
+		for _, pf := range scanned {
+			if pf.ref.Size > relayMaxPlain {
+				return peerFileDeliveryResult{}, fmt.Errorf("%w（%q 大小 %.1f MiB，超过中继 %d MiB 上限，且当前无法直连目标设备）",
+					ErrDirectLANRequired, pf.ref.Name, float64(pf.ref.Size)/(1024*1024), relayMaxPlain>>20)
 			}
-			padded[i].ref.Name = prepared[i].ref.Name
 		}
-		prepared = padded
 	}
+
+	useV2 := m.peerSupportsV2Files(ctx, targetDeviceID)
+	prepared, cleanup, err := m.prepareEncryptedPeerFilesWithLimit(filePaths, useV2, relayMaxPlain)
+	if err != nil {
+		return peerFileDeliveryResult{}, err
+	}
+	defer cleanup()
+	for i := range prepared {
+		if prepared[i].ref.SHA256 != scanned[i].ref.SHA256 {
+			return peerFileDeliveryResult{}, errors.New("待发附件已变更，请重新提交审批")
+		}
+		prepared[i].ref.Name = scanned[i].ref.Name
+	}
+
 	relayRefs := make([]PeerFileRef, 0, len(prepared))
 	for _, pf := range prepared {
 		encFile, oerr := os.Open(pf.tmpPath)
@@ -632,13 +735,26 @@ func (m *Manager) materializeRelayPeerFile(ctx context.Context, senderDeviceID, 
 	if resp.Header.Get(relay.HeaderPeerFileSender) != senderDeviceID || resp.Header.Get(relay.HeaderPeerFileRecipient) != id.DeviceID() {
 		return 0, ErrFriendFileForbidden
 	}
-	written, err := decryptPeerFile(io.LimitReader(body, relay.MaxPeerCipherBytes+1), ref, destPath)
+	maxPlain := m.relayMaxFileBytes(ctx, base)
+	src := body
+	if maxPlain > 0 {
+		if maxCipher := CGF2CipherSize(maxPlain); maxCipher > 0 {
+			src = io.LimitReader(body, maxCipher+1)
+		}
+	}
+	written, err := decryptPeerFile(src, ref, destPath, maxPlain)
 	if err != nil {
 		return 0, err
 	}
 	// Best-effort burn-after-download so the relay deletes the encrypted blob immediately after receipt.
 	m.deleteRelayPeerFileBestEffort(ctx, id, base, fileID)
 	return written, nil
+}
+
+// relayMaxFileBytes returns the effective plaintext file size cap for relay-routed transfers.
+// Direct LAN transfers never consult this cap.
+func (m *Manager) relayMaxFileBytes(_ context.Context, _ string) int64 {
+	return relay.DefaultMaxRoomFileBytes
 }
 
 func (m *Manager) deleteRelayPeerFileBestEffort(ctx context.Context, id *relay.IdentityKey, baseURL, fileID string) {
@@ -659,7 +775,7 @@ func (m *Manager) deleteRelayPeerFileBestEffort(ctx context.Context, id *relay.I
 	}
 }
 
-func decryptPeerFile(src io.Reader, ref PeerFileRef, destPath string) (int64, error) {
+func decryptPeerFile(src io.Reader, ref PeerFileRef, destPath string, maxPlainBytes int64) (int64, error) {
 	tmpPath := destPath + ".dl.tmp"
 	outFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
@@ -674,7 +790,7 @@ func decryptPeerFile(src io.Reader, ref PeerFileRef, destPath string) (int64, er
 		}
 		return 0, closeErr
 	}
-	if plainBytes > relay.DefaultMaxRoomFileBytes {
+	if maxPlainBytes > 0 && plainBytes > maxPlainBytes {
 		_ = procutil.Remove(tmpPath)
 		return 0, relay.ErrRoomFileTooLarge
 	}

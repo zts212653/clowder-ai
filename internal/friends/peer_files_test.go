@@ -456,12 +456,8 @@ func TestFriendSendFilesSecurityCounterexamples(t *testing.T) {
 	for _, n := range []uint64{0, size - 1, size + 1, relay.MaxPeerCipherBytes, relay.MaxPeerCipherBytes + 1, ^uint64(0)} {
 		body := buildRawLANBundle(trailPkt, [][]byte{cipherBytes}, nil)
 		binary.BigEndian.PutUint64(body[4+len(trailPkt):], n)
-		want := http.StatusForbidden
-		if n > relay.MaxPeerCipherBytes {
-			want = http.StatusRequestEntityTooLarge
-		}
-		if st, _ := postRawLANBundle(t, bAddr, body); st != want {
-			t.Errorf("cipherLen=%d status=%d, want %d", n, st, want)
+		if st, _ := postRawLANBundle(t, bAddr, body); st != http.StatusForbidden {
+			t.Errorf("cipherLen=%d status=%d, want 403", n, st)
 		}
 	}
 	if entries, err := os.ReadDir(recvDir); err != nil || len(entries) != 0 {
