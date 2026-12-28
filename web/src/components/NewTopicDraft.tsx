@@ -13,7 +13,7 @@ import {
 } from "../lib/api";
 import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/companionGreeting";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
-import { uploadRemoteDroppedItems } from "../lib/composerDrag";
+import { handleComposerFileDrop, uploadRemoteDroppedItems } from "../lib/composerDrag";
 import { relayClient } from "../lib/relayClient";
 import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
@@ -28,7 +28,7 @@ import {
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { formatRelativeWorkTime } from "../lib/workFormat";
 import { pickRecentWorks } from "../lib/works";
-import { Composer, extractDroppedFiles, type ComposerHandle } from "./Composer";
+import { Composer, type ComposerHandle } from "./Composer";
 import { DraftNoAgentsBanner } from "./DraftNoAgentsBanner";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover, shortenHomePath } from "../ui/FolderPickerPopover";
@@ -234,17 +234,15 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       e.preventDefault();
       dragDepthRef.current = 0;
       setDragActive(false);
-      if (supportsDesktopFileDrop()) return;
-      const { files, skippedDirs } = extractDroppedFiles(e.dataTransfer);
-      if (skippedDirs > 0) {
-        setDropNotice(
-          L(
-            "浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入",
-            "Browsers cannot read dropped folder paths. Copy and paste the folder, or drag it in the desktop app.",
-          ),
-        );
-      }
-      if (files.length > 0) composerRef.current?.addFiles(files);
+      handleComposerFileDrop({
+        dataTransfer: e.dataTransfer,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: "draft",
+        composer: composerRef.current,
+        setNotice: setDropNotice,
+        L,
+      });
     },
   };
 

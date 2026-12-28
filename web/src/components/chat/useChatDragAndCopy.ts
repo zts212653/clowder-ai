@@ -22,7 +22,7 @@ import {
 } from "../../lib/messageCopy";
 import {
   CLOWDER_FILE_REF_MIME,
-  extractDroppedFiles,
+  handleComposerFileDrop,
   uploadRemoteDroppedItems,
   type ComposerHandle,
 } from "../../lib/composerDrag";
@@ -210,17 +210,15 @@ function useChatFileDrag(
         if (refText) handleQuoteFile(refText);
         return;
       }
-      if (supportsDesktopFileDrop()) return;
-      const { files, skippedDirs } = extractDroppedFiles(e.dataTransfer);
-      if (skippedDirs > 0) {
-        setDropNotice(
-          L(
-            "浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入",
-            "Browser cannot read dropped folder paths — copy and paste the folder path, or drag it in the desktop app",
-          ),
-        );
-      }
-      if (files.length > 0) composerRef.current?.addFiles(files);
+      handleComposerFileDrop({
+        dataTransfer: e.dataTransfer,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: "chat",
+        composer: composerRef.current,
+        setNotice: setDropNotice,
+        L,
+      });
     },
   };
 

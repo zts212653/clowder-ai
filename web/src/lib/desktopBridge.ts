@@ -1,5 +1,14 @@
 import { bridgeStorageKey as DESKTOP_BRIDGE_STORAGE_KEY } from "./factoryReset.ts";
+import {
+  canUseWindowsWebViewFileDrop,
+  dispatchWindowsWebViewFileDrop,
+  installWailsFileDropBridge,
+  type DesktopDroppedPathItem,
+  type DesktopFilesDroppedEvent,
+} from "./desktopFileDrop.ts";
 import { tr } from "./i18n.ts";
+export { canUseWindowsWebViewFileDrop, dispatchWindowsWebViewFileDrop };
+export type { DesktopDroppedPathItem, DesktopFilesDroppedEvent };
 export type {
   ChangelogCategory,
   ChangelogEntry,
@@ -47,20 +56,6 @@ export interface DesktopSystemState {
   resetDisabledReason?: string;
   pendingIdleRestart?: boolean;
   workingTopics?: string[];
-}
-
-export interface DesktopDroppedPathItem {
-  path: string;
-  name: string;
-  isDir: boolean;
-  size?: number;
-  readToken?: string;
-}
-
-export interface DesktopFilesDroppedEvent {
-  items: DesktopDroppedPathItem[];
-  targetId?: string;
-  target?: string;
 }
 
 export interface DesktopWindowState {
@@ -220,6 +215,7 @@ export function getDesktopBridgeInfo(): DesktopBridgeInfo | null {
   if (cachedBridge === undefined) {
     cachedBridge = loadDesktopBridgeInfo();
     applyDesktopChromeDataset(cachedBridge);
+    syncDesktopFileDropBridge(cachedBridge);
   }
   return cachedBridge;
 }
@@ -340,6 +336,7 @@ export function setDesktopBridgeForTest(info: DesktopBridgeInfo | null): void {
   applyDesktopChromeDataset(info);
   closeSharedDesktopBridgeES();
   browserRevLedger.reset();
+  syncDesktopFileDropBridge(info);
 }
 
 export async function desktopBridgeFetch(
@@ -559,13 +556,41 @@ interface DesktopBridgeSub extends BrowserEvents {
   onOpenModal?: () => void;
   onNotificationClick?: (ev: DesktopNotificationClickEvent) => void;
   onWindowState?: (st: DesktopWindowState) => void;
-  onFilesDropped?: (ev: DesktopFilesDroppedEvent) => void;
   onSystemState?: (st: DesktopSystemState) => void;
 }
 
 const desktopBridgeSubs = new Set<DesktopBridgeSub>();
+const desktopFileDropSubs = new Set<(ev: DesktopFilesDroppedEvent) => void>();
+let cleanupDesktopFileDropBridge: (() => void) | null = null;
 let sharedDesktopBridgeES: EventSource | null = null;
 let sharedDesktopBridgeUrl = "";
+
+function emitDesktopFilesDropped(ev: DesktopFilesDroppedEvent): void {
+  for (const sub of Array.from(desktopFileDropSubs)) {
+    try {
+      sub(ev);
+    } catch {
+      // isolate subscriber errors
+    }
+  }
+}
+
+function syncDesktopFileDropBridge(info: DesktopBridgeInfo | null): void {
+  if (cleanupDesktopFileDropBridge) {
+    cleanupDesktopFileDropBridge();
+    cleanupDesktopFileDropBridge = null;
+  }
+  if (!info?.supportsFileDrop) return;
+  cleanupDesktopFileDropBridge = installWailsFileDropBridge({
+    resolveDroppedFiles: (paths, target, targetId) =>
+      bridgeJson<DesktopFilesDroppedEvent>("/dropped-files", {
+        method: "POST",
+        body: { paths, target, targetId },
+      }),
+    onFilesDropped: emitDesktopFilesDropped,
+    postNativeMessage: postNativeWailsMessage,
+  });
+}
 
 function closeSharedDesktopBridgeES(): void {
   if (sharedDesktopBridgeES) {
@@ -592,27 +617,6 @@ function parseDesktopJsonEvent<T>(raw: Event): T | null {
   } catch {
     return null;
   }
-}
-
-function normalizeFilesDroppedEvent(parsed: Partial<DesktopFilesDroppedEvent>): DesktopFilesDroppedEvent | null {
-  if (!Array.isArray(parsed.items)) return null;
-  const items: DesktopDroppedPathItem[] = parsed.items
-    .filter((item): item is DesktopDroppedPathItem =>
-      Boolean(item && typeof item === "object" && typeof item.path === "string" && item.path.trim() !== ""),
-    )
-    .map((item) => ({
-      path: item.path,
-      name: typeof item.name === "string" ? item.name : "",
-      isDir: Boolean(item.isDir),
-      size: typeof item.size === "number" ? item.size : undefined,
-      readToken: typeof item.readToken === "string" && item.readToken ? item.readToken : undefined,
-    }));
-  if (items.length === 0) return null;
-  return {
-    items,
-    targetId: typeof parsed.targetId === "string" ? parsed.targetId : undefined,
-    target: typeof parsed.target === "string" ? parsed.target : undefined,
-  };
 }
 
 function ensureSharedDesktopBridgeES(url: string): void {
@@ -670,11 +674,6 @@ function ensureSharedDesktopBridgeES(url: string): void {
     };
     emitDesktopBridge((sub) => sub.onWindowState?.(next));
   });
-  es.addEventListener("files_dropped", (raw: Event) => {
-    const parsed = parseDesktopJsonEvent<Partial<DesktopFilesDroppedEvent>>(raw);
-    const ev = parsed ? normalizeFilesDroppedEvent(parsed) : null;
-    if (ev) emitDesktopBridge((sub) => sub.onFilesDropped?.(ev));
-  });
   es.addEventListener("system_state", (raw: Event) => {
     const parsed = parseDesktopJsonEvent<DesktopSystemState>(raw);
     if (parsed) emitDesktopBridge((sub) => sub.onSystemState?.(parsed));
@@ -717,8 +716,15 @@ export const subscribeDesktopNotificationClicks = (onNotificationClick: (ev: Des
 export const subscribeDesktopWindowState = (onWindowState: (st: DesktopWindowState) => void) =>
   subscribeDesktopBridge({ onWindowState });
 
-export const subscribeDesktopFilesDropped = (onFilesDropped: (ev: DesktopFilesDroppedEvent) => void) =>
-  subscribeDesktopBridge({ onFilesDropped });
+export function subscribeDesktopFilesDropped(
+  onFilesDropped: (ev: DesktopFilesDroppedEvent) => void,
+): () => void {
+  if (!getDesktopBridgeInfo()?.supportsFileDrop) return () => {};
+  desktopFileDropSubs.add(onFilesDropped);
+  return () => {
+    desktopFileDropSubs.delete(onFilesDropped);
+  };
+}
 
 export const subscribeDesktopSystemState = (onSystemState: (st: DesktopSystemState) => void) =>
   subscribeDesktopBridge({ onSystemState });
