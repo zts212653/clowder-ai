@@ -204,6 +204,26 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 						},
 					},
 				})
+			case "prefixed_catalog":
+				writeMsg(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"sessionId": "acp-opt-sess",
+						"configOptions": []map[string]any{
+							{
+								"id":           "model",
+								"category":     "model",
+								"currentValue": "vendor/default-fast",
+								"options": []map[string]any{
+									{"value": "vendor/default-fast", "name": "Default Fast"},
+									{"value": "vendor/alpha-pro-v1", "name": "Alpha Pro"},
+									{"value": "alt/org/nested-v2", "name": "Nested V2"},
+								},
+							},
+						},
+					},
+				})
 			case "effort_low_unsupported":
 				writeMsg(map[string]any{
 					"jsonrpc": "2.0",
@@ -293,6 +313,46 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 				})
 			case "model":
 				switch scenario {
+				case "prefixed_catalog":
+					writeMsg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"result": map[string]any{
+							"configOptions": []map[string]any{
+								{
+									"id":           "model",
+									"category":     "model",
+									"currentValue": val,
+									"options": []map[string]any{
+										{"value": "vendor/default-fast", "name": "Default Fast"},
+										{"value": "vendor/alpha-pro-v1", "name": "Alpha Pro"},
+										{"value": "alt/org/nested-v2", "name": "Nested V2"},
+									},
+								},
+							},
+						},
+					})
+				case "model_set_rpc_error":
+					writeMsg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"error":   map[string]any{"code": -32602, "message": "model rejected by backend"},
+					})
+				case "model_not_applied":
+					writeMsg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"result": map[string]any{
+							"configOptions": []map[string]any{
+								{
+									"id":           "model",
+									"category":     "model",
+									"currentValue": "glm-5.4",
+									"options":      initialModelOptions,
+								},
+							},
+						},
+					})
 				case "empty_config_options_reply":
 					writeMsg(map[string]any{
 						"jsonrpc": "2.0",
@@ -306,10 +366,14 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 						"result":  map[string]any{},
 					})
 				default:
+					cfg := m4Config("default")
+					if val != "" {
+						cfg[0]["currentValue"] = val
+					}
 					writeMsg(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      req.ID,
-						"result":  map[string]any{"configOptions": m4Config("default")},
+						"result":  map[string]any{"configOptions": cfg},
 					})
 				}
 			case "thinkingEffort":
@@ -1110,5 +1174,124 @@ func TestACPRunnerPromptTriggerMeta(t *testing.T) {
 			got["explicitMention"] != true || got["groupMention"] != false {
 			t.Errorf("unexpected _meta.clowder.trigger: %+v", got)
 		}
+	}
+}
+
+func TestResolveACPModelOptionSlugAndCase(t *testing.T) {
+	t.Parallel()
+
+	opt := &acpConfigOption{
+		ID:       "model",
+		Category: "model",
+		Options: []acpConfigOptionItem{
+			{Value: "vendor/alpha-pro-v1"},
+			{Value: "alt/org/nested-v2"},
+			{Value: "vendor-a/shared-model"},
+			{Value: "vendor-b/shared-model"},
+		},
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"alpha-pro-v1", "vendor/alpha-pro-v1"},
+		{"VENDOR/ALPHA-PRO-V1", "vendor/alpha-pro-v1"},
+		{"org/nested-v2", "alt/org/nested-v2"},
+		{"shared-model", "shared-model"},
+		{"other/alpha-pro-v1", "other/alpha-pro-v1"},
+	} {
+		if got, _ := resolveACPModelOption(opt, tc.in); got != tc.want {
+			t.Errorf("resolveACPModelOption(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// serial: redirects global applog output
+func TestACPOptionsModelSwitchValidation(t *testing.T) {
+	t.Run("resolves bare model ID to provider-prefixed configOption value", func(t *testing.T) {
+		records, events, _ := runACPOptionsScenario(t, "prefixed_catalog", "", RunRequest{
+			Model: "alpha-pro-v1",
+		})
+		var sentVal string
+		for _, rec := range records {
+			if rec.Method == "session/set_config_option" && rec.Params["configId"] == "model" {
+				sentVal, _ = rec.Params["value"].(string)
+			}
+		}
+		if sentVal != "vendor/alpha-pro-v1" {
+			t.Fatalf("set_config_option value = %q, want vendor/alpha-pro-v1", sentVal)
+		}
+		for _, ev := range events {
+			if ev.Kind == EventSessionInit && ev.Model != "vendor/alpha-pro-v1" {
+				t.Fatalf("EventSessionInit.Model = %q, want vendor/alpha-pro-v1", ev.Model)
+			}
+			if ev.Kind == EventModelUpdate {
+				t.Fatalf("unexpected EventModelUpdate on clean switch: %+v", ev)
+			}
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		scenario string
+		wantLog  string
+	}{
+		{"rpc error falls back to actual model", "model_set_rpc_error", "acp.model_set_failed"},
+		{"unapplied reply falls back to actual model", "model_not_applied", "acp.model_not_applied"},
+	} {
+		t.Run("non-strict "+tc.name, func(t *testing.T) {
+			_, events, logs := runACPOptionsScenario(t, tc.scenario, "", RunRequest{Model: "MiniMax-M4"})
+			if !strings.Contains(logs, tc.wantLog) {
+				t.Fatalf("expected %s in logs, got %q", tc.wantLog, logs)
+			}
+			var initModel string
+			var sawUpdate bool
+			for _, ev := range events {
+				if ev.Kind == EventSessionInit {
+					initModel = ev.Model
+				}
+				if ev.Kind == EventModelUpdate && ev.Model == "glm-5.4" && ev.FromModel == "MiniMax-M4" {
+					sawUpdate = true
+				}
+			}
+			if initModel != "glm-5.4" || !sawUpdate {
+				t.Fatalf("expected active model glm-5.4 with EventModelUpdate from MiniMax-M4, got init=%q events=%+v", initModel, events)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		scenario string
+		model    string
+	}{
+		{"unlisted model", "prefixed_catalog", "nonexistent-model"},
+		{"rpc error", "model_set_rpc_error", "MiniMax-M4"},
+		{"unapplied reply", "model_not_applied", "MiniMax-M4"},
+	} {
+		t.Run("strict fails fast on "+tc.name, func(t *testing.T) {
+			logFile := filepath.Join(t.TempDir(), "rpc.jsonl")
+			runner := &ACPRunner{
+				Binary:                    os.Args[0],
+				Args:                      []string{"-test.run=^TestACPOptionsHelperProcess$"},
+				RequireModelOptionSuccess: true,
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := runner.Run(ctx, RunRequest{
+				Prompt: "hello",
+				Model:  tc.model,
+				Env: map[string]string{
+					"GO_WANT_ACP_OPTIONS_HELPER": tc.scenario,
+					"ACP_OPTIONS_LOG_FILE":       logFile,
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), "model switch failed") {
+				t.Fatalf("expected model switch failed error, got %v", err)
+			}
+			if raw, rErr := os.ReadFile(logFile); rErr == nil && strings.Contains(string(raw), `"session/prompt"`) {
+				t.Fatalf("session/prompt must not be sent after strict model switch failure")
+			}
+		})
 	}
 }

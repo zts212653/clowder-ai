@@ -38,6 +38,8 @@ type acpRunSession struct {
 	usageBaseline   acpTokenTotals
 	usageModel      string
 	resolvedModel   string
+	requestedModel  string
+	modelMismatch   bool
 	resolvedEffort  string
 	requestedEffort string
 	effortMismatch  bool
@@ -244,6 +246,8 @@ func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunR
 		}
 	}
 	s.resolvedModel = resolvedModel
+	s.requestedModel = applied.requestedModel
+	s.modelMismatch = applied.modelMismatch
 	s.resolvedEffort = applied.effort
 	s.requestedEffort = applied.requestedEffort
 	s.effortMismatch = applied.effortMismatch

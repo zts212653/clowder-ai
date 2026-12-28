@@ -127,6 +127,9 @@ func TestDeclarativePluginFullPipelineAndAssetSafety(t *testing.T) {
 	if _, err := runners.Get("demoacp"); err != nil {
 		t.Fatalf("runner not registered: %v", err)
 	}
+	if _, _, _, requireModel := buildPluginACPOptions(&ACPConfig{Mode: "bypass", RequireModelOptionSuccess: true}); !requireModel {
+		t.Fatalf("expected buildPluginACPOptions to preserve requireModelOptionSuccess")
+	}
 	if len(synced) != 1 || synced[0].ID != "demoacp" || synced[0].AvatarURL != "/api/v1/plugins/demoacp/assets/cat.jpg" {
 		t.Fatalf("unexpected synced active CLI plugins: %+v", synced)
 	}
