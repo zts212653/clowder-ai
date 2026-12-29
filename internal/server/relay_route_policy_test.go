@@ -176,6 +176,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/groups/{id}/leave":                          relayPolicyAllowed,
 	"POST /api/v1/groups/sync":                                relayPolicyAllowed,
 	"POST /api/v1/groups/{id}/messages":                       relayPolicyAllowed,
+	"GET /api/v1/groups/{id}/files":                           relayPolicyOwnedNodeOnly,
 	"GET /api/v1/groups/{id}/files/{fileId}":                  relayPolicyAllowed,
 	"POST /api/v1/groups/{id}/files/{fileId}/materialize":     relayPolicyOwnedNodeOnly,
 	"GET /api/v1/social/state":                                relayPolicyOwnedNodeOnly,

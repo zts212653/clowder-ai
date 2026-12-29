@@ -453,6 +453,8 @@ func formatAttachmentBriefForLocale(atts []store.Attachment, loc i18n.Locale) st
 		}
 		if a.Path != "" {
 			parts = append(parts, fmt.Sprintf("%s (%s, path: %s)", a.Name, meta, a.Path))
+		} else if fid := strings.TrimSpace(a.ID); fid != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s, %s, fileId: %s)", a.Name, meta, i18n.Pick(loc, "未下载", "not downloaded"), fid))
 		} else {
 			parts = append(parts, fmt.Sprintf("%s (%s)", a.Name, meta))
 		}
@@ -490,6 +492,8 @@ func formatAttachmentBlockForLocale(atts []store.Attachment, loc i18n.Locale) st
 		}
 		if a.Path != "" {
 			fmt.Fprintf(&b, "- [%s] %s%s -> `%s`\n", kind, a.Name, meta, a.Path)
+		} else if fid := strings.TrimSpace(a.ID); fid != "" {
+			fmt.Fprintf(&b, "- [%s] %s%s (%s, fileId: `%s`)\n", kind, a.Name, meta, i18n.Pick(loc, "未下载", "not downloaded"), fid)
 		} else {
 			fmt.Fprintf(&b, "- [%s] %s%s\n", kind, a.Name, meta)
 		}

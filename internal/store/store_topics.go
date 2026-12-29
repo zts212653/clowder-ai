@@ -77,6 +77,46 @@ func (s *Store) ListAllTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(ctx, ``, topicActiveOrderClause, TopicListOptions{}, topicListPrefetchCap)
 }
 
+func scanLightTopics(rows *sql.Rows) ([]Topic, error) {
+	out := []Topic{}
+	for rows.Next() {
+		var t Topic
+		var archivedRaw, updatedRaw, lastActRaw string
+		if err := rows.Scan(&t.ID, &t.Title, &t.ExternalKey, &t.StatusNote, &archivedRaw, &updatedRaw, &lastActRaw); err != nil {
+			return nil, err
+		}
+		t.Archived = strings.TrimSpace(archivedRaw) != ""
+		t.UpdatedAt = parseStoreTime(updatedRaw)
+		t.LastActivityAt = parseStoreTime(lastActRaw)
+		if t.LastActivityAt.IsZero() {
+			t.LastActivityAt = t.UpdatedAt
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListKeyedTopics returns lightweight metadata for topics with non-empty external_key
+// (optionally filtered by keyPrefix), using idx_topics_external_key without unread subqueries.
+func (s *Store) ListKeyedTopics(ctx context.Context, keyPrefix string) ([]Topic, error) {
+	archivedCol := `''`
+	if s.hasTopicArchivedCol.Load() {
+		archivedCol = `archived_at`
+	}
+	query := `SELECT id, title, external_key, status_note, ` + archivedCol + `, updated_at, last_activity_at FROM topics WHERE external_key != ''`
+	var args []any
+	if keyPrefix != "" {
+		query += ` AND external_key LIKE ?`
+		args = append(args, keyPrefix+"%")
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY COALESCE(NULLIF(last_activity_at, ''), updated_at) DESC, id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanLightTopics(rows)
+}
+
 // ListTopicsPage returns topics filtered by archived mode ("", "only", "all")
 // with optional SQL-level LIMIT/OFFSET pagination.
 func (s *Store) ListTopicsPage(ctx context.Context, archived string, opts TopicListOptions) ([]Topic, error) {

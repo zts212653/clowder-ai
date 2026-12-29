@@ -49,6 +49,7 @@ type PeerMessageSummary struct {
 	PeerTopicTitle   string               `json:"peerTopicTitle,omitempty"`
 	PeerDirection    store.PeerDirection  `json:"peerDirection,omitempty"`
 	Content          string               `json:"content"`
+	Attachments      []store.Attachment   `json:"attachments,omitempty"`
 	Status           store.MessageStatus  `json:"status"`
 	CreatedAt        time.Time            `json:"createdAt"`
 }
@@ -379,10 +380,10 @@ func (e *Engine) PeekTopic(ctx context.Context, topicID, viewerAgentID, viewerTo
 
 	visible := make([]PeerMessageSummary, 0, limit)
 	for _, m := range rawMsgs {
-		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" {
+		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
-		if strings.TrimSpace(m.Content) == "" {
+		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
 		if m.Channel == store.ChannelDM && !dmVisibleToPeerViewer(m, viewerAgentID, viewerTopicID) {
@@ -581,6 +582,7 @@ func summarizePeerMessage(m store.Message, agentNames map[string]string, maxRune
 		PeerTopicTitle:   m.PeerTopicTitle,
 		PeerDirection:    m.PeerDirection,
 		Content:          truncateHeadTail(strings.TrimSpace(m.Content), maxRunes),
+		Attachments:      m.Attachments,
 		Status:           m.Status,
 		CreatedAt:        m.CreatedAt,
 	}

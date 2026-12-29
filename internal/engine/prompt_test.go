@@ -1294,17 +1294,61 @@ func TestEngineHotResumeSeesOutOfBandProactiveMessageOnce(t *testing.T) {
 func TestExternalPeerTopicL0OmitsPrivateManuals(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
-	for _, extKey := range []string{store.GroupTopicExternalKey("rg_demo"), store.FriendTopicExternalKey("dev_peer")} {
+	forbidden := []string{"session search", "session read", "memory search", "companion memory set", "topic spawn", "clowder db"}
+	for _, extKey := range []string{
+		store.GroupTopicExternalKey("rg_demo"),
+		store.FriendTopicExternalKey("dev_peer"),
+		store.FriendThreadTopicExternalKey("dev_peer", "thr_1"),
+	} {
 		tp := store.Topic{ID: "tp-ext", Title: "群聊", ExternalKey: extKey}
 		for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
 			got := buildSystemPromptForOSLocale(self, tp, []store.Agent{self}, true, TopicLineageContext{}, "darwin", loc)
-			for _, forbidden := range []string{"session search", "memory search", "companion memory set", "topic spawn", "clowder db"} {
-				if strings.Contains(got, forbidden) {
-					t.Errorf("external topic (%s, %s) L0 must omit private CLI manual %q", extKey, loc, forbidden)
+			for _, f := range forbidden {
+				if strings.Contains(got, f) {
+					t.Errorf("external topic (%s, %s) L0 must omit private CLI manual %q", extKey, loc, f)
 				}
 			}
 			if !strings.Contains(got, "peer list") {
 				t.Errorf("external topic (%s, %s) L0 should retain peer coordination reference", extKey, loc)
+			}
+		}
+	}
+	for _, isDirect := range []bool{false, true} {
+		for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+			gp := BuildGroupSystemPrompt("测试群", nil, isDirect, loc)
+			if !strings.Contains(gp, "group files") || !strings.Contains(gp, "group pull") {
+				t.Errorf("BuildGroupSystemPrompt(direct=%v, %s) missing group files/pull hint:\n%s", isDirect, loc, gp)
+			}
+			for _, f := range forbidden {
+				if strings.Contains(gp, f) {
+					t.Errorf("BuildGroupSystemPrompt(direct=%v, %s) leaked %q", isDirect, loc, f)
+				}
+			}
+		}
+	}
+}
+
+func TestPromptAttachmentFileIDAndSessionHints(t *testing.T) {
+	t.Parallel()
+	atts := []store.Attachment{
+		{ID: "rf_lazy01", Name: "spec.pdf", MimeType: "application/pdf", Size: 2048},
+		{ID: "rf_local2", Name: "shot.png", MimeType: "image/png", Size: 1024, Path: "/tmp/shot.png"},
+	}
+	zhBrief := formatAttachmentBriefForLocale(atts, i18n.LocaleZhCN)
+	if !strings.Contains(zhBrief, "spec.pdf (application/pdf, 2.0KB, 未下载, fileId: rf_lazy01)") || !strings.Contains(zhBrief, "path: /tmp/shot.png") {
+		t.Fatalf("unexpected zh attachment brief: %s", zhBrief)
+	}
+	enBrief := formatAttachmentBriefForLocale(atts, i18n.LocaleEn)
+	if !strings.Contains(enBrief, "spec.pdf (application/pdf, 2.0KB, not downloaded, fileId: rf_lazy01)") {
+		t.Fatalf("unexpected en attachment brief: %s", enBrief)
+	}
+	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
+	tp := store.Topic{ID: "tp-work", Title: "工作"}
+	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+		got := buildSystemPromptForOSLocale(self, tp, []store.Agent{self}, true, TopicLineageContext{}, "darwin", loc)
+		for _, want := range []string{"--kind all|topic|friend|group|device", "friend:", "group:", "device:", "group files", "group pull"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("normal L0 (%s) missing %q", loc, want)
 			}
 		}
 	}

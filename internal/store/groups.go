@@ -321,14 +321,10 @@ func (s *Store) ReplaceCatGroupMembers(ctx context.Context, groupID string, rost
 	return tx.Commit()
 }
 
-// ListCatGroupMembers returns all members for a given group.
-func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatGroupMember, error) {
+func (s *Store) queryCatGroupMembers(ctx context.Context, where string, args ...any) ([]CatGroupMember, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT group_id, device_id, sign_pub, display_name, avatar, cats_json, online, joined_at
-		FROM cat_group_members
-		WHERE group_id = ?
-		ORDER BY joined_at ASC
-	`, strings.TrimSpace(groupID))
+		FROM cat_group_members `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +347,24 @@ func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatG
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// ListAllCatGroupMembers loads members for all cat groups in a single query, keyed by group_id.
+func (s *Store) ListAllCatGroupMembers(ctx context.Context) (map[string][]CatGroupMember, error) {
+	all, err := s.queryCatGroupMembers(ctx, `ORDER BY group_id ASC, joined_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]CatGroupMember)
+	for _, m := range all {
+		out[m.GroupID] = append(out[m.GroupID], m)
+	}
+	return out, nil
+}
+
+// ListCatGroupMembers returns all members for a given group.
+func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatGroupMember, error) {
+	return s.queryCatGroupMembers(ctx, `WHERE group_id = ? ORDER BY joined_at ASC`, strings.TrimSpace(groupID))
 }
 
 // UpdateCatGroupMemberOnline updates the online bit for a device across all joined groups.

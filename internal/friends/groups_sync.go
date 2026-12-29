@@ -628,29 +628,7 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 
 // localFilePath returns the sandboxed local attachment file path for a downloaded group file.
 func (m *GroupManager) localFilePath(topicID, fileID, name string) (string, error) {
-	base := strings.TrimSpace(m.attachmentsDir)
-	topicID = strings.TrimSpace(topicID)
-	fileID = strings.TrimSpace(fileID)
-	if base == "" {
-		return "", errors.New("attachments directory unavailable")
-	}
-	if !IsSafeIdentifier(topicID) || !IsSafeGroupIdentifier(fileID) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	baseAbs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	baseClean := filepath.Clean(baseAbs)
-	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
-	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	full := filepath.Clean(filepath.Join(topicDir, "gf_"+fileID+"_"+SanitizeFileName(name)))
-	if !procutil.HasPathPrefix(full, topicDir) || procutil.SamePath(full, topicDir) || !procutil.HasPathPrefix(full, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	return full, nil
+	return GroupFileLocalPath(m.attachmentsDir, topicID, fileID, name)
 }
 
 func (m *GroupManager) fileIndexPath(topicID string) (string, error) {

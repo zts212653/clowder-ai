@@ -220,3 +220,47 @@ func TestPeerSendCLIDoubleDashPreservesDashMessage(t *testing.T) {
 		t.Fatalf("unexpected peer send payloads: to=%v contents=%v", gotTo, gotContents)
 	}
 }
+
+func TestPeerPeekShowsAttachmentOnlyMessages(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "peer-att.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "纯附件窥视"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderUser, SenderName: "你", Content: "",
+		Attachments: []store.Attachment{{ID: "att1", Name: "arch.png", MimeType: "image/png", Size: 4096, Path: "/tmp/arch.png"}},
+		Status:      store.StatusComplete,
+	})
+	_, _ = st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderEvent, SenderName: "老王", Content: "",
+		Attachments: []store.Attachment{{ID: "rf_lazy99", Name: "trace.log", MimeType: "text/plain", Size: 512, URL: "/api/v1/groups/rg_demo/files/rf_lazy99"}},
+		Status:      store.StatusComplete,
+	})
+
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	var out bytes.Buffer
+	if err := runPeerCLI([]string{"peek", tp.ID}, "", nil, &out); err != nil {
+		t.Fatalf("peer peek failed: %v", err)
+	}
+	txt := out.String()
+	for _, want := range []string{"arch.png", "/tmp/arch.png", "trace.log", "fileId=rf_lazy99", "clowder group pull rg_demo rf_lazy99"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("peer peek missing %q:\n%s", want, txt)
+		}
+	}
+}

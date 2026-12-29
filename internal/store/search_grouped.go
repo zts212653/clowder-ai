@@ -231,8 +231,67 @@ func searchHitColumnExprs(hasAttCol, hasArchived bool) (attSelect, archivedSelec
 }
 
 func messageHitSelect(attSelect, archivedSelect string) string {
-	return `m.topic_id, t.title, ` + archivedSelect + `, m.id, m.seq, m.channel, m.sender_type, m.sender_name,
-		m.agent_id, m.recipient_agent_id, m.content, ` + attSelect + `, m.created_at`
+	return `m.topic_id, t.title, t.external_key, ` + archivedSelect + `, m.id, m.seq, m.channel, m.sender_type, m.sender_name,
+		m.agent_id, m.recipient_agent_id, m.peer_topic_id, m.content, ` + attSelect + `, m.created_at`
+}
+
+func appendTopicKindPredicate(where []string, args []any, rawKind string, directGroupKeys []string, forMessages bool) ([]string, []any) {
+	switch strings.ToLower(strings.TrimSpace(rawKind)) {
+	case "", "all":
+		return where, args
+	case "device":
+		if forMessages {
+			return append(where, `(t.external_key LIKE ? OR m.peer_topic_id LIKE ?)`),
+				append(args, DeviceTopicExternalKeyPrefix+"%", "device:%")
+		}
+		return append(where, `t.external_key LIKE ?`), append(args, DeviceTopicExternalKeyPrefix+"%")
+	case "friend_thread", "friend-thread":
+		if forMessages {
+			return append(where, `(t.external_key LIKE ? OR (m.peer_topic_id LIKE ? AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?))`),
+				append(args, FriendThreadTopicExternalKeyPrefix+"%", "friend:%", FriendTopicExternalKeyPrefix+"%", GroupTopicExternalKeyPrefix+"%")
+		}
+		return append(where, `t.external_key LIKE ?`), append(args, FriendThreadTopicExternalKeyPrefix+"%")
+	case "friend":
+		conds := []string{`t.external_key LIKE ?`, `t.external_key LIKE ?`}
+		fargs := []any{FriendTopicExternalKeyPrefix + "%", FriendThreadTopicExternalKeyPrefix + "%"}
+		if forMessages {
+			conds = append(conds, `m.peer_topic_id LIKE ?`)
+			fargs = append(fargs, "friend:%")
+		}
+		if len(directGroupKeys) > 0 {
+			conds = append(conds, `t.external_key IN (`+placeholders(len(directGroupKeys))+`)`)
+			for _, k := range directGroupKeys {
+				fargs = append(fargs, k)
+			}
+		}
+		return append(where, "("+strings.Join(conds, " OR ")+")"), append(args, fargs...)
+	case "group":
+		if len(directGroupKeys) == 0 {
+			return append(where, `t.external_key LIKE ?`), append(args, GroupTopicExternalKeyPrefix+"%")
+		}
+		ph := placeholders(len(directGroupKeys))
+		where = append(where, `(t.external_key LIKE ? AND t.external_key NOT IN (`+ph+`))`)
+		args = append(args, GroupTopicExternalKeyPrefix+"%")
+		for _, k := range directGroupKeys {
+			args = append(args, k)
+		}
+		return where, args
+	case "topic":
+		conds := []string{`t.external_key NOT LIKE ?`, `t.external_key NOT LIKE ?`, `t.external_key NOT LIKE ?`, `t.external_key NOT LIKE ?`}
+		targs := []any{
+			FriendTopicExternalKeyPrefix + "%",
+			FriendThreadTopicExternalKeyPrefix + "%",
+			GroupTopicExternalKeyPrefix + "%",
+			DeviceTopicExternalKeyPrefix + "%",
+		}
+		if forMessages {
+			conds = append(conds, `m.peer_topic_id NOT LIKE ?`, `m.peer_topic_id NOT LIKE ?`)
+			targs = append(targs, "friend:%", "device:%")
+		}
+		return append(where, "("+strings.Join(conds, " AND ")+")"), append(args, targs...)
+	default:
+		return where, args
+	}
 }
 
 func (s *Store) searchMessagesGrouped(ctx context.Context, terms []string, opts SearchOptions, limit int, hasAttCol, hasArchived bool) ([]MessageSearchHit, bool, error) {

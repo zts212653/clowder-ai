@@ -171,9 +171,22 @@ func writePeerTopicList(topics []engine.PeerTopicSummary, asJSON bool, out io.Wr
 			}
 			fmt.Fprintf(out, "  干活中: %s\n", strings.Join(parts, " | "))
 		}
-		if t.LastMessage != nil && strings.TrimSpace(t.LastMessage.Content) != "" {
+		if t.LastMessage != nil {
 			snippet := strings.Join(strings.Fields(t.LastMessage.Content), " ")
-			fmt.Fprintf(out, "  最新: [%s] %s\n", t.LastMessage.Sender, snippet)
+			if snippet == "" && len(t.LastMessage.Attachments) > 0 {
+				var names []string
+				for _, a := range t.LastMessage.Attachments {
+					if a.Name != "" {
+						names = append(names, a.Name)
+					}
+				}
+				if len(names) > 0 {
+					snippet = "[附件: " + strings.Join(names, ", ") + "]"
+				}
+			}
+			if snippet != "" {
+				fmt.Fprintf(out, "  最新: [%s] %s\n", t.LastMessage.Sender, snippet)
+			}
 		}
 	}
 	return nil
@@ -233,10 +246,14 @@ func runPeerPeekCLI(args []string, defaultDB string, out io.Writer) error {
 	if err := json.Unmarshal(body, &peek); err != nil {
 		return fmt.Errorf("decode peer topic peek: %w", err)
 	}
-	return writePeerTopicPeek(peek, *asJSON, out)
+	dataPath := strings.TrimSpace(os.Getenv("CLOWDER_DATA_PATH"))
+	if dataPath == "" {
+		dataPath = defaultDB
+	}
+	return writePeerTopicPeek(peek, dataPath, *asJSON, out)
 }
 
-func writePeerTopicPeek(peek engine.TopicPeek, asJSON bool, out io.Writer) error {
+func writePeerTopicPeek(peek engine.TopicPeek, dataPath string, asJSON bool, out io.Writer) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -287,7 +304,24 @@ func writePeerTopicPeek(peek engine.TopicPeek, asJSON bool, out io.Writer) error
 				label = "私聊 " + m.Sender
 			}
 		}
-		fmt.Fprintf(out, "#%d [%s] %s\n", m.Seq, label, m.Content)
+		atts := normalizeSessionAttachments(dataPath, peek.TopicID, "", m.Attachments)
+		content := strings.TrimSpace(m.Content)
+		switch {
+		case content != "" && len(atts) == 0:
+			fmt.Fprintf(out, "#%d [%s] %s\n", m.Seq, label, content)
+		case content != "" && len(atts) > 0:
+			fmt.Fprintf(out, "#%d [%s] %s\n", m.Seq, label, content)
+			for _, att := range atts {
+				fmt.Fprintf(out, "  %s\n", formatSessionAttachmentLine(att))
+			}
+		case len(atts) > 0:
+			fmt.Fprintf(out, "#%d [%s] %s\n", m.Seq, label, formatSessionAttachmentLine(atts[0]))
+			for _, att := range atts[1:] {
+				fmt.Fprintf(out, "  %s\n", formatSessionAttachmentLine(att))
+			}
+		default:
+			fmt.Fprintf(out, "#%d [%s]\n", m.Seq, label)
+		}
 	}
 	return nil
 }
