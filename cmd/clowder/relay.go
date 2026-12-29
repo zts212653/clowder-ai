@@ -34,6 +34,7 @@ func runRelayCLI(args []string, out io.Writer) error {
 	maxFileBytes := fs.Int64("max-file-bytes", 0, "per-file plaintext size cap in bytes for relay room/peer blobs (0 = 20 MiB default, -1 = unlimited; or env CLOWDER_RELAY_MAX_FILE_BYTES)")
 	maxTotalBlobBytes := fs.Int64("max-total-blob-bytes", 0, "global encrypted blob disk cap in bytes across all rooms and peer files (0 = 2 GiB default; or env CLOWDER_RELAY_MAX_TOTAL_BLOB_BYTES)")
 	maxUploadPerIPDay := fs.Int64("max-upload-bytes-per-ip-day", 0, "per-IP daily relay upload quota in bytes (0 = 200 MiB default, -1 = unlimited; or env CLOWDER_RELAY_MAX_UPLOAD_BYTES_PER_IP_DAY)")
+	maxConnsPerIP := fs.Int("max-conns-per-ip", 0, "concurrent WebSocket connections allowed per source IP (0 = 256 default, -1 = unlimited; or env CLOWDER_RELAY_MAX_CONNS_PER_IP); a reverse proxy must pass the real client IP in X-Forwarded-For for this to apply")
 	telemetryDir := fs.String("telemetry-dir", "", "directory for anonymous usage telemetry SQLite store (default: sibling 'telemetry' dir beside rooms-dir; 'off' to disable)")
 	telemetryToken := fs.String("telemetry-token", "", "optional admin token enabling /relay/telemetry web dashboard (or env CLOWDER_RELAY_TELEMETRY_TOKEN)")
 	communityDir := fs.String("community-dir", "", "directory for Cat Social plaza SQLite store (default: sibling 'community' dir beside rooms-dir; 'off' to disable)")
@@ -101,6 +102,15 @@ func runRelayCLI(args []string, out io.Writer) error {
 	}
 	if uploadDay != 0 {
 		hub.SetRoomRateLimits(relay.RoomRateLimitOptions{UploadBytesPerIP: uploadDay})
+	}
+	connsPerIP := *maxConnsPerIP
+	if connsPerIP == 0 {
+		if raw := strings.TrimSpace(os.Getenv("CLOWDER_RELAY_MAX_CONNS_PER_IP")); raw != "" {
+			_, _ = fmt.Sscanf(raw, "%d", &connsPerIP)
+		}
+	}
+	if connsPerIP != 0 {
+		hub.SetMaxConnsPerIP(connsPerIP)
 	}
 	if tDir != "" && !strings.EqualFold(tDir, "off") && !strings.EqualFold(tDir, "false") && tDir != "0" {
 		if err := hub.EnableTelemetry(tDir); err != nil {
