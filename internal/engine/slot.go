@@ -412,8 +412,8 @@ func (e *Engine) releaseParallelTopic(topicID string) {
 	idle := e.releaseParallelFinalLocked(topicID)
 	e.mu.Unlock()
 	if idle {
-		e.settleWorkingTopicIfIdle(topicID)
 		e.tryDrainTopic(topicID)
+		e.settleWorkingTopicIfIdle(topicID)
 	}
 }
 
@@ -432,8 +432,8 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		if returnErr != nil {
 			e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", returnTarget), returnErr, "", idle)
 		} else if idle {
-			e.settleWorkingTopicIfIdle(topicID)
 			e.tryDrainTopic(topicID)
+			e.settleWorkingTopicIfIdle(topicID)
 		}
 		if returnErr != nil && !idle {
 			return
