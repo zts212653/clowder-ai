@@ -129,3 +129,14 @@ func TestRSIGoalSteerRefresh(t *testing.T) {
 		t.Fatal("manual goal must stay read-only")
 	}
 }
+func TestRSIDefaultTopicSpawnPrompt(t *testing.T) {
+	t.Parallel()
+	for _, endless := range []bool{true, false} {
+		var b strings.Builder
+		writeSystemLeadSection(&b, store.Agent{ID: "claude"}, store.Topic{EndlessMode: endless}, &store.Agent{ID: "claude"}, true, systemPromptShellVars{cliCmd: "clowder"}, systemCopyForLocale("zh-CN"))
+		out := b.String()
+		if got := strings.Contains(out, "clowder topic spawn \"") && strings.Contains(out, "--then"); got != endless {
+			t.Fatalf("endless=%v: unexpected topic spawn rule presence (%v): %s", endless, got, out)
+		}
+	}
+}
