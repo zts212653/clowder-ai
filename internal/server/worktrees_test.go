@@ -536,7 +536,7 @@ func TestRepoWorktreeContainerScan(t *testing.T) {
 			t.Fatal(err)
 		}
 		items := untrackedEntries(repos, projects)
-		if len(items) != 2 || !procutil.SamePath(items[0].Path, filepath.Join(dir, "left")) || !procutil.SamePath(items[1].Path, filepath.Join(dir, "run.log")) {
+		if len(items) != 2 || !procutil.SamePath(items[0].Path, procutil.ResolveParent(filepath.Join(dir, "left"))) || !procutil.SamePath(items[1].Path, procutil.ResolveParent(filepath.Join(dir, "run.log"))) {
 			t.Fatalf("%v: %+v", projects, items)
 		}
 	}

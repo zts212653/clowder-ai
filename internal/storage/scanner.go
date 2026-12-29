@@ -17,29 +17,16 @@ import (
 
 var rotated = regexp.MustCompile(`^server\.log\.[0-9]+$`)
 
-// Resolve the configured parent, never a cleanup target itself.
-func anchored(p string) string {
-	if !filepath.IsAbs(p) {
-		return p
-	}
-	p = filepath.Clean(p)
-	dir, err := resolveRoot(filepath.Dir(p))
-	if err != nil {
-		return p
-	}
-	return filepath.Join(dir, filepath.Base(p))
-}
-
 func cacheDir() string {
 	p, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	return anchored(filepath.Join(p, "clowder", "dsh-bridge"))
+	return procutil.ResolveParent(filepath.Join(p, "clowder", "dsh-bridge"))
 }
 
 func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
-	s.DataPath = anchored(s.DataPath)
+	s.DataPath = procutil.ResolveParent(s.DataPath)
 	db := filepath.Base(s.DataPath)
 	dir := filepath.Dir(s.DataPath)
 	items, err := os.ReadDir(dir)
@@ -82,11 +69,15 @@ func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
 		}
 	}
 	if s.ScratchRoots != nil {
+		localScratch := s.DataPath + ".scratch"
+		localScratchName := db + ".scratch"
 		for _, root := range s.ScratchRoots(ctx) {
-			if !procutil.SamePath(root, s.DataPath+".scratch") {
-				add("other", root, "")
-				out[len(out)-1].Name = root
+			if procutil.SamePath(root, localScratch) ||
+				(procutil.SamePath(filepath.Base(root), localScratchName) && procutil.SamePath(procutil.ResolveParent(root), localScratch)) {
+				continue
 			}
+			add("other", root, "")
+			out[len(out)-1].Name = root
 		}
 	}
 	add("backups", filepath.Join(dir, "library", "backups"), "library_backup")
@@ -207,7 +198,7 @@ func RootKey(p string) string {
 	if err != nil || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 		return ""
 	}
-	resolved, err := resolveRoot(p)
+	resolved, err := procutil.EvalPath(p)
 	if err != nil {
 		return ""
 	}
@@ -297,7 +288,7 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 		if !filepath.IsAbs(e.Path) {
 			continue
 		}
-		if p, err := resolveRoot(e.Path); err == nil {
+		if p, err := procutil.EvalPath(e.Path); err == nil {
 			w.roots[procutil.PathKey(p)] = true
 		} else {
 			w.roots[procutil.PathKey(e.Path)] = true
@@ -391,8 +382,8 @@ func (s *Snapshot) grantCleanup(e *Entry) {
 
 // Untracked inventories direct children without resolving a link to its target.
 func Untracked(parent string, registered map[string]bool) (out []Entry) {
-	dir := anchored(filepath.Join(parent, "worktrees"))
-	if _, err := os.Lstat(filepath.Join(parent, ".git")); !os.IsNotExist(err) {
+	dir := procutil.ResolveParent(filepath.Join(parent, "worktrees"))
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), ".git")); !os.IsNotExist(err) {
 		return nil
 	}
 	fi, err := os.Lstat(dir)
@@ -407,7 +398,7 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 
 // Derived inventories direct non-repository children, optionally matching a sibling prefix.
 func Derived(dir, prefix string, registered, worktrees map[string]bool) (out []Entry) {
-	dir = anchored(dir)
+	dir = procutil.ResolveParent(dir)
 	inContainer := worktrees == nil && strings.HasSuffix(strings.ToLower(filepath.Base(dir)), "-worktrees")
 	items, err := os.ReadDir(dir)
 	if err != nil {
@@ -527,7 +518,7 @@ func BuildCaches(ctx context.Context, containers []string) (out []Entry) {
 	if err != nil {
 		return nil
 	}
-	shared := anchored(strings.TrimSpace(string(raw)))
+	shared := procutil.ResolveParent(strings.TrimSpace(string(raw)))
 	add := func(p string) bool {
 		if !filepath.IsAbs(p) || procutil.IsUNCOrDevicePath(p) || !goCache(p) {
 			return false
@@ -561,9 +552,9 @@ func BuildCaches(ctx context.Context, containers []string) (out []Entry) {
 			}
 		}
 	}
-	visit(anchored(os.TempDir()), 1)
+	visit(procutil.ResolveParent(os.TempDir()), 1)
 	for _, p := range containers {
-		visit(anchored(p), 2)
+		visit(procutil.ResolveParent(p), 2)
 	}
 	return out
 }

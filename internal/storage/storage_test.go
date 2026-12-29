@@ -336,7 +336,7 @@ func TestCleanIsolatedGoCache(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
-	if got := anchored(root + string(filepath.Separator)); !procutil.SamePath(got, anchored(root)) {
+	if got := procutil.ResolveParent(root + string(filepath.Separator)); !procutil.SamePath(got, procutil.ResolveParent(root)) {
 		t.Fatalf("trailing separator changed root %q to %q", root, got)
 	}
 	cache := filepath.Join(root, "cache")
@@ -351,7 +351,7 @@ func TestCleanIsolatedGoCache(t *testing.T) {
 	}
 	s := Sources{DataPath: filepath.Join(t.TempDir(), "db"), Scope: ScopeBuild, BuildRoots: func(ctx context.Context) []Entry {
 		for _, e := range BuildCaches(ctx, []string{root}) {
-			if procutil.SamePath(e.Path, cache) {
+			if procutil.SamePath(e.Path, procutil.ResolveParent(cache)) {
 				return []Entry{e}
 			}
 		}
@@ -611,6 +611,19 @@ func TestStorageUntrackedLinkAndBudget(t *testing.T) {
 		if e.Name == "left" && (e.SizeState == SizeComplete || e.CleanKind != "") {
 			t.Fatal(v)
 		}
+	}
+
+	// A link shell inside a linked container must never fall through Reveal to its target repo.
+	linkedParent := filepath.Join(t.TempDir(), "linked-container")
+	directoryLink(t, dir, linkedParent)
+	linkedShell := filepath.Join(linkedParent, "shell")
+	v = scanRoots(t.Context(), Sources{}, []Entry{
+		{Group: "worktrees", Path: target},
+		{Group: "untracked", Path: linkedShell},
+	}, 100, nil)
+	m = Manager{current: v}
+	if err := m.Reveal(linkedShell, func(p string) error { t.Fatalf("revealed link target %q", p); return nil }); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("expected ErrUnsafe for link shell under linked container, got %v", err)
 	}
 }
 

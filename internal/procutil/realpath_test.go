@@ -96,6 +96,61 @@ func TestEvalPathBasic(t *testing.T) {
 	}
 }
 
+func TestResolveParent(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"", "relative/path", `\\server\share\dir`, `//server/share/dir`, `\\?\C:\Windows`} {
+		if got := ResolveParent(raw); got != raw {
+			t.Fatalf("ResolveParent(%q) = %q, want unchanged", raw, got)
+		}
+	}
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{realDir, outside} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(base, "alias")
+	if err := LinkDir(realDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	targetLink := filepath.Join(realDir, "target-link")
+	if err := LinkDir(outside, targetLink); err != nil {
+		t.Fatal(err)
+	}
+	evalReal, err := EvalPath(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveParent(base + string(filepath.Separator)); !SamePath(got, ResolveParent(base)) {
+		t.Fatalf("trailing separator changed ResolveParent: %q vs %q", got, ResolveParent(base))
+	}
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"linked parent", filepath.Join(alias, "clowder.db"), filepath.Join(evalReal, "clowder.db")},
+		{"missing intermediate under linked parent", filepath.Join(alias, "newsub", "clowder.db"), filepath.Join(evalReal, "newsub", "clowder.db")},
+		{"preserves final link target", filepath.Join(alias, "target-link"), filepath.Join(evalReal, "target-link")},
+	} {
+		if got := ResolveParent(tc.in); !SamePath(got, tc.want) {
+			t.Errorf("%s: ResolveParent(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		dangling := filepath.Join(base, "dangling")
+		if err := os.Symlink(filepath.Join(base, "does-not-exist"), dangling); err != nil {
+			t.Fatal(err)
+		}
+		in := filepath.Join(dangling, "child")
+		if got := ResolveParent(in); got != in {
+			t.Fatalf("dangling symlink parent was skipped: got %q, want %q", got, in)
+		}
+	}
+}
+
 func TestResolveWindowsVolumePath(t *testing.T) {
 	t.Parallel()
 

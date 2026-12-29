@@ -32,7 +32,6 @@ func volume(p string) (Volume, error) {
 
 // EvalSymlinks can leave directory junctions unresolved. Ask Windows for the
 // final path of the opened root, including any junctions in its parent chain.
-func resolveRoot(p string) (string, error) { return inspectRoot(p, nil) }
 func inspectRoot(p string, info *os.FileInfo) (string, error) {
 	f, err := os.Open(p)
 	if err != nil {

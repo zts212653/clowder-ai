@@ -17,22 +17,27 @@ import (
 // Separate instances must never classify each other's topics as orphans.
 func ScratchRoots(data string, projects []store.Project) []string {
 	if data == "" {
-		return []string{filepath.Join(os.TempDir(), "clowder-scratch")}
+		return []string{procutil.ResolveParent(filepath.Join(os.TempDir(), "clowder-scratch"))}
 	}
 	db, err := filepath.Abs(data)
 	if err != nil {
 		return nil
 	}
+	db = procutil.ResolveParent(db)
 	local := db + ".scratch"
 	key := fmt.Sprintf("%.8x", sha256.Sum256([]byte(procutil.PathKey(db))))
 	var roots []string
 	seen := map[string]bool{}
 	for _, p := range projects {
-		vol := filepath.VolumeName(p.Path)
-		if vol == "" || strings.EqualFold(vol, filepath.VolumeName(local)) || procutil.IsUNCOrDevicePath(p.Path) || !filepath.IsAbs(p.Path) {
+		if procutil.IsUNCOrDevicePath(p.Path) || !filepath.IsAbs(p.Path) {
 			continue
 		}
-		for _, base := range []string{vol + string(os.PathSeparator), filepath.Dir(p.Path)} {
+		proj := procutil.ResolveParent(p.Path)
+		vol := filepath.VolumeName(proj)
+		if vol == "" || strings.EqualFold(vol, filepath.VolumeName(local)) {
+			continue
+		}
+		for _, base := range []string{vol + string(os.PathSeparator), filepath.Dir(proj)} {
 			path := filepath.Join(base, ".clowder-scratch", key)
 			if k := procutil.PathKey(path); !seen[k] {
 				roots = append(roots, path)

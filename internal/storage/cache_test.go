@@ -87,7 +87,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 	if err := m2.Reveal(db, func(string) error { return nil }); !errors.Is(err, ErrUnsafe) {
 		t.Fatalf("cached Reveal must be rejected (R2), got %v", err)
 	}
-	if _, err := m2.Clean(t.Context(), src, Target{Kind: "rotated_log", Path: anchored(logPath)}); !errors.Is(err, ErrUnsafe) {
+	if _, err := m2.Clean(t.Context(), src, Target{Kind: "rotated_log", Path: procutil.ResolveParent(logPath)}); !errors.Is(err, ErrUnsafe) {
 		t.Fatalf("forged Clean must be rejected, got %v", err)
 	}
 
@@ -130,7 +130,7 @@ func TestStorageCacheRestoreSecurityAndRefresh(t *testing.T) {
 
 	// Exercise unexpanded temp paths (including Windows short names) through cleanup and reopen.
 	before := m2.Snapshot()
-	if _, err := m2.Clean(t.Context(), src, Target{Kind: "rotated_log", Path: anchored(logPath)}); err != nil {
+	if _, err := m2.Clean(t.Context(), src, Target{Kind: "rotated_log", Path: procutil.ResolveParent(logPath)}); err != nil {
 		t.Fatal(err)
 	}
 	m2.Close()

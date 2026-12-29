@@ -137,7 +137,7 @@ func untrackedEntries(repos []discoveredRepo, projects []store.Project) (out []s
 		}
 	}
 	for _, r := range repos {
-		if r.container == "" && r.exact && procutil.SamePath(r.project.Path, r.path) {
+		if r.container == "" && r.exact && procutil.SamePath(procutil.ResolveParent(r.project.Path), procutil.ResolveParent(r.path)) {
 			out = append(out, storage.Derived(filepath.Dir(r.path), filepath.Base(r.path)+"-", registered, worktrees)...)
 		}
 	}

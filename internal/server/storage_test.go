@@ -401,3 +401,80 @@ func TestStorageTierRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageLinkedParentScratchParity(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	base := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(key, base)
+	}
+	realDir, outside := filepath.Join(base, "real"), filepath.Join(base, "outside")
+	for _, d := range []string{realDir, outside} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliasDir := filepath.Join(base, "alias")
+	if err := procutil.LinkDir(realDir, aliasDir); err != nil {
+		t.Fatal(err)
+	}
+	realDB, aliasDB := filepath.Join(realDir, "clowder.db"), filepath.Join(aliasDir, "clowder.db")
+	for p, body := range map[string]string{
+		realDB: "db",
+		filepath.Join(realDB+".scratch", "t", "log"): "payload",
+		filepath.Join(outside, "secret"):             "keep",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{store: st}
+	s.SetCommonsDataPath(aliasDB)
+	src := s.storageSources()
+	src.Scope = storage.ScopeClowder
+	snap, err := src.Scan(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantScratch := procutil.ResolveParent(realDB + ".scratch")
+	matches := 0
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, wantScratch) || strings.HasSuffix(e.Name, "clowder.db.scratch") {
+			matches++
+			if e.Name != "clowder.db.scratch" || !procutil.SamePath(e.Path, wantScratch) || e.Bytes != 7 {
+				t.Fatalf("unexpected scratch entry: %+v", e)
+			}
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("expected 1 deduplicated instance scratch entry, got %d (%+v)", matches, snap.Entries)
+	}
+
+	// Replacing .scratch itself with a link must still be rejected without dereferencing.
+	if err := os.RemoveAll(realDB + ".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := procutil.LinkDir(outside, realDB+".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if roots := src.ScratchRoots(ctx); len(roots) != 0 {
+		t.Fatalf("SafeScratchRoot accepted linked scratch root: %v", roots)
+	}
+	snap, err = src.Scan(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, wantScratch) && (e.Bytes != 0 || e.SkippedCount == 0) {
+			t.Fatalf("linked .scratch should be skipped without reading target: %+v", e)
+		}
+	}
+}
