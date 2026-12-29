@@ -28,6 +28,12 @@ export interface SizeBox {
   height: number;
 }
 
+/** Top-left corner owned by the native macOS window buttons, which paint above the webview. */
+export interface WindowButtonArea {
+  right: number;
+  bottom: number;
+}
+
 export interface TooltipPosition {
   x: number;
   y: number;
@@ -184,12 +190,14 @@ export function shouldInterceptTooltipElement(
 
 /**
  * Computes clamped fixed-viewport coordinates, preferring above the anchor and
- * flipping below when top space is insufficient.
+ * flipping below when top space is insufficient or the tooltip would slide under
+ * the native window buttons.
  */
 export function computeTooltipPosition(
   anchor: RectBox,
   tip: SizeBox,
   viewport: SizeBox,
+  windowButtons: WindowButtonArea | null = null,
   pad = TOOLTIP_VIEWPORT_PAD_PX,
   gap = TOOLTIP_ANCHOR_GAP_PX,
 ): TooltipPosition {
@@ -203,7 +211,8 @@ export function computeTooltipPosition(
   let placement: "top" | "bottom" = "top";
   let y = topY;
 
-  if (topY < pad) {
+  const minTopY = windowButtons && x < windowButtons.right ? Math.max(pad, windowButtons.bottom) : pad;
+  if (topY < minTopY) {
     if (bottomY + tip.height <= viewport.height - pad || viewport.height - anchor.bottom >= anchor.top) {
       placement = "bottom";
       y = bottomY;
@@ -214,6 +223,15 @@ export function computeTooltipPosition(
   y = Math.round(Math.max(pad, Math.min(maxY, y)));
 
   return { x, y, placement };
+}
+
+/** Null in browsers, on Windows/Linux, and in macOS fullscreen (the spacer collapses to 0 width). */
+function readWindowButtonArea(): WindowButtonArea | null {
+  const spacer = document.querySelector(".dt-mac-traffic-spacer");
+  const bar = spacer?.closest(".desktop-titlebar");
+  if (!spacer || !bar) return null;
+  const { width, right } = spacer.getBoundingClientRect();
+  return width > 0 ? { right, bottom: bar.getBoundingClientRect().bottom } : null;
 }
 
 function isAnchorHiddenByStyle(anchor: Element): boolean {
@@ -252,6 +270,7 @@ export function repositionTooltipElement(
     },
     { width: tipRect.width, height: tipRect.height },
     { width: window.innerWidth, height: window.innerHeight },
+    readWindowButtonArea(),
   );
   const nextX = `${pos.x}px`;
   const nextY = `${pos.y}px`;
