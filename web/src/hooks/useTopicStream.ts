@@ -469,6 +469,13 @@ function useTopicPagination(params: {
   return { loadOlderMessages, loadMessagesToSeq, backfillToAnchor };
 }
 
+type LastReadSyncState = {
+  topicId: string;
+  seq: number;
+  updatedAt: string;
+  attempts: number;
+};
+
 function useAuthoritativeTopicRead(params: {
   activeViewedTopicId: string | null;
   activeTopic: Topic | null;
@@ -476,7 +483,7 @@ function useAuthoritativeTopicRead(params: {
   topicMessages: TopicMessagesState;
   creatingNewTopicRef: React.RefObject<boolean>;
   manuallyUnreadTopicId?: string | null;
-  lastReadSyncRef: React.MutableRefObject<{ topicId: string; seq: number } | null>;
+  lastReadSyncRef: React.MutableRefObject<LastReadSyncState | null>;
   markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
 }) {
   const {
@@ -515,8 +522,10 @@ function useAuthoritativeTopicRead(params: {
     const needsSync = topicNeedsReadSync(viewedTopic);
     const hasNewIncoming = authoritativeReadState.maxIncoming > (viewedTopic.lastReadSeq ?? 0);
     if (!needsSync && !hasNewIncoming) return;
+    const viewedUpdatedAt = viewedTopic.updatedAt || "";
     const prev = lastReadSyncRef.current;
-    if (prev && prev.topicId === activeViewedTopicId && prev.seq >= targetSeq) return;
+    const sameSeqSynced = Boolean(prev && prev.topicId === activeViewedTopicId && prev.seq >= targetSeq);
+    if (sameSeqSynced && (prev!.updatedAt === viewedUpdatedAt || prev!.attempts >= 2)) return;
     const inFlight = inFlightReadRef.current;
     if (inFlight && inFlight.topicId === activeViewedTopicId && inFlight.seq >= targetSeq) return;
     const req = { topicId: activeViewedTopicId, seq: targetSeq };
@@ -526,7 +535,14 @@ function useAuthoritativeTopicRead(params: {
       if (ok !== false) {
         const cur = lastReadSyncRef.current;
         if (!cur || cur.topicId !== activeViewedTopicId || cur.seq < targetSeq) {
-          lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq };
+          lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq, updatedAt: viewedUpdatedAt, attempts: 1 };
+        } else if (cur.seq === targetSeq && cur.updatedAt !== viewedUpdatedAt) {
+          lastReadSyncRef.current = {
+            topicId: activeViewedTopicId,
+            seq: targetSeq,
+            updatedAt: viewedUpdatedAt,
+            attempts: cur.attempts + 1,
+          };
         }
       }
     });
@@ -550,7 +566,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
   topicMessagesRef.current = topicMessages;
   const paginationEpochRef = useRef(0);
   const paginationLockRef = useRef<{ topicId: string; token: number } | null>(null);
-  const lastReadSyncRef = useRef<{ topicId: string; seq: number } | null>(null);
+  const lastReadSyncRef = useRef<LastReadSyncState | null>(null);
   const [topicActive, setTopicActive] = useState<TopicActiveState>({
     topicId: null, agents: [], states: {},
   });

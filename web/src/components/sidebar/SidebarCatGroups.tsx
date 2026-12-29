@@ -20,6 +20,8 @@ interface SidebarCatGroupsSectionProps {
   friendsByDeviceId?: Map<string, FriendView>;
   topicPendingCounts?: Map<string, number>;
   activeTopicId: string | null;
+  activeViewedTopicId?: string | null;
+  manuallyUnreadTopicId?: string | null;
   isTopicSelectionAllowed: boolean;
   mattersCollapsed?: boolean;
   onToggleMattersCollapsed?: () => void;
@@ -220,6 +222,8 @@ export function SidebarCatGroupsSection({
   friendsByDeviceId,
   topicPendingCounts,
   activeTopicId,
+  activeViewedTopicId = null,
+  manuallyUnreadTopicId = null,
   isTopicSelectionAllowed,
   mattersCollapsed = false,
   onToggleMattersCollapsed,
@@ -238,9 +242,11 @@ export function SidebarCatGroupsSection({
         friendsByDeviceId,
         topicPendingCounts,
         activeTopicId,
+        activeViewedTopicId,
+        manuallyUnreadTopicId,
         isTopicSelectionAllowed,
       }),
-    [topics, friendsByDeviceId, topicPendingCounts, activeTopicId, isTopicSelectionAllowed],
+    [topics, friendsByDeviceId, topicPendingCounts, activeTopicId, activeViewedTopicId, manuallyUnreadTopicId, isTopicSelectionAllowed],
   );
 
   const summary = useMemo(() => summarizeSocialSection(matterItems), [matterItems]);

@@ -337,6 +337,7 @@ export function buildSidebarSocialBuckets(args: {
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId: string | null;
+  activeViewedTopicId?: string | null;
   isTopicSelectionAllowed: boolean;
   manuallyUnreadTopicId?: string | null;
 }): SidebarSocialBuckets {
@@ -348,6 +349,7 @@ export function buildSidebarSocialBuckets(args: {
     friendsByDeviceId,
     topicPendingCounts,
     activeTopicId,
+    activeViewedTopicId = null,
     isTopicSelectionAllowed,
     manuallyUnreadTopicId = null,
   } = args;
@@ -362,15 +364,21 @@ export function buildSidebarSocialBuckets(args: {
   const socialItems: SidebarSocialItem[] = [];
   const matterItems: SidebarSocialItem[] = [];
 
-  const buildTopicState = (tp: Topic | undefined, topicId: string, extraWorking = false) => {
+  const buildTopicState = (
+    tp: Topic | undefined,
+    topicId: string,
+    extraWorking = false,
+    isSocialChat = true,
+  ) => {
+    const isManualUnread = Boolean(manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId);
+    const isActivelyViewed = Boolean(
+      !isManualUnread && activeViewedTopicId && topicId && topicId === activeViewedTopicId,
+    );
     const rawUnread = tp?.unreadCount ?? 0;
-    const unread =
-      manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId
-        ? Math.max(1, rawUnread)
-        : rawUnread;
+    const unread = isManualUnread ? Math.max(1, rawUnread) : isActivelyViewed ? 0 : rawUnread;
     const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
     const isError = tp?.status === "error";
-    const isNeedsReply = tp?.status === "needs_reply";
+    const isNeedsReply = !(isActivelyViewed && isSocialChat) && tp?.status === "needs_reply";
     return {
       unread,
       pendingApprovals,
@@ -455,7 +463,7 @@ export function buildSidebarSocialBuckets(args: {
         friendDeviceId,
         peerAvatar: friend?.avatar || "",
         name: tp.title,
-        ...buildTopicState(tp, tp.id),
+        ...buildTopicState(tp, tp.id, false, false),
         activityAt: getTopicActivityTimestamp(tp),
       });
     }

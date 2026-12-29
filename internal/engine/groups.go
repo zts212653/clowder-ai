@@ -294,10 +294,10 @@ func (e *Engine) DeliverGroupIncoming(ctx context.Context, in GroupIncomingDeliv
 	if err != nil {
 		return store.Message{}, err
 	}
-	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: created})
 	if in.MentionedMe && !in.FromMe && !in.IsRenameOrSystem {
 		e.markGroupMentionedMe(ctx, tp.ID, senderName)
 	}
+	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: created})
 	if fresh, gerr := e.store.GetTopic(ctx, tp.ID); gerr == nil {
 		e.broker.Publish(GlobalTopicKey, SSEEvent{Type: "topic_updated", Data: fresh})
 	}

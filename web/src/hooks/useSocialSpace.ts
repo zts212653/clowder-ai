@@ -112,14 +112,15 @@ export function useSocialHubCoordination(params: {
   friendsDeviceId: string;
   incomingRequestsCount: number;
   topicPendingCounts: Map<string, number>;
+  activeViewedTopicId: string | null;
   manuallyUnreadTopicId: string | null;
   refreshFriends: () => Promise<void>;
   refreshGroups: () => Promise<void>;
 }) {
   const {
     nav, topics, activeTopic, isActiveSocialChat, groupsSnapshot, friends,
-    friendsDeviceId, incomingRequestsCount, topicPendingCounts, manuallyUnreadTopicId,
-    refreshFriends, refreshGroups,
+    friendsDeviceId, incomingRequestsCount, topicPendingCounts, activeViewedTopicId,
+    manuallyUnreadTopicId, refreshFriends, refreshGroups,
   } = params;
   const { openSecondaryView, setSecondaryView, setFriendsSubTab, setActiveTopicId, spaceMemoryRef, navFlagsRef } = nav;
 
@@ -136,13 +137,14 @@ export function useSocialHubCoordination(params: {
         friendsByDeviceId,
         topicPendingCounts,
         activeTopicId: nav.activeTopicId,
+        activeViewedTopicId,
         isTopicSelectionAllowed: nav.friendsOpen && nav.friendsSubTab === "chats",
         manuallyUnreadTopicId,
       }),
     [
       groupsSnapshot?.groups, groupsSnapshot?.myDeviceId, friendsDeviceId, topics,
-      friendsByDeviceId, topicPendingCounts, nav.activeTopicId, nav.friendsOpen, nav.friendsSubTab,
-      manuallyUnreadTopicId,
+      friendsByDeviceId, topicPendingCounts, nav.activeTopicId, activeViewedTopicId,
+      nav.friendsOpen, nav.friendsSubTab, manuallyUnreadTopicId,
     ],
   );
   const socialItemsRef = useRef(socialItems);

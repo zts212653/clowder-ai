@@ -55,6 +55,7 @@ interface SidebarProps {
   onEnsureArchivedTopics?: () => void;
   agents?: Agent[];
   activeTopicId: string | null;
+  activeViewedTopicId?: string | null;
   chatViewActive?: boolean;
   newTopicActive?: boolean;
   inboxActive?: boolean;
@@ -622,6 +623,8 @@ export function Sidebar(props: SidebarProps) {
             friendsByDeviceId={friendsByDeviceId}
             topicPendingCounts={props.topicPendingCounts}
             activeTopicId={props.activeTopicId}
+            activeViewedTopicId={props.activeViewedTopicId}
+            manuallyUnreadTopicId={props.manuallyUnreadTopicId}
             isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
             mattersCollapsed={ctrl.state.sectionCollapsed.matters}
             onToggleMattersCollapsed={() => ctrl.state.toggleSectionCollapsed("matters")}

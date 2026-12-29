@@ -238,6 +238,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
     friendsDeviceId: extras.friendsSnapshot?.deviceId ?? "",
     incomingRequestsCount: extras.friendsSnapshot?.incomingRequests?.length ?? 0,
     topicPendingCounts: windowState.topicPendingCounts,
+    activeViewedTopicId: windowState.activeViewedTopicId,
     manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     refreshFriends: extras.refreshFriends,
     refreshGroups: extras.refreshGroups,
