@@ -85,6 +85,8 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
   projects: Project[];
   messages: Message[];
   messagesLoaded: boolean;
+  messagesLoadError?: boolean;
+  onRetryLoadMessages?: () => void;
   messagesAuthoritative?: boolean;
   messagesSyncEpoch?: number;
   hasMoreMessages?: boolean;
@@ -569,6 +571,8 @@ function ChatPaneTimelineSlot({
       topic={topic}
       messagesCount={messages.length}
       messagesLoaded={messagesLoaded}
+      messagesLoadError={props.messagesLoadError}
+      onRetryLoadMessages={props.onRetryLoadMessages}
       agents={agents}
       mentionAgents={timelineMentionAgents}
       agentMap={derived.agentMap}

@@ -311,7 +311,7 @@ export const topicsApi = {
   // Messages, Decisions & Routing
   listMessages: (
     topicId: string,
-    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; afterSeq?: number; steps?: "summary" },
+    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; afterSeq?: number; steps?: "summary"; timeoutMs?: number },
   ) => {
     const qs = new URLSearchParams();
     if (opts?.compact) qs.set("compact", "1");
@@ -327,7 +327,7 @@ export const topicsApi = {
       queue?: TopicQueueSnapshot;
       hasMore?: boolean;
       oldestSeq?: number;
-    }>(`/api/v1/topics/${encodeURIComponent(topicId)}/messages${suffix}`);
+    }>(`/api/v1/topics/${encodeURIComponent(topicId)}/messages${suffix}`, opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : undefined);
   },
   getMessageSteps: (topicId: string, messageId: string) =>
     req<{

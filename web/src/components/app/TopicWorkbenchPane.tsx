@@ -292,6 +292,8 @@ function TopicChatSlot(
       projects={workspace.projects}
       messages={displayedMessages}
       messagesLoaded={stream.resolvedTopicMessagesLoaded}
+      messagesLoadError={stream.resolvedTopicMessagesLoadError}
+      onRetryLoadMessages={stream.retryLoadMessages}
       messagesAuthoritative={stream.resolvedTopicMessagesAuthoritative}
       messagesSyncEpoch={stream.resolvedTopicMessagesSyncEpoch}
       hasMoreMessages={stream.resolvedHasMoreMessages}
