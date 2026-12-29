@@ -8,7 +8,7 @@ import {
   resolveFriendOutboundResendInfo,
   type FriendOutboundResendInfo,
 } from "../lib/friendDm";
-import { effectiveReplyPolicy, isDeviceDMMessage } from "../lib/friendPrivacy";
+import { effectiveReplyPolicy, isDeviceDMMessage, isFriendDMMessage } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
@@ -120,8 +120,7 @@ function TimelineDmItem({
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
   const isDeviceDM = isDeviceDMMessage(dm);
-  const isFriendDM =
-    !isDeviceDM && (dm.peerTopicId?.startsWith("friend:") || dm.eventMeta?.eventType === "friend_message");
+  const isFriendDM = !isDeviceDM && isFriendDMMessage(dm);
   const showAutoAllowBadge = !isDeviceDM && isAutoAuthorizedFriendOutbound(dm);
   const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
   const friendAlreadyTightened =
@@ -131,11 +130,7 @@ function TimelineDmItem({
       isDeviceDM ? (
         <DevicePeerTopicChip peerTopicId={dm.peerTopicId} peerLabel={peerLabel} />
       ) : isFriendDM ? (
-        <FriendPeerTopicChip
-          peerTopicId={dm.peerTopicId}
-          peerLabel={peerLabel}
-          onSelectTopic={onSelectTopic ? (tp) => onSelectTopic(tp.id) : undefined}
-        />
+        <FriendPeerTopicChip peerLabel={peerLabel} />
       ) : onSelectTopic ? (
         <button
           type="button"

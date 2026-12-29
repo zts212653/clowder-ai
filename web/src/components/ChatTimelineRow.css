@@ -573,12 +573,6 @@
   word-break: break-word;
 }
 
-.dm-peer-topic.is-removed {
-  color: var(--ink-3);
-  background: var(--selected);
-  cursor: default;
-}
-
 .dm-peer-topic.is-device {
   display: inline-flex;
   align-items: center;

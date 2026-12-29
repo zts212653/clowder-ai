@@ -765,14 +765,9 @@
   border-radius: 5px;
 }
 
-.m-dm-peer-btn:disabled {
-  opacity: 0.7;
-}
-
-.m-dm-peer-btn.is-removed {
-  color: var(--ink-3);
-  background: var(--selected);
-  cursor: default;
+span.m-dm-peer-btn {
+  color: var(--ink-2);
+  background: var(--paper);
 }
 
 .m-dm-item-body {

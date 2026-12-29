@@ -1,4 +1,4 @@
-import { FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
+import { DevicePeerTopicChip, FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
 import { ChevronRight, MessageSquare } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import {
@@ -10,12 +10,11 @@ import {
   type Attachment,
   type CatGroupMember,
   type Message,
-  type Topic,
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
-import { isFriendDMMessage } from "../../lib/friendPrivacy";
+import { isDeviceDMMessage, isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/messageCopy";
@@ -297,7 +296,6 @@ export interface MobileDmGroupRowProps {
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onFillComposer: (text: string) => void;
   onSelectTopic: (topicId: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
 }
 
 
@@ -310,7 +308,6 @@ function MobileDmEntryCard({
   onOpenLightbox,
   onFillComposer,
   onSelectTopic,
-  onSelectFriendTopic,
 }: {
   dm: Message;
   topicId: string;
@@ -320,7 +317,6 @@ function MobileDmEntryCard({
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onFillComposer: (text: string) => void;
   onSelectTopic: (topicId: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
 }) {
   const { L } = useI18n();
   const fromName =
@@ -332,22 +328,22 @@ function MobileDmEntryCard({
     ? (agentById.get(dm.recipientAgentId)?.displayName ?? dm.recipientAgentId)
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
-  const isFriendDM = isFriendDMMessage(dm);
-  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+  const isDeviceDM = isDeviceDMMessage(dm);
+  const isFriendDM = !isDeviceDM && isFriendDMMessage(dm);
+  const showAutoAllowBadge = !isDeviceDM && isAutoAuthorizedFriendOutbound(dm);
   const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
-  const peerChip = dm.peerTopicId ? (
-    isFriendDM ? (
-      <FriendPeerTopicChip className="m-dm-peer-btn"
-        peerTopicId={dm.peerTopicId}
-        peerLabel={peerLabel}
-        onSelectTopic={onSelectFriendTopic}
-      />
-    ) : (
-      <button type="button" className="m-dm-peer-btn" onClick={() => onSelectTopic(dm.peerTopicId!)}>
-        {peerLabel}
-      </button>
-    )
-  ) : null;
+  const peerChip =
+    dm.peerTopicId && peerLabel ? (
+      isDeviceDM ? (
+        <DevicePeerTopicChip className="m-dm-peer-btn" peerTopicId={dm.peerTopicId} peerLabel={peerLabel} />
+      ) : isFriendDM ? (
+        <FriendPeerTopicChip className="m-dm-peer-btn" peerLabel={peerLabel} />
+      ) : (
+        <button type="button" className="m-dm-peer-btn" onClick={() => onSelectTopic(dm.peerTopicId!)}>
+          {peerLabel}
+        </button>
+      )
+    ) : null;
   return (
     <div className="m-dm-item">
       <div className="m-dm-item-head">
@@ -413,7 +409,6 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
   onOpenLightbox,
   onFillComposer,
   onSelectTopic,
-  onSelectFriendTopic,
 }: MobileDmGroupRowProps) {
   const { L } = useI18n();
   const { foldTitle, streaming, preview } = resolveDmGroupSummary(messages, agentById, L, summarizeDMPreview);
@@ -439,7 +434,6 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
             onOpenLightbox={onOpenLightbox}
             onFillComposer={onFillComposer}
             onSelectTopic={onSelectTopic}
-            onSelectFriendTopic={onSelectFriendTopic}
           />
         ))}
       </div>
