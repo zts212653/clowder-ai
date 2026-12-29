@@ -532,11 +532,6 @@
   font-weight: 500;
   color: var(--ink-strong);
   flex-shrink: 0;
-  transition: transform 0.14s ease;
-}
-
-.general-row-title.is-easter-nudge {
-  transform: scale(1.04);
 }
 
 .general-beta-tag {

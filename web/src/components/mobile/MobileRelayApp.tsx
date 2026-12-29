@@ -27,6 +27,7 @@ import {
   EvolutionDetailOpenerContext,
   type EvolutionDetailOpenOptions,
 } from "../EvolutionApprovalParts";
+import { IcedAmericanoHost } from "../IcedAmericanoHost";
 import { MobileChatsTab } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
@@ -695,6 +696,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
           </EvolutionDetailOpenerContext.Provider>
         </TopicLinkProvider>
       </UIStyleContext.Provider>
+      <IcedAmericanoHost />
     </I18nContext.Provider>
   );
 }

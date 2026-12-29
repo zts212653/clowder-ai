@@ -5,7 +5,7 @@ import {
   KEHAO_PR_NUMBERS,
   buildPrBarcode,
   closeIcedAmericanoEasterEgg,
-  createTapStreak,
+  tapIcedAmericano,
   getIcedAmericanoState,
   isIcedAmericanoUnlocked,
   openIcedAmericanoEasterEgg,
@@ -15,22 +15,20 @@ import {
   unlockIcedAmericano,
 } from "../src/lib/icedAmericanoEasterEgg.ts";
 
-test("createTapStreak fires at target within sliding window and resets after timeout", () => {
-  let clock = 1000;
-  const streak = createTapStreak({ target: 3, windowMs: 1600, now: () => clock });
-
-  assert.deepEqual(streak.tap(), { count: 1, triggered: false });
-  clock += 500;
-  assert.deepEqual(streak.tap(), { count: 2, triggered: false });
-  clock += 2000; // exceeds windowMs -> restarts at 1
-  assert.deepEqual(streak.tap(), { count: 1, triggered: false });
-  clock += 400;
-  assert.deepEqual(streak.tap(), { count: 2, triggered: false });
-  clock += 400;
-  assert.deepEqual(streak.tap(), { count: 3, triggered: true });
-  // Resets cleanly after triggering
-  clock += 100;
-  assert.deepEqual(streak.tap(), { count: 1, triggered: false });
+test("only consecutive taps on the same coffee or version label open the easter egg", () => {
+  const other = {} as HTMLElement;
+  for (const [source, target, gap] of [["emote", 3, 1600], ["version", 5, 2200]] as const) {
+    const el = {} as HTMLElement;
+    tapIcedAmericano(el, source, 0);
+    tapIcedAmericano(other, source, gap + 1);
+    for (let i = 1; i < target; i++) tapIcedAmericano(el, source, gap + i);
+    assert.equal(getIcedAmericanoState().open, false);
+    tapIcedAmericano(el, source, gap + target);
+    assert.equal(getIcedAmericanoState().open, true);
+    closeIcedAmericanoEasterEgg();
+    tapIcedAmericano(el, source, gap + target + 1);
+    assert.equal(getIcedAmericanoState().open, false);
+  }
 });
 
 test("unlockIcedAmericano persists to localStorage and notifies subscribers only on first transition", () => {
