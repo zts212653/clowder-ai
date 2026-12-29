@@ -92,6 +92,16 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
   return { tone: "ok", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
+function verdictTone(verdict) {
+  return /淘汰|回退|死路|失败|拒绝|驳回|失格|未通过|不通过/.test(verdict)
+    ? "danger"
+    : /未晋级|矛盾|保留|待/.test(verdict)
+      ? "amber"
+      : /冠军|晋级|通过|生效/.test(verdict)
+        ? "green"
+        : "blue";
+}
+
 function parseEpochs(lines) {
   const blocks = [];
   let cur = null;
@@ -106,24 +116,20 @@ function parseEpochs(lines) {
     const roleIdx = t.headers.findIndex((h) => h.toLowerCase() === "role");
     const vIdx = t.headers.findIndex((h) => /^(裁决|verdict|status)$/i.test(h));
     const cols = t.headers.filter((_, i) => i !== roleIdx);
+    const verdictIndex = vIdx >= 0 ? cols.indexOf(t.headers[vIdx])
+      : /^(?:结果|判定|结论|裁定)$/.test(cols.at(-1)) ? cols.length - 1 : -1;
     const rows = t.rows.map((cells) => {
       const role = roleIdx >= 0 ? (cells[roleIdx] ?? "").toLowerCase() : "";
       const verdict = vIdx >= 0 ? (cells[vIdx] ?? "") : "";
-      const vTone = /淘汰|回退|死路|失败|拒绝|驳回|失格|未通过|不通过/.test(verdict)
-        ? "danger"
-        : /未晋级|矛盾|保留|待/.test(verdict)
-          ? "amber"
-          : /冠军|晋级|通过|生效/.test(verdict)
-            ? "green"
-            : "blue";
+      const visible = cells.filter((_, i) => i !== roleIdx);
       return {
-        cells: cells.filter((_, i) => i !== roleIdx),
+        cells: visible,
         failed: !PENDING_RE.test(verdict) && NEGATIVE_RE.test(verdict),
-        vTone,
+        vTone: verdictTone(visible[verdictIndex]),
         cls: role === "champ" || /当前冠军|新冠军|当前基线/.test(verdict) ? "is-champ" : role === "rejected" || /已物理回退|破底线|误判|拦截/.test(verdict) ? "is-rejected" : "",
       };
     });
-    return { name: b.name, rule: b.rule, cols, rows };
+    return { name: b.name, rule: b.rule, cols, rows, verdictIndex };
   });
 }
 
@@ -156,6 +162,7 @@ export function parseEvolutionMarkdown(markdown) {
   const sec = (re) => sections.find((s) => re.test(s.title))?.lines ?? [];
   const rounds = tableObjs(sec(/轮次|round|spectrum/i)).map((o) => ({
     id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "同层调参", result: o.result || "", note: o.note || "",
+    proxy: o.proxy_delta || "", truth: o.truth_delta || "",
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
@@ -186,54 +193,186 @@ export function parseEvolutionMarkdown(markdown) {
   };
 }
 
+const SHORT_VALUE = /^(?:#\d+|第\d+名|[+−-]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:%|‰|×|x|[μµunm]?s|[kmgt]?i?b(?:\/s)?|qps|tok\/s|\/\s*\d+)?)$/i;
+
+function epochTable(ep) {
+  const columns = ep.cols.map((_, i) => {
+    const values = ep.rows.map(r => r.cells[i]).filter(v => v && !/^(?:—|–|-|N\/A)$/i.test(v));
+    const verdict = i === ep.verdictIndex;
+    const numeric = !verdict && values.length && values.every(v => v.length <= 20 && SHORT_VALUE.test(v));
+    return { verdict, cls: numeric ? "n" : values.some(v => v.length > 24) ? "col-long" : "" };
+  });
+  const headers = ep.cols.map((c, i) => `<th class="${columns[i].cls}">${esc(c)}</th>`).join("");
+  const rows = ep.rows.map(r => {
+    const cells = r.cells.map((v, i) => {
+      const col = columns[i];
+      const cls = col?.verdict ? `is-${r.vTone}` : col?.cls || "";
+      return `<td data-label="${esc(ep.cols[i])}"${col?.verdict && col.cls ? ' data-long=""' : ""} class="${cls}">${esc(v)}</td>`;
+    });
+    return `<tr class="${r.cls}">${cells.join("")}</tr>`;
+  });
+  const table = `<div class="epoch"><div class="epoch-h row"><strong>${esc(ep.name)}</strong><span class="meta">${esc(ep.rule)}</span></div>
+<table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  return /封存|归档|sealed|archive/i.test(ep.name)
+    ? `<details><summary>${esc(ep.name)} · ${rows.length} 条</summary>${table}</details>` : table;
+}
+
+function measure(value) {
+  const m = value?.match(/^([+−-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([%‰×a-zA-Zμµ/]+)?$/);
+  const n = Number(m?.[1].replace("−", "-"));
+  return Number.isFinite(n) ? { n, unit: m[2] || "" } : null;
+}
+
+function northStar({ baseline, current, target, metric }) {
+  if (!baseline && !current && !target) return "";
+  const [a, b, c] = [baseline, current, target].map(measure);
+  const labels = [["起点基线", baseline], ["现役冠军", current], ["目标靶值", target]];
+  let change = "", bar = "";
+  if (a && b && a.unit === b.unit && Number.isFinite(b.n - a.n)) {
+    const delta = b.n - a.n;
+    change = `累计净变化 ${delta > 0 ? "+" : ""}${esc(Number(delta.toPrecision(10)))}${esc(a.unit === "%" ? " 个百分点" : a.unit)}`;
+    if (c && c.unit === a.unit && c.n !== a.n && Number.isFinite(c.n - a.n)) {
+      const pct = Math.min(100, Math.max(0, delta / (c.n - a.n) * 100)).toFixed(1);
+      bar = `<div class="track" role="meter" aria-label="目标进度" aria-valuenow="${pct}"><div style="width:${pct}%"></div></div>`;
+    }
+  }
+  return `<div class="row"><strong>${esc(metric || "北极星")}</strong><span class="num">${change}</span></div>
+<div class="values">${labels.map(([label, value]) => `<div>${label}<b>${esc(value || "—")}</b></div>`).join("")}</div>${bar}`;
+}
+
+function roundVerdict(r, diverged) {
+  if (PENDING_RE.test(r.result) || /待验|中断|待验证|未测|待定|待晋级/.test(r.result)) return "blue";
+  if (diverged) return "amber";
+  if (/退化|证伪|回退|失败|破底线|驳回|淘汰|未通过|不通过/.test(r.result)) return "danger";
+  if (NEGATIVE_RE.test(r.result) || /保留|矛盾|未达晋级|未获准晋级/.test(r.result)) return "amber";
+  if (/晋级|净收益|新冠军/.test(r.result)) return "green";
+  return /基线/.test(r.result) ? "blue" : "amber";
+}
+
+function trajectory(rounds) {
+  const recent = rounds.slice(-15);
+  const n = recent.length;
+  if (!n) return "";
+  const wins = recent.filter(r => r.color === "green").length;
+  const tail = n - 1 - recent.findLastIndex(r => r.color === "green");
+  const x = i => n === 1 ? 240 : 24 + i * 440 / (n - 1);
+  let y = wins ? 96 : 56;
+  let path = `M8 ${y}`;
+  const dots = recent.map((r, i) => {
+    path += ` H${x(i)}`;
+    if (r.color === "green") {
+      y -= 80 / wins;
+      path += ` V${y}`;
+    }
+    return `<circle class="is-${r.color}" cx="${x(i)}" cy="${y}" r="5"><title>${esc(r.id)} · ${esc(r.result)}</title></circle>`;
+  });
+  const start = x(n - tail) - 12;
+  return `<div><div class="row"><h2>晋级轨迹</h2><span class="note">最近 ${n} 轮 · 晋级 ${wins} 次 · 尾部连续 ${tail} 轮未晋级</span></div>
+<svg viewBox="0 0 480 112" role="img"><title>窗口内累计晋级次数</title>
+${tail >= 3 ? `<rect x="${start}" y="2" width="${480 - start}" height="108" rx="6" fill="#fff6e4"/>` : ""}
+${n > 1 ? `<path d="${path}" fill="none" stroke="#85968e" stroke-width="2"/>` : ""}${dots.join("")}</svg>
+<div class="row note"><span>${esc(recent[0].id)}</span><span class="is-green">● 晋级</span><span class="is-amber">○ 未晋级</span><span class="is-danger">● 退化</span><span class="is-blue">● 待验 / 中断</span><span>${esc(recent.at(-1).id)}</span></div></div>`;
+}
+
+function roundRow(r) {
+  let remaining = r.proxy || r.truth ? 0 : 2;
+  const highlight = text => esc(text).replace(/[+−-]?\d+(?:\.\d+)?\s*(?:%|‰|×|x|[μµunm]?s|[GM]B\/s|tok\/s)/g,
+    value => remaining-- > 0 ? `<mark>${value}</mark>` : value);
+  return `<div class="round"><div><strong>${esc(r.id)}</strong> · ${esc(r.epoch)} <span class="chip">${esc(r.layer)}</span></div>
+<div>${highlight(r.note)}</div><div data-label="本地代理">${esc(r.proxy || "—")}</div><div data-label="真实目标">${esc(r.truth || "—")}</div>
+<div><span class="chip is-${r.color}">${r.diverged && r.color === "amber" ? "本地改善，真实未进 · " : ""}${highlight(r.result || "未记录")}</span></div></div>`;
+}
+
+function timeline(rounds) {
+  if (!rounds.length) return "";
+  const rows = rounds.slice().reverse().map(roundRow);
+  return `<section class="card"><h2>逐轮损益</h2>
+<div class="round meta"><span>轮次与层级</span><span>核心改动</span><span>本地代理 Δ</span><span>真实目标 Δ</span><span>判定</span></div>
+${rows.slice(0, 8).join("")}${rows.length > 8 ? `<details><summary>更早 ${rows.length - 8} 轮</summary>${rows.slice(8).join("")}</details>` : ""}</section>`;
+}
+
 const CSS = `
-:root{--shell:#f4f4f1;--paper:#fff;--bg:#fafaf9;--ink:#37352f;--ink1:#171715;--ink2:rgba(55,53,47,.65);--ink3:rgba(55,53,47,.45);--line:rgba(55,53,47,.1);--blue:#2383e2;--green:#0f7b6c;--amber:#c47f17;--danger:#d94343;--purple:#84259c}
+:root{--shell:#f4f4f1;--paper:#fff;--bg:#fafaf9;--ink:#37352f;--ink1:#171715;--ink2:rgba(55,53,47,.65);--ink3:rgba(55,53,47,.45);--line:rgba(55,53,47,.1);--blue:#526f89;--green:#0f7b6c;--amber:#955e0c;--danger:#b93535;--purple:#84259c}
 *{box-sizing:border-box}html,body{margin:0;background:var(--shell);color:var(--ink);font:14px/1.55 "Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{max-width:960px;margin:0 auto;padding:16px 14px 32px;display:flex;flex-direction:column;gap:12px}
+.wrap{max-width:1360px;width:100%;margin:0 auto;padding:16px clamp(12px,2vw,28px) 32px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:12px}
 .num{font-variant-numeric:tabular-nums}.mono{font:12.5px ui-monospace,Consolas,monospace}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
-h1{margin:0;font-size:16px;color:var(--ink1)}h2{margin:0 0 8px;font-size:13.5px;color:var(--ink1)}.sub,.meta,.note{margin:0;font-size:12.5px;color:var(--ink2)}.meta{color:var(--ink3);font-size:12px}
-.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+h1{margin:0;font-size:20px;color:var(--ink1)}h2{margin:0 0 8px;font-size:15px;color:var(--ink1)}.sub,.meta,.note{margin:0;font-size:12.5px;color:var(--ink2)}.meta{font-size:12px}
+.kpis{display:grid;grid-template-columns:1.2fr .8fr 1fr 1.6fr;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .kpi-v{font-weight:600;color:var(--ink1)}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:500;background:#f2f2ef;color:var(--ink2)}
 .is-green{color:var(--green)}.chip.is-green{background:rgba(15,123,108,.1)}.is-amber{color:var(--amber)}.chip.is-amber{background:rgba(196,127,23,.12)}
 .is-blue{color:var(--blue)}.chip.is-blue{background:rgba(35,131,226,.1)}.is-danger{color:var(--danger)}.chip.is-danger{background:rgba(217,67,67,.1)}.is-purple{color:var(--purple)}.chip.is-purple{background:rgba(132,37,156,.1)}
 .item{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:8px 10px;margin-top:7px}
 .alert{border-radius:7px;padding:8px 10px;margin-bottom:8px;font-size:12.5px;border:1px solid var(--line)}.alert.is-warn{background:rgba(196,127,23,.1);color:#7c4d08;border-color:rgba(196,127,23,.25)}.alert.is-ok{background:rgba(15,123,108,.09);color:#0b5d51;border-color:rgba(15,123,108,.2)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}.cell{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 8px;border-top:2px solid var(--ink3)}
-.cell.lvl-arch{border-top-color:var(--blue)}.cell.lvl-ruler{border-top-color:var(--purple)}.cell.lvl-guard{border-top-color:var(--green)}
-.epoch{border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-top:8px}.epoch-h{background:var(--bg);padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
-table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left}tr:last-child td{border-bottom:none}
-th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink3)}
+.overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:16px 0}
+.values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));color:var(--ink2);font-size:12.5px;margin:10px 0}
+.values div:nth-child(2){text-align:center}.values div:last-child{text-align:right}
+.values b{display:block;color:var(--ink1);font-size:22px}.values div:nth-child(2) b{color:var(--green)}
+.track,.track div{height:6px;background:var(--line);border-radius:6px}.track div{background:var(--green)}
+svg{width:100%;height:auto;display:block}circle{fill:currentColor}circle.is-amber{stroke:currentColor;stroke-width:2.5;fill:white}
+summary{cursor:pointer;font-weight:600}details:not(.card){margin-top:10px}summary:hover{color:var(--green)}
+.round{display:grid;grid-template-columns:18% 1fr 12% 12% 21%;gap:10px;align-items:center;padding:9px 0;font-size:13px}
+.round:not(.meta){border-top:1px solid var(--line)}.round>:nth-child(3),.round>:nth-child(4){text-align:right}
+.round>:last-child{padding-left:10px}.round .chip{display:inline-block;max-width:100%}mark{background:#fff0c8;color:inherit}
+.epoch{border:1px solid var(--line);border-radius:7px;overflow-x:auto;margin-top:8px}
+.epoch-h{background:var(--bg);padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+tr:last-child td{border-bottom:none}
+th:not(.n),td:not(.n),th:first-child,td:first-child{min-width:7em;box-sizing:content-box}th.col-long,td.col-long,td[data-long]{min-width:14em}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}td.n{white-space:nowrap}
+tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink2)}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}
-@media(max-width:640px){.wrap{padding:10px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}thead{display:none}table,tbody,tr,td{display:block;width:100%}tr{padding:7px 10px;border-bottom:1px solid var(--line)}td{display:flex;justify-content:space-between;gap:10px;padding:2px 0;border:none;text-align:right;white-space:normal}td::before{content:attr(data-label);color:var(--ink3);text-align:left;flex-shrink:0}}
+@media(max-width:960px){.overview{grid-template-columns:1fr;gap:16px}}
+@media(max-width:720px){
+.kpis,.round{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}
+.round.meta,thead{display:none}.round>:nth-child(2){grid-area:3/1/4/3}.round>:last-child{grid-area:1/2;text-align:right}
+.round [data-label]{display:flex;justify-content:space-between;gap:6px}
+table,tbody,tr,td{display:block;width:100%}tr{padding:8px 10px;border-bottom:1px solid var(--line)}
+td,td:not(.n),td:first-child,td.col-long,td[data-long]{min-width:0;box-sizing:border-box;padding:3px 0;border:none}
+td{display:grid;grid-template-columns:30% 1fr;gap:10px}td.n{white-space:normal}td.col-long,td[data-long]{display:block}
+[data-label]::before{content:attr(data-label);display:block;color:var(--ink2);text-align:left;font-size:12.5px;white-space:normal}
+}
 `;
 
 export function renderEvolutionHtml(d) {
   const locked = countLockedSteers(d.steers);
   const steers = d.steers.map((s) => `<div class="item"><div class="row"><span class="mono">${esc(s.seq)} · ${esc(s.source)}</span><span class="chip is-${s.tone}">${esc(s.state)}</span></div><div>「${esc(s.quote)}」</div><div class="note">${esc(s.effect)}</div></div>`).join("") || `<div class="note">暂无记录。</div>`;
-  const rounds = d.rounds.map((r) => `<div class="cell lvl-${r.lvl}"><div class="row meta"><span class="mono">${esc(r.id)}</span><span>${esc(r.epoch)}</span></div><strong>${esc(r.layer)}</strong><div class="note">${esc(r.note)}</div></div>`).join("") || `<div class="note">暂无轮次。</div>`;
-  const epochs = d.epochs.map((ep) => `<div class="epoch"><div class="epoch-h row"><strong>${esc(ep.name)}</strong><span class="meta">${esc(ep.rule)}</span></div><table><thead><tr>${ep.cols.map((c, i) => `<th class="${i > 0 && i < ep.cols.length - 1 ? "n" : ""}">${esc(c)}</th>`).join("")}</tr></thead><tbody>${ep.rows.map((r) => `<tr class="${r.cls}">${r.cells.map((v, i) => `<td data-label="${esc(ep.cols[i] ?? "")}" class="${i === r.cells.length - 1 ? `is-${r.vTone}` : i > 0 ? "n" : ""}">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`).join("") || `<div class="note">暂无棘轮数据。</div>`;
+  const rounds = d.rounds.map(r => {
+    const diverged = measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0;
+    return { ...r, diverged, color: roundVerdict(r, diverged) };
+  });
   const lineage = d.lineage.map((n) => `<div class="item"><div class="row"><span><span class="dot is-${n.tone}"></span><strong>${esc(n.label)}</strong></span>${n.state ? `<span class="chip is-${n.tone}">${esc(n.state)}</span>` : ""}</div><div class="meta">${n.parent ? `分叉自 ${esc(n.parent)}` : "主干起点"}</div></div>`).join("") || `<div class="note">暂无谱系节点。</div>`;
   const deads = d.deadEnds.map((x) => `<div class="item"><div class="row"><strong>${esc(x.title)}</strong><span class="chip is-${x.tone}">${esc(x.badge)}</span></div><div class="note">${esc(x.reason)}</div><div class="note">${esc(x.reopen)}</div></div>`).join("") || `<div class="note">暂无死路记录。</div>`;
   const verifies = d.verifications.map((v) => `<div class="item"><div class="row"><span>${esc(v.mutator)} → ${esc(v.judge)}</span><span class="chip is-${v.tone}">${esc(v.state)}</span></div><div class="note">${esc(v.detail)}</div></div>`).join("") || `<div class="note">暂无复验记录。</div>`;
   const clues = d.priors.filter((p) => p.state !== "常驻事实").length;
-  const settled = d.priors.filter((p) => p.state === "已吸收" || p.state === "已证伪").length;
+  const closed = p => p.state === "已吸收" || p.state === "已证伪";
+  const settled = d.priors.filter(closed).length;
   const wrap = (text) => (text ?? "").split(/(\S{12})/u).filter(Boolean).map(esc).join("<wbr>");
+  const priorRow = p => `<div class="item"><div class="row"><span class="mono">${wrap(p.id)} · ${wrap(p.source)}</span><span class="chip is-${p.tone}">${esc(p.state)}</span></div>
+<div>${wrap(p.summary)}</div>${p.ref ? `<div class="note">${wrap(p.ref)}</div>` : ""}</div>`;
   const priors = d.priors.length || d.meta.prior_refs ? `<section class="card">
-<div class="row"><h2>6. 先验与外部线索消化追踪</h2>${clues ? `<span class="meta num">线索已结案 ${settled}/${clues}</span>` : ""}</div>
+<div class="row"><h2>先验与外部线索消化追踪</h2>${clues ? `<span class="meta num">线索已结案 ${settled}/${clues}</span>` : ""}</div>
 ${d.meta.prior_refs ? `<div class="meta mono">${wrap(d.meta.prior_refs)}</div>` : ""}
-${d.priors.map((p) => `<div class="item"><div class="row"><span class="mono">${wrap(p.id)} · ${wrap(p.source)}</span><span class="chip is-${p.tone}">${esc(p.state)}</span></div>
-<div>${wrap(p.summary)}</div>${p.ref ? `<div class="note">${wrap(p.ref)}</div>` : ""}</div>`).join("")}</section>` : "";
+${d.priors.filter(p => !closed(p)).map(priorRow).join("")}
+${settled ? `<details><summary>已结案 ${settled} 条</summary>${d.priors.filter(closed).map(priorRow).join("")}</details>` : ""}</section>` : "";
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="generator" content="clowder-rsi-v4"><title>${esc(d.title)}</title><style>${CSS}</style></head><body><main class="wrap" id="v4-report-body">
-<div class="card row meta"><span>RSI V4 离线纯透视报告 · 0 按钮 · 0 脚本 · 0 网络请求</span><span>会话即唯一控制面</span></div>
-<section class="card"><div class="row"><h1>${esc(d.title)}</h1><span class="chip is-${d.statusTone}">${esc(d.status)}</span></div><p class="sub">${esc(d.subtitle)}</p><div class="kpis"><div><div class="meta">冻结基线</div><div class="kpi-v mono">${esc(d.championRef)}</div></div><div><div class="meta">尺子代际</div><div class="kpi-v num">${esc(d.epoch)}</div></div><div><div class="meta">只读约束</div><div class="kpi-v num">${locked} 条已锁尺</div></div><div><div class="meta">最近推进</div><div class="kpi-v num">${esc(d.lastProgress)}</div></div></div></section>
-<section class="card"><h2>1. 会话纠偏锁尺追踪</h2>${steers}</section>
-<section class="card"><h2>2. 改动层级光谱与同层内卷预警</h2><div class="alert is-${d.driftAlert.tone}"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div><div class="grid">${rounds}</div></section>
-<section class="card"><h2>3. 分代多维棘轮（严禁跨代混比）</h2>${epochs}</section>
-<section class="card"><h2>4. 分支谱系与死路地图</h2><div class="tree">${lineage}</div>${deads}</section>
-<section class="card"><h2>5. 独立复验与剩余争议</h2>${verifies}</section>${priors}
+<section class="card"><div class="row"><h1>${esc(d.title)}</h1><span class="chip is-${d.statusTone}">${esc(d.status)}</span></div><p class="sub">${esc(d.subtitle)}</p>
+<div class="overview"><div>${northStar(d.meta)}
+<div class="kpis"><div><div class="meta">冠军引用</div><div class="kpi-v mono">${esc(d.championRef)}</div></div>
+<div><div class="meta">尺子代际</div><div class="kpi-v">${esc(d.epoch)}</div></div>
+<div><div class="meta">只读约束</div><div class="kpi-v">${locked} 条已锁尺</div></div>
+<div><div class="meta">最近推进</div><div class="kpi-v">${esc(d.lastProgress)}</div></div></div></div>
+${trajectory(rounds)}</div>
+<div class="alert is-${d.driftAlert.tone}"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div></section>
+${timeline(rounds)}
+${d.epochs.length ? `<section class="card"><h2>分代多维棘轮</h2>${d.epochs.map(epochTable).join("")}</section>` : ""}
+${priors}
+<details class="card"><summary>独立复验明细 · 共 ${d.verifications.length} 条 · 待验 ${d.verifications.filter(v => PENDING_RE.test(v.state)).length} 条</summary>${verifies}</details>
+<details class="card"><summary>完整约束锁尺 · 共 ${d.steers.length} 条 · 已锁 ${locked} 条</summary>${steers}</details>
+<details class="card"><summary>分支谱系与已封存死路 · ${d.lineage.length} 个节点 · ${d.deadEnds.length} 条死路</summary><div class="tree">${lineage}</div>${deads}</details>
+<footer class="meta">RSI V4 离线纯透视报告 · 0 按钮 · 0 脚本 · 0 网络请求 · 会话即唯一控制面</footer>
 </main></body></html>\n`;
 }
 
