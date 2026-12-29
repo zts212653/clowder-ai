@@ -36,6 +36,8 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("GET /api/v1/feedback/status", s.handleFeedbackStatus)
 	s.mux.HandleFunc("GET /api/v1/feedback/log-summary", s.handleFeedbackLogSummary)
 	s.mux.HandleFunc("POST /api/v1/feedback/submit", s.handleFeedbackSubmit)
+	s.mux.HandleFunc("POST /api/v1/feedback/records/sync", s.handleFeedbackRecordsSync)
+	s.mux.HandleFunc("POST /api/v1/feedback/records/remove", s.handleFeedbackRecordsRemove)
 	s.mux.HandleFunc("GET /api/v1/telemetry", s.handleGetTelemetry)
 	s.mux.HandleFunc("GET /api/v1/telemetry/preview", s.handleGetTelemetryPreview)
 	s.mux.HandleFunc("PUT /api/v1/telemetry", s.handlePutTelemetry)

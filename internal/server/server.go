@@ -136,8 +136,9 @@ type serverClientErrState struct {
 }
 
 type serverFeedbackState struct {
-	mu       sync.Mutex
-	dataPath string
+	mu            sync.Mutex
+	dataPath      string
+	githubAPIBase string
 }
 
 type serverDiagnosticsState struct {

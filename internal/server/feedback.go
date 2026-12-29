@@ -44,6 +44,8 @@ type feedbackRecord struct {
 	Title              string `json:"title"`
 	Type               string `json:"type"`
 	CreatedAt          string `json:"createdAt"`
+	State              string `json:"state,omitempty"`
+	StateUpdatedAt     string `json:"stateUpdatedAt,omitempty"`
 	AnalysisTopicID    string `json:"analysisTopicId,omitempty"`
 	AnalysisTopicTitle string `json:"analysisTopicTitle,omitempty"`
 }
@@ -312,12 +314,15 @@ func (s *Server) handleFeedbackSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	rec := feedbackRecord{
 		Number:             number,
 		URL:                issueURL,
 		Title:              prepared.Title,
 		Type:               prepared.Type,
-		CreatedAt:          time.Now().UTC().Format(time.RFC3339),
+		CreatedAt:          now,
+		State:              "open",
+		StateUpdatedAt:     now,
 		AnalysisTopicID:    prepared.AnalysisTopicID,
 		AnalysisTopicTitle: prepared.AnalysisTopicTitle,
 	}
@@ -577,26 +582,20 @@ func (s *Server) validateStoredFeedbackURL(rec feedbackRecord) (int, string, err
 	return rec.Number, trimmed, nil
 }
 
-func (s *Server) loadFeedbackRecords() []feedbackRecord {
-	_, recordsPath := s.feedbackArtifactPaths()
-	if recordsPath == "" {
-		return []feedbackRecord{}
-	}
-	s.diagnostics.feedback.mu.Lock()
-	defer s.diagnostics.feedback.mu.Unlock()
+func (s *Server) readFeedbackRecordsLocked(recordsPath string) ([]feedbackRecord, int, error) {
 	raw, err := os.ReadFile(recordsPath)
 	if err != nil {
-		return []feedbackRecord{}
+		if errors.Is(err, os.ErrNotExist) {
+			return []feedbackRecord{}, 0, nil
+		}
+		return nil, 0, err
 	}
 	var file feedbackHistoryFile
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return []feedbackRecord{}
+		return []feedbackRecord{}, 0, nil
 	}
-	out := make([]feedbackRecord, 0, feedbackRecordsLimit)
+	out := make([]feedbackRecord, 0, len(file.Records))
 	for _, rec := range file.Records {
-		if len(out) >= feedbackRecordsLimit {
-			break
-		}
 		code, err := normalizeFeedbackType(rec.Type)
 		if err != nil {
 			continue
@@ -605,12 +604,40 @@ func (s *Server) loadFeedbackRecords() []feedbackRecord {
 		if err != nil {
 			continue
 		}
-		rec.Number = number
-		rec.URL = issueURL
-		rec.Type = code
+		rec.Number, rec.URL, rec.Type = number, issueURL, code
+		rec.State = normalizeFeedbackState(rec.State)
 		out = append(out, rec)
 	}
-	return out
+	return out, len(file.Records), nil
+}
+
+func (s *Server) loadFeedbackRecords() []feedbackRecord {
+	_, recordsPath := s.feedbackArtifactPaths()
+	if recordsPath == "" {
+		return []feedbackRecord{}
+	}
+	s.diagnostics.feedback.mu.Lock()
+	defer s.diagnostics.feedback.mu.Unlock()
+	recs, _, err := s.readFeedbackRecordsLocked(recordsPath)
+	if err != nil {
+		return []feedbackRecord{}
+	}
+	return pruneFeedbackRecords(recs, time.Now().UTC())
+}
+
+func writeFeedbackHistoryLocked(recordsPath string, records []feedbackRecord) error {
+	if records == nil {
+		records = []feedbackRecord{}
+	}
+	data, err := json.MarshalIndent(feedbackHistoryFile{Records: records}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode feedback history: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(recordsPath), 0o755); err != nil {
+		return fmt.Errorf("create feedback history dir: %w", err)
+	}
+	return os.WriteFile(recordsPath, data, 0o600)
 }
 
 func (s *Server) appendFeedbackRecord(rec feedbackRecord) error {
@@ -622,9 +649,8 @@ func (s *Server) appendFeedbackRecord(rec feedbackRecord) error {
 	if err != nil {
 		return err
 	}
-	rec.Number = number
-	rec.URL = issueURL
-	rec.Type = code
+	rec.Number, rec.URL, rec.Type = number, issueURL, code
+	rec.State = normalizeFeedbackState(rec.State)
 	if strings.TrimSpace(rec.Title) == "" {
 		return errors.New("empty feedback record title")
 	}
@@ -638,31 +664,11 @@ func (s *Server) appendFeedbackRecord(rec feedbackRecord) error {
 
 	s.diagnostics.feedback.mu.Lock()
 	defer s.diagnostics.feedback.mu.Unlock()
-	file := feedbackHistoryFile{Records: []feedbackRecord{}}
-	if raw, readErr := os.ReadFile(recordsPath); readErr == nil {
-		var existing feedbackHistoryFile
-		if json.Unmarshal(raw, &existing) == nil && existing.Records != nil {
-			file.Records = existing.Records
-		}
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("read feedback history: %w", readErr)
-	}
-	file.Records = append([]feedbackRecord{rec}, file.Records...)
-	if len(file.Records) > feedbackRecordsLimit {
-		file.Records = file.Records[:feedbackRecordsLimit]
-	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	records, _, err := s.readFeedbackRecordsLocked(recordsPath)
 	if err != nil {
-		return fmt.Errorf("encode feedback history: %w", err)
+		return fmt.Errorf("read feedback history: %w", err)
 	}
-	data = append(data, '\n')
-	if err := os.MkdirAll(filepath.Dir(recordsPath), 0o755); err != nil {
-		return fmt.Errorf("create feedback history dir: %w", err)
-	}
-	if err := os.WriteFile(recordsPath, data, 0o600); err != nil {
-		return fmt.Errorf("write feedback history: %w", err)
-	}
-	return nil
+	return writeFeedbackHistoryLocked(recordsPath, pruneFeedbackRecords(append([]feedbackRecord{rec}, records...), time.Now().UTC()))
 }
 
 var feedbackLogLineRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} (WRN|ERR) \[[^\]]+\] `)

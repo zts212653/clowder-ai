@@ -77,6 +77,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/feedback/status":                  relayPolicyOwnedNodeOnly,
 	"GET /api/v1/feedback/log-summary":             relayPolicyOwnedNodeOnly,
 	"POST /api/v1/feedback/submit":                 relayPolicyOwnedNodeOnly,
+	"POST /api/v1/feedback/records/sync":           relayPolicyOwnedNodeOnly,
+	"POST /api/v1/feedback/records/remove":         relayPolicyOwnedNodeOnly,
 	"GET /api/v1/telemetry":                        relayPolicyOwnedNodeOnly,
 	"GET /api/v1/telemetry/preview":                relayPolicyOwnedNodeOnly,
 	"PUT /api/v1/telemetry":                        relayPolicyOwnedNodeOnly,

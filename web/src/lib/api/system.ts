@@ -1,5 +1,7 @@
 import type { ChangelogResponse, UpdateChannel, UpdateStatus } from "../desktopBridge.ts";
 import type {
+  FeedbackRecordsRemoveResponse,
+  FeedbackRecordsSyncResponse,
   FeedbackStatus,
   FeedbackSubmitRequest,
   FeedbackSubmitResponse,
@@ -126,6 +128,18 @@ export const systemApi = {
       method: "POST",
       body: JSON.stringify(body),
       timeoutMs: 60_000,
+    }),
+  syncFeedbackRecords: (opts?: { force?: boolean; timeoutMs?: number }) =>
+    req<FeedbackRecordsSyncResponse>("/api/v1/feedback/records/sync", {
+      method: "POST",
+      body: JSON.stringify({ force: Boolean(opts?.force) }),
+      timeoutMs: opts?.timeoutMs ?? 12_000,
+    }),
+  removeFeedbackRecords: (body: { url?: string; closedOnly?: boolean }) =>
+    req<FeedbackRecordsRemoveResponse>("/api/v1/feedback/records/remove", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: 8_000,
     }),
   getUpdateStatus: () => req<UpdateStatus>("/api/v1/update/status"),
   getChangelog: (

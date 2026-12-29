@@ -65,9 +65,26 @@ function useFeedbackStatus() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState("");
   const [records, setRecords] = useState<FeedbackRecord[]>([]);
+  const [recordsSyncing, setRecordsSyncing] = useState(false);
+  const [recordsRemoving, setRecordsRemoving] = useState(false);
   const statusReqSeqRef = useRef(0);
+  const recordsSyncSeqRef = useRef(0);
 
-  const refreshStatus = useCallback(async () => {
+  const syncRecords = useCallback(async (force: boolean) => {
+    const seq = ++recordsSyncSeqRef.current;
+    setRecordsSyncing(true);
+    try {
+      const res = await api.syncFeedbackRecords({ force });
+      if (seq !== recordsSyncSeqRef.current) return;
+      if (Array.isArray(res.records)) setRecords(res.records);
+    } catch {
+      // Non-blocking: retain cached local state on transient network errors.
+    } finally {
+      if (seq === recordsSyncSeqRef.current) setRecordsSyncing(false);
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async (forceRecordSync = false) => {
     const seq = ++statusReqSeqRef.current;
     setStatusLoading(true);
     setStatusError("");
@@ -75,7 +92,11 @@ function useFeedbackStatus() {
       const next = await api.getFeedbackStatus({ timeoutMs: FEEDBACK_STATUS_TIMEOUT_MS });
       if (seq !== statusReqSeqRef.current) return;
       setStatus(next);
-      if (Array.isArray(next.records)) setRecords(next.records);
+      const nextRecords = Array.isArray(next.records) ? next.records : [];
+      setRecords(nextRecords);
+      if (nextRecords.some((rec) => rec.state !== "closed")) {
+        void syncRecords(forceRecordSync);
+      }
     } catch (e) {
       if (seq !== statusReqSeqRef.current) return;
       setStatus(null);
@@ -83,13 +104,40 @@ function useFeedbackStatus() {
     } finally {
       if (seq === statusReqSeqRef.current) setStatusLoading(false);
     }
-  }, [L]);
+  }, [L, syncRecords]);
+
+  const removeRecords = useCallback(async (body: { url?: string; closedOnly?: boolean }) => {
+    if (recordsRemoving) return;
+    setRecordsRemoving(true);
+    // Cancel any in-flight state sync so stale snapshots do not re-add removed items.
+    recordsSyncSeqRef.current += 1;
+    setRecordsSyncing(false);
+    try {
+      const res = await api.removeFeedbackRecords(body);
+      if (Array.isArray(res.records)) setRecords(res.records);
+    } catch {
+      // Leave current list intact if local delete failed.
+    } finally {
+      setRecordsRemoving(false);
+    }
+  }, [recordsRemoving]);
 
   useEffect(() => {
-    void refreshStatus();
+    void refreshStatus(false);
   }, [refreshStatus]);
 
-  return { status, statusLoading, statusError, records, setRecords, refreshStatus };
+  return {
+    status,
+    statusLoading,
+    statusError,
+    records,
+    setRecords,
+    recordsSyncing,
+    recordsRemoving,
+    refreshStatus,
+    syncRecords,
+    removeRecords,
+  };
 }
 
 interface FeedbackFormFieldsProps {
@@ -479,7 +527,18 @@ function useFeedbackController({
 }: Pick<FeedbackViewProps, "agents" | "initialDraft" | "onConsumeInitialDraft" | "onOpenTopic" | "onCreateAnalysisTopic">) {
   const { L } = useI18n();
   const [draft, setDraft] = useState<FeedbackDraft>(() => initialDraft ?? loadFeedbackDraft());
-  const { status, statusLoading, statusError, records, setRecords, refreshStatus } = useFeedbackStatus();
+  const {
+    status,
+    statusLoading,
+    statusError,
+    records,
+    setRecords,
+    recordsSyncing,
+    recordsRemoving,
+    refreshStatus,
+    syncRecords,
+    removeRecords,
+  } = useFeedbackStatus();
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [busy, setBusy] = useState<FeedbackBusy>("");
   const [error, setError] = useState("");
@@ -581,7 +640,8 @@ function useFeedbackController({
   }, [canDesktopBrowserAuth, directReady, draftComplete, signInBrowserAuth, submitBrowser, submitDirect]);
 
   return {
-    draft, statusLoading, records, refreshStatus, setSelectedAgentId, busy, error,
+    draft, statusLoading, records, recordsSyncing, recordsRemoving, refreshStatus, syncRecords,
+    removeRecords, setSelectedAgentId, busy, error,
     analysisError, notice, submitSuccess, fallbackResult, setFallbackResult, submitFailed,
     channel, directReady, canDesktopBrowserAuth, draftComplete, version, osName, readyAgents,
     selectedAgent, patchDraft, handlePrimaryAction, submitBrowser, startAnalysis, adoptAnalysis,
@@ -618,7 +678,7 @@ export function FeedbackView({
           notice={c.notice} hasLinkedTopic={Boolean(c.draft.analysisTopicId)}
           onPrimaryAction={c.handlePrimaryAction}
           onSubmitBrowser={() => void c.submitBrowser()}
-          onRefresh={() => void c.refreshStatus()}
+          onRefresh={() => void c.refreshStatus(true)}
         />
         <FeedbackResultBanners
           error={c.error} submitFailed={c.submitFailed} ghReady={c.directReady || c.canDesktopBrowserAuth}
@@ -644,7 +704,16 @@ export function FeedbackView({
         onSelectAgent={c.setSelectedAgentId} onStartAnalysis={() => void c.startAnalysis()}
         onOpenMemberSettings={onOpenMemberSettings}
       />
-      <FeedbackRecordsCard records={c.records} isGitHub={c.channel.isGitHub} onOpenTopic={onOpenTopic} />
+      <FeedbackRecordsCard
+        records={c.records}
+        isGitHub={c.channel.isGitHub}
+        syncing={c.recordsSyncing}
+        removing={c.recordsRemoving}
+        onOpenTopic={onOpenTopic}
+        onSync={() => void c.syncRecords(true)}
+        onRemoveRecord={(url) => void c.removeRecords({ url })}
+        onClearClosed={() => void c.removeRecords({ closedOnly: true })}
+      />
     </div>
   );
 }
