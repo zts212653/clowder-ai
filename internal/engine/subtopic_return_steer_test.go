@@ -203,7 +203,7 @@ func TestSpawnReturnLiveSteerOnActivePublicTurn(t *testing.T) {
 			}
 			if tc.initialText != "" {
 				// Degraded direct receipt (unavailable return target) while claude is still streaming also anchors above claude.
-				if _, err := eng.deliverSpawnReturn(ctx, src.ID, "missing-agent", "子话题 [降级](clowder://topic/deg) 已完成收口：\n\n摘要", "", "降级回传"); err != nil {
+				if _, err := eng.deliverSpawnReturn(ctx, src.ID, "missing-agent", "子话题 [降级](clowder://topic/deg) 已完成收口：\n\n摘要", "", "降级回传", false); err != nil {
 					t.Fatalf("degraded deliverSpawnReturn: %v", err)
 				}
 			}
@@ -500,7 +500,7 @@ func TestSpawnReturnDoesNotLiveSteerWhileDrainingOrShuttingDown(t *testing.T) {
 				}()
 			}
 			eng.deliverSpawnReturn(ctx, src.ID, "claude",
-				"子话题 [回退线](clowder://topic/sub-fallback) 已完成收口：\n\n成果", "查看回传", "子话题「回退线」收口回传")
+				"子话题 [回退线](clowder://topic/sub-fallback) 已完成收口：\n\n成果", "查看回传", "子话题「回退线」收口回传", false)
 
 			if runner.SteerCalls() != 0 {
 				t.Fatalf("%s must not live-steer, calls=%d", mode, runner.SteerCalls())
@@ -529,6 +529,59 @@ func TestSpawnReturnDoesNotLiveSteerWhileDrainingOrShuttingDown(t *testing.T) {
 			}, mode+" queued return drained after leaving stop state")
 			eng.Wait()
 		})
+	}
+}
+
+func TestSpawnReturnEndlessParentSkipsSteerForRegularButNotError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	runner := newControlledSteerRunner(nil)
+	eng, st := setupControlledReturnEngine(t, runner, "子任务已完成")
+	t.Cleanup(runner.Release)
+	const delay = 50 * time.Millisecond
+	eng.SetEndlessTuningForTest(nil, delay, delay, 0)
+	src := mustTopic(t, st, store.Topic{Title: "RSI源话题", LeadAgentID: "claude", EndlessMode: true})
+	mustPost(t, eng, src.ID, "@claude 先跑长任务")
+	waitSignal(t, runner.started, "timed out waiting for claude public turn")
+	for _, n := range []string{"甲", "乙"} {
+		if _, err := eng.deliverSpawnReturn(ctx, src.ID, "claude", "回传"+n, "目标"+n, "收口"+n, false); err != nil {
+			t.Fatalf("deliverSpawnReturn: %v", err)
+		}
+	}
+	qs, err := st.GetTopicQueueState(ctx, src.ID)
+	if err != nil || runner.SteerCalls() != 0 || len(qs.Items) != 2 {
+		t.Fatalf("regular RSI returns must queue without steer: items=%d steer=%d err=%v", len(qs.Items), runner.SteerCalls(), err)
+	}
+	sub := mustTopic(t, st, store.Topic{Title: "异常子任务", SourceTopicID: src.ID, ReturnTopicID: src.ID, ReturnAgentID: "claude"})
+	eng.maybeNotifySpawnReturnOnError(ctx, sub.ID, "codex", store.Message{SenderName: "Codex", ErrorText: "boom"}, "boom")
+	if runner.SteerCalls() != 1 || !strings.Contains(runner.SteerTexts()[0], sub.ID) {
+		t.Fatalf("error return must live-steer, calls=%d", runner.SteerCalls())
+	}
+	before := mustGetTopic(t, st, src.ID).EndlessRounds
+	runner.release <- struct{}{}
+	waitSignal(t, runner.started, "batched return did not start")
+	mustTopic(t, st, store.Topic{Title: "待回传", SourceTopicID: src.ID, ReturnTopicID: src.ID, ReturnAgentID: "claude", Status: store.TopicWorking})
+	runner.Release()
+	drainQueue(t, eng, st, src.ID)
+	time.Sleep(2 * delay)
+	if got := mustGetTopic(t, st, src.ID).EndlessRounds; got != before+1 {
+		t.Fatalf("rounds %d -> %d, want one increment, runs=%d", before, got, runner.RunCalls())
+	}
+	if ps := runner.Prompts(); len(ps) != 2 || !strings.Contains(ps[1], "回传甲") || !strings.Contains(ps[1], "回传乙") {
+		t.Fatalf("expected one batched return turn, got %d prompts", len(ps))
+	}
+}
+
+func TestSettleWorkingTopicIfIdleAfterFailedQueueLaunch(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := logEngine(t)
+	tp := mustTopic(t, st, store.Topic{Title: "回传未启动", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking})
+	defer eng.CancelEndlessTimer(tp.ID)
+	// A failed launch leaves the target on the queue with no active slot.
+	sysEntry(t, st, tp.ID, "回传", "目标", "claude", 0)
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle || got.EndlessRounds != tp.EndlessRounds {
+		t.Fatalf("failed launch: status=%s rounds=%d", got.Status, got.EndlessRounds)
 	}
 }
 

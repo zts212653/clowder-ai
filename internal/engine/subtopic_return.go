@@ -150,7 +150,7 @@ func (e *Engine) maybeNotifySpawnReturnOnIdle(ctx context.Context, tp store.Topi
 	)
 	routingNote := i18n.Pick(loc, fmt.Sprintf("子话题「%s」收口回传", subTitle), fmt.Sprintf("Return from subtopic %q", subTitle))
 	applog.Info("engine", "subtopic.return", "subtopic", applog.ShortID(tp.ID), "returnTopic", applog.ShortID(returnTopicID), "returnAgent", returnAgentID)
-	if _, err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote); err != nil {
+	if _, err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote, false); err != nil {
 		applog.Warn("engine", "subtopic.return_failed", "subtopic", applog.ShortID(tp.ID), "err", err)
 	}
 }
@@ -205,7 +205,7 @@ func (e *Engine) escalateSubtopic(ctx context.Context, tp store.Topic, detail st
 	}
 	note := fmt.Sprintf("子话题「%s」需要协助", tp.Title)
 	content := fmt.Sprintf("[%s](clowder://topic/%s)\n\n%s", escapeMarkdownLinkLabel(note), tp.ID, detail)
-	target, err = e.deliverSpawnReturn(ctx, target.ID, agent, content, "请处理子话题的问题，需要人类介入时在本话题提问或发起审批", note)
+	target, err = e.deliverSpawnReturn(ctx, target.ID, agent, content, "请处理子话题的问题，需要人类介入时在本话题提问或发起审批", note, true)
 	if err != nil {
 		return PingHumanResult{}, err
 	}
@@ -265,12 +265,12 @@ func (e *Engine) maybeNotifySpawnReturnOnError(ctx context.Context, topicID, fin
 	)
 	routingNote := i18n.Pick(loc, fmt.Sprintf("子话题「%s」异常回传", subTitle), fmt.Sprintf("Error return from subtopic %q", subTitle))
 	applog.Info("engine", "subtopic.return_error", "subtopic", applog.ShortID(tp.ID), "returnTopic", applog.ShortID(returnTopicID), "returnAgent", returnAgentID)
-	if _, err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote); err != nil {
+	if _, err := e.deliverSpawnReturn(ctx, returnTopicID, returnAgentID, content, goal, routingNote, true); err != nil {
 		applog.Warn("engine", "subtopic.return_failed", "subtopic", applog.ShortID(tp.ID), "err", err)
 	}
 }
 
-func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAgentID, content, goal, routingNote string) (store.Topic, error) {
+func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAgentID, content, goal, routingNote string, urgent bool) (store.Topic, error) {
 	retTP, err := e.store.GetTopic(ctx, returnTopicID)
 	if err != nil {
 		return retTP, err
@@ -316,10 +316,12 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		return retTP, err
 	}
 
-	if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc); ok {
-		return retTP, nil
-	} else if reason != "" {
-		applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
+	if urgent || !retTP.EndlessMode {
+		if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc, urgent); ok {
+			return retTP, nil
+		} else if reason != "" {
+			applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
+		}
 	}
 
 	if _, _, err := e.store.EnqueueTopicEntry(ctx, store.QueueEntry{
@@ -340,12 +342,13 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 }
 
 // tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
-// actively running a public turn locally, the queue is unpaused, and no earlier queued
-// entry targets the same agent. It never holds e.mu or topicDrainLock across the Steer
+// actively running a public turn locally, the queue is unpaused, and FIFO permits delivery.
+// Only urgent returns may bypass earlier system entries for the same agent.
+// It never holds e.mu or topicDrainLock across the Steer
 // I/O, never interrupts the running turn, and falls back to the persistent queue on any
 // non-delivery. The public system receipt is persisted only after Steer succeeds so a
 // fallback never leaves an orphan message or binds SourceMessageID prematurely.
-func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale) (bool, string) {
+func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale, urgent bool) (bool, string) {
 	if e.isStopping() {
 		return false, "stopping"
 	}
@@ -360,6 +363,9 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "queue_paused"
 	}
 	for _, item := range qs.Items {
+		if urgent && item.SourceType == store.QueueSourceSystem {
+			continue
+		}
 		for _, targetID := range item.PendingTargets {
 			if targetID == ag.ID {
 				return false, "earlier_pending"
