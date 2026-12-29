@@ -509,6 +509,14 @@ function TopicRowTrailingMeta({
             `${collapsedDescUnread} unread in subtopics`,
           )
         : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
+  const needsDecision = !t.archived && pendingCount > 0;
+  const badgeCount = totalUnreadCount || (needsDecision ? pendingCount : 0);
+  const badgeTitle = [
+    needsDecision ? L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`) : "",
+    totalUnreadCount > 0 ? unreadTitle : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <>
       {t.endlessMode && !t.archived && (
@@ -527,17 +535,9 @@ function TopicRowTrailingMeta({
       {t.pinned && !t.archived && !hidePin && (
         <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
       )}
-      {!t.archived && pendingCount > 0 && (
-        <span
-          className="topic-row-pending"
-          title={L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`)}
-        >
-          {pendingCount}
-        </span>
-      )}
-      {totalUnreadCount > 0 && (
-        <span className="topic-row-unread" title={unreadTitle}>
-          {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
+      {badgeCount > 0 && (
+        <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>
+          {badgeCount > 99 ? "99+" : badgeCount}
         </span>
       )}
     </>

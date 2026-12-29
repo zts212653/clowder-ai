@@ -281,14 +281,6 @@
   transition: background 110ms ease, color 110ms ease;
 }
 
-.topic-row-pending {
-  font-size: 0.78571rem;
-  font-weight: 600;
-  color: var(--amber);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
 .sb-search-strip {
   display: flex;
   align-items: center;
@@ -768,6 +760,7 @@ body.is-dragging-topic * {
   flex-shrink: 0;
 }
 
+.topic-row-unread.is-attention,
 .sb-group-unread.is-attention {
   background: var(--amber-tint);
   color: var(--amber);
