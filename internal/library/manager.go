@@ -521,6 +521,7 @@ func (m *Manager) buildView(loc i18n.Locale) (View, error) {
 		Projects:              buildProjectViews(lib),
 		MagpieDir:             m.magpieDir,
 		MagpieDetected:        magpieErr == nil,
+		MagpieImported:        lib.MagpieImported,
 	}, nil
 }
 

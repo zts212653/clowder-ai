@@ -54,7 +54,7 @@ export function DeveloperOptionsSection({ state, pid, onOpenTopic, onRequestLega
         <div className="general-row-copy">
           <div className="general-row-inline">
             <span className="general-row-title">{L("旧版 Clowder AI", "Legacy Clowder AI")}</span>
-            <span className="general-row-hint">{L("手动指定非默认目录导入旧版数据", "Pick a custom folder to import legacy data")}</span>
+            <span className="general-row-hint">{L("扫描默认目录或指定路径导入旧版数据", "Scan default folders or pick a path to import legacy data")}</span>
           </div>
         </div>
         <div className="general-row-ctrl general-runtime-ctrl">

@@ -1,7 +1,4 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { api, type LegacyDetectResponse } from "../../lib/api";
-import { fetchCached, getCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
-import { shouldShowSettingsLegacyMigration } from "./legacyMigrationVisibility";
+import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import type { Agent, Locale, LocalePref, Topic, UpdateChannel } from "../../lib/api";
 import {
   applyAppUpdate,
@@ -406,20 +403,6 @@ export function SystemSection({
   const isRemote = relayClient.isRemoteMode();
   const desktopApp = isDesktopApp() && !isRemote;
   const [manualRequested, setManualRequested] = useState(false);
-  const [detected, setDetected] = useState(() => getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect));
-  useEffect(() => {
-    if (detected) return;
-    let active = true;
-    const key = VIEW_CACHE_KEYS.legacyMigrationDetect;
-    const cached = getCached<LegacyDetectResponse>(key);
-    if (cached) setDetected(cached);
-    else void fetchCached(key, () => api.detectLegacyMigration("")).then(
-      result => { if (active) setDetected(result); },
-      () => { /* Manual import remains available. */ },
-    );
-    return () => { active = false; };
-  }, [detected]);
-  const showMigration = shouldShowSettingsLegacyMigration(detected, manualRequested);
   const ctrl = useSystemRuntimeState(supportsDesktopSystemControls() && !isRemote);
   const updateState = useSyncExternalStore(
     subscribeAppUpdateState,
@@ -464,10 +447,10 @@ export function SystemSection({
 
         <SystemRuntimeControls ctrl={ctrl} />
         <DeveloperOptionsSection state={ctrl.desktopState} pid={ctrl.runtime?.pid ?? 0} onOpenTopic={onOpenMigrationTopic}
-          onRequestLegacyMigration={showMigration ? undefined : () => setManualRequested(true)} />
+          onRequestLegacyMigration={manualRequested ? undefined : () => setManualRequested(true)} />
       </div>
 
-      {showMigration && <>
+      {manualRequested && <>
         <div className="general-sec-head general-sec-gap">
           <span>{L("从旧版 Clowder AI 搬家", "Move from Clowder AI")}</span>
           <span className="general-sec-note">
@@ -476,8 +459,7 @@ export function SystemSection({
         </div>
         <Suspense fallback={null}>
           <LegacyMigration
-            variant="settings"
-            autoFocusPath={manualRequested}
+            autoFocusPath
             agents={migrationAgents}
             onStarted={onMigrationStarted}
             onOpenTopic={onOpenMigrationTopic}

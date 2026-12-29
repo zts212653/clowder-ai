@@ -244,6 +244,7 @@ func cloneLibrary(src *Library) *Library {
 		MCPRouter:           src.MCPRouter,
 		MCPRouterAgents:     cloneStringMap(src.MCPRouterAgents),
 		SkillMode:           src.SkillMode,
+		MagpieImported:      src.MagpieImported,
 		SeededBuiltinSkills: slices.Clone(src.SeededBuiltinSkills),
 		Instructions: Instructions{
 			Agents: nonNilStrings(src.Instructions.Agents),

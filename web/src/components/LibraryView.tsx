@@ -296,7 +296,7 @@ function LibraryTopbar({
             <span>{L(`同步提醒 (${problemCount})`, `Sync alerts (${problemCount})`)}</span>
           </button>
         )}
-        {data?.magpieDetected && (
+        {data?.magpieDetected && !data.magpieImported && (
           <button
             type="button"
             className="btn btn-sm"

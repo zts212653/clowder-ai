@@ -139,7 +139,6 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
   onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   groupCtx?: ChatGroupContext | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
-  onMigrationStarted?: (topic: Topic) => void;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
 }
 
@@ -484,12 +483,11 @@ function ChatPaneTimelineSlot({
   scroll,
   dragCopy,
   cbs,
-  harnesses,
   works,
   entryReadState,
   searchId,
   onOpenLightbox,
-}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention">) {
+}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses">) {
   const { topic, messages, messagesLoaded, agents } = props;
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
@@ -568,14 +566,12 @@ function ChatPaneTimelineSlot({
       mentionAgents={timelineMentionAgents}
       agentMap={derived.agentMap}
       agentRuntimeMetaById={derived.agentRuntimeMetaById}
-      harnesses={harnesses}
       activeAgentStates={props.activeAgentStates}
       works={works}
       worksById={derived.worksById}
       messageById={derived.messageById}
       approvalsById={props.approvalsById}
       spawnedByMessage={derived.spawnedByMessage}
-      isCompanionTopic={derived.isCompanionTopic}
       isFriendTopic={derived.isFriendTopicView}
       groupMembers={props.groupCtx?.group.members}
       activeGroup={props.groupCtx?.group ?? null}
@@ -606,8 +602,6 @@ function ChatPaneTimelineSlot({
       onJumpToBottom={scroll.handleJumpToBottom}
       onQuoteSelection={dragCopy.handleQuoteBlock}
       timelineActions={timelineActions}
-      onMigrationStarted={props.onMigrationStarted}
-      onOpenMemberSettings={props.onOpenMemberSettings}
     />
   );
 }
@@ -748,7 +742,6 @@ export function ChatPane(props: ChatPaneProps) {
         scroll={scroll}
         dragCopy={dragCopy}
         cbs={cbs}
-        harnesses={harnesses}
         works={works}
         entryReadState={entryReadState}
         searchId={searchId}

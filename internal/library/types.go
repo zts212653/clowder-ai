@@ -50,6 +50,7 @@ type Library struct {
 	Skills              []Skill            `json:"skills"`
 	SeededBuiltinSkills []string           `json:"seededBuiltinSkills,omitempty"`
 	SkillMode           string             `json:"skillMode,omitempty"` // "link" (default) | "copy"
+	MagpieImported      bool               `json:"magpieImported,omitempty"`
 	Projects            []*Project         `json:"projects,omitempty"`
 	Applied             map[string]Applied `json:"applied,omitempty"`
 }
@@ -464,6 +465,7 @@ type View struct {
 	Projects              []ProjectView          `json:"projects"`
 	MagpieDir             string                 `json:"magpieDir,omitempty"`
 	MagpieDetected        bool                   `json:"magpieDetected"`
+	MagpieImported        bool                   `json:"magpieImported,omitempty"`
 	Problems              []Problem              `json:"problems,omitempty"`
 }
 
