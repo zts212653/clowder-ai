@@ -258,7 +258,7 @@ function buildGlobalEventHandlers(params: {
       workspace.upsertWork(work);
       if (workspace.initialTopicsSeededRef.current) {
         const topic = work.topicId ? workspace.knownTopicsRef.current.get(work.topicId) : undefined;
-        if (topic && isHiddenSubtopic(topic)) return;
+        if (topic && (topic.muted || isHiddenSubtopic(topic))) return;
         const alert = detectWorkAlert(work, topic?.title);
         dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
       }

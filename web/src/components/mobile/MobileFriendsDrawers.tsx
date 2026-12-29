@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  BellOff,
   Check,
   LogOut,
   MessageSquare,
@@ -37,10 +38,12 @@ function GroupConfigAndLeaveSection({
   isDirect,
   isOwner,
   availableAgents,
+  muted,
   busy,
   confirmLeave,
   onToggleMyCat,
   onSelectWakePolicy,
+  onToggleMute,
   onSetConfirmLeave,
   onLeave,
 }: {
@@ -48,10 +51,12 @@ function GroupConfigAndLeaveSection({
   isDirect: boolean;
   isOwner: boolean;
   availableAgents: Agent[];
+  muted: boolean;
   busy: boolean;
   confirmLeave: boolean;
   onToggleMyCat: (agentId: string) => void;
   onSelectWakePolicy: (val: CatGroupWakePolicy) => void;
+  onToggleMute?: () => void;
   onSetConfirmLeave: (v: boolean) => void;
   onLeave: () => void;
 }) {
@@ -124,6 +129,29 @@ function GroupConfigAndLeaveSection({
           </div>
         </div>
       </div>
+
+      {onToggleMute && (
+        <div className="m-bs-group">
+          <div className="m-dev-row">
+            <BellOff size={15} className="muted-ico" aria-hidden="true" />
+            <div className="m-bs-row-main">
+              <span className="m-bs-row-title">{L("消息免打扰", "Mute notifications")}</span>
+              <span className="m-bs-row-sub">
+                {L("不弹窗响铃、不计入总红数，待审批与 @ 我仍安静可见", "Silence alerts & global badges; approvals and @mentions stay visible")}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={muted}
+              aria-label={L("消息免打扰", "Mute notifications")}
+              className={`toggle-switch${muted ? " is-on" : ""}`}
+              disabled={busy}
+              onClick={onToggleMute}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="m-bs-group">
         {confirmLeave ? (
@@ -300,20 +328,24 @@ function useMobileGroupDrawerActions({
 
 export function MobileGroupDetailDrawer({
   group,
+  muted = false,
   myDeviceId,
   agents,
   friends,
   onClose,
   onOpenGroupChat,
+  onToggleMute,
   onGroupsSnapshotChange,
   showToast,
 }: {
   group: CatGroupView | null;
+  muted?: boolean;
   myDeviceId: string;
   agents: Agent[];
   friends: FriendView[];
   onClose: () => void;
   onOpenGroupChat: (topicId: string) => void;
+  onToggleMute?: () => Promise<void>;
   onGroupsSnapshotChange: (snap: CatGroupSnapshot) => void;
   showToast: (msg: string) => void;
 }) {
@@ -443,6 +475,7 @@ export function MobileGroupDetailDrawer({
           isDirect={isDirect}
           isOwner={isOwner}
           availableAgents={availableAgents}
+          muted={muted}
           busy={busy}
           confirmLeave={confirmLeave}
           onToggleMyCat={(agentId) => {
@@ -457,6 +490,7 @@ export function MobileGroupDetailDrawer({
             if (val === "friends" || val === "all") setPendingPolicy(val);
             else void patchGroup({ wakePolicy: val }, L("已更新唤醒规则", "Wake policy updated"));
           }}
+          onToggleMute={onToggleMute ? () => { void onToggleMute(); } : undefined}
           onSetConfirmLeave={setConfirmLeave}
           onLeave={() => void leave()}
         />

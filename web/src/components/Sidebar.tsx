@@ -1,4 +1,4 @@
-import { Cat, Inbox, Plus } from "lucide-react";
+import { BellOff, Cat, Inbox, Plus } from "lucide-react";
 import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
@@ -71,6 +71,7 @@ interface SidebarProps {
   onToggleInbox: () => void;
   onNewTopic: () => void;
   onTogglePin: (t: Topic) => void | Promise<void>;
+  onToggleMuteTopic?: (t: Topic) => void | Promise<void>;
   locateTopicRef?: MutableRefObject<((topic: Topic) => void) | null>;
   onRenameTopic?: (t: Topic, nextTitle: string) => void | Promise<void>;
   onInsertTopicRef?: (t: Topic) => void;
@@ -140,6 +141,7 @@ function SidebarTopNav({
   );
   const companionUnreadCount = companionActive ? 0 : (companionTopic?.unreadCount ?? 0);
   const companionUnread = companionUnreadCount > 0;
+  const companionMuted = Boolean(companionTopic?.muted);
   const companionWorking = companionTopic?.status === "working";
   const companionMainUnavailable = Boolean(companionMainAgent && !isAgentReady(companionMainAgent));
   const companionStatusText = buildCompanionSidebarStatus({
@@ -162,7 +164,7 @@ function SidebarTopNav({
         (companionMainAgent ? (
           <button
             type="button"
-            className={`sb-partner-card${companionActive ? " is-selected" : ""}${companionUnread ? " is-unread" : ""}`}
+            className={`sb-partner-card${companionActive ? " is-selected" : ""}${companionUnread && !companionMuted ? " is-unread" : ""}`}
             onClick={onOpenCompanion}
             title={companionTooltip}
           >
@@ -194,18 +196,16 @@ function SidebarTopNav({
                 {companionStatusText}
               </span>
             </span>
-            {(companionWorking || companionUnread) && (
+            {(companionWorking || companionUnread || companionMuted) && (
               <span className="sb-partner-right">
                 {companionWorking && <WorkingIndicator size={11} />}
+                {companionMuted && <BellOff size={11} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
                 {companionUnread && (
                   <span
-                    className="sb-inbox-badge"
-                    aria-label={L(
-                      `${companionUnreadCount} 条未读消息`,
-                      `${companionUnreadCount} unread`,
-                    )}
+                    className={companionMuted ? "muted-unread-dot" : "sb-inbox-badge"}
+                    aria-label={L(`${companionUnreadCount} 条未读消息`, `${companionUnreadCount} unread`)}
                   >
-                    {companionUnreadCount > 99 ? "99+" : companionUnreadCount}
+                    {companionMuted ? null : companionUnreadCount > 99 ? "99+" : companionUnreadCount}
                   </span>
                 )}
               </span>
@@ -679,6 +679,7 @@ export function Sidebar(props: SidebarProps) {
         onInsertTopicRef={props.onInsertTopicRef}
         onCloseContextMenu={ctrl.closeTopicContextMenu}
         onTogglePin={ctrl.feedback.handleTogglePinSafe}
+        onToggleMute={props.onToggleMuteTopic}
         onStartRename={ctrl.rename.startRenameTopic}
         onSpawnSubtopic={props.onSpawnSubtopic}
         onDetachTopic={props.onDetachTopic}

@@ -274,6 +274,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	if err != nil {
 		return err
 	}
+	m.applyInitialDirectMute(ctx, directPeerID, topicID)
 	for _, hint := range inv.Members {
 		_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
 			GroupID:     g.ID,

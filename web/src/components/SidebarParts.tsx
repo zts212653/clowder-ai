@@ -408,6 +408,7 @@ export function SidebarOverlays({
   onInsertTopicRef,
   onCloseContextMenu,
   onTogglePin,
+  onToggleMute,
   onStartRename,
   onChooseProject,
   onSpawnSubtopic,
@@ -434,6 +435,7 @@ export function SidebarOverlays({
   onInsertTopicRef?: (t: Topic) => void;
   onCloseContextMenu: () => void;
   onTogglePin: (t: Topic) => void;
+  onToggleMute?: (t: Topic) => void | Promise<void>;
   onStartRename: (t: Topic) => void;
   onChooseProject: (menu: TopicContextMenuState) => void;
   onSpawnSubtopic?: (sourceTopic: Topic) => void;
@@ -488,6 +490,7 @@ export function SidebarOverlays({
         isManuallyUnread={Boolean(ctxMenu && ctxMenu.topic.id === manuallyUnreadTopicId)}
         onClose={onCloseContextMenu}
         onTogglePin={onTogglePin}
+        onToggleMute={onToggleMute ? (tp) => { void onToggleMute(tp); } : undefined}
         onStartRename={onStartRename}
         onChooseProject={onChooseProject}
         onSpawnSubtopic={onSpawnSubtopic}

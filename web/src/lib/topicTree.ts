@@ -144,8 +144,10 @@ function computeDescendantAgg(
     if (tp.status === "working") working = true;
     if (activeTopicId && tp.id === activeTopicId) active = true;
     if (quietHidden && child.hidden) continue;
-    if (tp.status === "needs_reply" || tp.status === "error") urgent = true;
-    if (!tp.archived && tp.id !== unreadExcludeTopicId) unread += tp.unreadCount ?? 0;
+    if (!tp.muted) {
+      if (tp.status === "needs_reply" || tp.status === "error") urgent = true;
+      if (!tp.archived && tp.id !== unreadExcludeTopicId) unread += tp.unreadCount ?? 0;
+    }
   }
   return { count, working, urgent, active, unread };
 }

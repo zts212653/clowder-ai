@@ -816,7 +816,9 @@ body.is-dragging-topic * {
 
 .topic-row:not(.is-renaming):is(:hover, :focus-within, .is-ctx-open) :is(
   .topic-row-unread,
+  .muted-unread-dot,
   .topic-row-archived-ico,
+  .muted-ico,
   .topic-row-pin,
   .topic-row-clock,
   .topic-row-endless,

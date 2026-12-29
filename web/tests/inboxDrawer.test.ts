@@ -220,3 +220,30 @@ test("desktopBridge supportsBadge bootstrap flag and POST /badge payload", async
   assert.equal(calls[0].body, JSON.stringify({ count: 8 }));
   assert.equal(calls[1].body, JSON.stringify({ count: 0 }));
 });
+
+test("muted topics silence alerts/badges/attention while preserving pending approvals in inbox", () => {
+  const working = makeTopic({ id: "t-muted", status: "working", muted: true });
+  assert.equal(detectTopicAlert(working, makeTopic({ id: "t-muted", status: "idle", muted: true })), null);
+  assert.equal(detectTopicAlert(working, makeTopic({ id: "t-muted", status: "error", statusNote: "boom", muted: true })), null);
+  assert.equal(detectTopicAlert(working, makeTopic({ id: "t-muted", status: "needs_reply", needsReplyNote: "@你", muted: true })), null);
+
+  const mutedWork = makeTopic({ id: "t-mw", status: "needs_reply", needsReplyNote: "普通提醒", unreadCount: 4, muted: true });
+  const mutedErr = makeTopic({ id: "t-me", status: "error", statusNote: "报错", unreadCount: 2, muted: true });
+  const mutedGroup = makeTopic({ id: "t-mg", externalKey: "clowder:group:rg1", status: "needs_reply", unreadCount: 9, muted: true });
+  const active = makeTopic({ id: "t-ok", status: "idle", unreadCount: 1 });
+  const mutedApproval = makeApproval({ id: "apr-muted", topicId: "t-mw", status: "pending" });
+
+  // Browser favicon dot ignores muted urgent/error topics.
+  assert.deepEqual(summarizeBrowserAttention([mutedWork, mutedErr, mutedGroup, active]), {
+    urgentCount: 0,
+    hasError: false,
+  });
+
+  // Inbox keeps structured approval cards on muted topics, skips muted plain ping/error.
+  const entries = buildInboxPendingEntries([mutedApproval], [mutedWork, mutedErr, mutedGroup, active]);
+  assert.deepEqual(entries.map((e) => e.key), ["apr:apr-muted"]);
+
+  // Global OS/titlebar unread badge excludes muted topics even with unread, @me, error, or approvals.
+  assert.equal(countUnreadBadgeTopics([mutedApproval], [mutedWork, mutedErr, mutedGroup, active]), 1);
+  assert.equal(countUnreadBadgeTopics([mutedApproval], [mutedWork, mutedErr, mutedGroup]), 0);
+});

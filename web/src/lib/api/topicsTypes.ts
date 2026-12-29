@@ -192,6 +192,7 @@ export interface Topic {
   participantAgentIds?: string[];
   activeAgentIds?: string[];
   pinned: boolean;
+  muted?: boolean;
   sortOrder?: number;
   archived: boolean;
   archivedAt?: string;

@@ -46,6 +46,7 @@ export interface FriendView {
   replyPolicy?: string;
   shareNote?: string;
   exposedCatIds?: string[];
+  muted?: boolean;
   cats: FriendCat[];
   addedAt: string;
   lastContactAt?: string;
@@ -223,7 +224,7 @@ export const friendsApi = {
     ),
   updateFriend: (
     deviceId: string,
-    patch: { replyPolicy?: "auto" | "ask_before_send"; name?: string; manualLanAddrs?: string[]; shareNote?: string; exposedCatIds?: string[] },
+    patch: { replyPolicy?: "auto" | "ask_before_send"; name?: string; manualLanAddrs?: string[]; shareNote?: string; exposedCatIds?: string[]; muted?: boolean },
   ) =>
     req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
       method: "PATCH",

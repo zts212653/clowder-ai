@@ -125,6 +125,10 @@
   color: var(--danger);
 }
 
+.social-chat-tag.is-muted-attn {
+  color: var(--ink-2);
+}
+
 .social-chat-tag.is-working {
   color: var(--green);
 }

@@ -1,6 +1,8 @@
 import {
   Archive,
   ArchiveRestore,
+  Bell,
+  BellOff,
   ChevronRight,
   Copy,
   Eye,
@@ -49,6 +51,7 @@ interface TopicContextMenuProps {
   isManuallyUnread?: boolean;
   onClose: () => void;
   onTogglePin: (t: Topic) => void;
+  onToggleMute?: (t: Topic) => void;
   onStartRename: (t: Topic) => void;
   onSpawnSubtopic?: (t: Topic) => void;
   onDetachTopic?: (t: Topic) => void;
@@ -292,6 +295,7 @@ interface TopicContextPrimaryActionsProps {
   onClose: () => void;
   onGroup: (topic: Topic, organize: boolean) => void;
   onTogglePin: (t: Topic) => void;
+  onToggleMute?: (t: Topic) => void;
   onStartRename: (t: Topic) => void;
   onSpawnSubtopic?: (t: Topic) => void;
   onDetachTopic?: (t: Topic) => void;
@@ -305,6 +309,7 @@ export function TopicContextPrimaryActions({
   onChooseProject,
   onGroup,
   onTogglePin,
+  onToggleMute,
   onStartRename,
   onSpawnSubtopic,
   onDetachTopic,
@@ -338,27 +343,22 @@ export function TopicContextPrimaryActions({
         </button>
       ))}
       {canPinTopic && (
-        <button
-          type="button"
-          role="menuitem"
-          className="topic-ctx-item"
-          onMouseEnter={scheduleCloseSub}
-          onClick={() => { onClose(); onTogglePin(topic); }}
-        >
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onTogglePin(topic); }}>
           <Pin size={14} fill={topic.pinned ? "currentColor" : "none"} className="topic-ctx-ico" />
-          <span className="topic-ctx-label">
-            {topic.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
-          </span>
+          <span className="topic-ctx-label">{topic.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}</span>
+        </button>
+      )}
+      {!topic.archived && onToggleMute && (
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onToggleMute(topic); }}>
+          {topic.muted ? <Bell size={14} className="topic-ctx-ico" /> : <BellOff size={14} className="topic-ctx-ico" />}
+          <span className="topic-ctx-label">{topic.muted ? L("取消免打扰", "Unmute notifications") : L("消息免打扰", "Mute notifications")}</span>
         </button>
       )}
       {!isSocialTopic && (
-        <button
-          type="button"
-          role="menuitem"
-          className="topic-ctx-item"
-          onMouseEnter={scheduleCloseSub}
-          onClick={() => { onClose(); onStartRename(topic); }}
-        >
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onStartRename(topic); }}>
           <Pencil size={14} className="topic-ctx-ico" />
           <span className="topic-ctx-label">{L("重命名", "Rename")}</span>
         </button>
@@ -718,6 +718,7 @@ export function TopicContextMenu(props: TopicContextMenuProps) {
           onGroup={props.onGroup}
           onChooseProject={() => props.onChooseProject(menu)}
           onTogglePin={props.onTogglePin}
+          onToggleMute={props.onToggleMute}
           onStartRename={props.onStartRename}
           onSpawnSubtopic={props.onSpawnSubtopic}
           onDetachTopic={props.onDetachTopic}

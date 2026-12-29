@@ -1,0 +1,67 @@
+.muted-ico {
+  color: var(--ink-3);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.muted-unread-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  opacity: 0.52;
+  flex-shrink: 0;
+}
+
+.muted-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  background: var(--subtle);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.muted-badge.is-pending {
+  background: var(--amber-tint);
+  color: var(--amber);
+  box-shadow: none;
+}
+
+.mute-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mute-toggle-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mute-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.mute-toggle-desc {
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  line-height: 1.45;
+}

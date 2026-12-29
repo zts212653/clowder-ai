@@ -1069,7 +1069,7 @@ func TestLANCooldownSkipsDeadDialAndResetsOnProbeOrAddrChange(t *testing.T) {
 	defer deadLAN.Close()
 	deadAddr := strings.TrimPrefix(deadLAN.URL, "http://")
 
-	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr}, nil, nil, nil); err != nil {
+	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("set manual lan addr: %v", err)
 	}
 
@@ -1107,7 +1107,7 @@ func TestLANCooldownSkipsDeadDialAndResetsOnProbeOrAddrChange(t *testing.T) {
 	}))
 	defer deadLAN2.Close()
 	deadAddr2 := strings.TrimPrefix(deadLAN2.URL, "http://")
-	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr2}, nil, nil, nil); err != nil {
+	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr2}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("update manual lan addr: %v", err)
 	}
 	if _, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: "泽丰", Text: "新地址", DirectHuman: true, DirectChat: true}); err != nil {
@@ -1173,7 +1173,7 @@ func TestLANCooldownClearedWhenPeerRelayOfflineAndLANRestores(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	addrs := []string{ln.Addr().String()}
 	_ = ln.Close()
-	if _, _, err := fmA.store.updateFriendMeta(peerID, nil, &addrs, nil, nil, nil); err != nil {
+	if _, _, err := fmA.store.updateFriendMeta(peerID, nil, &addrs, nil, nil, nil, nil); err != nil {
 		t.Fatalf("updateFriendMeta: %v", err)
 	}
 

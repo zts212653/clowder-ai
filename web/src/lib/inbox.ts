@@ -54,7 +54,7 @@ export function buildInboxPendingEntries(
   }
 
   for (const tp of topics) {
-    if (isHiddenSubtopic(tp) || tp.archived || isGroupTopic(tp) || isFriendTopic(tp)) continue;
+    if (isHiddenSubtopic(tp) || tp.archived || tp.muted || isGroupTopic(tp) || isFriendTopic(tp)) continue;
     if (tp.status === "error") {
       entries.push({
         key: `err:${tp.id}`,
@@ -194,13 +194,18 @@ export function countUnreadBadgeTopics(
   topics: Topic[],
   opts?: UnreadBadgeOptions,
 ): number {
+  const mutedTopicIds = new Set<string>();
+  for (const tp of topics) {
+    if (tp.muted) mutedTopicIds.add(tp.id);
+  }
   const keys = new Set<string>();
   for (const entry of buildInboxPendingEntries(pendingApprovals, topics)) {
+    if (entry.topicId && mutedTopicIds.has(entry.topicId)) continue;
     keys.add(entry.topicId || entry.key);
   }
   const activeViewed = opts?.activeViewedTopicId ?? null;
   for (const tp of topics) {
-    if (tp.archived || isHiddenSubtopic(tp)) continue;
+    if (tp.archived || tp.muted || isHiddenSubtopic(tp)) continue;
     const hasUnread = (tp.unreadCount ?? 0) > 0;
     const hasGroupAttention =
       (isGroupTopic(tp) || isFriendTopic(tp)) && (tp.status === "needs_reply" || tp.status === "error");

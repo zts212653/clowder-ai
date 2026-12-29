@@ -720,6 +720,7 @@ func buildFriendViews(friends []Friend, liveCopy map[string]LivePeerState) []Fri
 			ReplyPolicy:    EffectiveReplyPolicy(f),
 			ShareNote:      f.ShareNote,
 			ExposedCatIDs:  exposedCatIDs,
+			Muted:          f.Muted,
 			Status:         status,
 			LatencyMS:      ls.LatencyMS,
 			ActiveAddr:     ls.ActiveAddr,

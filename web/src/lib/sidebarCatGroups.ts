@@ -258,6 +258,7 @@ export interface SidebarSocialItem {
   peerAvatar?: string;
   name: string;
   pinned: boolean;
+  muted: boolean;
   unread: number;
   pendingApprovals: number;
   isError: boolean;
@@ -379,6 +380,7 @@ export function buildSidebarSocialBuckets(args: {
       friendDeviceId: directPeer?.deviceId || "",
       peerAvatar: directPeer?.friend?.avatar || directPeer?.member?.avatar || "",
       name: resolveCatGroupDisplayName(g, myDeviceId, friendsByDeviceId, friendPrefix),
+      muted: Boolean(tp ? tp.muted : (isDirect && directPeer?.friend?.muted)),
       ...state,
       activityAt,
     });
@@ -413,6 +415,7 @@ export function buildSidebarSocialBuckets(args: {
         friendDeviceId,
         peerAvatar: friend?.avatar || "",
         name: friendPrefix ? `${friendPrefix}${baseName}` : baseName,
+        muted: Boolean(tp.muted || friend?.muted),
         ...state,
         activityAt: getTopicActivityTimestamp(tp),
       });
@@ -441,10 +444,10 @@ export function summarizePinnedSection(args: {
   for (const tp of pinnedItems) {
     const isSelected = Boolean(isTopicSelectionAllowed && activeTopicId === tp.id);
     if (isSelected) hasActive = true;
-    if (!isSelected) totalUnread += tp.unreadCount ?? 0;
+    if (!isSelected && !tp.muted) totalUnread += tp.unreadCount ?? 0;
     pendingApprovals += topicPendingCounts?.get(tp.id) ?? 0;
-    if (tp.status === "error") hasError = true;
-    if (tp.status === "needs_reply") hasNeedsReply = true;
+    if (!tp.muted && tp.status === "error") hasError = true;
+    if (!tp.muted && tp.status === "needs_reply") hasNeedsReply = true;
     if (tp.status === "working") hasWorking = true;
   }
 

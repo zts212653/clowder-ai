@@ -1,4 +1,4 @@
-import { Pin, Users } from "lucide-react";
+import { BellOff, Pin, Users } from "lucide-react";
 import { useMemo, type MouseEvent } from "react";
 import { groupCatToAgent, type CatGroupView, type Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -51,28 +51,18 @@ function GroupCollageAvatar({ group }: { group: CatGroupView }) {
   );
 }
 
-function renderChatBadge(item: SidebarSocialItem) {
+function renderChatBadge(item: SidebarSocialItem, L: (zh: string, en: string) => string) {
+  if (item.muted) {
+    if (item.isNeedsReply) return <span className="muted-badge" title={L("有人 @ 我（已免打扰）", "@Me (muted)")}>@</span>;
+    if (item.pendingApprovals > 0) return <span className="muted-badge is-pending" title={L(`${item.pendingApprovals} 项待审批`, `${item.pendingApprovals} pending approvals`)}>{item.pendingApprovals}</span>;
+    if (item.unread > 0 || item.isError) return <span className="muted-unread-dot" title={L("有未读消息（已免打扰）", "Unread (muted)")} aria-label={L("有未读消息", "Unread")} />;
+    return null;
+  }
   const unreadText = item.unread > 99 ? "99+" : String(item.unread);
-  if (item.isError) {
-    return <span className="social-chat-badge is-error">{item.unread > 0 ? unreadText : "!"}</span>;
-  }
-  if (item.isNeedsReply) {
-    return (
-      <span className="social-chat-badge is-attn">
-        {item.unread > 0 ? unreadText : "@"}
-      </span>
-    );
-  }
-  if (item.pendingApprovals > 0) {
-    return (
-      <span className="social-chat-badge is-attn">
-        {item.unread > 0 ? unreadText : item.pendingApprovals}
-      </span>
-    );
-  }
-  if (item.unread > 0) {
-    return <span className="social-chat-badge">{unreadText}</span>;
-  }
+  if (item.isError) return <span className="social-chat-badge is-error">{item.unread > 0 ? unreadText : "!"}</span>;
+  if (item.isNeedsReply) return <span className="social-chat-badge is-attn">{item.unread > 0 ? unreadText : "@"}</span>;
+  if (item.pendingApprovals > 0) return <span className="social-chat-badge is-attn">{item.unread > 0 ? unreadText : item.pendingApprovals}</span>;
+  if (item.unread > 0) return <span className="social-chat-badge">{unreadText}</span>;
   return null;
 }
 
@@ -98,13 +88,13 @@ function SocialChatRow({
       : item.group?.members.some((m) => m.deviceId === item.friendDeviceId && m.online)
         ? "is-relay"
         : "is-offline";
-  const badge = renderChatBadge(item);
+  const badge = renderChatBadge(item, L);
 
   return (
     <button
       type="button"
       data-topic-id={item.topicId || undefined}
-      className={`social-chat-row${selected ? " is-selected" : ""}${item.unread > 0 || item.hasAttention ? " has-unread" : ""}`}
+      className={`social-chat-row${selected ? " is-selected" : ""}${!item.muted && (item.unread > 0 || item.hasAttention) ? " has-unread" : ""}`}
       onClick={() => {
         if (item.topicId) onSelectTopic(item.topicId);
       }}
@@ -126,6 +116,7 @@ function SocialChatRow({
       <span className="social-chat-row-body">
         <span className="social-chat-row-top">
           <span className="social-chat-row-name">{item.name}</span>
+          {item.muted && <BellOff size={10.5} strokeWidth={1.9} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
           {item.pinned && (
             <Pin
               size={10.5}
@@ -139,10 +130,14 @@ function SocialChatRow({
         <span className="social-chat-row-sub">
           <span className="social-chat-row-prev">
             {item.isError && (
-              <span className="social-chat-tag is-error">{L("[出错]", "[Error]")}</span>
+              <span className={`social-chat-tag ${item.muted ? "is-muted-attn" : "is-error"}`}>
+                {L("[出错]", "[Error]")}
+              </span>
             )}
             {!item.isError && item.isNeedsReply && (
-              <span className="social-chat-tag is-attn">{L("[有人@我]", "[@Me]")}</span>
+              <span className={`social-chat-tag ${item.muted ? "is-muted-attn" : "is-attn"}`}>
+                {L("[有人@我]", "[@Me]")}
+              </span>
             )}
             {!item.isError && !item.isNeedsReply && item.isWorking && (
               <span className="social-chat-tag is-working">

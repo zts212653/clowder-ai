@@ -51,6 +51,7 @@ interface FriendsViewProps {
   onSelectChatTopic?: (topicId: string) => void;
   onGroupCreated?: (topicId: string) => void;
   onTogglePinTopic?: (topic: Topic) => void | Promise<void>;
+  onToggleMuteTopic?: (topic: Topic) => void | Promise<void>;
   onMarkTopicUnread?: (topic: Topic) => void;
   onMarkTopicRead?: (topic: Topic) => void;
   onArchiveTopic?: (topic: Topic) => void;
@@ -243,6 +244,7 @@ function FriendsViewOverlays({
   onBumpRefresh,
   onGroupCreated,
   onTogglePinTopic,
+  onToggleMuteTopic,
   onMarkTopicUnread,
   onMarkTopicRead,
   onArchiveTopic,
@@ -269,6 +271,7 @@ function FriendsViewOverlays({
   onBumpRefresh: () => void;
   onGroupCreated?: (topicId: string) => void;
   onTogglePinTopic?: (topic: Topic) => void | Promise<void>;
+  onToggleMuteTopic?: (topic: Topic) => void | Promise<void>;
   onMarkTopicUnread?: (topic: Topic) => void;
   onMarkTopicRead?: (topic: Topic) => void;
   onArchiveTopic?: (topic: Topic) => void;
@@ -327,6 +330,13 @@ function FriendsViewOverlays({
         onTogglePin={(tp) => {
           void onTogglePinTopic?.(tp);
         }}
+        onToggleMute={
+          onToggleMuteTopic
+            ? (tp) => {
+                void onToggleMuteTopic(tp);
+              }
+            : undefined
+        }
         onStartRename={() => {}}
         onMarkTopicUnread={onMarkTopicUnread}
         onMarkTopicRead={onMarkTopicRead}
@@ -356,6 +366,7 @@ export function FriendsView({
   onSelectChatTopic,
   onGroupCreated,
   onTogglePinTopic,
+  onToggleMuteTopic,
   onMarkTopicUnread,
   onMarkTopicRead,
   onArchiveTopic,
@@ -513,6 +524,7 @@ export function FriendsView({
         onBumpRefresh={bumpRefresh}
         onGroupCreated={onGroupCreated}
         onTogglePinTopic={onTogglePinTopic}
+        onToggleMuteTopic={onToggleMuteTopic}
         onMarkTopicUnread={onMarkTopicUnread}
         onMarkTopicRead={onMarkTopicRead}
         onArchiveTopic={onArchiveTopic}

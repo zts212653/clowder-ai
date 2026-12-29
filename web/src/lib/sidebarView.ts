@@ -269,12 +269,14 @@ function summarizeFolderTopicIndicators(
   const unreadTopicIds: string[] = [];
   for (const t of topics) {
     if (t.status === "working") hasWorking = true;
-    if (t.status === "needs_reply" || t.status === "error") hasUrgent = true;
+    if (!t.muted && (t.status === "needs_reply" || t.status === "error")) hasUrgent = true;
     const count = !t.archived && t.id !== unreadExcludeTopicId ? (t.unreadCount ?? 0) : 0;
     if (count > 0) {
-      unreadCount += count;
-      unreadTopicCount++;
       unreadTopicIds.push(t.id);
+      if (!t.muted) {
+        unreadCount += count;
+        unreadTopicCount++;
+      }
     }
   }
   return { hasWorking, hasUrgent, unreadCount, unreadTopicCount, unreadTopicIds };

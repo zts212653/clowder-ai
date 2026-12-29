@@ -110,6 +110,11 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 
 	s.bindGroupFriendProviders(mgr)
 	s.wireFriendsGroupHooks()
+	if s.engine != nil {
+		mgr.SetApplyTopicMutedHook(func(ctx context.Context, topicID string, muted bool) {
+			_, _ = s.engine.SetTopicMuted(ctx, topicID, muted)
+		})
+	}
 
 	mgr.SetObservers(
 		func(snap friends.GroupSnapshotView) {

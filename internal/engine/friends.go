@@ -181,11 +181,16 @@ func (e *Engine) ensureKeyedTopicWithSource(ctx context.Context, key, title, def
 	if strings.TrimSpace(defaultAgentID) != "" {
 		preferred = []string{strings.TrimSpace(defaultAgentID)}
 	}
+	initialMuted := false
+	if peerID := store.FriendDeviceIDFromExternalKey(key); peerID != "" {
+		initialMuted = e.isFriendMuted(peerID)
+	}
 	created, err := e.store.CreateTopic(ctx, store.Topic{
 		Title:             title,
 		TitleSource:       titleSource,
 		ExternalKey:       key,
 		Status:            store.TopicIdle,
+		Muted:             initialMuted,
 		PreferredAgentIDs: preferred,
 	}, nil)
 	if err != nil {

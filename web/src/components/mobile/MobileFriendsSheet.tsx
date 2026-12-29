@@ -142,6 +142,29 @@ function useMobileFriendsActions({
     [actionBusy, onTopicsChange, setDrawer, showToast, L],
   );
 
+  const applyMute = useCallback(
+    async (target: { topicId?: string; friendDeviceId?: string; muted: boolean; closeDrawer?: boolean }) => {
+      if (actionBusy || (!target.topicId && !target.friendDeviceId)) return;
+      const nextMuted = !target.muted;
+      setActionBusy(true);
+      try {
+        if (target.topicId) {
+          const updated = await api.updateTopic(target.topicId, { muted: nextMuted });
+          onTopicsChange((prev) => upsertActiveTopic(prev, updated));
+        } else if (target.friendDeviceId) {
+          onFriendsSnapshotChange(await api.updateFriend(target.friendDeviceId, { muted: nextMuted }));
+        }
+        if (target.closeDrawer) setDrawer(null);
+        showToast(nextMuted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : L("操作失败", "Action failed"));
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [actionBusy, onTopicsChange, onFriendsSnapshotChange, setDrawer, showToast, L],
+  );
+
   const toggleRead = useCallback(
     async (item: MobileSocialConversationItem) => {
       if (!item.topicId || actionBusy) return;
@@ -218,6 +241,7 @@ function useMobileFriendsActions({
     openFriendChat,
     openConversation,
     togglePin,
+    applyMute,
     toggleRead,
     saveProfile,
     acceptRequest,
@@ -386,6 +410,8 @@ function MobileFriendsDrawerHost({
     drawer?.kind === "friend" ? friends.find((f) => f.deviceId === drawer.deviceId) ?? null : null;
   const activeGroup =
     drawer?.kind === "group" ? groups.find((g) => g.id === drawer.groupId) ?? null : null;
+  const activeGroupConv =
+    activeGroup ? allStreamItems.find((c) => c.group?.id === activeGroup.id) ?? null : null;
   const activeActionItem =
     drawer?.kind === "actions"
       ? allStreamItems.find((c) => c.key === drawer.itemKey) ?? null
@@ -409,6 +435,7 @@ function MobileFriendsDrawerHost({
         busy={actions.actionBusy}
         onClose={onClose}
         onTogglePin={(item) => void actions.togglePin(item)}
+        onToggleMute={(item) => void actions.applyMute({ topicId: item.topicId, friendDeviceId: item.friendDeviceId, muted: item.muted, closeDrawer: true })}
         onToggleRead={(item) => void actions.toggleRead(item)}
         onOpenSettings={(item) => {
           if (item.group) onSetDrawer({ kind: "group", groupId: item.group.id });
@@ -493,6 +520,7 @@ function MobileFriendsDrawerHost({
 
       <MobileGroupDetailDrawer
         group={activeGroup}
+        muted={Boolean(activeGroupConv?.muted)}
         myDeviceId={groupsSnapshot?.myDeviceId ?? friendsSnapshot?.deviceId ?? ""}
         agents={agents}
         friends={friends}
@@ -501,6 +529,11 @@ function MobileFriendsDrawerHost({
           onClose();
           onOpenTopic(tid);
         }}
+        onToggleMute={
+          activeGroup?.topicId
+            ? () => actions.applyMute({ topicId: activeGroup.topicId, muted: Boolean(activeGroupConv?.muted) })
+            : undefined
+        }
         onGroupsSnapshotChange={onGroupsSnapshotChange}
         showToast={showToast}
       />

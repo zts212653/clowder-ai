@@ -114,6 +114,12 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 			}
 			return ""
 		})
+		s.engine.SetFriendMutedResolver(func(deviceID string) bool {
+			if f, ok := mgr.GetFriend(deviceID); ok {
+				return f.Muted
+			}
+			return false
+		})
 		s.engine.SetFriendDirectHooks(
 			func(topicID string, loc i18n.Locale) string {
 				return s.resolveFriendDirectPrompt(topicID, loc)
@@ -405,6 +411,7 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 		ReplyPolicy    *string   `json:"replyPolicy"`
 		ShareNote      *string   `json:"shareNote"`
 		ExposedCatIDs  *[]string `json:"exposedCatIds"`
+		Muted          *bool     `json:"muted"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeDecodeErr(w, err, "invalid json body")
@@ -416,7 +423,14 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snap, err := fm.UpdateFriendFields(r.Context(), id, body.Name, body.ManualLANAddrs, body.ReplyPolicy, body.ShareNote, body.ExposedCatIDs)
+	snap, err := fm.UpdateFriend(r.Context(), id, friends.FriendFieldsPatch{
+		Name:           body.Name,
+		ManualLANAddrs: body.ManualLANAddrs,
+		ReplyPolicy:    body.ReplyPolicy,
+		ShareNote:      body.ShareNote,
+		ExposedCatIDs:  body.ExposedCatIDs,
+		Muted:          body.Muted,
+	})
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -429,7 +443,86 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 	if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 		s.syncFriendTopicTitle(r.Context(), id, *body.Name)
 	}
+	if body.Muted != nil {
+		s.syncFriendMutedTopics(r.Context(), id, *body.Muted)
+	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) directPeerOfGroup(ctx context.Context, g store.CatGroup) (string, bool) {
+	var members []store.CatGroupMember
+	if gm := s.remoteState.groups; gm != nil {
+		members = gm.ResolvedMembers(ctx, g)
+	} else if s.store != nil {
+		members, _ = s.store.ListCatGroupMembers(ctx, g.ID)
+	}
+	return store.ResolveDirectChatPeer(g, members, s.groupMyDeviceID())
+}
+
+func (s *Server) resolveDirectFriendDeviceIDForTopic(ctx context.Context, tp store.Topic) string {
+	if peerID := store.FriendDeviceIDFromExternalKey(tp.ExternalKey); peerID != "" {
+		return peerID
+	}
+	groupID := store.GroupIDFromExternalKey(tp.ExternalKey)
+	if groupID == "" || s.store == nil {
+		return ""
+	}
+	if g, err := s.store.GetCatGroup(ctx, groupID); err == nil {
+		if peerID, isDirect := s.directPeerOfGroup(ctx, g); isDirect {
+			return peerID
+		}
+	}
+	return ""
+}
+
+func (s *Server) syncFriendMutedTopics(ctx context.Context, deviceID string, muted bool) {
+	peerID := strings.TrimSpace(deviceID)
+	if peerID == "" || s.store == nil {
+		return
+	}
+	apply := func(tp store.Topic) {
+		if tp.ID == "" || tp.Muted == muted {
+			return
+		}
+		if s.engine != nil {
+			_, _ = s.engine.SetTopicMuted(ctx, tp.ID, muted)
+		} else {
+			_, _ = s.store.SetTopicMuted(ctx, tp.ID, muted)
+		}
+	}
+	if tp, err := s.store.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(peerID)); err == nil {
+		apply(tp)
+	}
+	groups, err := s.store.ListCatGroups(ctx)
+	if err != nil {
+		return
+	}
+	for _, g := range groups {
+		if directPeer, isDirect := s.directPeerOfGroup(ctx, g); !isDirect || directPeer != peerID {
+			continue
+		}
+		var tp store.Topic
+		var terr error
+		if strings.TrimSpace(g.TopicID) != "" {
+			tp, terr = s.store.GetTopic(ctx, g.TopicID)
+		} else {
+			tp, terr = s.store.GetTopicByExternalKey(ctx, store.GroupTopicExternalKey(g.ID))
+		}
+		if terr == nil {
+			apply(tp)
+		}
+	}
+}
+
+func (s *Server) syncTopicMutedWithFriend(ctx context.Context, tp store.Topic) {
+	peerID := s.resolveDirectFriendDeviceIDForTopic(ctx, tp)
+	if peerID == "" {
+		return
+	}
+	if fm := s.friendsManager(); fm != nil {
+		_, _ = fm.SetFriendMuted(ctx, peerID, tp.Muted)
+	}
+	s.syncFriendMutedTopics(ctx, peerID, tp.Muted)
 }
 
 func (s *Server) syncFriendTopicTitle(ctx context.Context, deviceID, name string) {

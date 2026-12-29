@@ -52,12 +52,15 @@ export function buildMobileFriendSections(args: {
 }
 
 export function computeMobileFriendsBadge(
-  conversations: readonly Pick<MobileSocialConversationItem, "unread" | "hasAttention">[],
+  conversations: readonly (Pick<MobileSocialConversationItem, "unread" | "hasAttention"> & {
+    muted?: boolean;
+  })[],
   incomingRequests: number,
 ): MobileFriendsBadgeSummary {
   let unreadMessages = 0;
   let hasAttention = incomingRequests > 0;
   for (const item of conversations) {
+    if (item.muted) continue;
     unreadMessages += Math.max(0, item.unread || 0);
     if (item.hasAttention) hasAttention = true;
   }

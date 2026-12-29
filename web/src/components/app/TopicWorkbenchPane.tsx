@@ -89,6 +89,7 @@ export interface TopicWorkbenchPaneProps {
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onOpenTopic: (topicId: string) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
+  onToggleMute: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
 }
 
@@ -687,10 +688,12 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
                 myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
                 agents={workspace.agents}
                 friends={extras.friendsSnapshot?.friends ?? []}
+                muted={Boolean(activeTopic.muted)}
                 focusSafetyTick={groupFocusSafetyTick}
                 onClose={() => {
                   workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
                 }}
+                onToggleMute={() => props.onToggleMute(activeTopic)}
                 onSnapshotChange={extras.setGroupsSnapshot}
                 onGroupUpdated={(nextGroup) => {
                   extras.setGroupsSnapshot((prev) =>

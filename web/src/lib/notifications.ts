@@ -264,7 +264,7 @@ export function detectTopicAlert(
   next: Topic,
   opts: DetectTopicOptions = {},
 ): DetectedAlert | null {
-  if (next.archived || isHiddenSubtopic(next)) return null;
+  if (next.archived || next.muted || isHiddenSubtopic(next)) return null;
 
   const topicTitle = getTopicDisplayTitle(next.title);
   const prevNote = (prev?.needsReplyNote || "").trim();
@@ -668,7 +668,7 @@ export function summarizeBrowserAttention(topics: Topic[]): {
   let urgentCount = 0;
   let hasError = false;
   for (const t of topics) {
-    if (t.archived || isHiddenSubtopic(t)) continue;
+    if (t.archived || t.muted || isHiddenSubtopic(t)) continue;
     if (t.status === "needs_reply" || t.status === "error") {
       urgentCount++;
       if (t.status === "error") hasError = true;

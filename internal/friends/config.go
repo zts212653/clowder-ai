@@ -122,6 +122,7 @@ type Friend struct {
 	// Local-only privacy policy. Never populated from remote handshake payloads.
 	ShareNote     string   `json:"shareNote,omitempty"`
 	ExposedCatIDs []string `json:"exposedCatIds,omitempty"`
+	Muted         bool     `json:"muted,omitempty"`
 }
 
 // FriendRequest represents a pending incoming or outgoing friend request persisted in friends.json.
@@ -443,6 +444,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 			f.ReplyPolicy = existing.ReplyPolicy
 			f.ShareNote = existing.ShareNote
 			f.ExposedCatIDs = append([]string(nil), existing.ExposedCatIDs...)
+			f.Muted = existing.Muted
 			fs.state.Friends[i] = f
 			return fs.saveLocked()
 		}
@@ -455,7 +457,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 	return fs.saveLocked()
 }
 
-func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string) (Friend, bool, error) {
+func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string, muted *bool) (Friend, bool, error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	if fs.closed {
@@ -482,6 +484,9 @@ func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAd
 		}
 		if exposedCatIDs != nil {
 			fs.state.Friends[i].ExposedCatIDs = *exposedCatIDs
+		}
+		if muted != nil {
+			fs.state.Friends[i].Muted = *muted
 		}
 		out := fs.state.Friends[i]
 		return out, true, fs.saveLocked()
