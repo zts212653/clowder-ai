@@ -21,7 +21,7 @@ function makeRun(parts: readonly string[]): TextRun<string> {
   const segments = parts.map((text, idx) => {
     const start = offset;
     offset += text.length;
-    return { node: `n${idx}`, text, start, end: offset };
+    return { node: `n${idx}`, start, end: offset };
   });
   return { text: parts.join(""), segments };
 }

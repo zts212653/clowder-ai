@@ -140,7 +140,6 @@
 }
 
 .center-viewer-body {
-  position: relative;
   flex: 1;
   min-height: 0;
   margin-right: var(--scene-overlay-inset, 0px);

@@ -28,58 +28,33 @@ const TOP_OVERLAY_SELECTOR = ".modal-backdrop, .md-lightbox-backdrop, .is-window
 const SCOPE_ANCESTOR_SELECTOR = ".center-viewer, .work-detail, .scene-col, .chat-col, .xterm";
 
 export function isMacFindPlatform(): boolean {
-  const desktopPlatform = getDesktopPlatform();
-  if (desktopPlatform) return desktopPlatform === "darwin";
-  if (typeof navigator === "undefined") return false;
-  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+  const platform = getDesktopPlatform();
+  if (platform) return platform === "darwin";
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
 }
 
-export function formatFindShortcutLabel(isMac = isMacFindPlatform()): string {
-  return isMac ? "⌘F" : "Ctrl+F";
-}
+export const formatFindShortcutLabel = (isMac = isMacFindPlatform()): string => (isMac ? "⌘F" : "Ctrl+F");
 
-export function isFindShortcutEvent(e: {
-  key: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-  defaultPrevented?: boolean;
-}): boolean {
-  // Require exactly one of Cmd/Ctrl so macOS Cmd+Ctrl+F fullscreen toggle is untouched.
-  return !e.defaultPrevented && !e.altKey && !e.shiftKey && e.metaKey !== e.ctrlKey && e.key.toLowerCase() === "f";
-}
+// Require exactly one of Cmd/Ctrl so macOS Cmd+Ctrl+F fullscreen toggle stays untouched.
+export const isFindShortcutEvent = (e: {
+  key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; defaultPrevented?: boolean;
+}): boolean => !e.defaultPrevented && !e.altKey && !e.shiftKey && e.metaKey !== e.ctrlKey && e.key.toLowerCase() === "f";
 
-/**
- * Pure focus-ownership resolver for Ctrl/Cmd+F:
- * - Active overlay (modal, lightbox, or fullscreen viewer) strictly scopes find to itself.
- * - Focus inside a searchable viewer (or its workbench tab chrome) routes to that viewer.
- * - Focus inside the right workbench on a non-searchable surface (terminal/iframe/list) does not steal to chat.
- * - Focus in the left conversation area (or neutral document body) routes to topic message finder.
- */
 export function resolveFindShortcutTarget(input: ResolveFindTargetInput): string | null {
   const { candidates, hasTopOverlay, focusInRightWorkbenchOrTerminal, focusInOtherEditable } = input;
   if (candidates.length === 0) return null;
-
   if (hasTopOverlay) {
     const inOverlay = candidates.filter((c) => c.inTopOverlay);
-    if (inOverlay.length === 0) return null;
-    return (inOverlay.find((c) => c.containsFocus) ?? inOverlay[inOverlay.length - 1]).id;
+    return inOverlay.length === 0 ? null : (inOverlay.find((c) => c.containsFocus) ?? inOverlay[inOverlay.length - 1]).id;
   }
-
   const pick =
     candidates.find((c) => c.kind === "viewer" && c.containsFocus) ??
     candidates.find((c) => c.kind === "chat" && c.containsFocus) ??
     candidates.find((c) => c.kind === "viewer" && c.containsFocusInScope) ??
     candidates.find((c) => c.kind === "chat" && c.containsFocusInScope);
   if (pick) return pick.id;
-
   if (focusInRightWorkbenchOrTerminal || focusInOtherEditable) return null;
-
-  return (
-    candidates.find((c) => c.kind === "chat") ??
-    candidates.find((c) => c.kind === "viewer")
-  )?.id ?? null;
+  return (candidates.find((c) => c.kind === "chat") ?? candidates.find((c) => c.kind === "viewer"))?.id ?? null;
 }
 
 const registeredTargets = new Map<string, FindShortcutTarget>();
@@ -89,14 +64,7 @@ let lastInteractedScopeEl: Element | null = null;
 
 function toElement(node: Node | EventTarget | null): Element | null {
   if (!node || typeof Element === "undefined") return null;
-  if (node instanceof Element) return node;
-  return "parentElement" in node && node.parentElement instanceof Element ? node.parentElement : null;
-}
-
-function isEditableElement(el: Element | null): boolean {
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable === true;
+  return node instanceof Element ? node : "parentElement" in node && node.parentElement instanceof Element ? node.parentElement : null;
 }
 
 function recordInteraction(target: EventTarget | null): void {
@@ -108,68 +76,64 @@ function recordInteraction(target: EventTarget | null): void {
 
 function findTopOverlayElement(): Element | null {
   if (typeof document === "undefined") return null;
-  const overlays = document.querySelectorAll(TOP_OVERLAY_SELECTOR);
+  const overlays = Array.from(document.querySelectorAll(TOP_OVERLAY_SELECTOR));
   if (overlays.length === 0) return null;
-  let best = overlays[0];
-  let bestZ = Number.parseInt(window.getComputedStyle(best).zIndex, 10) || 0;
-  for (let i = 1; i < overlays.length; i += 1) {
-    const z = Number.parseInt(window.getComputedStyle(overlays[i]).zIndex, 10) || 0;
-    if (z >= bestZ) {
-      best = overlays[i];
-      bestZ = z;
-    }
-  }
-  return best;
+  return overlays.reduce((best, cur) =>
+    (Number.parseInt(window.getComputedStyle(cur).zIndex, 10) || 0) >=
+    (Number.parseInt(window.getComputedStyle(best).zIndex, 10) || 0) ? cur : best,
+  );
 }
 
-export function getFindFocusAnchor(): Element | null {
+function getFindFocusAnchor(): Element | null {
   if (typeof document === "undefined") return null;
   const active = document.activeElement;
   if (active && active !== document.body && active !== document.documentElement) return active;
   if (lastInteractedEl?.isConnected) return lastInteractedEl;
   if (lastInteractedScopeEl?.isConnected) return lastInteractedScopeEl;
   const sel = window.getSelection?.();
-  if (sel && !sel.isCollapsed) {
-    const selEl = toElement(sel.anchorNode);
-    if (selEl?.isConnected && selEl !== document.body && selEl !== document.documentElement) return selEl;
-  }
-  return null;
+  const selEl = sel && !sel.isCollapsed ? toElement(sel.anchorNode) : null;
+  return selEl?.isConnected && selEl !== document.body && selEl !== document.documentElement ? selEl : null;
 }
 
-export function isBlockedByHigherOverlay(container: HTMLElement | null): boolean {
+/** Shared Esc ownership check for both ChatMessageFinder and ViewerFindBar. */
+export function shouldCloseFindOnEscape(
+  e: KeyboardEvent,
+  ownScope: HTMLElement | null,
+  peerPanelSelector: string,
+  composing = false,
+): boolean {
+  if (e.defaultPrevented || e.key !== "Escape" || isImeComposing(e, composing)) return false;
   const topOverlay = findTopOverlayElement();
-  if (!topOverlay) return false;
-  return !container || (container !== topOverlay && !topOverlay.contains(container));
+  if (topOverlay && (!ownScope || (ownScope !== topOverlay && !topOverlay.contains(ownScope)))) return false;
+  const anchor = getFindFocusAnchor();
+  if (document.querySelector(peerPanelSelector) && anchor && ownScope && !ownScope.contains(anchor)) return false;
+  return true;
 }
 
-function handlePointerOrFocus(e: Event): void {
-  recordInteraction(e.target);
-}
+const onPointerOrFocus = (e: Event) => recordInteraction(e.target);
 
 function handleGlobalKeyDown(e: KeyboardEvent): void {
   if (isImeComposing(e) || !isFindShortcutEvent(e)) return;
   const topOverlay = findTopOverlayElement();
   const focusAnchor = getFindFocusAnchor();
   const candidates: FindTargetCandidate[] = [];
-
   for (const target of registeredTargets.values()) {
     const container = target.getContainer();
     if (!container?.isConnected) continue;
-    const scope = target.getScopeContainer?.() ?? null;
     candidates.push({
       id: target.id,
       kind: target.kind,
       inTopOverlay: Boolean(topOverlay && (container === topOverlay || topOverlay.contains(container))),
       containsFocus: Boolean(focusAnchor && container.contains(focusAnchor)),
-      containsFocusInScope: Boolean(focusAnchor && scope?.contains(focusAnchor)),
+      containsFocusInScope: Boolean(focusAnchor && target.getScopeContainer?.()?.contains(focusAnchor)),
     });
   }
-
+  const tag = focusAnchor?.tagName ?? "";
   const chosenId = resolveFindShortcutTarget({
     candidates,
     hasTopOverlay: Boolean(topOverlay),
     focusInRightWorkbenchOrTerminal: Boolean(focusAnchor?.closest(".scene-col, .xterm")),
-    focusInOtherEditable: isEditableElement(focusAnchor),
+    focusInOtherEditable: tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (focusAnchor as HTMLElement | null)?.isContentEditable === true,
   });
   const chosen = chosenId ? registeredTargets.get(chosenId) : undefined;
   if (!chosen) return;
@@ -182,16 +146,16 @@ export function registerFindTarget(target: FindShortcutTarget): () => void {
   registeredTargets.set(target.id, target);
   if (!listenersInstalled && typeof window !== "undefined") {
     listenersInstalled = true;
-    window.addEventListener("pointerdown", handlePointerOrFocus, true);
-    window.addEventListener("focusin", handlePointerOrFocus, true);
+    window.addEventListener("pointerdown", onPointerOrFocus, true);
+    window.addEventListener("focusin", onPointerOrFocus, true);
     window.addEventListener("keydown", handleGlobalKeyDown, true);
   }
   return () => {
     registeredTargets.delete(target.id);
     if (listenersInstalled && registeredTargets.size === 0 && typeof window !== "undefined") {
       listenersInstalled = false;
-      window.removeEventListener("pointerdown", handlePointerOrFocus, true);
-      window.removeEventListener("focusin", handlePointerOrFocus, true);
+      window.removeEventListener("pointerdown", onPointerOrFocus, true);
+      window.removeEventListener("focusin", onPointerOrFocus, true);
       window.removeEventListener("keydown", handleGlobalKeyDown, true);
       lastInteractedEl = null;
       lastInteractedScopeEl = null;
@@ -199,6 +163,4 @@ export function registerFindTarget(target: FindShortcutTarget): () => void {
   };
 }
 
-export function rememberInteractionElement(el: Element | null): void {
-  recordInteraction(el);
-}
+export const rememberInteractionElement = (el: Element | null) => recordInteraction(el);

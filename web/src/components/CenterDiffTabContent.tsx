@@ -360,17 +360,7 @@ export function DiffTabContent({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
-  const find = useViewerFind({
-    enabled: Boolean(!loading && !error && data && !data.isBinary && parsed.length > 0),
-    bodyRef,
-    rootRef: viewerRef,
-    scopeNotice: data?.truncated
-      ? L(
-          "仅查找当前已加载范围（差异超过 256 KB 已截断）",
-          "Searching loaded range only (diff truncated at 256 KB)",
-        )
-      : null,
-  });
+  const find = useViewerFind(Boolean(!loading && !error && data && !data.isBinary && parsed.length > 0), viewerRef, bodyRef);
 
   return (
     <div ref={viewerRef} className="center-viewer">
@@ -389,9 +379,13 @@ export function DiffTabContent({
         onQuoteFile={onQuoteFile}
         onCopyPath={handleCopyPath}
       />
-      {find.open && <ViewerFindBar find={find} />}
+      {find.open && (
+        <ViewerFindBar
+          find={find}
+          scopeNotice={data?.truncated ? L("仅查找当前已加载范围（差异超过 256 KB 已截断）", "Searching loaded range only (diff truncated at 256 KB)") : null}
+        />
+      )}
       <div ref={bodyRef} className="center-viewer-body">
-        {find.fallbackOverlay}
         <DiffTabBody
           loading={loading}
           error={error}

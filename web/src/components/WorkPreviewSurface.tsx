@@ -487,11 +487,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
       data.docKind === "text" ||
       (meta.activeKind === "html" && htmlMode === "source"));
   const canSelectionQuote = Boolean(p.onQuoteSelection && isDirectTextSurface);
-  const find = useViewerFind({
-    enabled: isDirectTextSurface,
-    bodyRef: fit.stageRef,
-    rootRef: surfaceRef,
-  });
+  const find = useViewerFind(isDirectTextSurface, surfaceRef, fit.stageRef);
   const workQuoteToken = useMemo(() => workQuote(work, activeVer.version), [work, activeVer.version]);
   const resolveWorkQuoteSource = useCallback(
     () => ({ kind: "work" as const, workToken: workQuoteToken }),
@@ -548,7 +544,6 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
       {find.open && <ViewerFindBar find={find} />}
       <div className="work-detail-stage-wrap">
         <div ref={fit.stageRef} className={`work-detail-stage${meta.isHtmlPreview && fit.htmlFit.scaled ? " is-fit-canvas" : ""}`}>
-          {find.fallbackOverlay}
           <WorkPreviewStageContent
             work={work}
             activeVer={activeVer}

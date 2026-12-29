@@ -2,7 +2,7 @@ import { dispatchByline } from "../../lib/messagePresentation";
 import { RotateCw, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Agent, MessageSearchHit } from "../../lib/api";
-import { getFindFocusAnchor, isBlockedByHigherOverlay } from "../../lib/findShortcut";
+import { shouldCloseFindOnEscape } from "../../lib/findShortcut";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -58,12 +58,8 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, focusTick = 0,
 
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== "Escape" || isImeComposing(e)) return;
-      if (isBlockedByHigherOverlay(panelRef.current)) return;
-      const anchor = getFindFocusAnchor();
-      if (document.querySelector(".vf-bar") && anchor?.closest(".center-viewer, .work-detail, .scene-col")) {
-        return;
-      }
+      const scope = panelRef.current?.closest<HTMLElement>(".chat-col") ?? panelRef.current;
+      if (!shouldCloseFindOnEscape(e, scope, ".vf-bar")) return;
       e.preventDefault();
       onClose();
     };

@@ -506,16 +506,10 @@ function readCodeLineNumber(node: Node): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function formatFileFindScopeNotice(
-  data: TopicFilePreview | null,
-  L: ReturnType<typeof useI18n>["L"],
-): string | null {
+function formatFileFindScopeNotice(data: TopicFilePreview | null, L: ReturnType<typeof useI18n>["L"]): string | null {
   if (!data?.truncated) return null;
   if (data.startLine && data.endLine && data.totalLines) {
-    return L(
-      `仅查找当前已加载范围（第 ${data.startLine}–${data.endLine} 行，共 ${data.totalLines} 行）`,
-      `Searching loaded range only (lines ${data.startLine}–${data.endLine} of ${data.totalLines})`,
-    );
+    return L(`仅查找当前已加载范围（第 ${data.startLine}–${data.endLine} 行，共 ${data.totalLines} 行）`, `Searching loaded range only (lines ${data.startLine}–${data.endLine} of ${data.totalLines})`);
   }
   return L("仅查找当前已加载范围（大文件已截断）", "Searching loaded range only (file truncated)");
 }
@@ -616,12 +610,7 @@ function FileTabContent(props: FileTabContentProps) {
     [modes.isCodeView, modes.showRenderedMd, baseFileRef],
   );
 
-  const find = useViewerFind({
-    enabled: Boolean(!loading && !errorInfo && data && !provider && (modes.isCodeView || modes.showRenderedMd)),
-    bodyRef,
-    rootRef: viewerRef,
-    scopeNotice: formatFileFindScopeNotice(data, L),
-  });
+  const find = useViewerFind(Boolean(!loading && !errorInfo && data && !provider && (modes.isCodeView || modes.showRenderedMd)), viewerRef, bodyRef);
 
   const viewerNode = (
     <div
@@ -657,9 +646,8 @@ function FileTabContent(props: FileTabContentProps) {
         onQuoteFile={onQuoteFile}
         onCopyPath={ix.handleCopyPath}
       />
-      {find.open && <ViewerFindBar find={find} />}
+      {find.open && <ViewerFindBar find={find} scopeNotice={formatFileFindScopeNotice(data, L)} />}
       <div ref={bodyRef} className={`center-viewer-body${modes.showRenderedMd ? " is-doc" : ""}`}>
-        {find.fallbackOverlay}
         <FileTabPreviewBody
           topicId={topicId}
           tab={tab}

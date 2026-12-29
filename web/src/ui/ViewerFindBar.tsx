@@ -1,170 +1,139 @@
 import { CaseSensitive, ChevronDown, ChevronUp, Info, Search, X } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
-import {
-  formatFindShortcutLabel,
-  getFindFocusAnchor,
-  isBlockedByHigherOverlay,
-  registerFindTarget,
-  rememberInteractionElement,
-} from "../lib/findShortcut";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { formatFindShortcutLabel, registerFindTarget, rememberInteractionElement, shouldCloseFindOnEscape } from "../lib/findShortcut";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import {
-  applyViewerCssHighlights,
-  clearViewerCssHighlights,
-  collectViewerTextRuns,
-  findInitialMatchIndex,
-  findMatchesInRuns,
-  formatFindCountLabel,
-  getLastViewerFindState,
-  measureFallbackHighlightRects,
-  readSeedSelectionFromContainer,
-  scrollMatchIntoView,
-  setLastViewerFindState,
-  stepMatchIndex,
-  supportsCssHighlight,
-  type FallbackHighlightRect,
-  type RunMatch,
+  applyViewerCssHighlights, clearViewerCssHighlights, collectViewerTextRuns, findInitialMatchIndex,
+  findMatchesInRuns, formatFindCountLabel, scrollMatchIntoView, stepMatchIndex, type RunMatch,
 } from "../lib/viewerFind";
 import { SearchField } from "./SearchField";
 import "./ViewerFindBar.css";
 
-export interface UseViewerFindOptions {
-  enabled: boolean;
-  bodyRef: RefObject<HTMLElement | null>;
-  rootRef: RefObject<HTMLElement | null>;
-  scopeNotice?: string | null;
-}
-
-export interface ViewerFindController {
-  open: boolean;
-  canFind: boolean;
-  shortcutLabel: string;
-  query: string;
-  committedQuery: string;
-  caseSensitive: boolean;
-  activeIndex: number;
-  total: number;
-  capped: boolean;
-  scopeNotice: string | null;
-  inputRef: RefObject<HTMLInputElement | null>;
-  toggle: () => void;
-  close: () => void;
-  onQueryChange: (next: string) => void;
-  onCompositionStart: () => void;
-  onCompositionEnd: (value: string) => void;
-  onToggleCaseSensitive: () => void;
-  onPrev: () => void;
-  onNext: () => void;
-  onInputKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
-  fallbackOverlay: ReactNode;
-}
-
-interface ScanState {
-  matches: RunMatch<Text>[];
-  capped: boolean;
-  activeIndex: number;
-}
-
+interface ScanState { matches: RunMatch<Text>[]; capped: boolean; activeIndex: number; }
 const EMPTY_SCAN: ScanState = { matches: [], capped: false, activeIndex: -1 };
-const USE_CSS_HIGHLIGHT = supportsCssHighlight();
+let lastFindState = { query: "", caseSensitive: false };
 
-function useFallbackRectSync(enabled: boolean, bodyEl: HTMLElement | null, scan: ScanState): FallbackHighlightRect[] {
-  const [rects, setRects] = useState<FallbackHighlightRect[]>([]);
+export function useViewerFind(enabled: boolean, rootRef: RefObject<HTMLElement | null>, bodyRef: RefObject<HTMLElement | null>) {
+  const targetId = useId();
+  const [open, setOpen] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const [bodyEl, setBodyEl] = useState<HTMLElement | null>(null);
+
+  // Track live bodyEl in the parent (after sibling refs attach) so fullscreen createPortal swaps rebind cleanly.
+  useLayoutEffect(() => {
+    const cur = open && enabled ? bodyRef.current : null;
+    setBodyEl((prev) => (prev === cur ? prev : cur));
+  });
+
+  const close = useCallback(() => {
+    setOpen(false);
+    rememberInteractionElement(rootRef.current);
+  }, [rootRef]);
+
+  const openAndFocus = useCallback(() => {
+    if (!enabled) return;
+    setOpen(true);
+    setFocusTick((n) => n + 1);
+  }, [enabled]);
 
   useEffect(() => {
-    if (USE_CSS_HIGHLIGHT || !enabled || !bodyEl || scan.matches.length === 0) {
-      setRects((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
-    let rafId = 0;
-    const measure = () => {
-      rafId = 0;
-      if (bodyEl.isConnected) setRects(measureFallbackHighlightRects(bodyEl, scan.matches, scan.activeIndex));
-    };
-    measure();
-    const schedule = () => {
-      if (rafId === 0) rafId = window.requestAnimationFrame(measure);
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
-    ro?.observe(bodyEl);
-    if (bodyEl.firstElementChild) ro?.observe(bodyEl.firstElementChild);
-    window.addEventListener("resize", schedule);
-    return () => {
-      if (rafId !== 0) window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
-      window.removeEventListener("resize", schedule);
-    };
-  }, [enabled, bodyEl, scan]);
+    if (!enabled && open) setOpen(false);
+  }, [enabled, open]);
 
-  return rects;
+  useEffect(() => {
+    if (!enabled) return;
+    return registerFindTarget({
+      id: `viewer:${targetId}`,
+      kind: "viewer",
+      getContainer: () => rootRef.current,
+      getScopeContainer: () => rootRef.current?.closest<HTMLElement>(".scene-col") ?? null,
+      onActivate: openAndFocus,
+    });
+  }, [enabled, targetId, rootRef, openAndFocus]);
+
+  return {
+    rootRef,
+    bodyEl,
+    open: open && enabled,
+    canFind: enabled,
+    focusTick,
+    shortcutLabel: formatFindShortcutLabel(),
+    toggle: () => (open ? close() : openAndFocus()),
+    close,
+  };
 }
 
-function useViewerDomScan(params: {
-  ownerId: string;
-  active: boolean;
-  committedQuery: string;
-  caseSensitive: boolean;
-  bodyEl: HTMLElement | null;
+type ViewerFindHandle = ReturnType<typeof useViewerFind>;
+
+export function ViewerFindButton({
+  find,
+  label,
+  className = "center-viewer-icon-btn",
+  iconSize = 13.5,
+}: {
+  find: Pick<ViewerFindHandle, "canFind" | "open" | "shortcutLabel" | "toggle">;
+  label: string;
+  className?: string;
+  iconSize?: number;
 }) {
-  const { ownerId, active, committedQuery, caseSensitive, bodyEl } = params;
+  const { isEn } = useI18n();
+  if (!find.canFind) return null;
+  const title = find.shortcutLabel ? (isEn ? `${label} (${find.shortcutLabel})` : `${label}（${find.shortcutLabel}）`) : label;
+  return (
+    <button type="button" className={`${className}${find.open ? " is-active" : ""}`} onClick={find.toggle} title={title} aria-label={label} aria-pressed={find.open}>
+      <Search size={iconSize} />
+    </button>
+  );
+}
+
+export function ViewerFindBar({ find, scopeNotice = null }: { find: ViewerFindHandle; scopeNotice?: string | null }) {
+  const { L } = useI18n();
+  const highlightId = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const composingRef = useRef(false);
+
+  const [query, setQuery] = useState(() => lastFindState.query);
+  const [committedQuery, setCommittedQuery] = useState(() => lastFindState.query);
+  const [caseSensitive, setCaseSensitive] = useState(() => lastFindState.caseSensitive);
   const [scan, setScan] = useState<ScanState>(EMPTY_SCAN);
   const scanRef = useRef<ScanState>(EMPTY_SCAN);
   scanRef.current = scan;
-  const prevCriteriaRef = useRef({ active: false, query: "", caseSensitive: false });
+  const prevCriteriaRef = useRef({ query: "", caseSensitive: false, ready: false });
+  const bodyEl = find.bodyEl;
+
+  useLayoutEffect(() => () => clearViewerCssHighlights(highlightId), [highlightId]);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [find.focusTick]);
 
   useLayoutEffect(() => {
-    const clearHighlights = () => {
+    if (!committedQuery || !bodyEl) {
+      prevCriteriaRef.current = { query: committedQuery, caseSensitive, ready: Boolean(committedQuery) };
       scanRef.current = EMPTY_SCAN;
       setScan((prev) => (prev === EMPTY_SCAN ? prev : EMPTY_SCAN));
-      clearViewerCssHighlights(ownerId);
-    };
-
-    if (!active || !committedQuery || !bodyEl) {
-      prevCriteriaRef.current = { active, query: committedQuery, caseSensitive };
-      clearHighlights();
+      clearViewerCssHighlights(highlightId);
       return;
     }
 
     const runScan = (resetIndex: boolean) => {
       if (!bodyEl.isConnected) return;
-      const { matches, capped } = findMatchesInRuns(
-        collectViewerTextRuns(bodyEl),
-        committedQuery,
-        caseSensitive,
-      );
+      const { matches, capped } = findMatchesInRuns(collectViewerTextRuns(bodyEl), committedQuery, caseSensitive);
       const curIdx = scanRef.current.activeIndex;
-      const activeIndex =
-        matches.length === 0
-          ? -1
-          : resetIndex
-            ? findInitialMatchIndex(bodyEl, matches)
-            : curIdx >= 0 && curIdx < matches.length
-              ? curIdx
-              : 0;
+      const activeIndex = !matches.length ? -1 : resetIndex ? findInitialMatchIndex(bodyEl, matches) : curIdx >= 0 && curIdx < matches.length ? curIdx : 0;
       const next: ScanState = { matches, capped, activeIndex };
       scanRef.current = next;
       setScan(next);
-      applyViewerCssHighlights(ownerId, matches, activeIndex);
+      applyViewerCssHighlights(highlightId, matches, activeIndex);
       if (resetIndex && activeIndex >= 0) scrollMatchIntoView(bodyEl, matches[activeIndex]);
     };
 
     const prev = prevCriteriaRef.current;
-    const queryOrModeChanged =
-      !prev.active || prev.query !== committedQuery || prev.caseSensitive !== caseSensitive;
-    prevCriteriaRef.current = { active, query: committedQuery, caseSensitive };
-
-    runScan(queryOrModeChanged);
+    const criteriaChanged = !prev.ready || prev.query !== committedQuery || prev.caseSensitive !== caseSensitive;
+    prevCriteriaRef.current = { query: committedQuery, caseSensitive, ready: true };
+    runScan(criteriaChanged);
 
     if (typeof MutationObserver === "undefined") return;
     let rafId = 0;
@@ -174,329 +143,96 @@ function useViewerDomScan(params: {
         return !el?.closest("[data-viewer-find-ignore]");
       });
       if (relevant && rafId === 0) {
-        rafId = window.requestAnimationFrame(() => {
-          rafId = 0;
-          runScan(false);
-        });
+        rafId = window.requestAnimationFrame(() => { rafId = 0; runScan(false); });
       }
     });
-    mo.observe(bodyEl, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["open"],
-    });
+    mo.observe(bodyEl, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["open"] });
     return () => {
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       mo.disconnect();
     };
-  }, [active, committedQuery, caseSensitive, bodyEl, ownerId]);
-
-  const jumpBy = useCallback(
-    (delta: 1 | -1) => {
-      const cur = scanRef.current;
-      if (cur.matches.length === 0 || !bodyEl?.isConnected) return;
-      const nextIndex = stepMatchIndex(cur.activeIndex, cur.matches.length, delta);
-      if (nextIndex < 0) return;
-      const next: ScanState = { ...cur, activeIndex: nextIndex };
-      scanRef.current = next;
-      setScan(next);
-      applyViewerCssHighlights(ownerId, cur.matches, nextIndex);
-      scrollMatchIntoView(bodyEl, cur.matches[nextIndex], { forceCenter: true });
-    },
-    [bodyEl, ownerId],
-  );
-
-  const fallbackRects = useFallbackRectSync(active && Boolean(committedQuery), bodyEl, scan);
-  return { scan, jumpBy, fallbackRects };
-}
-
-export function useViewerFind({
-  enabled,
-  bodyRef,
-  rootRef,
-  scopeNotice = null,
-}: UseViewerFindOptions): ViewerFindController {
-  const ownerId = useId();
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const composingRef = useRef(false);
-
-  const [open, setOpen] = useState(false);
-  const [focusTick, setFocusTick] = useState(0);
-  const [bodyEl, setBodyEl] = useState<HTMLElement | null>(null);
-  const [query, setQuery] = useState(() => getLastViewerFindState().query);
-  const [committedQuery, setCommittedQuery] = useState(() => getLastViewerFindState().query);
-  const [caseSensitive, setCaseSensitive] = useState(() => getLastViewerFindState().caseSensitive);
-
-  // Track the live body DOM node across fullscreen createPortal swaps so highlights & MutationObserver rebind.
-  useLayoutEffect(() => {
-    const cur = bodyRef.current;
-    setBodyEl((prev) => (prev === cur ? prev : cur));
-  });
-
-  const active = open && enabled;
-  const { scan, jumpBy, fallbackRects } = useViewerDomScan({
-    ownerId,
-    active,
-    committedQuery,
-    caseSensitive,
-    bodyEl,
-  });
-
-  const close = useCallback(() => {
-    setOpen(false);
-    rememberInteractionElement(rootRef.current);
-  }, [rootRef]);
-
-  const openAndFocus = useCallback(
-    (seedFromSelection = false) => {
-      if (!enabled) return;
-      const saved = getLastViewerFindState();
-      const seeded = seedFromSelection ? readSeedSelectionFromContainer(bodyRef.current) : null;
-      const nextQuery = seeded ?? saved.query;
-      if (seeded !== null) setLastViewerFindState({ query: seeded });
-      setQuery(nextQuery);
-      setCommittedQuery(nextQuery);
-      setCaseSensitive(saved.caseSensitive);
-      setOpen(true);
-      setFocusTick((n) => n + 1);
-    },
-    [enabled, bodyRef],
-  );
+  }, [committedQuery, caseSensitive, bodyEl, highlightId]);
 
   useEffect(() => {
-    if (!enabled && open) setOpen(false);
-  }, [enabled, open]);
-
-  useEffect(() => () => clearViewerCssHighlights(ownerId), [ownerId]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    return registerFindTarget({
-      id: `viewer:${ownerId}`,
-      kind: "viewer",
-      getContainer: () => rootRef.current,
-      getScopeContainer: () => rootRef.current?.closest<HTMLElement>(".scene-col") ?? null,
-      onActivate: () => openAndFocus(true),
-    });
-  }, [enabled, ownerId, rootRef, openAndFocus]);
-
-  useEffect(() => {
-    if (!active || focusTick === 0 || !inputRef.current) return;
-    inputRef.current.focus();
-    inputRef.current.select();
-  }, [active, focusTick]);
-
-  useEffect(() => {
-    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== "Escape" || isImeComposing(e, composingRef.current)) return;
-      if (isBlockedByHigherOverlay(rootRef.current)) return;
-      const anchor = getFindFocusAnchor();
-      const root = rootRef.current;
-      const scope = root?.closest<HTMLElement>(".scene-col") ?? root;
-      if (anchor && scope && !scope.contains(anchor) && (document.querySelector(".cmf-panel") || anchor.closest(".chat-col"))) {
-        return;
-      }
+      const scope = find.rootRef.current?.closest<HTMLElement>(".scene-col") ?? find.rootRef.current;
+      if (!shouldCloseFindOnEscape(e, scope, ".cmf-panel", composingRef.current)) return;
       e.preventDefault();
-      close();
+      find.close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, rootRef, close]);
+  }, [find.rootRef, find.close]);
 
-  const fallbackOverlay =
-    !USE_CSS_HIGHLIGHT && fallbackRects.length > 0 ? (
-      <div className="vf-fallback-layer" aria-hidden="true" data-viewer-find-ignore="1">
-        {fallbackRects.map((rect, i) => (
-          <span
-            key={i}
-            className={`vf-fallback-mark${rect.active ? " is-active" : ""}`}
-            style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-          />
-        ))}
-      </div>
-    ) : null;
-
-  return {
-    open: active,
-    canFind: enabled,
-    shortcutLabel: formatFindShortcutLabel(),
-    query,
-    committedQuery,
-    caseSensitive,
-    activeIndex: scan.activeIndex,
-    total: scan.matches.length,
-    capped: scan.capped,
-    scopeNotice,
-    inputRef,
-    toggle: () => {
-      if (!enabled) return;
-      if (open) close();
-      else openAndFocus(false);
-    },
-    close,
-    onQueryChange: (next) => {
-      setQuery(next);
-      setLastViewerFindState({ query: next });
-      if (!composingRef.current) setCommittedQuery(next);
-    },
-    onCompositionStart: () => {
-      composingRef.current = true;
-    },
-    onCompositionEnd: (value) => {
-      composingRef.current = false;
-      setQuery(value);
-      setCommittedQuery(value);
-      setLastViewerFindState({ query: value });
-    },
-    onToggleCaseSensitive: () => {
-      setCaseSensitive((prev) => {
-        const next = !prev;
-        setLastViewerFindState({ caseSensitive: next });
-        return next;
-      });
-    },
-    onPrev: () => jumpBy(-1),
-    onNext: () => jumpBy(1),
-    onInputKeyDown: (e) => {
-      if (isImeComposing(e, composingRef.current)) return;
-      if (e.key === "Enter" || e.key === "F3") {
-        e.preventDefault();
-        jumpBy(e.shiftKey ? -1 : 1);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-      }
-    },
-    fallbackOverlay,
+  const jumpBy = (delta: 1 | -1) => {
+    const cur = scanRef.current;
+    if (!cur.matches.length || !bodyEl?.isConnected) return;
+    const nextIndex = stepMatchIndex(cur.activeIndex, cur.matches.length, delta);
+    if (nextIndex < 0) return;
+    const next: ScanState = { ...cur, activeIndex: nextIndex };
+    scanRef.current = next;
+    setScan(next);
+    applyViewerCssHighlights(highlightId, cur.matches, nextIndex);
+    scrollMatchIntoView(bodyEl, cur.matches[nextIndex], true);
   };
-}
 
-export function ViewerFindButton({
-  find,
-  label,
-  className = "center-viewer-icon-btn",
-  iconSize = 13.5,
-}: {
-  find: Pick<ViewerFindController, "canFind" | "open" | "shortcutLabel" | "toggle">;
-  label: string;
-  className?: string;
-  iconSize?: number;
-}) {
-  const { isEn } = useI18n();
-  if (!find.canFind) return null;
-  const title = find.shortcutLabel
-    ? isEn
-      ? `${label} (${find.shortcutLabel})`
-      : `${label}（${find.shortcutLabel}）`
-    : label;
-  return (
-    <button
-      type="button"
-      className={`${className}${find.open ? " is-active" : ""}`}
-      onClick={find.toggle}
-      title={title}
-      aria-label={label}
-      aria-pressed={find.open}
-    >
-      <Search size={iconSize} />
-    </button>
-  );
-}
+  const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e, composingRef.current)) return;
+    if (e.key === "Enter" || e.key === "F3") {
+      e.preventDefault();
+      jumpBy(e.shiftKey ? -1 : 1);
+    }
+  };
 
-export function ViewerFindBar({ find }: { find: ViewerFindController }) {
-  const { L } = useI18n();
-  const hasQuery = find.committedQuery.length > 0;
-  const countLabel = formatFindCountLabel(
-    find.activeIndex,
-    find.total,
-    find.capped,
-    hasQuery,
-    L("无匹配", "No matches"),
-  );
+  const total = scan.matches.length;
+  const hasQuery = committedQuery.length > 0;
+  const countLabel = formatFindCountLabel(scan.activeIndex, total, scan.capped, hasQuery, L("无匹配", "No matches"));
 
   return (
     <div
       className="vf-bar"
       role="search"
       aria-label={L("页内查找", "Find in view")}
-      onCompositionStart={find.onCompositionStart}
+      onCompositionStart={() => { composingRef.current = true; }}
       onCompositionEnd={(e) => {
-        const input = e.target as HTMLInputElement | null;
-        find.onCompositionEnd(input?.value ?? find.query);
+        composingRef.current = false;
+        const val = (e.target as HTMLInputElement | null)?.value ?? query;
+        setQuery(val);
+        setCommittedQuery(val);
+        lastFindState = { ...lastFindState, query: val };
       }}
     >
       <div className="vf-row">
         <SearchField
-          variant="subtle"
-          size="sm"
-          fullWidth
-          clearOnEscape={false}
-          className="vf-field"
-          inputRef={find.inputRef}
-          value={find.query}
-          onChange={find.onQueryChange}
-          onKeyDown={find.onInputKeyDown}
-          placeholder={L("查找当前内容…", "Find in view…")}
-          ariaLabel={L("查找关键词", "Find keyword")}
+          variant="subtle" size="sm" fullWidth clearOnEscape={false} className="vf-field" inputRef={inputRef} value={query}
+          placeholder={L("查找当前内容…", "Find in view…")} ariaLabel={L("查找关键词", "Find keyword")} onKeyDown={onInputKeyDown}
+          onChange={(next) => {
+            setQuery(next);
+            lastFindState = { ...lastFindState, query: next };
+            if (!composingRef.current) setCommittedQuery(next);
+          }}
         />
-
         <div className="vf-controls">
-          {countLabel && (
-            <span className={`vf-count${hasQuery && find.total === 0 ? " is-empty" : ""}`} aria-live="polite">
-              {countLabel}
-            </span>
-          )}
-          <button
-            type="button"
-            className={`vf-btn${find.caseSensitive ? " is-active" : ""}`}
-            aria-pressed={find.caseSensitive}
-            title={L("区分大小写", "Match case")}
-            aria-label={L("区分大小写", "Match case")}
-            onClick={find.onToggleCaseSensitive}
-          >
+          {countLabel && <span className={`vf-count${hasQuery && total === 0 ? " is-empty" : ""}`} aria-live="polite">{countLabel}</span>}
+          <button type="button" className={`vf-btn${caseSensitive ? " is-active" : ""}`} aria-pressed={caseSensitive} title={L("区分大小写", "Match case")} aria-label={L("区分大小写", "Match case")} onClick={() => setCaseSensitive((p) => { lastFindState = { ...lastFindState, caseSensitive: !p }; return !p; })}>
             <CaseSensitive size={14} strokeWidth={1.85} />
           </button>
           <span className="vf-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="vf-btn"
-            disabled={find.total === 0}
-            title={L("上一个匹配（Shift+Enter）", "Previous match (Shift+Enter)")}
-            aria-label={L("上一个匹配", "Previous match")}
-            onClick={find.onPrev}
-          >
+          <button type="button" className="vf-btn" disabled={total === 0} title={L("上一个匹配（Shift+Enter）", "Previous match (Shift+Enter)")} aria-label={L("上一个匹配", "Previous match")} onClick={() => jumpBy(-1)}>
             <ChevronUp size={14} strokeWidth={1.9} />
           </button>
-          <button
-            type="button"
-            className="vf-btn"
-            disabled={find.total === 0}
-            title={L("下一个匹配（Enter）", "Next match (Enter)")}
-            aria-label={L("下一个匹配", "Next match")}
-            onClick={find.onNext}
-          >
+          <button type="button" className="vf-btn" disabled={total === 0} title={L("下一个匹配（Enter）", "Next match (Enter)")} aria-label={L("下一个匹配", "Next match")} onClick={() => jumpBy(1)}>
             <ChevronDown size={14} strokeWidth={1.9} />
           </button>
-          <button
-            type="button"
-            className="vf-btn"
-            title={L("关闭查找（Esc）", "Close find (Esc)")}
-            aria-label={L("关闭查找", "Close find")}
-            onClick={find.close}
-          >
+          <button type="button" className="vf-btn" title={L("关闭查找（Esc）", "Close find (Esc)")} aria-label={L("关闭查找", "Close find")} onClick={find.close}>
             <X size={14} strokeWidth={1.85} />
           </button>
         </div>
       </div>
-
-      {find.scopeNotice && (
+      {scopeNotice && (
         <div className="vf-notice" role="status">
           <Info size={12.5} className="vf-notice-ico" aria-hidden="true" />
-          <span>{find.scopeNotice}</span>
+          <span>{scopeNotice}</span>
         </div>
       )}
     </div>

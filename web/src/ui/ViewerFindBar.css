@@ -12,15 +12,8 @@
   --find-hl-active-ink: #171715;
 }
 
-::highlight(clowder-viewer-find) {
-  background-color: var(--find-hl-bg);
-  color: inherit;
-}
-
-::highlight(clowder-viewer-find-active) {
-  background-color: var(--find-hl-active-bg);
-  color: var(--find-hl-active-ink);
-}
+::highlight(clowder-viewer-find) { background-color: var(--find-hl-bg); color: inherit; }
+::highlight(clowder-viewer-find-active) { background-color: var(--find-hl-active-bg); color: var(--find-hl-active-ink); }
 
 .vf-bar {
   display: flex;
@@ -33,26 +26,9 @@
   user-select: none;
 }
 
-.vf-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.vf-field {
-  flex: 1 1 170px;
-  min-width: 120px;
-}
-
-.vf-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
+.vf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.vf-field { flex: 1 1 170px; min-width: 120px; }
+.vf-controls { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; margin-left: auto; }
 
 .vf-count {
   min-width: 44px;
@@ -63,10 +39,7 @@
   color: var(--ink-2);
   white-space: nowrap;
 }
-
-.vf-count.is-empty {
-  color: var(--danger);
-}
+.vf-count.is-empty { color: var(--danger); }
 
 .vf-btn {
   width: 26px;
@@ -79,59 +52,10 @@
   color: var(--ink-2);
   transition: background 110ms ease, color 110ms ease;
 }
+.vf-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink-strong); }
+.vf-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+.vf-btn.is-active { background: var(--blue-tint); color: var(--blue); }
 
-.vf-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.vf-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.vf-btn.is-active {
-  background: var(--blue-tint);
-  color: var(--blue);
-}
-
-.vf-sep {
-  width: 1px;
-  height: 14px;
-  margin: 0 2px;
-  background: var(--hairline-strong);
-  flex-shrink: 0;
-}
-
-.vf-notice {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.78571rem;
-  line-height: 1.4;
-  color: var(--ink-2);
-}
-
-.vf-notice-ico {
-  color: var(--amber);
-  flex-shrink: 0;
-}
-
-/* Fallback highlight layer for engines without CSS Custom Highlight API (e.g. macOS 13 WebKit). */
-.vf-fallback-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.vf-fallback-mark {
-  position: absolute;
-  border-radius: 2px;
-  background: var(--find-hl-bg);
-}
-
-.vf-fallback-mark.is-active {
-  background: var(--find-hl-active-bg);
-  opacity: 0.55;
-}
+.vf-sep { width: 1px; height: 14px; margin: 0 2px; background: var(--hairline-strong); flex-shrink: 0; }
+.vf-notice { display: flex; align-items: center; gap: 5px; font-size: 0.78571rem; line-height: 1.4; color: var(--ink-2); }
+.vf-notice-ico { color: var(--amber); flex-shrink: 0; }
