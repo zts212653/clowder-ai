@@ -51,6 +51,7 @@ type TelemetryTokenBucket struct {
 type TelemetryOverview struct {
 	TotalInstalls      int   `json:"totalInstalls"`
 	Active1d           int   `json:"active1d"`
+	ActiveChatters1d   int   `json:"activeChatters1d"`
 	Active7d           int   `json:"active7d"`
 	Active30d          int   `json:"active30d"`
 	SetupInstalls      int   `json:"setupInstalls"`
@@ -193,11 +194,11 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		return TelemetrySummary{}, errors.New("telemetry store closed")
 	}
 
-	installs, excludedTest, firstSeenByID, err := s.loadInstallsLocked(ctx, opts.IncludeTest)
+	installs, excludedTest, excludedIDs, firstSeenByID, err := s.loadInstallsLocked(ctx, opts.IncludeTest)
 	if err != nil {
 		return TelemetrySummary{}, err
 	}
-	latestDailyByID, windowDaily, allDaily, err := s.loadDailyLocked(ctx, windowCutoff, opts.IncludeTest)
+	latestDailyByID, windowDaily, allDaily, err := s.loadDailyLocked(ctx, windowCutoff, opts.IncludeTest, excludedIDs)
 	if err != nil {
 		return TelemetrySummary{}, err
 	}
@@ -259,6 +260,9 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 		summary.Overview.MessagesTotal += row.MessagesTotal
 		summary.Overview.TokensTotal += row.TokensTotal
 		if active1d {
+			if row.AgentTurns24h > 0 || row.Tokens24h > 0 {
+				summary.Overview.ActiveChatters1d++
+			}
 			if row.AgentTurns24h > 0 {
 				turnsNonZero = append(turnsNonZero, row.AgentTurns24h)
 			}
@@ -307,7 +311,7 @@ func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOp
 	return summary, nil
 }
 
-// PruneTestVersions deletes dev/test-version rows from both telemetry tables.
+// PruneTestVersions deletes dev/test/mock rows from both telemetry tables by exact row identity.
 func (s *TelemetryStore) PruneTestVersions(ctx context.Context) (TelemetryPruneResult, error) {
 	if s == nil {
 		return TelemetryPruneResult{}, errors.New("telemetry store closed")
@@ -318,19 +322,13 @@ func (s *TelemetryStore) PruneTestVersions(ctx context.Context) (TelemetryPruneR
 		return TelemetryPruneResult{}, errors.New("telemetry store closed")
 	}
 
-	versions, err := s.collectTestVersionsLocked(ctx)
+	installIDs, orphanDaily, versions, err := s.collectTestRowsLocked(ctx)
 	if err != nil {
 		return TelemetryPruneResult{}, err
 	}
 	res := TelemetryPruneResult{DBPath: s.dbPath, PrunedVersions: versions}
-	if len(versions) == 0 {
+	if len(installIDs) == 0 && len(orphanDaily) == 0 {
 		return res, nil
-	}
-
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(versions)), ",")
-	args := make([]any, len(versions))
-	for i, v := range versions {
-		args[i] = v
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -339,17 +337,34 @@ func (s *TelemetryStore) PruneTestVersions(ctx context.Context) (TelemetryPruneR
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	r1, err := tx.ExecContext(ctx, `DELETE FROM telemetry_installs WHERE version IN (`+placeholders+`)`, args...)
-	if err != nil {
-		return TelemetryPruneResult{}, err
-	}
-	res.DeletedInstalls, _ = r1.RowsAffected()
+	if len(installIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(installIDs)), ",")
+		args := make([]any, len(installIDs))
+		for i, id := range installIDs {
+			args[i] = id
+		}
+		r1, err := tx.ExecContext(ctx, `DELETE FROM telemetry_installs WHERE install_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return TelemetryPruneResult{}, err
+		}
+		res.DeletedInstalls, _ = r1.RowsAffected()
 
-	r2, err := tx.ExecContext(ctx, `DELETE FROM telemetry_daily WHERE version IN (`+placeholders+`)`, args...)
-	if err != nil {
-		return TelemetryPruneResult{}, err
+		r2, err := tx.ExecContext(ctx, `DELETE FROM telemetry_daily WHERE install_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return TelemetryPruneResult{}, err
+		}
+		res.DeletedDaily, _ = r2.RowsAffected()
 	}
-	res.DeletedDaily, _ = r2.RowsAffected()
+
+	for _, pair := range orphanDaily {
+		r, err := tx.ExecContext(ctx, `DELETE FROM telemetry_daily WHERE day = ? AND install_id = ?`, pair[0], pair[1])
+		if err != nil {
+			return TelemetryPruneResult{}, err
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			res.DeletedDaily += n
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return TelemetryPruneResult{}, err
@@ -357,19 +372,29 @@ func (s *TelemetryStore) PruneTestVersions(ctx context.Context) (TelemetryPruneR
 	return res, nil
 }
 
-func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest bool) ([]TelemetryInstallRow, int, map[string]string, error) {
+func parseEnabledCLIsJSON(raw string) []string {
+	var clis []string
+	_ = json.Unmarshal([]byte(raw), &clis)
+	if clis == nil {
+		return []string{}
+	}
+	return clis
+}
+
+func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest bool) ([]TelemetryInstallRow, int, map[string]struct{}, map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT install_id, first_seen_day, last_seen_day, last_seen_at, ping_count,
 			version, os, arch, mode, locale, enabled_clis_json,
 			topics_total, projects_total, agents_total, messages_total, tokens_total
 		FROM telemetry_installs ORDER BY last_seen_at DESC, install_id ASC`)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, nil, nil, err
 	}
 	defer rows.Close()
 
 	var out []TelemetryInstallRow
 	excluded := 0
+	excludedIDs := map[string]struct{}{}
 	firstSeen := map[string]string{}
 	for rows.Next() {
 		var r TelemetryInstallRow
@@ -379,25 +404,23 @@ func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest boo
 			&r.Version, &r.OS, &r.Arch, &r.Mode, &r.Locale, &clisJSON,
 			&r.TopicsTotal, &r.ProjectsTotal, &r.AgentsTotal, &r.MessagesTotal, &r.TokensTotal,
 		); err != nil {
-			return nil, 0, nil, err
+			return nil, 0, nil, nil, err
 		}
-		if !includeTest && IsTestTelemetryVersion(r.Version) {
+		r.EnabledCLIs = parseEnabledCLIsJSON(clisJSON)
+		if !includeTest && IsTestTelemetryRecord(r.Version, r.EnabledCLIs) {
 			excluded++
+			excludedIDs[r.InstallID] = struct{}{}
 			continue
-		}
-		_ = json.Unmarshal([]byte(clisJSON), &r.EnabledCLIs)
-		if r.EnabledCLIs == nil {
-			r.EnabledCLIs = []string{}
 		}
 		firstSeen[r.InstallID] = r.FirstSeenDay
 		out = append(out, r)
 	}
-	return out, excluded, firstSeen, rows.Err()
+	return out, excluded, excludedIDs, firstSeen, rows.Err()
 }
 
-func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, []telemetryDailySnapshot, error) {
+func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool, excludedIDs map[string]struct{}) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, []telemetryDailySnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT day, install_id, version, received_at, active_topics_24h, agent_turns_24h,
+		SELECT day, install_id, version, enabled_clis_json, received_at, active_topics_24h, agent_turns_24h,
 			tokens_24h, input_tokens_24h, output_tokens_24h, cache_read_tokens_24h, cli_tokens_24h_json
 		FROM telemetry_daily ORDER BY day DESC, received_at DESC`)
 	if err != nil {
@@ -410,15 +433,17 @@ func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff strin
 	var allRows []telemetryDailySnapshot
 	for rows.Next() {
 		var snap telemetryDailySnapshot
-		var cliTokensJSON string
+		var enabledCLIsJSON, cliTokensJSON string
 		if err := rows.Scan(
-			&snap.day, &snap.installID, &snap.version, &snap.receivedAt, &snap.activeTopics, &snap.agentTurns,
+			&snap.day, &snap.installID, &snap.version, &enabledCLIsJSON, &snap.receivedAt, &snap.activeTopics, &snap.agentTurns,
 			&snap.tokens24h, &snap.input24h, &snap.output24h, &snap.cacheRead24h, &cliTokensJSON,
 		); err != nil {
 			return nil, nil, nil, err
 		}
-		if !includeTest && IsTestTelemetryVersion(snap.version) {
-			continue
+		if !includeTest {
+			if _, drop := excludedIDs[snap.installID]; drop || IsTestTelemetryRecord(snap.version, parseEnabledCLIsJSON(enabledCLIsJSON)) {
+				continue
+			}
 		}
 		_ = json.Unmarshal([]byte(cliTokensJSON), &snap.cliTokens)
 		if len(snap.cliTokens) == 0 {
@@ -435,28 +460,47 @@ func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff strin
 	return latestByID, windowRows, allRows, rows.Err()
 }
 
-func (s *TelemetryStore) collectTestVersionsLocked(ctx context.Context) ([]string, error) {
+func (s *TelemetryStore) collectTestRowsLocked(ctx context.Context) ([]string, [][2]string, []string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT version FROM telemetry_installs
-		UNION
-		SELECT version FROM telemetry_daily`)
+		SELECT '', install_id, version, enabled_clis_json FROM telemetry_installs
+		UNION ALL
+		SELECT day, install_id, version, enabled_clis_json FROM telemetry_daily`)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
-	var out []string
+	idSet, verSet := map[string]struct{}{}, map[string]struct{}{}
+	var orphanDaily [][2]string
 	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
+		var day, id, ver, clisJSON string
+		if err := rows.Scan(&day, &id, &ver, &clisJSON); err != nil {
+			return nil, nil, nil, err
 		}
-		if IsTestTelemetryVersion(v) {
-			out = append(out, v)
+		if !IsTestTelemetryRecord(ver, parseEnabledCLIsJSON(clisJSON)) {
+			continue
+		}
+		verSet[ver] = struct{}{}
+		if day == "" {
+			idSet[id] = struct{}{}
+		} else if _, covered := idSet[id]; !covered {
+			orphanDaily = append(orphanDaily, [2]string{day, id})
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	return sortedStringKeys(idSet), orphanDaily, sortedStringKeys(verSet), nil
+}
+
+func sortedStringKeys(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
 	sort.Strings(out)
-	return out, rows.Err()
+	return out
 }
 
 func buildTelemetryDailyRollups(windowRows []telemetryDailySnapshot, firstSeenByID map[string]string) []TelemetryDailyRollup {

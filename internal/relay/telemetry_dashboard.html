@@ -914,7 +914,7 @@ function renderDashboard() {
   const cachePct = ov.tokens24hLatest ? (ov.cacheReadLatest * 100 / ov.tokens24hLatest) : 0;
 
   const kpis = [
-    { key: 'active', lbl: '累计装机 / 24h 活跃', icon: ICO.users, val: `${total}`, sub: `24h 活跃 ${ov.active1d || 0} · 在线 ${h.onlineDevices || 0}`, pct: total ? (ov.active1d * 100 / total) : 0, color: '#2383e2' },
+    { key: 'active', lbl: '累计装机 / 24h 活跃', icon: ICO.users, val: `${total}`, sub: `24h 活跃 ${ov.active1d || 0}（开口 ${ov.activeChatters1d || 0}）· 在线 ${h.onlineDevices || 0}`, pct: total ? (ov.active1d * 100 / total) : 0, color: '#2383e2' },
     { key: 'activated', lbl: '真实激活率', icon: ICO.zap, val: `${actPct.toFixed(1)}%`, sub: `${ov.activatedInstalls || 0} / ${total} 开口 · 重度 ${ov.heavyInstalls || 0}`, pct: actPct, color: '#0f7b6c' },
     { key: 'retention', lbl: 'D1 次日留存', icon: ICO.repeat, val: ov.d1RetainedDen ? `${d1Pct.toFixed(1)}%` : '—', sub: ov.d1RetainedDen ? `${ov.d1RetainedNum} / ${ov.d1RetainedDen} 次日回访` : '首日尚无次日批次', pct: d1Pct, color: '#0f7b6c' },
     { key: 'turns', lbl: '近 24h 对话轮次', icon: ICO.msg, val: fmtInt(ov.agentTurnsLatest), sub: `活跃话题 ${ov.activeTopicsLatest || 0} · 中位 ${ov.medianTurns24h || 0} 轮`, pct: 72, color: '#c47f17' },
@@ -986,7 +986,7 @@ function renderDashboard() {
             <div class="seg" role="group" aria-label="时间窗">
               ${[7, 14, 30].map(n => `<button class="seg-btn ${state.days === n ? 'is-active' : ''}" data-days="${n}">${n} 天</button>`).join('')}
             </div>
-            <button class="hero-toggle ${state.includeTest ? 'is-on' : ''}" id="testToggle" title="是否包含 dev / test 版本记录">
+            <button class="hero-toggle ${state.includeTest ? 'is-on' : ''}" id="testToggle" title="是否包含 dev / test / mock 测试记录">
               ${state.includeTest ? '已含测试版' : `隐藏测试版${s.excludedTestCount ? ` (${s.excludedTestCount})` : ''}`}
             </button>
             <button class="icon-btn ${state.loading ? 'is-spin' : ''}" id="refreshBtn" title="刷新数据" aria-label="刷新数据">${ICO.refresh}</button>

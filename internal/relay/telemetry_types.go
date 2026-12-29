@@ -17,9 +17,10 @@ const (
 	TelemetryMaxEnabledCLIs      = 16
 	TelemetryMaxCLITokensEntries = 16
 
-	TelemetrySettingEnabled    = "telemetry_enabled"
-	TelemetrySettingInstallID  = "telemetry_install_id"
-	TelemetrySettingLastSentAt = "telemetry_last_sent_at"
+	TelemetrySettingEnabled           = "telemetry_enabled"
+	TelemetrySettingInstallID         = "telemetry_install_id"
+	TelemetrySettingLastSentAt        = "telemetry_last_sent_at"
+	TelemetrySettingLastSentActivated = "telemetry_last_sent_activated"
 )
 
 var (
@@ -141,6 +142,25 @@ func IsTestTelemetryVersion(version string) bool {
 		}
 	}
 	return false
+}
+
+// IsTestTelemetryRecord reports whether a telemetry payload or persisted row belongs to
+// a dev/test build or synthetic test harness (such as an instance with the mock adapter).
+func IsTestTelemetryRecord(version string, enabledCLIs []string) bool {
+	if IsTestTelemetryVersion(version) {
+		return true
+	}
+	for _, raw := range enabledCLIs {
+		if strings.EqualFold(strings.TrimSpace(raw), "mock") {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTelemetryActivated reports whether aggregated usage stats reflect real conversation activity.
+func IsTelemetryActivated(s TelemetryStats) bool {
+	return s.MessagesTotal > 0 || s.TokensTotal > 0
 }
 
 // NormalizeTelemetryPayload validates and canonicalizes an inbound or outbound payload.
