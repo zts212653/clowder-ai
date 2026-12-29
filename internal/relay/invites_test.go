@@ -47,8 +47,8 @@ func TestRenderRoundedQRSVG(t *testing.T) {
 	if hasCenterLong {
 		t.Fatalf("expected hasCenter=false on Level L fallback")
 	}
-	if !strings.HasPrefix(svgLong, "<svg") {
-		t.Fatalf("expected valid svg output")
+	if !strings.HasPrefix(svgLong, "<svg") || !strings.Contains(svgLong, "<path ") || strings.Contains(svgLong, "crispEdges") {
+		t.Fatalf("expected high-density fallback to emit solid merged-path SVG without crispEdges")
 	}
 }
 

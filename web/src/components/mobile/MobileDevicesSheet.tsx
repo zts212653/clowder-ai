@@ -635,6 +635,7 @@ function useMobileDevicePairing({
   const handleClose = useCallback(() => {
     stopScanRef.current();
     setConfirmRemoveHostId("");
+    setPairError("");
     onClose();
   }, [onClose]);
 

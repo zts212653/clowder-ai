@@ -16,6 +16,7 @@ import {
   resolveDirectFriendPeer,
 } from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
+import { shouldOpenDevicesSheetOnBoot } from "../../lib/relayClientHelpers";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
 import { UIStyleContext } from "../../lib/uiStyle";
@@ -518,7 +519,9 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [inTopicView, setInTopicView] = useState(false);
   const [workbenchSection, setWorkbenchSection] = useState<MobileWorkbenchSection>("home");
   const [sheet, setSheet] = useState<MobileSheet>(() =>
-    relayClient.getSnapshot().hosts.length === 0 ? "devices" : "none",
+    shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError)
+      ? "devices"
+      : "none",
   );
   const [composerFocused, setComposerFocused] = useState(false);
   const [externalFillRequest, setExternalFillRequest] = useState<{
