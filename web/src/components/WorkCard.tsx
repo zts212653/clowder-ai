@@ -402,10 +402,13 @@ export function WorkCard({
         openContextMenuFromEvent(
           e,
           buildWorkContextMenuItems({
+            workId: work.id,
             title: work.title,
             slug: work.slug,
             version: work.latestVersion,
             topicId: work.topicId,
+            sourcePath: work.latest?.sourcePath,
+            sourceStatus: work.latest?.sourceStatus,
             locale: resolvedLocale,
             onOpen: onClick,
             onQuote:

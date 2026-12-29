@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FolderOpen,
   Library,
   Maximize2,
   MessageSquareQuote,
@@ -16,9 +17,11 @@ import {
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Agent, Work, WorkCardRef, WorkKind, WorkVersion } from "../../lib/api";
 import { isDesktopApp } from "../../lib/desktopBridge";
+import { getRevealActionLabel } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
+import { formatCompactSourcePath, triggerWorkSourceAction } from "../../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { SelectField } from "../../ui/SelectField";
 import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "./workFormat";
@@ -57,6 +60,7 @@ interface WorkPreviewHeaderProps {
   downloadUrl: string;
   onOpenLibrary?: (workId: string, version: number) => void;
   onDeleteWork: () => void;
+  onRefreshWork?: () => void;
   authorAgent?: Agent;
   authorName: string;
   shareContext?: WorkShareContextProps;
@@ -346,16 +350,84 @@ function WorkHeaderActionButtons(
   );
 }
 
+function WorkMetaSource({
+  work,
+  activeVer,
+  compact,
+  onRefreshWork,
+}: {
+  work: Work;
+  activeVer: WorkVersion;
+  compact?: boolean;
+  onRefreshWork?: () => void;
+}) {
+  const { L, resolvedLocale } = useI18n();
+  const src = activeVer.sourcePath?.trim();
+  if (!src) return null;
+  const isPresent = activeVer.sourceStatus === "present";
+  const isMissing = activeVer.sourceStatus === "missing";
+  const stateCls = isMissing ? " is-missing" : !isPresent ? " is-unverified" : "";
+  const canReveal = !relayClient.isRemoteMode() && isPresent;
+  const title = isMissing
+    ? L(
+        `源文件已移走或删除：${src}（点击复制原路径，作品库仍保留当前快照）`,
+        `Source moved or deleted: ${src} (click to copy path; snapshot stays in Works)`,
+      )
+    : !isPresent
+      ? L(`无法确认源文件状态：${src}（点击复制路径）`, `Source status unverified: ${src} (click to copy path)`)
+      : canReveal
+        ? `${getRevealActionLabel()}：${src}`
+        : L(`点击复制源文件路径：${src}`, `Click to copy source path: ${src}`);
+  const stateLabel = isMissing
+    ? L("已移走", "Missing")
+    : isPresent
+      ? L("源文件仍在", "On disk")
+      : L("无法确认", "Unverified");
+  const onClick = () =>
+    void triggerWorkSourceAction({
+      workId: work.id,
+      version: activeVer.version,
+      sourcePath: src,
+      sourceStatus: activeVer.sourceStatus,
+      locale: resolvedLocale,
+      onRefresh: onRefreshWork,
+    });
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        className={`icon-btn work-source-icon-btn${stateCls}`}
+        onClick={onClick}
+        title={title}
+        aria-label={L("源文件位置", "Source file location")}
+      >
+        <FolderOpen size={14} />
+      </button>
+    );
+  }
+  return (
+    <button type="button" className={`work-meta-source${stateCls}`} title={title} onClick={onClick}>
+      <span className={`work-source-dot${stateCls}`} aria-hidden="true" />
+      <FolderOpen size={12} aria-hidden="true" />
+      <span className="work-meta-source-path">{formatCompactSourcePath(src)}</span>
+      <span className="work-meta-source-state">{stateLabel}</span>
+    </button>
+  );
+}
+
 function WorkMetaStrip({
   work,
   activeVer,
   authorAgent,
   authorName,
+  onRefreshWork,
 }: {
   work: Work;
   activeVer: WorkVersion;
   authorAgent?: Agent;
   authorName: string;
+  onRefreshWork?: () => void;
 }) {
   const { L, resolvedLocale } = useI18n();
   return (
@@ -381,6 +453,12 @@ function WorkMetaStrip({
           <>
             <span style={{ color: "var(--ink-3)" }}>·</span>
             <span className="work-meta-note">{activeVer.note}</span>
+          </>
+        )}
+        {activeVer.sourcePath && (
+          <>
+            <span style={{ color: "var(--ink-3)" }}>·</span>
+            <WorkMetaSource work={work} activeVer={activeVer} onRefreshWork={onRefreshWork} />
           </>
         )}
       </div>
@@ -502,6 +580,14 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
             </button>
           )}
           {props.findButton}
+          {props.embedded && !props.windowExpanded && (
+            <WorkMetaSource
+              work={props.work}
+              activeVer={props.activeVer}
+              compact
+              onRefreshWork={props.onRefreshWork}
+            />
+          )}
           <WorkHeaderActionButtons
             {...props}
             confirmDelete={confirmDelete}
@@ -528,7 +614,13 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
       )}
 
       {!props.embedded && !props.windowExpanded && (
-        <WorkMetaStrip work={props.work} activeVer={props.activeVer} authorAgent={props.authorAgent} authorName={props.authorName} />
+        <WorkMetaStrip
+          work={props.work}
+          activeVer={props.activeVer}
+          authorAgent={props.authorAgent}
+          authorName={props.authorName}
+          onRefreshWork={props.onRefreshWork}
+        />
       )}
     </>
   );

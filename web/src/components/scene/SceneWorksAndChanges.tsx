@@ -36,7 +36,8 @@ export function SceneWorksList({
         (w) =>
           w.title.toLowerCase().includes(q) ||
           w.slug.toLowerCase().includes(q) ||
-          (w.latest?.fileName ?? "").toLowerCase().includes(q),
+          (w.latest?.fileName ?? "").toLowerCase().includes(q) ||
+          (w.latest?.sourcePath ?? "").toLowerCase().includes(q),
       )
     : topicWorks;
 
@@ -66,9 +67,12 @@ export function SceneWorksList({
               openContextMenuFromEvent(
                 e,
                 buildWorkContextMenuItems({
+                  workId: w.id,
                   title: w.title,
                   slug: w.slug,
                   version: w.latestVersion,
+                  sourcePath: w.latest?.sourcePath,
+                  sourceStatus: w.latest?.sourceStatus,
                   locale: resolvedLocale,
                   onOpen: () => onOpenWork(w.id, w.latestVersion),
                   onQuote: workRefToken ? () => onQuoteFile(workRefToken) : undefined,

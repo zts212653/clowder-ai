@@ -294,6 +294,7 @@ func (s *Server) registerDeliverableAndLibraryRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/works/{id}", s.handleDeleteWork)
 	s.mux.HandleFunc("GET /api/v1/works/{id}/versions/{ver}/raw", s.handleGetWorkVersionRaw)
 	s.mux.HandleFunc("GET /api/v1/works/{id}/versions/{ver}/cover", s.handleGetWorkVersionCover)
+	s.mux.HandleFunc("POST /api/v1/works/{id}/versions/{ver}/reveal", s.handleRevealWorkSource)
 
 	// Shared SQLite commons workspace (strictly read-only structured inspection)
 	s.mux.HandleFunc("GET /api/v1/commons/overview", s.handleCommonsOverview)

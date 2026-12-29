@@ -49,7 +49,7 @@ func printWorkUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder work publish --gallery <dir|files...> [--slug <id>] [--title \"...\"] [--note \"...\"] [--topic <id>] [--agent <id>] [--open] [--silent] [--json]")
 	fmt.Fprintln(w, "  clowder work open <id|slug> [--version <n>] [--topic <id>] [--api <url>] [--json]")
 	fmt.Fprintln(w, "  clowder work share <id|slug> (--friend <nameOrId> [--cat <catName>] | --group <groupNameOrId>) [--version <n>] [--note \"...\"] [--json]")
-	fmt.Fprintln(w, "  clowder work list [--topic <id> | --current] [--kind html|image|doc|media] [--q <query>] [--limit 30] [--json]")
+	fmt.Fprintln(w, "  clowder work list [--project <id|name|path>] [--topic <id> | --current] [--kind html|image|doc|media] [--q <query>] [--versions] [--limit 30] [--json]")
 	fmt.Fprintln(w, "  clowder work rm <id|slug>... [--api <url>] [--json]")
 	fmt.Fprintln(w, "  --gallery accepts a directory (direct regular png/jpg/jpeg/gif/webp, natural sort)")
 	fmt.Fprintln(w, "  or 2-100 explicit image paths in argument order; single-file downloads also accept ?item=1.")
@@ -212,6 +212,11 @@ func runWorkPublishCLI(args []string, defaultDB string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if fs.NArg() == 1 && isLoopbackAPIURL(apiURL) {
+			if absDir, absErr := filepath.Abs(strings.TrimSpace(fs.Arg(0))); absErr == nil {
+				fields["sourcePath"] = absDir
+			}
+		}
 		body, err := uploadWorkGalleryMultipart(apiURL, paths, fields, *silent)
 		if err != nil {
 			return err
@@ -241,7 +246,9 @@ func runWorkPublishCLI(args []string, defaultDB string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	fields["sourcePath"] = absPath
+	if isLoopbackAPIURL(apiURL) {
+		fields["sourcePath"] = absPath
+	}
 	body, err := uploadWorkMultipart(apiURL, absPath, f, fields, *silent)
 	if err != nil {
 		return err
@@ -619,21 +626,25 @@ func runWorkListCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("work list", flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
+	projectFlag := fs.String("project", "", "Filter by project ID, name, or directory path")
 	topicFlag := fs.String("topic", "", "Filter by topic ID")
 	currentTopic := fs.Bool("current", false, "Only list works from the current topic ($CLOWDER_TOPIC_ID)")
 	kind := fs.String("kind", "", "Filter by kind (html|image|doc|media)")
 	query := fs.String("q", "", "Search query")
+	includeVersions := fs.Bool("versions", false, "Include all version entries and their source paths")
 	limit := fs.Int("limit", 30, "Maximum number of works to list")
 	asJSON := fs.Bool("json", false, "Output JSON")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
+		"-project": true, "--project": true,
 		"-topic": true, "--topic": true,
 		"-kind": true, "--kind": true,
 		"-q": true, "--q": true,
 		"-limit": true, "--limit": true,
 	}, map[string]bool{
 		"-current": true, "--current": true,
+		"-versions": true, "--versions": true,
 		"-json": true, "--json": true,
 		"-h": true, "--help": true,
 	})
@@ -647,6 +658,13 @@ func runWorkListCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 
 	q := url.Values{}
+	if sel := strings.TrimSpace(*projectFlag); sel != "" {
+		proj, err := resolveWorkProjectFilter(apiURL, sel)
+		if err != nil {
+			return err
+		}
+		q.Set("projectId", proj.ID)
+	}
 	tid := strings.TrimSpace(*topicFlag)
 	if tid == "" && *currentTopic {
 		tid = strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID"))
@@ -659,6 +677,9 @@ func runWorkListCLI(args []string, defaultDB string, out io.Writer) error {
 	}
 	if strings.TrimSpace(*query) != "" {
 		q.Set("q", strings.TrimSpace(*query))
+	}
+	if *includeVersions {
+		q.Set("includeVersions", "1")
 	}
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
@@ -694,20 +715,7 @@ func runWorkListCLI(args []string, defaultDB string, out io.Writer) error {
 		return enc.Encode(payload)
 	}
 
-	if len(payload.Works) == 0 {
-		fmt.Fprintln(out, "作品库暂无匹配作品。")
-		return nil
-	}
-
-	fmt.Fprintf(out, "作品列表（共 %d 件）：\n", len(payload.Works))
-	for _, w := range payload.Works {
-		origin := w.TopicTitle
-		if origin == "" {
-			origin = "全局"
-		}
-		fmt.Fprintf(out, "- [%s] %s  (slug=%s, v%d, 来源=%s%s)\n", w.Kind, w.Title, w.Slug, w.LatestVersion, origin,
-			galleryCountSuffix(0, w.Latest))
-	}
+	printWorkListText(out, payload.Works, *includeVersions)
 	return nil
 }
 

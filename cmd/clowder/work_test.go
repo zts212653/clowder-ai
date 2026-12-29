@@ -86,6 +86,33 @@ func TestWorkCLIPublishAndList(t *testing.T) {
 	if len(parsed.Works) != 1 || parsed.Works[0].Slug != "works-design" || parsed.Works[0].LatestVersion != 2 {
 		t.Fatalf("unexpected list result: %+v", parsed.Works)
 	}
+	if parsed.Works[0].Latest == nil || parsed.Works[0].Latest.SourceStatus != "present" {
+		t.Fatalf("expected present sourceStatus, got %+v", parsed.Works[0].Latest)
+	}
+
+	// Project filter (by name and by subdirectory path) + --versions + sourceStatus flip when source file removed.
+	subDir := filepath.Join(tmp, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherProj, _ := st.EnsureProject(ctx, "other-proj", t.TempDir())
+	otherTopic, _ := st.CreateTopic(ctx, store.Topic{Title: "其他项目"}, []string{otherProj.ID})
+	if err := runWorkCLI([]string{"publish", sampleFile, "--slug", "other-work", "--topic", otherTopic.ID}, "", &bytes.Buffer{}); err != nil {
+		t.Fatalf("publish other project work: %v", err)
+	}
+	if err := os.Remove(sampleFile); err != nil {
+		t.Fatal(err)
+	}
+	var projOut bytes.Buffer
+	if err := runWorkCLI([]string{"list", "--project", subDir, "--versions"}, "", &projOut); err != nil {
+		t.Fatalf("list --project subdir --versions: %v", err)
+	}
+	txt := projOut.String()
+	if !strings.Contains(txt, "works-design") || strings.Contains(txt, "other-work") ||
+		!strings.Contains(txt, "v2 ") || !strings.Contains(txt, "v1 ") ||
+		!strings.Contains(txt, "design.md") || !strings.Contains(txt, "[已移走]") {
+		t.Fatalf("unexpected project list output:\n%s", txt)
+	}
 }
 
 func cliPngBytes(tag string) []byte {
@@ -277,6 +304,9 @@ func TestWorkCLIPublishGalleryDirectoryAndExplicitPaths(t *testing.T) {
 	if raw.Latest == nil {
 		t.Fatalf("work latest missing: %+v", raw)
 	}
+	if raw.Latest.SourcePath == "" || raw.Latest.SourceStatus != "present" {
+		t.Fatalf("expected directory gallery to record present sourcePath, got %+v", raw.Latest)
+	}
 	if raw.Latest.ItemCount != 3 || len(raw.Latest.Items) != 3 {
 		t.Fatalf("gallery items=%+v", raw.Latest)
 	}
@@ -303,8 +333,8 @@ func TestWorkCLIPublishGalleryDirectoryAndExplicitPaths(t *testing.T) {
 		t.Fatalf("decode json: %v (%s)", err, out.String())
 	}
 	if pub.Version.Version != 2 || pub.Version.ItemCount != 2 || len(pub.Version.Items) != 2 ||
-		pub.Version.Items[0].Name != "10.png" || pub.Version.Items[1].Name != "2.png" {
-		t.Fatalf("explicit order not preserved: %+v", pub.Version)
+		pub.Version.Items[0].Name != "10.png" || pub.Version.Items[1].Name != "2.png" || pub.Version.SourcePath != "" {
+		t.Fatalf("explicit order/sourcePath mismatch: %+v", pub.Version)
 	}
 
 	// list text output surfaces the gallery count from the list projection.

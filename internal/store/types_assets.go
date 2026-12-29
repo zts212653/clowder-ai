@@ -96,6 +96,7 @@ type WorkVersion struct {
 	Note           string          `json:"note,omitempty"`
 	Excerpt        string          `json:"excerpt,omitempty"`
 	SourcePath     string          `json:"sourcePath,omitempty"`
+	SourceStatus   string          `json:"sourceStatus,omitempty"`
 	StorageRelPath string          `json:"-"`
 	MessageID      string          `json:"messageId,omitempty"`
 	AgentID        string          `json:"agentId,omitempty"`

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Message, WorkCardRef } from "../src/lib/api.ts";
-import { collectTimelineWorkRefs } from "../src/lib/works.ts";
+import { buildWorkContextMenuItems, collectTimelineWorkRefs, formatCompactSourcePath } from "../src/lib/works.ts";
 
 const doc: WorkCardRef = {
   workId: "wk-report", slug: "report", title: "报告", kind: "doc", version: 1, fileName: "report.docx",
@@ -49,4 +49,21 @@ test("only bare system cards redirect, preserving independent system content and
   ]);
   assert.deepEqual([...byMessage], [["3", [doc]]]);
   assert.equal(redirects.size, 0);
+});
+
+test("work context menu surfaces reveal only when present and copy whenever sourcePath exists", () => {
+  const ids = (opts: { sourcePath?: string; sourceStatus?: "present" | "missing" }) =>
+    buildWorkContextMenuItems({
+      workId: "wk-1", title: "海报", slug: "poster", version: 2, locale: "zh",
+      onOpen: () => {}, ...opts,
+    }).filter((e) => e.kind === "item").map((e) => e.id);
+
+  assert.equal(ids({ sourcePath: "/tmp/poster.png", sourceStatus: "present" }).includes("work-reveal-source"), true);
+  assert.equal(ids({ sourcePath: "/tmp/poster.png", sourceStatus: "present" }).includes("work-copy-source"), true);
+  assert.equal(ids({ sourcePath: "/tmp/poster.png", sourceStatus: "missing" }).includes("work-reveal-source"), false);
+  assert.equal(ids({ sourcePath: "/tmp/poster.png", sourceStatus: "missing" }).includes("work-copy-source"), true);
+  assert.equal(ids({}).includes("work-copy-source"), false);
+  assert.equal(formatCompactSourcePath("/Users/alice/projects/video-campaign/out/poster-final.png"), "…/out/poster-final.png");
+  assert.equal(formatCompactSourcePath("C:\\Users\\alice\\deep\\video\\renders\\cut.mp4"), "…/renders/cut.mp4");
+  assert.equal(formatCompactSourcePath("/Users/alice/demo.png"), "~/demo.png");
 });

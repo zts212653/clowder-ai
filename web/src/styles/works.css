@@ -386,12 +386,44 @@
 }
 
 .works-list-topic {
-  width: 180px;
+  width: 160px;
   font-size: 0.85714rem;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.works-list-source {
+  max-width: 240px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+}
+
+.works-list-source-path,
+.work-meta-source-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.works-list-source.is-missing .works-list-source-path,
+.work-meta-source.is-missing .work-meta-source-path {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.works-list-source-missing,
+.work-meta-source.is-missing .work-meta-source-state {
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  color: var(--amber);
+  flex-shrink: 0;
 }
 
 .works-list-time {
@@ -534,7 +566,7 @@
 }
 
 @media (max-width: 640px) {
-  .works-list-topic { display: none; }
+  .works-list-topic, .works-list-source { display: none; }
   .works-list-row { gap: 6px; padding-inline: 4px; }
   .works-list-time { width: 56px; }
   .work-detail-head {
@@ -767,6 +799,70 @@
   font-family: var(--font-code);
   font-size: 0.82143rem;
   color: var(--ink-3);
+}
+
+.work-meta-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 280px;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--ink-2);
+  font-size: 0.82143rem;
+  line-height: 1.4;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.work-meta-source:hover,
+.work-meta-source:hover svg {
+  color: var(--blue);
+}
+
+.work-meta-source:hover {
+  background: var(--hover);
+}
+
+.work-meta-source svg {
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.work-meta-source-path {
+  font-family: var(--font-code);
+}
+
+.work-meta-source-state {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.work-meta-source.is-missing {
+  color: var(--ink-3);
+}
+
+.work-source-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--green);
+  flex-shrink: 0;
+}
+
+.work-source-dot.is-missing {
+  background: var(--amber);
+}
+
+.work-source-dot.is-unverified {
+  background: var(--ink-3);
+  opacity: 0.65;
+}
+
+.work-source-icon-btn.is-missing,
+.work-source-icon-btn.is-unverified {
+  opacity: 0.58;
 }
 
 .work-detail-stage-wrap,
