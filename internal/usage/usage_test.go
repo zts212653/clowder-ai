@@ -952,3 +952,99 @@ func TestBuildSummaryAndLedgerMergeAliasedHistoricalModels(t *testing.T) {
 		t.Fatalf("expected heatmap filter to include aliased history, got %+v", hm)
 	}
 }
+
+func TestPricingChannelsAndAliases(t *testing.T) {
+	t.Parallel()
+	const tuple = `["magpie","opencode-go/deepseek-v4.1-flash"]`
+	p := NewPricer(nil)
+	for _, tc := range []struct {
+		model                string
+		in, out, read, write float64
+	}{
+		{"voxtral-small-2507", 0.10, 0.30, 0.01, 0},
+		{tuple, 0.15, 0.60, 0.003, 0},
+		{"deepseek-v4.1-flash", 0.12, 0.48, 0.0024, 0},
+		{"opencode/deepseek-v4.1-flash", 0.12, 0.48, 0.0024, 0},
+		{"gpt-6.3-astra-persistent@1m", 8, 40, 0.4, 10},
+		{"gemini-4-helium", 1.5, 7.5, 0.075, 0},
+	} {
+		if got, ok := p.Lookup(tc.model); !ok || got.Input != tc.in || got.Output != tc.out || got.CacheRead != tc.read || got.CacheWrite != tc.write {
+			t.Errorf("%s: %+v", tc.model, got)
+		}
+	}
+	for alias, target := range map[string]string{
+		"gemini-pro-orchestrator":          "gemini-4-carbon",
+		"gemini-pro-orchestrator-carbon":   "gemini-4-carbon",
+		"gemini-pro-orchestrator-argon":    "gemini-4-argon",
+		"gemini-pro-orchestrator-g1-pro":   "gemini-4-argon",
+		"gemini-pro-orchestrator-neon":     "gemini-4-neon",
+		"gemini-flash-worker-agy":          "gemini-4-hydrogen",
+		"gemini-4-neon-extra-high-trial":   "gemini-4-neon",
+		"gemini-4-helium-tiered-high@300k": "gemini-helium",
+		"claude-mythos-5":                  "claude-fable-5",
+		"claude-mythos-5.1":                "claude-fable-5-1",
+		"claude-mythos-5-2":                "claude-fable-5-2",
+		"grok-4.5-build":                   "grok-4.5",
+		"grok-4.7-build":                   "grok-4.7",
+	} {
+		want, ok := p.Lookup(target)
+		if got, found := p.Lookup(alias); !ok || !found || got != want {
+			t.Errorf("%s: %+v want %+v", alias, got, want)
+		}
+	}
+	for _, id := range []string{"gemini-pro-unknown", "claude-opus-5-9", "gpt-5.5-build", "grok-4.7-build-mini", "gpt-6.3-astra-trial"} {
+		if got, ok := p.Lookup(id); ok {
+			t.Errorf("%s matched %+v", id, got)
+		}
+	}
+	custom := NewPricer(map[string]ModelPrice{"opencode-go/deepseek-v4.1-flash": {Input: 7}, "deepseek-v4.1-flash": {Input: 8}, "gemini-4-helium": {Input: 7}})
+	for _, id := range []string{tuple, "gemini-4-helium"} {
+		if got, ok := custom.Lookup(id); !ok || got.Input != 7 || got.Source != "custom" {
+			t.Errorf("%s override: %+v", id, got)
+		}
+	}
+}
+
+func TestSummaryPriceSourceOrder(t *testing.T) {
+	t.Parallel()
+	for _, firstNil := range []bool{true, false} {
+		st := openTestStore(t)
+		ctx := t.Context()
+		ag, err := st.CreateAgent(ctx, store.Agent{Name: "astra", DisplayName: "Astra", Adapter: "codex", Model: "gpt-6.3-astra", Available: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		topic, err := st.CreateTopic(ctx, store.Topic{Title: "prices"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, empty := range []bool{firstNil, !firstNil} {
+			msg := store.Message{TopicID: topic.ID, SenderType: store.SenderAgent, SenderName: ag.DisplayName, AgentID: ag.ID, Content: "test", Status: store.StatusError}
+			if !empty {
+				msg.Status = store.StatusComplete
+				msg.Usage = &store.Usage{Model: `["openai","gpt-6.3-astra"]`, InputTokens: 1_000_000}
+			}
+			if _, err := st.CreateMessage(ctx, msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sum, err := BuildSummary(ctx, st, "all", "", "", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sum.ByModel) != 1 || sum.ByModel[0].PriceSource != "catalog" || sum.ByModel[0].Price == nil || sum.ByModel[0].Totals.Calls != 2 || sum.Totals.CostUSD != 8 {
+			t.Errorf("nil first %v: %+v", firstNil, sum.ByModel)
+		}
+
+		if _, err := SaveSettings(ctx, st, Settings{CustomPrices: map[string]ModelPrice{"openai/gpt-6.3-astra": {Input: 7}}}); err != nil {
+			t.Fatal(err)
+		}
+		sum, err = BuildSummary(ctx, st, "all", "", "", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sum.ByModel) != 1 || sum.ByModel[0].PriceSource != "custom" || sum.ByModel[0].DisplayName != "GPT-6.3 Astra" || sum.Totals.CostUSD != 7 {
+			t.Errorf("custom, nil first %v: %+v", firstNil, sum.ByModel)
+		}
+	}
+}

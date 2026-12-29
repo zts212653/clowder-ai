@@ -6,8 +6,10 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -137,18 +139,29 @@ var (
 	catalogData *catalogIndex
 )
 
-// Preferred provider order when the same model ID appears under multiple models.dev providers.
-var providerPriority = map[string]int{
-	"anthropic":  100,
-	"openai":     95,
-	"google":     90,
-	"deepseek":   85,
-	"xai":        80,
-	"mistral":    75,
-	"zhipuai":    70,
-	"moonshotai": 65,
-	"minimax":    60,
-	"qwen":       55,
+// Only the provider's own family outranks aggregators for bare IDs.
+var providerFamily = map[string]string{
+	"anthropic": "claude", "openai": "gpt|o1|o3|o4|codex", "google": "gemini|gemma",
+	"deepseek": "deepseek", "xai": "grok", "mistral": "mistral|codestral|devstral|ministral|pixtral|magistral|voxtral",
+	"zhipuai": "glm", "zai": "glm", "moonshotai": "kimi|moonshot", "moonshotai-cn": "kimi|moonshot",
+	"minimax": "minimax", "minimax-cn": "minimax", "alibaba": "qwen|qwq", "alibaba-cn": "qwen|qwq", "volcengine": "doubao",
+}
+
+func providerPriority(provider, model string) int {
+	for family := range strings.SplitSeq(providerFamily[provider], "|") {
+		if family != "" && strings.HasPrefix(model, family) {
+			return 100
+		}
+	}
+	switch provider {
+	case "openrouter":
+		return 40
+	case "opencode":
+		return 30
+	case "opencode-go":
+		return 20
+	}
+	return 10
 }
 
 type rawCatalogCost struct {
@@ -169,10 +182,12 @@ type rawCatalogProvider struct {
 }
 
 var (
+	digitRE        = regexp.MustCompile("[0-9]")
+	geminiSuffixRE = regexp.MustCompile("-(trial|tiered)$")
 	dateSuffixRE   = regexp.MustCompile(`-(?:20\d{6}|\d{4}-\d{2}-\d{2}|latest|preview|exp)$`)
 	dashVerRE      = regexp.MustCompile(`-(\d+)-(\d+)(?:$|\b)`)
 	dotVerRE       = regexp.MustCompile(`-(\d+)\.(\d+)(?:$|\b)`)
-	effortSuffixRE = regexp.MustCompile(`-(?:low|medium|high|xhigh|max|minimal|fast)$`)
+	effortSuffixRE = regexp.MustCompile(`(?:-(?:low|medium|extra-high|high|xhigh|max|minimal|fast|persistent)|@[0-9]+[km])+$`)
 )
 
 func loadCatalog() *catalogIndex {
@@ -213,12 +228,10 @@ func populateCatalogIndex(idx *catalogIndex, raw map[string]rawCatalogProvider) 
 		idx.exact[key] = mp
 	}
 
-	for provID, prov := range raw {
-		prio := providerPriority[provID]
-		if prio == 0 {
-			prio = 10
-		}
-		for modelID, m := range prov.Models {
+	for _, provID := range slices.Sorted(maps.Keys(raw)) {
+		models := raw[provID].Models
+		for _, modelID := range slices.Sorted(maps.Keys(models)) {
+			m := models[modelID]
 			if m.Cost == nil {
 				continue
 			}
@@ -236,7 +249,8 @@ func populateCatalogIndex(idx *catalogIndex, raw map[string]rawCatalogProvider) 
 			}
 			fullKey := normalizeModelKey(provID + "/" + modelID)
 			bareKey := normalizeModelKey(modelID)
-			insert(fullKey, prio+20, mp)
+			prio := providerPriority(provID, bareKey)
+			insert(fullKey, prio+1000, mp)
 			insert(bareKey, prio, mp)
 			if stripped := stripDateSuffix(bareKey); stripped != bareKey {
 				insert(stripped, prio-1, mp)
@@ -250,7 +264,7 @@ func populateCatalogIndex(idx *catalogIndex, raw map[string]rawCatalogProvider) 
 
 	idx.keys = make([]string, 0, len(idx.exact))
 	for k := range idx.exact {
-		if !strings.Contains(k, "/") && len(k) >= 6 {
+		if !strings.Contains(k, "/") && len(k) >= 6 && digitRE.MatchString(k) {
 			idx.keys = append(idx.keys, k)
 		}
 	}
@@ -352,6 +366,10 @@ func hasDelimitedPrefix(s, prefix string) bool {
 	if len(s) <= len(prefix) || !strings.HasPrefix(s, prefix) {
 		return false
 	}
+	rest := s[len(prefix)+1:]
+	if len(rest) == 0 || (rest[0] >= '0' && rest[0] <= '9') {
+		return false
+	}
 	switch s[len(prefix)] {
 	case '-', ':', '.':
 		return true
@@ -396,11 +414,10 @@ func (p *Pricer) lookupUncached(model string) (ModelPrice, bool) {
 		}
 	}
 	// Longest prefix match against bare catalog keys (e.g. "claude-opus-4-6-20260101" -> "claude-opus-4-6")
-	bare := raw
-	if idx := strings.LastIndex(bare, "/"); idx >= 0 {
-		bare = bare[idx+1:]
+	bare := raw[strings.LastIndex(raw, "/")+1:]
+	if strings.Contains(bare, "-build") || geminiSuffixRE.MatchString(effortSuffixRE.ReplaceAllString(bare, "")) {
+		return ModelPrice{}, false
 	}
-	bare = effortSuffixRE.ReplaceAllString(bare, "")
 	for _, k := range p.cat.keys {
 		if hasDelimitedPrefix(bare, k) {
 			return p.cat.exact[k], true
@@ -409,29 +426,42 @@ func (p *Pricer) lookupUncached(model string) (ModelPrice, bool) {
 	return ModelPrice{}, false
 }
 
+var priceAliases = map[string]string{
+	"gemini-pro-orchestrator": "gemini-4-carbon", "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
+	"gemini-pro-orchestrator-argon": "gemini-4-argon", "gemini-pro-orchestrator-g1-pro": "gemini-4-argon",
+	"gemini-pro-orchestrator-neon": "gemini-4-neon", "gemini-flash-worker-agy": "gemini-4-hydrogen",
+	"gemini-4-helium": "gemini-helium", "claude-mythos-5": "claude-fable-5",
+	"claude-mythos-5.1": "claude-fable-5-1", "claude-mythos-5.2": "claude-fable-5-2",
+	"claude-mythos-5-1": "claude-fable-5-1", "claude-mythos-5-2": "claude-fable-5-2",
+	"grok-4.5-build": "grok-4.5", "grok-4.7-build": "grok-4.7",
+}
+
 func modelCandidates(raw string) []string {
-	raw = normalizeModelKey(raw)
 	seen := map[string]bool{}
 	var out []string
 	add := func(s string) {
-		s = strings.TrimSpace(s)
-		if s == "" || seen[s] {
-			return
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
 		}
-		seen[s] = true
-		out = append(out, s)
 	}
-	add(raw)
-	if idx := strings.LastIndex(raw, "/"); idx >= 0 {
-		add(raw[idx+1:])
-	}
-	for _, base := range append([]string(nil), out...) {
-		noEff := effortSuffixRE.ReplaceAllString(base, "")
-		add(noEff)
-		noDate := stripDateSuffix(noEff)
+	for {
+		add(raw)
+		base := effortSuffixRE.ReplaceAllString(raw, "")
+		if strings.HasPrefix(base[strings.LastIndex(base, "/")+1:], "gemini-") {
+			base = effortSuffixRE.ReplaceAllString(geminiSuffixRE.ReplaceAllString(base, ""), "")
+		}
+		add(base)
+		noDate := stripDateSuffix(base)
 		add(noDate)
-		add(swapVersionSep(noEff))
+		add(swapVersionSep(base))
 		add(swapVersionSep(noDate))
+		_, rest, ok := strings.Cut(raw, "/")
+		if !ok {
+			raw = noDate
+			break
+		}
+		raw = rest
 	}
 	// Common short aliases used in CLI configs (e.g. "opus", "sonnet", "haiku", "codex")
 	switch raw {
@@ -446,6 +476,7 @@ func modelCandidates(raw string) []string {
 		add("claude-haiku-4-5")
 		add("claude-3-5-haiku")
 	}
+	add(priceAliases[raw])
 	return out
 }
 
