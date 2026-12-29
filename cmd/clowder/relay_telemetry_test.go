@@ -96,7 +96,7 @@ func TestRunRelayTelemetryCLI(t *testing.T) {
 	if parsed.Health == nil || parsed.Health.OnlineDevices != 11 {
 		t.Fatalf("unexpected health: %+v", parsed.Health)
 	}
-	if parsed.Summary.Overview.TotalInstalls != 1 || parsed.Summary.ExcludedTestCount != 1 {
+	if parsed.Summary.Overview.TotalInstalls != 1 || parsed.Summary.Overview.ActiveChatters1d != 1 || parsed.Summary.ExcludedTestCount != 1 {
 		t.Fatalf("unexpected summary: %+v", parsed.Summary.Overview)
 	}
 

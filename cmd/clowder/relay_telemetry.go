@@ -149,8 +149,8 @@ func renderRelayTelemetryText(out io.Writer, s relay.TelemetrySummary, health *r
 	if o.Tokens24hLatest > 0 {
 		cachePct = float64(o.CacheReadLatest) * 100 / float64(o.Tokens24hLatest)
 	}
-	fmt.Fprintf(out, cliT("遥测库：%s\n设备概览：累计 %d 台（24h 活跃 %d / 7d %d / 30d %d）", "Telemetry DB: %s\nInstalls: %d total (24h active %d / 7d %d / 30d %d)"),
-		s.DBPath, o.TotalInstalls, o.Active1d, o.Active7d, o.Active30d)
+	fmt.Fprintf(out, cliT("遥测库：%s\n设备概览：累计 %d 台（24h 活跃 %d / 开口 %d / 7d %d / 30d %d）", "Telemetry DB: %s\nInstalls: %d total (24h active %d / chatting %d / 7d %d / 30d %d)"),
+		s.DBPath, o.TotalInstalls, o.Active1d, o.ActiveChatters1d, o.Active7d, o.Active30d)
 	if s.ExcludedTestCount > 0 {
 		fmt.Fprintf(out, cliT(" · 已隐藏 %d 台测试版（加 --include-test 查看）", " · %d test installs hidden (--include-test to show)"), s.ExcludedTestCount)
 	}
