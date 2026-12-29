@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -437,6 +440,8 @@ func TestFeedbackHandlersRejectNonLoopbackRequests(t *testing.T) {
 		{http.MethodGet, "/api/v1/feedback/status"},
 		{http.MethodGet, "/api/v1/feedback/log-summary"},
 		{http.MethodPost, "/api/v1/feedback/submit"},
+		{http.MethodPost, "/api/v1/feedback/records/sync"},
+		{http.MethodPost, "/api/v1/feedback/records/remove"},
 	} {
 		for _, src := range []struct{ remote, header string }{
 			{remote: "192.168.1.50:51234"},
@@ -771,5 +776,171 @@ process.stdin.on("end", () => {
 	}
 	if left, _ := prov.LoadAuthSession(); left != nil {
 		t.Fatalf("expected expired session cleared on disk, got %+v", left)
+	}
+}
+
+func TestFeedbackRecordsSyncGitHubAndPruneAndRemove(t *testing.T) {
+	t.Parallel()
+	srv, dir := newFeedbackTestServer(t)
+	h := srv.Handler()
+
+	var (
+		hitMu     sync.Mutex
+		hitCounts = map[string]int{}
+	)
+	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitMu.Lock()
+		hitCounts[r.URL.Path]++
+		hitMu.Unlock()
+		switch r.URL.Path {
+		case "/repos/zts212653/clowder-ai/issues/10":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 10, "state": "closed"})
+		case "/repos/zts212653/clowder-ai/issues/11":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 11, "state": "open"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghAPI.Close()
+	srv.diagnostics.feedback.mu.Lock()
+	srv.diagnostics.feedback.githubAPIBase = ghAPI.URL
+	srv.diagnostics.feedback.mu.Unlock()
+
+	now := time.Now().UTC()
+	oldClosed := now.Add(-35 * 24 * time.Hour).Format(time.RFC3339)
+	recent := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	seed := feedbackHistoryFile{
+		Records: []feedbackRecord{
+			{Number: 11, URL: "https://github.com/zts212653/clowder-ai/issues/11", Title: "open issue", Type: "bug", CreatedAt: recent},
+			{Number: 10, URL: "https://github.com/zts212653/clowder-ai/issues/10", Title: "will close", Type: "feature", CreatedAt: recent},
+			{Number: 9, URL: "https://github.com/zts212653/clowder-ai/issues/9", Title: "already closed", Type: "ux", CreatedAt: recent, State: "closed", StateUpdatedAt: recent},
+			{Number: 8, URL: "https://github.com/zts212653/clowder-ai/issues/8", Title: "expired closed", Type: "bug", CreatedAt: oldClosed, State: "closed", StateUpdatedAt: oldClosed},
+		},
+	}
+	raw, _ := json.Marshal(seed)
+	if err := os.WriteFile(filepath.Join(dir, "feedback.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// First sync: queries #10 and #11, skips already-closed #9, auto-prunes >30d closed #8.
+	code, resp := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/sync", map[string]any{})
+	if code != http.StatusOK || resp["synced"] != float64(2) {
+		t.Fatalf("sync code=%d body=%v", code, resp)
+	}
+	recs, _ := resp["records"].([]any)
+	if len(recs) != 3 {
+		t.Fatalf("expected 3 records after pruning expired closed #8, got %d: %v", len(recs), recs)
+	}
+	if hitCounts["/repos/zts212653/clowder-ai/issues/9"] != 0 {
+		t.Fatalf("already-closed #9 must not be queried")
+	}
+	states := map[int]string{}
+	for _, it := range recs {
+		m := it.(map[string]any)
+		states[int(m["number"].(float64))] = fmt.Sprint(m["state"])
+	}
+	if states[10] != "closed" || states[11] != "open" || states[9] != "closed" {
+		t.Fatalf("unexpected synced states: %v", states)
+	}
+
+	// Immediate second auto-sync skips both newly-closed #10 and fresh open #11 (within TTL).
+	code, resp2 := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/sync", map[string]any{"force": false})
+	if code != http.StatusOK || resp2["synced"] != float64(0) {
+		t.Fatalf("expected 0 synced on immediate re-sync, got code=%d body=%v", code, resp2)
+	}
+	if hitCounts["/repos/zts212653/clowder-ai/issues/10"] != 1 || hitCounts["/repos/zts212653/clowder-ai/issues/11"] != 1 {
+		t.Fatalf("expected no extra HTTP calls on cached re-sync, hits=%v", hitCounts)
+	}
+
+	// Force sync only re-checks open #11, still skips closed #10 and #9.
+	code, resp3 := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/sync", map[string]any{"force": true})
+	if code != http.StatusOK || resp3["synced"] != float64(1) {
+		t.Fatalf("expected force sync to check only open #11, got code=%d body=%v", code, resp3)
+	}
+	if hitCounts["/repos/zts212653/clowder-ai/issues/10"] != 1 || hitCounts["/repos/zts212653/clowder-ai/issues/11"] != 2 {
+		t.Fatalf("unexpected hit counts after force sync: %v", hitCounts)
+	}
+
+	// Non-human request cannot remove records.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/feedback/records/remove", map[string]any{"closedOnly": true}, withLocal, func(r *http.Request) {
+		r.Header.Set("X-Clowder-Agent-Id", "codex")
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected agent remove rejected with 403, got %d", rec.Code)
+	}
+
+	// Clear closed records leaves only open #11.
+	code, remClosed := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/remove", map[string]any{"closedOnly": true})
+	if code != http.StatusOK || remClosed["removed"] != float64(2) || len(remClosed["records"].([]any)) != 1 {
+		t.Fatalf("clear closed failed: code=%d body=%v", code, remClosed)
+	}
+
+	// Single record remove clears #11.
+	code, remOne := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/remove", map[string]any{
+		"url": "https://github.com/zts212653/clowder-ai/issues/11",
+	})
+	if code != http.StatusOK || remOne["removed"] != float64(1) || len(remOne["records"].([]any)) != 0 {
+		t.Fatalf("single remove failed: code=%d body=%v", code, remOne)
+	}
+}
+
+func TestFeedbackRecordsSyncPluginHook(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Fatalf("node is required for plugin hook test: %v", err)
+	}
+	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
+
+	srv, dir := newFeedbackTestServer(t)
+	hookScript := `
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", c => buf += c);
+process.stdin.on("end", () => {
+  const req = JSON.parse(buf || "{}");
+  if (req.action === "feedback_sync") {
+    const nums = (req.payload && req.payload.numbers) || [];
+    const states = {};
+    for (const n of nums) states[String(n)] = n === 1 ? "closed" : "opened";
+    console.log(JSON.stringify({ ok: true, result: { states } }));
+    return;
+  }
+  console.log(JSON.stringify({ ok: true, result: { installed: true, loggedIn: true } }));
+});
+`
+	mountFeedbackPlugin(t, srv, dir, plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer, ID: "forge-sync-fb", Name: "GitForge Sync", Version: "1.0.0", Kind: "extension",
+		Hook: &plugins.HookSpec{Command: []string{"node", "hook.mjs"}, Actions: []string{"feedback_status", "feedback_sync"}},
+		Host: &plugins.HostSpec{
+			Feedback: &plugins.HostFeedbackSpec{
+				Provider: "GitForge", Repo: "org/clowder-ai",
+				RepoURL: "https://git.example.com/org/clowder-ai", IssuesURL: "https://git.example.com/org/clowder-ai/issues",
+			},
+		},
+	}, map[string]string{"hook.mjs": hookScript})
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	seed := feedbackHistoryFile{
+		Records: []feedbackRecord{
+			{Number: 1, URL: "https://git.example.com/org/clowder-ai/issues/1", Title: "closed in forge", Type: "bug", CreatedAt: now},
+			{Number: 2, URL: "https://git.example.com/org/clowder-ai/issues/2", Title: "open in forge", Type: "ux", CreatedAt: now},
+		},
+	}
+	raw, _ := json.Marshal(seed)
+	if err := os.WriteFile(filepath.Join(dir, "feedback.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, resp := doFeedbackRequest(t, srv.Handler(), http.MethodPost, "/api/v1/feedback/records/sync", map[string]any{})
+	if code != http.StatusOK || resp["synced"] != float64(2) {
+		t.Fatalf("plugin sync failed: code=%d body=%v", code, resp)
+	}
+	recs := resp["records"].([]any)
+	states := map[int]string{}
+	for _, it := range recs {
+		m := it.(map[string]any)
+		states[int(m["number"].(float64))] = fmt.Sprint(m["state"])
+	}
+	if states[1] != "closed" || states[2] != "open" {
+		t.Fatalf("unexpected plugin synced states: %v", states)
 	}
 }

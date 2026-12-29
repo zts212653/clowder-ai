@@ -113,6 +113,8 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"GET feedback/status",
 	"GET feedback/log-summary",
 	"POST feedback/submit",
+	"POST feedback/records/sync",
+	"POST feedback/records/remove",
 	"GET telemetry",
 	"PUT telemetry",
 	"GET telemetry/preview",
