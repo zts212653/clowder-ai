@@ -51,7 +51,8 @@ type Manager struct {
 	quotas                 map[string]AccountQuota
 	providerProbes         map[string]APIProviderKeyProbe
 	profileMu              sync.Mutex
-	profileActiveCount     map[string]int
+	profileBatches         map[string]*profileBatch
+	nextProfileGen         uint64
 	profileLocks           map[string]*sync.Mutex
 	onSwitchFns            []func(SwitchEvent)
 	liveSyncTTL            time.Duration
@@ -437,7 +438,7 @@ func (m *Manager) loadVault() (VaultFile, error) {
 	for _, sp := range clowderruntime.AllSpecs() {
 		v.AutoSwitch[sp.ID] = false
 	}
-	raw, err := os.ReadFile(m.vaultPath)
+	raw, err := procutil.ReadFile(m.vaultPath)
 	if os.IsNotExist(err) || (err == nil && len(bytes.TrimSpace(raw)) == 0) {
 		return v, nil
 	}

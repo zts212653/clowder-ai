@@ -58,16 +58,8 @@ func ParseKimiCredentialJSON(raw []byte) (token, refresh, email string, revoked,
 	return token, refresh, email, false, token != "" || refresh != ""
 }
 
-// ResolveKimiCredential locates the active Kimi Code 2.x (`credentials/<name>.json`) or legacy 1.x
-// (`credentials.json` / `auth.json`) credential inside dir, skipping revoked 2.x records.
-// When config.toml explicitly binds [providers."managed:kimi-code".oauth].key, only that exact
-// credential file is inspected so a revoked/missing region never falls back to another region's token.
-func ResolveKimiCredential(dir string) (KimiCredential, bool) {
-	if strings.TrimSpace(dir) == "" {
-		return KimiCredential{}, false
-	}
-	var cfgRaw, storageName, region string
-	var managedOK bool
+func kimiCredentialCandidates(dir string) (candidates []string, cfgRaw, region string, managedOK bool) {
+	var storageName string
 	if b, err := os.ReadFile(filepath.Join(dir, "config.toml")); err == nil {
 		cfgRaw = string(b)
 		storageName, region, managedOK = parseKimiManagedProvider(cfgRaw)
@@ -79,11 +71,22 @@ func ResolveKimiCredential(dir string) (KimiCredential, bool) {
 			}
 		}
 	}
-
-	candidates := []string{"credentials/kimi-code.json", "credentials.json", "auth.json"}
+	candidates = []string{"credentials/kimi-code.json", "credentials.json", "auth.json"}
 	if storageName != "" {
 		candidates = []string{"credentials/" + storageName + ".json"}
 	}
+	return candidates, cfgRaw, region, managedOK
+}
+
+// ResolveKimiCredential locates the active Kimi Code 2.x (`credentials/<name>.json`) or legacy 1.x
+// (`credentials.json` / `auth.json`) credential inside dir, skipping revoked 2.x records.
+// When config.toml explicitly binds [providers."managed:kimi-code".oauth].key, only that exact
+// credential file is inspected so a revoked/missing region never falls back to another region's token.
+func ResolveKimiCredential(dir string) (KimiCredential, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return KimiCredential{}, false
+	}
+	candidates, cfgRaw, region, managedOK := kimiCredentialCandidates(dir)
 	for _, rel := range candidates {
 		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
@@ -108,6 +111,30 @@ func ResolveKimiCredential(dir string) (KimiCredential, bool) {
 		return cred, true
 	}
 	return KimiCredential{}, false
+}
+
+// HasRevokedKimiCredential reports whether dir contains an explicitly revoked Kimi 2.x
+// credential file (non-empty revoked_reason_code) and no active non-revoked credential.
+func HasRevokedKimiCredential(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	candidates, _, _, _ := kimiCredentialCandidates(dir)
+	sawRevoked := false
+	for _, rel := range candidates {
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		_, _, _, revoked, ok := ParseKimiCredentialJSON(raw)
+		if ok {
+			return false
+		}
+		if revoked {
+			sawRevoked = true
+		}
+	}
+	return sawRevoked
 }
 
 // MergeKimiManagedConfig updates only the [providers."managed:kimi-code"] provider

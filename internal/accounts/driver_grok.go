@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -32,49 +31,6 @@ func (grokDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) Ad
 	return cap
 }
 
-func parseGrokAuthRaw(raw []byte) (email string, expired bool, ok bool) {
-	type entry struct {
-		Key         string `json:"key"`
-		AccessToken string `json:"access_token"`
-		Token       string `json:"token"`
-		Email       string `json:"email"`
-		ExpiresAt   string `json:"expires_at"`
-	}
-	check := func(e entry) (string, bool, bool) {
-		tok := firstNonEmptyStr(e.Key, e.AccessToken, e.Token)
-		if tok == "" {
-			return "", false, false
-		}
-		exp := false
-		if e.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, e.ExpiresAt); err == nil && time.Now().After(t) {
-				exp = true
-			}
-		}
-		return strings.TrimSpace(e.Email), exp, true
-	}
-	var flat entry
-	if json.Unmarshal(raw, &flat) == nil {
-		if em, exp, valid := check(flat); valid {
-			return em, exp, true
-		}
-	}
-	var nested map[string]entry
-	if json.Unmarshal(raw, &nested) == nil {
-		keys := make([]string, 0, len(nested))
-		for k := range nested {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if em, exp, valid := check(nested[k]); valid {
-				return em, exp, true
-			}
-		}
-	}
-	return "", false, false
-}
-
 func (grokDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
 	home := m.grokHomeFn()
 	if home == "" {
@@ -84,16 +40,17 @@ func (grokDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, ""
 	}
-	email, expired, ok := parseGrokAuthRaw(raw)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(raw)
 	if !ok {
 		return nil, ""
 	}
+	email := cred.Email
 	user := email
 	if user == "" {
 		user = "grok-" + shortHash(raw)
 	}
 	lapsed := ""
-	if expired {
+	if cred.ExpiresAt != nil && time.Now().After(*cred.ExpiresAt) {
 		lapsed = "登录已过期，请重新登录"
 	}
 	accID := stableAccountID(AdapterGrok, user)
@@ -132,10 +89,11 @@ func (grokDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alia
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return Account{}, errors.New("未检测到 Grok 登录凭证")
 	}
-	email, _, ok := parseGrokAuthRaw(raw)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(raw)
 	if !ok {
 		return Account{}, errors.New("无法解析 Grok 凭证")
 	}
+	email := cred.Email
 	user := email
 	if user == "" {
 		user = "grok-" + shortHash(raw)
@@ -179,11 +137,11 @@ func (grokDriver) ImportMagpieEntry(e magpieSavedLogin) (Account, bool) {
 	if e.Agent != AdapterGrok && e.Agent != "plugin:grok" {
 		return Account{}, false
 	}
-	email, _, ok := parseGrokAuthRaw(e.Auth)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(e.Auth)
 	if !ok {
 		return Account{}, false
 	}
-	user := firstNonEmptyStr(email, strings.TrimSpace(e.User), "grok-"+shortHash(e.Auth))
+	user := firstNonEmptyStr(cred.Email, strings.TrimSpace(e.User), "grok-"+shortHash(e.Auth))
 	return Account{
 		ID:       stableAccountID(AdapterGrok, user),
 		Adapter:  AdapterGrok,

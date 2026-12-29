@@ -31,6 +31,7 @@ type codexAuthPayload struct {
 		RefreshToken string `json:"refresh_token,omitempty"`
 		AccountID    string `json:"account_id,omitempty"`
 	} `json:"tokens"`
+	LastRefresh  string `json:"last_refresh,omitempty"`
 	OpenAIAPIKey string `json:"OPENAI_API_KEY,omitempty"`
 }
 
@@ -149,39 +150,102 @@ func normalizeCodexPlan(s string) string {
 	}
 }
 
+type codexFreshness struct {
+	expMs         int64
+	lastRefreshMs int64
+	iatMs         int64
+	valid         bool
+}
+
+func parseCodexFreshness(raw []byte) codexFreshness {
+	var p codexAuthPayload
+	if json.Unmarshal(bytes.TrimSpace(raw), &p) != nil {
+		return codexFreshness{}
+	}
+	if strings.TrimSpace(p.Tokens.AccessToken) == "" && strings.TrimSpace(p.OpenAIAPIKey) == "" {
+		return codexFreshness{}
+	}
+	f := codexFreshness{valid: true}
+	if ts := strings.TrimSpace(p.LastRefresh); ts != "" {
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			f.lastRefreshMs = t.UnixMilli()
+		}
+	}
+	claims := decodeJWTClaims(p.Tokens.AccessToken)
+	normMs := func(key string) int64 {
+		v := anyFloatVal(claims[key])
+		if v <= 0 {
+			return 0
+		}
+		ms := int64(v)
+		if ms < 1e12 {
+			ms *= 1000
+		}
+		return ms
+	}
+	f.expMs = normMs("exp")
+	f.iatMs = normMs("iat")
+	return f
+}
+
+// selectPreferredCodexAuth compares fileRaw and kcRaw strictly on the same timestamp
+// scale (exp vs exp, else last_refresh vs last_refresh, else iat vs iat) so mixed
+// schemas never compare an expiration timestamp against a refresh timestamp.
+func selectPreferredCodexAuth(fileRaw, kcRaw []byte) []byte {
+	fileRaw = bytes.TrimSpace(fileRaw)
+	kcRaw = bytes.TrimSpace(kcRaw)
+	switch {
+	case len(fileRaw) == 0:
+		return kcRaw
+	case len(kcRaw) == 0:
+		return fileRaw
+	}
+	ff := parseCodexFreshness(fileRaw)
+	kf := parseCodexFreshness(kcRaw)
+	switch {
+	case kf.valid && !ff.valid:
+		return kcRaw
+	case ff.valid && !kf.valid:
+		return fileRaw
+	case !ff.valid && !kf.valid:
+		return fileRaw
+	}
+	for _, pair := range [][2]int64{
+		{ff.expMs, kf.expMs},
+		{ff.lastRefreshMs, kf.lastRefreshMs},
+		{ff.iatMs, kf.iatMs},
+	} {
+		if pair[0] > 0 && pair[1] > 0 && pair[0] != pair[1] {
+			if pair[0] > pair[1] {
+				return fileRaw
+			}
+			return kcRaw
+		}
+	}
+	return kcRaw
+}
+
 func (m *Manager) readCodexLiveRaw(ctx context.Context, home string) ([]byte, bool) {
 	if home == "" {
 		return nil, false
 	}
-	readKeychain := func() ([]byte, bool) {
-		if !m.allowKeychain || !codexConfigUsesKeychain(home) {
-			return nil, false
+	var fileRaw, kcRaw []byte
+	if raw, err := os.ReadFile(filepath.Join(home, "auth.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		fileRaw = bytes.TrimSpace(raw)
+	}
+	if m.allowKeychain && codexConfigUsesKeychain(home) {
+		if acct := codexKeychainAccount(home); acct != "" {
+			if stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", "Codex Auth", "-a", acct, "-w"); err == nil && len(bytes.TrimSpace(stdout)) > 0 {
+				kcRaw = bytes.TrimSpace(stdout)
+			}
 		}
-		acct := codexKeychainAccount(home)
-		if acct == "" {
-			return nil, false
-		}
-		stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", "Codex Auth", "-a", acct, "-w")
-		if err == nil && len(bytes.TrimSpace(stdout)) > 0 {
-			return bytes.TrimSpace(stdout), true
-		}
-		return nil, false
 	}
 	// When config.toml explicitly selects "keyring", prefer Keychain over any leftover auth.json.
-	if codexCredStoreMode(home) == "keyring" {
-		if raw, ok := readKeychain(); ok {
-			return raw, true
-		}
+	if codexCredStoreMode(home) == "keyring" && len(kcRaw) > 0 {
+		return kcRaw, true
 	}
-	if raw, err := os.ReadFile(filepath.Join(home, "auth.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		return bytes.TrimSpace(raw), true
-	}
-	if codexCredStoreMode(home) != "keyring" {
-		if raw, ok := readKeychain(); ok {
-			return raw, true
-		}
-	}
-	return nil, false
+	chosen := selectPreferredCodexAuth(fileRaw, kcRaw)
+	return chosen, len(chosen) > 0
 }
 
 func (m *Manager) writeCodexLiveRaw(ctx context.Context, home string, raw []byte) error {

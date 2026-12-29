@@ -24,10 +24,8 @@ func (s *Server) resolveCanonicalModel(adapter, model string) string {
 	s.harnessState.mu.Lock()
 	cached := s.harnessState.cache
 	s.harnessState.mu.Unlock()
-	for _, h := range cached {
-		if strings.EqualFold(strings.TrimSpace(h.ID), adapter) {
-			return runtime.ResolveCanonicalModel(h.ModelOptions, model)
-		}
+	if _, res, ok := runtime.ResolveEffectiveModel(cached, adapter, model); ok && res.CanonicalID != "" {
+		return res.CanonicalID
 	}
 	return model
 }
@@ -141,25 +139,8 @@ func (s *Server) handleUsageHeatmap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func normalizeUsageProviderQuery(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "all":
-		return ""
-	case accounts.AdapterAntigravity, "agy":
-		return "agy"
-	case "opencode-go", "opencode_go", "opencodego":
-		return "opencode-go"
-	case "dsh", accounts.AdapterDeepSeek:
-		return "deepseek"
-	case accounts.AdapterPi, "google_ai_ultra", "google-ai-ultra":
-		return "google-ai-ultra"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
-}
-
 func filterQuotaCards(cards []usage.QuotaCard, providerQuery, accountID string) []usage.QuotaCard {
-	provNorm := normalizeUsageProviderQuery(providerQuery)
+	provNorm := usage.CanonicalQuotaProvider(providerQuery)
 	accID := strings.TrimSpace(accountID)
 	if provNorm == "" && accID == "" {
 		return cards
@@ -169,7 +150,7 @@ func filterQuotaCards(cards []usage.QuotaCard, providerQuery, accountID string) 
 		if accID != "" && c.AccountID != accID {
 			continue
 		}
-		if provNorm != "" && normalizeUsageProviderQuery(c.Provider) != provNorm {
+		if provNorm != "" && usage.CanonicalQuotaProvider(c.Provider) != provNorm {
 			continue
 		}
 		out = append(out, c)
@@ -218,83 +199,28 @@ func (s *Server) quotaResponse(ctx context.Context, force bool, provider, id str
 	return usage.LocalizeQuotasResponse(res, s.store.GetResolvedLocale(ctx))
 }
 
-func adapterToUsageProvider(adapter string) string {
-	switch strings.ToLower(strings.TrimSpace(adapter)) {
-	case accounts.AdapterAntigravity:
-		return "agy"
-	case accounts.AdapterCodex:
-		return "codex"
-	case accounts.AdapterClaude:
-		return "claude"
-	case accounts.AdapterDevin:
-		return "devin"
-	case accounts.AdapterGrok:
-		return "grok"
-	case accounts.AdapterKimi:
-		return "kimi"
-	case accounts.AdapterDeepSeek:
-		return "deepseek"
-	case accounts.AdapterGemini:
-		return "gemini"
-	case accounts.AdapterCopilot:
-		return "copilot"
-	case accounts.AdapterCursor:
-		return "cursor"
-	case accounts.AdapterQwen:
-		return "qwen"
-	case accounts.AdapterCodeBuddy:
-		return "codebuddy"
-	case accounts.AdapterTrae:
-		return "trae"
-	case accounts.AdapterCodeArts:
-		return "codearts"
-	case accounts.AdapterPi:
-		return "google-ai-ultra"
-	default:
-		return strings.ToLower(strings.TrimSpace(adapter))
-	}
-}
-
 func usageProviderDisplayName(provider, fallback string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "codex":
 		return "Codex · ChatGPT"
 	case "agy":
 		return "Antigravity"
-	case "claude":
-		return "Claude Code"
-	case "devin":
-		return "Devin"
-	case "grok":
-		return "Grok"
-	case "kimi":
-		return "Kimi Code"
 	case "opencode-go":
 		return "OpenCode Go"
 	case "deepseek":
 		return "DeepSeek"
-	case "gemini":
-		return "Gemini CLI"
 	case "copilot":
 		return "GitHub Copilot"
-	case "cursor":
-		return "Cursor"
-	case "qwen":
-		return "Qwen Code"
-	case "codebuddy":
-		return "CodeBuddy"
-	case "trae":
-		return "TRAE CLI"
-	case "codearts":
-		return "CodeArts"
 	case "google-ai-ultra":
 		return "Google AI Ultra"
-	default:
-		if fallback != "" {
-			return fallback
-		}
-		return provider
 	}
+	if spec, ok := runtime.FindSpec(provider); ok && strings.TrimSpace(spec.Label) != "" {
+		return spec.Label
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return provider
 }
 
 func accountEligibleForUsageQuota(acc accounts.AccountView, caps map[string]accounts.AdapterCapability) bool {
@@ -305,13 +231,11 @@ func accountEligibleForUsageQuota(acc accounts.AccountView, caps map[string]acco
 	// Pi BYOK profiles (e.g. openai-codex / zai-coding-cn) are not subscription quota cards
 	// unless backed by Google AI Ultra OAuth.
 	if acc.Adapter == accounts.AdapterPi {
-		if strings.EqualFold(strings.TrimSpace(acc.Plan), "Ultra") {
-			return true
+		qPlan := ""
+		if acc.Quota != nil {
+			qPlan = acc.Quota.Plan
 		}
-		if acc.Quota != nil && strings.EqualFold(strings.TrimSpace(acc.Quota.Plan), "Ultra") {
-			return true
-		}
-		return strings.Contains(strings.ToLower(acc.User), "google-ai-ultra")
+		return accounts.IsPiGoogleAIUltraAccount(acc.Plan, qPlan, acc.User)
 	}
 	return true
 }
@@ -388,7 +312,7 @@ func (a accountQuotaSource) AccountQuotaCards() []usage.QuotaCard {
 	cards := make([]usage.QuotaCard, 0, len(snap.Accounts))
 	for _, acc := range snap.Accounts {
 		if accountEligibleForUsageQuota(acc, caps) {
-			cards = append(cards, accountViewToQuotaCard(acc, adapterToUsageProvider(acc.Adapter), caps[acc.Adapter].Label))
+			cards = append(cards, accountViewToQuotaCard(acc, usage.AdapterQuotaProvider(acc.Adapter), caps[acc.Adapter].Label))
 		}
 	}
 	return cards
@@ -405,13 +329,13 @@ func quotaCapabilities(snap accounts.ListSnapshot) map[string]accounts.AdapterCa
 func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, accountID string, force bool, ttl time.Duration, activeOnly bool) {
 	snap := a.mgr.List(ctx)
 	caps := quotaCapabilities(snap)
-	provider = normalizeUsageProviderQuery(provider)
+	provider = usage.CanonicalQuotaProvider(provider)
 	var ids []string
 	for _, acc := range snap.Accounts {
 		if (acc.Lapsed != "" && !(force && (acc.Active || accountID != ""))) || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
 			continue
 		}
-		if provider != "" && provider != adapterToUsageProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {
+		if provider != "" && provider != usage.AdapterQuotaProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {
 			continue
 		}
 		ids = append(ids, acc.ID)

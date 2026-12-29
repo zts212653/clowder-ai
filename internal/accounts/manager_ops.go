@@ -416,6 +416,80 @@ func (m *Manager) CleanupIsolatedLoginDir(adapter, dir string) error {
 	return nil
 }
 
+// syncHostCredentialIfActive mirrors acc into the host CLI credential store when acc
+// is currently the active host account (or, when allowRevokedHeal is true, the host store
+// holds an explicitly revoked Kimi 2.x record for the last confirmed active account).
+// When expectedHostAuth is non-empty, write-back requires the live host credential to still
+// match expectedHostAuth so stale probes/cleanups never overwrite a manual terminal re-login.
+// Serialized by switchMu so background probes, turn cleanups, and re-logins never race Switch().
+func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDriver, acc Account, expectedHostAuth json.RawMessage, allowRevokedHeal bool) (active bool, err error) {
+	if drv == nil || len(bytes.TrimSpace(acc.Auth)) == 0 {
+		return false, nil
+	}
+	m.switchMu.Lock()
+	defer m.switchMu.Unlock()
+
+	found, curLiveID := drv.ReadLive(ctx, m)
+	needWrite := false
+	switch {
+	case curLiveID == acc.ID:
+		active = true
+		for _, live := range found {
+			if live.ID != curLiveID {
+				continue
+			}
+			if len(bytes.TrimSpace(expectedHostAuth)) > 0 && !jsonRawEqual(live.Auth, expectedHostAuth) {
+				break
+			}
+			if !jsonRawEqual(live.Auth, acc.Auth) || !jsonRawEqual(live.Profile, acc.Profile) {
+				needWrite = true
+			}
+			break
+		}
+	case allowRevokedHeal && curLiveID == "" && acc.Adapter == AdapterKimi && clowderruntime.HasRevokedKimiCredential(m.kimiHomeFn()):
+		m.mu.Lock()
+		needWrite = m.lastConfirmedActiveIDs[acc.Adapter] == acc.ID
+		m.mu.Unlock()
+	}
+	if !needWrite {
+		return active, nil
+	}
+	if err := drv.WriteLive(ctx, m, acc); err != nil {
+		return active, err
+	}
+	m.mu.Lock()
+	m.invalidateLiveCacheLocked()
+	if m.cachedLiveIDs == nil {
+		m.cachedLiveIDs = map[string]string{}
+	}
+	m.cachedLiveIDs[acc.Adapter] = acc.ID
+	if m.lastConfirmedActiveIDs == nil {
+		m.lastConfirmedActiveIDs = map[string]string{}
+	}
+	m.lastConfirmedActiveIDs[acc.Adapter] = acc.ID
+	m.mu.Unlock()
+	return true, nil
+}
+
+func (m *Manager) importAccountWithHostSync(ctx context.Context, drv AccountDriver, inc Account, alias, failLogEvent, failMsg string) (AccountView, error) {
+	saved, view, err := m.saveImportedAccount(ctx, inc, alias)
+	if err != nil {
+		return AccountView{}, err
+	}
+	// The host credential store is authoritative for the active account: without this write-back
+	// the next live sync would roll the vault back to the stale credential just replaced, or leave
+	// a revoked host file broken after re-login.
+	active, werr := m.syncHostCredentialIfActive(ctx, drv, saved, nil, true)
+	if werr != nil {
+		applog.Error("accounts", failLogEvent, "adapter", view.Adapter, "account", view.Alias, "err", werr)
+		return AccountView{}, fmt.Errorf("%s: %w", failMsg, werr)
+	}
+	if active {
+		view.Active = true
+	}
+	return view, nil
+}
+
 // ImportFromIsolatedDir reads newly authorized credentials from a temp login directory into the vault.
 func (m *Manager) ImportFromIsolatedDir(ctx context.Context, adapter, dir, alias string) (AccountView, error) {
 	drv, ok := m.Driver(adapter)
@@ -426,23 +500,7 @@ func (m *Manager) ImportFromIsolatedDir(ctx context.Context, adapter, dir, alias
 	if err != nil {
 		return AccountView{}, err
 	}
-	view, err := m.saveImportedAccount(ctx, inc, alias)
-	if err != nil || !view.Active {
-		return view, err
-	}
-	// The host credential store is authoritative for the active account: without this write-back
-	// the next live sync would roll the vault back to the stale credential just replaced.
-	found, liveID := drv.ReadLive(ctx, m)
-	for _, live := range found {
-		if liveID == view.ID && live.ID == liveID && !jsonRawEqual(live.Auth, inc.Auth) {
-			if err := drv.WriteLive(ctx, m, inc); err != nil {
-				applog.Error("accounts", "relogin.write_live_fail", "adapter", view.Adapter, "account", view.Alias, "err", err)
-				return AccountView{}, fmt.Errorf("登录成功，但更新本机凭证失败: %w", err)
-			}
-			break
-		}
-	}
-	return view, nil
+	return m.importAccountWithHostSync(ctx, drv, inc, alias, "relogin.write_live_fail", "登录成功，但更新本机凭证失败")
 }
 
 // AddTokenAccount validates and stores a pasted token / API key / profile JSON for any supporting adapter.
@@ -458,7 +516,7 @@ func (m *Manager) AddTokenAccount(ctx context.Context, adapter, token, alias str
 	if err != nil {
 		return AccountView{}, err
 	}
-	return m.saveImportedAccount(ctx, inc, alias)
+	return m.importAccountWithHostSync(ctx, drv, inc, alias, "token.write_live_fail", "凭证已保存，但更新本机凭证失败")
 }
 
 // AddClaudeSetupToken is a convenience alias for AddTokenAccount(ctx, AdapterClaude, token, alias).
@@ -466,7 +524,7 @@ func (m *Manager) AddClaudeSetupToken(ctx context.Context, token, alias string) 
 	return m.AddTokenAccount(ctx, AdapterClaude, token, alias)
 }
 
-func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias string) (AccountView, error) {
+func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias string) (Account, AccountView, error) {
 	alias = strings.TrimSpace(alias)
 	results := m.probeAllDriversLive(ctx)
 	m.vaultMu.Lock()
@@ -493,9 +551,9 @@ func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias st
 	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	if err != nil {
-		return AccountView{}, err
+		return Account{}, AccountView{}, err
 	}
-	return toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
+	return saved, toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
 }
 
 func (m *Manager) matchMagpieEntry(e magpieSavedLogin) (Account, bool) {

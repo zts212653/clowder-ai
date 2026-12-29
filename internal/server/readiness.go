@@ -67,34 +67,63 @@ func memberFailureKey(a store.Agent) agentAuthFailureKey {
 }
 
 func resolveAgentQuotaModel(adapter, model string, harnessMap map[string]runtime.DetectedHarness) string {
-	if m := strings.TrimSpace(model); m != "" {
-		return m
-	}
 	adp := strings.ToLower(strings.TrimSpace(adapter))
 	if h, ok := harnessMap[adp]; ok {
-		if def := strings.TrimSpace(h.DefaultModel); def != "" {
-			return def
-		}
-		for _, opt := range h.ModelOptions {
-			if opt.IsDefault {
-				if id := strings.TrimSpace(opt.ID); id != "" {
-					return id
-				}
+		res := h.ResolveEffectiveModel(model)
+		if res.Option != nil {
+			if rm := strings.TrimSpace(res.Option.ResolvedModel); rm != "" {
+				return rm
+			}
+			if id := strings.TrimSpace(res.Option.ID); id != "" {
+				return id
 			}
 		}
+		if res.CanonicalID != "" {
+			return res.CanonicalID
+		}
 	}
-	return accounts.ResolveQuotaModel(adp, "")
+	return accounts.ResolveQuotaModel(adp, model)
 }
 
 func (s *Server) resolveAgentQuotaModel(a store.Agent) string {
-	if m := strings.TrimSpace(a.Model); m != "" {
-		return m
-	}
 	var harnessMap map[string]runtime.DetectedHarness
 	if s != nil {
 		harnessMap = s.snapshotHarnessesMap()
 	}
-	return resolveAgentQuotaModel(a.Adapter, "", harnessMap)
+	return resolveAgentQuotaModel(a.Adapter, a.Model, harnessMap)
+}
+
+func isExternalDSHProvider(provider string) bool {
+	p := strings.TrimSpace(provider)
+	return p != "" && p != "deepseek-official"
+}
+
+func piModelProvider(model string) string {
+	if prov, _, ok := strings.Cut(strings.TrimSpace(model), "/"); ok {
+		return strings.ToLower(strings.TrimSpace(prov))
+	}
+	return ""
+}
+
+func isExternalPiProvider(provider string) bool {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	return p != "" && p != "google-ai-ultra"
+}
+
+func agentUsesNativeSubscriptionQuota(a store.Agent, effectiveModel string) bool {
+	if strings.HasPrefix(strings.TrimSpace(a.AccountID), accounts.ProviderKeyBindingPrefix) {
+		return false
+	}
+	adp := strings.ToLower(strings.TrimSpace(a.Adapter))
+	if adp == accounts.AdapterDeepSeek &&
+		strings.TrimSpace(a.AccountID) == "" &&
+		isExternalDSHProvider(runtime.DSHModelTupleProvider(effectiveModel)) {
+		return false
+	}
+	if adp == accounts.AdapterPi && isExternalPiProvider(piModelProvider(effectiveModel)) {
+		return false
+	}
+	return true
 }
 
 func memberQuotaFailureKey(a store.Agent) agentQuotaFailureKey {
@@ -112,7 +141,12 @@ func memberQuotaFailureKeyForModel(a store.Agent, effectiveModel string) agentQu
 	}
 	if adp == "deepseek" && k.accountID == "" {
 		k.memberID = a.ID
-		k.provider = runtime.DSHModelTupleProvider(a.Model)
+		k.provider = runtime.DSHModelTupleProvider(effectiveModel)
+	}
+	if adp == accounts.AdapterPi {
+		if prov := piModelProvider(effectiveModel); isExternalPiProvider(prov) {
+			k.provider = prov
+		}
 	}
 	return k
 }
@@ -184,7 +218,7 @@ func (s *Server) evaluateSingleAgentQuota(
 	effectiveModel := resolveAgentQuotaModel(adapter, a.Model, harnessMap)
 
 	var accountStatus accounts.AgentQuotaStatus
-	if s.accounts != nil {
+	if s.accounts != nil && agentUsesNativeSubscriptionQuota(a, effectiveModel) {
 		accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
 		if accountStatus.Exhausted {
 			a.QuotaExhausted = true
@@ -195,9 +229,9 @@ func (s *Server) evaluateSingleAgentQuota(
 	}
 
 	if rec, ok := runtimeExhaustions[memberQuotaFailureKeyForModel(a, effectiveModel)]; ok && now.Before(rec.expiresAt) {
-		// If a fresh account quota probe taken AFTER the runtime failure confirms headroom,
+		// If a fresh account quota probe taken AFTER the runtime failure authoritatively confirms headroom,
 		// prefer the fresher authoritative probe over the stale cooldown record.
-		if accountStatus.ReadAt != nil && accountStatus.ReadAt.After(rec.recordedAt) {
+		if accountStatus.ConfirmedHeadroom && accountStatus.ReadAt != nil && accountStatus.ReadAt.After(rec.recordedAt) {
 			return a
 		}
 		a.QuotaExhausted = true
@@ -446,19 +480,14 @@ func (s *Server) clearAuthFailures(adapter, accountID string) bool {
 	return changed
 }
 
-func (s *Server) adapterSupportsQuotaProbe(adapter string) bool {
-	adp := strings.ToLower(strings.TrimSpace(adapter))
-	if adp == "" {
+func (s *Server) agentSupportsQuotaProbe(agent store.Agent) bool {
+	if !agentUsesNativeSubscriptionQuota(agent, s.resolveAgentQuotaModel(agent)) {
 		return false
 	}
-	if s.accounts != nil {
-		if drv, ok := s.accounts.Driver(adp); ok {
-			if spec, specOK := runtime.FindSpec(adp); specOK {
-				return drv.Capability(spec, true).SupportsQuota
-			}
-		}
+	if s != nil && s.accounts != nil {
+		return s.accounts.AccountHasAuthoritativeQuota(agent.Adapter, agent.AccountID)
 	}
-	return usage.SupportsDirectQuota(adp)
+	return usage.SupportsDirectQuota(agent.Adapter)
 }
 
 func (s *Server) unverifiableQuotaCooldownLocked(consecutive int) time.Duration {
@@ -539,7 +568,7 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 		return
 	}
 	now := time.Now().UTC()
-	hasProbe := s.adapterSupportsQuotaProbe(adapter)
+	hasProbe := s.agentSupportsQuotaProbe(agent)
 	effectiveModel := s.resolveAgentQuotaModel(agent)
 
 	var resetAt *time.Time
@@ -689,8 +718,13 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 		if !refreshedAdapters[k.adapter] || s.accounts == nil {
 			continue
 		}
-		st := s.accounts.CheckAgentQuotaStatus(k.adapter, k.accountID, k.modelGroup, now)
-		if !st.Exhausted && st.ReadAt != nil && st.ReadAt.After(rec.recordedAt) {
+		if strings.HasPrefix(k.accountID, accounts.ProviderKeyBindingPrefix) ||
+			(k.adapter == accounts.AdapterDeepSeek && isExternalDSHProvider(k.provider)) ||
+			(k.adapter == accounts.AdapterPi && isExternalPiProvider(k.provider)) {
+			continue
+		}
+		st := s.accounts.CheckAgentQuotaGroupStatus(k.adapter, k.accountID, k.modelGroup, now)
+		if st.ConfirmedHeadroom && st.ReadAt != nil && st.ReadAt.After(rec.recordedAt) {
 			delete(s.harnessState.quotaExhaustions, k)
 		} else if st.Exhausted && st.ResetAt != nil && st.ResetAt.After(now) {
 			cp := st.ResetAt.UTC()

@@ -82,7 +82,7 @@ func (s *Server) wireAccountQuotaObservers(mgr *accounts.Manager) {
 	mgr.SetQuotaObserver(func(ctx context.Context, views []accounts.AccountView) {
 		cards := make([]usage.QuotaCard, 0, len(views))
 		for _, view := range views {
-			cards = append(cards, accountViewToQuotaCard(view, adapterToUsageProvider(view.Adapter), ""))
+			cards = append(cards, accountViewToQuotaCard(view, usage.AdapterQuotaProvider(view.Adapter), ""))
 		}
 		s.quotas.RecordAccountCards(ctx, cards)
 		s.ReconcileQuotaObserverUpdates(ctx, views)

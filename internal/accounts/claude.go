@@ -269,32 +269,44 @@ func claudeOAuthExpiryMillis(raw []byte) (int64, bool) {
 }
 
 // selectPreferredClaudeOAuth picks the fresher valid OAuth payload between .credentials.json
-// and macOS Keychain. On macOS, Claude Code auto-refreshes Keychain without updating a leftover
-// .credentials.json, so equal timestamps prefer Keychain while a strictly newer file wins.
+// and macOS Keychain (preferring Keychain on equal expiresAt since macOS Claude auto-refreshes it).
 func selectPreferredClaudeOAuth(fileRaw, kcRaw []byte) []byte {
-	fileRaw = bytes.TrimSpace(fileRaw)
-	kcRaw = bytes.TrimSpace(kcRaw)
+	fileRaw, kcRaw = bytes.TrimSpace(fileRaw), bytes.TrimSpace(kcRaw)
 	switch {
 	case len(fileRaw) == 0:
 		return kcRaw
 	case len(kcRaw) == 0:
 		return fileRaw
 	}
-	fileExp, fileOK := claudeOAuthExpiryMillis(fileRaw)
-	kcExp, kcOK := claudeOAuthExpiryMillis(kcRaw)
+	fileTS, fileOK := claudeOAuthExpiryMillis(fileRaw)
+	kcTS, kcOK := claudeOAuthExpiryMillis(kcRaw)
 	switch {
 	case kcOK && !fileOK:
 		return kcRaw
 	case fileOK && !kcOK:
 		return fileRaw
 	case kcOK && fileOK:
-		if fileExp > kcExp {
+		if fileTS > kcTS {
 			return fileRaw
 		}
 		return kcRaw
 	default:
 		return fileRaw
 	}
+}
+
+func readClaudeProfileRaw(path string) []byte {
+	b, err := os.ReadFile(path)
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	var wrapper struct {
+		OAuthAccount json.RawMessage `json:"oauthAccount"`
+	}
+	if json.Unmarshal(b, &wrapper) == nil && len(bytes.TrimSpace(wrapper.OAuthAccount)) > 0 {
+		return bytes.TrimSpace(wrapper.OAuthAccount)
+	}
+	return nil
 }
 
 func (m *Manager) readClaudeOAuthLive(ctx context.Context, claudeDir string, customDir bool) (authRaw []byte, profileRaw []byte, ok bool) {
@@ -312,19 +324,11 @@ func (m *Manager) readClaudeOAuthLive(ctx context.Context, claudeDir string, cus
 	if len(authRaw) == 0 {
 		return nil, nil, false
 	}
-	// Read oauthAccount from .claude.json when present
 	pPath := m.claudeProfilePathFn()
 	if customDir {
 		pPath = filepath.Join(claudeDir, ".claude.json")
 	}
-	if b, err := os.ReadFile(pPath); err == nil && len(bytes.TrimSpace(b)) > 0 {
-		var wrapper struct {
-			OAuthAccount json.RawMessage `json:"oauthAccount"`
-		}
-		if json.Unmarshal(b, &wrapper) == nil && len(bytes.TrimSpace(wrapper.OAuthAccount)) > 0 {
-			profileRaw = bytes.TrimSpace(wrapper.OAuthAccount)
-		}
-	}
+	profileRaw = readClaudeProfileRaw(pPath)
 	return authRaw, profileRaw, true
 }
 
@@ -598,30 +602,39 @@ func (claudeDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, p
 
 	origAuth := cloneRaw(rawAuth)
 	origProf := cloneRaw(acc.Profile)
+	origTS, origOK := claudeOAuthExpiryMillis(origAuth)
+	isValidForwardRotation := func(cand []byte) bool {
+		if len(cand) == 0 || jsonRawEqual(cand, origAuth) {
+			return false
+		}
+		candTS, candOK := claudeOAuthExpiryMillis(cand)
+		if !candOK {
+			return false
+		}
+		if origOK && candTS > 0 && origTS > 0 && candTS < origTS {
+			return false
+		}
+		return true
+	}
 	syncBack := func(syncCtx context.Context) (json.RawMessage, json.RawMessage, bool) {
+		fileRaw, _ := readFileTrimmed(credPath)
+		kcRaw, _ := m.readClaudeKeychainRaw(syncCtx, profileDir, true)
+		fileChanged := isValidForwardRotation(fileRaw)
+		kcChanged := isValidForwardRotation(kcRaw)
+		latestProf := readClaudeProfileRaw(dstProfPath)
 		var latestAuth []byte
-		if kcRaw, ok := m.readClaudeKeychainRaw(syncCtx, profileDir, true); ok && !rawEqual(kcRaw, origAuth) {
+		switch {
+		case fileChanged && kcChanged:
+			latestAuth = selectPreferredClaudeOAuth(fileRaw, kcRaw)
+		case fileChanged:
+			latestAuth = fileRaw
+		case kcChanged:
 			latestAuth = kcRaw
-		}
-		if len(latestAuth) == 0 {
-			if fileRaw, ok := readFileTrimmed(credPath); ok {
-				latestAuth = fileRaw
+		default:
+			if len(latestProf) == 0 || jsonRawEqual(latestProf, origProf) {
+				return nil, nil, false
 			}
-		}
-		if len(latestAuth) == 0 {
-			return nil, nil, false
-		}
-		var latestProf []byte
-		if b, ok := readFileTrimmed(dstProfPath); ok {
-			var wrapper struct {
-				OAuthAccount json.RawMessage `json:"oauthAccount"`
-			}
-			if json.Unmarshal(b, &wrapper) == nil && len(bytes.TrimSpace(wrapper.OAuthAccount)) > 0 {
-				latestProf = bytes.TrimSpace(wrapper.OAuthAccount)
-			}
-		}
-		if rawEqual(latestAuth, origAuth) && rawEqual(latestProf, origProf) {
-			return nil, nil, false
+			return origAuth, latestProf, true
 		}
 		return latestAuth, latestProf, true
 	}
