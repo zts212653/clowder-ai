@@ -273,6 +273,7 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   padding: 14px 15px 18px;
   background: var(--paper);

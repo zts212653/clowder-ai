@@ -452,6 +452,15 @@ test("anchor measurement & restoration compensate active CSS translateY on timel
     assert.equal(boundedSnap.atBottom, false);
     assert.equal(boundedSnap.anchorId, "m2");
 
+    // When machine is logically pinned-bottom and at live tail, transient height growth or hidden
+    // clientHeight=0 during pagehide/visibilitychange must still persist atBottom=true.
+    const transientGrowthScroller = { ...scroller, scrollHeight: 2400, clientHeight: 0 } as unknown as HTMLElement;
+    assert.deepEqual(captureTimelineSnapshot(transientGrowthScroller, inner, false, true), {
+      atBottom: true,
+      scrollTop: 2400,
+    });
+    assert.equal(captureTimelineSnapshot(transientGrowthScroller, inner, true, true).atBottom, false);
+
     // Restoring that anchor during +12px animation keeps scrollTop exact (750) instead of drifting by 12px.
     const res = applyTimelineAnchor(scroller, inner, "m2", 20);
     assert.equal(res.found, true);
