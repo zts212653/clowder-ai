@@ -295,7 +295,7 @@ function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
     if (i && !last && (x(i) - prev < spacing || x(dates.length - 1) - x(i) < spacing)) return "";
     prev = x(i);
     const label = shortDate ? day.slice(5) : day.slice(0, 10);
-    return `<text x="${prev}" y="113">${esc(label)}</text>`;
+    return `<text x="${prev}" y="122">${esc(label)}</text>`;
   }).join("");
   const colors = ["blue", "purple", "amber", "green", "danger"];
   const cards = series.map(({ name, points }, i) => {
@@ -304,7 +304,7 @@ function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
     const color = colors[i % colors.length];
     const nums = points.map(p => p.n);
     let lo = Math.min(...nums), hi = Math.max(...nums);
-    const margin = Math.max(hi - lo, rank ? 6 : 0);
+    const margin = Math.max(hi - lo, rank ? 6 : Math.max(10, Math.abs(hi) * 0.15));
     const goal = Number.isFinite(target) && (!rank || target >= 1) && (series.length === 1 || (target >= lo - margin && target <= hi + margin));
     if (goal) { lo = Math.min(lo, target); hi = Math.max(hi, target); }
     if (hi === lo) { lo -= 1; hi += 1; }
@@ -315,12 +315,12 @@ function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
     const delta = Number((end.n - previous.n).toPrecision(10));
     const better = lower ? delta < 0 : delta > 0;
     const change = rank ? (delta < 0 ? "↑" : delta > 0 ? "↓" : "±") + Math.abs(delta)
-      : (delta > 0 ? "+" : "") + delta + (end.unit === "%" ? " 个百分点" : end.unit);
+      : (delta > 0 ? "+" : "") + delta + (end.unit === "%" ? " 百分点" : end.unit);
     const latest = esc(format(end)) + (end.extra ? ` · ${esc(end.extra)}` : "");
     const adjacent = natural && days[end.index] - days[previous.index] === 86_400_000;
-    const prefix = !adjacent ? "较上次 " : points.length > 2 ? "较前日 " : "";
+    const prefix = points.length > 2 ? (adjacent ? "较前日 " : "较上次 ") : (natural && !adjacent ? "较上次 " : "");
     const diff = prefix + (previous.approx || end.approx ? "~" : "") + change;
-    const labelY = y(first.n) + (points.length > 1 && y(points[1].n) < y(first.n) ? 15 : -7);
+    const labelY = y(first.n) + (points.length > 1 && y(points[1].n) < y(first.n) ? 14 : -7);
     const lines = points.slice(1).map(({ index, n }, j) => {
       const a = points[j];
       return `<path d="M${x(a.index)} ${y(a.n)} L${x(index)} ${y(n)}" stroke="currentColor" stroke-width="2"${index > a.index + 1 ? ' stroke-dasharray="4 4"' : ""}/>`;
@@ -330,7 +330,7 @@ function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
     return `<div class="item${better ? " improved" : ""}">
 <div class="row"><strong title="${esc(name)}"><span class="dot is-${color}"></span>${esc(name)}</strong>
 <span>${latest}${points.length > 1 ? ` <b class="${better ? "is-green" : "meta"}">${esc(diff)}</b>` : ""}</span></div>
-<svg viewBox="0 -12 300 132" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? (rank ? "排名越靠前越好" : "越低越好") : "越高越好"}</title>
+<svg viewBox="0 -12 300 141" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? (rank ? "排名越靠前越好" : "越低越好") : "越高越好"}</title>
 <path d="M32 18H268M32 50H268M32 82H268" stroke="var(--line)"/>
 ${goal ? `<path d="M${Math.abs(labelY - y(target)) < 12 ? 58 : 32} ${y(target)}H268" stroke="var(--green)" stroke-dasharray="5 3"></path><text x="268" y="3" style="text-anchor:end" fill="var(--green)">目标 ${rank ? "#" : ""}${target}${esc(end.unit)}</text>` : ""}
 ${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${labelY}">${esc(format(first))}</text>` : ""}${labels}</svg></div>`;
@@ -359,7 +359,7 @@ function epochTable(ep, trend) {
   const rule = ep.rule.replace(/lower_is_better/gi, ranking ? "排名越靠前越好" : "越低越好").replace(/higher_is_better/gi, "越高越好");
   const rawTable = `<table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
   const table = `<div class="epoch"><div class="epoch-h row"><strong>${esc(ep.name)}</strong><span class="meta">${esc(rule)}</span></div>
-${trend ? `${trendChart(trend, ep)}<details><summary>查看明细表 · ${rows.length} 天</summary>${rawTable}</details>` : rawTable}</div>`;
+${trend ? `${trendChart(trend, ep)}<details><summary>查看明细表 · ${rows.length} ${trend.natural ? "天" : "条"}</summary>${rawTable}</details>` : rawTable}</div>`;
   return /封存|归档|sealed|archive/i.test(ep.name)
     ? `<details><summary>${esc(ep.name)} · ${rows.length} 条</summary>${table}</details>` : table;
 }
@@ -459,50 +459,58 @@ ${rows.slice(0, 8).join("")}${rows.length > 8 ? `<details><summary>更早 ${rows
 
 const CSS = `
 :root{--shell:#f4f4f1;--paper:#fff;--bg:#fafaf9;--ink:#37352f;--ink1:#171715;--ink2:rgba(55,53,47,.65);--ink3:rgba(55,53,47,.45);--line:rgba(55,53,47,.1);--blue:#526f89;--green:#0f7b6c;--amber:#955e0c;--danger:#b93535;--purple:#84259c}
-*{box-sizing:border-box}html,body{margin:0;background:var(--shell);color:var(--ink);font:14px/1.55 "Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}html,body{margin:0;background:var(--shell);color:var(--ink);font:15px/1.55 "Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .wrap{max-width:1360px;width:100%;margin:0 auto;padding:16px clamp(12px,2vw,28px) 32px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:12px}
-.num{font-variant-numeric:tabular-nums}.mono{font:12.5px ui-monospace,Consolas,monospace}
+.num{font-variant-numeric:tabular-nums}.mono{font:13px ui-monospace,Consolas,monospace}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
-h1{margin:0;font-size:20px;color:var(--ink1)}h2{margin:0 0 8px;font-size:15px;color:var(--ink1)}.sub,.meta,.note{margin:0;font-size:12.5px;color:var(--ink2)}.meta{font-size:12px}
-.sub{margin:6px 0 10px}.status-bar{padding:8px 12px;background:var(--bg);border-radius:7px;font-size:13px}
+h1{margin:0;font-size:22px;color:var(--ink1)}h2{margin:0 0 8px;font-size:16px;color:var(--ink1)}.sub,.meta,.note{margin:0;font-size:13px;color:var(--ink2)}.meta{font-size:12.5px}
+.sub{margin:6px 0 10px}.status-bar{padding:8px 12px;background:var(--bg);border-radius:7px;font-size:14px}
 .kpis{display:grid;grid-template-columns:fit-content(25%) auto minmax(0,1fr);gap:12px 24px}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.ref-pill{padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);max-width:100%}
-.wins{display:flex;flex-direction:row-reverse;overflow-x:auto}.wins svg{flex:none;margin:auto;font-size:12px}
-.trends .epoch:first-child{margin-top:0}.trends .epoch-h{font-size:15px;padding:10px 12px}
+.wins{display:flex;flex-direction:row-reverse;overflow-x:auto}.wins svg{flex:none;margin:auto;font-size:13px}
+.trends .epoch:first-child{margin-top:0}.trends .epoch-h{font-size:16px;padding:10px 12px}
 summary:focus{outline:none}summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .kpis:not(:first-child){margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .kpis>div:first-child{grid-column:1/-1}
-.kpi-v{font-size:13px;font-weight:500;color:var(--ink1)}
-.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:500;background:#f2f2ef;color:var(--ink2)}
+.kpi-v{font-size:14px;font-weight:500;color:var(--ink1)}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:13px;font-weight:500;background:#f2f2ef;color:var(--ink2)}
 .is-green{color:var(--green)}.chip.is-green{background:rgba(15,123,108,.1)}.is-amber{color:var(--amber)}.chip.is-amber{background:rgba(196,127,23,.12)}
 .is-blue{color:var(--blue)}.chip.is-blue{background:rgba(35,131,226,.1)}.is-danger{color:var(--danger)}.chip.is-danger{background:rgba(217,67,67,.1)}.is-purple{color:var(--purple)}.chip.is-purple{background:rgba(132,37,156,.1)}
 .item{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:8px 10px;margin-top:7px}
-.alert{border-radius:7px;padding:8px 10px;margin-bottom:8px;font-size:12.5px;border:1px solid var(--line)}.alert.is-warn{background:rgba(196,127,23,.1);color:#7c4d08;border-color:rgba(196,127,23,.25)}.alert.is-ok{background:rgba(15,123,108,.09);color:#0b5d51;border-color:rgba(15,123,108,.2)}
+.alert{border-radius:7px;padding:8px 10px;margin-bottom:8px;font-size:13px;border:1px solid var(--line)}.alert.is-warn{background:rgba(196,127,23,.1);color:#7c4d08;border-color:rgba(196,127,23,.25)}.alert.is-ok{background:rgba(15,123,108,.09);color:#0b5d51;border-color:rgba(15,123,108,.2)}
 .overview{margin:14px 0}.overview>div+div{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
-.values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));color:var(--ink2);font-size:12.5px;margin:10px 0}
+.values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));color:var(--ink2);font-size:13px;margin:10px 0}
 .values div:nth-child(2){text-align:center}.values div:last-child{text-align:right}
 .values b{display:block;color:var(--ink1);font-size:22px}.values div:nth-child(2) b{color:var(--green)}
 .track,.track div{height:6px;background:var(--line);border-radius:6px}.track div{background:var(--green)}
 svg{width:100%;height:auto;display:block}circle{fill:currentColor}svg text{text-anchor:middle}svg text:not([fill]){fill:var(--ink2)}
 .sm-grid{display:grid;gap:10px;padding:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(260px,30%)),1fr))}
-.sm-grid .item{min-width:0;margin:0}.sm-grid .row{flex-wrap:nowrap}.sm-grid strong{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sm-grid .row>span{flex:none;max-width:70%}
+.sm-grid .item{display:flex;flex-direction:column;min-width:0;margin:0}.sm-grid .row{gap:4px 8px}.sm-grid strong{min-width:0}
+.sm-grid .row>span{margin-left:auto;font-size:14px}.sm-grid b{white-space:nowrap}
 .sm-grid .improved{border-color:rgba(15,123,108,.35);background:rgba(15,123,108,.03)}
-.sm-grid svg{max-width:440px;margin:auto;font-size:13px}.sm-grid+details{padding:0 10px 10px}
-summary{cursor:pointer;font-weight:600}details:not(.card){margin-top:10px}summary:hover{color:var(--green)}
-.round{display:grid;grid-template-columns:18% 1fr 12% 12% 21%;gap:10px;align-items:center;padding:9px 0;font-size:13px}
+.sm-grid svg{max-width:440px;margin:auto auto 0;font-size:14px}.sm-grid+details{padding:0 10px 10px}
+summary{font-size:14px;cursor:pointer;font-weight:600}details:not(.card){margin-top:10px}summary:hover{color:var(--green)}
+.round{display:grid;grid-template-columns:18% 1fr 12% 12% 21%;gap:10px;align-items:center;padding:9px 0;font-size:14px}
 .round:not(.meta){border-top:1px solid var(--line)}.round>:nth-child(3),.round>:nth-child(4){text-align:right}
 .round>:last-child{padding-left:10px}.round .chip{display:inline-block;max-width:100%}mark{background:#fff0c8;color:inherit}
 .epoch{border:1px solid var(--line);border-radius:7px;overflow-x:auto;margin-top:8px}
-.epoch-h{background:var(--bg);padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.epoch-h{background:var(--bg);padding:7px 10px;border-bottom:1px solid var(--line);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 tr:last-child td{border-bottom:none}
 th:not(.n),td:not(.n),th:first-child,td:first-child{min-width:7em;box-sizing:content-box}th.col-long,td.col-long,td[data-long]{min-width:14em}
 th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink2)}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}
-@media(min-width:721px){.compact .round{grid-template-columns:33% 1fr 25%}.round>div:first-child{word-break:keep-all}.round>:last-child{text-align:right}}
+@media(min-width:721px){.compact .round{grid-template-columns:35% 1fr 24%}.round>div:first-child{word-break:keep-all}.round>:last-child{text-align:right}}
+@media(min-width:721px){
+table:has(th:nth-child(10)){display:block}
+table:has(th:nth-child(10)) thead{display:none}
+table:has(th:nth-child(10)) tbody{display:block}
+table:has(th:nth-child(10)) tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));border-bottom:1px solid var(--line)}
+table:has(th:nth-child(10)) td{min-width:0;text-align:left;white-space:normal;border:0}
+table:has(th:nth-child(10)) td::before{content:attr(data-label);display:block;color:var(--ink2);font-size:12.5px}
+}
 @media(max-width:720px){
 .kpis{grid-template-columns:1fr 1fr}.kpis>div:last-child{grid-column:1/-1}
 .round{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}
@@ -512,7 +520,7 @@ tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink2)}
 table,tbody,tr,td{display:block;width:100%}tr{padding:8px 10px;border-bottom:1px solid var(--line)}
 td,td:not(.n),td:first-child,td.col-long,td[data-long]{min-width:0;box-sizing:border-box;padding:3px 0;border:none}
 td{display:grid;grid-template-columns:30% 1fr;gap:10px}td.n{white-space:normal}td.col-long,td[data-long]{display:block}
-[data-label]::before{content:attr(data-label);display:block;color:var(--ink2);text-align:left;font-size:12.5px;white-space:normal}
+[data-label]::before{content:attr(data-label);display:block;color:var(--ink2);text-align:left;font-size:13px;white-space:normal}
 }
 `;
 
