@@ -134,8 +134,9 @@ func TestRSIDefaultTopicSpawnPrompt(t *testing.T) {
 	for _, endless := range []bool{true, false} {
 		var b strings.Builder
 		writeSystemLeadSection(&b, store.Agent{ID: "claude"}, store.Topic{EndlessMode: endless}, &store.Agent{ID: "claude"}, true, systemPromptShellVars{cliCmd: "clowder"}, systemCopyForLocale("zh-CN"))
-		if got := strings.Contains(b.String(), "handoff --parallel` 混屏"); got != endless {
-			t.Fatalf("endless=%v: unexpected topic spawn rule presence (%v)", endless, got)
+		out := b.String()
+		if got := strings.Contains(out, "clowder topic spawn \"") && strings.Contains(out, "--then"); got != endless {
+			t.Fatalf("endless=%v: unexpected topic spawn rule presence (%v): %s", endless, got, out)
 		}
 	}
 }
