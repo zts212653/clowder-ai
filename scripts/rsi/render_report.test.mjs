@@ -513,9 +513,13 @@ test("review distinguishes reaching a target from renewing a saturated winner", 
   const signal = (rows, metric = "baseline: 0%\ncurrent: 100%\ntarget: 100%") =>
     parseEvolutionMarkdown(`---\n${metric}\n---\n## 轮次\n| id | result | truth_delta |\n|---|---|---|\n${rows}`).driftAlert.signal;
   const first = "| R1 | 晋级 | +10% |\n";
+  for (const wins of ["WFZ", "WZFW", "WWFZ"]) {
+    const rows = [...wins].map((v, i) => `| R${i} | ${v === "F" ? "未晋级" : "晋级"} | ${v === "Z" ? "0%" : ""} |`).join("\n");
+    assert.match(signal(rows, "current: 105%\ntarget: 100%"), /^\[修尺校准\]/);
+  }
   assert.match(signal(first), /^\[赢后拆因\]/);
   assert.match(signal(first + "| R2 | 晋级新冠军 | 0.00% |"), /^\[修尺校准\]/);
-  assert.match(signal("| A | 晋级 | |\n| B | 晋级 | |"), /^\[修尺校准\]/);
+  assert.match(parseEvolutionMarkdown("---\nbaseline: 50%\ncurrent: 100%\ntarget: 100%\n---\n## 轮次\n| id | result |\n|---|---|\n| A | 晋级 80% |\n| B | 晋级 100% |").driftAlert.signal, /^\[赢后拆因\]/);
   assert.match(signal("| A | 晋级 | -22ms |", "baseline: 50ms\ncurrent: 28ms\ntarget: 30ms"), /^\[赢后拆因\]/);
 });
 
@@ -523,33 +527,47 @@ test("review checks rule references and local judge snapshots only when declared
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-judge-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   fs.mkdirSync(path.join(cwd, "rsi"));
-  fs.mkdirSync(path.join(cwd, "eval"));
-  const review = (header = "") => {
-    fs.writeFileSync(path.join(cwd, "rsi/evolution.md"), `---\ntopic_id: A\n${header}\n---\n## 轮次\n| id | result |\n|---|---|\n| A | 未晋级 |\n| B | 未晋级 |\n`);
+  const sub = path.join(cwd, "sub");
+  fs.mkdirSync(path.join(sub, "eval"), { recursive: true });
+  const review = (header = "", extra = "") => {
+    fs.writeFileSync(path.join(cwd, "rsi/evolution.md"), `---\ntopic_id: A\n${header}\n---\n## 轮次\n| id | result |\n|---|---|\n| A | 未晋级 |\n| B | 未晋级 |\n${extra}`);
     return execFileSync(process.execPath, [RENDER, "--review", "rsi/evolution.md"], { cwd, encoding: "utf8", windowsHide: true, env: { ...process.env, CLOWDER_TOPIC_ID: "A" } });
   };
-  assert.match(review(), /\[先查真值规则\]/);
+  assert.match(review(), /^\[先查真值规则\]/m);
+  assert.match(review("", "| C | 未晋级 |\n| D | 未晋级 |"), /^\[纠偏告警\].*\[先查真值规则\]/m);
+  assert.match(review("judge_ref: sub/eval/"), /^\[账本自修信号\].*judge_ref/m);
   for (const ref of ["", "missing.md"]) assert.match(review("truth_ref: " + ref), /truth_ref 为空/);
-  const file = path.join(cwd, "eval/rule.md");
+  const file = path.join(sub, "eval/rule.md");
   fs.writeFileSync(file, "score");
-  assert.doesNotMatch(review("truth_ref: eval/rule.md#score, #anchor, https://example.org"), /先查真值规则|truth_ref 为空/);
-  const git = (...args) => execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
+  assert.doesNotMatch(review("truth_ref: sub/eval/rule.md#score, #anchor, https://example.org"), /先查真值规则|truth_ref 为空/);
+  const git = (...args) => execFileSync("git", args, { cwd: sub, windowsHide: true, encoding: "utf8" }).trim();
   git("init", "-q");
   const commit = () => {
-    git("add", "eval");
+    git("add", "-A");
     git("-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "judge");
   };
   commit();
+  assert.match(review("judge_ref: sub/eval@a"), /账本自修信号.*judge_ref/);
+  assert.match(review("", "\n".repeat(210)), /^\[先查真值规则\]/m);
+  const anchor = "judge_ref: sub/eval/\nchampion_ref: git:" + git("rev-parse", "HEAD");
+  assert.doesNotMatch(review(anchor), /裁判变更待复验|judge_ref/);
   const hash = git("rev-parse", "HEAD:eval").slice(0, 12);
-  const lock = "judge_ref: eval/@" + hash;
-  assert.match(review("judge_ref: eval/"), new RegExp("eval@" + hash));
+  const lock = "judge_ref: sub/eval/@" + hash;
+  assert.match(review("judge_ref: sub/eval/"), new RegExp("eval@" + hash));
   assert.doesNotMatch(review(lock), /裁判变更待复验/);
   fs.writeFileSync(file, "new score");
   assert.match(review(lock), /裁判变更待复验/);
   commit();
   assert.match(review(lock), /裁判变更待复验/);
-  const latest = "judge_ref: eval/@" + git("rev-parse", "HEAD:eval");
-  fs.writeFileSync(path.join(cwd, "eval/new.md"), "new rule");
+  assert.match(review(anchor), /裁判变更待复验/);
+  const latest = "judge_ref: sub/eval/@" + git("rev-parse", "HEAD:eval");
+  fs.writeFileSync(path.join(sub, "eval/new.md"), "new rule");
   assert.match(review(latest), /裁判变更待复验/);
   assert.doesNotMatch(review(), /裁判变更待复验|judge_ref/);
+  fs.mkdirSync(path.join(sub, "packages/@scope"), { recursive: true });
+  fs.renameSync(path.join(sub, "eval"), path.join(sub, "packages/@scope/eval"));
+  commit();
+  const scoped = "judge_ref: sub/packages/@scope/eval";
+  assert.match(review(scoped), /@scope\/eval@[0-9a-f]{12}/);
+  assert.doesNotMatch(review(scoped + "@" + git("rev-parse", "HEAD:packages/@scope/eval")), /judge_ref|裁判变更待复验/);
 });

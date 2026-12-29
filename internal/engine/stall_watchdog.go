@@ -244,12 +244,15 @@ func (tr *turnRunner) notifyCoordinatorOnStallRetry(reason string) {
 	if err != nil || dst.Archived || !dst.EndlessMode {
 		return
 	}
-	id, msg := dst.LeadAgentID, store.Message{TopicID: dst.ID, Channel: store.ChannelDM, SenderType: store.SenderSystem, Status: store.StatusComplete}
+	id, msg := dst.LeadAgentID, store.Message{TopicID: dst.ID, Channel: store.ChannelDM, SenderType: store.SenderSystem, SenderName: i18n.Pick(tr.turnLocale, "系统", "System"), Status: store.StatusComplete}
 	if dst.ID != tp.ID {
 		id = firstNonEmpty(tp.ReturnAgentID, id)
 		msg.PeerTopicID, msg.PeerTopicTitle, msg.PeerDirection = tp.ID, tp.Title, store.PeerDirIn
 	}
-	if a, err := e.getResolvedAgent(ctx, id); id == "" || id == tr.agent.ID || err != nil || !a.IsCallable() || a.QuotaExhausted {
+	if id == "" || (dst.ID == tp.ID && id == tr.agent.ID) {
+		return
+	}
+	if a, err := e.getResolvedAgent(ctx, id); err != nil || !a.IsCallable() || a.QuotaExhausted {
 		return
 	}
 	msg.RecipientAgentID, msg.Content = id, fmt.Sprintf(i18n.Pick(tr.turnLocale,

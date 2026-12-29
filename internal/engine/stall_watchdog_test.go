@@ -413,8 +413,10 @@ func waitForSSECondition(t *testing.T, ch <-chan SSEEvent, match func(SSEEvent) 
 }
 
 func TestTurnStallCoordinatorNotice(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"same", "child", "ordinary"} {
 		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
 			var workers, notices atomic.Int32
 			var parent store.Topic
 			var db *store.Store
@@ -451,6 +453,9 @@ func TestTurnStallCoordinatorNotice(t *testing.T) {
 				if m.Channel != store.ChannelDM {
 					finished = finished || strings.Contains(m.Content, "worker-finished")
 				} else if m.SenderType == store.SenderSystem && m.RecipientAgentID == "codex" && m.PeerTopicID == peer && (peer == "" || m.PeerDirection == store.PeerDirIn) {
+					if m.SenderName == "" || !strings.Contains(formatMessageSpeakerForLocale(m, "codex", nil, "zh-CN"), "系统") {
+						t.Error("missing system sender")
+					}
 					sent++
 				} else if m.AgentID == "codex" && m.RecipientAgentID == "" && m.Content == "coordinator-reply" {
 					replies++
