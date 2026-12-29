@@ -376,5 +376,40 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
     assert.match(desktopDmHtml, /<span class="dm-peer-topic"[^>]*>久梦未觉 · 斑斑 \(腾讯云中继 · 40ms\)<\/span>/);
     assert.match(desktopDmHtml, /<button type="button" class="dm-peer-topic"[^>]*>关联工作话题<\/button>/);
     assert.equal(desktopDmHtml.includes("打开与"), false);
+
+    // Offline 1v1 P2P direct user message must surface errorText + red "!" + resend action on mobile.
+    const { MobileUserMessage } = (await vite.ssrLoadModule("/src/components/mobile/MobileUserMessage.tsx")) as {
+      MobileUserMessage: React.ComponentType<Record<string, unknown>>;
+    };
+    const offlineMsg = makeMessage({
+      id: "m-offline-direct",
+      topicId: "tp-friend",
+      seq: 3,
+      senderType: "user",
+      peerTopicId: "friend:peer-b",
+      peerDirection: "out",
+      content: "Review message",
+      eventMeta: { sourceId: "friend:peer-b", sourceName: "B", eventType: "friend_direct", topicKey: "|via=offline|cat=|src=human" },
+      errorText: "B 当前离线，消息未送达",
+    });
+    const offlineHtml = renderToStaticMarkup(
+      React.createElement(MobileUserMessage, {
+        msg: offlineMsg,
+        topicId: "tp-friend",
+        agents: [],
+        copied: false,
+        workPreview: null,
+        openWork: () => {},
+        onOpenFile: () => {},
+        onFillComposer: () => {},
+        onOpenLightbox: () => {},
+        onCopyText: () => {},
+        onCopyUserMsg: () => {},
+        orderedMessages: [offlineMsg],
+      }),
+    );
+    assert.ok(offlineHtml.includes("msg-send-fail-btn"));
+    assert.ok(offlineHtml.includes("B 当前离线，消息未送达"));
+    assert.ok(offlineHtml.includes("m-direct-resend-btn"));
   });
 });
