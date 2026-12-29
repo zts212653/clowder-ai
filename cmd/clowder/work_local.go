@@ -119,9 +119,9 @@ func formatWorkSourceLine(srcPath, status string) string {
 	}
 	switch status {
 	case "present":
-		return fmt.Sprintf("%s [%s]", srcPath, cliT("存在", "present"))
+		return srcPath + " [存在]"
 	case "missing":
-		return fmt.Sprintf("%s [%s]", srcPath, cliT("已移走", "missing"))
+		return srcPath + " [已移走]"
 	default:
 		return srcPath
 	}
