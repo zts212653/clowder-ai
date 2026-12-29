@@ -569,6 +569,10 @@ func (b *desktopBridge) EmitOpenUpdateModal() {
 	b.emitSSE("open_update_modal", map[string]any{"open": true})
 }
 
+func (b *desktopBridge) EmitTrayPrivacyChanged(hidePreview bool) {
+	b.emitSSE("tray_privacy", map[string]bool{"hidePreview": hidePreview})
+}
+
 func (b *desktopBridge) EmitNotificationClick(ev notificationClickEvent) {
 	if b.onFocus != nil {
 		b.onFocus()
@@ -734,10 +738,8 @@ func (b *desktopBridge) handleBadge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	var req struct {
-		Count int `json:"count"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+	var req badgeUpdateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&req); err != nil {
 		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid payload"})
 		return
 	}
@@ -745,7 +747,13 @@ func (b *desktopBridge) handleBadge(w http.ResponseWriter, r *http.Request) {
 		req.Count = 0
 	}
 	if ctrl := b.getBadgeController(); ctrl != nil {
-		if err := ctrl.SetCount(req.Count); err != nil {
+		var err error
+		if rich, ok := ctrl.(desktopRichBadgeController); ok {
+			err = rich.Update(req)
+		} else {
+			err = ctrl.SetCount(req.Count)
+		}
+		if err != nil {
 			writeBridgeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
