@@ -571,3 +571,42 @@ test("review checks rule references and local judge snapshots only when declared
   assert.match(review(scoped), /@scope\/eval@[0-9a-f]{12}/);
   assert.doesNotMatch(review(scoped + "@" + git("rev-parse", "HEAD:packages/@scope/eval")), /judge_ref|裁判变更待复验/);
 });
+
+test("multiple judge scripts require scopes, unlike people or notes on one script", () => {
+  const missing = (a, b) => parseEvolutionMarkdown(`## 轮次\n| id | result |\n|---|---|\n| R1 | 基线 |\n## 复验\n| judge |\n|---|\n| ${a} |\n| ${b} |`).driftAlert.missingScope;
+  assert.equal(missing("eval/a.py (dev)", "eval/b.py（holdout）"), true);
+  assert.equal(missing("eval/a.py (dev)", "eval/a.py（holdout）"), false);
+  assert.equal(missing("Reviewer A", "Reviewer B"), false);
+});
+
+test("review catches same-epoch rewrites and implicit judge changes against the champion", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-history-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const run = (cmd, ...args) => execFileSync(cmd, args, { cwd, encoding: "utf8", windowsHide: true, env: { ...process.env, CLOWDER_TOPIC_ID: "A" } }).trim();
+  const commit = () => {
+    run("git", "add", "-A");
+    run("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "snapshot");
+  };
+  const write = (file, text) => fs.writeFileSync(path.join(cwd, file), text);
+  const ledger = (epoch, metric, target = 100, ref = "") => write("rsi/evolution.md",
+    `---\ntopic_id: A\nepoch: ${epoch}\nmetric: ${metric}\ntarget: ${target}\nchampion_ref: ${ref}\n---\n`);
+  const review = () => run(process.execPath, RENDER, "--review", "rsi/evolution.md");
+  for (const dir of ["rsi", "eval"]) fs.mkdirSync(path.join(cwd, dir));
+  write("eval/check", "original");
+  ledger("e1", "success");
+  run("git", "init", "-q");
+  commit();
+  const champion = "git:" + run("git", "rev-parse", "HEAD");
+  ledger("e1", "success", 80);
+  assert.match(review(), /修尺校准.*100 → 80/);
+  ledger("e1", "speed", 80, champion);
+  commit();
+  assert.match(review(), /修尺校准.*success → speed/);
+  ledger("e2", "speed", 80, champion);
+  commit();
+  assert.doesNotMatch(review(), /修尺校准|裁判变更待复验/);
+  write("eval/check", "changed");
+  assert.match(review(), /裁判变更待复验/);
+  commit();
+  assert.match(review(), /裁判变更待复验/);
+});
