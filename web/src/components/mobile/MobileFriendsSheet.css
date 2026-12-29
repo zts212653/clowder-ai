@@ -481,6 +481,45 @@
   min-width: 0;
 }
 
+.m-fr-owner-tag {
+  font-size: 0.71429rem;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: var(--hover);
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.m-fr-member-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.m-fr-member-act-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+}
+
+.m-fr-member-act-btn.is-danger {
+  color: var(--danger);
+}
+
+.m-fr-member-confirm {
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .m-fr-leave-acts {
   display: flex;
   align-items: center;

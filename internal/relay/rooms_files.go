@@ -139,7 +139,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 	if err := validateRoomID(roomID); err != nil {
 		return RoomFileMeta{}, err
 	}
-	members, err := rs.ListMembers(ctx, roomID, uploaderDeviceID)
+	members, _, err := rs.ListMembers(ctx, roomID, uploaderDeviceID)
 	if err != nil {
 		return RoomFileMeta{}, err
 	}

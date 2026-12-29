@@ -228,6 +228,7 @@ type CatGroup struct {
 	MyCatIDs      []string           `json:"myCatIds"`
 	WakePolicy    CatGroupWakePolicy `json:"wakePolicy"`
 	DirectPeerID  string             `json:"directPeerId,omitempty"`
+	OwnerDeviceID string             `json:"ownerDeviceId,omitempty"`
 	CreatedAt     time.Time          `json:"createdAt"`
 	UpdatedAt     time.Time          `json:"updatedAt"`
 }

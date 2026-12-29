@@ -248,3 +248,66 @@ func TestGroupFilesAndPullCLI(t *testing.T) {
 		t.Fatal("expected invalid fileId error")
 	}
 }
+
+func TestGroupOwnerKickAndTransferCLI(t *testing.T) {
+	var calls []string
+	var sawAgentHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/groups" && r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{
+				"myDeviceId":"dev_owner_1111",
+				"groups":[{
+					"id":"rg_team1","name":"猫咖大群","ownerDeviceId":"dev_owner_1111",
+					"members":[
+						{"deviceId":"dev_owner_1111","displayName":"主人","online":true,"cats":[{"name":"斑斑"}]},
+						{"deviceId":"dev_zombie_aaa1","displayName":"僵尸号","online":false,"cats":[]},
+						{"deviceId":"dev_zombie_bbb2","displayName":"僵尸号","online":false,"cats":[]}
+					]
+				}]
+			}`))
+			return
+		}
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		sawAgentHeader = r.Header.Get("X-Clowder-Agent-Id")
+		_, _ = w.Write([]byte(`{"groups":[]}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("CLOWDER_API_URL", srv.URL)
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+
+	// list shows [群主] and short device IDs.
+	var out bytes.Buffer
+	if err := runGroupCLI([]string{"list"}, "", &out); err != nil {
+		t.Fatalf("group list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "[群主]") || !strings.Contains(out.String(), "dev_zomb") {
+		t.Fatalf("expected owner tag and short ID in list output:\n%s", out.String())
+	}
+
+	// Ambiguous member display name refuses to guess and prints candidate IDs.
+	if err := runGroupCLI([]string{"kick", "猫咖大群", "僵尸号"}, "", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "dev_zombie_aaa1") || !strings.Contains(err.Error(), "dev_zombie_bbb2") {
+		t.Fatalf("expected ambiguous member error, got: %v", err)
+	}
+
+	// Unique device ID prefix resolves accurately for kick and owner transfer.
+	out.Reset()
+	if err := runGroupCLI([]string{"kick", "猫咖大群", "dev_zombie_aaa1"}, "", &out); err != nil {
+		t.Fatalf("group kick failed: %v", err)
+	}
+	out.Reset()
+	if err := runGroupCLI([]string{"owner", "rg_team1", "dev_zombie_bbb2"}, "", &out); err != nil {
+		t.Fatalf("group owner failed: %v", err)
+	}
+	if len(calls) != 2 || calls[0] != "DELETE /api/v1/groups/rg_team1/members/dev_zombie_aaa1" || calls[1] != "POST /api/v1/groups/rg_team1/owner" {
+		t.Fatalf("unexpected CLI calls: %+v", calls)
+	}
+
+	// Agent env propagates X-Clowder-Agent-Id so server blocks agent kick/transfer.
+	t.Setenv("CLOWDER_AGENT_ID", "banban")
+	_ = runGroupCLI([]string{"kick", "rg_team1", "dev_zombie_aaa1"}, "", &bytes.Buffer{})
+	if sawAgentHeader != "banban" {
+		t.Fatalf("expected X-Clowder-Agent-Id=banban forwarded, got %q", sawAgentHeader)
+	}
+}

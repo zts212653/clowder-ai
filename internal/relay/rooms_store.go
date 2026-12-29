@@ -32,6 +32,9 @@ const (
 var (
 	ErrRoomNotFound             = errors.New("room not found")
 	ErrRoomForbidden            = errors.New("not a member of this room")
+	ErrRoomOwnerOnly            = errors.New("only room owner can perform this action")
+	ErrRoomCannotRemoveSelf     = errors.New("use leave endpoint to exit room")
+	ErrRoomMemberNotFound       = errors.New("target member not in room")
 	ErrRoomFull                 = errors.New("room member limit reached")
 	ErrRoomMembersChanged       = errors.New("room members changed")
 	ErrRoomLimitReached         = errors.New("device active room limit reached")
@@ -68,12 +71,13 @@ type RoomMemberRecord struct {
 
 // RoomSummary describes one room visible to a member device (including optional sealed invite).
 type RoomSummary struct {
-	RoomID       string             `json:"roomId"`
-	Epoch        int                `json:"epoch"`
-	LatestSeq    int64              `json:"latestSeq"`
-	Members      []RoomMemberRecord `json:"members"`
-	SealedInvite string             `json:"sealedInvite,omitempty"`
-	UpdatedAt    string             `json:"updatedAt"`
+	RoomID        string             `json:"roomId"`
+	Epoch         int                `json:"epoch"`
+	OwnerDeviceID string             `json:"ownerDeviceId,omitempty"`
+	LatestSeq     int64              `json:"latestSeq"`
+	Members       []RoomMemberRecord `json:"members"`
+	SealedInvite  string             `json:"sealedInvite,omitempty"`
+	UpdatedAt     string             `json:"updatedAt"`
 }
 
 // RoomMessageRecord is one opaque E2EE message stored in the relay room hub.
@@ -243,6 +247,7 @@ func (rs *RoomStore) migrate() error {
 CREATE TABLE IF NOT EXISTS rooms (
 	room_id TEXT PRIMARY KEY,
 	epoch INTEGER NOT NULL DEFAULT 1,
+	owner_device_id TEXT NOT NULL DEFAULT '',
 	max_members INTEGER NOT NULL DEFAULT 50,
 	last_seq INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
@@ -354,6 +359,7 @@ CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at
 	}
 	// Backwards-compatible column migrations for existing relay databases.
 	for _, stmt := range []string{
+		`ALTER TABLE rooms ADD COLUMN owner_device_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE rooms ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE room_members ADD COLUMN synced_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE room_members ADD COLUMN joined_seq INTEGER NOT NULL DEFAULT 0`,
@@ -365,6 +371,26 @@ CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at
 		if _, err := rs.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
 		}
+	}
+	// Backfill owner_device_id for legacy rooms (or rooms whose recorded owner left before migration)
+	// using the earliest remaining member by insertion order (rowid).
+	if _, err := rs.db.Exec(`
+		UPDATE rooms
+		SET owner_device_id = COALESCE((
+			SELECT m.device_id
+			FROM room_members m
+			WHERE m.room_id = rooms.room_id
+			ORDER BY m.rowid ASC
+			LIMIT 1
+		), '')
+		WHERE owner_device_id = ''
+		   OR NOT EXISTS (
+			SELECT 1
+			FROM room_members m
+			WHERE m.room_id = rooms.room_id AND m.device_id = rooms.owner_device_id
+		)
+	`); err != nil {
+		return err
 	}
 	// Backfill monotonic room last_seq so pruning all acked messages never resets seq to 0.
 	if _, err := rs.db.Exec(`
@@ -453,8 +479,8 @@ func (rs *RoomStore) CreateRoomWithProto(ctx context.Context, roomID, creatorDev
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO rooms (room_id, epoch, max_members, last_seq, created_at, updated_at) VALUES (?, 1, ?, 0, ?, ?)`,
-		roomID, rs.opts.MaxMembers, now, now,
+		`INSERT INTO rooms (room_id, epoch, owner_device_id, max_members, last_seq, created_at, updated_at) VALUES (?, 1, ?, ?, 0, ?, ?)`,
+		roomID, creatorDeviceID, rs.opts.MaxMembers, now, now,
 	); err != nil {
 		return RoomSummary{}, err
 	}
@@ -468,9 +494,10 @@ func (rs *RoomStore) CreateRoomWithProto(ctx context.Context, roomID, creatorDev
 		return RoomSummary{}, err
 	}
 	return RoomSummary{
-		RoomID:    roomID,
-		Epoch:     1,
-		LatestSeq: 0,
+		RoomID:        roomID,
+		Epoch:         1,
+		OwnerDeviceID: creatorDeviceID,
+		LatestSeq:     0,
 		Members: []RoomMemberRecord{{
 			DeviceID: creatorDeviceID,
 			SignPub:  creatorSignPub,
@@ -602,60 +629,13 @@ func (rs *RoomStore) ClearSealedInvite(ctx context.Context, roomID, deviceID str
 	return err
 }
 
-// LeaveRoom removes deviceID from roomID. If the last member leaves, the room, its messages,
-// and all encrypted blobs on disk are immediately destroyed.
-func (rs *RoomStore) LeaveRoom(ctx context.Context, roomID, deviceID string) (remaining []RoomMemberRecord, dissolved bool, err error) {
-	if err := validateRoomID(roomID); err != nil {
-		return nil, false, err
-	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	tx, err := rs.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := rs.ensureMemberTx(ctx, tx, roomID, deviceID); err != nil {
-		return nil, false, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM room_members WHERE room_id = ? AND device_id = ?`, roomID, deviceID); err != nil {
-		return nil, false, err
-	}
-	var cnt int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE room_id = ?`, roomID).Scan(&cnt); err != nil {
-		return nil, false, err
-	}
-	if cnt == 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM rooms WHERE room_id = ?`, roomID); err != nil {
-			return nil, false, err
-		}
-		dissolved = true
-	} else {
-		_, _ = tx.ExecContext(ctx, `UPDATE rooms SET updated_at = ? WHERE room_id = ?`, nowUTCHour(), roomID)
-		rs.pruneAckedMessagesTx(ctx, tx, roomID)
-		remaining, err = rs.listMembersTx(ctx, tx, roomID)
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	if dissolved {
-		_ = procutil.RemoveAll(filepath.Join(rs.blobDir, roomID))
-	}
-	return remaining, dissolved, nil
-}
-
 // ListRoomsForDevice returns all rooms the device belongs to (used on reconnect to discover offline invites).
 func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([]RoomSummary, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 
 	rows, err := rs.db.QueryContext(ctx, `
-		SELECT r.room_id, r.epoch, r.updated_at, m.sealed_invite,
+		SELECT r.room_id, r.epoch, r.owner_device_id, r.updated_at, m.sealed_invite,
 		       MAX(r.last_seq, COALESCE((SELECT MAX(seq) FROM room_messages msg WHERE msg.room_id = r.room_id), 0))
 		FROM rooms r
 		JOIN room_members m ON m.room_id = r.room_id
@@ -670,7 +650,7 @@ func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([
 	var out []RoomSummary
 	for rows.Next() {
 		var s RoomSummary
-		if err := rows.Scan(&s.RoomID, &s.Epoch, &s.UpdatedAt, &s.SealedInvite, &s.LatestSeq); err != nil {
+		if err := rows.Scan(&s.RoomID, &s.Epoch, &s.OwnerDeviceID, &s.UpdatedAt, &s.SealedInvite, &s.LatestSeq); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -684,31 +664,42 @@ func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([
 			return nil, err
 		}
 		out[i].Members = members
+		if strings.TrimSpace(out[i].OwnerDeviceID) == "" && len(members) > 0 {
+			out[i].OwnerDeviceID = members[0].DeviceID
+		}
 	}
 	return out, nil
 }
 
-// ListMembers verifies requester membership and returns all member records for roomID.
-func (rs *RoomStore) ListMembers(ctx context.Context, roomID, requesterDeviceID string) ([]RoomMemberRecord, error) {
+// ListMembers verifies requester membership and returns all member records plus the room owner.
+func (rs *RoomStore) ListMembers(ctx context.Context, roomID, requesterDeviceID string) ([]RoomMemberRecord, string, error) {
 	if err := validateRoomID(roomID); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return rs.listMembersTx(ctx, tx, roomID)
+	owner, err := rs.resolveRoomOwnerTx(ctx, tx, roomID, false)
+	if err != nil {
+		return nil, "", err
+	}
+	members, err := rs.listMembersTx(ctx, tx, roomID)
+	if err != nil {
+		return nil, "", err
+	}
+	return members, owner, nil
 }
 
 func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID string) ([]RoomMemberRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY rowid ASC`, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +716,7 @@ func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID strin
 }
 
 func (rs *RoomStore) listMembersQuery(ctx context.Context, roomID string) ([]RoomMemberRecord, error) {
-	rows, err := rs.db.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC`, roomID)
+	rows, err := rs.db.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY rowid ASC`, roomID)
 	if err != nil {
 		return nil, err
 	}

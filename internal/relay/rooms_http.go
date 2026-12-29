@@ -200,9 +200,9 @@ func writeRoomJSON(w http.ResponseWriter, status int, v any) {
 
 func writeRoomError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrRoomNotFound), errors.Is(err, ErrRoomFileNotFound):
+	case errors.Is(err, ErrRoomNotFound), errors.Is(err, ErrRoomFileNotFound), errors.Is(err, ErrRoomMemberNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, ErrRoomForbidden), errors.Is(err, ErrRoomSingleMemberUpload), errors.Is(err, ErrPeerFileSelfUpload), errors.Is(err, ErrPeerFileRecipientUnknown):
+	case errors.Is(err, ErrRoomForbidden), errors.Is(err, ErrRoomOwnerOnly), errors.Is(err, ErrRoomSingleMemberUpload), errors.Is(err, ErrPeerFileSelfUpload), errors.Is(err, ErrPeerFileRecipientUnknown):
 		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, ErrRoomFull), errors.Is(err, ErrRoomMembersChanged):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -210,7 +210,7 @@ func writeRoomError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, ErrRoomFileTooLarge):
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
-	case errors.Is(err, ErrInvalidRoomID):
+	case errors.Is(err, ErrInvalidRoomID), errors.Is(err, ErrRoomCannotRemoveSelf):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -293,6 +293,8 @@ func (h *Hub) registerRoomRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /relay/rooms/{id}/members", h.handleRoomMembers)
 	mux.HandleFunc("POST /relay/rooms/{id}/members", h.handleRoomAddMember)
 	mux.HandleFunc("DELETE /relay/rooms/{id}/members/me", h.handleRoomLeave)
+	mux.HandleFunc("DELETE /relay/rooms/{id}/members/{deviceId}", h.handleRoomRemoveMember)
+	mux.HandleFunc("POST /relay/rooms/{id}/owner", h.handleRoomTransferOwner)
 	mux.HandleFunc("POST /relay/rooms/{id}/invite/ack", h.handleRoomInviteAck)
 	mux.HandleFunc("POST /relay/rooms/{id}/messages", h.handleRoomSendMessage)
 	mux.HandleFunc("GET /relay/rooms/{id}/messages", h.handleRoomSyncMessages)
@@ -398,12 +400,12 @@ func (h *Hub) handleRoomMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roomID := strings.TrimSpace(r.PathValue("id"))
-	members, err := rs.ListMembers(r.Context(), roomID, devID)
+	members, ownerID, err := rs.ListMembers(r.Context(), roomID, devID)
 	if err != nil {
 		writeRoomError(w, err)
 		return
 	}
-	writeRoomJSON(w, http.StatusOK, map[string]any{"roomId": roomID, "members": members})
+	writeRoomJSON(w, http.StatusOK, map[string]any{"roomId": roomID, "ownerDeviceId": ownerID, "members": members})
 }
 
 func (h *Hub) handleRoomAddMember(w http.ResponseWriter, r *http.Request) {
@@ -478,23 +480,106 @@ func (h *Hub) handleRoomLeave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roomID := strings.TrimSpace(r.PathValue("id"))
-	remaining, dissolved, err := rs.LeaveRoom(r.Context(), roomID, devID)
+	remaining, ownerID, dissolved, err := rs.LeaveRoom(r.Context(), roomID, devID)
 	if err != nil {
 		writeRoomError(w, err)
 		return
 	}
 	if !dissolved {
 		h.pushRoomEvent(memberDeviceIDs(remaining), devID, "room_member", map[string]any{
-			"roomId":  roomID,
-			"action":  "left",
-			"actorId": devID,
-			"members": remaining,
+			"roomId":        roomID,
+			"action":        "left",
+			"actorId":       devID,
+			"ownerDeviceId": ownerID,
+			"members":       remaining,
 		})
 	}
 	writeRoomJSON(w, http.StatusOK, map[string]any{
-		"roomId":    roomID,
-		"dissolved": dissolved,
-		"remaining": len(remaining),
+		"roomId":        roomID,
+		"dissolved":     dissolved,
+		"remaining":     len(remaining),
+		"ownerDeviceId": ownerID,
+	})
+}
+
+func (h *Hub) handleRoomRemoveMember(w http.ResponseWriter, r *http.Request) {
+	rs := h.requireRooms(w)
+	if rs == nil {
+		return
+	}
+	devID, _, ok, st, msg := h.authenticateRoomRequest(r, "")
+	if !ok {
+		http.Error(w, msg, st)
+		return
+	}
+	roomID := strings.TrimSpace(r.PathValue("id"))
+	targetDeviceID := strings.TrimSpace(r.PathValue("deviceId"))
+	if targetDeviceID == "me" {
+		writeRoomError(w, ErrRoomCannotRemoveSelf)
+		return
+	}
+	remaining, ownerID, err := rs.RemoveMember(r.Context(), roomID, devID, targetDeviceID)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	h.pushRoomEvent(memberDeviceIDs(remaining), devID, "room_member", map[string]any{
+		"roomId":        roomID,
+		"action":        "removed",
+		"actorId":       devID,
+		"target":        targetDeviceID,
+		"ownerDeviceId": ownerID,
+		"members":       remaining,
+	})
+	// Notify the removed device without exposing remaining room roster.
+	h.pushRoomEvent([]string{targetDeviceID}, devID, "room_member", map[string]any{
+		"roomId":  roomID,
+		"action":  "removed",
+		"actorId": devID,
+		"target":  targetDeviceID,
+	})
+	writeRoomJSON(w, http.StatusOK, map[string]any{
+		"roomId":        roomID,
+		"removed":       targetDeviceID,
+		"ownerDeviceId": ownerID,
+		"members":       remaining,
+	})
+}
+
+func (h *Hub) handleRoomTransferOwner(w http.ResponseWriter, r *http.Request) {
+	rs := h.requireRooms(w)
+	if rs == nil {
+		return
+	}
+	devID, _, raw, ok := h.readSignedJSONBody(w, r)
+	if !ok {
+		return
+	}
+	roomID := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	newOwner, members, err := rs.TransferOwner(r.Context(), roomID, devID, req.DeviceID)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	h.pushRoomEvent(memberDeviceIDs(members), devID, "room_member", map[string]any{
+		"roomId":        roomID,
+		"action":        "owner_changed",
+		"actorId":       devID,
+		"target":        newOwner,
+		"ownerDeviceId": newOwner,
+		"members":       members,
+	})
+	writeRoomJSON(w, http.StatusOK, map[string]any{
+		"roomId":        roomID,
+		"ownerDeviceId": newOwner,
+		"members":       members,
 	})
 }
 
@@ -583,15 +668,16 @@ func (h *Hub) handleRoomSyncMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	afterSeq, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("afterSeq")), 10, 64)
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	msgs, members, err := rs.SyncMessages(r.Context(), roomID, devID, afterSeq, limit)
+	msgs, members, ownerID, err := rs.SyncMessages(r.Context(), roomID, devID, afterSeq, limit)
 	if err != nil {
 		writeRoomError(w, err)
 		return
 	}
 	writeRoomJSON(w, http.StatusOK, map[string]any{
-		"roomId":   roomID,
-		"messages": msgs,
-		"members":  members,
+		"roomId":        roomID,
+		"ownerDeviceId": ownerID,
+		"messages":      msgs,
+		"members":       members,
 	})
 }
 
@@ -605,7 +691,7 @@ func (h *Hub) handleRoomWorking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roomID := strings.TrimSpace(r.PathValue("id"))
-	members, err := rs.ListMembers(r.Context(), roomID, devID)
+	members, _, err := rs.ListMembers(r.Context(), roomID, devID)
 	if err != nil {
 		writeRoomError(w, err)
 		return

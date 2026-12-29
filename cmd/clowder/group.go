@@ -27,21 +27,26 @@ func (s *groupFileSliceFlag) Set(v string) error {
 	return nil
 }
 
+type groupCLISnap struct {
+	MyDeviceID string `json:"myDeviceId"`
+	Groups     []struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		IsDirect      bool   `json:"isDirect"`
+		OwnerDeviceID string `json:"ownerDeviceId"`
+		Members       []struct {
+			DeviceID    string `json:"deviceId"`
+			DisplayName string `json:"displayName"`
+			Online      bool   `json:"online"`
+			Cats        []struct {
+				Name string `json:"name"`
+			} `json:"cats"`
+		} `json:"members"`
+	} `json:"groups"`
+}
+
 func runGroupListCLI(apiBase string, out io.Writer) error {
-	var snap struct {
-		Groups []struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			IsDirect bool   `json:"isDirect"`
-			Members  []struct {
-				DisplayName string `json:"displayName"`
-				Online      bool   `json:"online"`
-				Cats        []struct {
-					Name string `json:"name"`
-				} `json:"cats"`
-			} `json:"members"`
-		} `json:"groups"`
-	}
+	var snap groupCLISnap
 	if err := groupCLIRequest(http.MethodGet, apiBase+"/api/v1/groups", nil, &snap); err != nil {
 		return err
 	}
@@ -60,13 +65,117 @@ func runGroupListCLI(apiBase string, out io.Writer) error {
 			if m.Online {
 				st = "在线"
 			}
+			roleTag := ""
+			if !g.IsDirect && g.OwnerDeviceID != "" && m.DeviceID == g.OwnerDeviceID {
+				roleTag = "[群主]"
+			}
+			shortID := m.DeviceID
+			if len(shortID) > 8 {
+				shortID = shortID[:8]
+			}
 			cats := make([]string, 0, len(m.Cats))
 			for _, c := range m.Cats {
 				cats = append(cats, c.Name)
 			}
-			fmt.Fprintf(out, "  - %s [%s] 猫: %s\n", m.DisplayName, st, strings.Join(cats, "、"))
+			if shortID != "" {
+				fmt.Fprintf(out, "  - %s (%s) %s[%s] 猫: %s\n", m.DisplayName, shortID, roleTag, st, strings.Join(cats, "、"))
+			} else {
+				fmt.Fprintf(out, "  - %s %s[%s] 猫: %s\n", m.DisplayName, roleTag, st, strings.Join(cats, "、"))
+			}
 		}
 	}
+	return nil
+}
+
+func resolveGroupAndMemberCLI(apiBase, groupQuery, memberQuery string) (groupID, groupName, memberDeviceID, memberLabel string, err error) {
+	var snap groupCLISnap
+	if err := groupCLIRequest(http.MethodGet, apiBase+"/api/v1/groups", nil, &snap); err != nil {
+		return "", "", "", "", err
+	}
+	gq := strings.TrimSpace(groupQuery)
+	mq := strings.TrimSpace(memberQuery)
+	matchedIdx := -1
+	var matchedNames []string
+	for i, g := range snap.Groups {
+		if g.ID == gq {
+			matchedIdx = i
+			matchedNames = nil
+			break
+		}
+		if strings.EqualFold(strings.TrimSpace(g.Name), gq) {
+			if matchedIdx < 0 {
+				matchedIdx = i
+			}
+			matchedNames = append(matchedNames, fmt.Sprintf("%s (%s)", g.Name, g.ID))
+		}
+	}
+	if matchedIdx < 0 {
+		return "", "", "", "", fmt.Errorf("未找到群 %q", gq)
+	}
+	if len(matchedNames) > 1 {
+		return "", "", "", "", fmt.Errorf("存在多个同名群，请改用群 ID：%s", strings.Join(matchedNames, "、"))
+	}
+	g := snap.Groups[matchedIdx]
+	var candidates []struct {
+		id    string
+		label string
+	}
+	for _, m := range g.Members {
+		id := strings.TrimSpace(m.DeviceID)
+		name := strings.TrimSpace(m.DisplayName)
+		label := name
+		if label == "" {
+			label = id
+		}
+		if id == mq {
+			return g.ID, g.Name, id, label, nil
+		}
+		if (len(mq) >= 4 && strings.HasPrefix(strings.ToLower(id), strings.ToLower(mq))) ||
+			(name != "" && strings.EqualFold(name, mq)) {
+			candidates = append(candidates, struct {
+				id    string
+				label string
+			}{id: id, label: label})
+		}
+	}
+	if len(candidates) == 0 {
+		return "", "", "", "", fmt.Errorf("群「%s」中未找到成员 %q（可先运行 clowder group list 查看设备 ID）", g.Name, mq)
+	}
+	if len(candidates) > 1 {
+		parts := make([]string, 0, len(candidates))
+		for _, c := range candidates {
+			parts = append(parts, fmt.Sprintf("%s (%s)", c.label, c.id))
+		}
+		return "", "", "", "", fmt.Errorf("匹配到多位成员，请改用完整设备 ID：%s", strings.Join(parts, "、"))
+	}
+	return g.ID, g.Name, candidates[0].id, candidates[0].label, nil
+}
+
+func runGroupOwnerActionCLI(sub string, rest []string, apiBase string, out io.Writer) error {
+	isKick := sub == "kick" || sub == "remove"
+	if len(rest) != 2 {
+		if isKick {
+			return fmt.Errorf("用法: clowder group kick <群ID或名> <成员名或设备ID>")
+		}
+		return fmt.Errorf("用法: clowder group owner <群ID或名> <成员名或设备ID>")
+	}
+	gid, gname, devID, label, err := resolveGroupAndMemberCLI(apiBase, rest[0], rest[1])
+	if err != nil {
+		return err
+	}
+	if isKick {
+		endpoint := apiBase + "/api/v1/groups/" + url.PathEscape(gid) + "/members/" + url.PathEscape(devID)
+		if err := groupCLIRequest(http.MethodDelete, endpoint, nil, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "已将 %s (%s) 移出群「%s」\n", label, devID, gname)
+		return nil
+	}
+	endpoint := apiBase + "/api/v1/groups/" + url.PathEscape(gid) + "/owner"
+	if err := groupCLIRequest(http.MethodPost, endpoint, map[string]string{"deviceId": devID}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "已将群「%s」群主转让给 %s (%s)\n", gname, label, devID)
 	return nil
 }
 
@@ -76,8 +185,10 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 
 子命令:
   list                                                      查看已加入的猫猫群与成员
-  create <群名> [--invite 好友1,好友2]                      拉一个无群主猫猫群
+  create <群名> [--invite 好友1,好友2]                      拉一个端到端加密猫猫群
   invite <群ID或名> <好友1> [好友2...]                      平等拉好友进群
+  kick <群ID或名> <成员名或设备ID>                          移出群成员（仅群主）
+  owner <群ID或名> <成员名或设备ID>                         转让群主给其他成员（仅群主）
   send <群ID或名> [--file 路径]... [--work 作品]... [消息]  向群里发对话、加密文件或作品
   files <群ID或名> [--json]                                 列出群或 1v1 房间历史消息中的文件（不自动下载）
   pull <群ID或名> <fileId> [--json]                         按需解密拉取单个群文件并返回本机路径
@@ -164,6 +275,9 @@ func runGroupCLI(args []string, defaultDB string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "已发送群邀请：%s\n", strings.Join(rest[1:], "、"))
 		return nil
+
+	case "kick", "remove", "owner", "transfer":
+		return runGroupOwnerActionCLI(sub, rest, apiBase, out)
 
 	case "send":
 		fs := flag.NewFlagSet("group send", flag.ContinueOnError)
@@ -280,6 +394,12 @@ func groupCLIRequest(method, rawURL string, payload any, out any) error {
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if aid := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")); aid != "" {
+		req.Header.Set("X-Clowder-Agent-Id", aid)
+	}
+	if tid := strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID")); tid != "" {
+		req.Header.Set("X-Clowder-Topic-Id", tid)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

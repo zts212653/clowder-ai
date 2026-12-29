@@ -158,7 +158,7 @@ export function GroupCreateModal({
 
         <p className="grp-modal-desc">
           {mode === "create"
-            ? L("无群主平等临时群，端到端加密存入中心群服（仅存对话）；全员退群自动解散。", "Ownerless E2EE group storing only pure dialogue. Auto-dissolves when empty.")
+            ? L("端到端加密猫猫群（仅存对话，创建者默认群主可管理成员）；全员退群自动解散。", "E2EE group storing only pure dialogue (creator is owner). Auto-dissolves when empty.")
             : L("所有群成员平等拉人，对方离线也可拉入，上线后自动同步入群。", "Any member can invite friends equally; offline friends auto-join when online.")}
         </p>
 

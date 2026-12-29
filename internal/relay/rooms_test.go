@@ -706,3 +706,145 @@ func TestRoomStoreSynchronousNormalAndProtoUpdateMonotonic(t *testing.T) {
 		t.Fatalf("expected proto_ver=2, got %d", protoVer)
 	}
 }
+
+func TestRelayRoomOwnerKickTransferInheritAndLegacyBackfill(t *testing.T) {
+	t.Parallel()
+
+	roomsDir := t.TempDir()
+	hub := NewHub("", nil, "test-owner")
+	if err := hub.EnableRooms(roomsDir); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	srv := httptest.NewServer(hub.Handler())
+	defer srv.Close()
+
+	idA, err := GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idC, err := GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. A creates room -> A is initial owner.
+	resp := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms", []byte(`{}`))
+	var created RoomSummary
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || created.OwnerDeviceID != idA.DeviceID() {
+		t.Fatalf("create room status=%d owner=%q want=%q", resp.StatusCode, created.OwnerDeviceID, idA.DeviceID())
+	}
+
+	addMember := func(actor, target *IdentityKey) {
+		body, _ := json.Marshal(map[string]string{"deviceId": target.DeviceID(), "signPub": B64U(target.PublicBytes())})
+		r := doSignedRoomReq(t, srv.URL, actor, http.MethodPost, "/relay/rooms/"+created.RoomID+"/members", body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("add member status = %d", r.StatusCode)
+		}
+	}
+	addMember(idA, idB)
+	addMember(idA, idC)
+
+	// Send msg and ack only A+B so zombie C blocks pruning.
+	msgBody, _ := json.Marshal(map[string]any{"msgId": "m-zombie-1", "epoch": 1, "ct": B64U([]byte("hello"))})
+	rm := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/messages", msgBody)
+	rm.Body.Close()
+	for _, id := range []*IdentityKey{idA, idB} {
+		ar := doSignedRoomReq(t, srv.URL, id, http.MethodPost, "/relay/rooms/"+created.RoomID+"/ack", []byte(`{"seq":1}`))
+		ar.Body.Close()
+	}
+	var pendingBefore int
+	_ = hub.rooms.db.QueryRow(`SELECT COUNT(*) FROM room_messages WHERE room_id = ?`, created.RoomID).Scan(&pendingBefore)
+	if pendingBefore != 1 {
+		t.Fatalf("expected 1 unpruned message blocked by zombie C, got %d", pendingBefore)
+	}
+
+	// 2. Non-owner B cannot kick C or transfer owner (403); owner A cannot kick self (400) or unknown (404).
+	for _, tc := range []struct {
+		name   string
+		actor  *IdentityKey
+		method string
+		path   string
+		body   []byte
+		want   int
+	}{
+		{"non-owner kick", idB, http.MethodDelete, "/relay/rooms/" + created.RoomID + "/members/" + idC.DeviceID(), nil, http.StatusForbidden},
+		{"non-owner transfer", idB, http.MethodPost, "/relay/rooms/" + created.RoomID + "/owner", []byte(`{"deviceId":"` + idB.DeviceID() + `"}`), http.StatusForbidden},
+		{"owner kick self", idA, http.MethodDelete, "/relay/rooms/" + created.RoomID + "/members/" + idA.DeviceID(), nil, http.StatusBadRequest},
+		{"owner kick unknown", idA, http.MethodDelete, "/relay/rooms/" + created.RoomID + "/members/deadbeef12345678", nil, http.StatusNotFound},
+	} {
+		r := doSignedRoomReq(t, srv.URL, tc.actor, tc.method, tc.path, tc.body)
+		r.Body.Close()
+		if r.StatusCode != tc.want {
+			t.Fatalf("%s: status=%d want=%d", tc.name, r.StatusCode, tc.want)
+		}
+	}
+
+	// 3. Owner A kicks zombie C -> succeeds, prunes blocked message immediately, C gets 403 on sync.
+	kr := doSignedRoomReq(t, srv.URL, idA, http.MethodDelete, "/relay/rooms/"+created.RoomID+"/members/"+idC.DeviceID(), nil)
+	var kickResp struct {
+		Removed       string             `json:"removed"`
+		OwnerDeviceID string             `json:"ownerDeviceId"`
+		Members       []RoomMemberRecord `json:"members"`
+	}
+	_ = json.NewDecoder(kr.Body).Decode(&kickResp)
+	kr.Body.Close()
+	if kr.StatusCode != http.StatusOK || kickResp.Removed != idC.DeviceID() || len(kickResp.Members) != 2 {
+		t.Fatalf("kick C failed: status=%d resp=%+v", kr.StatusCode, kickResp)
+	}
+	var pendingAfter int
+	_ = hub.rooms.db.QueryRow(`SELECT COUNT(*) FROM room_messages WHERE room_id = ?`, created.RoomID).Scan(&pendingAfter)
+	if pendingAfter != 0 {
+		t.Fatalf("expected blocked message pruned immediately after kicking zombie C, got %d", pendingAfter)
+	}
+	cSync := doSignedRoomReq(t, srv.URL, idC, http.MethodGet, "/relay/rooms/"+created.RoomID+"/messages?afterSeq=0", nil)
+	cSync.Body.Close()
+	if cSync.StatusCode != http.StatusForbidden {
+		t.Fatalf("kicked member C sync status=%d want=403", cSync.StatusCode)
+	}
+
+	// 4. Re-add C, A transfers ownership to B -> A loses kick rights, B leaves -> ownership inherits to earliest remaining (A).
+	addMember(idA, idC)
+	trBody, _ := json.Marshal(map[string]string{"deviceId": idB.DeviceID()})
+	tr := doSignedRoomReq(t, srv.URL, idA, http.MethodPost, "/relay/rooms/"+created.RoomID+"/owner", trBody)
+	tr.Body.Close()
+	if tr.StatusCode != http.StatusOK {
+		t.Fatalf("transfer owner status=%d", tr.StatusCode)
+	}
+	aKickAfterTransfer := doSignedRoomReq(t, srv.URL, idA, http.MethodDelete, "/relay/rooms/"+created.RoomID+"/members/"+idC.DeviceID(), nil)
+	aKickAfterTransfer.Body.Close()
+	if aKickAfterTransfer.StatusCode != http.StatusForbidden {
+		t.Fatalf("former owner A kick status=%d want=403", aKickAfterTransfer.StatusCode)
+	}
+	lvB := doSignedRoomReq(t, srv.URL, idB, http.MethodDelete, "/relay/rooms/"+created.RoomID+"/members/me", nil)
+	var lvResp struct {
+		OwnerDeviceID string `json:"ownerDeviceId"`
+	}
+	_ = json.NewDecoder(lvB.Body).Decode(&lvResp)
+	lvB.Body.Close()
+	if lvB.StatusCode != http.StatusOK || lvResp.OwnerDeviceID != idA.DeviceID() {
+		t.Fatalf("owner leave inherit failed: status=%d newOwner=%q want=%q", lvB.StatusCode, lvResp.OwnerDeviceID, idA.DeviceID())
+	}
+
+	// 5. Legacy room migration backfill: clear owner_device_id directly and reopen RoomStore -> backfills earliest rowid (A).
+	if _, err := hub.rooms.db.Exec(`UPDATE rooms SET owner_device_id = '' WHERE room_id = ?`, created.RoomID); err != nil {
+		t.Fatalf("clear owner for legacy test: %v", err)
+	}
+	hub.Close()
+
+	rsReopened, err := OpenRoomStore(roomsDir)
+	if err != nil {
+		t.Fatalf("reopen room store: %v", err)
+	}
+	defer rsReopened.Close()
+	rooms, err := rsReopened.ListRoomsForDevice(context.Background(), idA.DeviceID())
+	if err != nil || len(rooms) != 1 || rooms[0].OwnerDeviceID != idA.DeviceID() {
+		t.Fatalf("legacy backfill failed: err=%v rooms=%+v wantOwner=%q", err, rooms, idA.DeviceID())
+	}
+}

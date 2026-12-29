@@ -124,11 +124,67 @@
   white-space: nowrap;
 }
 
-.grp-member-status {
+.grp-owner-tag {
+  font-size: 0.71429rem;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: var(--hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.grp-member-tail {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.grp-member-status {
   font-size: 0.82143rem;
   color: var(--ink-3);
   flex-shrink: 0;
+}
+
+.grp-member-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+
+.grp-member-row:hover .grp-member-actions,
+.grp-member-row:focus-within .grp-member-actions {
+  opacity: 1;
+}
+
+.grp-member-act-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+}
+
+.grp-member-act-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.grp-member-act-btn.is-danger:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.grp-modal-err {
+  margin: 0;
+  font-size: 0.85714rem;
+  color: var(--danger);
 }
 
 .grp-member-cats {

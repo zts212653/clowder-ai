@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -163,14 +164,18 @@ func (m *GroupManager) UpdateGroupSettings(ctx context.Context, groupID string, 
 }
 
 // LeaveGroup removes this device from the hub room and cleans up local metadata/topic.
+// For multi-person groups where this device is (or may be) the current owner, hub failures
+// fail closed so ownership handover is never orphaned by deleting local state prematurely.
 func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolved bool, err error) {
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
 		return false, err
 	}
+	isDirect := m.IsDirectChat(ctx, g)
+	myID := m.myDeviceID()
 	myName, _, _ := m.localProfile(ctx)
 	leaveText := fmt.Sprintf("%s 退出了群聊", myName)
-	if m.IsDirectChat(ctx, g) {
+	if isDirect {
 		leaveText = fmt.Sprintf("%s 退出了这段好友对话", myName)
 	}
 	_, _ = m.sendWireMessage(ctx, g, WireMessage{
@@ -182,7 +187,13 @@ func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolve
 	var res struct {
 		Dissolved bool `json:"dissolved"`
 	}
-	_ = m.doHubJSON(ctx, g.HubURL, http.MethodDelete, "/relay/rooms/"+url.PathEscape(g.ID)+"/members/me", nil, &res)
+	hubErr := m.doHubJSON(ctx, g.HubURL, http.MethodDelete, "/relay/rooms/"+url.PathEscape(g.ID)+"/members/me", nil, &res)
+	if hubErr != nil && !errors.Is(hubErr, relay.ErrRoomForbidden) && !errors.Is(hubErr, relay.ErrRoomNotFound) {
+		ownerID := strings.TrimSpace(g.OwnerDeviceID)
+		if !isDirect && (ownerID == "" || ownerID == myID) {
+			return false, fmt.Errorf("%w: %v", ErrGroupOwnerLeaveHubFailed, hubErr)
+		}
+	}
 
 	topicID := g.TopicID
 	m.clearWorkingGroup(g.ID)
@@ -202,6 +213,215 @@ func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolve
 	m.reconcileRelayWatch(ctx)
 	m.notifyUpdated(ctx)
 	return res.Dissolved, nil
+}
+
+// RemoveMember lets the current group owner remove another member from a multi-person group.
+// Direct 1:1 friend chats reject kick operations in favor of LeaveGroup.
+func (m *GroupManager) RemoveMember(ctx context.Context, groupID, targetDeviceID string) (GroupSnapshotView, error) {
+	groupID = strings.TrimSpace(groupID)
+	targetDeviceID = strings.TrimSpace(targetDeviceID)
+	if !IsSafeGroupIdentifier(groupID) {
+		return GroupSnapshotView{}, ErrInvalidGroupIdentifier
+	}
+	if targetDeviceID == "" {
+		return GroupSnapshotView{}, ErrGroupMemberNotFound
+	}
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return GroupSnapshotView{}, err
+	}
+	if m.IsDirectChat(ctx, g) {
+		return GroupSnapshotView{}, ErrDirectChatNoKick
+	}
+	if targetDeviceID == m.myDeviceID() {
+		return GroupSnapshotView{}, ErrGroupCannotKickSelf
+	}
+	// Resolve the target's self-broadcast public display name (never local friend alias).
+	targetLabel := groupMemberPublicLabel(m.resolvedMembers(ctx, g), targetDeviceID)
+
+	var resp struct {
+		Removed       string                   `json:"removed"`
+		OwnerDeviceID string                   `json:"ownerDeviceId"`
+		Members       []relay.RoomMemberRecord `json:"members"`
+	}
+	reqPath := "/relay/rooms/" + url.PathEscape(g.ID) + "/members/" + url.PathEscape(targetDeviceID)
+	if err := m.doHubJSON(ctx, g.HubURL, http.MethodDelete, reqPath, nil, &resp); err != nil {
+		return GroupSnapshotView{}, mapOwnerActionHubErr(err)
+	}
+
+	m.syncMu.Lock()
+	if len(resp.Members) > 0 {
+		_ = m.reconcileRoster(ctx, g.ID, resp.Members)
+	}
+	if ownerID := strings.TrimSpace(resp.OwnerDeviceID); ownerID != "" {
+		_ = m.store.UpdateCatGroupOwner(ctx, g.ID, ownerID)
+	}
+	m.syncMu.Unlock()
+
+	if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil {
+		myName, myAvatar, _ := m.localProfile(ctx)
+		_, _ = m.sendWireMessage(ctx, fresh, WireMessage{
+			Version:      1,
+			Kind:         "system",
+			SenderName:   myName,
+			SenderAvatar: myAvatar,
+			SenderCats:   m.filterMyCats(ctx, fresh.MyCatIDs),
+			Text:         fmt.Sprintf("%s 将 %s 移出了群聊", myName, targetLabel),
+		})
+	}
+	m.reconcileRelayWatch(ctx)
+	m.notifyUpdated(ctx)
+	return m.Snapshot(ctx), nil
+}
+
+// TransferOwner lets the current group owner transfer ownership to another member in the group.
+func (m *GroupManager) TransferOwner(ctx context.Context, groupID, targetDeviceID string) (GroupSnapshotView, error) {
+	groupID = strings.TrimSpace(groupID)
+	targetDeviceID = strings.TrimSpace(targetDeviceID)
+	if !IsSafeGroupIdentifier(groupID) {
+		return GroupSnapshotView{}, ErrInvalidGroupIdentifier
+	}
+	if targetDeviceID == "" {
+		return GroupSnapshotView{}, ErrGroupMemberNotFound
+	}
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return GroupSnapshotView{}, err
+	}
+	if m.IsDirectChat(ctx, g) {
+		return GroupSnapshotView{}, ErrDirectChatNoTransferOwner
+	}
+	targetLabel := groupMemberPublicLabel(m.resolvedMembers(ctx, g), targetDeviceID)
+
+	var resp struct {
+		OwnerDeviceID string                   `json:"ownerDeviceId"`
+		Members       []relay.RoomMemberRecord `json:"members"`
+	}
+	reqPath := "/relay/rooms/" + url.PathEscape(g.ID) + "/owner"
+	if err := m.doHubJSON(ctx, g.HubURL, http.MethodPost, reqPath, map[string]string{"deviceId": targetDeviceID}, &resp); err != nil {
+		return GroupSnapshotView{}, mapOwnerActionHubErr(err)
+	}
+
+	m.syncMu.Lock()
+	if len(resp.Members) > 0 {
+		_ = m.reconcileRoster(ctx, g.ID, resp.Members)
+	}
+	if ownerID := strings.TrimSpace(resp.OwnerDeviceID); ownerID != "" {
+		_ = m.store.UpdateCatGroupOwner(ctx, g.ID, ownerID)
+	}
+	m.syncMu.Unlock()
+
+	if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil && targetDeviceID != m.myDeviceID() {
+		myName, myAvatar, _ := m.localProfile(ctx)
+		_, _ = m.sendWireMessage(ctx, fresh, WireMessage{
+			Version:      1,
+			Kind:         "system",
+			SenderName:   myName,
+			SenderAvatar: myAvatar,
+			SenderCats:   m.filterMyCats(ctx, fresh.MyCatIDs),
+			Text:         fmt.Sprintf("%s 已将群主转让给 %s", myName, targetLabel),
+		})
+	}
+	m.notifyUpdated(ctx)
+	return m.Snapshot(ctx), nil
+}
+
+type detachedGroup struct {
+	groupID string
+	topicID string
+}
+
+// cleanupDetachedGroups removes local topics/attachments and group rows for rooms where the hub
+// authoritatively confirmed ErrRoomForbidden. It uses a detached timeout context so an expired
+// multi-group sync ctx never aborts cleanup, and deletes the topic before the group row so any
+// transient local failure stays recoverable on the next sync.
+func (m *GroupManager) cleanupDetachedGroups(ctx context.Context, detached []detachedGroup) {
+	if len(detached) == 0 {
+		return
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	m.mu.RLock()
+	delTopic := m.deleteTopicFn
+	m.mu.RUnlock()
+
+	for _, item := range detached {
+		if delTopic != nil && strings.TrimSpace(item.topicID) != "" {
+			if err := delTopic(cleanCtx, item.topicID); err != nil {
+				continue
+			}
+		}
+		m.clearWorkingGroup(item.groupID)
+		m.syncMu.Lock()
+		_ = m.store.DeleteCatGroup(cleanCtx, item.groupID)
+		m.syncMu.Unlock()
+	}
+}
+
+func groupMemberPublicLabel(members []store.CatGroupMember, deviceID string) string {
+	for _, mem := range members {
+		if strings.TrimSpace(mem.DeviceID) == deviceID {
+			if name := strings.TrimSpace(mem.DisplayName); name != "" {
+				return name
+			}
+			break
+		}
+	}
+	if len(deviceID) > 8 {
+		return deviceID[:8]
+	}
+	return deviceID
+}
+
+func classifyHubError(statusCode int, raw []byte, err error) error {
+	if errors.Is(err, relay.ErrRelayInvalidResponse) {
+		return err
+	}
+	msg := strings.TrimSpace(string(raw))
+	switch statusCode {
+	case http.StatusConflict:
+		if strings.Contains(msg, relay.ErrRoomMembersChanged.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, msg)
+		}
+	case http.StatusForbidden:
+		if strings.Contains(msg, relay.ErrRoomOwnerOnly.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomOwnerOnly, msg)
+		}
+		if strings.Contains(msg, relay.ErrRoomForbidden.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomForbidden, msg)
+		}
+	case http.StatusNotFound:
+		if strings.Contains(msg, relay.ErrRoomNotFound.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomNotFound, msg)
+		}
+		if strings.Contains(msg, relay.ErrRoomMemberNotFound.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomMemberNotFound, msg)
+		}
+		return fmt.Errorf("%w: %v", errHubRouteUnsupported, err)
+	case http.StatusMethodNotAllowed:
+		return fmt.Errorf("%w: %v", errHubRouteUnsupported, err)
+	case http.StatusBadRequest:
+		if strings.Contains(msg, relay.ErrRoomCannotRemoveSelf.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomCannotRemoveSelf, msg)
+		}
+	}
+	return err
+}
+
+func mapOwnerActionHubErr(err error) error {
+	switch {
+	case errors.Is(err, relay.ErrRoomOwnerOnly):
+		return ErrGroupOwnerOnly
+	case errors.Is(err, relay.ErrRoomMemberNotFound):
+		return ErrGroupMemberNotFound
+	case errors.Is(err, relay.ErrRoomCannotRemoveSelf):
+		return ErrGroupCannotKickSelf
+	case errors.Is(err, errHubRouteUnsupported):
+		return ErrHubOwnerUnsupported
+	default:
+		return err
+	}
 }
 
 // SendHumanMessage encrypts and appends a human message (with optional already-uploaded files) to the room.

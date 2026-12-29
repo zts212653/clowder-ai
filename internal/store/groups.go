@@ -108,11 +108,12 @@ func scanCatGroup(scan func(dest ...any) error) (CatGroup, error) {
 		g                      CatGroup
 		myCatsRaw, wakeRaw     string
 		directPeerRaw          string
+		ownerRaw               string
 		createdRaw, updatedRaw string
 	)
 	if err := scan(
 		&g.ID, &g.TopicID, &g.HubURL, &g.Name, &g.RoomKeyB64, &g.Epoch,
-		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &directPeerRaw, &createdRaw, &updatedRaw,
+		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &directPeerRaw, &ownerRaw, &createdRaw, &updatedRaw,
 	); err != nil {
 		return CatGroup{}, err
 	}
@@ -120,6 +121,7 @@ func scanCatGroup(scan func(dest ...any) error) (CatGroup, error) {
 	unmarshalJSON(myCatsRaw, &g.MyCatIDs)
 	g.WakePolicy = normalizeWakePolicy(CatGroupWakePolicy(wakeRaw))
 	g.DirectPeerID = strings.TrimSpace(directPeerRaw)
+	g.OwnerDeviceID = strings.TrimSpace(ownerRaw)
 	g.CreatedAt = parseStoreTime(createdRaw)
 	g.UpdatedAt = parseStoreTime(updatedRaw)
 	return g, nil
@@ -147,8 +149,8 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO cat_groups (
 			id, topic_id, hub_url, name, room_key_b64, epoch,
-			last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			topic_id = CASE WHEN excluded.topic_id != '' THEN excluded.topic_id ELSE cat_groups.topic_id END,
 			hub_url = CASE WHEN excluded.hub_url != '' THEN excluded.hub_url ELSE cat_groups.hub_url END,
@@ -159,11 +161,13 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 			my_cat_ids_json = excluded.my_cat_ids_json,
 			wake_policy = excluded.wake_policy,
 			direct_peer_id = CASE WHEN excluded.direct_peer_id != '' THEN excluded.direct_peer_id ELSE cat_groups.direct_peer_id END,
+			owner_device_id = CASE WHEN excluded.owner_device_id != '' THEN excluded.owner_device_id ELSE cat_groups.owner_device_id END,
 			updated_at = excluded.updated_at
 	`,
 		g.ID, strings.TrimSpace(g.TopicID), strings.TrimSpace(g.HubURL), strings.TrimSpace(g.Name),
 		strings.TrimSpace(g.RoomKeyB64), g.Epoch, g.LastSyncedSeq,
 		marshalJSON(g.MyCatIDs, "[]"), string(g.WakePolicy), strings.TrimSpace(g.DirectPeerID),
+		strings.TrimSpace(g.OwnerDeviceID),
 		formatSortableTimestamp(g.CreatedAt), formatSortableTimestamp(g.UpdatedAt),
 	)
 	if err != nil {
@@ -176,7 +180,7 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups WHERE id = ?
 	`, strings.TrimSpace(id))
 	return scanCatGroup(row.Scan)
@@ -186,7 +190,7 @@ func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups WHERE topic_id = ?
 	`, strings.TrimSpace(topicID))
 	return scanCatGroup(row.Scan)
@@ -196,7 +200,7 @@ func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGr
 func (s *Store) ListCatGroups(ctx context.Context) ([]CatGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups ORDER BY updated_at DESC
 	`)
 	if err != nil {
@@ -212,6 +216,20 @@ func (s *Store) ListCatGroups(ctx context.Context) ([]CatGroup, error) {
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// UpdateCatGroupOwner updates the cached owner device ID synced from the hub.
+func (s *Store) UpdateCatGroupOwner(ctx context.Context, groupID, ownerDeviceID string) error {
+	ownerDeviceID = strings.TrimSpace(ownerDeviceID)
+	if ownerDeviceID == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE cat_groups
+		SET owner_device_id = ?, updated_at = ?
+		WHERE id = ? AND owner_device_id != ?
+	`, ownerDeviceID, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(groupID), ownerDeviceID)
+	return err
 }
 
 // UpdateCatGroupSyncSeq monotonically advances the synced sequence cursor for a group.
