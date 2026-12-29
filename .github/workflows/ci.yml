@@ -357,7 +357,7 @@ jobs:
               $env:CLOWDER_TEST_PREBUILT_BIN = $prebuilt
               $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends)$' })
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 @restPkgs
               $testExit = $LASTEXITCODE
               Remove-Item $prebuilt -Force -ErrorAction SilentlyContinue
               if ($testExit -ne 0) { exit $testExit }
