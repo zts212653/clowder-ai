@@ -219,10 +219,9 @@ export const SOCIAL_INITIAL_LIMIT = 3;
 export const SOCIAL_EXPAND_STEP = 10;
 export const SOCIAL_TAIL_GRACE = 1;
 
-export type SidebarCollapsibleSection = "groups" | "matters" | "pinned";
+export type SidebarCollapsibleSection = "matters" | "pinned";
 
 export interface SidebarSectionCollapsedState {
-  groups: boolean;
   matters: boolean;
   pinned: boolean;
 }
@@ -230,7 +229,6 @@ export interface SidebarSectionCollapsedState {
 const SECTION_COLLAPSE_STORAGE_KEY = "clowder.sidebarSectionCollapsed.v1";
 
 const DEFAULT_SECTION_COLLAPSED: SidebarSectionCollapsedState = {
-  groups: false,
   matters: false,
   pinned: false,
 };
@@ -241,7 +239,6 @@ export function readSidebarSectionCollapsed(): SidebarSectionCollapsedState {
     if (!raw) return DEFAULT_SECTION_COLLAPSED;
     const parsed = JSON.parse(raw) as Partial<SidebarSectionCollapsedState>;
     return {
-      groups: Boolean(parsed.groups),
       matters: Boolean(parsed.matters),
       pinned: Boolean(parsed.pinned),
     };
@@ -341,6 +338,7 @@ export function buildSidebarSocialBuckets(args: {
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId: string | null;
   isTopicSelectionAllowed: boolean;
+  manuallyUnreadTopicId?: string | null;
 }): SidebarSocialBuckets {
   const {
     groups,
@@ -351,6 +349,7 @@ export function buildSidebarSocialBuckets(args: {
     topicPendingCounts,
     activeTopicId,
     isTopicSelectionAllowed,
+    manuallyUnreadTopicId = null,
   } = args;
 
   const topicsById = new Map<string, Topic>();
@@ -364,7 +363,11 @@ export function buildSidebarSocialBuckets(args: {
   const matterItems: SidebarSocialItem[] = [];
 
   const buildTopicState = (tp: Topic | undefined, topicId: string, extraWorking = false) => {
-    const unread = tp?.unreadCount ?? 0;
+    const rawUnread = tp?.unreadCount ?? 0;
+    const unread =
+      manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId
+        ? Math.max(1, rawUnread)
+        : rawUnread;
     const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
     const isError = tp?.status === "error";
     const isNeedsReply = tp?.status === "needs_reply";

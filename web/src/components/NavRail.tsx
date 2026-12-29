@@ -4,6 +4,7 @@ import {
   Clock,
   Database,
   Layers,
+  MessageSquare,
   Puzzle,
   Settings,
   Users,
@@ -14,6 +15,8 @@ import { useI18n } from "../lib/i18n";
 import {
   buildFriendsNavTitle,
   buildSchedulesNavTitle,
+  buildWorkspaceNavTitle,
+  getFriendsNavBadgeCount,
   shouldShowDataNav,
   shouldShowFriendsNavDot,
   shouldShowSchedulesErrorDot,
@@ -21,6 +24,8 @@ import {
 import "./NavRail.css";
 
 interface NavRailProps {
+  workspaceActive?: boolean;
+  workspaceAttentionCount?: number;
   worksActive: boolean;
   worksCount?: number;
   libraryActive: boolean;
@@ -37,9 +42,12 @@ interface NavRailProps {
   friendsCount?: number;
   friendsOnlineCount?: number;
   friendsPendingCount?: number;
+  friendsUnreadCount?: number;
+  friendsHasAttention?: boolean;
   activePluginKey?: string | null;
   settingsOpen?: boolean;
   cliUpdatableCount?: number;
+  onOpenWorkspace?: () => void;
   onOpenWorks: () => void;
   onOpenLibrary?: () => void;
   onOpenUsage: () => void;
@@ -52,6 +60,7 @@ interface NavRailProps {
 
 function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
   const {
+    workspaceAttentionCount = 0,
     worksCount = 0,
     libraryCount = 0,
     dataCount = 0,
@@ -62,10 +71,13 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
     friendsCount = 0,
     friendsOnlineCount = 0,
     friendsPendingCount = 0,
+    friendsUnreadCount = 0,
+    friendsHasAttention = false,
     cliUpdatableCount = 0,
   } = props;
 
   return {
+    workspaceTitle: buildWorkspaceNavTitle(workspaceAttentionCount, isEn),
     worksTitle: isEn
       ? worksCount > 0
         ? `Works · ${worksCount}`
@@ -92,7 +104,13 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
       isEn,
     ),
     friendsTitle: buildFriendsNavTitle(
-      { friendsCount, friendsOnlineCount, friendsPendingCount },
+      {
+        friendsCount,
+        friendsOnlineCount,
+        friendsPendingCount,
+        friendsUnreadCount,
+        friendsHasAttention,
+      },
       isEn,
     ),
     settingsTitle: isEn
@@ -148,8 +166,47 @@ function NavRailTools({
   pluginSlots: ActivePluginSlot[];
 }) {
   const { isEn, t } = useI18n();
+  const friendsBadge = getFriendsNavBadgeCount(props);
+  const showWorkspaceDot = Boolean(props.friendsActive && (props.workspaceAttentionCount ?? 0) > 0);
+  const hasTopSpaceGroup = Boolean(props.onOpenWorkspace || props.onOpenFriends);
+
   return (
     <div className="nav-rail-tools no-scrollbar">
+      {props.onOpenWorkspace && (
+        <button
+          type="button"
+          className={`nav-rail-btn${props.workspaceActive ? " is-selected" : ""}`}
+          title={titles.workspaceTitle}
+          aria-label={t("nav.workspace")}
+          aria-current={props.workspaceActive ? "page" : undefined}
+          onClick={props.onOpenWorkspace}
+        >
+          <MessageSquare size={16} strokeWidth={1.85} />
+          {showWorkspaceDot && <span className="nav-rail-dot is-blue" aria-hidden="true" />}
+        </button>
+      )}
+      {props.onOpenFriends && (
+        <button
+          type="button"
+          className={`nav-rail-btn${props.friendsActive ? " is-selected" : ""}`}
+          title={titles.friendsTitle}
+          aria-label={t("nav.friends")}
+          aria-current={props.friendsActive ? "page" : undefined}
+          onClick={props.onOpenFriends}
+        >
+          <Users size={16} strokeWidth={1.85} />
+          {friendsBadge > 0 ? (
+            <span className="nav-rail-badge" aria-hidden="true">
+              {friendsBadge > 99 ? "99+" : friendsBadge}
+            </span>
+          ) : (
+            shouldShowFriendsNavDot(props) && (
+              <span className="nav-rail-dot is-error" aria-hidden="true" />
+            )
+          )}
+        </button>
+      )}
+      {hasTopSpaceGroup && <div className="nav-rail-sep" aria-hidden="true" />}
       <button
         type="button"
         className={`nav-rail-btn${props.worksActive ? " is-selected" : ""}`}
@@ -209,21 +266,6 @@ function NavRailTools({
           <span className="nav-rail-dot is-error" aria-hidden="true" />
         )}
       </button>
-      {props.onOpenFriends && (
-        <button
-          type="button"
-          className={`nav-rail-btn${props.friendsActive ? " is-selected" : ""}`}
-          title={titles.friendsTitle}
-          aria-label={t("nav.friends")}
-          aria-current={props.friendsActive ? "page" : undefined}
-          onClick={props.onOpenFriends}
-        >
-          <Users size={16} strokeWidth={1.85} />
-          {shouldShowFriendsNavDot(props) && (
-            <span className="nav-rail-dot is-blue" aria-hidden="true" />
-          )}
-        </button>
-      )}
       <NavRailPluginButtons
         pluginSlots={pluginSlots}
         activePluginKey={props.activePluginKey ?? null}

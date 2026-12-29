@@ -10,6 +10,8 @@ import {
   prefetchSocialState,
   resolvePostLastActivity,
   resolveSocialAvatar,
+  resolveSocialHubTab,
+  resolveViewedChatTopicId,
   syncSocialPlazaState,
 } from "../src/lib/socialPlaza.ts";
 import { clearViewCache, getCached, setCached, VIEW_CACHE_KEYS } from "../src/lib/viewCache.ts";
@@ -276,4 +278,66 @@ test("scout excludes self from both lists in every locale and scope", () => {
       }
     }
   }
+  assert.equal(resolveSocialHubTab("plaza", true), "plaza");
+  assert.equal(resolveSocialHubTab("plaza", false), "chats");
+  assert.equal(resolveSocialHubTab("friends", false), "friends");
+  assert.equal(resolveSocialHubTab("me", false), "me");
+});
+
+test("resolveViewedChatTopicId fail-closes until chat canvas actually mounts", () => {
+  const base = {
+    activeTopicId: "tp-grp-1",
+    mountedChatTopicId: null as string | null,
+    secondaryView: "friends" as string | null,
+    friendsSubTab: "chats" as const,
+    creatingNewTopic: false,
+    isActiveSocialChat: true,
+  };
+  // Cold lazy-chunk suspension: FriendsView not mounted yet -> must NOT mark read or suppress alerts.
+  assert.equal(resolveViewedChatTopicId(base), null);
+  // Stale mounted workspace topic while activeTopicId already switched to social chat -> still null.
+  assert.equal(resolveViewedChatTopicId({ ...base, mountedChatTopicId: "tp-work-1" }), null);
+  // Once social chat canvas actually mounts -> viewedTopicId activates.
+  assert.equal(resolveViewedChatTopicId({ ...base, mountedChatTopicId: "tp-grp-1" }), "tp-grp-1");
+  // Switching to Friends / Plaza / Me sub-tab immediately disables active chat viewing.
+  for (const subTab of ["friends", "plaza", "me"] as const) {
+    assert.equal(
+      resolveViewedChatTopicId({ ...base, mountedChatTopicId: "tp-grp-1", friendsSubTab: subTab }),
+      null,
+    );
+  }
+  // Workspace chat requires matching mounted canvas and non-draft, non-social topic.
+  assert.equal(
+    resolveViewedChatTopicId({
+      activeTopicId: "tp-work-1",
+      mountedChatTopicId: "tp-work-1",
+      secondaryView: null,
+      friendsSubTab: "chats",
+      creatingNewTopic: false,
+      isActiveSocialChat: false,
+    }),
+    "tp-work-1",
+  );
+  assert.equal(
+    resolveViewedChatTopicId({
+      activeTopicId: "tp-work-1",
+      mountedChatTopicId: "tp-work-1",
+      secondaryView: null,
+      friendsSubTab: "chats",
+      creatingNewTopic: true,
+      isActiveSocialChat: false,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveViewedChatTopicId({
+      activeTopicId: "tp-work-1",
+      mountedChatTopicId: "tp-work-1",
+      secondaryView: "works",
+      friendsSubTab: "chats",
+      creatingNewTopic: false,
+      isActiveSocialChat: false,
+    }),
+    null,
+  );
 });

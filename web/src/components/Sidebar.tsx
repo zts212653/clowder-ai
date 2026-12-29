@@ -3,7 +3,6 @@ import { type MutableRefObject, type ReactNode, type RefObject, useCallback, use
 import {
   isAgentReady,
   type Agent,
-  type CatGroupView,
   type CompanionSnapshot,
   type FriendView,
   type GroupResult,
@@ -64,11 +63,7 @@ interface SidebarProps {
   companion?: CompanionSnapshot | null;
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
-  catGroups?: CatGroupView[];
-  catGroupsMyDeviceId?: string;
-  catGroupsHubAvailable?: boolean;
   friends?: FriendView[];
-  onOpenCreateGroup?: () => void;
   topicPendingCounts?: Map<string, number>;
   activeScheduleTopicIds?: Set<string>;
   notificationsMuted?: boolean;
@@ -569,7 +564,6 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     if (projectTarget && (!projectTopic || projectTopic.archived)) setProjectTarget(null);
   }, [projectTarget, projectTopic]);
-  const catGroups = props.catGroups ?? [];
   const friendsByDeviceId = useMemo(
     () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
     [props.friends],
@@ -624,21 +618,15 @@ export function Sidebar(props: SidebarProps) {
       <SidebarTopicListArea
         catGroupsSection={
           <SidebarCatGroupsSection
-            groups={catGroups}
-            myDeviceId={props.catGroupsMyDeviceId}
-            hubAvailable={props.catGroupsHubAvailable ?? true}
             topics={props.topics}
             friendsByDeviceId={friendsByDeviceId}
             topicPendingCounts={props.topicPendingCounts}
             activeTopicId={props.activeTopicId}
             isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
-            collapsed={ctrl.state.sectionCollapsed.groups}
-            onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
             mattersCollapsed={ctrl.state.sectionCollapsed.matters}
             onToggleMattersCollapsed={() => ctrl.state.toggleSectionCollapsed("matters")}
             onSelectTopic={props.onSelectTopic}
             onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
-            onOpenCreateGroup={props.onOpenCreateGroup}
             revealTopicId={ctrl.state.locateTargetId}
           />
         }

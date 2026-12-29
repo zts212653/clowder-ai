@@ -17,6 +17,14 @@ export function isFriendThreadTopic(
   return key.startsWith(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX);
 }
 
+/** True when a topic is a 1v1 friend chat (`clowder:friend:*`) or cat group (`clowder:group:*`) hosted in the standalone Friends & Groups hub. */
+export function isSocialChatTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): boolean {
+  const key = topic?.externalKey?.trim() ?? "";
+  return key.startsWith(GROUP_TOPIC_EXTERNAL_KEY_PREFIX) || isFriendTopic(topic);
+}
+
 /**
  * True when an incoming cat-friend thread topic has no bound local project and therefore
  * surfaces in the dedicated "Friend Threads" ("好友事项") section rather than a project list.
@@ -28,16 +36,11 @@ export function isSocialFriendMailTopic(
   return isFriendThreadTopic(topic) && (topic?.projects?.length ?? 0) === 0;
 }
 
-/** True when a topic belongs in the friend/social sidebar sections rather than the main project list. */
+/** True when a topic belongs in dedicated social spaces (Friends & Groups hub or sidebar Friend Threads) rather than the main project list. */
 export function isSocialSidebarTopic(
   topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
 ): boolean {
-  const key = topic?.externalKey?.trim() ?? "";
-  return (
-    key.startsWith(GROUP_TOPIC_EXTERNAL_KEY_PREFIX) ||
-    isFriendTopic(topic) ||
-    isSocialFriendMailTopic(topic)
-  );
+  return isSocialChatTopic(topic) || isSocialFriendMailTopic(topic);
 }
 
 /** Extracts friend device ID from a dedicated 1v1 friend topic's externalKey. */

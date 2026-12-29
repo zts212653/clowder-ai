@@ -91,8 +91,7 @@ function revealTopic(
     return "matters";
   }
   if (isSocialSidebarTopic(target)) {
-    prefs.expandSection("groups");
-    return "groups";
+    return;
   }
   const attached = attachedInTree ? resolveHiddenSubtopicAttachment(target, topics, pending) : null;
   const owner = attached?.owner ?? target;

@@ -1,4 +1,5 @@
 import { isCompanionDailyTopic, type Topic } from "./api/topicsTypes.ts";
+import { isSocialChatTopic } from "./friendPrivacy.ts";
 
 export type TopicStatusFilter =
   | ""
@@ -68,10 +69,32 @@ export function isHiddenSubtopic(t: Topic, pending?: ReadonlyMap<string, number>
   return Boolean(t.isSubtopic && !t.pinned && !pending?.has(t.id));
 }
 
-export function selectionAfterDelete(topics: Topic[], id: string): string | null {
+export function pickDefaultWorkspaceTopicId(
+  topics: readonly Topic[],
+  excludeId?: string,
+): string | null {
+  return (
+    topics.find(
+      (t) =>
+        t.id !== excludeId &&
+        !t.archived &&
+        !isHiddenSubtopic(t) &&
+        !isSocialChatTopic(t),
+    )?.id ?? null
+  );
+}
+
+export function selectionAfterDelete(
+  topics: Topic[],
+  id: string,
+  preferSocial = false,
+): string | null {
   const deleted = topics.find((t) => t.id === id);
+  if (preferSocial || (deleted && isSocialChatTopic(deleted))) {
+    return topics.find((t) => t.id !== id && !t.archived && isSocialChatTopic(t))?.id ?? null;
+  }
   if (deleted && isHiddenSubtopic(deleted) && deleted.sourceTopicId) return deleted.sourceTopicId;
-  return topics.find((t) => t.id !== id && !t.archived && !isHiddenSubtopic(t))?.id ?? null;
+  return pickDefaultWorkspaceTopicId(topics, id);
 }
 
 export function filterTopics(

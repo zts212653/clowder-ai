@@ -17,9 +17,12 @@ import {
 import { computeFolderVisibleWindow } from "../src/lib/sidebarView.ts";
 import {
   extractFriendDeviceIdFromFriendThreadTopic,
+  isSocialChatTopic,
   isSocialFriendMailTopic,
   isSocialSidebarTopic,
 } from "../src/lib/friendPrivacy.ts";
+import { pickDefaultWorkspaceTopicId, selectionAfterDelete } from "../src/lib/topicFilter.ts";
+import { computeMobileFriendsBadge } from "../src/lib/mobileFriends.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeGroup(overrides: Partial<CatGroupView> & { id: string; topicId: string }): CatGroupView {
@@ -303,4 +306,43 @@ test("resolveCatGroupDisplayName disambiguates 2-person default direct groups pe
     isTopicSelectionAllowed: true,
   });
   assert.equal(withUnread.some((x) => x.key === "friend:leg-bob"), true);
+});
+
+test("workspace/social routing separates friend/group chats from regular topics and friend threads", () => {
+  const groupT = makeTopic({ id: "t-grp", externalKey: "clowder:group:g1" });
+  const friendT = makeTopic({ id: "t-fr", externalKey: "clowder:friend:dev-1" });
+  const matterT = makeTopic({ id: "t-mat", externalKey: "clowder:friend-thread:dev-1:th1" });
+  const workT = makeTopic({ id: "t-work" });
+  const workT2 = makeTopic({ id: "t-work-2" });
+
+  assert.equal(isSocialChatTopic(groupT), true);
+  assert.equal(isSocialChatTopic(friendT), true);
+  assert.equal(isSocialChatTopic(matterT), false);
+  assert.equal(isSocialChatTopic(workT), false);
+
+  const mixed = [groupT, friendT, matterT, workT, workT2];
+  assert.equal(pickDefaultWorkspaceTopicId(mixed), "t-mat");
+  assert.equal(pickDefaultWorkspaceTopicId([groupT, friendT]), null);
+
+  // Deleting a workspace topic picks the next workspace topic (never jumps into social chats).
+  assert.equal(selectionAfterDelete(mixed, "t-mat"), "t-work");
+  assert.equal(selectionAfterDelete([groupT, workT], "t-work"), null);
+
+  // Deleting a social chat stays in social chats (or null when empty, never jumps to workspace),
+  // even when the deleted topic was already pruned from topics before the event arrives.
+  assert.equal(selectionAfterDelete(mixed, "t-grp"), "t-fr");
+  assert.equal(selectionAfterDelete([groupT, workT], "t-grp"), null);
+  assert.equal(selectionAfterDelete([workT, workT2], "t-grp-already-pruned", true), null);
+
+  // Manual mark-unread keeps list row unread and NavRail/tab badge counts strictly identical.
+  const openGroup = makeGroup({ id: "g-open", topicId: "t-grp" });
+  const { socialItems: manualItems } = buildSidebarSocialBuckets({
+    groups: [openGroup],
+    topics: [{ ...groupT, unreadCount: 0 }],
+    activeTopicId: "t-grp",
+    isTopicSelectionAllowed: true,
+    manuallyUnreadTopicId: "t-grp",
+  });
+  assert.equal(manualItems[0].unread, 1);
+  assert.equal(computeMobileFriendsBadge(manualItems, 0).unreadMessages, 1);
 });
