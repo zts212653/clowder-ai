@@ -431,51 +431,39 @@ function UrgentTopicRow({
 function TreeCollapsedBadges({
   row,
   isWorking,
-  isUrgentStatus,
   onExpand,
   L,
 }: {
   row: SidebarTreeRow;
   isWorking: boolean;
-  isUrgentStatus: boolean;
   onExpand: () => void;
   L: LocalizeFn;
 }) {
-  if (!row.collapsed) return null;
-  const countTitle = row.descendantWorking
-    ? L(`包含 ${row.descendantCount} 个子话题（含干活中），点击展开`, `${row.descendantCount} subtopics (working), click to expand`)
-    : L(`包含 ${row.descendantCount} 个子话题，点击展开`, `${row.descendantCount} subtopics, click to expand`);
+  if (!row.collapsed || row.descendantCount <= 0) return null;
+  const showUrgentCount = isWorking && row.descendantUrgent;
+  const n = row.descendantCount;
+  const tag =
+    row.descendantUrgent && row.descendantWorking
+      ? L("（含待回复/出错与干活中）", " (awaiting reply/error & working)")
+      : row.descendantUrgent
+        ? L("（含待回复或出错）", " (awaiting reply or error)")
+        : row.descendantWorking
+          ? L("（含干活中）", " (working)")
+          : "";
+  const countTitle = L(`包含 ${n} 个子话题${tag}，点击展开`, `${n} subtopics${tag}, click to expand`);
   return (
-    <>
-      {row.descendantUrgent && !isUrgentStatus && (
-        <span
-          className="dot sb-tree-agg-dot topic-row-status-trail"
-          style={{ background: "var(--amber)" }}
-          title={L("包含待回复子话题", "Contains subtopics awaiting reply")}
-        />
-      )}
-      {!row.descendantUrgent && row.descendantWorking && !isWorking && (
-        <WorkingIndicator
-          size={11}
-          className="sb-tree-agg-dot topic-row-status-trail"
-          title={L("包含干活中子话题", "Contains working subtopics")}
-        />
-      )}
-      {row.descendantCount > 0 && (
-        <button
-          type="button"
-          className={`sb-tree-sub-count${row.descendantWorking ? " is-working" : ""}`}
-          title={countTitle}
-          aria-label={countTitle}
-          onClick={(e) => {
-            e.stopPropagation();
-            onExpand();
-          }}
-        >
-          {row.descendantCount}
-        </button>
-      )}
-    </>
+    <button
+      type="button"
+      className={`sb-tree-sub-count${showUrgentCount ? " is-urgent" : row.descendantWorking ? " is-working" : ""}`}
+      title={countTitle}
+      aria-label={countTitle}
+      onClick={(e) => {
+        e.stopPropagation();
+        onExpand();
+      }}
+    >
+      {n}
+    </button>
   );
 }
 
@@ -483,7 +471,6 @@ function TopicRowTrailingMeta({
   topic: t,
   treeRow,
   isWorking,
-  isUrgentStatus,
   hasActiveSchedule,
   hidePin,
   pendingCount,
@@ -495,7 +482,6 @@ function TopicRowTrailingMeta({
   topic: Topic;
   treeRow?: SidebarTreeRow;
   isWorking: boolean;
-  isUrgentStatus: boolean;
   hasActiveSchedule: boolean;
   hidePin: boolean;
   pendingCount: number;
@@ -523,7 +509,6 @@ function TopicRowTrailingMeta({
         <TreeCollapsedBadges
           row={treeRow}
           isWorking={isWorking}
-          isUrgentStatus={isUrgentStatus}
           onExpand={onExpand}
           L={L}
         />
@@ -634,6 +619,17 @@ export function SidebarTopicRow({
   if (treeRow) {
     for (let g = 1; g <= treeRow.visualDepth; g++) guides.push(8 + (g - 1) * 14 + 5);
   }
+  const collapsedUrgent = Boolean(treeRow?.collapsed && treeRow.descendantUrgent);
+  const collapsedWorking = Boolean(treeRow?.collapsed && treeRow.descendantWorking);
+  const statusHint = isWorking
+    ? collapsedWorking
+      ? L("干活中（含干活中子话题）", "Working (with working subtopics)")
+      : L("干活中", "Working")
+    : collapsedUrgent
+      ? L("包含待回复或出错的子话题", "Contains subtopics awaiting reply or with errors")
+      : collapsedWorking
+        ? L("包含干活中子话题", "Contains working subtopics")
+        : "";
   const toggleBranch = () => ctx.onToggleParentCollapsed(t.id, treeRow?.defaultCollapsed);
 
   return (
@@ -715,10 +711,15 @@ export function SidebarTopicRow({
             <ChevronRight size={11} />
           </button>
         )}
-        {isWorking && <WorkingIndicator size={13} title={L("干活中", "Working")} />}
-        {!isWorking && isUrgentStatus && (
+        {isWorking ? (
+          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
+        ) : isUrgentStatus ? (
           <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />
-        )}
+        ) : collapsedUrgent ? (
+          <span className="dot" style={{ background: "var(--amber)" }} title={statusHint} aria-label={statusHint} />
+        ) : collapsedWorking ? (
+          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
+        ) : null}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
         {pinnedOrigin?.showDuplicateTag && (
@@ -728,7 +729,6 @@ export function SidebarTopicRow({
           topic={t}
           treeRow={treeRow}
           isWorking={isWorking}
-          isUrgentStatus={isUrgentStatus}
           hasActiveSchedule={hasActiveSchedule}
           hidePin={Boolean(pinnedOrigin)}
           pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
