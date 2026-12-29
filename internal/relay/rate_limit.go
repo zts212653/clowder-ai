@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -16,7 +18,68 @@ const (
 	DefaultRoomMsgMaxPerDevMin     = 180
 	DefaultFileUploadMaxPerIPMin   = 30
 	DefaultFileUploadBytesPerIPDay = 200 << 20 // 200 MiB / IP / 24h
+
+	// Concurrent WebSocket caps. Per-IP leaves room for a whole office behind one NAT address;
+	// the relay-wide cap bounds idle-connection memory (~45 KiB each, so roughly 370 MiB).
+	DefaultMaxConnsPerIP = 256
+	maxRelayConns        = 8192
 )
+
+// connLimiter caps concurrent WebSocket connections per source IP and relay-wide.
+type connLimiter struct {
+	mu       sync.Mutex
+	perIP    map[string]int
+	total    int
+	maxPerIP int // <= 0 disables the per-IP cap
+	maxTotal int
+}
+
+// acquire reserves a slot for ip, returning 0 on success or the HTTP status to reject with.
+// Loopback means a reverse proxy that forwards no client address, so everyone would share
+// one per-IP budget: only the relay-wide cap applies there.
+func (l *connLimiter) acquire(ip string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.total >= l.maxTotal {
+		return http.StatusServiceUnavailable
+	}
+	if l.maxPerIP > 0 && l.perIP[ip] >= l.maxPerIP && !net.ParseIP(ip).IsLoopback() {
+		return http.StatusTooManyRequests
+	}
+	l.total++
+	l.perIP[ip]++
+	return 0
+}
+
+func (l *connLimiter) release(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.total--
+	if l.perIP[ip]--; l.perIP[ip] <= 0 {
+		delete(l.perIP, ip)
+	}
+}
+
+// SetMaxConnsPerIP overrides the concurrent WebSocket cap per source IP (negative = unlimited).
+func (h *Hub) SetMaxConnsPerIP(n int) {
+	h.conns.mu.Lock()
+	h.conns.maxPerIP = n
+	h.conns.mu.Unlock()
+}
+
+// limitConns rejects WebSocket upgrades beyond the connection caps before any upgrade work,
+// and holds the slot until the handler returns.
+func (h *Hub) limitConns(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := extractClientIP(r)
+		if status := h.conns.acquire(ip); status != 0 {
+			http.Error(w, "too many connections, try again later", status)
+			return
+		}
+		defer h.conns.release(ip)
+		next(w, r)
+	}
+}
 
 type rateCounterBucket struct {
 	windowStart time.Time

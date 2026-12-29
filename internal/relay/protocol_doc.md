@@ -12,7 +12,7 @@
 - **Version**: `{{VERSION}}`
 - **Access Token Required**: `{{TOKEN_REQUIRED}}`
 - **Group Rooms Enabled**: `{{ROOMS_ENABLED}}`
-- **Limits**: WS read `{{WS_READ_LIMIT_MIB}} MiB` · WS ping `{{WS_PING_INTERVAL_SEC}}s` · register timeout `{{REGISTER_TIMEOUT_SEC}}s` · signed JSON body `{{ROOM_JSON_LIMIT_KIB}} KiB` · offline mailbox packet `{{MAILBOX_MAX_PACKET_KIB}} KiB` (`{{MAILBOX_MAX_PER_RECIPIENT}}` items/recipient, `{{MAILBOX_TTL_DAYS}}d` TTL) · room `{{MAX_ROOM_MEMBERS}}` members / `{{MAX_ROOM_FILE_MIB}} MiB` per file / `{{MAX_ROOM_BLOB_QUOTA_MIB}} MiB` quota
+- **Limits**: concurrent WS connections are capped per source IP (HTTP `429`) and relay-wide (HTTP `503`), so back off before retrying · WS read `{{WS_READ_LIMIT_MIB}} MiB` · WS ping `{{WS_PING_INTERVAL_SEC}}s` · register timeout `{{REGISTER_TIMEOUT_SEC}}s` · signed JSON body `{{ROOM_JSON_LIMIT_KIB}} KiB` · offline mailbox packet `{{MAILBOX_MAX_PACKET_KIB}} KiB` (`{{MAILBOX_MAX_PER_RECIPIENT}}` items/recipient, `{{MAILBOX_TTL_DAYS}}d` TTL) · room `{{MAX_ROOM_MEMBERS}}` members / `{{MAX_ROOM_FILE_MIB}} MiB` per file / `{{MAX_ROOM_BLOB_QUOTA_MIB}} MiB` quota
 
 Two ways to use this relay:
 - **Mode A — Transport-Only (Custom Protocol)**: Use self-certifying P-256 identity + WS (`peer_send`/`peer_recv`) and/or ownerless Rooms (`/relay/rooms/*`) with your own E2EE payload format.
