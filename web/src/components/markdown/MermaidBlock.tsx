@@ -1,5 +1,6 @@
 import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getFonts, resolveFontBodyStack, subscribeFonts } from "../../lib/fontPrefs";
 import { useI18n } from "../../lib/i18n";
 import { SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
 import { prepareSvgForCanvas } from "./svgNormalize";
@@ -68,15 +69,19 @@ const MERMAID_LIGHT_THEME_VARS = {
   edgeLabelBackground: "#ffffff",
 };
 
-async function renderMermaidSvg(id: string, trimmedCode: string, theme: "dark" | "light"): Promise<string> {
+async function renderMermaidSvg(
+  id: string,
+  trimmedCode: string,
+  theme: "dark" | "light",
+  fontFamily: string,
+): Promise<string> {
   const mod = await loadMermaid();
   const mermaid = mod.default;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
     theme: theme === "dark" ? "dark" : "neutral",
-    fontFamily:
-      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif',
+    fontFamily,
     themeVariables: theme === "dark" ? MERMAID_DARK_THEME_VARS : MERMAID_LIGHT_THEME_VARS,
   });
   const result = await mermaid.render(id, trimmedCode);
@@ -164,6 +169,12 @@ function useMermaidSvg(code: string, streaming: boolean) {
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">(getResolvedTheme);
+  const bodyFamily = useSyncExternalStore(
+    subscribeFonts,
+    () => getFonts().bodyFamily,
+    () => getFonts().bodyFamily,
+  );
+  const fontFamily = resolveFontBodyStack(bodyFamily);
   const renderCountRef = useRef(0);
 
   // Sync with live light/dark theme changes.
@@ -192,7 +203,7 @@ function useMermaidSvg(code: string, streaming: boolean) {
       if (cancelled) return;
       const id = `clowder-mmd-${reactId}-${seq}`;
       try {
-        const rendered = await renderMermaidSvg(id, trimmed, theme);
+        const rendered = await renderMermaidSvg(id, trimmed, theme, fontFamily);
         cleanupMermaidTempNodes(id);
         if (!cancelled) {
           setSvg(rendered);
@@ -207,7 +218,7 @@ function useMermaidSvg(code: string, streaming: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [code, streaming, theme, reactId]);
+  }, [code, streaming, theme, fontFamily, reactId]);
 
   return { svg, error };
 }

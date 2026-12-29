@@ -247,6 +247,11 @@ type desktopBridge struct {
 	droppedMu     sync.Mutex
 	droppedTokens map[string]droppedFileGrant
 
+	fontsMu     sync.Mutex
+	fontsLoaded bool
+	fontsCache  desktopFontsResponse
+	fontsFn     func() ([]desktopFontFamily, bool, error)
+
 	mu             sync.Mutex
 	onUIReady      func()
 	clients        map[chan bridgeSSEEvent]struct{}
@@ -284,6 +289,7 @@ type desktopBridgeBootstrap struct {
 	SupportsSystemControls  bool   `json:"supportsSystemControls"`
 	SupportsPluginAuth      bool   `json:"supportsPluginAuth"`
 	SupportsDownload        bool   `json:"supportsDownload"`
+	SupportsSystemFonts     bool   `json:"supportsSystemFonts"`
 	CustomTitlebar          bool   `json:"customTitlebar"`
 }
 
@@ -372,6 +378,7 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	b.registerPluginAuthRoutes(mux)
 	b.registerDownloadRoutes(mux)
 	b.registerDroppedFileRoutes(mux)
+	b.registerFontsRoutes(mux)
 	mux.HandleFunc("/events", b.handleEvents)
 
 	b.server = &http.Server{
@@ -409,6 +416,7 @@ func (b *desktopBridge) WindowURL(backendURL string) string {
 		SupportsSystemControls:  true,
 		SupportsPluginAuth:      supportsPluginAuthBrowserPlatform(),
 		SupportsDownload:        true,
+		SupportsSystemFonts:     supportsSystemFontsPlatform(),
 		CustomTitlebar:          supportsCustomTitlebar(),
 	})
 	if err != nil {

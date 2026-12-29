@@ -10,6 +10,7 @@ export {
   buildThemeCss,
   getResolvedTheme,
   INLINE_HEIGHT_LIMIT,
+  postThemeCssToIframe,
 } from "./htmlVisualSandbox";
 
 export function VisualResourceNoticeBar({

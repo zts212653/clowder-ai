@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { api, type ProjectWorktrees, type Topic } from "../../lib/api";
 import { openContextMenuFromEvent, readClipboardPlainText } from "../../lib/contextMenu";
+import { getFonts, resolveFontCodeStack, subscribeFonts } from "../../lib/fontPrefs";
 import { useI18n } from "../../lib/i18n";
 import { writeTextToClipboard } from "../../lib/messageCopy";
 import { relayClient } from "../../lib/relayClient";
@@ -26,9 +27,6 @@ interface TerminalTabViewProps {
   onUpdateTab: (patch: Partial<TerminalTab>) => void;
   onQuoteToChat: (text: string) => void;
 }
-
-const TERM_FONT_FAMILY =
-  '"Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Noto Sans SC", "DengXian", monospace';
 
 function buildDirOptions(
   topic: Topic,
@@ -78,11 +76,12 @@ function useXtermMount(
     const container = mountRef.current;
     if (!container || disabled) return;
     const initialTheme = resolveTerminalSurfaceTheme(preferDark).theme;
+    let appliedFontFamily = resolveFontCodeStack(getFonts().codeFamily);
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 13,
       lineHeight: 1.45,
-      fontFamily: TERM_FONT_FAMILY,
+      fontFamily: appliedFontFamily,
       theme: initialTheme,
       scrollback: 4000,
     });
@@ -93,6 +92,26 @@ function useXtermMount(
     fitAddon.fit();
     termRef.current = term;
     fitRef.current = fitAddon;
+
+    const sendResize = () => {
+      const ws = wsRef.current;
+      if (ws && ws.isOpen()) {
+        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      }
+    };
+
+    const unsubFonts = subscribeFonts(() => {
+      const nextFontFamily = resolveFontCodeStack(getFonts().codeFamily);
+      if (nextFontFamily === appliedFontFamily) return;
+      appliedFontFamily = nextFontFamily;
+      term.options.fontFamily = nextFontFamily;
+      try {
+        fitAddon.fit();
+      } catch {
+        return;
+      }
+      sendResize();
+    });
 
     const encoder = new TextEncoder();
     const inputDisp = term.onData((data) => {
@@ -109,16 +128,14 @@ function useXtermMount(
         } catch {
           return;
         }
-        const ws = wsRef.current;
-        if (ws && ws.isOpen()) {
-          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-        }
+        sendResize();
       }, 40);
     });
     ro.observe(container);
 
     return () => {
       if (timer) clearTimeout(timer);
+      unsubFonts();
       ro.disconnect();
       inputDisp.dispose();
       term.dispose();

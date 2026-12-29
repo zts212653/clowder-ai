@@ -1,3 +1,4 @@
+import { getFonts, resolveFontBodyStack, resolveFontCodeStack } from "../../lib/fontPrefs.ts";
 import { buildVisualBridgeScript } from "./htmlVisualFallback.ts";
 
 export const INLINE_HEIGHT_LIMIT = 480;
@@ -35,8 +36,6 @@ const DARK_THEME_CSS = `:root {
   --amber-tint: rgba(230, 169, 68, 0.14);
   --danger: #ff7369;
   --danger-tint: rgba(255, 115, 105, 0.16);
-  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif;
-  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, -apple-system, "PingFang SC", "Noto Sans SC", "DengXian", monospace;
 
   /* Orca & shadcn compatible aliases */
   --background: #1c1c1b;
@@ -91,8 +90,6 @@ const LIGHT_THEME_CSS = `:root {
   --amber-tint: rgba(196, 127, 23, 0.09);
   --danger: #d94343;
   --danger-tint: rgba(217, 67, 67, 0.1);
-  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif;
-  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, -apple-system, "PingFang SC", "Noto Sans SC", "DengXian", monospace;
 
   /* Orca & shadcn compatible aliases */
   --background: #ffffff;
@@ -128,7 +125,16 @@ const LIGHT_THEME_CSS = `:root {
 }`;
 
 export function buildThemeCss(theme: "dark" | "light"): string {
-  return theme === "dark" ? DARK_THEME_CSS : LIGHT_THEME_CSS;
+  const fonts = getFonts();
+  const base = theme === "dark" ? DARK_THEME_CSS : LIGHT_THEME_CSS;
+  return `${base}\n:root {\n  --font-body: ${resolveFontBodyStack(fonts.bodyFamily)};\n  --font-code: ${resolveFontCodeStack(fonts.codeFamily)};\n}`;
+}
+
+export function postThemeCssToIframe(
+  iframe: { contentWindow?: { postMessage(msg: unknown, targetOrigin: string): void } | null } | null,
+  theme: "dark" | "light" = getResolvedTheme(),
+): void {
+  iframe?.contentWindow?.postMessage({ __clowderTheme: true, css: buildThemeCss(theme) }, "*");
 }
 
 /**
