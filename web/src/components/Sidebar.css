@@ -794,11 +794,9 @@ body.is-dragging-topic * {
   .topic-row-pin,
   .topic-row-clock,
   .topic-row-endless,
-  .topic-row-status-trail,
   .topic-row-dup-origin,
   .topic-row-multi-proj,
-  .sb-tree-sub-count,
-  .sb-tree-agg-dot
+  .sb-tree-sub-count
 ) {
   display: none;
 }
@@ -1081,6 +1079,12 @@ body.is-dragging-topic * {
 .sb-tree-sub-count.is-working {
   color: var(--blue);
   background: var(--blue-tint);
+  font-weight: 500;
+}
+
+.sb-tree-sub-count.is-urgent {
+  color: var(--amber);
+  background: var(--amber-tint);
   font-weight: 500;
 }
 
