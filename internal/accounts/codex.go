@@ -150,77 +150,52 @@ func normalizeCodexPlan(s string) string {
 	}
 }
 
-type codexFreshness struct {
-	expMs         int64
-	lastRefreshMs int64
-	iatMs         int64
-	valid         bool
-}
-
-func parseCodexFreshness(raw []byte) codexFreshness {
+func codexAuthTimestamps(raw []byte) (expMs, refreshMs int64, valid bool) {
 	var p codexAuthPayload
-	if json.Unmarshal(bytes.TrimSpace(raw), &p) != nil {
-		return codexFreshness{}
+	if json.Unmarshal(bytes.TrimSpace(raw), &p) != nil || (strings.TrimSpace(p.Tokens.AccessToken) == "" && strings.TrimSpace(p.OpenAIAPIKey) == "") {
+		return 0, 0, false
 	}
-	if strings.TrimSpace(p.Tokens.AccessToken) == "" && strings.TrimSpace(p.OpenAIAPIKey) == "" {
-		return codexFreshness{}
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(p.LastRefresh)); err == nil {
+		refreshMs = t.UnixMilli()
 	}
-	f := codexFreshness{valid: true}
-	if ts := strings.TrimSpace(p.LastRefresh); ts != "" {
-		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-			f.lastRefreshMs = t.UnixMilli()
+	if exp := int64(anyFloatVal(decodeJWTClaims(p.Tokens.AccessToken)["exp"])); exp > 0 {
+		if exp < 1e12 {
+			exp *= 1000
 		}
+		expMs = exp
 	}
-	claims := decodeJWTClaims(p.Tokens.AccessToken)
-	normMs := func(key string) int64 {
-		v := anyFloatVal(claims[key])
-		if v <= 0 {
-			return 0
-		}
-		ms := int64(v)
-		if ms < 1e12 {
-			ms *= 1000
-		}
-		return ms
-	}
-	f.expMs = normMs("exp")
-	f.iatMs = normMs("iat")
-	return f
+	return expMs, refreshMs, true
 }
 
-// selectPreferredCodexAuth compares fileRaw and kcRaw strictly on the same timestamp
-// scale (exp vs exp, else last_refresh vs last_refresh, else iat vs iat) so mixed
-// schemas never compare an expiration timestamp against a refresh timestamp.
+// selectPreferredCodexAuth compares fileRaw and kcRaw on the same timestamp scale
+// (JWT exp, falling back to last_refresh) and prefers Keychain on ties.
 func selectPreferredCodexAuth(fileRaw, kcRaw []byte) []byte {
-	fileRaw = bytes.TrimSpace(fileRaw)
-	kcRaw = bytes.TrimSpace(kcRaw)
-	switch {
-	case len(fileRaw) == 0:
+	fileRaw, kcRaw = bytes.TrimSpace(fileRaw), bytes.TrimSpace(kcRaw)
+	if len(fileRaw) == 0 {
 		return kcRaw
-	case len(kcRaw) == 0:
+	}
+	if len(kcRaw) == 0 {
 		return fileRaw
 	}
-	ff := parseCodexFreshness(fileRaw)
-	kf := parseCodexFreshness(kcRaw)
-	switch {
-	case kf.valid && !ff.valid:
-		return kcRaw
-	case ff.valid && !kf.valid:
-		return fileRaw
-	case !ff.valid && !kf.valid:
-		return fileRaw
-	}
-	for _, pair := range [][2]int64{
-		{ff.expMs, kf.expMs},
-		{ff.lastRefreshMs, kf.lastRefreshMs},
-		{ff.iatMs, kf.iatMs},
-	} {
-		if pair[0] > 0 && pair[1] > 0 && pair[0] != pair[1] {
-			if pair[0] > pair[1] {
-				return fileRaw
-			}
-			return kcRaw
+	fExp, fRef, fOK := codexAuthTimestamps(fileRaw)
+	kExp, kRef, kOK := codexAuthTimestamps(kcRaw)
+	if fOK != kOK {
+		if fOK {
+			return fileRaw
 		}
+		return kcRaw
+	}
+	if !fOK {
+		return fileRaw
+	}
+	if fExp > 0 && kExp > 0 && fExp != kExp {
+		if fExp > kExp {
+			return fileRaw
+		}
+		return kcRaw
+	}
+	if fRef > 0 && kRef > 0 && fRef > kRef {
+		return fileRaw
 	}
 	return kcRaw
 }

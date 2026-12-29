@@ -114,7 +114,7 @@ func ResolveKimiCredential(dir string) (KimiCredential, bool) {
 }
 
 // HasRevokedKimiCredential reports whether dir contains an explicitly revoked Kimi 2.x
-// credential file (non-empty revoked_reason_code) and no active non-revoked credential.
+// credential file and no active non-revoked credential.
 func HasRevokedKimiCredential(dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
@@ -122,16 +122,12 @@ func HasRevokedKimiCredential(dir string) bool {
 	candidates, _, _, _ := kimiCredentialCandidates(dir)
 	sawRevoked := false
 	for _, rel := range candidates {
-		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-			continue
-		}
-		_, _, _, revoked, ok := ParseKimiCredentialJSON(raw)
-		if ok {
-			return false
-		}
-		if revoked {
-			sawRevoked = true
+		if raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			_, _, _, revoked, ok := ParseKimiCredentialJSON(raw)
+			if ok {
+				return false
+			}
+			sawRevoked = sawRevoked || revoked
 		}
 	}
 	return sawRevoked
