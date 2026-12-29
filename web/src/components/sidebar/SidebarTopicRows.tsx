@@ -27,6 +27,7 @@ import {
 import { movePinnedUnit } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import type { SidebarTopUnit, SidebarTreeRow } from "../../lib/topicTree";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import type { DragStateSnapshot, StartZoneDragOptions } from "./useSidebarDrag";
 
@@ -293,17 +294,19 @@ function FriendThreadBadge({
 }) {
   if (!isFriendThreadTopic(topic)) return null;
   const deviceId = extractFriendDeviceIdFromFriendThreadTopic(topic);
-  const friendName = deviceId ? friendsByDeviceId?.get(deviceId)?.name?.trim() : "";
+  const friend = deviceId ? friendsByDeviceId?.get(deviceId) : undefined;
+  const friendName = friend?.name?.trim() || "";
+  const title = friendName
+    ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
+    : L("好友来信", "Friend thread");
   return (
-    <span
-      className="topic-row-friend"
-      title={
-        friendName
-          ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
-          : L("好友来信", "Friend thread")
-      }
-    >
-      {L("好友", "Friend")}
+    <span className="topic-row-friend" title={title}>
+      <HumanAvatar
+        name={friendName || topic.title}
+        avatar={friend?.avatar}
+        size={18}
+        fallbackInitial="?"
+      />
     </span>
   );
 }

@@ -233,6 +233,10 @@ function useMobileRelayDerived(
     }
     return counts;
   }, [host.pendingByHost, host.activeHostId]);
+  const friendsByDeviceId = useMemo(
+    () => new Map((host.friendsSnapshot?.friends ?? []).map((f) => [f.deviceId, f])),
+    [host.friendsSnapshot?.friends],
+  );
   const friendSections = useMemo(
     () =>
       buildMobileFriendSections({
@@ -254,7 +258,7 @@ function useMobileRelayDerived(
   );
   return {
     resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status,
-    topicPendingCounts, friendSections, friendsBadge,
+    topicPendingCounts, friendsByDeviceId, friendSections, friendsBadge,
   };
 }
 
@@ -372,6 +376,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         topicPendingCounts={p.topicPendingCounts}
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}
+        friendsByDeviceId={derived.friendsByDeviceId}
         hostConnecting={derived.status.hostConnecting} hostDataLoading={host.hostDataLoading}
         hostConfirmedOffline={derived.status.hostConfirmedOffline}
         hostLoadError={host.hostLoadError} L={L}

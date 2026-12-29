@@ -13,15 +13,18 @@ import {
   isFriendTopic,
   isSocialChatTopic,
   type Agent,
+  type FriendView,
   type MessageSearchHit,
   type Project,
   type Topic,
 } from "../../lib/api";
+import { extractFriendDeviceIdFromFriendThreadTopic } from "../../lib/friendPrivacy";
 import type { RelayHostState } from "../../lib/relayClient";
 import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
 import { splitPinnedTopics } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
@@ -34,6 +37,7 @@ export interface MobileChatsTabProps {
   topics: Topic[];
   projects: Project[];
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   hostConnecting: boolean;
   hostDataLoading?: boolean;
   hostConfirmedOffline: boolean;
@@ -87,6 +91,7 @@ function ChatTopicRow({
   index,
   isSelected,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
@@ -94,12 +99,19 @@ function ChatTopicRow({
   index: number;
   isSelected: boolean;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
 }) {
   const topicLead = t.leadAgentId ? agentById.get(t.leadAgentId) : undefined;
   const primaryProj = t.projects[0];
   const isFriendThread = isFriendThreadTopic(t);
+  const friendDeviceId = isFriendThread ? extractFriendDeviceIdFromFriendThreadTopic(t) : "";
+  const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
+  const friendName = friend?.name?.trim() || "";
+  const friendTitle = friendName
+    ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
+    : L("好友来信", "Friend thread");
   const subText = primaryProj
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
@@ -137,7 +149,16 @@ function ChatTopicRow({
           </span>
           <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
         </span>
-        {isFriendThread && <span className="m-topic-friend">{L("好友", "Friend")}</span>}
+        {isFriendThread && (
+          <span className="m-topic-friend" title={friendTitle}>
+            <HumanAvatar
+              name={friendName || t.title}
+              avatar={friend?.avatar}
+              size={20}
+              fallbackInitial="?"
+            />
+          </span>
+        )}
         {t.unreadCount > 0 ? (
           <span className="m-topic-unread">{t.unreadCount}</span>
         ) : t.status === "working" ? (
@@ -155,6 +176,7 @@ function ChatTopicSection({
   topics,
   activeTopicId,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
@@ -162,6 +184,7 @@ function ChatTopicSection({
   topics: Topic[];
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
 }) {
@@ -183,6 +206,7 @@ function ChatTopicSection({
             index={idx}
             isSelected={t.id === activeTopicId}
             agentById={agentById}
+            friendsByDeviceId={friendsByDeviceId}
             L={L}
             onSelectTopic={onSelectTopic}
           />
@@ -321,6 +345,7 @@ function MobileChatsListBody({
   hostDataLoading,
   activeTopicId,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
@@ -334,6 +359,7 @@ function MobileChatsListBody({
   hostDataLoading?: boolean;
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, focusMessageId?: string, focusTargetSeq?: number) => void;
 }) {
@@ -345,6 +371,7 @@ function MobileChatsListBody({
           topics={filteredTopics}
           activeTopicId={activeTopicId}
           agentById={agentById}
+          friendsByDeviceId={friendsByDeviceId}
           L={L}
           onSelectTopic={(tid) => onSelectTopic(tid)}
         />
@@ -379,6 +406,7 @@ function MobileChatsListBody({
         topics={pinnedTopics}
         activeTopicId={activeTopicId}
         agentById={agentById}
+        friendsByDeviceId={friendsByDeviceId}
         L={L}
         onSelectTopic={(tid) => onSelectTopic(tid)}
       />
@@ -387,6 +415,7 @@ function MobileChatsListBody({
         topics={regularTopics}
         activeTopicId={activeTopicId}
         agentById={agentById}
+        friendsByDeviceId={friendsByDeviceId}
         L={L}
         onSelectTopic={(tid) => onSelectTopic(tid)}
       />
@@ -401,6 +430,7 @@ export function MobileChatsTab({
   topics,
   projects,
   agentById,
+  friendsByDeviceId,
   hostConnecting,
   hostDataLoading,
   hostConfirmedOffline,
@@ -562,6 +592,7 @@ export function MobileChatsTab({
               hostDataLoading={hostDataLoading}
               activeTopicId={activeTopic?.id}
               agentById={agentById}
+              friendsByDeviceId={friendsByDeviceId}
               L={L}
               onSelectTopic={onSelectTopic}
             />

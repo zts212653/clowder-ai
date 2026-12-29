@@ -747,7 +747,8 @@ test("friend threads merge into free topics or bound projects and render right-s
     const friendHtml = renderToStaticMarkup(
       React.createElement(SidebarTopicRow, { topic: friendFree, urgentStyle: false, ctx }),
     );
-    assert.match(friendHtml, /class="topic-row-friend"[^>]*title="好友来信 · 来自 Felix">好友<\/span>/);
+    assert.match(friendHtml, /class="topic-row-friend"[^>]*title="好友来信 · 来自 Felix"><span class="human-avatar-wrap"/);
+    assert.match(friendHtml, /human-avatar"[^>]*><span>F<\/span>/);
 
     const regularHtml = renderToStaticMarkup(
       React.createElement(SidebarTopicRow, { topic: freeRegular, urgentStyle: false, ctx }),
