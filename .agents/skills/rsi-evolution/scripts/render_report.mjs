@@ -330,7 +330,7 @@ function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
     return `<div class="item${better ? " improved" : ""}">
 <div class="row"><strong title="${esc(name)}"><span class="dot is-${color}"></span>${esc(name)}</strong>
 <span>${latest}${points.length > 1 ? ` <b class="${better ? "is-green" : "meta"}">${esc(diff)}</b>` : ""}</span></div>
-<svg viewBox="0 -12 300 132" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? "越低越好" : "越高越好"}</title>
+<svg viewBox="0 -12 300 132" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? (rank ? "排名越靠前越好" : "越低越好") : "越高越好"}</title>
 <path d="M32 18H268M32 50H268M32 82H268" stroke="var(--line)"/>
 ${goal ? `<path d="M${Math.abs(labelY - y(target)) < 12 ? 58 : 32} ${y(target)}H268" stroke="var(--green)" stroke-dasharray="5 3"></path><text x="268" y="3" style="text-anchor:end" fill="var(--green)">目标 ${rank ? "#" : ""}${target}${esc(end.unit)}</text>` : ""}
 ${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${labelY}">${esc(format(first))}</text>` : ""}${labels}</svg></div>`;
