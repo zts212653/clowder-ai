@@ -236,19 +236,46 @@ func TestTopicCLISpawnRelationsAndTags(t *testing.T) {
 		t.Fatalf("expected codex woken, got %#v", dailySpawned.WokeTargets)
 	}
 
-	// Standalone spawn by directory path with explicit --lead
-	var standOut bytes.Buffer
-	if err := runTopicCLI([]string{
-		"spawn", "完全独立排查",
-		"--project", proj2Dir,
-		"--standalone",
-		"--lead", "claude",
-	}, "", nil, &standOut); err != nil {
-		t.Fatalf("standalone spawn failed: %v", err)
+	// Plain-text spawn receipts must match the server's actual topic type (IsSubtopic),
+	// not guess from CLI flags (Issue #2873: --project without --standalone is still a subtopic).
+	for _, tc := range []struct {
+		srcID       string
+		title       string
+		args        []string
+		wantSub     bool
+		wantReceipt string
+		wantProject string
+	}{
+		{parent.ID, "默认子话题回执", []string{"spawn", "默认子话题回执"}, true, "已创建子话题", "项目：clowder-ai"},
+		{parent.ID, "跨项目仍为子话题", []string{"spawn", "跨项目仍为子话题", "--project", "heinote"}, true, "已创建子话题", "项目：heinote"},
+		{parent.ID, "完全独立排查", []string{"spawn", "完全独立排查", "--project", proj2Dir, "--standalone", "--lead", "claude"}, false, "已创建新话题", "项目：heinote"},
+		{daily.ID, "伙伴独立话题", []string{"spawn", "伙伴独立话题"}, false, "已创建新话题", ""},
+	} {
+		t.Setenv("CLOWDER_TOPIC_ID", tc.srcID)
+		var out bytes.Buffer
+		if err := runTopicCLI(tc.args, "", nil, &out); err != nil {
+			t.Fatalf("spawn %q failed: %v", tc.title, err)
+		}
+		got := out.String()
+		if !strings.Contains(got, tc.wantReceipt) || (tc.wantProject != "" && !strings.Contains(got, tc.wantProject)) {
+			t.Fatalf("spawn %q receipt = %q, want %q and %q", tc.title, got, tc.wantReceipt, tc.wantProject)
+		}
+		topics, err := st.ListTopics(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found *store.Topic
+		for i := range topics {
+			if topics[i].Title == tc.title {
+				found = &topics[i]
+				break
+			}
+		}
+		if found == nil || found.IsSubtopic != tc.wantSub {
+			t.Fatalf("spawn %q stored topic = %+v, want IsSubtopic=%v", tc.title, found, tc.wantSub)
+		}
 	}
-	if !strings.Contains(standOut.String(), "已创建新话题") || !strings.Contains(standOut.String(), "项目：heinote") {
-		t.Fatalf("unexpected standalone output: %s", standOut.String())
-	}
+	t.Setenv("CLOWDER_TOPIC_ID", daily.ID)
 
 	// Unknown project returns a clear error
 	var badOut bytes.Buffer
