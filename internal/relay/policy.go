@@ -119,7 +119,7 @@ func (m *Manager) SetPolicy(p Policy) {
 	demand := m.demandPeerRelay
 	m.mu.Unlock()
 
-	managedDefault := p.DisableRemoteDevices && EffectiveDefaultRelayURL(p) != ""
+	managedDefault := p.DisableRemoteDevices && NormalizeRelayHTTPBase(p.DefaultRelayURL) != "" && EffectiveDefaultRelayURL(p) != ""
 	if prev == p && !managedDefault {
 		return
 	}
