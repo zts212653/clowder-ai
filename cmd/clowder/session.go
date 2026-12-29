@@ -701,8 +701,11 @@ func reorderFlagsFirst(args []string, valueFlags, boolFlags map[string]bool) []s
 			if i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
+				continue
 			}
-			continue
+			// Keep a trailing value flag at the end without positional args after it
+			// so flag.FlagSet reports a missing argument instead of swallowing pos[0].
+			return flags
 		}
 		if eq := strings.IndexByte(a, '='); eq > 0 && (valueFlags[a[:eq]] || boolFlags[a[:eq]]) {
 			flags = append(flags, a)

@@ -351,5 +351,14 @@ func TestHandParsedSubcommandsHelp(t *testing.T) {
 		if !*bulletJSON || len(fsBullet.Args()) != 1 || fsBullet.Args()[0] != "- 已完成：A" {
 			t.Fatalf("got bullet json=%v args=%v", *bulletJSON, fsBullet.Args())
 		}
+
+		// Trailing value flag missing its argument must not swallow an earlier positional arg.
+		vf := flagPairSet("project")
+		fsMissing := flag.NewFlagSet("test-missing", flag.ContinueOnError)
+		fsMissing.SetOutput(io.Discard)
+		_ = fsMissing.String("project", "", "")
+		if err := fsMissing.Parse(reorderFlagsFirst([]string{"beta", "--project"}, vf, bf)); err == nil {
+			t.Fatalf("expected missing-argument error for trailing value flag")
+		}
 	})
 }
