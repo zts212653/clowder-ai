@@ -232,13 +232,30 @@ function buildMobileHostGlobalHandlers(
         }
       }
       setTopics((prev) => upsertActiveTopic(prev, updated));
-      if (updated.muted) {
-        setPendingByHost((prev) => {
-          const list = prev[subscribedHostId];
-          if (!list || !list.some((e) => !e.approval && e.topicId === updated.id)) return prev;
-          return { ...prev, [subscribedHostId]: list.filter((e) => Boolean(e.approval) || e.topicId !== updated.id) };
-        });
-      }
+      setPendingByHost((prev) => {
+        const list = prev[subscribedHostId];
+        if (!list || !list.some((e) => e.topicId === updated.id)) return prev;
+        const nextMuted = Boolean(updated.muted);
+        let changed = false;
+        const nextList: MultiHostInboxEntry[] = [];
+        for (const e of list) {
+          if (e.topicId !== updated.id) {
+            nextList.push(e);
+            continue;
+          }
+          if (!e.approval && nextMuted) {
+            changed = true;
+            continue;
+          }
+          if (Boolean(e.topicMuted) !== nextMuted) {
+            changed = true;
+            nextList.push({ ...e, topicMuted: nextMuted });
+          } else {
+            nextList.push(e);
+          }
+        }
+        return changed ? { ...prev, [subscribedHostId]: nextList } : prev;
+      });
     },
     onTopicDeleted: ({ topicId }) => {
       if (!isCurrentHost()) return;

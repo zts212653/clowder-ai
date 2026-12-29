@@ -15,6 +15,7 @@ import {
   type AndroidSharePayload,
 } from "../../lib/androidBridge";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
+import { isHiddenSubtopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import type {
   MobileSheet,
@@ -197,6 +198,7 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
       const sig = `${t.status}|${t.needsReplyNote ?? ""}|${t.statusNote ?? ""}`;
       nextMap.set(t.id, sig);
       if (prevTopicSigRef.current.get(t.id) === sig) continue;
+      if (t.archived || t.muted || isHiddenSubtopic(t)) continue;
       if (!hidden && opts.inTopicView && opts.activeTopic?.id === t.id) continue;
       const topicTitle = getTopicDisplayTitle(t.title);
       if (t.status === "needs_reply") {
@@ -234,10 +236,16 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
       return;
     }
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    const activeTopicById = new Map(opts.topics.map((t) => [t.id, t]));
     for (const e of allEntries) {
       const apr = e.approval;
       if (!apr?.id || seenApprovalIdsRef.current.has(apr.id)) continue;
       seenApprovalIdsRef.current.add(apr.id);
+      const activeTopic = e.hostId === opts.activeHostId ? activeTopicById.get(e.topicId) : undefined;
+      const topicMuted = activeTopic
+        ? Boolean(activeTopic.muted)
+        : Boolean(e.topicMuted || e.topic?.muted || apr.topicMuted);
+      if (topicMuted) continue;
       if (!hidden && opts.inTopicView && opts.activeHostId === e.hostId && opts.activeTopic?.id === e.topicId) {
         continue;
       }
@@ -250,7 +258,7 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
         kind: "approval",
       });
     }
-  }, [opts.pendingByHost, opts.activeHost?.sessionReady, opts.activeHostId, opts.inTopicView, opts.activeTopic?.id, opts.L]);
+  }, [opts.pendingByHost, opts.topics, opts.activeHost?.sessionReady, opts.activeHostId, opts.inTopicView, opts.activeTopic?.id, opts.L]);
 }
 
 export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {

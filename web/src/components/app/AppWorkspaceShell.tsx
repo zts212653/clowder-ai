@@ -633,12 +633,17 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           : L("已恢复消息提醒", "Notifications unmuted"),
         { id: "sidebar:mute-toggle", placement: "below-topbar", durationMs: 2400 },
       );
-    } catch {
+    } catch (err) {
       toast.dismiss("sidebar:mute-toggle");
-      toast.error(L("免打扰设置失败，请重试", "Failed to update mute setting. Retry."), {
-        id: "sidebar:mute-toggle",
-        placement: "below-topbar",
-      });
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : L("免打扰设置失败，请重试", "Failed to update mute setting. Retry."),
+        {
+          id: "sidebar:mute-toggle",
+          placement: "below-topbar",
+        },
+      );
     }
   };
 

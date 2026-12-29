@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -436,6 +437,11 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, err)
 			return
 		}
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) || errors.Is(err, os.ErrPermission) {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -444,7 +450,10 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 		s.syncFriendTopicTitle(r.Context(), id, *body.Name)
 	}
 	if body.Muted != nil {
-		s.syncFriendMutedTopics(r.Context(), id, *body.Muted)
+		if err := s.syncFriendMutedTopics(r.Context(), id, *body.Muted); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, snap)
 }
@@ -459,43 +468,59 @@ func (s *Server) directPeerOfGroup(ctx context.Context, g store.CatGroup) (strin
 	return store.ResolveDirectChatPeer(g, members, s.groupMyDeviceID())
 }
 
-func (s *Server) resolveDirectFriendDeviceIDForTopic(ctx context.Context, tp store.Topic) string {
+func (s *Server) resolveDirectFriendDeviceIDForTopic(ctx context.Context, tp store.Topic) (string, error) {
 	if peerID := store.FriendDeviceIDFromExternalKey(tp.ExternalKey); peerID != "" {
-		return peerID
+		return peerID, nil
 	}
 	groupID := store.GroupIDFromExternalKey(tp.ExternalKey)
 	if groupID == "" || s.store == nil {
-		return ""
+		return "", nil
 	}
-	if g, err := s.store.GetCatGroup(ctx, groupID); err == nil {
-		if peerID, isDirect := s.directPeerOfGroup(ctx, g); isDirect {
-			return peerID
+	g, err := s.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
 		}
+		return "", err
 	}
-	return ""
+	if peerID, isDirect := s.directPeerOfGroup(ctx, g); isDirect {
+		return peerID, nil
+	}
+	return "", nil
 }
 
-func (s *Server) syncFriendMutedTopics(ctx context.Context, deviceID string, muted bool) {
+func (s *Server) syncFriendMutedTopics(ctx context.Context, deviceID string, muted bool) error {
 	peerID := strings.TrimSpace(deviceID)
 	if peerID == "" || s.store == nil {
-		return
+		return nil
+	}
+	var firstErr error
+	recordErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	apply := func(tp store.Topic) {
 		if tp.ID == "" || tp.Muted == muted {
 			return
 		}
+		var err error
 		if s.engine != nil {
-			_, _ = s.engine.SetTopicMuted(ctx, tp.ID, muted)
+			_, err = s.engine.SetTopicMuted(ctx, tp.ID, muted)
 		} else {
-			_, _ = s.store.SetTopicMuted(ctx, tp.ID, muted)
+			_, err = s.store.SetTopicMuted(ctx, tp.ID, muted)
 		}
+		recordErr(err)
 	}
 	if tp, err := s.store.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(peerID)); err == nil {
 		apply(tp)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		recordErr(err)
 	}
 	groups, err := s.store.ListCatGroups(ctx)
 	if err != nil {
-		return
+		recordErr(err)
+		return firstErr
 	}
 	for _, g := range groups {
 		if directPeer, isDirect := s.directPeerOfGroup(ctx, g); !isDirect || directPeer != peerID {
@@ -510,19 +535,28 @@ func (s *Server) syncFriendMutedTopics(ctx context.Context, deviceID string, mut
 		}
 		if terr == nil {
 			apply(tp)
+		} else if !errors.Is(terr, store.ErrNotFound) {
+			recordErr(terr)
 		}
 	}
+	return firstErr
 }
 
-func (s *Server) syncTopicMutedWithFriend(ctx context.Context, tp store.Topic) {
-	peerID := s.resolveDirectFriendDeviceIDForTopic(ctx, tp)
-	if peerID == "" {
-		return
+func (s *Server) syncTopicMutedWithFriend(ctx context.Context, tp store.Topic) error {
+	peerID, err := s.resolveDirectFriendDeviceIDForTopic(ctx, tp)
+	if err != nil || peerID == "" {
+		return err
 	}
+	var firstErr error
 	if fm := s.friendsManager(); fm != nil {
-		_, _ = fm.SetFriendMuted(ctx, peerID, tp.Muted)
+		if _, ferr := fm.SetFriendMuted(ctx, peerID, tp.Muted); ferr != nil {
+			firstErr = ferr
+		}
 	}
-	s.syncFriendMutedTopics(ctx, peerID, tp.Muted)
+	if serr := s.syncFriendMutedTopics(ctx, peerID, tp.Muted); serr != nil && firstErr == nil {
+		firstErr = serr
+	}
+	return firstErr
 }
 
 func (s *Server) syncFriendTopicTitle(ctx context.Context, deviceID, name string) {

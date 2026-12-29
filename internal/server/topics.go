@@ -467,7 +467,10 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if body.Muted != nil {
-				s.syncTopicMutedWithFriend(r.Context(), existing)
+				if err := s.syncTopicMutedWithFriend(r.Context(), existing); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
 			}
 		}
 		updated, err := s.engine.ArchiveTopic(r.Context(), id)
@@ -507,6 +510,12 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Muted != nil {
+		if err := s.syncTopicMutedWithFriend(r.Context(), updated); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	if restoring {
 		s.engine.PublishArchiveChange(r.Context(), updated)
 	} else {
@@ -515,9 +524,6 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	}
 	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
-	if body.Muted != nil {
-		s.syncTopicMutedWithFriend(r.Context(), updated)
-	}
 	writeJSON(w, http.StatusOK, updated)
 }
 

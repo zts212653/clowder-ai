@@ -68,7 +68,7 @@ func newTestGroupHub(t *testing.T, roomsDir string, wrap func(http.Handler) http
 	return ts.URL
 }
 
-func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Manager, state friends.FileState) {
+func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Manager, state friends.FileState) string {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "friends.json")
 	raw, err := json.Marshal(state)
@@ -84,11 +84,12 @@ func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Mana
 	}
 	t.Cleanup(fm.Close)
 	srv.SetFriendsManager(fm)
+	return cfgPath
 }
 
-func seedTrustedFriendOnServer(t *testing.T, srv *Server, st *store.Store, rm, peerRM *relay.Manager, peerName string) {
+func seedTrustedFriendOnServer(t *testing.T, srv *Server, st *store.Store, rm, peerRM *relay.Manager, peerName string) string {
 	t.Helper()
-	seedFriendsState(t, srv, st, rm, friends.FileState{
+	return seedFriendsState(t, srv, st, rm, friends.FileState{
 		Friends: []friends.Friend{{
 			DeviceID: peerRM.Identity().DeviceID(),
 			SignPub:  relay.B64U(peerRM.Identity().PublicBytes()),

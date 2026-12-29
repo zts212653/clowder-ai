@@ -498,8 +498,8 @@ func TestTopicMuteToggleRemoteAndInboxFilter(t *testing.T) {
 	if len(inbox.AttentionTopics) != 0 {
 		t.Fatalf("expected muted topics excluded from attentionTopics, got %+v", inbox.AttentionTopics)
 	}
-	if len(inbox.PendingApprovals) != 1 || inbox.PendingApprovals[0].TopicID != tpWait.ID {
-		t.Fatalf("expected pending approval retained for muted topic, got %+v", inbox.PendingApprovals)
+	if len(inbox.PendingApprovals) != 1 || inbox.PendingApprovals[0].TopicID != tpWait.ID || !inbox.PendingApprovals[0].TopicMuted {
+		t.Fatalf("expected pending approval retained with TopicMuted=true, got %+v", inbox.PendingApprovals)
 	}
 
 	// Unmuting restores attentionTopics.

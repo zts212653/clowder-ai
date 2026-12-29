@@ -4,7 +4,7 @@ import {
   formatRemoteUploadTooLargeMessage,
 } from "../relayClientHelpers.ts";
 import { tr } from "../i18n.ts";
-import { req } from "./client.ts";
+import { assertMutePersisted, req } from "./client.ts";
 import type {
   ActiveAgentState,
   Agent,
@@ -229,8 +229,14 @@ export const topicsApi = {
     preferredAgentIds?: string[];
     agentEfforts?: Record<string, string>;
   }) => req<Topic>("/api/v1/topics", { method: "POST", body: JSON.stringify(t) }),
-  updateTopic: (id: string, patch: Partial<Topic>) =>
-    req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  updateTopic: async (id: string, patch: Partial<Topic>) => {
+    const updated = await req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    assertMutePersisted(updated.muted, patch.muted);
+    return updated;
+  },
   setTopicParent: (id: string, parentTopicId: string) =>
     req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}/parent`, {
       method: "PUT",

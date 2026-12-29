@@ -10,6 +10,7 @@ export interface InboxPendingEntry {
   kind: "action" | "decision" | "ping" | "error";
   topicId: string;
   topicTitle: string;
+  topicMuted?: boolean;
   focusMessageId?: string;
   agentId?: string;
   title: string;
@@ -33,15 +34,18 @@ export function buildInboxPendingEntries(
 ): InboxPendingEntry[] {
   const entries: InboxPendingEntry[] = [];
   const topicsWithPendingApprovals = new Set<string>();
+  const topicById = new Map(topics.map((tp) => [tp.id, tp]));
 
   for (const a of pendingApprovals) {
     if (a.status !== "pending") continue;
     topicsWithPendingApprovals.add(a.topicId);
+    const topic = topicById.get(a.topicId);
     entries.push({
       key: `apr:${a.id}`,
       kind: a.kind === "decision" ? "decision" : "action",
       topicId: a.topicId,
       topicTitle: a.topicTitle || tr("未命名话题", "Untitled topic"),
+      topicMuted: topic ? Boolean(topic.muted) : Boolean(a.topicMuted),
       focusMessageId: a.cardMessageId || a.sourceMessageId || undefined,
       agentId: a.agentId || undefined,
       title: a.title,
@@ -200,7 +204,7 @@ export function countUnreadBadgeTopics(
   }
   const keys = new Set<string>();
   for (const entry of buildInboxPendingEntries(pendingApprovals, topics)) {
-    if (entry.topicId && mutedTopicIds.has(entry.topicId)) continue;
+    if (entry.topicMuted || (entry.topicId && mutedTopicIds.has(entry.topicId))) continue;
     keys.add(entry.topicId || entry.key);
   }
   const activeViewed = opts?.activeViewedTopicId ?? null;

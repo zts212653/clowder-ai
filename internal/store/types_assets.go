@@ -184,6 +184,7 @@ type Approval struct {
 	ID              string               `json:"id"`
 	TopicID         string               `json:"topicId"`
 	TopicTitle      string               `json:"topicTitle,omitempty"`
+	TopicMuted      bool                 `json:"topicMuted,omitempty"`
 	SourceMessageID string               `json:"sourceMessageId,omitempty"`
 	CardMessageID   string               `json:"cardMessageId,omitempty"`
 	AgentID         string               `json:"agentId,omitempty"`

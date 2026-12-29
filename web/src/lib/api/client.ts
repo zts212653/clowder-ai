@@ -31,6 +31,19 @@ export interface ReqOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+export function assertMutePersisted(actual: boolean | undefined, expected: boolean | undefined): void {
+  if (typeof expected === "boolean" && actual !== expected) {
+    throw new ApiError(
+      501,
+      tr(
+        "当前主机版本较旧，暂不支持消息免打扰，请先升级主机",
+        "Host version is too old to support muting — please update the host",
+      ),
+      "MUTE_UNSUPPORTED",
+    );
+  }
+}
+
 const apiNetworkErrorListeners = new Set<(err: ApiError) => void>();
 
 export function subscribeApiNetworkErrors(fn: (err: ApiError) => void): () => void {

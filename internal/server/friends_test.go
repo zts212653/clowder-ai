@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -676,7 +677,7 @@ func TestFriendsMuteSyncAcrossUnchattedDirectAndP2P(t *testing.T) {
 
 	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
 	srvB, stB, rmB, _ := setupGroupServerNode(t, hubURL, "yanyan", "砚砚")
-	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "泽丰")
+	friendsCfgA := seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "泽丰")
 	seedTrustedFriendOnServer(t, srvB, stB, rmB, rmA, "政东")
 	devB := rmB.Identity().DeviceID()
 
@@ -729,5 +730,46 @@ func TestFriendsMuteSyncAcrossUnchattedDirectAndP2P(t *testing.T) {
 	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
 	if !snap.Friends[0].Muted {
 		t.Fatalf("multi-person group mute toggle must not change friend B muted state")
+	}
+
+	// 6) Disk write errors during mute sync return 500 without polluting memory, and retrying after recovery persists to disk.
+	friendsDir := filepath.Dir(friendsCfgA)
+	backupDir := friendsDir + ".offline"
+	if err := os.Rename(friendsDir, backupDir); err != nil {
+		t.Fatalf("rename friends dir: %v", err)
+	}
+	if err := os.WriteFile(friendsDir, []byte("block-dir"), 0o600); err != nil {
+		t.Fatalf("write blocker file: %v", err)
+	}
+	restoreFriendsDir := func() {
+		_ = os.Remove(friendsDir)
+		_ = os.Rename(backupDir, friendsDir)
+	}
+	t.Cleanup(restoreFriendsDir)
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/topics/"+directTP.ID, map[string]bool{"muted": false}, http.StatusInternalServerError, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if !snap.Friends[0].Muted {
+		t.Fatalf("failed saveLocked must roll back in-memory friend mute state, got %+v", snap.Friends[0])
+	}
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]bool{"muted": false}, http.StatusInternalServerError, nil)
+	if err := os.Remove(friendsDir); err != nil {
+		t.Fatalf("remove blocker file: %v", err)
+	}
+	if err := os.Rename(backupDir, friendsDir); err != nil {
+		t.Fatalf("restore friends dir: %v", err)
+	}
+	// Retrying the exact same topic PATCH after storage recovers writes friends.json cleanly.
+	patchJSON(t, srvA.Handler(), "/api/v1/topics/"+directTP.ID, map[string]bool{"muted": false}, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if snap.Friends[0].Muted {
+		t.Fatalf("expected friend B unmuted after retry, got %+v", snap.Friends[0])
+	}
+	rawCfg, err := os.ReadFile(friendsCfgA)
+	if err != nil {
+		t.Fatalf("read friends.json: %v", err)
+	}
+	var persisted friends.FileState
+	if err := json.Unmarshal(rawCfg, &persisted); err != nil || len(persisted.Friends) != 1 || persisted.Friends[0].Muted {
+		t.Fatalf("expected friends.json persisted muted=false after retry, got %+v err=%v", persisted.Friends, err)
 	}
 }

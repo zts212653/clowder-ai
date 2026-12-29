@@ -16,6 +16,7 @@ import {
 } from "../src/lib/friendPrivacy.ts";
 import { pickDefaultWorkspaceTopicId, selectionAfterDelete } from "../src/lib/topicFilter.ts";
 import { computeMobileFriendsBadge } from "../src/lib/mobileFriends.ts";
+import { buildSidebarProjectGroups } from "../src/lib/sidebarView.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeGroup(overrides: Partial<CatGroupView> & { id: string; topicId: string }): CatGroupView {
@@ -314,4 +315,25 @@ test("workspace/social routing separates friend/group chats from regular topics 
   assert.equal(pinSummary.hasError, false);
   assert.equal(pinSummary.pendingApprovals, 1);
   assert.equal(pinSummary.hasWorking, true);
+
+  // Collapsed project folders exclude muted unread/urgent counts while keeping unreadTopicIds for batch mark-read.
+  const projA = { id: "p-a", name: "Alpha", path: "/tmp/alpha", createdAt: "2026-12-28T00:00:00Z" };
+  const folderGroups = buildSidebarProjectGroups(
+    [
+      makeTopic({ id: "m1", projects: [projA], muted: true, unreadCount: 6, status: "error" }),
+      makeTopic({ id: "a1", projects: [projA], unreadCount: 2, status: "idle" }),
+    ],
+    {
+      sortBy: "activity",
+      projectOrder: [],
+      projects: [projA],
+      collapsedProjectIds: { [projA.id]: true },
+      collapsedParentIds: {},
+    },
+  );
+  const proj = folderGroups.find((g) => g.id === projA.id)!;
+  assert.equal(proj.unreadCount, 2);
+  assert.equal(proj.unreadTopicCount, 1);
+  assert.equal(proj.hasUrgent, false);
+  assert.deepEqual(proj.unreadTopicIds, ["m1", "a1"]);
 });

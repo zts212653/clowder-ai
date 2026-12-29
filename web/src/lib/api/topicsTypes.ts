@@ -435,6 +435,7 @@ export interface Approval {
   id: string;
   topicId: string;
   topicTitle?: string;
+  topicMuted?: boolean;
   sourceMessageId?: string;
   cardMessageId?: string;
   agentId?: string;
