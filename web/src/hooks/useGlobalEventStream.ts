@@ -34,6 +34,7 @@ export interface UseGlobalEventStreamOptions {
   setSceneExpanded: (v: boolean) => void;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   getCurrentFocusContext: () => FocusContext;
+  isInSocialSpace?: () => boolean;
   workspace: ReturnType<typeof useWorkspaceData>;
   prefs: ReturnType<typeof useAppPreferences>;
   extras: ReturnType<typeof useCompanionAndExtras>;
@@ -167,8 +168,9 @@ function buildGlobalEventHandlers(params: {
   onWorkOpenRef: React.RefObject<((ev: WorkOpenEvent) => void) | undefined>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   getCurrentFocusContext: () => FocusContext;
+  isInSocialSpace?: () => boolean;
 }) {
-  const { workspace, prefs, extras, worktrees, dispatcherRef, onCommonsChangedRef, onWorkOpenRef, setActiveTopicId, getCurrentFocusContext } = params;
+  const { workspace, prefs, extras, worktrees, dispatcherRef, onCommonsChangedRef, onWorkOpenRef, setActiveTopicId, getCurrentFocusContext, isInSocialSpace } = params;
   let sawDisconnectBeforeFirstReady = false;
   const syncAfterReconnect = () => {
     void prefs.refreshUIStyle();
@@ -247,7 +249,7 @@ function buildGlobalEventHandlers(params: {
       deleteTopicDraft(topicId);
       workspace.removeTopicApprovals(topicId);
       setActiveTopicId((curr) =>
-        curr === topicId ? selectionAfterDelete(topics, topicId) : curr,
+        curr === topicId ? selectionAfterDelete(topics, topicId, isInSocialSpace?.()) : curr,
       );
     },
     onWorkPublished: (work: Parameters<typeof workspace.upsertWork>[0]) => {
@@ -284,6 +286,7 @@ export function useGlobalEventStream({
   setSceneExpanded,
   setActiveTopicId,
   getCurrentFocusContext,
+  isInSocialSpace,
   workspace,
   prefs,
   extras,
@@ -328,8 +331,8 @@ export function useGlobalEventStream({
     extras.refreshCompanion,
   ]);
 
-  const latestRef = useRef({ workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext });
-  latestRef.current = { workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext };
+  const latestRef = useRef({ workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext, isInSocialSpace });
+  latestRef.current = { workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext, isInSocialSpace };
 
   useEffect(() => {
     const cur = latestRef.current;

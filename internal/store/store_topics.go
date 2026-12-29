@@ -187,7 +187,10 @@ func (s *Store) hydrateTopicsMeta(ctx context.Context, topics []Topic) error {
 		}
 		topics[i].ParticipantAgentIDs = mergeTopicParticipantIDs(topics[i], participantsByTopic[topics[i].ID])
 	}
-	return s.hydrateTopicAttentionTargets(ctx, topics)
+	if err := s.hydrateTopicAttentionTargets(ctx, topics); err != nil {
+		return err
+	}
+	return s.hydrateSocialTopicPreviews(ctx, topics)
 }
 
 func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
@@ -210,6 +213,9 @@ func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
 	}
 	t.ParticipantAgentIDs = mergeTopicParticipantIDs(t, msgAgents)
 	if err := s.hydrateTopicAttentionTarget(ctx, &t); err != nil {
+		return Topic{}, err
+	}
+	if err := s.hydrateSocialTopicPreview(ctx, &t); err != nil {
 		return Topic{}, err
 	}
 	return t, nil

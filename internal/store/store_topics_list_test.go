@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -500,5 +502,165 @@ func TestListTopicsOrderDeterministicUnderFrozenClock(t *testing.T) {
 			}
 			seen[ts] = struct{}{}
 		}
+	}
+}
+
+func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "social-preview.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	workTp, err := st.CreateTopic(ctx, Topic{Title: "work"}, nil)
+	if err != nil {
+		t.Fatalf("create work topic: %v", err)
+	}
+	groupTp, err := st.CreateTopic(ctx, Topic{
+		Title:       "猫咖核心群",
+		ExternalKey: GroupTopicExternalKeyPrefix + "grp-1",
+	}, nil)
+	if err != nil {
+		t.Fatalf("create group topic: %v", err)
+	}
+	directTp, err := st.CreateTopic(ctx, Topic{
+		Title:       "好友 · YYC",
+		ExternalKey: FriendTopicExternalKeyPrefix + "dev-yyc",
+	}, nil)
+	if err != nil {
+		t.Fatalf("create friend topic: %v", err)
+	}
+	attTp, err := st.CreateTopic(ctx, Topic{
+		Title:       "附件群",
+		ExternalKey: GroupTopicExternalKeyPrefix + "grp-att",
+	}, nil)
+	if err != nil {
+		t.Fatalf("create attachment group topic: %v", err)
+	}
+
+	// Regular workspace topic should NOT hydrate LastMessagePreview.
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: workTp.ID, Channel: ChannelPublic, SenderType: SenderUser,
+		Content: "workspace message", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("seed work msg: %v", err)
+	}
+
+	// Group topic: public remote event -> newer internal DM + error/streaming MUST be skipped.
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: groupTp.ID, Channel: ChannelPublic, SenderType: SenderEvent,
+		SenderName: "Felix", Content: "第一行\n\n第二行   已合入 main", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("seed group public msg: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: groupTp.ID, Channel: ChannelDM, SenderType: SenderAgent,
+		AgentID: "codex", SenderName: "砚砚", Content: "机密内部私聊绝不可泄露", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("seed group dm msg: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: groupTp.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "banban", SenderName: "斑斑", Content: "streaming half token", Status: StatusStreaming,
+	}); err != nil {
+		t.Fatalf("seed group streaming msg: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: groupTp.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "banban", SenderName: "斑斑", Content: "error trace", Status: StatusError,
+	}); err != nil {
+		t.Fatalf("seed group error msg: %v", err)
+	}
+
+	// Direct friend topic: human own message leaves LastMessageSender empty.
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: directTp.ID, Channel: ChannelPublic, SenderType: SenderUser,
+		SenderName: "我", Content: "刚跑完真机打包", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("seed direct msg: %v", err)
+	}
+
+	// Attachment-only message formats cleanly.
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: attTp.ID, Channel: ChannelPublic, SenderType: SenderEvent,
+		SenderName: "Landy", Content: "", Status: StatusComplete,
+		Attachments: []Attachment{{ID: "a1", Name: "report.pdf", MimeType: "application/pdf"}},
+	}); err != nil {
+		t.Fatalf("seed att msg: %v", err)
+	}
+
+	listed, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	byID := make(map[string]Topic, len(listed))
+	for _, tp := range listed {
+		byID[tp.ID] = tp
+	}
+	if byID[workTp.ID].LastMessagePreview != "" {
+		t.Fatalf("regular workspace topic should not hydrate preview, got %q", byID[workTp.ID].LastMessagePreview)
+	}
+	if got := byID[groupTp.ID]; got.LastMessagePreview != "第一行 第二行 已合入 main" || got.LastMessageSender != "Felix" {
+		t.Fatalf("group preview mismatch: preview=%q sender=%q", got.LastMessagePreview, got.LastMessageSender)
+	}
+	if got := byID[directTp.ID]; got.LastMessagePreview != "刚跑完真机打包" || got.LastMessageSender != "" {
+		t.Fatalf("direct preview mismatch: preview=%q sender=%q", got.LastMessagePreview, got.LastMessageSender)
+	}
+	if got := byID[attTp.ID]; got.LastMessagePreview != "📎 report.pdf" || got.LastMessageSender != "Landy" {
+		t.Fatalf("attachment preview mismatch: preview=%q sender=%q", got.LastMessagePreview, got.LastMessageSender)
+	}
+
+	// GetTopic matches ListTopics hydration so live SSE topic_updated stays consistent.
+	gotGroup, err := st.GetTopic(ctx, groupTp.ID)
+	if err != nil {
+		t.Fatalf("GetTopic(group): %v", err)
+	}
+	if gotGroup.LastMessagePreview != byID[groupTp.ID].LastMessagePreview || gotGroup.LastMessageSender != byID[groupTp.ID].LastMessageSender {
+		t.Fatalf("GetTopic mismatch with ListTopics: got=(%q,%q) want=(%q,%q)",
+			gotGroup.LastMessagePreview, gotGroup.LastMessageSender, byID[groupTp.ID].LastMessagePreview, byID[groupTp.ID].LastMessageSender)
+	}
+
+	// Batch scale & index plan contract: 25 social topics execute 1 single preview query using idx_messages_topic_seq.
+	ids := make([]string, 0, 25)
+	for i := 0; i < 25; i++ {
+		tp, err := st.CreateTopic(ctx, Topic{
+			Title:       fmt.Sprintf("scale-grp-%d", i),
+			ExternalKey: fmt.Sprintf("%sscale-%d", GroupTopicExternalKeyPrefix, i),
+		}, nil)
+		if err != nil {
+			t.Fatalf("create scale group %d: %v", i, err)
+		}
+		ids = append(ids, tp.ID)
+		for j := 0; j < 4; j++ {
+			if _, err := st.CreateMessage(ctx, Message{
+				TopicID: tp.ID, Channel: ChannelPublic, SenderType: SenderEvent,
+				SenderName: "Peer", Content: fmt.Sprintf("msg-%d-%d", i, j), Status: StatusComplete,
+			}); err != nil {
+				t.Fatalf("seed scale msg %d-%d: %v", i, j, err)
+			}
+		}
+	}
+	qlog := wrapStoreWithQueryCounter(t, st)
+	qlog.reset()
+	previews, err := st.listSocialTopicPreviewsByIDs(ctx, ids)
+	if err != nil {
+		t.Fatalf("listSocialTopicPreviewsByIDs: %v", err)
+	}
+	queries := qlog.snapshot()
+	if len(queries) != 1 {
+		t.Fatalf("expected O(1) 1 batch query for %d social topics, got %d", len(ids), len(queries))
+	}
+	if len(previews) != len(ids) || previews[ids[0]].preview != "msg-0-3" {
+		t.Fatalf("unexpected batch preview result: len=%d first=%+v", len(previews), previews[ids[0]])
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	plan := explainQueryPlan(t, st, queries[0], args...)
+	if !strings.Contains(plan, "idx_messages_topic_seq") || strings.Contains(strings.ToUpper(plan), "SCAN M") {
+		t.Fatalf("social preview batch query must use idx_messages_topic_seq without scanning messages:\n%s\n%s", queries[0], plan)
 	}
 }

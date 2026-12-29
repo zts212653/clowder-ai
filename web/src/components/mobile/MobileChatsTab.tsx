@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isFriendTopic,
+  isSocialChatTopic,
   isSocialFriendMailTopic,
   isSocialSidebarTopic,
   type Agent,
@@ -75,6 +76,8 @@ function filterTopicsBySelection(
         t.projects.some((p) => p.name.toLowerCase().includes(q)),
     );
   }
+  // Friend 1v1 chats and cat groups live in the dedicated mobile Friends bottom tab.
+  list = list.filter((t) => !isSocialChatTopic(t));
   if (projectFilter === GENERAL_PROJECT_ID) {
     list = list.filter((t) => t.projects.length === 0 && !isSocialSidebarTopic(t));
   } else if (projectFilter) {
@@ -409,7 +412,6 @@ function MobileChatsListBody({
   filteredTopics,
   pinnedTopics,
   regularWorkspaceTopics,
-  friendAndGroupTopics,
   friendMatterTopics,
   msgHits,
   searching,
@@ -424,7 +426,6 @@ function MobileChatsListBody({
   filteredTopics: Topic[];
   pinnedTopics: Topic[];
   regularWorkspaceTopics: Topic[];
-  friendAndGroupTopics: Topic[];
   friendMatterTopics: Topic[];
   msgHits: MessageSearchHit[];
   searching: boolean;
@@ -482,19 +483,11 @@ function MobileChatsListBody({
       />
       <ChatTopicSection
         title={
-          pinnedTopics.length > 0 || friendAndGroupTopics.length > 0 || friendMatterTopics.length > 0
+          pinnedTopics.length > 0 || friendMatterTopics.length > 0
             ? L("话题", "Topics")
             : undefined
         }
         topics={regularWorkspaceTopics}
-        activeTopicId={activeTopicId}
-        agentById={agentById}
-        L={L}
-        onSelectTopic={(tid) => onSelectTopic(tid)}
-      />
-      <ChatTopicSection
-        title={L("好友与群聊", "Friends & Groups")}
-        topics={friendAndGroupTopics}
         activeTopicId={activeTopicId}
         agentById={agentById}
         L={L}
@@ -575,10 +568,6 @@ export function MobileChatsTab({
   );
   const friendMatterTopics = useMemo(
     () => regularTopics.filter((t) => isSocialFriendMailTopic(t)),
-    [regularTopics],
-  );
-  const friendAndGroupTopics = useMemo(
-    () => regularTopics.filter((t) => isSocialSidebarTopic(t) && !isSocialFriendMailTopic(t)),
     [regularTopics],
   );
   const regularWorkspaceTopics = useMemo(
@@ -687,7 +676,6 @@ export function MobileChatsTab({
               filteredTopics={filteredTopics}
               pinnedTopics={pinnedTopics}
               regularWorkspaceTopics={regularWorkspaceTopics}
-              friendAndGroupTopics={friendAndGroupTopics}
               friendMatterTopics={friendMatterTopics}
               msgHits={msgHits}
               searching={searching}

@@ -12,6 +12,7 @@ import {
   type TreeListing,
 } from "../lib/api";
 import { topicNeedsReadSync } from "../lib/inbox";
+import { selectionAfterDelete } from "../lib/topicFilter";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
@@ -65,6 +66,7 @@ export interface UseTopicStreamOptions {
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
   removeKnownTopic: (topicId: string) => void;
+  isInSocialSpace?: () => boolean;
 }
 
 interface TopicEventHandlersParams {
@@ -84,6 +86,7 @@ interface TopicEventHandlersParams {
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
   removeKnownTopic: (topicId: string) => void;
+  isInSocialSpace?: () => boolean;
   topicsRef: React.RefObject<Topic[]>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
@@ -94,7 +97,7 @@ interface TopicEventHandlersParams {
 export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
   const {
     topicId, topicCacheKey, isCancelled, creatingNewTopicRef, promptedAuthMsgIdsRef,
-    fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, topicsRef,
+    fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, isInSocialSpace, topicsRef,
     setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
     recordAgentStatus,
   } = params;
@@ -102,10 +105,11 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
   return {
     onTopicUpdated,
     onTopicDeleted: ({ topicId: deletedId }: { topicId: string }) => {
+      const topics = topicsRef.current;
       purgeDeletedTopicLocalCaches(deletedId);
       removeKnownTopic(deletedId);
       setActiveTopicId((curr) =>
-        curr === deletedId ? (topicsRef.current.find((t) => t.id !== deletedId)?.id ?? null) : curr,
+        curr === deletedId ? selectionAfterDelete(topics, deletedId, isInSocialSpace?.()) : curr,
       );
     },
     onAgentStatus: (st: TopicAgentStatusEvent) => {
@@ -537,7 +541,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
     externalTopicRef, activeViewedTopicId, manuallyUnreadTopicId, topics,
     setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
-    onTopicUpdated, removeKnownTopic,
+    onTopicUpdated, removeKnownTopic, isInSocialSpace,
   } = options;
   const [topicMessages, setTopicMessages] = useState<TopicMessagesState>({
     topicId: null, items: [], loaded: false, authoritative: false, hasMore: false, oldestSeq: 0, loadingOlder: false, syncEpoch: 0,
@@ -641,7 +645,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
         dispatchStreamEvent: controller.dispatchStreamEvent,
         recordAgentStatus: controller.recordAgentStatus,
         creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
-        refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic,
+        refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, isInSocialSpace,
         topicsRef, setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
       }),
       watchClientId,
@@ -657,7 +661,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     };
   }, [
     activeTopicId, watchClientId, refreshTopics, scheduleWorktreeRefresh,
-    onTopicUpdated, removeKnownTopic, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
+    onTopicUpdated, removeKnownTopic, isInSocialSpace, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
     setActiveTopicId, setLoginRequest, setTopicQueue,
   ]);
 

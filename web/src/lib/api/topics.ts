@@ -39,8 +39,6 @@ import type {
   SearchResult,
   SpawnSubtopicRequest,
   SpawnSubtopicResult,
-  SuggestOptions,
-  SuggestTask,
   Topic,
   TopicAutoPinConfig,
   TopicAutoArchiveStatus,
@@ -56,6 +54,34 @@ import type {
 } from "./topicsTypes.ts";
 
 export * from "./topicsTypes.ts";
+
+export type SuggestOptions = {
+  agentId: string;
+  scope: "all" | "ungrouped";
+  mode: "existing_only" | "prefer_existing";
+  granularity: "auto" | "compact" | "detailed";
+  resume?: boolean;
+};
+
+export type SuggestTask = {
+  runId: string;
+  projectId: string;
+  agentId: string;
+  status: "running" | "partial_error" | "error" | "done" | "idle" | "canceled";
+  stage: string;
+  totalTopics: number;
+  processedTopics: number;
+  totalBatches: number;
+  completedBatches: number;
+  elapsedMs: number;
+  estimatedRemainingMs: number | null;
+  errorCode?: string;
+  errorDetail?: string;
+  errorMessage?: string;
+  otherGroup: string;
+  options: SuggestOptions;
+  assignments: { topicId: string; groupName: string; expectedGroupName: string }[];
+};
 
 const suggestPath = (id: string) =>
   "/api/v1/projects/" + encodeURIComponent(id) + "/topic-groups/suggest/";

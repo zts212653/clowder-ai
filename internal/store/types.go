@@ -123,6 +123,8 @@ type Topic struct {
 	Status              TopicStatus       `json:"status"`
 	StatusNote          string            `json:"statusNote"`
 	NeedsReplyNote      string            `json:"needsReplyNote,omitempty"`
+	LastMessagePreview  string            `json:"lastMessagePreview,omitempty"`
+	LastMessageSender   string            `json:"lastMessageSender,omitempty"`
 	AttentionMessageID  string            `json:"attentionMessageId,omitempty"`
 	AttentionAgentID    string            `json:"attentionAgentId,omitempty"`
 	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`

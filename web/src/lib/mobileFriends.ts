@@ -12,6 +12,8 @@ import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatG
 
 export type MobileFriendsSubTab = "chats" | "matters" | "groups" | "friends" | "requests";
 
+export type SocialChatFilter = "all" | "unread" | "group" | "direct";
+
 export type MobileSocialConversationItem = SidebarSocialItem;
 
 export interface MobileFriendSections {
@@ -132,6 +134,8 @@ export function filterMobileConversations(
     }
     if ((item.topic?.statusNote ?? "").toLowerCase().includes(q)) return true;
     if ((item.topic?.needsReplyNote ?? "").toLowerCase().includes(q)) return true;
+    if ((item.topic?.lastMessagePreview ?? "").toLowerCase().includes(q)) return true;
+    if ((item.topic?.lastMessageSender ?? "").toLowerCase().includes(q)) return true;
     if (item.group) {
       return item.group.members.some(
         (m) =>
@@ -162,6 +166,103 @@ export function filterMobileFriends(
       f.cats.some((c) => c.name.toLowerCase().includes(q))
     );
   });
+}
+
+export function filterSocialConversations(
+  items: readonly MobileSocialConversationItem[],
+  filter: SocialChatFilter,
+  query: string,
+): MobileSocialConversationItem[] {
+  const byFilter =
+    filter === "all"
+      ? items
+      : items.filter((item) => {
+          if (filter === "unread") return item.unread > 0 || item.hasAttention;
+          if (filter === "group") return item.kind === "group" && !item.isDirect;
+          return item.kind === "friend" || Boolean(item.isDirect);
+        });
+  return filterMobileConversations(byFilter, query);
+}
+
+/**
+ * Relaxes chat list filter/query only when an externally focused conversation
+ * exists in `items` but is currently hidden by the active filter chip or search query.
+ */
+export function reconcileSocialChatFilterOnFocus(args: {
+  items: readonly MobileSocialConversationItem[];
+  activeTopicId: string | null;
+  filter: SocialChatFilter;
+  query: string;
+}): { filter: SocialChatFilter; query: string } {
+  const { items, activeTopicId, filter, query } = args;
+  if (!activeTopicId) return { filter, query };
+  if (!items.some((it) => it.topicId === activeTopicId)) return { filter, query };
+  if (filterSocialConversations(items, filter, query).some((it) => it.topicId === activeTopicId)) {
+    return { filter, query };
+  }
+  if (
+    filter !== "all" &&
+    filterSocialConversations(items, "all", query).some((it) => it.topicId === activeTopicId)
+  ) {
+    return { filter: "all", query };
+  }
+  if (
+    query.trim() &&
+    filterSocialConversations(items, filter, "").some((it) => it.topicId === activeTopicId)
+  ) {
+    return { filter, query: "" };
+  }
+  return { filter: "all", query: "" };
+}
+
+export function formatSocialConversationSubtitle(
+  item: MobileSocialConversationItem,
+  L: (zh: string, en: string) => string,
+): string {
+  const note = (item.topic?.needsReplyNote || item.topic?.statusNote || "").trim();
+  const preview = (item.topic?.lastMessagePreview ?? "").trim();
+  const previewSender = (item.topic?.lastMessageSender ?? "").trim();
+  const sep = L("：", ": ");
+
+  if (item.kind === "mail") {
+    const sender = item.friend?.name?.trim() || "";
+    const body = note || preview;
+    if (sender && body) return `${sender} · ${body}`;
+    if (sender) return L(`来自 ${sender}`, `From ${sender}`);
+    return body || L("好友事项", "Friend thread");
+  }
+  if (item.kind === "group" && item.group && !item.isDirect) {
+    if (item.isError && item.topic?.statusNote?.trim()) return item.topic.statusNote.trim();
+    if (preview) {
+      return previewSender ? `${previewSender}${sep}${preview}` : preview;
+    }
+    const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
+    if (note) return `${base} · ${note}`;
+    const catNames = item.group.members
+      .flatMap((m) => m.cats.map((c) => c.name))
+      .slice(0, 3)
+      .join("、");
+    return catNames ? `${base} · ${catNames}` : base;
+  }
+  if (item.isError && item.topic?.statusNote?.trim()) return item.topic.statusNote.trim();
+  if (preview) {
+    const showSender = previewSender && previewSender !== item.name.trim();
+    return showSender ? `${previewSender}${sep}${preview}` : preview;
+  }
+  if (note) return note;
+  if (item.friend) {
+    const status = item.friend.status === "offline" ? L("离线", "Offline") : L("在线", "Online");
+    const cats = item.friend.cats.map((c) => c.name).slice(0, 2).join("、");
+    return cats ? `${status} · ${L("开放", "Open")} ${cats}` : status;
+  }
+  if (item.group) {
+    const catNames = item.group.members
+      .flatMap((m) => m.cats.map((c) => c.name))
+      .slice(0, 2)
+      .join("、");
+    if (catNames) return catNames;
+  }
+  return L("1 对 1 好友对话", "Direct friend chat");
 }
 
 export function applyGroupWorkingUpdate(

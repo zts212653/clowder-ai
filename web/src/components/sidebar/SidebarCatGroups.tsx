@@ -1,11 +1,6 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Pin, Plus, Users } from "lucide-react";
-import {
-  groupCatToAgent,
-  type CatGroupView,
-  type FriendView,
-  type Topic,
-} from "../../lib/api";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { ChevronDown, ChevronRight, ChevronUp, Pin } from "lucide-react";
+import type { FriendView, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
   buildSidebarSocialBuckets,
@@ -16,27 +11,20 @@ import {
   type SidebarSectionSummary,
   type SidebarSocialItem,
 } from "../../lib/sidebarCatGroups";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import "./SidebarCatGroups.css";
 
 interface SidebarCatGroupsSectionProps {
-  groups: CatGroupView[];
-  myDeviceId?: string;
-  hubAvailable?: boolean;
   topics: Topic[];
   friendsByDeviceId?: Map<string, FriendView>;
   topicPendingCounts?: Map<string, number>;
   activeTopicId: string | null;
   isTopicSelectionAllowed: boolean;
-  collapsed?: boolean;
-  onToggleCollapsed?: () => void;
   mattersCollapsed?: boolean;
   onToggleMattersCollapsed?: () => void;
   onSelectTopic: (topicId: string) => void;
   onOpenTopicContextMenu?: (e: MouseEvent, topic: Topic) => void;
-  onOpenCreateGroup?: () => void;
   revealTopicId?: string | null;
 }
 
@@ -45,13 +33,11 @@ function renderStatusBadge({
   pendingApprovals,
   isError,
   isNeedsReply,
-  fallbackCount,
 }: {
   unread: number;
   pendingApprovals: number;
   isError: boolean;
   isNeedsReply: boolean;
-  fallbackCount?: number;
 }) {
   const unreadText = unread > 99 ? "99+" : String(unread);
   if (isError) {
@@ -74,13 +60,10 @@ function renderStatusBadge({
   if (unread > 0) {
     return <span className="sb-group-unread">{unreadText}</span>;
   }
-  if (fallbackCount !== undefined) {
-    return <span className="sb-count">{fallbackCount}</span>;
-  }
   return null;
 }
 
-function SidebarSocialRow({
+function SidebarFriendThreadRow({
   item,
   onSelectTopic,
   onOpenTopicContextMenu,
@@ -92,11 +75,8 @@ function SidebarSocialRow({
   L: (zh: string, en: string) => string;
 }) {
   const {
-    kind,
-    isDirect,
     topicId,
     topic,
-    group,
     friend,
     peerAvatar,
     name,
@@ -110,20 +90,10 @@ function SidebarSocialRow({
     isSelected,
   } = item;
   const attentionNote = (topic?.needsReplyNote || topic?.statusNote || "").trim();
-  const baseTitle =
-    kind === "group" && group && !isDirect
-      ? L(
-          `${name} · ${group.members.length} 人`,
-          `${name} · ${group.members.length} members`,
-        )
-      : kind === "mail" && friend?.name
-        ? L(`${name} · 来自 ${friend.name}`, `${name} · From ${friend.name}`)
-        : name;
+  const baseTitle = friend?.name
+    ? L(`${name} · 来自 ${friend.name}`, `${name} · From ${friend.name}`)
+    : name;
   const rowTitle = attentionNote ? `${baseTitle}\n${attentionNote}` : baseTitle;
-  const cats =
-    kind === "group" && group && !isDirect
-      ? group.members.flatMap((m) => m.cats).slice(0, 2)
-      : [];
 
   return (
     <button
@@ -143,7 +113,7 @@ function SidebarSocialRow({
           <span className="sb-group-working-wrap">
             <WorkingIndicator size={12} />
           </span>
-        ) : kind === "mail" || kind === "friend" || isDirect ? (
+        ) : (
           <span className="sb-group-avas">
             <HumanAvatar
               name={friend?.name || name}
@@ -152,16 +122,6 @@ function SidebarSocialRow({
               fallbackInitial="?"
             />
           </span>
-        ) : cats.length > 0 ? (
-          <span className="sb-group-avas is-multi">
-            {cats.map((c) => (
-              <span key={c.id || c.name}>
-                <AgentAvatar agent={groupCatToAgent(c)} size={AVATAR_SIZE.chip} />
-              </span>
-            ))}
-          </span>
-        ) : (
-          <Users size={13.5} strokeWidth={1.8} className="sb-group-fallback-ico" />
         )}
         <span className="sb-group-name">{name}</span>
         {pinned && (
@@ -177,7 +137,6 @@ function SidebarSocialRow({
           pendingApprovals,
           isError,
           isNeedsReply,
-          fallbackCount: kind === "group" && group && !isDirect ? group.members.length : undefined,
         })}
       </span>
     </button>
@@ -256,40 +215,42 @@ function SocialMoreRow({
   );
 }
 
-function SidebarSocialSectionShell({
-  items,
-  sectionKey,
-  sectionTitle,
-  collapsed = false,
-  onToggleCollapsed,
+export function SidebarCatGroupsSection({
+  topics,
+  friendsByDeviceId,
+  topicPendingCounts,
+  activeTopicId,
+  isTopicSelectionAllowed,
+  mattersCollapsed = false,
+  onToggleMattersCollapsed,
   onSelectTopic,
   onOpenTopicContextMenu,
   revealTopicId = null,
-  headerRight,
-}: {
-  items: SidebarSocialItem[];
-  sectionKey: "groups" | "matters";
-  sectionTitle: string;
-  collapsed?: boolean;
-  onToggleCollapsed?: () => void;
-  onSelectTopic: (topicId: string) => void;
-  onOpenTopicContextMenu?: (e: MouseEvent, topic: Topic) => void;
-  revealTopicId?: string | null;
-  headerRight?: ReactNode;
-}) {
+}: SidebarCatGroupsSectionProps) {
   const { L } = useI18n();
   const [visibleLimit, setVisibleLimit] = useState(SOCIAL_INITIAL_LIMIT);
-  const totalCount = items.length;
-  const pinUnread = sectionKey === "groups";
 
-  const summary = useMemo(() => summarizeSocialSection(items), [items]);
+  const { matterItems } = useMemo(
+    () =>
+      buildSidebarSocialBuckets({
+        groups: [],
+        topics,
+        friendsByDeviceId,
+        topicPendingCounts,
+        activeTopicId,
+        isTopicSelectionAllowed,
+      }),
+    [topics, friendsByDeviceId, topicPendingCounts, activeTopicId, isTopicSelectionAllowed],
+  );
+
+  const summary = useMemo(() => summarizeSocialSection(matterItems), [matterItems]);
   const baseWindow = useMemo(
-    () => computeSocialVisibleWindow(items, { visibleLimit, pinUnread }),
-    [items, visibleLimit, pinUnread],
+    () => computeSocialVisibleWindow(matterItems, { visibleLimit, pinUnread: false }),
+    [matterItems, visibleLimit],
   );
   const revealIndex = useMemo(
-    () => (revealTopicId ? items.findIndex((it) => it.topicId === revealTopicId) : -1),
-    [items, revealTopicId],
+    () => (revealTopicId ? matterItems.findIndex((it) => it.topicId === revealTopicId) : -1),
+    [matterItems, revealTopicId],
   );
   const neededRevealLimit =
     revealIndex >= 0 && !baseWindow.visibleItems.some((it) => it.topicId === revealTopicId)
@@ -298,25 +259,28 @@ function SidebarSocialSectionShell({
   const visibleWindow = useMemo(
     () =>
       neededRevealLimit > visibleLimit
-        ? computeSocialVisibleWindow(items, { visibleLimit: neededRevealLimit, pinUnread })
+        ? computeSocialVisibleWindow(matterItems, { visibleLimit: neededRevealLimit, pinUnread: false })
         : baseWindow,
-    [neededRevealLimit, visibleLimit, items, pinUnread, baseWindow],
+    [neededRevealLimit, visibleLimit, matterItems, baseWindow],
   );
   useEffect(() => {
     if (neededRevealLimit > visibleLimit) setVisibleLimit(neededRevealLimit);
   }, [neededRevealLimit, visibleLimit]);
 
-  const canCollapseSection = Boolean(onToggleCollapsed) && totalCount > 0;
-  const isCollapsed = canCollapseSection && collapsed;
+  if (matterItems.length === 0) return null;
+
+  const sectionTitle = L("好友事项", "Friend Threads");
+  const canCollapseSection = Boolean(onToggleMattersCollapsed);
+  const isCollapsed = canCollapseSection && mattersCollapsed;
 
   const handleToggleSection = () => {
-    if (!onToggleCollapsed) return;
-    if (!collapsed) setVisibleLimit(SOCIAL_INITIAL_LIMIT);
-    onToggleCollapsed();
+    if (!onToggleMattersCollapsed) return;
+    if (!mattersCollapsed) setVisibleLimit(SOCIAL_INITIAL_LIMIT);
+    onToggleMattersCollapsed();
   };
 
   return (
-    <div className={`sb-section sb-${sectionKey}-section`}>
+    <div className="sb-section sb-matters-section">
       <div
         className={`sb-section-head${isCollapsed ? " is-collapsed" : ""}${isCollapsed && summary.hasActive ? " has-active-collapsed" : ""}${isCollapsed && (summary.totalUnread > 0 || summary.hasAttention) ? " has-unread-collapsed" : ""}`}
       >
@@ -336,22 +300,21 @@ function SidebarSocialSectionShell({
               <ChevronRight size={11} />
             </span>
             <span className="sb-section-head-title">{sectionTitle}</span>
-            <span className="sb-count">{totalCount}</span>
+            <span className="sb-count">{matterItems.length}</span>
             {isCollapsed && renderSectionSummary(summary)}
           </button>
         ) : (
           <span className="sb-section-head-left">
             <span className="sb-section-head-title">{sectionTitle}</span>
-            {totalCount > 0 && <span className="sb-count">{totalCount}</span>}
+            <span className="sb-count">{matterItems.length}</span>
           </span>
         )}
-        {headerRight}
       </div>
 
       {!isCollapsed && (
         <>
           {visibleWindow.visibleItems.map((item) => (
-            <SidebarSocialRow
+            <SidebarFriendThreadRow
               key={item.key}
               item={item}
               onSelectTopic={onSelectTopic}
@@ -371,102 +334,5 @@ function SidebarSocialSectionShell({
         </>
       )}
     </div>
-  );
-}
-
-export function SidebarCatGroupsSection({
-  groups,
-  myDeviceId,
-  hubAvailable = true,
-  topics,
-  friendsByDeviceId,
-  topicPendingCounts,
-  activeTopicId,
-  isTopicSelectionAllowed,
-  collapsed = false,
-  onToggleCollapsed,
-  mattersCollapsed = false,
-  onToggleMattersCollapsed,
-  onSelectTopic,
-  onOpenTopicContextMenu,
-  onOpenCreateGroup,
-  revealTopicId = null,
-}: SidebarCatGroupsSectionProps) {
-  const { L } = useI18n();
-  const { socialItems, matterItems } = useMemo(
-    () =>
-      buildSidebarSocialBuckets({
-        groups,
-        topics,
-        myDeviceId,
-        friendsByDeviceId,
-        topicPendingCounts,
-        activeTopicId,
-        isTopicSelectionAllowed,
-      }),
-    [
-      groups,
-      topics,
-      myDeviceId,
-      friendsByDeviceId,
-      topicPendingCounts,
-      activeTopicId,
-      isTopicSelectionAllowed,
-    ],
-  );
-
-  // In LAN-only / public-relay-disabled mode with no self-hosted relay hub, hide the empty
-  // group section entirely; if LAN friend chats exist, keep them visible without a dead "+".
-  const showSocialSection = Boolean(onOpenCreateGroup) && (hubAvailable || socialItems.length > 0);
-  const showMattersSection = matterItems.length > 0;
-  if (!showSocialSection && !showMattersSection) return null;
-
-  const socialTitle =
-    !hubAvailable && groups.length === 0
-      ? L("好友对话", "Friend Chats")
-      : L("好友与群聊", "Friends & Groups");
-
-  return (
-    <>
-      {showSocialSection && (
-        <SidebarSocialSectionShell
-          items={socialItems}
-          sectionKey="groups"
-          sectionTitle={socialTitle}
-          collapsed={collapsed}
-          onToggleCollapsed={onToggleCollapsed}
-          onSelectTopic={onSelectTopic}
-          onOpenTopicContextMenu={onOpenTopicContextMenu}
-          revealTopicId={revealTopicId}
-          headerRight={
-            hubAvailable && onOpenCreateGroup ? (
-              <span className="sb-section-head-right">
-                <button
-                  type="button"
-                  className="icon-btn is-xs sb-filter-btn"
-                  title={L("拉一个猫猫群", "Start a Cat Group")}
-                  aria-label={L("拉一个猫猫群", "Start a Cat Group")}
-                  onClick={onOpenCreateGroup}
-                >
-                  <Plus size={13.5} strokeWidth={2} />
-                </button>
-              </span>
-            ) : undefined
-          }
-        />
-      )}
-      {showMattersSection && (
-        <SidebarSocialSectionShell
-          items={matterItems}
-          sectionKey="matters"
-          sectionTitle={L("好友事项", "Friend Threads")}
-          collapsed={mattersCollapsed}
-          onToggleCollapsed={onToggleMattersCollapsed}
-          onSelectTopic={onSelectTopic}
-          onOpenTopicContextMenu={onOpenTopicContextMenu}
-          revealTopicId={revealTopicId}
-        />
-      )}
-    </>
   );
 }

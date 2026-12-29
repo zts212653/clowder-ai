@@ -21,6 +21,7 @@ import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import {
   filterMobileFriends,
+  formatSocialConversationSubtitle,
   formatWeChatTime,
   type MobileSocialConversationItem,
 } from "../../lib/mobileFriends";
@@ -56,42 +57,6 @@ function GroupAvatarPair({ group }: { group: CatGroupView }) {
       </span>
     </span>
   );
-}
-
-function renderConversationSubtitle(
-  item: MobileSocialConversationItem,
-  L: (zh: string, en: string) => string,
-): string {
-  const note = (item.topic?.needsReplyNote || item.topic?.statusNote || "").trim();
-  if (item.kind === "mail") {
-    const sender = item.friend?.name?.trim() || "";
-    if (sender && note) return `${sender} · ${note}`;
-    if (sender) return L(`来自 ${sender}`, `From ${sender}`);
-    return note || L("好友事项", "Friend thread");
-  }
-  if (item.kind === "group" && item.group && !item.isDirect) {
-    const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
-    if (note) return `${base} · ${note}`;
-    const catNames = item.group.members
-      .flatMap((m) => m.cats.map((c) => c.name))
-      .slice(0, 3)
-      .join("、");
-    return catNames ? `${base} · ${catNames}` : base;
-  }
-  if (note) return note;
-  if (item.friend) {
-    const status = item.friend.status === "offline" ? L("离线", "Offline") : L("在线", "Online");
-    const cats = item.friend.cats.map((c) => c.name).slice(0, 2).join("、");
-    return cats ? `${status} · ${L("开放", "Open")} ${cats}` : status;
-  }
-  if (item.group) {
-    const catNames = item.group.members
-      .flatMap((m) => m.cats.map((c) => c.name))
-      .slice(0, 2)
-      .join("、");
-    if (catNames) return catNames;
-  }
-  return L("1 对 1 好友对话", "Direct friend chat");
 }
 
 function renderConversationBadge(item: MobileSocialConversationItem) {
@@ -153,7 +118,7 @@ export function MobileChatsStream({
     <div className="m-bs-group">
       {items.map((item, idx) => {
         const timeLabel = formatWeChatTime(item.activityAt, resolvedLocale);
-        const subText = renderConversationSubtitle(item, L);
+        const subText = formatSocialConversationSubtitle(item, L);
         return (
           <div key={item.key}>
             {idx > 0 && <div className="m-bs-div" />}

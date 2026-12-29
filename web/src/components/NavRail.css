@@ -20,9 +20,17 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 0 0 2px;
+  padding: 2px 0;
   overflow-x: hidden;
   overflow-y: auto;
+}
+
+.nav-rail-sep {
+  width: 18px;
+  height: 1px;
+  flex-shrink: 0;
+  background: var(--hairline-strong);
+  margin: 4px 0;
 }
 
 .nav-rail-bottom {
@@ -69,6 +77,30 @@
 
 .nav-rail-btn.is-selected:focus-visible {
   box-shadow: var(--shadow-island), 0 0 0 2px var(--blue-tint);
+}
+
+.nav-rail-badge {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 0.71429rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+.nav-rail-btn.is-selected .nav-rail-badge {
+  box-shadow: 0 0 0 1.5px var(--paper);
 }
 
 .nav-rail-dot {

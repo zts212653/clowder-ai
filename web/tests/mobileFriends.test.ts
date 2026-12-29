@@ -7,9 +7,18 @@ import {
   computeMobileFriendsBadge,
   filterMobileConversations,
   filterMobileFriends,
+  filterSocialConversations,
+  formatSocialConversationSubtitle,
   formatWeChatTime,
   reconcileMobileFriendsSubTab,
+  reconcileSocialChatFilterOnFocus,
 } from "../src/lib/mobileFriends.ts";
+import {
+  buildFriendsNavTitle,
+  buildWorkspaceNavTitle,
+  getFriendsNavBadgeCount,
+  shouldShowFriendsNavDot,
+} from "../src/lib/navRail.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeFriend(overrides: Partial<FriendView> = {}): FriendView {
@@ -303,4 +312,116 @@ test("applyGroupWorkingUpdate updates only the target group and handles null sna
   assert.ok(next);
   assert.equal(next.groups[0].working?.length, 1);
   assert.equal(next.groups[1].working, undefined);
+});
+
+test("filterSocialConversations and NavRail badge helpers align desktop Friends & Groups hub contracts", () => {
+  const f1 = makeFriend({ deviceId: "dev-f1", name: "Felix", status: "lan" });
+  const gMulti = makeGroup({
+    id: "g-multi",
+    topicId: "tp-multi",
+    name: "核心群",
+    members: [
+      { groupId: "g-multi", deviceId: "dev-me", displayName: "我", cats: [{ id: "c1", name: "斑斑" }], online: true, joinedAt: "" },
+      { groupId: "g-multi", deviceId: "dev-f1", displayName: "Felix", cats: [{ id: "c2", name: "海盐" }], online: true, joinedAt: "" },
+      { groupId: "g-multi", deviceId: "dev-f2", displayName: "Landy", cats: [], online: false, joinedAt: "" },
+    ],
+  });
+  const gDirect = makeGroup({
+    id: "g-direct",
+    topicId: "tp-direct",
+    name: "好友对话",
+    isDirect: true,
+    members: [
+      { groupId: "g-direct", deviceId: "dev-me", displayName: "我", cats: [], online: true, joinedAt: "" },
+      { groupId: "g-direct", deviceId: "dev-f1", displayName: "Felix", cats: [], online: true, joinedAt: "" },
+    ],
+  });
+  const { conversations } = buildMobileFriendSections({
+    groups: [gMulti, gDirect],
+    topics: [
+      makeTopic({ id: "tp-multi", externalKey: "clowder:group:g-multi", unreadCount: 2, statusNote: "审 diff" }),
+      makeTopic({ id: "tp-direct", externalKey: "clowder:group:g-direct", unreadCount: 0 }),
+    ],
+    friends: [f1],
+    myDeviceId: "dev-me",
+  });
+
+  assert.equal(filterSocialConversations(conversations, "all", "").length, 2);
+  assert.deepEqual(filterSocialConversations(conversations, "unread", "").map((x) => x.topicId), ["tp-multi"]);
+  assert.deepEqual(filterSocialConversations(conversations, "group", "").map((x) => x.topicId), ["tp-multi"]);
+  assert.deepEqual(filterSocialConversations(conversations, "direct", "").map((x) => x.topicId), ["tp-direct"]);
+  assert.equal(
+    formatSocialConversationSubtitle(conversations.find((c) => c.topicId === "tp-multi")!, (zh) => zh),
+    "3 人 · 审 diff",
+  );
+
+  // Real last-message previews take priority over member-count fallback and search matches them too.
+  const { conversations: withPreviews } = buildMobileFriendSections({
+    groups: [gMulti, gDirect],
+    topics: [
+      makeTopic({
+        id: "tp-multi",
+        externalKey: "clowder:group:g-multi",
+        lastMessageSender: "Felix",
+        lastMessagePreview: "把 240 行补丁删了",
+      }),
+      makeTopic({
+        id: "tp-direct",
+        externalKey: "clowder:group:g-direct",
+        lastMessageSender: "Felix",
+        lastMessagePreview: "明早看真机结果",
+      }),
+    ],
+    friends: [f1],
+    myDeviceId: "dev-me",
+  });
+  assert.equal(
+    formatSocialConversationSubtitle(withPreviews.find((c) => c.topicId === "tp-multi")!, (zh) => zh),
+    "Felix：把 240 行补丁删了",
+  );
+  // 1:1 direct chat omits redundant peer name prefix when sender equals peer label.
+  assert.equal(
+    formatSocialConversationSubtitle(withPreviews.find((c) => c.topicId === "tp-direct")!, (zh) => zh),
+    "明早看真机结果",
+  );
+  assert.deepEqual(
+    filterMobileConversations(withPreviews, "240 行").map((x) => x.topicId),
+    ["tp-multi"],
+  );
+
+  // External focus into a conversation hidden by active filter or search query relaxes only what hides it.
+  assert.deepEqual(
+    reconcileSocialChatFilterOnFocus({
+      items: withPreviews,
+      activeTopicId: "tp-direct",
+      filter: "group",
+      query: "",
+    }),
+    { filter: "all", query: "" },
+  );
+  assert.deepEqual(
+    reconcileSocialChatFilterOnFocus({
+      items: withPreviews,
+      activeTopicId: "tp-direct",
+      filter: "all",
+      query: "核心群",
+    }),
+    { filter: "all", query: "" },
+  );
+  assert.deepEqual(
+    reconcileSocialChatFilterOnFocus({
+      items: withPreviews,
+      activeTopicId: "tp-multi",
+      filter: "group",
+      query: "",
+    }),
+    { filter: "group", query: "" },
+  );
+
+  assert.equal(getFriendsNavBadgeCount({ friendsUnreadCount: 3, friendsPendingCount: 2 }), 5);
+  assert.equal(shouldShowFriendsNavDot({ friendsUnreadCount: 0, friendsPendingCount: 0, friendsHasAttention: true }), true);
+  assert.equal(shouldShowFriendsNavDot({ friendsUnreadCount: 0, friendsPendingCount: 0, friendsOnlineCount: 4 }), false);
+  assert.match(buildFriendsNavTitle({ friendsUnreadCount: 2, friendsPendingCount: 1 }, false), /2 条未读 · 1 条待同意申请/);
+  assert.match(buildWorkspaceNavTitle(3, false), /3 项待处理/);
+  assert.match(buildWorkspaceNavTitle(0, true), /Workspace/);
 });

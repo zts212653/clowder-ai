@@ -1,4 +1,4 @@
-/* SidebarCatGroups — Option B native 30px single-line sidebar section */
+/* SidebarCatGroups — Friend Threads compact 30px single-line sidebar section */
 
 .sb-group-row-inner {
   width: 100%;
@@ -17,15 +17,6 @@
 
 .sb-group-avas > span {
   display: inline-flex;
-}
-
-.sb-group-avas.is-multi > span:last-child:not(:first-child) {
-  margin-left: -6px;
-}
-
-.sb-group-fallback-ico {
-  color: var(--ink-3);
-  flex-shrink: 0;
 }
 
 .sb-group-working-wrap {

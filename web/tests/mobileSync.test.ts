@@ -640,6 +640,35 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsEmpty, /当前筛选下暂无话题/);
 
+    const chatsFiltered = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: [
+        makeTopic({ id: "t-work", title: "常规项目话题" }),
+        makeTopic({ id: "t-group", title: "猫咖核心群", externalKey: "clowder:group:g1" }),
+        makeTopic({ id: "t-direct", title: "好友 · Felix", externalKey: "clowder:friend:dev-felix" }),
+        makeTopic({ id: "t-matter", title: "好友来信协作事项", externalKey: "clowder:friend-thread:dev-felix:ft1" }),
+      ],
+      projects: [],
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(chatsFiltered, /常规项目话题/);
+    assert.match(chatsFiltered, /好友事项/);
+    assert.match(chatsFiltered, /好友来信协作事项/);
+    assert.doesNotMatch(chatsFiltered, /好友与群聊/);
+    assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
+    assert.doesNotMatch(chatsFiltered, /Felix/);
+
     const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
       hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
       hostDataLoading: true, L, onSelectTopic() {}, setTopicApprovals() {},

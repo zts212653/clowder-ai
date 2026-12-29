@@ -15,6 +15,7 @@ import {
   applyKnownTopicUpdate,
   mergeTopicListByRead,
   mergeTopicsSnapshotList,
+  pickDefaultWorkspaceTopicId,
   reconcileTopicList,
   removeKnownTopicFromCache,
   syncKnownTopicRead,
@@ -31,6 +32,7 @@ export interface UseWorkspaceDataOptions {
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveWorkId: React.Dispatch<React.SetStateAction<string | null>>;
   getCurrentFocusContext: () => FocusContext;
+  isInSocialSpace: () => boolean;
 }
 
 function useTopicReadState(params: {
@@ -149,10 +151,12 @@ function useExternalTopicAndTitles(params: {
   applyFetchedTopic: (fetched: Topic) => void;
   setExternalTopic: React.Dispatch<React.SetStateAction<Topic | null>>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
+  isInSocialSpace: () => boolean;
 }) {
   const {
     activeTopicId, creatingNewTopic, topics, archivedTopics, topicsLoaded,
     topicsRef, externalTopic, externalTopicRef, applyFetchedTopic, setExternalTopic, setActiveTopicId,
+    isInSocialSpace,
   } = params;
   const [extraTopicTitles, setExtraTopicTitles] = useState<Record<string, string>>({});
   const fetchedTopicTitleIdsRef = useRef<Set<string>>(new Set());
@@ -177,12 +181,16 @@ function useExternalTopicAndTitles(params: {
         if (err instanceof ApiError && err.status === 404) {
           setExternalTopic((prev) => (prev?.id === activeTopicId ? null : prev));
           setActiveTopicId((curr) =>
-            curr !== activeTopicId ? curr : (topicsRef.current.find((t) => t.id !== activeTopicId)?.id ?? null),
+            curr !== activeTopicId
+              ? curr
+              : isInSocialSpace()
+                ? null
+                : pickDefaultWorkspaceTopicId(topicsRef.current, activeTopicId),
           );
         }
       });
     return () => { cancelled = true; };
-  }, [activeTopicId, creatingNewTopic, topics, topicsLoaded, setActiveTopicId, setExternalTopic, applyFetchedTopic, externalTopicRef, topicsRef]);
+  }, [activeTopicId, creatingNewTopic, topics, topicsLoaded, setActiveTopicId, setExternalTopic, applyFetchedTopic, externalTopicRef, topicsRef, isInSocialSpace]);
 
   const topicTitles = useMemo(() => {
     const map = new Map<string, string>();
@@ -221,6 +229,7 @@ export function useWorkspaceData({
   setActiveTopicId,
   setActiveWorkId,
   getCurrentFocusContext,
+  isInSocialSpace,
 }: UseWorkspaceDataOptions) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [unassignedTopicGroups, setUnassignedTopicGroups] = useState<string[]>([]);
@@ -290,7 +299,11 @@ export function useWorkspaceData({
       initialTopicsSeededRef.current = true;
       setTopics((prev) => mergeTopicsSnapshotList(prev, activeMerged).filter((t) => !t.archived));
       setArchivedCount(archivedCount);
-      setActiveTopicId((prev) => (prev || creatingNewTopicRef.current ? prev : (activeMerged[0]?.id ?? null)));
+      setActiveTopicId((prev) =>
+        prev || creatingNewTopicRef.current || isInSocialSpace()
+          ? prev
+          : pickDefaultWorkspaceTopicId(activeMerged),
+      );
       setTopicsLoaded(true);
       if (archivedTopicsLoadedRef.current) {
         void refreshArchivedTopics();
@@ -299,7 +312,7 @@ export function useWorkspaceData({
       for (const onFailure of onFailures) onFailure?.(error);
       // Keep topicsLoaded unchanged on transient startup/restart errors.
     }
-  }, [archivedTopicsLoadedRef, creatingNewTopicRef, refreshArchivedTopics, setActiveTopicId, setArchivedCount]);
+  }, [archivedTopicsLoadedRef, creatingNewTopicRef, isInSocialSpace, refreshArchivedTopics, setActiveTopicId, setArchivedCount]);
 
   const refreshTopics = useMemo(
     () => createTopicRefreshCoalescer(runRefreshTopicsOnce),
@@ -331,6 +344,7 @@ export function useWorkspaceData({
   const { topicTitles, ensureTopicTitles } = useExternalTopicAndTitles({
     activeTopicId, creatingNewTopic, topics, archivedTopics, topicsLoaded,
     topicsRef, externalTopic, externalTopicRef, applyFetchedTopic, setExternalTopic, setActiveTopicId,
+    isInSocialSpace,
   });
   const readState = useTopicReadState({
     activeTopicIdRef, knownTopicsRef, lastPingNoteByTopicRef, setTopics, getCurrentFocusContext,

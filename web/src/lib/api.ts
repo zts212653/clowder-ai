@@ -25,6 +25,7 @@ export type { ReqOptions } from "./api/client.ts";
 export {
   FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX,
   isFriendThreadTopic,
+  isSocialChatTopic,
   isSocialFriendMailTopic,
   isSocialSidebarTopic,
 } from "./friendPrivacy.ts";

@@ -1,5 +1,5 @@
 import { SceneRunning } from "../scene/SceneRunning";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useLayoutEffect, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
@@ -80,6 +80,7 @@ export interface TopicWorkbenchPaneProps {
   onMigrationStarted: (topic: Topic) => void;
   onOpenTopic: (topicId: string) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
+  onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
 }
 
 type TopicChatSlotProps = Omit<
@@ -480,10 +481,17 @@ function TopicSceneSlot({
 }
 
 export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
-  const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic } = props;
+  const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic, onChatCanvasMounted } = props;
   const { L } = prefs.i18nCtxValue;
   const [groupInviteOpen, setGroupInviteOpen] = useState(false);
   const [groupFocusSafetyTick, setGroupFocusSafetyTick] = useState(0);
+
+  useLayoutEffect(() => {
+    onChatCanvasMounted?.(activeTopic.id);
+    return () => {
+      onChatCanvasMounted?.(null, activeTopic.id);
+    };
+  }, [activeTopic.id, onChatCanvasMounted]);
 
   const activeGroupId = isGroupTopic(activeTopic) ? groupIdFromTopic(activeTopic) : "";
   const activeGroup = activeGroupId
