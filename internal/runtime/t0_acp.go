@@ -24,7 +24,13 @@ func (r *CopilotRunner) Run(ctx context.Context, req RunRequest) (RunHandle, err
 	return (&ACPRunner{Binary: bin, Args: []string{"--acp", "--allow-all"}}).Run(ctx, req)
 }
 
-// CursorRunner runs Cursor Agent CLI via native ACP (`cursor-agent acp`).
+// cursorACPArgs launches Cursor Agent CLI as an ACP server with workspace trust enabled.
+// Cursor CLI defines --trust as a parent-level flag that must precede the `acp` subcommand
+// (flags placed after `acp` are ignored by the subcommand); --trust grants workspace trust
+// only without escalating to --yolo / --force tool auto-approval.
+var cursorACPArgs = []string{"--trust", "acp"}
+
+// CursorRunner runs Cursor Agent CLI via native ACP (`cursor-agent --trust acp`).
 type CursorRunner struct{ Binary string }
 
 func (r *CursorRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) {
@@ -36,7 +42,7 @@ func (r *CursorRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 			bin = "cursor-agent"
 		}
 	}
-	return (&ACPRunner{Binary: bin, Args: []string{"acp"}}).Run(ctx, req)
+	return (&ACPRunner{Binary: bin, Args: cursorACPArgs}).Run(ctx, req)
 }
 
 // QwenRunner runs Qwen Code CLI via native ACP (`qwen --acp --yolo`).
@@ -114,7 +120,7 @@ func probeCopilotModels(ctx context.Context, binPath string) (probedModelsResult
 }
 
 func probeCursorModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
-	return ProbeACPModels(ctx, binPath, []string{"acp"}, 15*time.Second)
+	return ProbeACPModels(ctx, binPath, cursorACPArgs, 15*time.Second)
 }
 
 func probeQwenModels(ctx context.Context, binPath string) (probedModelsResult, bool) {

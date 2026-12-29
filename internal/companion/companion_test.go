@@ -16,6 +16,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -263,9 +264,12 @@ func TestProactiveGateAndDeltaOrganize(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateMessage: %v", err)
 	}
-	var seenPrompt string
+	var seenPrompt, seenCwd string
 	sr.fn = func(ctx context.Context, req runtime.RunRequest) {
-		seenPrompt = req.Prompt
+		seenPrompt, seenCwd = req.Prompt, req.Cwd
+		if entries, err := os.ReadDir(req.Cwd); err != nil || len(entries) != 0 {
+			t.Errorf("organizer cwd %q must be an existing empty dir: entries=%d err=%v", req.Cwd, len(entries), err)
+		}
 		txt := "坚持无冻结原语，不加补丁刷分。"
 		_, _ = mgr.UpdateMemory(ctx, "northstar", UpdateMemoryInput{Content: &txt, ByAgent: true})
 		mgr.RecordAgentProfileUpdated("codex")
@@ -279,6 +283,12 @@ func TestProactiveGateAndDeltaOrganize(t *testing.T) {
 	}
 	if !res2.Ran || sr.calls != 1 || !strings.Contains(seenPrompt, "我绝对不要冻结补丁刷分") {
 		t.Fatalf("expected organize to run on delta, res=%+v calls=%d", res2, sr.calls)
+	}
+	if home, _ := os.UserHomeDir(); !strings.HasPrefix(filepath.Base(seenCwd), "clowder-companion-organize-") || procutil.SamePath(seenCwd, home) || procutil.SamePath(seenCwd, mgr.Dir()) || procutil.SamePath(seenCwd, os.TempDir()) {
+		t.Fatalf("organizer cwd %q must be an isolated temp dir (not home/companion/temp root)", seenCwd)
+	}
+	if _, err := os.Stat(seenCwd); !os.IsNotExist(err) {
+		t.Fatalf("organizer workdir %q was not cleaned up: err=%v", seenCwd, err)
 	}
 
 	if len(res2.UpdatedProfileIDs) != 1 || res2.UpdatedProfileIDs[0] != "codex" {
@@ -2036,6 +2046,13 @@ func TestOrganizerContextOverflow(t *testing.T) {
 		msg, _ := formatOrganizeFailure(loc, errors.New("context_length_exceeded"))
 		if !strings.Contains(msg, term) {
 			t.Errorf("%s: %s", loc, msg)
+		}
+	}
+	trustErr := errors.New(`acp session/new: Invalid request: Workspace Trust Required: C:\Users\Administrator is not trusted.`)
+	for loc, term := range map[i18n.Locale]string{i18n.LocaleEn: "trusted", i18n.LocaleZhCN: "信任"} {
+		msg, _ := formatOrganizeFailure(loc, trustErr)
+		if !strings.Contains(msg, term) {
+			t.Errorf("%s trust error msg = %q, want %q", loc, msg, term)
 		}
 	}
 }

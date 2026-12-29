@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
@@ -63,6 +65,12 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 			if s.ID == "pi" && !strings.Contains(string(raw), "--append-system-prompt") {
 				t.Fatal("missing resumed system prompt file")
 			}
+			if s.ID == "cursor" {
+				got := string(raw)
+				if !strings.HasSuffix(got, " --trust acp") || strings.Contains(got, "--yolo") || strings.Contains(got, "--force") {
+					t.Fatalf("cursor runner args must pass --trust before acp without --yolo/--force, got %q", got)
+				}
+			}
 		})
 		mode := SystemPromptUserPrepend
 		steer := false
@@ -97,6 +105,33 @@ func runParityHelper(mode string) {
 	if mode == "dsh-env" {
 		if err := os.WriteFile(os.Getenv("PARITY_FILE"), []byte(os.Getenv("DSH_PERMISSION_MODE")), 0600); err != nil {
 			panic(err)
+		}
+		return
+	}
+	if mode == "cursor-probe" {
+		wd, _ := os.Getwd()
+		scan := bufio.NewScanner(os.Stdin)
+		for scan.Scan() {
+			var q struct {
+				ID     int
+				Method string
+				Params struct {
+					Cwd string `json:"cwd"`
+				}
+			}
+			if json.Unmarshal(scan.Bytes(), &q) != nil {
+				os.Exit(2)
+			}
+			reply := func(result string) { fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", q.ID, result) }
+			switch q.Method {
+			case "initialize":
+				reply(`{"protocolVersion":1}`)
+			case "session/new":
+				if p := os.Getenv("PARITY_FILE"); p != "" {
+					_ = os.WriteFile(p, []byte(strings.Join(os.Args[1:], " ")+"\n"+wd+"\n"+q.Params.Cwd), 0o600)
+				}
+				reply(`{"sessionId":"cur-1","configOptions":[{"id":"model","category":"model","currentValue":"auto","options":[{"value":"auto","name":"Auto"},{"value":"claude-4.5-sonnet","name":"Claude 4.5 Sonnet"}]}]}`)
+			}
 		}
 		return
 	}
@@ -421,5 +456,52 @@ func TestACPSessionAndSteerBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProbeCursorModelsArgsAndIsolatedWorkDir(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(t.TempDir(), "probe.txt")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ctx = withProbeEnv(ctx, ProbeEnvOverrides{ExtraEnv: map[string]string{
+		"GO_PARITY_HELPER": "cursor-probe",
+		"PARITY_FILE":      outPath,
+	}})
+
+	probed, ok := probeCursorModels(ctx, exe)
+	if !ok || probed.DefaultModel != "auto" || len(probed.Options) != 2 {
+		t.Fatalf("probeCursorModels = (ok=%v, %+v), want 2 options with default auto", ok, probed)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read probe trace: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("unexpected probe trace: %q", string(raw))
+	}
+	gotArgs, gotProcWD, gotParamCwd := lines[0], lines[1], lines[2]
+	if gotArgs != "--trust acp" {
+		t.Fatalf("cursor probe args = %q, want %q", gotArgs, "--trust acp")
+	}
+	if !procutil.SamePath(gotProcWD, gotParamCwd) {
+		t.Fatalf("probe process cwd %q != session/new cwd %q", gotProcWD, gotParamCwd)
+	}
+	if !strings.HasPrefix(filepath.Base(gotParamCwd), "clowder-probe-") {
+		t.Fatalf("probe cwd %q is not an isolated clowder-probe-* dir", gotParamCwd)
+	}
+	if hostWD, err := os.Getwd(); err == nil && procutil.SamePath(gotParamCwd, hostWD) {
+		t.Fatalf("probe cwd %q inherited server process cwd %q", gotParamCwd, hostWD)
+	}
+	if home, err := os.UserHomeDir(); err == nil && procutil.SamePath(gotParamCwd, home) {
+		t.Fatalf("probe cwd %q must not be user home dir", gotParamCwd)
+	}
+	if _, err := os.Stat(gotParamCwd); !os.IsNotExist(err) {
+		t.Fatalf("probe workdir %q was not cleaned up: err=%v", gotParamCwd, err)
 	}
 }

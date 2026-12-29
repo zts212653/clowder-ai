@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os"
 	"sort"
 	"strings"
 )
@@ -84,10 +83,11 @@ func probeGrokModelsViaACPInit(ctx context.Context, binPath string) (probedModel
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 
-	cwd, _ := os.Getwd()
-	if cwd == "" {
-		cwd = os.TempDir()
+	cwd, cleanupDir, err := newProbeWorkDir()
+	if err != nil {
+		return probedModelsResult{}, false
 	}
+	defer cleanupDir()
 
 	conn, err := startJSONRPCConn(tctx, binPath, []string{"agent", "--no-leader", "stdio"}, cwd, probeEnvForContext(tctx), nil, jsonrpcHandlers{})
 	if err != nil {

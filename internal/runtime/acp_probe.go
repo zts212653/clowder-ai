@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
@@ -39,20 +40,57 @@ func ApplyExtraEnv(base []string, extra map[string]string, strip ...string) []st
 	return out
 }
 
+// newProbeWorkDir creates a private empty directory for non-interactive CLI probes
+// so they never inherit the server process cwd (such as a Windows install directory)
+// or the user's home directory.
+func newProbeWorkDir() (string, func(), error) {
+	raw, err := os.MkdirTemp("", "clowder-probe-*")
+	if err != nil {
+		return "", nil, err
+	}
+	dir := raw
+	if resolved, rerr := procutil.EvalPath(raw); rerr == nil && resolved != "" {
+		dir = resolved
+	}
+	return dir, func() { _ = procutil.RemoveAll(raw) }, nil
+}
+
+// ProbeACPModels queries a standard ACP stdio CLI via `initialize` + `session/new` to discover
+// available models and the active default model. Used by built-in ACP harnesses and plugins.
+func ProbeACPModels(ctx context.Context, binPath string, args []string, initTimeout time.Duration) (ProbedModelsResult, bool) {
+	return probeACPModelsCore(ctx, binPath, args, initTimeout, nil)
+}
+
 // probeACPModels connects to a stdio ACP agent, creates a disposable session,
 // and parses advertised model / effort options from session/new metadata.
 func probeACPModels(ctx context.Context, binary string, args []string, extraEnv ...map[string]string) (probedModelsResult, bool) {
-	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
+	var extra map[string]string
+	if len(extraEnv) > 0 {
+		extra = extraEnv[0]
+	}
+	return probeACPModelsCore(ctx, binary, args, modelProbeTimeout, extra)
+}
+
+func probeACPModelsCore(ctx context.Context, binary string, args []string, initTimeout time.Duration, extraEnv map[string]string) (probedModelsResult, bool) {
+	if strings.TrimSpace(binary) == "" {
+		return probedModelsResult{}, false
+	}
+	timeout := initTimeout
+	if timeout <= 0 {
+		timeout = modelProbeTimeout
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cwd, _ := os.Getwd()
-	if cwd == "" {
-		cwd = os.TempDir()
+	cwd, cleanupDir, err := newProbeWorkDir()
+	if err != nil {
+		return probedModelsResult{}, false
 	}
+	defer cleanupDir()
 
-	env := probeEnvForContext(ctx)
-	if len(extraEnv) > 0 && len(extraEnv[0]) > 0 {
-		env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(env, extraEnv[0]))
+	env := probeEnvForContext(tctx)
+	if len(extraEnv) > 0 {
+		env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(env, extraEnv))
 	}
 
 	conn, err := startJSONRPCConn(tctx, binary, args, cwd, env, nil, jsonrpcHandlers{})
@@ -93,7 +131,8 @@ func parseACPSessionModels(raw json.RawMessage) (probedModelsResult, bool) {
 
 	if modelOpt := findACPConfigOption(meta.ConfigOptions, "model"); modelOpt != nil {
 		appendACPConfigModelOptions(&res, modelOpt, efforts, defaultEffort)
-	} else if meta.Models != nil {
+	}
+	if len(res.Options) == 0 && meta.Models != nil {
 		appendACPFlatModelOptions(&res, meta.Models, efforts, defaultEffort)
 	}
 

@@ -45,7 +45,13 @@ func probeCodexModels(ctx context.Context, binPath string) (probedModelsResult, 
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 
-	conn, err := startJSONRPCConn(tctx, binPath, []string{"app-server", "--stdio"}, "", probeEnvForContext(tctx), nil, jsonrpcHandlers{})
+	cwd, cleanupDir, err := newProbeWorkDir()
+	if err != nil {
+		return probedModelsResult{}, false
+	}
+	defer cleanupDir()
+
+	conn, err := startJSONRPCConn(tctx, binPath, []string{"app-server", "--stdio"}, cwd, probeEnvForContext(tctx), nil, jsonrpcHandlers{})
 	if err != nil {
 		return probedModelsResult{}, false
 	}

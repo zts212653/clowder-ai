@@ -112,50 +112,6 @@ func probeEnvForContext(ctx context.Context) []string {
 	return env
 }
 
-// ProbeACPModels queries a standard ACP stdio CLI via `initialize` + `session/new` to discover
-// available models and the active default model. Used as the zero-code fallback for ACP plugins.
-func ProbeACPModels(ctx context.Context, binPath string, args []string, initTimeout time.Duration) (ProbedModelsResult, bool) {
-	if strings.TrimSpace(binPath) == "" {
-		return ProbedModelsResult{}, false
-	}
-	timeout := initTimeout
-	if timeout <= 0 {
-		timeout = modelProbeTimeout
-	}
-	tctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cwd, _ := os.Getwd()
-	if cwd == "" {
-		cwd = os.TempDir()
-	}
-	conn, err := startJSONRPCConn(tctx, binPath, args, cwd, probeEnvForContext(tctx), nil, jsonrpcHandlers{})
-	if err != nil {
-		return ProbedModelsResult{}, false
-	}
-	defer closeJSONRPCProbe(conn, cancel)
-	if _, err := conn.Call(tctx, "initialize", map[string]any{
-		"protocolVersion":    1,
-		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "clowder-probe", "version": "2.0"},
-	}); err != nil {
-		return ProbedModelsResult{}, false
-	}
-	raw, err := conn.Call(tctx, "session/new", map[string]any{
-		"cwd":        cwd,
-		"mcpServers": []any{},
-	})
-	if err != nil {
-		return ProbedModelsResult{}, false
-	}
-	var meta acpSessionMeta
-	if json.Unmarshal(raw, &meta) != nil || meta.Models == nil || len(meta.Models.AvailableModels) == 0 {
-		return ProbedModelsResult{}, false
-	}
-	var res ProbedModelsResult
-	appendACPFlatModelOptions(&res, meta.Models, nil, "")
-	return res, len(res.Options) > 0
-}
-
 // startProbeCmd launches a short-lived CLI probe in its own process group so
 // cancelling/cleaning up never leaks orphaned child processes.
 func startProbeCmd(ctx context.Context, binPath string, args ...string) (*exec.Cmd, func()) {
@@ -217,6 +173,12 @@ func probeClaudeModels(ctx context.Context, binPath string) (probedModelsResult,
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 
+	cwd, cleanupDir, err := newProbeWorkDir()
+	if err != nil {
+		return probedModelsResult{}, false
+	}
+	defer cleanupDir()
+
 	cmd, cleanup := startProbeCmd(
 		tctx, binPath,
 		"-p",
@@ -224,6 +186,7 @@ func probeClaudeModels(ctx context.Context, binPath string) (probedModelsResult,
 		"--output-format", "stream-json",
 		"--verbose",
 	)
+	cmd.Dir = cwd
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return probedModelsResult{}, false

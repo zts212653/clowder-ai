@@ -73,6 +73,13 @@ var (
 		"eacces",
 	}
 
+	workspaceTrustErrorPatterns = []string{
+		"workspace trust required",
+		"workspace is not trusted",
+		"folder is not trusted",
+		"directory is not trusted",
+	}
+
 	contextOverflowPatterns = []string{
 		"context_length_exceeded",
 		"context_window_exceeded",
@@ -364,6 +371,15 @@ func ClassifyRuntimeError(err error, errText string) ClassifiedError {
 }
 
 func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure bool) (ClassifiedError, bool) {
+	// Fatal: workspace/folder trust gate rejected non-interactive startup.
+	if containsAny(lower, workspaceTrustErrorPatterns...) {
+		return ClassifiedError{
+			Kind:    ErrorKindPermission,
+			Summary: "工作目录未获 CLI 信任",
+			Hint:    "请确认对应 CLI 已信任当前工作目录，或使用支持非交互信任的启动参数",
+		}, true
+	}
+
 	// Fatal: CLI missing or explicit permission rejection.
 	if containsAny(lower, permissionErrorPatterns...) {
 		return ClassifiedError{
