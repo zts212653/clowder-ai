@@ -22,10 +22,34 @@ import { readCachedUIStyle } from "./lib/uiStyle";
 import { desktopBridgeFetch, getDesktopBridgeInfo } from "./lib/desktopBridge";
 import { clearResetStorage } from "./lib/factoryReset";
 import { onResetAccepted } from "./lib/factoryReset";
+import {
+  closeIcedAmericanoEasterEgg,
+  getIcedAmericanoState,
+  subscribeIcedAmericanoState,
+} from "./lib/icedAmericanoEasterEgg";
 
 const MobileRelayApp = lazy(() =>
   import("./components/mobile/MobileRelayApp").then((m) => ({ default: m.MobileRelayApp })),
 );
+const IcedAmericanoEasterEgg = lazy(() =>
+  import("./components/IcedAmericanoEasterEgg").then((m) => ({
+    default: m.IcedAmericanoEasterEgg,
+  })),
+);
+
+function IcedAmericanoEasterEggHost() {
+  const state = useSyncExternalStore(
+    subscribeIcedAmericanoState,
+    getIcedAmericanoState,
+    getIcedAmericanoState,
+  );
+  if (!state.open) return null;
+  return (
+    <Suspense fallback={null}>
+      <IcedAmericanoEasterEgg session={state.session} onClose={closeIcedAmericanoEasterEgg} />
+    </Suspense>
+  );
+}
 
 function RootEntry() {
   const [boot, setBoot] = useState<{
@@ -90,6 +114,7 @@ async function bootstrap() {
     <StrictMode>
       <ErrorBoundary>
         <RootEntry />
+        <IcedAmericanoEasterEggHost />
       </ErrorBoundary>
     </StrictMode>,
   );

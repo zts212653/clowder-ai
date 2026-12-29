@@ -762,6 +762,15 @@ button.md-loop-ref:hover {
   -webkit-user-select: text;
 }
 
+.md-cat-emote.is-easter-trigger {
+  touch-action: manipulation;
+  transition: transform 0.16s ease;
+}
+
+.md-cat-emote.is-easter-pop {
+  transform: scale(1.18) rotate(-7deg);
+}
+
 /* Images: inline-block by default (GitHub parity for badges, <p align="center">, and explicit width/height) */
 .md-img {
   display: inline-block;

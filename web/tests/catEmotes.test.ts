@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import {
   CAT_EMOTES,
   CAT_EMOTE_BY_CODE,
+  ICED_COFFEE_EMOTE_ID,
   SYSTEM_EMOJIS,
   backspaceEmoteOrChar,
+  getVisibleCatEmotes,
   isStickerOnlyMessage,
   splitTextWithCatEmotes,
 } from "../src/lib/catEmotes.ts";
@@ -15,9 +17,13 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
 
-test("all 50 cozy cat emotes have unique codes and matching WebP files on disk", () => {
-  assert.equal(CAT_EMOTES.length, 50);
-  assert.equal(CAT_EMOTE_BY_CODE.size, 50);
+test("all cozy cat emotes (50 default + 1 secret) have unique codes and matching WebP files on disk", () => {
+  assert.equal(CAT_EMOTES.length, 51);
+  assert.equal(CAT_EMOTE_BY_CODE.size, 51);
+  assert.equal(getVisibleCatEmotes().length, 50);
+  assert.equal(getVisibleCatEmotes(new Set([ICED_COFFEE_EMOTE_ID])).length, 51);
+  assert.ok(!getVisibleCatEmotes().some((e) => e.id === ICED_COFFEE_EMOTE_ID));
+  assert.ok(getVisibleCatEmotes(new Set([ICED_COFFEE_EMOTE_ID])).some((e) => e.id === ICED_COFFEE_EMOTE_ID));
   const ids = new Set<string>();
   for (const em of CAT_EMOTES) {
     assert.ok(!ids.has(em.id), `duplicate emote id ${em.id}`);
@@ -31,20 +37,21 @@ test("all 50 cozy cat emotes have unique codes and matching WebP files on disk",
   assert.ok(SYSTEM_EMOJIS.length >= 40);
 });
 
-test("splitTextWithCatEmotes parses known shortcodes and leaves unknown brackets untouched", () => {
+test("splitTextWithCatEmotes parses known shortcodes (including secret [冰美式]) and leaves unknown brackets untouched", () => {
   assert.equal(splitTextWithCatEmotes("plain text without brackets"), null);
   assert.equal(splitTextWithCatEmotes("array[0] and [unknown] stay literal"), null);
 
-  const segs = splitTextWithCatEmotes("早安[捂脸][旺猫] 喝杯[喝咖啡] [not-an-emote]!");
+  const segs = splitTextWithCatEmotes("早安[捂脸][旺猫] 喝杯[喝咖啡][冰美式] [not-an-emote]!");
   assert.ok(segs);
   assert.deepEqual(
     segs.map((s) => (s.kind === "text" ? s.text : s.emote.id)),
-    ["早安", "facepalm", "smirk", " 喝杯", "coffee", " [not-an-emote]!"],
+    ["早安", "facepalm", "smirk", " 喝杯", "coffee", "iced-coffee", " [not-an-emote]!"],
   );
 });
 
 test("backspaceEmoteOrChar deletes an entire known shortcode atomically", () => {
   assert.equal(backspaceEmoteOrChar("哈哈[捂脸]"), "哈哈");
+  assert.equal(backspaceEmoteOrChar("来杯[冰美式]"), "来杯");
   assert.equal(backspaceEmoteOrChar("哈哈[未知]"), "哈哈[未知");
   assert.equal(backspaceEmoteOrChar("hi😂"), "hi");
   assert.equal(backspaceEmoteOrChar(""), "");

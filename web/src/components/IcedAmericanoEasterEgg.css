@@ -1,0 +1,230 @@
+.ia-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 14px;
+  background: rgba(34, 24, 17, 0.58);
+  overflow-y: auto;
+  overflow-x: hidden;
+  animation: ia-fade-in 0.18s ease-out;
+}
+
+.ia-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(94vw, 412px);
+  max-height: 100%;
+  color: #4b3527;
+}
+
+.ia-top-controls {
+  position: fixed;
+  top: max(14px, var(--safe-top));
+  right: 14px;
+  z-index: 262;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ia-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255, 251, 242, 0.22);
+  border-radius: 50%;
+  background: rgba(48, 36, 28, 0.72);
+  color: #fffaf0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.ia-icon-btn:hover {
+  background: rgba(48, 36, 28, 0.9);
+}
+
+.ia-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.ia-stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(92vw, 372px);
+  padding: 18px 18px 20px;
+  border-radius: 22px;
+  background: radial-gradient(ellipse at 50% 42%, #fffcf6 0%, #fcf7ec 55%, #f4eddd 100%);
+  box-shadow: 0 22px 54px rgba(24, 16, 10, 0.34);
+  overflow: hidden;
+}
+
+.ia-making-stage {
+  width: min(84vw, 326px, 62svh);
+  overflow: visible;
+}
+
+.ia-making-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.ia-making-caption {
+  margin: 8px 0 0;
+  font-size: 0.93rem;
+  font-weight: 500;
+  color: #775d47;
+  letter-spacing: 0.4px;
+}
+
+.ia-done-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(92vw, 366px);
+}
+
+.ia-unlock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 999px;
+  background: #fffdf6;
+  border: 1px solid rgba(53, 96, 82, 0.22);
+  color: #2f5548;
+  font-size: 0.89rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(28, 19, 12, 0.2);
+}
+
+.ia-unlock-img {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.ia-ticket-wrap {
+  width: min(88vw, 344px, calc((100svh - 178px) * 0.693));
+  min-width: min(82vw, 258px);
+  cursor: pointer;
+  touch-action: manipulation;
+  transform: rotate(-1.25deg);
+  filter: drop-shadow(1px 3px 4px rgba(52, 31, 15, 0.2)) drop-shadow(0 18px 34px rgba(24, 15, 8, 0.34));
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ia-ticket-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ia-pr-link {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.ia-pr-link:hover text,
+.ia-pr-link:focus-visible text {
+  fill: #1f4539;
+  text-decoration: underline;
+}
+
+.ia-flip-hint {
+  margin: 12px 0 0;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(34, 24, 17, 0.48);
+  font-size: 0.86rem;
+  color: #fffaf0;
+  text-align: center;
+}
+
+.ia-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ia-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 250, 240, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 252, 245, 0.94);
+  color: #4a3425;
+  font-size: 0.93rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 12px rgba(24, 16, 10, 0.2);
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.ia-btn:hover {
+  background: #ffffff;
+}
+
+.ia-btn:active {
+  transform: scale(0.96);
+}
+
+.ia-btn.is-primary {
+  border-color: transparent;
+  background: #356052;
+  color: #fffdf5;
+}
+
+.ia-btn.is-primary:hover {
+  background: #284c40;
+}
+
+.ia-export-only {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+@keyframes ia-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ia-backdrop {
+    animation: none;
+  }
+  .ia-btn,
+  .ia-icon-btn {
+    transition: none;
+  }
+}

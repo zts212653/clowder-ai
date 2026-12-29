@@ -4,9 +4,15 @@ export interface CatEmote {
   readonly name: string;
   readonly nameEn: string;
   readonly url: string;
+  readonly secret?: boolean;
 }
 
-const CAT_EMOTE_SPECS: ReadonlyArray<readonly [id: string, name: string, nameEn: string]> = [
+export const COFFEE_EMOTE_ID = "coffee";
+export const ICED_COFFEE_EMOTE_ID = "iced-coffee";
+
+const CAT_EMOTE_SPECS: ReadonlyArray<
+  readonly [id: string, name: string, nameEn: string, secret?: boolean]
+> = [
   // Joy & warmth (11)
   ["smile", "猫笑", "Happy Cat"],
   ["facepalm", "捂脸", "Facepalm"],
@@ -58,23 +64,36 @@ const CAT_EMOTE_SPECS: ReadonlyArray<readonly [id: string, name: string, nameEn:
   ["fish", "摸鱼", "Slacking"],
   ["code", "敲代码", "Coding"],
   ["coffee", "喝咖啡", "Coffee"],
+  ["iced-coffee", "冰美式", "Iced Americano", true],
   ["idea", "灵感", "Eureka"],
   ["bug", "找Bug", "Bug Hunt"],
   ["surrender", "投降", "Surrender"],
   ["drool", "馋", "Drooling"],
 ];
 
-export const CAT_EMOTES: readonly CatEmote[] = CAT_EMOTE_SPECS.map(([id, name, nameEn]) => ({
-  id,
-  code: `[${name}]`,
-  name,
-  nameEn,
-  url: `/emotes/cozy-cat/${id}.webp`,
-}));
+export const CAT_EMOTES: readonly CatEmote[] = CAT_EMOTE_SPECS.map(
+  ([id, name, nameEn, secret]) => ({
+    id,
+    code: `[${name}]`,
+    name,
+    nameEn,
+    url: `/emotes/cozy-cat/${id}.webp`,
+    ...(secret ? { secret: true } : {}),
+  }),
+);
 
 export const CAT_EMOTE_BY_CODE: ReadonlyMap<string, CatEmote> = new Map(
   CAT_EMOTES.map((e) => [e.code, e]),
 );
+
+const DEFAULT_VISIBLE_CAT_EMOTES: readonly CatEmote[] = CAT_EMOTES.filter((e) => !e.secret);
+
+export function getVisibleCatEmotes(unlockedSecretIds?: ReadonlySet<string>): readonly CatEmote[] {
+  if (!unlockedSecretIds || unlockedSecretIds.size === 0) {
+    return DEFAULT_VISIBLE_CAT_EMOTES;
+  }
+  return CAT_EMOTES.filter((e) => !e.secret || unlockedSecretIds.has(e.id));
+}
 
 export const SYSTEM_EMOJIS: readonly string[] = [
   "😂", "🥹", "🤣", "😊", "😎", "🤔", "🫠", "😭",

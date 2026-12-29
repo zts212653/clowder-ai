@@ -1,5 +1,5 @@
 import { ArrowUp, Cat, Delete, Heart, Plus, Smile, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   getCachedStickers,
   hasLoadedStickers,
@@ -8,12 +8,17 @@ import {
   type LocalSticker,
 } from "../lib/api";
 import {
-  CAT_EMOTES,
   CAT_EMOTE_BY_CODE,
+  ICED_COFFEE_EMOTE_ID,
   SYSTEM_EMOJIS,
+  getVisibleCatEmotes,
   loadRecentEmotes,
   recordRecentEmote,
 } from "../lib/catEmotes";
+import {
+  isIcedAmericanoUnlocked,
+  subscribeIcedAmericanoUnlocked,
+} from "../lib/icedAmericanoEasterEgg";
 import { useI18n } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import { RelayImage } from "./RelayImage";
@@ -295,6 +300,8 @@ function EmojiPickerFooter({
   );
 }
 
+const UNLOCKED_ICED_COFFEE_SET: ReadonlySet<string> = new Set([ICED_COFFEE_EMOTE_ID]);
+
 function EmotesGridTab({
   kind,
   recent,
@@ -307,6 +314,15 @@ function EmotesGridTab({
   onHover: (label: string) => void;
 }) {
   const { L, isEn } = useI18n();
+  const icedUnlocked = useSyncExternalStore(
+    subscribeIcedAmericanoUnlocked,
+    isIcedAmericanoUnlocked,
+    () => false,
+  );
+  const visibleCatEmotes = useMemo(
+    () => getVisibleCatEmotes(icedUnlocked ? UNLOCKED_ICED_COFFEE_SET : undefined),
+    [icedUnlocked],
+  );
   return (
     <>
       <EmoteRecentSection recent={recent} onInsert={onInsert} onHover={onHover} />
@@ -314,10 +330,10 @@ function EmotesGridTab({
         <div className="ep-section">
           <div className="ep-sec-head">
             <span>{L("猫咖小猫", "Clowder Cats")}</span>
-            <span>{CAT_EMOTES.length}</span>
+            <span>{visibleCatEmotes.length}</span>
           </div>
           <div className="ep-cat-grid">
-            {CAT_EMOTES.map((em) => {
+            {visibleCatEmotes.map((em) => {
               const label = isEn ? em.nameEn : em.name;
               return (
                 <button
