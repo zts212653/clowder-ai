@@ -334,15 +334,66 @@ test("workspace/social routing separates friend/group chats from regular topics 
   assert.equal(selectionAfterDelete([groupT, workT], "t-grp"), null);
   assert.equal(selectionAfterDelete([workT, workT2], "t-grp-already-pruned", true), null);
 
-  // Manual mark-unread keeps list row unread and NavRail/tab badge counts strictly identical.
+  // Manual mark-unread keeps list row unread and NavRail/tab badge counts strictly identical,
+  // even while the group is actively viewed.
   const openGroup = makeGroup({ id: "g-open", topicId: "t-grp" });
   const { socialItems: manualItems } = buildSidebarSocialBuckets({
     groups: [openGroup],
     topics: [{ ...groupT, unreadCount: 0 }],
     activeTopicId: "t-grp",
+    activeViewedTopicId: "t-grp",
     isTopicSelectionAllowed: true,
     manuallyUnreadTopicId: "t-grp",
   });
   assert.equal(manualItems[0].unread, 1);
   assert.equal(computeMobileFriendsBadge(manualItems, 0).unreadMessages, 1);
+
+  // Actively viewing a group suppresses incoming unread and @-mention badges across list/tab/NavRail,
+  // while keeping errors, pending approvals, and unfocused/unmounted views visible.
+  const { socialItems: viewedGroup } = buildSidebarSocialBuckets({
+    groups: [openGroup],
+    topics: [{ ...groupT, unreadCount: 3, status: "needs_reply" }],
+    activeTopicId: "t-grp",
+    activeViewedTopicId: "t-grp",
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(viewedGroup[0].unread, 0);
+  assert.equal(viewedGroup[0].isNeedsReply, false);
+  assert.equal(viewedGroup[0].hasAttention, false);
+  assert.equal(computeMobileFriendsBadge(viewedGroup, 0).total, 0);
+
+  const { socialItems: viewedWithApproval } = buildSidebarSocialBuckets({
+    groups: [openGroup],
+    topics: [{ ...groupT, unreadCount: 2, status: "error" }],
+    topicPendingCounts: new Map([["t-grp", 1]]),
+    activeTopicId: "t-grp",
+    activeViewedTopicId: "t-grp",
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(viewedWithApproval[0].unread, 0);
+  assert.equal(viewedWithApproval[0].isError, true);
+  assert.equal(viewedWithApproval[0].pendingApprovals, 1);
+  assert.equal(viewedWithApproval[0].hasAttention, true);
+
+  const { socialItems: unfocusedGroup } = buildSidebarSocialBuckets({
+    groups: [openGroup],
+    topics: [{ ...groupT, unreadCount: 2, status: "needs_reply" }],
+    activeTopicId: "t-grp",
+    activeViewedTopicId: null,
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(unfocusedGroup[0].unread, 2);
+  assert.equal(unfocusedGroup[0].isNeedsReply, true);
+  assert.equal(computeMobileFriendsBadge(unfocusedGroup, 0).total, 2);
+
+  // Active friend-thread (好友事项) suppresses plain unread while keeping needs_reply visible.
+  const { matterItems: viewedMatter } = buildSidebarSocialBuckets({
+    groups: [],
+    topics: [{ ...matterT, unreadCount: 2, status: "needs_reply" }],
+    activeTopicId: "t-mat",
+    activeViewedTopicId: "t-mat",
+    isTopicSelectionAllowed: true,
+  });
+  assert.equal(viewedMatter[0].unread, 0);
+  assert.equal(viewedMatter[0].isNeedsReply, true);
 });

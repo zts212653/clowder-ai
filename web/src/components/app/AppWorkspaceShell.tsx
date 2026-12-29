@@ -200,6 +200,7 @@ function AppSidebarSlot({
         onEnsureArchivedTopics={workspace.ensureArchivedTopicsLoaded}
         agents={workspace.agents}
         activeTopicId={nav.activeTopicId}
+        activeViewedTopicId={windowState.activeViewedTopicId}
         chatViewActive={nav.chatViewActive}
         newTopicActive={nav.showDraftCanvas}
         inboxActive={nav.inboxOpen}
