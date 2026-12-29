@@ -569,11 +569,24 @@ func TestApprovalFieldLimitCompatibilityAndEnforcement(t *testing.T) {
 		t.Fatalf("migration.import_providers metadata not replaced cleanly: %+v", migCreated)
 	}
 
-	// 4. Decision cards accept valid input and reject oversized title/option/preview without persisting.
+	// 4. Decision cards accept valid input (including up to MaxSummaryRunes decisionReason)
+	// and reject oversized title/option/preview/reason without persisting.
+	var decCreated store.Approval
 	postJSON(t, h, "/api/v1/approvals", map[string]any{
 		"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "decision", "actionType": "decision.choice",
 		"title": "正常拍板标题", "options": []map[string]any{{"label": "方案 A"}, {"label": "方案 B"}},
-	}, http.StatusCreated, nil)
+	}, http.StatusCreated, &decCreated)
+	exactReason := strings.Repeat("评", store.MaxSummaryRunes)
+	postJSON(t, h, "/api/v1/approvals/"+decCreated.ID+"/resolve", map[string]any{
+		"decision": "choose", "option": decCreated.Options[0].ID, "reason": exactReason + "超",
+	}, http.StatusBadRequest, nil)
+	var settledDec store.Approval
+	postJSON(t, h, "/api/v1/approvals/"+decCreated.ID+"/resolve", map[string]any{
+		"decision": "choose", "option": decCreated.Options[0].ID, "reason": " " + exactReason + " ",
+	}, http.StatusOK, &settledDec)
+	if settledDec.Status != store.ApprovalApproved || settledDec.DecisionReason != exactReason {
+		t.Fatalf("expected %d-rune decisionReason preserved, got status=%s len=%d", store.MaxSummaryRunes, settledDec.Status, len([]rune(settledDec.DecisionReason)))
+	}
 
 	beforeCount, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Limit: 200})
 	if err != nil {

@@ -3,6 +3,7 @@ import { useState, type RefObject } from "react";
 import type { Agent, Approval, ApprovalResolveBody, ApprovalResolveDecision, WorkCardRef } from "../lib/api";
 import {
   DECISION_NOTE_MAX_RUNES,
+  DECISION_NOTE_WARN_REMAINING,
   approvalWorks,
   buildDecisionSkipSubmission,
   classifyApprovalState,
@@ -27,7 +28,6 @@ export interface DecisionCardBodyProps {
   risks: NonNullable<Approval["preview"]>;
   rest: NonNullable<Approval["preview"]>;
   decisionForm: ReturnType<typeof resolveDecisionForm>;
-  excess: number;
   pickedOptId: string;
   setPickedOptId: (id: string) => void;
   customNote: string;
@@ -120,6 +120,8 @@ function DecisionSettledCard({
   const works = approvalWorks(approval);
   const showDetailsToggle = hasDecisionArchiveDetails(approval);
   const chosenLabel = approval.chosenOption ? stripLegacyRecSuffix(approval.chosenOption) : "";
+  const note = approval.decisionReason ?? "";
+  const multilineNote = note.includes("\n");
 
   return (
     <>
@@ -151,19 +153,25 @@ function DecisionSettledCard({
               <span className="inline-apr-decision-val">
                 {chosenLabel || L("已拍板", "Decided")}
               </span>
-              {approval.decisionReason && (
-                <span className="inline-apr-decision-note">· {approval.decisionReason}</span>
+              {note && (
+                <span className={`inline-apr-decision-note${multilineNote ? " is-block" : ""}`}>
+                  {multilineNote ? note : `· ${note}`}
+                </span>
               )}
             </>
           ) : approvalState === "custom_reply" ? (
-            <span className="inline-apr-decision-val">
-              {L(`「${approval.decisionReason ?? ""}」`, `“${approval.decisionReason ?? ""}”`)}
-            </span>
+            multilineNote ? (
+              <span className="inline-apr-decision-note is-block is-primary">{note}</span>
+            ) : (
+              <span className="inline-apr-decision-val">
+                {L(`「${note}」`, `“${note}”`)}
+              </span>
+            )
           ) : approvalState === "skipped" ? (
             <span className="inline-apr-decision-note">{L("已跳过本次拍板", "Skipped")}</span>
           ) : (
             <span className="inline-apr-decision-note">
-              {approval.decisionReason || L("已撤回", "Canceled")}
+              {note || L("已撤回", "Canceled")}
             </span>
           )}
         </div>
@@ -220,7 +228,6 @@ function DecisionPendingCard(props: DecisionCardBodyProps) {
     risks,
     rest,
     decisionForm,
-    excess,
     pickedOptId,
     setPickedOptId,
     customNote,
@@ -238,10 +245,12 @@ function DecisionPendingCard(props: DecisionCardBodyProps) {
   const options = approval.options ?? [];
   const works = approvalWorks(approval);
   const picked = decisionForm.picked;
+  const excess = decisionForm.excess;
+  const nearLimit = excess >= -DECISION_NOTE_WARN_REMAINING && decisionForm.count > 0;
   const pickedLabel = picked ? stripLegacyRecSuffix(picked.label) : "";
   const showMetaHint =
     excess > 0 ||
-    (excess >= -50 && decisionForm.count > 0) ||
+    nearLimit ||
     Boolean(picked && approval.allowNote && decisionForm.count > 0);
 
   return (
@@ -318,11 +327,14 @@ function DecisionPendingCard(props: DecisionCardBodyProps) {
           <div className="inline-apr-decision-meta" aria-live="polite">
             <span className={`inline-apr-gate-hint${excess > 0 ? " is-over" : ""}`}>
               {excess > 0
-                ? L(`已超出 ${excess} 字（上限 500 字）`, `${excess} over the 500 character limit`)
+                ? L(
+                    `已超出 ${excess} 字（上限 ${DECISION_NOTE_MAX_RUNES} 字）`,
+                    `${excess} over the ${DECISION_NOTE_MAX_RUNES} character limit`,
+                  )
                 : picked && decisionForm.count > 0
                   ? L(`附意见至「${pickedLabel}」`, `Comment on “${pickedLabel}”`)
                   : ""}
-              {excess >= -50 && excess <= 0 && `${picked ? " · " : ""}${decisionForm.count}/${DECISION_NOTE_MAX_RUNES}`}
+              {nearLimit && excess <= 0 && `${picked ? " · " : ""}${decisionForm.count}/${DECISION_NOTE_MAX_RUNES}`}
             </span>
             {picked && approval.allowNote && (
               <button

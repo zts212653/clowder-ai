@@ -43,20 +43,28 @@
   text-align: center;
 }
 
-.sys-anchor.is-mobile {
+.sys-anchor.is-mobile,
+.sys-anchor.is-multiline {
   gap: 0;
   padding: 2px 4px;
 }
 
 .sys-anchor.is-mobile::before,
-.sys-anchor.is-mobile::after {
+.sys-anchor.is-mobile::after,
+.sys-anchor.is-multiline::before,
+.sys-anchor.is-multiline::after {
   display: none;
 }
 
-.sys-anchor.is-mobile .sys-anchor-inner {
+.sys-anchor.is-mobile .sys-anchor-inner,
+.sys-anchor.is-multiline .sys-anchor-inner {
   max-width: 100%;
   justify-content: flex-start;
   text-align: left;
+}
+
+.sys-anchor.is-multiline .sys-anchor-text {
+  white-space: pre-wrap;
 }
 
 .sys-ico {

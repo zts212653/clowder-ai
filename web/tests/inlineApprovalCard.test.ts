@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ApprovalOption } from "../src/lib/api.ts";
 import {
+  DECISION_NOTE_MAX_RUNES,
+  DECISION_NOTE_WARN_REMAINING,
   appendReplacementRequest,
   approvalWorks,
   profileRounds,
@@ -59,10 +61,16 @@ test("decision drafts follow the choice, clear selection, or skip independently"
   assert.deepEqual(form("opt-1", " draft ").submission, { ...choice, reason: "draft" });
   assert.deepEqual(form("", " draft ").submission, { decision: "steer", reason: "draft" });
   assert.deepEqual(buildDecisionSkipSubmission(), { decision: "skip" });
+  assert.equal(DECISION_NOTE_MAX_RUNES, 2000);
+  assert.equal(DECISION_NOTE_WARN_REMAINING, 200);
   for (const id of ["", "opt-2"]) {
-    const limit = "🐱".repeat(500);
-    assert.equal(form(id, ` ${limit} `).submission?.reason, limit);
-    assert.equal(form(id, `${limit}文`).submission, null);
+    const limit = "🐱".repeat(2000);
+    const exact = form(id, ` ${limit} `);
+    assert.equal(exact.submission?.reason, limit);
+    assert.equal(exact.excess, 0);
+    const over = form(id, `${limit}文`);
+    assert.equal(over.submission, null);
+    assert.equal(over.excess, 1);
   }
 });
 
