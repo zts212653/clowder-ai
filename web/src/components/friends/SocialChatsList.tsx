@@ -3,10 +3,9 @@ import { useMemo, type MouseEvent } from "react";
 import { groupCatToAgent, type CatGroupView, type Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
-  filterSocialConversations,
+  filterMobileConversations,
   formatSocialConversationSubtitle,
   formatWeChatTime,
-  type SocialChatFilter,
 } from "../../lib/mobileFriends";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
@@ -17,8 +16,6 @@ import "./SocialChatsList.css";
 export interface SocialChatsListProps {
   items: SidebarSocialItem[];
   query: string;
-  filter: SocialChatFilter;
-  onFilterChange: (next: SocialChatFilter) => void;
   activeTopicId: string | null;
   hubAvailable: boolean;
   onSelectTopic: (topicId: string) => void;
@@ -167,8 +164,6 @@ function SocialChatRow({
 export function SocialChatsList({
   items,
   query,
-  filter,
-  onFilterChange,
   activeTopicId,
   hubAvailable,
   onSelectTopic,
@@ -178,8 +173,8 @@ export function SocialChatsList({
 }: SocialChatsListProps) {
   const { L } = useI18n();
   const filtered = useMemo(
-    () => filterSocialConversations(items, filter, query),
-    [items, filter, query],
+    () => filterMobileConversations(items, query),
+    [items, query],
   );
   const sections = useMemo(
     () =>
@@ -189,75 +184,56 @@ export function SocialChatsList({
       ].filter((sec) => sec.list.length > 0),
     [filtered, L],
   );
-
-  const filterChips: readonly [SocialChatFilter, string][] = [
-    ["all", L("全部", "All")],
-    ["unread", L("未读", "Unread")],
-    ["group", L("群聊", "Groups")],
-    ["direct", L("好友", "Direct")],
-  ];
+  const showSectionHeads =
+    sections.length > 1 || (sections.length === 1 && sections[0].key === "pinned");
 
   return (
-    <>
-      <div className="social-chat-filters" role="group" aria-label={L("筛选会话", "Filter conversations")}>
-        {filterChips.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={`social-filter-chip${filter === key ? " is-active" : ""}`}
-            aria-pressed={filter === key}
-            onClick={() => onFilterChange(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="social-rail-scroll thin-scroll">
-        {filtered.length === 0 ? (
-          <div className="social-rail-empty is-centered">
-            {items.length === 0 ? (
-              <>
-                <p className="social-rail-empty-text">
-                  {L("还没有好友对话或猫猫群", "No friend chats or cat groups yet")}
-                </p>
-                <div className="social-rail-empty-acts">
-                  <button type="button" className="btn subtle btn-sm" onClick={onGoToFriends}>
-                    {L("去好友发消息", "Browse friends")}
-                  </button>
-                  {hubAvailable && onOpenCreateGroup && (
-                    <button type="button" className="btn subtle btn-sm" onClick={onOpenCreateGroup}>
-                      {L("发起猫猫群", "New group")}
-                    </button>
-                  )}
-                </div>
-              </>
-            ) : (
+    <div className="social-rail-scroll thin-scroll">
+      {filtered.length === 0 ? (
+        <div className="social-rail-empty is-centered">
+          {items.length === 0 ? (
+            <>
               <p className="social-rail-empty-text">
-                {L("没有匹配的会话", "No matching conversations")}
+                {L("还没有好友对话或猫猫群", "No friend chats or cat groups yet")}
               </p>
-            )}
-          </div>
-        ) : (
-          sections.map((sec) => (
-            <div key={sec.key}>
+              <div className="social-rail-empty-acts">
+                <button type="button" className="btn subtle btn-sm" onClick={onGoToFriends}>
+                  {L("去好友发消息", "Browse friends")}
+                </button>
+                {hubAvailable && onOpenCreateGroup && (
+                  <button type="button" className="btn subtle btn-sm" onClick={onOpenCreateGroup}>
+                    {L("发起猫猫群", "New group")}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="social-rail-empty-text">
+              {L("没有匹配的会话", "No matching conversations")}
+            </p>
+          )}
+        </div>
+      ) : (
+        sections.map((sec) => (
+          <div key={sec.key}>
+            {showSectionHeads && (
               <div className="social-rail-sec">
                 <span>{sec.label}</span>
                 <span>{sec.list.length}</span>
               </div>
-              {sec.list.map((item) => (
-                <SocialChatRow
-                  key={item.key}
-                  item={item}
-                  selected={Boolean(activeTopicId && item.topicId === activeTopicId)}
-                  onSelectTopic={onSelectTopic}
-                  onOpenContextMenu={onOpenContextMenu}
-                />
-              ))}
-            </div>
-          ))
-        )}
-      </div>
-    </>
+            )}
+            {sec.list.map((item) => (
+              <SocialChatRow
+                key={item.key}
+                item={item}
+                selected={Boolean(activeTopicId && item.topicId === activeTopicId)}
+                onSelectTopic={onSelectTopic}
+                onOpenContextMenu={onOpenContextMenu}
+              />
+            ))}
+          </div>
+        ))
+      )}
+    </div>
   );
 }

@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { CommunityCircle, FriendsSnapshot, SocialStateView, Topic } from "../../lib/api";
 import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
-import type { SocialChatFilter } from "../../lib/mobileFriends";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
 import {
   filterCirclesByQuery,
@@ -28,8 +27,6 @@ export interface SocialRailPaneProps {
   onActiveTabChange: (tab: SocialHubTab) => void;
   socialItems: SidebarSocialItem[];
   chatsUnreadCount: number;
-  chatFilter: SocialChatFilter;
-  onChatFilterChange: (next: SocialChatFilter) => void;
   activeChatTopicId: string | null;
   circles: CommunityCircle[];
   selection: SocialSelection;
@@ -424,8 +421,6 @@ export function SocialRailPane({
   onActiveTabChange,
   socialItems,
   chatsUnreadCount,
-  chatFilter,
-  onChatFilterChange,
   activeChatTopicId,
   circles,
   selection,
@@ -541,8 +536,6 @@ export function SocialRailPane({
         <SocialChatsList
           items={socialItems}
           query={query}
-          filter={chatFilter}
-          onFilterChange={onChatFilterChange}
           activeTopicId={activeChatTopicId}
           hubAvailable={hubAvailable}
           onSelectTopic={onSelectChatTopic}

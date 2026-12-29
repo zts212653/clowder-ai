@@ -12,8 +12,6 @@ import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatG
 
 export type MobileFriendsSubTab = "chats" | "matters" | "groups" | "friends" | "requests";
 
-export type SocialChatFilter = "all" | "unread" | "group" | "direct";
-
 export type MobileSocialConversationItem = SidebarSocialItem;
 
 export interface MobileFriendSections {
@@ -168,51 +166,21 @@ export function filterMobileFriends(
   });
 }
 
-export function filterSocialConversations(
-  items: readonly MobileSocialConversationItem[],
-  filter: SocialChatFilter,
-  query: string,
-): MobileSocialConversationItem[] {
-  const byFilter =
-    filter === "all"
-      ? items
-      : items.filter((item) => {
-          if (filter === "unread") return item.unread > 0 || item.hasAttention;
-          if (filter === "group") return item.kind === "group" && !item.isDirect;
-          return item.kind === "friend" || Boolean(item.isDirect);
-        });
-  return filterMobileConversations(byFilter, query);
-}
-
 /**
- * Relaxes chat list filter/query only when an externally focused conversation
- * exists in `items` but is currently hidden by the active filter chip or search query.
+ * Clears the local search query only when an externally focused conversation
+ * exists in `items` but is currently hidden by `query`.
  */
-export function reconcileSocialChatFilterOnFocus(args: {
-  items: readonly MobileSocialConversationItem[];
-  activeTopicId: string | null;
-  filter: SocialChatFilter;
-  query: string;
-}): { filter: SocialChatFilter; query: string } {
-  const { items, activeTopicId, filter, query } = args;
-  if (!activeTopicId) return { filter, query };
-  if (!items.some((it) => it.topicId === activeTopicId)) return { filter, query };
-  if (filterSocialConversations(items, filter, query).some((it) => it.topicId === activeTopicId)) {
-    return { filter, query };
+export function reconcileSocialQueryOnFocus(
+  items: readonly MobileSocialConversationItem[],
+  activeTopicId: string | null,
+  query: string,
+): string {
+  if (!activeTopicId || !query.trim()) return query;
+  if (!items.some((it) => it.topicId === activeTopicId)) return query;
+  if (filterMobileConversations(items, query).some((it) => it.topicId === activeTopicId)) {
+    return query;
   }
-  if (
-    filter !== "all" &&
-    filterSocialConversations(items, "all", query).some((it) => it.topicId === activeTopicId)
-  ) {
-    return { filter: "all", query };
-  }
-  if (
-    query.trim() &&
-    filterSocialConversations(items, filter, "").some((it) => it.topicId === activeTopicId)
-  ) {
-    return { filter, query: "" };
-  }
-  return { filter: "all", query: "" };
+  return "";
 }
 
 export function formatSocialConversationSubtitle(

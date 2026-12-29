@@ -7,11 +7,10 @@ import {
   computeMobileFriendsBadge,
   filterMobileConversations,
   filterMobileFriends,
-  filterSocialConversations,
   formatSocialConversationSubtitle,
   formatWeChatTime,
   reconcileMobileFriendsSubTab,
-  reconcileSocialChatFilterOnFocus,
+  reconcileSocialQueryOnFocus,
 } from "../src/lib/mobileFriends.ts";
 import {
   buildFriendsNavTitle,
@@ -314,7 +313,7 @@ test("applyGroupWorkingUpdate updates only the target group and handles null sna
   assert.equal(next.groups[1].working, undefined);
 });
 
-test("filterSocialConversations and NavRail badge helpers align desktop Friends & Groups hub contracts", () => {
+test("social conversation subtitles, search reconciliation, and NavRail badge helpers align hub contracts", () => {
   const f1 = makeFriend({ deviceId: "dev-f1", name: "Felix", status: "lan" });
   const gMulti = makeGroup({
     id: "g-multi",
@@ -346,10 +345,6 @@ test("filterSocialConversations and NavRail badge helpers align desktop Friends 
     myDeviceId: "dev-me",
   });
 
-  assert.equal(filterSocialConversations(conversations, "all", "").length, 2);
-  assert.deepEqual(filterSocialConversations(conversations, "unread", "").map((x) => x.topicId), ["tp-multi"]);
-  assert.deepEqual(filterSocialConversations(conversations, "group", "").map((x) => x.topicId), ["tp-multi"]);
-  assert.deepEqual(filterSocialConversations(conversations, "direct", "").map((x) => x.topicId), ["tp-direct"]);
   assert.equal(
     formatSocialConversationSubtitle(conversations.find((c) => c.topicId === "tp-multi")!, (zh) => zh),
     "3 人 · 审 diff",
@@ -389,34 +384,9 @@ test("filterSocialConversations and NavRail badge helpers align desktop Friends 
     ["tp-multi"],
   );
 
-  // External focus into a conversation hidden by active filter or search query relaxes only what hides it.
-  assert.deepEqual(
-    reconcileSocialChatFilterOnFocus({
-      items: withPreviews,
-      activeTopicId: "tp-direct",
-      filter: "group",
-      query: "",
-    }),
-    { filter: "all", query: "" },
-  );
-  assert.deepEqual(
-    reconcileSocialChatFilterOnFocus({
-      items: withPreviews,
-      activeTopicId: "tp-direct",
-      filter: "all",
-      query: "核心群",
-    }),
-    { filter: "all", query: "" },
-  );
-  assert.deepEqual(
-    reconcileSocialChatFilterOnFocus({
-      items: withPreviews,
-      activeTopicId: "tp-multi",
-      filter: "group",
-      query: "",
-    }),
-    { filter: "group", query: "" },
-  );
+  // External focus into a conversation hidden by an active search query clears the query; matching queries stay intact.
+  assert.equal(reconcileSocialQueryOnFocus(withPreviews, "tp-direct", "核心群"), "");
+  assert.equal(reconcileSocialQueryOnFocus(withPreviews, "tp-multi", "核心群"), "核心群");
 
   assert.equal(getFriendsNavBadgeCount({ friendsUnreadCount: 3, friendsPendingCount: 2 }), 5);
   assert.equal(shouldShowFriendsNavDot({ friendsUnreadCount: 0, friendsPendingCount: 0, friendsHasAttention: true }), true);

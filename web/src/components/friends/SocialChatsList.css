@@ -1,34 +1,5 @@
 /* SocialChatsList — WeChat-style 2-line social conversation stream */
 
-.social-chat-filters {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 10px 6px;
-  flex-shrink: 0;
-}
-
-.social-filter-chip {
-  height: 23px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 0.82143rem;
-  font-weight: 500;
-  color: var(--ink-2);
-  white-space: nowrap;
-  transition: background 110ms ease, color 110ms ease;
-}
-
-.social-filter-chip:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.social-filter-chip.is-active {
-  background: var(--selected);
-  color: var(--ink-strong);
-}
-
 .social-chat-row {
   width: 100%;
   padding: 8px 9px;
