@@ -183,8 +183,8 @@ function SoundAndScopeRows({ notificationPrefs, onChangeNotificationPrefs }: Sou
         <div
           className="general-row-copy"
           title={L(
-            "「杯沿」用杯碟、木桌与乐器实录区分 @你、报错、完工与交稿",
-            "Recorded cups, wood and instruments distinguish mentions, errors, completions, and new works",
+            "「木音」用拇指琴、竖琴等乐器实录区分 @你、报错、完工与交稿",
+            "Recorded instruments including kalimba and harp distinguish mentions, errors, completions, and new works",
           )}
         >
           <div className="general-row-inline">
