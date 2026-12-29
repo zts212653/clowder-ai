@@ -476,9 +476,11 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 		if strings.Count(got.Prompt, "## 先验与线索") != tc.reviews || strings.Count(got.Prompt, "## 约束锁尺") != tc.reviews {
 			t.Errorf("unexpected ledger instructions: %s", got.Prompt)
 		}
-		if want := tc.tp.ID == child.ID && tc.goals == 1; strings.Contains(got.Prompt, "Clean-Sheet") != want ||
-			want && !(strings.Contains(got.Prompt, "常驻事实") && strings.Contains(got.Prompt, "死路") || strings.Contains(got.Prompt, "environment facts") && strings.Contains(got.Prompt, "dead ends")) {
-			t.Errorf("unexpected prior boundary: %s", got.Prompt)
+		if want := tc.tp.ID == child.ID && tc.goals == 1; want && !(strings.Contains(got.Prompt, "死路仅在交付/提交前查重") || strings.Contains(got.Prompt, "check dead ends only before final submission")) {
+			t.Errorf("unexpected parent goal boundary: %s", got.Prompt)
+		}
+		if tc.tp.ID == child.ID && (strings.Contains(got.Prompt, "起草时引用的源消息") || strings.Contains(got.Prompt, "session read")) {
+			t.Errorf("RSI child must not receive parent excerpt or session read guide: %s", got.Prompt)
 		}
 		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
 			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)

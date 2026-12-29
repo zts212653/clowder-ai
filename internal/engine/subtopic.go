@@ -63,6 +63,7 @@ type ArchiveSubtreeResult struct {
 func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLineageContext {
 	var out TopicLineageContext
 	rels, err := e.store.ListRelatedTopics(ctx, tp)
+	isRSIChild := err == nil && hasEndlessParent(rels)
 	if err == nil && len(rels) > 0 {
 		rels = filterRSISiblingRelations(tp, rels)
 		if len(rels) > maxLineageRelations {
@@ -73,9 +74,10 @@ func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLin
 	if strings.TrimSpace(tp.SourceTopicID) != "" {
 		if src, sErr := e.store.GetTopic(ctx, tp.SourceTopicID); sErr == nil {
 			out.SourceTopicTitle = src.Title
+			isRSIChild = isRSIChild || src.EndlessMode
 		}
 	}
-	if strings.TrimSpace(tp.SourceMessageID) != "" {
+	if strings.TrimSpace(tp.SourceMessageID) != "" && !isRSIChild {
 		if srcMsg, mErr := e.store.GetMessage(ctx, tp.SourceMessageID); mErr == nil {
 			out.SourceAuthor = strings.TrimSpace(srcMsg.SenderName)
 			if out.SourceAuthor == "" && srcMsg.SenderType == store.SenderUser {
@@ -104,21 +106,20 @@ func (e *Engine) ListSubtopicRelations(ctx context.Context, topicID string) ([]s
 	return filterRSISiblingRelations(tp, rels), nil
 }
 
+func hasEndlessParent(rels []store.TopicRelation) bool {
+	for _, rel := range rels {
+		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode {
+			return true
+		}
+	}
+	return false
+}
+
 // filterRSISiblingRelations hides parallel sibling subtopics from a subtopic whose direct
 // parent is in RSI (Endless) mode, preventing cross-branch copying. Root/parent views and
 // non-RSI families remain untouched.
 func filterRSISiblingRelations(tp store.Topic, rels []store.TopicRelation) []store.TopicRelation {
-	if strings.TrimSpace(tp.SourceTopicID) == "" {
-		return rels
-	}
-	parentEndless := false
-	for _, rel := range rels {
-		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode {
-			parentEndless = true
-			break
-		}
-	}
-	if !parentEndless {
+	if strings.TrimSpace(tp.SourceTopicID) == "" || !hasEndlessParent(rels) {
 		return rels
 	}
 	out := make([]store.TopicRelation, 0, len(rels))
