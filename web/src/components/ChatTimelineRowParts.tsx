@@ -6,6 +6,7 @@ import {
   CornerUpLeft,
   GitBranch,
   Reply,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -27,10 +28,16 @@ import { tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
+import {
+  dismissOptimisticMessage,
+  isOptimisticMessageId,
+  useOptimisticEntry,
+} from "../lib/optimisticMessages";
 import { useUserProfile } from "../lib/uiStyle";
 import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
+import { OutgoingSendStatus } from "../ui/OutgoingSendStatus";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner, WorkingIndicator } from "../ui/WorkingIndicator";
@@ -244,6 +251,7 @@ function UserMessageEar({
   onReuseUserMessage,
   onQuoteMessage,
   onSpawnFromMessage,
+  onDismissFailed,
 }: {
   m: Message;
   copyMode: ReturnType<typeof getUserPrimaryCopyMode>;
@@ -255,6 +263,7 @@ function UserMessageEar({
   onReuseUserMessage?: (message: Message) => void;
   onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
+  onDismissFailed?: () => void;
 }) {
   const { L, resolvedLocale } = useI18n();
   const hasTime = Boolean(formatMessageTime(m.createdAt, new Date(), resolvedLocale));
@@ -262,7 +271,8 @@ function UserMessageEar({
     copyMode !== "none" ||
     Boolean(onQuoteMessage) ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
-    Boolean(onSpawnFromMessage);
+    Boolean(onSpawnFromMessage) ||
+    Boolean(onDismissFailed);
   if (!hasTime && !hasActions) return null;
 
   return (
@@ -301,6 +311,17 @@ function UserMessageEar({
               }}
             >
               {isCopied ? <Check size={13} /> : <Copy size={13} />}
+            </button>
+          )}
+          {onDismissFailed && (
+            <button
+              type="button"
+              className="icon-btn is-sm msg-icon-btn"
+              title={L("移除未发消息", "Remove unsent message")}
+              aria-label={L("移除未发消息", "Remove unsent message")}
+              onClick={onDismissFailed}
+            >
+              <X size={13} />
             </button>
           )}
         </div>
@@ -426,6 +447,10 @@ export function UserMessageRow(props: UserMessageRowProps) {
     .join(" ");
 
   const selfName = userProfile.name.trim() || (m.senderName ?? "").trim() || L("我", "Me");
+  const optimistic = isOptimisticMessageId(m.id);
+  const optEntry = useOptimisticEntry(m.id);
+  const isOptSending = optimistic && optEntry?.status !== "failed";
+  const isOptFailed = optimistic && optEntry?.status === "failed";
   const quoteTargetId = m.quote
     ? resolveQuoteJumpTargetId(m.quote, props.messageById, props.orderedMessages)
     : null;
@@ -437,18 +462,21 @@ export function UserMessageRow(props: UserMessageRowProps) {
       data-scroll-anchor={m.id}
     >
       <div className="msg-user-row">
-        <UserMessageEar
-          m={m}
-          copyMode={copyMode}
-          hasAttachments={atts.length > 0}
-          isCopied={isCopied}
-          primaryCopyTitle={primaryCopyTitle}
-          onCopyContent={props.onCopyContent}
-          onCopyUserMessage={props.onCopyUserMessage}
-          onReuseUserMessage={props.onReuseUserMessage}
-          onQuoteMessage={props.onQuoteMessage}
-          onSpawnFromMessage={props.onSpawnFromMessage}
-        />
+        {!isOptSending && (
+          <UserMessageEar
+            m={m}
+            copyMode={copyMode}
+            hasAttachments={!optimistic && atts.length > 0}
+            isCopied={isCopied}
+            primaryCopyTitle={primaryCopyTitle}
+            onCopyContent={props.onCopyContent}
+            onCopyUserMessage={props.onCopyUserMessage}
+            onReuseUserMessage={optimistic ? undefined : props.onReuseUserMessage}
+            onQuoteMessage={optimistic ? undefined : props.onQuoteMessage}
+            onSpawnFromMessage={optimistic ? undefined : props.onSpawnFromMessage}
+            onDismissFailed={isOptFailed ? () => dismissOptimisticMessage(m.id) : undefined}
+          />
+        )}
         <div className="msg-user-main">
           <div className="msg-user-col">
             {m.quote && (
@@ -464,24 +492,27 @@ export function UserMessageRow(props: UserMessageRowProps) {
                 }
               />
             )}
-            <div className={bubbleClass}>
-              <MessageAttachmentsStrip
-                attachments={atts}
-                onOpenFile={props.onOpenFile}
-                onOpenLightbox={props.onOpenLightbox}
-              />
-              {m.content && (
-                <MarkdownContent
-                  content={m.content}
-                  topicId={topicId}
-                  agents={agents}
-                  works={works}
-                  compact
+            <div className="msg-user-bubble-line">
+              {optimistic && <OutgoingSendStatus messageId={m.id} />}
+              <div className={bubbleClass}>
+                <MessageAttachmentsStrip
+                  attachments={atts}
                   onOpenFile={props.onOpenFile}
-                  onOpenWork={props.onOpenWork}
                   onOpenLightbox={props.onOpenLightbox}
                 />
-              )}
+                {m.content && (
+                  <MarkdownContent
+                    content={m.content}
+                    topicId={topicId}
+                    agents={agents}
+                    works={works}
+                    compact
+                    onOpenFile={props.onOpenFile}
+                    onOpenWork={props.onOpenWork}
+                    onOpenLightbox={props.onOpenLightbox}
+                  />
+                )}
+              </div>
             </div>
           </div>
           <HumanAvatar

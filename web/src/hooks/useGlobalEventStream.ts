@@ -6,6 +6,7 @@ import type { useTopicWorktrees } from "./useTopicWorktrees";
 import type { useWorkspaceData } from "./useWorkspaceData";
 import { subscribeGlobalEvents, type Topic, type WorkOpenEvent } from "../lib/api";
 import { deleteTopicDraft } from "../lib/draftStore";
+import { purgeOptimisticMessagesForTopic } from "../lib/optimisticMessages";
 import { resolveTopicPrimaryAttentionMessageId } from "../lib/inbox";
 import {
   NotificationDispatcher,
@@ -247,6 +248,7 @@ function buildGlobalEventHandlers(params: {
       workspace.removeKnownTopic(topicId);
       deleteTopicScrollSnapshot(topicId);
       deleteTopicDraft(topicId);
+      purgeOptimisticMessagesForTopic(topicId);
       workspace.removeTopicApprovals(topicId);
       setActiveTopicId((curr) =>
         curr === topicId ? selectionAfterDelete(topics, topicId, isInSocialSpace?.()) : curr,

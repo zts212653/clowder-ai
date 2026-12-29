@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   stickersApi,
   type Agent,
+  type Attachment,
   type CatGroupMember,
   type DeliveryMode,
   type DetectedHarness,
@@ -64,6 +65,7 @@ export interface MobileComposerProps {
     attachmentIds: string[],
     delivery?: DeliveryMode,
     quote?: MessageQuote,
+    attachments?: Attachment[],
   ) => Promise<{ queued?: boolean }>;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onFocusChange: (focused: boolean) => void;
@@ -171,7 +173,14 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       clearComposerTextareaAndScheduleGuard(ta, inputRef, lastSentGuardRef, raw, onDraftChange);
 
       try {
-        const res = await onSend(raw, attIds, delivery, quoteSnapshot);
+        const readyAtts = attsSnapshot.map((a) => a.server!);
+        const res = await onSend(
+          raw,
+          attIds,
+          delivery,
+          quoteSnapshot,
+          readyAtts.length > 0 ? readyAtts : undefined,
+        );
         for (const att of attsSnapshot) {
           if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
         }
@@ -646,7 +655,7 @@ export function MobileComposer(props: MobileComposerProps) {
         onSendSticker={async (sticker: LocalSticker) => {
           const att = await stickersApi.attachSticker(sticker.id, topicId);
           const quote = c.draft.quote;
-          await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote);
+          await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote, [att]);
           if (quote) {
             c.onDraftChange((prev) => {
               if (!prev.quote) return prev;
