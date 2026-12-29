@@ -28,7 +28,7 @@ interface TerminalTabViewProps {
 }
 
 const TERM_FONT_FAMILY =
-  '"Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Noto Sans SC", monospace';
+  '"Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Noto Sans SC", "DengXian", monospace';
 
 function buildDirOptions(
   topic: Topic,

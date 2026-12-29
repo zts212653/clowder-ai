@@ -1,4 +1,3 @@
-import "@fontsource-variable/noto-sans-sc";
 import "@fontsource-variable/noto-sans-mono";
 import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";

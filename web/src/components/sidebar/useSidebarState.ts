@@ -13,6 +13,11 @@ import {
   type SidebarSectionCollapsedState,
 } from "../../lib/sidebarCatGroups";
 import {
+  findFlatListTopicIndex,
+  FLAT_TOPIC_INITIAL_LIMIT,
+  flatListLimitKey,
+} from "../../lib/sidebarFolderWindow";
+import {
   buildSidebarProjectGroups,
   canDragProjectGroups,
   clearFolderDisplayLimitsForKey,
@@ -84,6 +89,12 @@ function revealTopic(
   prefs: ReturnType<typeof useSidebarPrefs>,
   projectGroups: SidebarProjectGroup[],
   attachedInTree: boolean,
+  flatLocate?: {
+    archivedOnly: boolean;
+    useTopicTree: boolean;
+    units: readonly SidebarTopUnit[];
+    regularItems: readonly Topic[];
+  },
 ) {
   if (isSocialChatTopic(target)) {
     return;
@@ -120,6 +131,15 @@ function revealTopic(
     if (entry && entry.index >= FOLDER_TOPIC_INITIAL_LIMIT) {
       prefs.setFolderDisplayLimits((prev) =>
         (prev[entry.folderKey] ?? 0) > entry.index ? prev : { ...prev, [entry.folderKey]: entry.index + 1 },
+      );
+    }
+  } else if (flatLocate) {
+    const idx = findFlatListTopicIndex(flatLocate.units, flatLocate.regularItems, flatLocate.useTopicTree, target.id);
+    const resolvedIdx = idx >= 0 ? idx : findFlatListTopicIndex(flatLocate.units, flatLocate.regularItems, flatLocate.useTopicTree, owner.id);
+    if (resolvedIdx >= FLAT_TOPIC_INITIAL_LIMIT) {
+      const key = flatListLimitKey(flatLocate.archivedOnly);
+      prefs.setFolderDisplayLimits((prev) =>
+        (prev[key] ?? 0) > resolvedIdx ? prev : { ...prev, [key]: resolvedIdx + 1 },
       );
     }
   }
@@ -177,12 +197,15 @@ function useSidebarPrefs() {
     setFolderDisplayLimits((prev) => clearFolderDisplayLimitsForKey(prev, projectId));
   }, []);
 
-  const expandFolderDisplayLimit = useCallback((folderKey: string) => {
-    setFolderDisplayLimits((prev) => ({
-      ...prev,
-      [folderKey]: computeNextFolderDisplayLimit(prev[folderKey]),
-    }));
-  }, []);
+  const expandFolderDisplayLimit = useCallback(
+    (folderKey: string, initialLimit?: number, expandStep?: number) => {
+      setFolderDisplayLimits((prev) => ({
+        ...prev,
+        [folderKey]: computeNextFolderDisplayLimit(prev[folderKey], initialLimit, expandStep),
+      }));
+    },
+    [],
+  );
 
   const collapseFolderDisplayLimit = useCallback((folderKey: string) => {
     setFolderDisplayLimits((prev) => {
@@ -637,7 +660,7 @@ export function useSidebarState({
     setLocateTargetId,
     requestLocateTopic,
     target,
-    revealTopic: (topic: Topic) =>
+    revealTopic: (topic: Topic, persistFlatExpand = false) =>
       revealTopic(
         topic,
         topics,
@@ -645,6 +668,14 @@ export function useSidebarState({
         prefs,
         derived.projectGroups,
         !filterState.archivedOnly && !filterState.filterActive && !filterState.query.trim(),
+        persistFlatExpand
+          ? {
+              archivedOnly: filterState.archivedOnly,
+              useTopicTree: derived.useTopicTree,
+              units: derived.builtTree.units,
+              regularItems: derived.regularItems,
+            }
+          : undefined,
       ),
     query: filterState.query,
     setQuery: filterState.setQuery,

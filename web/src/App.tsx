@@ -26,7 +26,7 @@ import { useTopicStream } from "./hooks/useTopicStream";
 import { useTopicWorkbench } from "./hooks/useTopicWorkbench";
 import { useTopicWorktrees } from "./hooks/useTopicWorktrees";
 import { useWorkspaceData } from "./hooks/useWorkspaceData";
-import { isCompanionDailyTopic, isSocialChatTopic, type Approval, type Topic } from "./lib/api";
+import { isCompanionDailyTopic, isSocialChatTopic, type Approval, type Topic, type Work } from "./lib/api";
 import {
   getCLIUpdateBadgeCount,
   getCLIUpdateState,
@@ -48,6 +48,8 @@ import { resolveViewedChatTopicId } from "./lib/socialPlaza";
 import { UIStyleContext } from "./lib/uiStyle";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix } from "./lib/viewCache";
 import { makeWorkCenterTab } from "./lib/workbenchTabs";
+
+const EMPTY_TOPIC_WORKS: Work[] = [];
 
 function useAppTopicCoordination(params: {
   nav: ReturnType<typeof useAppNavigationState>;
@@ -428,26 +430,28 @@ export function App() {
     },
     [rt.openTopicById, rt.workbench.setSceneExpanded, rt.workbench.requestFocusMessage],
   );
+  const hasCompanion = Boolean(rt.extras.companion);
   const topicLinkCtxValue = useMemo(
     () => ({
       topicTitles: rt.workspace.topicTitles,
       onSelectTopic: openTopicLink,
       onEnsureTopicTitles: rt.workspace.ensureTopicTitles,
       loopTitles: rt.extras.loopTitles,
-      onSelectLoop: rt.extras.companion ? rt.extras.handleSelectCompanionLoop : undefined,
+      onSelectLoop: hasCompanion ? rt.extras.handleSelectCompanionLoop : undefined,
       onOpenMemberSettings: openKnownMemberSettings,
       knownMemberIds,
     }),
     [
       rt.workspace.topicTitles, openTopicLink, rt.workspace.ensureTopicTitles,
-      rt.extras.loopTitles, rt.extras.companion, rt.extras.handleSelectCompanionLoop,
+      rt.extras.loopTitles, hasCompanion, rt.extras.handleSelectCompanionLoop,
       openKnownMemberSettings, knownMemberIds,
     ],
   );
 
+  const activeTopicId = rt.activeTopic?.id ?? null;
   const activeTopicWorks = useMemo(
-    () => (rt.activeTopic ? rt.workspace.works.filter((w) => w.topicId === rt.activeTopic!.id) : []),
-    [rt.workspace.works, rt.activeTopic],
+    () => (activeTopicId ? rt.workspace.works.filter((w) => w.topicId === activeTopicId) : EMPTY_TOPIC_WORKS),
+    [rt.workspace.works, activeTopicId],
   );
   const resolvingTopic =
     (!nav.creatingNewTopic && !rt.activeTopic && (!rt.workspace.topicsLoaded || Boolean(nav.activeTopicId))) ||

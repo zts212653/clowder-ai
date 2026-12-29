@@ -87,10 +87,12 @@ export interface SidebarRowContext {
 
 type LocalizeFn = (zh: string, en: string) => string;
 
-function focusAdjacentTopicRow(currentRow: HTMLElement, key: "ArrowUp" | "ArrowDown" | "Home" | "End") {
+export function focusAdjacentTopicRow(currentRow: HTMLElement, key: "ArrowUp" | "ArrowDown" | "Home" | "End") {
   const container = currentRow.closest(".topic-list");
   if (!container) return;
-  const rows = Array.from(container.querySelectorAll<HTMLElement>('.topic-row[tabindex="0"]'));
+  const rows = Array.from(
+    container.querySelectorAll<HTMLElement>('.topic-row[tabindex="0"], .sb-folder-more-btn'),
+  );
   const curIdx = rows.indexOf(currentRow);
   const nextIdx = computeVerticalFocusIndex(curIdx, rows.length, key, false);
   if (nextIdx === null) return;

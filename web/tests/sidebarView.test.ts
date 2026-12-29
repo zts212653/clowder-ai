@@ -4,6 +4,12 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FriendView } from "../src/lib/api.ts";
 import {
+  computeFlatSidebarWindow,
+  findFlatListTopicIndex,
+  FLAT_TOPIC_EXPAND_STEP,
+  FLAT_TOPIC_INITIAL_LIMIT,
+} from "../src/lib/sidebarFolderWindow.ts";
+import {
   applyProjectGroupToTopics,
   freeTopicProject,
   beginReorderAttempt,
@@ -794,4 +800,41 @@ test("friend threads merge into free topics or bound projects and render right-s
       }
     }
   });
+});
+
+test("flat sidebar windowing keeps active/shifted topics visible and releases auto-expansion on return", () => {
+  const topics = Array.from({ length: 120 }, (_, i) => makeTopic({ id: `t-${i}` }));
+  const base = computeFlatSidebarWindow(topics, { activeIndex: 0 });
+  assert.equal(base.items.length, FLAT_TOPIC_INITIAL_LIMIT);
+  assert.equal(base.hiddenTopicCount, 120 - FLAT_TOPIC_INITIAL_LIMIT);
+  assert.equal(base.nextStepCount, FLAT_TOPIC_EXPAND_STEP);
+  assert.equal(base.canCollapse, false);
+
+  // Active topic beyond initial limit stays visible without mutating manual expand state,
+  // follows rank shifts (84 -> 85), and collapses back to 40 when switching back to topic 0.
+  const at84 = computeFlatSidebarWindow(topics, { activeIndex: 83 });
+  assert.equal(at84.items.length, 84);
+  assert.equal(at84.canCollapse, false);
+  const shifted85 = computeFlatSidebarWindow(topics, { activeIndex: 84 });
+  assert.equal(shifted85.items.length, 85);
+  const backToTop = computeFlatSidebarWindow(topics, { activeIndex: 0 });
+  assert.equal(backToTop.items.length, FLAT_TOPIC_INITIAL_LIMIT);
+
+  // Manual expand beyond active topic enables collapse back to effectiveBaseLimit.
+  const manualFrom85 = computeFlatSidebarWindow(topics, {
+    activeIndex: 84,
+    manualLimit: shifted85.effectiveBaseLimit + FLAT_TOPIC_EXPAND_STEP,
+  });
+  assert.equal(manualFrom85.items.length, 120);
+  assert.equal(manualFrom85.canCollapse, true);
+  assert.equal(computeFlatSidebarWindow(topics, { disabled: true, manualLimit: 100 }).canCollapse, false);
+  assert.equal(computeFlatSidebarWindow(topics.slice(0, 20), { manualLimit: 100 }).canCollapse, false);
+
+  const units = [
+    { allTopicIds: ["parent-0", "child-0"] },
+    { allTopicIds: ["parent-1"] },
+  ];
+  assert.equal(findFlatListTopicIndex(units, topics, true, "child-0"), 0);
+  assert.equal(findFlatListTopicIndex(units, topics, true, "missing"), -1);
+  assert.equal(findFlatListTopicIndex(units, topics, false, "t-75"), 75);
 });

@@ -76,3 +76,22 @@ test("preprocessMarkdown disables visual directives and html-preview rewrites in
   assert.ok(untrusted.segments[0].text.includes("```html preview"));
   assert.equal(untrusted.segments[0].text.includes("```html-preview"), false);
 });
+
+test("preprocessMarkdown sets hasMath accurately without triggering on env vars, currency, or code spans", () => {
+  const cases: Array<[string, boolean]> = [
+    ["运行 `$CLOWDER_BIN` 和 `$HOME`", false],
+    ["价格从 $10 涨到 $20，路径 $HOME:$PATH", false],
+    ["```bash\necho $HOME $$ $1\n```", false],
+    ["进程号 $$ 在行尾", false],
+    ["时间复杂度 $O(n \\log n)$ 足够快", true],
+    ["行内 \\(a + b = c\\) 公式", true],
+    ["块级 \\[E = mc^2\\]", true],
+    ["单行 $$x^2 + y^2 = z^2$$ 块", true],
+    ["$$\n\\sum_{i=1}^n i\n$$", true],
+    ["- $$\n  x + y", true],
+    ["```math\nE = mc^2\n```", true],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(preprocessMarkdown(input, false).hasMath, expected, input);
+  }
+});

@@ -7,7 +7,7 @@ const KATEX_PKG_DIR = fileURLToPath(new URL("./node_modules/katex", import.meta.
 /**
  * Strip legacy .woff / .ttf fallbacks from KaTeX CSS so Vite only bundles the
  * modern .woff2 fonts (~240 KB vs ~1.02 MB total), and drop non-Latin subsets
- * from Noto Sans Mono (~278 KB saved of incompressible woff2; CJK uses Noto Sans SC).
+ * from Noto Sans Mono (~278 KB saved of incompressible woff2; CJK uses OS fonts).
  */
 function stripUnusedFontAssets(): Plugin {
   const katexCssRe = /[/\\]katex(?:\.min)?\.css(?:$|\?)/;

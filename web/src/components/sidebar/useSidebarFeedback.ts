@@ -55,7 +55,7 @@ export function useSidebarNavigation(
     }
     lastSelection.current = next;
     if (!locateTargetId && !auto) return;
-    const section = state.revealTopic(target);
+    const section = state.revealTopic(target, Boolean(locateTargetId));
     const frame = window.requestAnimationFrame(() => {
       const scope = section ? ".sb-" + section + "-section " : "";
       const selector = scope + '.topic-row[data-topic-id="' + escapeTopicId(target.id) + '"]';
