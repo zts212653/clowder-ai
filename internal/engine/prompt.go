@@ -276,7 +276,7 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 		}
 		b.WriteString(c.returnHookGuide)
 	}
-	if hasOrigin && cliEnabled && !hasEndlessParent(lineage.Relations) {
+	if hasOrigin && cliEnabled && !lineage.IsRSIChild {
 		fmt.Fprintf(b, c.onDemandSyncFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd)
 	}
 }

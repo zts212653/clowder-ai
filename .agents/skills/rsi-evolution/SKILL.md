@@ -35,7 +35,7 @@ last_progress: 一行最新实证结论
 - `## 约束锁尺`：`seq | source | state | tone | quote | effect`（`state` 含 `已锁/已升代/已焊` 且不含 `待` 计已锁尺）。
 - `## 先验与线索`：`id | source | state | tone | summary | ref`（`state`：`常驻事实 | 待实测 | 验证中 | 已吸收 | 已证伪`）。
 - `## 死路`：`title | badge | tone | reason | reopen`。
-- `## 轮次`：`id | epoch | layer | result | note`（可选 `scope | tests | proxy_delta | truth_delta`；`layer`：`调参|换架构|升尺子|拆因`；`result`：`晋级|未晋级|判别完成|未获得结果`，首轮基线豁免）。
+- `## 轮次`：`id | epoch | layer | result | note`（可选 `scope | tests | proxy_delta | truth_delta`；多子目标 `scope` 必填，单目标省略；外部评测填 `truth_delta`；拆因或纠偏须在 `tests` 关联前序轮次 ID；`layer`：`调参|换架构|升尺子|拆因`；`result`：`晋级|未晋级|判别完成|未获得结果`，首轮基线豁免）。
 - **可选三节**：`## 棘轮`（`### eN` + 末列 `裁决`、可选 `role`；宽表首列 `日期` 可绘趋势）、`## 谱系`（`id|parent|label|state|tone`）、`## 复验`（`mutator|judge|state|tone|detail`，正序）。热窗软目标 `≤120` 行（小任务 `≤50`），`200` 行硬报警。
 
 ## 三、渲染与发布
