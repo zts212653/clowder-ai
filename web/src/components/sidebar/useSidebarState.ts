@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   isCompanionDailyTopic,
-  isSocialFriendMailTopic,
-  isSocialSidebarTopic,
+  isSocialChatTopic,
   type Agent,
   type Project,
   type Topic,
@@ -86,11 +85,7 @@ function revealTopic(
   projectGroups: SidebarProjectGroup[],
   attachedInTree: boolean,
 ) {
-  if (isSocialFriendMailTopic(target)) {
-    prefs.expandSection("matters");
-    return "matters";
-  }
-  if (isSocialSidebarTopic(target)) {
+  if (isSocialChatTopic(target)) {
     return;
   }
   const attached = attachedInTree ? resolveHiddenSubtopicAttachment(target, topics, pending) : null;
@@ -390,7 +385,7 @@ function useSidebarDerivedViews({
   expandedHiddenParentIds: Record<string, boolean>;
 }) {
   const nonGroupTopics = useMemo(
-    () => topics.filter((t) => !isSocialSidebarTopic(t)),
+    () => topics.filter((t) => !isSocialChatTopic(t)),
     [topics],
   );
   const hiddenSubtopics = useMemo(
@@ -599,7 +594,7 @@ export function useSidebarState({
   const requestLocateTopic = (topic: Topic) => {
     const target = sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
     if (!target) return;
-    if (!isSocialSidebarTopic(target)) {
+    if (!isSocialChatTopic(target)) {
       const { query, filter, filterActive } = filterState;
       if (query.trim() && !matchesTopicQuery(target, query)) filterState.setQuery("");
       if (

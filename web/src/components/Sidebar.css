@@ -749,7 +749,8 @@ body.is-dragging-topic * {
 }
 
 .topic-row-unread,
-.sb-folder-unread {
+.sb-folder-unread,
+.sb-group-unread {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -763,6 +764,31 @@ body.is-dragging-topic * {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+  flex-shrink: 0;
+}
+
+.sb-group-unread.is-attention {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.sb-group-unread.is-error {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.topic-row-friend {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--green-tint);
+  color: var(--green);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -795,7 +821,8 @@ body.is-dragging-topic * {
   .topic-row-clock,
   .topic-row-endless,
   .topic-row-dup-origin,
-  .topic-row-multi-proj
+  .topic-row-multi-proj,
+  .topic-row-friend
 ) {
   display: none;
 }

@@ -26,8 +26,6 @@ export {
   FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX,
   isFriendThreadTopic,
   isSocialChatTopic,
-  isSocialFriendMailTopic,
-  isSocialSidebarTopic,
 } from "./friendPrivacy.ts";
 
 export type * from "./api/topics.ts";

@@ -8,7 +8,11 @@ import {
   Pin,
 } from "lucide-react";
 import { useState, type MutableRefObject, type RefObject } from "react";
-import { STATUS_META, type Project, type Topic } from "../../lib/api";
+import { STATUS_META, type FriendView, type Project, type Topic } from "../../lib/api";
+import {
+  extractFriendDeviceIdFromFriendThreadTopic,
+  isFriendThreadTopic,
+} from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -47,6 +51,7 @@ export interface SidebarRowContext {
   ctxMenuTopicId: string | null;
   activeScheduleTopicIds?: Set<string>;
   topicPendingCounts?: Map<string, number>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   renamingTopicId: string | null;
   renameDraft: string;
   renameInputRef: RefObject<HTMLInputElement | null>;
@@ -277,6 +282,32 @@ export function MultiProjBadge({
   );
 }
 
+function FriendThreadBadge({
+  topic,
+  friendsByDeviceId,
+  L,
+}: {
+  topic: Topic;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
+  L: LocalizeFn;
+}) {
+  if (!isFriendThreadTopic(topic)) return null;
+  const deviceId = extractFriendDeviceIdFromFriendThreadTopic(topic);
+  const friendName = deviceId ? friendsByDeviceId?.get(deviceId)?.name?.trim() : "";
+  return (
+    <span
+      className="topic-row-friend"
+      title={
+        friendName
+          ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
+          : L("好友来信", "Friend thread")
+      }
+    >
+      {L("好友", "Friend")}
+    </span>
+  );
+}
+
 export function CompactTopicRowActions({
   topic: t,
   ctx,
@@ -405,6 +436,7 @@ function UrgentTopicRow({
         {pinnedOrigin?.showDuplicateTag && (
           <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
         )}
+        <FriendThreadBadge topic={t} friendsByDeviceId={ctx.friendsByDeviceId} L={L} />
         {t.endlessMode && !t.archived && (
           <InfinityIcon size={12} className="topic-row-endless" aria-label={L("RSI 模式", "RSI mode")} />
         )}
@@ -474,6 +506,7 @@ function TopicRowTrailingMeta({
   pendingCount,
   ownUnreadCount,
   collapsedDescUnread,
+  friendsByDeviceId,
   L,
 }: {
   topic: Topic;
@@ -482,6 +515,7 @@ function TopicRowTrailingMeta({
   pendingCount: number;
   ownUnreadCount: number;
   collapsedDescUnread: number;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: LocalizeFn;
 }) {
   const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
@@ -499,6 +533,7 @@ function TopicRowTrailingMeta({
         : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
   return (
     <>
+      <FriendThreadBadge topic={t} friendsByDeviceId={friendsByDeviceId} L={L} />
       {t.endlessMode && !t.archived && (
         <InfinityIcon
           size={12}
@@ -718,6 +753,7 @@ export function SidebarTopicRow({
           pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
           ownUnreadCount={ownUnreadCount}
           collapsedDescUnread={collapsedDescUnread}
+          friendsByDeviceId={ctx.friendsByDeviceId}
           L={L}
         />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}

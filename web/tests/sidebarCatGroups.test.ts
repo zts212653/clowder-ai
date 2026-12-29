@@ -3,23 +3,16 @@ import test from "node:test";
 import type { CatGroupView, FriendView } from "../src/lib/api.ts";
 import {
   buildSidebarSocialBuckets,
-  computeSocialVisibleWindow,
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
   resolveDirectFriendPeer,
-  SOCIAL_EXPAND_STEP,
-  SOCIAL_INITIAL_LIMIT,
-  SOCIAL_TAIL_GRACE,
   stripFriendTitlePrefix,
   summarizePinnedSection,
-  summarizeSocialSection,
 } from "../src/lib/sidebarCatGroups.ts";
-import { computeFolderVisibleWindow } from "../src/lib/sidebarView.ts";
 import {
   extractFriendDeviceIdFromFriendThreadTopic,
+  isFriendThreadTopic,
   isSocialChatTopic,
-  isSocialFriendMailTopic,
-  isSocialSidebarTopic,
 } from "../src/lib/friendPrivacy.ts";
 import { pickDefaultWorkspaceTopicId, selectionAfterDelete } from "../src/lib/topicFilter.ts";
 import { computeMobileFriendsBadge } from "../src/lib/mobileFriends.ts";
@@ -40,7 +33,7 @@ function makeGroup(overrides: Partial<CatGroupView> & { id: string; topicId: str
   };
 }
 
-test("buildSidebarSocialBuckets cleanly partitions mixed groups, 1v1 friends, and friend-thread matters", () => {
+test("buildSidebarSocialBuckets keeps only groups and 1v1 friends while leaving friend threads in workspace", () => {
   const g1Topic = makeTopic({ id: "t-g1", externalKey: "clowder:group:g1", lastActivityAt: "2026-12-24T10:00:00Z" });
   const g2Topic = makeTopic({ id: "t-g2", externalKey: "clowder:group:g2", lastActivityAt: "2026-12-24T08:00:00Z", pinned: true });
   const f1Topic = makeTopic({ id: "t-f1", title: "好友 · Landy", externalKey: "clowder:friend:dev-landy", lastActivityAt: "2026-12-24T12:00:00Z" });
@@ -53,13 +46,6 @@ test("buildSidebarSocialBuckets cleanly partitions mixed groups, 1v1 friends, an
     unreadCount: 2,
     status: "needs_reply",
   });
-  const mailPinned = makeTopic({
-    id: "t-m-pin",
-    title: "已置顶事项",
-    externalKey: "clowder:friend-thread:dev-felix:ft_pin",
-    lastActivityAt: "2026-12-28T09:00:00Z",
-    pinned: true,
-  });
   const mailBound = makeTopic({
     id: "t-m2",
     title: "PR #2741 移动拍照录像复核",
@@ -67,18 +53,12 @@ test("buildSidebarSocialBuckets cleanly partitions mixed groups, 1v1 friends, an
     lastActivityAt: "2026-12-28T13:00:00Z",
     projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
   });
-  const mailArchived = makeTopic({
-    id: "t-m3",
-    title: "已归档事项",
-    externalKey: "clowder:friend-thread:dev-felix:ft_3",
-    archived: true,
-  });
   const regularTopic = makeTopic({ id: "t-reg", title: "常规话题", lastActivityAt: "2026-12-28T14:00:00Z" });
 
-  assert.equal(isSocialFriendMailTopic(mailUnread), true);
-  assert.equal(isSocialSidebarTopic(mailUnread), true);
-  assert.equal(isSocialFriendMailTopic(mailBound), false);
-  assert.equal(isSocialSidebarTopic(mailBound), false);
+  assert.equal(isFriendThreadTopic(mailUnread), true);
+  assert.equal(isFriendThreadTopic(mailBound), true);
+  assert.equal(isSocialChatTopic(mailUnread), false);
+  assert.equal(isSocialChatTopic(mailBound), false);
   assert.equal(extractFriendDeviceIdFromFriendThreadTopic(mailUnread), "dev-felix");
   assert.equal(extractFriendDeviceIdFromFriendThreadTopic(makeTopic({ id: "bad", externalKey: "clowder:friend-thread:missingcolon" })), "");
   assert.equal(stripFriendTitlePrefix("好友 · Felix"), "Felix");
@@ -93,114 +73,23 @@ test("buildSidebarSocialBuckets cleanly partitions mixed groups, 1v1 friends, an
     ["dev-felix", { friendId: "f-felix", deviceId: "dev-felix", name: "Felix", avatar: "emoji:🦊", status: "lan" } as FriendView],
   ]);
 
-  const { socialItems, matterItems } = buildSidebarSocialBuckets({
+  const { socialItems } = buildSidebarSocialBuckets({
     groups,
-    topics: [g1Topic, g2Topic, f1Topic, dupFriendTopic, mailUnread, mailPinned, mailBound, mailArchived, regularTopic],
+    topics: [g1Topic, g2Topic, f1Topic, dupFriendTopic, mailUnread, mailBound, regularTopic],
     friendsByDeviceId,
     activeTopicId: "t-f1",
     isTopicSelectionAllowed: true,
   });
 
-  // Mutual exclusion from the same mixed input: socialItems has only groups + 1v1 friends; matterItems has only unarchived unassigned friend-threads.
+  // socialItems includes only groups + 1v1 friends; friend threads stay in the main workspace topic list.
   assert.deepEqual(socialItems.map((x) => x.key), ["group:g2", "friend:t-f1", "group:g1"]);
   assert.equal(socialItems[0].pinned, true);
   assert.equal(socialItems[1].isSelected, true);
   assert.equal(socialItems[1].friend?.name, "Landy");
   assert.equal(socialItems[1].name, "Landy");
-
-  assert.deepEqual(matterItems.map((x) => x.key), ["mail:t-m-pin", "mail:t-m1"]);
-  assert.equal(matterItems[1].kind, "mail");
-  assert.equal(matterItems[1].friend?.name, "Felix");
-  assert.equal(matterItems[1].friendDeviceId, "dev-felix");
-  assert.equal(matterItems[1].unread, 2);
-  assert.equal(matterItems[1].isNeedsReply, true);
 });
 
-test("computeSocialVisibleWindow paginates cleanly and caps unread bursts when pinUnread is false", () => {
-  const topics = Array.from({ length: 16 }, (_, i) =>
-    makeTopic({
-      id: `tm-${i}`,
-      title: `事项 ${i}`,
-      externalKey: `clowder:friend-thread:dev-1:ft_${i}`,
-      lastActivityAt: `2026-12-${String(28 - i).padStart(2, "0")}T10:00:00Z`,
-      unreadCount: 1,
-      status: i === 12 ? "needs_reply" : "idle",
-    }),
-  );
-  const { matterItems } = buildSidebarSocialBuckets({
-    groups: [],
-    topics,
-    activeTopicId: "tm-14",
-    isTopicSelectionAllowed: true,
-  });
-
-  // With pinUnread=false (Friend Threads), 16 unread items stay bounded to top 3 + selected item (tm-14),
-  // while hiddenSummary aggregates all 12 hidden unreads + needs_reply.
-  const w0 = computeSocialVisibleWindow(matterItems, { pinUnread: false });
-  assert.equal(w0.visibleItems.map((x) => x.topicId).join(","), "tm-0,tm-1,tm-2,tm-14");
-  assert.equal(w0.hiddenCount, 12);
-  assert.equal(w0.canCollapse, false);
-  assert.equal(w0.nextStepCount, 10);
-  assert.equal(w0.hiddenSummary.totalUnread, 12);
-  assert.equal(w0.hiddenSummary.hasNeedsReply, true);
-
-  // One step (+10 -> visibleLimit 13) shows 14 items, leaving 2 hidden and enabling collapse.
-  const w1 = computeSocialVisibleWindow(matterItems, { visibleLimit: 13, pinUnread: false });
-  assert.equal(w1.visibleItems.length, 14);
-  assert.equal(w1.hiddenCount, 2);
-  assert.equal(w1.canCollapse, true);
-  assert.equal(w1.nextStepCount, 2);
-  assert.equal(w1.hiddenSummary.totalUnread, 2);
-
-  // Next step reveals all remaining items; tail grace absorbs a single leftover (15/16 -> all 16).
-  const w2 = computeSocialVisibleWindow(matterItems, { visibleLimit: 23, pinUnread: false });
-  assert.equal(w2.visibleItems.length, 16);
-  assert.equal(w2.hiddenCount, 0);
-  assert.equal(w2.canCollapse, true);
-  assert.equal(computeSocialVisibleWindow(matterItems, { visibleLimit: 14, pinUnread: false }).hiddenCount, 0);
-
-  // Default pinUnread=true (Friends & Groups) keeps unread items visible above the fold.
-  const socialTopics = Array.from({ length: 6 }, (_, i) =>
-    makeTopic({
-      id: `f-${i}`,
-      title: `好友 ${i}`,
-      externalKey: `clowder:friend:dev-${i}`,
-      lastActivityAt: `2026-12-${String(28 - i).padStart(2, "0")}T10:00:00Z`,
-      unreadCount: i === 5 ? 1 : 0,
-    }),
-  );
-  const { socialItems } = buildSidebarSocialBuckets({
-    groups: [],
-    topics: socialTopics,
-    activeTopicId: null,
-    isTopicSelectionAllowed: true,
-  });
-  const ws = computeSocialVisibleWindow(socialItems);
-  assert.deepEqual(ws.visibleItems.map((x) => x.topicId), ["f-0", "f-1", "f-2", "f-5"]);
-  assert.equal(ws.hiddenCount, 2);
-
-  // Bounded mobile mixed-tab preview folds 200 unread matters to 3 -> 13 -> collapse cleanly.
-  const burst200 = Array.from({ length: 200 }, (_, i) => makeTopic({ id: `m-${i}`, unreadCount: 1 }));
-  const m0 = computeFolderVisibleWindow(burst200, {
-    initialLimit: SOCIAL_INITIAL_LIMIT,
-    expandStep: SOCIAL_EXPAND_STEP,
-    tailGrace: SOCIAL_TAIL_GRACE,
-  });
-  assert.equal(m0.items.length, 3);
-  assert.equal(m0.hiddenItemCount, 197);
-  assert.equal(m0.canCollapse, false);
-  const m1 = computeFolderVisibleWindow(burst200, {
-    expandedLimit: 13,
-    initialLimit: SOCIAL_INITIAL_LIMIT,
-    expandStep: SOCIAL_EXPAND_STEP,
-    tailGrace: SOCIAL_TAIL_GRACE,
-  });
-  assert.equal(m1.items.length, 13);
-  assert.equal(m1.hiddenItemCount, 187);
-  assert.equal(m1.canCollapse, true);
-});
-
-test("summarizeSocialSection and summarizePinnedSection aggregate badges for collapsed headers", () => {
+test("summarizePinnedSection aggregates badges for collapsed headers", () => {
   const t1 = makeTopic({ id: "p1", status: "working", unreadCount: 2, pinned: true });
   const t2 = makeTopic({ id: "p2", status: "needs_reply", unreadCount: 5, pinned: true });
   const t3 = makeTopic({ id: "p3", status: "idle", unreadCount: 4, pinned: true });
@@ -217,18 +106,6 @@ test("summarizeSocialSection and summarizePinnedSection aggregate badges for col
   assert.equal(pinnedSummary.hasAttention, true);
   assert.equal(pinnedSummary.hasActive, true);
   assert.equal(pinnedSummary.pendingApprovals, 1);
-
-  const { socialItems } = buildSidebarSocialBuckets({
-    groups: [makeGroup({ id: "g1", topicId: "p1", name: "群" })],
-    topics: [t1, { ...t2, externalKey: "clowder:friend:dev-2" }],
-    activeTopicId: "p2",
-    isTopicSelectionAllowed: true,
-  });
-  const socialSummary = summarizeSocialSection(socialItems);
-  assert.equal(socialSummary.totalUnread, 7);
-  assert.equal(socialSummary.hasWorking, true);
-  assert.equal(socialSummary.hasNeedsReply, true);
-  assert.equal(socialSummary.hasActive, true);
 });
 
 test("resolveCatGroupDisplayName disambiguates 2-person default direct groups per viewer without altering custom or multi-person groups", () => {
@@ -385,15 +262,4 @@ test("workspace/social routing separates friend/group chats from regular topics 
   assert.equal(unfocusedGroup[0].unread, 2);
   assert.equal(unfocusedGroup[0].isNeedsReply, true);
   assert.equal(computeMobileFriendsBadge(unfocusedGroup, 0).total, 2);
-
-  // Active friend-thread (好友事项) suppresses plain unread while keeping needs_reply visible.
-  const { matterItems: viewedMatter } = buildSidebarSocialBuckets({
-    groups: [],
-    topics: [{ ...matterT, unreadCount: 2, status: "needs_reply" }],
-    activeTopicId: "t-mat",
-    activeViewedTopicId: "t-mat",
-    isTopicSelectionAllowed: true,
-  });
-  assert.equal(viewedMatter[0].unread, 0);
-  assert.equal(viewedMatter[0].isNeedsReply, true);
 });

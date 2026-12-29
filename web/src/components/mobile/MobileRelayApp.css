@@ -460,6 +460,21 @@
   flex-shrink: 0;
 }
 
+.m-topic-friend {
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--green-tint);
+  color: var(--green);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Filter Pills & Topic Settings / New Topic / File Preview Sheets */
 .m-filter-pills {
   display: flex;
