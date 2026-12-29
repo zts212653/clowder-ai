@@ -23,9 +23,10 @@ import {
   resolveHumanDirectOutboundInfo,
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
-import { formatLocaleTag, tr, useI18n } from "../lib/i18n";
+import { tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
+import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
 import { useUserProfile } from "../lib/uiStyle";
 import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
@@ -37,23 +38,27 @@ import { formatAttSize, MessageAttachmentsStrip } from "./MessageAttachmentsStri
 
 export { formatAttSize, MessageAttachmentsStrip };
 
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString(formatLocaleTag(), { hour: "2-digit", minute: "2-digit" });
-}
+export {
+  formatMessageFullTime as formatFullTime,
+  formatMessageTime as formatTime,
+};
 
-export function formatFullTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(formatLocaleTag(), {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+export function MessageTime({
+  iso,
+  className,
+}: {
+  iso: string;
+  className?: string;
+}) {
+  const { resolvedLocale } = useI18n();
+  const timeText = formatMessageTime(iso, new Date(), resolvedLocale);
+  if (!timeText) return null;
+  const fullTime = formatMessageFullTime(iso, resolvedLocale);
+  return (
+    <time className={className} dateTime={iso} title={fullTime || undefined}>
+      {timeText}
+    </time>
+  );
 }
 
 export function summarizeDMPreview(text: string): string {
@@ -148,7 +153,7 @@ export function resolveReplyRefInfo(
   const replyRefLabel = replyRefSnippet
     ? L(`${replyRefPrefix}「${replyRefSnippet}」`, `${replyRefPrefix} "${replyRefSnippet}"`)
     : isSelfContinuation
-      ? L(`接续 ${formatTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatTime(triggerMsg.createdAt)}`)
+      ? L(`接续 ${formatMessageTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatMessageTime(triggerMsg.createdAt)}`)
       : replyRefPrefix;
   return { showReplyRef: true, replyRefLabel };
 }
@@ -251,27 +256,18 @@ function UserMessageEar({
   onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
 }) {
-  const { L } = useI18n();
-  const timeText = formatTime(m.createdAt);
-  const fullTime = timeText ? formatFullTime(m.createdAt) : "";
+  const { L, resolvedLocale } = useI18n();
+  const hasTime = Boolean(formatMessageTime(m.createdAt, new Date(), resolvedLocale));
   const hasActions =
     copyMode !== "none" ||
     Boolean(onQuoteMessage) ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
     Boolean(onSpawnFromMessage);
-  if (!timeText && !hasActions) return null;
+  if (!hasTime && !hasActions) return null;
 
   return (
     <div className={`msg-user-ear${isCopied ? " is-copied" : ""}`}>
-      {timeText && (
-        <time
-          className="msg-user-time"
-          dateTime={m.createdAt}
-          title={fullTime || undefined}
-        >
-          {timeText}
-        </time>
-      )}
+      <MessageTime iso={m.createdAt} className="msg-user-time" />
       {hasActions && (
         <div className="msg-user-actions">
           <MessageQuoteAndSpawnButtons

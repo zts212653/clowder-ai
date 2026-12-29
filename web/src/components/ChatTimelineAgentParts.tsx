@@ -32,7 +32,9 @@ import {
 } from "../lib/messageTimeline";
 import { AgentRuntimeBadges, getHarnessInfo, type resolveMessageRuntime } from "../ui/AgentAvatar";
 import {
+  formatFullTime,
   formatTime,
+  MessageTime,
   SpawnedTopicLinks,
 } from "./ChatTimelineRowParts";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
@@ -85,7 +87,7 @@ export function AgentMessageHeader({
         </span>
         <AgentRuntimeBadges msgRuntime={msgRuntime} />
         {autoAllowBadge}
-        <span className="msg-meta">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-meta" />
         {m.status === "streaming" &&
           !isWaitingFirstToken &&
           !hasLiveTrailingSteps &&
@@ -601,7 +603,7 @@ export function EventMessageRow({
             <ExternalLink size={11} />
           </a>
         )}
-        <span className="msg-event-time">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-event-time" />
       </div>
       {m.content && (
         <div className="msg-event-body">
@@ -666,7 +668,7 @@ export function ScheduleMessageRow({
           </span>
         )}
         {m.scheduleMeta?.manual && <span className="msg-event-tag">{L("手动触发", "Manual")}</span>}
-        <span className="msg-event-time">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-event-time" />
       </div>
       {m.content && (
         <div className="msg-event-body">
@@ -733,7 +735,7 @@ export function SystemMessageRow({
   approval?: Approval;
   onResolveApproval?: ApprovalResolver;
 }) {
-  const { L } = useI18n();
+  const { L, resolvedLocale } = useI18n();
   const publisherName =
     (m.agentId ? agentMap.get(m.agentId)?.displayName : undefined) || m.senderName || "";
   return (
@@ -747,7 +749,9 @@ export function SystemMessageRow({
           <RichSystemNotice
             content={m.content}
             label={m.senderName || L("系统通知", "System")}
-            timeText={formatTime(m.createdAt)}
+            timeText={formatTime(m.createdAt, new Date(), resolvedLocale)}
+            timeTitle={formatFullTime(m.createdAt, resolvedLocale)}
+            timeIso={m.createdAt}
             topicId={topicId}
             agents={mentionAgents ?? agents}
             works={works}

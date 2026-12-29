@@ -19,7 +19,7 @@ import { relayClient } from "../lib/relayClient";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
-import { formatTime, MessageAttachmentsStrip, summarizeDMPreview } from "./ChatTimelineRowParts";
+import { MessageAttachmentsStrip, MessageTime, summarizeDMPreview } from "./ChatTimelineRowParts";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
@@ -197,7 +197,7 @@ export function FriendGlassBoxRow({
               }
             />
           )}
-          <span className="friend-glass-time">{formatTime(m.createdAt)}</span>
+          <MessageTime iso={m.createdAt} className="friend-glass-time" />
         </span>
       </div>
       {m.content && (
