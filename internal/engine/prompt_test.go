@@ -1309,3 +1309,33 @@ func TestExternalPeerTopicL0OmitsPrivateManuals(t *testing.T) {
 		}
 	}
 }
+
+func TestParallelPromptDefersCompletedPeerUntilNextTurn(t *testing.T) {
+	t.Parallel()
+	e, st := setupTestEngine(t, nil)
+	tp := mustTopicTitle(t, st, "parallel")
+	add := func(m store.Message) store.Message {
+		m.TopicID = tp.ID
+		got, err := st.CreateMessage(t.Context(), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	trigger := add(store.Message{SenderType: store.SenderUser, Content: "review"})
+	peer := add(store.Message{SenderType: store.SenderAgent, AgentID: "codex", TriggerMessageID: trigger.ID, Content: "peer-verdict"})
+	add(store.Message{SenderType: store.SenderAgent, AgentID: "gemini", TriggerMessageID: trigger.ID, Status: store.StatusStreaming})
+	group := &parallelGroup{triggerID: trigger.ID, targets: []string{"claude", "codex", "gemini"}}
+	tr := turnRunner{e: e, ctx: t.Context(), tp: tp, agent: store.Agent{ID: "claude"}, channel: store.ChannelPublic,
+		task: queuedTask{topicID: tp.ID, trigger: trigger, parallel: group}}
+	for _, session := range []string{"resume", ""} {
+		got, seq := tr.preparePrompt(session)
+		if strings.Contains(got.Prompt, peer.Content) || containsID(got.DeliveredMessageIDs, peer.ID) || seq != trigger.Seq || len(got.ActivePeers) != 1 {
+			t.Fatalf("session %q: seq=%d prompt=%+v", session, seq, got)
+		}
+	}
+	tr.task = queuedTask{topicID: tp.ID, trigger: add(store.Message{SenderType: store.SenderUser, Content: "compare"})}
+	if got, _ := tr.preparePrompt("resume"); !strings.Contains(got.Prompt, peer.Content) || !containsID(got.DeliveredMessageIDs, peer.ID) {
+		t.Fatalf("missing deferred reply: %+v", got)
+	}
+}
