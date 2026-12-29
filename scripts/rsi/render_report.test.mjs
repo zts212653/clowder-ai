@@ -437,7 +437,7 @@ test("single metric trends cover latency, flat values, invalid dates and plain t
   for (const [name, rows, expected] of [
     ["P99 latency", "| 2026-12-28 | 120ms |\n| 2026-12-29 | 98ms |", /is-green">-22ms/],
     ["P99 latency", "| 2026-12-27 | 112ms |\n| 2026-12-29 | 105ms |", /较上次 -7ms/],
-    ["通过率", "| bad | 98.5% |\n| 2026-02-30 | 98.5% |", /较上次 0 个百分点/],
+    ["通过率", "| bad | 98.5% |\n| 2026-02-30 | 98.5% |", />0 百分点</],
     ["通过率", "| 2026-12-28 | 0% |", /查看明细表 · 1 天/],
   ]) {
     const html = board(`## 棘轮\n### ${name}\n| day | HTTP |\n|---|---|\n${rows}`);
@@ -491,4 +491,20 @@ test("daily rank changes distinguish missing and consecutive observations", () =
   assert.match(gap, /较上次 ↑12/);
   assert.doesNotMatch(gap, /较前日/);
   assert.match(board(days.replace("—", "#106")), /较前日 ↑16/);
+});
+
+test("two named runs show compact percentage changes and nearby targets on flat series", () => {
+  const html = board(`## 棘轮
+### 比率
+> higher_is_better · 目标 90%
+| 日期 | 定位正例 | 有效设备比 |
+|---|---|---|
+| 12-29 e0 | 86.36% | 12.53% |
+| 12-29 R1 | 86.36% | 24.89% |`);
+  assert.match(html, /\+12\.36 百分点/);
+  assert.doesNotMatch(html, /较上次|较前日/);
+  assert.match(html, /查看明细表 · 2 条/);
+  const charts = [...html.matchAll(/<svg[^>]*>[\s\S]*?<\/svg>/g)];
+  assert.match(charts[0][0], /目标 90%/);
+  assert.doesNotMatch(charts[1][0], /目标 90%/);
 });
