@@ -23,7 +23,7 @@ import (
 const (
 	defaultWorkingTTL   = 2 * time.Minute
 	httpRequestTimeout  = 15 * time.Second
-	maxGroupNameRunes   = 48
+	MaxGroupNameRunes   = 48
 	syncPageLimit       = 200
 	maxHubResponseBytes = 4 << 20
 )
@@ -500,8 +500,8 @@ func cleanGroupName(raw string) string {
 		return "猫猫临时群"
 	}
 	r := []rune(s)
-	if len(r) > maxGroupNameRunes {
-		return string(r[:maxGroupNameRunes])
+	if len(r) > MaxGroupNameRunes {
+		return string(r[:MaxGroupNameRunes])
 	}
 	return s
 }
