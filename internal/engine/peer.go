@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -101,6 +104,7 @@ type slotActivitySnapshot struct {
 	channel     store.MessageChannel
 	activity    string
 	recentTools []string
+	recentPaths []string
 	liveTail    string
 	startedAt   time.Time
 	lastEventAt time.Time
@@ -157,6 +161,7 @@ func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
 			channel:     ch,
 			activity:    s.lastActivity,
 			recentTools: toolsCopy,
+			recentPaths: append([]string(nil), s.recentPaths...),
 			liveTail:    s.liveTail,
 			startedAt:   s.startedAt,
 			lastEventAt: s.lastEventAt,
@@ -461,6 +466,18 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 	hideRSISiblings := false
 	siblingsChecked := false
 	currentParentID := strings.TrimSpace(currentTopic.SourceTopicID)
+	worktreeActivity := func(paths []string) string {
+		for _, p := range slices.Backward(paths) {
+			if !slices.ContainsFunc(currentTopic.Projects, func(proj store.Project) bool { return procutil.HasPathPrefix(p, proj.Path) }) {
+				for dir, n := filepath.Clean(p), 0; n < 5; n, dir = n+1, filepath.Dir(dir) {
+					if info, err := os.Stat(filepath.Join(dir, ".git")); err == nil && !info.IsDir() {
+						return fmt.Sprintf("%s (%s)", i18n.Pick(e.resolvedLocale(ctx), "独立 worktree", "isolated worktree"), filepath.Base(dir))
+					}
+				}
+			}
+		}
+		return ""
+	}
 	for _, tid := range otherActiveIDs {
 		tp, err := e.store.GetTopic(ctx, tid)
 		if err != nil || tp.Archived {
@@ -486,6 +503,9 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 		}
 		if hideRSISiblings && strings.TrimSpace(tp.SourceTopicID) == currentParentID {
 			continue
+		}
+		for i := range activeByTopic[tid] {
+			activeByTopic[tid][i].activity = worktreeActivity(activeByTopic[tid][i].recentPaths)
 		}
 		hints = append(hints, ConcurrentPeerHint{
 			TopicID:      tp.ID,

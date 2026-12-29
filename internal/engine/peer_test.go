@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,7 +224,7 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 		mustPost(t, eng, tc.topicID, tc.msg)
 		p := waitSignalTimeout(t, promptCh, 2*time.Second, "timed out waiting for prompt ("+tc.topicID+")")
 		hasHint := strings.Contains(p, "[同项目并发提醒]")
-		if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID) || !strings.Contains(p, "go test")) {
+		if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID)) {
 			t.Fatalf("expected same-project concurrent hint in prompt, got:\n%s", p)
 		}
 		if !tc.wantHint && hasHint {
@@ -232,6 +234,44 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 
 	close(gateB.release)
 	eng.Wait()
+}
+
+func TestSameProjectActivePeersWorktreeLabelAndStableActivity(t *testing.T) {
+	t.Parallel()
+	eng, st := setupTestEngine(t, nil)
+	ctx := context.Background()
+	mainRoot, wtRoot, plainDir := t.TempDir(), t.TempDir(), t.TempDir()
+	mustNoErr(t, os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+filepath.Join(mainRoot, ".git")+"\n"), 0o600))
+	proj, _ := st.EnsureProject(ctx, "repo-main", mainRoot)
+	topicA, topicB := mustTopic(t, st, store.Topic{Title: "A-当前"}, proj.ID), mustTopic(t, st, store.Topic{Title: "B-隔壁"}, proj.ID)
+	key := slotKey{topicID: topicB.ID, agentID: "codex"}
+	eng.mu.Lock()
+	eng.slots[key] = &agentSlot{busy: true, activeChannel: store.ChannelPublic, lastActivity: "Bash: grep transient-1",
+		recentPaths: []string{filepath.Join(wtRoot, "internal", "engine", "x.go"), filepath.Join(plainDir, "y.go")}}
+	eng.mu.Unlock()
+	defer func() { eng.mu.Lock(); delete(eng.slots, key); eng.mu.Unlock() }()
+	first := eng.SameProjectActivePeers(ctx, topicA, nil)
+	if len(first) != 1 || len(first[0].ActiveAgents) != 1 || first[0].ActiveAgents[0].Activity != "独立 worktree ("+filepath.Base(wtRoot)+")" {
+		t.Fatalf("expected stable worktree label, got %+v", first)
+	}
+	firstHash := BuildEnvironmentSnapshot(environmentInput{topic: topicA, concurrentPeers: first}).hash
+	eng.mu.Lock()
+	eng.slots[key].lastActivity = "Bash: grep transient-2"
+	eng.mu.Unlock()
+	if second := eng.SameProjectActivePeers(ctx, topicA, nil); second[0].ActiveAgents[0].Activity != first[0].ActiveAgents[0].Activity || BuildEnvironmentSnapshot(environmentInput{topic: topicA, concurrentPeers: second}).hash != firstHash {
+		t.Fatalf("transient lastActivity must not alter hint activity or hash: %+v", second)
+	}
+	eng.mu.Lock()
+	eng.slots[key].recentPaths = []string{filepath.Join(mainRoot, "a.go"), filepath.Join(plainDir, "b.go")}
+	eng.mu.Unlock()
+	if got := eng.SameProjectActivePeers(ctx, topicA, nil)[0].ActiveAgents[0].Activity; got != "" {
+		t.Fatalf("main repo/plain path must not be labeled: %q", got)
+	}
+	peek, err := eng.PeekTopic(ctx, topicB.ID, "claude", topicA.ID, 8)
+	list, err2 := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: topicA.ID})
+	if err != nil || err2 != nil || len(peek.ActiveAgents) != 1 || len(list) != 1 || peek.ActiveAgents[0].Activity != "Bash: grep transient-2" || list[0].ActiveAgents[0].Activity != "Bash: grep transient-2" {
+		t.Fatalf("PeekTopic/ListPeerTopics must keep live activity: %+v %+v err=%v/%v", peek.ActiveAgents, list, err, err2)
+	}
 }
 
 func TestCrossTopicPeerDMUnboundedHops(t *testing.T) {
