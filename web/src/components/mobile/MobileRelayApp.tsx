@@ -350,7 +350,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
             if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
             p.onOpenTopic(tid);
           }}
-          onSelectFriendTopic={p.onOpenFriendTopic} onResolveApproval={session.handleResolveApproval}
+          onResolveApproval={session.handleResolveApproval}
           onOpenFile={p.onOpenFilePreview} onFillComposer={p.onFillComposer}
           onOpenLightbox={p.onOpenLightbox}
           onJumpToMessage={
