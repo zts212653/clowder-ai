@@ -47,9 +47,8 @@ type traySocialAlertPayload struct {
 }
 
 type badgeUpdateRequest struct {
-	Count     int                     `json:"count"`
-	WorkCount *int                    `json:"workCount,omitempty"`
-	Social    *traySocialAlertPayload `json:"social,omitempty"`
+	Count  int                     `json:"count"`
+	Social *traySocialAlertPayload `json:"social,omitempty"`
 }
 
 type trayPopoverItem struct {

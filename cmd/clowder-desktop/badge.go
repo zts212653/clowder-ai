@@ -66,7 +66,6 @@ func supportsTrayTextBadgeForOS(goos string) bool {
 type wailsBadgeController struct {
 	mu             sync.Mutex
 	count          int
-	workCount      int
 	hasState       bool
 	closed         bool
 	dark           bool
@@ -136,22 +135,17 @@ func (c *wailsBadgeController) SetCount(count int) error {
 
 func (c *wailsBadgeController) Update(req badgeUpdateRequest) error {
 	count := max(0, req.Count)
-	workCount := count
-	if req.WorkCount != nil {
-		workCount = max(0, *req.WorkCount)
-	}
 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return nil
 	}
-	if req.Social == nil && !c.hasSocial && c.hasState && c.count == count && c.workCount == workCount {
+	if req.Social == nil && !c.hasSocial && c.hasState && c.count == count {
 		c.mu.Unlock()
 		return nil
 	}
 	c.count = count
-	c.workCount = workCount
 	c.hasState = true
 	if req.Social != nil {
 		c.social = sanitizeTraySocialPayload(req.Social, c.dark)
@@ -164,7 +158,7 @@ func (c *wailsBadgeController) Update(req badgeUpdateRequest) error {
 	err := c.applySnapshot(snap)
 	if err != nil {
 		c.mu.Lock()
-		if c.count == count && c.workCount == workCount && !c.hasSocial {
+		if c.count == count && !c.hasSocial {
 			c.hasState = false
 		}
 		c.mu.Unlock()
@@ -254,7 +248,6 @@ func (c *wailsBadgeController) Close() {
 	}
 	c.closed = true
 	c.count = 0
-	c.workCount = 0
 	c.flashGen++
 	c.flashing = false
 	platform := c.platform
@@ -271,7 +264,6 @@ func (c *wailsBadgeController) Close() {
 
 type badgeApplySnapshot struct {
 	count          int
-	workCount      int
 	dark           bool
 	hasSocial      bool
 	social         normalizedTraySocial
@@ -327,7 +319,6 @@ func (c *wailsBadgeController) captureApplySnapshotLocked() badgeApplySnapshot {
 	}
 	return badgeApplySnapshot{
 		count:          c.count,
-		workCount:      c.workCount,
 		dark:           c.dark,
 		hasSocial:      c.hasSocial,
 		social:         c.social,
@@ -350,13 +341,13 @@ func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 	}
 	if snap.tray != nil {
 		if supportsTrayTextBadgeForOS(snap.goos) {
-			snap.tray.SetLabel(formatBadgeLabel(snap.workCount))
+			snap.tray.SetLabel(formatBadgeLabel(snap.count))
 		}
 		if popoverActive && snap.goos == "windows" {
 			// Suppress standard single-line Windows tooltip while the rich unread popover owns hover.
 			snap.tray.SetTooltip("")
 		} else if popoverActive {
-			snap.tray.SetTooltip(formatTraySocialTooltip(snap.workCount, snap.social.totalUnread))
+			snap.tray.SetTooltip(formatTraySocialTooltip(snap.count, snap.social.totalUnread))
 		} else {
 			snap.tray.SetTooltip(formatTrayTooltip(snap.count))
 		}
@@ -475,21 +466,6 @@ func (c *wailsBadgeController) setTrayIconIfChanged(icon []byte) {
 	if target, ok := tray.(trayIconTarget); ok && target != nil {
 		target.SetIcon(icon)
 	}
-}
-
-func applyBadgeState(count int, goos string, platform platformDockBadge, tray trayBadgeTarget) error {
-	label := formatBadgeLabel(count)
-	var err error
-	if platform != nil {
-		err = platform.SetLabel(label)
-	}
-	if tray != nil {
-		if supportsTrayTextBadgeForOS(goos) {
-			tray.SetLabel(label)
-		}
-		tray.SetTooltip(formatTrayTooltip(count))
-	}
-	return err
 }
 
 // Glyph paths use a 12 by 20 centreline grid. Curves are quadratic Beziers.

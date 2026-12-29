@@ -142,10 +142,8 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 	}
 	defer ctrl.Close()
 
-	workZero := 0
 	req := badgeUpdateRequest{
-		Count:     0,
-		WorkCount: &workZero,
+		Count: 0,
 		Social: &traySocialAlertPayload{
 			Mode:        traySocialModeAvatar,
 			HidePreview: false,
@@ -223,8 +221,7 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 
 	// Clearing all social unread restores base dark tray icon and hides popover.
 	if err := ctrl.Update(badgeUpdateRequest{
-		Count:     0,
-		WorkCount: &workZero,
+		Count: 0,
 		Social: &traySocialAlertPayload{
 			Mode: traySocialModeAvatar,
 			Dark: true,
@@ -260,10 +257,8 @@ func TestWailsBadgeControllerWindowsTooltipSuppression(t *testing.T) {
 	}
 	defer ctrl.Close()
 
-	workZero := 0
 	if err := ctrl.Update(badgeUpdateRequest{
-		Count:     0,
-		WorkCount: &workZero,
+		Count: 0,
 		Social: &traySocialAlertPayload{
 			Mode:        traySocialModeDot,
 			TotalUnread: 1,
@@ -277,9 +272,8 @@ func TestWailsBadgeControllerWindowsTooltipSuppression(t *testing.T) {
 	}
 
 	if err := ctrl.Update(badgeUpdateRequest{
-		Count:     2,
-		WorkCount: &[]int{2}[0],
-		Social:    &traySocialAlertPayload{Mode: traySocialModeDot},
+		Count:  2,
+		Social: &traySocialAlertPayload{Mode: traySocialModeDot},
 	}); err != nil {
 		t.Fatalf("Update(cleared): %v", err)
 	}

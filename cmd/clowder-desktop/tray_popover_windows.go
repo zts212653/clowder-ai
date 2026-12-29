@@ -124,6 +124,12 @@ var (
 	winPopClassNamePtr = windows.StringToUTF16Ptr("ClowderTrayPopoverWnd")
 )
 
+type winVisibleRow struct {
+	topicID string
+	index   int
+	rect    trayRect
+}
+
 type windowsTrayPopover struct {
 	mu         sync.Mutex
 	hooks      trayPopoverHooks
@@ -140,7 +146,7 @@ type windowsTrayPopover struct {
 	hoverPriv   bool
 	scrollY     int
 	privacyRect trayRect
-	rowRects    []trayRect
+	visibleRows []winVisibleRow
 	popupRect   trayRect
 	anchorRect  trayRect
 	leftAt      time.Time
@@ -344,7 +350,7 @@ func (p *windowsTrayPopover) runMessageLoop(ready, done chan struct{}) {
 }
 
 func (p *windowsTrayPopover) applyDwmAttributes(hwnd uintptr, dark bool) {
-	if procPopDwmSetAttr.Find() != nil {
+	if hwnd == 0 || procPopDwmSetAttr.Find() != nil {
 		return
 	}
 	cornerPref := uint32(winDwmwcpRound)
@@ -444,17 +450,37 @@ func (p *windowsTrayPopover) snapshotState() trayPopoverState {
 	return st
 }
 
+func (p *windowsTrayPopover) listViewport(w, h int) trayRect {
+	pad := p.scale(trayPopoverPadDIP)
+	headerH := p.scale(trayPopoverHeaderHeightDP)
+	return trayRect{Left: pad, Top: pad + headerH, Right: w - pad, Bottom: h - pad}
+}
+
+func (p *windowsTrayPopover) clampScroll(itemCount int) {
+	if itemCount <= trayPopoverMaxVisibleRows {
+		p.scrollY = 0
+		return
+	}
+	rowH := p.scale(trayPopoverRowHeightDIP)
+	viewH := p.scale(trayPopoverMaxVisibleRows*trayPopoverRowHeightDIP + trayPopoverRowHeightDIP/2)
+	p.scrollY = clampInt(p.scrollY, 0, max(0, itemCount*rowH-viewH))
+}
+
 func (p *windowsTrayPopover) onSync(hwnd uintptr) {
 	st := p.snapshotState()
 	if len(st.Items) == 0 {
 		p.hideUI(hwnd)
 		return
 	}
+	p.dpi = p.readDPI(hwnd)
+	p.clampScroll(len(st.Items))
+	if p.hoverRow >= len(st.Items) {
+		p.hoverRow = -1
+	}
 	p.applyDwmAttributes(hwnd, st.Dark)
 	if !p.visible {
 		return
 	}
-	p.dpi = p.readDPI(hwnd)
 	p.repositionAndShow(hwnd, st, false)
 	procPopInvalidateRect.Call(hwnd, 0, 0)
 }
@@ -573,9 +599,9 @@ func (p *windowsTrayPopover) onMouseMove(hwnd uintptr, x, y int) {
 	nextPriv := p.privacyRect.Contains(x, y)
 	nextRow := -1
 	if !nextPriv {
-		for i, rc := range p.rowRects {
-			if rc.Contains(x, y) {
-				nextRow = i
+		for _, row := range p.visibleRows {
+			if row.rect.Contains(x, y) {
+				nextRow = row.index
 				break
 			}
 		}
@@ -588,7 +614,6 @@ func (p *windowsTrayPopover) onMouseMove(hwnd uintptr, x, y int) {
 }
 
 func (p *windowsTrayPopover) onClick(hwnd uintptr, x, y int) {
-	st := p.snapshotState()
 	if p.privacyRect.Contains(x, y) {
 		p.mu.Lock()
 		cb := p.hooks.OnTogglePrivacy
@@ -598,14 +623,14 @@ func (p *windowsTrayPopover) onClick(hwnd uintptr, x, y int) {
 		}
 		return
 	}
-	for i, rc := range p.rowRects {
-		if rc.Contains(x, y) && i < len(st.Items) {
-			topicID := st.Items[i].TopicID
+	for _, row := range p.visibleRows {
+		if row.rect.Contains(x, y) && row.topicID != "" {
+			topicID := row.topicID
 			p.hideUI(hwnd)
 			p.mu.Lock()
 			cb := p.hooks.OnSelectTopic
 			p.mu.Unlock()
-			if cb != nil && topicID != "" {
+			if cb != nil {
 				go cb(topicID)
 			}
 			return
@@ -615,17 +640,15 @@ func (p *windowsTrayPopover) onClick(hwnd uintptr, x, y int) {
 
 func (p *windowsTrayPopover) onWheel(hwnd uintptr, delta int) {
 	st := p.snapshotState()
-	if len(st.Items) <= trayPopoverMaxVisibleRows {
-		return
-	}
+	prev := p.scrollY
 	rowH := p.scale(trayPopoverRowHeightDIP)
-	viewH := p.scale(trayPopoverMaxVisibleRows*trayPopoverRowHeightDIP + trayPopoverRowHeightDIP/2)
-	maxScroll := max(0, len(st.Items)*rowH-viewH)
-	step := -delta / 120 * (rowH / 2)
-	next := clampInt(p.scrollY+step, 0, maxScroll)
-	if next != p.scrollY {
-		p.scrollY = next
-		procPopInvalidateRect.Call(hwnd, 0, 0)
+	p.scrollY += -delta / 120 * (rowH / 2)
+	p.clampScroll(len(st.Items))
+	if p.scrollY != prev {
+		p.hoverRow = -1
+		if hwnd != 0 {
+			procPopInvalidateRect.Call(hwnd, 0, 0)
+		}
 	}
 }
 
