@@ -589,6 +589,11 @@ func (r *Relay) Call(ctx context.Context, sessionID, tool string, args map[strin
 			return r.useBrowserResult(sessionID, target)
 		}
 	}
+	if tool == "browser_click" {
+		if err := validateClickArgs(args); err != nil {
+			return nil, err
+		}
+	}
 
 	r.mu.Lock()
 	ec, err := r.pickConnLocked(sessionID)

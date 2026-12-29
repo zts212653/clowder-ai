@@ -445,8 +445,16 @@ func (m *Manager) SyncIfMissingForAllAgents() (ids []string, res SyncResult, err
 			continue
 		}
 		ap := lib.Applied[t.ID]
+		useRouter := lib.MCPRouter && EffectiveAgentRouterMode(lib, t.ID, t.SameAs...) != AgentRouterModeDirect
 		missingMCP := t.MCPPath != "" && slices.ContainsFunc(servers, func(s MCPServer) bool {
-			return !slices.Contains(ap.MCP, s.Name) && validateMCPForFormat(t.MCPFormat, s) == nil
+			if validateMCPForFormat(t.MCPFormat, s) != nil {
+				return false
+			}
+			want := s.Name
+			if useRouter && s.EffectiveRouteMode() == RouteModeRouter {
+				want = RouterEntryName
+			}
+			return !slices.Contains(ap.MCP, want)
 		})
 		missingSkill := t.SkillsDir != "" && slices.ContainsFunc(skills, func(name string) bool { return !slices.Contains(ap.Skills, name) })
 		if missingMCP || missingSkill {

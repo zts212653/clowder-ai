@@ -603,3 +603,51 @@ func TestRelayWSCaptureAndManifestLeastPrivilege(t *testing.T) {
 		t.Fatalf("expected error capture_ack, got %s", data2)
 	}
 }
+
+func TestBrowserClickSchemaAndValidation(t *testing.T) {
+	t.Parallel()
+	var clickTool map[string]any
+	for _, tool := range Tools() {
+		if tool["name"] == "browser_click" {
+			clickTool = tool
+			break
+		}
+	}
+	if clickTool == nil {
+		t.Fatal("browser_click schema missing")
+	}
+	schema := clickTool["inputSchema"].(map[string]any)
+	if _, hasReq := schema["required"]; hasReq {
+		t.Fatalf("browser_click should not force required ref when x/y coordinates are supported: %+v", schema["required"])
+	}
+	props := schema["properties"].(map[string]any)
+	for _, k := range []string{"ref", "x", "y", "button", "double", "modifiers"} {
+		if _, ok := props[k]; !ok {
+			t.Fatalf("browser_click missing property %q", k)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		args    map[string]any
+		wantErr bool
+	}{
+		{"ref only", map[string]any{"ref": "e1"}, false},
+		{"coords zero left", map[string]any{"x": 0.0, "y": 0.0}, false},
+		{"coords right click", map[string]any{"x": 240.5, "y": 180.0, "button": "right"}, false},
+		{"missing both", map[string]any{}, true},
+		{"x without y", map[string]any{"x": 100.0}, true},
+		{"both ref and coords", map[string]any{"ref": "e1", "x": 10.0, "y": 20.0}, true},
+		{"negative coord", map[string]any{"x": -1.0, "y": 10.0}, true},
+		{"invalid button", map[string]any{"x": 10.0, "y": 20.0, "button": "side"}, true},
+	}
+	for _, tc := range cases {
+		err := validateClickArgs(tc.args)
+		if tc.wantErr && err == nil {
+			t.Errorf("%s: expected error, got nil", tc.name)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		}
+	}
+}
