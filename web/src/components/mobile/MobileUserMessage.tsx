@@ -23,10 +23,15 @@ import {
   shouldIgnoreBubbleTap,
   type MobileBubbleGroupPosition,
 } from "../../lib/mobileTimeline";
+import {
+  dismissOptimisticMessage,
+  isOptimisticMessageId,
+  useOptimisticEntry,
+} from "../../lib/optimisticMessages";
 import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
 import type { OpenWork } from "../../ui/MessageWorkCard";
+import { OutgoingSendStatus } from "../../ui/OutgoingSendStatus";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import "../../ui/OutgoingSendStatus.css";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { MobileMessageAttachments } from "./MobileMessageAttachments";
 import { MobileMessageActionPopover } from "./MobileMessagePopover";
@@ -203,14 +208,18 @@ export function MobileUserMessage({
   const hasText = Boolean(msg.content?.trim());
   const stickerOnly = isStickerOnlyMessage(msg.content, atts);
   const firstImageAtt = atts.find((a) => a.isImage && a.url);
-  const directInfo = resolveHumanDirectOutboundInfo(msg);
+  const optimistic = isOptimisticMessageId(msg.id);
+  const optEntry = useOptimisticEntry(msg.id);
+  const isOptSending = optimistic && optEntry?.status !== "failed";
+  const isOptFailed = optimistic && optEntry?.status === "failed";
+  const directInfo = !optimistic ? resolveHumanDirectOutboundInfo(msg) : null;
   const directAlreadyResent = Boolean(
     directInfo?.offline && orderedMessages && isHumanDirectAlreadyResent(orderedMessages, msg.id, directInfo),
   );
   const directResend = useMobileDirectResend(msg, topicId, directInfo, directAlreadyResent, onToast);
   const timeLabel = formatUserMsgTime(msg.createdAt);
   const rowCls = `m-msg-row${tightFollow ? " is-tight-follow" : ""}${isActionOpen ? " is-popover-host" : ""}`;
-  const bubbleCls = `m-msg-user is-tappable${stickerOnly ? " is-sticker-only" : ""}${directInfo?.offline ? " is-friend-failed" : ""}${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
+  const bubbleCls = `m-msg-user${isOptSending ? "" : " is-tappable"}${stickerOnly ? " is-sticker-only" : ""}${directInfo?.offline ? " is-friend-failed" : ""}${mobileBubbleGroupClass(groupPosition)}${isActionOpen ? " is-action-open" : ""}`;
   const quoteTargetId = msg.quote
     ? resolveQuoteJumpTargetId(msg.quote, undefined, orderedMessages)
     : null;
@@ -233,14 +242,16 @@ export function MobileUserMessage({
           />
         )}
         <div className="m-msg-user-line">
-          {directInfo?.offline && (
+          {optimistic ? (
+            <OutgoingSendStatus messageId={msg.id} compact />
+          ) : directInfo?.offline ? (
             <MobileDirectOfflineBadge errorText={msg.errorText} directResend={directResend} />
-          )}
+          ) : null}
           <div
             ref={bubbleRef}
             className={bubbleCls}
             onClick={(e) => {
-              if (!onToggleAction || shouldIgnoreBubbleTap(e.target)) return;
+              if (isOptSending || !onToggleAction || shouldIgnoreBubbleTap(e.target)) return;
               e.stopPropagation();
               onToggleAction();
             }}
@@ -264,7 +275,7 @@ export function MobileUserMessage({
         {workPreview}
         {directInfo?.offline ? (
           <MobileDirectOfflineNote errorText={msg.errorText} directResend={directResend} />
-        ) : msg.errorText ? (
+        ) : !optimistic && msg.errorText ? (
           <div className="m-msg-route-note is-user is-friend-failed">{msg.errorText}</div>
         ) : (
           msg.routingNote && <div className="m-msg-route-note is-user">{msg.routingNote}</div>
@@ -275,7 +286,7 @@ export function MobileUserMessage({
           {timeLabel}
         </span>
       )}
-      {isActionOpen && (
+      {isActionOpen && !isOptSending && (
         <MobileMessageActionPopover
           align="self"
           timeLabel={timeLabel}
@@ -290,28 +301,31 @@ export function MobileUserMessage({
             hasText
               ? () => {
                   onFillComposer(msg.content);
+                  if (isOptFailed) dismissOptimisticMessage(msg.id);
                   onCloseAction?.();
                   onToast?.(L("已装入输入框", "Loaded into composer"));
                 }
               : undefined
           }
           onQuote={
-            onQuoteMessage
-              ? () => {
-                  onQuoteMessage(msg);
-                  onCloseAction?.();
-                }
-              : hasText
+            optimistic
+              ? undefined
+              : onQuoteMessage
                 ? () => {
-                    const quote = buildMobileQuoteDraft(L("我", "Me"), msg.content, resolvedLocale);
-                    if (quote) onFillComposer(quote);
+                    onQuoteMessage(msg);
                     onCloseAction?.();
-                    onToast?.(L("已引用到输入框", "Quoted into composer"));
                   }
-                : undefined
+                : hasText
+                  ? () => {
+                      const quote = buildMobileQuoteDraft(L("我", "Me"), msg.content, resolvedLocale);
+                      if (quote) onFillComposer(quote);
+                      onCloseAction?.();
+                      onToast?.(L("已引用到输入框", "Quoted into composer"));
+                    }
+                  : undefined
           }
           onSaveSticker={
-            firstImageAtt?.url
+            !optimistic && firstImageAtt?.url
               ? () => {
                   onCloseAction?.();
                   void stickersApi
@@ -326,6 +340,14 @@ export function MobileUserMessage({
                     .catch((err) =>
                       onToast?.(err instanceof Error ? err.message : L("收藏失败", "Save failed")),
                     );
+                }
+              : undefined
+          }
+          onDelete={
+            isOptFailed
+              ? () => {
+                  dismissOptimisticMessage(msg.id);
+                  onCloseAction?.();
                 }
               : undefined
           }

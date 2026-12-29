@@ -12,6 +12,7 @@ import type {
   Agent,
   Approval,
   ApprovalResolveDecision,
+  Attachment,
   CatGroupMember,
   DeliveryMode,
   DetectedHarness,
@@ -101,6 +102,7 @@ export interface MobileTimelineViewProps {
     attachmentIds: string[],
     delivery?: DeliveryMode,
     quote?: MessageQuote,
+    attachments?: Attachment[],
   ) => Promise<{ queued: boolean }>;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onComposerFocusChange: (focused: boolean) => void;

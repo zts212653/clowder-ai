@@ -14,6 +14,7 @@ import {
   type ActiveAgentState,
   type Agent,
   type Approval,
+  type Attachment,
   type CompanionSnapshot,
   type DeliveryMode,
   type DetectedHarness,
@@ -106,6 +107,7 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
     attachmentIds: string[],
     delivery?: DeliveryMode,
     quote?: MessageQuote,
+    attachments?: Attachment[],
   ) => Promise<void>;
   approvalsById?: Map<string, Approval>;
   pendingApprovals?: readonly Approval[];
