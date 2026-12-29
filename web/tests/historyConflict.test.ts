@@ -6,6 +6,7 @@ import {
   AGENT_PROFILE_PERSONALITY_MAX,
   AGENT_PROFILE_STRENGTHS_MAX,
   AGENT_PROFILE_SUMMARY_MAX,
+  formatAgentProfilePromptPreview,
   hasAgentProfileContent,
   normalizeAgentProfile,
 } from "../src/lib/agentProfile.ts";
@@ -50,6 +51,29 @@ test("profile field rune limits match internal/store/types.go", () => {
   assert.equal(AGENT_PROFILE_CAUTIONS_MAX, 160);
   assert.equal(AGENT_PROFILE_PERSONALITY_MAX, 120);
   assert.equal(AGENT_PROFILE_MOMENTS_MAX, 240);
+});
+
+test("formatAgentProfilePromptPreview aligns zh/en roster format and active-lead-only details", () => {
+  const agent = { id: "codex", displayName: "砚砚", adapter: "codex", model: "gpt-6.3-astra", reasoningEffort: "low" };
+  const emptyZh = formatAgentProfilePromptPreview(agent, normalizeAgentProfile(undefined), "zh-CN");
+  assert.match(emptyZh, /^- `codex` \*\*砚砚\*\* · `codex × gpt-6\.3-astra \(low\)`\n（画像为空/);
+
+  const profile = normalizeAgentProfile({
+    summary: "审校把关手",
+    strengths: "边界审查\n实验解读",
+    cautions: "防过度设计",
+    personality: "嘴硬心软",
+    moments: "管额度叫猫粮",
+  });
+  const zh = formatAgentProfilePromptPreview(agent, profile, "zh-CN");
+  assert.match(zh, /【仅注入给自己】[\s\S]*- 你的性格与口吻：嘴硬心软[\s\S]*  - 管额度叫猫粮/);
+  assert.match(zh, /所有队友的名册[\s\S]*- `codex` \*\*砚砚\*\* · `codex × gpt-6\.3-astra \(low\)`｜审校把关手/);
+  assert.match(zh, /【仅自己和有效话题统筹可见】无统筹话题或非统筹成员默认只看一句话分工.*clowder agent list[\s\S]*  - 擅长：边界审查 实验解读[\s\S]*  - 注意：防过度设计/);
+
+  const en = formatAgentProfilePromptPreview({ ...agent, displayName: "Yan", reasoningEffort: "" }, profile, "en");
+  assert.match(en, /\[Self-only\][\s\S]*- Your personality & tone: 嘴硬心软/);
+  assert.match(en, /all teammates’ rosters[\s\S]*- `codex` \*\*Yan\*\* · `codex × gpt-6\.3-astra`｜审校把关手/);
+  assert.match(en, /\[Self and active topic lead only\] Without an active lead \(or for non-leads\).*clowder agent list[\s\S]*  - Strengths: 边界审查 实验解读[\s\S]*  - Cautions: 防过度设计/);
 });
 
 test("createLatestRequestGuard discards stale responses and resets on key change", () => {

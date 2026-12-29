@@ -111,6 +111,23 @@ func TestDynamicEnvironmentSnapshot(t *testing.T) {
 	if !strings.Contains(removedDiff, "`other`（已不可用/已移除）") || strings.Contains(removedDiff, "统筹猫") {
 		t.Fatalf("unexpected removal diff:\n%s", removedDiff)
 	}
+
+	// Leadless topics keep teammates compact (ignoring detail edits) and expand details once self becomes lead.
+	leadlessIn := environmentInput{self: self, topic: store.Topic{ID: "t3", Title: "无统筹"}, allAgents: []store.Agent{self, lead}, loc: i18n.LocaleZhCN}
+	leadlessSnap := build(leadlessIn)
+	if init := leadlessSnap.forInitialTurn(i18n.LocaleZhCN); !strings.Contains(init, "统筹猫") || strings.Contains(init, "LEAD_STR") || strings.Contains(init, "LEAD_CAU") {
+		t.Fatalf("leadless initial env must omit teammate details:\n%s", init)
+	}
+	leadEdited := lead
+	leadEdited.Profile.Strengths = "NEW_LEAD_STR"
+	leadlessIn.allAgents = []store.Agent{self, leadEdited}
+	if diff := build(leadlessIn).forResumeTurn(leadlessSnap.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); diff != "" {
+		t.Fatalf("leadless topic must ignore teammate detail edits, got:\n%s", diff)
+	}
+	leadlessIn.topic.LeadAgentID = self.ID
+	if diff := build(leadlessIn).forResumeTurn(leadlessSnap.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); !strings.Contains(diff, "NEW_LEAD_STR") || !strings.Contains(diff, "LEAD_CAU") {
+		t.Fatalf("promoting self to lead must expand teammate details in delta:\n%s", diff)
+	}
 }
 
 func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {

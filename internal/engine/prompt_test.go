@@ -440,16 +440,37 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 		"  - 擅长：快速产出可交互原型并端到端实现",
 		"  - 注意：注意发版不更本机",
 		"- `codex` **砚砚** · `codex × gpt-6.3-astra`｜严谨审校与实验纠偏",
-		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
-		"  - 注意：不要让它负责极简重构第一刀",
 		"- `devin` **丁丁** · `devin`",
 	} {
 		if !strings.Contains(withProfEnv, want) {
 			t.Errorf("environment with profiles missing %q:\n%s", want, withProfEnv)
 		}
 	}
-	if strings.Contains(withProfEnv, "私密梗不应泄漏给队友") || strings.Contains(withProfEnv, "嘴硬心软的毒舌审校猫") {
-		t.Errorf("expected peer personality/moments not leaked into teammate roster:\n%s", withProfEnv)
+	for _, omit := range []string{
+		"擅长找边界条件漏洞和复核实验数据",
+		"不要让它负责极简重构第一刀",
+		"私密梗不应泄漏给队友",
+		"嘴硬心软的毒舌审校猫",
+	} {
+		if strings.Contains(withProfEnv, omit) {
+			t.Errorf("leadless environment must not include teammate detail/private field %q:\n%s", omit, withProfEnv)
+		}
+	}
+
+	// Setting self as effective topic lead expands teammates' strengths & cautions while still hiding private fields.
+	leadTopic := topic
+	leadTopic.LeadAgentID = selfPop.ID
+	leadEnv := BuildEnvironmentSnapshot(environmentInput{self: selfPop, topic: leadTopic, allAgents: []store.Agent{selfPop, peerPop, peerSilent}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	for _, want := range []string{
+		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
+		"  - 注意：不要让它负责极简重构第一刀",
+	} {
+		if !strings.Contains(leadEnv, want) {
+			t.Errorf("lead environment missing teammate detail %q:\n%s", want, leadEnv)
+		}
+	}
+	if strings.Contains(leadEnv, "私密梗不应泄漏给队友") || strings.Contains(leadEnv, "嘴硬心软的毒舌审校猫") {
+		t.Errorf("expected peer personality/moments not leaked to lead:\n%s", leadEnv)
 	}
 }
 
@@ -457,19 +478,22 @@ func TestTeammateProfileVisibility(t *testing.T) {
 	t.Parallel()
 	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
 		for _, tc := range []struct {
-			self, lead        string
-			disabled, details bool
+			self, lead, extKey string
+			disabled, details  bool
 		}{
-			{"pm", "pm", false, true}, {"rd", "pm", false, false}, {"se", "pm", false, false},
-			{"rsi-astra", "pm", false, false}, {"rd", "", false, true}, {"rd", "missing", false, true},
-			{"rd", "pm", true, true},
+			{"pm", "pm", "", false, true},
+			{"pm", "pm", "clowder:friend:peer1", false, false},
+			{"rd", "pm", "", false, false},
+			{"rd", "", "", false, false},
+			{"rd", "missing", "", false, false},
+			{"rd", "pm", "", true, false},
 		} {
 			self := store.Agent{ID: tc.self, Available: true, Profile: store.AgentProfile{Summary: "own-summary", Strengths: "own-strength", Cautions: "own-caution", Personality: "own-personality", Moments: "own-memory"}}
 			agents := []store.Agent{self, {ID: "peer", DisplayName: "Peer", Available: true, Adapter: "codex", Model: "model-x", Profile: store.AgentProfile{Summary: "peer-summary", Strengths: "peer-strength", Cautions: "peer-caution", Moments: "peer-memory"}}}
 			if tc.self != "pm" {
 				agents = append(agents, store.Agent{ID: "pm", DisplayName: "Planner", Available: true, RuntimeUnavailable: tc.disabled})
 			}
-			tp := store.Topic{LeadAgentID: tc.lead}
+			tp := store.Topic{LeadAgentID: tc.lead, ExternalKey: tc.extKey}
 			gotSys := buildSystemPromptForOSLocale(self, tp, agents, true, TopicLineageContext{}, "windows", loc)
 			gotEnv := BuildEnvironmentSnapshot(environmentInput{self: self, topic: tp, allAgents: agents, loc: loc}).forInitialTurn(loc)
 			got := gotSys + "\n" + gotEnv
@@ -486,8 +510,10 @@ func TestTeammateProfileVisibility(t *testing.T) {
 			if strings.Contains(got, "peer-memory") {
 				t.Error("shared private teammate memory")
 			}
-			if !tc.details && !strings.Contains(gotEnv, "Planner（统筹）") && !strings.Contains(gotEnv, "Planner (Lead)") {
-				t.Errorf("%v %+v missing lead marker in env:\n%s", loc, tc, gotEnv)
+			hasOtherLead := tc.lead == "pm" && tc.self != "pm" && !tc.disabled
+			hasLeadMarker := strings.Contains(gotEnv, "Planner（统筹）") || strings.Contains(gotEnv, "Planner (Lead)")
+			if hasLeadMarker != hasOtherLead {
+				t.Errorf("%v %+v lead marker=%v want %v in env:\n%s", loc, tc, hasLeadMarker, hasOtherLead, gotEnv)
 			}
 		}
 	}
