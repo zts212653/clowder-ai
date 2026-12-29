@@ -316,7 +316,7 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
           onSubmit={() => void handleCreate()}
         />
       )}
-      <div className="comp-body">
+      <div className="comp-body comp-loops-body">
         {p.pendingLoops.length === 0 ? (
           <div className="comp-empty-note">
             {L(
