@@ -328,15 +328,11 @@ export function advanceTraySocialFlashKey(
   }
 
   tracker.byTopic = nextMap;
-  if (!tracker.initialized) {
-    tracker.initialized = true;
-    return tracker.lastKey;
-  }
-  if (allItems.length === 0) {
+  tracker.initialized = true;
+  if (!allowFlash || allItems.length === 0) {
+    // The desktop forgets its last flash when alerts are disabled.
     tracker.lastKey = "";
-    return "";
-  }
-  if (hasNewIncoming && allowFlash) {
+  } else if (hasNewIncoming) {
     tracker.seq += 1;
     tracker.lastKey = `${tracker.seq}:${allItems[0].topicId}:${allItems[0].unread}`;
   }
