@@ -1,1 +1,1 @@
-{"module":"web/src","lang":"ts","nodes":[{"label":"App.tsx","path":"web/src/App.tsx","loc":738},{"label":"main.tsx","path":"web/src/main.tsx","loc":100}],"edges":[{"src":1,"dst":0,"runtime":true}]}
+{"module":"web/src","lang":"ts","nodes":[{"label":"App.tsx","path":"web/src/App.tsx","loc":536},{"label":"main.tsx","path":"web/src/main.tsx","loc":100}],"edges":[{"src":1,"dst":0,"runtime":true}]}
