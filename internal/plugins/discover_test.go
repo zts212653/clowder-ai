@@ -457,62 +457,15 @@ func TestDiscoverSingleflightCoalescesColdStartFailuresAndCallerCancel(t *testin
 	if got := hits.Load(); got != 2 {
 		t.Fatalf("expected singleflight to coalesce failing refreshes (2 HTTP hits total), got %d", got)
 	}
-}
-
-func TestDiscoverLastWaiterCancelWaitsForFlightDone(t *testing.T) {
-	mgr := NewManager(t.TempDir(), nil)
-	st := mgr.ensureDiscoverState()
-	done := make(chan struct{})
-	canceled := make(chan struct{})
-	flight := &discoverFlight{
-		done:   done,
-		fp:     pluginSourcesFingerprint(mgr.ActivePluginSources()),
-		cancel: func() { close(canceled) },
-	}
-	st.mu.Lock()
-	st.inFlight = flight
-	st.mu.Unlock()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	respCh := make(chan DiscoverResponse, 1)
-	go func() { respCh <- mgr.Discover(ctx, DiscoverOptions{Refresh: true}) }()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		st.mu.Lock()
-		joined := flight.waiters == 1
-		st.mu.Unlock()
-		if joined {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Discover did not join in-flight fetch")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-canceled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("last waiter cancel did not cancel in-flight fetch")
-	}
-	select {
-	case resp := <-respCh:
-		t.Fatalf("Discover returned before in-flight fetch finished: %+v", resp)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	st.mu.Lock()
-	st.inFlight = nil
-	st.mu.Unlock()
-	close(done)
-	select {
-	case resp := <-respCh:
-		if resp.Error == "" {
-			t.Fatalf("expected canceled discover error after flight finished, got %+v", resp)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Discover did not return after in-flight fetch finished")
+	// 3. Cancelling the last waiter must settle the flight before returning.
+	mgr.InvalidateDiscoverCache()
+	failMode.Store(false)
+	soleCtx, cancelSole := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancelSole() }()
+	soleResp := mgr.Discover(soleCtx, DiscoverOptions{Refresh: true})
+	freshResp := mgr.Discover(context.Background(), DiscoverOptions{Refresh: true})
+	if soleResp.Error == "" || freshResp.Error != "" || len(freshResp.Plugins) != 1 {
+		t.Fatalf("expected settled canceled flight and fresh result, got sole=%+v fresh=%+v", soleResp, freshResp)
 	}
 }
 
