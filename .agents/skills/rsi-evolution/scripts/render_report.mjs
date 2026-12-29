@@ -39,28 +39,32 @@ function isVerifyFailure(v) {
   const rest = verdict.replace(NEGATIVE_G, "");
   return rest !== verdict && !/晋级|刷新|新冠军/.test(rest);
 }
-const NON_EVAL_RE = /待(?:独立)?(?:复验|盲评)|待验|拒收|HTTP\s*4\d\d|中断|未获得?结果|校准|A\/A/i;
+const INVALID_EVAL_RE = /待(?:独立)?(?:复验|盲评|晋级)|待验|拒收|HTTP\s*4\d\d|中断|未获得?结果/i;
+const DIAG_DONE_RE = /判别完成|已完成|已拆因/;
+const CAL_ONLY_RE = /校准|A\/A/i;
 const ABLATION_RE = /拆因|消融/;
-const testsRefs = (r) => String(r.tests || "").split(/[,;\s/]+/).map((s) => s.trim()).filter(Boolean);
+const testsRefs = (r) => String(r.tests || "").split(/[,;，；]+/).map((s) => s.trim()).filter(Boolean);
 
 function classifyRound(r, isFirst = false) {
-  const res = String(r.result || "");
-  if (NON_EVAL_RE.test(res)) return "nonEval";
-  const neg = NEGATIVE_RE.test(res) || /待晋级/.test(res);
-  if (/判别完成/.test(res) || (ABLATION_RE.test(r.layer || "") && !neg)) return "check";
-  if (!neg && /净收益|晋级|新冠军|刷新/.test(res)) return "win";
+  const res = String(r.result || "").trim();
+  if (!res || INVALID_EVAL_RE.test(res)) return "nonEval";
+  if (!NEGATIVE_RE.test(res) && /净收益|晋级|新冠军|刷新/.test(res)) return "win";
+  if (DIAG_DONE_RE.test(res) || CAL_ONLY_RE.test(res)) return "nonEval";
   if (isFirst && /基线/.test(res)) return "base";
   return "fail";
 }
 
+function isVerifiedCheck(c, requireAblation) {
+  const res = String(c.result || "").trim();
+  if (!res || INVALID_EVAL_RE.test(res) || NEGATIVE_RE.test(res)) return false;
+  if (requireAblation && !ABLATION_RE.test(c.layer || "")) return false;
+  return c._cls === "win" || DIAG_DONE_RE.test(res);
+}
+
 function hasValidCheck(rows, afterIdx, targetIds, requireAblation) {
-  const wanted = new Set(targetIds.filter(Boolean));
+  const wanted = new Set(targetIds.map((id) => String(id || "").trim()).filter(Boolean));
   if (!wanted.size) return false;
-  return rows.slice(afterIdx + 1).some((c) => {
-    if (c._cls === "nonEval") return false;
-    if (requireAblation ? !ABLATION_RE.test(c.layer || "") : c._cls !== "check") return false;
-    return testsRefs(c).some((ref) => wanted.has(ref));
-  });
+  return rows.slice(afterIdx + 1).some((c) => isVerifiedCheck(c, requireAblation) && testsRefs(c).some((ref) => wanted.has(ref)));
 }
 
 function hasMultiTargetWithoutScope(rounds, epochs = []) {
@@ -69,7 +73,6 @@ function hasMultiTargetWithoutScope(rounds, epochs = []) {
   if (scoped > 0 && scoped < rounds.length) return true;
   if (scoped > 0) return false;
   const activeEpochs = epochs.filter((e) => !/封存|归档|sealed|archive/i.test(e.name) && !extractTrend(e));
-  if (activeEpochs.length >= 2) return true;
   for (const e of activeEpochs) {
     const col = e.cols.findIndex((c) => /^(题目|子目标|scope|target)$/i.test(c.trim()));
     if (col >= 0 && new Set(e.rows.map((r) => String(r.cells[col] || "").trim()).filter(Boolean)).size >= 2) return true;

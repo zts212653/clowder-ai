@@ -111,30 +111,36 @@ test("only a real gain ends a stalled tail and checks require real tests refs", 
   const mk = (id, layer, result, extra = {}) => ({ id, layer, result, ...extra });
   const win = mk("W1", "换架构", "晋级", { note: "尚未做单变量验证" });
   const sig = (...rows) => detectDriftAlert(rows).signal;
-  // Invalid ablation/check attempts (interrupted / HTTP 400 / fake ID / missing tests / trailing fail) never clear [赢后拆因].
+  // Invalid ablation/check attempts (interrupted / HTTP 400 / fake ID / missing tests / empty / pending / failed / trailing fail) never clear [赢后拆因].
   assert.match(sig(win), /^\[赢后拆因\]/);
   for (const bad of [
     mk("C1", "拆因", "中断", { tests: "W1" }),
     mk("C2", "拆因", "HTTP 400 拒收", { tests: "W1" }),
     mk("C3", "拆因", "判别完成", { tests: "NO_SUCH" }),
     mk("C4", "拆因", "判别完成"),
+    mk("C5", "拆因", "", { tests: "W1" }),
+    mk("C6", "拆因", "待晋级", { tests: "W1" }),
+    mk("C7", "拆因", "失败", { tests: "W1" }),
     mk("F1", "调参", "未晋级"),
   ]) assert.match(sig(win, bad), /^\[赢后拆因\]/);
-  assert.equal(sig(win, mk("C5", "拆因", "判别完成", { tests: "W1" })), "");
-  // Non-eval strings vs real numeric results; duplicate IDs do not forge 4-fail streaks.
+  assert.equal(sig(win, mk("C8", "拆因", "判别完成", { tests: "W1" })), "");
+  assert.equal(sig(mk("第 5 轮", "换架构", "晋级"), mk("第 6 轮", "拆因", "判别完成", { tests: "第 5 轮" })), "");
+  // Non-eval strings vs real numeric results; duplicate IDs do not forge 4-fail streaks; 拆因+晋级 counts as real breakthrough.
   const f = (id, result = "未晋级") => mk(id, "调参", result);
   assert.match(sig(f("F1", "未晋级 400 例"), f("F2", "未晋级 1.400×"), f("F3", "未晋级，未测PMU"), f("F4")), /^\[纠偏告警\]/);
+  assert.equal(sig(f("F1"), f("F2"), f("F3"), f("P0", "待晋级")), "");
   assert.match(sig(mk("W2", "换架构", "晋级 400/400")), /^\[赢后拆因\]/);
-  assert.equal(sig(mk("P1", "换架构", "待晋级")), "");
   assert.equal(sig(f("DUP"), f("DUP"), f("DUP"), f("DUP")), "");
-  // [纠偏告警] and [修尺校准] clear on linked 判别完成 and re-arm on subsequent failures.
+  // [纠偏告警] and [修尺校准] clear on linked 判别完成 (incl. A/A 校准) and re-arm on subsequent failures.
   const streak = [f("R1"), f("R2"), f("R3"), f("R4")];
   assert.equal(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" })), "");
   assert.match(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" }), f("R5")), /^\[纠偏告警\]/);
   const div = (id) => mk(id, "调参", "未晋级", { proxy: "+8%", truth: "-1%" });
   assert.match(sig(div("X1"), f("X2"), div("X3")), /^\[修尺校准\]/);
-  assert.equal(sig(div("X1"), f("X2"), div("X3"), mk("DX", "升尺子", "判别完成", { tests: "X3" })), "");
-  assert.match(sig(div("X1"), f("X2"), div("X3"), mk("W9", "换架构", "晋级")), /^\[赢后拆因\]/);
+  assert.equal(sig(div("X1"), f("X2"), div("X3"), mk("DX", "升尺子", "判别完成 A/A 校准", { tests: "X3" })), "");
+  const winThenWin = [mk("W0", "换架构", "晋级"), ...streak, mk("W9", "拆因", "晋级")];
+  assert.equal(sig(...winThenWin), "");
+  assert.match(renderEvolutionHtml(parseEvolutionMarkdown("## 轮次\n| id | layer | result |\n| --- | --- | --- |\n" + winThenWin.map((r) => `| ${r.id} | ${r.layer} | ${r.result} |\n`).join(""))), /2 次突破/);
   const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result | tests |\n| --- | --- | --- | --- |\n| R1 | 拆因 | 判别完成 | R0 |\n${"\n".repeat(255)}`);
   assert.match(bloated.driftAlert.title, /账本膨胀/);
 });
@@ -163,9 +169,18 @@ test("scoped interleavings are deterministic and missing scope pauses drift", ()
   const want2 = detectDriftAlert(q2.flat()).signal;
   assert.match(want2, /^\[纠偏告警\] A /);
   assert.equal(permute(q2, (b) => assert.equal(detectDriftAlert(b).signal, want2)), 126);
-  const noScope = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n## 棘轮\n### 题目A\n| c | 裁决 |\n| --- | --- |\n| a | 未晋级 |\n### 题目B\n| c | 裁决 |\n| --- | --- |\n| b | 未晋级 |\n");
+  const noScope = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n## 棘轮\n### 组\n| 题目 | 裁决 |\n| --- | --- |\n| 题A | 未晋级 |\n| 题B | 未晋级 |\n");
   assert.equal(noScope.driftAlert.missingScope, true);
   assert.equal(noScope.driftAlert.signal, "");
+  // Single-target with two unsealed epochs (e1 & e2) must still emit [纠偏告警], not missingScope.
+  const twoEp = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n| R2 | 未晋级 |\n| R3 | 未晋级 |\n| R4 | 未晋级 |\n## 棘轮\n### e1\n| c | 裁决 |\n| --- | --- |\n| a | 未晋级 |\n### e2\n| c | 裁决 |\n| --- | --- |\n| b | 未晋级 |\n");
+  assert.equal(twoEp.driftAlert.missingScope, false);
+  assert.match(twoEp.driftAlert.signal, /^\[纠偏告警\]/);
+  // Exact spaced ID (#5 Bessel U59) clears [赢后拆因] across all 15,120 interleavings.
+  const qSpace = [["A", ["A1", "A2", "A3", "A4"].map((id) => mk("A", id, "未晋级"))], ["B", [mk("B", "#5 Bessel U59", "晋级"), { ...mk("B", "#6", "判别完成"), layer: "拆因", tests: "#5 Bessel U59" }]]].map(([, r]) => r);
+  const wantSpace = detectDriftAlert(qSpace.flat()).signal;
+  assert.match(wantSpace, /^\[纠偏告警\] A /);
+  permute(qSpace, (b) => assert.equal(detectDriftAlert(b).signal, wantSpace));
 });
 
 test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
