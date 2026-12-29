@@ -39,7 +39,7 @@ export interface NotificationPrefs {
   /** Whether browser desktop notifications are enabled (requires browser permission). */
   desktopBadgeEnabled: boolean;
   desktopEnabled: boolean;
-  /** Whether synthesized audio cues are enabled. */
+  /** Whether notification sounds are enabled. */
   soundEnabled: boolean;
   /** Volume preset for audio cues. */
   soundVolume: SoundVolume;
@@ -405,9 +405,9 @@ export function shouldCoalesceTopicAlert(
 }
 
 const VOLUME_GAINS: Record<SoundVolume, number> = {
-  low: 0.08,
-  medium: 0.18,
-  high: 0.32,
+  low: 0.2,
+  medium: 0.45,
+  high: 0.8,
 };
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -424,23 +424,42 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+const alertBuffers = new Map<NotificationKind, AudioBuffer>();
+
+async function loadAlertSound(ctx: AudioContext, kind: NotificationKind): Promise<AudioBuffer> {
+  const cached = alertBuffers.get(kind);
+  if (cached) return cached;
+  const response = await fetch(new URL(`../assets/sounds/${kind}.wav`, import.meta.url));
+  if (!response.ok) throw new Error(`Could not load ${kind} sound (${response.status})`);
+  const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+  alertBuffers.set(kind, buffer);
+  return buffer;
+}
+
 /** Chimes end within 0.5s; the rest leaves room for Bluetooth output latency. */
 const AUDIO_IDLE_RELEASE_MS = 1500;
 let audioReleaseTimer: ReturnType<typeof setTimeout> | undefined;
 
-/**
- * Resumes the shared context, runs `play`, then suspends it once idle. A running context keeps the
- * output device open even in silence, which holds Bluetooth headsets active and blocks idle sleep.
- */
-async function withAudioOutput(play?: (ctx: AudioContext) => void): Promise<boolean> {
+/** An idle context must release the audio device so Bluetooth headsets can sleep. */
+async function withAudioOutput(kind?: NotificationKind, volume: SoundVolume = "medium"): Promise<boolean> {
   const ctx = getAudioContext();
   if (!ctx) return false;
+  // Decode before resuming so a slow load cannot race an earlier idle suspend.
+  const buffer = kind && await loadAlertSound(ctx, kind);
   clearTimeout(audioReleaseTimer);
   // Resume even when state reads "running": an idle suspend() may still be in flight.
   await ctx.resume();
-  play?.(ctx);
   clearTimeout(audioReleaseTimer);
   audioReleaseTimer = setTimeout(() => void ctx.suspend().catch(() => {}), AUDIO_IDLE_RELEASE_MS);
+  if (buffer) {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = VOLUME_GAINS[volume];
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.start();
+  }
   return ctx.state === "running";
 }
 
@@ -462,59 +481,8 @@ export function installAudioUnlocker(): () => void {
   };
 }
 
-function scheduleTone(
-  ctx: AudioContext,
-  freq: number,
-  startAt: number,
-  duration: number,
-  peakGain: number,
-  type: OscillatorType = "sine",
-): void {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, startAt);
-
-  gain.gain.setValueAtTime(0.0001, startAt);
-  gain.gain.linearRampToValueAtTime(peakGain, startAt + 0.01);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
-
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(startAt);
-  osc.stop(startAt + duration + 0.02);
-}
-
 export function playAlertSound(kind: NotificationKind, volume: SoundVolume = "medium"): void {
-  void withAudioOutput((ctx) => {
-    const t = ctx.currentTime + 0.01;
-    const base = VOLUME_GAINS[volume] ?? VOLUME_GAINS.medium;
-
-    switch (kind) {
-      case "ping":
-        // Bright, calm rising fourth (E5 -> A5) with soft harmonic shimmer.
-        scheduleTone(ctx, 659.25, t, 0.2, base * 0.9, "sine");
-        scheduleTone(ctx, 1318.5, t, 0.14, base * 0.18, "sine");
-        scheduleTone(ctx, 880.0, t + 0.11, 0.28, base, "sine");
-        scheduleTone(ctx, 1760.0, t + 0.11, 0.18, base * 0.15, "sine");
-        break;
-      case "error":
-        // Subtle descending muted chime (D4 -> B3) so failures feel distinct immediately.
-        scheduleTone(ctx, 293.66, t, 0.19, base * 0.85, "triangle");
-        scheduleTone(ctx, 246.94, t + 0.13, 0.28, base * 0.9, "triangle");
-        break;
-      case "done":
-        // Quiet, warm soft-chord landing (C5 + subtle G5).
-        scheduleTone(ctx, 523.25, t, 0.25, base * 0.72, "sine");
-        scheduleTone(ctx, 783.99, t + 0.015, 0.22, base * 0.28, "sine");
-        break;
-      case "work":
-        // Light, airy two-note chime (G5 -> C6).
-        scheduleTone(ctx, 783.99, t, 0.16, base * 0.65, "sine");
-        scheduleTone(ctx, 1046.5, t + 0.085, 0.24, base * 0.72, "sine");
-        break;
-    }
-  }).catch(() => {});
+  void withAudioOutput(kind, volume).catch(() => {});
 }
 
 /**
