@@ -1,12 +1,6 @@
+import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
-import {
-  AlertTriangle,
-  BookOpen,
-  Download,
-  FolderGit2,
-  Plug,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
@@ -234,91 +228,54 @@ function LibraryTopbar({
 }: LibraryTopbarProps) {
   const { L } = useI18n();
   return (
-    <div className="lib-topbar">
-      <div className="lib-topbar-left">
-        <span className="lib-topbar-title">{L("资源库", "Library")}</span>
-        <div className="lib-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "instructions"}
-            className={`lib-tab${tab === "instructions" ? " is-active" : ""}`}
-            onClick={() => onSelectTab("instructions")}
-          >
-            <BookOpen size={13} />
-            <span>{L("指令集", "Instructions")}</span>
-            {data && <span className="lib-tab-count">{data.instrSets.length}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "skills"}
-            className={`lib-tab${tab === "skills" ? " is-active" : ""}`}
-            onClick={() => onSelectTab("skills")}
-          >
-            <Sparkles size={13} />
-            <span>Skills</span>
-            {data && <span className="lib-tab-count">{data.skills.length}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "mcp"}
-            className={`lib-tab${tab === "mcp" ? " is-active" : ""}`}
-            onClick={() => onSelectTab("mcp")}
-          >
-            <Plug size={13} />
-            <span>MCP</span>
-            {data && <span className="lib-tab-count">{data.mcp.length}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "projects"}
-            className={`lib-tab${tab === "projects" ? " is-active" : ""}`}
-            onClick={() => onSelectTab("projects")}
-          >
-            <FolderGit2 size={13} />
-            <span>{L("项目", "Projects")}</span>
-            {data && <span className="lib-tab-count">{data.projects.length}</span>}
-          </button>
-        </div>
-      </div>
-
-      <div className="lib-topbar-right">
-        {showReopenButton && (
-          <button
-            type="button"
-            className="btn ghost btn-sm lib-warn-pill"
-            onClick={onReopenProblems}
-          >
-            <AlertTriangle size={13} />
-            <span>{L(`同步提醒 (${problemCount})`, `Sync alerts (${problemCount})`)}</span>
-          </button>
-        )}
-        {data?.magpieDetected && !data.magpieImported && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={onOpenMagpieImport}
-            title={L("从 ~/.config/magpie 导入指令集、MCP 与 Skills", "Import instructions, MCPs, and Skills from ~/.config/magpie")}
-          >
-            <Download size={13} />
-            <span>{L("从 Magpie 导入", "Import from Magpie")}</span>
-          </button>
-        )}
+    <PageHeader
+      title={L("资源库", "Library")}
+      tabs={
+        <PageHeaderTabs
+          ariaLabel={L("资源类型", "Library sections")}
+          items={[
+            { id: "instructions", label: L("指令集", "Instructions"), count: data?.instrSets.length },
+            { id: "skills", label: "Skills", count: data?.skills.length },
+            { id: "mcp", label: "MCP", count: data?.mcp.length },
+            { id: "projects", label: L("项目", "Projects"), count: data?.projects.length },
+          ]}
+          value={tab}
+          onChange={onSelectTab}
+        />
+      }
+    >
+      {showReopenButton && (
         <button
           type="button"
-          className="btn primary btn-sm"
-          disabled={busy || loading}
-          onClick={onSyncNow}
+          className="btn ghost btn-sm lib-warn-pill"
+          onClick={onReopenProblems}
         >
-          <RefreshSpinner active={busy} size={13} />
-          <span>{L("立即同步", "Sync now")}</span>
+          <AlertTriangle size={13} />
+          <span>{L(`同步提醒 (${problemCount})`, `Sync alerts (${problemCount})`)}</span>
         </button>
-      </div>
-    </div>
+      )}
+      {data?.magpieDetected && !data.magpieImported && (
+        <button
+          type="button"
+          className="btn btn-sm lib-magpie-btn"
+          disabled={busy}
+          onClick={onOpenMagpieImport}
+          title={L("从 ~/.config/magpie 导入指令集、MCP 与 Skills", "Import instructions, MCPs, and Skills from ~/.config/magpie")}
+        >
+          <Download size={13} />
+          <span>{L("从 Magpie 导入", "Import from Magpie")}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="btn primary btn-sm"
+        disabled={busy || loading}
+        onClick={onSyncNow}
+      >
+        <RefreshSpinner active={busy} size={13} />
+        <span>{L("立即同步", "Sync now")}</span>
+      </button>
+    </PageHeader>
   );
 }
 

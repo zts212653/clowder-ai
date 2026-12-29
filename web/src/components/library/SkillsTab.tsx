@@ -179,10 +179,10 @@ function SkillsToolbar({
       </div>
 
       <div className="lib-toolbar-right">
-        <div className="lib-tabs">
+        <div className="seg seg-sm" role="group" aria-label={L("技能写入方式", "Skill install mode")}>
           <button
             type="button"
-            className={`lib-tab${skillMode !== "copy" ? " is-active" : ""}`}
+            className={`seg-btn${skillMode !== "copy" ? " is-active" : ""}`}
             disabled={busy}
             onClick={() => onSetSkillMode("link")}
           >
@@ -190,7 +190,7 @@ function SkillsToolbar({
           </button>
           <button
             type="button"
-            className={`lib-tab${skillMode === "copy" ? " is-active" : ""}`}
+            className={`seg-btn${skillMode === "copy" ? " is-active" : ""}`}
             disabled={busy}
             onClick={() => onSetSkillMode("copy")}
           >

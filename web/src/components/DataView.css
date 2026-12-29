@@ -24,8 +24,6 @@
   background: var(--paper);
 }
 
-.data-scope-tabs, .data-scope-title { flex-shrink: 0; }
-
 /* Collapsible Left Rail: Table & View Directory */
 .data-rail {
   width: 196px;
@@ -40,7 +38,7 @@
 .data-rail-head {
   height: 46px;
   flex-shrink: 0;
-  padding: 0 12px;
+  padding: 0 12px 0 18px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
@@ -138,7 +136,7 @@
 }
 
 /* Main Content Area */
-.data-topbar {
+.data-toolbar {
   min-height: 46px;
   flex-shrink: 0;
   padding: 6px 14px;
@@ -151,7 +149,7 @@
   background: var(--paper);
 }
 
-.data-topbar-left {
+.data-toolbar-left {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -160,7 +158,7 @@
   flex: 1 1 auto;
 }
 
-.data-topbar-right {
+.data-toolbar-right {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -361,6 +359,9 @@
   background: var(--green);
   flex-shrink: 0;
 }
+
+.data-live-dot.is-idle { background: var(--ink-3); }
+.data-live-dot.is-warn { background: var(--amber); }
 
 .data-live-pill.is-updated { background: var(--green-tint); color: var(--green); }
 
@@ -989,6 +990,5 @@ table.data-grid tbody td:last-child { padding-right: 16px; }
 }
 
 @media (max-width: 640px) {
-  .data-scope-title { display: none; }
-  .data-topbar { padding: 6px 10px; }
+  .data-toolbar { padding: 6px 10px; }
 }

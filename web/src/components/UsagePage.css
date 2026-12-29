@@ -11,24 +11,19 @@
   overflow: hidden;
 }
 
-.usage-topbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-height: 52px;
-  padding: 10px 24px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--paper);
-  flex-shrink: 0;
-}
-
 .usage-range-custom {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   font-size: 0.85714rem;
   color: var(--ink-2);
+}
+
+.usage-range-custom label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .usage-date-input {
@@ -46,15 +41,15 @@
   border-color: var(--blue);
 }
 
+@container page-head (max-width: 700px) {
+  .usage-cost-note {
+    display: none;
+  }
+}
+
 .usage-spacer {
   flex: 1;
   min-width: 8px;
-}
-
-.usage-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .usage-cost-hero {
@@ -112,7 +107,7 @@
   flex: 1;
   overflow-y: scroll;
   overflow-x: hidden;
-  padding: 20px 16px 48px 24px;
+  padding: 20px 10px 48px 18px;
 }
 
 .usage-container {

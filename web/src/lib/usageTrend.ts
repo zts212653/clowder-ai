@@ -33,6 +33,13 @@ export function bucketTime(key: string) {
   return key.includes("T") ? key.replace("T", " ") + ":00" : key;
 }
 
+/** Compact label for a custom range ("12-16 → 12-29"); years appear only when they matter. */
+export function fmtDateRange(from: string, to: string, thisYear = new Date().getFullYear()): string {
+  if (!from || !to) return "";
+  const sameYear = [from, to].every((d) => d.startsWith(`${thisYear}-`));
+  return [from, to].map((d) => (sameYear ? d.slice(5) : d)).join(" → ");
+}
+
 export function fmtDuration(ms: number): string {
   if (!ms || ms <= 0) return "—";
   if (ms < 1000) return `${ms}ms`;
