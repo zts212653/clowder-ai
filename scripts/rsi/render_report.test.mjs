@@ -351,6 +351,8 @@ test("old notes stay unattributed, explicit deltas and verdicts drive the same v
   assert.match(html, /is-danger">证伪/);
   assert.match(html, /is-blue">晋级待复验/);
   assert.equal(board(head + gain).match(/<circle/g).length, 1);
+  const comparison = board(head + "| R8 | e1 | 调参 | 未晋级 | 拆分 | +3% | 0% |\n| R9 | e1 | 调参 | 未晋级 | 重排 | 0% | 0% |");
+  assert.deepEqual([...comparison.matchAll(/<circle class="([^"]+)"/g)].map(m => m[1]), ["is-amber is-diverged", "is-amber"]);
   const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
   assert.equal(stalled.match(/<circle/g).length, 15);
   assert.match(stalled, /<rect /);

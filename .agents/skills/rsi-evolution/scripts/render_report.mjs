@@ -264,14 +264,15 @@ function trajectory(rounds) {
       y -= 80 / wins;
       path += ` V${y}`;
     }
-    return `<circle class="is-${r.color}" cx="${x(i)}" cy="${y}" r="5"><title>${esc(r.id)} · ${esc(r.result)}</title></circle>`;
+    const radius = r.color === "green" || r.diverged ? 5 : 4;
+    return `<circle class="is-${r.color}${r.diverged ? " is-diverged" : ""}" cx="${x(i)}" cy="${y}" r="${radius}"><title>${esc(r.id)} · ${esc(r.result)}${r.diverged ? " · 代理虚高" : ""}</title></circle>`;
   });
   const start = x(n - tail) - 12;
   return `<div><div class="row"><h2>晋级轨迹</h2><span class="note">最近 ${n} 轮 · 晋级 ${wins} 次 · 尾部连续 ${tail} 轮未晋级</span></div>
 <svg viewBox="0 0 480 112" role="img"><title>窗口内累计晋级次数</title>
 ${tail >= 3 ? `<rect x="${start}" y="2" width="${480 - start}" height="108" rx="6" fill="#fff6e4"/>` : ""}
 ${n > 1 ? `<path d="${path}" fill="none" stroke="#85968e" stroke-width="2"/>` : ""}${dots.join("")}</svg>
-<div class="row note"><span>${esc(recent[0].id)}</span><span class="is-green">● 晋级</span><span class="is-amber">○ 未晋级</span><span class="is-danger">● 退化</span><span class="is-blue">● 待验 / 中断</span><span>${esc(recent.at(-1).id)}</span></div></div>`;
+<div class="row note"><span>${esc(recent[0].id)}</span><span class="is-green">● 晋级</span><span class="is-amber">○ 代理虚高</span><span class="is-amber">● 未晋级</span><span class="is-danger">● 退化</span><span class="is-blue">● 待验 / 中断</span><span>${esc(recent.at(-1).id)}</span></div></div>`;
 }
 
 function roundRow(r) {
@@ -280,7 +281,7 @@ function roundRow(r) {
     value => remaining-- > 0 ? `<mark>${value}</mark>` : value);
   return `<div class="round"><div><strong>${esc(r.id)}</strong> · ${esc(r.epoch)} <span class="chip">${esc(r.layer)}</span></div>
 <div>${highlight(r.note)}</div><div data-label="本地代理">${esc(r.proxy || "—")}</div><div data-label="真实目标">${esc(r.truth || "—")}</div>
-<div><span class="chip is-${r.color}">${r.diverged && r.color === "amber" ? "本地改善，真实未进 · " : ""}${highlight(r.result || "未记录")}</span></div></div>`;
+<div><span class="chip is-${r.color}">${r.diverged ? "本地改善，真实未进 · " : ""}${highlight(r.result || "未记录")}</span></div></div>`;
 }
 
 function timeline(rounds) {
@@ -299,7 +300,9 @@ const CSS = `
 .card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
 h1{margin:0;font-size:20px;color:var(--ink1)}h2{margin:0 0 8px;font-size:15px;color:var(--ink1)}.sub,.meta,.note{margin:0;font-size:12.5px;color:var(--ink2)}.meta{font-size:12px}
-.kpis{display:grid;grid-template-columns:1.2fr .8fr 1fr 1.6fr;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.kpis:not(:first-child){margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.kpis>div:last-child{grid-column:1/-1}
 .kpi-v{font-weight:600;color:var(--ink1)}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:500;background:#f2f2ef;color:var(--ink2)}
 .is-green{color:var(--green)}.chip.is-green{background:rgba(15,123,108,.1)}.is-amber{color:var(--amber)}.chip.is-amber{background:rgba(196,127,23,.12)}
@@ -311,7 +314,7 @@ h1{margin:0;font-size:20px;color:var(--ink1)}h2{margin:0 0 8px;font-size:15px;co
 .values div:nth-child(2){text-align:center}.values div:last-child{text-align:right}
 .values b{display:block;color:var(--ink1);font-size:22px}.values div:nth-child(2) b{color:var(--green)}
 .track,.track div{height:6px;background:var(--line);border-radius:6px}.track div{background:var(--green)}
-svg{width:100%;height:auto;display:block}circle{fill:currentColor}circle.is-amber{stroke:currentColor;stroke-width:2.5;fill:white}
+svg{width:100%;height:auto;display:block}circle{fill:currentColor}circle.is-diverged{stroke:currentColor;stroke-width:2.5;fill:white}
 summary{cursor:pointer;font-weight:600}details:not(.card){margin-top:10px}summary:hover{color:var(--green)}
 .round{display:grid;grid-template-columns:18% 1fr 12% 12% 21%;gap:10px;align-items:center;padding:9px 0;font-size:13px}
 .round:not(.meta){border-top:1px solid var(--line)}.round>:nth-child(3),.round>:nth-child(4){text-align:right}
@@ -326,7 +329,7 @@ tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink2)}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}
 @media(max-width:960px){.overview{grid-template-columns:1fr;gap:16px}}
 @media(max-width:720px){
-.kpis,.round{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}
+.round{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}
 .round.meta,thead{display:none}.round>:nth-child(2){grid-area:3/1/4/3}.round>:last-child{grid-area:1/2;text-align:right}
 .round [data-label]{display:flex;justify-content:space-between;gap:6px}
 table,tbody,tr,td{display:block;width:100%}tr{padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -341,7 +344,8 @@ export function renderEvolutionHtml(d) {
   const steers = d.steers.map((s) => `<div class="item"><div class="row"><span class="mono">${esc(s.seq)} · ${esc(s.source)}</span><span class="chip is-${s.tone}">${esc(s.state)}</span></div><div>「${esc(s.quote)}」</div><div class="note">${esc(s.effect)}</div></div>`).join("") || `<div class="note">暂无记录。</div>`;
   const rounds = d.rounds.map(r => {
     const diverged = measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0;
-    return { ...r, diverged, color: roundVerdict(r, diverged) };
+    const color = roundVerdict(r, diverged);
+    return { ...r, color, diverged: diverged && color === "amber" };
   });
   const lineage = d.lineage.map((n) => `<div class="item"><div class="row"><span><span class="dot is-${n.tone}"></span><strong>${esc(n.label)}</strong></span>${n.state ? `<span class="chip is-${n.tone}">${esc(n.state)}</span>` : ""}</div><div class="meta">${n.parent ? `分叉自 ${esc(n.parent)}` : "主干起点"}</div></div>`).join("") || `<div class="note">暂无谱系节点。</div>`;
   const deads = d.deadEnds.map((x) => `<div class="item"><div class="row"><strong>${esc(x.title)}</strong><span class="chip is-${x.tone}">${esc(x.badge)}</span></div><div class="note">${esc(x.reason)}</div><div class="note">${esc(x.reopen)}</div></div>`).join("") || `<div class="note">暂无死路记录。</div>`;
