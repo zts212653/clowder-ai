@@ -269,14 +269,19 @@ func (m *Manager) dispatchPacket(
 ) ([]byte, TransportVia, time.Duration, string, error) {
 	st := m.store.snapshot()
 	var lanProtocolErr error
+	var lanCandidates []string
+	var lanSig string
+	lanFailed, skippedLAN := false, false
 	if st.Profile.LANEnabled && len(lanAddrs) > 0 {
 		localAddrs := m.localLANAddrs()
 		filtered := filterLANAddrsExcluding(lanAddrs, localAddrs)
 		if len(filtered) > 0 {
+			lanCandidates = filtered
 			hasRelay := m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
-			relayConnected := hasRelay && m.relayMgr.Status().Connected
-			sig := lanCooldownSig(filtered, localAddrs)
-			if !(relayConnected && m.shouldSkipLANCooldown(targetDeviceID, sig, time.Now())) {
+			lanSig = lanCooldownSig(filtered, localAddrs)
+			if hasRelay && m.relayMgr.Status().Connected && m.shouldSkipLANCooldown(targetDeviceID, lanSig, time.Now()) {
+				skippedLAN = true
+			} else {
 				resp, dur, addr, err := tryLANAddrs(ctx, filtered, rawPacket, verifyResp)
 				if err == nil {
 					m.clearLANCooldown(targetDeviceID)
@@ -291,14 +296,23 @@ func (m *Manager) dispatchPacket(
 						lanProtocolErr = err
 					}
 				}
-				if hasRelay && ctx.Err() == nil {
-					m.recordLANCooldown(targetDeviceID, sig, time.Now())
-				}
+				lanFailed = hasRelay && ctx.Err() == nil
 			}
 		}
 	}
 
-	return m.dispatchViaRelay(ctx, targetDeviceID, rawPacket, waitForRelay, lanProtocolErr, verifyResp)
+	resp, via, dur, addr, err := m.dispatchViaRelay(ctx, targetDeviceID, rawPacket, waitForRelay, lanProtocolErr, verifyResp)
+	if err == nil && via == ViaRelay && lanFailed && lanSig != "" {
+		m.recordLANCooldown(targetDeviceID, lanSig, time.Now())
+	} else if err != nil && skippedLAN && ctx.Err() == nil {
+		m.clearLANCooldown(targetDeviceID)
+		if lresp, ldur, laddr, lerr := tryLANAddrs(ctx, lanCandidates, rawPacket, verifyResp); lerr == nil {
+			return lresp, ViaLAN, ldur, laddr, nil
+		}
+	} else if errors.Is(err, ErrFriendOffline) {
+		m.clearLANCooldown(targetDeviceID)
+	}
+	return resp, via, dur, addr, err
 }
 
 func (m *Manager) dispatchViaRelay(
@@ -410,6 +424,10 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 	}
 	cur := m.live[deviceID]
 	cur.RelayOnline = online
+	if !online {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+	}
 	if !online && cur.Status == ViaRelay {
 		cur.Status = ViaOffline
 		cur.LatencyMS = 0
@@ -775,15 +793,4 @@ func (m *Manager) processIncomingMessage(
 	}
 	m.saveIncomingThreadRoute(req.ThreadID, friend.DeviceID, localTopicID, localAgentID, fromCatClean, matched, matchedDirectHuman)
 	return m.sealIncomingMessageAck(ctx, id, friend, expectedPub, req.ReqID, targetCatName, via)
-}
-
-func (m *Manager) canRetryRelayDelivery() bool {
-	return m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
-}
-
-func (m *Manager) sendRetryDelay() time.Duration {
-	if m.sendOfflineRetryDelay > 0 {
-		return m.sendOfflineRetryDelay
-	}
-	return defaultSendOfflineRetryDelay
 }

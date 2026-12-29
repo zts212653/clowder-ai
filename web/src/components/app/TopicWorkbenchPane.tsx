@@ -100,6 +100,7 @@ type TopicChatSlotProps = Omit<
 function buildTopicChatHandlers(
   props: TopicChatSlotProps,
   resolvedMessagesRef: React.RefObject<readonly import("../../lib/api").Message[]>,
+  activeTopicIdRef: React.RefObject<string>,
 ) {
   const { activeTopic, workspace, prefs, modals, extras, workbench, stream, worktrees } = props;
   return {
@@ -150,12 +151,21 @@ function buildTopicChatHandlers(
         stream.applySentResult(targetTopicId, res);
         return;
       }
-      const scopeKey = buildOptimisticScopeKey(relayClient.getActiveHostId(), targetTopicId);
+      const targetHostId = relayClient.getActiveHostId();
+      const scopeKey = buildOptimisticScopeKey(targetHostId, targetTopicId);
+      const getTargetConfirmed = () =>
+        activeTopicIdRef.current === targetTopicId && relayClient.getActiveHostId() === targetHostId
+          ? resolvedMessagesRef.current
+          : [];
+      const afterMaxSeq = maxPositiveSeq(getTargetConfirmed());
       sendOptimisticMessage({
         scopeKey,
         topicId: targetTopicId,
-        afterMaxSeq: maxPositiveSeq(resolvedMessagesRef.current),
-        getCurrentMaxSeq: () => maxPositiveSeq(resolvedMessagesRef.current),
+        afterMaxSeq,
+        getCurrentMaxSeq: () => maxPositiveSeq(getTargetConfirmed()),
+        getConfirmedMessages: getTargetConfirmed,
+        verifyUnsent: async () =>
+          (await api.listMessages(targetTopicId, { compact: true, afterSeq: afterMaxSeq, limit: 20 })).messages ?? [],
         senderName: prefs.userProfile.name,
         content,
         attachments,
@@ -218,13 +228,15 @@ function TopicChatSlot(
     : null;
   const resolvedMessagesRef = useRef(stream.resolvedTopicMessages);
   resolvedMessagesRef.current = stream.resolvedTopicMessages;
+  const activeTopicIdRef = useRef(activeTopic.id);
+  activeTopicIdRef.current = activeTopic.id;
   const optimisticScopeKey = buildOptimisticScopeKey(relayClient.getActiveHostId(), activeTopic.id);
   const pendingOutgoing = useOptimisticMessages(optimisticScopeKey);
   const displayedMessages = useMemo(
     () => mergeOptimisticMessages(stream.resolvedTopicMessages, pendingOutgoing),
     [stream.resolvedTopicMessages, pendingOutgoing],
   );
-  const h = buildTopicChatHandlers(props, resolvedMessagesRef);
+  const h = buildTopicChatHandlers(props, resolvedMessagesRef, activeTopicIdRef);
   const isCompanionActiveTopic = isCompanionDailyTopic(
     activeTopic,
     extras.companion?.config.topicId,

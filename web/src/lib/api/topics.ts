@@ -347,6 +347,7 @@ export const topicsApi = {
     const attachmentIds = typeof opts === "string" ? undefined : opts?.attachmentIds;
     const quote = typeof opts === "string" ? undefined : opts?.quote;
     const delivery = typeof opts === "string" ? undefined : opts?.delivery;
+    const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
     return req<{
       message: Message;
       routing: RoutingDecision;
@@ -357,7 +358,7 @@ export const topicsApi = {
       `/api/v1/topics/${encodeURIComponent(topicId)}/messages`,
       {
         method: "POST",
-        timeoutMs: attachmentIds && attachmentIds.length > 0 ? 65_000 : 25_000,
+        timeoutMs: hasAttachments ? (relayClient.isRemoteMode() ? 65_000 : undefined) : 25_000,
         body: JSON.stringify({
           content,
           senderName,

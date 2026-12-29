@@ -574,7 +574,7 @@ func (m *Manager) shouldSkipLANCooldown(deviceID, sig string, now time.Time) boo
 	m.mu.RLock()
 	cur := m.live[deviceID]
 	m.mu.RUnlock()
-	return cur.lanFailSig == sig && now.Before(cur.lanFailUntil)
+	return cur.RelayOnline && cur.lanFailSig == sig && now.Before(cur.lanFailUntil)
 }
 
 func (m *Manager) recordLANCooldown(deviceID, sig string, now time.Time) {
@@ -583,6 +583,7 @@ func (m *Manager) recordLANCooldown(deviceID, sig string, now time.Time) {
 	}
 	m.mu.Lock()
 	cur := m.live[deviceID]
+	cur.RelayOnline = true
 	cur.lanFailSig = sig
 	cur.lanFailUntil = now.Add(lanFailCooldown)
 	m.live[deviceID] = cur
@@ -608,7 +609,7 @@ func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency tim
 	cur.Status = via
 	cur.LatencyMS = latency.Milliseconds()
 	cur.ActiveAddr = activeAddr
-	if via == ViaLAN {
+	if via == ViaLAN || via == ViaOffline {
 		cur.lanFailSig = ""
 		cur.lanFailUntil = time.Time{}
 	}
@@ -620,4 +621,15 @@ func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency tim
 	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	m.live[deviceID] = cur
 	m.mu.Unlock()
+}
+
+func (m *Manager) canRetryRelayDelivery() bool {
+	return m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
+}
+
+func (m *Manager) sendRetryDelay() time.Duration {
+	if m.sendOfflineRetryDelay > 0 {
+		return m.sendOfflineRetryDelay
+	}
+	return defaultSendOfflineRetryDelay
 }

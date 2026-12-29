@@ -479,11 +479,19 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
         return { queued: Boolean(res.queued) };
       }
       setMessagesTopicId(targetTopicId);
+      const getTargetConfirmed = () =>
+        targetCacheKey && sessionStateRef.current.activeKey === targetCacheKey
+          ? messagesRef.current
+          : (targetCacheKey ? (topicCache.get(targetCacheKey)?.messages ?? []) : []);
+      const afterMaxSeq = maxPositiveSeq(getTargetConfirmed());
       sendOptimisticMessage({
         scopeKey: targetCacheKey || buildOptimisticScopeKey("", targetTopicId),
         topicId: targetTopicId,
-        afterMaxSeq: maxPositiveSeq(messagesRef.current),
-        getCurrentMaxSeq: () => maxPositiveSeq(messagesRef.current),
+        afterMaxSeq,
+        getCurrentMaxSeq: () => maxPositiveSeq(getTargetConfirmed()),
+        getConfirmedMessages: getTargetConfirmed,
+        verifyUnsent: async () =>
+          (await api.listMessages(targetTopicId, { compact: true, afterSeq: afterMaxSeq, limit: 20 })).messages ?? [],
         content,
         attachments: optimisticAttachments,
         attachmentIds,

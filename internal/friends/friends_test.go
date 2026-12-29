@@ -1139,3 +1139,66 @@ func TestRankReachableLANAddrsReturnsPromptlyOnFastPeer(t *testing.T) {
 		t.Fatalf("expected rankReachableLANAddrs to return promptly after grace window, took %v", elapsed)
 	}
 }
+
+func TestLANCooldownClearedWhenPeerRelayOfflineAndLANRestores(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hub := relay.NewHub("", nil, "test-1.0")
+	ts := httptest.NewServer(hub.Handler())
+	defer ts.Close()
+
+	cats := []store.Agent{{ID: "test", Name: "Test", DisplayName: "Test", Available: true}}
+	ra, fmA := setupTestHost(t, ts.URL, "A", true, cats)
+	rb, fmB := setupTestHost(t, ts.URL, "B", false, cats)
+	waitConnected(t, ra)
+	waitConnected(t, rb)
+
+	cardB, err := fmB.GetCard(ctx)
+	if err != nil {
+		t.Fatalf("GetCard: %v", err)
+	}
+	if _, err := fmA.AddByInput(ctx, cardB.FriendID, "B", ""); err != nil {
+		t.Fatalf("AddByInput: %v", err)
+	}
+	if _, _, err := fmB.AcceptRequest(ctx, ra.Identity().DeviceID(), "A"); err != nil {
+		t.Fatalf("AcceptRequest: %v", err)
+	}
+	peerID := rb.Identity().DeviceID()
+
+	// Reserve a loopback port that is initially closed, then point A's friend record at it.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	addrs := []string{ln.Addr().String()}
+	_ = ln.Close()
+	if _, _, err := fmA.store.updateFriendMeta(peerID, nil, &addrs, nil, nil, nil); err != nil {
+		t.Fatalf("updateFriendMeta: %v", err)
+	}
+
+	// Disconnect B from relay so both LAN and relay fail on the first send.
+	rb.Close()
+	for i := 0; i < 100 && hub.OnlineDeviceCount() != 1; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	fmA.sendOfflineRetryDelay = 10 * time.Millisecond
+
+	resOff, err := fmA.SendMessage(ctx, SendRequest{FriendDeviceID: peerID, Text: "while-offline", DirectHuman: true, DirectChat: true})
+	if err == nil || resOff.Delivered {
+		t.Fatalf("expected offline failure before LAN restore, got res=%+v err=%v", resOff, err)
+	}
+
+	// Restore B's LAN listener on the same address while B remains offline on relay.
+	on := true
+	state, err := fmB.UpdateProfile(ctx, nil, nil, nil, nil, &on, &port, nil)
+	if err != nil || !state.LANListening {
+		t.Fatalf("enable LAN on B: state=%+v err=%v", state, err)
+	}
+
+	// Send must immediately discover B on LAN without requiring a manual Probe.
+	resLAN, err := fmA.SendMessage(ctx, SendRequest{FriendDeviceID: peerID, Text: "after-lan-restore", DirectHuman: true, DirectChat: true})
+	if err != nil || !resLAN.Delivered || resLAN.Via != ViaLAN {
+		t.Fatalf("expected direct LAN delivery after restore without probe, got res=%+v err=%v", resLAN, err)
+	}
+}

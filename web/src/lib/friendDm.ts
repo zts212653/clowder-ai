@@ -1,4 +1,6 @@
+import { api } from "./api.ts";
 import type { Message } from "./api/topicsTypes.ts";
+import { tr } from "./i18n.ts";
 
 export interface FriendOutboundResendInfo {
   friendDeviceId: string;
@@ -219,4 +221,51 @@ export function isFriendOutboundAlreadyResent(
     if (attachmentsMatch(messages[index]?.attachments, later.attachments)) return true;
   }
   return false;
+}
+
+/** Resends an offline user-direct friend message via direct-chat POST or friend DM API. */
+export async function resendHumanDirectMessage(
+  topicId: string,
+  m: Pick<Message, "attachments">,
+  info: HumanDirectOutboundInfo,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const attachmentIds = (m.attachments ?? [])
+    .map((a) => a.id?.trim() ?? "")
+    .filter((id) => id.length > 0);
+  try {
+    if (info.isDirectChat) {
+      const res = await api.postMessage(
+        topicId,
+        info.text,
+        attachmentIds.length > 0 ? { attachmentIds } : undefined,
+      );
+      if (!res.message?.errorText) return { ok: true };
+      return {
+        ok: false,
+        error: res.message.errorText || tr("对方当前仍离线，消息未送达", "Friend is still offline"),
+      };
+    }
+    const res = await api.sendFriendMessage({
+      friend: info.friendDeviceId,
+      cat: info.targetCat || undefined,
+      text: info.text,
+      displayContent: info.text,
+      threadId: info.threadId,
+      topicId,
+      directHuman: true,
+    });
+    if (res.delivered) return { ok: true };
+    return {
+      ok: false,
+      error: res.error || tr("对方当前仍离线，消息未送达", "Friend is still offline"),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : tr("重发失败，请稍后重试", "Resend failed, please try again"),
+    };
+  }
 }

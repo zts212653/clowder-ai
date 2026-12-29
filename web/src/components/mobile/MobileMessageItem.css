@@ -469,6 +469,46 @@
   padding-right: 2px;
 }
 
+.m-msg-user.is-friend-failed {
+  background: color-mix(in srgb, var(--danger) 7%, var(--paper));
+}
+
+.m-msg-route-note.is-friend-failed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+  color: var(--danger);
+}
+
+.m-direct-resent {
+  color: var(--ink-3);
+}
+
+.m-direct-resend-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.m-direct-resend-btn:disabled {
+  opacity: 0.65;
+}
+
+.m-direct-err {
+  width: 100%;
+  text-align: right;
+  font-size: 0.78571rem;
+  color: var(--danger);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .m-msg-pop-btn:hover {
     background: var(--m-pop-hover);

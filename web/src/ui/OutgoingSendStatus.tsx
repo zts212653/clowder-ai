@@ -42,9 +42,14 @@ export function OutgoingSendStatus({
   if (!entry) return null;
 
   if (entry.status === "failed") {
-    const label = entry.error
-      ? L(`${entry.error}（点击重发）`, `${entry.error} (click to retry)`)
-      : L("发送失败，点击重发", "Failed to send — click to retry");
+    const label = entry.uncertain
+      ? L(
+          "发送结果未知，请先核对消息；点击核查并在未送达时重发",
+          "Delivery uncertain — check messages; click to verify and retry if unsent",
+        )
+      : entry.error
+        ? L(`${entry.error}（点击重发）`, `${entry.error} (click to retry)`)
+        : L("发送失败，点击重发", "Failed to send — click to retry");
     return (
       <button
         type="button"
