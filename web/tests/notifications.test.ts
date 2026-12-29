@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import type { Topic, Work } from "../src/lib/api.ts";
 import {
   parseDesktopBridgeHash,
@@ -453,7 +454,11 @@ test("setBrowserFaviconTheme switches light/dark favicon links and notifies subs
 test("alert audio frees the output device once idle and still plays while a suspend is in flight", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const loads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    loads.push(url.href.split("/").pop()!);
+    return new Response(readFileSync(url));
+  });
   const startedIn: string[] = [];
   let state = "suspended";
   // Like real browsers, state only flips after the call returns.
@@ -462,14 +467,17 @@ test("alert audio frees the output device once idle and still plays while a susp
     state = next;
   };
   class FakeAudioContext {
-    currentTime = 0;
     destination = {};
     get state() { return state; }
     resume() { return moveTo("running"); }
     suspend() { return moveTo("suspended"); }
-    createGain() { return { gain: param, connect() {} }; }
-    createOscillator() {
-      return { frequency: param, connect() {}, start: () => startedIn.push(state), stop() {} };
+    async decodeAudioData(data: ArrayBuffer) {
+      assert.equal(Buffer.from(data, 8, 4).toString(), "WAVE");
+      return data;
+    }
+    createGain() { return { gain: { value: 0 }, connect() {} }; }
+    createBufferSource() {
+      return { buffer: null, connect() {}, start() { if (this.buffer) startedIn.push(state); } };
     }
   }
   const win = Object.assign(new EventTarget(), { AudioContext: FakeAudioContext });
@@ -503,8 +511,11 @@ test("alert audio frees the output device once idle and still plays while a susp
   playAlertSound("error");
   await settle();
   assert.equal(state, "running");
-  assert.deepEqual(new Set(startedIn), new Set(["running"]));
-  assert.equal(startedIn.length, 8, "done, ping and error tones all start");
+  playAlertSound("work");
+  playAlertSound("done");
+  await settle();
+  assert.deepEqual(loads, ["done.wav", "ping.wav", "error.wav", "work.wav"]);
+  assert.deepEqual(startedIn, Array(5).fill("running"), "each alert plays one recording, including repeats");
 
   t.mock.timers.tick(1500);
   await settle();
