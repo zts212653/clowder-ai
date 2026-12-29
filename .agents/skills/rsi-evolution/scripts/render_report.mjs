@@ -172,7 +172,7 @@ export function parseEvolutionMarkdown(markdown) {
   const priorTones = new Map([["常驻事实", "purple"], ["待实测", "amber"], ["验证中", "amber"], ["已吸收", "green"], ["已证伪", "danger"]]);
   const priors = tableObjs(sec(/^先验与线索$/)).map((p) => ({ ...p, tone: tone(p.tone, priorTones.get(p.state)) }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
-  const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0;
+  const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0 || rounds.length > 0;
   const hasDeadEndsSection = sections.some((s) => /死路|dead/i.test(s.title));
   const hasFailures = rounds.some((r) => !PENDING_RE.test(r.result) && NEGATIVE_RE.test(r.result))
     || epochs.some((e) => e.rows.some((r) => r.failed)) || verifications.some(isVerifyFailure);

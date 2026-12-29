@@ -219,6 +219,7 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.deepEqual(signals(rounds + emptyDead + verify + pending), []);
   assert.deepEqual(signals(dead + ratchet), [repair]);
   assert.deepEqual(signals(rounds + verify + three), [repair]);
+  assert.deepEqual(signals(rounds + "| R2 | 未晋级 |\n"), [repair]);
   assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
   assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), [stop]);
   const complete = rounds + dead + verify;
