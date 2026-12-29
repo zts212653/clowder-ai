@@ -30,6 +30,8 @@ type ACPRunner struct {
 	ConfigOptions map[string]string
 	// RequireModelOptionSuccess prevents sending a prompt on the wrong route.
 	RequireModelOptionSuccess bool
+	// RequireModelCatalog aborts before session/prompt when the session returns an empty model catalog.
+	RequireModelCatalog bool
 	// ResolveDefaultModel optionally selects a fallback model ID when req.Model is empty
 	// (e.g. routing DeepSeek DSH to `deepseek-account` when signed into Desktop without DEEPSEEK_API_KEY).
 	ResolveDefaultModel func(meta acpSessionMeta) string

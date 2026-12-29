@@ -216,6 +216,14 @@ func (s *acpRunSession) openOrResumeSession(
 }
 
 func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunRequest, meta acpSessionMeta) error {
+	if s.runner.RequireModelCatalog {
+		hasFlat := meta.Models != nil && (len(meta.Models.AvailableModels) > 0 || strings.TrimSpace(meta.Models.CurrentModelID) != "")
+		modelOpt := findACPConfigOption(meta.ConfigOptions, "model")
+		hasOpt := modelOpt != nil && (len(modelOpt.flatChoices()) > 0 || strings.TrimSpace(modelOpt.CurrentValue) != "")
+		if !hasFlat && !hasOpt {
+			return acpStartupError("model catalog", errors.New("FetchAvailableModels failed: empty model catalog"), conn.StderrTail())
+		}
+	}
 	reqModel := strings.TrimSpace(req.Model)
 	if s.runner.RequireModelOptionSuccess && meta.Models == nil && findACPConfigOption(meta.ConfigOptions, "model") == nil {
 		return fmt.Errorf("model switch failed: missing model metadata")

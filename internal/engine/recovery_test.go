@@ -68,6 +68,17 @@ func TestClassifyRuntimeError(t *testing.T) {
 			wantRetryable: true,
 		},
 		{
+			name:          "agy FetchAvailableModels empty model catalog without stderr is transient",
+			errText:       `acp model catalog: FetchAvailableModels failed: empty model catalog`,
+			wantKind:      ErrorKindTransient,
+			wantRetryable: true,
+		},
+		{
+			name:     "agy FetchAvailableModels empty model catalog with auth stderr stays fatal auth",
+			errText:  `acp model catalog: FetchAvailableModels failed: empty model catalog: You are not logged into Antigravity.`,
+			wantKind: ErrorKindAuth,
+		},
+		{
 			name:     "agy FetchAvailableModels not logged in cascading into unknown model key stays fatal auth",
 			errText:  `failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found: 2026/12/19 16:49:46 FetchAvailableModels failed: error getting token source: You are not logged into Antigravity.`,
 			wantKind: ErrorKindAuth,
