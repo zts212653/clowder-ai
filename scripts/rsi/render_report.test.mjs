@@ -436,7 +436,8 @@ test("daily ranks share dates, invert locally and preserve gaps, estimates and r
 test("single metric trends cover latency, flat values, invalid dates and plain table fallback", () => {
   for (const [name, rows, expected] of [
     ["P99 latency", "| 2026-12-28 | 120ms |\n| 2026-12-29 | 98ms |", /is-green">-22ms/],
-    ["通过率", "| bad | 98.5% |\n| 2026-02-30 | 98.5% |", /98\.5%/],
+    ["P99 latency", "| 2026-12-27 | 112ms |\n| 2026-12-29 | 105ms |", /较上次 -7ms/],
+    ["通过率", "| bad | 98.5% |\n| 2026-02-30 | 98.5% |", /较上次 0 个百分点/],
     ["通过率", "| 2026-12-28 | 0% |", /查看明细表 · 1 天/],
   ]) {
     const html = board(`## 棘轮\n### ${name}\n| day | HTTP |\n|---|---|\n${rows}`);
@@ -480,4 +481,12 @@ status: 一段足够长的状态说明，避免和标题挤在同一行
   const latency = board("## 棘轮\n### P99\n> lower_is_better 目标 100ms\n| date | HTTP |\n|---|---|\n| 2026-12-29 | 120ms |");
   assert.match(latency, /越低越好[\s\S]*<text [^>]*>目标 100ms<\/text>/);
   assert.doesNotMatch(board("## 轮次"), /class="card trends"/);
+});
+
+test("daily rank changes distinguish missing and consecutive observations", () => {
+  const days = "## 棘轮\n### 排名\n| 日期 | A |\n|---|---|\n| 2026-12-26 | #97 |\n| 2026-12-27 | #102 |\n| 2026-12-28 | — |\n| 2026-12-29 | #90 |";
+  const gap = board(days);
+  assert.match(gap, /较上次 ↑12/);
+  assert.doesNotMatch(gap, /较前日/);
+  assert.match(board(days.replace("—", "#106")), /较前日 ↑16/);
 });

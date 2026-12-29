@@ -283,10 +283,10 @@ function extractTrend(ep) {
   const values = series.flatMap(s => s.points);
   const lower = direction ? !/越高越好|higher_is_better/i.test(direction[0]) : values.filter(v => v.rank).length > values.length / 2;
   const target = Number(ep.rule.match(/(?:目标|靶[分值]|target)\s*[:：=≤<≥>]*\s*#?(\d+(?:\.\d+)?)/i)?.[1]);
-  return { series, dates, natural, x, lower, target };
+  return { series, dates, days, natural, x, lower, target };
 }
 
-function trendChart({ series, dates, natural, x, lower, target }, ep) {
+function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
   const shortDate = natural && dates[0].slice(0, 4) === dates.at(-1).slice(0, 4);
   const spacing = shortDate ? 56 : 80;
   let prev = -Infinity;
@@ -317,7 +317,9 @@ function trendChart({ series, dates, natural, x, lower, target }, ep) {
     const change = rank ? (delta < 0 ? "↑" : delta > 0 ? "↓" : "±") + Math.abs(delta)
       : (delta > 0 ? "+" : "") + delta + (end.unit === "%" ? " 个百分点" : end.unit);
     const latest = esc(format(end)) + (end.extra ? ` · ${esc(end.extra)}` : "");
-    const diff = (points.length > 2 ? "较前日 " : "") + (previous.approx || end.approx ? "~" : "") + change;
+    const adjacent = natural && days[end.index] - days[previous.index] === 86_400_000;
+    const prefix = !adjacent ? "较上次 " : points.length > 2 ? "较前日 " : "";
+    const diff = prefix + (previous.approx || end.approx ? "~" : "") + change;
     const labelY = y(first.n) + (points.length > 1 && y(points[1].n) < y(first.n) ? 15 : -7);
     const lines = points.slice(1).map(({ index, n }, j) => {
       const a = points[j];
