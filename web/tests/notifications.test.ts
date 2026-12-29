@@ -14,7 +14,9 @@ import {
   getBrandIconSrc,
   getDesktopPermissionState,
   getThemeDarkSnapshot,
+  installAudioUnlocker,
   normalizeNotificationPrefs,
+  playAlertSound,
   refreshDesktopPermissionState,
   requestDesktopPermission,
   resetBrowserAttentionBadgeForTest,
@@ -434,4 +436,65 @@ test("setBrowserFaviconTheme switches light/dark favicon links and notifies subs
     resetBrowserAttentionBadgeForTest();
     (globalThis as unknown as { document: unknown }).document = origDoc;
   }
+});
+
+test("alert audio frees the output device once idle and still plays while a suspend is in flight", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const startedIn: string[] = [];
+  let state = "suspended";
+  // Like real browsers, state only flips after the call returns.
+  const moveTo = async (next: string) => {
+    await Promise.resolve();
+    state = next;
+  };
+  class FakeAudioContext {
+    currentTime = 0;
+    destination = {};
+    get state() { return state; }
+    resume() { return moveTo("running"); }
+    suspend() { return moveTo("suspended"); }
+    createGain() { return { gain: param, connect() {} }; }
+    createOscillator() {
+      return { frequency: param, connect() {}, start: () => startedIn.push(state), stop() {} };
+    }
+  }
+  const win = Object.assign(new EventTarget(), { AudioContext: FakeAudioContext });
+  const origWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  const uninstall = installAudioUnlocker();
+  t.after(() => {
+    uninstall();
+    if (origWindow) Object.defineProperty(globalThis, "window", origWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  win.dispatchEvent(new Event("pointerdown"));
+  await settle();
+  assert.equal(state, "running", "first gesture unlocks audio");
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.equal(state, "suspended", "unlocking alone must not hold the device");
+
+  playAlertSound("done");
+  await settle();
+  t.mock.timers.tick(1000);
+  playAlertSound("ping");
+  await settle();
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(state, "running", "a newer chime postpones the release");
+
+  t.mock.timers.tick(500);
+  assert.equal(state, "running", "suspend is still in flight");
+  playAlertSound("error");
+  await settle();
+  assert.equal(state, "running");
+  assert.deepEqual(new Set(startedIn), new Set(["running"]));
+  assert.equal(startedIn.length, 8, "done, ping and error tones all start");
+
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.equal(state, "suspended");
 });
