@@ -101,12 +101,9 @@
   margin: 0.55em 0;
 }
 
-.md-root :is(p, li, blockquote) {
-  text-wrap: pretty;
-}
-
-/* Keep streaming prose on default greedy wrap to avoid mid-sentence reflow jitter and WebKit re-layout cost. */
-.is-streaming .md-root :is(h1, h2, h3, h4, h5, h6, p, li, blockquote) {
+/* Prose stays on default greedy wrap: WebKit's `text-wrap: pretty` can end lines early, leaving up to ~100px empty inside chat bubbles.
+   Streaming headings drop `balance` too, to avoid mid-sentence reflow jitter and WebKit re-layout cost. */
+.is-streaming .md-root :is(h1, h2, h3, h4, h5, h6) {
   text-wrap: wrap;
 }
 
